@@ -81,10 +81,18 @@ const MISS_T: f32 = 1.0e9;
 // None changes what a ray hits, only how it gets there.
 const OPT_WORD_CACHE: bool = false;
 const OPT_PAIR_SKIP: bool = true;
-// Temporal pass reads its 3x3 neighbourhoods from workgroup memory.
-const OPT_TEMPORAL_TILE: bool = false;
 // Temporal clamp over the 5-pixel cross instead of the full 3x3.
 const OPT_TEMPORAL_CROSS: bool = false;
+// Temporal pass takes hit distances from colour.a (half float, written by
+// shade.wgsl) instead of a second texture: 9 fewer loads per pixel.
+const OPT_TEMPORAL_PACKED_DEPTH: bool = true;
+// Temporal pass filters the current colour from its neighbourhood taps
+// (exact bilinear weights) instead of a separate filtered sample.
+const OPT_TEMPORAL_TAP_FILTER: bool = true;
+// Temporal pass resolves a 2x2 output quad per thread from one 4x4 block
+// of internal taps (upscaling): 4 instead of 9 loads per output pixel.
+// The dispatch size follows this value (passes.rs).
+const OPT_TEMPORAL_QUAD: bool = true;
 // Depth reuse (primary.wgsl): only where a level 0 voxel covers at least
 // this many pixels in both frames, so that no voxel fits between the
 // previous frame's pixel rays. 1.5 is the proven bound (sqrt(2) plus slack);

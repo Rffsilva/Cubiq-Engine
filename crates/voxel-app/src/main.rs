@@ -94,6 +94,10 @@ enum Command {
         /// Camera position x,y,z in metres (default: the scene's spawn).
         #[arg(long, value_delimiter = ',')]
         at: Option<Vec<f64>>,
+        /// Fixed upscale: render width/x by height/x internally and let the
+        /// temporal upscaler fill the output (0 = the preset's dynamic start).
+        #[arg(long, default_value_t = 0.0)]
+        upscale: f32,
     },
     /// CPU reference walk: where primary-ray steps go, by level and skip size.
     Stepstats {
@@ -204,7 +208,8 @@ fn main() {
             yaw,
             pitch,
             at,
-        } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
+            upscale,
+        } => headless::screenshot(&cli.common, &path, (width, height, upscale), view, frames, (yaw, pitch), at),
         Command::Stepstats {
             rise,
             width,

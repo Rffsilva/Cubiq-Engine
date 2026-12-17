@@ -42,7 +42,8 @@ pub fn with_common(body: &str) -> String {
     s
 }
 
-pub fn with_world(body: &str) -> String {
+/// world.wgsl with the beam tile and any VOXEL_WGSL_CONSTS overrides applied.
+fn world_source() -> String {
     let mut world = WORLD.replace(
         "const BEAM_TILE: u32 = 8u;",
         &format!("const BEAM_TILE: u32 = {}u;", crate::passes::beam_tile()),
@@ -63,7 +64,22 @@ pub fn with_world(body: &str) -> String {
                 .join("\n");
         }
     }
-    let mut s = with_common(&world);
+    world
+}
+
+/// Value of a top-level `const NAME: bool` in world.wgsl as the shaders are
+/// built (VOXEL_WGSL_CONSTS applied), for host code that must agree with it.
+pub fn world_const_bool(name: &str) -> bool {
+    let prefix = format!("const {name}:");
+    world_source()
+        .lines()
+        .find(|l| l.starts_with(&prefix))
+        .and_then(|l| l.split_once('='))
+        .is_some_and(|(_, v)| v.trim().trim_end_matches(';').trim() == "true")
+}
+
+pub fn with_world(body: &str) -> String {
+    let mut s = with_common(&world_source());
     s.push('\n');
     s.push_str(body);
     s
@@ -81,4 +97,17 @@ pub fn world_module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::Sha
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(with_world(body).into()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn world_const_bool_reads_world_wgsl() {
+        if std::env::var_os("VOXEL_WGSL_CONSTS").is_some() {
+            return;
+        }
+        assert!(super::world_const_bool("OPT_PAIR_SKIP"));
+        assert!(!super::world_const_bool("OPT_WORD_CACHE"));
+        assert!(!super::world_const_bool("NO_SUCH_CONST"));
+    }
 }

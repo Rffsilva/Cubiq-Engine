@@ -202,6 +202,7 @@ pub struct WorldPasses {
     shadow: Pass,
     shade: Pass,
     temporal: Pass,
+    temporal_quad: bool,
     pub images: Images,
 }
 
@@ -337,6 +338,7 @@ impl WorldPasses {
             shadow,
             shade,
             temporal,
+            temporal_quad: shaders::world_const_bool("OPT_TEMPORAL_QUAD"),
             images: Images::new(device, alloc, output),
         };
         s.rebind(ctx);
@@ -510,6 +512,8 @@ impl WorldPasses {
 
     pub fn temporal(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         let o = self.images.output;
-        self.run(enc, &self.temporal, parity, (o.0.div_ceil(8), o.1.div_ceil(8)), "temporal", tw);
+        // OPT_TEMPORAL_QUAD: one thread per 2x2 output pixels.
+        let px = if self.temporal_quad { 16 } else { 8 };
+        self.run(enc, &self.temporal, parity, (o.0.div_ceil(px), o.1.div_ceil(px)), "temporal", tw);
     }
 }

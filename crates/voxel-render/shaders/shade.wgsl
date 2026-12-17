@@ -126,5 +126,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    textureStore(colour_out, c, vec4<f32>(col, 1.0));
+    // Alpha: hit distance for the temporal pass (OPT_TEMPORAL_PACKED_DEPTH;
+    // sky and anything past half float range saturate to 65504).
+    textureStore(colour_out, c, vec4<f32>(col, min(t, 65504.0)));
 }
