@@ -335,6 +335,7 @@ impl VoxelServer {
                 + Self::import_router()
                 + Self::workshop_router()
                 + Self::entity_router()
+                + Self::script_router()
                 + Self::job_router()
                 + Self::play_router(),
         }

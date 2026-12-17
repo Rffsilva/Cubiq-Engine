@@ -29,6 +29,8 @@ pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.
 pub const AREA_RADIUS: f64 = 160.0;
+/// Ticks between entity updates to each client (15 per second).
+pub const STATE_EVERY: u64 = 2;
 /// Most players in one server.
 pub const MAX_PLAYERS: usize = 64;
 /// How far a player can dig or build, metres from the eyes.

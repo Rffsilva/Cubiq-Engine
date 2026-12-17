@@ -72,6 +72,10 @@ pub struct ClientCore {
     events: Receiver<Event>,
     world_dirty: bool,
     snaps: VecDeque<(f64, State)>,
+    /// The server has told us where our character is.
+    placed: bool,
+    /// Everything known about entities, from full updates.
+    known: std::collections::HashMap<u32, EntityView>,
     clock: Option<f64>,
     pub hud: Option<String>,
     /// (from, text), newest last.
@@ -108,6 +112,8 @@ impl ClientCore {
             events,
             world_dirty: false,
             snaps: VecDeque::new(),
+            placed: false,
+            known: Default::default(),
             clock: None,
             hud: None,
             messages: Vec::new(),
@@ -208,8 +214,25 @@ impl ClientCore {
         }
     }
 
-    fn on_state(&mut self, s: State, now: f64) {
+    fn on_state(&mut self, mut s: State, now: f64) {
         self.refresh_world();
+        // Rebuild the full list from new entities plus moves of known ones.
+        let mut all = Vec::with_capacity(s.entities.len() + s.moves.len());
+        for e in s.entities.drain(..) {
+            self.known.insert(e.id, e.clone());
+            all.push(e);
+        }
+        for m in s.moves.drain(..) {
+            if let Some(k) = self.known.get_mut(&(m[0] as u32)) {
+                k.pos = [m[1], m[2], m[3]];
+                k.yaw = m[4];
+                k.pitch = m[5];
+                all.push(k.clone());
+            }
+        }
+        let ids: std::collections::HashSet<u32> = all.iter().map(|e| e.id).collect();
+        self.known.retain(|id, _| ids.contains(id));
+        s.entities = all;
         self.hud = s.hud.clone();
         self.stats.entities_seen = s.entities.len();
         // Server clock: tick time minus arrival, smoothed.
@@ -229,12 +252,14 @@ impl ClientCore {
             }
             let diff = self.predicted.pos() - st.pos();
             let d = diff.length();
-            if d > 1e-6 && self.next_seq > 1 {
+            // The first state places the character: not a correction.
+            if d > 1e-6 && self.placed {
                 self.stats.corrections += 1;
                 self.stats.last_correction_m = d;
                 self.error = if d < SNAP_ERROR { self.error + diff } else { DVec3::ZERO };
             }
             self.predicted = st;
+            self.placed = true;
         }
         self.stats.pending_inputs = self.pending.len();
         self.snaps.push_back((now, s));
@@ -254,8 +279,9 @@ impl ClientCore {
         }
         self.acc = (self.acc + dt).min(0.25);
         let mut jump = c.jump;
-        while self.acc >= DT {
-            self.acc -= DT;
+        // A small slack so frames of exactly one tick never round down to none.
+        while self.acc >= DT - 1e-9 {
+            self.acc = (self.acc - DT).max(0.0);
             let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run);
             jump = false;
             self.next_seq += 1;

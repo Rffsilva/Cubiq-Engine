@@ -194,8 +194,7 @@ fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
                 }
             });
             ui.separator();
-            ui.add_enabled(false, egui::Button::new("Play"))
-                .on_disabled_hover_text("Play mode arrives with entities and the game loop (Phase D).");
+            play_menu(ui, st);
             ui.separator();
             ui.label(format!("{} / {}", st.project.name, st.world.name));
             if !st.project.writable {
@@ -209,6 +208,119 @@ fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
                 ui.separator();
                 ui.label("MCP").on_hover_text(format!("AI agents connect at {url}"));
                 ui.monospace(url);
+            }
+        });
+    });
+}
+
+/// Crosshair, script HUD text, chat and network numbers while playing.
+fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
+    let painter = ui.painter_at(rect);
+    let c = rect.center();
+    let white = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
+    painter.line_segment([c - egui::vec2(8.0, 0.0), c + egui::vec2(8.0, 0.0)], Stroke::new(1.5, white));
+    painter.line_segment([c - egui::vec2(0.0, 8.0), c + egui::vec2(0.0, 8.0)], Stroke::new(1.5, white));
+    let shadowed = |pos: egui::Pos2, align: egui::Align2, text: &str, size: f32, col: Color32| {
+        let font = egui::FontId::proportional(size);
+        painter.text(
+            pos + egui::vec2(1.0, 1.0),
+            align,
+            text,
+            font.clone(),
+            Color32::from_black_alpha(200),
+        );
+        painter.text(pos, align, text, font, col);
+    };
+    let top = rect.left_top() + egui::vec2(10.0, 8.0);
+    let title = if p.ready {
+        format!(
+            "{}   WASD walk, Shift run, Space jump, right drag look, click dig, Shift+click build, Esc stop",
+            p.title
+        )
+    } else {
+        format!("{}   joining...", p.title)
+    };
+    shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
+    for (i, line) in p.stats.lines().enumerate() {
+        shadowed(
+            top + egui::vec2(0.0, 18.0 + 15.0 * i as f32),
+            egui::Align2::LEFT_TOP,
+            line,
+            11.0,
+            Color32::from_rgb(150, 220, 255),
+        );
+    }
+    if let Some(h) = &p.hud {
+        shadowed(
+            rect.center_top() + egui::vec2(0.0, 60.0),
+            egui::Align2::CENTER_TOP,
+            h,
+            22.0,
+            Color32::from_rgb(255, 230, 120),
+        );
+    }
+    let n = p.messages.len();
+    for (i, m) in p.messages.iter().enumerate() {
+        shadowed(
+            rect.left_bottom() + egui::vec2(10.0, -10.0 - 16.0 * (n - 1 - i) as f32),
+            egui::Align2::LEFT_BOTTOM,
+            m,
+            13.0,
+            white,
+        );
+    }
+}
+
+fn play_menu(ui: &mut egui::Ui, st: &mut EditorState) {
+    use super::play::Start;
+    if st.play.is_some() {
+        if ui
+            .button(egui::RichText::new("Stop playing (Esc)").color(Color32::from_rgb(255, 150, 80)))
+            .clicked()
+        {
+            st.actions.push(Action::PlayStop);
+        }
+        return;
+    }
+    // Typing an address must not close the menu.
+    let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    egui::containers::menu::MenuButton::new("Play").config(config).ui(ui, |ui| {
+        if ui
+            .button("Play here (single player)")
+            .on_hover_text("Walk the open world as a player. Changes made while playing are thrown away when you stop.")
+            .clicked()
+        {
+            st.actions.push(Action::PlayStart(Start::Single));
+            ui.close();
+        }
+        ui.separator();
+        let f = &mut st.play_form;
+        ui.horizontal(|ui| {
+            ui.label("Port");
+            ui.add(egui::DragValue::new(&mut f.port).range(1024..=65535));
+            if ui
+                .button("Host a game")
+                .on_hover_text("Others on your network join with your address, this port and the key shown")
+                .clicked()
+            {
+                st.actions.push(Action::PlayStart(Start::Host { port: f.port }));
+                ui.close();
+            }
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Address");
+            ui.add(egui::TextEdit::singleline(&mut f.addr).desired_width(150.0));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Key");
+            ui.add(egui::TextEdit::singleline(&mut f.key).desired_width(110.0));
+            if ui.button("Join a game").clicked() {
+                st.actions.push(Action::PlayStart(Start::Join {
+                    addr: f.addr.trim().to_string(),
+                    key: f.key.trim().to_string(),
+                }));
+                ui.close();
             }
         });
     });
@@ -505,7 +617,34 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     } else {
         egui::CursorIcon::Crosshair
     });
-    if !ui.ctx().egui_wants_keyboard_input() {
+    if let Some(p) = &mut st.play {
+        // Play: WASD walks relative to where the camera looks.
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let (yaw, pitch) = (eng.camera.yaw as f64, eng.camera.pitch as f64);
+        let (f, r) = ([yaw.cos(), yaw.sin()], [-yaw.sin(), yaw.cos()]);
+        let (mut stop, mut c) = (false, super::play::PlayUi::default().controls);
+        ui.ctx().input(|i| {
+            let ax = |p: bool, n: bool| (p as i32 - n as i32) as f64;
+            let (fw, rt) = if typing {
+                (0.0, 0.0)
+            } else {
+                (
+                    ax(i.key_down(Key::W), i.key_down(Key::S)),
+                    ax(i.key_down(Key::D), i.key_down(Key::A)),
+                )
+            };
+            c.dir_xz = [f[0] * fw + r[0] * rt, f[1] * fw + r[1] * rt];
+            c.jump = !typing && i.key_down(Key::Space);
+            c.run = !typing && i.modifiers.shift;
+            stop = !typing && i.key_pressed(Key::Escape);
+        });
+        c.yaw_deg = yaw.to_degrees();
+        c.pitch_deg = pitch.to_degrees();
+        p.controls = c;
+        if stop {
+            st.actions.push(Action::PlayStop);
+        }
+    } else if !ui.ctx().egui_wants_keyboard_input() {
         let input = ui.ctx().input(|i| {
             let ax = |p: bool, n: bool| (p as i32 - n as i32) as f32;
             let m = i.modifiers;
@@ -533,6 +672,19 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         });
     }
 
+    if let Some(p) = &mut st.play {
+        if resp.clicked_by(egui::PointerButton::Primary)
+            && let Some(hit) = st.tools.hover.clone()
+        {
+            if ui.ctx().input(|i| i.modifiers.shift) {
+                p.build = Some(hit);
+            } else {
+                p.dig = Some(hit);
+            }
+        }
+        play_hud(ui, rect, p);
+        return;
+    }
     if resp.clicked_by(egui::PointerButton::Primary)
         && !st.worlds_ui.previewing
         && let Some(hit) = st.tools.hover.clone()

@@ -10,6 +10,7 @@
 mod entities;
 mod library;
 mod live;
+pub mod play;
 mod profiler;
 mod share;
 mod tools;
@@ -247,6 +248,26 @@ pub enum Action {
     EntityPlace(voxel_api::session::entities::EntityPlace),
     EntityUpdate(voxel_api::session::entities::EntityUpdate),
     EntityDelete(u32),
+    PlayStart(play::Start),
+    PlayStop,
+}
+
+/// The Play menu's fields.
+#[derive(Clone, Debug)]
+pub struct PlayForm {
+    pub port: u16,
+    pub addr: String,
+    pub key: String,
+}
+
+impl Default for PlayForm {
+    fn default() -> Self {
+        Self {
+            port: voxel_net::DEFAULT_PORT,
+            addr: format!("127.0.0.1:{}", voxel_net::DEFAULT_PORT),
+            key: String::new(),
+        }
+    }
 }
 
 /// Editor state the UI reads and writes, apart from the engine.
@@ -276,6 +297,9 @@ pub struct EditorState {
     /// The open world's level entities.
     pub entities: Vec<voxel_api::session::entities::LevelEntity>,
     pub entity_tool: entities::EntityTool,
+    /// Set while playing.
+    pub play: Option<play::PlayUi>,
+    pub play_form: PlayForm,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
@@ -335,13 +359,19 @@ struct EditorApp {
     share_host: Option<share::Host>,
     joined: Option<share::Joined>,
     share_log: Receiver<(bool, String)>,
-    /// Prefab shown as a moving object under the Stamp tool: (name, id).
     /// Prefabs uploaded as object models, by name.
     object_models: std::collections::HashMap<String, ObjModel>,
     /// Prefabs that could not be loaded (until the list reloads).
     object_missing: std::collections::HashSet<String>,
     /// The prefab list was reloaded: models may have changed.
     objects_stale: bool,
+    /// Play mode: a game client (and maybe the server) inside the editor.
+    game: Option<play::Play>,
+    /// World changes of the game client's copy, for the renderer.
+    play_events: Option<Receiver<Event>>,
+    play_source: Option<Arc<dyn ChunkSource>>,
+    /// Editor camera to return to after playing.
+    editor_camera: Option<(WorldPos, f32, f32)>,
     quit: bool,
     exit_code: i32,
 }
@@ -374,6 +404,8 @@ impl EditorApp {
             workshop: workshop::WorkshopUi::default(),
             entities: Vec::new(),
             entity_tool: entities::EntityTool::default(),
+            play: None,
+            play_form: PlayForm::default(),
             materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
@@ -434,6 +466,10 @@ impl EditorApp {
             object_models: Default::default(),
             objects_stale: false,
             object_missing: Default::default(),
+            game: None,
+            play_events: None,
+            play_source: None,
+            editor_camera: None,
             share_host,
             joined,
             share_log,
@@ -603,7 +639,10 @@ impl EditorApp {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 Event::WorldChanged { min, max, seq, .. } => {
-                    if let Some(g) = &mut self.gfx {
+                    // While playing, the screen shows the game's copy.
+                    if let Some(g) = &mut self.gfx
+                        && self.game.is_none()
+                    {
                         let pad = DVec3::splat(0.5);
                         g.eng.invalidate(DVec3::from_array(min) - pad, DVec3::from_array(max) + pad);
                         g.sampler = Sampler::new(self.source.clone(), 0);
@@ -617,7 +656,7 @@ impl EditorApp {
                     // A joiner's copy also reloads when the host compacts or
                     // changes materials (same world name).
                     let other = world != self.st.world.name;
-                    if (other || self.joined.is_some()) && self.gfx.is_some() {
+                    if (other || self.joined.is_some()) && self.gfx.is_some() && self.game.is_none() {
                         self.show_session_world(other);
                     }
                 }
@@ -826,6 +865,29 @@ impl EditorApp {
                     .handle
                     .call(move |s| s.entity_delete(id))
                     .map(|_| format!("deleted entity #{id}")),
+                Action::PlayStart(how) => {
+                    if self.game.is_some() {
+                        continue;
+                    }
+                    let root = PathBuf::from(&self.st.project.root);
+                    match play::Play::start(&how, &self.handle, &root, &author) {
+                        Ok(g) => {
+                            let t = format!("game started: {}", g.title);
+                            self.game = Some(g);
+                            self.st.play = Some(play::PlayUi::default());
+                            if let Some(gfx) = &self.gfx {
+                                let c = &gfx.eng.camera;
+                                self.editor_camera = Some((c.pos, c.yaw, c.pitch));
+                            }
+                            Ok(t)
+                        }
+                        Err(e) => Err(voxel_api::ApiError::precondition(e)),
+                    }
+                }
+                Action::PlayStop => {
+                    self.stop_play();
+                    continue;
+                }
                 Action::WorkshopSave => {
                     self.st.library.dirty = true;
                     self.handle
@@ -928,6 +990,21 @@ impl EditorApp {
                 }
             }
         }
+        if let Some(game) = &self.game {
+            let now = game.now();
+            let names: Vec<String> = game.client.core.view(now).into_iter().filter_map(|e| e.model).collect();
+            let mut found = std::collections::HashMap::new();
+            for n in names {
+                if let Some(m) = self.object_model(&n) {
+                    found.insert(n, (m.id, m.voxel_size, m.height));
+                }
+            }
+            let inst = self.game.as_ref().unwrap().objects(|n| found.get(n).copied());
+            if let Some(g) = &mut self.gfx {
+                g.eng.renderer.objects.set_instances(inst);
+            }
+            return;
+        }
         let mut inst = Vec::new();
         let place = |m: &ObjModel, bottom: DVec3, yaw_deg: f64| voxel_render::ObjectInstance {
             model: m.id,
@@ -971,6 +1048,78 @@ impl EditorApp {
         if let (Some(g), Ok(p)) = (&mut self.gfx, self.handle.call(|s| Ok(s.palette()))) {
             let r = &mut g.eng.renderer;
             r.world.set_materials(&r.ctx.queue, &p);
+        }
+    }
+
+    /// One frame of play mode: the game client, its world on screen, the
+    /// camera at the player's eyes.
+    fn update_play(&mut self, dt: f64) {
+        let Some(game) = &mut self.game else { return };
+        let mut ui = self.st.play.take().unwrap_or_default();
+        let lines = game.update(dt, &mut ui);
+        let lost = game.client.lost();
+        let mut show = None;
+        if !game.shown && game.client.core.ready {
+            game.shown = true;
+            let (tx, rx) = crossbeam_channel::unbounded();
+            game.client.core.session.subscribe(tx);
+            self.play_events = Some(rx);
+            show = game.client.core.session.world_source().ok();
+        }
+        let eye = game.shown.then(|| game.client.core.eye());
+        self.st.play = Some(ui);
+        for (e, t) in lines {
+            self.st.log(e, t);
+        }
+        if let Some((_, source, edits)) = show
+            && let Some(g) = &mut self.gfx
+        {
+            self.play_source = Some(source.clone());
+            g.eng.set_source(source.clone(), edits);
+            g.sampler = Sampler::new(source, 0);
+            let (size, voxels) = play::player_model();
+            if let Err(e) = g
+                .eng
+                .renderer
+                .objects
+                .set_model(&g.eng.renderer.ctx.queue, play::PLAYER_MODEL, size, &voxels)
+            {
+                self.st.log(true, format!("player figure: {e}"));
+            }
+        }
+        if let Some(rx) = &self.play_events
+            && let Some(g) = &mut self.gfx
+        {
+            for ev in rx.try_iter() {
+                if let Event::WorldChanged { min, max, .. } = ev {
+                    let pad = DVec3::splat(0.5);
+                    g.eng.invalidate(DVec3::from_array(min) - pad, DVec3::from_array(max) + pad);
+                    if let Some(src) = &self.play_source {
+                        g.sampler = Sampler::new(src.clone(), 0);
+                    }
+                }
+            }
+        }
+        if let (Some(eye), Some(g)) = (eye, &mut self.gfx) {
+            g.eng.camera.pos = WorldPos::from_metres(eye);
+        }
+        if lost {
+            self.stop_play();
+        }
+    }
+
+    fn stop_play(&mut self) {
+        let Some(mut game) = self.game.take() else { return };
+        game.stop();
+        self.st.play = None;
+        self.play_events = None;
+        self.play_source = None;
+        self.st.log(false, "game stopped");
+        self.show_session_world(false);
+        if let (Some((pos, yaw, pitch)), Some(g)) = (self.editor_camera.take(), &mut self.gfx) {
+            g.eng.camera.pos = pos;
+            g.eng.camera.yaw = yaw;
+            g.eng.camera.pitch = pitch;
         }
     }
 
@@ -1123,6 +1272,7 @@ impl EditorApp {
         g.egui_state.handle_platform_output(&g.window, full.platform_output);
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
+        self.update_play(dt);
         self.update_objects();
         let Some(g) = &mut self.gfx else { return };
         let eng = &mut g.eng;

@@ -38,6 +38,8 @@ pub struct ClientSlot {
     models: HashSet<String>,
     /// Text a script shows on this player's screen.
     pub hud: Option<String>,
+    /// Entities this client knows, with their signature.
+    known: std::collections::HashMap<u32, String>,
 }
 
 /// Things the server did, for its console and for tests.
@@ -205,6 +207,7 @@ impl ServerCore {
                 seq: 0,
                 models: HashSet::new(),
                 hud: None,
+                known: Default::default(),
             },
         );
         self.out.push(msg(
@@ -411,15 +414,30 @@ impl ServerCore {
                 blob: b.to_vec(),
             });
         }
-        let slot = self.clients.get(&id).ok_or("gone")?;
+        // Entity updates go out at half the tick rate; clients interpolate.
+        if !self.sim.tick.is_multiple_of(crate::STATE_EVERY) {
+            return Ok(());
+        }
+        let slot = self.clients.get_mut(&id).ok_or("gone")?;
         let me = self.sim.entities.get(&slot.entity).map(|e| e.pos()).unwrap_or_default();
-        let entities = self
-            .sim
-            .entities
-            .values()
-            .filter(|e| e.id == slot.entity || e.pos().distance(me) <= AREA_RADIUS)
-            .map(EntityView::of)
-            .collect();
+        let mut entities = Vec::new();
+        let mut moves = Vec::new();
+        let mut seen = std::collections::HashMap::new();
+        for e in self.sim.entities.values() {
+            if e.id != slot.entity && e.pos().distance(me) > AREA_RADIUS {
+                continue;
+            }
+            let v = EntityView::of(e).rounded();
+            let sig = v.signature();
+            if slot.known.get(&v.id) == Some(&sig) {
+                moves.push(v.moved());
+            } else {
+                entities.push(v.clone());
+            }
+            seen.insert(v.id, sig);
+        }
+        slot.known = seen;
+        let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
             None => (0, None),
@@ -429,6 +447,7 @@ impl ServerCore {
             ack,
             you,
             entities,
+            moves,
             hud: slot.hud.clone(),
         };
         self.out.push(msg(id, ServerMsg::State(state)));

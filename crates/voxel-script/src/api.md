@@ -1,0 +1,120 @@
+# Game scripts (Luau)
+
+Scripts make a level into a game: score points, open doors, count laps,
+spawn things, show text on players' screens. They are files in the
+project's `scripts/` folder, named `scripts/<name>.luau`, written in
+[Luau](https://luau.org) (Lua with optional types). The game server runs
+them; players never get the scripts.
+
+Every script file runs once when the game starts. A script can:
+
+- register handlers with `game.on(...)`, `game.after(...)`, `game.every(...)`;
+- `return` a table of methods: that makes it a **behaviour** that entities
+  use by naming the script in their `script` field. Each such entity gets
+  its own `self` table (`self.id`, `self.name`, `self.kind`, plus anything
+  you store on it) and these methods are called when they apply:
+  `init(self)`, `tick(self, dt)`, `enter(self, who)` and `exit(self, who)`
+  (trigger entities: a character walked in or out), `removed(self)`.
+
+```lua
+-- scripts/coin.luau: put on trigger entities with kind "trigger"
+local Coin = {}
+
+function Coin.enter(self, who)
+    local points = (game.prop(who, "points") or 0) + (game.prop(self.id, "value") or 1)
+    game.set_prop(who, "points", points)
+    game.hud(who, "Coins: " .. points)
+    game.remove(self.id)
+end
+
+return Coin
+```
+
+```lua
+-- scripts/main.luau: a script with no entity
+game.on("join", function(player, name)
+    game.broadcast(name .. " joined")
+    game.hud(player, "Find the coins!")
+end)
+
+game.every(60, function()
+    game.broadcast("Another minute has passed")
+end)
+```
+
+## Rules
+
+- Scripts are **deterministic**: there is no wall clock and no `os`
+  library. Use `game.time()` (seconds of game time) and `game.random()`
+  (`math.random` is the same generator). The same inputs give the same
+  game on every machine, which multiplayer needs.
+- Positions are tables `{x = 1, y = 2, z = 3}`; functions also accept
+  `{1, 2, 3}` and Luau vectors. Metres; y is up.
+- Entities, including players, are numbers (their id). Players are
+  entities of kind `"player"`.
+- Each script has its own globals. Share code with `require("name")`,
+  which returns what `scripts/name.luau` returned.
+- Limits: 50 ms of script time per game tick in total and 64 MB of
+  memory. An endless loop stops with an error instead of freezing the
+  game. Errors name the script and line and do not stop other scripts.
+- Saving a script while the game runs reloads all scripts (players and
+  entities stay; script state starts fresh and `join` runs again for
+  everyone already playing).
+
+## Events: `game.on(event, fn)`
+
+| event | arguments | when |
+|---|---|---|
+| `"join"` | player, name | a player joined (also for players already in the game when scripts load) |
+| `"leave"` | player, name | a player left |
+| `"enter"` | trigger, who, trigger_name | a character walked into a trigger box |
+| `"exit"` | trigger, who, trigger_name | a character left a trigger box |
+| `"tick"` | dt | every game tick (30 per second; dt = 1/30) |
+
+## Functions
+
+### Time and chance
+- `game.time()`: seconds of game time since the game started.
+- `game.tick()`: the tick number.
+- `game.after(seconds, fn)`: call `fn()` once later; returns a timer id.
+- `game.every(seconds, fn)`: call `fn()` repeatedly; returns a timer id.
+- `game.cancel(id)`: stop a timer.
+- `game.random()`: a number in [0, 1); `game.random(n)`: an integer 1..n;
+  `game.random(a, b)`: an integer a..b.
+
+### Messages
+- `game.log(...)` (and `print(...)`): a line in the server console.
+- `game.broadcast(text)`: a message to everyone.
+- `game.tell(player, text)`: a message to one player.
+- `game.hud(player, text)`: text shown on that player's screen
+  (`nil` clears it).
+
+### Entities
+- `game.players()`: list of player entity ids.
+- `game.entity(id)`: a table `{id, kind, name, pos, yaw, model, size,
+  script, is_player, props}` or `nil` if it is gone.
+- `game.find(name)`: the id of the entity with that name, or `nil`.
+- `game.entities(kind)`: ids of all entities of a kind (all if `nil`).
+- `game.near(pos, radius, kind)`: ids within `radius` metres, nearest
+  first (`kind` optional).
+- `game.spawn{kind = "coin", name = "", pos = {...}, yaw = 0, model =
+  "prefab name", size = {x, y, z}, script = "coin", props = {...}}`: make
+  an entity; returns its id. `kind` and `pos` are required; "player" is
+  not allowed. `model` must be a saved prefab.
+- `game.remove(id)`: remove an entity (not players).
+- `game.move(id, pos, yaw)`: move or teleport an entity (players too;
+  `yaw` optional, degrees).
+- `game.prop(id, key)`: read a custom property.
+- `game.set_prop(id, key, value)`: store a custom property (numbers,
+  strings, booleans, tables).
+
+### Voxels
+- `game.voxel(pos)`: the material name at a point, or `nil` for air.
+- `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
+- `game.raycast(from, dir, max)`: `{point, normal, distance, material}`
+  of the first solid voxel along a ray, or `nil`.
+- `game.dig(pos, radius)`: remove a ball of voxels.
+- `game.fill(pos, radius, material)`: fill a ball with a material.
+- `game.box(min, max, material)`: fill a box; `material = nil` empties it.
+
+Voxel changes made by scripts are sent to every player like any edit.

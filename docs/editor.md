@@ -135,3 +135,47 @@ prints how much each count adds to the frame time. The target is
 **GO** when 256 objects add at most 15% GPU time and 1 ms CPU time.
 Results are saved to `bench-results/objects-<time>.json`; add
 `--image objects.png` to also save a picture.
+
+## Entities: spawn points, triggers and props
+
+Press **N** (or pick the Entity tool) to place things that are not
+voxels: **spawn** points where players appear, **trigger** boxes that
+notice players walking in, and **props** that show a saved prefab as a
+moving object. Click in the world to place, click a gizmo to select
+it, press **Move** and click where it should go, and edit name, model and size in the side panel. Entities are saved in
+`worlds/<world>/entities.toml`, sync to people building together, and
+agents can drive them with the MCP tools `entity_list`, `entity_place`,
+`entity_update` and `entity_delete`.
+
+![Play mode with 16 bots](images/editor-play-bots.png)
+
+## Playing and multiplayer
+
+Open the **Play** menu:
+
+- **Play here** runs the game on your computer. You walk with WASD,
+  Space jumps, Shift runs, the mouse looks around. Click to dig, Shift+
+  click to build. **Esc** stops and puts your camera back. Play runs on
+  a copy, so the level you are editing never changes.
+- **Host** does the same and lets friends join on the given port. The
+  menu shows the key they need.
+- **Join** connects to someone else's game with its address and key.
+
+For a game server without the editor:
+
+    cargo run --release -p voxel-app -- serve <project> --world arena --port 7800
+
+It copies the project to `<project>/.voxel/serve/server` and prints the
+key. To load-test it with fake players that walk around randomly:
+
+    cargo run --release -p voxel-app -- bots 127.0.0.1:7800 --key <key> --count 32 --seconds 60
+
+The server runs the game 30 times a second and sends each player only
+what is near them (160 m), 15 times a second. Your own player moves at
+once on your screen and is corrected if the server disagrees. With 32
+bots each player used about 24 KB/s.
+
+Limits for now: games run over plain TCP and are meant for your own
+network; traffic is not encrypted, and the key only keeps out
+accidental connections. Voxel edits are sent to every player, not just
+those nearby. Digging shows after a round trip to the server.
