@@ -42,6 +42,20 @@ fn srgb(c: u32) -> [f32; 3] {
     [f(c >> 16 & 255), f(c >> 8 & 255), f(c & 255)]
 }
 
+/// Slots in the GPU material table: built-in ids sit below
+/// `PROJECT_BASE`, a game's own materials from there up.
+pub const TABLE_SIZE: usize = 4096;
+/// First id for a project's own materials.
+pub const PROJECT_BASE: u16 = 256;
+
+/// sRGB `0xrrggbb` to the GPU's linear colour.
+pub fn from_srgb(rgb: u32, roughness: u8, emission: u8) -> MaterialGpu {
+    MaterialGpu {
+        albedo: srgb(rgb),
+        packed: roughness as u32 | (emission as u32) << 8,
+    }
+}
+
 pub fn table() -> Vec<MaterialGpu> {
     use id::*;
     let mut t = vec![

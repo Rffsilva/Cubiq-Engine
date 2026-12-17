@@ -55,7 +55,7 @@ pub struct ColourMapping {
     pub material: String,
 }
 
-fn info(name: &str, p: &Prefab) -> PrefabInfo {
+fn info(name: &str, p: &Prefab, mats: &materials::Materials) -> PrefabInfo {
     PrefabInfo {
         name: name.into(),
         size: p.size,
@@ -65,7 +65,7 @@ fn info(name: &str, p: &Prefab) -> PrefabInfo {
             .materials
             .iter()
             .map(|&(m, n)| MaterialShare {
-                name: materials::name_of(m).unwrap_or("unknown").into(),
+                name: mats.label(m),
                 voxels: n,
             })
             .collect(),
@@ -100,7 +100,7 @@ impl Session {
         let (hash, model) = self.models.put(model)?;
         let p = Prefab::describe(&model, hash, description, source);
         self.models.prefab_save(name, &p)?;
-        Ok(info(name, &p))
+        Ok(info(name, &p, self.materials()))
     }
 
     /// Copy the voxels in a box of the open world (edits included) into a
@@ -171,7 +171,16 @@ impl Session {
     }
 
     /// Import a MagicaVoxel `.vox` file from inside the projects folder.
-    pub fn prefab_import_vox(&mut self, name: &str, path: &str, description: &str, overwrite: bool) -> ApiResult<ImportReport> {
+    /// With `exact_colours`, every colour becomes a project material of
+    /// exactly that colour; otherwise colours snap to built-in materials.
+    pub fn prefab_import_vox(
+        &mut self,
+        name: &str,
+        path: &str,
+        description: &str,
+        overwrite: bool,
+        exact_colours: bool,
+    ) -> ApiResult<ImportReport> {
         self.writable_check()?;
         voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
         check_description(description)?;
@@ -199,19 +208,55 @@ impl Session {
         }
         let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
         let vox = models::parse_vox(&bytes).map_err(|e| ApiError::invalid("path", e))?;
-        let palette: Vec<(u16, [u8; 3])> = materials::list()
+        let mut notes = Vec::new();
+        if exact_colours {
+            // One project material per colour, reused across imports.
+            let mut used: Vec<u32> = vox
+                .voxels
+                .iter()
+                .map(|v| v[3])
+                .filter(|&c| c != 0)
+                .map(|c| {
+                    let p = vox.palette[c as usize];
+                    (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+                })
+                .collect();
+            used.sort_unstable();
+            used.dedup();
+            let mut mats = self.materials().clone();
+            let mut created = 0;
+            let base: String = name.chars().take(56).collect();
+            let mut k = 0;
+            for rgb in &used {
+                if mats.by_color(*rgb).is_none() {
+                    // A fresh name: never recolour another import's material.
+                    while mats.name_of_str(&format!("{base}_{k}")) {
+                        k += 1;
+                    }
+                    let mname = format!("{base}_{k}");
+                    mats.define(&mname, &format!("#{rgb:06x}"), 0.85, 0.0, &format!("colour from {path}"))?;
+                    created += 1;
+                }
+            }
+            if created > 0 {
+                self.commit_materials(mats)?;
+                notes.push(format!("created {created} project materials for the file's colours (named {name}_N); rename or recolour them with material_define"));
+            }
+        }
+        let palette: Vec<(u16, [u8; 3])> = self
+            .materials()
+            .list()
             .into_iter()
-            .filter(|m| !m.emissive)
+            .filter(|m| !m.emissive && (m.project || !exact_colours))
             .filter_map(|m| {
                 let c = u32::from_str_radix(m.color.trim_start_matches('#'), 16).ok()?;
                 Some((m.id, [(c >> 16) as u8, (c >> 8) as u8, c as u8]))
             })
             .collect();
         let (model, used) = models::vox_to_model(&vox, &palette).map_err(|e| ApiError::invalid("path", e))?;
-        let mut notes = vec![
-            "colours were matched to the nearest built-in material; project materials will keep exact colours in a later version"
-                .to_string(),
-        ];
+        if !exact_colours {
+            notes.push("colours were matched to the nearest built-in material".to_string());
+        }
         if vox.models > 1 {
             notes.push(format!("the file has {} models; only the first was imported", vox.models));
         }
@@ -223,7 +268,7 @@ impl Session {
                 .into_iter()
                 .map(|(c, m)| ColourMapping {
                     colour: format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]),
-                    material: materials::name_of(m).unwrap_or("unknown").into(),
+                    material: self.materials().label(m),
                 })
                 .collect(),
             notes,
@@ -235,7 +280,7 @@ impl Session {
         let mut out = Vec::new();
         for n in self.models.prefab_names()? {
             match self.models.prefab(&n) {
-                Ok(p) => out.push(info(&n, &p)),
+                Ok(p) => out.push(info(&n, &p, self.materials())),
                 Err(e) => log::warn!("prefab {n}: {e}"),
             }
         }
@@ -243,7 +288,7 @@ impl Session {
     }
 
     pub fn prefab_info(&self, name: &str) -> ApiResult<PrefabInfo> {
-        Ok(info(name, &self.models.prefab(name)?))
+        Ok(info(name, &self.models.prefab(name)?, self.materials()))
     }
 
     pub fn prefab_delete(&mut self, name: &str) -> ApiResult<()> {

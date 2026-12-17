@@ -202,6 +202,9 @@ pub struct WorldRef {
     pub name: String,
     pub source: Arc<dyn ChunkSource>,
     pub edits: Arc<EditList>,
+    /// Material table (built-ins plus the project's), indexed by id. A new
+    /// Arc means the materials changed: upload it before drawing.
+    pub palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
 }
 
 /// An RGBA8 image, rows top to bottom.

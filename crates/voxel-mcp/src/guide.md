@@ -38,6 +38,18 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
 
+## Materials and colours
+
+- `material_list` shows the built-in materials (grass, dirt, rock, bark,
+  ...) and the project's own.
+- `material_define` makes a project material with an exact colour:
+  `{"name": "lava", "color": "#ff5a1f", "emission": 0.8}`. Use the name in
+  any op. Defining an existing name changes it, and every voxel using it
+  recolours in every world of the project: handy for team colours or
+  trying a palette.
+- Give materials meaningful names (`roof_tile`, `team_red`), not colours,
+  so a later recolour still reads right.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then
@@ -45,7 +57,10 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   surface (use `ground_height`) so the ground under it is not copied.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
   project (for example `assets/import/`). One .vox voxel is one 6.25 cm
-  engine voxel, so a 32-voxel-tall .vox model is 2 m tall.
+  engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
+  become exact project materials named after the prefab (`tree_0`,
+  `tree_1`, ...), reused when a colour already exists; pass
+  `exact_colours: false` to snap to the nearest built-in instead.
 - `prefab_preview` shows a prefab from four sides without touching a world.
 - Place copies with the `edit` tool's `stamp` op:
   `{"op": "stamp", "prefab": "house", "at": [x, ground_y, z], "rotation": 90}`.

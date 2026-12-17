@@ -91,7 +91,10 @@ impl VoxelServer {
             error: None,
         };
         let n2 = name.clone();
-        let spec = match self.session_call(move |s| checks::test_load(&s.project_root()?, &n2)).await {
+        let spec = match self
+            .session_call(move |s| checks::test_load(&s.project_root()?, &n2, s.materials()))
+            .await
+        {
             Ok(s) => s,
             Err(e) => {
                 out.error = Some(e);
@@ -200,7 +203,7 @@ impl VoxelServer {
                     return Err(ApiError::new(voxel_api::ErrorCode::ReadOnly, "the project is open read-only"));
                 }
                 let root = s.project_root()?;
-                let p = checks::test_save(&root, &a.name, &a.spec)?;
+                let p = checks::test_save(&root, &a.name, &a.spec, s.materials())?;
                 Ok(TestSaved {
                     path: p.strip_prefix(&root).unwrap_or(&p).display().to_string(),
                     test: TestSummary {
@@ -223,7 +226,7 @@ impl VoxelServer {
     async fn test_list(&self) -> Result<Json<TestList>, ToolError> {
         self.session_call(|s| {
             Ok(TestList {
-                tests: checks::test_list(&s.project_root()?)?,
+                tests: checks::test_list(&s.project_root()?, s.materials())?,
             })
         })
         .await
@@ -257,7 +260,10 @@ impl VoxelServer {
             let (names, before): (Vec<String>, Option<String>) = {
                 let want = a.names.clone();
                 self.session_call(move |s| {
-                    let all: Vec<String> = checks::test_list(&s.project_root()?)?.into_iter().map(|t| t.name).collect();
+                    let all: Vec<String> = checks::test_list(&s.project_root()?, s.materials())?
+                        .into_iter()
+                        .map(|t| t.name)
+                        .collect();
                     let names = match want {
                         Some(n) if n.is_empty() => return Err(ApiError::invalid("names", "give at least one name, or omit it")),
                         Some(n) => n,

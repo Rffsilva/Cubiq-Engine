@@ -52,6 +52,10 @@ pub struct ImportArgs {
     pub description: String,
     #[serde(default)]
     pub overwrite: bool,
+    /// true (default): every colour becomes an exact project material.
+    /// false: colours snap to the nearest built-in material.
+    #[serde(default = "yes")]
+    pub exact_colours: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -105,7 +109,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Import a MagicaVoxel .vox file as a prefab (first model in the file; z-up is converted to y-up; one .vox voxel becomes one 6.25 cm engine voxel). Colours become the nearest built-in materials; the result lists the mapping."
+        description = "Import a MagicaVoxel .vox file as a prefab (first model in the file; z-up is converted to y-up; one .vox voxel becomes one 6.25 cm engine voxel). By default each colour becomes an exact project material (named after the prefab, reused when the colour already exists); with exact_colours=false colours snap to the nearest built-in material. The result lists the mapping."
     )]
     async fn prefab_import_vox(
         &self,
@@ -113,7 +117,7 @@ impl VoxelServer {
         Parameters(a): Parameters<ImportArgs>,
     ) -> Result<Json<ImportReport>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            s.prefab_import_vox(&a.name, &a.path, &a.description, a.overwrite)
+            s.prefab_import_vox(&a.name, &a.path, &a.description, a.overwrite, a.exact_colours)
         })
         .await
     }
@@ -159,7 +163,7 @@ impl VoxelServer {
         let go = async {
             let (tw, th) = (size("tile_width", a.tile_width)?, size("tile_height", a.tile_height)?);
             let name = a.name.clone();
-            let model = self.session_call(move |s| s.prefab_model(&name)).await?;
+            let (model, palette) = self.session_call(move |s| Ok((s.prefab_model(&name)?, s.palette()))).await?;
             let sz = model.size();
             // Bottom centre at the origin, on a grass plane at y = 0.
             let at = Placement {
@@ -183,6 +187,7 @@ impl VoxelServer {
                 name: format!("prefab preview {}", a.name),
                 source: ground.source(1, edits.clone()),
                 edits,
+                palette,
             };
             let ext = sz.as_dvec3() * VOXEL;
             let centre = DVec3::new(0.0, ext.y * 0.5, 0.0);
