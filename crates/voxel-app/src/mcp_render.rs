@@ -101,7 +101,12 @@ impl GpuRenderer {
                 };
                 for msg in rx {
                     match msg {
-                        Msg::Render { world, views, cancel, reply } => {
+                        Msg::Render {
+                            world,
+                            views,
+                            cancel,
+                            reply,
+                        } => {
                             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.render(&world, &views, &cancel)))
                                 .unwrap_or_else(|_| {
                                     // Drop the engine: the next request starts clean.
@@ -150,7 +155,8 @@ impl WorldRenderer for GpuRenderer {
                 reply,
             })
             .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread has stopped"))?;
-        rx.recv().map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
+        rx.recv()
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
     }
 
     fn profile(&self, world: &WorldRef, req: &ProfileRequest, cancel: &Cancel) -> ApiResult<Profile> {
@@ -163,7 +169,8 @@ impl WorldRenderer for GpuRenderer {
                 reply,
             })
             .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread has stopped"))?;
-        rx.recv().map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
+        rx.recv()
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
     }
 
     fn on_event(&self, event: &Event) {

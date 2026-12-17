@@ -256,3 +256,31 @@ async fn checks_and_saved_tests_over_mcp() {
     ok(&c, "test_delete", json!({"name": "pic"})).await;
     c.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn camera_bookmarks_round_trip() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(&c, "world_create", json!({"name": "a", "generator": "flat"})).await;
+    let cam = json!({"position": [10, 5, 0], "look_at": [0, 0, 0]});
+    ok(&c, "camera_bookmark_save", json!({"name": "front", "camera": cam})).await;
+    ok(
+        &c,
+        "camera_bookmark_save",
+        json!({"name": "front", "camera": {"position": [1, 2, 3], "yaw": 90, "pitch": 0}}),
+    )
+    .await;
+    let l = ok(&c, "camera_bookmark_list", json!({})).await;
+    let b = l["bookmarks"].as_array().unwrap();
+    assert_eq!(b.len(), 1, "{l}");
+    assert_eq!(b[0]["camera"]["position"], json!([1.0, 2.0, 3.0]));
+    assert_eq!(b[0]["camera"]["yaw"], 90.0);
+    // Bookmarks belong to their world.
+    ok(&c, "world_create", json!({"name": "b", "generator": "flat"})).await;
+    ok(&c, "world_open", json!({"name": "b"})).await;
+    assert_eq!(ok(&c, "camera_bookmark_list", json!({})).await["bookmarks"], json!([]));
+    let e = call(&c, "camera_bookmark_save", json!({"name": "Bad Name", "camera": cam})).await;
+    assert_eq!(e.is_error, Some(true));
+    c.cancel().await.unwrap();
+}

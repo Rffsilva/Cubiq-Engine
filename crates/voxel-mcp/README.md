@@ -1,0 +1,49 @@
+# voxel-mcp: drive the engine from Claude
+
+An MCP server that lets Claude (or any MCP client) create game projects,
+build worlds, look at them and test them. It is a thin layer over
+`voxel-api`: every tool is a typed command with an undo journal, limits
+and readable errors.
+
+## Set up on your Mac
+
+```sh
+cargo build --release -p voxel-app
+claude mcp add voxel -- "$PWD/target/release/voxel" mcp
+```
+
+For Claude Desktop, add to `claude_desktop_config.json`:
+
+```json
+{ "mcpServers": { "voxel": { "command": "/path/to/target/release/voxel", "args": ["mcp"] } } }
+```
+
+Projects go in `~/VoxelGames` unless you pass `--projects-root <folder>`.
+Useful flags: `--open <project>` opens a project at start, `--author <name>`
+names this server's edits in the journal (undo is per author),
+`--preset m1|m4`, `--no-render` to serve without the GPU renderer.
+
+## What Claude can do with it
+
+- Projects and worlds: create, open, validate; generators `flat`, `empty`,
+  `terrain`, `forest`, `city`, `lattice`.
+- Building: `edit` batches of fill, carve, paint and replace with boxes,
+  spheres, cylinders and capsules; undo, redo, checkpoints, revert.
+- Looking: `voxel_get`, `raycast`, `ground_height`, `region_stats`.
+- Seeing: `render_view` (with labelled markers), `render_views` (turntable
+  contact sheet), `render_map` (top-down with grid), `pixel_pick`,
+  `image_compare`, camera bookmarks, and the editor's viewport when the
+  editor is connected.
+- Testing: `world_check`, saved tests with `test_save` / `test_run`,
+  `golden_check` image regression, `perf_probe` frame budgets with
+  baselines.
+
+The server's own guide for agents is the resource `voxel://guide`
+(`src/guide.md`).
+
+## Tests
+
+```sh
+cargo test -p voxel-api -p voxel-mcp
+WGPU_BACKEND=vulkan cargo test -p voxel-app --test mcp_render -- --ignored   # needs a GPU
+```

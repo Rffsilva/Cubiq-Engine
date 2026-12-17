@@ -977,6 +977,52 @@ impl Session {
 }
 
 impl Session {
+    /// Save (or replace) a named camera for the open world in the
+    /// project's cameras.toml, shared with the editor.
+    pub fn bookmark_save(&mut self, name: &str, pose: &crate::render::CameraPose) -> ApiResult<()> {
+        voxel_project::validate_name("bookmark", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let world = self.world()?.name.clone();
+        let p = self.writable_project()?;
+        let mut c = p.read_cameras()?;
+        c.bookmarks.retain(|b| !(b.name == name && b.world == world));
+        c.bookmarks.push(voxel_project::Bookmark {
+            name: name.into(),
+            world,
+            position: pose.position,
+            yaw: pose.yaw_deg,
+            pitch: pose.pitch_deg,
+            fov: pose.fov_deg,
+        });
+        c.bookmarks.sort_by(|a, b| (&a.world, &a.name).cmp(&(&b.world, &b.name)));
+        p.write_cameras(&c)?;
+        Ok(())
+    }
+
+    /// Cameras saved for the open world.
+    pub fn bookmark_list(&self) -> ApiResult<Vec<(String, crate::render::CameraPose)>> {
+        let world = self.world()?.name.clone();
+        Ok(self
+            .project()?
+            .read_cameras()?
+            .bookmarks
+            .into_iter()
+            .filter(|b| b.world == world)
+            .map(|b| {
+                (
+                    b.name,
+                    crate::render::CameraPose {
+                        position: b.position,
+                        yaw_deg: b.yaw,
+                        pitch_deg: b.pitch,
+                        fov_deg: b.fov,
+                    },
+                )
+            })
+            .collect())
+    }
+}
+
+impl Session {
     /// After a panic: reload the open world from disk so memory matches
     /// the journal again.
     pub fn recover(&mut self) {

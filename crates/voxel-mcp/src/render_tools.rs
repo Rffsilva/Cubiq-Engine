@@ -254,6 +254,45 @@ struct GoldenMeta {
     view: DebugView,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BookmarkSaveArgs {
+    /// Bookmark name (a-z, 0-9, '-', '_').
+    pub name: String,
+    pub camera: CameraSpec,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BookmarkEntry {
+    pub name: String,
+    pub camera: CameraSpec,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BookmarkList {
+    pub world: String,
+    pub bookmarks: Vec<BookmarkEntry>,
+}
+
+fn bookmark_list(s: &mut voxel_api::Session) -> ApiResult<BookmarkList> {
+    Ok(BookmarkList {
+        world: s.world_name()?,
+        bookmarks: s
+            .bookmark_list()?
+            .into_iter()
+            .map(|(name, p)| BookmarkEntry {
+                name,
+                camera: CameraSpec {
+                    position: p.position,
+                    look_at: None,
+                    yaw: Some(p.yaw_deg),
+                    pitch: Some(p.pitch_deg),
+                    fov: Some(p.fov_deg),
+                },
+            })
+            .collect(),
+    })
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct CameraState {
     pub camera: CameraPose,
@@ -722,6 +761,28 @@ impl VoxelServer {
             .map_err(|e| ToolError(ApiError::internal(e.to_string())))?
             .map_err(ToolError)?;
         Ok(rmcp::Json(CameraState { camera }))
+    }
+
+    #[tool(
+        description = "Save a named camera for the open world (in the project's cameras.toml, shared with the editor), replacing one of the same name. Use for views you check often: the level entrance, a building's front."
+    )]
+    async fn camera_bookmark_save(&self, Parameters(a): Parameters<BookmarkSaveArgs>) -> Result<rmcp::Json<BookmarkList>, ToolError> {
+        self.session_call(move |s| {
+            let pose = a.camera.resolve("camera")?;
+            s.bookmark_save(&a.name, &pose)?;
+            bookmark_list(s)
+        })
+        .await
+        .map(rmcp::Json)
+        .map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Saved cameras for the open world. Each `camera` can be passed as is to render_view, golden_check, perf_probe or viewport_camera_set.",
+        annotations(read_only_hint = true)
+    )]
+    async fn camera_bookmark_list(&self) -> Result<rmcp::Json<BookmarkList>, ToolError> {
+        self.session_call(bookmark_list).await.map(rmcp::Json).map_err(ToolError)
     }
 
     #[tool(
