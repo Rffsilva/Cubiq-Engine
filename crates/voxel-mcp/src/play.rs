@@ -171,6 +171,14 @@ pub enum Expect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by_tick: Option<u64>,
     },
+    /// A bot's client was told to show this effect (any bot when omitted).
+    Effect {
+        effect: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
+    },
     /// A script is playing this clip on an entity (by name) or a bot.
     Playing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,6 +245,17 @@ pub struct SoundLine {
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EffectLine {
+    pub tick: u64,
+    /// The bot whose client was told to show it.
+    pub seen_by: String,
+    pub name: String,
+    pub pos: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct StepReport {
     pub tick: u64,
     pub ticks_run: u64,
@@ -253,6 +272,8 @@ pub struct StepReport {
     /// Sounds bots' clients were told to play during this step (a bot's
     /// own actions play locally and are not sent back to it).
     pub sounds: Vec<SoundLine>,
+    /// Effects (particles) bots' clients were told to show.
+    pub effects: Vec<EffectLine>,
     /// Server and script log lines during this step; errors start "ERROR".
     pub log: Vec<String>,
     /// Milliseconds of real time the step took.
@@ -347,6 +368,7 @@ pub struct PlaySession {
     events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
     messages: Vec<MessageLine>,
     sounds: Vec<SoundLine>,
+    effects: Vec<EffectLine>,
     log: Vec<String>,
     errors: usize,
     now: f64,
@@ -414,6 +436,7 @@ impl PlaySession {
             events,
             messages: Vec::new(),
             sounds: Vec::new(),
+            effects: Vec::new(),
             log: Vec::new(),
             errors: 0,
             now: 0.0,
@@ -538,6 +561,25 @@ impl PlaySession {
         if n > KEEP_LOG {
             self.sounds.drain(..n - KEEP_LOG);
         }
+        for b in self.bots.iter_mut() {
+            for c in b.client.effects.drain(..) {
+                self.effects.push(EffectLine {
+                    tick,
+                    seen_by: b.name.clone(),
+                    name: c.name,
+                    pos: c.pos,
+                    material: c.material,
+                });
+            }
+        }
+        let n = self.effects.len();
+        if n > KEEP_LOG {
+            self.effects.drain(..n - KEEP_LOG);
+        }
+    }
+
+    pub fn effects_since(&self, tick: u64) -> Vec<EffectLine> {
+        self.effects.iter().filter(|x| x.tick >= tick).cloned().collect()
     }
 
     pub fn sounds_since(&self, tick: u64) -> Vec<SoundLine> {
@@ -613,6 +655,7 @@ impl PlaySession {
         let first_event = self.events.lock().unwrap().len();
         let first_message = self.messages.len();
         let first_sound = self.sounds.len();
+        let first_effect = self.effects.len();
         let mut log = Vec::new();
         let mut stopped = None;
         let mut ran = 0;
@@ -647,6 +690,7 @@ impl PlaySession {
             events,
             messages: self.messages[first_message.min(self.messages.len())..].to_vec(),
             sounds: self.sounds[first_sound.min(self.sounds.len())..].to_vec(),
+            effects: self.effects[first_effect.min(self.effects.len())..].to_vec(),
             log,
             real_ms: t0.elapsed().as_secs_f64() * 1000.0,
         })
@@ -963,6 +1007,31 @@ impl PlaySession {
                             false,
                             format!(
                                 "not heard; sounds heard: {}",
+                                if names.is_empty() { "none".into() } else { names.join(", ") }
+                            ),
+                        )
+                    }
+                }
+            }
+            Expect::Effect { effect, bot: who, by_tick } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .effects
+                    .iter()
+                    .find(|x| &x.name == effect && who.as_ref().is_none_or(|w| &x.seen_by == w));
+                match (hit, by_tick) {
+                    (Some(x), Some(t)) if x.tick > *t => (false, format!("shown at tick {}, after tick {t}", x.tick)),
+                    (Some(x), _) => (true, format!("{} saw it at tick {}", x.seen_by, x.tick)),
+                    (None, _) => {
+                        let mut names: Vec<&str> = self.effects.iter().map(|x| x.name.as_str()).collect();
+                        names.sort();
+                        names.dedup();
+                        (
+                            false,
+                            format!(
+                                "not shown; effects shown: {}",
                                 if names.is_empty() { "none".into() } else { names.join(", ") }
                             ),
                         )
