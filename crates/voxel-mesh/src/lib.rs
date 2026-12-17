@@ -74,7 +74,7 @@ fn to_rgba8(img: &gltf::image::Data) -> Option<Texture> {
     match img.format {
         R8G8B8A8 => rgba.extend_from_slice(&img.pixels),
         R8G8B8 => {
-            for p in img.pixels.chunks_exact(3) {
+            for p in img.pixels.as_chunks::<3>().0 {
                 rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
             }
         }
@@ -84,7 +84,7 @@ fn to_rgba8(img: &gltf::image::Data) -> Option<Texture> {
             }
         }
         R8G8 => {
-            for p in img.pixels.chunks_exact(2) {
+            for p in img.pixels.as_chunks::<2>().0 {
                 rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]]);
             }
         }
@@ -152,7 +152,7 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
                 Some(i) => i.into_u32().collect(),
                 None => (0..pos.len() as u32).collect(),
             };
-            for t in idx.chunks_exact(3) {
+            for t in idx.as_chunks::<3>().0 {
                 let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
                 if a >= pos.len() || b >= pos.len() || c >= pos.len() {
                     continue;
@@ -212,7 +212,7 @@ pub fn load_obj(path: &Path) -> Result<Mesh, String> {
                 Vec4::ONE
             }
         };
-        for t in me.indices.chunks_exact(3) {
+        for t in me.indices.as_chunks::<3>().0 {
             mesh.triangles.push(Triangle {
                 p: [p(t[0]), p(t[1]), p(t[2])],
                 color: [vc(t[0]) * kd, vc(t[1]) * kd, vc(t[2]) * kd],
