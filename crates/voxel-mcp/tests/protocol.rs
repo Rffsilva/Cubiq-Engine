@@ -386,7 +386,13 @@ async fn playtest_with_bots() {
     ok(
         &c,
         "script_write",
-        json!({"name": "main", "source": "game.on(\"enter\", function(t, who, name)\n  if name == \"goal\" then game.hud(who, \"you win\"); game.set_prop(who, \"score\", 1); game.play(who, \"jump\"); game.sound(\"coin\", {x = 8, y = 1, z = 0}, 1); game.effect(\"sparks\", {x = 8, y = 1, z = 0}) end\nend)\n"}),
+        json!({"name": "main", "source": "game.on(\"enter\", function(t, who, name)\n  if name == \"goal\" then game.hud(who, \"you win\"); game.set_prop(who, \"score\", 1); game.play(who, \"jump\"); game.sound(\"coin\", {x = 8, y = 1, z = 0}, 1); game.effect(\"sparks\", {x = 8, y = 1, z = 0}); game.cutscene(who, \"win\") end\nend)\n"}),
+    )
+    .await;
+    ok(
+        &c,
+        "cutscene_save",
+        json!({"name": "win", "cutscene": {"keys": [{"t": 0, "pos": [0, 5, -5], "look_at": [8, 1, 0]}, {"t": 2, "pos": [8, 3, -4], "look_at": [8, 1, 0]}]}}),
     )
     .await;
     let r = call(&c, "play_step", json!({"ticks": 10})).await;
@@ -427,6 +433,7 @@ async fn playtest_with_bots() {
             {"expect": "playing", "bot": "ana", "clip": "jump"},
             {"expect": "heard", "sound": "coin", "bot": "ben"},
             {"expect": "effect", "effect": "sparks"},
+            {"expect": "cutscene", "cutscene": "win", "bot": "ana"},
             {"expect": "above", "bot": "ben", "y": -1},
             {"expect": "on_ground", "bot": "ben"},
             {"expect": "in_sync"},

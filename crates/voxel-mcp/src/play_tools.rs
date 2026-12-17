@@ -13,8 +13,8 @@ use voxel_api::render::{CameraPose, DebugView, ViewRequest};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
 use crate::play::{
-    EffectLine, EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, SoundLine, StepReport, StepSpec,
-    play_test_names, play_test_path,
+    CutsceneLine, EffectLine, EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, SoundLine, StepReport,
+    StepSpec, play_test_names, play_test_path,
 };
 use crate::render_tools::{Marker, draw_markers, image_result, rel, save, size};
 use crate::tools::{ToolError, VoxelServer};
@@ -69,6 +69,7 @@ pub struct PlayEvents {
     pub messages: Vec<MessageLine>,
     pub sounds: Vec<SoundLine>,
     pub effects: Vec<EffectLine>,
+    pub cutscenes: Vec<CutsceneLine>,
     pub log: Vec<String>,
 }
 
@@ -325,6 +326,7 @@ impl VoxelServer {
                 messages: p.messages_since(a.since_tick),
                 sounds: p.sounds_since(a.since_tick),
                 effects: p.effects_since(a.since_tick),
+                cutscenes: p.cutscenes_since(a.since_tick),
                 log: p.log_tail(a.log_lines),
             })
         })

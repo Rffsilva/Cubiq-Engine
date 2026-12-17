@@ -174,6 +174,14 @@ pub enum Expect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by_tick: Option<u64>,
     },
+    /// A bot's client started showing this cutscene (any bot when omitted).
+    Cutscene {
+        cutscene: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
+    },
     /// A bot's client was told to show this effect (any bot when omitted).
     Effect {
         effect: String,
@@ -211,6 +219,9 @@ pub struct BotState {
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
+    /// The cutscene its client is showing, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watching: Option<Watching>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -245,6 +256,26 @@ pub struct SoundLine {
     /// Who caused it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+}
+
+/// A cutscene a bot's client started showing.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CutsceneLine {
+    pub tick: u64,
+    pub seen_by: String,
+    pub name: String,
+    /// Server tick it started on.
+    pub start: u64,
+    pub seconds: f64,
+}
+
+/// The cutscene a bot is watching now.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Watching {
+    pub name: String,
+    /// Seconds into it.
+    pub t: f64,
+    pub seconds: f64,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -387,6 +418,7 @@ pub struct PlaySession {
     messages: Vec<MessageLine>,
     sounds: Vec<SoundLine>,
     effects: Vec<EffectLine>,
+    cutscenes: Vec<CutsceneLine>,
     log: Vec<String>,
     errors: usize,
     now: f64,
@@ -455,6 +487,7 @@ impl PlaySession {
             messages: Vec::new(),
             sounds: Vec::new(),
             effects: Vec::new(),
+            cutscenes: Vec::new(),
             log: Vec::new(),
             errors: 0,
             now: 0.0,
@@ -594,6 +627,31 @@ impl PlaySession {
         if n > KEEP_LOG {
             self.effects.drain(..n - KEEP_LOG);
         }
+        for b in &self.bots {
+            let Some(c) = &b.client.cutscene else { continue };
+            let seen = self
+                .cutscenes
+                .iter()
+                .rev()
+                .any(|x| x.seen_by == b.name && x.name == c.name && x.start == c.start);
+            if !seen {
+                self.cutscenes.push(CutsceneLine {
+                    tick,
+                    seen_by: b.name.clone(),
+                    name: c.name.clone(),
+                    start: c.start,
+                    seconds: c.seconds,
+                });
+            }
+        }
+        let n = self.cutscenes.len();
+        if n > KEEP_LOG {
+            self.cutscenes.drain(..n - KEEP_LOG);
+        }
+    }
+
+    pub fn cutscenes_since(&self, tick: u64) -> Vec<CutsceneLine> {
+        self.cutscenes.iter().filter(|x| x.tick >= tick).cloned().collect()
     }
 
     pub fn effects_since(&self, tick: u64) -> Vec<EffectLine> {
@@ -819,6 +877,11 @@ impl PlaySession {
                     corrections: b.client.stats.corrections,
                     hud: b.client.hud.clone(),
                     arrived: b.arrived,
+                    watching: b.client.cutscene.as_ref().map(|c| Watching {
+                        name: c.name.clone(),
+                        t: self.core.sim.tick.saturating_sub(c.start) as f64 / voxel_sim::TICK_HZ as f64,
+                        seconds: c.seconds,
+                    }),
                 }
             })
             .collect()
@@ -1046,6 +1109,34 @@ impl PlaySession {
                             false,
                             format!(
                                 "not heard; sounds heard: {}",
+                                if names.is_empty() { "none".into() } else { names.join(", ") }
+                            ),
+                        )
+                    }
+                }
+            }
+            Expect::Cutscene {
+                cutscene,
+                bot: who,
+                by_tick,
+            } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .cutscenes
+                    .iter()
+                    .find(|x| &x.name == cutscene && who.as_ref().is_none_or(|w| &x.seen_by == w));
+                match (hit, by_tick) {
+                    (Some(x), Some(t)) if x.tick > *t => (false, format!("shown at tick {}, after tick {t}", x.tick)),
+                    (Some(x), _) => (true, format!("{} saw it at tick {}", x.seen_by, x.tick)),
+                    (None, _) => {
+                        let mut names: Vec<&str> = self.cutscenes.iter().map(|x| x.name.as_str()).collect();
+                        names.dedup();
+                        (
+                            false,
+                            format!(
+                                "not shown; cutscenes shown: {}",
                                 if names.is_empty() { "none".into() } else { names.join(", ") }
                             ),
                         )
