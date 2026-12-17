@@ -355,3 +355,112 @@ async fn prefabs_over_mcp() {
     assert_eq!(call(&c, "prefab_preview", json!({"name": "post"})).await.is_error, Some(true));
     c.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playtest_with_bots() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "lvl", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(&c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    ok(&c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 3]})).await;
+    ok(
+        &c,
+        "entity_place",
+        json!({"kind": "trigger", "name": "goal", "pos": [8, 0, 0], "size": [2, 2, 2]}),
+    )
+    .await;
+    // A wall the bot can't pass, far from the path.
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 10], "max": [10, 3, 11]}, "material": "rock"}]}),
+    )
+    .await;
+
+    let r = call(&c, "play_step", json!({"ticks": 10})).await;
+    assert_eq!(r.is_error, Some(true), "no game yet");
+    let s = ok(&c, "play_start", json!({"bots": ["ana", "ben"]})).await;
+    assert_eq!(s["state"]["bots"].as_array().unwrap().len(), 2, "{s}");
+    assert_eq!(s["events"].as_array().unwrap().len(), 2, "two joins: {s}");
+
+    // Ana walks to the goal; the step stops when she enters it.
+    let st = ok(
+        &c,
+        "play_step",
+        json!({"ticks": 900, "inputs": [{"bot": "ana", "toward": [8, 0, 0]}], "until": {"trigger_enter": "goal", "bot": "ana"}}),
+    )
+    .await;
+    assert_eq!(st["stopped_because"], "trigger_enter goal", "{st}");
+    assert!(st["ticks_run"].as_u64().unwrap() < 900);
+    assert!(
+        st["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event"] == "trigger_enter" && e["who"] == "ana"),
+        "{st}"
+    );
+
+    // Ben walks into the wall and stays in front of it.
+    ok(&c, "play_step", json!({"ticks": 150, "inputs": [{"bot": "ben", "move": [0, 1]}]})).await;
+    let x = ok(
+        &c,
+        "play_expect",
+        json!({"expect": [
+            {"expect": "event", "event": "trigger_enter", "trigger": "goal", "bot": "ana"},
+            {"expect": "no_event", "event": "trigger_enter", "bot": "ben"},
+            {"expect": "near", "bot": "ana", "at": [8, 0, 0], "within": 1.5},
+            {"expect": "above", "bot": "ben", "y": -1},
+            {"expect": "on_ground", "bot": "ben"},
+            {"expect": "in_sync"},
+            {"expect": "no_errors"},
+            {"expect": "entity_count", "kind": "trigger", "count": 1}
+        ]}),
+    )
+    .await;
+    assert_eq!(x["passed"], true, "{x}");
+    let ben_z = ok(&c, "play_state", json!({})).await["bots"][1]["pos"][2].as_f64().unwrap();
+    assert!(ben_z < 10.0, "ben went through the wall: {ben_z}");
+    let x = ok(
+        &c,
+        "play_expect",
+        json!({"expect": [{"expect": "near", "bot": "ben", "at": [8, 0, 0], "within": 1}]}),
+    )
+    .await;
+    assert_eq!(x["passed"], false, "{x}");
+    let r = call(
+        &c,
+        "play_expect",
+        json!({"expect": [{"expect": "near", "bot": "eve", "at": [0, 0, 0], "within": 1}]}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true), "unknown bot");
+    let ev = ok(&c, "play_events", json!({})).await;
+    assert!(ev["events"].as_array().unwrap().len() >= 3, "{ev}");
+
+    // The same script as a saved test, twice: deterministic.
+    let test = json!({"world": "lvl", "bots": ["ana"], "steps": [
+        {"ticks": 900, "inputs": [{"bot": "ana", "toward": [8, 0, 0]}], "until": {"trigger_enter": "goal"}}
+    ], "expect": [{"expect": "event", "event": "trigger_enter", "trigger": "goal", "bot": "ana"}]});
+    let saved = ok(&c, "play_test_save", json!({"name": "reach-goal", "test": test})).await;
+    assert_eq!(saved["dry_run"]["passed"], true, "{saved}");
+    let r1 = ok(&c, "play_test_run", json!({})).await;
+    let r2 = ok(&c, "play_test_run", json!({"names": ["reach-goal"]})).await;
+    assert_eq!(r1["passed"], 1, "{r1}");
+    assert_eq!(r1["tests"][0]["tick"], r2["tests"][0]["tick"], "same script, same tick");
+    // The project is unchanged by playing, and the open world is back.
+    let w = ok(&c, "world_info", json!({})).await;
+    assert_eq!(w["name"], "lvl");
+    assert_eq!(
+        ok(&c, "play_stop", json!({})).await["stopped"],
+        false,
+        "play_test_run stopped the game"
+    );
+    c.cancel().await.unwrap();
+}

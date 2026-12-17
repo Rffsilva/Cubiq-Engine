@@ -3977,7 +3977,9 @@ dependencies = [
  "voxel-api",
  "voxel-core",
  "voxel-gen",
+ "voxel-net",
  "voxel-project",
+ "voxel-sim",
 ]
 
 [[package]]

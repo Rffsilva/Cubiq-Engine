@@ -142,3 +142,18 @@ after every larger change.
 - `bench_compare` compares the two newest results and flags segments that
   got slower than the tolerance (default 10%).
 
+## Playtesting with bots
+
+- `play_start` runs the real game server on the open world with bot
+  players (real clients, in memory). Nothing moves until `play_step`.
+- `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
+  or `toward` a point (straight line; walls are not avoided), plus
+  `jump`, `run`, a one-time `action` (dig/build) or `chat`. End early
+  with `until` (a trigger entered, everyone arrived, a message).
+- `play_state`, `play_events` and `play_view` (through a bot's eyes)
+  show what happened; `play_expect` checks it.
+- Same inputs give the same result, so save scripts as play tests with
+  `play_test_save` and rerun them all with `play_test_run` after every
+  change to a level or its scripts.
+- Playing never changes the project; `play_stop` ends the game.
+

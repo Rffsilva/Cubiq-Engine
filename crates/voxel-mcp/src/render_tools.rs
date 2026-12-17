@@ -72,7 +72,7 @@ pub struct Marker {
 }
 
 /// Cross and label at each marker; markers off-picture are listed in notes.
-fn draw_markers(img: &mut Image, c: &CameraPose, markers: &[Marker], notes: &mut Vec<String>) {
+pub(crate) fn draw_markers(img: &mut Image, c: &CameraPose, markers: &[Marker], notes: &mut Vec<String>) {
     let s = if img.width >= 900 { 2 } else { 1 };
     for (i, m) in markers.iter().enumerate() {
         let name = if m.label.is_empty() {

@@ -11,6 +11,8 @@ pub mod image;
 mod import_tools;
 mod job_tools;
 mod perf_tools;
+pub mod play;
+mod play_tools;
 mod prefab_tools;
 mod render_tools;
 mod test_tools;
