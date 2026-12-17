@@ -326,6 +326,25 @@ impl Layout {
         out
     }
 
+    /// Value names its text (`{name}`), bars and `show_if` use, sorted.
+    pub fn value_names(&self) -> Vec<String> {
+        let mut v = std::collections::BTreeSet::new();
+        for e in &self.elements {
+            let mut rest = e.text.as_str();
+            while let Some(i) = rest.find('{') {
+                let Some(j) = rest[i..].find('}') else { break };
+                v.insert(rest[i + 1..i + j].to_string());
+                rest = &rest[i + j + 1..];
+            }
+            for n in [&e.value, &e.max, &e.show_if] {
+                if !n.trim().is_empty() && n.trim().parse::<f64>().is_err() {
+                    v.insert(n.trim().to_string());
+                }
+            }
+        }
+        v.into_iter().collect()
+    }
+
     /// A new element of `kind`, placed in the middle, with a free id.
     pub fn add(&mut self, kind: Kind) -> usize {
         let base = match kind {
@@ -481,5 +500,6 @@ mod tests {
             "1.5//{c"
         );
         assert_eq!(colour("#10203040"), Some([16, 32, 48, 64]));
+        assert_eq!(example().value_names(), ["health", "message", "score"]);
     }
 }

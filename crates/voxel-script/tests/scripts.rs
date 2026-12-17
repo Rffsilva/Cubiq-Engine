@@ -437,7 +437,7 @@ end)
     let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s)]);
     core.connect(1, VERSION, "ann", true).unwrap();
     let mut uis = Vec::new();
-    let mut take = |core: &mut voxel_net::core::ServerCore, uis: &mut Vec<Option<voxel_net::proto::UiState>>| {
+    let take = |core: &mut voxel_net::core::ServerCore, uis: &mut Vec<Option<voxel_net::proto::UiState>>| {
         for o in core.take_outgoing() {
             if let voxel_net::proto::ServerMsg::State(st) = o.msg {
                 uis.push(st.ui);

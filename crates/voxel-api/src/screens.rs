@@ -34,23 +34,7 @@ impl ScreenInfo {
                 .filter(|e| e.kind == voxel_ui::Kind::Button)
                 .map(|e| e.id.clone())
                 .collect(),
-            values: {
-                let mut v = std::collections::BTreeSet::new();
-                for e in &c.elements {
-                    let mut rest = e.text.as_str();
-                    while let Some(i) = rest.find('{') {
-                        let Some(j) = rest[i..].find('}') else { break };
-                        v.insert(rest[i + 1..i + j].to_string());
-                        rest = &rest[i + j + 1..];
-                    }
-                    for n in [&e.value, &e.max, &e.show_if] {
-                        if !n.is_empty() && n.parse::<f64>().is_err() {
-                            v.insert(n.clone());
-                        }
-                    }
-                }
-                v.into_iter().collect()
-            },
+            values: c.value_names(),
         }
     }
 }

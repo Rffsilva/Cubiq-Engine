@@ -144,6 +144,33 @@ flying, `hold = true` stays on a key until the next one, and
 Scripts play it for players with `game.cutscene(player, name)`; agents
 use `cutscene_save` and `cutscene_preview`.
 
+## Screens: HUDs and menus
+
+![Editing a pause menu over the viewport](images/editor-screens.png)
+
+The *Screens* bottom tab makes what players see on top of the game: a
+HUD (health bar, score, timer, messages) or a menu (buttons). *New*
+starts with a health bar, a score and a message line. Tick *Preview on
+viewport* to see the screen over the world with its example values.
+Click an element there to pick it (yellow outline) and drag it to move
+it; the small fields above the text change the picked element's id,
+anchor (the corner, edge or centre it is pinned to), size, font, text,
+bar value and *show if*. *Add text*, *Add bar*, *Add panel* and *Add
+button* put a new element in the middle. *Save* stores it for the
+project.
+
+Sizes are pixels of a 1920 x 1080 screen. On other screens everything
+grows or shrinks with the height and stays pinned to its anchor, so a
+top-right score stays top right on a wide or a square window. Text can
+show values with `{name}`: `"Score: {score}"`. The text below is the
+file itself; its `[preview]` holds the example values.
+
+Scripts show a screen with `game.ui(player, "hud")`, change values with
+`game.ui_set(player, "score", 10)` and hear button clicks with the
+`"ui_click"` event. In *Play*, the player's screen is drawn over the
+game and clicking its buttons works. Agents use `screen_save` and
+`screen_preview`.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).
@@ -198,6 +225,7 @@ step of multiplayer: the same change log will later carry the game itself.
 - **History**: every change in the journal, with checkpoints.
 - **Scripts**: game scripts (see below).
 - **Animation**: rigs and their clips (see below).
+- **Screens**: HUDs and menus (see above).
 - **Log**: what happened, errors in red.
 
 ## Model workshop: building props and objects

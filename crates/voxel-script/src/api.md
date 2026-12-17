@@ -75,6 +75,7 @@ end)
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
+| `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
 
 ## Functions
 
@@ -127,6 +128,33 @@ by themselves.
   seconds, so `game.after(game.cutscene(p, "intro"), start_round)` runs
   something when it ends.
 - `game.stop_cutscene(player)`: end it early (`nil`: everyone's).
+
+### Screens
+Game screens (HUDs and menus) are made in the editor's *Screens* tab or
+with `screen_save`, and saved as `assets/ui/<name>.toml`. Each player
+sees at most one screen at a time.
+- `game.ui(player, name)`: show screen `name` to one player, or everyone
+  with `player = nil`. `game.ui(player, nil)` hides it. The player's
+  values stay when the screen changes.
+- `game.ui_set(player, key, value)`: set a value the screen shows, for
+  one player or everyone (`nil`). Text shows it with `{key}` (`"Score:
+  {score}"`), bars fill from it, and elements with `show_if = "key"`
+  appear only while it is set and not `0`, `""` or `false`. Values are
+  numbers, text or true/false; `nil` removes one. Only changes are sent,
+  so setting the same value every tick costs nothing.
+- When a player clicks a button, the `"ui_click"` event runs with the
+  player, the button's id and the screen's name.
+
+```lua
+game.on("join", function(p)
+    game.ui(p, "hud")
+    game.ui_set(p, "health", 100)
+    game.ui_set(p, "paused", true)   -- shows the pause menu's buttons
+end)
+game.on("ui_click", function(p, button, screen)
+    if button == "resume" then game.ui_set(p, "paused", nil) end
+end)
+```
 
 ### Entities
 - `game.players()`: list of player entity ids.
