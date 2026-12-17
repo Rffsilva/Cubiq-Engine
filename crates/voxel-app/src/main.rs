@@ -126,6 +126,10 @@ enum Command {
         /// Camera directions per scene, spread around the spawn.
         #[arg(long, default_value_t = 4)]
         views: u32,
+        /// Output size = internal size x this (the temporal upscaler runs
+        /// at output size; 2 matches an M1 Air's 2560x1600 panel).
+        #[arg(long, default_value_t = 2.0)]
+        upscale: f32,
     },
 }
 
@@ -210,9 +214,10 @@ fn main() {
             height,
             frames,
             views,
+            upscale,
         } => {
             let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
-            headless::profile(&cli.common, &scenes, (width, height), frames, views)
+            headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale)
         }
     };
     std::process::exit(code);

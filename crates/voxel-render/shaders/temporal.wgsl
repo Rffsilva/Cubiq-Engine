@@ -22,13 +22,30 @@ fn project_prev(rel: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(sx * 0.5 + 0.5, 0.5 - sy * 0.5, 1.0);
 }
 
+// The 3x3 neighbourhoods of a workgroup's 8x8 output pixels cover at most
+// TILE_N x TILE_N internal pixels (upscaling): colour and depth are loaded
+// into workgroup memory once instead of 18 texture reads per output pixel.
+const TILE_N: i32 = 12;
+var<workgroup> tile_cd: array<vec4<f32>, 144>;
+
+fn group_base(wid: vec2<u32>, out_size: vec2<f32>, in_size: vec2<f32>) -> vec2<i32> {
+    let uv0 = (vec2<f32>(wid * 8u) + 0.5) / out_size;
+    return vec2<i32>(floor(uv0 * in_size - frame.jitter)) - 1;
+}
+
 @compute @workgroup_size(8, 8, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let out_size = vec2<f32>(f32(frame.out_width), f32(frame.out_height));
+    let in_size = vec2<f32>(f32(frame.width), f32(frame.height));
+    let base = group_base(wid.xy, out_size, in_size);
+    for (var k = li; OPT_TEMPORAL_TILE && k < u32(TILE_N * TILE_N); k += 64u) {
+        let q = clamp(base + vec2<i32>(i32(k) % TILE_N, i32(k) / TILE_N), vec2<i32>(0), vec2<i32>(in_size) - 1);
+        tile_cd[k] = vec4<f32>(textureLoad(colour_in, q, 0).rgb, textureLoad(depth_in, q, 0).x);
+    }
+    workgroupBarrier();
     if (gid.x >= frame.out_width || gid.y >= frame.out_height) {
         return;
     }
-    let out_size = vec2<f32>(f32(frame.out_width), f32(frame.out_height));
-    let in_size = vec2<f32>(f32(frame.width), f32(frame.height));
     let alloc = vec2<f32>(frame.alloc_size);
     let uv = (vec2<f32>(gid.xy) + 0.5) / out_size;
 
@@ -42,11 +59,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
             let q = clamp(ci + vec2<i32>(i, j), vec2<i32>(0), vec2<i32>(in_size) - 1);
-            let s = textureLoad(colour_in, q, 0).rgb;
-            lo = min(lo, s);
-            hi = max(hi, s);
+            let r = q - base;
+            var s: vec4<f32>;
+            if (OPT_TEMPORAL_TILE && all(r >= vec2<i32>(0)) && all(r < vec2<i32>(TILE_N))) {
+                s = tile_cd[r.y * TILE_N + r.x];
+            } else {
+                // Downscaling (internal larger than output): read directly.
+                s = vec4<f32>(textureLoad(colour_in, q, 0).rgb, textureLoad(depth_in, q, 0).x);
+            }
+            lo = min(lo, s.rgb);
+            hi = max(hi, s.rgb);
             // Nearest depth in the neighbourhood keeps thin edges stable.
-            t = min(t, textureLoad(depth_in, q, 0).x);
+            t = min(t, s.w);
         }
     }
 

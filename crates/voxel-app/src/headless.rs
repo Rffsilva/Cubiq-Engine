@@ -556,7 +556,7 @@ const PROFILE_VARIANTS: [Variant; 7] = [
 /// Headless GPU profile: per scene, several fixed views, every variant;
 /// prints the median per-pass GPU time and primary steps per pixel. Quick
 /// (no window, no vsync), so it can run while the machine is otherwise idle.
-pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32, views: u32) -> i32 {
+pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32, views: u32, upscale: f32) -> i32 {
     let ctx = match context() {
         Ok(c) => c,
         Err(e) => {
@@ -566,14 +566,16 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
     };
     let adapter = ctx.summary();
     println!(
-        "profile on {} ({}), preset {:?}, internal {}x{}, {} views x {} frames",
+        "profile on {} ({}), preset {:?}, internal {}x{} upscaled x{upscale}, {} views x {} frames",
         adapter.name, adapter.backend, common.preset, size.0, size.1, views, frames
     );
+    let upscale = upscale.max(1.0);
+    let size = ((size.0 as f32 * upscale).round() as u32, (size.1 as f32 * upscale).round() as u32);
     let settings = common.settings();
     let workers = common.workers(&settings);
     let first = scenes.first().copied().unwrap_or(common.scene);
     let mut eng = Engine::new(ctx, settings, first, common.pool_scale, FORMAT, size, workers);
-    eng.renderer.fixed_scale = Some(1.0);
+    eng.renderer.fixed_scale = Some(1.0 / upscale);
     let target = eng.renderer.offscreen_target(size);
     let view = target.create_view(&Default::default());
     let mut ok = true;
@@ -618,10 +620,11 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
                 }
                 let st = eng.renderer.read_steps();
                 let steps: u64 = st.iter().map(|&s| (s & 0xffff) as u64).sum();
-                steps_total += steps as f64 / (size.0 as f64 * size.1 as f64);
+                let rs = eng.renderer.render_size;
+                steps_total += steps as f64 / (rs.0 as f64 * rs.1 as f64);
                 // SIMD-group view: a group of 32 lanes (8x4 pixels) runs as
                 // long as its slowest ray.
-                let (w, h) = (size.0 as usize, size.1 as usize);
+                let (w, h) = (rs.0 as usize, rs.1 as usize);
                 let mut group_max = 0u64;
                 for gy in (0..h).step_by(4) {
                     for gx in (0..w).step_by(8) {
