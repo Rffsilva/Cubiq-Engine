@@ -7,6 +7,7 @@
 //! Every change goes through session commands, never straight to voxels,
 //! so undo, saving and (later) network replication all see it.
 
+mod library;
 mod live;
 mod profiler;
 mod tools;
@@ -25,7 +26,7 @@ use voxel_api::handle::SessionThread;
 use voxel_api::query::Sampler;
 use voxel_api::render::CameraPose;
 use voxel_api::session::{Event, ProjectInfo, WorldInfo};
-use voxel_api::{ApiResult, EditOp, Session, SessionConfig, SessionHandle};
+use voxel_api::{ApiResult, Cancel, EditOp, Session, SessionConfig, SessionHandle};
 use voxel_core::{Settings, WorldPos};
 use voxel_egui::{Painter, ScreenDesc, egui, egui_winit};
 use voxel_gen::ChunkSource;
@@ -182,6 +183,22 @@ pub enum Action {
     /// Show the Worlds workspace's generator settings (true) or go back to
     /// the open world (false).
     Preview(bool),
+    RefreshLibrary,
+    PrefabFromRegion {
+        name: String,
+        min: [f64; 3],
+        max: [f64; 3],
+        trim: bool,
+    },
+    ImportVox {
+        name: String,
+        path: String,
+        overwrite: bool,
+    },
+    ImportMesh(voxel_api::mesh_import::MeshImport),
+    PrefabDelete(String),
+    BookmarkSave(String),
+    SetCamera(CameraPose),
 }
 
 /// Editor state the UI reads and writes, apart from the engine.
@@ -204,6 +221,7 @@ pub struct EditorState {
     pub started: Instant,
     pub worlds_ui: worlds::WorldsState,
     pub left_tab: ui::LeftTab,
+    pub library: library::LibraryState,
 }
 
 impl EditorState {
@@ -277,6 +295,7 @@ impl EditorApp {
             started: Instant::now(),
             worlds_ui: worlds::WorldsState::default(),
             left_tab: ui::LeftTab::Build,
+            library: library::LibraryState::default(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
             st.worlds_ui.worlds = w;
@@ -527,6 +546,58 @@ impl EditorApp {
                     }
                     continue;
                 }
+                Action::RefreshLibrary => {
+                    self.st.library.dirty = true;
+                    continue;
+                }
+                Action::PrefabFromRegion { name, min, max, trim } => {
+                    self.st.library.dirty = true;
+                    self.handle
+                        .call(move |s| s.prefab_from_region(&name, min, max, "", trim, false, &Cancel::default()))
+                        .map(|p| {
+                            let t = prefab_line("saved prefab", &p);
+                            self.pick_prefab(&p);
+                            t
+                        })
+                }
+                Action::ImportVox { name, path, overwrite } => {
+                    self.st.library.dirty = true;
+                    self.handle
+                        .call(move |s| s.prefab_import_vox(&name, &path, "", overwrite))
+                        .map(|r| self.imported(r))
+                }
+                Action::ImportMesh(req) => {
+                    self.st.library.dirty = true;
+                    self.handle.call(move |s| s.prefab_import_mesh(&req)).map(|r| self.imported(r))
+                }
+                Action::PrefabDelete(name) => {
+                    self.st.library.dirty = true;
+                    if self.st.tools.stamp.prefab.as_ref().is_some_and(|(n, _)| *n == name) {
+                        self.st.tools.stamp.prefab = None;
+                    }
+                    self.handle
+                        .call(move |s| s.prefab_delete(&name).map(|_| format!("deleted prefab {name}")))
+                }
+                Action::BookmarkSave(name) => {
+                    self.st.library.dirty = true;
+                    let pose = *self.live.camera.lock().unwrap();
+                    match pose {
+                        Some(pose) => self
+                            .handle
+                            .call(move |s| s.bookmark_save(&name, &pose).map(|_| format!("saved bookmark {name}"))),
+                        None => continue,
+                    }
+                }
+                Action::SetCamera(p) => {
+                    if let Some(g) = &mut self.gfx {
+                        let c = &mut g.eng.camera;
+                        c.pos = WorldPos::from_metres(DVec3::from_array(p.position));
+                        c.yaw = p.yaw_deg.to_radians();
+                        c.pitch = p.pitch_deg.to_radians().clamp(-1.55, 1.55);
+                        c.hfov = p.fov_deg.to_radians();
+                    }
+                    continue;
+                }
             };
             match r {
                 Ok(t) => self.st.log(false, t),
@@ -544,6 +615,37 @@ impl EditorApp {
                 self.st.world = w;
             }
         }
+        if self
+            .st
+            .library
+            .needs_reload(self.st.show_left && self.st.left_tab == ui::LeftTab::Library)
+        {
+            self.refresh_library();
+        }
+    }
+
+    fn refresh_library(&mut self) {
+        let lib = &mut self.st.library;
+        lib.dirty = false;
+        lib.loaded_at = Some(std::time::Instant::now());
+        if let Ok(p) = self.handle.call(|s| s.prefab_list()) {
+            lib.prefabs = p;
+        }
+        lib.bookmarks = self.handle.call(|s| s.bookmark_list()).unwrap_or_default();
+        lib.files = library::scan_imports(std::path::Path::new(&self.st.project.root));
+    }
+
+    fn pick_prefab(&mut self, p: &voxel_api::prefabs::PrefabInfo) {
+        self.st.tools.stamp.prefab = Some((p.name.clone(), p.size_m));
+        self.st.tools.tool = tools::Tool::Stamp;
+    }
+
+    fn imported(&mut self, r: voxel_api::prefabs::ImportReport) -> String {
+        for n in &r.notes {
+            self.st.log(false, format!("import: {n}"));
+        }
+        self.pick_prefab(&r.prefab);
+        prefab_line("imported prefab", &r.prefab)
     }
 
     /// Point the viewport at the session's open world again (after opening
@@ -554,6 +656,7 @@ impl EditorApp {
         };
         self.source = source.clone();
         self.edits = edits.clone();
+        self.st.library.dirty = true;
         if let Ok(w) = self.handle.call(|s| s.world_info("")) {
             self.st.world = w;
         }
@@ -766,4 +869,11 @@ impl ApplicationHandler for EditorApp {
             g.window.request_redraw();
         }
     }
+}
+
+fn prefab_line(what: &str, p: &voxel_api::prefabs::PrefabInfo) -> String {
+    format!(
+        "{what} {}: {:.2} x {:.2} x {:.2} m, {} voxels",
+        p.name, p.size_m[0], p.size_m[1], p.size_m[2], p.solid_voxels
+    )
 }

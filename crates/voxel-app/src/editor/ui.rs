@@ -6,7 +6,7 @@ use voxel_api::query::{Sampler, raycast};
 use voxel_core::coords::voxel_size;
 use voxel_egui::egui::{self, Color32, Key, Stroke};
 
-use super::tools::{BrushMode, SelectionOp, Tool, brush_center};
+use super::tools::{BrushMode, SelectionOp, StampState, Tool, brush_center};
 use super::view::{ViewCam, box_edges, sphere_rings};
 use super::{Action, EditorState};
 use crate::camera::MoveInput;
@@ -15,6 +15,7 @@ use crate::engine::Engine;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeftTab {
     Build,
+    Library,
     Worlds,
 }
 
@@ -49,11 +50,13 @@ pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         egui::Panel::left("tools").resizable(true).default_size(260.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut st.left_tab, LeftTab::Build, "Build");
+                ui.selectable_value(&mut st.left_tab, LeftTab::Library, "Library");
                 ui.selectable_value(&mut st.left_tab, LeftTab::Worlds, "Worlds");
             });
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| match st.left_tab {
                 LeftTab::Build => tools_panel(ui, st),
+                LeftTab::Library => super::library::ui(ui, st),
                 LeftTab::Worlds => super::worlds::ui(ui, st),
             });
         });
@@ -96,6 +99,12 @@ fn shortcuts(ctx: &egui::Context, eng: &mut Engine, st: &mut EditorState) {
         }
         if i.key_pressed(Key::G) {
             st.tools.tool = Tool::Sculpt;
+        }
+        if i.key_pressed(Key::T) {
+            st.tools.tool = Tool::Stamp;
+        }
+        if i.key_pressed(Key::R) && st.tools.tool == Tool::Stamp {
+            st.tools.stamp.turn();
         }
         if i.key_pressed(Key::Escape) {
             st.tools.selection = None;
@@ -217,6 +226,7 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         ui.selectable_value(&mut t.tool, Tool::Brush, "Brush (B)");
         ui.selectable_value(&mut t.tool, Tool::Select, "Select (V)");
         ui.selectable_value(&mut t.tool, Tool::Sculpt, "Sculpt (G)");
+        ui.selectable_value(&mut t.tool, Tool::Stamp, "Stamp (T)");
     });
     ui.separator();
     ui.label("Material");
@@ -273,6 +283,19 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             );
             ui.add(egui::Slider::new(&mut t.sculpt_strength, 0.0..=1.0).text("strength"));
             ui.weak("Drag across the ground. One stroke is one undo step.");
+        }
+        Tool::Stamp => {
+            ui.label("Stamp a prefab");
+            match &t.stamp.prefab {
+                Some((name, s)) => {
+                    ui.monospace(format!("{name}  {:.2} x {:.2} x {:.2} m", s[0], s[1], s[2]));
+                }
+                None => {
+                    ui.weak("Pick a prefab in the Library tab.");
+                }
+            }
+            super::library::stamp_options(ui, &mut t.stamp);
+            ui.weak("Left click: place on the surface. R turns 90 degrees.");
         }
         Tool::Select => {
             ui.label("Select box");
@@ -503,6 +526,12 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                     st.actions.push(Action::Edit(vec![op], label));
                 }
             }
+            Tool::Stamp => {
+                let at = StampState::at(&hit, voxel_size(0));
+                if let Some((op, label)) = st.tools.stamp.op(at) {
+                    st.actions.push(Action::Edit(vec![op], label));
+                }
+            }
         }
     }
     // Sculpt strokes: collect points while dragging, send on release.
@@ -562,6 +591,18 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 }
                 for w in st.tools.stroke.windows(2) {
                     seg(w[0], w[1], Stroke::new(3.0, Color32::from_rgb(120, 200, 255)));
+                }
+            }
+            Tool::Stamp => {
+                let at = StampState::at(hit, voxel_size(0));
+                if let Some((lo, hi)) = st.tools.stamp.bounds(at) {
+                    for (a, b) in box_edges(lo, hi) {
+                        seg(a, b, Stroke::new(1.5, Color32::from_rgb(200, 140, 255)));
+                    }
+                    // Which way the prefab's +x faces after turning.
+                    let r = (st.tools.stamp.rotation as f64).to_radians();
+                    let fwd = DVec3::new(r.cos(), 0.0, r.sin()) * ((hi - lo).max_element() * 0.5).max(0.3);
+                    seg(at, at + fwd, Stroke::new(2.5, Color32::from_rgb(230, 80, 80)));
                 }
             }
             Tool::Select => {

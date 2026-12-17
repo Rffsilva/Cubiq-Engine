@@ -15,6 +15,8 @@ pub enum Tool {
     Brush,
     /// Terrain brushes along a dragged stroke.
     Sculpt,
+    /// Place copies of the prefab picked in the Library.
+    Stamp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +57,53 @@ pub struct ToolState {
     pub sculpt_strength: f64,
     /// Points of the stroke being dragged.
     pub stroke: Vec<DVec3>,
+    pub stamp: StampState,
+}
+
+/// What the Stamp tool places.
+#[derive(Clone, Debug, Default)]
+pub struct StampState {
+    /// Prefab name and its size in metres (x, y, z, unturned).
+    pub prefab: Option<(String, [f64; 3])>,
+    /// Degrees: 0, 90, 180 or 270.
+    pub rotation: u16,
+    pub mirror: bool,
+    pub carve_air: bool,
+}
+
+impl StampState {
+    /// Where a click on `hit` puts the prefab's bottom centre: on the
+    /// surface, snapped to the voxel grid.
+    pub fn at(hit: &RayHit, voxel: f64) -> DVec3 {
+        (DVec3::from_array(hit.point) / voxel).round() * voxel
+    }
+
+    /// The box the prefab will fill when placed at `at`.
+    pub fn bounds(&self, at: DVec3) -> Option<(DVec3, DVec3)> {
+        let (_, s) = self.prefab.as_ref()?;
+        let (sx, sz) = if self.rotation % 180 == 90 { (s[2], s[0]) } else { (s[0], s[2]) };
+        let half = DVec3::new(sx * 0.5, 0.0, sz * 0.5);
+        Some((at - half, at + half + DVec3::Y * s[1]))
+    }
+
+    pub fn op(&self, at: DVec3) -> Option<(EditOp, String)> {
+        let (name, _) = self.prefab.as_ref()?;
+        Some((
+            EditOp::Stamp {
+                prefab: name.clone(),
+                at: at.to_array(),
+                rotation: self.rotation,
+                mirror: self.mirror,
+                carve_air: self.carve_air,
+                anchor: Default::default(),
+            },
+            format!("stamp {name}"),
+        ))
+    }
+
+    pub fn turn(&mut self) {
+        self.rotation = (self.rotation + 90) % 360;
+    }
 }
 
 impl Default for ToolState {
@@ -74,6 +123,7 @@ impl Default for ToolState {
             sculpt_radius: 2.0,
             sculpt_strength: 0.3,
             stroke: Vec::new(),
+            stamp: StampState::default(),
         }
     }
 }

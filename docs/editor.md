@@ -1,0 +1,64 @@
+# The editor
+
+`voxel edit <project>` opens a project (creating it if the folder is new)
+in a window with the world in the middle and panels around it.
+
+```sh
+voxel edit ~/games/my-game                       # open or create
+voxel edit ~/games/my-game --generator layered   # new project: hills, biomes, trees
+voxel edit ~/games/my-game --mcp-port 7781       # also let an AI agent drive it
+```
+
+With `--mcp-port`, the editor serves the same MCP tools as `voxel mcp`
+over HTTP at `http://127.0.0.1:<port>/mcp`, on the same open project. What
+an agent changes shows up in the window at once, and `viewport_capture`
+gives the agent a screenshot of the window. Every button in the editor runs
+a command an agent can run too, so there is nothing only a person can do.
+
+![The editor with the Library tab and a hut prefab being stamped](images/editor-library.png)
+
+## Moving around
+
+Right-drag to look, WASD to move, E or Space up, Q or Ctrl down, Shift for
+speed. Keys 1 to 4 pick a speed (6, 20, 60, 250 m/s). F1 hides the panels.
+
+## Build tab: tools
+
+| Tool | Key | What it does |
+|---|---|---|
+| Brush | B | Click to carve, fill or paint a sphere. `[` and `]` change the radius. |
+| Select | V | Click two corners to select a box; fill, carve, paint or replace it. Delete carves it. |
+| Sculpt | G | Drag across the ground to raise, lower, flatten, smooth or erode it. One drag is one undo step. |
+| Stamp | T | Click to place the prefab picked in the Library. R turns it 90 degrees. |
+
+Cmd+Z undoes your own last change (an agent's changes have their own undo),
+Shift+Cmd+Z or Cmd+Y redoes.
+
+## Library tab
+
+- **Prefabs**: things to place many times (a house, a tree, a lamp post).
+  Click one to pick it for the Stamp tool. A purple box shows where it will
+  go and a red line which way it faces. "x" deletes a prefab; copies already
+  placed stay as they are.
+- **Save the selection as a prefab**: select a box with the Select tool,
+  name it and save. "Trim" shrinks it to the solid voxels.
+- **Import a model**: put `.vox` (MagicaVoxel), `.gltf`, `.glb` or `.obj`
+  files in the project's `assets/import/` folder; they appear in the list.
+  For 3D models, set the longest side in metres (a small tree is about 3),
+  tick "Z is up" for Blender files exported without axis conversion, and
+  untick "Solid" for open shells you want to walk into. Colours become the
+  nearest built-in material.
+- **Camera bookmarks**: save the current view under a name and jump back to
+  it. Agents see the same bookmarks.
+
+## Worlds tab
+
+Open another world of the project, or design a new one: pick a generator,
+move the sliders and watch a live preview, then "Create world".
+
+## Bottom panel
+
+- **Profiler**: frame time graph, GPU pass timings, memory, streaming and
+  debug views.
+- **History**: every change in the journal, with checkpoints.
+- **Log**: what happened, errors in red.
