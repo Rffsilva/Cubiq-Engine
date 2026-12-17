@@ -105,6 +105,12 @@ pub struct EntityView {
     /// `pos` is the centre of their box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot: Option<[f64; 4]>,
+    /// Rig that animates it (drawn from its parts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// Clip a script started on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<voxel_sim::entity::Anim>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -115,7 +121,7 @@ pub struct State {
     /// This client's character after that input.
     pub you: Option<CharacterState>,
     /// Entities near the player this client has not seen yet (or whose
-    /// kind, name, model or size changed): everything about them.
+    /// kind, name, model, size, rig or clip changed): everything about them.
     pub entities: Vec<EntityView>,
     /// Known entities that moved: [id, x, y, z, yaw, pitch]. Known
     /// entities in neither list are where they were.
@@ -135,7 +141,10 @@ pub struct State {
 impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
-        format!("{}|{}|{:?}|{:?}|{:?}", self.kind, self.name, self.model, self.size, self.player)
+        format!(
+            "{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.kind, self.name, self.model, self.size, self.player, self.rig, self.anim
+        )
     }
 
     pub fn moved(&self) -> [f64; 6] {
@@ -175,6 +184,8 @@ impl EntityView {
             size: e.size,
             player: e.player.map(|p| p.0),
             rot: e.rot,
+            rig: e.rig.clone(),
+            anim: e.anim.clone(),
         }
     }
 }

@@ -184,6 +184,8 @@ fn entity_table(lua: &Lua, e: &Entity) -> mlua::Result<Table> {
         t.raw_set("size", pos_table(lua, s)?)?;
     }
     t.raw_set("script", e.script.clone())?;
+    t.raw_set("rig", e.rig.clone())?;
+    t.raw_set("clip", e.anim.as_ref().map(|a| a.clip.clone()))?;
     t.raw_set("is_player", e.player.is_some())?;
     t.raw_set("props", lua.to_value(&e.props)?)?;
     Ok(t)
@@ -791,6 +793,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 size
             };
             let model: Option<String> = def.get("model")?;
+            let rig: Option<String> = def.get("rig")?;
             let script: Option<String> = def.get("script")?;
             let props: Value = def.get("props")?;
             let props: BTreeMap<String, serde_json::Value> = match props {
@@ -804,6 +807,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 && a.session.prefab_info(m).is_err()
             {
                 return Err(rt_err(format!("game.spawn: there is no prefab '{m}'")));
+            }
+            if let Some(r) = &rig
+                && a.session.rig_get(r).is_err()
+            {
+                return Err(rt_err(format!("game.spawn: there is no rig '{r}'")));
             }
             if a.sim.entities.len() >= MAX_ENTITIES {
                 return Err(rt_err(format!("game.spawn: the game already has {MAX_ENTITIES} entities")));
@@ -822,6 +830,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 script,
                 props,
                 rot: None,
+                rig,
+                anim: None,
                 body: None,
             });
             Ok(id.0)
@@ -886,6 +896,54 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Some(v) => lua.to_value(v),
                 None => Ok(Value::Nil),
             }
+        })?,
+    )?;
+    set(
+        "play",
+        scope.create_function(move |_, (id, clip): (u32, Option<String>)| {
+            let mut a = ac.borrow_mut();
+            let tick = a.sim.tick;
+            let rig = {
+                let e = a
+                    .sim
+                    .entities
+                    .get(&EntityId(id))
+                    .ok_or_else(|| rt_err(format!("game.play: there is no entity {id}")))?;
+                e.rig.clone()
+            };
+            if let Some(c) = &clip {
+                let r = rig.ok_or_else(|| rt_err(format!("game.play: entity {id} has no rig (game.rig sets one)")))?;
+                let rig = a.session.rig_get(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
+                if !rig.clips.contains_key(c) {
+                    let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
+                    return Err(rt_err(format!(
+                        "game.play: rig '{r}' has no clip '{c}' (it has: {})",
+                        have.join(", ")
+                    )));
+                }
+            }
+            let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
+            e.anim = clip.map(|clip| voxel_sim::entity::Anim { clip, start: tick });
+            Ok(())
+        })?,
+    )?;
+    set(
+        "rig",
+        scope.create_function(move |_, (id, name): (u32, Option<String>)| {
+            let mut a = ac.borrow_mut();
+            if let Some(r) = &name
+                && let Err(e) = a.session.rig_get(r)
+            {
+                return Err(rt_err(format!("game.rig: {}", e.message)));
+            }
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.rig: there is no entity {id}")))?;
+            e.rig = name;
+            e.anim = None;
+            Ok(())
         })?,
     )?;
     set(

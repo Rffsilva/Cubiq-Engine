@@ -363,6 +363,11 @@ impl ClientCore {
         }
     }
 
+    /// Server game time (seconds) that `view(now)` shows.
+    pub fn view_time(&self, now: f64) -> Option<f64> {
+        Some(now + self.clock? - INTERP_DELAY)
+    }
+
     /// The last direction the player looked (degrees).
     pub fn look(&self) -> (f64, f64) {
         self.look

@@ -14,6 +14,8 @@ use voxel_net::proto::Action;
 use voxel_net::server::{GameServer, ServerConfig};
 use voxel_render::ObjectInstance;
 
+use super::figures::{Animators, ModelRef, RigCache, figure};
+
 /// Object model id of the built-in player figure.
 pub const PLAYER_MODEL: u64 = 0xF1A7_0000_0000_0001;
 
@@ -52,6 +54,8 @@ pub struct Play {
     pub shown: bool,
     /// Reloads scripts into the server inside the editor when they change.
     scripts: Option<voxel_script::Watcher>,
+    rigs: RigCache,
+    animators: Animators,
 }
 
 /// A script problem as one log line.
@@ -104,6 +108,8 @@ impl Play {
             title,
             shown: false,
             scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
+            rigs: RigCache::default(),
+            animators: Animators::default(),
         })
     }
 
@@ -201,15 +207,44 @@ impl Play {
         log
     }
 
-    /// Objects to draw: other players as figures, entities with a model.
-    /// `model` uploads a prefab and returns (id, voxel size, height).
-    pub fn objects(&self, mut model: impl FnMut(&str) -> Option<(u64, f64, f64)>) -> Vec<ObjectInstance> {
+    fn rig(&mut self, name: &str) -> Option<std::sync::Arc<voxel_anim::Rig>> {
+        let session = &self.client.core.session;
+        self.rigs.get(name, |n| session.rig_get(n).ok())
+    }
+
+    /// Model names the entities in view need (their own and their rigs'
+    /// parts), to upload before [`Play::objects`].
+    pub fn model_names(&mut self) -> Vec<String> {
         let now = self.now();
         let mut out = Vec::new();
         for e in self.client.core.view(now) {
+            match e.rig.as_deref().and_then(|r| self.rig(r)) {
+                Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
+                None => out.extend(e.model),
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Objects to draw: rigged entities (players) as animated figures,
+    /// other entities with a model. `model` returns an uploaded model's
+    /// (id, voxel size, height).
+    pub fn objects(&mut self, mut model: impl FnMut(&str) -> Option<ModelRef>) -> Vec<ObjectInstance> {
+        let now = self.now();
+        let t = self.client.core.view_time(now).unwrap_or(now);
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for e in self.client.core.view(now) {
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
             let feet = DVec3::from_array(e.pos);
-            if e.player.is_some() {
+            if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
+                seen.insert(e.id);
+                let scripted = e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * voxel_sim::DT));
+                let local = self.animators.pose(e.id, &rig, feet, t, scripted);
+                out.extend(figure(&rig, &local, feet, e.yaw, &mut model));
+            } else if e.player.is_some() {
                 out.push(ObjectInstance {
                     model: PLAYER_MODEL,
                     position: feet + DVec3::Y * (PLAYER_SIZE.y as f64 * PLAYER_VOXEL * 0.5),
@@ -233,6 +268,7 @@ impl Play {
                 });
             }
         }
+        self.animators.keep(&seen);
         out
     }
 

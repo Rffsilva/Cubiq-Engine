@@ -229,3 +229,41 @@ leak = 1
     assert!(problems[1].message.contains("game.spwan"));
     assert_eq!(problems[2].line, Some(2));
 }
+
+#[test]
+fn animation_and_every_game_function_is_reachable() {
+    let dir = tempfile::tempdir().unwrap();
+    // Every listed function is callable from scripts (no missing wrapper).
+    let names: Vec<String> = voxel_script::GAME_FUNCTIONS.iter().map(|f| format!("\"{f}\"")).collect();
+    let all = format!(
+        "for _, f in {{{}}} do if type(game[f]) ~= \"function\" then game.log(\"missing\", f) end end",
+        names.join(", ")
+    );
+    let anim = r#"
+game.on("join", function(p)
+    local e = game.entity(p)
+    game.log("rig", e.rig, e.clip)
+    game.play(p, "jump")
+    game.log("clip", game.entity(p).clip)
+    local ok, err = pcall(game.play, p, "dance")
+    game.log("bad", tostring(err))
+    local npc = game.spawn{kind = "npc", pos = {x = 3, y = 0, z = 0}, rig = "player"}
+    game.play(npc, "walk")
+end)
+"#;
+    let mut core = server(dir.path(), &[("all", &all), ("anim", anim), ("goal", "return {}")]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    core.tick();
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(!info.iter().any(|l| l.contains("missing")), "{info:?}");
+    assert!(info.iter().any(|l| l == "[anim] rig player nil"), "{info:?}");
+    assert!(info.iter().any(|l| l == "[anim] clip jump"), "{info:?}");
+    assert!(info.iter().any(|l| l.contains("has no clip 'dance'")), "{info:?}");
+    let p = player(&core, 1);
+    let a = core.sim.entities[&p].anim.clone().unwrap();
+    assert_eq!(a.clip, "jump");
+    let npc = core.sim.entities.values().find(|e| e.kind == "npc").unwrap();
+    assert_eq!(npc.rig.as_deref(), Some("player"));
+    assert_eq!(npc.anim.as_ref().unwrap().clip, "walk");
+}

@@ -16,6 +16,7 @@ pub mod play;
 mod play_tools;
 mod prefab_tools;
 mod render_tools;
+mod rig_tools;
 mod script_tools;
 mod test_tools;
 mod tools;

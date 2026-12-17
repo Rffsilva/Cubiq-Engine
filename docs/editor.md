@@ -86,6 +86,8 @@ step of multiplayer: the same change log will later carry the game itself.
 - **Profiler**: frame time graph, GPU pass timings, memory, streaming and
   debug views.
 - **History**: every change in the journal, with checkpoints.
+- **Scripts**: game scripts (see below).
+- **Animation**: rigs and their clips (see below).
 - **Log**: what happened, errors in red.
 
 ## Model workshop: building props and objects
@@ -233,3 +235,36 @@ Not yet: different weight, friction and strength per material (all
 pieces are stone-like for now), a collapse replay, and walking into a
 falling piece can make your own player jump back a little, because your
 computer only learns about it from the server.
+
+## Animation: rigs and clips
+
+![The Animation tab playing a wave on the built-in person](images/editor-animation.png)
+
+Characters move like action figures: a **rig** is a set of rigid voxel
+parts (head, torso, arms, legs), each a prefab hanging from a pivot
+(neck, shoulders, hips). A **clip** turns parts over time with keys:
+"at 0.4 s the left leg is 28 degrees forward". Between keys the motion
+eases in and out, and switching clips blends over 0.2 s.
+
+Every player uses the built-in rig "player", a simple person with the
+clips idle, walk, run, jump and fall. They play by themselves from how
+the character moves, on every player's screen. Other entities get a rig
+in the entity panel (Rig) or from a script (`game.spawn{..., rig =
+"player"}`), and scripts play any clip with `game.play(id, "wave")`;
+everyone sees it start at the same moment.
+
+![Players and script characters walking and waving in a game](images/play-animation.png)
+
+The **Animation** tab: pick a rig, a clip and a part. Play or scrub the
+time slider; change key turns (degrees: z swings a part forward and
+back, x sideways, y turns it), add a key at the current time, change a
+clip's length and whether it loops. **Show in world** stands the figure
+where the camera looks. **Copy** saves the rig under a new name; Save
+writes `assets/rigs/<name>.toml` (saving a rig called "player" restyles
+every player). Parts are prefabs, so you model them in the model
+workshop (finer voxels look best) and point the parts at them; agents do
+all of this with `rig_get`, `rig_save`, `clip_save` and check it with
+`rig_preview`.
+
+Not yet: bending (parts are rigid by design), sounds on clip events
+(Phase E3), and editing pivots in the tab (use the rig file or MCP).

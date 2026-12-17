@@ -1,0 +1,68 @@
+//! Rigs: the built-in player, saving a copy, problems, posing to a model,
+//! and rigs travelling with a game snapshot.
+
+use serde_json::json;
+use voxel_api::{ErrorCode, Session, SessionConfig};
+
+#[test]
+fn rigs_save_check_pose_and_travel() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    s.world_create("lvl", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+
+    let list = s.rig_list().unwrap();
+    assert!(list.iter().any(|r| r.name == "player" && r.builtin), "{list:?}");
+    let player = s.rig_get("player").unwrap();
+    assert!(s.rig_problems(&player).is_empty());
+
+    // A copy with a new clip.
+    let mut hero = player.clone();
+    hero.clips.remove("run");
+    s.rig_save("hero", &hero).unwrap();
+    let wave: voxel_anim::Clip = serde_json::from_value(json!({
+        "length": 1.0, "looping": false,
+        "tracks": {"arm_r": [{"t": 0, "rot": [0, 0, 0]}, {"t": 0.5, "rot": [-150, 0, 0]}]}
+    }))
+    .unwrap();
+    let info = s.clip_save("hero", "wave", &wave).unwrap();
+    assert!(info.clips.contains(&"wave".to_string()) && !info.builtin);
+    assert_eq!(s.rig_get("hero").unwrap().clips["wave"], wave);
+
+    // Problems are refused with the reason.
+    let mut bad = hero.clone();
+    bad.parts[0].model = "nothing".into();
+    let e = s.rig_save("bad", &bad).unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgument, "{e:?}");
+    assert!(e.message.contains("nothing"), "{}", e.message);
+
+    // Posed as one model: about 1.75 m tall at 3.125 cm voxels, feet at y 0.
+    let (m, v, feet) = s.rig_pose_model(&player, &player.rest()).unwrap();
+    let h = m.size().y as f64 * v;
+    assert!((1.6..1.9).contains(&h), "{h}");
+    assert!(feet.y.abs() < 1.0, "{feet}");
+    assert!(m.voxels().iter().filter(|&&x| x != 0).count() > 4000);
+
+    // Entities can use rigs; a missing rig is refused.
+    let e = s
+        .entity_place(&serde_json::from_value(json!({"kind": "npc", "pos": [0, 0, 0], "rig": "hero"})).unwrap())
+        .unwrap();
+    assert_eq!(e.rig.as_deref(), Some("hero"));
+    assert!(
+        s.entity_place(&serde_json::from_value(json!({"kind": "npc", "pos": [0, 0, 0], "rig": "ghost"})).unwrap())
+            .is_err()
+    );
+
+    // Game snapshots carry the rig files.
+    let (_, files) = s.snapshot_files().unwrap();
+    assert!(
+        files.iter().any(|f| f.0 == "assets/rigs/hero.toml"),
+        "{:?}",
+        files.iter().map(|f| &f.0).collect::<Vec<_>>()
+    );
+
+    s.rig_delete("hero").unwrap();
+    assert!(s.rig_get("hero").is_err());
+}

@@ -1,0 +1,452 @@
+//! Animation with rigid voxel parts.
+//!
+//! A **rig** is a tree of parts. Each part is a voxel model (a prefab)
+//! hanging from a pivot on its parent. A **clip** moves parts over time
+//! with keyframes (a turn and an optional shift per key). A **pose** is
+//! where every part is at one moment. The [`Animator`] picks clips for a
+//! character (idle, walk, run, jump, fall) and blends between them.
+//!
+//! Coordinates are an entity's own: metres, y up, the entity faces +x,
+//! the origin is at its feet.
+
+use std::collections::BTreeMap;
+
+use glam::{DQuat, DVec3, EulerRot};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+pub mod builtin;
+pub use builtin::{PLAYER_RIG, builtin_models, builtin_rig, is_builtin};
+
+/// A rig: parts and clips. Saved as `assets/rigs/<name>.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Rig {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Parents come before their children.
+    pub parts: Vec<Part>,
+    #[serde(default)]
+    pub clips: BTreeMap<String, Clip>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Part {
+    /// Unique in the rig: "torso", "arm_l".
+    pub name: String,
+    /// Prefab drawn for this part (its own finer voxels are fine).
+    pub model: String,
+    /// The part it hangs from (none: the entity itself).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Where it turns: the joint, metres, in its parent's frame (or the
+    /// entity's frame, feet at the origin, facing +x).
+    pub pivot: [f64; 3],
+    /// Centre of the model's box relative to the pivot, at rest. A leg
+    /// hanging from the hip has its centre below: [0, -0.4, 0].
+    pub offset: [f64; 3],
+}
+
+/// A keyframed motion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Clip {
+    /// Seconds.
+    pub length: f64,
+    /// Start again at the end (walk) or hold the last pose (a wave).
+    #[serde(default = "yes")]
+    pub looping: bool,
+    /// Keys per part name, in time order.
+    #[serde(default)]
+    pub tracks: BTreeMap<String, Vec<Key>>,
+    /// Named moments, for sounds and gameplay: {t = 0.25, name = "step"}.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<ClipEvent>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Key {
+    /// Seconds from the clip start.
+    pub t: f64,
+    /// Turn at the pivot, degrees about x, y and z (applied in that order).
+    /// For a part facing +x, z swings it forward and back (legs, arms),
+    /// x tilts it sideways, y turns it left and right.
+    #[serde(default)]
+    pub rot: [f64; 3],
+    /// Extra shift of the pivot, metres (a bounce, a crouch).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pos: [f64; 3],
+    /// How it moves towards the next key.
+    #[serde(default)]
+    pub ease: Ease,
+}
+
+fn is_zero(v: &[f64; 3]) -> bool {
+    *v == [0.0; 3]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Ease {
+    /// Slow in and out (the default; looks natural).
+    #[default]
+    Smooth,
+    Linear,
+    /// Jump to the next key when it comes.
+    Step,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ClipEvent {
+    pub t: f64,
+    pub name: String,
+}
+
+/// One part placed: the centre of its model's box and its turn, in the
+/// entity's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartPose {
+    pub centre: DVec3,
+    pub rot: DQuat,
+}
+
+/// Local turn and shift of each part (before the hierarchy is applied).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalPose(pub Vec<(DQuat, DVec3)>);
+
+pub fn euler(rot: [f64; 3]) -> DQuat {
+    DQuat::from_euler(EulerRot::ZYX, rot[2].to_radians(), rot[1].to_radians(), rot[0].to_radians())
+}
+
+impl Rig {
+    pub fn part_index(&self, name: &str) -> Option<usize> {
+        self.parts.iter().position(|p| p.name == name)
+    }
+
+    /// Problems that would stop the rig from working, as readable lines.
+    pub fn check(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.parts.is_empty() {
+            out.push("a rig needs at least one part".into());
+        }
+        if self.parts.len() > MAX_PARTS {
+            out.push(format!("a rig has at most {MAX_PARTS} parts"));
+        }
+        for (i, p) in self.parts.iter().enumerate() {
+            if p.name.is_empty() || p.name.len() > 40 {
+                out.push(format!("part {i}: names are 1 to 40 characters"));
+            }
+            if self.parts[..i].iter().any(|q| q.name == p.name) {
+                out.push(format!("part '{}' appears twice", p.name));
+            }
+            if let Some(parent) = &p.parent
+                && !self.parts[..i].iter().any(|q| &q.name == parent)
+            {
+                out.push(format!("part '{}': parent '{parent}' must be listed before it", p.name));
+            }
+            if p.pivot.iter().chain(&p.offset).any(|c| !c.is_finite() || c.abs() > 100.0) {
+                out.push(format!("part '{}': pivot and offset must be finite, within 100 m", p.name));
+            }
+        }
+        for (name, c) in &self.clips {
+            if !(c.length.is_finite() && c.length > 0.0 && c.length <= 600.0) {
+                out.push(format!("clip '{name}': length must be 0 to 600 seconds"));
+            }
+            for (part, keys) in &c.tracks {
+                if self.part_index(part).is_none() {
+                    out.push(format!("clip '{name}': there is no part '{part}'"));
+                }
+                if keys.is_empty() {
+                    out.push(format!("clip '{name}', part '{part}': no keys"));
+                }
+                for w in keys.windows(2) {
+                    if w[1].t < w[0].t {
+                        out.push(format!("clip '{name}', part '{part}': keys must be in time order"));
+                        break;
+                    }
+                }
+                for k in keys {
+                    if !k.t.is_finite() || k.t < 0.0 || k.t > c.length + 1e-9 {
+                        out.push(format!("clip '{name}', part '{part}': key at {} s is outside the clip", k.t));
+                    }
+                    if k.rot.iter().chain(&k.pos).any(|v| !v.is_finite()) {
+                        out.push(format!("clip '{name}', part '{part}': keys need finite numbers"));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The rest pose (no clip).
+    pub fn rest(&self) -> LocalPose {
+        LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); self.parts.len()])
+    }
+
+    /// Local pose of `clip` at `t` seconds (looping clips wrap).
+    pub fn sample(&self, clip: &Clip, t: f64) -> LocalPose {
+        let t = if clip.looping {
+            t.rem_euclid(clip.length)
+        } else {
+            t.clamp(0.0, clip.length)
+        };
+        let mut out = self.rest();
+        for (part, keys) in &clip.tracks {
+            let Some(i) = self.part_index(part) else { continue };
+            out.0[i] = sample_track(keys, t, clip.length, clip.looping);
+        }
+        out
+    }
+
+    /// Where every part is for a local pose.
+    pub fn pose(&self, local: &LocalPose) -> Vec<PartPose> {
+        let mut world: Vec<(DQuat, DVec3)> = Vec::with_capacity(self.parts.len());
+        let mut out = Vec::with_capacity(self.parts.len());
+        for (i, p) in self.parts.iter().enumerate() {
+            let (lr, lp) = local.0.get(i).copied().unwrap_or((DQuat::IDENTITY, DVec3::ZERO));
+            let (pr, pp) = match p.parent.as_ref().and_then(|n| self.part_index(n)).filter(|j| *j < i) {
+                Some(j) => world[j],
+                None => (DQuat::IDENTITY, DVec3::ZERO),
+            };
+            // The joint: the parent's frame moved to the pivot.
+            let joint = pp + pr * (DVec3::from_array(p.pivot) + lp);
+            let rot = pr * lr;
+            world.push((rot, joint));
+            out.push(PartPose {
+                centre: joint + rot * DVec3::from_array(p.offset),
+                rot,
+            });
+        }
+        out
+    }
+}
+
+/// Most parts in a rig.
+pub const MAX_PARTS: usize = 64;
+
+fn sample_track(keys: &[Key], t: f64, length: f64, looping: bool) -> (DQuat, DVec3) {
+    let at = |k: &Key| (euler(k.rot), DVec3::from_array(k.pos));
+    if keys.is_empty() {
+        return (DQuat::IDENTITY, DVec3::ZERO);
+    }
+    let next = keys.iter().position(|k| k.t > t);
+    let (a, b, span) = match next {
+        Some(0) => {
+            // Before the first key: from the last key (looping) or hold.
+            if looping {
+                let last = keys.last().unwrap();
+                (last, &keys[0], keys[0].t + (length - last.t))
+            } else {
+                return at(&keys[0]);
+            }
+        }
+        Some(n) => (&keys[n - 1], &keys[n], keys[n].t - keys[n - 1].t),
+        None => {
+            let last = keys.last().unwrap();
+            if looping && keys.len() > 1 {
+                (last, &keys[0], keys[0].t + (length - last.t))
+            } else {
+                return at(last);
+            }
+        }
+    };
+    let since = if t >= a.t { t - a.t } else { t + (length - a.t) };
+    let f = if span > 1e-9 { (since / span).clamp(0.0, 1.0) } else { 1.0 };
+    let f = match a.ease {
+        Ease::Linear => f,
+        Ease::Smooth => f * f * (3.0 - 2.0 * f),
+        Ease::Step => 0.0,
+    };
+    let (ra, pa) = at(a);
+    let (rb, pb) = at(b);
+    (ra.slerp(rb, f), pa.lerp(pb, f))
+}
+
+/// Mix two local poses: `w` = 0 gives `a`, 1 gives `b`.
+pub fn blend(a: &LocalPose, b: &LocalPose, w: f64) -> LocalPose {
+    LocalPose(
+        a.0.iter()
+            .zip(&b.0)
+            .map(|((ra, pa), (rb, pb))| (ra.slerp(*rb, w), pa.lerp(*pb, w)))
+            .collect(),
+    )
+}
+
+/// What a character is doing, for picking a clip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    /// Horizontal speed, m/s.
+    pub speed: f64,
+    pub on_ground: bool,
+    /// Vertical speed, m/s.
+    pub rise: f64,
+}
+
+/// Plays clips on one entity: a clip asked for by a script, or one picked
+/// from how the character moves; switches blend over [`BLEND_S`].
+#[derive(Clone, Debug, Default)]
+pub struct Animator {
+    current: Option<(String, f64)>,
+    previous: Option<(String, f64, f64)>,
+}
+
+/// Seconds a switch between clips takes.
+pub const BLEND_S: f64 = 0.2;
+
+/// The clip a moving character should play, among those the rig has.
+pub fn pick_clip(rig: &Rig, m: Motion) -> Option<&'static str> {
+    let has = |n: &str| rig.clips.contains_key(n);
+    let want: &[&'static str] = if !m.on_ground {
+        if m.rise > 0.5 {
+            &["jump", "fall", "idle"]
+        } else {
+            &["fall", "jump", "idle"]
+        }
+    } else if m.speed > 5.5 {
+        &["run", "walk", "idle"]
+    } else if m.speed > 0.4 {
+        &["walk", "idle"]
+    } else {
+        &["idle"]
+    };
+    want.iter().copied().find(|n| has(n))
+}
+
+impl Animator {
+    /// The clip playing now, if any.
+    pub fn clip(&self) -> Option<&str> {
+        self.current.as_ref().map(|c| c.0.as_str())
+    }
+
+    /// Play `clip` from time `now` unless it is already playing.
+    pub fn play(&mut self, clip: Option<&str>, now: f64) {
+        if self.current.as_ref().map(|c| c.0.as_str()) == clip {
+            return;
+        }
+        if let Some((name, start)) = self.current.take() {
+            self.previous = Some((name, start, now));
+        }
+        self.current = clip.map(|c| (c.to_string(), now));
+    }
+
+    /// Play `clip` starting at `start` (a script's command, the same on
+    /// every machine).
+    pub fn play_from(&mut self, clip: &str, start: f64, now: f64) {
+        if self.current.as_ref().is_some_and(|c| c.0 == clip && c.1 == start) {
+            return;
+        }
+        if let Some((name, s)) = self.current.take() {
+            self.previous = Some((name, s, now));
+        }
+        self.current = Some((clip.to_string(), start));
+    }
+
+    /// The local pose at `now`.
+    pub fn local_pose(&mut self, rig: &Rig, now: f64) -> LocalPose {
+        let sample = |c: &Option<(String, f64)>| -> LocalPose {
+            match c.as_ref().and_then(|(n, s)| Some((rig.clips.get(n)?, *s))) {
+                Some((clip, start)) => rig.sample(clip, now - start),
+                None => rig.rest(),
+            }
+        };
+        let cur = sample(&self.current);
+        let Some((name, start, switched)) = self.previous.clone() else {
+            return cur;
+        };
+        let w = ((now - switched) / BLEND_S).clamp(0.0, 1.0);
+        if w >= 1.0 {
+            self.previous = None;
+            return cur;
+        }
+        let prev = sample(&Some((name, start)));
+        blend(&prev, &cur, w)
+    }
+}
+
+/// Parse a rig file.
+pub fn parse(text: &str) -> Result<Rig, String> {
+    toml::from_str(text).map_err(|e| e.to_string())
+}
+
+/// Write a rig file.
+pub fn to_text(rig: &Rig) -> Result<String, String> {
+    toml::to_string_pretty(rig).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walking_swings_the_legs() {
+        let rig = builtin_rig(PLAYER_RIG).unwrap();
+        assert!(rig.check().is_empty(), "{:?}", rig.check());
+        let walk = &rig.clips["walk"];
+        let leg = rig.part_index("leg_l").unwrap();
+        let rest = rig.pose(&rig.rest());
+        let a = rig.pose(&rig.sample(walk, 0.0));
+        let b = rig.pose(&rig.sample(walk, walk.length / 2.0));
+        // Foot ahead, then behind (+x is forward).
+        let fwd = |p: &[PartPose]| p[leg].centre.x - rest[leg].centre.x;
+        assert!(fwd(&a) * fwd(&b) < 0.0, "{} {}", fwd(&a), fwd(&b));
+        // The head follows the torso.
+        let head = rig.part_index("head").unwrap();
+        assert!(rest[head].centre.y > 1.4);
+    }
+
+    #[test]
+    fn loops_wrap_and_blends_mix() {
+        let rig = builtin_rig(PLAYER_RIG).unwrap();
+        let walk = &rig.clips["walk"];
+        let close = |a: &LocalPose, b: &LocalPose| {
+            a.0.iter()
+                .zip(&b.0)
+                .all(|((ra, pa), (rb, pb))| ra.abs_diff_eq(*rb, 1e-9) && pa.abs_diff_eq(*pb, 1e-9))
+        };
+        assert!(close(&rig.sample(walk, 0.1), &rig.sample(walk, 0.1 + walk.length)));
+        let mut an = Animator::default();
+        an.play(Some("idle"), 0.0);
+        let idle = an.local_pose(&rig, 1.0);
+        an.play(Some("walk"), 1.0);
+        let mid = an.local_pose(&rig, 1.0 + BLEND_S / 2.0);
+        let end = an.local_pose(&rig, 1.0 + BLEND_S * 2.0);
+        assert_ne!(mid, idle);
+        assert!(close(&end, &rig.sample(walk, BLEND_S * 2.0)));
+    }
+
+    #[test]
+    fn checks_find_mistakes_and_files_round_trip() {
+        let mut rig = builtin_rig(PLAYER_RIG).unwrap();
+        let text = to_text(&rig).unwrap();
+        assert_eq!(parse(&text).unwrap(), rig);
+        rig.parts[1].parent = Some("nobody".into());
+        rig.clips.get_mut("walk").unwrap().tracks.insert("tail".into(), vec![]);
+        let p = rig.check();
+        assert!(p.iter().any(|l| l.contains("nobody")), "{p:?}");
+        assert!(p.iter().any(|l| l.contains("no part 'tail'")), "{p:?}");
+        assert_eq!(
+            pick_clip(
+                &rig,
+                Motion {
+                    speed: 7.0,
+                    on_ground: true,
+                    rise: 0.0
+                }
+            ),
+            Some("run")
+        );
+        assert_eq!(
+            pick_clip(
+                &rig,
+                Motion {
+                    speed: 0.0,
+                    on_ground: false,
+                    rise: -3.0
+                }
+            ),
+            Some("fall")
+        );
+    }
+}

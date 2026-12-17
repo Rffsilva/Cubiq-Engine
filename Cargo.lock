@@ -3992,6 +3992,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "voxel-anim"
+version = "0.0.1"
+dependencies = [
+ "glam",
+ "schemars",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "voxel-api"
 version = "0.0.1"
 dependencies = [
@@ -4005,6 +4015,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "voxel-anim",
  "voxel-core",
  "voxel-gen",
  "voxel-mesh",
@@ -4031,6 +4042,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "voxel-anim",
  "voxel-api",
  "voxel-core",
  "voxel-egui",
@@ -4095,6 +4107,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "voxel-anim",
  "voxel-api",
  "voxel-core",
  "voxel-gen",

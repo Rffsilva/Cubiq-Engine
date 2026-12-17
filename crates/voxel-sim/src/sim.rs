@@ -36,7 +36,7 @@ impl VoxelWorld for WithBodies<'_, '_> {
     }
 }
 use crate::controller::{self, CharacterParams, CharacterState, Input};
-use crate::entity::{Entity, EntityId, LevelEntity, RUNTIME_IDS, kinds};
+use crate::entity::{Entity, EntityId, LevelEntity, PLAYER_RIG, RUNTIME_IDS, kinds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct PlayerId(pub u32);
@@ -190,6 +190,8 @@ impl Sim {
             script: None,
             props: BTreeMap::new(),
             rot: None,
+            rig: Some(PLAYER_RIG.into()),
+            anim: None,
             body: None,
         });
         self.players.insert(
@@ -399,6 +401,7 @@ mod tests {
             model: None,
             size,
             script: None,
+            rig: None,
             props: BTreeMap::new(),
         };
         vec![

@@ -52,6 +52,10 @@ pub struct EntityPlace {
     /// Script for it: scripts/<name>.luau.
     #[serde(default)]
     pub script: Option<String>,
+    /// Rig that animates it (rig_list shows them; "player" is built in).
+    /// Drawn from the rig's parts instead of `model`.
+    #[serde(default)]
+    pub rig: Option<String>,
     #[serde(default)]
     pub props: BTreeMap<String, serde_json::Value>,
 }
@@ -77,6 +81,9 @@ pub struct EntityUpdate {
     /// "" removes the script.
     #[serde(default)]
     pub script: Option<String>,
+    /// "" removes the rig.
+    #[serde(default)]
+    pub rig: Option<String>,
     /// Replaces all props when given.
     #[serde(default)]
     pub props: Option<BTreeMap<String, serde_json::Value>>,
@@ -161,6 +168,9 @@ impl Session {
         if let Some(s) = &e.script {
             check_word("script", s, 64)?;
         }
+        if let Some(r) = &e.rig {
+            self.rig_get(r).map_err(|err| err.with_field("rig"))?;
+        }
         if serde_json::to_string(&e.props).map(|s| s.len()).unwrap_or(usize::MAX) > 16 * 1024 {
             return Err(ApiError::invalid("props", "at most 16 KB of props per entity"));
         }
@@ -190,6 +200,7 @@ impl Session {
             model: req.model.clone().filter(|m| !m.is_empty()),
             size,
             script: req.script.clone().filter(|s| !s.is_empty()),
+            rig: req.rig.clone().filter(|s| !s.is_empty()),
             props: req.props.clone(),
         };
         self.check_entity(&e)?;
@@ -229,6 +240,9 @@ impl Session {
         }
         if let Some(v) = &req.script {
             e.script = Some(v.clone()).filter(|s| !s.is_empty());
+        }
+        if let Some(v) = &req.rig {
+            e.rig = Some(v.clone()).filter(|s| !s.is_empty());
         }
         if let Some(v) = &req.props {
             e.props = v.clone();
