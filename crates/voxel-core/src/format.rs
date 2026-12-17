@@ -248,6 +248,32 @@ pub struct ChunkPayload {
     pub mat_blocks: [Vec<u32>; 3],
 }
 
+impl ChunkPayload {
+    /// One past the highest voxel row (0..=256, chunk-relative) that can
+    /// hold a solid voxel, at brick granularity.
+    pub fn top_voxel(&self) -> i32 {
+        let mut top = 0;
+        for si in 0..64usize {
+            let r = self.chunk[2 + si];
+            if r == REF_EMPTY {
+                continue;
+            }
+            let sy = ((si >> 2) & 3) as i32;
+            if is_solid_ref(r) {
+                top = top.max((sy + 1) * 64);
+                continue;
+            }
+            let base = ref_index(r) as usize * SECTOR_WORDS;
+            for bi in (0..512usize).rev() {
+                if self.sectors[base + (bi >> 5)] >> (bi & 31) & 1 != 0 {
+                    top = top.max(sy * 64 + (((bi >> 3) & 7) as i32 + 1) * 8);
+                }
+            }
+        }
+        top
+    }
+}
+
 /// What generating a chunk produced.
 #[derive(Clone, Debug)]
 pub enum ChunkData {

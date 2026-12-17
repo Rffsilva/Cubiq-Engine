@@ -45,6 +45,10 @@ struct Entry {
     stamp: u64,
     state: State,
     alloc: Option<Allocation>,
+    /// One past the highest level-voxel row that may hold solid voxels
+    /// (absolute y); i32::MIN when empty. Conservative (chunk top) until
+    /// the chunk's data is visible.
+    top: i32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -225,10 +229,12 @@ impl Streamer {
             stamp,
             state: State::Queued,
             alloc: None,
+            top: (c.y + 1) * CHUNK_VOXELS,
         };
         match self.source.classify(level as LevelIndex, ChunkCoord(c.to_array())) {
             Region::Empty => {
                 e.state = State::Visible;
+                e.top = i32::MIN;
                 sink.write_clip(level as u32, slot, CLIP_EMPTY);
             }
             Region::Solid(m) => {
@@ -421,8 +427,8 @@ impl Streamer {
             }
             let slot = e.slot;
             let value = match d.data {
-                ChunkData::Empty => Some((CLIP_EMPTY, None)),
-                ChunkData::Solid(m) => Some((solid_ref(m), None)),
+                ChunkData::Empty => Some((CLIP_EMPTY, None, i32::MIN)),
+                ChunkData::Solid(m) => Some((solid_ref(m), None, (d.chunk.y + 1) * CHUNK_VOXELS)),
                 ChunkData::Mixed(p) => {
                     let blocks = [
                         p.block_count(MatKind::Bits2),
@@ -432,7 +438,7 @@ impl Streamer {
                     match self.pools.alloc(1, p.sector_count(), p.brick_count(), blocks) {
                         Some(a) => {
                             bytes += write_payload(&self.pools, &a, &p, sink);
-                            Some((a.chunk[0] + 2, Some(a)))
+                            Some((a.chunk[0] + 2, Some(a), d.chunk.y * CHUNK_VOXELS + p.top_voxel()))
                         }
                         None => {
                             self.stats.pool_full_events += 1;
@@ -446,7 +452,8 @@ impl Streamer {
             };
             let e = self.entries[level].get_mut(&d.chunk).unwrap();
             match value {
-                Some((v, alloc)) => {
+                Some((v, alloc, top)) => {
+                    e.top = top;
                     sink.write_clip(level as u32, slot, v);
                     bytes += 4;
                     if let Some(old) = std::mem::replace(&mut e.alloc, alloc) {
@@ -537,6 +544,10 @@ impl Streamer {
                         let region = self.source.classify(l, ChunkCoord(c.to_array()));
                         let e = self.entries[level].get_mut(&c).unwrap();
                         e.stamp = stamp;
+                        e.top = match region {
+                            Region::Empty => i32::MIN,
+                            _ => (c.y + 1) * CHUNK_VOXELS,
+                        };
                         match region {
                             Region::Mixed => {
                                 e.state = State::Queued;
@@ -585,6 +596,15 @@ impl Streamer {
     /// Is every wanted chunk loaded and every result uploaded?
     pub fn idle(&self) -> bool {
         self.ready.is_empty() && self.entries.iter().all(|m| m.values().all(|e| e.state != State::Queued))
+    }
+
+    /// Per level: one past the highest level-voxel row (absolute) that may
+    /// hold solid voxels; i32::MIN for none. See `LevelGpu::top`.
+    pub fn level_tops(&self) -> Vec<i32> {
+        self.entries
+            .iter()
+            .map(|m| m.values().map(|e| e.top).max().unwrap_or(i32::MIN))
+            .collect()
     }
 
     pub fn pools(&self) -> &Pools {

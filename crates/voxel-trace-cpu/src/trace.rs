@@ -219,6 +219,11 @@ impl World<'_> {
             if t > tl || pf.cmplt(Vec3::splat(m)).any() || pf.cmpge(Vec3::splat(bv - m)).any() {
                 return Walk::Exit(t * vs);
             }
+            if dd.y > 0.0 && pf.y >= l.top as f32 {
+                // Going up above everything in this level: straight to its exit.
+                let tb = (Vec3::select(pos, Vec3::splat(bv - m), Vec3::splat(m)) - o) * inv;
+                return Walk::Exit(tb.min_element().min(tl).max(t) * vs);
+            }
             let cone = (p.cone0 + p.cone_slope * t * vs) / vs; // in voxels
             // Cell the ray is in, and how big a cell is empty around it.
             let lc = ip >> 8;
@@ -442,7 +447,11 @@ mod tests {
     fn levels(st: &Streamer, cam: WorldPos) -> Vec<LevelGpu> {
         st.boxes()
             .iter()
-            .map(|b| level_gpu(b, cam.to_metres(), st.layout().table))
+            .zip(st.level_tops())
+            .map(|(b, top)| LevelGpu {
+                top: voxel_stream::gpu_layout::box_relative_top(b, top),
+                ..level_gpu(b, cam.to_metres(), st.layout().table)
+            })
             .collect()
     }
 

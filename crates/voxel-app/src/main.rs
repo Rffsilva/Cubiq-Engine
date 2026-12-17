@@ -97,6 +97,9 @@ enum Command {
     },
     /// CPU reference walk: where primary-ray steps go, by level and skip size.
     Stepstats {
+        /// Camera height above the spawn point, metres.
+        #[arg(long, default_value_t = 0.0)]
+        rise: f64,
         #[arg(long, default_value_t = 320)]
         width: u32,
         #[arg(long, default_value_t = 200)]
@@ -194,7 +197,13 @@ fn main() {
             pitch,
             at,
         } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
-        Command::Stepstats { width, height, yaw, pitch } => headless::stepstats(&cli.common, (width, height), (yaw, pitch)),
+        Command::Stepstats {
+            rise,
+            width,
+            height,
+            yaw,
+            pitch,
+        } => headless::stepstats(&cli.common, (width, height), (yaw, pitch), rise),
         Command::Profile {
             scenes,
             width,

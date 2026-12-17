@@ -9,7 +9,8 @@ struct Level {
     slot_offset: vec3<i32>,
     box_chunks: i32,
     box_min: vec3<i32>,
-    _pad: i32,
+    // Solid voxels lie below this y (level voxels, box-relative).
+    top: i32,
 }
 
 // Must match `FrameUniform` in src/frame.rs.
@@ -331,6 +332,11 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         let pf = o + dd * t;
         if (t > tl || any(pf < vec3<f32>(m)) || any(pf >= vec3<f32>(bv - m))) {
             return walk_exit(WALK_EXIT, t * vs);
+        }
+        if (dd.y > 0.0 && pf.y >= f32(l.top)) {
+            // Going up above everything in this level: straight to its exit.
+            let tb = (select(vec3<f32>(m), vec3<f32>(bv - m), pos) - o) * inv;
+            return walk_exit(WALK_EXIT, max(min(min(tb.x, min(tb.y, tb.z)), tl), t) * vs);
         }
         let cone = (p.cone0 + p.cone_slope * t * vs) / vs;
         let lc = ip >> vec3<u32>(8u);

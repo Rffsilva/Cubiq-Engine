@@ -8,7 +8,7 @@ use voxel_core::{Settings, WorldPos};
 use voxel_gen::{Edit, EditList, Scene, make_source};
 use voxel_render::renderer::camera_basis;
 use voxel_render::{FrameInput, GpuContext, Renderer, Toggles};
-use voxel_stream::gpu_layout::level_gpu;
+use voxel_stream::gpu_layout::{LevelGpu, box_relative_top, level_gpu};
 use voxel_stream::{ClipLayout, GpuSink, Streamer, StreamerConfig};
 
 use crate::camera::FlyCamera;
@@ -198,7 +198,17 @@ impl Engine {
     pub fn frame_input(&mut self, time: f32, hud: bool) -> FrameInput {
         let cam_m = self.camera.pos.to_metres();
         let table = self.streamer.layout().table;
-        let levels = self.streamer.boxes().iter().map(|b| level_gpu(b, cam_m, table)).collect();
+        let tops = self.streamer.level_tops();
+        let levels = self
+            .streamer
+            .boxes()
+            .iter()
+            .zip(tops)
+            .map(|(b, top)| LevelGpu {
+                top: box_relative_top(b, top),
+                ..level_gpu(b, cam_m, table)
+            })
+            .collect();
         let reset = std::mem::take(&mut self.reset_history);
         FrameInput {
             camera: self.camera.pos,

@@ -674,7 +674,7 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
 
 /// CPU reference walk statistics for the primary rays of one view: where
 /// the steps go, by level and skip size. Diagnostics for optimisation.
-pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32)) -> i32 {
+pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32), rise: f64) -> i32 {
     let ctx = match context() {
         Ok(c) => c,
         Err(e) => {
@@ -687,6 +687,8 @@ pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32)) ->
     let mut eng = Engine::new(ctx, settings, common.scene, common.pool_scale, FORMAT, size, workers);
     eng.camera.yaw = yaw.to_radians();
     eng.camera.pitch = pitch.to_radians();
+    let at = eng.camera.pos.to_metres() + DVec3::new(0.0, rise, 0.0);
+    eng.camera.pos = voxel_core::WorldPos::from_metres(at);
     let mut mirror = CpuSink::new(&eng.renderer.world.layout, eng.renderer.world.levels, eng.renderer.world.table);
     if !settle_mirrored(&mut eng, &mut mirror, 240.0) {
         eprintln!("stepstats: streaming did not settle");
