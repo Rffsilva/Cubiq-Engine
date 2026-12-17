@@ -4,6 +4,7 @@ use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use voxel_gen::Generator;
 use voxel_gen::flat::Flat;
+use voxel_gen::layered::LayeredSpec;
 
 use crate::error::{ApiError, ApiResult};
 use crate::materials::{MaterialRef, resolve};
@@ -97,6 +98,11 @@ pub fn list() -> Vec<GeneratorInfo> {
             schema_for!(NoParams),
         ),
         info(
+            "layered",
+            "A world described entirely by settings: height layers (hills, ridged mountains, terraces), biomes on a climate map with their own surface, soil, rock, cliff and snow materials, caves, beaches, and scattered trees and rocks. Omit params for a ready-made example with five biomes, then change what you need. Bit-identical on every machine.",
+            schema_for!(LayeredSpec<MaterialRef>),
+        ),
+        info(
             "lattice",
             "Floating cubes with no ground: a renderer stress test, rarely useful for games.",
             schema_for!(NoParams),
@@ -144,6 +150,19 @@ pub fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serd
             };
             return Ok((g, serde_json::to_value(p).unwrap()));
         }
+        "layered" => {
+            let named: LayeredSpec<MaterialRef> = if params.is_null() || params.as_object().is_some_and(|o| o.is_empty()) {
+                voxel_gen::layered::example()
+                    .map_materials(|_, m| Ok::<_, ApiError>(MaterialRef::Name(crate::materials::name_of(m).unwrap_or("rock").to_string())))?
+            } else {
+                parse(params)?
+            };
+            let saved = serde_json::to_value(&named).map_err(|e| ApiError::internal(e.to_string()))?;
+            let spec = named.map_materials(|field, m| resolve(&format!("params.{field}"), &m))?;
+            spec.check()
+                .map_err(|(field, msg)| ApiError::invalid(format!("params.{field}"), msg))?;
+            return Ok((Generator::Layered(Box::new(spec)), saved));
+        }
         "forest" | "city" | "lattice" => {
             parse::<NoParams>(params)?;
             match id {
@@ -184,5 +203,13 @@ mod tests {
         for g in list() {
             assert!(build(&g.id, &serde_json::Value::Null).is_ok(), "{}", g.id);
         }
+        // The saved example reads back to the same world.
+        let (g, saved) = build("layered", &serde_json::Value::Null).unwrap();
+        let (g2, _) = build("layered", &saved).unwrap();
+        assert_eq!(g, g2);
+        assert_eq!(saved["biomes"][0]["surface"], "grass");
+        let mut bad = saved.clone();
+        bad["layers"][0]["octaves"] = serde_json::json!(40);
+        assert_eq!(build("layered", &bad).unwrap_err().field.as_deref(), Some("params.layers[0].octaves"));
     }
 }

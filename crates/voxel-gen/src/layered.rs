@@ -67,6 +67,7 @@ fn four() -> f32 {
 /// A region type: how high, and what it is made of.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "M: Deserialize<'de>"))]
 pub struct Biome<M> {
     pub name: String,
     /// Where it sits on the climate map: temperature and moisture, each
@@ -89,15 +90,15 @@ pub struct Biome<M> {
     /// Everything deeper, and exposed cliffs unless `cliff` is set.
     pub rock: M,
     /// Material of slopes steeper than `cliff_slope`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cliff: Option<M>,
     /// Rise over run above which ground counts as cliff (1 = 45 degrees).
     #[serde(default = "cliff_slope")]
     pub cliff_slope: f32,
     /// Above this height the surface becomes `peak` (snow caps).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak_above_m: Option<f32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak: Option<M>,
 }
 
@@ -147,6 +148,7 @@ fn cave_max() -> f32 {
 /// Something placed many times over the ground.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "M: Deserialize<'de>"))]
 pub enum ScatterShape<M> {
     Tree {
         #[serde(default = "tree_h")]
@@ -180,6 +182,7 @@ fn rock_r() -> f32 {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "M: Deserialize<'de>"))]
 pub struct Scatter<M> {
     pub shape: ScatterShape<M>,
     /// How many per hectare (100 x 100 m), at most 2500.
@@ -205,6 +208,7 @@ fn variation() -> f32 {
 /// A whole world, as data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "M: Deserialize<'de>"))]
 pub struct LayeredSpec<M> {
     /// Average ground height, metres.
     #[serde(default)]
@@ -216,12 +220,12 @@ pub struct LayeredSpec<M> {
     /// Size of biome regions, metres.
     #[serde(default = "biome_scale")]
     pub biome_size_m: f32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caves: Option<Caves>,
     /// Ground below this height gets `shore` on top (beaches, lake beds).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shore_below_m: Option<f32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shore: Option<M>,
     #[serde(default)]
     pub scatter: Vec<Scatter<M>>,

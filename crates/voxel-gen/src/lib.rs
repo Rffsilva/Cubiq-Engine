@@ -208,7 +208,7 @@ where
 }
 
 /// A world generator and its settings.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Generator {
     /// Mountains with overhangs (`gentle`: the forest scene's rolling hills).
     Terrain {
@@ -219,21 +219,24 @@ pub enum Generator {
     Lattice,
     Flat(flat::Flat),
     Empty,
+    /// A world described by data: height layers, biomes, caves, scatter.
+    Layered(Box<layered::LayeredSpec<u16>>),
 }
 
 impl Generator {
     pub fn source(&self, seed: u32, edits: Arc<EditList>) -> Arc<dyn ChunkSource> {
         use terrain::{Terrain, TerrainStyle};
-        match *self {
-            Generator::Terrain { gentle } => {
+        match self {
+            &Generator::Terrain { gentle } => {
                 let style = if gentle { TerrainStyle::Gentle } else { TerrainStyle::Mountains };
                 Arc::new(Source::new(Terrain::new(seed, style), edits, "terrain"))
             }
             Generator::Forest => Arc::new(Source::new(forest::Forest::new(seed), edits, "forest")),
             Generator::City => Arc::new(Source::new(city::City::new(seed), edits, "city")),
             Generator::Lattice => Arc::new(Source::new(lattice::Lattice::new(seed), edits, "lattice")),
-            Generator::Flat(f) => Arc::new(Source::new(f, edits, "flat")),
+            Generator::Flat(f) => Arc::new(Source::new(*f, edits, "flat")),
             Generator::Empty => Arc::new(Source::new(flat::Void, edits, "empty")),
+            Generator::Layered(spec) => Arc::new(Source::new(layered::Layered::new((**spec).clone(), seed), edits, "layered")),
         }
     }
 }
