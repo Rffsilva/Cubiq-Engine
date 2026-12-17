@@ -127,6 +127,23 @@ Nothing is saved.
 
 Agents use `nav_map`, `nav_path` and `nav_sight`.
 
+## Cutscenes: camera moves for games
+
+![Playing a cutscene in the viewport](images/editor-cutscene.png)
+
+The *Cutscenes* bottom tab makes the camera moves games show at the
+start of a level or when something happens. *New* starts one looking
+where the camera looks. Fly the camera to each shot you want and press
+*Add key* (each key is 3 seconds after the last; change the times in the
+text). *Play* shows it in the viewport with its black bars and captions;
+the slider shows any single moment. The text is the file itself: `fov`
+zooms (smaller is closer), `cut = true` jumps to a key instead of
+flying, `hold = true` stays on a key until the next one, and
+`[[captions]]` put text on screen. *Save* stores it for the project.
+
+Scripts play it for players with `game.cutscene(player, name)`; agents
+use `cutscene_save` and `cutscene_preview`.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).

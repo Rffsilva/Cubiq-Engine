@@ -4167,6 +4167,7 @@ dependencies = [
  "voxel-anim",
  "voxel-audio",
  "voxel-core",
+ "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
  "voxel-mesh",
@@ -4197,6 +4198,7 @@ dependencies = [
  "voxel-api",
  "voxel-audio",
  "voxel-core",
+ "voxel-cutscene",
  "voxel-egui",
  "voxel-fx",
  "voxel-gen",
@@ -4231,6 +4233,16 @@ dependencies = [
  "bytemuck",
  "glam",
  "serde",
+]
+
+[[package]]
+name = "voxel-cutscene"
+version = "0.0.1"
+dependencies = [
+ "glam",
+ "schemars",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -4286,6 +4298,7 @@ dependencies = [
  "voxel-api",
  "voxel-audio",
  "voxel-core",
+ "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
  "voxel-net",
@@ -4358,6 +4371,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "voxel-api",
+ "voxel-cutscene",
  "voxel-net",
  "voxel-sim",
 ]

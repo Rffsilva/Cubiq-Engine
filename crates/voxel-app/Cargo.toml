@@ -31,6 +31,7 @@ voxel-sim.workspace = true
 voxel-anim.workspace = true
 voxel-audio.workspace = true
 voxel-fx.workspace = true
+voxel-cutscene.workspace = true
 voxel-net.workspace = true
 voxel-script.workspace = true
 crossbeam-channel.workspace = true

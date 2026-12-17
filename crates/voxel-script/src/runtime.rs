@@ -739,6 +739,21 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "cutscene",
+        scope.create_function(move |_, (player, name): (Option<u32>, String)| {
+            ac.borrow_mut()
+                .play_cutscene(player.map(EntityId), &name)
+                .map_err(|e| rt_err(format!("game.cutscene: {e}")))
+        })?,
+    )?;
+    set(
+        "stop_cutscene",
+        scope.create_function(move |_, player: Option<u32>| {
+            ac.borrow_mut().stop_cutscene(player.map(EntityId));
+            Ok(())
+        })?,
+    )?;
+    set(
         "sound",
         scope.create_function(
             move |_, (name, pos, volume, material): (String, Value, Option<f32>, Option<String>)| {

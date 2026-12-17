@@ -30,6 +30,7 @@ pub enum BottomTab {
     Graphs,
     Effects,
     Paths,
+    Cutscenes,
     Log,
 }
 
@@ -593,6 +594,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Graphs, "Graphs");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Effects, "Effects");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Paths, "AI paths");
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Cutscenes, "Cutscenes");
         let errors = st.log.iter().filter(|l| l.error).count();
         let log_label = if errors > 0 {
             format!("Log ({errors} errors)")
@@ -612,6 +614,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             BottomTab::Graphs => super::graphs::ui(ui, st),
             BottomTab::Effects => super::effects::ui(ui, st),
             BottomTab::Paths => super::paths::ui(ui, st),
+            BottomTab::Cutscenes => super::cutscenes::ui(ui, st),
             BottomTab::Log => {
                 for l in st.log.iter().rev() {
                     let text = format!("{:8.1}s  {}", l.at, l.text);
@@ -736,6 +739,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         });
     }
 
+    if let Some(o) = &st.cutscene_view {
+        super::cutscenes::overlay(ui, rect, o);
+    }
     if let Some(p) = &mut st.play {
         if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(hit) = st.tools.hover.clone()

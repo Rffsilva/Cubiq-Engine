@@ -18,3 +18,4 @@ mlua = { version = "0.12.3", features = ["luau", "vendored", "send", "serde"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+voxel-cutscene.workspace = true
