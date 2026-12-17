@@ -206,7 +206,7 @@ impl ModelStore {
 
 /// A named model in `assets/prefabs/<name>.toml`.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+// Unknown fields are ignored so older engines can read newer prefab files.
 pub struct Prefab {
     pub format: u32,
     /// Content hash of the voxels.
