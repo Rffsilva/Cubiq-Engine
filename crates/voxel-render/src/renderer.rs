@@ -120,6 +120,7 @@ pub struct Renderer {
     pub scale_bounds: (f32, f32),
     /// Fixed scale (bench A/B runs, tests): disables the controller.
     pub fixed_scale: Option<f32>,
+    in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     pub render_size: (u32, u32),
     pub last_parity: usize,
     prev: Option<PrevCam>,
@@ -150,6 +151,9 @@ pub fn pixel_dir(basis: (Vec3, Vec3, Vec3), px: (f32, f32), size: (u32, u32)) ->
     let ndc = (px.0 / size.0 as f32 * 2.0 - 1.0, 1.0 - px.1 / size.1 as f32 * 2.0);
     (basis.0 + basis.1 * ndc.0 + basis.2 * ndc.1).normalize()
 }
+
+/// Frames the CPU may queue ahead of the GPU.
+const MAX_FRAMES_IN_FLIGHT: usize = 2;
 
 /// Cross-fade threshold (one per 8x8 pixel tile), as `pixel_noise` in
 /// world.wgsl.
@@ -203,6 +207,7 @@ impl Renderer {
             scale: start,
             scale_bounds: (lo, hi),
             fixed_scale: None,
+            in_flight: std::collections::VecDeque::new(),
             render_size: scaled(output, start),
             last_parity: 0,
             prev: None,
@@ -412,8 +417,19 @@ impl Renderer {
             self.pick_ray = (input.camera, pixel_dir((f, r, u), px, size));
         }
         self.timers.resolve(&mut enc);
-        self.ctx.queue.submit([enc.finish()]);
+        let index = self.ctx.queue.submit([enc.finish()]);
         self.timers.after_submit();
+        // At most MAX_FRAMES_IN_FLIGHT frames queued on the GPU: without
+        // vsync, presenting does not block on Metal, and the CPU would run
+        // ahead by seconds (stalls, unbounded memory).
+        self.in_flight.extend(index);
+        while self.in_flight.len() > MAX_FRAMES_IN_FLIGHT {
+            let oldest = self.in_flight.pop_front();
+            let _ = self.ctx.device.poll(wgpu::PollType::Wait {
+                submission_index: oldest,
+                timeout: None,
+            });
+        }
         if picking {
             self.pick_requested = false;
             self.pick_state.store(PICK_MAPPING, Ordering::Release);
