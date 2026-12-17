@@ -125,6 +125,10 @@ pub enum Check {
         /// Width of the clear box, metres (default 0.6).
         #[serde(default = "person_width")]
         width: f64,
+        /// Indoors and under bridges: stand on the first floor below this
+        /// height (metres) instead of the topmost surface (a roof).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        below: Option<f64>,
     },
 }
 
@@ -254,8 +258,14 @@ pub fn validate(checks: &[CheckSpec], materials: &Materials) -> ApiResult<()> {
                     materials.resolve(&f("material"), m)?;
                 }
             }
-            Check::Standable { at, ground, height, width } => {
-                finite(&f("at"), [at[0], 0.0, at[1]])?;
+            Check::Standable {
+                at,
+                ground,
+                height,
+                width,
+                below,
+            } => {
+                finite(&f("at"), [at[0], below.unwrap_or(0.0), at[1]])?;
                 if let Some(r) = ground {
                     r.validate(&f("ground"))?;
                 }
@@ -464,10 +474,32 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
                 }
             }
         }
-        Check::Standable { at, ground, height, width } => {
-            let g = s.ground_height(&[*at], cancel)?.remove(0);
-            let Some(h) = g.height else {
-                return Ok(("standable", false, format!("no ground under [{}, {}]", at[0], at[1])));
+        Check::Standable {
+            at,
+            ground,
+            height,
+            width,
+            below,
+        } => {
+            let (h, floor_name) = match below {
+                Some(y) => match s.raycast([at[0], *y, at[1]], [0.0, -1.0, 0.0], 2000.0, cancel)? {
+                    Some(hit) if hit.distance <= 0.0 => {
+                        return Ok((
+                            "standable",
+                            false,
+                            format!("[{}, {y}, {}] is inside solid {}", at[0], at[1], hit.material_name),
+                        ));
+                    }
+                    Some(hit) => (hit.point[1], hit.material_name),
+                    None => return Ok(("standable", false, format!("no floor below [{}, {y}, {}]", at[0], at[1]))),
+                },
+                None => {
+                    let g = s.ground_height(&[*at], cancel)?.remove(0);
+                    let Some(h) = g.height else {
+                        return Ok(("standable", false, format!("no ground under [{}, {}]", at[0], at[1])));
+                    };
+                    (h, g.material_name.unwrap_or_default())
+                }
             };
             if let Some(r) = ground
                 && !r.contains(h)
@@ -488,7 +520,7 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
                     false,
                     format!(
                         "ground {} at {h:.3} m but the {height} m above is blocked ({:.1}% solid: {}{low})",
-                        g.material_name.unwrap_or_default(),
+                        floor_name,
                         st.solid_fraction * 100.0,
                         what.join(", ")
                     ),
@@ -497,7 +529,7 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
                 (
                     "standable",
                     true,
-                    format!("ground {} at {h:.3} m, {height} m clear above", g.material_name.unwrap_or_default()),
+                    format!("ground {floor_name} at {h:.3} m, {height} m clear above"),
                 )
             }
         }

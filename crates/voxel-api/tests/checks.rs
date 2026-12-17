@@ -68,21 +68,23 @@ fn passing_and_failing_checks() {
         {"check": "ground", "at": [2, 2], "height": {"min": 3.0}},
         {"check": "standable", "at": [2, 2], "label": "on the roof"},
         {"check": "standable", "at": [10, 10]},
+        {"check": "standable", "at": [2, 2], "below": 2.2, "ground": {"max": 0.1}, "label": "inside on the floor"},
         // These fail.
+        {"check": "standable", "at": [2, 2], "below": 3.1, "label": "should fail 0 (inside the roof)"},
         {"check": "voxel", "at": [2.0, 1.0, 2.0], "expect": "solid", "label": "should fail 1"},
         {"check": "ray", "from": [8, 1, 0.25], "direction": [-1, 0, 0], "hit": false, "label": "should fail 2"},
         {"check": "region", "min": [0, 0, 0], "max": [4, 3.25, 4], "excludes": ["rock"], "label": "should fail 3"},
     ]));
     let r = checks::run(&s, &c, &Cancel::new(None)).unwrap();
-    assert_eq!(r.total, 14);
-    assert_eq!(r.failed, 3, "{:#?}", r.results);
+    assert_eq!(r.total, 16);
+    assert_eq!(r.failed, 4, "{:#?}", r.results);
     assert!(!r.passed);
     // Failures come first, labelled.
-    for f in &r.results[..3] {
+    for f in &r.results[..4] {
         assert!(!f.passed);
         assert!(f.label.as_deref().unwrap().starts_with("should fail"), "{f:?}");
     }
-    assert!(r.results[2].detail.contains("has rock"), "{}", r.results[2].detail);
+    assert!(r.results.iter().any(|f| f.detail.contains("has rock")), "{:#?}", r.results);
 }
 
 #[test]

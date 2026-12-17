@@ -9,8 +9,13 @@ and readable errors.
 
 ```sh
 cargo build --release -p voxel-app
-claude mcp add voxel -- "$PWD/target/release/voxel" mcp
+claude mcp add -s user voxel -- "$PWD/target/release/voxel" mcp
 ```
+
+Then start a new Claude Code session. Rust 1.89 or newer is needed
+(`brew install rust`). If linking fails with "tapi error ... unknown
+architecture arm64e.x1-macos" (the macOS 27.0 SDK), build with the 26.5
+SDK: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
 
 For Claude Desktop, add to `claude_desktop_config.json`:
 
