@@ -352,6 +352,7 @@ impl VoxelServer {
                 + Self::fx_router()
                 + Self::nav_router()
                 + Self::cutscene_router()
+                + Self::note_router()
                 + Self::job_router()
                 + Self::play_router(),
         }
@@ -363,6 +364,11 @@ impl VoxelServer {
 
     pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {
         &self.jobs
+    }
+
+    /// Name written on this server's edits, notes and replies.
+    pub(crate) fn author_name(&self) -> String {
+        self.author.clone()
     }
 
     pub(crate) fn renderer_opt(&self) -> Option<Arc<dyn WorldRenderer>> {
