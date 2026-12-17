@@ -383,6 +383,12 @@ async fn playtest_with_bots() {
     )
     .await;
 
+    ok(
+        &c,
+        "script_write",
+        json!({"name": "main", "source": "game.on(\"enter\", function(t, who, name)\n  if name == \"goal\" then game.hud(who, \"you win\") end\nend)\n"}),
+    )
+    .await;
     let r = call(&c, "play_step", json!({"ticks": 10})).await;
     assert_eq!(r.is_error, Some(true), "no game yet");
     let s = ok(&c, "play_start", json!({"bots": ["ana", "ben"]})).await;
@@ -416,6 +422,7 @@ async fn playtest_with_bots() {
             {"expect": "event", "event": "trigger_enter", "trigger": "goal", "bot": "ana"},
             {"expect": "no_event", "event": "trigger_enter", "bot": "ben"},
             {"expect": "near", "bot": "ana", "at": [8, 0, 0], "within": 1.5},
+            {"expect": "hud", "bot": "ana", "contains": "you win"},
             {"expect": "above", "bot": "ben", "y": -1},
             {"expect": "on_ground", "bot": "ben"},
             {"expect": "in_sync"},

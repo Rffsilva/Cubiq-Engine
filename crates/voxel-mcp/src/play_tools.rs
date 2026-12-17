@@ -201,7 +201,7 @@ impl VoxelServer {
 
     /// Start a session from the open project (copy of its files).
     async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
-        let (world_name, files, dir) = self
+        let (world_name, files, dir, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
                     && s.world_name().ok().as_deref() != Some(w.as_str())
@@ -209,11 +209,12 @@ impl VoxelServer {
                     s.world_open(w).map_err(|e| e.with_field("world"))?;
                 }
                 let (name, files) = s.snapshot_files()?;
-                let dir = s.project_root()?.join(".voxel").join("play").join(std::process::id().to_string());
-                Ok((name, files, dir))
+                let root = s.project_root()?;
+                let dir = root.join(".voxel").join("play").join(std::process::id().to_string());
+                Ok((name, files, dir, root))
             })
             .await?;
-        tokio::task::spawn_blocking(move || PlaySession::start(&dir, &world_name, files, &bots))
+        tokio::task::spawn_blocking(move || PlaySession::start(&dir, &world_name, files, &bots, Some(&root)))
             .await
             .map_err(|e| ApiError::internal(e.to_string()))?
     }
@@ -268,7 +269,7 @@ impl VoxelServer {
 #[tool_router(router = play_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Start the game on the open world (or `world`) with bot players: the real game server and real clients, in memory, frozen at tick 0 until play_step runs it. Use it to playtest a level: walk bots through it, check triggers fire, scripts react and players can reach places. Replaces any running game. Example: {\"bots\": [\"ana\", \"ben\"]}."
+        description = "Start the game on the open world (or `world`) with bot players: the real game server and real clients, in memory, frozen at tick 0 until play_step runs it. The project's Luau scripts (scripts/) run as in the real game; their log lines and errors appear in play_step and play_events. Use it to playtest a level: walk bots through it, check triggers fire, scripts react and players can reach places. Replaces any running game. Example: {\"bots\": [\"ana\", \"ben\"]}."
     )]
     async fn play_start(&self, Parameters(a): Parameters<PlayStartArgs>) -> Result<Json<PlayStarted>, ToolError> {
         let go = async {
