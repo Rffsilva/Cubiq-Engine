@@ -17,7 +17,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 1. `project_create` (or `project_open`), then `world_create` with the
    `flat` generator for hand-built levels or `terrain` for open landscapes.
-2. Look before you build: `ground_height`, `raycast`, `region_stats`.
+2. Look before you build: `world_describe` first (see below), then
+   `ground_height`, `raycast`, `region_stats`.
 3. Build with `edit`: a batch of up to 1000 ops (`fill`, `carve`, `paint`,
    `replace`) with shapes (`box`, `sphere`, `cylinder`, `capsule`). A batch
    is applied whole or not at all and undone as one step, so group the
@@ -40,6 +41,35 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   history and checkpoints before it are gone, so finish undoing first.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
+
+## Understanding a world fast
+
+When you open a world you did not just build (or come back to one a person
+has been editing), get the picture in three calls before changing anything:
+
+1. `world_describe {}`: one small JSON answer (under 8 KB) with the area
+   that holds anything, ground heights, a coarse grid (`heights`, `top`
+   material letters, `shape`: `.` plain, `^` raised, `R` roofed, `v` dug),
+   materials by volume, prefab stamps, entities by kind, project assets,
+   light, who edited last, and `notes` (no spawn, a spawn in the air,
+   triggers nothing listens to, missing scripts or prefabs). Fix the
+   notes first. Its `next` field holds the calls to make next.
+2. `world_text_map {"min": [x, z], "max": [x, z], "cell": 1}`: the area as
+   text, one character per cell (at most 120 x 60): material letters
+   (UPPERCASE where the top is raised: walls, roofs), entities on top (`S`
+   spawn, `T` trigger, `P` prop, `@` named). `mode: "height"` shows height
+   bands, `"shape"` shows rooms and overhangs, and `"side"` with `axis` and
+   `at` cuts a vertical slice (floors, ceilings, caves). Read `axes` for
+   which way rows and columns run. Use it to plan coordinates: cell
+   (col, row) is at x = origin.x + col * cell, z = origin.z + row * cell.
+3. `render_view` (or `render_map`): look at the place you will change.
+
+`world_changes {"since": seq}` lists what anyone changed after a journal
+entry: author, kind (edit, undo, redo, revert), op kinds, materials,
+prefabs and box, plus a summary per author. When a person is editing in
+the editor at the same time, call it before each step and keep its
+`next_since`. Entities and scripts are files, not journal entries:
+`world_describe` shows their current state.
 
 ## Materials and colours
 
@@ -247,6 +277,74 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 Look at pictures often. Coordinates and checks tell you what is there;
 pictures tell you whether it looks right.
+
+## Notes: pointing at things
+
+Notes are pins with a comment, on a point (`pos`), a box (`area`), a level
+entity (`entity`) or nowhere in particular. They are how the person and you
+point at things for each other. They live in the project's `notes/` folder
+(one TOML file each, picture `notes/<id>.png`), are not world edits (no
+undo, no journal) and every editor sees them.
+
+When the person says "I left notes", "look at my pins" or "fix what I
+marked":
+
+1. `note_list` (open notes of the open world, one line each: id, place,
+   author, text, replies).
+2. `note_show` for a picture with every note drawn as `#id` (areas outlined
+   in yellow); `note_show {"ids": [4]}` uses the note's saved camera, the
+   view the person had when writing it. `note_get` gives the full note, its
+   camera and picture path. `render_view` with `show_notes: true` marks
+   notes on any picture.
+3. Fix it, look again (`render_view`, `note_show`).
+4. `note_resolve {"id": 4, "reply": "what you did"}`. The person reads the
+   reply in the notes panel. If unsure what they meant, `note_reply` with
+   a question and leave it open.
+
+You can leave notes too: after a change worth reviewing, or to ask
+something, `note_add {"text": "...", "pos": [x, y, z], "capture": true}`
+pins it with a picture (the editor viewport when connected, else a render
+looking at the place). Tag them (`"tags": ["question"]`) so they can be
+filtered with `note_list {"tag": "question"}`. `note_show {"live": true}`
+moves the person's editor camera to the notes. Prefer resolving over
+`note_delete`: done notes are the record of what changed and why.
+
+## Seeing motion and change
+
+A single picture cannot show movement or what an edit did. These tools
+return one contact sheet (every frame in a labelled grid, so you see the
+whole sequence in one image) and save an animated GIF in
+`.voxel/captures` for the person: give them `gif_path`, it plays on a
+phone. Frames are small (320 x 200 by default, up to 48); each frame's
+`changed` says how much of it differs from the one before (0 everywhere
+means nothing visible moved).
+
+- `play_record`: `play_step` while filming. Same `ticks`, `inputs` and
+  `until`, plus `camera`: `{"mode": "follow", "bot": "ana"}` (default,
+  behind the bot), `{"mode": "bot", ...}` (its eyes), `{"mode": "fixed",
+  "camera": {...}}` or `{"mode": "orbit", "target": [...], "distance":
+  20}`. Characters are not drawn by the renderer: entities are labelled
+  marks, bot paths coloured lines, and events are written on the frame
+  where they happened. Use it to see whether a bot walked the route, where
+  it got stuck, when a trigger fired. A fixed camera over the whole area
+  is usually the clearest; each still-camera picture is rendered once.
+- `render_path`: a moving camera with no game running: `keys` [{t, pos,
+  look_at}] flown smoothly, an `orbit` (loops seamlessly), or a saved
+  `cutscene` by name. Use it to show a place off, or to check a
+  cutscene's motion as a GIF (`cutscene_preview` gives fewer, larger
+  stills with captions).
+- `edit_preview`: before, after and difference side by side for edit ops
+  (as `edit` takes them), with the share of pixels changed. The edit is
+  undone afterwards unless `keep: true`, so try ideas freely and show the
+  person the picture before committing. Without a camera it frames what
+  the edit touches.
+- `viewport_record`: films the person's editor viewport every
+  `interval_ms` (when the editor is connected). Use it when they say
+  "look at this" about something that moves.
+
+Which to use: a still result, `render_view`; an edit you are unsure of,
+`edit_preview`; anything that moves in the game, `play_record`; a camera
+move or a showcase for the person, `render_path`.
 
 ## Testing your work
 

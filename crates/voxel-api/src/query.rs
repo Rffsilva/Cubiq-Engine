@@ -189,13 +189,25 @@ pub struct RegionStats {
 /// Count materials in a box. Chooses the finest level that keeps the
 /// sample count under the limit.
 pub fn region_stats(source: Arc<dyn ChunkSource>, lo: DVec3, hi: DVec3, cancelled: &dyn Fn() -> bool) -> ApiResult<RegionStats> {
+    region_stats_within(source, lo, hi, crate::limits::MAX_QUERY_VOXELS, cancelled)
+}
+
+/// [`region_stats`] at the finest level that samples at most `max_voxels`
+/// (a smaller budget gives a quicker, coarser count).
+pub fn region_stats_within(
+    source: Arc<dyn ChunkSource>,
+    lo: DVec3,
+    hi: DVec3,
+    max_voxels: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> ApiResult<RegionStats> {
     let mut level = 0i8;
     let count = |l: i8| {
         let vs = voxel_size(l);
         let n = ((hi - lo) / vs).ceil().max(DVec3::ONE);
         n.x * n.y * n.z
     };
-    while count(level) > crate::limits::MAX_QUERY_VOXELS as f64 {
+    while count(level) > max_voxels as f64 {
         level += 1;
         if level > 8 {
             return Err(

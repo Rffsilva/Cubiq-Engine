@@ -353,8 +353,11 @@ impl VoxelServer {
                 + Self::nav_router()
                 + Self::cutscene_router()
                 + Self::screen_router()
+                + Self::note_router()
                 + Self::job_router()
-                + Self::play_router(),
+                + Self::play_router()
+                + Self::describe_router()
+                + Self::record_router(),
         }
     }
 
@@ -364,6 +367,11 @@ impl VoxelServer {
 
     pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {
         &self.jobs
+    }
+
+    /// Name written on this server's edits, notes and replies.
+    pub(crate) fn author_name(&self) -> String {
+        self.author.clone()
     }
 
     pub(crate) fn renderer_opt(&self) -> Option<Arc<dyn WorldRenderer>> {
@@ -695,7 +703,7 @@ impl ServerHandler for VoxelServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
             .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
             .with_instructions(
-                "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building. \
+                "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building, and call world_describe to understand an open world in one call. \
                  Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone.",
             )
     }

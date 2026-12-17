@@ -7,6 +7,7 @@
 //! runtime; each has a time limit and stops early when the client cancels.
 
 mod cutscene_tools;
+mod describe_tools;
 mod entity_tools;
 mod fx_tools;
 mod graph_tools;
@@ -15,11 +16,13 @@ mod import_tools;
 mod job_tools;
 mod look_tools;
 mod nav_tools;
+mod note_tools;
 mod perf_tools;
 mod physics_tools;
 pub mod play;
 mod play_tools;
 mod prefab_tools;
+mod record_tools;
 mod render_tools;
 mod rig_tools;
 mod screen_tools;

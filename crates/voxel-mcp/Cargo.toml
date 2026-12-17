@@ -27,6 +27,7 @@ log.workspace = true
 tokio-util = "0.7"
 crossbeam-channel.workspace = true
 png.workspace = true
+weezl = "0.1"
 base64.workspace = true
 glam.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
