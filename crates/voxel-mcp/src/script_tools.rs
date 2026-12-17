@@ -82,7 +82,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "Read a game script's source.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Read a game script's Luau source by name. Example: {\"name\": \"door\"}.",
+        annotations(read_only_hint = true)
+    )]
     async fn script_read(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptName>) -> Result<Json<ScriptSource>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(ScriptSource {
@@ -108,7 +111,10 @@ impl VoxelServer {
         .await
     }
 
-    #[tool(description = "Delete a game script.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete a game script (Luau) from the project; entities naming it stop running it.",
+        annotations(destructive_hint = true)
+    )]
     async fn script_delete(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptName>) -> Result<Json<ScriptDeleted>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             s.script_delete(&a.name)?;

@@ -36,6 +36,8 @@ pub mod entities;
 pub mod lighting;
 #[path = "notes.rs"]
 pub mod notes;
+#[path = "overview.rs"]
+pub mod overview;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]

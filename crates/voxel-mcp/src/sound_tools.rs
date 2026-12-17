@@ -215,7 +215,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "Delete a project sound.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete a project sound (built-in sounds cannot be deleted). Example: {\"name\": \"bell\"}.",
+        annotations(destructive_hint = true)
+    )]
     async fn sound_delete(&self, ct: CancellationToken, Parameters(a): Parameters<SoundName>) -> Result<Json<SoundDeleted>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             s.sound_delete(&a.name)?;
