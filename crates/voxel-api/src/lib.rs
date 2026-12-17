@@ -7,6 +7,7 @@
 //! world's journal before applying it, which is what gives undo, crash
 //! safety and (later) multiplayer replication.
 
+pub mod checks;
 pub mod error;
 pub mod generators;
 pub mod handle;

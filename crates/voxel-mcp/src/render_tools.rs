@@ -303,6 +303,76 @@ impl VoxelServer {
         let images = res.map_err(|e| ApiError::internal(e.to_string()))??;
         Ok((images, root, dir, info))
     }
+
+    /// Render a golden view and compare (or store) it.
+    pub(crate) async fn golden_inner(&self, ct: CancellationToken, a: GoldenArgs) -> ApiResult<(Image, GoldenResult)> {
+        voxel_project::validate_name("golden", &a.name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let root = self.session_call(|s| s.project_root()).await?;
+        let gdir = root.join("tests").join("goldens");
+        std::fs::create_dir_all(&gdir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        let (gpng, gmeta) = (gdir.join(format!("{}.png", a.name)), gdir.join(format!("{}.json", a.name)));
+        let exists = gpng.exists() && gmeta.exists();
+        let meta = match (&a.camera, exists) {
+            (Some(c), _) => GoldenMeta {
+                camera: c.resolve("camera")?,
+                width: size("width", a.width)?,
+                height: size("height", a.height)?,
+                view: a.view,
+            },
+            (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
+                .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
+            (None, false) => {
+                return Err(ApiError::new(ErrorCode::NotFound, format!("golden '{}' does not exist yet", a.name))
+                    .with_field("camera")
+                    .with_hint("call golden_check with a camera to create it"));
+            }
+        };
+        let req = ViewRequest {
+            camera: meta.camera,
+            width: meta.width,
+            height: meta.height,
+            view: meta.view,
+        };
+        let (mut imgs, root, dir, _) = self.render_views_inner(ct, vec![req]).await?;
+        let img = imgs.remove(0);
+        let render_path = save(&dir, &format!("golden-{}", a.name), &img)?;
+        let write_golden = || -> ApiResult<()> {
+            voxel_project::fsutil::atomic_write(&gpng, &im::encode_png(&img)?)?;
+            voxel_project::fsutil::atomic_write(&gmeta, serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
+            Ok(())
+        };
+        if !exists || a.update {
+            write_golden()?;
+            return Ok((
+                img.clone(),
+                GoldenResult {
+                    name: a.name.clone(),
+                    passed: true,
+                    outcome: if exists { "updated" } else { "created" }.into(),
+                    golden_path: rel(&root, &gpng),
+                    render_path: rel(&root, &render_path),
+                    diff_path: None,
+                    stats: None,
+                },
+            ));
+        }
+        let golden = im::decode_png(&std::fs::read(&gpng).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)?;
+        let (stats, pic) = im::diff(&golden, &img, 16)?;
+        let diff_path = save(&dir, &format!("golden-{}-diff", a.name), &pic)?;
+        let passed = stats.changed_fraction <= a.max_changed_fraction;
+        Ok((
+            pic,
+            GoldenResult {
+                name: a.name.clone(),
+                passed,
+                outcome: if passed { "matched" } else { "differs" }.into(),
+                golden_path: rel(&root, &gpng),
+                render_path: rel(&root, &render_path),
+                diff_path: Some(rel(&root, &diff_path)),
+                stats: Some(stats),
+            },
+        ))
+    }
 }
 
 #[tool_router(router = render_router, vis = "pub(crate)")]
@@ -511,70 +581,7 @@ impl VoxelServer {
         output_schema = schema_for_output::<GoldenResult>()
     )]
     async fn golden_check(&self, ct: CancellationToken, Parameters(a): Parameters<GoldenArgs>) -> Result<CallToolResult, ToolError> {
-        let go = async {
-            voxel_project::validate_name("golden", &a.name).map_err(|e| ApiError::from(e).with_field("name"))?;
-            let root = self.session_call(|s| s.project_root()).await?;
-            let gdir = root.join("tests").join("goldens");
-            std::fs::create_dir_all(&gdir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
-            let (gpng, gmeta) = (gdir.join(format!("{}.png", a.name)), gdir.join(format!("{}.json", a.name)));
-            let exists = gpng.exists() && gmeta.exists();
-            let meta = match (&a.camera, exists) {
-                (Some(c), _) => GoldenMeta {
-                    camera: c.resolve("camera")?,
-                    width: size("width", a.width)?,
-                    height: size("height", a.height)?,
-                    view: a.view,
-                },
-                (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
-                    .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
-                (None, false) => return Err(ApiError::invalid("camera", format!("golden '{}' does not exist yet; give a camera to create it", a.name))),
-            };
-            let req = ViewRequest {
-                camera: meta.camera,
-                width: meta.width,
-                height: meta.height,
-                view: meta.view,
-            };
-            let (mut imgs, root, dir, _) = self.render_views_inner(ct, vec![req]).await?;
-            let img = imgs.remove(0);
-            let render_path = save(&dir, &format!("golden-{}", a.name), &img)?;
-            let write_golden = || -> ApiResult<()> {
-                voxel_project::fsutil::atomic_write(&gpng, &im::encode_png(&img)?)?;
-                voxel_project::fsutil::atomic_write(&gmeta, serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
-                Ok(())
-            };
-            if !exists || a.update {
-                write_golden()?;
-                return Ok((
-                    img.clone(),
-                    GoldenResult {
-                        name: a.name.clone(),
-                        passed: true,
-                        outcome: if exists { "updated" } else { "created" }.into(),
-                        golden_path: rel(&root, &gpng),
-                        render_path: rel(&root, &render_path),
-                        diff_path: None,
-                        stats: None,
-                    },
-                ));
-            }
-            let golden = im::decode_png(&std::fs::read(&gpng).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)?;
-            let (stats, pic) = im::diff(&golden, &img, 16)?;
-            let diff_path = save(&dir, &format!("golden-{}-diff", a.name), &pic)?;
-            let passed = stats.changed_fraction <= a.max_changed_fraction;
-            Ok((
-                pic,
-                GoldenResult {
-                    name: a.name.clone(),
-                    passed,
-                    outcome: if passed { "matched" } else { "differs" }.into(),
-                    golden_path: rel(&root, &gpng),
-                    render_path: rel(&root, &render_path),
-                    diff_path: Some(rel(&root, &diff_path)),
-                    stats: Some(stats),
-                },
-            ))
-        };
+        let go = self.golden_inner(ct, a);
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
     }

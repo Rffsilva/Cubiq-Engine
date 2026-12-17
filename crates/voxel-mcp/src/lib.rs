@@ -8,6 +8,7 @@
 
 pub mod image;
 mod render_tools;
+mod test_tools;
 mod tools;
 
 pub use tools::{ServerOptions, VoxelServer};

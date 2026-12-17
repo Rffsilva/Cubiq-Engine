@@ -650,6 +650,11 @@ impl Session {
         Ok((w.name.clone(), w.source.clone(), w.edits.clone()))
     }
 
+    /// Name of the open world.
+    pub fn world_name(&self) -> ApiResult<String> {
+        Ok(self.world()?.name.clone())
+    }
+
     pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let (name, source, edits) = self.world_source()?;
         Ok(crate::render::WorldRef { name, source, edits })

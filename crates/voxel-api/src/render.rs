@@ -161,6 +161,16 @@ pub trait WorldRenderer: Send + Sync {
     fn on_event(&self, event: &Event);
 }
 
+/// A window a person is looking at (the editor's viewport). Lets an agent
+/// see exactly what the person sees and move the shared camera.
+pub trait LiveView: Send + Sync {
+    /// The viewport as it is now, scaled to fit `max_width` x `max_height`
+    /// (aspect kept).
+    fn capture(&self, max_width: u32, max_height: u32) -> ApiResult<Image>;
+    fn camera(&self) -> ApiResult<CameraPose>;
+    fn set_camera(&self, pose: CameraPose) -> ApiResult<()>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,14 +206,4 @@ mod tests {
             .is_err()
         );
     }
-}
-
-/// A window a person is looking at (the editor's viewport). Lets an agent
-/// see exactly what the person sees and move the shared camera.
-pub trait LiveView: Send + Sync {
-    /// The viewport as it is now, scaled to fit `max_width` x `max_height`
-    /// (aspect kept).
-    fn capture(&self, max_width: u32, max_height: u32) -> ApiResult<Image>;
-    fn camera(&self) -> ApiResult<CameraPose>;
-    fn set_camera(&self, pose: CameraPose) -> ApiResult<()>;
 }
