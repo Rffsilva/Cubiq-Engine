@@ -7,6 +7,8 @@ rust-version = "1.89"
 
 [dependencies]
 voxel-api.workspace = true
+voxel-gen.workspace = true
+voxel-core.workspace = true
 voxel-project.workspace = true
 rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
 tokio.workspace = true

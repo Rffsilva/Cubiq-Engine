@@ -38,6 +38,23 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
 
+## Prefabs: build once, place many
+
+- Build a thing once (a house, tree, lamp post, wall segment), then
+  `prefab_from_region` with a box around it. Start the box at the ground
+  surface (use `ground_height`) so the ground under it is not copied.
+- `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
+  project (for example `assets/import/`). One .vox voxel is one 6.25 cm
+  engine voxel, so a 32-voxel-tall .vox model is 2 m tall.
+- `prefab_preview` shows a prefab from four sides without touching a world.
+- Place copies with the `edit` tool's `stamp` op:
+  `{"op": "stamp", "prefab": "house", "at": [x, ground_y, z], "rotation": 90}`.
+  `at` is the bottom centre; rotation is 0, 90, 180 or 270; `mirror`
+  flips it; `carve_air: true` also clears the world where the prefab is
+  empty (to cut a doorway into a hill, say). Stamps batch, undo and replay
+  like any edit, and a placed copy never changes if the prefab is later
+  replaced or deleted.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

@@ -31,7 +31,7 @@ use voxel_core::format::ChunkData;
 use voxel_core::{ChunkCoord, LevelIndex};
 
 pub use builder::generate_chunk;
-pub use edits::{Edit, EditList, EditMode, Shape, union_bounds};
+pub use edits::{Edit, EditList, EditMode, MAX_MODEL_EDGE, MAX_MODEL_VOXELS, Placement, Shape, VoxelModel, union_bounds};
 
 /// Cheap answer for a box of space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

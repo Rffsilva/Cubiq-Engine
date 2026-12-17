@@ -284,3 +284,34 @@ async fn camera_bookmarks_round_trip() {
     assert_eq!(e.is_error, Some(true));
     c.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prefabs_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(&c, "world_create", json!({"name": "a", "generator": "flat"})).await;
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 2, 1]}, "material": "bark"}]}),
+    )
+    .await;
+    let p = ok(
+        &c,
+        "prefab_from_region",
+        json!({"name": "post", "min": [-1, 0, -1], "max": [2, 3, 2]}),
+    )
+    .await;
+    assert_eq!(p["size"], json!([16, 32, 16]), "{p}");
+    ok(&c, "edit", json!({"ops": [{"op": "stamp", "prefab": "post", "at": [10, 0, 10]}]})).await;
+    let v = ok(&c, "voxel_get", json!({"points": [[10, 1, 10]]})).await;
+    assert_eq!(v["voxels"][0]["material_name"], "bark", "{v}");
+    assert_eq!(ok(&c, "prefab_list", json!({})).await["prefabs"].as_array().unwrap().len(), 1);
+    ok(&c, "prefab_delete", json!({"name": "post"})).await;
+    let e = call(&c, "edit", json!({"ops": [{"op": "stamp", "prefab": "post", "at": [0, 0, 0]}]})).await;
+    assert_eq!(e.is_error, Some(true));
+    // No GPU here: previews are a readable error.
+    assert_eq!(call(&c, "prefab_preview", json!({"name": "post"})).await.is_error, Some(true));
+    c.cancel().await.unwrap();
+}
