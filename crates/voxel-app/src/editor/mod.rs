@@ -8,8 +8,10 @@
 //! so undo, saving and (later) network replication all see it.
 
 mod animation;
+mod effects;
 mod entities;
 mod figures;
+mod graphs;
 mod library;
 mod live;
 mod look;
@@ -271,6 +273,14 @@ pub enum Action {
     LightingSet(voxel_api::lighting::Lighting),
     /// Create or change a project material.
     MaterialSave(voxel_api::materials::MaterialSpec),
+    EffectsRefresh,
+    EffectOpen(String),
+    EffectSave(String, voxel_fx::Effect),
+    EffectDelete(String),
+    GraphsRefresh,
+    GraphOpen(String),
+    GraphSave(String, voxel_api::graph::Graph),
+    GraphDelete(String),
 }
 
 /// The Play menu's fields.
@@ -323,6 +333,8 @@ pub struct EditorState {
     pub play_form: PlayForm,
     pub scripts: scripts::ScriptsUi,
     pub look: look::LookUi,
+    pub graphs: graphs::GraphsUi,
+    pub effects: effects::EffectsUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -390,6 +402,9 @@ struct EditorApp {
     share_log: Receiver<(bool, String)>,
     /// Prefabs uploaded as object models, by name.
     object_models: std::collections::HashMap<String, ObjModel>,
+    /// Running particle effects, and the particle models uploaded.
+    fx: effects::Fx,
+    fx_models: std::collections::HashSet<u64>,
     /// Prefabs that could not be loaded (until the list reloads).
     object_missing: std::collections::HashSet<String>,
     /// The prefab list was reloaded: models may have changed.
@@ -442,6 +457,8 @@ impl EditorApp {
             play_form: PlayForm::default(),
             scripts: Default::default(),
             look: Default::default(),
+            graphs: Default::default(),
+            effects: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -503,6 +520,8 @@ impl EditorApp {
         }
         Self {
             object_models: Default::default(),
+            fx: Default::default(),
+            fx_models: Default::default(),
             objects_stale: false,
             object_missing: Default::default(),
             rigs: Default::default(),
@@ -769,6 +788,10 @@ impl EditorApp {
                     | Action::WorkshopSave
                     | Action::LightingSet(_)
                     | Action::MaterialSave(_)
+                    | Action::GraphSave(..)
+                    | Action::GraphDelete(_)
+                    | Action::EffectSave(..)
+                    | Action::EffectDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
                         None
@@ -924,6 +947,66 @@ impl EditorApp {
                     .handle
                     .call(move |s| s.lighting_set(&l))
                     .map(|p| format!("lighting saved (sun {:.0} degrees above the horizon)", p.sun_elevation)),
+                Action::EffectsRefresh => match self.handle.call(|s| s.effect_list()) {
+                    Ok(l) => {
+                        self.st.effects.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::EffectOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.effect_get(&n)) {
+                        Ok(fx) => {
+                            self.st.effects.opened(name, &fx);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::EffectSave(name, fx) => {
+                    let r = self.handle.call(move |s| s.effect_save(&name, &fx));
+                    self.fx.cache.clear();
+                    self.st.actions.push(Action::EffectsRefresh);
+                    r.map(|i| format!("saved effect {} ({} particles, {:.1} s)", i.name, i.particles, i.seconds))
+                }
+                Action::EffectDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.effect_delete(&n));
+                    self.fx.cache.clear();
+                    self.st.effects.open = None;
+                    self.st.actions.push(Action::EffectsRefresh);
+                    r.map(|_| format!("deleted effect {name}"))
+                }
+                Action::GraphsRefresh => match self.handle.call(|s| s.graph_list()) {
+                    Ok(l) => {
+                        self.st.graphs.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::GraphOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.graph_get(&n)) {
+                        Ok(g) => {
+                            self.st.graphs.opened(name, &g);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::GraphSave(name, g) => {
+                    let r = self.handle.call(move |s| s.graph_save(&name, &g));
+                    self.st.actions.push(Action::GraphsRefresh);
+                    r.map(|i| format!("saved graph {} ({} nodes)", i.name, i.nodes))
+                }
+                Action::GraphDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.graph_delete(&n));
+                    self.st.graphs.open = None;
+                    self.st.actions.push(Action::GraphsRefresh);
+                    r.map(|_| format!("deleted graph {name}"))
+                }
                 Action::MaterialSave(spec) => self
                     .handle
                     .call(move |s| s.material_define_full(&spec))
@@ -1161,7 +1244,8 @@ impl EditorApp {
                     found.insert(n, (m.id, m.voxel_size, m.height));
                 }
             }
-            let inst = self.game.as_mut().unwrap().objects(|n| found.get(n).copied());
+            let mut inst = self.game.as_mut().unwrap().objects(|n| found.get(n).copied());
+            inst.extend(self.particle_objects());
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
             }
@@ -1233,13 +1317,85 @@ impl EditorApp {
                 }
             }
         }
+        inst.extend(self.particle_objects());
         if let Some(g) = &mut self.gfx {
             g.eng.renderer.objects.set_instances(inst);
         }
     }
 
-    /// Project materials changed (or a project opened): new swatches, and
-    /// the renderer's material table, so voxels already on the GPU recolour.
+    /// Particles of running effects (a game's, and the Effects tab's
+    /// preview) as objects.
+    fn particle_objects(&mut self) -> Vec<voxel_render::ObjectInstance> {
+        let now = self.started.elapsed().as_secs_f64();
+        let Some(g) = &self.gfx else { return Vec::new() };
+        let cam = &g.eng.camera;
+        let eye = cam.pos.to_metres();
+        let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+        if let Some(game) = &mut self.game {
+            for c in std::mem::take(&mut game.client.core.effects) {
+                self.fx.add(&c.name, DVec3::from_array(c.pos), c.dir, c.material, now);
+            }
+        }
+        // The Effects tab's preview, 6 m in front of the camera.
+        let e = &mut self.st.effects;
+        let again = e.repeat
+            && e.preview
+                .as_ref()
+                .zip(self.fx.preview_started)
+                .is_some_and(|(fx, t0)| now - t0 > fx.length() + 0.4);
+        if e.show || again {
+            e.show = false;
+            self.fx
+                .add(effects::PREVIEW, eye + look.as_dvec3() * 6.0, None, Some("dirt".into()), now);
+            self.fx.preview_started = Some(now);
+        }
+        if self.fx.emitters.list.is_empty() {
+            return Vec::new();
+        }
+        let preview = e.preview.clone();
+        let game = self.game.as_ref();
+        let handle = &self.handle;
+        let cache = &mut self.fx.cache;
+        let mut lookup = |n: &str| -> Option<voxel_fx::Effect> {
+            if n == effects::PREVIEW {
+                return preview.clone();
+            }
+            cache
+                .entry(n.to_string())
+                .or_insert_with(|| match game {
+                    Some(gm) => gm.client.core.session.effect_get(n).ok(),
+                    None => {
+                        let n = n.to_string();
+                        handle.call(move |s| s.effect_get(&n)).ok()
+                    }
+                })
+                .clone()
+        };
+        let parts = self.fx.emitters.particles(&mut lookup, now, eye);
+        let Some(g) = &mut self.gfx else { return Vec::new() };
+        let game = self.game.as_ref();
+        let mats = &self.st.materials;
+        let uploaded = &mut self.fx_models;
+        effects::instances(&parts, |name| {
+            let id = match game {
+                Some(gm) => gm
+                    .client
+                    .core
+                    .session
+                    .materials()
+                    .resolve("m", &voxel_api::MaterialRef::Name(name.into()))
+                    .ok(),
+                None => mats.iter().find(|m| m.name == name).map(|m| m.id),
+            }?;
+            let model = 0xFE00_0000_0000_0000u64 | id as u64;
+            if uploaded.insert(model) {
+                let r = &mut g.eng.renderer;
+                r.objects.set_model(&r.ctx.queue, model, glam::IVec3::ONE, &[id]).ok()?;
+            }
+            Some(model)
+        })
+    }
+
     /// Load the open world's light into the viewport and the Lighting tab.
     fn sync_lighting(&mut self) {
         let Ok(l) = self.handle.call(|s| s.lighting()) else { return };
@@ -1256,6 +1412,8 @@ impl EditorApp {
         }
     }
 
+    /// Project materials changed (or a project opened): new swatches, and
+    /// the renderer's material table, so voxels already on the GPU recolour.
     fn sync_materials(&mut self) {
         if let Ok(list) = self.handle.call(|s| Ok(s.materials().list())) {
             self.st.materials = list;

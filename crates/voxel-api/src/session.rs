@@ -24,6 +24,8 @@ use crate::history::History;
 
 #[path = "destruction.rs"]
 pub mod destruction;
+#[path = "effects.rs"]
+pub mod effects;
 #[path = "entities.rs"]
 pub mod entities;
 #[path = "lighting.rs"]
@@ -955,6 +957,7 @@ impl Session {
                 EditOp::Sculpt(s) => self.sculpt_bake(&field, s).inspect(|v| pushed += v.len()),
                 EditOp::Texture(t) => self.texture_bake(&field, t).inspect(|v| pushed += v.len()),
                 EditOp::Scatter(t) => self.scatter_bake(&field, t).inspect(|v| pushed += v.len()),
+                EditOp::Graph(g) => self.graph_bake(&field, g).inspect(|v| pushed += v.len()),
                 _ => op.resolve(&field, &self.models, &self.materials).and_then(|o| {
                     if has_brush {
                         self.world_source()?.2.push(o.to_edit(&self.models)?);

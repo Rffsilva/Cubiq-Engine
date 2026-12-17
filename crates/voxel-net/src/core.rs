@@ -16,7 +16,7 @@ use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
 use crate::files;
-use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, SoundCue, State};
+use crate::proto::{Action, ClientMsg, EffectCue, EntityView, ServerMsg, SoundCue, State};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
 
 pub type ClientId = u64;
@@ -46,6 +46,8 @@ pub struct ClientSlot {
     known: std::collections::HashMap<u32, Known>,
     /// Sounds for the next state.
     sounds: Vec<SoundCue>,
+    /// Effects for the next state.
+    effects: Vec<EffectCue>,
 }
 
 /// Most sounds sent in one state (the rest are dropped).
@@ -67,6 +69,27 @@ fn queue_sound(clients: &mut BTreeMap<ClientId, ClientSlot>, sim: &Sim, cue: &So
         }
         if c.sounds.len() < MAX_SOUNDS_PER_STATE {
             c.sounds.push(cue.clone());
+        }
+    }
+}
+
+/// Most effects sent in one state (the rest are dropped).
+pub const MAX_EFFECTS_PER_STATE: usize = 16;
+/// Effects further than this from a player are not sent, metres.
+pub const EFFECT_RADIUS: f64 = 120.0;
+
+/// Queue an effect for the players near it (or only the player of `only`).
+fn queue_effect(clients: &mut BTreeMap<ClientId, ClientSlot>, sim: &Sim, cue: &EffectCue, only: Option<EntityId>) {
+    for c in clients.values_mut() {
+        if only.is_some_and(|o| o != c.entity) {
+            continue;
+        }
+        let me = sim.entities.get(&c.entity).map(|e| e.pos()).unwrap_or_default();
+        if DVec3::from_array(cue.pos).distance(me) > EFFECT_RADIUS {
+            continue;
+        }
+        if c.effects.len() < MAX_EFFECTS_PER_STATE {
+            c.effects.push(cue.clone());
         }
     }
 }
@@ -119,6 +142,11 @@ impl CoreAccess<'_> {
     /// `only`.
     pub fn sound(&mut self, cue: SoundCue, only: Option<EntityId>) {
         queue_sound(self.clients, self.sim, &cue, only);
+    }
+
+    /// Show a particle effect to the players near it (or one player).
+    pub fn effect(&mut self, cue: EffectCue, only: Option<EntityId>) {
+        queue_effect(self.clients, self.sim, &cue, only);
     }
 
     /// Set the HUD text of the player who owns `entity`.
@@ -254,6 +282,7 @@ impl ServerCore {
                 hud: None,
                 known: Default::default(),
                 sounds: Vec::new(),
+                effects: Vec::new(),
             },
         );
         self.out.push(msg(
@@ -374,6 +403,13 @@ impl ServerCore {
             Action::Build { material, .. } => ("build", Some(material.clone())),
         };
         self.session.edit(name, &[op], None).map_err(|e| e.message)?;
+        let fx = EffectCue {
+            name: "dust".into(),
+            pos: at.to_array(),
+            dir: None,
+            material: material.clone(),
+        };
+        queue_effect(&mut self.clients, &self.sim, &fx, None);
         let cue = SoundCue {
             name: sound.into(),
             pos: Some(at.to_array()),
@@ -395,11 +431,19 @@ impl ServerCore {
                 _ => continue,
             };
             let Some(e) = self.sim.entities.get(&id) else { continue };
+            let material = e.props.get("material").and_then(|m| m.as_str()).map(str::to_string);
+            let fx = EffectCue {
+                name: if name == "break" { "debris" } else { "dust" }.into(),
+                pos: e.pos,
+                dir: None,
+                material: material.clone(),
+            };
+            queue_effect(&mut self.clients, &self.sim, &fx, None);
             let cue = SoundCue {
                 name: name.into(),
                 pos: Some(e.pos),
                 volume,
-                material: e.props.get("material").and_then(|m| m.as_str()).map(str::to_string),
+                material,
                 by: None,
             };
             queue_sound(&mut self.clients, &self.sim, &cue, None);
@@ -635,6 +679,7 @@ impl ServerCore {
         }
         let slot = self.clients.get_mut(&id).ok_or("gone")?;
         let sounds = std::mem::take(&mut slot.sounds);
+        let effects = std::mem::take(&mut slot.effects);
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -649,6 +694,7 @@ impl ServerCore {
             turns,
             gone,
             sounds,
+            effects,
             hud: slot.hud.clone(),
         };
         self.out.push(msg(id, ServerMsg::State(state)));

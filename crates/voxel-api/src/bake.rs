@@ -142,12 +142,12 @@ pub fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
     h ^ (h >> 15)
 }
 
-fn unit(h: u32) -> f64 {
+pub(crate) fn unit(h: u32) -> f64 {
     h as f64 / u32::MAX as f64
 }
 
 /// Smooth value noise in 0..1, features about `scale` voxels apart.
-fn noise(p: DVec3, seed: u32) -> f64 {
+pub(crate) fn noise(p: DVec3, seed: u32) -> f64 {
     let f = p.floor();
     let t = p - f;
     let s = t * t * (DVec3::splat(3.0) - 2.0 * t);
@@ -162,13 +162,24 @@ fn noise(p: DVec3, seed: u32) -> f64 {
 }
 
 /// Pick from weights with a 0..1 value.
-fn pick(cum: &[f64], v: f64) -> usize {
+pub(crate) fn pick(cum: &[f64], v: f64) -> usize {
     cum.iter().position(|c| v < *c).unwrap_or(cum.len() - 1)
 }
 
 impl Session {
     /// Bake a texture op into one stamp of the voxels it repaints.
     pub(crate) fn texture_bake(&self, field: &str, t: &Texture) -> ApiResult<Vec<StoredOp>> {
+        self.texture_bake_masked(field, t, None)
+    }
+
+    /// A texture bake limited to the voxel columns `mask(x, z)` (voxel
+    /// coordinates) accepts.
+    pub(crate) fn texture_bake_masked(
+        &self,
+        field: &str,
+        t: &Texture,
+        mask: Option<&dyn Fn(i32, i32) -> bool>,
+    ) -> ApiResult<Vec<StoredOp>> {
         let shape = t.shape.to_shape(&format!("{field}.shape"))?;
         if t.materials.is_empty() || t.materials.len() > 16 {
             return Err(ApiError::invalid(format!("{field}.materials"), "give 1 to 16 materials"));
@@ -221,7 +232,7 @@ impl Session {
                 for tx in (ga.x..gb.x).step_by(TILE as usize) {
                     let a = IVec3::new(tx, ty, tz);
                     let size = (gb - a).min(IVec3::splat(TILE));
-                    if let Some(op) = self.texture_tile(t, &shape, &mats, &cum, &only, depth, (ga, gsize), a, size)? {
+                    if let Some(op) = self.texture_tile(t, &shape, &mats, &cum, &only, depth, (ga, gsize), a, size, mask)? {
                         ops.push(op);
                     }
                 }
@@ -243,6 +254,7 @@ impl Session {
         (ga, gsize): (IVec3, IVec3),
         a: IVec3,
         size: IVec3,
+        mask: Option<&dyn Fn(i32, i32) -> bool>,
     ) -> ApiResult<Option<StoredOp>> {
         let n = size.x as usize * size.y as usize * size.z as usize;
         let (_, source, _) = self.world_source()?;
@@ -316,6 +328,9 @@ impl Session {
                     if cur == 0 || (!only.is_empty() && !only.contains(&cur)) {
                         continue;
                     }
+                    if mask.is_some_and(|m| !m(w.x, w.z)) {
+                        continue;
+                    }
                     let centre = (w.as_dvec3() + 0.5) * VOXEL;
                     if shape.sdf(centre) > 0.0 {
                         continue;
@@ -383,6 +398,17 @@ impl Session {
 
     /// Bake a scatter op into one stamp per prefab placed.
     pub(crate) fn scatter_bake(&self, field: &str, sc: &Scatter) -> ApiResult<Vec<StoredOp>> {
+        self.scatter_bake_masked(field, sc, None)
+    }
+
+    /// A scatter where each spot is kept with the chance `mask(x, z,
+    /// ground y, slope degrees)` gives (0 to 1).
+    pub(crate) fn scatter_bake_masked(
+        &self,
+        field: &str,
+        sc: &Scatter,
+        mask: Option<&dyn Fn(f64, f64, f64, f64) -> f64>,
+    ) -> ApiResult<Vec<StoredOp>> {
         let f = |s: &str| format!("{field}.{s}");
         if sc.prefabs.is_empty() || sc.prefabs.len() > 32 {
             return Err(ApiError::invalid(f("prefabs"), "give 1 to 32 prefabs"));
@@ -481,6 +507,11 @@ impl Session {
                 let sz = (gz.height.unwrap_or(y) - y) / d;
                 let slope = (sx * sx + sz * sz).sqrt().atan().to_degrees();
                 if slope > sc.max_slope {
+                    continue;
+                }
+                if let Some(m) = mask
+                    && unit(h.rotate_left(13) ^ 0x9e37_79b9) >= m(*x, *z, y, slope)
+                {
                     continue;
                 }
                 if !on.is_empty() {

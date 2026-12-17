@@ -243,4 +243,8 @@ fn digging_out_a_pillar_drops_the_slab_as_debris() {
     assert!(heard.contains(&("dig".into(), Some("rock".into()))), "{heard:?}");
     assert!(heard.iter().any(|h| h.0 == "break"), "{heard:?}");
     assert!(heard.iter().any(|h| h.0 == "impact" && h.1.is_some()), "{heard:?}");
+    // And saw it: rock dust where it dug, debris where the slab broke off.
+    let seen: Vec<(String, Option<String>)> = a.effects.iter().map(|e| (e.name.clone(), e.material.clone())).collect();
+    assert!(seen.contains(&("dust".into(), Some("rock".into()))), "{seen:?}");
+    assert!(seen.iter().any(|e| e.0 == "debris"), "{seen:?}");
 }

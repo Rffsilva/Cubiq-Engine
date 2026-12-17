@@ -159,6 +159,31 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
 
+## Procedural graphs: rules instead of hand placement
+
+- For anything that follows a rule (terraces on a hill, rock on every
+  cliff, a forest thinning out uphill, a sunken road with grass verges),
+  write a graph with `graph_save` instead of hundreds of edits. Nodes are
+  numbers over the ground; outputs `raise`, `paint` and `scatter` use them.
+- Tune it with `graph_preview` (a map per node) and run it with the edit
+  tool: `{"op": "graph", "graph": "name", "min": [x, z], "max": [x, z]}`.
+  Areas up to 128 m a side (raise up to 64 m); tile bigger areas. One
+  undo step. Another `seed` gives another layout.
+
+## Particles and effects
+
+- An effect is a short burst of small voxel particles (dust when digging,
+  debris when a piece breaks, sparks, smoke, splashes). Built-ins:
+  `dust`, `debris`, `sparks`, `smoke`, `splash`; list them with
+  `effect_list`. Make your own with `effect_save` (stored in
+  `assets/effects/<name>.toml`); the material `"surface"` means "the
+  material of what was hit".
+- Check an effect with `effect_preview`: a strip of moments over a 1 m
+  checker floor, with particle counts (`night: true` for glows).
+- Scripts fire one with `game.effect(name, pos, dir?, material?)`; every
+  player near it sees it. Digging, building and breaking fire dust and
+  debris on their own.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

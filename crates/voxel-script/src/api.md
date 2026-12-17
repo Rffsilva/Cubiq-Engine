@@ -105,6 +105,17 @@ Players hear the world without scripts too: footsteps on the material
 underfoot, digging, building, landing, pieces breaking off and falling.
 Walls muffle sounds behind them and caves echo.
 
+### Effects
+- `game.effect(name, pos, dir, material)`: show a particle effect at
+  `pos` ({x, y, z}) to the players near it. `dir` (optional) is which way
+  it points; `material` (optional) is what "surface" means in it (dust of
+  sand). Built in: dust, debris, sparks, smoke, splash; project effects
+  are `assets/effects/<name>.toml`. Example:
+  `game.effect("sparks", e.pos, {x = 0, y = 1, z = 0})`.
+
+Digging, building, landings and pieces breaking off show dust and debris
+by themselves.
+
 ### Entities
 - `game.players()`: list of player entity ids.
 - `game.entity(id)`: a table `{id, kind, name, pos, yaw, model, size,

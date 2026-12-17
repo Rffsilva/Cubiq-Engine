@@ -80,6 +80,8 @@ pub struct ClientCore {
     pub hud: Option<String>,
     /// Sounds the server asked for, oldest first (the game takes them).
     pub sounds: Vec<crate::proto::SoundCue>,
+    /// Effects the server asked for, oldest first (the game takes them).
+    pub effects: Vec<crate::proto::EffectCue>,
     /// (from, text), newest last.
     pub messages: Vec<(String, String)>,
     pub stats: ClientStats,
@@ -118,6 +120,7 @@ impl ClientCore {
             known: Default::default(),
             clock: None,
             sounds: Vec::new(),
+            effects: Vec::new(),
             hud: None,
             messages: Vec::new(),
             stats: ClientStats::default(),
@@ -244,6 +247,9 @@ impl ClientCore {
         self.hud = s.hud.clone();
         if self.sounds.len() < 256 {
             self.sounds.extend(s.sounds.iter().cloned());
+        }
+        if self.effects.len() < 128 {
+            self.effects.extend(s.effects.iter().cloned());
         }
         self.stats.entities_seen = s.entities.len();
         // Server clock: tick time minus arrival, smoothed.
