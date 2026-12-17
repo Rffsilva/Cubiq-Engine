@@ -185,7 +185,7 @@ fn failure_lines(t: &TestOutcome) -> Vec<String> {
 #[tool_router(router = test_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Verify facts about the open world and get pass/fail per check, without changing anything. Kinds: voxel {at, expect: solid|empty|material}; region {min, max, solid_fraction: {min,max}, contains: [materials], excludes: [materials]}; ray {from, to | direction, hit (default true), distance: {min,max}, material} (hit=false with `to` = clear line of sight); ground {at: [x,z], height: {min,max}, material}; standable {at: [x,z], ground: {min,max}, height 1.8, width 0.6} (a character fits there). Give each a label such as \"door is open\". Use after every build step to confirm it did what you meant.",
+        description = "Verify facts about the open world and get pass/fail per check, without changing anything. Kinds: voxel {at, expect: solid|empty|material}; region {min, max, solid_fraction: {min,max}, contains: [materials], excludes: [materials]}; ray {from, to | direction, hit (default true), distance: {min,max}, material} (hit=false with `to` = clear line of sight); ground {at: [x,z], height: {min,max}, material}; standable {at: [x,z], ground: {min,max}, height 1.8, width 0.6, below: y} (a character fits there; `below` = first floor under that height, for indoors). Give each a label such as \"door is open\". Use after every build step to confirm it did what you meant.",
         annotations(read_only_hint = true)
     )]
     async fn world_check(&self, ct: CancellationToken, Parameters(a): Parameters<WorldCheckArgs>) -> Result<Json<CheckReport>, ToolError> {

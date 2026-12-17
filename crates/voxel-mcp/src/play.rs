@@ -321,7 +321,9 @@ fn err(e: impl std::fmt::Display) -> ApiError {
 impl PlaySession {
     /// Start a game of `world` (with its project files) in `dir`, with
     /// bots joined and spawned.
-    pub fn start(dir: &Path, world: &str, files: Vec<(String, Vec<u8>)>, bots: &[String]) -> ApiResult<Self> {
+    /// `project_root` is where the game's scripts are read from (Luau, in
+    /// scripts/); a script that fails to load is logged as an error.
+    pub fn start(dir: &Path, world: &str, files: Vec<(String, Vec<u8>)>, bots: &[String], project_root: Option<&Path>) -> ApiResult<Self> {
         if bots.is_empty() || bots.len() > MAX_BOTS {
             return Err(ApiError::invalid("bots", format!("1 to {MAX_BOTS} bots")));
         }
@@ -337,6 +339,12 @@ impl PlaySession {
             let _ = std::fs::remove_dir_all(dir);
             ApiError::new(ErrorCode::FailedPrecondition, format!("could not start the game: {e}"))
         })?;
+        if let Some(root) = project_root {
+            match voxel_script::ScriptRules::from_project(root) {
+                Ok(r) => core.rules = Some(Box::new(r)),
+                Err(e) => core.log.push(LogLine::Error(format!("scripts did not load: {e}"))),
+            }
+        }
         let events = Arc::new(Mutex::new(Vec::new()));
         let inner = core.rules.take();
         core.rules = Some(Box::new(Recorder {
