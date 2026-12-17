@@ -375,9 +375,10 @@ impl Renderer {
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));
-        let t = self.timers.pass("present+hud");
-        self.present
-            .encode(&self.ctx, &mut enc, target, &present_params, parity, self.timers.render_writes(t));
+        // Not timed: render-pass timestamps on Apple's tile-based GPUs
+        // report nonsense (seen on an M5), which poisoned the GPU totals.
+        // The pass is a fullscreen blit plus HUD, well under 0.5 ms.
+        self.present.encode(&self.ctx, &mut enc, target, &present_params, parity, None);
         let picking = self.pick_requested;
         if picking {
             let c = (size.0 / 2, size.1 / 2);
