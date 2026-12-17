@@ -263,6 +263,7 @@ impl VoxelServer {
                 source: ground.source(1, edits.clone()),
                 edits,
                 palette,
+                light: voxel_api::lighting::LightParams::classic(),
             };
             let mut tiles = Vec::new();
             let mut views = Vec::new();

@@ -118,6 +118,9 @@ pub struct Renderer {
     pub timers: GpuTimers,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
+    /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
+    /// sun's direction comes with each [`FrameInput`].
+    pub light: crate::frame::LightUniform,
     /// Current dynamic resolution scale (of output, per axis) and bounds.
     pub scale: f32,
     pub scale_bounds: (f32, f32),
@@ -205,6 +208,7 @@ impl Renderer {
             timers,
             output_format,
             frame_index: 0,
+            light: Default::default(),
             scale: start,
             scale_bounds: (lo, hi),
             fixed_scale: None,
@@ -351,6 +355,9 @@ impl Renderer {
             levels,
         };
         self.ctx.queue.write_buffer(&self.passes.frame_buffer, 0, bytemuck::bytes_of(&fu));
+        self.ctx
+            .queue
+            .write_buffer(&self.passes.light_buffer, 0, bytemuck::bytes_of(&self.light));
         let scale_hud = present::hud_scale(output.1);
         let present_params = PresentUniform {
             uv_scale: [1.0, 1.0],

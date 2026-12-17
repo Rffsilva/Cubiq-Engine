@@ -10,6 +10,7 @@ mod entity_tools;
 pub mod image;
 mod import_tools;
 mod job_tools;
+mod look_tools;
 mod perf_tools;
 mod physics_tools;
 pub mod play;

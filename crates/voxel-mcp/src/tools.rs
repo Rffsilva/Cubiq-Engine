@@ -246,9 +246,17 @@ pub struct MaterialDefineArgs {
     /// 0 (mirror) to 1 (matte). Default 0.8.
     #[serde(default = "default_roughness")]
     pub roughness: f32,
-    /// 0 (none) to 1 (glows at full colour). Default 0.
+    /// 0 (none) to 1 (glows at full colour, also at night). Default 0.
     #[serde(default)]
     pub emission: f32,
+    /// Metal: highlights and reflections take the colour (gold, copper,
+    /// steel). Left out: unchanged (false for a new material).
+    #[serde(default)]
+    pub metal: Option<bool>,
+    /// Per-voxel brightness speckle, 0 (flat, plastic) to 1 (gravel).
+    /// Left out: unchanged (0.2 for a new material).
+    #[serde(default)]
+    pub variation: Option<f32>,
     #[serde(default)]
     pub description: String,
 }
@@ -339,6 +347,7 @@ impl VoxelServer {
                 + Self::physics_router()
                 + Self::rig_router()
                 + Self::sound_router()
+                + Self::look_router()
                 + Self::job_router()
                 + Self::play_router(),
         }
@@ -494,7 +503,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project.",
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle. Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. Check the look with material_preview.",
         annotations(idempotent_hint = true)
     )]
     async fn material_define(
@@ -503,7 +512,21 @@ impl VoxelServer {
         Parameters(a): Parameters<MaterialDefineArgs>,
     ) -> Result<Json<MaterialInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description)
+            if a.metal.is_none() && a.variation.is_none() {
+                return s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description);
+            }
+            let old = s.materials().project().iter().find(|m| m.name == a.name).cloned();
+            s.material_define_full(&voxel_api::materials::MaterialSpec {
+                name: a.name,
+                color: a.color,
+                roughness: a.roughness,
+                emission: a.emission,
+                metal: a.metal.unwrap_or(old.as_ref().is_some_and(|m| m.metal)),
+                variation: a
+                    .variation
+                    .unwrap_or_else(|| old.as_ref().map_or_else(voxel_api::materials::default_variation, |m| m.variation)),
+                description: a.description,
+            })
         })
         .await
     }

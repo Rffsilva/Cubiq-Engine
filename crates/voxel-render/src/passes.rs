@@ -152,6 +152,8 @@ pub struct WorldPasses {
     pub world_layout: wgpu::BindGroupLayout,
     pub world_bind: wgpu::BindGroup,
     pub frame_buffer: wgpu::Buffer,
+    /// [`crate::frame::LightUniform`] for the shade pass.
+    pub light_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
     beam: Pass,
     primary: Pass,
@@ -210,6 +212,12 @@ impl WorldPasses {
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniform"),
             size: std::mem::size_of::<crate::frame::FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("light uniform"),
+            size: std::mem::size_of::<crate::frame::LightUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -276,6 +284,7 @@ impl WorldPasses {
                 Slot::Tex(T::Uint),
                 Slot::Tex(float),
                 Slot::StoreTex(F::Rgba16Float),
+                Slot::Uniform,
             ],
         );
         let temporal = mk(
@@ -294,6 +303,7 @@ impl WorldPasses {
             world_layout,
             world_bind,
             frame_buffer,
+            light_buffer,
             sampler,
             beam,
             primary,
@@ -352,6 +362,7 @@ impl WorldPasses {
                         V(&im.steps.view),
                         V(&im.shadow.view),
                         V(&im.colour.view),
+                        self.light_buffer.as_entire_binding(),
                     ],
                 )
             })

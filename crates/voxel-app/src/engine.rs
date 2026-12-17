@@ -43,6 +43,8 @@ pub struct Engine {
     pub toggles: Toggles,
     pub debug_view: u32,
     pub sun: Vec3,
+    /// Picture brightness (the world's lighting exposure).
+    pub exposure: f32,
     pub edit_radius: f64,
     pub place_material: u16,
     pub workers: usize,
@@ -101,6 +103,7 @@ impl Engine {
             toggles: Toggles::default(),
             debug_view: 0,
             sun: Vec3::new(0.48, 0.72, 0.30).normalize(),
+            exposure: 1.0,
             edit_radius: 1.5,
             place_material: voxel_core::materials::id::PLACED,
             workers,
@@ -256,7 +259,7 @@ impl Engine {
             shadow_steps: (self.settings.max_ray_steps / 2).max(64),
             time,
             hud_enabled: hud,
-            exposure: 1.0,
+            exposure: self.exposure,
             toggles: self.toggles,
             levels,
             reset_history: reset,
@@ -280,5 +283,22 @@ impl Engine {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+}
+
+impl Engine {
+    /// Use a world's light: sun direction, colours and exposure.
+    pub fn set_light(&mut self, p: &voxel_api::lighting::LightParams) {
+        self.sun = Vec3::from_array(p.sun_dir);
+        self.exposure = p.exposure;
+        let l = &mut self.renderer.light;
+        l.sun_colour = p.sun_colour;
+        l.sun_disc = p.sun_disc;
+        l.zenith = p.zenith;
+        l.horizon = p.horizon;
+        l.ambient_sky = p.ambient_sky;
+        l.ambient_ground = p.ambient_ground;
+        l.fog_distance = p.fog_m;
+        l.glow = p.glow;
     }
 }

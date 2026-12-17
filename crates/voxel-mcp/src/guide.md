@@ -52,6 +52,16 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   trying a palette.
 - Give materials meaningful names (`roof_tile`, `team_red`), not colours,
   so a later recolour still reads right.
+- Materials can shine (`roughness` under 0.5), be `metal` (gold, copper,
+  steel), glow (`emission`, also lights up at night) and have per-voxel
+  `variation` (0 plastic, 0.2 stone, higher gravel). Always look with
+  `material_preview` (a ball and a block per material) before using one.
+- Light belongs to each world. `lighting_set {"time": 17.5}` gives a warm
+  dusk with long shadows, `{"time": 0}` a moonlit night, `{}` the classic
+  afternoon. Also: `fog_m` (small = thick fog), `ambient` (sky light,
+  lighter shadows), `bounce` (light reflected off the ground under
+  overhangs), `exposure`, `glow`, and colour overrides. Compare times
+  with `lighting_preview` from one camera before choosing.
 - Never paint big areas with one material: real ground is mixed. The
   `texture` op paints a pattern of several weighted materials over what is
   already solid: `"pattern": "patches"` (moss on stone, dirt in grass,

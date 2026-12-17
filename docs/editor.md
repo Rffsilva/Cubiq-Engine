@@ -47,6 +47,38 @@ several prefabs, limit it to some ground materials or heights.
 Cmd+Z undoes your own last change (an agent's changes have their own undo),
 Shift+Cmd+Z or Cmd+Y redoes.
 
+## Look tab: lighting and materials
+
+![The Look tab at dusk](images/editor-lighting.png)
+
+**Lighting** belongs to the world and is saved with it
+(`worlds/<world>/lighting.toml`), so every player sees the same sky.
+
+- *Time of day* off keeps the classic fixed afternoon sun. Turn it on and
+  the *hour* slider moves the sun: warm low light at dawn and dusk, a dim
+  blue moon at night. Dawn, Morning, Noon, Dusk and Night jump there.
+- *Sunrise direction* turns where the sun comes up; *noon sun height* is
+  how high it climbs (low for long shadows all day).
+- *Sky light* is the soft light from the whole sky: more of it lightens
+  shadows. *Bounced light* is sunlight reflected off the ground onto
+  ceilings, overhangs and the undersides of things.
+- *Fog distance* small makes thick fog; *exposure* brightens the picture;
+  *glow* sets how bright glowing materials are.
+- *Colours* overrides the sun, sky, horizon (and fog) and ground colours.
+
+Sliders show their effect at once and save when you let go.
+
+**Materials.** Pick a material to edit it, or *New material*. Built-in
+materials can't change: opening one starts a copy (`my_rock`). Settings:
+colour, *roughness* (below 0.5 a material shines and reflects the sky),
+*metal* (highlights take its colour: gold, copper, steel), *glow* (lamps,
+lava, screens; shows at night) and *speckle* (per-voxel brightness
+differences: 0 looks like plastic, 0.2 like stone). Saving a material that
+is already used recolours it everywhere.
+
+Agents use `lighting_get`, `lighting_set`, `lighting_preview` (one camera
+at several hours) and `material_define`, `material_preview`.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).

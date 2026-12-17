@@ -84,3 +84,41 @@ mod tests {
         assert!(s[0].abs() < 0.6 && s[1].abs() < 0.6, "{s:?}");
     }
 }
+
+/// Light for the shade pass (`struct Light` in shaders/shade.wgsl). The
+/// default is the engine's classic fixed afternoon light.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct LightUniform {
+    pub sun_colour: [f32; 3],
+    pub fog_distance: f32,
+    pub zenith: [f32; 3],
+    pub glow: f32,
+    pub horizon: [f32; 3],
+    pub _pad0: f32,
+    pub ambient_sky: [f32; 3],
+    pub _pad1: f32,
+    pub ambient_ground: [f32; 3],
+    pub _pad2: f32,
+    pub sun_disc: [f32; 3],
+    pub _pad3: f32,
+}
+
+impl Default for LightUniform {
+    fn default() -> Self {
+        Self {
+            sun_colour: [2.7, 2.5, 2.2],
+            fog_distance: 2200.0,
+            zenith: [0.16, 0.32, 0.72],
+            glow: 1.0,
+            horizon: [0.62, 0.74, 0.88],
+            _pad0: 0.0,
+            ambient_sky: [0.34, 0.42, 0.56],
+            _pad1: 0.0,
+            ambient_ground: [0.10, 0.09, 0.07],
+            _pad2: 0.0,
+            sun_disc: [1.0, 0.85, 0.6],
+            _pad3: 0.0,
+        }
+    }
+}
