@@ -93,21 +93,28 @@ end)
 ### Entities
 - `game.players()`: list of player entity ids.
 - `game.entity(id)`: a table `{id, kind, name, pos, yaw, model, size,
-  script, is_player, props}` or `nil` if it is gone.
+  script, rig, clip, is_player, props}` or `nil` if it is gone.
 - `game.find(name)`: the id of the entity with that name, or `nil`.
 - `game.entities(kind)`: ids of all entities of a kind (all if `nil`).
 - `game.near(pos, radius, kind)`: ids within `radius` metres, nearest
   first (`kind` optional).
 - `game.spawn{kind = "coin", name = "", pos = {...}, yaw = 0, model =
-  "prefab name", size = {x, y, z}, script = "coin", props = {...}}`: make
-  an entity; returns its id. `kind` and `pos` are required; "player" is
-  not allowed. `model` must be a saved prefab.
+  "prefab name", size = {x, y, z}, script = "coin", rig = "player",
+  props = {...}}`: make an entity; returns its id. `kind` and `pos` are
+  required; "player" is not allowed. `model` must be a saved prefab;
+  `rig` a rig (it is then drawn from the rig's parts and can animate).
 - `game.remove(id)`: remove an entity (not players).
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
   `yaw` optional, degrees).
 - `game.impulse(id, push)`: shove a physics body (debris): `push` is a
   change of momentum in kg·m/s; returns the body's mass in kg (so
   `game.impulse(id, {x = 0, y = 5 * mass, z = 0})` adds 5 m/s upward).
+- `game.play(id, clip)`: play an animation clip of the entity's rig
+  ("wave", "attack"); everyone sees it start at the same moment. Clips
+  that do not loop hold their last pose. `game.play(id, nil)` goes back
+  to the automatic clips (characters: idle, walk, run, jump, fall).
+- `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
+  start with the built-in rig "player".
 - `game.prop(id, key)`: read a custom property.
 - `game.set_prop(id, key, value)`: store a custom property (numbers,
   strings, booleans, tables).

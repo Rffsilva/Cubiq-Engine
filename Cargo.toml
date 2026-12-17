@@ -15,6 +15,7 @@ members = [
     "crates/voxel-sim",
     "crates/voxel-net",
     "crates/voxel-script",
+    "crates/voxel-anim",
 ]
 
 [workspace.package]
@@ -62,6 +63,7 @@ voxel-mesh = { path = "crates/voxel-mesh" }
 voxel-sim = { path = "crates/voxel-sim" }
 voxel-net = { path = "crates/voxel-net" }
 voxel-script = { path = "crates/voxel-script" }
+voxel-anim = { path = "crates/voxel-anim" }
 
 [profile.release]
 debug = 1

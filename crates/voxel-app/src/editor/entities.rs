@@ -133,6 +133,7 @@ pub fn click(st: &mut EditorState, hit: &RayHit, cam: &ViewCam, px: (f32, f32), 
         model,
         size,
         script: None,
+        rig: None,
         props: Default::default(),
     }));
     t.name.clear();
@@ -291,6 +292,29 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
             upd.script = Some(script.trim().to_string());
             changed = true;
         }
+    });
+    if st.anim.dirty {
+        st.anim.dirty = false;
+        actions.push(Action::AnimRefresh);
+    }
+    ui.horizontal(|ui| {
+        ui.label("Rig");
+        let current = e.rig.clone().unwrap_or_default();
+        egui::ComboBox::from_id_salt("entity_rig")
+            .selected_text(if current.is_empty() { "(none)" } else { current.as_str() })
+            .show_ui(ui, |ui| {
+                let mut pick = current.clone();
+                ui.selectable_value(&mut pick, String::new(), "(none)");
+                for r in &st.anim.list {
+                    ui.selectable_value(&mut pick, r.name.clone(), &r.name);
+                }
+                if pick != current {
+                    upd.rig = Some(pick);
+                    changed = true;
+                }
+            })
+            .response
+            .on_hover_text("Draw it from a rig's parts, animated (Animation tab)");
     });
     ui.label("Props (JSON)");
     if ui

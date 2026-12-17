@@ -28,6 +28,8 @@ pub mod destruction;
 pub mod entities;
 #[path = "replica.rs"]
 pub mod replica;
+#[path = "rigs.rs"]
+pub mod rigs;
 #[path = "scripts.rs"]
 pub mod scripts;
 #[path = "workshop.rs"]

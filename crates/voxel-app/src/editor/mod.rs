@@ -7,7 +7,9 @@
 //! Every change goes through session commands, never straight to voxels,
 //! so undo, saving and (later) network replication all see it.
 
+mod animation;
 mod entities;
+mod figures;
 mod library;
 mod live;
 pub mod play;
@@ -258,6 +260,11 @@ pub enum Action {
         source: String,
     },
     ScriptDelete(String),
+    AnimRefresh,
+    AnimOpen(String),
+    AnimSave(String, voxel_anim::Rig),
+    /// Stand the Animation tab's figure in front of the camera.
+    AnimStage,
 }
 
 /// The Play menu's fields.
@@ -309,6 +316,7 @@ pub struct EditorState {
     pub play: Option<play::PlayUi>,
     pub play_form: PlayForm,
     pub scripts: scripts::ScriptsUi,
+    pub anim: animation::AnimUi,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
@@ -377,6 +385,10 @@ struct EditorApp {
     object_missing: std::collections::HashSet<String>,
     /// The prefab list was reloaded: models may have changed.
     objects_stale: bool,
+    /// Rigs of the editor's project (level entities, the Animation tab).
+    rigs: figures::RigCache,
+    edit_animators: figures::Animators,
+    started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
     /// World changes of the game client's copy, for the renderer.
@@ -419,6 +431,7 @@ impl EditorApp {
             play: None,
             play_form: PlayForm::default(),
             scripts: Default::default(),
+            anim: Default::default(),
             materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
@@ -479,6 +492,9 @@ impl EditorApp {
             object_models: Default::default(),
             objects_stale: false,
             object_missing: Default::default(),
+            rigs: Default::default(),
+            edit_animators: Default::default(),
+            started: std::time::Instant::now(),
             game: None,
             play_events: None,
             play_source: None,
@@ -914,6 +930,61 @@ impl EditorApp {
                         format!("deleted scripts/{name}.luau")
                     })
                 }
+                Action::AnimRefresh => match self.handle.call(|s| s.rig_list()) {
+                    Ok(l) => {
+                        self.st.anim.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::AnimOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.rig_get(&n)) {
+                        Ok(rig) => {
+                            self.st.anim.opened(name, rig);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::AnimSave(name, rig) => {
+                    let (n, r) = (name.clone(), rig.clone());
+                    self.handle.call(move |s| s.rig_save(&n, &r)).map(|i| {
+                        let a = &mut self.st.anim;
+                        if a.name.as_deref() == Some(name.as_str()) {
+                            a.saved = Some(rig);
+                        }
+                        a.dirty = true;
+                        self.rigs.clear();
+                        format!(
+                            "saved assets/rigs/{}.toml ({} parts, {} clips)",
+                            i.name,
+                            i.parts.len(),
+                            i.clips.len()
+                        )
+                    })
+                }
+                Action::AnimStage => {
+                    // Stand the figure where the camera looks (or 4 m ahead).
+                    let Some(g) = &self.gfx else { continue };
+                    let cam = &g.eng.camera;
+                    let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+                    let look = look.as_dvec3();
+                    let flat = DVec3::new(look.x, 0.0, look.z).normalize_or(DVec3::X);
+                    let eye = cam.pos.to_metres();
+                    let hit = self
+                        .handle
+                        .call(move |s| s.raycast(eye.to_array(), look.to_array(), 60.0, &Cancel::default()))
+                        .ok()
+                        .flatten();
+                    let at = match hit {
+                        Some(h) => DVec3::from_array(h.point),
+                        None => eye + flat * 4.0 - DVec3::Y * 1.6,
+                    };
+                    let yaw = (-flat.z).atan2(-flat.x).to_degrees();
+                    self.st.anim.stage = Some((at, yaw));
+                    continue;
+                }
                 Action::PlayStart(how) => {
                     if self.game.is_some() {
                         continue;
@@ -1034,6 +1105,7 @@ impl EditorApp {
             // Prefabs may have changed: forget models no longer current.
             self.objects_stale = false;
             self.object_missing.clear();
+            self.rigs.clear();
             let old = std::mem::take(&mut self.object_models);
             let keep: Vec<String> = old.keys().cloned().collect();
             for n in keep {
@@ -1048,16 +1120,15 @@ impl EditorApp {
                 }
             }
         }
-        if let Some(game) = &self.game {
-            let now = game.now();
-            let names: Vec<String> = game.client.core.view(now).into_iter().filter_map(|e| e.model).collect();
+        if let Some(game) = &mut self.game {
+            let names = game.model_names();
             let mut found = std::collections::HashMap::new();
             for n in names {
                 if let Some(m) = self.object_model(&n) {
                     found.insert(n, (m.id, m.voxel_size, m.height));
                 }
             }
-            let inst = self.game.as_ref().unwrap().objects(|n| found.get(n).copied());
+            let inst = self.game.as_mut().unwrap().objects(|n| found.get(n).copied());
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
             }
@@ -1072,10 +1143,47 @@ impl EditorApp {
             voxel_size: m.voxel_size,
         };
         if !self.st.worlds_ui.previewing {
+            // Entities with a rig stand in their idle clip (or a pose the
+            // Animation tab shows).
+            let t = self.started.elapsed().as_secs_f64();
+            let rigged: Vec<(u32, String, DVec3, f64)> = self
+                .st
+                .entities
+                .iter()
+                .filter_map(|e| Some((e.id, e.rig.clone()?, DVec3::from_array(e.pos), e.yaw)))
+                .collect();
+            let mut figures = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for (id, rig, at, yaw) in rigged {
+                let handle = &self.handle;
+                let Some(rig) = self.rigs.get(&rig, |n| {
+                    let n = n.to_string();
+                    handle.call(move |s| s.rig_get(&n)).ok()
+                }) else {
+                    continue;
+                };
+                seen.insert(id);
+                let local = self.edit_animators.pose(id, &rig, at, t, None);
+                figures.push((rig, local, at, yaw));
+            }
+            if let Some((rig, local, at, yaw)) = self.st.anim.stage_pose(t) {
+                figures.push((rig, local, at, yaw));
+            }
+            self.edit_animators.keep(&seen);
+            for (rig, local, at, yaw) in figures {
+                let mut models = std::collections::HashMap::new();
+                for p in &rig.parts {
+                    if let Some(m) = self.object_model(&p.model) {
+                        models.insert(p.model.clone(), (m.id, m.voxel_size, m.height));
+                    }
+                }
+                inst.extend(figures::figure(&rig, &local, at, yaw, |n| models.get(n).copied()));
+            }
             let props: Vec<(String, DVec3, f64)> = self
                 .st
                 .entities
                 .iter()
+                .filter(|e| e.rig.is_none())
                 .filter_map(|e| Some((e.model.clone()?, DVec3::from_array(e.pos), e.yaw)))
                 .collect();
             for (name, at, yaw) in props {

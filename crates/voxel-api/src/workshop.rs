@@ -506,10 +506,14 @@ impl Session {
 
     /// A prefab's voxels for a moving object: the fine version when there
     /// is one, with the size of one voxel in metres.
-    /// `#<hash>` names a stored model directly (debris, runtime objects).
+    /// `#<hash>` names a stored model directly (debris, runtime objects);
+    /// `@<name>` a built-in model (the parts of built-in rigs).
     pub fn prefab_object(&self, name: &str) -> ApiResult<(String, Arc<VoxelModel>, f64)> {
         if let Some(hash) = name.strip_prefix('#') {
             return Ok((hash.to_string(), self.models.get(hash)?, VOXEL));
+        }
+        if name.starts_with('@') {
+            return super::rigs::builtin_object(name);
         }
         let p = self.models.prefab(name)?;
         match &p.fine {

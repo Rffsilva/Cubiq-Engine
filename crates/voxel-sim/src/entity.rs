@@ -24,6 +24,10 @@ pub mod kinds {
     pub const PLAYER: &str = "player";
 }
 
+/// The rig players get (built into the engine; a project's
+/// assets/rigs/player.toml replaces it).
+pub const PLAYER_RIG: &str = "player";
+
 /// Level entity ids are below this; entities made while the game runs
 /// (players, script spawns) get ids from here up.
 pub const RUNTIME_IDS: u32 = 1_000_000;
@@ -56,9 +60,21 @@ pub struct LevelEntity {
     /// Script that runs for it (scripts/<name>.luau).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script: Option<String>,
+    /// Rig that animates it (assets/rigs/<name>.toml, or the built-in
+    /// "player"). It is drawn from the rig's parts instead of `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
     /// Anything else, for scripts: {"points": 10}.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub props: BTreeMap<String, serde_json::Value>,
+}
+
+/// A clip playing on an entity, started by a script.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Anim {
+    pub clip: String,
+    /// Game tick it started on (the same moment on every machine).
+    pub start: u64,
 }
 
 /// An entity while the game runs.
@@ -93,6 +109,13 @@ pub struct Entity {
     /// facing `yaw`, `pos` at the bottom centre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot: Option<[f64; 4]>,
+    /// Rig that animates it; drawn from the rig's parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// A clip a script asked for. None: characters pick idle, walk, run,
+    /// jump or fall from how they move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<Anim>,
     /// Physics, for entities that fall and collide.
     #[serde(skip)]
     #[schemars(skip)]
@@ -116,6 +139,8 @@ impl Entity {
             script: None,
             props: BTreeMap::new(),
             rot: None,
+            rig: None,
+            anim: None,
             body: None,
         }
     }
@@ -135,6 +160,8 @@ impl Entity {
             script: e.script.clone(),
             props: e.props.clone(),
             rot: None,
+            rig: e.rig.clone(),
+            anim: None,
             body: None,
         }
     }

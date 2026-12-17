@@ -1,0 +1,14 @@
+[package]
+name = "voxel-anim"
+description = "Animation of rigid voxel parts: rigs, keyframed clips, poses, a character state machine"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+schemars.workspace = true
+toml.workspace = true
+
+[dev-dependencies]

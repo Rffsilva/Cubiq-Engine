@@ -109,6 +109,14 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   up, the piece breaks off and falls as a `debris` entity (scripts get a
   `break` event; `game.impulse` shoves debris). Check a build with
   `world_loose_pieces` around it: floating parts show up there.
+- Animation: characters are rigs, rigid voxel parts (each a prefab) on
+  pivots, with keyframed clips. Every player uses the built-in "player"
+  rig, which plays idle, walk, run, jump and fall by itself. Start a new
+  character with `rig_get` on "player", change parts (make finer models in
+  the model workshop), `rig_save` it, and add clips with `clip_save`.
+  Always look with `rig_preview` (a clip frame by frame) before using it.
+  Give an entity a rig (`rig` field) and scripts play clips with
+  `game.play(id, "wave")`.
 
 ## Seeing what you built
 
