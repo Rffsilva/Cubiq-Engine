@@ -18,6 +18,7 @@ mod prefab_tools;
 mod render_tools;
 mod rig_tools;
 mod script_tools;
+mod sound_tools;
 mod test_tools;
 mod tools;
 mod workshop_tools;

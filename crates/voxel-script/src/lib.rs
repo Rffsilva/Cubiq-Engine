@@ -32,6 +32,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "broadcast",
     "tell",
     "hud",
+    "sound",
+    "sound_to",
     "players",
     "entity",
     "find",

@@ -133,6 +133,10 @@ fn describe(e: &mlua::Error) -> String {
     }
 }
 
+fn voxel_audio_names() -> String {
+    voxel_api::session::sounds::BUILTIN_NAMES.join(", ")
+}
+
 fn vec3(v: &Value, what: &str) -> mlua::Result<DVec3> {
     let p = match v {
         Value::Table(t) => {
@@ -467,7 +471,7 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, *voxels));
                     }
                 }
-                SimEvent::FellOut { .. } => {}
+                SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
                 SimEvent::TriggerEnter {
                     trigger,
                     trigger_name,
@@ -709,6 +713,55 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "hud",
         scope.create_function(move |_, (player, text): (u32, Option<String>)| {
             ac.borrow_mut().set_hud(EntityId(player), text.map(clip));
+            Ok(())
+        })?,
+    )?;
+    set(
+        "sound",
+        scope.create_function(
+            move |_, (name, pos, volume, material): (String, Value, Option<f32>, Option<String>)| {
+                let pos = match pos {
+                    Value::Nil => None,
+                    v => Some(vec3(&v, "game.sound: pos")?.to_array()),
+                };
+                let mut a = ac.borrow_mut();
+                if !a.session.sound_exists(&name) {
+                    return Err(rt_err(format!(
+                        "game.sound: there is no sound '{name}' (built in: {})",
+                        voxel_audio_names()
+                    )));
+                }
+                a.sound(
+                    voxel_net::proto::SoundCue {
+                        name,
+                        pos,
+                        volume: volume.unwrap_or(1.0).clamp(0.0, 4.0),
+                        material,
+                        by: None,
+                    },
+                    None,
+                );
+                Ok(())
+            },
+        )?,
+    )?;
+    set(
+        "sound_to",
+        scope.create_function(move |_, (player, name, volume): (u32, String, Option<f32>)| {
+            let mut a = ac.borrow_mut();
+            if !a.session.sound_exists(&name) {
+                return Err(rt_err(format!("game.sound_to: there is no sound '{name}'")));
+            }
+            a.sound(
+                voxel_net::proto::SoundCue {
+                    name,
+                    pos: None,
+                    volume: volume.unwrap_or(1.0).clamp(0.0, 4.0),
+                    material: None,
+                    by: None,
+                },
+                Some(EntityId(player)),
+            );
             Ok(())
         })?,
     )?;

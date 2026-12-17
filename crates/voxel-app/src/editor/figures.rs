@@ -75,9 +75,11 @@ pub struct Animators {
 impl Animators {
     /// The pose of entity `id` at game time `t`: the clip a script started
     /// (`scripted` = clip and its start time), else one picked from how
-    /// it moves.
-    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<(&str, f64)>) -> LocalPose {
+    /// it moves. Also the clip events passed since the last call
+    /// ("step").
+    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<(&str, f64)>) -> (LocalPose, Vec<String>) {
         let tr = self.tracks.entry(id).or_default();
+        let since = tr.last.map(|l| l.0);
         if let Some((t0, p0)) = tr.last {
             let dt = t - t0;
             if dt > 1e-4 {
@@ -102,7 +104,11 @@ impl Animators {
                 tr.animator.play(pick_clip(rig, m), t);
             }
         }
-        tr.animator.local_pose(rig, t)
+        let events = match since {
+            Some(t0) => tr.animator.events(rig, t0, t).into_iter().map(str::to_string).collect(),
+            None => Vec::new(),
+        };
+        (tr.animator.local_pose(rig, t), events)
     }
 
     /// Forget entities that are no longer in view.

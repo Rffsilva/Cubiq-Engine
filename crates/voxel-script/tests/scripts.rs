@@ -267,3 +267,38 @@ end)
     assert_eq!(npc.rig.as_deref(), Some("player"));
     assert_eq!(npc.anim.as_ref().unwrap().clip, "walk");
 }
+
+#[test]
+fn sounds_reach_players_and_bad_names_are_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = r#"
+game.on("join", function(p)
+    game.sound("coin", {x = 1, y = 0, z = 0}, 0.5)
+    game.sound_to(p, "beep")
+    game.sound("goal", {x = 900, y = 0, z = 0})
+    local ok, err = pcall(game.sound, "nope", nil)
+    game.log("bad", tostring(err))
+end)
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..3 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l.contains("no sound 'nope'")), "{info:?}");
+    let sounds: Vec<voxel_net::proto::SoundCue> = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            voxel_net::proto::ServerMsg::State(s) => Some(s.sounds),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let names: Vec<&str> = sounds.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["coin", "beep"], "the far one is not sent: {sounds:?}");
+    assert_eq!(sounds[0].volume, 0.5);
+    assert!(sounds[1].pos.is_none());
+}

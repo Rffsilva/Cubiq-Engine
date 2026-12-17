@@ -177,6 +177,9 @@ fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
                 ui.checkbox(&mut st.show_right, "Inspector");
                 ui.checkbox(&mut st.show_bottom, "Profiler, history and log");
                 ui.separator();
+                ui.checkbox(&mut st.sound_muted, "Mute sound");
+                ui.add(egui::Slider::new(&mut st.sound_volume, 0.0..=1.0).text("sound volume"));
+                ui.separator();
                 for (i, name) in crate::engine::DEBUG_VIEWS.iter().enumerate() {
                     ui.radio_value(&mut eng.debug_view, i as u32, *name);
                 }

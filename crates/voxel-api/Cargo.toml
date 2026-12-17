@@ -8,6 +8,8 @@ rust-version = "1.89"
 [dependencies]
 voxel-core.workspace = true
 voxel-anim.workspace = true
+voxel-audio.workspace = true
+hound.workspace = true
 voxel-gen.workspace = true
 voxel-project.workspace = true
 voxel-sim.workspace = true

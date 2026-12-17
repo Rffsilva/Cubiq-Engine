@@ -16,7 +16,7 @@ use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
 use crate::files;
-use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, State};
+use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, SoundCue, State};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
 
 pub type ClientId = u64;
@@ -44,6 +44,31 @@ pub struct ClientSlot {
     pub hud: Option<String>,
     /// Entities this client knows: signature, last move, last turn.
     known: std::collections::HashMap<u32, Known>,
+    /// Sounds for the next state.
+    sounds: Vec<SoundCue>,
+}
+
+/// Most sounds sent in one state (the rest are dropped).
+pub const MAX_SOUNDS_PER_STATE: usize = 24;
+/// Sounds further than this from a player are not sent to them, metres.
+pub const SOUND_RADIUS: f64 = 80.0;
+
+/// Queue a sound for the players near it (or only the player of `only`).
+fn queue_sound(clients: &mut BTreeMap<ClientId, ClientSlot>, sim: &Sim, cue: &SoundCue, only: Option<EntityId>) {
+    for c in clients.values_mut() {
+        if only.is_some_and(|o| o != c.entity) {
+            continue;
+        }
+        if let Some(p) = cue.pos {
+            let me = sim.entities.get(&c.entity).map(|e| e.pos()).unwrap_or_default();
+            if DVec3::from_array(p).distance(me) > SOUND_RADIUS {
+                continue;
+            }
+        }
+        if c.sounds.len() < MAX_SOUNDS_PER_STATE {
+            c.sounds.push(cue.clone());
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -88,6 +113,12 @@ impl CoreAccess<'_> {
                 blob: Vec::new(),
             });
         }
+    }
+
+    /// Play a sound for the players near it, or only for the player of
+    /// `only`.
+    pub fn sound(&mut self, cue: SoundCue, only: Option<EntityId>) {
+        queue_sound(self.clients, self.sim, &cue, only);
     }
 
     /// Set the HUD text of the player who owns `entity`.
@@ -222,6 +253,7 @@ impl ServerCore {
                 models: HashSet::new(),
                 hud: None,
                 known: Default::default(),
+                sounds: Vec::new(),
             },
         );
         self.out.push(msg(
@@ -329,7 +361,49 @@ impl ServerCore {
                 EditOp::Fill { shape, material: m }
             }
         };
-        self.session.edit(name, &[op], None).map(|_| ()).map_err(|e| e.message)
+        let (sound, material) = match a {
+            Action::Dig { .. } => (
+                "dig",
+                self.session
+                    .voxel_get(&[at.to_array()])
+                    .ok()
+                    .and_then(|v| v.into_iter().next())
+                    .filter(|v| v.solid)
+                    .map(|v| v.material_name),
+            ),
+            Action::Build { material, .. } => ("build", Some(material.clone())),
+        };
+        self.session.edit(name, &[op], None).map_err(|e| e.message)?;
+        let cue = SoundCue {
+            name: sound.into(),
+            pos: Some(at.to_array()),
+            volume: 1.0,
+            material,
+            by: Some(entity.0),
+        };
+        queue_sound(&mut self.clients, &self.sim, &cue, None);
+        Ok(())
+    }
+
+    /// Sounds for what happened this tick: pieces breaking off, bodies
+    /// landing.
+    fn event_sounds(&mut self, events: &[SimEvent]) {
+        for ev in events {
+            let (id, name, volume) = match ev {
+                SimEvent::BrokeOff { entity, voxels } => (*entity, "break", (*voxels as f32 / 2000.0).clamp(0.4, 1.0)),
+                SimEvent::Impact { entity, speed } => (*entity, "impact", ((*speed as f32 - 2.0) / 8.0).clamp(0.2, 1.0)),
+                _ => continue,
+            };
+            let Some(e) = self.sim.entities.get(&id) else { continue };
+            let cue = SoundCue {
+                name: name.into(),
+                pos: Some(e.pos),
+                volume,
+                material: e.props.get("material").and_then(|m| m.as_str()).map(str::to_string),
+                by: None,
+            };
+            queue_sound(&mut self.clients, &self.sim, &cue, None);
+        }
     }
 
     fn run_rules(&mut self, events: &[SimEvent]) {
@@ -367,6 +441,7 @@ impl ServerCore {
             }
         }
         events.extend(self.sim.step(&mut self.world));
+        self.event_sounds(&events);
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
         let boxes: Vec<(DVec3, DVec3)> = self
@@ -379,6 +454,7 @@ impl ServerCore {
             .collect();
         if !boxes.is_empty() {
             let broke = self.break_loose(&boxes);
+            self.event_sounds(&broke);
             self.pending_events.extend(broke);
             if let Ok(w) = self.session.sim_world() {
                 self.world = w;
@@ -424,6 +500,7 @@ impl ServerCore {
                 };
                 let size = model.size();
                 let solid: Vec<bool> = model.voxels().iter().map(|v| *v != 0).collect();
+                let material = model.voxels().iter().find(|v| **v != 0).map(|m| self.session.materials().label(*m));
                 let centre = glam::IVec3::from_array(p.origin).as_dvec3() * vs + size.as_dvec3() * vs * 0.5;
                 let Some(body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
                     continue;
@@ -433,6 +510,9 @@ impl ServerCore {
                 e.rot = Some([0.0, 0.0, 0.0, 1.0]);
                 e.size = Some((size.as_dvec3() * vs).to_array());
                 e.body = Some(Box::new(body));
+                if let Some(m) = material {
+                    e.props.insert("material".into(), serde_json::Value::String(m));
+                }
                 let id = self.sim.spawn(e);
                 out.push(SimEvent::BrokeOff {
                     entity: id,
@@ -553,6 +633,8 @@ impl ServerCore {
             });
             self.clients.get_mut(&id).ok_or("gone")?.models.insert(h);
         }
+        let slot = self.clients.get_mut(&id).ok_or("gone")?;
+        let sounds = std::mem::take(&mut slot.sounds);
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -566,6 +648,7 @@ impl ServerCore {
             moves,
             turns,
             gone,
+            sounds,
             hud: slot.hud.clone(),
         };
         self.out.push(msg(id, ServerMsg::State(state)));

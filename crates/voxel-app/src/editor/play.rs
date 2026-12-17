@@ -56,6 +56,8 @@ pub struct Play {
     scripts: Option<voxel_script::Watcher>,
     rigs: RigCache,
     animators: Animators,
+    /// Clip events of figures since the sound last took them: (feet, name).
+    pub clip_events: Vec<(DVec3, String)>,
 }
 
 /// A script problem as one log line.
@@ -110,6 +112,7 @@ impl Play {
             scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
             rigs: RigCache::default(),
             animators: Animators::default(),
+            clip_events: Vec::new(),
         })
     }
 
@@ -242,7 +245,10 @@ impl Play {
             if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
                 seen.insert(e.id);
                 let scripted = e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * voxel_sim::DT));
-                let local = self.animators.pose(e.id, &rig, feet, t, scripted);
+                let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
+                for ev in events {
+                    self.clip_events.push((feet, ev));
+                }
                 out.extend(figure(&rig, &local, feet, e.yaw, &mut model));
             } else if e.player.is_some() {
                 out.push(ObjectInstance {

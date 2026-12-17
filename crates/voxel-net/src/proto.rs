@@ -133,9 +133,31 @@ pub struct State {
     /// Entities that left this player's area or the game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<u32>,
+    /// Sounds to play since the last state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<SoundCue>,
     /// HUD text set by scripts for this player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
+}
+
+/// A sound for clients to play.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SoundCue {
+    /// A built-in sound ("step", "dig", "break", "coin"...) or a project
+    /// sound (assets/sounds/<name>.wav).
+    pub name: String,
+    /// Where it happens; None: heard everywhere at full volume (interface
+    /// sounds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f64; 3]>,
+    pub volume: f32,
+    /// Material it comes from (sets how built-in sounds sound).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// The entity that caused it (its own client already played it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<u32>,
 }
 
 impl EntityView {

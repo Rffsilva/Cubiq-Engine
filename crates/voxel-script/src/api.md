@@ -24,6 +24,7 @@ function Coin.enter(self, who)
     local points = (game.prop(who, "points") or 0) + (game.prop(self.id, "value") or 1)
     game.set_prop(who, "points", points)
     game.hud(who, "Coins: " .. points)
+    game.sound("coin", game.entity(self.id).pos)
     game.remove(self.id)
 end
 
@@ -89,6 +90,20 @@ end)
 - `game.tell(player, text)`: a message to one player.
 - `game.hud(player, text)`: text shown on that player's screen
   (`nil` clears it).
+
+### Sound
+- `game.sound(name, pos, volume, material)`: play a sound at a place
+  for the players near it (within 80 m). `pos = nil` plays it for
+  everyone, not placed. `volume` defaults to 1; `material` (like "bark"
+  or "rock") changes how built-in sounds sound. Built-in sounds: step,
+  land, jump, dig, build, break, impact, coin, beep, goal, hurt, whoosh;
+  project sounds are `assets/sounds/<name>.wav`.
+- `game.sound_to(player, name, volume)`: a sound only that player hears
+  (interface sounds).
+
+Players hear the world without scripts too: footsteps on the material
+underfoot, digging, building, landing, pieces breaking off and falling.
+Walls muffle sounds behind them and caves echo.
 
 ### Entities
 - `game.players()`: list of player entity ids.

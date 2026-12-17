@@ -320,6 +320,36 @@ impl Animator {
         self.current.as_ref().map(|c| c.0.as_str())
     }
 
+    /// Clip events passed between `from` and `to` (seconds of game time)
+    /// in the clip playing now: "step" for footsteps.
+    pub fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64) -> Vec<&'r str> {
+        let Some((name, start)) = &self.current else {
+            return Vec::new();
+        };
+        let Some(clip) = rig.clips.get(name) else {
+            return Vec::new();
+        };
+        if clip.events.is_empty() || to <= from || to - from > clip.length {
+            return Vec::new();
+        }
+        let (a, b) = (from - start, to - start);
+        let mut out = Vec::new();
+        for e in &clip.events {
+            let hit = if clip.looping {
+                // Any repeat of the event time inside (a, b].
+                let k = ((b - e.t) / clip.length).floor();
+                let t = e.t + k * clip.length;
+                t > a && t <= b
+            } else {
+                e.t > a && e.t <= b
+            };
+            if hit {
+                out.push(e.name.as_str());
+            }
+        }
+        out
+    }
+
     /// Play `clip` from time `now` unless it is already playing.
     pub fn play(&mut self, clip: Option<&str>, now: f64) {
         if self.current.as_ref().map(|c| c.0.as_str()) == clip {
@@ -414,6 +444,11 @@ mod tests {
         let end = an.local_pose(&rig, 1.0 + BLEND_S * 2.0);
         assert_ne!(mid, idle);
         assert!(close(&end, &rig.sample(walk, BLEND_S * 2.0)));
+        // Two steps per walk cycle.
+        let steps: usize = (0..40)
+            .map(|i| an.events(&rig, 1.0 + i as f64 * 0.05, 1.0 + (i + 1) as f64 * 0.05).len())
+            .sum();
+        assert_eq!(steps, (2.0 / walk.length * 2.0).round() as usize);
     }
 
     #[test]

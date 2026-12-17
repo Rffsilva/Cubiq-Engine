@@ -90,7 +90,15 @@ pub enum SimEvent {
     FellOut {
         entity: EntityId,
     },
+    /// A body hit something hard (its speed changed by `speed` m/s).
+    Impact {
+        entity: EntityId,
+        speed: f64,
+    },
 }
+
+/// Speed change (m/s) that counts as a body hitting something.
+pub const IMPACT_SPEED: f64 = 3.0;
 
 pub struct Sim {
     pub tick: u64,
@@ -333,7 +341,12 @@ impl Sim {
                 .map(|b| &*b.1)
                 .filter(|o| (o.pos - me.pos).length() < o.radius + me.radius + 0.1)
                 .collect();
+            let v0 = me.vel;
             me.step(w, &others, DT);
+            let dv = (me.vel - v0).length();
+            if dv > IMPACT_SPEED && v0.length() > IMPACT_SPEED {
+                events.push(SimEvent::Impact { entity: cur.0, speed: dv });
+            }
         }
         for (id, b) in bodies {
             if b.pos.y < FALL_OUT_Y {

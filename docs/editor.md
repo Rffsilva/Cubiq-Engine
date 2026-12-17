@@ -268,3 +268,31 @@ all of this with `rig_get`, `rig_save`, `clip_save` and check it with
 
 Not yet: bending (parts are rigid by design), sounds on clip events
 (Phase E3), and editing pivots in the tab (use the rig file or MCP).
+
+## Sound
+
+While you play, the world makes sound: footsteps on the material under
+each character's feet (stone clicks, wood knocks, grass rustles, metal
+rings), jumps and landings, digging and building, pieces breaking off
+and crashing down. Sounds come from where they happen: they get quieter
+with distance, come from the left or right, are muffled when voxels
+stand in between, and echo in caves and halls (the editor listens to the
+voxels around you a few times a second, so a tunnel you just dug starts
+to echo).
+
+The built-in sounds are made by the engine from numbers, so every
+material sounds right with no sound files. Scripts play sounds with
+`game.sound(name, pos)` (and `game.sound_to(player, name)` for one
+player); your own sounds are WAV files in `assets/sounds` (import them
+with the MCP tool `sound_import`). View > Mute sound and the volume
+slider control it.
+
+Agents cannot hear, so the MCP tools describe sound in numbers and
+pictures: `sound_preview` (a waveform and spectrogram of one sound),
+`audio_probe` (how enclosed a place is and how muffled each source is)
+and `audio_scene` (a moment of a game mixed for a listener, with left and
+right loudness), each also saved as a WAV you can play.
+
+Sound output is built for macOS; on Linux the game runs silent. Not yet:
+music, looping ambient sounds (wind, water), and per-material settings
+for project materials.

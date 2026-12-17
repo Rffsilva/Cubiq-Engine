@@ -78,6 +78,8 @@ pub struct ClientCore {
     known: std::collections::HashMap<u32, EntityView>,
     clock: Option<f64>,
     pub hud: Option<String>,
+    /// Sounds the server asked for, oldest first (the game takes them).
+    pub sounds: Vec<crate::proto::SoundCue>,
     /// (from, text), newest last.
     pub messages: Vec<(String, String)>,
     pub stats: ClientStats,
@@ -115,6 +117,7 @@ impl ClientCore {
             placed: false,
             known: Default::default(),
             clock: None,
+            sounds: Vec::new(),
             hud: None,
             messages: Vec::new(),
             stats: ClientStats::default(),
@@ -239,6 +242,9 @@ impl ClientCore {
         all.sort_by_key(|e| e.id);
         s.entities = all;
         self.hud = s.hud.clone();
+        if self.sounds.len() < 256 {
+            self.sounds.extend(s.sounds.iter().cloned());
+        }
         self.stats.entities_seen = s.entities.len();
         // Server clock: tick time minus arrival, smoothed.
         let est = s.tick as f64 * DT - now;

@@ -105,8 +105,9 @@ pub enum Expect {
     /// An event happened (since the session started).
     Event {
         /// "trigger_enter", "trigger_leave", "player_joined", "player_left",
-        /// "broke_off" (a loose piece fell off as debris) or "fell_out" (an
-        /// entity fell out of the world).
+        /// "broke_off" (a loose piece fell off as debris), "fell_out" (an
+        /// entity fell out of the world) or "impact" (a falling piece hit
+        /// something hard).
         event: String,
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -652,7 +653,9 @@ impl PlaySession {
                 let who = match e {
                     SimEvent::PlayerJoined { name, .. } | SimEvent::PlayerLeft { name, .. } => name.clone(),
                     SimEvent::TriggerEnter { entity, .. } | SimEvent::TriggerLeave { entity, .. } => self.entity_name(entity.0),
-                    SimEvent::BrokeOff { entity, .. } | SimEvent::FellOut { entity } => format!("#{}", entity.0),
+                    SimEvent::BrokeOff { entity, .. } | SimEvent::FellOut { entity } | SimEvent::Impact { entity, .. } => {
+                        format!("#{}", entity.0)
+                    }
                 };
                 EventLine {
                     tick: *tick,
@@ -762,6 +765,7 @@ impl PlaySession {
             SimEvent::TriggerLeave { trigger_name, entity, .. } => ("trigger_leave", Some(trigger_name.as_str()), *entity),
             SimEvent::BrokeOff { entity, .. } => ("broke_off", None, *entity),
             SimEvent::FellOut { entity } => ("fell_out", None, *entity),
+            SimEvent::Impact { entity, .. } => ("impact", None, *entity),
         };
         kind == event && trigger.is_none_or(|t| tname == Some(t)) && bot.is_none_or(|b| ent.0 == b)
     }
@@ -780,13 +784,14 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 6] = [
+        const EVENTS: [&str; 7] = [
             "trigger_enter",
             "trigger_leave",
             "player_joined",
             "player_left",
             "broke_off",
             "fell_out",
+            "impact",
         ];
         let states = self.bot_states();
         let bot = |name: &str| -> ApiResult<BotState> {

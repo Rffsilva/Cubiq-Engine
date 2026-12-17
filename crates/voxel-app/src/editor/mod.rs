@@ -16,6 +16,7 @@ pub mod play;
 mod profiler;
 pub mod scripts;
 mod share;
+mod sound;
 mod tools;
 mod ui;
 pub mod view;
@@ -317,6 +318,8 @@ pub struct EditorState {
     pub play_form: PlayForm,
     pub scripts: scripts::ScriptsUi,
     pub anim: animation::AnimUi,
+    pub sound_volume: f32,
+    pub sound_muted: bool,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
@@ -388,6 +391,7 @@ struct EditorApp {
     /// Rigs of the editor's project (level entities, the Animation tab).
     rigs: figures::RigCache,
     edit_animators: figures::Animators,
+    sound: sound::GameSound,
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
@@ -432,6 +436,8 @@ impl EditorApp {
             play_form: PlayForm::default(),
             scripts: Default::default(),
             anim: Default::default(),
+            sound_volume: 0.8,
+            sound_muted: false,
             materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
@@ -494,6 +500,7 @@ impl EditorApp {
             object_missing: Default::default(),
             rigs: Default::default(),
             edit_animators: Default::default(),
+            sound: Default::default(),
             started: std::time::Instant::now(),
             game: None,
             play_events: None,
@@ -1163,7 +1170,7 @@ impl EditorApp {
                     continue;
                 };
                 seen.insert(id);
-                let local = self.edit_animators.pose(id, &rig, at, t, None);
+                let (local, _) = self.edit_animators.pose(id, &rig, at, t, None);
                 figures.push((rig, local, at, yaw));
             }
             if let Some((rig, local, at, yaw)) = self.st.anim.stage_pose(t) {
@@ -1268,6 +1275,23 @@ impl EditorApp {
         }
         if let (Some(eye), Some(g)) = (eye, &mut self.gfx) {
             g.eng.camera.pos = WorldPos::from_metres(eye);
+        }
+        if let (Some(game), Some(g)) = (&mut self.game, &mut self.gfx)
+            && game.shown
+        {
+            if let Some(line) = self.sound.start() {
+                self.st.log(false, line);
+            }
+            self.sound.volume = self.st.sound_volume;
+            self.sound.muted = self.st.sound_muted;
+            let cam = &g.eng.camera;
+            let (fwd, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+            let now = game.now();
+            self.sound
+                .update(dt, now, game, &mut g.sampler, cam.pos.to_metres(), fwd.as_dvec3());
+            if let Some(ui) = &mut self.st.play {
+                ui.stats += &format!("\n{}", self.sound.describe());
+            }
         }
         if lost {
             self.stop_play();

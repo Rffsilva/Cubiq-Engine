@@ -141,6 +141,7 @@ impl Session {
         read_dir_files(&root, &root.join("assets").join("models"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("prefabs"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("rigs"), &mut out, &mut total)?;
+        read_dir_files(&root, &root.join("assets").join("sounds"), &mut out, &mut total)?;
         Ok((world, out))
     }
 

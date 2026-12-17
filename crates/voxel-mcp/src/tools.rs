@@ -338,6 +338,7 @@ impl VoxelServer {
                 + Self::script_router()
                 + Self::physics_router()
                 + Self::rig_router()
+                + Self::sound_router()
                 + Self::job_router()
                 + Self::play_router(),
         }

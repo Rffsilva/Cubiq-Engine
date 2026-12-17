@@ -16,6 +16,7 @@ members = [
     "crates/voxel-net",
     "crates/voxel-script",
     "crates/voxel-anim",
+    "crates/voxel-audio",
 ]
 
 [workspace.package]
@@ -41,6 +42,8 @@ png = "0.18"
 crossbeam-channel = "0.5"
 toml = "1.2"
 schemars = "1.2"
+hound = "3.5"
+cpal = "0.18"
 rmcp = { version = "3.15", features = ["server", "macros", "transport-io", "schemars"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
 base64 = "0.23"
@@ -64,6 +67,7 @@ voxel-sim = { path = "crates/voxel-sim" }
 voxel-net = { path = "crates/voxel-net" }
 voxel-script = { path = "crates/voxel-script" }
 voxel-anim = { path = "crates/voxel-anim" }
+voxel-audio = { path = "crates/voxel-audio" }
 
 [profile.release]
 debug = 1

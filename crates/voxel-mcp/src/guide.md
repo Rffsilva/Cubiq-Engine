@@ -117,6 +117,14 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   Always look with `rig_preview` (a clip frame by frame) before using it.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.
+- Sound: the engine makes its own sounds from materials (footsteps on
+  stone, wood, metal, grass...; digging, building, pieces breaking off,
+  landings), muffles them behind walls and echoes them in caves. Scripts
+  add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
+  `sound_import` adds WAV files. You cannot hear, so check with numbers
+  and pictures: `sound_preview` (one sound), `audio_probe` (is this place
+  echoing, is that source behind a wall) and `audio_scene` (a moment of a
+  game mixed for a listener: balance shows left/right).
 
 ## Seeing what you built
 

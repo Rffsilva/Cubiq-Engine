@@ -32,6 +32,8 @@ pub mod replica;
 pub mod rigs;
 #[path = "scripts.rs"]
 pub mod scripts;
+#[path = "sounds.rs"]
+pub mod sounds;
 #[path = "workshop.rs"]
 pub mod workshop;
 use crate::limits::*;

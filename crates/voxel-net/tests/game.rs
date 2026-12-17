@@ -238,4 +238,9 @@ fn digging_out_a_pillar_drops_the_slab_as_debris() {
     assert!(d0.rot.is_some());
     let name = d0.model.clone().unwrap();
     assert!(a.session.prefab_object(&name).is_ok(), "model {name} arrived");
+    // And heard it: the dig (on rock), the break and the landing.
+    let heard: Vec<(String, Option<String>)> = a.sounds.iter().map(|s| (s.name.clone(), s.material.clone())).collect();
+    assert!(heard.contains(&("dig".into(), Some("rock".into()))), "{heard:?}");
+    assert!(heard.iter().any(|h| h.0 == "break"), "{heard:?}");
+    assert!(heard.iter().any(|h| h.0 == "impact" && h.1.is_some()), "{heard:?}");
 }
