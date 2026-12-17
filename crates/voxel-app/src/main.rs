@@ -16,6 +16,7 @@ mod estimate;
 mod headless;
 mod machine;
 mod mcp_render;
+mod objects_bench;
 mod results;
 mod stats;
 
@@ -118,6 +119,9 @@ enum Command {
     },
     /// The editor: build a project's world by hand, alongside AI agents.
     Edit(editor::EditArgs),
+    /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
+    /// spinning objects in view.
+    BenchObjects(objects_bench::ObjectsBenchArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -176,6 +180,7 @@ fn main() {
     let code = match cli.command.unwrap_or(Command::Run) {
         Command::Run => app::run(cli.common, None),
         Command::Edit(a) => editor::run(cli.common, a),
+        Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),

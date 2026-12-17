@@ -11,6 +11,7 @@ use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
 
 use crate::frame::*;
 use crate::gpu::GpuContext;
+use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
 use crate::present::{self, HUD_COLS, HUD_ROWS, PresentPass, PresentUniform};
 use crate::timers::GpuTimers;
@@ -110,6 +111,8 @@ pub struct Renderer {
     pub ctx: GpuContext,
     pub settings: Settings,
     pub world: WorldGpu,
+    /// Moving voxel objects drawn with the world.
+    pub objects: ObjectsGpu,
     pub passes: WorldPasses,
     pub present: PresentPass,
     pub timers: GpuTimers,
@@ -180,7 +183,9 @@ impl Renderer {
         let world = WorldGpu::new(&ctx, &settings, pool_scale);
         let (lo, hi, start) = bounds_for(&settings, output);
         let alloc = scaled(output, hi);
-        let passes = WorldPasses::new(&ctx, &world, alloc, output);
+        // Model pool: a quarter of the world pools' scale, at least 16 MB.
+        let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
+        let passes = WorldPasses::new(&ctx, &world, &objects, alloc, output);
         let mut present = PresentPass::new(&ctx, output_format);
         present.set_sources(&ctx, &[&passes.images.history[0].view, &passes.images.history[1].view]);
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
@@ -194,6 +199,7 @@ impl Renderer {
             ctx,
             settings,
             world,
+            objects,
             passes,
             present,
             timers,
@@ -288,6 +294,7 @@ impl Renderer {
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
         self.world.flush(&self.ctx.queue);
+        self.objects.prepare(&self.ctx.queue, input.camera.to_metres());
         let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
         let alloc = self.passes.images.alloc;
         let size = {
@@ -493,7 +500,10 @@ impl Renderer {
 
     /// Last frame's step counts, render size.
     pub fn read_steps(&self) -> Vec<u32> {
-        read_texture_words(&self.ctx, &self.passes.images.steps.texture, self.render_size)
+        let mut v = read_texture_words(&self.ctx, &self.passes.images.steps.texture, self.render_size);
+        // The high half holds moving-object indices.
+        v.iter_mut().for_each(|s| *s &= 0xffff);
+        v
     }
 }
 

@@ -51,11 +51,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let d = camera_dir(vec2<f32>(gid.xy) + 0.5 + frame.jitter, size);
     let t = textureLoad(depth_in, c, 0).x;
     let id = textureLoad(id_in, c, 0).x;
-    let steps = textureLoad(steps_in, c, 0).x;
+    let steps_obj = textureLoad(steps_in, c, 0).x;
+    let steps = steps_obj & 0xffffu;
+    let obj = steps_obj >> 16u;
     let lit = textureLoad(shadow_in, c, 0).x;
     let face = id_face(id);
     let hit = face < 6u;
-    let n = face_normal(face);
+    var n = face_normal(face);
+    if (hit && obj > 0u) {
+        n = obj_normal(obj - 1u, face);
+    }
     var albedo = vec3<f32>(0.0);
     if (hit) {
         albedo = mat_table[id_material(id)].xyz * (0.9 + 0.2 * id_variation(id));

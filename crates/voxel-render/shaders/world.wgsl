@@ -73,6 +73,9 @@ const MISS_T: f32 = 1.0e9;
 @group(0) @binding(6) var<storage, read> materials: array<u32>;
 // xyz linear albedo, w unused.
 @group(0) @binding(7) var<storage, read> mat_table: array<vec4<f32>>;
+// Moving voxel objects (src/objects.rs has the layouts).
+@group(0) @binding(8) var<storage, read> obj_meta: array<u32>;
+@group(0) @binding(9) var<storage, read> obj_vox: array<u32>;
 
 struct RayParams {
     cone0: f32,
@@ -415,3 +418,179 @@ fn id_material(id: u32) -> u32 { return (id >> 6u) & 0xfffu; }
 fn id_ao(id: u32) -> f32 { return f32((id >> 18u) & 15u) / 15.0; }
 fn id_variation(id: u32) -> f32 { return f32((id >> 22u) & 15u) / 15.0; }
 fn id_fallback(id: u32) -> bool { return ((id >> 26u) & 1u) != 0u; }
+
+// ------------------------------------------------------- moving objects
+
+struct ObjHit {
+    hit: bool,
+    t: f32,
+    face: u32,
+    material: u32,
+    // Index of the instance in obj_meta order.
+    index: u32,
+    voxel: vec3<i32>,
+}
+
+fn obj_miss(t: f32) -> ObjHit {
+    return ObjHit(false, t, 7u, 0u, 0u, vec3<i32>(0));
+}
+
+fn obj_f(i: u32) -> f32 {
+    return bitcast<f32>(obj_meta[i]);
+}
+
+fn obj_row(b: u32) -> vec4<f32> {
+    return vec4<f32>(obj_f(b), obj_f(b + 1u), obj_f(b + 2u), obj_f(b + 3u));
+}
+
+// Entry and exit t of a ray against a box (exit < entry: miss).
+fn ray_box(o: vec3<f32>, inv: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> vec2<f32> {
+    let a = (lo - o) * inv;
+    let b = (hi - o) * inv;
+    let tn = min(a, b);
+    let tf = max(a, b);
+    return vec2<f32>(max(max(tn.x, tn.y), tn.z), min(min(tf.x, tf.y), tf.z));
+}
+
+fn safe_dir(d: vec3<f32>) -> vec3<f32> {
+    let tiny = select(vec3<f32>(1e-8), vec3<f32>(-1e-8), d < vec3<f32>(0.0));
+    return select(d, tiny, abs(d) < vec3<f32>(1e-8));
+}
+
+// World-space normal of an object's face (rows hold world-to-voxel).
+fn obj_normal(index: u32, face: u32) -> vec3<f32> {
+    let b = obj_meta[3u] + index * 16u;
+    let r0 = obj_row(b).xyz;
+    let r1 = obj_row(b + 4u).xyz;
+    let r2 = obj_row(b + 8u).xyz;
+    let n = face_normal(face);
+    return normalize(r0 * n.x + r1 * n.y + r2 * n.z);
+}
+
+// Edge of one of an object's voxels, metres.
+fn obj_voxel_size(index: u32) -> f32 {
+    let b = obj_meta[3u] + index * 16u;
+    return 1.0 / max(length(obj_row(b).xyz), 1e-6);
+}
+
+// One instance: walk its voxel grid between t_lo and t_hi (ray t in the
+// caller's units; the transform is linear so t carries over).
+fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjHit {
+    let b = obj_meta[3u] + index * 16u;
+    let r0 = obj_row(b);
+    let r1 = obj_row(b + 4u);
+    let r2 = obj_row(b + 8u);
+    let model = obj_meta[b + 12u];
+    let dims = vec3<i32>(i32(obj_meta[b + 13u] & 0xffffu), i32(obj_meta[b + 13u] >> 16u), i32(obj_meta[b + 14u]));
+    let oo = vec3<f32>(dot(r0.xyz, o) + r0.w, dot(r1.xyz, o) + r1.w, dot(r2.xyz, o) + r2.w);
+    let dd = safe_dir(vec3<f32>(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d)));
+    let inv = vec3<f32>(1.0) / dd;
+    let pos = dd > vec3<f32>(0.0);
+    let bx = ray_box(oo, inv, vec3<f32>(0.0), vec3<f32>(dims));
+    var t = max(bx.x, t_lo);
+    let t_end = min(bx.y, t_hi);
+    if (t >= t_end) {
+        return obj_miss(t_hi);
+    }
+    // Entry axis: the slab that was entered last.
+    let tn = min(-oo * inv, (vec3<f32>(dims) - oo) * inv);
+    var axis = 2u;
+    if (tn.x >= tn.y && tn.x >= tn.z) {
+        axis = 0u;
+    } else if (tn.y >= tn.z) {
+        axis = 1u;
+    }
+    let bd = (dims + vec3<i32>(7)) / 8;
+    var ip = clamp(vec3<i32>(floor(oo + dd * t)), vec3<i32>(0), dims - vec3<i32>(1));
+    let max_steps = u32(dims.x + dims.y + dims.z) * 2u + 8u;
+    for (var step = 0u; step < max_steps; step++) {
+        if (any(ip < vec3<i32>(0)) || any(ip >= dims)) {
+            break;
+        }
+        let bc = ip >> vec3<u32>(3u);
+        let bref = obj_vox[model + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
+        var size = 8;
+        if (bref != 0u) {
+            let vi = cell512(ip & vec3<i32>(7));
+            if (((obj_vox[bref + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u) {
+                let mat = (obj_vox[bref + 16u + (vi >> 1u)] >> ((vi & 1u) * 16u)) & 0xffffu;
+                var face = axis * 2u;
+                if (pos[axis]) {
+                    face += 1u;
+                }
+                return ObjHit(true, t, face, mat, index, ip);
+            }
+            size = 1;
+        }
+        let lo = ip & vec3<i32>(~(size - 1));
+        let bound = select(vec3<f32>(lo), vec3<f32>(lo + vec3<i32>(size)), pos);
+        let tx = (bound - oo) * inv;
+        var te = tx.z;
+        var ax = 2u;
+        if (tx.x <= tx.y && tx.x <= tx.z) {
+            te = tx.x;
+            ax = 0u;
+        } else if (tx.y <= tx.z) {
+            te = tx.y;
+            ax = 1u;
+        }
+        t = max(te, t);
+        if (t >= t_end) {
+            break;
+        }
+        axis = ax;
+        let prev = ip;
+        ip = vec3<i32>(floor(oo + dd * t));
+        ip = select(min(ip, prev), max(ip, prev), pos);
+        if (pos[ax]) {
+            ip[ax] = lo[ax] + size;
+        } else {
+            ip[ax] = lo[ax] - 1;
+        }
+    }
+    return obj_miss(t_hi);
+}
+
+// Nearest object hit before t_max (any hit with `any_hit`, for shadows).
+fn trace_objects(o: vec3<f32>, d: vec3<f32>, t_max: f32, any_hit: bool) -> ObjHit {
+    var best = obj_miss(t_max);
+    if (obj_meta[0u] == 0u) {
+        return best;
+    }
+    let inv = vec3<f32>(1.0) / safe_dir(d);
+    let nb0 = obj_meta[2u];
+    var stack: array<u32, 32>;
+    var sp = 1u;
+    stack[0] = 0u;
+    loop {
+        if (sp == 0u) {
+            break;
+        }
+        sp -= 1u;
+        let nb = nb0 + stack[sp] * 8u;
+        let r = ray_box(o, inv, vec3<f32>(obj_f(nb), obj_f(nb + 1u), obj_f(nb + 2u)), vec3<f32>(obj_f(nb + 4u), obj_f(nb + 5u), obj_f(nb + 6u)));
+        if (r.x > r.y || r.y < 0.0 || r.x >= best.t) {
+            continue;
+        }
+        let first = obj_meta[nb + 3u];
+        let count = obj_meta[nb + 7u];
+        if (count == 0u) {
+            if (sp + 2u <= 32u) {
+                stack[sp] = first;
+                stack[sp + 1u] = first + 1u;
+                sp += 2u;
+            }
+            continue;
+        }
+        for (var k = 0u; k < count; k++) {
+            let h = obj_ray(first + k, o, d, max(r.x, 0.0), best.t);
+            if (h.hit && h.t < best.t) {
+                best = h;
+                if (any_hit) {
+                    return best;
+                }
+            }
+        }
+    }
+    return best;
+}

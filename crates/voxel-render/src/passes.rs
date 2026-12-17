@@ -6,6 +6,7 @@
 //! dynamic resolution and each frame renders into a sub-rectangle.
 
 use crate::gpu::GpuContext;
+use crate::objects::ObjectsGpu;
 use crate::shaders;
 use crate::world::WorldGpu;
 
@@ -185,7 +186,7 @@ fn pipeline(
 }
 
 impl WorldPasses {
-    pub fn new(ctx: &GpuContext, world: &WorldGpu, alloc: (u32, u32), output: (u32, u32)) -> Self {
+    pub fn new(ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, alloc: (u32, u32), output: (u32, u32)) -> Self {
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
@@ -199,6 +200,9 @@ impl WorldPasses {
                 Slot::Storage,
                 Slot::Storage,
                 Slot::Storage,
+                Slot::Storage,
+                Slot::Storage,
+                // Moving objects: instances + hierarchy, model bricks.
                 Slot::Storage,
                 Slot::Storage,
             ],
@@ -222,6 +226,8 @@ impl WorldPasses {
                 world.brick_mats.as_entire_binding(),
                 world.materials.as_entire_binding(),
                 world.mat_table.as_entire_binding(),
+                objects.meta.as_entire_binding(),
+                objects.vox.as_entire_binding(),
             ],
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -254,7 +260,12 @@ impl WorldPasses {
         let shadow = mk(
             "shadow",
             shaders::SHADOW,
-            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::StoreTex(F::R32Float)],
+            &[
+                Slot::Tex(float),
+                Slot::Tex(T::Uint),
+                Slot::StoreTex(F::R32Float),
+                Slot::Tex(T::Uint),
+            ],
         );
         let shade = mk(
             "shade",
@@ -325,7 +336,7 @@ impl WorldPasses {
                     d,
                     "shadow",
                     &self.shadow.layout1,
-                    &[V(&im.depth[i].view), V(&im.id.view), V(&im.shadow.view)],
+                    &[V(&im.depth[i].view), V(&im.id.view), V(&im.shadow.view), V(&im.steps.view)],
                 )
             })
             .collect();

@@ -87,3 +87,22 @@ step of multiplayer: the same change log will later carry the game itself.
   debug views.
 - **History**: every change in the journal, with checkpoints.
 - **Log**: what happened, errors in red.
+
+## Moving objects (engine groundwork)
+
+The renderer can now draw voxel objects that move and rotate freely,
+separate from the world grid: crates, rocks, debris and later players,
+vehicles and the pieces that break off in destruction. Objects can use
+finer voxels than the world (the benchmark uses 3.125 cm). The Stamp
+tool's preview already uses this: the prefab you are about to place is
+drawn as a real object, with shading and shadows.
+
+To check that objects are cheap enough on your Mac, run:
+
+    cargo run --release -p voxel-app -- bench-objects
+
+It renders a scene with 0, 64, 256, 1024 and 4096 spinning objects and
+prints how much each count adds to the frame time. The target is
+**GO** when 256 objects add at most 15% GPU time and 1 ms CPU time.
+Results are saved to `bench-results/objects-<time>.json`; add
+`--image objects.png` to also save a picture.

@@ -92,7 +92,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let variation = hash3(abs_voxel.x, abs_voxel.y, abs_voxel.z, 17u) & 15u;
         id = pack_id(h.face, h.level, h.material, u32(round(ao * 15.0)), variation, h.fallback);
     }
+    // Moving objects in front of the world. Their index rides in the high
+    // half of the steps image so shadow and shade can find their normals.
+    var steps = min(h.steps, 0xffffu);
+    let oh = trace_objects(vec3<f32>(0.0), d, t, false);
+    if (oh.hit) {
+        t = oh.t;
+        let variation = hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u;
+        id = pack_id(oh.face, 0u, oh.material, 15u, variation, false);
+        steps = steps | ((oh.index + 1u) << 16u);
+    }
     textureStore(depth_out, vec2<i32>(gid.xy), vec4<f32>(t, 0.0, 0.0, 1.0));
     textureStore(id_out, vec2<i32>(gid.xy), vec4<u32>(id, 0u, 0u, 0u));
-    textureStore(steps_out, vec2<i32>(gid.xy), vec4<u32>(h.steps, 0u, 0u, 0u));
+    textureStore(steps_out, vec2<i32>(gid.xy), vec4<u32>(steps, 0u, 0u, 0u));
 }

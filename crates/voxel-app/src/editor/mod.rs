@@ -315,6 +315,8 @@ struct EditorApp {
     share_host: Option<share::Host>,
     joined: Option<share::Joined>,
     share_log: Receiver<(bool, String)>,
+    /// Prefab shown as a moving object under the Stamp tool: (name, id).
+    ghost: Option<(String, u64)>,
     quit: bool,
     exit_code: i32,
 }
@@ -401,6 +403,7 @@ impl EditorApp {
             }
         }
         Self {
+            ghost: None,
             share_host,
             joined,
             share_log,
@@ -780,6 +783,54 @@ impl EditorApp {
         }
     }
 
+    /// Under the Stamp tool, draw the picked prefab where a click would
+    /// place it, as a moving object (it is not in the world until placed).
+    fn update_ghost(&mut self) {
+        let Some(g) = &mut self.gfx else { return };
+        let t = &self.st.tools;
+        let want = match (&t.stamp.prefab, &t.hover) {
+            (Some((name, size)), Some(hit)) if t.tool == tools::Tool::Stamp && !self.st.worlds_ui.previewing => Some((
+                name.clone(),
+                *size,
+                tools::StampState::at(hit, voxel_core::coords::voxel_size(0)),
+                t.stamp.rotation,
+            )),
+            _ => None,
+        };
+        let objects = &mut g.eng.renderer.objects;
+        let Some((name, size, at, rotation)) = want else {
+            objects.set_instances(Vec::new());
+            return;
+        };
+        if self.ghost.as_ref().is_none_or(|(n, _)| *n != name) {
+            let n = name.clone();
+            let model = self.handle.call(move |s| Ok((s.prefab_info(&n)?.model, s.prefab_model(&n)?)));
+            let Ok((hash, model)) = model else {
+                objects.set_instances(Vec::new());
+                return;
+            };
+            let id = u64::from_str_radix(&hash[..16.min(hash.len())], 16).unwrap_or(1);
+            if !objects.has_model(id)
+                && let Err(e) = objects.set_model(&g.eng.renderer.ctx.queue, id, model.size(), model.voxels())
+            {
+                self.st.log(true, format!("preview: {e}"));
+            }
+            if let Some((_, old)) = self.ghost.replace((name, id))
+                && old != id
+            {
+                objects.remove_model(old);
+            }
+        }
+        let id = self.ghost.as_ref().map(|g| g.1).unwrap_or(0);
+        objects.set_instances(vec![voxel_render::ObjectInstance {
+            model: id,
+            position: at + DVec3::Y * (size[1] * 0.5),
+            // Stamps turn +x towards +z for positive angles.
+            rotation: glam::DQuat::from_rotation_y(-(rotation as f64).to_radians()),
+            voxel_size: voxel_core::coords::voxel_size(0),
+        }]);
+    }
+
     /// Project materials changed (or a project opened): new swatches, and
     /// the renderer's material table, so voxels already on the GPU recolour.
     fn sync_materials(&mut self) {
@@ -919,6 +970,8 @@ impl EditorApp {
         g.egui_state.handle_platform_output(&g.window, full.platform_output);
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
+        self.update_ghost();
+        let Some(g) = &mut self.gfx else { return };
         let eng = &mut g.eng;
         eng.update(dt);
         *self.live.camera.lock().unwrap() = Some(CameraPose {
