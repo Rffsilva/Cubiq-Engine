@@ -994,8 +994,17 @@ impl EditorApp {
         }
         let g = self.gfx.as_mut()?;
         let n = name.to_string();
-        let Ok((hash, model, vs)) = self.handle.call(move |s| s.prefab_object(&n)) else {
-            self.object_missing.insert(name.to_string());
+        // '#<hash>' models are made while a game runs (debris): they live in
+        // the game client's copy of the project, and may not have arrived yet.
+        let found = match (name.starts_with('#'), &self.game) {
+            (true, Some(game)) => game.client.core.session.prefab_object(name),
+            (true, None) => return None,
+            _ => self.handle.call(move |s| s.prefab_object(&n)),
+        };
+        let Ok((hash, model, vs)) = found else {
+            if !name.starts_with('#') {
+                self.object_missing.insert(name.to_string());
+            }
             return None;
         };
         let id = u64::from_str_radix(&hash[..16.min(hash.len())], 16).unwrap_or(1);

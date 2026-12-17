@@ -219,10 +219,16 @@ impl Play {
             } else if let Some(name) = &e.model
                 && let Some((id, vs, h)) = model(name)
             {
+                // Tumbling things (debris) carry a full rotation and their
+                // box centre; the rest stand upright on `pos`.
+                let (position, rotation) = match e.rot {
+                    Some(q) => (feet, glam::DQuat::from_array(q).normalize()),
+                    None => (feet + DVec3::Y * (h * 0.5), rot),
+                };
                 out.push(ObjectInstance {
                     model: id,
-                    position: feet + DVec3::Y * (h * 0.5),
-                    rotation: rot,
+                    position,
+                    rotation,
                     voxel_size: vs,
                 });
             }

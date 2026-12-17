@@ -179,3 +179,63 @@ fn two_players_over_tcp() {
     assert_eq!(st.players.len(), 2);
     server.stop();
 }
+
+#[test]
+fn digging_out_a_pillar_drops_the_slab_as_debris() {
+    let d = tempfile::tempdir().unwrap();
+    let (world, files) = {
+        let mut s = Session::new(SessionConfig {
+            projects_root: Some(d.path().to_path_buf()),
+        });
+        s.project_create("g", None, "").unwrap();
+        s.world_create("lvl", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+        s.entity_place(&serde_json::from_value(json!({"kind": "spawn", "pos": [0, 0, 0]})).unwrap())
+            .unwrap();
+        let op = |v: serde_json::Value| -> voxel_api::EditOp { serde_json::from_value(v).unwrap() };
+        s.edit(
+            "me",
+            &[
+                op(json!({"op": "fill", "shape": {"kind": "box", "min": [3, 0, 0], "max": [3.5, 2, 0.5]}, "material": "rock"})),
+                op(json!({"op": "fill", "shape": {"kind": "box", "min": [2.5, 2, -0.5], "max": [4, 2.25, 1]}, "material": "brick_red"})),
+            ],
+            None,
+        )
+        .unwrap();
+        s.snapshot_files().unwrap()
+    };
+    let mut core = ServerCore::new(&d.path().join("server"), &world, files, "test").unwrap();
+    let mut a = ClientCore::new(&d.path().join("ca"), "ana");
+    a.hello("");
+    let mut now = 0.0;
+    pump(&mut core, &mut [(1, &mut a)], now);
+    assert!(a.ready);
+    // Cut the pillar through (within reach of the spawn).
+    a.act(Action::Dig {
+        at: [3.25, 1.0, 0.25],
+        radius: 0.5,
+    });
+    let mut events = Vec::new();
+    for _ in 0..240 {
+        now += DT;
+        a.update(DT, Controls::default());
+        pump(&mut core, &mut [(1, &mut a)], now);
+        core.tick();
+        pump(&mut core, &mut [(1, &mut a)], now);
+        events.extend(core.sim.entities.values().filter(|e| e.kind == "debris").map(|e| e.pos[1]));
+    }
+    let debris: Vec<_> = core.sim.entities.values().filter(|e| e.kind == "debris").collect();
+    assert!(!debris.is_empty(), "the slab (and the pillar's top) broke off");
+    let top = debris.iter().map(|e| e.pos[1]).fold(f64::MIN, f64::max);
+    assert!(top < 1.6, "it fell: {top}");
+    assert!(
+        core.sim.entities.values().all(|e| e.body.as_ref().is_none_or(|b| b.sleeping)),
+        "and came to rest"
+    );
+    // The slab left the world on the client too, and the client can draw it.
+    assert!(!a.session.voxel_get(&[[3.75, 2.1, 0.75]]).unwrap()[0].solid);
+    let seen = a.view(now);
+    let d0 = seen.iter().find(|e| e.kind == "debris").expect("client sees the debris");
+    assert!(d0.rot.is_some());
+    let name = d0.model.clone().unwrap();
+    assert!(a.session.prefab_object(&name).is_ok(), "model {name} arrived");
+}

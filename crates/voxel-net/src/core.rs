@@ -21,6 +21,10 @@ use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
 
 pub type ClientId = u64;
 
+/// Most physics bodies (debris) in a game; the oldest resting ones are
+/// removed beyond this.
+pub const MAX_BODIES: usize = 200;
+
 /// A message for one client.
 pub struct Outgoing {
     pub to: ClientId,
@@ -38,8 +42,15 @@ pub struct ClientSlot {
     models: HashSet<String>,
     /// Text a script shows on this player's screen.
     pub hud: Option<String>,
-    /// Entities this client knows, with their signature.
-    known: std::collections::HashMap<u32, String>,
+    /// Entities this client knows: signature, last move, last turn.
+    known: std::collections::HashMap<u32, Known>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Known {
+    sig: String,
+    moved: [f64; 6],
+    turned: Option<[f64; 5]>,
 }
 
 /// Things the server did, for its console and for tests.
@@ -101,6 +112,8 @@ pub struct ServerCore {
     pub tick_ms: f64,
     world: SimWorld,
     events: Receiver<Event>,
+    /// Events from after the rules ran, for the next tick's rules.
+    pending_events: Vec<SimEvent>,
     out: Vec<Outgoing>,
 }
 
@@ -135,6 +148,7 @@ impl ServerCore {
             tick_ms: 0.0,
             world,
             events,
+            pending_events: Vec::new(),
             out: Vec::new(),
         })
     }
@@ -336,25 +350,37 @@ impl ServerCore {
     /// client's update.
     pub fn tick(&mut self) {
         let t0 = Instant::now();
-        let mut world_changed = false;
         let mut entities_changed = false;
+        let mut boxes = Vec::new();
         for e in self.events.try_iter() {
             match e {
-                Event::WorldChanged { .. } => world_changed = true,
+                Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max))),
                 Event::EntitiesChanged { .. } => entities_changed = true,
                 _ => {}
             }
         }
-        if world_changed && let Ok(w) = self.session.sim_world() {
-            self.world = w;
+        let mut events = std::mem::take(&mut self.pending_events);
+        if !boxes.is_empty() {
+            events.extend(self.break_loose(&boxes));
+            if let Ok(w) = self.session.sim_world() {
+                self.world = w;
+            }
         }
-        let events = self.sim.step(&mut self.world);
+        events.extend(self.sim.step(&mut self.world));
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
-        for e in self.events.try_iter() {
-            if matches!(e, Event::WorldChanged { .. })
-                && let Ok(w) = self.session.sim_world()
-            {
+        let boxes: Vec<(DVec3, DVec3)> = self
+            .events
+            .try_iter()
+            .filter_map(|e| match e {
+                Event::WorldChanged { min, max, .. } => Some((DVec3::from_array(min), DVec3::from_array(max))),
+                _ => None,
+            })
+            .collect();
+        if !boxes.is_empty() {
+            let broke = self.break_loose(&boxes);
+            self.pending_events.extend(broke);
+            if let Ok(w) = self.session.sim_world() {
                 self.world = w;
             }
         }
@@ -370,6 +396,66 @@ impl ServerCore {
             }
         }
         self.tick_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// After voxels changed: wake bodies there, and drop pieces that lost
+    /// their support as falling debris. The lift-out edits are drained
+    /// here so they do not trigger another search.
+    fn break_loose(&mut self, boxes: &[(DVec3, DVec3)]) -> Vec<SimEvent> {
+        let mut out = Vec::new();
+        for (lo, hi) in boxes {
+            self.sim.wake_bodies(*lo - DVec3::ONE, *hi + DVec3::ONE);
+            let q = voxel_api::session::destruction::PieceSearch {
+                min: lo.to_array(),
+                max: hi.to_array(),
+                margin_m: None,
+                max_piece_voxels: None,
+            };
+            let pieces = match self.session.detach_pieces(&q) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.log.push(LogLine::Error(format!("destruction check: {}", e.message)));
+                    continue;
+                }
+            };
+            for p in pieces {
+                let Ok((_, model, vs)) = self.session.prefab_object(&format!("#{}", p.model)) else {
+                    continue;
+                };
+                let size = model.size();
+                let solid: Vec<bool> = model.voxels().iter().map(|v| *v != 0).collect();
+                let centre = glam::IVec3::from_array(p.origin).as_dvec3() * vs + size.as_dvec3() * vs * 0.5;
+                let Some(body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
+                    continue;
+                };
+                let mut e = voxel_sim::Entity::new("debris", centre.to_array());
+                e.model = Some(format!("#{}", p.model));
+                e.rot = Some([0.0, 0.0, 0.0, 1.0]);
+                e.size = Some((size.as_dvec3() * vs).to_array());
+                e.body = Some(Box::new(body));
+                let id = self.sim.spawn(e);
+                out.push(SimEvent::BrokeOff {
+                    entity: id,
+                    voxels: p.piece.voxels,
+                });
+            }
+        }
+        // Keep the number of bodies bounded: oldest sleeping ones go first.
+        let mut bodies: Vec<(bool, EntityId)> = self
+            .sim
+            .entities
+            .values()
+            .filter_map(|e| Some((!e.body.as_ref()?.sleeping, e.id)))
+            .collect();
+        if bodies.len() > MAX_BODIES {
+            bodies.sort();
+            for (_, id) in bodies.iter().take(bodies.len() - MAX_BODIES) {
+                self.sim.remove(*id);
+            }
+        }
+        // The lift-out edits: refresh, do not search again.
+        for _ in self.events.try_iter() {}
+        out
     }
 
     fn update_client(&mut self, id: ClientId, level: Option<&[u8]>) -> Result<(), String> {
@@ -422,21 +508,51 @@ impl ServerCore {
         let me = self.sim.entities.get(&slot.entity).map(|e| e.pos()).unwrap_or_default();
         let mut entities = Vec::new();
         let mut moves = Vec::new();
+        let mut turns = Vec::new();
         let mut seen = std::collections::HashMap::new();
         for e in self.sim.entities.values() {
             if e.id != slot.entity && e.pos().distance(me) > AREA_RADIUS {
                 continue;
             }
             let v = EntityView::of(e).rounded();
-            let sig = v.signature();
-            if slot.known.get(&v.id) == Some(&sig) {
-                moves.push(v.moved());
-            } else {
-                entities.push(v.clone());
+            let now = Known {
+                sig: v.signature(),
+                moved: v.moved(),
+                turned: v.turned(),
+            };
+            match slot.known.get(&v.id) {
+                Some(k) if k.sig == now.sig => {
+                    if k.moved != now.moved {
+                        moves.push(now.moved);
+                    }
+                    if k.turned != now.turned
+                        && let Some(t) = now.turned
+                    {
+                        turns.push(t);
+                    }
+                }
+                _ => entities.push(v.clone()),
             }
-            seen.insert(v.id, sig);
+            seen.insert(v.id, now);
         }
+        let gone: Vec<u32> = slot.known.keys().filter(|id| !seen.contains_key(id)).copied().collect();
         slot.known = seen;
+        // Runtime models (debris) go before the state that shows them.
+        let need: Vec<String> = entities
+            .iter()
+            .filter_map(|e| e.model.as_deref()?.strip_prefix('#'))
+            .filter(|h| !slot.models.contains(*h))
+            .map(str::to_string)
+            .collect();
+        for h in need {
+            let bytes = self.session.model_blob(&h).map_err(|e| e.to_string())?;
+            self.out.push(Outgoing {
+                to: id,
+                msg: ServerMsg::Model { hash: h.clone() },
+                blob: bytes,
+            });
+            self.clients.get_mut(&id).ok_or("gone")?.models.insert(h);
+        }
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -448,6 +564,8 @@ impl ServerCore {
             you,
             entities,
             moves,
+            turns,
+            gone,
             hud: slot.hud.clone(),
         };
         self.out.push(msg(id, ServerMsg::State(state)));

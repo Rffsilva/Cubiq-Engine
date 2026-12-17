@@ -216,22 +216,27 @@ impl ClientCore {
 
     fn on_state(&mut self, mut s: State, now: f64) {
         self.refresh_world();
-        // Rebuild the full list from new entities plus moves of known ones.
-        let mut all = Vec::with_capacity(s.entities.len() + s.moves.len());
+        // Rebuild the full list: known entities, updated by what changed.
+        for id in s.gone.drain(..) {
+            self.known.remove(&id);
+        }
         for e in s.entities.drain(..) {
-            self.known.insert(e.id, e.clone());
-            all.push(e);
+            self.known.insert(e.id, e);
         }
         for m in s.moves.drain(..) {
             if let Some(k) = self.known.get_mut(&(m[0] as u32)) {
                 k.pos = [m[1], m[2], m[3]];
                 k.yaw = m[4];
                 k.pitch = m[5];
-                all.push(k.clone());
             }
         }
-        let ids: std::collections::HashSet<u32> = all.iter().map(|e| e.id).collect();
-        self.known.retain(|id, _| ids.contains(id));
+        for t in s.turns.drain(..) {
+            if let Some(k) = self.known.get_mut(&(t[0] as u32)) {
+                k.rot = Some([t[1], t[2], t[3], t[4]]);
+            }
+        }
+        let mut all: Vec<EntityView> = self.known.values().cloned().collect();
+        all.sort_by_key(|e| e.id);
         s.entities = all;
         self.hud = s.hud.clone();
         self.stats.entities_seen = s.entities.len();

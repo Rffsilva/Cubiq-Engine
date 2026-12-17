@@ -6,7 +6,35 @@ use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::DT;
+use crate::body::Body;
 use crate::collide::{Aabb, VoxelWorld, overlaps_solid};
+
+/// Bodies that fall below this height are removed, metres.
+pub const FALL_OUT_Y: f64 = -500.0;
+
+/// The world plus bodies, as characters see it.
+struct WithBodies<'a, 'w> {
+    w: &'w mut dyn VoxelWorld,
+    bodies: &'a [(EntityId, Box<Body>)],
+}
+
+impl VoxelWorld for WithBodies<'_, '_> {
+    fn voxel_size(&self) -> f64 {
+        self.w.voxel_size()
+    }
+
+    fn solid(&mut self, v: glam::IVec3) -> bool {
+        if self.w.solid(v) {
+            return true;
+        }
+        if self.bodies.is_empty() {
+            return false;
+        }
+        let c = (v.as_dvec3() + DVec3::splat(0.5)) * self.w.voxel_size();
+        self.bodies.iter().any(|b| b.1.contains(c))
+    }
+}
 use crate::controller::{self, CharacterParams, CharacterState, Input};
 use crate::entity::{Entity, EntityId, LevelEntity, RUNTIME_IDS, kinds};
 
@@ -51,6 +79,15 @@ pub enum SimEvent {
     TriggerLeave {
         trigger: EntityId,
         trigger_name: String,
+        entity: EntityId,
+    },
+    /// A piece of the world broke off and became a falling body.
+    BrokeOff {
+        entity: EntityId,
+        voxels: usize,
+    },
+    /// A body fell out of the world and was removed.
+    FellOut {
         entity: EntityId,
     },
 }
@@ -152,6 +189,8 @@ impl Sim {
             player: Some(pid),
             script: None,
             props: BTreeMap::new(),
+            rot: None,
+            body: None,
         });
         self.players.insert(
             pid,
@@ -228,6 +267,10 @@ impl Sim {
             .filter(|e| e.kind == kinds::TRIGGER)
             .filter_map(|e| Some((e.id, e.name.clone(), e.zone()?)))
             .collect();
+        // Bodies are taken out while characters move (they collide with
+        // them) and while they step themselves.
+        let mut bodies: Vec<(EntityId, Box<Body>)> = self.entities.values_mut().filter_map(|e| Some((e.id, e.body.take()?))).collect();
+        let mut bw = WithBodies { w, bodies: &bodies };
         for p in self.players.values_mut() {
             let input = Self::next_input(p);
             let Some(e) = self.entities.get_mut(&p.entity) else {
@@ -236,7 +279,7 @@ impl Sim {
             let Some(c) = e.character else {
                 continue;
             };
-            let c = controller::step(w, &self.params, &c, &input);
+            let c = controller::step(&mut bw, &self.params, &c, &input);
             e.character = Some(c);
             e.pos = c.pos;
             e.yaw = input.yaw_deg();
@@ -262,7 +305,64 @@ impl Sim {
                 }
             }
         }
+        let w = bw.w;
+        // Awake bodies wake the sleeping ones they touch.
+        for i in 0..bodies.len() {
+            if bodies[i].1.sleeping {
+                continue;
+            }
+            let (p, r) = (bodies[i].1.pos, bodies[i].1.radius);
+            for (_, o) in bodies.iter_mut() {
+                if o.sleeping && (o.pos - p).length() < o.radius + r + 0.1 {
+                    o.wake();
+                }
+            }
+        }
+        for i in 0..bodies.len() {
+            let (before, rest) = bodies.split_at_mut(i);
+            let (cur, after) = rest.split_first_mut().unwrap();
+            let me = &mut cur.1;
+            if me.sleeping {
+                continue;
+            }
+            let others: Vec<&Body> = before
+                .iter()
+                .chain(after.iter())
+                .map(|b| &*b.1)
+                .filter(|o| (o.pos - me.pos).length() < o.radius + me.radius + 0.1)
+                .collect();
+            me.step(w, &others, DT);
+        }
+        for (id, b) in bodies {
+            if b.pos.y < FALL_OUT_Y {
+                self.remove(id);
+                events.push(SimEvent::FellOut { entity: id });
+                continue;
+            }
+            if let Some(e) = self.entities.get_mut(&id) {
+                e.pos = b.pos.to_array();
+                e.rot = Some(b.rot.to_array());
+                e.body = Some(b);
+            }
+        }
         events
+    }
+
+    /// Wake bodies near a changed box (their support may be gone).
+    pub fn wake_bodies(&mut self, min: DVec3, max: DVec3) {
+        for e in self.entities.values_mut() {
+            if let Some(b) = e.body.as_mut() {
+                let c = b.pos.clamp(min, max);
+                if (c - b.pos).length() < b.radius + 0.5 {
+                    b.wake();
+                }
+            }
+        }
+    }
+
+    /// Bodies in the game.
+    pub fn body_count(&self) -> usize {
+        self.entities.values().filter(|e| e.body.is_some()).count()
     }
 
     pub fn player(&self, pid: PlayerId) -> Option<&Player> {

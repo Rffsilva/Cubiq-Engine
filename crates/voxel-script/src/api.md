@@ -70,6 +70,7 @@ end)
 | `"enter"` | trigger, who, trigger_name | a character walked into a trigger box |
 | `"exit"` | trigger, who, trigger_name | a character left a trigger box |
 | `"tick"` | dt | every game tick (30 per second; dt = 1/30) |
+| `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 
 ## Functions
 
@@ -104,6 +105,9 @@ end)
 - `game.remove(id)`: remove an entity (not players).
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
   `yaw` optional, degrees).
+- `game.impulse(id, push)`: shove a physics body (debris): `push` is a
+  change of momentum in kg·m/s; returns the body's mass in kg (so
+  `game.impulse(id, {x = 0, y = 5 * mass, z = 0})` adds 5 m/s upward).
 - `game.prop(id, key)`: read a custom property.
 - `game.set_prop(id, key, value)`: store a custom property (numbers,
   strings, booleans, tables).
@@ -118,3 +122,6 @@ end)
 - `game.box(min, max, material)`: fill a box; `material = nil` empties it.
 
 Voxel changes made by scripts are sent to every player like any edit.
+When a dig (by a player or a script) leaves a piece of the world with
+nothing holding it up, the piece breaks off and falls as a `"debris"`
+entity, and the `"break"` event fires.

@@ -460,6 +460,12 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, name.as_str()));
                     }
                 }
+                SimEvent::BrokeOff { entity, voxels } => {
+                    for (s, f) in self.handlers("break") {
+                        self.call(ac, &s, &f, (entity.0, *voxels));
+                    }
+                }
+                SimEvent::FellOut { .. } => {}
                 SimEvent::TriggerEnter {
                     trigger,
                     trigger_name,
@@ -815,6 +821,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 player: None,
                 script,
                 props,
+                rot: None,
+                body: None,
             });
             Ok(id.0)
         })?,
@@ -849,6 +857,25 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 c.vel = [0.0; 3];
             }
             Ok(())
+        })?,
+    )?;
+    set(
+        "impulse",
+        scope.create_function(move |_, (id, j): (u32, Value)| {
+            let j = vec3(&j, "game.impulse: push")?;
+            let mut a = ac.borrow_mut();
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.impulse: there is no entity {id}")))?;
+            match e.body.as_mut() {
+                Some(b) => {
+                    b.impulse(j);
+                    Ok(b.mass())
+                }
+                None => Err(rt_err(format!("game.impulse: entity {id} has no physics body"))),
+            }
         })?,
     )?;
     set(

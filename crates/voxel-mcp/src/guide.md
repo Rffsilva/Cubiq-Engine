@@ -105,6 +105,10 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   `game.on("join", fn)` and timers. Scripts are deterministic (no clock;
   use `game.time()` and `game.random()`), so a multiplayer game runs the
   same for everyone.
+- Physics: when a dig leaves a piece of the world with nothing holding it
+  up, the piece breaks off and falls as a `debris` entity (scripts get a
+  `break` event; `game.impulse` shoves debris). Check a build with
+  `world_loose_pieces` around it: floating parts show up there.
 
 ## Seeing what you built
 

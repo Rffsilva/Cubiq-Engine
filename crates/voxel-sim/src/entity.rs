@@ -88,9 +88,38 @@ pub struct Entity {
     pub script: Option<String>,
     #[serde(default)]
     pub props: BTreeMap<String, serde_json::Value>,
+    /// Full orientation (x, y, z, w) for things that tumble, such as
+    /// debris; their `pos` is the centre of their box. None: upright,
+    /// facing `yaw`, `pos` at the bottom centre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rot: Option<[f64; 4]>,
+    /// Physics, for entities that fall and collide.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub body: Option<Box<crate::body::Body>>,
 }
 
 impl Entity {
+    /// A plain entity of `kind` at `pos` (everything else empty).
+    pub fn new(kind: &str, pos: [f64; 3]) -> Self {
+        Self {
+            id: EntityId(0),
+            kind: kind.into(),
+            name: String::new(),
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+            model: None,
+            size: None,
+            character: None,
+            player: None,
+            script: None,
+            props: BTreeMap::new(),
+            rot: None,
+            body: None,
+        }
+    }
+
     pub fn from_level(e: &LevelEntity) -> Self {
         Self {
             id: EntityId(e.id),
@@ -105,6 +134,8 @@ impl Entity {
             player: None,
             script: e.script.clone(),
             props: e.props.clone(),
+            rot: None,
+            body: None,
         }
     }
 

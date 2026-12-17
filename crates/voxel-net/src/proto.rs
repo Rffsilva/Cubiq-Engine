@@ -101,6 +101,10 @@ pub struct EntityView {
     /// The player controlling it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<u32>,
+    /// Full orientation (x, y, z, w) of tumbling things (debris); their
+    /// `pos` is the centre of their box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rot: Option<[f64; 4]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -113,9 +117,16 @@ pub struct State {
     /// Entities near the player this client has not seen yet (or whose
     /// kind, name, model or size changed): everything about them.
     pub entities: Vec<EntityView>,
-    /// The other entities near the player: [id, x, y, z, yaw, pitch].
+    /// Known entities that moved: [id, x, y, z, yaw, pitch]. Known
+    /// entities in neither list are where they were.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<[f64; 6]>,
+    /// Known tumbling entities that turned: [id, x, y, z, w].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<[f64; 5]>,
+    /// Entities that left this player's area or the game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<u32>,
     /// HUD text set by scripts for this player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
@@ -139,7 +150,17 @@ impl EntityView {
         }
         self.yaw = (self.yaw * 10.0).round() / 10.0;
         self.pitch = (self.pitch * 10.0).round() / 10.0;
+        if let Some(r) = &mut self.rot {
+            for c in r.iter_mut() {
+                *c = (*c * 10000.0).round() / 10000.0;
+            }
+        }
         self
+    }
+
+    pub fn turned(&self) -> Option<[f64; 5]> {
+        let r = self.rot?;
+        Some([self.id as f64, r[0], r[1], r[2], r[3]])
     }
 
     pub fn of(e: &voxel_sim::Entity) -> Self {
@@ -153,6 +174,7 @@ impl EntityView {
             model: e.model.clone(),
             size: e.size,
             player: e.player.map(|p| p.0),
+            rot: e.rot,
         }
     }
 }

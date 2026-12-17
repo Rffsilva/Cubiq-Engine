@@ -51,7 +51,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
 ];
 
 /// Events `game.on` accepts.
-pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick"];
+pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick", "break"];
 
 /// Methods a behaviour table may have.
 pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "removed"];

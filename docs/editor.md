@@ -207,3 +207,29 @@ Limits for now: games run over plain TCP and are meant for your own
 network; traffic is not encrypted, and the key only keeps out
 accidental connections. Voxel edits are sent to every player, not just
 those nearby. Digging shows after a round trip to the server.
+
+## Physics and destruction
+
+![A slab breaking off when its pillar is dug through](images/play-debris.png)
+
+While you play, the world reacts to digging. When a dig leaves a piece
+with nothing holding it up (a slab on a pillar you cut through, the
+end of a bridge), the piece breaks off and falls as a solid object. It
+tumbles, bounces a little, lands on the ground or on other pieces, and
+comes to rest. Players bump into fallen pieces and can stand on them.
+
+How it works, briefly: after each change the server looks about 3 m
+around it for voxels that no longer connect to the rest of the world.
+Pieces up to about 2 cubic metres can come loose; bigger structures are
+treated as held up (that keeps every check fast at 6.25 cm voxels).
+The server decides what breaks and where pieces land, so every player
+sees the same thing. A game keeps at most 200 pieces; the oldest resting
+ones disappear first.
+
+Scripts get a `break` event and can shove pieces with `game.impulse`.
+Agents can ask what would fall with the MCP tool `world_loose_pieces`.
+
+Not yet: different weight, friction and strength per material (all
+pieces are stone-like for now), a collapse replay, and walking into a
+falling piece can make your own player jump back a little, because your
+computer only learns about it from the server.
