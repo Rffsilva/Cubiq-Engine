@@ -129,6 +129,20 @@ async fn build_a_level_over_mcp() {
     let h = ok(&c, "history_list", json!({})).await;
     assert_eq!(h["total"], 1);
 
+    // Compaction keeps the hut and leaves one journal entry.
+    let k = ok(&c, "world_compact", json!({})).await;
+    assert_eq!(k["entries_after"], 1, "{k}");
+    assert_eq!(k["ops_baked"], 3, "{k}");
+    let v = ok(&c, "voxel_get", json!({"points": [[2, 1, 2], [0.1, 1, 2], [2, 1, 0.1]]})).await;
+    assert_eq!(v["voxels"][0]["material_name"], "air");
+    assert_eq!(v["voxels"][1]["material_name"], "bark");
+    assert_eq!(v["voxels"][2]["material_name"], "air", "door");
+    assert_eq!(
+        call(&c, "undo", json!({})).await.is_error,
+        Some(true),
+        "the compacted base can't be undone"
+    );
+
     // Resources.
     let guide = c.read_resource(ReadResourceRequestParams::new("voxel://guide")).await.unwrap();
     assert!(format!("{guide:?}").contains("0.0625"));

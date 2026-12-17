@@ -35,6 +35,9 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - Every change is saved immediately; there is no save step.
 - Calls you send at the same time may run in any order. Wait for a call's
   result before sending one that depends on it.
+- After thousands of edits (`world_info` says so), `world_compact` makes
+  the world fast to load and stream again. It changes no voxel, but undo
+  history and checkpoints before it are gone, so finish undoing first.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
 

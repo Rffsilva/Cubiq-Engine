@@ -281,9 +281,16 @@ fn check_text(field: &str, s: &str, max: usize) -> ApiResult<()> {
     Ok(())
 }
 
+/// Author of a compacted world's base entry. Nobody else may use it, so
+/// nobody's undo can switch the base off.
+pub const COMPACT_AUTHOR: &str = "(compacted)";
+
 fn check_author(a: &str) -> ApiResult<()> {
     if a.is_empty() || a.len() > 128 || a.chars().any(char::is_control) {
         return Err(ApiError::invalid("author", "must be 1 to 128 printable characters"));
+    }
+    if a == COMPACT_AUTHOR {
+        return Err(ApiError::invalid("author", format!("'{COMPACT_AUTHOR}' is reserved")));
     }
     Ok(())
 }
@@ -659,7 +666,13 @@ impl Session {
             can_undo,
             can_redo,
             writable: w.journal.is_writable(),
-            notes: Vec::new(),
+            notes: if w.journal.last_seq() >= 2000 || w.history.active_op_count() >= 5000 {
+                vec![
+                    "this world has a long edit history: world_compact makes it faster to load and stream (undo history is dropped)".into(),
+                ]
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -669,12 +682,12 @@ impl Session {
         Ok((w.name.clone(), w.source.clone(), w.edits.clone()))
     }
 
-    /// Built-in and project materials.
     /// The GPU material table (built-ins plus project materials).
     pub fn palette(&self) -> Arc<Vec<voxel_core::materials::MaterialGpu>> {
         self.palette.clone()
     }
 
+    /// Built-in and project materials.
     pub fn materials(&self) -> &crate::materials::Materials {
         &self.materials
     }
@@ -742,6 +755,68 @@ impl Session {
     }
 
     // ------------------------------------------------------------- editing
+
+    /// The open world's ops in effect and its journal length.
+    pub(crate) fn compact_snapshot(&self) -> ApiResult<crate::compact::Snapshot> {
+        let w = self.world()?;
+        Ok(crate::compact::Snapshot {
+            entries: w.journal.last_seq(),
+            ops: w.history.active_ops().cloned().collect(),
+        })
+    }
+
+    /// The open world's generator over another edit list.
+    pub(crate) fn compact_source(&self, edits: Arc<EditList>) -> ApiResult<Arc<dyn ChunkSource>> {
+        let w = self.world()?;
+        Ok(w.generator.source(w.config.seed, edits))
+    }
+
+    /// Replace the open world's journal with one entry holding `ops`,
+    /// keeping the old one under `history/`, and reopen the world.
+    /// Returns the backup path and the journal sizes before and after.
+    pub(crate) fn compact_replace_journal(&mut self, author: &str, label: &str, ops: Vec<StoredOp>) -> ApiResult<(PathBuf, u64, u64)> {
+        check_author(author)?;
+        let name = self.writable_world()?.name.clone();
+        let p = self.writable_project()?;
+        let path = p.journal_path(&name);
+        let dir = p.world_dir(&name);
+        let seq = self.world()?.journal.last_seq();
+        let before = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let hist = dir.join("history");
+        voxel_project::fsutil::create_dir_all(&hist)?;
+        let mut backup = hist.join(format!("journal-to-{seq}.jsonl"));
+        let mut k = 2;
+        while backup.exists() {
+            backup = hist.join(format!("journal-to-{seq}-{k}.jsonl"));
+            k += 1;
+        }
+        let io = |e: std::io::Error, what: &std::path::Path| ApiError::internal(format!("{}: {e}", what.display()));
+        // Copy, not move: journal.jsonl must exist at every moment.
+        std::fs::copy(&path, &backup).map_err(|e| io(e, &backup))?;
+        std::fs::File::open(&backup)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| io(e, &backup))?;
+        let tmp = dir.join("journal.jsonl.compact");
+        let _ = std::fs::remove_file(&tmp);
+        {
+            let (mut j, _, _) = Journal::<Record>::open(&tmp, true)?;
+            j.append(
+                COMPACT_AUTHOR,
+                Record::Edit {
+                    label: Some(format!("{label}, by {author}")),
+                    ops,
+                },
+            )?;
+        }
+        let after = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+        // The open journal's file handle points at the old file; drop it
+        // before the swap.
+        self.world = None;
+        std::fs::rename(&tmp, &path).map_err(|e| io(e, &path))?;
+        voxel_project::fsutil::sync_dir(&dir);
+        self.world_open(&name)?;
+        Ok((backup, before, after))
+    }
 
     fn writable_world(&mut self) -> ApiResult<&mut OpenWorld> {
         self.writable_project()?;

@@ -8,6 +8,7 @@
 //! safety and (later) multiplayer replication.
 
 pub mod checks;
+pub mod compact;
 pub mod error;
 pub mod generators;
 pub mod handle;

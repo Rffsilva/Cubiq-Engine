@@ -212,6 +212,24 @@ pub struct Materials {
     pub materials: Vec<MaterialInfo>,
 }
 
+const COMPACT_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CompactArgs {
+    /// Bake small shape ops into exact 4 m blocks (default true). false
+    /// only squashes the journal into one entry.
+    #[serde(default = "default_true")]
+    pub bake: bool,
+    /// Most blocks to bake (default 1024, at most 8192). Each mixed block
+    /// takes 0.5 MB of memory while the world is open.
+    #[serde(default)]
+    pub max_blocks: Option<usize>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MaterialDefineArgs {
     /// Lowercase name, for example "lava" or "team_red". Defining a name
@@ -536,6 +554,21 @@ impl VoxelServer {
     ) -> Result<Json<RevertResult>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, author| {
             s.revert_to(author, a.checkpoint.as_deref(), a.seq)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Make a world with a long edit history fast again without changing any voxel: the journal becomes one entry, and small shape ops are baked into exact 4 m blocks (checked voxel by voxel against the old world before anything is replaced). Undo history and checkpoints before this point are dropped; the old journal is kept under worlds/<name>/history/. Use when world_info suggests it, or after thousands of edits.",
+        annotations(destructive_hint = true)
+    )]
+    async fn world_compact(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<CompactArgs>,
+    ) -> Result<Json<voxel_api::compact::CompactReport>, ToolError> {
+        self.run(ct, COMPACT_TIMEOUT, move |s, c, author| {
+            s.world_compact(author, a.bake, a.max_blocks, c)
         })
         .await
     }
