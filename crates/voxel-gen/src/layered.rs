@@ -353,7 +353,12 @@ impl<M> LayeredSpec<M> {
             if !(finite(c.thickness) && (0.0..=0.5).contains(&c.thickness)) {
                 return bad("caves.thickness".into(), "must be 0 to 0.5");
             }
-            if !(finite(c.min_depth_m) && finite(c.max_depth_m) && c.min_depth_m >= 0.0 && c.max_depth_m > c.min_depth_m && c.max_depth_m <= 2000.0) {
+            if !(finite(c.min_depth_m)
+                && finite(c.max_depth_m)
+                && c.min_depth_m >= 0.0
+                && c.max_depth_m > c.min_depth_m
+                && c.max_depth_m <= 2000.0)
+            {
                 return bad("caves".into(), "needs 0 <= min_depth_m < max_depth_m <= 2000");
             }
         }
@@ -629,7 +634,11 @@ impl Layered {
                 ScatterShape::Rock { radius_m, .. } => (*radius_m * grow, *radius_m * grow),
             };
             reach = (reach.0.max(rh), reach.1.max(rv));
-            cells.push(if s.per_hectare > 0.0 { (10_000.0 / s.per_hectare).sqrt() } else { 0.0 });
+            cells.push(if s.per_hectare > 0.0 {
+                (10_000.0 / s.per_hectare).sqrt()
+            } else {
+                0.0
+            });
             rule_biomes.push(
                 s.biomes
                     .iter()
@@ -819,11 +828,7 @@ impl Layered {
             }
             return b.surface;
         }
-        if depth < surface + b.soil_depth_m {
-            b.soil
-        } else {
-            b.rock
-        }
+        if depth < surface + b.soil_depth_m { b.soil } else { b.rock }
     }
 
     fn in_cave(&self, p: Vec3, depth: f32, level: LevelIndex) -> bool {
@@ -906,7 +911,12 @@ impl Field for Layered {
             return Region::Empty;
         }
         let cave_floor = self.spec.caves.as_ref().map_or(0.0, |c| c.max_depth_m);
-        let deepest_layers = self.spec.biomes.iter().map(|b| b.surface_depth_m + b.soil_depth_m).fold(0.0, f32::max);
+        let deepest_layers = self
+            .spec
+            .biomes
+            .iter()
+            .map(|b| b.surface_depth_m + b.soil_depth_m)
+            .fold(0.0, f32::max);
         if y1 < lo - cave_floor.max(deepest_layers) - 2.0 * vs - 1.0 {
             // Deep rock: one material only if every biome agrees.
             let r = self.spec.biomes[0].rock;
@@ -928,7 +938,12 @@ impl Field for Layered {
                 .iter()
                 .copied()
                 .filter(|f| {
-                    f.pos.x + rh >= lo.x && f.pos.x - rh <= hi.x && f.pos.z + rh >= lo.z && f.pos.z - rh <= hi.z && f.pos.y + rv >= lo.y && f.pos.y - 3.0 <= hi.y
+                    f.pos.x + rh >= lo.x
+                        && f.pos.x - rh <= hi.x
+                        && f.pos.z + rh >= lo.z
+                        && f.pos.z - rh <= hi.z
+                        && f.pos.y + rv >= lo.y
+                        && f.pos.y - 3.0 <= hi.y
                 })
                 .collect()
         };
@@ -1051,7 +1066,10 @@ mod tests {
             let l = above - amin;
             // 30 m up can be a tree crown, but never rock.
             let m = b[cell512(l.x as u32, l.y as u32, l.z as u32) as usize];
-            assert!(m == 0 || m == id::LEAVES || m == id::LEAVES_DARK || m == id::BARK, "air above ({x},{z}): {m}");
+            assert!(
+                m == 0 || m == id::LEAVES || m == id::LEAVES_DARK || m == id::BARK,
+                "air above ({x},{z}): {m}"
+            );
         }
     }
 
@@ -1101,7 +1119,13 @@ mod tests {
         // hash covers surface, soil, rock, biomes and trees.
         use crate::ChunkSource;
         let mut got = Vec::new();
-        for (level, x, z) in [(0i8, 3.0f64, 5.0f64), (0, 812.0, -95.0), (0, -1500.0, 2200.0), (2, 300.0, 300.0), (5, -4000.0, 100.0)] {
+        for (level, x, z) in [
+            (0i8, 3.0f64, 5.0f64),
+            (0, 812.0, -95.0),
+            (0, -1500.0, 2200.0),
+            (2, 300.0, 300.0),
+            (5, -4000.0, 100.0),
+        ] {
             let vs = voxel_size(level);
             let h = src.ground_height(x, z);
             let mut acc = 0u64;
@@ -1117,7 +1141,13 @@ mod tests {
         assert_eq!(got, GOLDEN);
     }
 
-    const GOLDEN: [u64; 5] = [0x14e3304ffc3ea406, 0xd963f3f468194c31, 0xcf007ff888643cad, 0xb5421d4f91faf758, 0x46e258a95f5f09ba];
+    const GOLDEN: [u64; 5] = [
+        0x14e3304ffc3ea406,
+        0xd963f3f468194c31,
+        0xcf007ff888643cad,
+        0xb5421d4f91faf758,
+        0x46e258a95f5f09ba,
+    ];
 
     #[test]
     fn spec_errors_name_the_field() {

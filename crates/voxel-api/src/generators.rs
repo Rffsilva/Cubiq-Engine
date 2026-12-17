@@ -152,8 +152,9 @@ pub fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serd
         }
         "layered" => {
             let named: LayeredSpec<MaterialRef> = if params.is_null() || params.as_object().is_some_and(|o| o.is_empty()) {
-                voxel_gen::layered::example()
-                    .map_materials(|_, m| Ok::<_, ApiError>(MaterialRef::Name(crate::materials::name_of(m).unwrap_or("rock").to_string())))?
+                voxel_gen::layered::example().map_materials(|_, m| {
+                    Ok::<_, ApiError>(MaterialRef::Name(crate::materials::name_of(m).unwrap_or("rock").to_string()))
+                })?
             } else {
                 parse(params)?
             };
@@ -210,6 +211,9 @@ mod tests {
         assert_eq!(saved["biomes"][0]["surface"], "grass");
         let mut bad = saved.clone();
         bad["layers"][0]["octaves"] = serde_json::json!(40);
-        assert_eq!(build("layered", &bad).unwrap_err().field.as_deref(), Some("params.layers[0].octaves"));
+        assert_eq!(
+            build("layered", &bad).unwrap_err().field.as_deref(),
+            Some("params.layers[0].octaves")
+        );
     }
 }
