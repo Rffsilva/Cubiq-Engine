@@ -15,6 +15,7 @@ mod graphs;
 mod library;
 mod live;
 mod look;
+mod paths;
 pub mod play;
 mod profiler;
 pub mod scripts;
@@ -277,6 +278,10 @@ pub enum Action {
     EffectOpen(String),
     EffectSave(String, voxel_fx::Effect),
     EffectDelete(String),
+    /// Set a Paths tab point where the camera looks.
+    NavPick(paths::NavPoint),
+    /// Find the path between the Paths tab's start and goal.
+    NavFind,
     GraphsRefresh,
     GraphOpen(String),
     GraphSave(String, voxel_api::graph::Graph),
@@ -335,6 +340,7 @@ pub struct EditorState {
     pub look: look::LookUi,
     pub graphs: graphs::GraphsUi,
     pub effects: effects::EffectsUi,
+    pub paths: paths::PathsUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -459,6 +465,7 @@ impl EditorApp {
             look: Default::default(),
             graphs: Default::default(),
             effects: Default::default(),
+            paths: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -978,6 +985,102 @@ impl EditorApp {
                     self.st.actions.push(Action::EffectsRefresh);
                     r.map(|_| format!("deleted effect {name}"))
                 }
+                Action::NavPick(which) => {
+                    let Some(g) = &self.gfx else { continue };
+                    let cam = &g.eng.camera;
+                    let eye = cam.pos.to_metres();
+                    let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+                    let dir = look.as_dvec3().to_array();
+                    let hit = self
+                        .handle
+                        .call(move |s| s.raycast(eye.to_array(), dir, 600.0, &voxel_api::Cancel::new(None)));
+                    match hit {
+                        Ok(Some(h)) => {
+                            let p = &mut self.st.paths;
+                            match which {
+                                paths::NavPoint::Start => p.start = Some(h.point),
+                                paths::NavPoint::Goal => p.goal = Some(h.point),
+                                paths::NavPoint::Area => {
+                                    let (c, r) = (h.point, p.area);
+                                    let params = voxel_sim::NavParams {
+                                        // At most 40 x 40 squares, so the dots stay cheap to draw.
+                                        cell: (r / 20.0).max(0.5),
+                                        ..Default::default()
+                                    };
+                                    // Around the ground of each square, so slopes show whole.
+                                    let m = self.handle.call(move |s| {
+                                        let mut w = s.sim_world()?;
+                                        let cancel = voxel_api::Cancel::new(None);
+                                        let mut near = |x: f64, z: f64| {
+                                            s.ground_height(&[[x, z]], &cancel)
+                                                .ok()
+                                                .and_then(|g| g.first().and_then(|g| g.height))
+                                                .filter(|y| (y - c[1]).abs() < 8.0)
+                                                .or(Some(c[1]))
+                                        };
+                                        Ok(voxel_sim::nav::walk_map_with(
+                                            &mut w,
+                                            &params,
+                                            [c[0] - r, c[2] - r],
+                                            [c[0] + r, c[2] + r],
+                                            &mut near,
+                                            3.0,
+                                        ))
+                                    });
+                                    match m {
+                                        Ok(m) => {
+                                            let n = m.floor.iter().flatten().count();
+                                            p.status = format!(
+                                                "{n} of {} squares around ({:.0}, {:.0}) are floor a character fits on.",
+                                                m.floor.len(),
+                                                c[0],
+                                                c[2]
+                                            );
+                                            p.map = Some(m);
+                                        }
+                                        Err(e) => p.status = e.to_string(),
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        Ok(None) => Err(voxel_api::ApiError::invalid(
+                            "camera",
+                            "the middle of the view shows no ground within 600 m",
+                        )),
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::NavFind => {
+                    let p = &self.st.paths;
+                    let (Some(a), Some(b)) = (p.start, p.goal) else { continue };
+                    let mut params = voxel_sim::NavParams {
+                        max_nodes: p.max_nodes,
+                        ..Default::default()
+                    };
+                    if !p.jump {
+                        params.jump_up = 0.0;
+                    }
+                    let r = self.handle.call(move |s| {
+                        let mut w = s.sim_world()?;
+                        let t = std::time::Instant::now();
+                        let r = voxel_sim::nav::find_path(&mut w, &params, DVec3::from_array(a), DVec3::from_array(b));
+                        Ok((r, t.elapsed().as_secs_f64() * 1000.0))
+                    });
+                    let p = &mut self.st.paths;
+                    match r {
+                        Ok((Ok(path), ms)) => {
+                            p.status = paths::describe(&path, ms);
+                            p.path = Some(path);
+                        }
+                        Ok((Err(e), _)) => {
+                            p.status = format!("No path: {e}.");
+                            p.path = None;
+                        }
+                        Err(e) => p.status = e.to_string(),
+                    }
+                    continue;
+                }
                 Action::GraphsRefresh => match self.handle.call(|s| s.graph_list()) {
                     Ok(l) => {
                         self.st.graphs.list = l;
@@ -1349,7 +1452,8 @@ impl EditorApp {
                 .add(effects::PREVIEW, eye + look.as_dvec3() * 6.0, None, Some("dirt".into()), now);
             self.fx.preview_started = Some(now);
         }
-        if self.fx.emitters.list.is_empty() {
+        let dots = self.st.paths.dots();
+        if self.fx.emitters.list.is_empty() && dots.is_empty() {
             return Vec::new();
         }
         let preview = e.preview.clone();
@@ -1371,7 +1475,13 @@ impl EditorApp {
                 })
                 .clone()
         };
-        let parts = self.fx.emitters.particles(&mut lookup, now, eye);
+        let mut parts = self.fx.emitters.particles(&mut lookup, now, eye);
+        parts.extend(dots.into_iter().map(|(pos, size, m)| voxel_fx::Particle {
+            pos,
+            size,
+            rotation: glam::DQuat::IDENTITY,
+            material: m.into(),
+        }));
         let Some(g) = &mut self.gfx else { return Vec::new() };
         let game = self.game.as_ref();
         let mats = &self.st.materials;

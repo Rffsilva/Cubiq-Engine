@@ -121,6 +121,8 @@ pub struct CoreAccess<'a> {
     pub clients: &'a mut BTreeMap<ClientId, ClientSlot>,
     pub out: &'a mut Vec<Outgoing>,
     pub log: &'a mut Vec<LogLine>,
+    /// The world as characters collide with it (for paths and sight).
+    pub world: &'a mut SimWorld,
 }
 
 impl CoreAccess<'_> {
@@ -458,6 +460,7 @@ impl ServerCore {
                 clients: &mut self.clients,
                 out: &mut self.out,
                 log: &mut self.log,
+                world: &mut self.world,
             };
             r.on_tick(&mut acc, events);
             self.rules = Some(r);
@@ -480,8 +483,17 @@ impl ServerCore {
         let mut events = std::mem::take(&mut self.pending_events);
         if !boxes.is_empty() {
             events.extend(self.break_loose(&boxes));
-            if let Ok(w) = self.session.sim_world() {
-                self.world = w;
+            // Pieces that broke loose were erased from the world, maybe
+            // outside the changed boxes: forget those places too.
+            for e in self.events.try_iter() {
+                match e {
+                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max))),
+                    Event::EntitiesChanged { .. } => entities_changed = true,
+                    _ => {}
+                }
+            }
+            for (lo, hi) in &boxes {
+                self.world.forget(*lo, *hi);
             }
         }
         events.extend(self.sim.step(&mut self.world));
@@ -500,8 +512,16 @@ impl ServerCore {
             let broke = self.break_loose(&boxes);
             self.event_sounds(&broke);
             self.pending_events.extend(broke);
-            if let Ok(w) = self.session.sim_world() {
-                self.world = w;
+            let mut boxes = boxes;
+            for e in self.events.try_iter() {
+                match e {
+                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max))),
+                    Event::EntitiesChanged { .. } => entities_changed = true,
+                    _ => {}
+                }
+            }
+            for (lo, hi) in &boxes {
+                self.world.forget(*lo, *hi);
             }
         }
         let level = if entities_changed {

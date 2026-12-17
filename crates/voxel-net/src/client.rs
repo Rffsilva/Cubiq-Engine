@@ -209,9 +209,18 @@ impl ClientCore {
     }
 
     fn refresh_world(&mut self) {
+        let mut boxes = Vec::new();
         for e in self.events.try_iter() {
-            if matches!(e, Event::WorldChanged { .. } | Event::WorldOpened { .. }) {
-                self.world_dirty = true;
+            match e {
+                // A change: forget just that part (the rest stays cached).
+                Event::WorldChanged { min, max, .. } if !self.world_dirty => boxes.push((min, max)),
+                Event::WorldChanged { .. } | Event::WorldOpened { .. } => self.world_dirty = true,
+                _ => {}
+            }
+        }
+        if let Some(w) = self.world.as_mut() {
+            for (lo, hi) in boxes {
+                w.forget(glam::DVec3::from_array(lo), glam::DVec3::from_array(hi));
             }
         }
         if self.world_dirty && self.ready {

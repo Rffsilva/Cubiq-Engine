@@ -184,6 +184,22 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   player near it sees it. Digging, building and breaking fire dust and
   debris on their own.
 
+## AI characters and navigation
+
+- Non-player characters walk with the same moves as players. In a game
+  script: `game.walk_to(id, pos)`, `game.follow(id, player, 2)`,
+  `game.stop(id)`, `game.path(a, b)` and `game.can_see(a, b)`; the
+  `"arrive"` and `"stuck"` events say how it went. Give them
+  `rig = "player"` to animate.
+- Check a level before writing the AI: `nav_map` (where a character can
+  stand, with an optional path drawn), `nav_path` (the corners of a
+  path, and whether it reaches) and `nav_sight` (what blocks a line of
+  sight). In play sessions, `play_expect` can wait for the `"arrived"` or
+  `"stuck"` events.
+- A path that does not reach usually means a gap, a ledge over 0.85 m, a
+  drop over 3 m, or a doorway narrower than about 0.6 m or lower than
+  1.8 m.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

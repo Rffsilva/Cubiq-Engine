@@ -16,6 +16,8 @@ use super::{Event, Session};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::MAX_COORD;
 use crate::query::Sampler;
+use glam::IVec3;
+use voxel_core::format::cell512;
 
 pub const ENTITIES_FILE: &str = "entities.toml";
 /// Most entities in one level.
@@ -294,9 +296,7 @@ impl Session {
     /// Collision for the simulation against the open world (edits included).
     pub fn sim_world(&self) -> ApiResult<SimWorld> {
         let (_, source, _) = self.world_source()?;
-        Ok(SimWorld {
-            sampler: Sampler::new(source, 0),
-        })
+        Ok(SimWorld::from_sampler(Sampler::new(source, 0)))
     }
 }
 
@@ -304,12 +304,36 @@ impl Session {
 /// world changes: it caches bricks.
 pub struct SimWorld {
     sampler: Sampler,
+    /// Solid bits of recently used bricks (direct-mapped by brick), so the
+    /// many lookups of collision and path finding skip the sampler's map.
+    cache: Vec<(IVec3, [u64; 8])>,
 }
+
+/// Bricks kept as solid bits (64 bytes each).
+const SOLID_CACHE: usize = 1024;
 
 impl SimWorld {
     pub fn new(source: std::sync::Arc<dyn voxel_gen::ChunkSource>) -> Self {
+        Self::from_sampler(Sampler::new(source, 0))
+    }
+
+    /// Forget what was cached about a box (metres) that changed.
+    pub fn forget(&mut self, lo: glam::DVec3, hi: glam::DVec3) {
+        self.sampler.forget(lo, hi);
+        let vs = self.sampler.voxel_size();
+        let b0 = (lo / vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) - IVec3::ONE;
+        let b1 = (hi / vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) + IVec3::ONE;
+        for e in &mut self.cache {
+            if !(e.0.cmplt(b0).any() || e.0.cmpgt(b1).any()) {
+                e.0 = IVec3::splat(i32::MIN);
+            }
+        }
+    }
+
+    fn from_sampler(sampler: Sampler) -> Self {
         Self {
-            sampler: Sampler::new(source, 0),
+            sampler,
+            cache: vec![(IVec3::splat(i32::MIN), [0; 8]); SOLID_CACHE],
         }
     }
 }
@@ -319,7 +343,26 @@ impl voxel_sim::VoxelWorld for SimWorld {
         self.sampler.voxel_size()
     }
 
-    fn solid(&mut self, v: glam::IVec3) -> bool {
-        self.sampler.voxel(v) != 0
+    fn solid(&mut self, v: IVec3) -> bool {
+        let b = v.div_euclid(IVec3::splat(8));
+        let h = (b.x.wrapping_mul(73_856_093) ^ b.y.wrapping_mul(19_349_663) ^ b.z.wrapping_mul(83_492_791)) as u32 as usize % SOLID_CACHE;
+        if self.cache[h].0 != b {
+            let brick = self.sampler.brick(b);
+            let mut bits = [0u64; 8];
+            for z in 0..8u32 {
+                for y in 0..8u32 {
+                    for x in 0..8u32 {
+                        if brick[cell512(x, y, z) as usize] != 0 {
+                            let i = x + 8 * (y + 8 * z);
+                            bits[(i / 64) as usize] |= 1 << (i % 64);
+                        }
+                    }
+                }
+            }
+            self.cache[h] = (b, bits);
+        }
+        let l = v - b * 8;
+        let i = (l.x + 8 * (l.y + 8 * l.z)) as u32;
+        self.cache[h].1[(i / 64) as usize] & (1 << (i % 64)) != 0
     }
 }

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::DT;
 use crate::body::Body;
 use crate::collide::{Aabb, VoxelWorld, overlaps_solid};
+use crate::nav::{self, NavParams, NavPath, Walk, WalkNews};
 
 /// Bodies that fall below this height are removed, metres.
 pub const FALL_OUT_Y: f64 = -500.0;
@@ -95,6 +96,15 @@ pub enum SimEvent {
         entity: EntityId,
         speed: f64,
     },
+    /// A walking character reached where it was sent (or, following,
+    /// came close enough).
+    Arrived {
+        entity: EntityId,
+    },
+    /// A walking character could not get further and stopped.
+    Stuck {
+        entity: EntityId,
+    },
 }
 
 /// Speed change (m/s) that counts as a body hitting something.
@@ -105,6 +115,8 @@ pub struct Sim {
     pub entities: BTreeMap<EntityId, Entity>,
     pub players: BTreeMap<PlayerId, Player>,
     pub params: CharacterParams,
+    /// How walking characters find their way.
+    pub nav: NavParams,
     next_entity: u32,
     next_player: u32,
     spawn_turn: usize,
@@ -125,6 +137,7 @@ impl Sim {
             entities,
             players: BTreeMap::new(),
             params: CharacterParams::default(),
+            nav: NavParams::default(),
             next_entity: RUNTIME_IDS,
             next_player: 1,
             spawn_turn: 0,
@@ -201,6 +214,7 @@ impl Sim {
             rig: Some(PLAYER_RIG.into()),
             anim: None,
             body: None,
+            walk: None,
         });
         self.players.insert(
             pid,
@@ -315,6 +329,7 @@ impl Sim {
                 }
             }
         }
+        self.step_walkers(&mut bw, &mut events);
         let w = bw.w;
         // Awake bodies wake the sleeping ones they touch.
         for i in 0..bodies.len() {
@@ -361,6 +376,140 @@ impl Sim {
             }
         }
         events
+    }
+
+    /// Send a non-player entity walking to `to` (feet position). It gets
+    /// a character body if it has none. Returns the path it took on.
+    pub fn walk_to(&mut self, w: &mut dyn VoxelWorld, id: EntityId, to: DVec3, run: bool) -> Result<NavPath, String> {
+        let from = self.walker(id)?;
+        let path = nav::find_path(w, &self.nav, from, to).map_err(|e| e.to_string())?;
+        let e = self.entities.get_mut(&id).expect("checked");
+        e.walk = Some(Box::new(Walk::new(path.clone(), to, run, self.tick, from)));
+        Ok(path)
+    }
+
+    /// Make a non-player entity follow another, stopping `distance`
+    /// metres from it. The path is found again as the other moves.
+    pub fn follow(&mut self, w: &mut dyn VoxelWorld, id: EntityId, target: EntityId, distance: f64, run: bool) -> Result<NavPath, String> {
+        if id == target {
+            return Err("an entity cannot follow itself".into());
+        }
+        let to = self
+            .entities
+            .get(&target)
+            .ok_or_else(|| format!("there is no entity {}", target.0))?
+            .pos();
+        let path = self.walk_to(w, id, to, run)?;
+        let e = self.entities.get_mut(&id).expect("checked");
+        if let Some(walk) = e.walk.as_mut() {
+            walk.follow = Some((target, distance.max(0.5)));
+        }
+        Ok(path)
+    }
+
+    /// Stop walking or following. Returns whether it was.
+    pub fn stop_walking(&mut self, id: EntityId) -> bool {
+        self.entities.get_mut(&id).is_some_and(|e| e.walk.take().is_some())
+    }
+
+    /// The feet position of an entity that may walk, giving it a
+    /// character body if needed.
+    fn walker(&mut self, id: EntityId) -> Result<DVec3, String> {
+        let e = self.entities.get_mut(&id).ok_or_else(|| format!("there is no entity {}", id.0))?;
+        if e.player.is_some() {
+            return Err("players walk with their own controls".into());
+        }
+        if e.body.is_some() || e.rot.is_some() {
+            return Err(format!("entity {} is a physics body and cannot walk", id.0));
+        }
+        if e.character.is_none() {
+            e.character = Some(CharacterState::at(e.pos()));
+            if e.size.is_none() {
+                e.size = Some([self.params.half_width * 2.0, self.params.height, self.params.half_width * 2.0]);
+            }
+        }
+        Ok(e.pos())
+    }
+
+    /// Move the characters no player controls: walkers along their paths,
+    /// and idle ones fall if the ground goes.
+    fn step_walkers(&mut self, w: &mut dyn VoxelWorld, events: &mut Vec<SimEvent>) {
+        let ids: Vec<EntityId> = self
+            .entities
+            .values()
+            .filter(|e| e.player.is_none() && e.character.is_some())
+            .map(|e| e.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let tick = self.tick;
+        let followed: BTreeMap<EntityId, DVec3> = self
+            .entities
+            .values()
+            .filter_map(|e| e.walk.as_ref()?.follow)
+            .filter_map(|(t, _)| Some((t, self.entities.get(&t)?.pos())))
+            .collect();
+        for id in ids {
+            let e = self.entities.get_mut(&id).expect("listed");
+            let c = e.character.expect("listed");
+            let mut input = Input::new(0, [0.0, 0.0], e.yaw, 0.0, false, false);
+            let mut moving = !c.on_ground || c.vel != [0.0; 3] || (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS);
+            let mut done = false;
+            if let Some(walk) = e.walk.as_mut() {
+                moving = true;
+                if let Some((t, dist)) = walk.follow {
+                    match followed.get(&t) {
+                        None => {
+                            done = true;
+                            events.push(SimEvent::Stuck { entity: id });
+                        }
+                        Some(&tp) => {
+                            let near = (tp - c.pos()).length() <= dist;
+                            if near {
+                                if !walk.arrived {
+                                    walk.arrived = true;
+                                    events.push(SimEvent::Arrived { entity: id });
+                                }
+                            } else if (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS)
+                                && (walk.arrived || (tp - walk.goal).length() > 1.0 || walk.stuck_checks() >= 2)
+                                && let Ok(path) = nav::find_path(w, &self.nav, c.pos(), tp)
+                            {
+                                let mut nw = Walk::new(path, tp, walk.run, tick, c.pos());
+                                nw.follow = walk.follow;
+                                **walk = nw;
+                            }
+                        }
+                    }
+                }
+                if !done {
+                    let following = walk.follow.is_some();
+                    let (i, news) = walk.steer(&c, &self.params, tick, e.yaw);
+                    input = i;
+                    match news {
+                        Some(WalkNews::Arrived) if !following => {
+                            done = true;
+                            events.push(SimEvent::Arrived { entity: id });
+                        }
+                        Some(WalkNews::Stuck) if !following => {
+                            done = true;
+                            events.push(SimEvent::Stuck { entity: id });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if done {
+                e.walk = None;
+            }
+            if !moving {
+                continue;
+            }
+            let c = controller::step(w, &self.params, &c, &input);
+            e.character = Some(c);
+            e.pos = c.pos;
+            e.yaw = input.yaw_deg();
+        }
     }
 
     /// Wake bodies near a changed box (their support may be gone).
@@ -473,5 +622,51 @@ mod tests {
         let mut sim = Sim::new(&[], DVec3::ZERO);
         let (_, e, _) = sim.join("ana", &mut w);
         assert!((sim.entities[&e].pos[1] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn characters_walk_round_a_wall_and_follow_players() {
+        let mut w = flat();
+        // A wall across x = 2 m, from z = -4 to 3 m.
+        for y in 0..40 {
+            for z in -64..48 {
+                for x in 32..36 {
+                    w.solid.insert(glam::IVec3::new(x, y, z));
+                }
+            }
+        }
+        let mut sim = Sim::new(&[], DVec3::new(-3.0, 0.0, 0.0));
+        let guard = sim.spawn(Entity::new("guard", [0.0, 0.0, 0.0]));
+        let path = sim.walk_to(&mut w, guard, DVec3::new(4.0, 0.0, 0.0), false).unwrap();
+        assert!(path.complete);
+        let mut arrived = None;
+        for t in 0..600 {
+            if sim.step(&mut w).contains(&SimEvent::Arrived { entity: guard }) {
+                arrived = Some(t);
+                break;
+            }
+        }
+        let t = arrived.expect("arrives");
+        // About 9.5 m at 4.5 m/s: a little over 2 s.
+        assert!((60..150).contains(&t), "{t} ticks");
+        let p = sim.entities[&guard].pos();
+        assert!((p - DVec3::new(4.0, 0.0, 0.0)).length() < 0.35, "{p}");
+        assert!(sim.entities[&guard].walk.is_none());
+        // Players cannot be sent walking.
+        let (_, me, _) = sim.join("ana", &mut w);
+        assert!(sim.walk_to(&mut w, me, DVec3::ZERO, false).is_err());
+        // Following: the guard comes back round the wall to the player.
+        sim.follow(&mut w, guard, me, 1.5, true).unwrap();
+        let mut close = false;
+        for _ in 0..600 {
+            if sim.step(&mut w).contains(&SimEvent::Arrived { entity: guard }) {
+                close = true;
+                break;
+            }
+        }
+        assert!(close);
+        assert!((sim.entities[&guard].pos() - sim.entities[&me].pos()).length() <= 1.6);
+        assert!(sim.entities[&guard].walk.is_some(), "still following");
+        assert!(sim.stop_walking(guard));
     }
 }
