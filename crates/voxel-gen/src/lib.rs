@@ -19,6 +19,7 @@ pub mod features;
 pub mod flat;
 pub mod forest;
 pub mod lattice;
+pub mod layered;
 pub mod noise;
 pub mod terrain;
 
