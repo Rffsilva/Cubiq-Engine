@@ -343,6 +343,16 @@ impl Streamer {
         if d < 1.5 || dir.normalize_or_zero().dot(forward) > 0.5 {
             d *= 0.5;
         }
+        // Full detail next to the camera first: the level-0 chunks around
+        // it (what the near-detail checks measure), before any coarse level.
+        if level == 0 {
+            let lo = center - DVec3::splat(size * 0.5);
+            let near = |p: DVec3| (p.clamp(lo, lo + DVec3::splat(size)) - p).length() <= NEAR_DETAIL_M;
+            // Where the camera is, and where it will be (moving fast).
+            if near(cam_m) || near(predicted) {
+                d -= 100.0;
+            }
+        }
         d - level as f32 * 0.01
     }
 
@@ -482,7 +492,7 @@ impl Streamer {
             .iter()
             .map(|m| m.values().filter(|e| e.state == State::Queued).count())
             .collect();
-        // Level-0 coverage within 24 m.
+        // Level-0 coverage within NEAR_DETAIL_M.
         let p = cam.to_metres();
         let size = chunk_size(0);
         let (mut total, mut loaded) = (0, 0);
@@ -493,7 +503,7 @@ impl Streamer {
                     let cc = c + IVec3::new(dx, dy, dz);
                     let lo = cc.as_dvec3() * size;
                     let q = p.clamp(lo, lo + DVec3::splat(size));
-                    if (q - p).length() > 24.0 {
+                    if (q - p).length() > NEAR_DETAIL_M {
                         continue;
                     }
                     total += 1;
@@ -591,6 +601,9 @@ impl Drop for Streamer {
         }
     }
 }
+
+/// Radius of "full detail near the camera" (level-0 chunks), metres.
+pub const NEAR_DETAIL_M: f64 = 24.0;
 
 fn payload_bytes(d: &ChunkData) -> u64 {
     match d {
