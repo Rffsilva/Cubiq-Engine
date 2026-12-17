@@ -535,18 +535,22 @@ pub fn finish(results: &mut BenchResults, out: &Path) -> i32 {
     }
 }
 
-/// One `profile` variant: a name and how it changes the default toggles.
-type Variant = (&'static str, fn(&mut Toggles));
+/// One `profile` variant: a name, how it changes the default toggles, and
+/// a primary-ray step cap (0 = the preset's).
+type Variant = (&'static str, fn(&mut Toggles), u32);
 /// Per variant: name, per-pass GPU samples, mean primary steps per pixel.
 /// Last field: SIMD efficiency (mean steps / per-8x4-group max steps).
 type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64, f64);
 
-const PROFILE_VARIANTS: [Variant; 5] = [
-    ("default", |_| {}),
-    ("no-ao", |t| t.ao = false),
-    ("no-beam", |t| t.beam = false),
-    ("no-shadows", |t| t.shadows = false),
-    ("no-crossfade", |t| t.crossfade = false),
+const PROFILE_VARIANTS: [Variant; 7] = [
+    ("default", |_| {}, 0),
+    ("no-ao", |t| t.ao = false, 0),
+    ("no-beam", |t| t.beam = false, 0),
+    ("no-shadows", |t| t.shadows = false, 0),
+    ("no-crossfade", |t| t.crossfade = false, 0),
+    // Fixed per-pixel cost: setup, level loop, stores (rays stop at once).
+    ("steps-1", |t| t.shadows = false, 1),
+    ("steps-16", |t| t.shadows = false, 16),
 ];
 
 /// Headless GPU profile: per scene, several fixed views, every variant;
@@ -580,7 +584,9 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
         let spawn = eng.camera.pos;
         let mut rows: Vec<ProfileRow> = Vec::new();
         let mut names: Vec<&'static str> = Vec::new();
-        for (name, apply) in PROFILE_VARIANTS {
+        let preset_steps = eng.settings.max_ray_steps;
+        for (name, apply, cap) in PROFILE_VARIANTS {
+            eng.settings.max_ray_steps = if cap > 0 { cap } else { preset_steps };
             let mut per_pass: Vec<(&'static str, Vec<f64>)> = Vec::new();
             let mut steps_total = 0.0;
             let mut simd_total = 0.0;
@@ -633,6 +639,7 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
             rows.push((name, per_pass, steps_total / views.max(1) as f64, simd_total / views.max(1) as f64));
         }
         eng.toggles = Toggles::default();
+        eng.settings.max_ray_steps = preset_steps;
         eng.camera.pos = spawn;
         println!("\n== {scene} (median ms per pass) ==");
         println!(
