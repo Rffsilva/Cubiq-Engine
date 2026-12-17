@@ -926,7 +926,7 @@ impl Session {
         // On any failure the list is rebuilt from the journal.
         // When a brush follows other ops, those ops must be in the live
         // edit list before the brush reads the world.
-        let has_brush = ops.iter().any(|o| matches!(o, EditOp::Sculpt(_)));
+        let has_brush = ops.iter().any(EditOp::is_baked);
         let mut stored = Vec::with_capacity(ops.len());
         let mut pushed = 0usize;
         let mut err = None;
@@ -934,6 +934,8 @@ impl Session {
             let field = format!("ops[{i}]");
             let r = match op {
                 EditOp::Sculpt(s) => self.sculpt_bake(&field, s).inspect(|v| pushed += v.len()),
+                EditOp::Texture(t) => self.texture_bake(&field, t).inspect(|v| pushed += v.len()),
+                EditOp::Scatter(t) => self.scatter_bake(&field, t).inspect(|v| pushed += v.len()),
                 _ => op.resolve(&field, &self.models, &self.materials).and_then(|o| {
                     if has_brush {
                         self.world_source()?.2.push(o.to_edit(&self.models)?);

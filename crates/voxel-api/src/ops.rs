@@ -66,6 +66,16 @@ pub enum EditOp {
     /// flatten, smooth or erode. Example: {"op":"sculpt","brush":"raise",
     /// "path":[[0,10,0],[8,10,4]],"radius":3,"strength":0.4}.
     Sculpt(crate::sculpt::SculptStroke),
+    /// Paint solid voxels with a pattern of materials: patches, random
+    /// speckle, layers, by height or by slope (grass on flat ground, rock
+    /// on cliffs). Example: {"op":"texture","shape":{...},"materials":
+    /// [{"material":"grass"},{"material":"rock"}],"pattern":"slope",
+    /// "depth":0.5}.
+    Texture(crate::bake::Texture),
+    /// Place prefabs over the ground of an area: forests, flowers, rocks.
+    /// Example: {"op":"scatter","prefabs":[{"prefab":"pine"}],"min":[0,0],
+    /// "max":[60,60],"density":3,"spacing":3,"on":["grass"]}.
+    Scatter(crate::bake::Scatter),
     /// Place a copy of a prefab (see prefab_list) with its own materials.
     Stamp {
         prefab: String,
@@ -203,13 +213,18 @@ impl ShapeSpec {
 }
 
 impl EditOp {
+    /// Ops that read the world and are baked when committed.
+    pub fn is_baked(&self) -> bool {
+        matches!(self, EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_))
+    }
+
     /// Check an op and turn it into its journal form. Prefab names are
     /// looked up in `models` and stored by content hash.
     pub fn resolve(&self, field: &str, models: &ModelStore, materials: &Materials) -> ApiResult<StoredOp> {
         let sf = format!("{field}.shape");
         Ok(match self {
-            EditOp::Sculpt(_) => {
-                return Err(ApiError::internal("sculpt strokes are baked by the session, not resolved alone").with_field(field.to_string()));
+            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) => {
+                return Err(ApiError::internal("brushes are baked by the session, not resolved alone").with_field(field.to_string()));
             }
             EditOp::Stamp {
                 prefab,

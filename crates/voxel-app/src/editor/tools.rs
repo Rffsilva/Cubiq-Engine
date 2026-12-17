@@ -3,6 +3,7 @@
 //! voxels, so an agent over MCP can do everything a tool can.
 
 use glam::DVec3;
+use voxel_api::bake::{Mix, Pattern, Scatter, ScatterItem, Texture};
 use voxel_api::query::RayHit;
 use voxel_api::sculpt::{SculptBrush, SculptStroke};
 use voxel_api::{EditOp, MaterialRef, ShapeSpec};
@@ -26,15 +27,18 @@ pub enum BrushMode {
     Carve,
     Fill,
     Paint,
+    /// Paint a pattern of two materials (see `TextureState`).
+    Texture,
 }
 
 impl BrushMode {
-    pub const ALL: [BrushMode; 3] = [BrushMode::Carve, BrushMode::Fill, BrushMode::Paint];
+    pub const ALL: [BrushMode; 4] = [BrushMode::Carve, BrushMode::Fill, BrushMode::Paint, BrushMode::Texture];
     pub fn label(self) -> &'static str {
         match self {
             BrushMode::Carve => "Carve",
             BrushMode::Fill => "Fill",
             BrushMode::Paint => "Paint",
+            BrushMode::Texture => "Pattern",
         }
     }
 }
@@ -60,6 +64,59 @@ pub struct ToolState {
     /// Points of the stroke being dragged.
     pub stroke: Vec<DVec3>,
     pub stamp: StampState,
+    pub texture: TextureState,
+    /// Prefabs per 100 square metres for Scatter on a selection.
+    pub scatter_density: f64,
+}
+
+/// Pattern painting: the tool material mixed with a second one.
+#[derive(Clone, Debug)]
+pub struct TextureState {
+    pub second: u16,
+    /// Share of the second material, 0..1.
+    pub share: f64,
+    pub pattern: Pattern,
+    pub scale: f64,
+    /// Only the outer skin, metres (0 = all the way through).
+    pub depth: f64,
+    pub seed: u32,
+}
+
+impl Default for TextureState {
+    fn default() -> Self {
+        Self {
+            second: voxel_core::materials::id::DIRT,
+            share: 0.4,
+            pattern: Pattern::Patches,
+            scale: 1.0,
+            depth: 0.5,
+            seed: 0,
+        }
+    }
+}
+
+impl TextureState {
+    pub fn op(&self, first: u16, shape: ShapeSpec) -> EditOp {
+        let w = self.share.clamp(0.0, 1.0);
+        EditOp::Texture(Texture {
+            shape,
+            materials: vec![
+                Mix {
+                    material: MaterialRef::Id(first),
+                    weight: 1.0 - w,
+                },
+                Mix {
+                    material: MaterialRef::Id(self.second),
+                    weight: w,
+                },
+            ],
+            pattern: self.pattern,
+            scale: self.scale,
+            depth: (self.depth > 0.0).then_some(self.depth),
+            only: Vec::new(),
+            seed: self.seed,
+        })
+    }
 }
 
 /// What the Stamp tool places.
@@ -126,6 +183,8 @@ impl Default for ToolState {
             sculpt_strength: 0.3,
             stroke: Vec::new(),
             stamp: StampState::default(),
+            texture: TextureState::default(),
+            scatter_density: 2.0,
         }
     }
 }
@@ -138,7 +197,7 @@ pub fn brush_center(mode: BrushMode, hit: &RayHit, r: f64) -> DVec3 {
     match mode {
         BrushMode::Carve => p - n * (r * 0.3),
         BrushMode::Fill => p + n * (r * 0.8),
-        BrushMode::Paint => p,
+        BrushMode::Paint | BrushMode::Texture => p,
     }
 }
 
@@ -156,6 +215,7 @@ impl ToolState {
             BrushMode::Carve => EditOp::Carve { shape },
             BrushMode::Fill => EditOp::Fill { shape, material: m },
             BrushMode::Paint => EditOp::Paint { shape, material: m },
+            BrushMode::Texture => self.texture.op(self.material, shape),
         };
         (op, label)
     }
@@ -233,6 +293,32 @@ impl ToolState {
                 },
                 format!("replace in box {size}"),
             ),
+            SelectionOp::Texture => (
+                self.texture.op(self.material, shape),
+                format!("pattern {:?} in box {size}", self.texture.pattern).to_lowercase(),
+            ),
+            SelectionOp::Scatter => {
+                let (name, _) = self.stamp.prefab.as_ref()?;
+                (
+                    EditOp::Scatter(Scatter {
+                        prefabs: vec![ScatterItem {
+                            prefab: name.clone(),
+                            weight: 1.0,
+                        }],
+                        min: [lo.x, lo.z],
+                        max: [hi.x, hi.z],
+                        density: self.scatter_density,
+                        spacing: 1.0,
+                        max_slope: 30.0,
+                        on: Vec::new(),
+                        heights: None,
+                        turn: true,
+                        sink: 0.0,
+                        seed: self.texture.seed,
+                    }),
+                    format!("scatter {name} over {:.0} x {:.0} m", d.x, d.z),
+                )
+            }
         })
     }
 }
@@ -243,6 +329,10 @@ pub enum SelectionOp {
     Carve,
     Paint,
     Replace,
+    /// Pattern paint the box.
+    Texture,
+    /// Scatter the Library's prefab over the box's ground.
+    Scatter,
 }
 
 #[cfg(test)]
