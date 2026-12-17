@@ -12,6 +12,7 @@ members = [
     "crates/voxel-mcp",
     "crates/voxel-egui",
     "crates/voxel-mesh",
+    "crates/voxel-sim",
 ]
 
 [workspace.package]
@@ -56,6 +57,7 @@ voxel-api = { path = "crates/voxel-api" }
 voxel-mcp = { path = "crates/voxel-mcp" }
 voxel-egui = { path = "crates/voxel-egui" }
 voxel-mesh = { path = "crates/voxel-mesh" }
+voxel-sim = { path = "crates/voxel-sim" }
 
 [profile.release]
 debug = 1

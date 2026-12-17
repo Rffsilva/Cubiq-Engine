@@ -354,7 +354,11 @@ impl State {
             // A world reopened from disk is a new source: the next render
             // notices by identity and restreams.
             // New colours arrive with the next WorldRef's palette.
-            Event::WorldOpened { .. } | Event::ProjectOpened { .. } | Event::ProjectClosed | Event::MaterialsChanged => {}
+            Event::WorldOpened { .. }
+            | Event::ProjectOpened { .. }
+            | Event::ProjectClosed
+            | Event::MaterialsChanged
+            | Event::EntitiesChanged { .. } => {}
         }
     }
 }

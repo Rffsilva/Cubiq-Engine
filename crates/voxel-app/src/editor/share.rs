@@ -26,6 +26,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use serde::{Deserialize, Serialize};
 use voxel_api::ops::Record;
+use voxel_api::session::entities::{EntityPlace, EntityUpdate};
 use voxel_api::session::replica::check_author_name;
 use voxel_api::{ApiResult, Cancel, EditOp, Event, Session, SessionHandle, Vec3m};
 use voxel_project::journal::Entry;
@@ -49,6 +50,9 @@ pub enum Cmd {
     Checkpoint { name: String },
     PrefabFromRegion { name: String, min: Vec3m, max: Vec3m, trim: bool },
     PrefabDelete { name: String },
+    EntityPlace(EntityPlace),
+    EntityUpdate(EntityUpdate),
+    EntityDelete { id: u32 },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -89,6 +93,8 @@ enum Msg {
     },
     /// The joiner's copy went wrong: send a fresh snapshot.
     Resync,
+    /// The world's entities.toml follows in the blob.
+    Entities,
 }
 
 fn write_msg(w: &mut impl Write, m: &Msg, blob: &[u8]) -> std::io::Result<()> {
@@ -145,6 +151,9 @@ fn run_cmd(s: &mut Session, author: &str, cmd: Cmd) -> ApiResult<String> {
             .prefab_from_region(&name, min, max, &format!("made by {author}"), trim, false, &Cancel::default())
             .map(|p| format!("saved prefab {}", p.name)),
         Cmd::PrefabDelete { name } => s.prefab_delete(&name).map(|_| format!("deleted prefab {name}")),
+        Cmd::EntityPlace(e) => s.entity_place(&e).map(|e| format!("placed {} #{}", e.kind, e.id)),
+        Cmd::EntityUpdate(e) => s.entity_update(&e).map(|e| format!("changed {} #{}", e.kind, e.id)),
+        Cmd::EntityDelete { id } => s.entity_delete(id).map(|_| format!("deleted entity #{id}")),
     }
 }
 
@@ -212,11 +221,15 @@ fn send_snapshot(handle: &SessionHandle, p: &mut Peer) -> Result<(), String> {
 }
 
 /// Bring one joiner up to date.
-fn update_peer(handle: &SessionHandle, p: &mut Peer, resync: bool) -> Result<(), String> {
+fn update_peer(handle: &SessionHandle, p: &mut Peer, resync: bool, entities: bool) -> Result<(), String> {
     let seq = p.seq;
     let tail = handle.call(move |s| s.journal_since(seq)).map_err(|e| e.to_string())?;
     if resync || tail.reset {
         return send_snapshot(handle, p);
+    }
+    if entities {
+        let bytes = handle.call(|s| s.entities_bytes()).map_err(|e| e.to_string())?;
+        write_msg(&mut p.out, &Msg::Entities, &bytes).map_err(|e| e.to_string())?;
     }
     if tail.entries.is_empty() {
         return Ok(());
@@ -270,11 +283,12 @@ pub fn host(addr: &str, handle: SessionHandle, host_author: String, log: Sender<
             .spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let mut resync = resync_all.swap(false, Ordering::Relaxed);
+                    let mut entities = false;
                     match events.recv_timeout(Duration::from_millis(500)) {
                         Ok(e) => {
-                            resync |= is_reload(&e);
-                            for e in events.try_iter() {
+                            for e in std::iter::once(e).chain(events.try_iter()) {
                                 resync |= is_reload(&e);
+                                entities |= matches!(e, Event::EntitiesChanged { .. });
                             }
                         }
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -282,7 +296,7 @@ pub fn host(addr: &str, handle: SessionHandle, host_author: String, log: Sender<
                     }
                     let mut ps = peers.lock().unwrap();
                     for p in ps.iter_mut().filter(|p| p.alive) {
-                        if let Err(e) = update_peer(&handle, p, resync) {
+                        if let Err(e) = update_peer(&handle, p, resync, entities) {
                             p.alive = false;
                             let _ = p.out.shutdown(std::net::Shutdown::Both);
                             let _ = log.send((true, format!("{} dropped: {e}", p.author)));
@@ -562,6 +576,7 @@ pub fn follow(j: Joining, handle: SessionHandle, dir: PathBuf, log: Sender<(bool
                     let r: Result<(), String> = match m {
                         Msg::Model { hash } => handle.call(move |s| s.store_model_blob(&hash, &blob)).map_err(|e| e.to_string()),
                         Msg::Entries { entries } => handle.call(move |s| s.apply_remote(&entries)).map_err(|e| e.to_string()),
+                        Msg::Entities => handle.call(move |s| s.entities_receive(&blob)).map_err(|e| e.to_string()),
                         Msg::Snapshot { world, files } => {
                             let (dir, host) = (dir.clone(), host.clone());
                             handle

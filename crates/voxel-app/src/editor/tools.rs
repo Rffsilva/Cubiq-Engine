@@ -17,6 +17,8 @@ pub enum Tool {
     Sculpt,
     /// Place copies of the prefab picked in the Library.
     Stamp,
+    /// Place and change level entities (spawns, triggers, props).
+    Entity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

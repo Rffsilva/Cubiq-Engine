@@ -22,6 +22,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generators;
 use crate::history::History;
 
+#[path = "entities.rs"]
+pub mod entities;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "workshop.rs"]
@@ -90,6 +92,10 @@ pub enum Event {
     /// The project's material table changed: colours, not voxels. Upload
     /// [`crate::render::WorldRef::palette`] (or `Session::palette`) again.
     MaterialsChanged,
+    /// The world's level entities changed (see `entity_list`).
+    EntitiesChanged {
+        world: String,
+    },
 }
 
 #[derive(Clone, Debug, Default)]

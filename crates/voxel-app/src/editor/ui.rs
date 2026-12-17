@@ -114,6 +114,9 @@ fn shortcuts(ctx: &egui::Context, eng: &mut Engine, st: &mut EditorState) {
         if i.key_pressed(Key::T) {
             st.tools.tool = Tool::Stamp;
         }
+        if i.key_pressed(Key::N) {
+            st.tools.tool = Tool::Entity;
+        }
         if i.key_pressed(Key::R) && st.tools.tool == Tool::Stamp {
             st.tools.stamp.turn();
         }
@@ -242,6 +245,7 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         ui.selectable_value(&mut t.tool, Tool::Select, "Select (V)");
         ui.selectable_value(&mut t.tool, Tool::Sculpt, "Sculpt (G)");
         ui.selectable_value(&mut t.tool, Tool::Stamp, "Stamp (T)");
+        ui.selectable_value(&mut t.tool, Tool::Entity, "Entity (N)");
     });
     ui.separator();
     ui.label("Material");
@@ -299,6 +303,7 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             ui.add(egui::Slider::new(&mut t.sculpt_strength, 0.0..=1.0).text("strength"));
             ui.weak("Drag across the ground. One stroke is one undo step.");
         }
+        Tool::Entity => {}
         Tool::Stamp => {
             ui.label("Stamp a prefab");
             match &t.stamp.prefab {
@@ -339,6 +344,9 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     }
     if let Some(a) = action {
         st.actions.push(a);
+    }
+    if st.tools.tool == Tool::Entity {
+        super::entities::panel(ui, st);
     }
     ui.separator();
     ui.weak("Right drag: look.  WASD, E/Space up, Q/Ctrl down, Shift fast.  1-4: speed.  F1: hide panels.");
@@ -547,6 +555,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                     st.actions.push(Action::Edit(vec![op], label));
                 }
             }
+            Tool::Entity => {
+                if let Some(px) = hover_px {
+                    super::entities::click(st, &hit, &cam, px, ppp, voxel_size(0));
+                }
+            }
         }
     }
     // Sculpt strokes: collect points while dragging, send on release.
@@ -590,6 +603,14 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 seg(a, b, plane);
             }
         }
+    }
+    {
+        let label = |p: DVec3, text: String, col: Color32| {
+            if let Some(pt) = cam.project(p) {
+                painter.text(to_pt(pt), egui::Align2::CENTER_BOTTOM, text, egui::FontId::proportional(12.0), col);
+            }
+        };
+        super::entities::draw(st, &seg, &label);
     }
     if let Some((lo, hi)) = st.tools.selection {
         for (a, b) in box_edges(lo, hi) {
@@ -637,6 +658,13 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                     let r = (st.tools.stamp.rotation as f64).to_radians();
                     let fwd = DVec3::new(r.cos(), 0.0, r.sin()) * ((hi - lo).max_element() * 0.5).max(0.3);
                     seg(at, at + fwd, Stroke::new(2.5, Color32::from_rgb(230, 80, 80)));
+                }
+            }
+            Tool::Entity => {
+                let at = super::entities::place_point(hit, voxel_size(0));
+                let col = super::entities::colour(&st.entity_tool.kind);
+                for (a, b) in box_edges(at - DVec3::new(0.15, 0.0, 0.15), at + DVec3::new(0.15, 0.3, 0.15)) {
+                    seg(a, b, Stroke::new(1.5, col));
                 }
             }
             Tool::Select => {

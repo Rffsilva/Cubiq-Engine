@@ -9,6 +9,7 @@ rust-version = "1.89"
 voxel-core.workspace = true
 voxel-gen.workspace = true
 voxel-project.workspace = true
+voxel-sim.workspace = true
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -7,6 +7,7 @@
 //! Every change goes through session commands, never straight to voxels,
 //! so undo, saving and (later) network replication all see it.
 
+mod entities;
 mod library;
 mod live;
 mod profiler;
@@ -243,6 +244,9 @@ pub enum Action {
     WorkshopOpen(voxel_api::session::workshop::WorkshopOpen),
     WorkshopSave,
     WorkshopMirror(voxel_api::session::workshop::WorkshopMirror),
+    EntityPlace(voxel_api::session::entities::EntityPlace),
+    EntityUpdate(voxel_api::session::entities::EntityUpdate),
+    EntityDelete(u32),
 }
 
 /// Editor state the UI reads and writes, apart from the engine.
@@ -269,6 +273,9 @@ pub struct EditorState {
     pub left_tab: ui::LeftTab,
     pub library: library::LibraryState,
     pub workshop: workshop::WorkshopUi,
+    /// The open world's level entities.
+    pub entities: Vec<voxel_api::session::entities::LevelEntity>,
+    pub entity_tool: entities::EntityTool,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
@@ -302,9 +309,9 @@ struct Gfx {
     sampler: Sampler,
 }
 
-/// The Stamp tool's preview object.
-struct Ghost {
-    name: String,
+/// A prefab uploaded as an object model.
+#[derive(Clone)]
+struct ObjModel {
     id: u64,
     voxel_size: f64,
     height: f64,
@@ -329,9 +336,12 @@ struct EditorApp {
     joined: Option<share::Joined>,
     share_log: Receiver<(bool, String)>,
     /// Prefab shown as a moving object under the Stamp tool: (name, id).
-    ghost: Option<Ghost>,
-    /// The prefab list was reloaded: the ghost's prefab may have changed.
-    ghost_stale: bool,
+    /// Prefabs uploaded as object models, by name.
+    object_models: std::collections::HashMap<String, ObjModel>,
+    /// Prefabs that could not be loaded (until the list reloads).
+    object_missing: std::collections::HashSet<String>,
+    /// The prefab list was reloaded: models may have changed.
+    objects_stale: bool,
     quit: bool,
     exit_code: i32,
 }
@@ -362,6 +372,8 @@ impl EditorApp {
             left_tab: ui::LeftTab::Build,
             library: library::LibraryState::default(),
             workshop: workshop::WorkshopUi::default(),
+            entities: Vec::new(),
+            entity_tool: entities::EntityTool::default(),
             materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
@@ -419,8 +431,9 @@ impl EditorApp {
             }
         }
         Self {
-            ghost: None,
-            ghost_stale: false,
+            object_models: Default::default(),
+            objects_stale: false,
+            object_missing: Default::default(),
             share_host,
             joined,
             share_log,
@@ -609,6 +622,7 @@ impl EditorApp {
                     }
                 }
                 Event::MaterialsChanged => self.sync_materials(),
+                Event::EntitiesChanged { .. } => self.refresh_entities(),
                 Event::ProjectOpened { .. } => self.sync_materials(),
                 Event::ProjectClosed => {}
             }
@@ -651,6 +665,9 @@ impl EditorApp {
                     Action::Checkpoint(name) => Some(share::Cmd::Checkpoint { name }),
                     Action::PrefabFromRegion { name, min, max, trim } => Some(share::Cmd::PrefabFromRegion { name, min, max, trim }),
                     Action::PrefabDelete(name) => Some(share::Cmd::PrefabDelete { name }),
+                    Action::EntityPlace(e) => Some(share::Cmd::EntityPlace(e)),
+                    Action::EntityUpdate(e) => Some(share::Cmd::EntityUpdate(e)),
+                    Action::EntityDelete(id) => Some(share::Cmd::EntityDelete { id }),
                     Action::OpenWorld(_)
                     | Action::CreateWorld { .. }
                     | Action::ImportVox { .. }
@@ -797,6 +814,18 @@ impl EditorApp {
                         t
                     })
                 }
+                Action::EntityPlace(e) => self.handle.call(move |s| s.entity_place(&e)).map(|e| {
+                    self.st.entity_tool.selected = Some(e.id);
+                    format!("placed {} #{}", e.kind, e.id)
+                }),
+                Action::EntityUpdate(e) => self
+                    .handle
+                    .call(move |s| s.entity_update(&e))
+                    .map(|e| format!("changed {} #{}", e.kind, e.id)),
+                Action::EntityDelete(id) => self
+                    .handle
+                    .call(move |s| s.entity_delete(id))
+                    .map(|_| format!("deleted entity #{id}")),
                 Action::WorkshopSave => {
                     self.st.library.dirty = true;
                     self.handle
@@ -843,61 +872,94 @@ impl EditorApp {
         }
     }
 
-    /// Under the Stamp tool, draw the picked prefab where a click would
-    /// place it, as a moving object (it is not in the world until placed).
-    fn update_ghost(&mut self) {
-        let Some(g) = &mut self.gfx else { return };
-        let t = &self.st.tools;
-        let want = match (&t.stamp.prefab, &t.hover) {
-            (Some((name, size)), Some(hit)) if t.tool == tools::Tool::Stamp && !self.st.worlds_ui.previewing => Some((
-                name.clone(),
-                *size,
-                tools::StampState::at(hit, voxel_core::coords::voxel_size(0)),
-                t.stamp.rotation,
-            )),
-            _ => None,
+    /// Upload a prefab's voxels as an object model once; None if it cannot
+    /// be loaded.
+    fn object_model(&mut self, name: &str) -> Option<ObjModel> {
+        if let Some(m) = self.object_models.get(name) {
+            return Some(m.clone());
+        }
+        if self.object_missing.contains(name) {
+            return None;
+        }
+        let g = self.gfx.as_mut()?;
+        let n = name.to_string();
+        let Ok((hash, model, vs)) = self.handle.call(move |s| s.prefab_object(&n)) else {
+            self.object_missing.insert(name.to_string());
+            return None;
         };
+        let id = u64::from_str_radix(&hash[..16.min(hash.len())], 16).unwrap_or(1);
         let objects = &mut g.eng.renderer.objects;
-        let Some((name, _size, at, rotation)) = want else {
-            objects.set_instances(Vec::new());
-            return;
+        if !objects.has_model(id)
+            && let Err(e) = objects.set_model(&g.eng.renderer.ctx.queue, id, model.size(), model.voxels())
+        {
+            self.st.log(true, format!("object {name}: {e}"));
+            return None;
+        }
+        let m = ObjModel {
+            id,
+            voxel_size: vs,
+            height: model.size().y as f64 * vs,
         };
-        if self.ghost_stale || self.ghost.as_ref().is_none_or(|gh| gh.name != name) {
-            self.ghost_stale = false;
-            let n = name.clone();
-            let model = self.handle.call(move |s| s.prefab_object(&n));
-            let Ok((hash, model, vs)) = model else {
-                objects.set_instances(Vec::new());
-                return;
-            };
-            let id = u64::from_str_radix(&hash[..16.min(hash.len())], 16).unwrap_or(1);
-            if !objects.has_model(id)
-                && let Err(e) = objects.set_model(&g.eng.renderer.ctx.queue, id, model.size(), model.voxels())
-            {
-                self.st.log(true, format!("preview: {e}"));
+        self.object_models.insert(name.to_string(), m.clone());
+        Some(m)
+    }
+
+    /// Objects drawn this frame: level props, and under the Stamp tool the
+    /// picked prefab where a click would place it.
+    fn update_objects(&mut self) {
+        if self.gfx.is_none() {
+            return;
+        }
+        if self.objects_stale {
+            // Prefabs may have changed: forget models no longer current.
+            self.objects_stale = false;
+            self.object_missing.clear();
+            let old = std::mem::take(&mut self.object_models);
+            let keep: Vec<String> = old.keys().cloned().collect();
+            for n in keep {
+                let _ = self.object_model(&n);
             }
-            let new = Ghost {
-                name,
-                id,
-                voxel_size: vs,
-                height: model.size().y as f64 * vs,
-            };
-            if let Some(old) = self.ghost.replace(new)
-                && old.id != id
-            {
-                objects.remove_model(old.id);
+            if let Some(g) = &mut self.gfx {
+                let live: std::collections::HashSet<u64> = self.object_models.values().map(|m| m.id).collect();
+                for m in old.values() {
+                    if !live.contains(&m.id) {
+                        g.eng.renderer.objects.remove_model(m.id);
+                    }
+                }
             }
         }
-        let Some(gh) = &self.ghost else {
-            return;
+        let mut inst = Vec::new();
+        let place = |m: &ObjModel, bottom: DVec3, yaw_deg: f64| voxel_render::ObjectInstance {
+            model: m.id,
+            position: bottom + DVec3::Y * (m.height * 0.5),
+            // Positive angles turn +x towards +z.
+            rotation: glam::DQuat::from_rotation_y(-yaw_deg.to_radians()),
+            voxel_size: m.voxel_size,
         };
-        objects.set_instances(vec![voxel_render::ObjectInstance {
-            model: gh.id,
-            position: at + DVec3::Y * (gh.height * 0.5),
-            // Stamps turn +x towards +z for positive angles.
-            rotation: glam::DQuat::from_rotation_y(-(rotation as f64).to_radians()),
-            voxel_size: gh.voxel_size,
-        }]);
+        if !self.st.worlds_ui.previewing {
+            let props: Vec<(String, DVec3, f64)> = self
+                .st
+                .entities
+                .iter()
+                .filter_map(|e| Some((e.model.clone()?, DVec3::from_array(e.pos), e.yaw)))
+                .collect();
+            for (name, at, yaw) in props {
+                if let Some(m) = self.object_model(&name) {
+                    inst.push(place(&m, at, yaw));
+                }
+            }
+            let t = &self.st.tools;
+            if let (Some((name, _)), Some(hit), tools::Tool::Stamp) = (&t.stamp.prefab, &t.hover, t.tool) {
+                let at = tools::StampState::at(hit, voxel_core::coords::voxel_size(0));
+                let (name, rot) = (name.clone(), t.stamp.rotation as f64);
+                if let Some(m) = self.object_model(&name) {
+                    inst.push(place(&m, at, rot));
+                }
+            }
+        }
+        if let Some(g) = &mut self.gfx {
+            g.eng.renderer.objects.set_instances(inst);
+        }
     }
 
     /// Project materials changed (or a project opened): new swatches, and
@@ -912,8 +974,19 @@ impl EditorApp {
         }
     }
 
+    fn refresh_entities(&mut self) {
+        self.st.entities = self.handle.call(|s| s.entity_list()).unwrap_or_default();
+        let ids: Vec<u32> = self.st.entities.iter().map(|e| e.id).collect();
+        let t = &mut self.st.entity_tool;
+        if t.selected.is_some_and(|id| !ids.contains(&id)) {
+            t.selected = None;
+        }
+        t.props_for = None;
+        self.objects_stale = true;
+    }
+
     fn refresh_library(&mut self) {
-        self.ghost_stale = true;
+        self.objects_stale = true;
         let lib = &mut self.st.library;
         lib.dirty = false;
         lib.loaded_at = Some(std::time::Instant::now());
@@ -955,6 +1028,7 @@ impl EditorApp {
         }
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
+        self.refresh_entities();
         let ws = &mut self.st.workshop;
         let was_workshop = ws.info.is_some();
         ws.info = self.handle.call(|s| s.workshop_info()).ok();
@@ -1049,7 +1123,7 @@ impl EditorApp {
         g.egui_state.handle_platform_output(&g.window, full.platform_output);
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
-        self.update_ghost();
+        self.update_objects();
         let Some(g) = &mut self.gfx else { return };
         let eng = &mut g.eng;
         eng.update(dt);

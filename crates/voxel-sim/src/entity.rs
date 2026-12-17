@@ -1,0 +1,124 @@
+//! Entities: anything in a game that is not voxels: players, spawn points,
+//! trigger zones, props, coins, doors.
+
+use std::collections::BTreeMap;
+
+use glam::DVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::collide::Aabb;
+use crate::controller::CharacterState;
+use crate::sim::PlayerId;
+
+/// Entity kinds the engine itself understands. Any other kind is fine too:
+/// scripts give it meaning ("coin", "door", "enemy").
+pub mod kinds {
+    /// Where players appear when they join.
+    pub const SPAWN: &str = "spawn";
+    /// A box that reports characters entering and leaving it.
+    pub const TRIGGER: &str = "trigger";
+    /// A prefab drawn as a separate object (not stamped into the voxels).
+    pub const PROP: &str = "prop";
+    /// A player's character (made by the game, never placed in a level).
+    pub const PLAYER: &str = "player";
+}
+
+/// Level entity ids are below this; entities made while the game runs
+/// (players, script spawns) get ids from here up.
+pub const RUNTIME_IDS: u32 = 1_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct EntityId(pub u32);
+
+/// An entity placed in a level with the editor or an agent. Saved in the
+/// world's `entities.toml`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LevelEntity {
+    pub id: u32,
+    /// "spawn", "trigger", "prop", or any name your scripts use.
+    pub kind: String,
+    /// Optional name scripts can find it by ("exit_door").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Metres: the bottom centre for props and spawns, the centre of the
+    /// bottom face for triggers.
+    pub pos: [f64; 3],
+    /// Facing, degrees about the vertical axis (0 = +x, 90 = +z).
+    #[serde(default)]
+    pub yaw: f64,
+    /// Prefab drawn for it (props and custom kinds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Box size in metres (triggers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+    /// Script that runs for it (scripts/<name>.luau).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// Anything else, for scripts: {"points": 10}.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, serde_json::Value>,
+}
+
+/// An entity while the game runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Entity {
+    pub id: EntityId,
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    /// Metres (feet for characters).
+    pub pos: [f64; 3],
+    /// Degrees.
+    pub yaw: f64,
+    #[serde(default)]
+    pub pitch: f64,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub size: Option<[f64; 3]>,
+    /// Present on characters (players).
+    #[serde(default)]
+    pub character: Option<CharacterState>,
+    /// The player controlling it.
+    #[serde(default)]
+    pub player: Option<PlayerId>,
+    #[serde(default)]
+    pub script: Option<String>,
+    #[serde(default)]
+    pub props: BTreeMap<String, serde_json::Value>,
+}
+
+impl Entity {
+    pub fn from_level(e: &LevelEntity) -> Self {
+        Self {
+            id: EntityId(e.id),
+            kind: e.kind.clone(),
+            name: e.name.clone(),
+            pos: e.pos,
+            yaw: e.yaw,
+            pitch: 0.0,
+            model: e.model.clone(),
+            size: e.size,
+            character: None,
+            player: None,
+            script: e.script.clone(),
+            props: e.props.clone(),
+        }
+    }
+
+    pub fn pos(&self) -> DVec3 {
+        DVec3::from_array(self.pos)
+    }
+
+    /// The trigger box (size centred on pos in x and z, rising from pos.y).
+    pub fn zone(&self) -> Option<Aabb> {
+        let s = DVec3::from_array(self.size?);
+        let p = self.pos();
+        Some(Aabb::new(
+            p - DVec3::new(s.x / 2.0, 0.0, s.z / 2.0),
+            p + DVec3::new(s.x / 2.0, s.y, s.z / 2.0),
+        ))
+    }
+}
