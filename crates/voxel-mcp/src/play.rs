@@ -163,6 +163,14 @@ pub enum Expect {
         prop: String,
         equals: serde_json::Value,
     },
+    /// A bot's client was told to play this sound (any bot when omitted).
+    Heard {
+        sound: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
+    },
     /// A script is playing this clip on an entity (by name) or a bot.
     Playing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,6 +221,22 @@ pub struct MessageLine {
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SoundLine {
+    pub tick: u64,
+    /// The bot whose client received it.
+    pub heard_by: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f64; 3]>,
+    pub volume: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// Who caused it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct StepReport {
     pub tick: u64,
     pub ticks_run: u64,
@@ -226,6 +250,9 @@ pub struct StepReport {
     pub events: Vec<EventLine>,
     /// Messages bots received during this step.
     pub messages: Vec<MessageLine>,
+    /// Sounds bots' clients were told to play during this step (a bot's
+    /// own actions play locally and are not sent back to it).
+    pub sounds: Vec<SoundLine>,
     /// Server and script log lines during this step; errors start "ERROR".
     pub log: Vec<String>,
     /// Milliseconds of real time the step took.
@@ -319,6 +346,7 @@ pub struct PlaySession {
     bots: Vec<Bot>,
     events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
     messages: Vec<MessageLine>,
+    sounds: Vec<SoundLine>,
     log: Vec<String>,
     errors: usize,
     now: f64,
@@ -385,6 +413,7 @@ impl PlaySession {
             bots: Vec::new(),
             events,
             messages: Vec::new(),
+            sounds: Vec::new(),
             log: Vec::new(),
             errors: 0,
             now: 0.0,
@@ -485,6 +514,36 @@ impl PlaySession {
         out
     }
 
+    fn collect_sounds(&mut self) {
+        let tick = self.core.sim.tick;
+        let mut out = Vec::new();
+        for b in self.bots.iter_mut() {
+            for c in b.client.sounds.drain(..) {
+                out.push((b.name.clone(), c));
+            }
+        }
+        for (heard_by, c) in out {
+            let by = c.by.map(|id| self.entity_name(id));
+            self.sounds.push(SoundLine {
+                tick,
+                heard_by,
+                name: c.name,
+                pos: c.pos,
+                volume: c.volume,
+                material: c.material,
+                by,
+            });
+        }
+        let n = self.sounds.len();
+        if n > KEEP_LOG {
+            self.sounds.drain(..n - KEEP_LOG);
+        }
+    }
+
+    pub fn sounds_since(&self, tick: u64) -> Vec<SoundLine> {
+        self.sounds.iter().filter(|x| x.tick >= tick).cloned().collect()
+    }
+
     fn bot_index(&self, name: &str, field: &str) -> ApiResult<usize> {
         self.bots.iter().position(|b| b.name == name).ok_or_else(|| {
             ApiError::invalid(field, format!("no bot named '{name}'")).with_hint(format!(
@@ -553,6 +612,7 @@ impl PlaySession {
         }
         let first_event = self.events.lock().unwrap().len();
         let first_message = self.messages.len();
+        let first_sound = self.sounds.len();
         let mut log = Vec::new();
         let mut stopped = None;
         let mut ran = 0;
@@ -569,6 +629,7 @@ impl PlaySession {
             ran += 1;
             log.extend(self.collect_log());
             self.collect_messages();
+            self.collect_sounds();
             if let Some(u) = &spec.until
                 && let Some(why) = self.until_met(u, first_event, first_message, &plan)
             {
@@ -585,6 +646,7 @@ impl PlaySession {
             bots: self.bot_states(),
             events,
             messages: self.messages[first_message.min(self.messages.len())..].to_vec(),
+            sounds: self.sounds[first_sound.min(self.sounds.len())..].to_vec(),
             log,
             real_ms: t0.elapsed().as_secs_f64() * 1000.0,
         })
@@ -880,6 +942,31 @@ impl PlaySession {
                         format!("most corrections: {} ({})", b.corrections, b.name),
                     ),
                     None => (true, "no bots".into()),
+                }
+            }
+            Expect::Heard { sound, bot: who, by_tick } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .sounds
+                    .iter()
+                    .find(|x| &x.name == sound && who.as_ref().is_none_or(|w| &x.heard_by == w));
+                match (hit, by_tick) {
+                    (Some(x), Some(t)) if x.tick > *t => (false, format!("heard at tick {}, after tick {t}", x.tick)),
+                    (Some(x), _) => (true, format!("{} heard it at tick {}", x.heard_by, x.tick)),
+                    (None, _) => {
+                        let mut names: Vec<&str> = self.sounds.iter().map(|x| x.name.as_str()).collect();
+                        names.sort();
+                        names.dedup();
+                        (
+                            false,
+                            format!(
+                                "not heard; sounds heard: {}",
+                                if names.is_empty() { "none".into() } else { names.join(", ") }
+                            ),
+                        )
+                    }
                 }
             }
             Expect::Prop {
