@@ -3895,9 +3895,11 @@ dependencies = [
 name = "voxel-app"
 version = "0.0.1"
 dependencies = [
+ "blake3",
  "clap",
  "crossbeam-channel",
  "env_logger",
+ "getrandom",
  "glam",
  "libc",
  "log",
@@ -3913,6 +3915,7 @@ dependencies = [
  "voxel-egui",
  "voxel-gen",
  "voxel-mcp",
+ "voxel-project",
  "voxel-render",
  "voxel-stream",
  "voxel-trace-cpu",

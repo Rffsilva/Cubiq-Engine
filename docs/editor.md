@@ -56,6 +56,31 @@ Shift+Cmd+Z or Cmd+Y redoes.
 Open another world of the project, or design a new one: pick a generator,
 move the sliders and watch a live preview, then "Create world".
 
+## Building together
+
+One editor shares its world; others join it over the network.
+
+```sh
+# On the host (the computer with the project):
+voxel edit ~/games/my-game --share 0.0.0.0:7790
+#   prints: ... --key 0c00d2e1a267
+# On another computer:
+voxel edit ~/joined/my-game --join 192.168.1.20:7790 --key 0c00d2e1a267 --author sam
+```
+
+The joiner gets a copy of the world in the folder it names and sees every
+change as it happens. Its tools send their changes to the host, which runs
+them under the joiner's name, so each person's Cmd+Z undoes only their own
+work. Switching worlds, imports and bookmarks are done on the host. AI agents
+connect to the host's MCP server; a joined editor's MCP server can look and
+take screenshots but not change the world.
+
+Use it on a trusted network (home, office, or a VPN): the key keeps out
+accidental connections, and the traffic is not encrypted. This is the first
+step of multiplayer: the same change log will later carry the game itself.
+
+![A joined editor showing the host's world](images/editor-joined.png)
+
 ## Bottom panel
 
 - **Profiler**: frame time graph, GPU pass timings, memory, streaming and

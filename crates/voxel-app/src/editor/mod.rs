@@ -10,6 +10,7 @@
 mod library;
 mod live;
 mod profiler;
+mod share;
 mod tools;
 mod ui;
 pub mod view;
@@ -71,9 +72,48 @@ pub struct EditArgs {
     /// defaults), for screenshots and tests.
     #[arg(long)]
     pub preview: Option<String>,
+    /// Let other editors join this world over the network, e.g.
+    /// `--share 0.0.0.0:7790`. The log shows the join key. Use on a
+    /// trusted network: traffic is not encrypted.
+    #[arg(long)]
+    pub share: Option<String>,
+    /// Join an editor that shares its world (`--join 192.168.1.20:7790
+    /// --key KEY --author sam`). The project folder receives a copy.
+    #[arg(long, requires = "key", conflicts_with = "share")]
+    pub join: Option<String>,
+    /// The join key the host's log shows.
+    #[arg(long)]
+    pub key: Option<String>,
 }
 
-pub fn run(common: Common, args: EditArgs) -> i32 {
+pub fn run(common: Common, mut args: EditArgs) -> i32 {
+    // Joining: fetch the host's world into the project folder first, then
+    // open that copy like any project.
+    let joining = match &args.join {
+        Some(addr) => {
+            if args.author == "editor" {
+                args.author = "guest".into();
+            }
+            let dir = match absolute(&args.project) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("voxel edit: {e}");
+                    return 2;
+                }
+            };
+            match share::join(addr, args.key.as_deref().unwrap_or(""), &args.author, &dir) {
+                Ok(j) => {
+                    args.world = Some(j.world.clone());
+                    Some(j)
+                }
+                Err(e) => {
+                    eprintln!("voxel edit: cannot join {addr}: {e}");
+                    return 2;
+                }
+            }
+        }
+        None => None,
+    };
     let opened = match open_session(&args) {
         Ok(o) => o,
         Err(e) => {
@@ -89,7 +129,7 @@ pub fn run(common: Common, args: EditArgs) -> i32 {
         }
     };
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = EditorApp::new(common, args, opened);
+    let mut app = EditorApp::new(common, args, opened, joining);
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("event loop error: {e}");
         return 1;
@@ -213,6 +253,8 @@ pub struct EditorState {
     pub history_dirty: bool,
     pub actions: Vec<Action>,
     pub mcp_url: Option<String>,
+    /// "Sharing on ..." or "Joined to ...", for the menu bar.
+    pub share_status: Option<String>,
     pub show_left: bool,
     pub show_right: bool,
     pub show_bottom: bool,
@@ -270,12 +312,15 @@ struct EditorApp {
     mcp: Option<(tokio::runtime::Runtime, tokio_util::sync::CancellationToken)>,
     mcp_port: Option<u16>,
     capture: Option<(PathBuf, f64)>,
+    share_host: Option<share::Host>,
+    joined: Option<share::Joined>,
+    share_log: Receiver<(bool, String)>,
     quit: bool,
     exit_code: i32,
 }
 
 impl EditorApp {
-    fn new(common: Common, args: EditArgs, o: Opened) -> Self {
+    fn new(common: Common, args: EditArgs, o: Opened, joining: Option<share::Joining>) -> Self {
         let settings = Settings::preset(common.preset);
         let handle = o.thread.handle.clone();
         let mut st = EditorState {
@@ -289,6 +334,7 @@ impl EditorApp {
             history_dirty: true,
             actions: Vec::new(),
             mcp_url: None,
+            share_status: None,
             show_left: true,
             show_right: true,
             show_bottom: true,
@@ -316,7 +362,48 @@ impl EditorApp {
                 "read-only: another program has this project open (close `voxel mcp` and reopen, or use --mcp-port to share one world)",
             );
         }
+        let (log_tx, share_log) = share::log_channel();
+        let mut share_host = None;
+        let mut joined = None;
+        if let Some(addr) = &args.share {
+            match share::host(addr, handle.clone(), st.author.clone(), log_tx.clone()) {
+                Ok(h) => {
+                    println!(
+                        "Sharing this world on {}. Others join with: voxel edit <folder> --join <this computer's address>:{} --key {} --author <name>",
+                        h.addr,
+                        h.addr.port(),
+                        h.key
+                    );
+                    st.log(
+                        false,
+                        format!(
+                            "sharing on {}: others join with --join <this computer's address>:{} --key {}",
+                            h.addr,
+                            h.addr.port(),
+                            h.key
+                        ),
+                    );
+                    st.share_status = Some(format!("sharing on {} (key {})", h.addr, h.key));
+                    share_host = Some(h);
+                }
+                Err(e) => st.log(true, e),
+            }
+        }
+        if let Some(j) = joining {
+            let host_author = j.host_author.clone();
+            match share::follow(j, handle.clone(), absolute(&args.project).unwrap_or_default(), log_tx) {
+                Ok(l) => {
+                    st.log(false, format!("joined {} (hosted by {host_author}) as {}", l.host, st.author));
+                    st.share_status = Some(format!("joined {}", l.host));
+                    joined = Some(l);
+                }
+                Err(e) => st.log(true, e),
+            }
+        }
         Self {
+            share_host,
+            joined,
+            share_log,
             common,
             settings,
             handle,
@@ -374,6 +461,9 @@ impl EditorApp {
     }
 
     fn shutdown(&mut self) {
+        if let Some(h) = self.share_host.take() {
+            h.stop();
+        }
         if let Some((rt, stop)) = self.mcp.take() {
             stop.cancel();
             rt.shutdown_timeout(std::time::Duration::from_secs(1));
@@ -488,15 +578,72 @@ impl EditorApp {
                     self.st.profiler.note_edit(seq);
                     self.st.history_dirty = true;
                 }
-                Event::WorldOpened { world } => self.st.log(false, format!("world {world} opened")),
+                Event::WorldOpened { world } => {
+                    self.st.log(false, format!("world {world} opened"));
+                    // A joiner's copy reloads when the host switches worlds,
+                    // compacts or changes materials.
+                    if self.joined.is_some() && self.gfx.is_some() {
+                        self.show_session_world(world != self.st.world.name);
+                    }
+                }
                 Event::MaterialsChanged => self.sync_materials(),
-                Event::ProjectOpened { .. } | Event::ProjectClosed => {}
+                Event::ProjectOpened { .. } => self.sync_materials(),
+                Event::ProjectClosed => {}
             }
         }
     }
 
     fn apply_actions(&mut self) {
-        let actions = std::mem::take(&mut self.st.actions);
+        for (error, text) in self.share_log.try_iter().collect::<Vec<_>>() {
+            self.st.log(error, text);
+        }
+        if let Some(h) = &self.share_host {
+            let n = h.joined();
+            let base = format!("sharing on {} (key {})", h.addr, h.key);
+            self.st.share_status = Some(if n.is_empty() {
+                base
+            } else {
+                format!("{base}, with {}", n.join(", "))
+            });
+        }
+        if let Some(j) = &self.joined
+            && j.lost.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.st.share_status = Some(format!("disconnected from {}", j.host));
+        }
+        let mut actions = std::mem::take(&mut self.st.actions);
+        if let Some(j) = &self.joined {
+            // A joiner's changes go to the host; local-only actions stay.
+            let mut keep = Vec::new();
+            for a in actions {
+                let cmd = match a {
+                    Action::Edit(ops, label) => Some(share::Cmd::Edit { ops, label }),
+                    Action::Undo => Some(share::Cmd::Undo),
+                    Action::Redo => Some(share::Cmd::Redo),
+                    Action::Checkpoint(name) => Some(share::Cmd::Checkpoint { name }),
+                    Action::PrefabFromRegion { name, min, max, trim } => Some(share::Cmd::PrefabFromRegion { name, min, max, trim }),
+                    Action::PrefabDelete(name) => Some(share::Cmd::PrefabDelete { name }),
+                    Action::OpenWorld(_)
+                    | Action::CreateWorld { .. }
+                    | Action::ImportVox { .. }
+                    | Action::ImportMesh(_)
+                    | Action::BookmarkSave(_) => {
+                        self.st.log(true, "only the host can do that while you are joined");
+                        None
+                    }
+                    other => {
+                        keep.push(other);
+                        None
+                    }
+                };
+                if let Some(c) = cmd
+                    && let Err(e) = j.send(c)
+                {
+                    self.st.log(true, format!("cannot reach the host: {e}"));
+                }
+            }
+            actions = keep;
+        }
         for a in actions {
             let author = self.st.author.clone();
             let r: ApiResult<String> = match a {

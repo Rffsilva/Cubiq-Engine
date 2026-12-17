@@ -21,6 +21,9 @@ use voxel_project::{Journal, Project, WorldConfig, validate_name};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generators;
 use crate::history::History;
+
+#[path = "replica.rs"]
+pub mod replica;
 use crate::limits::*;
 use crate::models::ModelStore;
 use crate::ops::{EditOp, Record, StoredOp, Vec3m};
@@ -114,6 +117,9 @@ pub struct Session {
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
     palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    /// Set on a joined editor: the host it mirrors. Local changes are
+    /// refused; they go through the host (see replica.rs).
+    replica: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -313,6 +319,7 @@ impl Session {
             models: ModelStore::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::table()),
+            replica: None,
         }
     }
 
@@ -373,6 +380,13 @@ impl Session {
 
     fn writable_project(&self) -> ApiResult<&Project> {
         let p = self.project()?;
+        if let Some(host) = &self.replica {
+            return Err(ApiError::new(
+                ErrorCode::ReadOnly,
+                format!("this editor is joined to {host}; its world is a copy kept in sync by the host"),
+            )
+            .with_hint("make changes in the editor window (they go through the host), or connect agents to the host's MCP server"));
+        }
         if !p.writable() {
             return Err(ApiError::new(
                 ErrorCode::ReadOnly,
@@ -480,7 +494,7 @@ impl Session {
             name: m.name.clone(),
             description: m.description.clone(),
             root: p.root().display().to_string(),
-            writable: p.writable(),
+            writable: p.writable() && self.replica.is_none(),
             worlds: p.list_worlds()?,
             default_world: m.default_world.clone(),
             open_world: self.world.as_ref().map(|w| w.name.clone()),
@@ -656,7 +670,7 @@ impl Session {
             description: w.config.description.clone(),
             spawn_point: w.source.spawn_point().to_array(),
             active_ops: w.history.active_op_count(),
-            journal_entries: w.journal.last_seq(),
+            journal_entries: w.history.last_seq(),
             checkpoints: w
                 .history
                 .checkpoints

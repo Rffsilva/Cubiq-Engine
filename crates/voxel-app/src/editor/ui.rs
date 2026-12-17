@@ -198,6 +198,10 @@ fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             if !st.project.writable {
                 ui.colored_label(Color32::from_rgb(255, 150, 80), "read-only");
             }
+            if let Some(sh) = &st.share_status {
+                ui.separator();
+                ui.colored_label(Color32::from_rgb(120, 200, 255), sh);
+            }
             if let Some(url) = &st.mcp_url {
                 ui.separator();
                 ui.label("MCP").on_hover_text(format!("AI agents connect at {url}"));

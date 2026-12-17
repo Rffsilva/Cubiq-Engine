@@ -31,6 +31,9 @@ crossbeam-channel.workspace = true
 tokio.workspace = true
 voxel-egui.workspace = true
 tokio-util = "0.7"
+getrandom = "0.4"
+voxel-project.workspace = true
+blake3.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
