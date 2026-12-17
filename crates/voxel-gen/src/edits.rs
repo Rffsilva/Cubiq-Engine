@@ -34,6 +34,9 @@ pub struct VoxelModel {
 pub const MAX_MODEL_EDGE: i32 = 1024;
 /// Most voxels in one model.
 pub const MAX_MODEL_VOXELS: usize = 1 << 24;
+/// A model voxel that a stamp leaves as it is (not air, not a material),
+/// so a baked change can store only the voxels it changed.
+pub const MODEL_KEEP: u16 = u16::MAX;
 
 impl VoxelModel {
     /// `voxels` in x-fastest, then y, then z order. None if the size is
@@ -470,6 +473,7 @@ fn stamp(model: &VoxelModel, at: Placement, carve_air: bool, min: IVec3, vs: f64
                 let p = (min + IVec3::new(x, y, z)).as_dvec3() * vs + DVec3::splat(0.5 * vs);
                 let w = (p / vs0).floor().as_ivec3();
                 match model.get(at.to_model(model.size(), w)) {
+                    Some(MODEL_KEEP) => {}
                     Some(0) if carve_air => mats[cell512(x as u32, y as u32, z as u32) as usize] = 0,
                     Some(m) if m != 0 => mats[cell512(x as u32, y as u32, z as u32) as usize] = m,
                     _ => {}
@@ -530,6 +534,34 @@ mod tests {
         let a = at.to_world(size, IVec3::new(0, 0, 0));
         let b = at.to_world(size, IVec3::new(1, 0, 0));
         assert_eq!(b - a, IVec3::new(0, 0, 1));
+    }
+
+    #[test]
+    fn stamp_keeps_marked_voxels() {
+        let model = Arc::new(VoxelModel::new(IVec3::new(3, 1, 1), vec![5, MODEL_KEEP, 0]).unwrap());
+        let list = EditList::default();
+        let mut mats = [7u16; 512];
+        list.push(Edit {
+            shape: Shape::Model {
+                model,
+                at: Placement {
+                    origin: IVec3::ZERO,
+                    turns: 0,
+                    mirror: false,
+                },
+            },
+            mode: EditMode::Stamp { carve_air: true },
+            material: 0,
+        });
+        list.apply(0, IVec3::ZERO, &mut mats);
+        assert_eq!(
+            &[
+                mats[cell512(0, 0, 0) as usize],
+                mats[cell512(1, 0, 0) as usize],
+                mats[cell512(2, 0, 0) as usize]
+            ],
+            &[5, 7, 0]
+        );
     }
 
     #[test]
