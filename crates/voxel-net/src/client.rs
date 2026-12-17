@@ -1,0 +1,449 @@
+//! A game client: a replica of the server's world, its own player
+//! predicted at once, everyone else shown slightly in the past and
+//! interpolated between server updates.
+
+use std::collections::VecDeque;
+use std::io::BufReader;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use crossbeam_channel::Receiver;
+use glam::DVec3;
+use voxel_api::session::entities::SimWorld;
+use voxel_api::{Event, Session, SessionConfig};
+use voxel_sim::{CharacterParams, CharacterState, DT, Input, controller};
+
+use crate::files;
+use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, State};
+use crate::{VERSION, wire};
+
+/// Others are drawn this far in the past, seconds, so there is nearly
+/// always a server update on both sides of the moment shown.
+pub const INTERP_DELAY: f64 = 0.1;
+/// Larger prediction errors snap instead of blending, metres.
+const SNAP_ERROR: f64 = 2.0;
+
+/// What the player is doing this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Controls {
+    /// Wanted walking direction in world x and z (length up to 1).
+    pub dir_xz: [f64; 2],
+    pub yaw_deg: f64,
+    pub pitch_deg: f64,
+    pub jump: bool,
+    pub run: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ClientStats {
+    /// Times the server disagreed with the prediction.
+    pub corrections: u64,
+    /// Size of the last disagreement, metres.
+    pub last_correction_m: f64,
+    pub rtt_ms: f64,
+    pub server_tick_ms: f64,
+    pub pending_inputs: usize,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub entities_seen: usize,
+}
+
+pub struct ClientCore {
+    pub session: Session,
+    dir: PathBuf,
+    pub name: String,
+    pub server_name: String,
+    pub player: u32,
+    pub entity: u32,
+    pub params: CharacterParams,
+    /// True once the world copy is open.
+    pub ready: bool,
+    pub world_name: String,
+    pub predicted: CharacterState,
+    /// Recent prediction errors still being blended away.
+    error: DVec3,
+    pending: VecDeque<Input>,
+    next_seq: u32,
+    acc: f64,
+    world: Option<SimWorld>,
+    events: Receiver<Event>,
+    world_dirty: bool,
+    snaps: VecDeque<(f64, State)>,
+    clock: Option<f64>,
+    pub hud: Option<String>,
+    /// (from, text), newest last.
+    pub messages: Vec<(String, String)>,
+    pub stats: ClientStats,
+    out: Vec<ClientMsg>,
+    look: (f64, f64),
+}
+
+impl ClientCore {
+    /// A client keeping its world copy in `dir`.
+    pub fn new(dir: &Path, name: &str) -> Self {
+        let mut session = Session::new(SessionConfig {
+            projects_root: dir.parent().map(Path::to_path_buf),
+        });
+        let (tx, events) = crossbeam_channel::unbounded();
+        session.subscribe(tx);
+        Self {
+            session,
+            dir: dir.to_path_buf(),
+            name: name.into(),
+            server_name: String::new(),
+            player: 0,
+            entity: 0,
+            params: CharacterParams::default(),
+            ready: false,
+            world_name: String::new(),
+            predicted: CharacterState::default(),
+            error: DVec3::ZERO,
+            pending: VecDeque::new(),
+            next_seq: 1,
+            acc: 0.0,
+            world: None,
+            events,
+            world_dirty: false,
+            snaps: VecDeque::new(),
+            clock: None,
+            hud: None,
+            messages: Vec::new(),
+            stats: ClientStats::default(),
+            out: Vec::new(),
+            look: (0.0, 0.0),
+        }
+    }
+
+    pub fn hello(&mut self, key: &str) {
+        self.out.push(ClientMsg::Hello {
+            version: VERSION,
+            name: self.name.clone(),
+            key: key.into(),
+        });
+    }
+
+    /// Messages to send, oldest first.
+    pub fn take_out(&mut self) -> Vec<ClientMsg> {
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn act(&mut self, a: Action) {
+        self.out.push(ClientMsg::Action(a));
+    }
+
+    pub fn chat(&mut self, text: &str) {
+        self.out.push(ClientMsg::Chat { text: text.into() });
+    }
+
+    pub fn ping(&mut self, now: f64) {
+        self.out.push(ClientMsg::Ping { t: now });
+    }
+
+    /// Handle one message from the server. `now` is the client's clock,
+    /// seconds.
+    pub fn receive(&mut self, m: ServerMsg, blob: Vec<u8>, now: f64) -> Result<(), String> {
+        match m {
+            ServerMsg::Welcome {
+                player,
+                entity,
+                params,
+                server_name,
+                ..
+            } => {
+                self.player = player;
+                self.entity = entity;
+                self.params = params;
+                self.server_name = server_name;
+            }
+            ServerMsg::Refused { reason } => return Err(format!("the server refused: {reason}")),
+            ServerMsg::Snapshot { world, files, .. } => {
+                self.session.close();
+                files::write_copy(&self.dir, &self.server_name, &files, &blob)?;
+                self.session.project_open(&self.dir.to_string_lossy()).map_err(|e| e.to_string())?;
+                self.session.world_open(&world).map_err(|e| e.to_string())?;
+                self.session.set_replica(Some(self.server_name.clone()));
+                self.world = Some(self.session.sim_world().map_err(|e| e.to_string())?);
+                self.world_name = world;
+                self.ready = true;
+            }
+            ServerMsg::Model { hash } => {
+                self.session.store_model_blob(&hash, &blob).map_err(|e| e.to_string())?;
+            }
+            ServerMsg::Entries { entries } => {
+                if let Err(e) = self.session.apply_remote(&entries) {
+                    self.out.push(ClientMsg::Resync);
+                    return Err(format!("world update failed ({}); asking for a fresh copy", e.message));
+                }
+            }
+            ServerMsg::LevelEntities => {
+                self.session.entities_receive(&blob).map_err(|e| e.to_string())?;
+            }
+            ServerMsg::State(s) => self.on_state(s, now),
+            ServerMsg::Message { text, from } => {
+                self.messages.push((from, text));
+                if self.messages.len() > 100 {
+                    self.messages.drain(..20);
+                }
+            }
+            ServerMsg::Pong { t, server_tick_ms } => {
+                self.stats.rtt_ms = (now - t) * 1000.0;
+                self.stats.server_tick_ms = server_tick_ms;
+            }
+        }
+        Ok(())
+    }
+
+    fn refresh_world(&mut self) {
+        for e in self.events.try_iter() {
+            if matches!(e, Event::WorldChanged { .. } | Event::WorldOpened { .. }) {
+                self.world_dirty = true;
+            }
+        }
+        if self.world_dirty && self.ready {
+            self.world_dirty = false;
+            self.world = self.session.sim_world().ok();
+        }
+    }
+
+    fn on_state(&mut self, s: State, now: f64) {
+        self.refresh_world();
+        self.hud = s.hud.clone();
+        self.stats.entities_seen = s.entities.len();
+        // Server clock: tick time minus arrival, smoothed.
+        let est = s.tick as f64 * DT - now;
+        self.clock = Some(match self.clock {
+            None => est,
+            Some(c) if est > c => c + (est - c) * 0.2,
+            Some(c) => c + (est - c) * 0.05,
+        });
+        while self.pending.front().is_some_and(|i| i.seq <= s.ack) {
+            self.pending.pop_front();
+        }
+        if let (Some(you), Some(w)) = (s.you, self.world.as_mut()) {
+            let mut st = you;
+            for i in &self.pending {
+                st = controller::step(w, &self.params, &st, i);
+            }
+            let diff = self.predicted.pos() - st.pos();
+            let d = diff.length();
+            if d > 1e-6 && self.next_seq > 1 {
+                self.stats.corrections += 1;
+                self.stats.last_correction_m = d;
+                self.error = if d < SNAP_ERROR { self.error + diff } else { DVec3::ZERO };
+            }
+            self.predicted = st;
+        }
+        self.stats.pending_inputs = self.pending.len();
+        self.snaps.push_back((now, s));
+        while self.snaps.len() > 32 {
+            self.snaps.pop_front();
+        }
+    }
+
+    /// Advance the client clock by `dt`: one input per tick (30 a second)
+    /// is sent and predicted.
+    pub fn update(&mut self, dt: f64, c: Controls) {
+        self.refresh_world();
+        self.look = (c.yaw_deg, c.pitch_deg);
+        self.error *= (-dt * 12.0).exp();
+        if !self.ready {
+            return;
+        }
+        self.acc = (self.acc + dt).min(0.25);
+        let mut jump = c.jump;
+        while self.acc >= DT {
+            self.acc -= DT;
+            let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run);
+            jump = false;
+            self.next_seq += 1;
+            if let Some(w) = self.world.as_mut() {
+                self.predicted = controller::step(w, &self.params, &self.predicted, &input);
+            }
+            self.pending.push_back(input);
+            while self.pending.len() > 90 {
+                self.pending.pop_front();
+            }
+            self.out.push(ClientMsg::Input(input));
+        }
+    }
+
+    /// Where the player's feet are drawn (prediction plus blended error).
+    pub fn feet(&self) -> DVec3 {
+        self.predicted.pos() + self.error
+    }
+
+    pub fn eye(&self) -> DVec3 {
+        self.feet() + DVec3::Y * self.params.eye_height
+    }
+
+    /// Everyone else, interpolated at `now - INTERP_DELAY` on the server's
+    /// clock. Own player excluded.
+    pub fn view(&self, now: f64) -> Vec<EntityView> {
+        let Some(clock) = self.clock else {
+            return Vec::new();
+        };
+        let t = now + clock - INTERP_DELAY;
+        let n = self.snaps.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let tick_t = |s: &State| s.tick as f64 * DT;
+        // The pair around t, or the newest one.
+        let mut pair = None;
+        for i in (1..n).rev() {
+            let (a, b) = (&self.snaps[i - 1].1, &self.snaps[i].1);
+            if tick_t(a) <= t && t <= tick_t(b) {
+                pair = Some((a, b));
+                break;
+            }
+        }
+        let own = self.entity;
+        match pair {
+            None => {
+                let newest = &self.snaps[n - 1].1;
+                let oldest = &self.snaps[0].1;
+                let s = if t < tick_t(oldest) { oldest } else { newest };
+                s.entities.iter().filter(|e| e.id != own).cloned().collect()
+            }
+            Some((a, b)) => {
+                let span = tick_t(b) - tick_t(a);
+                let f = if span > 0.0 { (t - tick_t(a)) / span } else { 1.0 };
+                b.entities
+                    .iter()
+                    .filter(|e| e.id != own)
+                    .map(|eb| match a.entities.iter().find(|x| x.id == eb.id) {
+                        Some(ea) => {
+                            let mut v = eb.clone();
+                            for k in 0..3 {
+                                v.pos[k] = ea.pos[k] + (eb.pos[k] - ea.pos[k]) * f;
+                            }
+                            let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
+                            v.yaw = ea.yaw + dy * f;
+                            v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
+                            v
+                        }
+                        None => eb.clone(),
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// The last direction the player looked (degrees).
+    pub fn look(&self) -> (f64, f64) {
+        self.look
+    }
+}
+
+/// A client connected over TCP.
+pub struct GameClient {
+    pub core: ClientCore,
+    stream: TcpStream,
+    rx: Receiver<(ServerMsg, Vec<u8>, usize)>,
+    lost: Arc<AtomicBool>,
+    bytes_in: Arc<AtomicU64>,
+    pub addr: String,
+}
+
+impl GameClient {
+    /// Connect and say hello; the world arrives with the first messages
+    /// (call [`GameClient::poll`] until `core.ready`).
+    pub fn connect(addr: &str, name: &str, key: &str, dir: &Path) -> Result<Self, String> {
+        let sa = addr
+            .to_socket_addrs()
+            .map_err(|e| format!("{addr}: {e}"))?
+            .next()
+            .ok_or_else(|| format!("{addr}: no address"))?;
+        let stream = TcpStream::connect_timeout(&sa, Duration::from_secs(5)).map_err(|e| format!("cannot reach {addr}: {e}"))?;
+        stream.set_nodelay(true).ok();
+        let mut core = ClientCore::new(dir, name);
+        core.hello(key);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let lost = Arc::new(AtomicBool::new(false));
+        let bytes_in = Arc::new(AtomicU64::new(0));
+        {
+            let read = stream.try_clone().map_err(|e| e.to_string())?;
+            let (lost, bytes_in) = (lost.clone(), bytes_in.clone());
+            std::thread::Builder::new()
+                .name("game-client-read".into())
+                .spawn(move || {
+                    let mut r = BufReader::new(read);
+                    loop {
+                        match wire::read::<ServerMsg>(&mut r) {
+                            Ok((m, b, n)) => {
+                                bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                                if tx.send((m, b, n)).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(_) => {
+                                lost.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        let mut c = Self {
+            core,
+            stream,
+            rx,
+            lost,
+            bytes_in,
+            addr: addr.into(),
+        };
+        c.flush()?;
+        Ok(c)
+    }
+
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Handle what arrived, then send what the core queued. Errors are
+    /// for the log; a refusal or a lost connection also sets `lost`.
+    pub fn poll(&mut self, now: f64) -> Vec<String> {
+        let mut errors = Vec::new();
+        for (m, b, _) in self.rx.try_iter().collect::<Vec<_>>() {
+            let refused = matches!(m, ServerMsg::Refused { .. });
+            if let Err(e) = self.core.receive(m, b, now) {
+                errors.push(e);
+                if refused {
+                    self.lost.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        self.core.stats.bytes_in = self.bytes_in.load(Ordering::Relaxed);
+        if let Err(e) = self.flush() {
+            errors.push(e);
+        }
+        errors
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        for m in self.core.take_out() {
+            match wire::write(&mut self.stream, &m, &[]) {
+                Ok(n) => self.core.stats.bytes_out += n as u64,
+                Err(e) => {
+                    self.lost.store(true, Ordering::Relaxed);
+                    return Err(format!("lost the connection: {e}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn close(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+impl Drop for GameClient {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

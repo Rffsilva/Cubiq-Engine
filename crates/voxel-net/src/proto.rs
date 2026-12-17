@@ -1,0 +1,134 @@
+//! Messages between game clients and the server.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use voxel_api::ops::Record;
+use voxel_project::journal::Entry;
+use voxel_sim::{CharacterParams, CharacterState, Input};
+
+/// Client to server.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "msg", rename_all = "snake_case")]
+pub enum ClientMsg {
+    Hello {
+        version: u32,
+        name: String,
+        key: String,
+    },
+    /// This tick's controls (one per client tick, 30 per second).
+    Input(Input),
+    /// Dig or build; the server checks reach and applies it as an edit.
+    Action(Action),
+    Chat {
+        text: String,
+    },
+    /// Measuring round-trip time: the server answers with `Pong`.
+    Ping {
+        t: f64,
+    },
+    /// The client's world copy went wrong: send a fresh snapshot.
+    Resync,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Action {
+    /// Remove a ball of voxels.
+    Dig { at: [f64; 3], radius: f64 },
+    /// Add a ball of voxels of a material (name or id).
+    Build { at: [f64; 3], radius: f64, material: String },
+}
+
+/// Server to client.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "msg", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Welcome {
+        player: u32,
+        entity: u32,
+        tick: u64,
+        tick_hz: u32,
+        params: CharacterParams,
+        server_name: String,
+    },
+    Refused {
+        reason: String,
+    },
+    /// Project files follow in the blob, in order.
+    Snapshot {
+        world: String,
+        files: Vec<(String, u64)>,
+        seq: u64,
+    },
+    /// A model blob the next entries need.
+    Model {
+        hash: String,
+    },
+    /// New journal entries (world edits).
+    Entries {
+        entries: Vec<Entry<Record>>,
+    },
+    /// The world's level entities file follows in the blob.
+    LevelEntities,
+    /// The state of the game around the player after `tick`.
+    State(State),
+    /// Something to show: chat, joins, script messages.
+    Message {
+        text: String,
+        from: String,
+    },
+    Pong {
+        t: f64,
+        server_tick_ms: f64,
+    },
+}
+
+/// One entity as a client sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EntityView {
+    pub id: u32,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub pos: [f64; 3],
+    pub yaw: f64,
+    #[serde(default)]
+    pub pitch: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+    /// The player controlling it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct State {
+    pub tick: u64,
+    /// The newest input of this client the server has applied.
+    pub ack: u32,
+    /// This client's character after that input.
+    pub you: Option<CharacterState>,
+    /// Entities near the player (all of them within the area radius).
+    pub entities: Vec<EntityView>,
+    /// HUD text set by scripts for this player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hud: Option<String>,
+}
+
+impl EntityView {
+    pub fn of(e: &voxel_sim::Entity) -> Self {
+        Self {
+            id: e.id.0,
+            kind: e.kind.clone(),
+            name: e.name.clone(),
+            pos: e.pos,
+            yaw: e.yaw,
+            pitch: e.pitch,
+            model: e.model.clone(),
+            size: e.size,
+            player: e.player.map(|p| p.0),
+        }
+    }
+}

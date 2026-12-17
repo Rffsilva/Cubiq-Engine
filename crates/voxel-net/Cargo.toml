@@ -1,0 +1,21 @@
+[package]
+name = "voxel-net"
+description = "Game client and server: one authoritative server, predicting clients"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-api.workspace = true
+voxel-sim.workspace = true
+voxel-project.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+crossbeam-channel.workspace = true
+log.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true

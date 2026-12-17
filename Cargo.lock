@@ -3988,6 +3988,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-net"
+version = "0.0.1"
+dependencies = [
+ "crossbeam-channel",
+ "getrandom",
+ "glam",
+ "log",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "voxel-api",
+ "voxel-project",
+ "voxel-sim",
+]
+
+[[package]]
 name = "voxel-project"
 version = "0.0.1"
 dependencies = [
