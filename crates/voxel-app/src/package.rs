@@ -139,7 +139,8 @@ pub fn run(a: &PackageArgs) -> i32 {
     println!("    Developer account. Until then, players open it anyway like this:");
     println!("      right-click (or Control-click) the app > Open > Open, or");
     println!("      System Settings > Privacy & Security > scroll down > Open Anyway.");
-    println!("  - The app is for Macs with Apple silicon or Intel matching this build, macOS 13 or later.");
+    println!("  - The app runs on macOS 13 or later, on Macs with the same kind of processor");
+    println!("    (Apple silicon or Intel) as the Mac that packaged it.");
     0
 }
 
@@ -259,7 +260,12 @@ pub fn excluded_from_package(rel: &Path) -> bool {
 pub fn copy_tree(src: &Path, dst: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Result<u64> {
     let mut n = 0;
     std::fs::create_dir_all(dst)?;
-    for rel in walk(src, skip)? {
+    let (files, dirs) = walk(src, skip)?;
+    // Empty folders too (a project's `prefabs/` may be empty).
+    for rel in dirs {
+        std::fs::create_dir_all(dst.join(rel))?;
+    }
+    for rel in files {
         let to = dst.join(&rel);
         if let Some(p) = to.parent() {
             std::fs::create_dir_all(p)?;
@@ -270,9 +276,11 @@ pub fn copy_tree(src: &Path, dst: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Re
     Ok(n)
 }
 
-/// Files under `root` (relative paths, sorted), without skipped ones.
-fn walk(root: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Result<Vec<PathBuf>> {
+/// Files and folders under `root` (relative paths, sorted), without
+/// skipped ones.
+fn walk(root: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut out = Vec::new();
+    let mut dirs = Vec::new();
     let mut stack = vec![PathBuf::new()];
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(root.join(&dir))? {
@@ -284,6 +292,7 @@ fn walk(root: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Result<Vec<PathBuf>> {
             // Follows symlinks: the bundle gets real files.
             let meta = std::fs::metadata(e.path())?;
             if meta.is_dir() {
+                dirs.push(rel.clone());
                 stack.push(rel);
             } else if meta.is_file() {
                 out.push(rel);
@@ -291,13 +300,14 @@ fn walk(root: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Result<Vec<PathBuf>> {
         }
     }
     out.sort();
-    Ok(out)
+    dirs.sort();
+    Ok((out, dirs))
 }
 
 /// A fingerprint of the files under `root` (paths and contents).
 pub fn hash_tree(root: &Path, skip: &dyn Fn(&Path) -> bool) -> io::Result<String> {
     let mut h = blake3::Hasher::new();
-    for rel in walk(root, skip)? {
+    for rel in walk(root, skip)?.0 {
         let name = rel.to_string_lossy().replace('\\', "/");
         h.update(&(name.len() as u64).to_le_bytes());
         h.update(name.as_bytes());
@@ -564,12 +574,14 @@ mod tests {
         write(&src.join("scripts/a.luau"), "print(1)");
         write(&src.join(".voxel/play/state"), "big");
         write(&src.join("CLAUDE.md"), "agent notes");
+        std::fs::create_dir_all(src.join("prefabs")).unwrap();
         let dst = d.path().join("dst");
         let n = copy_tree(&src, &dst, &excluded_from_package).unwrap();
         assert_eq!(n, 2);
         assert!(dst.join("scripts/a.luau").is_file());
         assert!(!dst.join(".voxel").exists());
         assert!(!dst.join("CLAUDE.md").exists());
+        assert!(dst.join("prefabs").is_dir());
         let h1 = hash_tree(&src, &excluded_from_package).unwrap();
         assert_eq!(h1, hash_tree(&dst, &|_| false).unwrap());
         write(&src.join("scripts/a.luau"), "print(2)");
