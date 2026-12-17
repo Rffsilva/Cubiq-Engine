@@ -166,16 +166,18 @@ impl GpuTimers {
                         let bytes = slot.names.len() as u64 * 16;
                         if let Ok(view) = slot.buffer.get_mapped_range(0..bytes) {
                             let ticks: &[u64] = bytemuck::cast_slice(&view);
+                            // A pass whose end is before its start (seen on Apple
+                            // GPUs for render passes) is dropped, not wrapped.
                             self.latest = slot
                                 .names
                                 .iter()
                                 .enumerate()
-                                .map(|(i, &name)| {
-                                    let dt = ticks[i * 2 + 1].wrapping_sub(ticks[i * 2]);
-                                    PassTiming {
+                                .filter_map(|(i, &name)| {
+                                    let (a, b) = (ticks[i * 2], ticks[i * 2 + 1]);
+                                    (b >= a).then(|| PassTiming {
                                         name,
-                                        ms: dt as f64 * self.period_ns / 1e6,
-                                    }
+                                        ms: (b - a) as f64 * self.period_ns / 1e6,
+                                    })
                                 })
                                 .collect();
                             changed = true;
