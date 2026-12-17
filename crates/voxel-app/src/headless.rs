@@ -534,3 +534,112 @@ pub fn finish(results: &mut BenchResults, out: &Path) -> i32 {
         }
     }
 }
+
+/// One `profile` variant: a name and how it changes the default toggles.
+type Variant = (&'static str, fn(&mut Toggles));
+/// Per variant: name, per-pass GPU samples, mean primary steps per pixel.
+type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64);
+
+const PROFILE_VARIANTS: [Variant; 5] = [
+    ("default", |_| {}),
+    ("no-ao", |t| t.ao = false),
+    ("no-beam", |t| t.beam = false),
+    ("no-shadows", |t| t.shadows = false),
+    ("no-crossfade", |t| t.crossfade = false),
+];
+
+/// Headless GPU profile: per scene, several fixed views, every variant;
+/// prints the median per-pass GPU time and primary steps per pixel. Quick
+/// (no window, no vsync), so it can run while the machine is otherwise idle.
+pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32, views: u32) -> i32 {
+    let ctx = match context() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("profile: {e}");
+            return 2;
+        }
+    };
+    let adapter = ctx.summary();
+    println!(
+        "profile on {} ({}), preset {:?}, internal {}x{}, {} views x {} frames",
+        adapter.name, adapter.backend, common.preset, size.0, size.1, views, frames
+    );
+    let settings = common.settings();
+    let workers = common.workers(&settings);
+    let first = scenes.first().copied().unwrap_or(common.scene);
+    let mut eng = Engine::new(ctx, settings, first, common.pool_scale, FORMAT, size, workers);
+    eng.renderer.fixed_scale = Some(1.0);
+    let target = eng.renderer.offscreen_target(size);
+    let view = target.create_view(&Default::default());
+    let mut ok = true;
+    for (si, &scene) in scenes.iter().enumerate() {
+        if si > 0 {
+            eng.set_scene(scene);
+        }
+        let spawn = eng.camera.pos;
+        let mut rows: Vec<ProfileRow> = Vec::new();
+        let mut names: Vec<&'static str> = Vec::new();
+        for (name, apply) in PROFILE_VARIANTS {
+            let mut per_pass: Vec<(&'static str, Vec<f64>)> = Vec::new();
+            let mut steps_total = 0.0;
+            for v in 0..views.max(1) {
+                eng.camera.pos = spawn;
+                eng.camera.yaw = std::f32::consts::TAU * v as f32 / views.max(1) as f32;
+                eng.camera.pitch = if v % 2 == 0 { -0.14 } else { 0.05 };
+                if eng.settle(300.0).is_none() {
+                    ok = false;
+                }
+                let mut toggles = Toggles::default();
+                apply(&mut toggles);
+                eng.toggles = toggles;
+                eng.reset_history = true;
+                for f in 0..frames.max(4) {
+                    let input = eng.frame_input(f as f32 / 60.0, false);
+                    eng.renderer.render(&view, size, &input);
+                    if eng.renderer.wait() && f >= 2 {
+                        for p in eng.renderer.timers.latest() {
+                            if !names.contains(&p.name) {
+                                names.push(p.name);
+                            }
+                            match per_pass.iter_mut().find(|(n, _)| *n == p.name) {
+                                Some((_, v)) => v.push(p.ms),
+                                None => per_pass.push((p.name, vec![p.ms])),
+                            }
+                        }
+                    }
+                }
+                let steps: u64 = eng.renderer.read_steps().iter().map(|&s| (s & 0xffff) as u64).sum();
+                steps_total += steps as f64 / (size.0 as f64 * size.1 as f64);
+            }
+            rows.push((name, per_pass, steps_total / views.max(1) as f64));
+        }
+        eng.toggles = Toggles::default();
+        eng.camera.pos = spawn;
+        println!("\n== {scene} (median ms per pass) ==");
+        println!(
+            "{:<13} {} {:>8} {:>9}",
+            "variant",
+            names.iter().map(|n| format!("{n:>9}")).collect::<String>(),
+            "total",
+            "steps/px"
+        );
+        for (name, per_pass, steps) in &rows {
+            let med: Vec<f64> = names
+                .iter()
+                .map(|n| {
+                    let mut s = per_pass.iter().find(|(m, _)| m == n).map(|(_, v)| v.clone()).unwrap_or_default();
+                    s.sort_by(f64::total_cmp);
+                    s.get(s.len() / 2).copied().unwrap_or(0.0)
+                })
+                .collect();
+            println!(
+                "{:<13} {} {:>8.2} {:>9.1}",
+                name,
+                med.iter().map(|m| format!("{m:>9.2}")).collect::<String>(),
+                med.iter().sum::<f64>(),
+                steps
+            );
+        }
+    }
+    if ok { 0 } else { 1 }
+}

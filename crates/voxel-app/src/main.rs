@@ -54,7 +54,8 @@ pub struct Common {
     /// Run in a window instead of borderless fullscreen.
     #[arg(long, global = true)]
     pub windowed: bool,
-    /// Disable vsync (interactive viewer only; benchmarks keep the preset).
+    /// Disable vsync. In a benchmark this gives real GPU times (no clock-down
+    /// while waiting for the display); the results file records it.
     #[arg(long, global = true)]
     pub no_vsync: bool,
 }
@@ -93,6 +94,24 @@ enum Command {
         /// Camera position x,y,z in metres (default: the scene's spawn).
         #[arg(long, value_delimiter = ',')]
         at: Option<Vec<f64>>,
+    },
+    /// Headless per-pass GPU profile with features toggled off one by one.
+    /// No window; takes about a minute per scene.
+    Profile {
+        /// Scenes, comma separated (default: all four).
+        #[arg(long, value_delimiter = ',')]
+        scenes: Option<Vec<Scene>>,
+        /// Internal render size (the M1 target is 1280x800).
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 800)]
+        height: u32,
+        /// Frames per view and variant.
+        #[arg(long, default_value_t = 24)]
+        frames: u32,
+        /// Camera directions per scene, spread around the spawn.
+        #[arg(long, default_value_t = 4)]
+        views: u32,
     },
 }
 
@@ -164,6 +183,16 @@ fn main() {
             pitch,
             at,
         } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
+        Command::Profile {
+            scenes,
+            width,
+            height,
+            frames,
+            views,
+        } => {
+            let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
+            headless::profile(&cli.common, &scenes, (width, height), frames, views)
+        }
     };
     std::process::exit(code);
 }

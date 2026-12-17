@@ -49,7 +49,7 @@ pub struct Engine {
     pending_edit: Option<EditMode>,
     last_pos: WorldPos,
     pub velocity: Vec3,
-    reset_history: bool,
+    pub reset_history: bool,
     pub edits_applied: usize,
 }
 

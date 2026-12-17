@@ -83,7 +83,7 @@ struct App {
 impl App {
     fn new(common: Common, bench: Option<BenchArgs>) -> Self {
         let mut settings = Settings::preset(common.preset);
-        if common.no_vsync && bench.is_none() {
+        if common.no_vsync {
             settings.vsync = false;
         }
         Self {
