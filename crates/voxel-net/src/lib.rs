@@ -19,12 +19,13 @@
 pub mod client;
 pub mod core;
 pub mod files;
+pub mod players;
 pub mod proto;
 pub mod server;
 pub mod wire;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.

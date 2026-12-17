@@ -76,6 +76,8 @@ end)
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
 | `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
+| `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
+| `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
 
 ## Functions
 
@@ -153,6 +155,83 @@ game.on("join", function(p)
 end)
 game.on("ui_click", function(p, button, screen)
     if button == "resume" then game.ui_set(p, "paused", nil) end
+end)
+```
+
+### Dialogue
+Conversations are made in the editor's *Dialogue* tab or with
+`dialogue_save`, and saved as `assets/dialogue/<name>.toml`. A dialogue
+is a set of nodes (what someone says) joined by choices (what the player
+may answer). While a player is in one they see a box with the speaker,
+the text and the answers, and their character stands still.
+- `game.talk(player, name, start?)`: start dialogue `name` for a player,
+  at its start or at the node `start`. It replaces a conversation they
+  are already in. Fails when the dialogue does not exist or has problems
+  (`dialogue_check` lists them).
+- `game.end_talk(player)`: close the player's conversation. Returns
+  whether they were in one.
+- Choices do most of the work by themselves: `goto` leads to the next
+  node (or `"end"`), `set` writes the player's saved data (below), and
+  `if` offers a choice only while a saved value is set (or the player
+  holds that item); `if = "!key"` is the opposite. A node's text shows
+  saved values and item counts with `{key}`, and `{name}` is the
+  player's name.
+- `"choice"` runs after each answer and `"talk_end"` when the
+  conversation is over; use them for what a dialogue file cannot do
+  (give an item, open a door).
+
+```lua
+-- scripts/guard.luau, on a trigger around the guard
+local Guard = {}
+function Guard.enter(self, who)
+    if game.entity(who).is_player then game.talk(who, "guard") end
+end
+return Guard
+```
+```lua
+game.on("choice", function(p, dialogue, node, index)
+    if dialogue == "guard" and node == "bribe" and index == 1 then
+        if game.take(p, "coin", 5) then game.set_data(p, "gate_open", true) end
+    end
+end)
+game.on("talk_end", function(p, dialogue)
+    if dialogue == "guard" and game.data(p, "gate_open") then game.tell(p, "The gate opens.") end
+end)
+```
+
+### Player data and items
+What the game remembers about each player: named values (progress,
+choices they made) and items (an inventory of counts). Both are saved
+by player name in the server's game folder
+(`saves/players/<name>.json`), every 10 seconds and when the player
+leaves, and are back when a player with that name joins again, also
+after the server restarts. Entity props (`game.set_prop`) are not saved;
+use these for anything that must last.
+- `game.data(player, key)`: a saved value, or `nil` when it was never
+  set.
+- `game.set_data(player, key, value)`: save a number, text (at most 300
+  characters) or true/false; `nil` removes it. A player holds at most
+  256 values; keys are at most 64 characters.
+- `game.give(player, item, count?)`: give `count` (default 1) of an
+  item. Returns how many they have now. A player holds at most 64
+  different items.
+- `game.take(player, item, count?)`: take `count` (default 1). Returns
+  `false`, and takes nothing, when they have fewer.
+- `game.count(player, item)`: how many they have (0 when none).
+- `game.items(player)`: everything they hold, as `{item = count}`.
+- Dialogue choices read and write the same values (`set`, `if`), and
+  the player's client is told its items whenever they change.
+- Playing from the editor keeps this data between plays, like a real
+  game would; delete the `saves` folder of the play copy
+  (`.voxel/play/server/saves`) to start fresh. `play_start` (MCP) always
+  starts fresh.
+
+```lua
+game.on("join", function(p, name)
+    local visits = (game.data(p, "visits") or 0) + 1
+    game.set_data(p, "visits", visits)
+    if visits == 1 then game.give(p, "coin", 10) end
+    game.tell(p, "Visit " .. visits .. ", coins: " .. game.count(p, "coin"))
 end)
 ```
 

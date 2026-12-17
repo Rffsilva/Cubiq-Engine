@@ -145,6 +145,7 @@ impl Session {
         read_dir_files(&root, &root.join("assets").join("effects"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("cutscenes"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("ui"), &mut out, &mut total)?;
+        read_dir_files(&root, &root.join("assets").join("dialogue"), &mut out, &mut total)?;
         Ok((world, out))
     }
 
