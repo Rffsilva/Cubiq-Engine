@@ -355,7 +355,8 @@ impl VoxelServer {
                 + Self::note_router()
                 + Self::job_router()
                 + Self::play_router()
-                + Self::describe_router(),
+                + Self::describe_router()
+                + Self::record_router(),
         }
     }
 

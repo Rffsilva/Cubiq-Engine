@@ -170,6 +170,27 @@ pub struct PlayTestList {
     pub tests: Vec<String>,
 }
 
+/// A marker on each entity of the game (up to 32), except `skip`: the
+/// middle of a character or trigger, not its feet.
+pub(crate) fn entity_markers(st: &PlayState, skip: Option<u32>) -> Vec<Marker> {
+    st.entities
+        .iter()
+        .filter(|e| Some(e.id) != skip)
+        .take(32)
+        .map(|e| {
+            let label = e
+                .bot
+                .clone()
+                .unwrap_or_else(|| if e.name.is_empty() { e.kind.clone() } else { e.name.clone() });
+            let up = e.size.map(|s| s[1] / 2.0).unwrap_or(if e.bot.is_some() { 1.0 } else { 0.3 });
+            Marker {
+                at: [e.pos[0], e.pos[1] + up, e.pos[2]],
+                label,
+            }
+        })
+        .collect()
+}
+
 fn no_play() -> ApiError {
     ApiError::new(ErrorCode::FailedPrecondition, "no game is running").with_hint("call play_start first")
 }
@@ -181,7 +202,7 @@ fn sorted(mut r: Vec<ExpectResult>) -> Vec<ExpectResult> {
 
 impl VoxelServer {
     /// Run `f` on the play session off the async runtime.
-    async fn with_play<R: Send + 'static>(
+    pub(crate) async fn with_play<R: Send + 'static>(
         &self,
         ct: CancellationToken,
         f: impl FnOnce(&mut PlaySession, &Cancel) -> ApiResult<R> + Send + 'static,
@@ -370,24 +391,7 @@ impl VoxelServer {
                     let eye = p.eye(&bot)?;
                     let st = p.state();
                     let me = st.bots.iter().find(|b| b.name == bot).map(|b| b.entity);
-                    let markers: Vec<Marker> = st
-                        .entities
-                        .iter()
-                        .filter(|e| Some(e.id) != me)
-                        .take(32)
-                        .map(|e| {
-                            let label = e
-                                .bot
-                                .clone()
-                                .unwrap_or_else(|| if e.name.is_empty() { e.kind.clone() } else { e.name.clone() });
-                            // Mark the middle of a character or trigger, not its feet.
-                            let up = e.size.map(|s| s[1] / 2.0).unwrap_or(if e.bot.is_some() { 1.0 } else { 0.3 });
-                            Marker {
-                                at: [e.pos[0], e.pos[1] + up, e.pos[2]],
-                                label,
-                            }
-                        })
-                        .collect();
+                    let markers = entity_markers(&st, me);
                     Ok((p.world_ref()?, eye, markers, p.tick()))
                 })
                 .await?;

@@ -677,6 +677,17 @@ impl PlaySession {
 
     /// Run a step: bots follow their inputs for up to `spec.ticks` ticks.
     pub fn step(&mut self, spec: &StepSpec, cancel: &Cancel) -> ApiResult<StepReport> {
+        self.step_observed(spec, cancel, &mut |_, _| Ok(()))
+    }
+
+    /// [`Self::step`], calling `on_tick(self, ticks_run)` after every tick
+    /// (before `until` is checked), for recordings.
+    pub(crate) fn step_observed(
+        &mut self,
+        spec: &StepSpec,
+        cancel: &Cancel,
+        on_tick: &mut dyn FnMut(&Self, u64) -> ApiResult<()>,
+    ) -> ApiResult<StepReport> {
         let t0 = std::time::Instant::now();
         if spec.ticks == 0 || spec.ticks > MAX_STEP_TICKS {
             return Err(ApiError::invalid("ticks", format!("1 to {MAX_STEP_TICKS} (30 per second)")));
@@ -749,6 +760,7 @@ impl PlaySession {
             log.extend(self.collect_log());
             self.collect_messages();
             self.collect_sounds();
+            on_tick(self, ran)?;
             if let Some(u) = &spec.until
                 && let Some(why) = self.until_met(u, first_event, first_message, &plan)
             {
