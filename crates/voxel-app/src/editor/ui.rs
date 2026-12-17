@@ -30,6 +30,7 @@ pub enum BottomTab {
     Graphs,
     Effects,
     Paths,
+    Splines,
     Cutscenes,
     Screens,
     Log,
@@ -595,6 +596,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Graphs, "Graphs");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Effects, "Effects");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Paths, "AI paths");
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Splines, "Splines");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Cutscenes, "Cutscenes");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Screens, "Screens");
         let errors = st.log.iter().filter(|l| l.error).count();
@@ -616,6 +618,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             BottomTab::Graphs => super::graphs::ui(ui, st),
             BottomTab::Effects => super::effects::ui(ui, st),
             BottomTab::Paths => super::paths::ui(ui, st),
+            BottomTab::Splines => super::splines::ui(ui, st),
             BottomTab::Cutscenes => super::cutscenes::ui(ui, st),
             BottomTab::Screens => super::screens::ui(ui, st),
             BottomTab::Log => {

@@ -170,6 +170,38 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   Areas up to 128 m a side (raise up to 64 m); tile bigger areas. One
   undo step. Another `seed` gives another layout.
 
+## Roads, walls and rivers (splines)
+
+- The `spline` op lays something along a smooth curve through the points
+  you give, in one undo step: `{"op": "spline", "kind": "road", "points":
+  [[0, 0, 0], [20, 0, 5], [40, 0, 30]], "width": 6}`. The curve passes
+  through every point; three or four points make a gentle bend. With
+  `follow_ground` (the default) the y of each point is ignored and the
+  result sits on the ground.
+- Kinds: `road` (6 m, asphalt) and `path` (2 m, sand) level the ground
+  across the curve and smooth it along: bumps are cut through, dips are
+  filled with dirt (gaps deeper than 2 m are bridged with a slab), and a
+  shoulder each side blends back into the land. `wall` (0.5 m thick, 3 m
+  high, concrete) and `fence` (posts every `post_spacing` m with two
+  rails, 1.2 m high, bark) stand on the ground. `trench` (2 m wide, 1.5 m
+  `depth`) and `river` (5 m wide) carve a bed with sloped sides.
+- `material` is the surface, wall, rails, trench lining or water;
+  `edge_material` is a strip along a road's edges, a wall's top course,
+  a fence's posts or a river's bed. `closed: true` joins the last point
+  to the first (a ring wall, a race track).
+- Rivers are filled with the project material named `water`; there is no
+  built-in one, so make it first with `material_define` (a blue, smooth
+  material), or the bed stays dry. The water is still voxels: it looks
+  right running level or downhill, so route rivers along low ground.
+- `follow_ground: false` uses the points' own heights: bridges, ramps, a
+  wall with a level top.
+- Look before building with `spline_preview` (same fields under
+  `"spline"`, nothing changes): a top-down map plus the length, the
+  steepest slope (roads over about 15% get a warning), the deepest cut
+  and the area changed. Trees and buildings under the curve count as
+  ground, so clear the way or go round. One spline is at most 256 m long
+  and 64 points; chain several for more, sharing end points.
+
 ## Particles and effects
 
 - An effect is a short burst of small voxel particles (dust when digging,

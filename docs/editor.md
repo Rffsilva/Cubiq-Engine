@@ -171,6 +171,39 @@ Scripts show a screen with `game.ui(player, "hud")`, change values with
 game and clicking its buttons works. Agents use `screen_save` and
 `screen_preview`.
 
+## Splines: roads, walls, fences and rivers
+
+Long things that follow the land are laid along a smooth curve instead
+of built block by block. Open the *Splines* bottom tab, point the middle
+of the view at the ground where the road should start and press *Add
+point here*; move along the route and add more points (red posts mark
+them, the first is green). Yellow dots show the curve through them and
+blue dots its edges. *Undo last point* takes one back, *Clear* starts
+again.
+
+Pick a *Kind* and press *Build*:
+
+- **Road** and **Path** level the ground under them: bumps are cut
+  through, dips filled with dirt, and the edges blend back into the land.
+  *Edge strip* paints a kerb along both sides.
+- **Wall** is a solid band (set how thick and how high; *Top course* is
+  the material of its top), **Fence** is posts joined by two rails (set
+  how far apart the posts are). Both stand on the ground and leave it
+  alone.
+- **Trench** digs a ditch with sloped sides. **River** digs a wider bed
+  and fills it with the material named `water` if the project has one
+  (make a blue one in the *Look* tab); without it the bed stays dry.
+
+*follow the ground* keeps the result on the land; turn it off and the
+curve runs between the heights of the points you picked, for bridges and
+ramps. *loop* joins the last point back to the first (a wall round a
+yard). One Build is one undo step (`Ctrl+Z`), and the points stay, so you
+can change a setting and build again. One spline is up to 256 m long;
+build longer routes in parts.
+
+Agents use the `spline` op of the `edit` tool, and `spline_preview` to
+see a map, the length and the steepest slope before building.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).
@@ -226,6 +259,7 @@ step of multiplayer: the same change log will later carry the game itself.
 - **Scripts**: game scripts (see below).
 - **Animation**: rigs and their clips (see below).
 - **Screens**: HUDs and menus (see above).
+- **Splines**: roads, walls, fences and rivers along a curve (see above).
 - **Log**: what happened, errors in red.
 
 ## Model workshop: building props and objects

@@ -962,6 +962,7 @@ impl Session {
                 EditOp::Texture(t) => self.texture_bake(&field, t).inspect(|v| pushed += v.len()),
                 EditOp::Scatter(t) => self.scatter_bake(&field, t).inspect(|v| pushed += v.len()),
                 EditOp::Graph(g) => self.graph_bake(&field, g).inspect(|v| pushed += v.len()),
+                EditOp::Spline(sp) => self.spline_bake(&field, sp).inspect(|v| pushed += v.len()),
                 _ => op.resolve(&field, &self.models, &self.materials).and_then(|o| {
                     if has_brush {
                         self.world_source()?.2.push(o.to_edit(&self.models)?);

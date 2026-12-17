@@ -23,6 +23,7 @@ pub mod screens;
 mod scripts;
 mod share;
 mod sound;
+mod splines;
 mod tools;
 mod ui;
 pub mod view;
@@ -284,6 +285,8 @@ pub enum Action {
     NavPick(paths::NavPoint),
     /// Find the path between the Paths tab's start and goal.
     NavFind,
+    /// Add a Splines tab point where the camera looks.
+    SplinePick,
     CutscenesRefresh,
     CutsceneOpen(String),
     /// A new cutscene from the camera.
@@ -355,6 +358,7 @@ pub struct EditorState {
     pub graphs: graphs::GraphsUi,
     pub effects: effects::EffectsUi,
     pub paths: paths::PathsUi,
+    pub splines: splines::SplinesUi,
     pub cutscenes: cutscenes::CutscenesUi,
     /// Bars and captions over the viewport while a cutscene plays.
     pub cutscene_view: Option<cutscenes::Overlay>,
@@ -490,6 +494,7 @@ impl EditorApp {
             graphs: Default::default(),
             effects: Default::default(),
             paths: Default::default(),
+            splines: Default::default(),
             cutscenes: Default::default(),
             cutscene_view: None,
             screens: Default::default(),
@@ -1018,6 +1023,22 @@ impl EditorApp {
                     self.st.effects.open = None;
                     self.st.actions.push(Action::EffectsRefresh);
                     r.map(|_| format!("deleted effect {name}"))
+                }
+                Action::SplinePick => {
+                    let Some(g) = &self.gfx else { continue };
+                    let cam = &g.eng.camera;
+                    let eye = cam.pos.to_metres();
+                    let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+                    let dir = look.as_dvec3().to_array();
+                    let hit = self
+                        .handle
+                        .call(move |s| s.raycast(eye.to_array(), dir, 600.0, &voxel_api::Cancel::new(None)));
+                    match hit {
+                        Ok(Some(h)) => self.st.splines.add(h.point),
+                        Ok(None) => self.st.splines.status = "Nothing there: point the middle of the view at the ground.".into(),
+                        Err(e) => self.st.splines.status = e.to_string(),
+                    }
+                    continue;
                 }
                 Action::NavPick(which) => {
                     let Some(g) = &self.gfx else { continue };
@@ -1566,7 +1587,8 @@ impl EditorApp {
                 .add(effects::PREVIEW, eye + look.as_dvec3() * 6.0, None, Some("dirt".into()), now);
             self.fx.preview_started = Some(now);
         }
-        let dots = self.st.paths.dots();
+        let mut dots = self.st.paths.dots();
+        dots.extend(self.st.splines.dots());
         if self.fx.emitters.list.is_empty() && dots.is_empty() {
             return Vec::new();
         }

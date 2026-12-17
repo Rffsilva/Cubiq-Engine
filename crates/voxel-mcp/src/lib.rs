@@ -25,6 +25,7 @@ mod rig_tools;
 mod screen_tools;
 mod script_tools;
 mod sound_tools;
+mod spline_tools;
 mod test_tools;
 mod tools;
 mod workshop_tools;
