@@ -4,6 +4,7 @@
 
 use glam::DVec3;
 use voxel_api::query::RayHit;
+use voxel_api::sculpt::{SculptBrush, SculptStroke};
 use voxel_api::{EditOp, MaterialRef, ShapeSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,8 @@ pub enum Tool {
     Select,
     /// Sphere brush.
     Brush,
+    /// Terrain brushes along a dragged stroke.
+    Sculpt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +50,11 @@ pub struct ToolState {
     pub selection: Option<(DVec3, DVec3)>,
     /// Right mouse held: mouse motion turns the camera.
     pub looking: bool,
+    pub sculpt_brush: SculptBrush,
+    pub sculpt_radius: f64,
+    pub sculpt_strength: f64,
+    /// Points of the stroke being dragged.
+    pub stroke: Vec<DVec3>,
 }
 
 impl Default for ToolState {
@@ -62,6 +70,10 @@ impl Default for ToolState {
             corner: None,
             selection: None,
             looking: false,
+            sculpt_brush: SculptBrush::Raise,
+            sculpt_radius: 2.0,
+            sculpt_strength: 0.3,
+            stroke: Vec::new(),
         }
     }
 }
@@ -94,6 +106,41 @@ impl ToolState {
             BrushMode::Paint => EditOp::Paint { shape, material: m },
         };
         (op, label)
+    }
+
+    /// Add a point to the stroke being dragged, spaced a third of the
+    /// radius apart so long drags stay small.
+    pub fn stroke_point(&mut self, p: DVec3) {
+        let far = self.stroke.last().is_none_or(|l| (*l - p).length() >= self.sculpt_radius / 3.0);
+        if far && self.stroke.len() < 256 {
+            self.stroke.push(p);
+        }
+    }
+
+    /// The op for the finished stroke (one undo step).
+    pub fn take_stroke(&mut self) -> Option<(EditOp, String)> {
+        if self.stroke.is_empty() {
+            return None;
+        }
+        let path: Vec<[f64; 3]> = self.stroke.drain(..).map(|p| p.to_array()).collect();
+        let label = format!(
+            "sculpt {:?} r={:.1} m, {} points",
+            self.sculpt_brush,
+            self.sculpt_radius,
+            path.len()
+        )
+        .to_lowercase();
+        Some((
+            EditOp::Sculpt(SculptStroke {
+                brush: self.sculpt_brush,
+                path,
+                radius: self.sculpt_radius,
+                strength: self.sculpt_strength,
+                target_height: None,
+                material: None,
+            }),
+            label,
+        ))
     }
 
     /// Select: first click sets a corner, second click closes the box.

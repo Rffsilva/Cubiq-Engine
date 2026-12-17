@@ -748,11 +748,40 @@ impl Session {
             .with_field("ops")
             .with_hint("split the work into several batches"));
         }
-        let stored = ops
-            .iter()
-            .enumerate()
-            .map(|(i, op)| op.resolve(&format!("ops[{i}]"), &self.models))
-            .collect::<ApiResult<Vec<_>>>()?;
+        // Ops apply in order and each sees the ones before it: brushes read
+        // the world, so they are baked into stamps here (see sculpt.rs),
+        // and baked parts are pushed into the live edit list as they go.
+        // On any failure the list is rebuilt from the journal.
+        let mut stored = Vec::with_capacity(ops.len());
+        let mut pushed = 0usize;
+        let mut err = None;
+        for (i, op) in ops.iter().enumerate() {
+            let field = format!("ops[{i}]");
+            let r = match op {
+                EditOp::Sculpt(s) => self.sculpt_bake(&field, s).inspect(|v| pushed += v.len()),
+                _ => op.resolve(&field, &self.models).map(|o| vec![o]),
+            };
+            match r {
+                Ok(v) => stored.extend(v),
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            }
+        }
+        if pushed > 0 {
+            // Back to the journal's state; the batch is pushed again below.
+            self.sync_edits()?;
+        }
+        if let Some(e) = err {
+            return Err(e);
+        }
+        if stored.is_empty() {
+            return Err(
+                ApiError::precondition("the batch changes nothing (the brush found no ground to shape)")
+                    .with_hint("aim the stroke path at the ground surface"),
+            );
+        }
         let w = self.writable_world()?;
         if w.history.active_op_count() + stored.len() > MAX_EDITS_PER_WORLD {
             return Err(ApiError::new(

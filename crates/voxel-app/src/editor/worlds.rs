@@ -64,7 +64,14 @@ impl WorldsState {
 }
 
 /// A slider bound to one number inside the JSON settings.
-fn json_slider(ui: &mut egui::Ui, v: &mut serde_json::Value, path: &[&str], range: std::ops::RangeInclusive<f64>, label: &str, log: bool) -> bool {
+fn json_slider(
+    ui: &mut egui::Ui,
+    v: &mut serde_json::Value,
+    path: &[&str],
+    range: std::ops::RangeInclusive<f64>,
+    label: &str,
+    log: bool,
+) -> bool {
     let mut cur = v;
     for p in path {
         let next = match p.parse::<usize>() {
@@ -107,11 +114,14 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.separator();
     ui.heading("New world");
     let before = w.generator.clone();
-    egui::ComboBox::from_label("generator").selected_text(&w.generator).show_ui(ui, |ui| {
-        for g in &w.generators {
-            ui.selectable_value(&mut w.generator, g.id.clone(), &g.id).on_hover_text(&g.description);
-        }
-    });
+    egui::ComboBox::from_label("generator")
+        .selected_text(&w.generator)
+        .show_ui(ui, |ui| {
+            for g in &w.generators {
+                ui.selectable_value(&mut w.generator, g.id.clone(), &g.id)
+                    .on_hover_text(&g.description);
+            }
+        });
     if w.generator != before {
         w.reset_params();
         w.dirty = true;
@@ -120,7 +130,10 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
         ui.weak(&g.description);
     }
     let mut seed = w.seed as i64;
-    if ui.add(egui::DragValue::new(&mut seed).range(0..=u32::MAX as i64).prefix("seed ")).changed() {
+    if ui
+        .add(egui::DragValue::new(&mut seed).range(0..=u32::MAX as i64).prefix("seed "))
+        .changed()
+    {
         w.seed = seed as u32;
         w.dirty = true;
     }
@@ -133,8 +146,22 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
         if let Some(n) = v.get("layers").and_then(|l| l.as_array()).map(|a| a.len()) {
             for i in 0..n {
                 let is = i.to_string();
-                changed |= json_slider(ui, &mut v, &["layers", &is, "amplitude_m"], 0.0..=600.0, &format!("layer {} height m", i + 1), false);
-                changed |= json_slider(ui, &mut v, &["layers", &is, "wavelength_m"], 2.0..=6000.0, &format!("layer {} size m", i + 1), true);
+                changed |= json_slider(
+                    ui,
+                    &mut v,
+                    &["layers", &is, "amplitude_m"],
+                    0.0..=600.0,
+                    &format!("layer {} height m", i + 1),
+                    false,
+                );
+                changed |= json_slider(
+                    ui,
+                    &mut v,
+                    &["layers", &is, "wavelength_m"],
+                    2.0..=6000.0,
+                    &format!("layer {} size m", i + 1),
+                    true,
+                );
             }
         }
         changed |= json_slider(ui, &mut v, &["biome_size_m"], 100.0..=8000.0, "biome size m", true);
@@ -142,7 +169,14 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
         if let Some(n) = v.get("scatter").and_then(|l| l.as_array()).map(|a| a.len()) {
             for i in 0..n {
                 let is = i.to_string();
-                changed |= json_slider(ui, &mut v, &["scatter", &is, "per_hectare"], 0.0..=300.0, &format!("scatter {} per ha", i + 1), false);
+                changed |= json_slider(
+                    ui,
+                    &mut v,
+                    &["scatter", &is, "per_hectare"],
+                    0.0..=300.0,
+                    &format!("scatter {} per ha", i + 1),
+                    false,
+                );
             }
         }
         let text = serde_json::to_string_pretty(&v).unwrap_or_default();
@@ -155,7 +189,12 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
     }
     egui::CollapsingHeader::new("All settings (JSON)").show(ui, |ui| {
         if ui
-            .add(egui::TextEdit::multiline(&mut w.params).code_editor().desired_rows(12).desired_width(f32::INFINITY))
+            .add(
+                egui::TextEdit::multiline(&mut w.params)
+                    .code_editor()
+                    .desired_rows(12)
+                    .desired_width(f32::INFINITY),
+            )
             .changed()
         {
             w.error = None;

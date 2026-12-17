@@ -62,6 +62,10 @@ pub enum EditOp {
         from: MaterialRef,
         to: MaterialRef,
     },
+    /// Reshape the ground with a brush along a path: raise, lower,
+    /// flatten, smooth or erode. Example: {"op":"sculpt","brush":"raise",
+    /// "path":[[0,10,0],[8,10,4]],"radius":3,"strength":0.4}.
+    Sculpt(crate::sculpt::SculptStroke),
     /// Place a copy of a prefab (see prefab_list) with its own materials.
     Stamp {
         prefab: String,
@@ -204,6 +208,9 @@ impl EditOp {
     pub fn resolve(&self, field: &str, models: &ModelStore) -> ApiResult<StoredOp> {
         let sf = format!("{field}.shape");
         Ok(match self {
+            EditOp::Sculpt(_) => {
+                return Err(ApiError::internal("sculpt strokes are baked by the session, not resolved alone").with_field(field.to_string()));
+            }
             EditOp::Stamp {
                 prefab,
                 at,

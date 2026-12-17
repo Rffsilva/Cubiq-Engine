@@ -94,15 +94,24 @@ fn shortcuts(ctx: &egui::Context, eng: &mut Engine, st: &mut EditorState) {
         if i.key_pressed(Key::V) {
             st.tools.tool = Tool::Select;
         }
+        if i.key_pressed(Key::G) {
+            st.tools.tool = Tool::Sculpt;
+        }
         if i.key_pressed(Key::Escape) {
             st.tools.selection = None;
             st.tools.corner = None;
         }
+        let t = &mut st.tools;
+        let r = if t.tool == Tool::Sculpt {
+            &mut t.sculpt_radius
+        } else {
+            &mut t.brush_radius
+        };
         if i.key_pressed(Key::OpenBracket) {
-            st.tools.brush_radius = (st.tools.brush_radius / 1.25).max(0.1);
+            *r = (*r / 1.25).max(0.25);
         }
         if i.key_pressed(Key::CloseBracket) {
-            st.tools.brush_radius = (st.tools.brush_radius * 1.25).min(16.0);
+            *r = (*r * 1.25).min(16.0);
         }
         if (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
             && let Some((op, label)) = st.tools.selection_op(SelectionOp::Carve)
@@ -206,7 +215,8 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     ui.heading("Tools");
     ui.horizontal(|ui| {
         ui.selectable_value(&mut t.tool, Tool::Brush, "Brush (B)");
-        ui.selectable_value(&mut t.tool, Tool::Select, "Select box (V)");
+        ui.selectable_value(&mut t.tool, Tool::Select, "Select (V)");
+        ui.selectable_value(&mut t.tool, Tool::Sculpt, "Sculpt (G)");
     });
     ui.separator();
     ui.label("Material");
@@ -241,6 +251,28 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     .text("radius m  [ ]"),
             );
             ui.weak("Left click: apply. Each click is one undo step.");
+        }
+        Tool::Sculpt => {
+            use voxel_api::sculpt::SculptBrush as B;
+            ui.label("Sculpt");
+            ui.horizontal_wrapped(|ui| {
+                for (b, name, tip) in [
+                    (B::Raise, "Raise", "push the ground up"),
+                    (B::Lower, "Lower", "push the ground down"),
+                    (B::Flatten, "Flatten", "level to the height where the stroke starts"),
+                    (B::Smooth, "Smooth", "even out bumps and steps"),
+                    (B::Erode, "Erode", "wear down steep slopes"),
+                ] {
+                    ui.selectable_value(&mut t.sculpt_brush, b, name).on_hover_text(tip);
+                }
+            });
+            ui.add(
+                egui::Slider::new(&mut t.sculpt_radius, 0.25..=16.0)
+                    .logarithmic(true)
+                    .text("radius m  [ ]"),
+            );
+            ui.add(egui::Slider::new(&mut t.sculpt_strength, 0.0..=1.0).text("strength"));
+            ui.weak("Drag across the ground. One stroke is one undo step.");
         }
         Tool::Select => {
             ui.label("Select box");
@@ -465,6 +497,26 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 st.actions.push(Action::Edit(vec![op], label));
             }
             Tool::Select => st.tools.select_click(&hit, voxel_size(0)),
+            Tool::Sculpt => {
+                st.tools.stroke_point(DVec3::from_array(hit.point));
+                if let Some((op, label)) = st.tools.take_stroke() {
+                    st.actions.push(Action::Edit(vec![op], label));
+                }
+            }
+        }
+    }
+    // Sculpt strokes: collect points while dragging, send on release.
+    if st.tools.tool == Tool::Sculpt && !st.worlds_ui.previewing {
+        if resp.dragged_by(egui::PointerButton::Primary)
+            && let Some(hit) = &st.tools.hover
+        {
+            let p = DVec3::from_array(hit.point);
+            st.tools.stroke_point(p);
+        }
+        if resp.drag_stopped_by(egui::PointerButton::Primary)
+            && let Some((op, label)) = st.tools.take_stroke()
+        {
+            st.actions.push(Action::Edit(vec![op], label));
         }
     }
 
@@ -493,6 +545,23 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 };
                 for (a, b) in sphere_rings(c, r, 48) {
                     seg(a, b, Stroke::new(1.5, col));
+                }
+            }
+            Tool::Sculpt => {
+                let r = st.tools.sculpt_radius;
+                let c = DVec3::from_array(hit.point);
+                // A ring on the ground, plus the stroke so far.
+                let ring: Vec<DVec3> = (0..=48)
+                    .map(|i| {
+                        let a = i as f64 / 48.0 * std::f64::consts::TAU;
+                        c + DVec3::new(a.cos() * r, 0.0, a.sin() * r)
+                    })
+                    .collect();
+                for w in ring.windows(2) {
+                    seg(w[0], w[1], Stroke::new(1.5, Color32::from_rgb(120, 200, 255)));
+                }
+                for w in st.tools.stroke.windows(2) {
+                    seg(w[0], w[1], Stroke::new(3.0, Color32::from_rgb(120, 200, 255)));
                 }
             }
             Tool::Select => {

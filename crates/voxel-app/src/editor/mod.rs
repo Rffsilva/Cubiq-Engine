@@ -549,7 +549,9 @@ impl EditorApp {
     /// Point the viewport at the session's open world again (after opening
     /// or creating a world, or leaving a preview).
     fn show_session_world(&mut self, to_spawn: bool) {
-        let Ok((_, source, edits)) = self.handle.call(|s| s.world_source()) else { return };
+        let Ok((_, source, edits)) = self.handle.call(|s| s.world_source()) else {
+            return;
+        };
         self.source = source.clone();
         self.edits = edits.clone();
         if let Ok(w) = self.handle.call(|s| s.world_info("")) {
@@ -566,7 +568,8 @@ impl EditorApp {
             if to_spawn {
                 g.eng.camera.pos = WorldPos::from_metres(DVec3::from_array(self.st.world.spawn_point) + DVec3::Y * 4.0);
             }
-            g.window.set_title(&format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name));
+            g.window
+                .set_title(&format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name));
         }
     }
 
