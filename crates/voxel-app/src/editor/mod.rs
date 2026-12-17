@@ -18,6 +18,7 @@ mod library;
 mod live;
 mod look;
 mod paths;
+mod pins;
 pub mod play;
 mod profiler;
 pub mod screens;
@@ -306,6 +307,11 @@ pub enum Action {
     ScreenOpen(String),
     ScreenSave(String, voxel_ui::Layout),
     ScreenDelete(String),
+    /// Save a feedback pin written in the viewport.
+    PinAdd(voxel_api::session::pins::PinAdd),
+    /// Mark a pin done (true) or open again.
+    PinDone(u32, bool),
+    PinDelete(u32),
     GraphsRefresh,
     GraphOpen(String),
     GraphSave(String, voxel_api::graph::Graph),
@@ -371,6 +377,8 @@ pub struct EditorState {
     pub cutscene_view: Option<cutscenes::Overlay>,
     pub screens: screens::ScreensUi,
     pub dialogue: dialogue::DialogueUi,
+    /// Feedback pins: notes for the agent stuck to places in the world.
+    pub pins: pins::PinsUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -507,6 +515,7 @@ impl EditorApp {
             cutscene_view: None,
             screens: Default::default(),
             dialogue: Default::default(),
+            pins: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -734,6 +743,7 @@ impl EditorApp {
         });
         self.sync_materials();
         self.sync_lighting();
+        self.refresh_pins(false);
         if let Some(port) = self.mcp_port {
             self.start_mcp(port);
         }
@@ -778,6 +788,7 @@ impl EditorApp {
                 Event::MaterialsChanged => self.sync_materials(),
                 Event::EntitiesChanged { .. } => self.refresh_entities(),
                 Event::LightingChanged { .. } => self.sync_lighting(),
+                Event::PinsChanged { .. } => self.refresh_pins(true),
                 Event::ProjectOpened { .. } => self.sync_materials(),
                 Event::ProjectClosed => {}
             }
@@ -848,6 +859,9 @@ impl EditorApp {
                     | Action::ScreenDelete(_)
                     | Action::DialogueSave(..)
                     | Action::DialogueDelete(_)
+                    | Action::PinAdd(_)
+                    | Action::PinDone(..)
+                    | Action::PinDelete(_)
                     | Action::EffectDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
@@ -1147,6 +1161,26 @@ impl EditorApp {
                     }
                     continue;
                 }
+                Action::PinAdd(req) => self
+                    .handle
+                    .call(move |s| s.pin_add(&author, &req))
+                    .map(|p| format!("pin {} saved: your agent sees it with pin_list", p.id)),
+                Action::PinDone(id, done) => {
+                    let status = if done {
+                        voxel_api::session::pins::PinStatus::Done
+                    } else {
+                        voxel_api::session::pins::PinStatus::Open
+                    };
+                    let req = voxel_api::session::pins::PinUpdate {
+                        id,
+                        status: Some(status),
+                        ..Default::default()
+                    };
+                    self.handle
+                        .call(move |s| s.pin_update(&author, &req))
+                        .map(|p| format!("pin {} {}", p.id, if done { "marked done" } else { "reopened" }))
+                }
+                Action::PinDelete(id) => self.handle.call(move |s| s.pin_delete(id)).map(|_| format!("pin {id} deleted")),
                 Action::CutscenesRefresh => match self.handle.call(|s| s.cutscene_list()) {
                     Ok(l) => {
                         self.st.cutscenes.list = l;
@@ -1922,6 +1956,25 @@ impl EditorApp {
         self.objects_stale = true;
     }
 
+    /// Reload the world's feedback pins. `announce`: log notes and answers
+    /// others wrote since the last load (not when the world changed).
+    fn refresh_pins(&mut self, announce: bool) {
+        let list = self.handle.call(|s| s.pin_list()).unwrap_or_default();
+        if announce {
+            let news = pins::news(&self.st.pins.list, &list, &self.st.author);
+            if !self.st.show_bottom || self.st.bottom_tab != ui::BottomTab::Pins {
+                self.st.pins.unseen += news.len();
+            }
+            for n in news {
+                self.st.log(false, n);
+            }
+        } else {
+            self.st.pins.draft = None;
+            self.st.pins.unseen = 0;
+        }
+        self.st.pins.set(list);
+    }
+
     fn refresh_library(&mut self) {
         self.objects_stale = true;
         let lib = &mut self.st.library;
@@ -1966,6 +2019,7 @@ impl EditorApp {
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
         self.refresh_entities();
+        self.refresh_pins(false);
         self.sync_lighting();
         let ws = &mut self.st.workshop;
         let was_workshop = ws.info.is_some();

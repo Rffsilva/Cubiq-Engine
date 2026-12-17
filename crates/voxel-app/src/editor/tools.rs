@@ -20,6 +20,8 @@ pub enum Tool {
     Stamp,
     /// Place and change level entities (spawns, triggers, props).
     Entity,
+    /// Stick a note for the AI agent to a place in the world.
+    Pin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

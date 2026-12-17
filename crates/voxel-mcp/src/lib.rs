@@ -19,6 +19,7 @@ mod look_tools;
 mod nav_tools;
 mod perf_tools;
 mod physics_tools;
+mod pin_tools;
 pub mod play;
 mod play_tools;
 mod prefab_tools;

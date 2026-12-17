@@ -355,6 +355,7 @@ impl VoxelServer {
                 + Self::cutscene_router()
                 + Self::screen_router()
                 + Self::dialogue_router()
+                + Self::pin_router()
                 + Self::job_router()
                 + Self::kit_router()
                 + Self::play_router(),
@@ -699,7 +700,8 @@ impl ServerHandler for VoxelServer {
             .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
             .with_instructions(
                 "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building. \
-                 Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone.",
+                 Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone. \
+                 Call pin_list at the start of a session: the owner leaves notes pinned to places in the world.",
             )
     }
 

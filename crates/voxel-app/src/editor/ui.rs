@@ -34,6 +34,7 @@ pub enum BottomTab {
     Cutscenes,
     Screens,
     Dialogue,
+    Pins,
     Log,
 }
 
@@ -128,6 +129,9 @@ fn shortcuts(ctx: &egui::Context, eng: &mut Engine, st: &mut EditorState) {
         }
         if i.key_pressed(Key::N) {
             st.tools.tool = Tool::Entity;
+        }
+        if i.key_pressed(Key::P) {
+            st.tools.tool = Tool::Pin;
         }
         if i.key_pressed(Key::R) && st.tools.tool == Tool::Stamp {
             st.tools.stamp.turn();
@@ -408,6 +412,8 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
         ui.selectable_value(&mut t.tool, Tool::Sculpt, "Sculpt (G)");
         ui.selectable_value(&mut t.tool, Tool::Stamp, "Stamp (T)");
         ui.selectable_value(&mut t.tool, Tool::Entity, "Entity (N)");
+        ui.selectable_value(&mut t.tool, Tool::Pin, "Pin (P)")
+            .on_hover_text("Point at something and tell your AI agent what to change");
     });
     ui.separator();
     ui.label("Material");
@@ -468,7 +474,7 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
             ui.add(egui::Slider::new(&mut t.sculpt_strength, 0.0..=1.0).text("strength"));
             ui.weak("Drag across the ground. One stroke is one undo step.");
         }
-        Tool::Entity => {}
+        Tool::Entity | Tool::Pin => {}
         Tool::Stamp => {
             ui.label("Stamp a prefab");
             match &t.stamp.prefab {
@@ -527,6 +533,11 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     }
     if st.tools.tool == Tool::Entity {
         super::entities::panel(ui, st);
+    }
+    if st.tools.tool == Tool::Pin {
+        super::pins::panel(ui, st);
+    } else if st.tools.tool == Tool::Select {
+        super::pins::selection_button(ui, st);
     }
     ui.separator();
     ui.weak("Right drag: look.  WASD, E/Space up, Q/Ctrl down, Shift fast.  1-4: speed.  F1: hide panels.");
@@ -611,6 +622,9 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Cutscenes, "Cutscenes");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Screens, "Screens");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Dialogue, "Dialogue");
+        let pins_label = st.pins.tab_label();
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Pins, pins_label)
+            .on_hover_text("Notes for your AI agent, stuck to places in the world");
         let errors = st.log.iter().filter(|l| l.error).count();
         let log_label = if errors > 0 {
             format!("Log ({errors} errors)")
@@ -634,6 +648,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             BottomTab::Cutscenes => super::cutscenes::ui(ui, st),
             BottomTab::Screens => super::screens::ui(ui, st),
             BottomTab::Dialogue => super::dialogue::ui(ui, st),
+            BottomTab::Pins => super::pins::ui(ui, st),
             BottomTab::Log => {
                 for l in st.log.iter().rev() {
                     let text = format!("{:8.1}s  {}", l.at, l.text);
@@ -831,6 +846,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                     super::entities::click(st, &hit, &cam, px, ppp, voxel_size(0));
                 }
             }
+            Tool::Pin => {
+                if let Some(px) = hover_px {
+                    super::pins::click(st, eng, &hit, &cam, px, ppp);
+                }
+            }
         }
     }
     // Sculpt strokes: collect points while dragging, send on release.
@@ -938,6 +958,17 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                     seg(a, b, Stroke::new(1.5, col));
                 }
             }
+            Tool::Pin => {
+                // A small cross on the surface where the pin would go.
+                let p = DVec3::from_array(hit.point);
+                let n = DVec3::from_array(hit.normal);
+                let a = if n.y.abs() > 0.9 { DVec3::X } else { DVec3::Y };
+                let (u, v) = (n.cross(a).normalize(), n.cross(n.cross(a)).normalize());
+                let col = Stroke::new(2.0, Color32::from_rgb(255, 140, 30));
+                seg(p - u * 0.25, p + u * 0.25, col);
+                seg(p - v * 0.25, p + v * 0.25, col);
+                seg(p, p + n * 0.5, col);
+            }
             Tool::Select => {
                 let v = DVec3::from_array(hit.voxel_center);
                 let h = voxel_size(0) * 0.5;
@@ -954,6 +985,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             }
         }
     }
+    super::pins::viewport(ui, rect, st, eng, &cam, ppp, &seg);
     // A small axis gizmo in the corner: x red, y green, z blue.
     let origin = rect.left_bottom() + egui::vec2(40.0, -40.0);
     for (axis, col) in [
