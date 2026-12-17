@@ -206,3 +206,87 @@ fn render_tools_see_edits() {
     let (list, _) = c.ok("bench_results", json!({}));
     assert_eq!(list["results"].as_array().unwrap().len(), 1, "{list}");
 }
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn record_tools_film_motion_and_change() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    let (info, _) = c.ok("render_info", json!({}));
+    assert!(info["headless"]["kind"] == "headless GPU", "no GPU: {info}");
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    c.ok(
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [-2, 0, -2], "max": [2, 6, 2]}, "material": "rock"}]}),
+    );
+    let root = d.path().join("g");
+    let file = |v: &Value| std::fs::read(root.join(v.as_str().unwrap())).unwrap();
+    let solid = |c: &mut Client| c.ok("voxel_get", json!({"points": [[1.5, 3, 0]]})).0["voxels"][0]["solid"].clone();
+    let carve = json!([{"op": "carve", "shape": {"kind": "sphere", "center": [2, 3, 0], "radius": 1.2}}]);
+
+    assert_eq!(solid(&mut c), true);
+
+    // Before and after, then undone: the world is as it was.
+    let cam = json!({"position": [14, 6, 10], "look_at": [0, 2, 0]});
+    let (p, img) = c.ok("edit_preview", json!({"ops": carve, "camera": cam, "width": 160, "height": 100}));
+    assert!(img);
+    let f = p["stats"]["changed_fraction"].as_f64().unwrap();
+    assert!(f > 0.001 && f < 0.5, "the carve must show: {p}");
+    assert_eq!(p["kept"], false);
+    assert_eq!(p["undo"]["target"], p["edit"]["seq"], "{p}");
+    assert_eq!(solid(&mut c), true, "a preview leaves the world alone");
+    assert!(file(&p["sheet_path"]).starts_with(b"\x89PNG"));
+    // No camera: it frames the change itself; kept this time.
+    let (p, _) = c.ok("edit_preview", json!({"ops": carve, "keep": true, "width": 128, "height": 80}));
+    assert!(p["stats"]["changed_fraction"].as_f64().unwrap() > 0.01, "{p}");
+    assert_eq!(p["kept"], true);
+    assert_eq!(solid(&mut c), false, "kept edits stay");
+
+    // A camera path: an orbit and keys, each a sheet plus a GIF.
+    let (r, img) = c.ok(
+        "render_path",
+        json!({"orbit": {"target": [0, 3, 0], "distance": 16}, "frames": 4, "tile_width": 128, "tile_height": 80}),
+    );
+    assert!(img);
+    assert_eq!(r["frames"].as_array().unwrap().len(), 4);
+    assert!(r["frames"][1]["changed"].as_f64().unwrap() > 0.05, "an orbit moves: {r}");
+    assert!(file(&r["gif_path"]).starts_with(b"GIF89a"));
+    let (r, _) = c.ok(
+        "render_path",
+        json!({"keys": [{"t": 0, "pos": [14, 6, 10], "look_at": [0, 2, 0]}, {"t": 2, "pos": [10, 3, -8], "look_at": [0, 2, 0]}],
+               "frames": 3, "tile_width": 96, "tile_height": 64, "gif": false}),
+    );
+    assert!(r.get("gif_path").is_none() && r["frames"][2]["time_s"] == 2.0, "{r}");
+
+    // A game filmed from a fixed camera: the bot moves, the frames show it.
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [-6, 0, 6]}));
+    let (started, _) = c.ok("play_start", json!({"bots": ["ana"]}));
+    let (r, img) = c.ok(
+        "play_record",
+        json!({"ticks": 60, "inputs": [{"bot": "ana", "toward": [-6, 0, -2]}], "max_frames": 4,
+               "camera": {"mode": "fixed", "camera": {"position": [-6, 14, 2.1], "look_at": [-6, 0, 2]}},
+               "tile_width": 128, "tile_height": 80}),
+    );
+    assert!(img);
+    let frames = r["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 4, "{r}");
+    assert_eq!(frames[0]["tick"], started["tick"]);
+    assert_eq!(frames[3]["tick"], r["report"]["tick"]);
+    assert!(
+        frames[1..].iter().any(|f| f["changed"].as_f64().unwrap() > 0.0),
+        "the bot's mark must move: {r}"
+    );
+    assert!(file(&r["gif_path"]).starts_with(b"GIF89a"));
+    // Through its eyes, default frame count.
+    let (r, _) = c.ok(
+        "play_record",
+        json!({"ticks": 20, "camera": {"mode": "bot", "bot": "ana"}, "tile_width": 96, "tile_height": 64, "max_frames": 3}),
+    );
+    assert_eq!(r["frames"].as_array().unwrap().len(), 3, "{r}");
+    c.ok("play_stop", json!({}));
+
+    // No editor attached: viewport_record says so.
+    let e = c.request("tools/call", json!({"name": "viewport_record", "arguments": {}}));
+    assert_eq!(e["isError"], true, "{e}");
+}

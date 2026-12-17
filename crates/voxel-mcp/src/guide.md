@@ -230,6 +230,43 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 Look at pictures often. Coordinates and checks tell you what is there;
 pictures tell you whether it looks right.
 
+## Seeing motion and change
+
+A single picture cannot show movement or what an edit did. These tools
+return one contact sheet (every frame in a labelled grid, so you see the
+whole sequence in one image) and save an animated GIF in
+`.voxel/captures` for the person: give them `gif_path`, it plays on a
+phone. Frames are small (320 x 200 by default, up to 48); each frame's
+`changed` says how much of it differs from the one before (0 everywhere
+means nothing visible moved).
+
+- `play_record`: `play_step` while filming. Same `ticks`, `inputs` and
+  `until`, plus `camera`: `{"mode": "follow", "bot": "ana"}` (default,
+  behind the bot), `{"mode": "bot", ...}` (its eyes), `{"mode": "fixed",
+  "camera": {...}}` or `{"mode": "orbit", "target": [...], "distance":
+  20}`. Characters are not drawn by the renderer: entities are labelled
+  marks, bot paths coloured lines, and events are written on the frame
+  where they happened. Use it to see whether a bot walked the route, where
+  it got stuck, when a trigger fired. A fixed camera over the whole area
+  is usually the clearest; each still-camera picture is rendered once.
+- `render_path`: a moving camera with no game running: `keys` [{t, pos,
+  look_at}] flown smoothly, an `orbit` (loops seamlessly), or a saved
+  `cutscene` by name. Use it to show a place off, or to check a
+  cutscene's motion as a GIF (`cutscene_preview` gives fewer, larger
+  stills with captions).
+- `edit_preview`: before, after and difference side by side for edit ops
+  (as `edit` takes them), with the share of pixels changed. The edit is
+  undone afterwards unless `keep: true`, so try ideas freely and show the
+  person the picture before committing. Without a camera it frames what
+  the edit touches.
+- `viewport_record`: films the person's editor viewport every
+  `interval_ms` (when the editor is connected). Use it when they say
+  "look at this" about something that moves.
+
+Which to use: a still result, `render_view`; an edit you are unsure of,
+`edit_preview`; anything that moves in the game, `play_record`; a camera
+move or a showcase for the person, `render_path`.
+
 ## Testing your work
 
 - `world_check`: state facts and get pass/fail per fact. Kinds: `voxel`
