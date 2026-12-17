@@ -154,7 +154,9 @@ fn import_vox() {
     s.project_create("g", None, "").unwrap();
     std::fs::create_dir_all(d.path().join("g/assets/import")).unwrap();
     std::fs::write(d.path().join("g/assets/import/pole.vox"), vox_bytes()).unwrap();
-    let r = s.prefab_import_vox("pole", "assets/import/pole.vox", "a pole", false).unwrap();
+    let r = s
+        .prefab_import_vox("pole", "assets/import/pole.vox", "a pole", false, false)
+        .unwrap();
     // z-up 4x4x8 becomes y-up 4x8x4.
     assert_eq!(r.prefab.size, [4, 8, 4]);
     assert_eq!(r.prefab.solid_voxels, 8);
@@ -162,12 +164,14 @@ fn import_vox() {
     assert_eq!(r.colours.iter().find(|c| c.colour == "#aa2823").unwrap().material, "brick_red");
     // Outside the project or not a .vox: argument errors.
     assert_eq!(
-        s.prefab_import_vox("x", "../escape.vox", "", false).unwrap_err().code,
+        s.prefab_import_vox("x", "../escape.vox", "", false, false).unwrap_err().code,
         ErrorCode::InvalidArgument
     );
     std::fs::write(d.path().join("g/assets/import/bad.vox"), b"nope").unwrap();
     assert_eq!(
-        s.prefab_import_vox("x", "assets/import/bad.vox", "", false).unwrap_err().code,
+        s.prefab_import_vox("x", "assets/import/bad.vox", "", false, false)
+            .unwrap_err()
+            .code,
         ErrorCode::InvalidArgument
     );
     assert_eq!(s.prefab_list().unwrap().len(), 1);
@@ -226,6 +230,15 @@ fn import_mesh() {
         .unwrap();
     assert_eq!(r.prefab.size, [16, 32, 16]);
     assert_eq!(r.prefab.solid_voxels, 16 * 32 * 16);
+    // Exact colours by default: a project material of the file's colour.
+    assert!(r.colours[0].material.starts_with("pillar_"), "{:?}", r.colours);
+    assert!(s.materials().list().iter().any(|m| m.project && m.color == "#ab2924"));
+    // Or snapped to the built-in palette.
+    let r = s
+        .prefab_import_mesh(&req(
+            json!({"name": "pillar2", "path": "assets/import/box.obj", "exact_colours": false}),
+        ))
+        .unwrap();
     assert_eq!(r.colours[0].material, "brick_red");
 
     // Scaled to 0.5 m, hollow: only the skin.
@@ -258,4 +271,46 @@ fn import_mesh() {
         .prefab_import_mesh(&req(json!({"name": "x", "path": "assets/import/none.obj"})))
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn project_materials_and_exact_vox_colours() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    s.project_create("g", None, "").unwrap();
+    s.world_create("w", "flat", &json!({}), 1, "", false).unwrap();
+    let lava = s.material_define("lava", "#ff4010", 0.3, 1.0, "hot rock").unwrap();
+    assert!(lava.project && lava.id >= 256);
+    s.edit(
+        "t",
+        &ops(json!([{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "material": "lava"}])),
+        None,
+    )
+    .unwrap();
+    assert_eq!(mat(&s, [0.5, 0.5, 0.5]), "lava");
+    let checks: Vec<voxel_api::checks::CheckSpec> =
+        serde_json::from_value(json!([{"check": "voxel", "at": [0.5, 0.5, 0.5], "expect": "lava"}])).unwrap();
+    assert!(voxel_api::checks::run(&s, &checks, &Cancel::new(None)).unwrap().passed);
+
+    // Exact colours: each .vox colour becomes a project material.
+    std::fs::create_dir_all(d.path().join("g/assets/import")).unwrap();
+    std::fs::write(d.path().join("g/assets/import/pole.vox"), vox_bytes()).unwrap();
+    let r = s.prefab_import_vox("pole", "assets/import/pole.vox", "", false, true).unwrap();
+    assert_eq!(r.colours.len(), 2);
+    let names: Vec<_> = r.colours.iter().map(|c| c.material.clone()).collect();
+    assert!(names.iter().all(|n| n.starts_with("pole_")), "{names:?}");
+    let list = s.materials().list();
+    assert!(list.iter().any(|m| m.project && m.color == "#aa2823"));
+    // Importing again reuses the same materials.
+    s.prefab_import_vox("pole2", "assets/import/pole.vox", "", false, true).unwrap();
+    assert_eq!(s.materials().project().len(), 3);
+
+    // Everything survives a reopen.
+    drop(s);
+    let mut s = session(d.path());
+    s.project_open("g").unwrap();
+    s.world_open("w").unwrap();
+    assert_eq!(mat(&s, [0.5, 0.5, 0.5]), "lava");
+    assert_eq!(s.materials().project().len(), 3);
+    assert_eq!(s.world_ref().unwrap().palette.len(), 259);
 }

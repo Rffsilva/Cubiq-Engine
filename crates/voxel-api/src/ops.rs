@@ -13,7 +13,7 @@ use voxel_gen::{Edit, EditMode, Placement, Shape};
 
 use crate::error::{ApiError, ApiResult};
 use crate::limits::*;
-use crate::materials::{MaterialRef, resolve};
+use crate::materials::{MaterialRef, Materials};
 use crate::models::ModelStore;
 
 /// A point or vector in metres: `[x, y, z]`, y up.
@@ -205,7 +205,7 @@ impl ShapeSpec {
 impl EditOp {
     /// Check an op and turn it into its journal form. Prefab names are
     /// looked up in `models` and stored by content hash.
-    pub fn resolve(&self, field: &str, models: &ModelStore) -> ApiResult<StoredOp> {
+    pub fn resolve(&self, field: &str, models: &ModelStore, materials: &Materials) -> ApiResult<StoredOp> {
         let sf = format!("{field}.shape");
         Ok(match self {
             EditOp::Sculpt(_) => {
@@ -255,22 +255,22 @@ impl EditOp {
                 shape.to_shape(&sf)?;
                 StoredOp::Fill {
                     shape: shape.clone(),
-                    material: resolve(&format!("{field}.material"), material)?,
+                    material: materials.resolve(&format!("{field}.material"), material)?,
                 }
             }
             EditOp::Paint { shape, material } => {
                 shape.to_shape(&sf)?;
                 StoredOp::Paint {
                     shape: shape.clone(),
-                    material: resolve(&format!("{field}.material"), material)?,
+                    material: materials.resolve(&format!("{field}.material"), material)?,
                 }
             }
             EditOp::Replace { shape, from, to } => {
                 shape.to_shape(&sf)?;
                 StoredOp::Replace {
                     shape: shape.clone(),
-                    from: resolve(&format!("{field}.from"), from)?,
-                    to: resolve(&format!("{field}.to"), to)?,
+                    from: materials.resolve(&format!("{field}.from"), from)?,
+                    to: materials.resolve(&format!("{field}.to"), to)?,
                 }
             }
         })
@@ -373,7 +373,7 @@ mod tests {
     fn json_shapes() {
         let op: EditOp =
             serde_json::from_str(r#"{"op":"fill","shape":{"kind":"box","min":[0,0,0],"max":[2,1,2]},"material":"rock"}"#).unwrap();
-        let s = op.resolve("ops[0]", &ModelStore::default()).unwrap();
+        let s = op.resolve("ops[0]", &ModelStore::default(), &Materials::default()).unwrap();
         assert!(matches!(s, StoredOp::Fill { material: 3, .. }));
         let e = s.to_edit(&ModelStore::default()).unwrap();
         assert_eq!(e.mode, EditMode::Fill);
@@ -392,7 +392,10 @@ mod tests {
             },
         };
         assert_eq!(
-            bad.resolve("ops[2]", &ModelStore::default()).unwrap_err().field.as_deref(),
+            bad.resolve("ops[2]", &ModelStore::default(), &Materials::default())
+                .unwrap_err()
+                .field
+                .as_deref(),
             Some("ops[2].shape.center[1]")
         );
         let big = EditOp::Carve {
@@ -402,7 +405,7 @@ mod tests {
             },
         };
         assert_eq!(
-            big.resolve("o", &ModelStore::default()).unwrap_err().code,
+            big.resolve("o", &ModelStore::default(), &Materials::default()).unwrap_err().code,
             crate::error::ErrorCode::LimitExceeded
         );
         let tiny = EditOp::Carve {
@@ -412,7 +415,10 @@ mod tests {
             },
         };
         assert_eq!(
-            tiny.resolve("o", &ModelStore::default()).unwrap_err().field.as_deref(),
+            tiny.resolve("o", &ModelStore::default(), &Materials::default())
+                .unwrap_err()
+                .field
+                .as_deref(),
             Some("o.shape.radius")
         );
         // Corners in any order make the same box.

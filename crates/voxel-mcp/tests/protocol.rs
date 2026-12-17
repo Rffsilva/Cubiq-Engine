@@ -164,6 +164,22 @@ async fn errors_are_readable_tool_results() {
     let err = r.structured_content.unwrap();
     assert_eq!(err["code"], "invalid_argument");
     assert_eq!(err["field"], "ops[0].material");
+    // Once defined, the project material can be used and is listed.
+    let m = ok(&c, "material_define", json!({"name": "lava", "color": "#ff5a1f", "emission": 0.8})).await;
+    assert_eq!(m["id"], 256);
+    assert_eq!(m["project"], true);
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "material": "lava"}]}),
+    )
+    .await;
+    let v = ok(&c, "voxel_get", json!({"points": [[0.5, 0.5, 0.5]]})).await;
+    assert_eq!(v["voxels"][0]["material_name"], "lava", "{v}");
+    let l = ok(&c, "material_list", json!({})).await;
+    assert!(l["materials"].as_array().unwrap().iter().any(|m| m["name"] == "lava"), "{l}");
+    let r = call(&c, "material_define", json!({"name": "rock", "color": "#000000"})).await;
+    assert_eq!(r.is_error, Some(true), "built-in names are refused");
     // Escaping the projects folder is refused.
     let r = call(&c, "project_create", json!({"path": "../outside"})).await;
     assert_eq!(r.is_error, Some(true));

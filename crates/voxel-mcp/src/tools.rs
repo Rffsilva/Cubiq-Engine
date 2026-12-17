@@ -212,6 +212,27 @@ pub struct Materials {
     pub materials: Vec<MaterialInfo>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MaterialDefineArgs {
+    /// Lowercase name, for example "lava" or "team_red". Defining a name
+    /// that exists changes that material (its id stays the same).
+    pub name: String,
+    /// sRGB colour as "#rrggbb".
+    pub color: String,
+    /// 0 (mirror) to 1 (matte). Default 0.8.
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    /// 0 (none) to 1 (glows at full colour). Default 0.
+    #[serde(default)]
+    pub emission: f32,
+    #[serde(default)]
+    pub description: String,
+}
+
+fn default_roughness() -> f32 {
+    0.8
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct Worlds {
     pub worlds: Vec<WorldSummary>,
@@ -410,13 +431,33 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Materials you can build with: name, id, colour, roughness.",
+        description = "Materials you can build with: the built-ins plus the open project's own materials (project=true), with name, id, colour, roughness.",
         annotations(read_only_hint = true)
     )]
     async fn material_list(&self) -> Result<Json<Materials>, ToolError> {
-        Ok(Json(Materials {
-            materials: voxel_api::materials::list(),
-        }))
+        self.session_call(|s| {
+            Ok(Materials {
+                materials: s.materials().list(),
+            })
+        })
+        .await
+        .map(Json)
+        .map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn material_define(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<MaterialDefineArgs>,
+    ) -> Result<Json<MaterialInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description)
+        })
+        .await
     }
 
     #[tool(
@@ -593,7 +634,16 @@ impl ServerHandler for VoxelServer {
         let json = |v: serde_json::Value| serde_json::to_string_pretty(&v).unwrap_or_default();
         let text = match r.uri.as_str() {
             "voxel://guide" => GUIDE.to_string(),
-            "voxel://materials" => json(serde_json::to_value(voxel_api::materials::list()).unwrap_or_default()),
+            "voxel://materials" => {
+                let h = self.session.clone();
+                let list = tokio::task::spawn_blocking(move || h.call(|s| Ok(s.materials().list())))
+                    .await
+                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+                match list {
+                    Ok(l) => json(serde_json::to_value(l).unwrap_or_default()),
+                    Err(e) => json(serde_json::to_value(e).unwrap_or_default()),
+                }
+            }
             "voxel://generators" => json(serde_json::to_value(voxel_api::generators::list()).unwrap_or_default()),
             "voxel://project" => {
                 let h = self.session.clone();

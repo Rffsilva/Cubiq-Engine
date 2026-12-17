@@ -149,23 +149,32 @@ fn saved_tests_round_trip() {
         "goldens": ["hut-front"],
     }))
     .unwrap();
-    checks::test_save(&root, "hut", &spec).unwrap();
-    let l = checks::test_list(&root).unwrap();
+    checks::test_save(&root, "hut", &spec, s.materials()).unwrap();
+    let l = checks::test_list(&root, s.materials()).unwrap();
     assert_eq!(l.len(), 1);
     assert_eq!(l[0].name, "hut");
     assert_eq!(l[0].checks, 1);
-    let back = checks::test_load(&root, "hut").unwrap();
+    let back = checks::test_load(&root, "hut", s.materials()).unwrap();
     assert_eq!(back.goldens, vec!["hut-front".to_string()]);
     assert!(checks::run(&s, &back.checks, &Cancel::new(None)).unwrap().passed);
 
     // A broken file is listed as broken, not hidden; loading it is `corrupt`.
     std::fs::write(root.join("tests/checks/broken.json"), "{ nope").unwrap();
-    let l = checks::test_list(&root).unwrap();
+    let l = checks::test_list(&root, s.materials()).unwrap();
     assert!(l.iter().any(|t| t.name == "broken" && t.description.starts_with("BROKEN")));
-    assert_eq!(checks::test_load(&root, "broken").unwrap_err().code, ErrorCode::Corrupt);
+    assert_eq!(
+        checks::test_load(&root, "broken", s.materials()).unwrap_err().code,
+        ErrorCode::Corrupt
+    );
 
-    assert_eq!(checks::test_load(&root, "../x").unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(
+        checks::test_load(&root, "../x", s.materials()).unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
     checks::test_delete(&root, "hut").unwrap();
-    assert_eq!(checks::test_load(&root, "hut").unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(
+        checks::test_load(&root, "hut", s.materials()).unwrap_err().code,
+        ErrorCode::NotFound
+    );
     drop(d);
 }

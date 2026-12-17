@@ -222,6 +222,8 @@ pub struct EditorState {
     pub worlds_ui: worlds::WorldsState,
     pub left_tab: ui::LeftTab,
     pub library: library::LibraryState,
+    /// Built-in and project materials, for pickers and swatches.
+    pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
 
 impl EditorState {
@@ -296,6 +298,7 @@ impl EditorApp {
             worlds_ui: worlds::WorldsState::default(),
             left_tab: ui::LeftTab::Build,
             library: library::LibraryState::default(),
+            materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
             st.worlds_ui.worlds = w;
@@ -453,6 +456,7 @@ impl EditorApp {
             painter,
             sampler: Sampler::new(self.source.clone(), 0),
         });
+        self.sync_materials();
         if let Some(port) = self.mcp_port {
             self.start_mcp(port);
         }
@@ -482,6 +486,7 @@ impl EditorApp {
                     self.st.history_dirty = true;
                 }
                 Event::WorldOpened { world } => self.st.log(false, format!("world {world} opened")),
+                Event::MaterialsChanged => self.sync_materials(),
                 Event::ProjectOpened { .. } | Event::ProjectClosed => {}
             }
         }
@@ -548,6 +553,7 @@ impl EditorApp {
                 }
                 Action::RefreshLibrary => {
                     self.st.library.dirty = true;
+                    self.sync_materials();
                     continue;
                 }
                 Action::PrefabFromRegion { name, min, max, trim } => {
@@ -563,7 +569,7 @@ impl EditorApp {
                 Action::ImportVox { name, path, overwrite } => {
                     self.st.library.dirty = true;
                     self.handle
-                        .call(move |s| s.prefab_import_vox(&name, &path, "", overwrite))
+                        .call(move |s| s.prefab_import_vox(&name, &path, "", overwrite, true))
                         .map(|r| self.imported(r))
                 }
                 Action::ImportMesh(req) => {
@@ -621,6 +627,18 @@ impl EditorApp {
             .needs_reload(self.st.show_left && self.st.left_tab == ui::LeftTab::Library)
         {
             self.refresh_library();
+        }
+    }
+
+    /// Project materials changed (or a project opened): new swatches, and
+    /// the renderer's material table, so voxels already on the GPU recolour.
+    fn sync_materials(&mut self) {
+        if let Ok(list) = self.handle.call(|s| Ok(s.materials().list())) {
+            self.st.materials = list;
+        }
+        if let (Some(g), Ok(p)) = (&mut self.gfx, self.handle.call(|s| Ok(s.palette()))) {
+            let r = &mut g.eng.renderer;
+            r.world.set_materials(&r.ctx.queue, &p);
         }
     }
 

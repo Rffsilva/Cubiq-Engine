@@ -19,12 +19,12 @@ use voxel_project::journal::Entry;
 use voxel_project::{Journal, Project, WorldConfig, validate_name};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::generators;
 use crate::history::History;
 use crate::limits::*;
 use crate::models::ModelStore;
 use crate::ops::{EditOp, Record, StoredOp, Vec3m};
 use crate::query::{RayHit, RegionStats, Sampler};
-use crate::{generators, materials};
 
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -82,6 +82,9 @@ pub enum Event {
         min: Vec3m,
         max: Vec3m,
     },
+    /// The project's material table changed: colours, not voxels. Upload
+    /// [`crate::render::WorldRef::palette`] (or `Session::palette`) again.
+    MaterialsChanged,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +111,9 @@ pub struct Session {
     world: Option<OpenWorld>,
     listeners: Vec<Sender<Event>>,
     pub(crate) models: ModelStore,
+    materials: crate::materials::Materials,
+    /// GPU material table for renderers, rebuilt when materials change.
+    palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +304,8 @@ impl Session {
             world: None,
             listeners: Vec::new(),
             models: ModelStore::default(),
+            materials: Default::default(),
+            palette: Arc::new(voxel_core::materials::table()),
         }
     }
 
@@ -387,7 +395,7 @@ impl Session {
             limits: limits(),
             coordinates: "metres; right-handed, y up; ground level is usually near y = 0; one voxel is 0.0625 m".into(),
             generators: generators::list().into_iter().map(|g| g.id).collect(),
-            materials: materials::list().len(),
+            materials: self.materials.list().len(),
             project_open: self.project.as_ref().map(|p| p.root().display().to_string()),
             world_open: self.world.as_ref().map(|w| w.name.clone()),
         }
@@ -407,9 +415,11 @@ impl Session {
         };
         validate_name("project", &name).map_err(|e| ApiError::from(e).with_field("name"))?;
         let project = Project::create(&root, &name, description, ENGINE_VERSION).map_err(|e| ApiError::from(e).with_field("path"))?;
+        let materials = crate::materials::Materials::load(project.root())?;
         self.close();
         self.project = Some(project);
         self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
+        self.set_materials(materials);
         let root = self.project()?.root().display().to_string();
         self.emit(Event::ProjectOpened { root });
         self.project_info()
@@ -427,9 +437,11 @@ impl Session {
             }
             Err(e) => return Err(ApiError::from(e).with_field("path")),
         };
+        let materials = crate::materials::Materials::load(project.root())?;
         self.close();
         self.project = Some(project);
         self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
+        self.set_materials(materials);
         let root = self.project()?.root().display().to_string();
         self.emit(Event::ProjectOpened { root });
         if let Some(w) = self.project()?.manifest().default_world.clone() {
@@ -448,6 +460,7 @@ impl Session {
         self.world = None;
         self.project = None;
         self.models = ModelStore::default();
+        self.set_materials(Default::default());
         if had {
             self.emit(Event::ProjectClosed);
         }
@@ -656,6 +669,46 @@ impl Session {
         Ok((w.name.clone(), w.source.clone(), w.edits.clone()))
     }
 
+    /// Built-in and project materials.
+    /// The GPU material table (built-ins plus project materials).
+    pub fn palette(&self) -> Arc<Vec<voxel_core::materials::MaterialGpu>> {
+        self.palette.clone()
+    }
+
+    pub fn materials(&self) -> &crate::materials::Materials {
+        &self.materials
+    }
+
+    fn set_materials(&mut self, m: crate::materials::Materials) {
+        self.palette = Arc::new(m.gpu_table());
+        self.materials = m;
+    }
+
+    /// Create a project material or change one (by name). Its id never
+    /// changes, so voxels already placed take the new look.
+    pub fn material_define(
+        &mut self,
+        name: &str,
+        color: &str,
+        roughness: f32,
+        emission: f32,
+        description: &str,
+    ) -> ApiResult<crate::materials::MaterialInfo> {
+        let mut m = self.materials.clone();
+        let id = m.define(name, color, roughness, emission, description)?;
+        self.commit_materials(m)?;
+        Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just defined"))
+    }
+
+    /// Save a changed material table and tell renderers.
+    pub(crate) fn commit_materials(&mut self, m: crate::materials::Materials) -> ApiResult<()> {
+        let root = self.writable_project()?.root().to_path_buf();
+        m.save(&root)?;
+        self.set_materials(m);
+        self.emit(Event::MaterialsChanged);
+        Ok(())
+    }
+
     /// The folder projects live in, if the session was given one.
     pub fn projects_root(&self) -> Option<PathBuf> {
         self.config.projects_root.clone()
@@ -668,7 +721,12 @@ impl Session {
 
     pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let (name, source, edits) = self.world_source()?;
-        Ok(crate::render::WorldRef { name, source, edits })
+        Ok(crate::render::WorldRef {
+            name,
+            source,
+            edits,
+            palette: self.palette.clone(),
+        })
     }
 
     /// Where renders and other generated files go: `.voxel/<kind>/` in the
@@ -759,7 +817,7 @@ impl Session {
             let field = format!("ops[{i}]");
             let r = match op {
                 EditOp::Sculpt(s) => self.sculpt_bake(&field, s).inspect(|v| pushed += v.len()),
-                _ => op.resolve(&field, &self.models).map(|o| vec![o]),
+                _ => op.resolve(&field, &self.models, &self.materials).map(|o| vec![o]),
             };
             match r {
                 Ok(v) => stored.extend(v),
@@ -951,7 +1009,7 @@ impl Session {
                 Ok(VoxelSample {
                     point: *p,
                     material: m,
-                    material_name: materials::name_of(m).unwrap_or("unknown").into(),
+                    material_name: self.materials.label(m),
                     solid: m != 0,
                 })
             })
@@ -969,10 +1027,12 @@ impl Session {
             ));
         }
         let mut s = Sampler::new(w.source.clone(), 0);
-        crate::query::raycast(&mut s, o, d, max_distance, &|| cancel.is_cancelled()).and_then(|r| {
-            cancel.check()?;
-            Ok(r)
-        })
+        let mut r = crate::query::raycast(&mut s, o, d, max_distance, &|| cancel.is_cancelled())?;
+        cancel.check()?;
+        if let Some(h) = r.as_mut() {
+            h.material_name = self.materials.label(h.material);
+        }
+        Ok(r)
     }
 
     /// Exact ground height (edits included) at each (x, z).
@@ -996,7 +1056,7 @@ impl Session {
                 x,
                 z,
                 height: hit.as_ref().map(|h| h.point[1]),
-                material_name: hit.map(|h| h.material_name),
+                material_name: hit.map(|h| self.materials.label(h.material)),
             });
         }
         Ok(out)
@@ -1010,9 +1070,12 @@ impl Session {
         if (hi - lo).min_element() <= 0.0 {
             return Err(ApiError::invalid("max", "the box has no volume"));
         }
-        let r = crate::query::region_stats(w.source.clone(), lo, hi, &|| cancel.is_cancelled());
+        let mut r = crate::query::region_stats(w.source.clone(), lo, hi, &|| cancel.is_cancelled())?;
         cancel.check()?;
-        r
+        for m in &mut r.materials {
+            m.name = self.materials.label(m.material);
+        }
+        Ok(r)
     }
 }
 

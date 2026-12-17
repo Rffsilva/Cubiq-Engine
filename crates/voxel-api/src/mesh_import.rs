@@ -2,7 +2,7 @@
 //! scaled, voxelized with its colours and textures, each colour becomes the
 //! nearest built-in material, and the result is saved like any prefab.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::IVec3;
 use schemars::JsonSchema;
@@ -12,9 +12,8 @@ use voxel_mesh::{Mesh, UpAxis, VoxelizeOptions};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
-use crate::materials;
 use crate::models::nearest_material;
-use crate::prefabs::{ColourMapping, ImportReport, check_description, import_palette};
+use crate::prefabs::{ColourMapping, ImportReport, check_description};
 use crate::session::Session;
 
 /// Which way is up in the file.
@@ -45,6 +44,14 @@ pub struct MeshImport {
     /// shells such as open buildings, or meshes that are not closed.
     #[serde(default = "yes")]
     pub solid: bool,
+    /// Give the model project materials of its own colours (default
+    /// true). False snaps colours to the nearest built-in materials.
+    #[serde(default = "yes")]
+    pub exact_colours: bool,
+    /// With exact colours: textures and shading make many colours, so
+    /// they are reduced to at most this many materials (1 to 64, default 16).
+    #[serde(default = "sixteen")]
+    pub max_colours: u32,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -53,6 +60,64 @@ pub struct MeshImport {
 
 fn yes() -> bool {
     true
+}
+
+fn sixteen() -> u32 {
+    16
+}
+
+/// Median-cut style reduction: map every colour of the histogram to one of at most `k`
+/// representative colours (count-weighted means). Deterministic.
+pub fn reduce_colours(hist: &HashMap<[u8; 3], u64>, k: usize) -> HashMap<[u8; 3], [u8; 3]> {
+    let mut all: Vec<([u8; 3], u64)> = hist.iter().map(|(c, n)| (*c, *n)).collect();
+    all.sort_unstable();
+    if all.len() <= k {
+        return all.into_iter().map(|(c, _)| (c, c)).collect();
+    }
+    // The channel with the widest range in a box, and that range.
+    let spread = |b: &[([u8; 3], u64)]| -> (usize, u8) {
+        (0..3)
+            .map(|ch| {
+                let lo = b.iter().map(|c| c.0[ch]).min().unwrap_or(0);
+                let hi = b.iter().map(|c| c.0[ch]).max().unwrap_or(0);
+                (ch, hi - lo)
+            })
+            .max_by_key(|&(ch, r)| (r, std::cmp::Reverse(ch)))
+            .unwrap_or((0, 0))
+    };
+    let mut boxes = vec![all];
+    while boxes.len() < k {
+        // Split the box with the widest, most used colour range.
+        let Some((bi, _)) = boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.len() > 1)
+            .map(|(i, b)| (i, spread(b).1 as u64 * b.iter().map(|c| c.1).sum::<u64>()))
+            .max_by_key(|&(i, score)| (score, std::cmp::Reverse(i)))
+        else {
+            break;
+        };
+        let mut b = boxes.swap_remove(bi);
+        let (ch, _) = spread(&b);
+        b.sort_unstable_by_key(|c| (c.0[ch], c.0));
+        // Cut at the count-weighted mean of that channel: separate clusters
+        // split apart, and a big cluster does not swallow small ones.
+        let total: u64 = b.iter().map(|c| c.1).sum::<u64>().max(1);
+        let mean = b.iter().map(|c| c.0[ch] as u64 * c.1).sum::<u64>() as f64 / total as f64;
+        let cut = b.iter().filter(|c| c.0[ch] as f64 <= mean).count().clamp(1, b.len() - 1);
+        let rest = b.split_off(cut);
+        boxes.push(b);
+        boxes.push(rest);
+    }
+    let mut out = HashMap::new();
+    for b in boxes {
+        let n: u64 = b.iter().map(|c| c.1).sum::<u64>().max(1);
+        let mean = [0, 1, 2].map(|ch| ((b.iter().map(|c| c.0[ch] as u64 * c.1).sum::<u64>() + n / 2) / n) as u8);
+        for (c, _) in b {
+            out.insert(c, mean);
+        }
+    }
+    out
 }
 
 /// Most colours listed in a report; the rest are counted in a note.
@@ -114,20 +179,41 @@ impl Session {
             return Err(ApiError::invalid("size_m", "the model came out empty").with_hint("try a larger size_m"));
         }
 
-        let palette = import_palette();
-        let mut map: HashMap<[u8; 3], (u16, u64)> = HashMap::new();
+        if !(1..=64).contains(&req.max_colours) {
+            return Err(ApiError::invalid("max_colours", "must be 1 to 64"));
+        }
+        let mut hist: HashMap<[u8; 3], u64> = HashMap::new();
+        for c in grid.colors.iter().filter(|c| c[3] != 0) {
+            *hist.entry([c[0], c[1], c[2]]).or_default() += 1;
+        }
+        // Exact colours: reduce first, so a textured model makes a handful
+        // of materials, not thousands.
+        let reduced = if req.exact_colours {
+            reduce_colours(&hist, req.max_colours as usize)
+        } else {
+            hist.keys().map(|c| (*c, *c)).collect()
+        };
+        let reps: HashSet<[u8; 3]> = reduced.values().copied().collect();
+        let rgb: Vec<u32> = reps
+            .iter()
+            .map(|c| (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32)
+            .collect();
+        let (palette, mut notes) = self.import_materials(&req.name, &req.path, rgb, req.exact_colours)?;
+        if req.exact_colours && hist.len() > reps.len() {
+            notes.push(format!(
+                "{} colours were reduced to {} materials (max_colours)",
+                hist.len(),
+                reps.len()
+            ));
+        }
+        let map: HashMap<[u8; 3], (u16, u64)> = hist
+            .iter()
+            .map(|(c, n)| (*c, (nearest_material(&palette, reduced[c]), *n)))
+            .collect();
         let voxels: Vec<u16> = grid
             .colors
             .iter()
-            .map(|c| {
-                if c[3] == 0 {
-                    return 0;
-                }
-                let key = [c[0], c[1], c[2]];
-                let e = map.entry(key).or_insert_with(|| (nearest_material(&palette, key), 0));
-                e.1 += 1;
-                e.0
-            })
+            .map(|c| if c[3] == 0 { 0 } else { map[&[c[0], c[1], c[2]]].0 })
             .collect();
         let size = IVec3::new(grid.size[0] as i32, grid.size[1] as i32, grid.size[2] as i32);
         let model = VoxelModel::new(size, voxels)
@@ -135,10 +221,7 @@ impl Session {
 
         let mut used: Vec<([u8; 3], (u16, u64))> = map.into_iter().collect();
         used.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(&b.0)));
-        let mut notes = mesh.notes.clone();
-        notes.push(
-            "colours were matched to the nearest built-in material; project materials will keep exact colours in a later version".into(),
-        );
+        notes.splice(0..0, mesh.notes.iter().cloned());
         if used.len() > MAX_REPORTED_COLOURS {
             notes.push(format!(
                 "{} distinct colours; the {MAX_REPORTED_COLOURS} most used are listed",
@@ -153,7 +236,7 @@ impl Session {
             .take(MAX_REPORTED_COLOURS)
             .map(|(c, (m, _))| ColourMapping {
                 colour: format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]),
-                material: materials::name_of(*m).unwrap_or("unknown").into(),
+                material: self.materials().label(*m),
             })
             .collect();
         let file_name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
@@ -171,6 +254,25 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_reduce_by_median_cut() {
+        let mut h = HashMap::new();
+        for (c, n) in [
+            ([250, 0, 0], 10),
+            ([240, 10, 0], 30),
+            ([0, 0, 250], 5),
+            ([0, 10, 240], 5),
+            ([0, 250, 0], 1),
+        ] {
+            h.insert(c, n);
+        }
+        let r = reduce_colours(&h, 3);
+        assert_eq!(r.values().collect::<std::collections::HashSet<_>>().len(), 3);
+        assert_eq!(r[&[250, 0, 0]], r[&[240, 10, 0]]);
+        // Few colours stay exact.
+        assert_eq!(reduce_colours(&h, 8)[&[0, 10, 240]], [0, 10, 240]);
+    }
 
     #[test]
     fn dims_follow_the_longest_side() {

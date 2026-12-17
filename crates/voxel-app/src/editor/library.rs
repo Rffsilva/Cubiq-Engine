@@ -137,6 +137,8 @@ pub fn import_action(f: &ImportForm) -> Action {
             size_m: (!f.keep_size).then_some(f.size_m),
             up: if f.up_z { MeshUp::Z } else { MeshUp::Y },
             solid: f.solid,
+            exact_colours: true,
+            max_colours: 16,
             description: String::new(),
             overwrite: f.overwrite,
         })

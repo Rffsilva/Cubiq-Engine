@@ -2,6 +2,7 @@
 //! world shows through).
 
 use glam::{DVec3, Vec3};
+use voxel_api::materials::MaterialInfo;
 use voxel_api::query::{Sampler, raycast};
 use voxel_core::coords::voxel_size;
 use voxel_egui::egui::{self, Color32, Key, Stroke};
@@ -38,9 +39,19 @@ fn srgb(c: f32) -> u8 {
     (s.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn material_color(id: u16) -> Color32 {
-    let m = voxel_core::materials::table()[id as usize];
-    Color32::from_rgb(srgb(m.albedo[0]), srgb(m.albedo[1]), srgb(m.albedo[2]))
+/// A material's swatch colour: built-in and project materials.
+fn material_color(mats: &[MaterialInfo], id: u16) -> Color32 {
+    if let Some(c) = mats
+        .iter()
+        .find(|m| m.id == id)
+        .and_then(|m| u32::from_str_radix(m.color.trim_start_matches('#'), 16).ok())
+    {
+        return Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    }
+    match voxel_core::materials::table().get(id as usize) {
+        Some(m) => Color32::from_rgb(srgb(m.albedo[0]), srgb(m.albedo[1]), srgb(m.albedo[2])),
+        None => Color32::GRAY,
+    }
 }
 
 pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
@@ -196,8 +207,7 @@ fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
     });
 }
 
-fn material_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut u16) {
-    let list = voxel_api::materials::list();
+fn material_picker(ui: &mut egui::Ui, list: &[MaterialInfo], id_salt: &str, value: &mut u16) {
     let name = list
         .iter()
         .find(|m| m.id == *value)
@@ -205,12 +215,12 @@ fn material_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut u16) {
         .unwrap_or_else(|| value.to_string());
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-        ui.painter().rect_filled(r, 2.0, material_color(*value));
+        ui.painter().rect_filled(r, 2.0, material_color(list, *value));
         egui::ComboBox::from_id_salt(id_salt).selected_text(name).show_ui(ui, |ui| {
-            for m in &list {
+            for m in list {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                    ui.painter().rect_filled(r, 2.0, material_color(m.id));
+                    ui.painter().rect_filled(r, 2.0, material_color(list, m.id));
                     ui.selectable_value(value, m.id, &m.name).on_hover_text(&m.description);
                 });
             }
@@ -230,13 +240,13 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     });
     ui.separator();
     ui.label("Material");
-    material_picker(ui, "material", &mut t.material);
+    material_picker(ui, &st.materials, "material", &mut t.material);
     ui.add_space(4.0);
     // Palette of swatches for quick picking.
     ui.horizontal_wrapped(|ui| {
-        for m in voxel_api::materials::list() {
+        for m in &st.materials {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-            ui.painter().rect_filled(r, 3.0, material_color(m.id));
+            ui.painter().rect_filled(r, 3.0, material_color(&st.materials, m.id));
             if t.material == m.id {
                 ui.painter()
                     .rect_stroke(r, 3.0, Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Outside);
@@ -318,7 +328,7 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     }
                 });
                 ui.label("Replace this material:");
-                material_picker(ui, "replace_from", &mut t.replace_from);
+                material_picker(ui, &st.materials, "replace_from", &mut t.replace_from);
             }
         }
     }
@@ -338,7 +348,7 @@ fn inspector(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
                 ui.monospace(format!("{:.2}, {:.2}, {:.2} m", h.point[0], h.point[1], h.point[2]));
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                    ui.painter().rect_filled(r, 2.0, material_color(h.material));
+                    ui.painter().rect_filled(r, 2.0, material_color(&st.materials, h.material));
                     ui.label(format!("{} ({})", h.material_name, h.material));
                 });
                 ui.monospace(format!("{:.1} m away", h.distance));
@@ -570,7 +580,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 let col = match st.tools.brush_mode {
                     BrushMode::Carve => Color32::from_rgb(255, 110, 90),
                     BrushMode::Fill => Color32::from_rgb(110, 220, 120),
-                    BrushMode::Paint => material_color(st.tools.material),
+                    BrushMode::Paint => material_color(&st.materials, st.tools.material),
                 };
                 for (a, b) in sphere_rings(c, r, 48) {
                     seg(a, b, Stroke::new(1.5, col));

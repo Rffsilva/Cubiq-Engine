@@ -143,6 +143,26 @@ fn render_tools_see_edits() {
     );
     assert_eq!(p["picks"][0]["hit"]["material_name"], "rock", "the stamp must be there: {p}");
 
+    // A project material shows in its exact colour, and recolours on change.
+    c.ok("material_define", json!({"name": "signal", "color": "#ff00ff", "roughness": 1.0}));
+    c.ok(
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [-20, 0, -30], "max": [20, 20, -28]}, "material": "signal"}]}),
+    );
+    let wall = json!({"camera": {"position": [0, 8, -24], "look_at": [0, 8, -28]}, "width": 64, "height": 64});
+    let centre = |c: &mut Client| {
+        let (r, _) = c.ok("render_view", wall.clone());
+        let bytes = std::fs::read(d.path().join("g").join(r["path"].as_str().unwrap())).unwrap();
+        let img = voxel_mcp::image::decode_png(&bytes).unwrap();
+        let i = ((32 * img.width + 32) * 4) as usize;
+        [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]]
+    };
+    let [r, g, b] = centre(&mut c);
+    assert!(r > 2 * g.max(8) && b > 2 * g.max(8), "magenta wall, got {r},{g},{b}");
+    c.ok("material_define", json!({"name": "signal", "color": "#00ff00", "roughness": 1.0}));
+    let [r, g, b] = centre(&mut c);
+    assert!(g > 2 * r.max(8) && g > 2 * b.max(8), "recoloured green, got {r},{g},{b}");
+
     let (perf, _) = c.ok(
         "perf_probe",
         json!({"camera": cam, "width": 256, "height": 160, "frames": 10, "baseline": "front"}),

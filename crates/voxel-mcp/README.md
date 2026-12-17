@@ -29,6 +29,8 @@ names this server's edits in the journal (undo is per author),
   `terrain`, `forest`, `city`, `lattice`.
 - Building: `edit` batches of fill, carve, paint and replace with boxes,
   spheres, cylinders and capsules; undo, redo, checkpoints, revert.
+- Materials: built-ins plus the project's own exact colours
+  (`material_define`); .vox imports keep their exact colours.
 - Looking: `voxel_get`, `raycast`, `ground_height`, `region_stats`.
 - Prefabs: `prefab_from_region` (copy what you built), `prefab_import_vox`
   (MagicaVoxel), `prefab_preview`, list, info, delete; place copies with

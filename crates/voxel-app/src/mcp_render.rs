@@ -48,6 +48,9 @@ struct State {
     engine: Option<Engine>,
     /// World the engine is streaming, by name and source identity.
     current: Option<(String, usize)>,
+    /// Material table last uploaded. Held so its address can't be reused
+    /// by a newer table.
+    palette: Option<Arc<Vec<voxel_core::materials::MaterialGpu>>>,
     settings: Settings,
     pool_scale: f64,
     workers: usize,
@@ -95,6 +98,7 @@ impl GpuRenderer {
                     ctx: ctx.ok(),
                     engine: None,
                     current: None,
+                    palette: None,
                     settings: Settings::preset(preset),
                     pool_scale,
                     workers,
@@ -211,6 +215,12 @@ impl State {
             eng.renderer.world.clear_clip();
             eng.edits = world.edits.clone();
             self.current = Some(want);
+        }
+        // Project materials: colours are looked up while shading, so a new
+        // table needs only an upload.
+        if !self.palette.as_ref().is_some_and(|p| Arc::ptr_eq(p, &world.palette)) {
+            eng.renderer.world.set_materials(&eng.renderer.ctx.queue, &world.palette);
+            self.palette = Some(world.palette.clone());
         }
         Ok(eng)
     }
@@ -343,7 +353,8 @@ impl State {
             }
             // A world reopened from disk is a new source: the next render
             // notices by identity and restreams.
-            Event::WorldOpened { .. } | Event::ProjectOpened { .. } | Event::ProjectClosed => {}
+            // New colours arrive with the next WorldRef's palette.
+            Event::WorldOpened { .. } | Event::ProjectOpened { .. } | Event::ProjectClosed | Event::MaterialsChanged => {}
         }
     }
 }

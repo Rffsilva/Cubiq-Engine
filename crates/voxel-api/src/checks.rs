@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::materials::{self, MaterialRef};
+use crate::materials::{MaterialRef, Materials};
 use crate::ops::Vec3m;
 use crate::session::{Cancel, Session};
 
@@ -169,17 +169,13 @@ pub struct CheckReport {
     pub results: Vec<CheckResult>,
 }
 
-fn mat_name(m: u16) -> String {
-    materials::name_of(m).map(str::to_string).unwrap_or_else(|| format!("material {m}"))
-}
-
 fn finite(field: &str, v: Vec3m) -> ApiResult<DVec3> {
     crate::ops::finite3_pub(field, v)
 }
 
 /// Validate a list of checks without running them (bad material names, bad
 /// ranges), so a saved test cannot hold a check that can never run.
-pub fn validate(checks: &[CheckSpec]) -> ApiResult<()> {
+pub fn validate(checks: &[CheckSpec], materials: &Materials) -> ApiResult<()> {
     if checks.is_empty() || checks.len() > MAX_CHECKS {
         return Err(ApiError::invalid("checks", format!("give 1 to {MAX_CHECKS} checks")));
     }
@@ -193,7 +189,7 @@ pub fn validate(checks: &[CheckSpec]) -> ApiResult<()> {
         match &c.check {
             Check::Voxel { at, expect } => {
                 finite(&f("at"), *at)?;
-                parse_expect(&f("expect"), expect)?;
+                parse_expect(&f("expect"), expect, materials)?;
             }
             Check::Region {
                 min,
@@ -210,10 +206,10 @@ pub fn validate(checks: &[CheckSpec]) -> ApiResult<()> {
                     r.validate(&f("solid_fraction"))?;
                 }
                 for (j, m) in contains.iter().enumerate() {
-                    materials::resolve(&f(&format!("contains[{j}]")), m)?;
+                    materials.resolve(&f(&format!("contains[{j}]")), m)?;
                 }
                 for (j, m) in excludes.iter().enumerate() {
-                    materials::resolve(&f(&format!("excludes[{j}]")), m)?;
+                    materials.resolve(&f(&format!("excludes[{j}]")), m)?;
                 }
             }
             Check::Ray {
@@ -246,7 +242,7 @@ pub fn validate(checks: &[CheckSpec]) -> ApiResult<()> {
                     r.validate(&f("distance"))?;
                 }
                 if let Some(m) = material {
-                    materials::resolve(&f("material"), m)?;
+                    materials.resolve(&f("material"), m)?;
                 }
             }
             Check::Ground { at, height, material } => {
@@ -255,7 +251,7 @@ pub fn validate(checks: &[CheckSpec]) -> ApiResult<()> {
                     r.validate(&f("height"))?;
                 }
                 if let Some(m) = material {
-                    materials::resolve(&f("material"), m)?;
+                    materials.resolve(&f("material"), m)?;
                 }
             }
             Check::Standable { at, ground, height, width } => {
@@ -281,7 +277,7 @@ enum Expect {
     Material(u16),
 }
 
-fn parse_expect(field: &str, s: &str) -> ApiResult<Expect> {
+fn parse_expect(field: &str, s: &str, materials: &Materials) -> ApiResult<Expect> {
     match s {
         "solid" => Ok(Expect::Solid),
         "empty" | "air" => Ok(Expect::Empty),
@@ -290,7 +286,8 @@ fn parse_expect(field: &str, s: &str) -> ApiResult<Expect> {
                 Ok(i) => MaterialRef::Id(i),
                 Err(_) => MaterialRef::Name(other.to_string()),
             };
-            materials::resolve(field, &m)
+            materials
+                .resolve(field, &m)
                 .map(Expect::Material)
                 .map_err(|e| e.with_hint("expect is \"solid\", \"empty\", or a material name from material_list"))
         }
@@ -300,7 +297,7 @@ fn parse_expect(field: &str, s: &str) -> ApiResult<Expect> {
 /// Run checks against the open world. Bad arguments fail the whole call
 /// before anything runs; a check that runs and fails is a result, not an error.
 pub fn run(session: &Session, checks: &[CheckSpec], cancel: &Cancel) -> ApiResult<CheckReport> {
-    validate(checks)?;
+    validate(checks, session.materials())?;
     let world = session.world_name()?;
     let mut results = Vec::with_capacity(checks.len());
     for (i, c) in checks.iter().enumerate() {
@@ -326,11 +323,13 @@ pub fn run(session: &Session, checks: &[CheckSpec], cancel: &Cancel) -> ApiResul
 }
 
 fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, bool, String)> {
+    let materials = s.materials();
+    let mat_name = |m: u16| materials.label(m);
     Ok(match c {
         Check::Voxel { at, expect } => {
             let got = s.voxel_get(&[*at])?.remove(0);
             let found = if got.solid { got.material_name.clone() } else { "empty".into() };
-            let ok = match parse_expect("expect", expect)? {
+            let ok = match parse_expect("expect", expect, materials)? {
                 Expect::Solid => got.solid,
                 Expect::Empty => !got.solid,
                 Expect::Material(m) => got.material == m,
@@ -353,13 +352,13 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
             }
             let present = |m: u16| st.materials.iter().any(|c| c.material == m && c.voxels > 0);
             for m in contains {
-                let id = materials::resolve("contains", m)?;
+                let id = materials.resolve("contains", m)?;
                 if !present(id) {
                     problems.push(format!("no {}", mat_name(id)));
                 }
             }
             for m in excludes {
-                let id = materials::resolve("excludes", m)?;
+                let id = materials.resolve("excludes", m)?;
                 if present(id) {
                     problems.push(format!("has {}", mat_name(id)));
                 }
@@ -427,7 +426,7 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
                         problems.push(format!("distance is not {}", rg.describe()));
                     }
                     if let Some(m) = material {
-                        let id = materials::resolve("material", m)?;
+                        let id = materials.resolve("material", m)?;
                         if h.material != id {
                             problems.push(format!("expected {}", mat_name(id)));
                         }
@@ -454,8 +453,8 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
                     }
                     let name = g.material_name.unwrap_or_default();
                     if let Some(m) = material {
-                        let id = materials::resolve("material", m)?;
-                        if materials::name_of(id) != Some(name.as_str()) {
+                        let id = materials.resolve("material", m)?;
+                        if materials.name_of(id).as_deref() != Some(name.as_str()) {
                             problems.push(format!("expected {}", mat_name(id)));
                         }
                     }
@@ -543,12 +542,12 @@ fn test_path(root: &Path, name: &str) -> ApiResult<PathBuf> {
 }
 
 impl TestSpec {
-    pub fn validate(&self) -> ApiResult<()> {
+    pub fn validate(&self, materials: &Materials) -> ApiResult<()> {
         if self.checks.is_empty() && self.goldens.is_empty() {
             return Err(ApiError::invalid("checks", "a test needs at least one check or golden"));
         }
         if !self.checks.is_empty() {
-            validate(&self.checks)?;
+            validate(&self.checks, materials)?;
         }
         if self.description.chars().count() > 500 {
             return Err(ApiError::invalid("description", "at most 500 characters"));
@@ -563,8 +562,8 @@ impl TestSpec {
     }
 }
 
-pub fn test_save(root: &Path, name: &str, spec: &TestSpec) -> ApiResult<PathBuf> {
-    spec.validate()?;
+pub fn test_save(root: &Path, name: &str, spec: &TestSpec, materials: &Materials) -> ApiResult<PathBuf> {
+    spec.validate(materials)?;
     let p = test_path(root, name)?;
     voxel_project::fsutil::create_dir_all(&tests_dir(root))?;
     let text = serde_json::to_string_pretty(spec).map_err(|e| ApiError::internal(e.to_string()))?;
@@ -572,14 +571,14 @@ pub fn test_save(root: &Path, name: &str, spec: &TestSpec) -> ApiResult<PathBuf>
     Ok(p)
 }
 
-pub fn test_load(root: &Path, name: &str) -> ApiResult<TestSpec> {
+pub fn test_load(root: &Path, name: &str, materials: &Materials) -> ApiResult<TestSpec> {
     let p = test_path(root, name)?;
     if !p.exists() {
         return Err(ApiError::new(ErrorCode::NotFound, format!("no test named '{name}'")).with_hint("test_list shows the saved tests"));
     }
     let text = voxel_project::fsutil::read_to_string(&p)?;
     let spec: TestSpec = serde_json::from_str(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
-    spec.validate()
+    spec.validate(materials)
         .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {}", p.display(), e.message)))?;
     Ok(spec)
 }
@@ -594,7 +593,7 @@ pub fn test_delete(root: &Path, name: &str) -> ApiResult<()> {
 
 /// Saved tests by name. A file that does not parse is listed with its
 /// error as the description, so a broken test is visible, not hidden.
-pub fn test_list(root: &Path) -> ApiResult<Vec<TestSummary>> {
+pub fn test_list(root: &Path, materials: &Materials) -> ApiResult<Vec<TestSummary>> {
     let dir = tests_dir(root);
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -607,7 +606,7 @@ pub fn test_list(root: &Path) -> ApiResult<Vec<TestSummary>> {
         .collect();
     names.sort();
     for n in names {
-        match test_load(root, &n) {
+        match test_load(root, &n, materials) {
             Ok(t) => out.push(TestSummary {
                 name: n,
                 description: t.description,
