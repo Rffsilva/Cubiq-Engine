@@ -22,6 +22,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generators;
 use crate::history::History;
 
+#[path = "cutscenes.rs"]
+pub mod cutscenes;
 #[path = "destruction.rs"]
 pub mod destruction;
 #[path = "effects.rs"]

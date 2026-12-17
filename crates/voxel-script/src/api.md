@@ -119,6 +119,15 @@ Walls muffle sounds behind them and caves echo.
 Digging, building, landings and pieces breaking off show dust and debris
 by themselves.
 
+### Cutscenes
+- `game.cutscene(player, name)`: play `assets/cutscenes/<name>.toml` for
+  one player, or everyone with `player = nil`. Their camera flies the
+  cutscene's path with its bars and captions, the same moment on every
+  screen, and their character stands still. Returns its length in
+  seconds, so `game.after(game.cutscene(p, "intro"), start_round)` runs
+  something when it ends.
+- `game.stop_cutscene(player)`: end it early (`nil`: everyone's).
+
 ### Entities
 - `game.players()`: list of player entity ids.
 - `game.entity(id)`: a table `{id, kind, name, pos, yaw, model, size,

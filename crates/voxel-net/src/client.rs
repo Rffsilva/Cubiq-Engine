@@ -78,6 +78,8 @@ pub struct ClientCore {
     known: std::collections::HashMap<u32, EntityView>,
     clock: Option<f64>,
     pub hud: Option<String>,
+    /// The cutscene the server has this player watching.
+    pub cutscene: Option<crate::proto::CutsceneCue>,
     /// Sounds the server asked for, oldest first (the game takes them).
     pub sounds: Vec<crate::proto::SoundCue>,
     /// Effects the server asked for, oldest first (the game takes them).
@@ -91,6 +93,15 @@ pub struct ClientCore {
 
 impl ClientCore {
     /// A client keeping its world copy in `dir`.
+    /// Seconds into the cutscene being watched at local time `now`, by
+    /// the server's clock (the same moment for every player).
+    pub fn cutscene_time(&self, now: f64) -> Option<(&str, f64)> {
+        let c = self.cutscene.as_ref()?;
+        let server_now = now + self.clock?;
+        let t = server_now - c.start as f64 * DT;
+        (t <= c.seconds + 0.5).then_some((c.name.as_str(), t.max(0.0)))
+    }
+
     pub fn new(dir: &Path, name: &str) -> Self {
         let mut session = Session::new(SessionConfig {
             projects_root: dir.parent().map(Path::to_path_buf),
@@ -122,6 +133,7 @@ impl ClientCore {
             sounds: Vec::new(),
             effects: Vec::new(),
             hud: None,
+            cutscene: None,
             messages: Vec::new(),
             stats: ClientStats::default(),
             out: Vec::new(),
@@ -254,6 +266,7 @@ impl ClientCore {
         all.sort_by_key(|e| e.id);
         s.entities = all;
         self.hud = s.hud.clone();
+        self.cutscene = s.cutscene.clone();
         if self.sounds.len() < 256 {
             self.sounds.extend(s.sounds.iter().cloned());
         }

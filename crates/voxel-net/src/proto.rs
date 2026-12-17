@@ -142,6 +142,9 @@ pub struct State {
     /// HUD text set by scripts for this player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
+    /// The cutscene this player is watching (sent while it plays).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutscene: Option<CutsceneCue>,
 }
 
 /// A sound for clients to play.
@@ -161,6 +164,17 @@ pub struct SoundCue {
     /// The entity that caused it (its own client already played it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<u32>,
+}
+
+/// A cutscene a player is watching (crate voxel-cutscene).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CutsceneCue {
+    /// assets/cutscenes/<name>.toml
+    pub name: String,
+    /// Server tick it started on.
+    pub start: u64,
+    /// How long it lasts.
+    pub seconds: f64,
 }
 
 /// A particle effect for clients to show (crate voxel-fx).

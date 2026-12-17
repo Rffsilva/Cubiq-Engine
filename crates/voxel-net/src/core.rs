@@ -16,7 +16,7 @@ use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
 use crate::files;
-use crate::proto::{Action, ClientMsg, EffectCue, EntityView, ServerMsg, SoundCue, State};
+use crate::proto::{Action, ClientMsg, CutsceneCue, EffectCue, EntityView, ServerMsg, SoundCue, State};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
 
 pub type ClientId = u64;
@@ -48,6 +48,8 @@ pub struct ClientSlot {
     sounds: Vec<SoundCue>,
     /// Effects for the next state.
     effects: Vec<EffectCue>,
+    /// The cutscene this player is watching.
+    pub cutscene: Option<CutsceneCue>,
 }
 
 /// Most sounds sent in one state (the rest are dropped).
@@ -149,6 +151,32 @@ impl CoreAccess<'_> {
     /// Show a particle effect to the players near it (or one player).
     pub fn effect(&mut self, cue: EffectCue, only: Option<EntityId>) {
         queue_effect(self.clients, self.sim, &cue, only);
+    }
+
+    /// Start a cutscene for the player who owns `entity`, or everyone.
+    /// Returns its length in seconds.
+    pub fn play_cutscene(&mut self, entity: Option<EntityId>, name: &str) -> Result<f64, String> {
+        let c = self.session.cutscene_get(name).map_err(|e| e.message)?;
+        let cue = CutsceneCue {
+            name: name.into(),
+            start: self.sim.tick,
+            seconds: c.length(),
+        };
+        for s in self.clients.values_mut() {
+            if entity.is_none_or(|e| s.entity == e) {
+                s.cutscene = Some(cue.clone());
+            }
+        }
+        Ok(cue.seconds)
+    }
+
+    /// Stop the cutscene of the player who owns `entity`, or everyone's.
+    pub fn stop_cutscene(&mut self, entity: Option<EntityId>) {
+        for s in self.clients.values_mut() {
+            if entity.is_none_or(|e| s.entity == e) {
+                s.cutscene = None;
+            }
+        }
     }
 
     /// Set the HUD text of the player who owns `entity`.
@@ -285,6 +313,7 @@ impl ServerCore {
                 known: Default::default(),
                 sounds: Vec::new(),
                 effects: Vec::new(),
+                cutscene: None,
             },
         );
         self.out.push(msg(
@@ -700,6 +729,14 @@ impl ServerCore {
         let slot = self.clients.get_mut(&id).ok_or("gone")?;
         let sounds = std::mem::take(&mut slot.sounds);
         let effects = std::mem::take(&mut slot.effects);
+        // A cutscene ends by itself after its length.
+        if slot
+            .cutscene
+            .as_ref()
+            .is_some_and(|c| self.sim.tick as f64 > c.start as f64 + c.seconds * voxel_sim::TICK_HZ as f64)
+        {
+            slot.cutscene = None;
+        }
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -716,6 +753,7 @@ impl ServerCore {
             sounds,
             effects,
             hud: slot.hud.clone(),
+            cutscene: slot.cutscene.clone(),
         };
         self.out.push(msg(id, ServerMsg::State(state)));
         Ok(())

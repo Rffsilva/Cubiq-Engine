@@ -8,6 +8,7 @@
 //! so undo, saving and (later) network replication all see it.
 
 mod animation;
+mod cutscenes;
 mod effects;
 mod entities;
 mod figures;
@@ -282,6 +283,14 @@ pub enum Action {
     NavPick(paths::NavPoint),
     /// Find the path between the Paths tab's start and goal.
     NavFind,
+    CutscenesRefresh,
+    CutsceneOpen(String),
+    /// A new cutscene from the camera.
+    CutsceneNew(String),
+    /// A key where the camera is.
+    CutsceneAddKey,
+    CutsceneSave(String, voxel_cutscene::Cutscene),
+    CutsceneDelete(String),
     GraphsRefresh,
     GraphOpen(String),
     GraphSave(String, voxel_api::graph::Graph),
@@ -341,6 +350,9 @@ pub struct EditorState {
     pub graphs: graphs::GraphsUi,
     pub effects: effects::EffectsUi,
     pub paths: paths::PathsUi,
+    pub cutscenes: cutscenes::CutscenesUi,
+    /// Bars and captions over the viewport while a cutscene plays.
+    pub cutscene_view: Option<cutscenes::Overlay>,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -427,6 +439,10 @@ struct EditorApp {
     play_source: Option<Arc<dyn ChunkSource>>,
     /// Editor camera to return to after playing.
     editor_camera: Option<(WorldPos, f32, f32)>,
+    /// The camera from before a cutscene took it over.
+    cutscene_camera: Option<(WorldPos, f32, f32, f32)>,
+    /// Cutscenes a game played, by name.
+    cutscene_cache: std::collections::HashMap<String, Option<voxel_cutscene::Cutscene>>,
     quit: bool,
     exit_code: i32,
 }
@@ -466,6 +482,8 @@ impl EditorApp {
             graphs: Default::default(),
             effects: Default::default(),
             paths: Default::default(),
+            cutscenes: Default::default(),
+            cutscene_view: None,
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -539,6 +557,8 @@ impl EditorApp {
             play_events: None,
             play_source: None,
             editor_camera: None,
+            cutscene_camera: None,
+            cutscene_cache: Default::default(),
             share_host,
             joined,
             share_log,
@@ -798,6 +818,8 @@ impl EditorApp {
                     | Action::GraphSave(..)
                     | Action::GraphDelete(_)
                     | Action::EffectSave(..)
+                    | Action::CutsceneSave(..)
+                    | Action::CutsceneDelete(_)
                     | Action::EffectDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
@@ -1080,6 +1102,55 @@ impl EditorApp {
                         Err(e) => p.status = e.to_string(),
                     }
                     continue;
+                }
+                Action::CutscenesRefresh => match self.handle.call(|s| s.cutscene_list()) {
+                    Ok(l) => {
+                        self.st.cutscenes.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::CutsceneOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.cutscene_get(&n)) {
+                        Ok(c) => {
+                            self.st.cutscenes.opened(name, &c);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::CutsceneNew(name) => {
+                    let Some(g) = &self.gfx else { continue };
+                    let cam = &g.eng.camera;
+                    let eye = cam.pos.to_metres();
+                    let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+                    let c = voxel_cutscene::example(eye, eye + look.as_dvec3() * 20.0);
+                    self.st.cutscenes.opened(name, &c);
+                    continue;
+                }
+                Action::CutsceneAddKey => {
+                    let Some(g) = &self.gfx else { continue };
+                    let cam = &g.eng.camera;
+                    let eye = cam.pos.to_metres();
+                    let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+                    let r = |v: glam::DVec3| v.to_array().map(|x| (x * 100.0).round() / 100.0);
+                    self.st
+                        .cutscenes
+                        .add_key(r(eye), r(eye + look.as_dvec3() * 20.0), cam.hfov.to_degrees() as f64);
+                    continue;
+                }
+                Action::CutsceneSave(name, c) => {
+                    let r = self.handle.call(move |s| s.cutscene_save(&name, &c));
+                    self.st.actions.push(Action::CutscenesRefresh);
+                    r.map(|i| format!("saved cutscene {} ({} keys, {:.1} s)", i.name, i.keys, i.seconds))
+                }
+                Action::CutsceneDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.cutscene_delete(&n));
+                    self.st.cutscenes.open = None;
+                    self.st.actions.push(Action::CutscenesRefresh);
+                    r.map(|_| format!("deleted cutscene {name}"))
                 }
                 Action::GraphsRefresh => match self.handle.call(|s| s.graph_list()) {
                     Ok(l) => {
@@ -1539,6 +1610,13 @@ impl EditorApp {
     fn update_play(&mut self, dt: f64) {
         let Some(game) = &mut self.game else { return };
         let mut ui = self.st.play.take().unwrap_or_default();
+        // Watching a cutscene: the character stands still.
+        let watching = game.client.core.cutscene_time(game.now()).is_some();
+        if watching {
+            ui.controls.dir_xz = [0.0, 0.0];
+            ui.controls.jump = false;
+            ui.controls.run = false;
+        }
         let lines = game.update(dt, &mut ui);
         let lost = game.client.lost();
         let mut show = None;
@@ -1549,7 +1627,7 @@ impl EditorApp {
             self.play_events = Some(rx);
             show = game.client.core.session.world_source().ok();
         }
-        let eye = game.shown.then(|| game.client.core.eye());
+        let eye = (game.shown && !watching).then(|| game.client.core.eye());
         self.st.play = Some(ui);
         for (e, t) in lines {
             self.st.log(e, t);
@@ -1605,6 +1683,82 @@ impl EditorApp {
         }
         if lost {
             self.stop_play();
+        }
+    }
+
+    /// Drive the camera from a cutscene: the Cutscenes tab's preview, or
+    /// the one a game has this player watching.
+    fn update_cutscene(&mut self) {
+        let now = self.st.started.elapsed().as_secs_f64();
+        let c = &mut self.st.cutscenes;
+        let mut shot = None;
+        let mut overlay = None;
+        if let Some(game) = &self.game {
+            if let Some((name, t)) = game.client.core.cutscene_time(game.now()) {
+                let name = name.to_string();
+                let cs = self
+                    .cutscene_cache
+                    .entry(name.clone())
+                    .or_insert_with(|| game.client.core.session.cutscene_get(&name).ok())
+                    .clone();
+                if let Some(cs) = cs {
+                    shot = cs.sample(t);
+                    overlay = Some(cutscenes::Overlay {
+                        bars: cs.bars,
+                        captions: cs.captions_at(t).into_iter().map(str::to_string).collect(),
+                    });
+                }
+            }
+        } else {
+            if c.play {
+                c.play = false;
+                c.playing = c.parse().map(|cs| (cs, now));
+            }
+            if let Some(t) = c.show_at.take()
+                && let Some(cs) = c.parse()
+            {
+                shot = cs.sample(t);
+            }
+            if let Some((cs, t0)) = &c.playing {
+                let t = now - t0;
+                if t > cs.length() + 0.3 {
+                    c.playing = None;
+                } else {
+                    shot = cs.sample(t);
+                    overlay = Some(cutscenes::Overlay {
+                        bars: cs.bars,
+                        captions: cs.captions_at(t).into_iter().map(str::to_string).collect(),
+                    });
+                }
+            }
+        }
+        // Back to the camera from before when it ends.
+        match (&overlay, self.cutscene_camera) {
+            (Some(_), None) => {
+                if let Some(g) = &self.gfx {
+                    let cam = &g.eng.camera;
+                    self.cutscene_camera = Some((cam.pos, cam.yaw, cam.pitch, cam.hfov));
+                }
+            }
+            (None, Some((pos, yaw, pitch, hfov))) => {
+                self.cutscene_camera = None;
+                if let Some(g) = &mut self.gfx {
+                    let cam = &mut g.eng.camera;
+                    if self.game.is_none() {
+                        cam.pos = pos;
+                    }
+                    (cam.yaw, cam.pitch, cam.hfov) = (yaw, pitch, hfov);
+                }
+            }
+            _ => {}
+        }
+        self.st.cutscene_view = overlay;
+        if let (Some(s), Some(g)) = (shot, &mut self.gfx) {
+            let cam = &mut g.eng.camera;
+            cam.pos = WorldPos::from_metres(DVec3::from_array(s.pos));
+            cam.yaw = (s.yaw as f32).to_radians();
+            cam.pitch = (s.pitch as f32).to_radians();
+            cam.hfov = (s.fov as f32).to_radians();
         }
     }
 
@@ -1775,6 +1929,7 @@ impl EditorApp {
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
         self.update_play(dt);
+        self.update_cutscene();
         self.update_objects();
         let Some(g) = &mut self.gfx else { return };
         let eng = &mut g.eng;

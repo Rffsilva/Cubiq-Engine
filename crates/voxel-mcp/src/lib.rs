@@ -6,6 +6,7 @@
 //! uses. Commands run on the session thread, off the protocol's async
 //! runtime; each has a time limit and stops early when the client cancels.
 
+mod cutscene_tools;
 mod entity_tools;
 mod fx_tools;
 mod graph_tools;

@@ -60,6 +60,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "stop",
     "walking",
     "can_see",
+    "cutscene",
+    "stop_cutscene",
 ];
 
 /// Events `game.on` accepts.

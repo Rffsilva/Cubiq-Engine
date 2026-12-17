@@ -200,6 +200,16 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   drop over 3 m, or a doorway narrower than about 0.6 m or lower than
   1.8 m.
 
+## Cutscenes
+
+- A cutscene is a camera move through keys ({t, pos, look_at, fov, cut,
+  hold}) with captions, saved with `cutscene_save`. Point every key's
+  `look_at` at the subject; 3 to 5 seconds between keys feels calm.
+- Check it with `cutscene_preview` (frames with bars and captions, as
+  players see them), fix framing, save again.
+- A script plays it: `game.cutscene(player, name)` (nil = everyone).
+  Players' characters stand still while they watch.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

@@ -24,6 +24,10 @@ fn project(root: &Path) -> (String, Vec<(String, Vec<u8>)>) {
         json!({"kind": "trigger", "name": "goal", "pos": [10, 0, 0], "size": [2, 2, 2], "script": "goal",
                "props": {"value": 5}}),
     );
+    let mut intro = voxel_cutscene::example(glam::DVec3::new(0.0, 5.0, -10.0), glam::DVec3::ZERO);
+    intro.keys[1].t = 1.0;
+    intro.captions.clear();
+    s.cutscene_save("intro", &intro).unwrap();
     s.snapshot_files().unwrap()
 }
 
@@ -379,4 +383,33 @@ game.on("arrive", function(e) game.log("on arrive", e) end)
     let g = core.sim.entities.values().find(|e| e.name == "guard").unwrap();
     let p = core.sim.entities[&player(&core, 1)].pos();
     assert!((g.pos() - p).length() < 2.2, "followed the player: {:?} vs {p}", g.pos);
+}
+
+#[test]
+fn cutscenes_play_for_players_and_end_by_themselves() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = r#"
+game.on("join", function(p)
+    game.log("seconds", game.cutscene(p, "intro"))
+    local ok, err = pcall(game.cutscene, nil, "nope")
+    game.log("bad", tostring(err))
+end)
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..45 {
+        core.tick();
+        for o in core.take_outgoing() {
+            if let voxel_net::proto::ServerMsg::State(st) = o.msg {
+                seen.push(st.cutscene.map(|c| (c.name, c.seconds)));
+            }
+        }
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l == "[s] seconds 1"), "{info:?}");
+    assert!(info.iter().any(|l| l.contains("no cutscene 'nope'")), "{info:?}");
+    assert_eq!(seen.first().cloned().flatten(), Some(("intro".to_string(), 1.0)));
+    assert_eq!(seen.last().cloned().flatten(), None, "ended after a second");
 }

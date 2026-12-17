@@ -351,6 +351,7 @@ impl VoxelServer {
                 + Self::graph_router()
                 + Self::fx_router()
                 + Self::nav_router()
+                + Self::cutscene_router()
                 + Self::job_router()
                 + Self::play_router(),
         }
