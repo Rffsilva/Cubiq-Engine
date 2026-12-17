@@ -1,6 +1,5 @@
 //! Windowed viewer and the windowed benchmark.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,18 +10,18 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use voxel_core::Settings;
+use voxel_gen::Scene;
+use voxel_render::GpuContext;
 use voxel_render::calibration::CalibResult;
-use voxel_render::{FrameInput, GpuContext, Renderer};
 
-use crate::camera::{FlyCamera, MoveInput};
-use crate::headless::{self, START_METRES};
+use crate::bench::BenchRunner;
+use crate::camera::MoveInput;
+use crate::engine::{DEBUG_VIEWS, EditMode, Engine};
+use crate::headless;
 use crate::machine::{self, MachineInfo};
 use crate::results::{BenchResults, DisplayInfo, FrameStats, now_utc};
-use crate::stats::{Percentiles, Rolling};
+use crate::stats::Rolling;
 use crate::{BenchArgs, Common};
-
-const DEBUG_VIEWS: [&str; 3] = ["shaded", "normals", "step heat map"];
-const WARMUP_S: f64 = 3.0;
 
 pub fn run(common: Common, bench: Option<BenchArgs>) -> i32 {
     let event_loop = match EventLoop::new() {
@@ -45,19 +44,14 @@ struct Gfx {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    renderer: Renderer,
+    eng: Engine,
 }
 
 struct BenchState {
     args: BenchArgs,
     calibration: Vec<CalibResult>,
-    started: Instant,
-    measuring_since: Option<Instant>,
-    cpu_ms: Vec<f64>,
-    gpu_total: Vec<f64>,
-    passes: BTreeMap<String, Vec<f64>>,
-    mem: Vec<f64>,
-    last_mem: Instant,
+    runner: BenchRunner,
+    mem_peak: Option<f64>,
 }
 
 #[derive(Default)]
@@ -75,11 +69,9 @@ struct App {
     common: Common,
     settings: Settings,
     gfx: Option<Gfx>,
-    camera: FlyCamera,
     keys: Keys,
     grabbed: bool,
     hud: bool,
-    debug_view: u32,
     started: Instant,
     last_frame: Option<Instant>,
     frame_ms: Rolling,
@@ -97,25 +89,18 @@ impl App {
         Self {
             settings,
             gfx: None,
-            camera: FlyCamera::new(START_METRES),
             keys: Keys::default(),
             grabbed: false,
             hud: true,
-            debug_view: 0,
             started: Instant::now(),
             last_frame: None,
             frame_ms: Rolling::new(240),
             last_hud: Instant::now(),
             bench: bench.map(|args| BenchState {
+                runner: BenchRunner::new(args.plan()),
                 args,
                 calibration: Vec::new(),
-                started: Instant::now(),
-                measuring_since: None,
-                cpu_ms: Vec::new(),
-                gpu_total: Vec::new(),
-                passes: BTreeMap::new(),
-                mem: Vec::new(),
-                last_mem: Instant::now(),
+                mem_peak: None,
             }),
             common,
             exit_code: 0,
@@ -123,7 +108,7 @@ impl App {
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let mut attrs = Window::default_attributes().with_title("Voxel engine P0");
+        let mut attrs = Window::default_attributes().with_title("Voxel engine");
         if self.common.windowed {
             attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1440.0, 900.0));
         } else {
@@ -165,27 +150,41 @@ impl App {
             "{} via {} | timestamps {} | output {}x{} | preset {}",
             summary.name, summary.backend, summary.timestamp_queries, config.width, config.height, self.settings.preset
         );
-        let renderer = Renderer::new(
-            ctx,
-            self.settings.clone(),
-            self.common.volume,
-            format,
-            (config.width, config.height),
-        );
         if let Some(b) = &mut self.bench {
             println!("calibrating...");
-            b.calibration = headless::run_calibration(&renderer, &b.args);
-            b.started = Instant::now();
-            println!(
-                "measuring frames for {:.0} s after {:.0} s warm-up; hands off the keyboard and trackpad",
-                b.args.seconds, WARMUP_S
-            );
+            b.calibration = headless::run_calibration(&ctx, self.common.volume, &b.args);
+        }
+        let workers = self.common.workers(&self.settings);
+        let first = match &self.bench {
+            Some(b) => b.runner.plan.scenes.first().copied().unwrap_or(self.common.scene),
+            None => self.common.scene,
+        };
+        let mut eng = Engine::new(
+            ctx,
+            self.settings.clone(),
+            first,
+            self.common.pool_scale,
+            format,
+            (config.width, config.height),
+            workers,
+        );
+        println!(
+            "world pools {:.0} MB (scale {:.2}), {} generation threads",
+            eng.renderer.world.bytes() as f64 / 1e6,
+            eng.renderer.world.scale,
+            workers
+        );
+        if self.bench.is_some() {
+            // Fixed resolution: comparable numbers across runs and the
+            // M1/M4 estimates.
+            eng.renderer.fixed_scale = Some(eng.renderer.scale);
+            println!("benchmark running; hands off the keyboard and trackpad (Esc cancels)");
         }
         self.gfx = Some(Gfx {
             window,
             surface,
             config,
-            renderer,
+            eng,
         });
         self.last_frame = None;
         Ok(())
@@ -211,6 +210,8 @@ impl App {
     fn key(&mut self, el: &ActiveEventLoop, ev: &KeyEvent) {
         let down = ev.state == ElementState::Pressed;
         let PhysicalKey::Code(code) = ev.physical_key else { return };
+        let Some(g) = &mut self.gfx else { return };
+        let eng = &mut g.eng;
         match code {
             KeyCode::KeyW => self.keys.w = down,
             KeyCode::KeyA => self.keys.a = down,
@@ -220,11 +221,42 @@ impl App {
             KeyCode::ControlLeft | KeyCode::KeyQ => self.keys.down = down,
             KeyCode::ShiftLeft | KeyCode::ShiftRight => self.keys.shift = down,
             _ if !down || ev.repeat => {}
-            KeyCode::Digit1 => self.camera.speed = 6.0,
-            KeyCode::Digit2 => self.camera.speed = 20.0,
-            KeyCode::Digit3 => self.camera.speed = 60.0,
+            KeyCode::Digit1 => eng.camera.speed = 6.0,
+            KeyCode::Digit2 => eng.camera.speed = 20.0,
+            KeyCode::Digit3 => eng.camera.speed = 60.0,
+            KeyCode::Digit4 => eng.camera.speed = 250.0,
             KeyCode::F1 => self.hud = !self.hud,
-            KeyCode::F2 => self.debug_view = (self.debug_view + 1) % DEBUG_VIEWS.len() as u32,
+            KeyCode::F2 => eng.debug_view = (eng.debug_view + 1) % DEBUG_VIEWS.len() as u32,
+            KeyCode::F3 => eng.toggles.beam = !eng.toggles.beam,
+            KeyCode::F4 => eng.toggles.shadows = !eng.toggles.shadows,
+            KeyCode::F5 => eng.toggles.temporal = !eng.toggles.temporal,
+            KeyCode::F6 => eng.toggles.ao = !eng.toggles.ao,
+            KeyCode::F7 => eng.toggles.crossfade = !eng.toggles.crossfade,
+            KeyCode::F8 => {
+                let r = &mut eng.renderer;
+                r.fixed_scale = if r.fixed_scale.is_some() { None } else { Some(r.scale) };
+            }
+            KeyCode::Tab => {
+                let i = Scene::ALL.iter().position(|&s| s == eng.scene).unwrap_or(0);
+                eng.set_scene(Scene::ALL[(i + 1) % Scene::ALL.len()]);
+            }
+            KeyCode::KeyT => {
+                let p = eng.camera.pos.to_metres();
+                let (f, _, _) = voxel_render::renderer::camera_basis(eng.camera.yaw, 0.0);
+                eng.teleport((p.x + f.x as f64 * 5000.0, p.z + f.z as f64 * 5000.0));
+            }
+            KeyCode::KeyR => {
+                let p = eng.streamer.source().spawn_point();
+                eng.camera.pos = voxel_core::WorldPos::from_metres(p);
+            }
+            KeyCode::BracketLeft => eng.edit_radius = (eng.edit_radius / 1.25).max(0.25),
+            KeyCode::BracketRight => eng.edit_radius = (eng.edit_radius * 1.25).min(12.0),
+            KeyCode::KeyO | KeyCode::KeyP => {
+                let a = if code == KeyCode::KeyO { 0.05f32 } else { -0.05 };
+                let (s, c) = a.sin_cos();
+                let v = eng.sun;
+                eng.sun = glam::Vec3::new(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+            }
             KeyCode::Escape => {
                 if self.grabbed {
                     self.set_grab(false);
@@ -241,7 +273,7 @@ impl App {
             let size = g.window.inner_size();
             g.config.width = size.width.max(1);
             g.config.height = size.height.max(1);
-            g.surface.configure(&g.renderer.ctx.device, &g.config);
+            g.surface.configure(&g.eng.renderer.ctx.device, &g.config);
         }
     }
 
@@ -250,34 +282,14 @@ impl App {
         let dt = self.last_frame.map(|l| (now - l).as_secs_f64()).unwrap_or(1.0 / 60.0);
         self.last_frame = Some(now);
         self.frame_ms.push(dt * 1e3);
+        let Some(g) = &mut self.gfx else { return };
+        let eng = &mut g.eng;
 
         // Camera: scripted in the bench, keyboard otherwise.
-        let mut finished = false;
         if let Some(b) = &mut self.bench {
-            let t = b.started.elapsed().as_secs_f64();
-            let half = WARMUP_S + b.args.seconds / 2.0;
-            if t < half {
-                // Spin: 180 degrees per second in place.
-                self.camera.yaw += std::f32::consts::PI * dt as f32;
-            } else {
-                // Ride: 20 m/s forward with a gentle turn.
-                self.camera.speed = 20.0;
-                self.camera.yaw += 0.2 * dt as f32;
-                self.camera.update(
-                    MoveInput {
-                        forward: 1.0,
-                        ..Default::default()
-                    },
-                    dt as f32,
-                );
-            }
-            if t >= WARMUP_S {
-                let since = *b.measuring_since.get_or_insert(now);
-                if (now - since).as_secs_f64() > 0.0 {
-                    b.cpu_ms.push(dt * 1e3);
-                }
-            }
-            finished = t >= WARMUP_S + b.args.seconds;
+            // Scripted motion uses real time, clamped so a hitch does not
+            // teleport the camera.
+            b.runner.before_frame(eng, dt.min(0.05));
         } else {
             let k = &self.keys;
             let axis = |p: bool, n: bool| (p as i32 - n as i32) as f32;
@@ -287,10 +299,10 @@ impl App {
                 up: axis(k.up, k.down),
                 boost: k.shift,
             };
-            self.camera.update(input, dt as f32);
+            eng.camera.update(input, dt.min(0.1) as f32);
         }
+        eng.update(dt);
 
-        let Some(g) = &mut self.gfx else { return };
         let frame = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) => f,
             wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -301,47 +313,36 @@ impl App {
             _ => return,
         };
         let view = frame.texture.create_view(&Default::default());
-        let input = FrameInput {
-            camera_voxels: self.camera.volume_voxels(g.renderer.volume.n),
-            yaw: self.camera.yaw,
-            pitch: self.camera.pitch,
-            hfov: self.camera.hfov,
-            debug_view: self.debug_view,
-            max_steps: self.settings.max_ray_steps,
-            time: self.started.elapsed().as_secs_f32(),
-            hud_enabled: self.hud,
-        };
+        let input = eng.frame_input(self.started.elapsed().as_secs_f32(), self.hud);
         let size = (g.config.width, g.config.height);
-        g.renderer.render(&view, size, &input);
-        g.renderer.ctx.queue.present(frame);
-        if g.renderer.poll()
-            && let Some(b) = &mut self.bench
-            && b.measuring_since.is_some()
-        {
-            let l = g.renderer.timers.latest();
-            b.gpu_total.push(l.iter().map(|p| p.ms).sum());
-            for p in l {
-                b.passes.entry(p.name.to_string()).or_default().push(p.ms);
-            }
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.ctx.queue.present(frame);
+        let got = eng.renderer.poll();
+        if got {
+            let total: f64 = eng.renderer.timers.latest().iter().map(|p| p.ms).sum();
+            eng.renderer.update_scale(total);
         }
-        if let Some(b) = &mut self.bench
-            && b.last_mem.elapsed().as_secs_f64() >= 1.0
-        {
-            b.last_mem = Instant::now();
-            if let Some(m) = machine::footprint_mb() {
-                b.mem.push(m);
-            }
+        if let Some(b) = &mut self.bench {
+            let latest = eng.renderer.timers.latest().to_vec();
+            let peak = &mut b.mem_peak;
+            b.runner.after_frame(eng, dt * 1e3, got.then_some(&latest[..]), || {
+                let m = machine::footprint_mb();
+                if let Some(v) = m {
+                    *peak = Some(peak.map_or(v, |p: f64| p.max(v)));
+                }
+                m
+            });
         }
 
         if self.last_hud.elapsed().as_secs_f64() > 0.25 {
             self.last_hud = Instant::now();
             let lines = self.hud_lines();
             if let Some(g) = &mut self.gfx {
-                g.renderer.set_hud(&lines);
+                g.eng.renderer.set_hud(&lines);
             }
         }
 
-        if finished {
+        if self.bench.as_ref().is_some_and(|b| b.runner.finished) {
             self.finish_bench();
             el.exit();
         }
@@ -349,26 +350,38 @@ impl App {
 
     fn hud_lines(&self) -> Vec<String> {
         let Some(g) = &self.gfx else { return vec![] };
+        let eng = &g.eng;
+        let r = &eng.renderer;
         let s = self.frame_ms.stats();
-        let timers = g.renderer.timers.latest();
+        let timers = r.timers.latest();
         let gpu: String = if timers.is_empty() {
-            if g.renderer.ctx.timestamps {
+            if r.ctx.timestamps {
                 "waiting".into()
             } else {
                 "n/a (no timestamp queries)".into()
             }
         } else {
             let total: f64 = timers.iter().map(|t| t.ms).sum();
-            let parts: Vec<String> = timers.iter().map(|t| format!("{} {:.2}", t.name, t.ms)).collect();
-            format!("{}  total {:.2} ms", parts.join("  "), total)
+            format!("total {:.2} ms", total)
         };
-        let p = self.camera.pos.to_metres();
-        let internal = g.renderer.internal_size();
+        let passes: String = timers
+            .iter()
+            .map(|t| format!("{} {:.2}", t.name, t.ms))
+            .collect::<Vec<_>>()
+            .join("  ");
+        let p = eng.camera.pos.to_metres();
+        let internal = r.internal_size();
+        let st = eng.streamer.stats();
+        let pu = &st.pools;
+        let on = |b: bool| if b { "on" } else { "off" };
+        let pct = |u: (u32, u32, u32)| u.0 as f64 / u.2.max(1) as f64 * 100.0;
+        let t = &eng.toggles;
         let mut lines = vec![
             format!(
-                "VOXEL P0   preset {}   {}",
+                "VOXEL   preset {}   scene {}   {}",
                 self.settings.preset,
-                g.renderer.ctx.adapter.get_info().name
+                eng.scene,
+                r.ctx.adapter.get_info().name
             ),
             format!(
                 "frame {:6.2} ms  p95 {:6.2}  max {:6.2}  ({:.0} fps)",
@@ -378,56 +391,74 @@ impl App {
                 1000.0 / s.mean.max(0.001)
             ),
             format!("gpu   {gpu}"),
+            format!("      {passes}"),
             format!(
-                "res   {}x{} -> {}x{}  vsync {}",
-                internal.0, internal.1, g.config.width, g.config.height, self.settings.vsync
+                "res   {}x{} -> {}x{}  scale {:.2}{}  vsync {}",
+                internal.0,
+                internal.1,
+                g.config.width,
+                g.config.height,
+                r.fixed_scale.unwrap_or(r.scale),
+                if r.fixed_scale.is_some() { " fixed" } else { " auto" },
+                self.settings.vsync
             ),
-            format!("cam   {:9.1} {:7.1} {:9.1} m   speed {} m/s", p.x, p.y, p.z, self.camera.speed),
+            format!("cam   {:9.1} {:7.1} {:9.1} m   {} m/s", p.x, p.y, p.z, eng.camera.speed),
             format!(
-                "mem   {}",
-                machine::footprint_mb().map(|m| format!("{m:.0} MB")).unwrap_or("?".into())
+                "strm  queue {:4}  ready {:3}  up {:5.0} KB/f  L0 24m {:3.0}%  shrink {}",
+                st.queued,
+                st.waiting_upload,
+                st.uploaded_bytes_frame as f64 / 1024.0,
+                st.level0_coverage_24m * 100.0,
+                st.level0_shrink
             ),
-            format!("view  {} [F2]", DEBUG_VIEWS[self.debug_view as usize]),
+            format!(
+                "pools bricks {:4.1}%  sectors {:4.1}%  chunks {:4.1}%  mats {:4.1}%",
+                pct(pu.bricks),
+                pct(pu.sectors),
+                pct(pu.chunks),
+                pu.mat_blocks.iter().map(|&m| pct(m)).fold(0.0, f64::max)
+            ),
+            format!(
+                "mem   {}   GPU pools {:.0} MB",
+                machine::footprint_mb().map(|m| format!("{m:.0} MB")).unwrap_or("?".into()),
+                r.world.bytes() as f64 / 1e6
+            ),
+            format!("view  {} [F2]", DEBUG_VIEWS[eng.debug_view as usize]),
+            format!(
+                "F3 beam {}  F4 shadow {}  F5 temporal {}  F6 AO {}  F7 xfade {}",
+                on(t.beam),
+                on(t.shadows),
+                on(t.temporal),
+                on(t.ao),
+                on(t.crossfade)
+            ),
+            format!("edit  radius {:.2} m  [ ]   edits {}", eng.edit_radius, eng.edits.len()),
         ];
         if let Some(b) = &self.bench {
-            let t = b.started.elapsed().as_secs_f64();
-            lines.push(if t < WARMUP_S {
-                "BENCH warm-up".to_string()
-            } else {
-                format!("BENCH measuring {:.0} / {:.0} s", t - WARMUP_S, b.args.seconds)
-            });
+            lines.push(b.runner.status());
         } else {
             lines.push(String::new());
-            lines.push("click: mouse look  WASD/Space/Ctrl: move  Shift: x4".into());
-            lines.push("1/2/3: 6/20/60 m/s  F1: HUD  F2: view  Esc: release/quit".into());
+            lines.push("click: grab mouse, then left carve / right place   WASD Space Ctrl Shift".into());
+            lines.push("1/2/3/4: 6/20/60/250 m/s  Tab: scene  T: teleport 5 km  R: spawn".into());
+            lines.push("O/P: sun  F1: HUD  F8: fixed res  Esc: release/quit".into());
         }
         lines
     }
 
     fn finish_bench(&mut self) {
-        let (Some(b), Some(g)) = (self.bench.take(), &self.gfx) else {
+        let (Some(mut b), Some(g)) = (self.bench.take(), &self.gfx) else {
             return;
         };
         let monitor = g.window.current_monitor();
-        let internal = g.renderer.internal_size();
-        let cpu = &b.cpu_ms;
-        let frames = FrameStats {
-            path: format!("spin 180 deg/s then ride 20 m/s, {:.0} s", b.args.seconds),
-            duration_s: b.measuring_since.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0),
-            cpu_frame_ms: Percentiles::of(cpu),
-            gpu_total_ms: Percentiles::of(&b.gpu_total),
-            passes_ms: b.passes.iter().map(|(k, v)| (k.clone(), Percentiles::of(v))).collect(),
-            frames_over_16_6ms: cpu.iter().filter(|&&x| x > 16.6).count(),
-            frames_over_25ms: cpu.iter().filter(|&&x| x > 25.0).count(),
-        };
+        let internal = g.eng.renderer.internal_size();
         let mut results = BenchResults {
-            schema: 1,
-            phase: "P0",
+            schema: 2,
+            phase: "P1-P7",
             created_utc: now_utc(),
             commit: crate::results::COMMIT,
             release_build: !cfg!(debug_assertions),
             machine: MachineInfo::gather(),
-            adapter: g.renderer.ctx.summary(),
+            adapter: g.eng.renderer.ctx.summary(),
             settings: self.settings.clone(),
             display: DisplayInfo {
                 output: [g.config.width, g.config.height],
@@ -440,9 +471,13 @@ impl App {
             },
             volume_voxels: self.common.volume,
             calibration: b.calibration,
-            frames,
-            memory_peak_mb: b.mem.iter().copied().reduce(f64::max),
-            memory_mb_samples: b.mem,
+            frames: FrameStats::default(),
+            plan: Some(b.runner.plan.clone()),
+            scenes: std::mem::take(&mut b.runner.results),
+            gpu_pools_mb: g.eng.renderer.world.bytes() as f64 / 1e6,
+            pool_scale: g.eng.renderer.world.scale,
+            memory_mb_samples: Vec::new(),
+            memory_peak_mb: b.mem_peak,
             estimates: None,
             checks: Vec::new(),
             notes: Vec::new(),
@@ -474,9 +509,21 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
-                button: MouseButton::Left,
+                button,
                 ..
-            } if self.bench.is_none() => self.set_grab(true),
+            } if self.bench.is_none() => {
+                if !self.grabbed {
+                    if button == MouseButton::Left {
+                        self.set_grab(true);
+                    }
+                } else if let Some(g) = &mut self.gfx {
+                    match button {
+                        MouseButton::Left => g.eng.request_edit(EditMode::Carve),
+                        MouseButton::Right => g.eng.request_edit(EditMode::Place),
+                        _ => {}
+                    }
+                }
+            }
             WindowEvent::Focused(false) => self.set_grab(false),
             WindowEvent::RedrawRequested => self.frame(el),
             _ => {}
@@ -486,8 +533,9 @@ impl ApplicationHandler for App {
     fn device_event(&mut self, _el: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = event
             && self.grabbed
+            && let Some(g) = &mut self.gfx
         {
-            self.camera.look(delta.0 as f32, delta.1 as f32);
+            g.eng.camera.look(delta.0 as f32, delta.1 as f32);
         }
     }
 

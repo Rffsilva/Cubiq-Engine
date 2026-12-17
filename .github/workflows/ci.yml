@@ -33,9 +33,12 @@ jobs:
       - name: Headless bench smoke run
         env:
           WGPU_BACKEND: vulkan
+        # Pool scale 0.5 fits lavapipe's 128 MB binding limit without the
+        # automatic shrink; numbers from a software GPU are not performance.
         run: >
-          cargo run --release -p voxel-app -- bench --headless --seconds 2
-          --width 640 --height 400 --calib-width 160 --calib-height 100 --repeats 2
+          cargo run --release -p voxel-app -- bench --headless --quick
+          --scenes terrain,lattice --pool-scale 0.5
+          --width 320 --height 200 --calib-width 160 --calib-height 100 --repeats 2
           --out bench-ci
       - uses: actions/upload-artifact@v4
         with:

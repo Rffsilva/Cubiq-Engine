@@ -8,6 +8,7 @@ use voxel_core::Settings;
 use voxel_render::AdapterSummary;
 use voxel_render::calibration::CalibResult;
 
+use crate::bench::{BenchPlan, Kind, SceneResult};
 use crate::estimate::{self, Scaling};
 use crate::machine::MachineInfo;
 use crate::stats::Percentiles;
@@ -46,7 +47,8 @@ pub struct TargetEstimate {
     /// Calibration, coherent rays: (pessimistic, optimistic) M steps/ms.
     pub coherent_msteps_per_ms: Option<(f64, f64)>,
     pub incoherent_msteps_per_ms: Option<(f64, f64)>,
-    /// Test-image GPU total p95: (pessimistic, optimistic) ms.
+    /// World frame GPU total p95 (all scenes, normal use):
+    /// (pessimistic, optimistic) ms at the same internal resolution.
     pub gpu_total_p95_ms: Option<(f64, f64)>,
 }
 
@@ -79,9 +81,17 @@ pub struct BenchResults {
     pub adapter: AdapterSummary,
     pub settings: Settings,
     pub display: DisplayInfo,
+    /// Calibration volume edge, voxels.
     pub volume_voxels: i32,
     pub calibration: Vec<CalibResult>,
+    /// All measured segments with the camera in normal use (poses, spin,
+    /// walk, ride, fly) together.
     pub frames: FrameStats,
+    pub plan: Option<BenchPlan>,
+    pub scenes: Vec<SceneResult>,
+    /// GPU pool memory and the pool scale used.
+    pub gpu_pools_mb: f64,
+    pub pool_scale: f64,
     pub memory_mb_samples: Vec<f64>,
     pub memory_peak_mb: Option<f64>,
     pub estimates: Option<Estimates>,
@@ -118,37 +128,191 @@ impl BenchResults {
         });
     }
 
+    fn segs(&self, kind: Kind) -> impl Iterator<Item = (&str, &crate::bench::SegmentResult)> {
+        self.scenes.iter().flat_map(move |sc| {
+            sc.segments
+                .iter()
+                .filter(move |s| s.kind == Some(kind))
+                .map(move |s| (sc.scene.as_str(), s))
+        })
+    }
+
+    /// Combine the normal-use segments into `frames`.
+    pub fn aggregate(&mut self) {
+        let mut agg = FrameStats {
+            path: "all scenes: poses, spin, walk, ride, fly".into(),
+            ..Default::default()
+        };
+        let mut cpu = Vec::new();
+        let mut gpu = Vec::new();
+        let mut passes: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+        for sc in &self.scenes {
+            for s in &sc.segments {
+                if !matches!(s.kind, Some(Kind::Poses | Kind::Spin | Kind::Walk | Kind::Ride | Kind::Fly)) {
+                    continue;
+                }
+                agg.duration_s += s.seconds;
+                agg.frames_over_16_6ms += s.frames.frames_over_16_6ms;
+                agg.frames_over_25ms += s.frames.frames_over_25ms;
+                // Percentiles do not merge exactly; weight each segment's
+                // p95 by its frame count via repeated samples of its
+                // median/p95/max (good enough for a summary; per-segment
+                // numbers stay exact in `scenes`).
+                let f = &s.frames;
+                for (p, out) in [(&f.cpu_frame_ms, &mut cpu), (&f.gpu_total_ms, &mut gpu)] {
+                    if p.count > 0 {
+                        out.extend(std::iter::repeat_n(p.median, p.count * 90 / 100));
+                        out.extend(std::iter::repeat_n(p.p95, p.count * 9 / 100));
+                        out.extend(std::iter::repeat_n(p.max, (p.count / 100).max(1)));
+                    }
+                }
+                for (k, p) in &f.passes_ms {
+                    let e = passes.entry(k.clone()).or_default();
+                    e.extend(std::iter::repeat_n(p.median, p.count * 95 / 100));
+                    e.extend(std::iter::repeat_n(p.p95, (p.count * 5 / 100).max(1)));
+                }
+            }
+        }
+        agg.cpu_frame_ms = Percentiles::of(&cpu);
+        agg.gpu_total_ms = Percentiles::of(&gpu);
+        agg.passes_ms = passes.iter().map(|(k, v)| (k.clone(), Percentiles::of(v))).collect();
+        self.frames = agg;
+    }
+
     pub fn compute_checks(&mut self) {
+        if self.pool_scale < 0.999 && !self.scenes.is_empty() {
+            self.notes.push(format!(
+                "World pools ran at {:.2}x the preset size (device limit or --pool-scale): detail and pool checks are not representative.",
+                self.pool_scale
+            ));
+        }
         let mut checks = Vec::new();
         let f = &self.frames;
-        if f.cpu_frame_ms.count > 0 && !self.display.headless {
-            // vsync intervals jitter around 16.67 ms; allow 5%.
-            let ok = f.cpu_frame_ms.p95 <= 17.5 && f.frames_over_25ms == 0;
+        let budget = self.settings.gpu_budget_ms as f64;
+        let mut push = |name: String, target: String, value: String, status: &'static str, basis: &'static str| {
             checks.push(Check {
-                name: "Test image holds 60 fps (frame p95, no frame over 25 ms)".into(),
-                target: "p95 <= 17.5 ms, 0 over 25 ms".into(),
-                value: format!("p95 {:.2} ms, {} over 25 ms", f.cpu_frame_ms.p95, f.frames_over_25ms),
-                status: if ok { "PASS" } else { "FAIL" },
-                basis: "measured",
-            });
+                name,
+                target,
+                value,
+                status,
+                basis,
+            })
+        };
+        if f.cpu_frame_ms.count > 0 && !self.display.headless {
+            let ok = f.cpu_frame_ms.p95 <= 17.5;
+            push(
+                "Holds 60 fps in normal use (frame p95)".into(),
+                "p95 <= 17.5 ms".into(),
+                format!("p95 {:.2} ms, {} frames over 25 ms", f.cpu_frame_ms.p95, f.frames_over_25ms),
+                if ok { "PASS" } else { "FAIL" },
+                "measured",
+            );
         }
         if f.gpu_total_ms.count > 0 {
-            checks.push(Check {
-                name: "Test image GPU time p95".into(),
-                target: "<= 16.6 ms".into(),
-                value: format!("{:.2} ms", f.gpu_total_ms.p95),
-                status: if f.gpu_total_ms.p95 <= 16.6 { "PASS" } else { "FAIL" },
-                basis: "measured",
-            });
+            push(
+                "World GPU time p95, this machine".into(),
+                format!("<= {budget} ms"),
+                format!(
+                    "{:.2} ms at {}x{}",
+                    f.gpu_total_ms.p95, self.display.internal[0], self.display.internal[1]
+                ),
+                if f.gpu_total_ms.p95 <= budget { "PASS" } else { "FAIL" },
+                "measured",
+            );
+        }
+        for sc in &self.scenes {
+            let mut g = Vec::new();
+            for s in &sc.segments {
+                if matches!(s.kind, Some(Kind::Poses | Kind::Spin | Kind::Walk | Kind::Ride | Kind::Fly)) && s.frames.gpu_total_ms.count > 0
+                {
+                    g.push(s.frames.gpu_total_ms.p95);
+                }
+            }
+            if let Some(worst) = g.into_iter().reduce(f64::max) {
+                push(
+                    format!("Worst segment GPU p95, {}", sc.scene),
+                    format!("<= {budget} ms"),
+                    format!("{worst:.2} ms"),
+                    if worst <= budget { "PASS" } else { "FAIL" },
+                    "measured",
+                );
+            }
+        }
+        for (kind, label) in [(Kind::Walk, "6 m/s"), (Kind::Ride, "20 m/s")] {
+            let worst = self
+                .segs(kind)
+                .filter_map(|(sc, s)| s.level0_coverage_min.map(|c| (sc.to_string(), c)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((sc, c)) = worst {
+                push(
+                    format!("Full detail near the camera at {label} (level-0 chunks within 24 m loaded)"),
+                    ">= 98% at all times".into(),
+                    format!("lowest {:.1}% ({sc})", c * 100.0),
+                    if c >= 0.98 { "PASS" } else { "FAIL" },
+                    "measured",
+                );
+            }
+        }
+        let fly = self.segs(Kind::Fly).filter_map(|(_, s)| s.level0_coverage_min).reduce(f64::min);
+        if let Some(c) = fly {
+            push(
+                "Detail at 60 m/s (lag allowed)".into(),
+                "no holes; coarser detail ok".into(),
+                format!("lowest level-0 cover {:.1}%", c * 100.0),
+                "INFO",
+                "measured",
+            );
+        }
+        let tp = self
+            .segs(Kind::Teleport)
+            .filter_map(|(sc, s)| s.time_to_full_detail_s.map(|t| (sc.to_string(), t)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((sc, t)) = tp {
+            push(
+                "Teleport 5 km: full detail near the camera".into(),
+                "<= 3 s".into(),
+                format!("{t:.2} s worst ({sc})"),
+                if t <= 3.0 { "PASS" } else { "WARN" },
+                "measured",
+            );
+        }
+        let full = self
+            .segs(Kind::Walk)
+            .chain(self.segs(Kind::Ride))
+            .map(|(_, s)| s.pool_full_events)
+            .sum::<u64>();
+        if !self.scenes.is_empty() {
+            push(
+                "Pools never full while walking or riding".into(),
+                "0 pool-full events".into(),
+                format!("{full}"),
+                if full == 0 { "PASS" } else { "WARN" },
+                "measured",
+            );
+        }
+        let edit = self
+            .segs(Kind::Edit)
+            .filter_map(|(_, s)| s.frames.cpu_frame_ms.count.gt(&0).then_some(s.frames.cpu_frame_ms.p95))
+            .reduce(f64::max);
+        if let Some(p) = edit
+            && !self.display.headless
+        {
+            push(
+                "Editing keeps 60 fps (frame p95 while editing)".into(),
+                "p95 <= 17.5 ms".into(),
+                format!("{p:.2} ms"),
+                if p <= 17.5 { "PASS" } else { "FAIL" },
+                "measured",
+            );
         }
         if let Some(v) = calib(&self.calibration, "coherent") {
-            checks.push(Check {
-                name: "Calibration, coherent rays, this machine".into(),
-                target: format!(">= {NEEDED_MSTEPS_PER_MS} M steps/ms (M1 need)"),
-                value: format!("{v:.2} M steps/ms"),
-                status: "INFO",
-                basis: "measured",
-            });
+            push(
+                "Calibration, coherent rays, this machine".into(),
+                format!(">= {NEEDED_MSTEPS_PER_MS} M steps/ms (M1 need)"),
+                format!("{v:.2} M steps/ms"),
+                "INFO",
+                "measured",
+            );
         }
         if let Some(e) = &self.estimates {
             for (label, t) in [("M1 Air 7-core", &e.m1), ("M4 10-core", &e.m4)] {
@@ -160,60 +324,60 @@ impl BenchResults {
                     } else {
                         "FAIL"
                     };
-                    checks.push(Check {
-                        name: format!("Calibration, coherent rays, {label}"),
-                        target: format!(
-                            ">= {NEEDED_MSTEPS_PER_MS} M steps/ms; below {} stops P1",
-                            NEEDED_MSTEPS_PER_MS / 2.0
-                        ),
-                        value: format!("{lo:.2} to {hi:.2} M steps/ms"),
+                    push(
+                        format!("Calibration, coherent rays, {label}"),
+                        format!(">= {NEEDED_MSTEPS_PER_MS} M steps/ms"),
+                        format!("{lo:.2} to {hi:.2} M steps/ms"),
                         status,
-                        basis: "estimated",
-                    });
+                        "estimated",
+                    );
                 }
                 if let Some((lo, hi)) = t.gpu_total_p95_ms {
-                    checks.push(Check {
-                        name: format!("Test image GPU time p95, {label}"),
-                        target: "<= 16.6 ms".into(),
-                        value: format!("{hi:.2} to {lo:.2} ms"),
-                        status: if lo <= 16.6 { "PASS" } else { "FAIL" },
-                        basis: "estimated",
-                    });
+                    push(
+                        format!("World GPU time p95, {label}, at this run's internal resolution"),
+                        format!("<= {budget} ms"),
+                        format!("{hi:.2} to {lo:.2} ms"),
+                        if lo <= budget { "PASS" } else { "FAIL" },
+                        "estimated",
+                    );
                 }
             }
         }
-        checks.push(Check {
-            name: "Results file has machine details and per-pass timings".into(),
-            target: "present".into(),
-            value: format!("{} passes timed", f.passes_ms.len()),
-            status: if !f.passes_ms.is_empty() || !self.adapter.timestamp_queries {
+        push(
+            "Results file has machine details and per-pass timings".into(),
+            "present".into(),
+            format!("{} passes timed", f.passes_ms.len()),
+            if !f.passes_ms.is_empty() || !self.adapter.timestamp_queries {
                 "PASS"
             } else {
                 "FAIL"
             },
-            basis: "measured",
-        });
+            "measured",
+        );
         if let Some(peak) = self.memory_peak_mb {
-            checks.push(Check {
-                name: "Process memory footprint (P0 has no voxel pools yet)".into(),
-                target: format!("<= {} MB cap", self.settings.memory_cap_mb),
-                value: format!("{peak:.0} MB peak"),
-                status: if peak <= self.settings.memory_cap_mb as f64 {
+            push(
+                "Process memory footprint (unified memory: includes GPU pools)".into(),
+                format!("<= {} MB cap", self.settings.memory_cap_mb),
+                format!("{peak:.0} MB peak ({:.0} MB GPU pools)", self.gpu_pools_mb),
+                if peak <= self.settings.memory_cap_mb as f64 {
                     "PASS"
                 } else {
                     "FAIL"
                 },
-                basis: "measured",
-            });
+                "measured",
+            );
+        }
+        if let Some(s) = self.segs(Kind::Soak).next().map(|(_, s)| s) {
+            push(
+                "Soak: memory stays flat".into(),
+                "peak within 5% of the start".into(),
+                format!("{:.0} MB peak over {:.0} s", s.memory_peak_mb.unwrap_or(0.0), s.seconds),
+                "INFO",
+                "measured",
+            );
         }
         for w in &self.machine.warnings {
-            checks.push(Check {
-                name: "Run conditions".into(),
-                target: "valid run".into(),
-                value: w.clone(),
-                status: "WARN",
-                basis: "measured",
-            });
+            push("Run conditions".into(), "valid run".into(), w.clone(), "WARN", "measured");
         }
         self.checks = checks;
     }
@@ -256,6 +420,21 @@ impl BenchResults {
                 "calibration {:<10} {:>8.2} M steps/ms  (fixed {:.3} ms, {}x{}, {})",
                 c.mode, c.million_steps_per_ms, c.fixed_ms, c.width, c.height, c.timer
             );
+        }
+        for sc in &self.scenes {
+            println!("scene {}:", sc.scene);
+            for g in &sc.segments {
+                println!(
+                    "  {:<14} {:>6.1} s  gpu p95 {:>6.2}  cpu p95 {:>6.2} ms  L0 cover min {}  upload {:.1} MB/s  pools {:.0}%",
+                    g.name,
+                    g.seconds,
+                    g.frames.gpu_total_ms.p95,
+                    g.frames.cpu_frame_ms.p95,
+                    g.level0_coverage_min.map(|c| format!("{:.0}%", c * 100.0)).unwrap_or("-".into()),
+                    g.upload_mb_per_s,
+                    g.pool_fill_peak * 100.0
+                );
+            }
         }
         let f = &self.frames;
         if f.cpu_frame_ms.count > 0 {

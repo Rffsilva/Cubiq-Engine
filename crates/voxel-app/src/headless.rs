@@ -1,21 +1,25 @@
 //! Runs without a window: self test, screenshots and the headless bench.
 
-use glam::DVec3;
 use std::path::Path;
 use std::time::Instant;
 
-use voxel_core::Settings;
-use voxel_render::calibration::{CalibUniform, CalibrationPass, read_buffer_u32};
-use voxel_render::{FrameInput, GpuContext, Renderer};
+use glam::{DVec3, Vec3};
+use voxel_gen::Scene;
+use voxel_render::calibration::{CalibResult, CalibUniform, CalibrationPass, read_buffer_u32};
+use voxel_render::renderer::{pixel_dir, pixel_noise, scaled_basis};
+use voxel_render::volume::CalibVolume;
+use voxel_render::{GpuContext, Toggles};
+use voxel_stream::CpuSink;
 use voxel_trace_cpu::calibration as cpu;
+use voxel_trace_cpu::trace::{RayParams, World};
 
-use crate::camera::FlyCamera;
+use crate::bench::BenchRunner;
+use crate::engine::{EditMode, Engine};
 use crate::machine::{self, MachineInfo};
 use crate::results::{BenchResults, DisplayInfo, FrameStats, now_utc};
-use crate::stats::Percentiles;
 use crate::{BenchArgs, Common};
 
-pub const START_METRES: DVec3 = DVec3::new(23.7, 21.0, 34.2);
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 fn context() -> Result<GpuContext, String> {
     let instance = GpuContext::instance();
@@ -40,17 +44,115 @@ pub fn save_png(path: &Path, size: (u32, u32), rgba: &[u8]) -> std::io::Result<(
     Ok(())
 }
 
-fn frame_input(cam: &FlyCamera, n: i32, view: u32, time: f32) -> FrameInput {
-    FrameInput {
-        camera_voxels: cam.volume_voxels(n),
-        yaw: cam.yaw,
-        pitch: cam.pitch,
-        hfov: cam.hfov,
-        debug_view: view,
-        max_steps: 384,
-        time,
-        hud_enabled: false,
+/// Calibration: both ray modes at the calibration resolution. The volume
+/// exists only for the measurement.
+pub fn run_calibration(ctx: &GpuContext, n: i32, args: &BenchArgs) -> Vec<CalibResult> {
+    if args.no_calibration {
+        return Vec::new();
     }
+    let volume = CalibVolume::new(&ctx.device, &ctx.queue, n);
+    let (w, h) = (args.calib_width, args.calib_height);
+    let pass = CalibrationPass::new(ctx, &volume, w as u64 * h as u64);
+    let steps = [64, 128, 256, 384];
+    [0u32, 1]
+        .iter()
+        .map(|&mode| {
+            let r = pass.measure(ctx, calib_base(volume.n, w, h, mode), &steps, args.repeats);
+            println!("calibration {:<10} {:.2} M steps/ms", r.mode, r.million_steps_per_ms);
+            r
+        })
+        .collect()
+}
+
+/// Stream until idle, mirroring every write into `mirror`.
+fn settle_mirrored(eng: &mut Engine, mirror: &mut CpuSink, max_s: f64) -> bool {
+    let start = Instant::now();
+    loop {
+        eng.update_with(1.0 / 60.0, Some(mirror));
+        eng.renderer.world.flush(&eng.renderer.ctx.queue);
+        eng.renderer.world.begin_frame();
+        if eng.streamer.idle() {
+            return true;
+        }
+        if start.elapsed().as_secs_f64() > max_s {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+struct Compare {
+    agree: usize,
+    total: usize,
+    hits: usize,
+    worst: Vec<String>,
+}
+
+/// GPU primary hits against the CPU reference tracer, pixel by pixel.
+fn compare_with_cpu(eng: &mut Engine, mirror: &CpuSink, size: (u32, u32), frame: u32, toggles: Toggles) -> Compare {
+    let input = eng.frame_input(0.0, false);
+    let depth = eng.renderer.read_depth();
+    let ids = eng.renderer.read_ids();
+    let basis = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+    let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
+    let layout = eng.renderer.world.layout.clone();
+    let world = World {
+        sink: mirror,
+        pools: &layout,
+        levels: &input.levels,
+        table: eng.renderer.world.table as i32,
+    };
+    let mut c = Compare {
+        agree: 0,
+        total: 0,
+        hits: 0,
+        worst: Vec::new(),
+    };
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let d = pixel_dir(basis, (x as f32 + 0.5, y as f32 + 0.5), size);
+            let p = RayParams {
+                cone0: 0.0,
+                cone_slope: pixel_angle,
+                noise: pixel_noise(x, y, frame),
+                max_steps: input.max_steps,
+                crossfade: toggles.crossfade,
+                cone_lod: toggles.cone_lod,
+                beam: false,
+                bias: 0.0,
+            };
+            let h = world.trace(Vec3::ZERO, d, 0.0, 1.0e9, 0, &p);
+            let i = (y * size.0 + x) as usize;
+            let gt = depth[i];
+            let gpu_hit = (ids[i] & 7) < 6;
+            let ok = match (h.hit, gpu_hit) {
+                (true, true) => {
+                    let tol = 0.002 * h.t + 2.0 * voxel_core::coords::voxel_size(h.level as i8) as f32;
+                    (gt - h.t).abs() <= tol && (ids[i] & 7) == h.face
+                }
+                (false, false) => true,
+                _ => false,
+            };
+            c.total += 1;
+            c.hits += h.hit as usize;
+            if ok {
+                c.agree += 1;
+            } else if c.worst.len() < 5 {
+                c.worst.push(format!(
+                    "pixel {x},{y}: cpu hit={} t={:.3} level={} face={}; gpu hit={} t={:.3} level={} face={}",
+                    h.hit,
+                    h.t,
+                    h.level,
+                    h.face,
+                    gpu_hit,
+                    gt,
+                    (ids[i] >> 3) & 7,
+                    ids[i] & 7
+                ));
+            }
+        }
+    }
+    c
 }
 
 pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
@@ -66,70 +168,204 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
         "selftest on {} ({}), timestamps: {}",
         summary.name, summary.backend, summary.timestamp_queries
     );
-    let n = 128;
-    let mut renderer = Renderer::new(
-        ctx,
-        Settings::preset(common.preset),
-        n,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        (320, 200),
-    );
     let mut ok = true;
 
-    // 1. Volume content: GPU init pass vs CPU build, every word.
-    let words = (n as u64).pow(3) / 32;
-    let gpu_volume = read_buffer_u32(&renderer.ctx, &renderer.volume.buffer, words);
-    let cpu_volume = cpu::build_volume(n);
-    let mismatched = gpu_volume.iter().zip(&cpu_volume).filter(|(a, b)| a != b).count();
-    println!("volume words: {} of {} differ", mismatched, words);
-    ok &= mismatched == 0;
-
-    // 2. Calibration kernel: checksums per pixel, both modes.
-    let pass = CalibrationPass::new(&renderer.ctx, &renderer.volume, 64 * 48);
-    for mode in [0u32, 1] {
-        let p = cpu::default_camera(n, 64, 48, 300, mode);
-        pass.dispatch_once(&renderer.ctx, &to_gpu(&p));
-        let gpu = pass.read_checksums(&renderer.ctx, 64 * 48);
-        let reference = cpu::checksums(&cpu_volume, &p);
-        let same = gpu.iter().zip(&reference).filter(|(a, b)| a == b).count();
-        let rate = same as f64 / reference.len() as f64;
-        println!("calibration mode {mode}: {:.2}% of pixels match the CPU reference", rate * 100.0);
-        ok &= rate >= 0.99;
+    // 1. Calibration volume and kernel (P0 checks).
+    {
+        let n = 128;
+        let volume = CalibVolume::new(&ctx.device, &ctx.queue, n);
+        let words = (n as u64).pow(3) / 32;
+        let gpu_volume = read_buffer_u32(&ctx, &volume.buffer, words);
+        let cpu_volume = cpu::build_volume(n);
+        let mismatched = gpu_volume.iter().zip(&cpu_volume).filter(|(a, b)| a != b).count();
+        println!("calibration volume: {} of {} words differ", mismatched, words);
+        ok &= mismatched == 0;
+        let pass = CalibrationPass::new(&ctx, &volume, 64 * 48);
+        for mode in [0u32, 1] {
+            let p = cpu::default_camera(n, 64, 48, 300, mode);
+            pass.dispatch_once(&ctx, &to_gpu(&p));
+            let gpu = pass.read_checksums(&ctx, 64 * 48);
+            let reference = cpu::checksums(&cpu_volume, &p);
+            let same = gpu.iter().zip(&reference).filter(|(a, b)| a == b).count();
+            let rate = same as f64 / reference.len() as f64;
+            println!("calibration mode {mode}: {:.2}% of pixels match the CPU reference", rate * 100.0);
+            ok &= rate >= 0.99;
+        }
     }
 
-    // 3. The test image renders and is not blank.
-    let cam = FlyCamera::new(START_METRES);
-    let img = renderer.render_to_image((320, 200), &frame_input(&cam, n, 0, 0.0));
+    // 2. World: stream a scene with a CPU mirror, render, compare every
+    //    pixel with the reference tracer.
+    let mut settings = common.settings();
+    settings.levels = 4;
+    let size = (240u32, 150u32);
+    let workers = common.workers(&settings);
+    let mut eng = Engine::new(ctx, settings, Scene::Terrain, common.pool_scale.min(0.25), FORMAT, size, workers);
+    let mut mirror = CpuSink::new(&eng.renderer.world.layout, eng.renderer.world.levels, eng.renderer.world.table);
+    let t0 = Instant::now();
+    let settled = settle_mirrored(&mut eng, &mut mirror, 240.0);
+    println!(
+        "world: streamed {} chunks in {:.1} s{}",
+        eng.streamer.stats().uploaded_chunks_total,
+        t0.elapsed().as_secs_f64(),
+        if settled { "" } else { " (timed out)" }
+    );
+    ok &= settled;
+    eng.renderer.fixed_scale = Some(1.0);
+    eng.camera.yaw = 0.6;
+    eng.camera.pitch = -0.25;
+    let exact = Toggles {
+        beam: false,
+        temporal: false,
+        jitter: false,
+        ..Toggles::default()
+    };
+    let target = eng.renderer.offscreen_target(size);
+    let view = target.create_view(&Default::default());
+    for (label, toggles) in [
+        (
+            "plain",
+            Toggles {
+                crossfade: false,
+                cone_lod: false,
+                ..exact
+            },
+        ),
+        ("crossfade + cone LOD", exact),
+    ] {
+        eng.toggles = toggles;
+        let frame = eng.renderer.frame_index;
+        let input = eng.frame_input(0.0, false);
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.wait();
+        let c = compare_with_cpu(&mut eng, &mirror, size, frame, toggles);
+        let rate = c.agree as f64 / c.total as f64;
+        println!(
+            "trace vs CPU reference ({label}): {:.2}% of {} pixels agree ({} hits)",
+            rate * 100.0,
+            c.total,
+            c.hits
+        );
+        for w in &c.worst {
+            println!("  {w}");
+        }
+        ok &= rate >= 0.995 && c.hits > c.total / 4;
+    }
+
+    // 3. Beam prepass must not change what rays hit.
+    {
+        eng.toggles = exact;
+        let frame = eng.renderer.frame_index;
+        let input = eng.frame_input(0.0, false);
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.wait();
+        let off = eng.renderer.read_depth();
+        let steps_off: u64 = eng.renderer.read_steps().iter().map(|&s| s as u64).sum();
+        eng.renderer.frame_index = frame;
+        eng.toggles = Toggles { beam: true, ..exact };
+        let input = eng.frame_input(0.0, false);
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.wait();
+        let on = eng.renderer.read_depth();
+        let steps_on: u64 = eng.renderer.read_steps().iter().map(|&s| s as u64).sum();
+        let differ = off
+            .iter()
+            .zip(&on)
+            .filter(|(a, b)| (**a - **b).abs() > 0.01 * a.min(**b) + 0.05)
+            .count();
+        let rate = differ as f64 / off.len() as f64;
+        println!(
+            "beam prepass: {:.3}% of pixels change; primary steps {} -> {} ({:.0}%)",
+            rate * 100.0,
+            steps_off,
+            steps_on,
+            steps_on as f64 / steps_off.max(1) as f64 * 100.0
+        );
+        ok &= rate <= 0.005;
+    }
+
+    // 4. Editing: pick the centre pixel, carve, and see the surface move.
+    {
+        eng.toggles = exact;
+        eng.camera.pitch = -0.5;
+        let input = eng.frame_input(0.0, false);
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.wait();
+        let centre = (size.1 / 2 * size.0 + size.0 / 2) as usize;
+        let before = eng.renderer.read_depth()[centre];
+        eng.request_edit(EditMode::Carve);
+        let input = eng.frame_input(0.0, false);
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.wait();
+        let mut edited = false;
+        for _ in 0..200 {
+            eng.update_with(1.0 / 60.0, Some(&mut mirror));
+            if eng.edits_applied > 0 && eng.streamer.idle() {
+                edited = true;
+                break;
+            }
+            eng.renderer.wait();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let edited = edited && settle_mirrored(&mut eng, &mut mirror, 60.0);
+        let input = eng.frame_input(0.0, false);
+        eng.renderer.render(&view, size, &input);
+        eng.renderer.wait();
+        let after = eng.renderer.read_depth()[centre];
+        println!(
+            "edit: carve of radius {} m at the centre pixel: distance {:.2} -> {:.2} m",
+            eng.edit_radius, before, after
+        );
+        ok &= edited && after > before + 0.3;
+        let frame = eng.renderer.frame_index - 1;
+        let c = compare_with_cpu(&mut eng, &mirror, size, frame, exact);
+        let rate = c.agree as f64 / c.total as f64;
+        println!("trace vs CPU reference after the edit: {:.2}% agree", rate * 100.0);
+        ok &= rate >= 0.995;
+    }
+
+    // 5. Full frames render something sensible, timers report.
+    eng.toggles = Toggles::default();
+    eng.camera.pitch = -0.12;
+    let mut img = Vec::new();
+    for i in 0..12 {
+        let input = eng.frame_input(i as f32 / 60.0, false);
+        img = eng.renderer.render_to_image(size, &input);
+        eng.renderer.poll();
+    }
     let distinct: std::collections::HashSet<[u8; 4]> = img.as_chunks::<4>().0.iter().copied().collect();
-    println!("test image: {} distinct colours", distinct.len());
-    ok &= distinct.len() > 50;
+    println!("shaded image: {} distinct colours", distinct.len());
+    ok &= distinct.len() > 200;
     if let Some(path) = image {
-        match save_png(path, (320, 200), &img) {
+        match save_png(path, size, &img) {
             Ok(()) => println!("saved {}", path.display()),
             Err(e) => println!("could not save {}: {e}", path.display()),
         }
     }
-
-    // 4. Timers produce numbers when the adapter supports them.
-    if renderer.ctx.timestamps {
-        let mut got = false;
-        for _ in 0..8 {
-            renderer.render_to_image((320, 200), &frame_input(&cam, n, 0, 0.0));
-            renderer.poll();
-            if !renderer.timers.latest().is_empty() {
-                got = true;
-                println!("timers: {:?}", renderer.timers.latest());
-                break;
-            }
-        }
-        ok &= got;
+    if eng.renderer.ctx.timestamps {
+        let l = eng.renderer.timers.latest();
+        println!(
+            "timers: {}",
+            l.iter()
+                .map(|p| format!("{} {:.3} ms", p.name, p.ms))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        ok &= !l.is_empty();
     }
 
     println!("selftest: {}", if ok { "PASS" } else { "FAIL" });
     if ok { 0 } else { 1 }
 }
 
-pub fn screenshot(common: &Common, path: &Path, size: (u32, u32), view: u32) -> i32 {
+pub fn screenshot(
+    common: &Common,
+    path: &Path,
+    size: (u32, u32),
+    view: u32,
+    frames: u32,
+    (yaw, pitch): (f32, f32),
+    at: Option<Vec<f64>>,
+) -> i32 {
     let ctx = match context() {
         Ok(c) => c,
         Err(e) => {
@@ -137,20 +373,32 @@ pub fn screenshot(common: &Common, path: &Path, size: (u32, u32), view: u32) -> 
             return 2;
         }
     };
-    let n = common.volume;
-    let mut renderer = Renderer::new(ctx, Settings::preset(common.preset), n, wgpu::TextureFormat::Rgba8UnormSrgb, size);
-    let cam = FlyCamera::new(START_METRES);
-    let img = renderer.render_to_image(size, &frame_input(&cam, n, view, 0.0));
+    let settings = common.settings();
+    let workers = common.workers(&settings);
+    let mut eng = Engine::new(ctx, settings, common.scene, common.pool_scale, FORMAT, size, workers);
+    if let Some(a) = at.filter(|a| a.len() == 3) {
+        eng.camera.pos = voxel_core::WorldPos::from_metres(DVec3::new(a[0], a[1], a[2]));
+    }
+    eng.camera.yaw = yaw.to_radians();
+    eng.camera.pitch = pitch.to_radians();
+    eng.debug_view = view;
+    let t = eng.settle(300.0);
+    println!(
+        "{}: streamed {} chunks in {}",
+        common.scene,
+        eng.streamer.stats().uploaded_chunks_total,
+        t.map(|t| format!("{t:.1} s")).unwrap_or("300 s (timed out)".into())
+    );
+    let mut img = Vec::new();
+    for i in 0..frames.max(1) {
+        let input = eng.frame_input(i as f32 / 60.0, false);
+        img = eng.renderer.render_to_image(size, &input);
+        eng.renderer.poll();
+    }
     match save_png(path, size, &img) {
         Ok(()) => {
-            println!(
-                "saved {} ({}x{}, internal {}x{})",
-                path.display(),
-                size.0,
-                size.1,
-                renderer.internal_size().0,
-                renderer.internal_size().1
-            );
+            let i = eng.renderer.internal_size();
+            println!("saved {} ({}x{}, internal {}x{})", path.display(), size.0, size.1, i.0, i.1);
             0
         }
         Err(e) => {
@@ -158,21 +406,6 @@ pub fn screenshot(common: &Common, path: &Path, size: (u32, u32), view: u32) -> 
             1
         }
     }
-}
-
-/// Calibration: both ray modes at the calibration resolution.
-pub fn run_calibration(renderer: &Renderer, args: &BenchArgs) -> Vec<voxel_render::calibration::CalibResult> {
-    let (w, h) = (args.calib_width, args.calib_height);
-    let pass = CalibrationPass::new(&renderer.ctx, &renderer.volume, w as u64 * h as u64);
-    let steps = [64, 128, 256, 384];
-    [0u32, 1]
-        .iter()
-        .map(|&mode| {
-            let r = pass.measure(&renderer.ctx, calib_base(renderer.volume.n, w, h, mode), &steps, args.repeats);
-            println!("calibration {:<10} {:.2} M steps/ms", r.mode, r.million_steps_per_ms);
-            r
-        })
-        .collect()
 }
 
 pub fn bench(common: &Common, args: &BenchArgs) -> i32 {
@@ -184,72 +417,55 @@ pub fn bench(common: &Common, args: &BenchArgs) -> i32 {
         }
     };
     let adapter = ctx.summary();
-    let settings = Settings::preset(common.preset);
+    let settings = common.settings();
     let size = (args.width, args.height);
-    let mut renderer = Renderer::new(ctx, settings.clone(), common.volume, wgpu::TextureFormat::Rgba8UnormSrgb, size);
     println!("bench (headless) on {} ({})", adapter.name, adapter.backend);
-    let calibration = run_calibration(&renderer, args);
-
-    // Offscreen frames along the spin path; one frame at a time.
-    let texture = renderer.ctx.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("bench output"),
-        size: wgpu::Extent3d {
-            width: size.0,
-            height: size.1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = texture.create_view(&Default::default());
-    let mut cam = FlyCamera::new(START_METRES);
-    let mut cpu_ms = Vec::new();
-    let mut gpu_total = Vec::new();
-    let mut passes: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
-    let mut mem = Vec::new();
-    let start = Instant::now();
+    let calibration = run_calibration(&ctx, common.volume, args);
+    let workers = common.workers(&settings);
+    let first = args.plan().scenes.first().copied().unwrap_or(common.scene);
+    let mut eng = Engine::new(ctx, settings.clone(), first, common.pool_scale, FORMAT, size, workers);
+    eng.renderer.fixed_scale = Some(eng.renderer.scale);
+    let target = eng.renderer.offscreen_target(size);
+    let view = target.create_view(&Default::default());
+    let mut runner = BenchRunner::new(args.plan());
+    let dt = 1.0 / 60.0;
     let mut last = Instant::now();
-    let frame_dt = 1.0 / 60.0;
-    let mut t = 0.0f32;
-    while start.elapsed().as_secs_f64() < args.seconds {
-        cam.yaw += std::f32::consts::PI * frame_dt;
-        t += frame_dt;
-        renderer.render(&view, size, &frame_input(&cam, common.volume, 0, t));
-        let _ = renderer.ctx.device.poll(wgpu::PollType::wait_indefinitely());
-        if renderer.poll() {
-            let l = renderer.timers.latest();
-            gpu_total.push(l.iter().map(|p| p.ms).sum());
-            for p in l {
-                passes.entry(p.name.to_string()).or_default().push(p.ms);
-            }
+    let start = Instant::now();
+    let mut mem_peak: Option<f64> = None;
+    while !runner.finished {
+        runner.before_frame(&mut eng, dt);
+        if runner.finished {
+            break;
         }
+        eng.update(dt);
+        let input = eng.frame_input(start.elapsed().as_secs_f32(), false);
+        let t_gpu = Instant::now();
+        eng.renderer.render(&view, size, &input);
+        let mut got = eng.renderer.wait();
+        let wall = [voxel_render::PassTiming {
+            name: "frame (wall clock)",
+            ms: t_gpu.elapsed().as_secs_f64() * 1e3,
+        }];
         let now = Instant::now();
-        cpu_ms.push((now - last).as_secs_f64() * 1e3);
+        let cpu_ms = (now - last).as_secs_f64() * 1e3;
         last = now;
-        if cpu_ms.len() % 30 == 0
-            && let Some(m) = machine::footprint_mb()
-        {
-            mem.push(m);
+        let mut latest = eng.renderer.timers.latest().to_vec();
+        if !eng.renderer.ctx.timestamps {
+            latest = wall.to_vec();
+            got = true;
         }
+        runner.after_frame(&eng, cpu_ms, got.then_some(&latest[..]), || {
+            let m = machine::footprint_mb();
+            if let Some(v) = m {
+                mem_peak = Some(mem_peak.map_or(v, |p: f64| p.max(v)));
+            }
+            m
+        });
     }
-    let frames = FrameStats {
-        path: "spin (headless, unpaced)".into(),
-        duration_s: start.elapsed().as_secs_f64(),
-        cpu_frame_ms: Percentiles::of(&cpu_ms),
-        gpu_total_ms: Percentiles::of(&gpu_total),
-        passes_ms: passes.iter().map(|(k, v)| (k.clone(), Percentiles::of(v))).collect(),
-        frames_over_16_6ms: cpu_ms.iter().filter(|&&x| x > 16.6).count(),
-        frames_over_25ms: cpu_ms.iter().filter(|&&x| x > 25.0).count(),
-    };
-    let internal = renderer.internal_size();
+    let internal = eng.renderer.internal_size();
     let mut results = BenchResults {
-        schema: 1,
-        phase: "P0",
+        schema: 2,
+        phase: "P1-P7",
         created_utc: now_utc(),
         commit: crate::results::COMMIT,
         release_build: !cfg!(debug_assertions),
@@ -267,12 +483,16 @@ pub fn bench(common: &Common, args: &BenchArgs) -> i32 {
         },
         volume_voxels: common.volume,
         calibration,
-        frames,
-        memory_peak_mb: mem.iter().copied().reduce(f64::max),
-        memory_mb_samples: mem,
+        frames: FrameStats::default(),
+        plan: Some(runner.plan.clone()),
+        scenes: std::mem::take(&mut runner.results),
+        gpu_pools_mb: eng.renderer.world.bytes() as f64 / 1e6,
+        pool_scale: eng.renderer.world.scale,
+        memory_mb_samples: Vec::new(),
+        memory_peak_mb: mem_peak,
         estimates: None,
         checks: Vec::new(),
-        notes: vec!["Headless run: frame pacing and presentation are not measured.".into()],
+        notes: vec!["Headless run: frames are unpaced, camera moves 1/60 s per frame, frame pacing is not measured.".into()],
     };
     finish(&mut results, &args.out)
 }
@@ -284,6 +504,7 @@ pub fn finish(results: &mut BenchResults, out: &Path) -> i32 {
             .notes
             .push("Debug build: numbers are not representative. Use --release.".into());
     }
+    results.aggregate();
     results.compute_estimates();
     results.compute_checks();
     results.print_summary();

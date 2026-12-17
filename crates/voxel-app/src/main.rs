@@ -6,7 +6,9 @@
 //!   voxel screenshot out.png      one headless frame
 
 mod app;
+mod bench;
 mod camera;
+mod engine;
 mod estimate;
 mod headless;
 mod machine;
@@ -15,13 +17,14 @@ mod stats;
 
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
-use voxel_core::Preset;
+use voxel_core::{Preset, Settings};
+use voxel_gen::Scene;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "voxel",
     version,
-    about = "Voxel engine performance prototype (P0: scaffold and calibration)"
+    about = "Voxel engine performance prototype: ray-traced 6.25 cm voxels, clipmap streaming, editing"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -35,13 +38,19 @@ pub struct Common {
     /// Settings preset: m1, m4 or reference.
     #[arg(long, global = true, default_value = "m1")]
     pub preset: Preset,
-    /// Scene name. P0 only has the calibration test volume; terrain, forest,
-    /// city and lattice arrive in P1-P2.
-    #[arg(long, global = true, default_value = "calibration")]
-    pub scene: String,
-    /// Edge of the P0 test volume in voxels (power of two; 1024 = 128 MB).
+    /// Scene: terrain, forest, city or lattice.
+    #[arg(long, global = true, default_value = "terrain")]
+    pub scene: Scene,
+    /// Edge of the calibration volume in voxels (power of two; 1024 = 128 MB).
     #[arg(long, global = true, default_value_t = 1024)]
     pub volume: i32,
+    /// Scale the world pools (software GPUs and CI need small ones). The
+    /// pools also shrink on their own to fit the device's limits.
+    #[arg(long, global = true, default_value_t = 1.0)]
+    pub pool_scale: f64,
+    /// Generation threads (0 = the preset's default: cores minus two).
+    #[arg(long, global = true, default_value_t = 0)]
+    pub workers: u32,
     /// Run in a window instead of borderless fullscreen.
     #[arg(long, global = true)]
     pub windowed: bool,
@@ -69,9 +78,21 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 800)]
         height: u32,
-        /// Debug view: 0 shaded, 1 normals, 2 step heat map.
+        /// Debug view: 0 shaded, 1 normals, 2 levels, 3 step heat map,
+        /// 4 fallback, 5 albedo, 6 AO, 7 shadow, 8 distance.
         #[arg(long, default_value_t = 0)]
         view: u32,
+        /// Frames to accumulate (temporal upscaler) before saving.
+        #[arg(long, default_value_t = 16)]
+        frames: u32,
+        /// Camera yaw and pitch in degrees.
+        #[arg(long, default_value_t = 20.0)]
+        yaw: f32,
+        #[arg(long, default_value_t = -8.0)]
+        pitch: f32,
+        /// Camera position x,y,z in metres (default: the scene's spawn).
+        #[arg(long, value_delimiter = ',')]
+        at: Option<Vec<f64>>,
     },
 }
 
@@ -100,23 +121,63 @@ pub struct BenchArgs {
     /// Calibration repeats per step count.
     #[arg(long, default_value_t = 7)]
     pub repeats: usize,
+    /// Scenes to run, comma separated (default: all four).
+    #[arg(long, value_delimiter = ',')]
+    pub scenes: Option<Vec<Scene>>,
+    /// Short segments and few poses (CI smoke run).
+    #[arg(long)]
+    pub quick: bool,
+    /// Minutes of 20 m/s riding at the end of the first scene (memory soak).
+    #[arg(long, default_value_t = 0.0)]
+    pub soak_minutes: f64,
+    /// Skip the calibration kernel.
+    #[arg(long)]
+    pub no_calibration: bool,
+}
+
+impl BenchArgs {
+    pub fn plan(&self) -> bench::BenchPlan {
+        let scenes = self.scenes.clone().unwrap_or_else(|| Scene::ALL.to_vec());
+        if self.quick {
+            bench::BenchPlan::quick(scenes)
+        } else {
+            bench::BenchPlan::full(scenes, self.soak_minutes)
+        }
+    }
 }
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let cli = Cli::parse();
-    if cli.common.scene != "calibration" {
-        eprintln!(
-            "note: scene '{}' arrives in a later phase; P0 shows the calibration volume",
-            cli.common.scene
-        );
-    }
     let code = match cli.command.unwrap_or(Command::Run) {
         Command::Run => app::run(cli.common, None),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
-        Command::Screenshot { path, width, height, view } => headless::screenshot(&cli.common, &path, (width, height), view),
+        Command::Screenshot {
+            path,
+            width,
+            height,
+            view,
+            frames,
+            yaw,
+            pitch,
+            at,
+        } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
     };
     std::process::exit(code);
+}
+
+impl Common {
+    pub fn settings(&self) -> Settings {
+        Settings::preset(self.preset)
+    }
+
+    pub fn workers(&self, settings: &Settings) -> usize {
+        if self.workers > 0 {
+            return self.workers as usize;
+        }
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        settings.resolved_workers(cores)
+    }
 }

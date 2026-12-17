@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build in release mode, run the GPU self test, then the phase benchmark.
+# Build in release mode, run the GPU self test, then the benchmark (all four
+# scenes, about 4 to 5 minutes per preset). Extra arguments go to `voxel bench`,
+# e.g. `--scenes terrain,city` or `--soak-minutes 10`.
 #
 #   ./scripts/bench.sh            # m1 preset (the default target)
 #   ./scripts/bench.sh m4         # high settings

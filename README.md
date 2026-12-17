@@ -4,9 +4,18 @@ A GPU ray-traced voxel engine prototype in Rust + wgpu, aimed at open worlds
 at 16x Minecraft detail (6.25 cm voxels). The minimum spec is a base M1
 MacBook Air (8 GB); an M4 MacBook is the high-settings target.
 
-The work follows the approved prototype plan, phases P0 to P6. **This is P0:
-scaffold and calibration.** It measures how many traversal steps per
-millisecond the GPU sustains, which every later frame-time budget depends on.
+The work follows the approved prototype plan. **P0 to P7 are implemented:**
+calibration, the brick world, stress scenes, the GPU ray tracer, clipmap
+streaming and LOD, lighting and the temporal upscaler, the benchmark matrix
+and world editing. What is not done yet is measuring it on a Mac: every
+performance number below the "Verified without a Mac" line comes from a
+software GPU and says nothing about Metal speed.
+
+| Terrain | Forest | City | Lattice |
+|---|---|---|---|
+| ![terrain](docs/images/terrain.png) | ![forest](docs/images/forest.png) | ![city](docs/images/city.png) | ![lattice](docs/images/lattice.png) |
+
+*Rendered headless on lavapipe (software Vulkan) in the cloud, M1 preset.*
 
 ## Run it
 
@@ -22,62 +31,101 @@ Then:
 
 ```sh
 cd Voxel-engine-
-./scripts/bench.sh           # self test, then the P0 benchmark with the m1 preset
+./scripts/bench.sh           # self test, then the benchmark with the m1 preset
 ./scripts/bench.sh all       # m1 and m4 presets
-cargo run --release          # interactive viewer, fullscreen
-cargo run --release -- --windowed --preset m4
+cargo run --release          # interactive viewer, fullscreen, terrain
+cargo run --release -- --windowed --preset m4 --scene city
 ```
 
-The benchmark takes under a minute: about 10 s of calibration, a 3 s
-warm-up, then 20 s of scripted camera motion (a 180 deg/s spin, then a 20 m/s ride).
-Don't touch the keyboard or trackpad while it runs. It prints PASS/FAIL lines and
-writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
+The benchmark runs every scene in turn: load from cold, 50 fixed poses, a
+180 deg/s spin, walking at 6 m/s, riding at 20 m/s, flying at 60 m/s, 20
+edits, and a 5 km teleport. That is about 4 to 5 minutes per preset. Add
+`--soak-minutes 10` for the memory soak. Don't touch the keyboard or
+trackpad while it runs. It prints per-segment numbers and PASS/FAIL lines,
+and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
 
-Viewer controls: click for mouse look, WASD + Space/Ctrl to move, Shift x4,
-1/2/3 = 6/20/60 m/s, F1 toggles the HUD, F2 cycles shaded / normals / step heat
-map, Esc releases the mouse or quits.
+### Viewer controls
 
-## What P0 contains
+| Key | Does |
+|---|---|
+| Click | Grab the mouse. Then left click carves, right click places |
+| `[` `]` | Edit sphere radius |
+| WASD, Space/E, Ctrl/Q, Shift | Move, up, down, x4 |
+| 1 2 3 4 | 6, 20, 60, 250 m/s |
+| Tab | Next scene (terrain, forest, city, lattice) |
+| T / R | Teleport 5 km ahead / back to spawn |
+| O / P | Turn the sun |
+| F1 | HUD (frame and per-pass GPU times, streaming, pools, memory) |
+| F2 | Debug view: shaded, normals, levels, step heat map, fallback, albedo, AO, shadow, distance |
+| F3 to F7 | Beam prepass, shadows, temporal upscaler, AO, level cross-fade on/off |
+| F8 | Lock or unlock dynamic resolution |
+| Esc | Release the mouse, then quit |
+
+## How it works
 
 | Crate | Owns |
 |---|---|
-| `voxel-core` | Coordinates (integer chunk + float offset), level math, 512/64-bit masks, settings presets (`m1`, `m4`, `reference`) |
-| `voxel-gen` | `ChunkSource` trait (generators arrive in P1-P2) |
-| `voxel-stream` | `GpuSink` trait (streaming arrives in P4) |
-| `voxel-trace-cpu` | CPU reference for the GPU kernels |
-| `voxel-render` | wgpu device, GPU timers, WGSL shaders, the calibration, test-image and present passes |
-| `voxel-app` | Window, fly camera, HUD, `bench`, `selftest`, `screenshot` |
+| `voxel-core` | Coordinates (integer chunk + float offset), byte formats, page allocator, materials, presets |
+| `voxel-gen` | Terrain, forest, city and lattice fields; the chunk builder; sphere edits |
+| `voxel-stream` | Clipmap levels, worker threads, priorities, upload budget, eviction, pool accounting |
+| `voxel-trace-cpu` | CPU reference for every GPU kernel, used by tests and the self test |
+| `voxel-render` | GPU pools, WGSL passes, temporal upscaler, dynamic resolution, GPU timers |
+| `voxel-app` | Window, camera, HUD, editing, `bench`, `selftest`, `screenshot` |
 
-- **Calibration** (`calibrate.wgsl`): every pixel walks exactly N DDA steps through a
-  1024^3 bit volume (128 MB), reading one mask word and testing one bit per step.
-  It runs at 1280 x 800 for N = 64, 128, 256 and 384, and a line fit gives steps per ms
-  with the fixed dispatch cost removed. It reports coherent rays (camera rays, like
-  primary visibility) and incoherent rays (hashed origins and directions, like
-  shadow or bounce rays).
-- **Test image** (`scene.wgsl`): the same volume from the fly camera, traced to the
-  first hit at the preset's internal resolution and scaled to the display (bilinear for now;
-  the temporal upscaler is P5).
-- **GPU timers**: per-pass timestamp queries, shown in the HUD and recorded by the benchmark.
-- **HUD**: a built-in bitmap font drawn in the present pass. The plan named egui,
-  but egui-wgpu 0.38 supports only wgpu 30 and the plan pins wgpu 31.
+- **World format.** A chunk is 256^3 voxels (16 m at level 0): a 64-bit mask
+  of 64^3 sectors, a sector is a 512-bit mask of 8^3 bricks, a brick is a
+  512-bit occupancy mask with one material reference. Empty and uniform
+  children collapse at every level. Materials use a 2-bit or 4-bit palette,
+  or 16 bits per voxel, chosen per brick (mostly 2-bit in practice).
+- **Levels.** Seven clipmap levels, each twice as coarse, each a box of 6^3
+  chunks on M1 (12^3 on M4) around the camera in a wrap-around table. Level 0
+  covers +-48 m at 6.25 cm; level 6 covers +-3 km at 4 m. A coarse voxel is
+  solid when at least a quarter of it is solid, so thin things fade instead of
+  swelling.
+- **Tracing.** One compute ray per pixel walks the hierarchy, skipping empty
+  chunks, sectors and bricks whole. Rays change level when the pixel cone
+  outgrows the voxel size or the ray leaves a level's box; a dithered band
+  hides the seam. Missing data falls back to the next coarser level. An 8x8
+  beam prepass finds where each tile's rays can start (about half the steps).
+- **Frame.** Beam, primary hit, sun shadow ray, shade (sun, sky ambient times
+  voxel AO, fog), temporal upscale to output resolution (reprojection,
+  neighbourhood clamp, depth rejection), tonemap and HUD. Dynamic resolution
+  holds the GPU budget; the M1 preset renders 800 lines and upscales.
+- **Streaming.** Worker threads generate chunks nearest the predicted camera
+  first, finest level first on ties. The main thread uploads within a
+  per-frame budget and writes a chunk's table entry last, so the GPU never
+  sees half a chunk. When a pool fills, level 0 shrinks rather than holes
+  appearing.
+- **Editing.** Edits are spheres applied after the generator, so every level
+  regenerates the edited chunks at its own resolution and the edit shows at
+  all distances.
 
 ## M1 and M4 numbers are estimated from an M5
 
 The only test machine is an M5 MacBook Air. The benchmark scales its
-measurements to the targets (M1 Air with a 7-core GPU, and a base M4 with a 10-core GPU)
-by both the FP32 throughput ratio and the memory bandwidth ratio. Its checks
-use the more pessimistic of the two. For M5 to M1 that is the bandwidth ratio,
-about 0.45x. Results files label these numbers `estimated`. The spec table is in
-`crates/voxel-app/src/estimate.rs`.
+measurements to the targets (M1 Air with a 7-core GPU, and a base M4 with a
+10-core GPU) by both the FP32 throughput ratio and the memory bandwidth
+ratio, and its checks use the more pessimistic of the two. For M5 to M1 that
+is the bandwidth ratio, about 0.45x. The benchmark runs at a fixed internal
+resolution so GPU times scale cleanly. Results files label these numbers
+`estimated`. The spec table is in `crates/voxel-app/src/estimate.rs`.
 
 ## Verified without a Mac
 
-- Unit tests for coordinates, masks, presets, estimates and statistics.
-- Every WGSL module is parsed, validated and translated to Metal Shading Language
-  by naga, the translator wgpu uses on macOS (`crates/voxel-render/tests/shaders.rs`).
-- `voxel selftest` on lavapipe (software Vulkan): the GPU-built volume matches the CPU
-  build word for word, and the calibration checksums match the CPU reference.
-- `cargo check` and clippy for `aarch64-apple-darwin`.
-- CI runs all of the above on Linux, and builds and runs the self test on a macOS runner.
+- 58 unit and integration tests: formats, allocator, generators, streaming
+  under load and when pools are full, and the CPU tracer against brute force
+  and for holes between levels.
+- Every WGSL module is parsed, validated and translated to Metal Shading
+  Language by naga, the translator wgpu uses on macOS.
+- `voxel selftest` on lavapipe (software Vulkan): a streamed terrain is
+  mirrored on the CPU and every GPU pixel matches the CPU reference tracer
+  (100% of 36,000 pixels, with and without cross-fade), the beam prepass
+  changes 0.03% of pixels while halving ray steps, and a carve through the
+  pick readback moves the surface and still matches the CPU.
+- Pool sizes per preset: at the spawn points, the busiest scene uses 70% of
+  the brick pool, so the M1 world fits in about 400 MB of GPU memory.
+- A headless benchmark smoke run of all four scenes on lavapipe.
+- CI runs all of the above on Linux, and builds and runs the self test on a
+  macOS runner.
 
 None of this measures Metal performance. Only a run on a Mac can.

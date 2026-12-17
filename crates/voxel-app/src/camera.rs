@@ -2,7 +2,6 @@
 
 use glam::{DVec3, Vec3};
 use voxel_core::WorldPos;
-use voxel_core::coords::VOXEL_SIZE_L0;
 
 pub struct FlyCamera {
     pub pos: WorldPos,
@@ -27,7 +26,7 @@ impl FlyCamera {
         Self {
             pos: WorldPos::from_metres(start_m),
             yaw: 0.35,
-            pitch: -0.15,
+            pitch: -0.12,
             speed: 6.0,
             hfov: 90f32.to_radians(),
         }
@@ -46,12 +45,5 @@ impl FlyCamera {
         }
         let speed = self.speed * if input.boost { 4.0 } else { 1.0 };
         self.pos = self.pos.translate(v * speed * dt);
-    }
-
-    /// Camera position in calibration-volume voxels, wrapped into [0, n).
-    pub fn volume_voxels(&self, n: i32) -> Vec3 {
-        let v = self.pos.to_metres() / VOXEL_SIZE_L0;
-        let n = n as f64;
-        DVec3::new(v.x.rem_euclid(n), v.y.rem_euclid(n), v.z.rem_euclid(n)).as_vec3()
     }
 }
