@@ -10,6 +10,7 @@
 mod animation;
 mod entities;
 mod figures;
+mod graphs;
 mod library;
 mod live;
 mod look;
@@ -271,6 +272,10 @@ pub enum Action {
     LightingSet(voxel_api::lighting::Lighting),
     /// Create or change a project material.
     MaterialSave(voxel_api::materials::MaterialSpec),
+    GraphsRefresh,
+    GraphOpen(String),
+    GraphSave(String, voxel_api::graph::Graph),
+    GraphDelete(String),
 }
 
 /// The Play menu's fields.
@@ -323,6 +328,7 @@ pub struct EditorState {
     pub play_form: PlayForm,
     pub scripts: scripts::ScriptsUi,
     pub look: look::LookUi,
+    pub graphs: graphs::GraphsUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -442,6 +448,7 @@ impl EditorApp {
             play_form: PlayForm::default(),
             scripts: Default::default(),
             look: Default::default(),
+            graphs: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -769,6 +776,8 @@ impl EditorApp {
                     | Action::WorkshopSave
                     | Action::LightingSet(_)
                     | Action::MaterialSave(_)
+                    | Action::GraphSave(..)
+                    | Action::GraphDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
                         None
@@ -924,6 +933,35 @@ impl EditorApp {
                     .handle
                     .call(move |s| s.lighting_set(&l))
                     .map(|p| format!("lighting saved (sun {:.0} degrees above the horizon)", p.sun_elevation)),
+                Action::GraphsRefresh => match self.handle.call(|s| s.graph_list()) {
+                    Ok(l) => {
+                        self.st.graphs.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::GraphOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.graph_get(&n)) {
+                        Ok(g) => {
+                            self.st.graphs.opened(name, &g);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::GraphSave(name, g) => {
+                    let r = self.handle.call(move |s| s.graph_save(&name, &g));
+                    self.st.actions.push(Action::GraphsRefresh);
+                    r.map(|i| format!("saved graph {} ({} nodes)", i.name, i.nodes))
+                }
+                Action::GraphDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.graph_delete(&n));
+                    self.st.graphs.open = None;
+                    self.st.actions.push(Action::GraphsRefresh);
+                    r.map(|_| format!("deleted graph {name}"))
+                }
                 Action::MaterialSave(spec) => self
                     .handle
                     .call(move |s| s.material_define_full(&spec))

@@ -12,6 +12,7 @@ pub mod checks;
 pub mod compact;
 pub mod error;
 pub mod generators;
+pub mod graph;
 pub mod handle;
 pub mod history;
 pub mod limits;

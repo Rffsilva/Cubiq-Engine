@@ -7,6 +7,7 @@
 //! runtime; each has a time limit and stops early when the client cancels.
 
 mod entity_tools;
+mod graph_tools;
 pub mod image;
 mod import_tools;
 mod job_tools;

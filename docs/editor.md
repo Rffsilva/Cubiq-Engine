@@ -79,6 +79,23 @@ is already used recolours it everywhere.
 Agents use `lighting_get`, `lighting_set`, `lighting_preview` (one camera
 at several hours) and `material_define`, `material_preview`.
 
+## Graphs tab: procedural rules
+
+A graph is a small recipe of rules over the ground, written as JSON and
+saved in `assets/graphs/<name>.json`. *Nodes* compute a number at every
+point: `noise`, `height`, `slope`, `distance` to a path, and maths
+(`add`, `mul`, `remap`, `threshold`, `blend`, `terrace`...). *Outputs* use
+them, in order: `raise` moves the ground up or down, `paint` paints its
+skin where a mask is on, `scatter` places prefabs with the mask as the
+chance. *New* starts from an example (change `CHANGE_ME` to one of your
+prefabs). Select a box with the Select tool and press *Run on selection*:
+the whole result is one undo step, and it is stored in the journal, so
+every player sees the same thing. Change *seed* for another layout from
+the same rules.
+
+Agents use `graph_save`, `graph_preview` (maps of the nodes, to tune them
+before running) and the edit tool's `graph` op.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).
