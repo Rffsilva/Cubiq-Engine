@@ -43,10 +43,26 @@ pub fn with_common(body: &str) -> String {
 }
 
 pub fn with_world(body: &str) -> String {
-    let world = WORLD.replace(
-        "const BEAM_TILE: u32 = 4u;",
+    let mut world = WORLD.replace(
+        "const BEAM_TILE: u32 = 8u;",
         &format!("const BEAM_TILE: u32 = {}u;", crate::passes::beam_tile()),
     );
+    // A/B switches: VOXEL_WGSL_CONSTS="OPT_PAIR_SKIP=false,OPT_WORD_CACHE=false"
+    // replaces the value of each named top-level `const` in world.wgsl.
+    if let Ok(spec) = std::env::var("VOXEL_WGSL_CONSTS") {
+        for kv in spec.split(',').filter(|s| !s.is_empty()) {
+            let Some((name, value)) = kv.split_once('=') else { continue };
+            let prefix = format!("const {}:", name.trim());
+            world = world
+                .lines()
+                .map(|l| match (l.starts_with(&prefix), l.find('=')) {
+                    (true, Some(eq)) => format!("{} = {};", &l[..eq].trim_end(), value.trim()),
+                    _ => l.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
     let mut s = with_common(&world);
     s.push('\n');
     s.push_str(body);

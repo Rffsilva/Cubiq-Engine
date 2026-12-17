@@ -9,13 +9,13 @@ use crate::gpu::GpuContext;
 use crate::shaders;
 use crate::world::WorldGpu;
 
-/// Beam prepass tile edge in pixels (4 or 8). Default 4; the environment
+/// Beam prepass tile edge in pixels (4 or 8). Default 8; the environment
 /// variable VOXEL_BEAM_TILE overrides it for A/B profiling.
 pub fn beam_tile() -> u32 {
     static T: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *T.get_or_init(|| match std::env::var("VOXEL_BEAM_TILE").ok().and_then(|v| v.parse().ok()) {
-        Some(8) => 8,
-        _ => 4,
+        Some(4) => 4,
+        _ => 8,
     })
 }
 

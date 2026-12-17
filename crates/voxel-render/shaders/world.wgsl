@@ -75,8 +75,12 @@ fn summary_empty(r: u32, h: vec3<i32>) -> bool {
 }
 const CROSSFADE: f32 = 0.12;
 const MISS_T: f32 = 1.0e9;
+// Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
+// None changes what a ray hits, only how it gets there.
+const OPT_WORD_CACHE: bool = true;
+const OPT_PAIR_SKIP: bool = true;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
-const BEAM_TILE: u32 = 4u;
+const BEAM_TILE: u32 = 8u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> clip_table: array<u32>;
@@ -239,8 +243,30 @@ fn group2_empty_mask(mask: vec2<u32>, h: vec3<i32>) -> bool {
     return (mask[h.z] & m) == 0u;
 }
 
+// Is the aligned 2x2x2 group holding cell c (0..8 per axis) of a 512-bit
+// mask (16 words at base, bit x + 8y + 64z) empty? Words: slices z0, z0 + 1.
+fn pair_mask(c: vec3<i32>) -> vec2<u32> {
+    let x0 = u32(c.x & ~1);
+    let y0 = u32(c.y & ~1);
+    let z0 = u32(c.z & ~1);
+    return vec2<u32>(0x0303u << (x0 + 8u * (y0 & 3u)), (y0 >> 2u) + 2u * z0);
+}
+
+fn pair_empty_sector(base: u32, c: vec3<i32>) -> bool {
+    let m = pair_mask(c);
+    return ((sectors[base + m.y] | sectors[base + m.y + 2u]) & m.x) == 0u;
+}
+
+fn pair_empty_brick(base: u32, c: vec3<i32>) -> bool {
+    let m = pair_mask(c);
+    return ((bricks[base + m.y] | bricks[base + m.y + 2u]) & m.x) == 0u;
+}
+
 // One-entry caches for mask words.
 fn sector_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 {
+    if (!OPT_WORD_CACHE) {
+        return sectors[i];
+    }
     if (*key != i) {
         *key = i;
         *val = sectors[i];
@@ -249,6 +275,9 @@ fn sector_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 
 }
 
 fn brick_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 {
+    if (!OPT_WORD_CACHE) {
+        return bricks[i];
+    }
     if (*key != i) {
         *key = i;
         *val = bricks[i];
@@ -355,6 +384,8 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                         let bi = cell512(bc);
                         if (summary_empty(sr, bc >> vec3<u32>(2u))) {
                             size = 32;
+                        } else if (OPT_PAIR_SKIP && pair_empty_sector(sbase, bc)) {
+                            size = 16;
                         } else if (((sector_word(sbase + (bi >> 5u), &c_sw_key, &c_sw) >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
                         } else {
@@ -380,6 +411,8 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                 let vi = cell512(vc);
                                 if (summary_empty(br, vc >> vec3<u32>(2u))) {
                                     size = 4;
+                                } else if (OPT_PAIR_SKIP && pair_empty_brick(bbase, vc)) {
+                                    size = 2;
                                 } else if (((brick_word(bbase + (vi >> 5u), &c_bw_key, &c_bw) >> (vi & 31u)) & 1u) == 0u) {
                                     size = 1;
                                 } else {

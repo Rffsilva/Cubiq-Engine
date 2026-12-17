@@ -95,6 +95,17 @@ enum Command {
         #[arg(long, value_delimiter = ',')]
         at: Option<Vec<f64>>,
     },
+    /// CPU reference walk: where primary-ray steps go, by level and skip size.
+    Stepstats {
+        #[arg(long, default_value_t = 320)]
+        width: u32,
+        #[arg(long, default_value_t = 200)]
+        height: u32,
+        #[arg(long, default_value_t = 20.0)]
+        yaw: f32,
+        #[arg(long, default_value_t = -8.0)]
+        pitch: f32,
+    },
     /// Headless per-pass GPU profile with features toggled off one by one.
     /// No window; takes about a minute per scene.
     Profile {
@@ -183,6 +194,7 @@ fn main() {
             pitch,
             at,
         } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
+        Command::Stepstats { width, height, yaw, pitch } => headless::stepstats(&cli.common, (width, height), (yaw, pitch)),
         Command::Profile {
             scenes,
             width,

@@ -8,6 +8,15 @@ use voxel_core::format::*;
 pub use voxel_stream::gpu_layout::{CROSSFADE, LevelGpu, MAX_LEVELS, level_gpu};
 use voxel_stream::{CpuSink, PoolLayout};
 
+thread_local! {
+    /// Empty-cell steps of this thread's walks, by level and by skip size
+    /// (STEP_SIZES). Diagnostics only (`voxel stepstats`).
+    pub static STEP_STATS: std::cell::RefCell<[[u64; 9]; 8]> = const { std::cell::RefCell::new([[0; 9]; 8]) };
+}
+
+/// Skip sizes in STEP_STATS column order.
+pub const STEP_SIZES: [i32; 9] = [256, 128, 64, 32, 16, 8, 4, 2, 1];
+
 /// Everything the traversal reads.
 pub struct World<'a> {
     pub sink: &'a CpuSink,
@@ -254,6 +263,10 @@ impl World<'_> {
                     size = 32;
                     break 'desc;
                 }
+                if pair_empty(&self.sink.sector[sector * SECTOR_WORDS..], b) {
+                    size = 16;
+                    break 'desc;
+                }
                 if self.sink.sector[sector * SECTOR_WORDS + (bi >> 5)] >> (bi & 31) & 1 == 0 {
                     size = 8;
                     break 'desc;
@@ -274,6 +287,10 @@ impl World<'_> {
                 let vi = cell512(v.x as u32, v.y as u32, v.z as u32);
                 if summary_empty(br, v >> 2) {
                     size = 4;
+                    break 'desc;
+                }
+                if pair_empty(&self.sink.brick[brick as usize * BRICK_WORDS..], v) {
+                    size = 2;
                     break 'desc;
                 }
                 if self.sink.brick[brick as usize * BRICK_WORDS + (vi >> 5) as usize] >> (vi & 31) & 1 == 0 {
@@ -301,6 +318,20 @@ impl World<'_> {
                 });
             }
             // Leave the empty cell.
+            STEP_STATS.with(|st| {
+                let class = match size {
+                    256 => 0,
+                    128 => 1,
+                    64 => 2,
+                    32 => 3,
+                    16 => 4,
+                    8 => 5,
+                    4 => 6,
+                    2 => 7,
+                    _ => 8,
+                };
+                st.borrow_mut()[level.min(7)][class] += 1;
+            });
             let lo = ip & IVec3::splat(!(size - 1));
             let bound = Vec3::select(pos, (lo + IVec3::splat(size)).as_vec3(), lo.as_vec3());
             let tx = (bound - o) * inv;
@@ -344,6 +375,15 @@ pub fn block4_empty(words: &[u32], h: IVec3) -> bool {
     let m = 0x0F0F_0F0Fu32 << (4 * h.x as u32);
     let w = (h.z * 8 + h.y) as usize;
     (words[w] | words[w + 2] | words[w + 4] | words[w + 6]) & m == 0
+}
+
+/// Is the aligned 2x2x2 group holding cell `c` (0..8 per axis) of a 512-bit
+/// mask (bit x + 8y + 64z) empty? Two words: z slices z0 and z0 + 1.
+pub fn pair_empty(words: &[u32], c: IVec3) -> bool {
+    let (x0, y0, z0) = ((c.x & !1) as u32, (c.y & !1) as u32, (c.z & !1) as u32);
+    let m = 0x0303u32 << (x0 + 8 * (y0 & 3));
+    let w = ((y0 >> 2) + 2 * z0) as usize;
+    (words[w] | words[w + 2]) & m == 0
 }
 
 /// Is the 4x4x4 block `h` of a stored child empty, by its reference's
@@ -501,6 +541,25 @@ mod tests {
             let words: Vec<u32> = (0..16)
                 .map(|i| voxel_core::hash::hash_u32(seed * 31 + i) & voxel_core::hash::hash_u32(seed + 99 * i) & 0x0101_0000)
                 .collect();
+            for z in 0..8 {
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let c = IVec3::new(x, y, z);
+                        let g = c & IVec3::splat(!1);
+                        let mut any = false;
+                        for dz in 0..2 {
+                            for dy in 0..2 {
+                                for dx in 0..2 {
+                                    let q = g + IVec3::new(dx, dy, dz);
+                                    let i = cell512(q.x as u32, q.y as u32, q.z as u32) as usize;
+                                    any |= words[i >> 5] >> (i & 31) & 1 != 0;
+                                }
+                            }
+                        }
+                        assert_eq!(pair_empty(&words, c), !any);
+                    }
+                }
+            }
             for hz in 0..2 {
                 for hy in 0..2 {
                     for hx in 0..2 {

@@ -664,3 +664,89 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
     }
     if ok { 0 } else { 1 }
 }
+
+/// CPU reference walk statistics for the primary rays of one view: where
+/// the steps go, by level and skip size. Diagnostics for optimisation.
+pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32)) -> i32 {
+    let ctx = match context() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("stepstats: {e}");
+            return 2;
+        }
+    };
+    let settings = common.settings();
+    let workers = common.workers(&settings);
+    let mut eng = Engine::new(ctx, settings, common.scene, common.pool_scale, FORMAT, size, workers);
+    eng.camera.yaw = yaw.to_radians();
+    eng.camera.pitch = pitch.to_radians();
+    let mut mirror = CpuSink::new(&eng.renderer.world.layout, eng.renderer.world.levels, eng.renderer.world.table);
+    if !settle_mirrored(&mut eng, &mut mirror, 240.0) {
+        eprintln!("stepstats: streaming did not settle");
+        return 1;
+    }
+    let input = eng.frame_input(0.0, false);
+    let basis = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+    let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
+    let layout = eng.renderer.world.layout.clone();
+    let world = World {
+        sink: &mirror,
+        pools: &layout,
+        levels: &input.levels,
+        table: eng.renderer.world.table as i32,
+    };
+    voxel_trace_cpu::trace::STEP_STATS.with(|s| *s.borrow_mut() = [[0; 9]; 8]);
+    let mut total = 0u64;
+    let mut hit_levels = [0u64; 8];
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let d = pixel_dir(basis, (x as f32 + 0.5, y as f32 + 0.5), size);
+            let p = RayParams {
+                cone0: 0.0,
+                cone_slope: pixel_angle,
+                noise: pixel_noise(x, y, 0),
+                max_steps: input.max_steps,
+                crossfade: true,
+                cone_lod: true,
+                beam: false,
+                bias: 0.0,
+            };
+            let h = world.trace(Vec3::ZERO, d, 0.0, 1.0e9, 0, &p);
+            total += h.steps as u64;
+            if h.hit {
+                hit_levels[(h.level as usize).min(7)] += 1;
+            }
+        }
+    }
+    let px = (size.0 * size.1) as f64;
+    println!(
+        "{} at {}x{}: {:.1} steps per pixel (no beam)",
+        common.scene,
+        size.0,
+        size.1,
+        total as f64 / px
+    );
+    println!("empty-cell steps per pixel, by level and skip size:");
+    println!(
+        "level {}   total  hits%",
+        voxel_trace_cpu::trace::STEP_SIZES
+            .iter()
+            .map(|s| format!("{s:>7}"))
+            .collect::<String>()
+    );
+    voxel_trace_cpu::trace::STEP_STATS.with(|s| {
+        for (l, row) in s.borrow().iter().enumerate() {
+            let sum: u64 = row.iter().sum();
+            if sum == 0 && hit_levels[l] == 0 {
+                continue;
+            }
+            println!(
+                "{l:>5} {} {:>7.2} {:>5.1}",
+                row.iter().map(|&c| format!("{:>7.2}", c as f64 / px)).collect::<String>(),
+                sum as f64 / px,
+                hit_levels[l] as f64 / px * 100.0
+            );
+        }
+    });
+    0
+}
