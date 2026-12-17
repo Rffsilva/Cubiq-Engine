@@ -58,6 +58,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
     var t = 3.0e38;
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
+            if (OPT_TEMPORAL_CROSS && i != 0 && j != 0) {
+                continue;
+            }
             let q = clamp(ci + vec2<i32>(i, j), vec2<i32>(0), vec2<i32>(in_size) - 1);
             let r = q - base;
             var s: vec4<f32>;

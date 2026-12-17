@@ -81,7 +81,9 @@ const MISS_T: f32 = 1.0e9;
 const OPT_WORD_CACHE: bool = false;
 const OPT_PAIR_SKIP: bool = true;
 // Temporal pass reads its 3x3 neighbourhoods from workgroup memory.
-const OPT_TEMPORAL_TILE: bool = true;
+const OPT_TEMPORAL_TILE: bool = false;
+// Temporal clamp over the 5-pixel cross instead of the full 3x3.
+const OPT_TEMPORAL_CROSS: bool = false;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
 const BEAM_TILE: u32 = 8u;
 
