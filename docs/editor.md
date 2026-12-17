@@ -30,6 +30,7 @@ speed. Keys 1 to 4 pick a speed (6, 20, 60, 250 m/s). F1 hides the panels.
 | Select | V | Click two corners to select a box; fill, carve, paint, replace, pattern-paint or scatter over it. Delete carves it. |
 | Sculpt | G | Drag across the ground to raise, lower, flatten, smooth or erode it. One drag is one undo step. |
 | Stamp | T | Click to place the prefab picked in the Library. R turns it 90 degrees. |
+| Pin | P | Click on anything and type what should change there, for your AI agent (see *Pins* below). |
 
 **Pattern painting.** Real ground is never one colour. The brush's
 *Pattern* mode (and the selection's *Pattern* button) mixes the tool
@@ -171,6 +172,43 @@ Scripts show a screen with `game.ui(player, "hud")`, change values with
 game and clicking its buttons works. Agents use `screen_save` and
 `screen_preview`.
 
+## Pins: telling your AI agent what to change
+
+You do not have to describe a place in words. Point at it:
+
+1. Press **P** (or pick *Pin* in the Build tab).
+2. Click on the thing you mean: a wall, a patch of ground, an entity's
+   marker.
+3. Type what should change ("make this wall taller", "more trees
+   here") and press *Save pin* (Cmd/Ctrl+Enter). Esc cancels.
+
+The pin appears in the world as a numbered orange dot. It is saved with
+the exact spot and with the view you had when you clicked, so the agent
+sees what you saw.
+
+To point at a whole area, select a box first (Select tool, V, click two
+corners) and press **Pin selection**. The box is saved with the note.
+
+The **Pins** tab at the bottom lists the notes, newest first:
+
+- Click a pin's number to fly back to the view it was written from.
+- When the agent has dealt with a pin it marks it done and writes a
+  short answer, shown in the *answer* column. The tab's name shows how
+  many pins are open and how many answers are new.
+- *Done* closes a pin yourself, *Reopen* puts it back on the list ("not
+  right yet"), *Delete* removes it. *Show done* lists finished pins.
+- The agent can leave pins for you too, usually questions. Those are
+  blue; yours are orange; finished ones are green.
+
+Hold the mouse over a dot in the world to read its note. Pins are kept
+per world in `worlds/<world>/pins.toml`.
+
+Agents use `pin_list` (what is open, and what is around each pin),
+`pin_view` (pictures from your view and a close-up, with the pin
+marked), `pin_resolve` (answer and close) and `pin_add`. Tell your agent
+"check my pins" if it does not do so by itself. While you are joined to
+someone else's editor, only the host can add or change pins.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).
@@ -226,6 +264,7 @@ step of multiplayer: the same change log will later carry the game itself.
 - **Scripts**: game scripts (see below).
 - **Animation**: rigs and their clips (see below).
 - **Screens**: HUDs and menus (see above).
+- **Pins**: your notes for the AI agent and its answers (see above).
 - **Log**: what happened, errors in red.
 
 ## Model workshop: building props and objects

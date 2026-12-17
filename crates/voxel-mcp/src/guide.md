@@ -15,6 +15,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 ## Workflow
 
+0. In a project that already exists, call `pin_list` first: the owner's
+   notes say what to work on (see "Owner feedback pins").
 1. `project_create` (or `project_open`), then `world_create` with the
    `flat` generator for hand-built levels or `terrain` for open landscapes.
 2. Look before you build: `ground_height`, `raycast`, `region_stats`.
@@ -227,6 +229,34 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
   value)` sets values (nil removes), and `game.on("ui_click", function(p,
   button, screen) ... end)` hears button clicks.
+
+## Owner feedback pins
+
+The owner directs the work by pointing: in the editor they click a spot
+(or select a box, or click an entity) and type a note such as "make this
+wall taller". Each note is a numbered pin saved with the camera they were
+looking through.
+
+- **Call `pin_list` at the start of every session**, and again whenever
+  the owner says they left notes. It lists the open pins with the exact
+  position, the material the pin sits on, materials and entities nearby,
+  the selection box or entity it is about, and `edits_since` (how much
+  the world changed after the note was written).
+- `pin_view {id}` returns two pictures: the owner's own view when they
+  placed the pin, and a close-up, with the pin marked. Look at it before
+  changing anything: "this" and "here" in the note mean what the pin
+  marks in that view.
+- Do the work, check it (render from the pin's `camera` again), then
+  `pin_resolve {id, reply}` with one or two plain sentences: what you
+  changed, or why you did not. The owner reads the reply in the editor.
+  The owner is not a game developer: no jargon, no coordinates unless
+  they help.
+- Not sure what the note means? `pin_resolve {id, reply, done: false}`
+  writes a question back and leaves the pin open. Do not guess at big
+  changes.
+- `pin_add {pos, text, camera}` leaves your own note for the owner at a
+  place: a question, or something they should look at. Give a `camera`
+  that frames it well; clicking the pin flies the owner there.
 
 ## Seeing what you built
 

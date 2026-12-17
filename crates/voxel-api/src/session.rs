@@ -32,6 +32,8 @@ pub mod effects;
 pub mod entities;
 #[path = "lighting.rs"]
 pub mod lighting;
+#[path = "pins.rs"]
+pub mod pins;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]
@@ -114,6 +116,10 @@ pub enum Event {
     },
     /// The world's light settings changed (see `Session::lighting`).
     LightingChanged {
+        world: String,
+    },
+    /// The world's feedback pins changed (see `pin_list`).
+    PinsChanged {
         world: String,
     },
 }
