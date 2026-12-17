@@ -80,6 +80,8 @@ pub struct ClientCore {
     pub hud: Option<String>,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
+    /// The game screen this player is shown, with its values.
+    pub ui: crate::proto::UiState,
     /// Sounds the server asked for, oldest first (the game takes them).
     pub sounds: Vec<crate::proto::SoundCue>,
     /// Effects the server asked for, oldest first (the game takes them).
@@ -134,6 +136,7 @@ impl ClientCore {
             effects: Vec::new(),
             hud: None,
             cutscene: None,
+            ui: Default::default(),
             messages: Vec::new(),
             stats: ClientStats::default(),
             out: Vec::new(),
@@ -156,6 +159,11 @@ impl ClientCore {
 
     pub fn act(&mut self, a: Action) {
         self.out.push(ClientMsg::Action(a));
+    }
+
+    /// Click a button of the game screen.
+    pub fn ui_click(&mut self, element: &str) {
+        self.out.push(ClientMsg::UiClick { element: element.into() });
     }
 
     pub fn chat(&mut self, text: &str) {
@@ -267,6 +275,9 @@ impl ClientCore {
         s.entities = all;
         self.hud = s.hud.clone();
         self.cutscene = s.cutscene.clone();
+        if let Some(u) = &s.ui {
+            self.ui = u.clone();
+        }
         if self.sounds.len() < 256 {
             self.sounds.extend(s.sounds.iter().cloned());
         }

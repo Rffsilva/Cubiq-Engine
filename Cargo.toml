@@ -19,6 +19,7 @@ members = [
     "crates/voxel-audio",
     "crates/voxel-fx",
     "crates/voxel-cutscene",
+    "crates/voxel-ui",
 ]
 
 [workspace.package]
@@ -72,6 +73,7 @@ voxel-anim = { path = "crates/voxel-anim" }
 voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
+voxel-ui = { path = "crates/voxel-ui" }
 
 [profile.release]
 debug = 1

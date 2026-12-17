@@ -28,6 +28,10 @@ pub enum ClientMsg {
     },
     /// The client's world copy went wrong: send a fresh snapshot.
     Resync,
+    /// The player clicked a button of the screen they are shown.
+    UiClick {
+        element: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -145,6 +149,20 @@ pub struct State {
     /// The cutscene this player is watching (sent while it plays).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutscene: Option<CutsceneCue>,
+    /// The game screen and its values, sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiState>,
+}
+
+/// The game screen a player is shown (crate voxel-ui) and the values it
+/// fills in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UiState {
+    /// assets/ui/<name>.toml; None: no screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// A sound for clients to play.

@@ -108,7 +108,9 @@ pub enum Expect {
         /// "broke_off" (a loose piece fell off as debris), "fell_out" (an
         /// entity fell out of the world), "impact" (a falling piece hit
         /// something hard), "arrived" (a walking character got where a
-        /// script sent it) or "stuck" (it could not get further).
+        /// script sent it), "stuck" (it could not get further) or
+        /// "ui_click" (a player clicked a screen button; `trigger` is the
+        /// button's id).
         event: String,
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -657,7 +659,9 @@ impl PlaySession {
                     SimEvent::BrokeOff { entity, .. } | SimEvent::FellOut { entity } | SimEvent::Impact { entity, .. } => {
                         format!("#{}", entity.0)
                     }
-                    SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => self.entity_name(entity.0),
+                    SimEvent::Arrived { entity } | SimEvent::Stuck { entity } | SimEvent::UiClick { entity, .. } => {
+                        self.entity_name(entity.0)
+                    }
                 };
                 EventLine {
                     tick: *tick,
@@ -770,6 +774,7 @@ impl PlaySession {
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
             SimEvent::Stuck { entity } => ("stuck", None, *entity),
+            SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
         };
         kind == event && trigger.is_none_or(|t| tname == Some(t)) && bot.is_none_or(|b| ent.0 == b)
     }
@@ -788,7 +793,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 9] = [
+        const EVENTS: [&str; 10] = [
             "trigger_enter",
             "trigger_leave",
             "player_joined",
@@ -798,6 +803,7 @@ impl PlaySession {
             "impact",
             "arrived",
             "stuck",
+            "ui_click",
         ];
         let states = self.bot_states();
         let bot = |name: &str| -> ApiResult<BotState> {
