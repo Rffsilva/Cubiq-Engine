@@ -15,6 +15,7 @@ pub mod limits;
 pub mod materials;
 pub mod ops;
 pub mod query;
+pub mod render;
 pub mod session;
 
 pub use error::{ApiError, ApiResult, ErrorCode};

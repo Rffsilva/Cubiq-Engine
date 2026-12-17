@@ -650,6 +650,23 @@ impl Session {
         Ok((w.name.clone(), w.source.clone(), w.edits.clone()))
     }
 
+    pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
+        let (name, source, edits) = self.world_source()?;
+        Ok(crate::render::WorldRef { name, source, edits })
+    }
+
+    /// Where renders and other generated files go: `.voxel/<kind>/` in the
+    /// open project (never committed).
+    pub fn output_dir(&self, kind: &str) -> ApiResult<PathBuf> {
+        let dir = self.project()?.voxel_dir().join(kind);
+        std::fs::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+        Ok(dir)
+    }
+
+    pub fn project_root(&self) -> ApiResult<PathBuf> {
+        Ok(self.project()?.root().to_path_buf())
+    }
+
     // ------------------------------------------------------------- editing
 
     fn writable_world(&mut self) -> ApiResult<&mut OpenWorld> {
