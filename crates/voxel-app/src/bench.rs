@@ -253,7 +253,11 @@ impl BenchRunner {
                     let fwd = DVec3::new(cam.yaw.cos() as f64, 0.0, cam.yaw.sin() as f64);
                     let p = cam.pos.to_metres() + fwd * 8.0;
                     let g = eng.streamer.source().ground_height(p.x, p.z);
-                    let mode = if r.edits_done.is_multiple_of(2) { EditMode::Carve } else { EditMode::Place };
+                    let mode = if r.edits_done.is_multiple_of(2) {
+                        EditMode::Carve
+                    } else {
+                        EditMode::Place
+                    };
                     eng.apply_edit(mode, DVec3::new(p.x, g, p.z), Vec3::Y, None);
                 }
             }
