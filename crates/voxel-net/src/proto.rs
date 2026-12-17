@@ -110,14 +110,38 @@ pub struct State {
     pub ack: u32,
     /// This client's character after that input.
     pub you: Option<CharacterState>,
-    /// Entities near the player (all of them within the area radius).
+    /// Entities near the player this client has not seen yet (or whose
+    /// kind, name, model or size changed): everything about them.
     pub entities: Vec<EntityView>,
+    /// The other entities near the player: [id, x, y, z, yaw, pitch].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<[f64; 6]>,
     /// HUD text set by scripts for this player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
 }
 
 impl EntityView {
+    /// The parts that rarely change, to know when to send them again.
+    pub fn signature(&self) -> String {
+        format!("{}|{}|{:?}|{:?}|{:?}", self.kind, self.name, self.model, self.size, self.player)
+    }
+
+    pub fn moved(&self) -> [f64; 6] {
+        [self.id as f64, self.pos[0], self.pos[1], self.pos[2], self.yaw, self.pitch]
+    }
+
+    /// Millimetres and tenths of a degree are plenty to draw others, and
+    /// keep the messages short. (A player's own state is sent exact.)
+    pub fn rounded(mut self) -> Self {
+        for c in &mut self.pos {
+            *c = (*c * 1000.0).round() / 1000.0;
+        }
+        self.yaw = (self.yaw * 10.0).round() / 10.0;
+        self.pitch = (self.pitch * 10.0).round() / 10.0;
+        self
+    }
+
     pub fn of(e: &voxel_sim::Entity) -> Self {
         Self {
             id: e.id.0,

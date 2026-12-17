@@ -72,6 +72,8 @@ pub struct ClientCore {
     events: Receiver<Event>,
     world_dirty: bool,
     snaps: VecDeque<(f64, State)>,
+    /// Everything known about entities, from full updates.
+    known: std::collections::HashMap<u32, EntityView>,
     clock: Option<f64>,
     pub hud: Option<String>,
     /// (from, text), newest last.
@@ -108,6 +110,7 @@ impl ClientCore {
             events,
             world_dirty: false,
             snaps: VecDeque::new(),
+            known: Default::default(),
             clock: None,
             hud: None,
             messages: Vec::new(),
@@ -208,8 +211,25 @@ impl ClientCore {
         }
     }
 
-    fn on_state(&mut self, s: State, now: f64) {
+    fn on_state(&mut self, mut s: State, now: f64) {
         self.refresh_world();
+        // Rebuild the full list from new entities plus moves of known ones.
+        let mut all = Vec::with_capacity(s.entities.len() + s.moves.len());
+        for e in s.entities.drain(..) {
+            self.known.insert(e.id, e.clone());
+            all.push(e);
+        }
+        for m in s.moves.drain(..) {
+            if let Some(k) = self.known.get_mut(&(m[0] as u32)) {
+                k.pos = [m[1], m[2], m[3]];
+                k.yaw = m[4];
+                k.pitch = m[5];
+                all.push(k.clone());
+            }
+        }
+        let ids: std::collections::HashSet<u32> = all.iter().map(|e| e.id).collect();
+        self.known.retain(|id, _| ids.contains(id));
+        s.entities = all;
         self.hud = s.hud.clone();
         self.stats.entities_seen = s.entities.len();
         // Server clock: tick time minus arrival, smoothed.

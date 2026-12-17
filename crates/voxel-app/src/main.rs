@@ -13,6 +13,7 @@ mod camera;
 mod editor;
 mod engine;
 mod estimate;
+mod game_cli;
 mod headless;
 mod machine;
 mod mcp_render;
@@ -122,6 +123,10 @@ enum Command {
     /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
     /// spinning objects in view.
     BenchObjects(objects_bench::ObjectsBenchArgs),
+    /// Dedicated game server: players join from the editor (Play > Join).
+    Serve(game_cli::ServeArgs),
+    /// Headless players that walk around a server (network and load tests).
+    Bots(game_cli::BotsArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -181,6 +186,8 @@ fn main() {
         Command::Run => app::run(cli.common, None),
         Command::Edit(a) => editor::run(cli.common, a),
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
+        Command::Serve(a) => game_cli::serve(&a),
+        Command::Bots(a) => game_cli::bots(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
