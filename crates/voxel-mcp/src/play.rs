@@ -104,7 +104,9 @@ pub struct StepSpec {
 pub enum Expect {
     /// An event happened (since the session started).
     Event {
-        /// "trigger_enter", "trigger_leave", "player_joined" or "player_left".
+        /// "trigger_enter", "trigger_leave", "player_joined", "player_left",
+        /// "broke_off" (a loose piece fell off as debris) or "fell_out" (an
+        /// entity fell out of the world).
         event: String,
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
