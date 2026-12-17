@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -17,6 +18,7 @@ use voxel_api::generators::GeneratorInfo;
 use voxel_api::materials::MaterialInfo;
 use voxel_api::ops::{EditOp, Vec3m};
 use voxel_api::query::{RayHit, RegionStats};
+use voxel_api::render::{LiveView, WorldRenderer};
 use voxel_api::session::*;
 use voxel_api::{ApiError, ApiResult, Cancel, Session, SessionConfig, SessionHandle};
 
@@ -24,7 +26,7 @@ const GUIDE: &str = include_str!("guide.md");
 /// Default time limit for a command.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ServerOptions {
     pub projects_root: Option<PathBuf>,
     /// Name recorded in the journal for this server's edits; undo and redo
@@ -32,6 +34,11 @@ pub struct ServerOptions {
     pub author: String,
     /// Open this project (relative to `projects_root`) at start.
     pub open: Option<String>,
+    /// Renders pictures of the open world (the engine's headless GPU
+    /// renderer, or the editor's).
+    pub renderer: Option<Arc<dyn WorldRenderer>>,
+    /// The editor's viewport, when the server runs inside the editor.
+    pub live_view: Option<Arc<dyn LiveView>>,
 }
 
 impl Default for ServerOptions {
@@ -40,6 +47,8 @@ impl Default for ServerOptions {
             projects_root: None,
             author: "claude".into(),
             open: None,
+            renderer: None,
+            live_view: None,
         }
     }
 }
@@ -48,6 +57,8 @@ impl Default for ServerOptions {
 pub struct VoxelServer {
     session: SessionHandle,
     author: String,
+    renderer: Option<Arc<dyn WorldRenderer>>,
+    live_view: Option<Arc<dyn LiveView>>,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
 }
@@ -233,18 +244,57 @@ impl VoxelServer {
                 log::warn!("could not open the start-up project: {e}");
             }
         }
-        let server = Self::with_handle(thread.handle.clone(), &opts.author);
+        let server = Self::with_handle(thread.handle.clone(), &opts);
         (server, thread)
     }
 
     /// Serve a session that already exists, such as the editor's, so the
-    /// agent and the person edit one world in one process.
-    pub fn with_handle(session: SessionHandle, author: &str) -> Self {
+    /// agent and the person edit one world in one process. Uses `author`,
+    /// `renderer` and `live_view` from `opts`.
+    pub fn with_handle(session: SessionHandle, opts: &ServerOptions) -> Self {
+        if let Some(r) = &opts.renderer {
+            // Forward session events (edits) to the renderer, in order.
+            let (tx, rx) = crossbeam_channel::unbounded();
+            let _ = session.call(move |s| {
+                s.subscribe(tx);
+                Ok(())
+            });
+            let r = r.clone();
+            std::thread::Builder::new()
+                .name("voxel-mcp-events".into())
+                .spawn(move || {
+                    for e in rx {
+                        r.on_event(&e);
+                    }
+                })
+                .expect("spawn event thread");
+        }
         Self {
             session,
-            author: author.to_string(),
-            tool_router: Self::tool_router(),
+            author: opts.author.clone(),
+            renderer: opts.renderer.clone(),
+            live_view: opts.live_view.clone(),
+            tool_router: Self::tool_router() + Self::render_router(),
         }
+    }
+
+    pub(crate) fn renderer_opt(&self) -> Option<Arc<dyn WorldRenderer>> {
+        self.renderer.clone()
+    }
+
+    pub(crate) fn live_view(&self) -> ApiResult<Arc<dyn LiveView>> {
+        self.live_view.clone().ok_or_else(|| {
+            ApiError::new(voxel_api::ErrorCode::FailedPrecondition, "no editor window is attached to this server")
+                .with_hint("open the project in the editor and connect to its MCP address, or use render_view for a headless picture")
+        })
+    }
+
+    /// Run a quick command on the session thread (no time limit needed).
+    pub(crate) async fn session_call<R: Send + 'static>(&self, f: impl FnOnce(&mut Session) -> ApiResult<R> + Send + 'static) -> ApiResult<R> {
+        let ticket = self.session.submit(f);
+        tokio::task::spawn_blocking(move || ticket.wait())
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
     }
 
     /// Run a command on the session thread with a time limit, stopping it
@@ -496,7 +546,7 @@ const RESOURCES: [(&str, &str, &str); 4] = [
     ("voxel://generators", "generators", "World generators and their settings"),
 ];
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for VoxelServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())

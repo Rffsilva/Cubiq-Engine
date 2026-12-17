@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use glam::{DVec3, Vec3};
 use voxel_core::{Settings, WorldPos};
-use voxel_gen::{Edit, EditList, Scene, make_source};
+use voxel_gen::{ChunkSource, Edit, EditList, Scene, make_source};
 use voxel_render::renderer::camera_basis;
 use voxel_render::{FrameInput, GpuContext, Renderer, Toggles};
 use voxel_stream::gpu_layout::level_gpu;
@@ -54,6 +54,11 @@ pub struct Engine {
 }
 
 pub fn make_streamer(settings: &Settings, renderer: &Renderer, scene: Scene, edits: &Arc<EditList>, workers: usize) -> Streamer {
+    streamer_for(settings, renderer, make_source(scene, SEED, edits.clone()), workers)
+}
+
+/// A streamer over any chunk source (a project world, a test scene).
+pub fn streamer_for(settings: &Settings, renderer: &Renderer, source: Arc<dyn ChunkSource>, workers: usize) -> Streamer {
     let layout = ClipLayout::new(settings.levels, settings.level_box_chunks, settings.clip_table_chunks);
     let cfg = StreamerConfig {
         layout,
@@ -62,7 +67,7 @@ pub fn make_streamer(settings: &Settings, renderer: &Renderer, scene: Scene, edi
         upload_budget_bytes: settings.upload_budget_bytes_per_frame,
         backlog_bytes: settings.payload_backlog_bytes,
     };
-    Streamer::new(cfg, make_source(scene, SEED, edits.clone()))
+    Streamer::new(cfg, source)
 }
 
 /// Camera start for a scene: spawn point, looking along +x a little down.
@@ -105,6 +110,44 @@ impl Engine {
             reset_history: true,
             edits_applied: 0,
         }
+    }
+
+    /// Render a world that something else owns, such as a `voxel_api`
+    /// session: `edits` must be the list `source` reads, so edits made
+    /// through the session show up after `invalidate`. `scene` only labels
+    /// the HUD; do not call `set_scene` on such an engine.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_source(
+        ctx: GpuContext,
+        settings: Settings,
+        source: Arc<dyn ChunkSource>,
+        edits: Arc<EditList>,
+        pool_scale: f64,
+        format: wgpu::TextureFormat,
+        output: (u32, u32),
+        workers: usize,
+    ) -> Self {
+        let mut eng = Self::new(ctx, settings, Scene::Terrain, pool_scale, format, output, 0);
+        // Replace the placeholder world before it streams anything.
+        {
+            let mut sink = eng.renderer.world.sink(&eng.renderer.ctx.queue);
+            eng.streamer.reset(&mut sink);
+        }
+        eng.renderer.world.clear_clip();
+        eng.workers = workers;
+        eng.streamer = streamer_for(&eng.settings, &eng.renderer, source, workers);
+        eng.edits = edits;
+        eng.camera = spawn_camera(&eng.streamer);
+        eng.last_pos = eng.camera.pos;
+        eng.reset_history = true;
+        eng
+    }
+
+    /// Regenerate everything inside a box (metres) after the world changed
+    /// underneath the engine, e.g. a session `WorldChanged` event.
+    pub fn invalidate(&mut self, lo: DVec3, hi: DVec3) {
+        let mut s = self.renderer.world.sink(&self.renderer.ctx.queue);
+        self.streamer.invalidate(lo, hi, &mut s);
     }
 
     /// Switch scene: new streamer, fresh pools, camera at the spawn point.

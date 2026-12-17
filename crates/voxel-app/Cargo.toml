@@ -26,6 +26,8 @@ log.workspace = true
 env_logger.workspace = true
 png.workspace = true
 voxel-mcp.workspace = true
+voxel-api.workspace = true
+crossbeam-channel.workspace = true
 tokio.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

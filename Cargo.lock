@@ -3228,6 +3228,7 @@ name = "voxel-app"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "crossbeam-channel",
  "env_logger",
  "glam",
  "libc",
@@ -3237,6 +3238,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "voxel-api",
  "voxel-core",
  "voxel-gen",
  "voxel-mcp",
@@ -3270,7 +3272,11 @@ name = "voxel-mcp"
 version = "0.0.1"
 dependencies = [
  "axum",
+ "base64",
+ "crossbeam-channel",
+ "glam",
  "log",
+ "png",
  "rmcp",
  "schemars",
  "serde",
@@ -3279,6 +3285,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "voxel-api",
+ "voxel-project",
 ]
 
 [[package]]

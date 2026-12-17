@@ -6,6 +6,8 @@
 //! uses. Commands run on the session thread, off the protocol's async
 //! runtime; each has a time limit and stops early when the client cancels.
 
+pub mod image;
+mod render_tools;
 mod tools;
 
 pub use tools::{ServerOptions, VoxelServer};

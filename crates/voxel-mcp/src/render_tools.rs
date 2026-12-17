@@ -1,0 +1,679 @@
+//! Seeing the world: renders, contact sheets, maps, image comparison,
+//! golden images and the live editor viewport.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use glam::DVec3;
+use rmcp::handler::server::common::schema_for_output;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::{tool, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use voxel_api::render::{CameraPose, CameraSpec, DebugView, Image, RendererInfo, ViewRequest, WorldRef, WorldRenderer, look_angles};
+use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
+
+use crate::image as im;
+use crate::tools::{ToolError, VoxelServer};
+
+const RENDER_TIMEOUT: Duration = Duration::from_secs(300);
+/// Longest side of an image returned inline (vision models downscale
+/// anything larger). The saved file keeps full size.
+const INLINE_MAX: u32 = 1536;
+const MAX_SIZE: u32 = 2048;
+const MIN_SIZE: u32 = 64;
+
+fn size(field: &str, v: u32) -> ApiResult<u32> {
+    if !(MIN_SIZE..=MAX_SIZE).contains(&v) {
+        return Err(ApiError::invalid(field, format!("must be {MIN_SIZE} to {MAX_SIZE} pixels")));
+    }
+    Ok(v)
+}
+
+fn default_w() -> u32 {
+    1024
+}
+fn default_h() -> u32 {
+    640
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RenderViewArgs {
+    pub camera: CameraSpec,
+    #[serde(default = "default_w")]
+    pub width: u32,
+    #[serde(default = "default_h")]
+    pub height: u32,
+    #[serde(default)]
+    pub view: DebugView,
+    /// Draw the camera position, heading and a compass on the picture.
+    #[serde(default = "default_true")]
+    pub annotate: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewSet {
+    /// Four views around the target, 90 degrees apart.
+    #[default]
+    Turntable4,
+    /// Eight views around the target, 45 degrees apart.
+    Turntable8,
+    /// Front, right, back, left at eye level plus one from straight above.
+    SidesAndTop,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RenderViewsArgs {
+    /// Point to look at, metres (for example the middle of a building).
+    pub target: [f64; 3],
+    /// Camera distance from the target, metres.
+    pub distance: f64,
+    /// Camera height above the target, metres (default: a quarter of the distance).
+    #[serde(default)]
+    pub elevation: Option<f64>,
+    #[serde(default)]
+    pub set: ViewSet,
+    #[serde(default)]
+    pub view: DebugView,
+    #[serde(default = "tile_w")]
+    pub tile_width: u32,
+    #[serde(default = "tile_h")]
+    pub tile_height: u32,
+}
+
+fn tile_w() -> u32 {
+    512
+}
+fn tile_h() -> u32 {
+    320
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RenderMapArgs {
+    /// Centre of the map, [x, z] metres.
+    pub center: [f64; 2],
+    /// Width and depth covered, metres (8 to 2000).
+    pub size: f64,
+    /// Image width and height, pixels.
+    #[serde(default = "map_res")]
+    pub resolution: u32,
+    /// shaded (default), albedo (pure material colours) or normals.
+    #[serde(default)]
+    pub view: DebugView,
+    /// Grid lines with coordinates, and a scale bar.
+    #[serde(default = "default_true")]
+    pub grid: bool,
+}
+
+fn map_res() -> u32 {
+    1024
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CompareArgs {
+    /// First image, a path inside the project (for example from a render result).
+    pub a: String,
+    /// Second image, same size.
+    pub b: String,
+    /// Channel difference (0 to 255) below which a pixel counts as unchanged.
+    #[serde(default = "eight")]
+    pub threshold: u8,
+}
+
+fn eight() -> u8 {
+    8
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GoldenArgs {
+    /// Golden name (a-z, 0-9, '-', '_'); stored in tests/goldens/ in the
+    /// project so it is versioned with the game.
+    pub name: String,
+    /// Camera for a new golden. Omit to reuse the golden's saved camera.
+    #[serde(default)]
+    pub camera: Option<CameraSpec>,
+    #[serde(default = "default_w")]
+    pub width: u32,
+    #[serde(default = "default_h")]
+    pub height: u32,
+    #[serde(default)]
+    pub view: DebugView,
+    /// Replace the stored golden with this render.
+    #[serde(default)]
+    pub update: bool,
+    /// Largest share of changed pixels that still passes (default 0.001).
+    /// Renders are deterministic on one machine, so the same scene gives the
+    /// same picture; a different GPU or driver can shift a few pixels.
+    #[serde(default = "one_permille")]
+    pub max_changed_fraction: f64,
+}
+
+fn one_permille() -> f64 {
+    0.001
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CaptureArgs {
+    #[serde(default = "default_w")]
+    pub max_width: u32,
+    #[serde(default = "default_h")]
+    pub max_height: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CameraArgs {
+    pub camera: CameraSpec,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Rendered {
+    /// Saved PNG, relative to the project folder (full size).
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    /// Cameras used, in tile order (left to right, top to bottom).
+    pub cameras: Vec<CameraPose>,
+    pub renderer: RendererInfo,
+    /// What the picture shows and how to read it.
+    pub notes: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Compared {
+    pub stats: im::DiffStats,
+    /// Picture of the difference: changed pixels magenta.
+    pub diff_path: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct GoldenResult {
+    pub name: String,
+    pub passed: bool,
+    /// "created", "updated", "matched" or "differs".
+    pub outcome: String,
+    pub golden_path: String,
+    pub render_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats: Option<im::DiffStats>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct GoldenMeta {
+    camera: CameraPose,
+    width: u32,
+    height: u32,
+    view: DebugView,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct CameraState {
+    pub camera: CameraPose,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct RenderInfo {
+    pub headless: Option<RendererInfo>,
+    /// True when an editor window is attached and viewport_capture works.
+    pub live_view: bool,
+}
+
+fn rel(root: &Path, p: &Path) -> String {
+    p.strip_prefix(root).unwrap_or(p).display().to_string()
+}
+
+fn stamp() -> String {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("{ms}")
+}
+
+/// An image result: the picture inline (scaled to fit) plus structured data.
+fn image_result<T: Serialize>(img: &Image, data: &T) -> Result<CallToolResult, ToolError> {
+    let small = im::fit(img, INLINE_MAX, INLINE_MAX);
+    let png = im::encode_png(&small).map_err(ToolError)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+    let json = serde_json::to_value(data).map_err(|e| ToolError(ApiError::internal(e.to_string())))?;
+    let mut r = CallToolResult::success(vec![ContentBlock::image(b64, "image/png"), ContentBlock::text(json.to_string())]);
+    r.structured_content = Some(json);
+    Ok(r)
+}
+
+fn save(dir: &Path, name: &str, img: &Image) -> ApiResult<PathBuf> {
+    let p = dir.join(format!("{}-{name}.png", stamp()));
+    std::fs::write(&p, im::encode_png(img)?).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
+    Ok(p)
+}
+
+/// Compass and camera text in the corners.
+fn annotate(img: &mut Image, c: &CameraPose, view: DebugView) {
+    let s = if img.width >= 900 { 2 } else { 1 };
+    let text = format!(
+        "POS {:.1} {:.1} {:.1}  YAW {:.0}  PITCH {:.0}  FOV {:.0}",
+        c.position[0], c.position[1], c.position[2], c.yaw_deg, c.pitch_deg, c.fov_deg
+    );
+    im::label(img, 6 * s, img.height as i32 - 12 * s, &text, s, [255, 255, 255]);
+    if view != DebugView::Shaded {
+        im::label(img, 6 * s, 6 * s, &format!("{view:?}"), s, [255, 220, 120]);
+    }
+    // Compass: which way the camera faces. Yaw 0 = +x, 90 = +z.
+    let dir = match ((c.yaw_deg.rem_euclid(360.0) + 22.5) / 45.0) as i32 % 8 {
+        0 => "+X",
+        1 => "+X+Z",
+        2 => "+Z",
+        3 => "-X+Z",
+        4 => "-X",
+        5 => "-X-Z",
+        6 => "-Z",
+        _ => "+X-Z",
+    };
+    let t = format!("FACING {dir}");
+    im::label(img, img.width as i32 - im::text_width(&t, s) - 6 * s, 6 * s, &t, s, [180, 220, 255]);
+}
+
+impl VoxelServer {
+    fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
+        self.renderer_opt().ok_or_else(|| {
+            ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer").with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
+        })
+    }
+
+    /// Render views of the open world off the session thread. Returns the
+    /// images plus the project folder and renders folder.
+    async fn render_views_inner(&self, ct: CancellationToken, views: Vec<ViewRequest>) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
+        let r = self.renderer()?;
+        let (world, root, dir): (WorldRef, PathBuf, PathBuf) = self.session_call(|s| Ok((s.world_ref()?, s.project_root()?, s.output_dir("renders")?))).await?;
+        let cancel = Cancel::new(Some(RENDER_TIMEOUT));
+        let c2 = cancel.clone();
+        let watcher = tokio::spawn(async move {
+            ct.cancelled().await;
+            c2.cancel();
+        });
+        let info = r.info();
+        let res = tokio::task::spawn_blocking(move || r.render(&world, &views, &cancel)).await;
+        watcher.abort();
+        let images = res.map_err(|e| ApiError::internal(e.to_string()))??;
+        Ok((images, root, dir, info))
+    }
+}
+
+#[tool_router(router = render_router, vis = "pub(crate)")]
+impl VoxelServer {
+    #[tool(
+        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders.",
+        annotations(read_only_hint = true),
+        output_schema = schema_for_output::<Rendered>()
+    )]
+    async fn render_view(&self, ct: CancellationToken, Parameters(a): Parameters<RenderViewArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            let camera = a.camera.resolve("camera")?;
+            let req = ViewRequest {
+                camera,
+                width: size("width", a.width)?,
+                height: size("height", a.height)?,
+                view: a.view,
+            };
+            let (mut imgs, root, dir, info) = self.render_views_inner(ct, vec![req]).await?;
+            let mut img = imgs.remove(0);
+            if a.annotate {
+                annotate(&mut img, &camera, a.view);
+            }
+            let path = save(&dir, "view", &img)?;
+            Ok::<_, ApiError>((
+                img,
+                Rendered {
+                    path: rel(&root, &path),
+                    width: a.width,
+                    height: a.height,
+                    cameras: vec![camera],
+                    notes: if info.software {
+                        vec!["rendered on a software GPU: correct but slow".into()]
+                    } else {
+                        vec![]
+                    },
+                    renderer: info,
+                },
+            ))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Several views of one place in a single labelled contact sheet: a turntable around a target (4 or 8 views) or the four sides plus top. Best way to check a building or object from all sides in one call.",
+        annotations(read_only_hint = true),
+        output_schema = schema_for_output::<Rendered>()
+    )]
+    async fn render_views(&self, ct: CancellationToken, Parameters(a): Parameters<RenderViewsArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            let t = voxel_api::ops::finite3_pub("target", a.target)?;
+            if !(a.distance.is_finite() && (0.5..=2000.0).contains(&a.distance)) {
+                return Err(ApiError::invalid("distance", "must be 0.5 to 2000 m"));
+            }
+            let (tw, th) = (size("tile_width", a.tile_width)?, size("tile_height", a.tile_height)?);
+            let elev = a.elevation.unwrap_or(a.distance * 0.25);
+            let ring = |n: usize| -> Vec<(DVec3, String)> {
+                (0..n)
+                    .map(|i| {
+                        let ang = (i as f64) * std::f64::consts::TAU / n as f64;
+                        let p = t + DVec3::new(ang.cos() * a.distance, elev, ang.sin() * a.distance);
+                        (p, format!("FROM {:.0} DEG", ang.to_degrees()))
+                    })
+                    .collect()
+            };
+            let mut eyes = match a.set {
+                ViewSet::Turntable4 => ring(4),
+                ViewSet::Turntable8 => ring(8),
+                ViewSet::SidesAndTop => {
+                    let mut v = ring(4);
+                    for (e, name) in v.iter_mut().zip(["FROM +X", "FROM +Z", "FROM -X", "FROM -Z"]) {
+                        e.1 = name.into();
+                    }
+                    v.push((t + DVec3::new(0.0, a.distance, 0.0001), "TOP (UP = -Z)".into()));
+                    v
+                }
+            };
+            let views: Vec<ViewRequest> = eyes
+                .iter()
+                .map(|(p, _)| {
+                    let (yaw, pitch) = if (p - t).length() < 1e-6 { (0.0, -89.0) } else { look_angles(t - *p) };
+                    let (yaw, pitch) = if pitch < -88.0 { (-90.0, -89.0) } else { (yaw, pitch) };
+                    ViewRequest {
+                        camera: CameraPose {
+                            position: p.to_array(),
+                            yaw_deg: yaw,
+                            pitch_deg: pitch,
+                            fov_deg: 60.0,
+                        },
+                        width: tw,
+                        height: th,
+                        view: a.view,
+                    }
+                })
+                .collect();
+            let cams: Vec<CameraPose> = views.iter().map(|v| v.camera).collect();
+            let (imgs, root, dir, info) = self.render_views_inner(ct, views).await?;
+            let tiles: Vec<(Image, String)> = imgs.into_iter().zip(eyes.drain(..).map(|e| e.1)).collect();
+            let cols = if tiles.len() > 4 { 4 } else { 2 };
+            let sheet = im::contact_sheet(&tiles, cols);
+            let path = save(&dir, "views", &sheet)?;
+            Ok((
+                sheet.clone(),
+                Rendered {
+                    path: rel(&root, &path),
+                    width: sheet.width,
+                    height: sheet.height,
+                    cameras: cams,
+                    renderer: info,
+                    notes: vec![format!("tiles left to right, top to bottom, {cols} per row; each is labelled with where the camera stands")],
+                },
+            ))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Top-down map of an area with a coordinate grid and scale bar: up is -z, right is +x. Use albedo to see materials (roads, water, buildings) without shading. Good for layouts, paths and placement.",
+        annotations(read_only_hint = true),
+        output_schema = schema_for_output::<Rendered>()
+    )]
+    async fn render_map(&self, ct: CancellationToken, Parameters(a): Parameters<RenderMapArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            voxel_api::ops::finite3_pub("center", [a.center[0], 0.0, a.center[1]])?;
+            if !(a.size.is_finite() && (8.0..=2000.0).contains(&a.size)) {
+                return Err(ApiError::invalid("size", "must be 8 to 2000 m"));
+            }
+            let res = size("resolution", a.resolution)?;
+            // A narrow camera far above is close to orthographic.
+            let fov = 20.0f64;
+            let ground: f64 = {
+                let pts = vec![[a.center[0], a.center[1]]];
+                let g = self
+                    .session_call(move |s| s.ground_height(&pts, &Cancel::new(Some(Duration::from_secs(30)))))
+                    .await?;
+                g[0].height.unwrap_or(0.0)
+            };
+            let h = (a.size * 0.5) / (fov.to_radians() * 0.5).tan();
+            let cam = CameraPose {
+                position: [a.center[0], ground + h, a.center[1] + 0.001],
+                yaw_deg: -90.0,
+                pitch_deg: -89.9,
+                fov_deg: fov as f32,
+            };
+            let (mut imgs, root, dir, info) = self
+                .render_views_inner(
+                    ct,
+                    vec![ViewRequest {
+                        camera: cam,
+                        width: res,
+                        height: res,
+                        view: a.view,
+                    }],
+                )
+                .await?;
+            let mut img = imgs.remove(0);
+            if a.grid {
+                draw_grid(&mut img, a.center, a.size);
+            }
+            let path = save(&dir, "map", &img)?;
+            Ok((
+                img,
+                Rendered {
+                    path: rel(&root, &path),
+                    width: res,
+                    height: res,
+                    cameras: vec![cam],
+                    renderer: info,
+                    notes: vec![
+                        format!("covers x {:.1} to {:.1}, z {:.1} to {:.1} at ground level {ground:.1} m", a.center[0] - a.size / 2.0, a.center[0] + a.size / 2.0, a.center[1] - a.size / 2.0, a.center[1] + a.size / 2.0),
+                        "up is -z, right is +x; tall things look slightly larger than their footprint (perspective)".into(),
+                    ],
+                },
+            ))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Compare two images (paths inside the project, e.g. two renders before and after an edit). Returns how much changed, where, and a picture with changed pixels in magenta.",
+        annotations(read_only_hint = true),
+        output_schema = schema_for_output::<Compared>()
+    )]
+    async fn image_compare(&self, Parameters(a): Parameters<CompareArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            let (root, dir) = self.session_call(|s| Ok((s.project_root()?, s.output_dir("renders")?))).await?;
+            let load = |field: &str, p: &str| -> ApiResult<Image> {
+                let full = voxel_project::fsutil::resolve_inside(&root, p).map_err(|e| ApiError::from(e).with_field(field))?;
+                let bytes = std::fs::read(&full).map_err(|e| ApiError::new(ErrorCode::NotFound, format!("{p}: {e}")).with_field(field))?;
+                im::decode_png(&bytes).map_err(|e| e.with_field(field))
+            };
+            let (x, y) = (load("a", &a.a)?, load("b", &a.b)?);
+            let (stats, pic) = im::diff(&x, &y, a.threshold)?;
+            let path = save(&dir, "diff", &pic)?;
+            Ok((pic, Compared { stats, diff_path: rel(&root, &path) }))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Visual regression test: render a named view and compare it with the stored golden image in tests/goldens/ (create it the first time, or with update=true). Pass/fail plus a difference picture. Use after changes to confirm nothing else moved.",
+        output_schema = schema_for_output::<GoldenResult>()
+    )]
+    async fn golden_check(&self, ct: CancellationToken, Parameters(a): Parameters<GoldenArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            voxel_project::validate_name("golden", &a.name).map_err(|e| ApiError::from(e).with_field("name"))?;
+            let root = self.session_call(|s| s.project_root()).await?;
+            let gdir = root.join("tests").join("goldens");
+            std::fs::create_dir_all(&gdir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+            let (gpng, gmeta) = (gdir.join(format!("{}.png", a.name)), gdir.join(format!("{}.json", a.name)));
+            let exists = gpng.exists() && gmeta.exists();
+            let meta = match (&a.camera, exists) {
+                (Some(c), _) => GoldenMeta {
+                    camera: c.resolve("camera")?,
+                    width: size("width", a.width)?,
+                    height: size("height", a.height)?,
+                    view: a.view,
+                },
+                (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
+                    .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
+                (None, false) => return Err(ApiError::invalid("camera", format!("golden '{}' does not exist yet; give a camera to create it", a.name))),
+            };
+            let req = ViewRequest {
+                camera: meta.camera,
+                width: meta.width,
+                height: meta.height,
+                view: meta.view,
+            };
+            let (mut imgs, root, dir, _) = self.render_views_inner(ct, vec![req]).await?;
+            let img = imgs.remove(0);
+            let render_path = save(&dir, &format!("golden-{}", a.name), &img)?;
+            let write_golden = || -> ApiResult<()> {
+                voxel_project::fsutil::atomic_write(&gpng, &im::encode_png(&img)?)?;
+                voxel_project::fsutil::atomic_write(&gmeta, serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
+                Ok(())
+            };
+            if !exists || a.update {
+                write_golden()?;
+                return Ok((
+                    img.clone(),
+                    GoldenResult {
+                        name: a.name.clone(),
+                        passed: true,
+                        outcome: if exists { "updated" } else { "created" }.into(),
+                        golden_path: rel(&root, &gpng),
+                        render_path: rel(&root, &render_path),
+                        diff_path: None,
+                        stats: None,
+                    },
+                ));
+            }
+            let golden = im::decode_png(&std::fs::read(&gpng).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)?;
+            let (stats, pic) = im::diff(&golden, &img, 16)?;
+            let diff_path = save(&dir, &format!("golden-{}-diff", a.name), &pic)?;
+            let passed = stats.changed_fraction <= a.max_changed_fraction;
+            Ok((
+                pic,
+                GoldenResult {
+                    name: a.name.clone(),
+                    passed,
+                    outcome: if passed { "matched" } else { "differs" }.into(),
+                    golden_path: rel(&root, &gpng),
+                    render_path: rel(&root, &render_path),
+                    diff_path: Some(rel(&root, &diff_path)),
+                    stats: Some(stats),
+                },
+            ))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Screenshot of the editor window's viewport exactly as the person sees it (only when connected to the editor). Use to see what they are looking at or to check their view after your edits.",
+        annotations(read_only_hint = true),
+        output_schema = schema_for_output::<Rendered>()
+    )]
+    async fn viewport_capture(&self, Parameters(a): Parameters<CaptureArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            let live = self.live_view()?;
+            let (w, h) = (size("max_width", a.max_width)?, size("max_height", a.max_height)?);
+            let l2 = live.clone();
+            let (img, cam) = tokio::task::spawn_blocking(move || Ok::<_, ApiError>((l2.capture(w, h)?, l2.camera()?)))
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))??;
+            let (root, dir) = self.session_call(|s| Ok((s.project_root()?, s.output_dir("captures")?))).await?;
+            let path = save(&dir, "viewport", &img)?;
+            Ok((
+                img.clone(),
+                Rendered {
+                    path: rel(&root, &path),
+                    width: img.width,
+                    height: img.height,
+                    cameras: vec![cam],
+                    renderer: RendererInfo {
+                        kind: "editor viewport".into(),
+                        gpu: String::new(),
+                        backend: String::new(),
+                        software: false,
+                    },
+                    notes: vec![],
+                },
+            ))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(description = "Move the editor viewport's camera (only when connected to the editor), for example to show the person what you built.")]
+    async fn viewport_camera_set(&self, Parameters(a): Parameters<CameraArgs>) -> Result<rmcp::Json<CameraState>, ToolError> {
+        let pose = a.camera.resolve("camera").map_err(ToolError)?;
+        let live = self.live_view().map_err(ToolError)?;
+        tokio::task::spawn_blocking(move || live.set_camera(pose))
+            .await
+            .map_err(|e| ToolError(ApiError::internal(e.to_string())))?
+            .map_err(ToolError)?;
+        Ok(rmcp::Json(CameraState { camera: pose }))
+    }
+
+    #[tool(description = "The editor viewport's current camera (only when connected to the editor).", annotations(read_only_hint = true))]
+    async fn viewport_camera_get(&self) -> Result<rmcp::Json<CameraState>, ToolError> {
+        let live = self.live_view().map_err(ToolError)?;
+        let camera = tokio::task::spawn_blocking(move || live.camera())
+            .await
+            .map_err(|e| ToolError(ApiError::internal(e.to_string())))?
+            .map_err(ToolError)?;
+        Ok(rmcp::Json(CameraState { camera }))
+    }
+
+    #[tool(description = "Which renderer this server has (GPU name, software or not) and whether an editor viewport is attached.", annotations(read_only_hint = true))]
+    async fn render_info(&self) -> Result<rmcp::Json<RenderInfo>, ToolError> {
+        Ok(rmcp::Json(RenderInfo {
+            headless: self.renderer_opt().map(|r| r.info()),
+            live_view: self.live_view().is_ok(),
+        }))
+    }
+}
+
+/// Grid lines at a round spacing with coordinate labels, plus a scale bar.
+fn draw_grid(img: &mut Image, center: [f64; 2], size: f64) {
+    let (w, h) = (img.width as f64, img.height as f64);
+    let raw = size / 6.0;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    let x0 = center[0] - size / 2.0;
+    let z0 = center[1] - size / 2.0;
+    let to_px = |x: f64| (x - x0) / size * w;
+    let to_py = |z: f64| (z - z0) / size * h;
+    let s = if img.width >= 900 { 2 } else { 1 };
+    let mut gx = (x0 / step).ceil() * step;
+    while gx <= x0 + size {
+        let px = to_px(gx) as i32;
+        im::line(img, (px, 0), (px, h as i32 - 1), [255, 255, 255], 0.35);
+        im::label(img, px + 3 * s, 4 * s, &format!("X {gx:.0}"), s, [255, 255, 255]);
+        gx += step;
+    }
+    let mut gz = (z0 / step).ceil() * step;
+    while gz <= z0 + size {
+        let py = to_py(gz) as i32;
+        im::line(img, (0, py), (w as i32 - 1, py), [255, 255, 255], 0.35);
+        im::label(img, 4 * s, py + 3 * s, &format!("Z {gz:.0}"), s, [255, 255, 255]);
+        gz += step;
+    }
+    // Scale bar, bottom right.
+    let bar = (step / size * w) as i32;
+    let (bx, by) = (w as i32 - bar - 20 * s, h as i32 - 20 * s);
+    im::fill_rect(img, bx, by, bar, 3 * s, [255, 255, 255], 1.0);
+    let t = format!("{step:.0} M");
+    im::label(img, bx + bar / 2 - im::text_width(&t, s) / 2, by - 12 * s, &t, s, [255, 255, 255]);
+}

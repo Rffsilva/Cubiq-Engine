@@ -13,6 +13,7 @@ mod engine;
 mod estimate;
 mod headless;
 mod machine;
+mod mcp_render;
 mod results;
 mod stats;
 
@@ -108,6 +109,10 @@ enum Command {
         /// Project to open at start, relative to the projects folder.
         #[arg(long)]
         open: Option<String>,
+        /// Serve without the GPU renderer (no render_* tools work; queries
+        /// and edits still do).
+        #[arg(long)]
+        no_render: bool,
     },
 }
 
@@ -183,12 +188,13 @@ fn main() {
             projects_root,
             author,
             open,
-        } => mcp(projects_root, author, open),
+            no_render,
+        } => mcp(&cli.common, projects_root, author, open, no_render),
     };
     std::process::exit(code);
 }
 
-fn mcp(projects_root: Option<PathBuf>, author: String, open: Option<String>) -> i32 {
+fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Option<String>, no_render: bool) -> i32 {
     let root = match projects_root.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("VoxelGames"))) {
         Some(r) => r,
         None => {
@@ -200,10 +206,20 @@ fn mcp(projects_root: Option<PathBuf>, author: String, open: Option<String>) -> 
         eprintln!("voxel mcp: cannot create {}: {e}", root.display());
         return 2;
     }
+    // Started before the server so the first render does not pay for the
+    // GPU context; without a GPU it answers render calls with gpu_unavailable.
+    let renderer = (!no_render).then(|| {
+        let settings = common.settings();
+        let r: std::sync::Arc<dyn voxel_api::render::WorldRenderer> =
+            mcp_render::GpuRenderer::start(common.preset, common.pool_scale, common.workers(&settings));
+        r
+    });
     let opts = voxel_mcp::ServerOptions {
         projects_root: Some(root),
         author,
         open,
+        renderer,
+        live_view: None,
     };
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(rt) => rt,
