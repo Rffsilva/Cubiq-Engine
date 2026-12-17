@@ -1,0 +1,10 @@
+[package]
+name = "voxel-trace-cpu"
+description = "CPU reference tracer over the same buffers the GPU reads"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+glam.workspace = true

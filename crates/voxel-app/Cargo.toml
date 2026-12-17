@@ -1,0 +1,29 @@
+[package]
+name = "voxel-app"
+description = "Window, fly camera, debug HUD, settings presets and the bench command"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "voxel"
+path = "src/main.rs"
+
+[dependencies]
+voxel-core.workspace = true
+voxel-gen.workspace = true
+voxel-render.workspace = true
+voxel-trace-cpu.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+glam.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+pollster.workspace = true
+log.workspace = true
+env_logger.workspace = true
+png.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

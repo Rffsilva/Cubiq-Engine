@@ -1,0 +1,78 @@
+// Scales the internal image to the output, tonemaps and draws the HUD.
+// P0 uses bilinear upscaling (the plan's debug fallback); the temporal
+// upscaler replaces it in P5.
+
+struct PresentParams {
+    // Part of the internal texture that holds this frame (dynamic resolution
+    // renders into a sub-rectangle).
+    uv_scale: vec2<f32>,
+    output_size: vec2<f32>,
+    hud_origin: vec2<f32>,
+    hud_scale: f32,
+    hud_enabled: u32,
+    hud_cols: u32,
+    hud_rows: u32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
+@group(0) @binding(0) var<uniform> params: PresentParams;
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var src_sampler: sampler;
+@group(0) @binding(3) var<storage, read> font: array<u32>;
+@group(0) @binding(4) var<storage, read> hud_text: array<u32>;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: VsOut;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+
+const GLYPH_W: u32 = 8u;
+const GLYPH_H: u32 = 16u;
+
+// Returns (coverage, inside_text_box).
+fn hud_sample(px: vec2<f32>) -> vec2<f32> {
+    let local = (px - params.hud_origin) / params.hud_scale;
+    if (any(local < vec2<f32>(0.0))) {
+        return vec2<f32>(0.0);
+    }
+    let cell = vec2<u32>(local) / vec2<u32>(GLYPH_W, GLYPH_H);
+    if (cell.x >= params.hud_cols || cell.y >= params.hud_rows) {
+        return vec2<f32>(0.0);
+    }
+    let ch = hud_text[cell.y * params.hud_cols + cell.x];
+    if (ch == 0u) {
+        return vec2<f32>(0.0);
+    }
+    if (ch <= 32u || ch > 126u) {
+        return vec2<f32>(0.0, 1.0);
+    }
+    let g = ch - 32u;
+    let inner = vec2<u32>(local) % vec2<u32>(GLYPH_W, GLYPH_H);
+    let word = font[g * 4u + inner.y / 4u];
+    let row = (word >> ((inner.y % 4u) * 8u)) & 0xffu;
+    return vec2<f32>(f32((row >> inner.x) & 1u), 1.0);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    var c = textureSampleLevel(src, src_sampler, in.uv * params.uv_scale, 0.0).rgb;
+    // Placeholder tonemap: the P0 image is already in [0, 1].
+    c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (params.hud_enabled != 0u) {
+        let h = hud_sample(in.pos.xy);
+        if (h.y > 0.0) {
+            c = mix(c * 0.35, vec3<f32>(1.0, 1.0, 0.92), h.x);
+        }
+    }
+    return vec4<f32>(c, 1.0);
+}

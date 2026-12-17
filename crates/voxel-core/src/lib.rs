@@ -1,0 +1,12 @@
+//! Shared, GPU-free foundations of the voxel engine.
+//!
+//! Everything here can be unit tested in the cloud. The GPU shaders and the
+//! CPU reference tracer read the byte layouts defined in this crate.
+
+pub mod bits;
+pub mod coords;
+pub mod hash;
+pub mod settings;
+
+pub use coords::{ChunkCoord, LevelIndex, WorldPos};
+pub use settings::{Preset, Settings};

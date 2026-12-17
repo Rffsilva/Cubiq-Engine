@@ -1,0 +1,186 @@
+//! Upscale to the output, tonemap and draw the HUD, in one render pass.
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+use crate::font_data::{FONT, GLYPH_H, GLYPH_W};
+use crate::gpu::GpuContext;
+use crate::shaders;
+
+pub const HUD_COLS: u32 = 72;
+pub const HUD_ROWS: u32 = 24;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct PresentUniform {
+    pub uv_scale: [f32; 2],
+    pub output_size: [f32; 2],
+    pub hud_origin: [f32; 2],
+    pub hud_scale: f32,
+    pub hud_enabled: u32,
+    pub hud_cols: u32,
+    pub hud_rows: u32,
+    pub _pad: [u32; 2],
+}
+
+pub struct PresentPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    uniform: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    font: wgpu::Buffer,
+    hud: wgpu::Buffer,
+    bind: Option<wgpu::BindGroup>,
+    hud_cache: Vec<u32>,
+}
+
+impl PresentPass {
+    pub fn new(ctx: &GpuContext, target_format: wgpu::TextureFormat) -> Self {
+        let device = &ctx.device;
+        let module = shaders::module(device, "present", shaders::PRESENT);
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("present"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(target_format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let layout = pipeline.get_bind_group_layout(0);
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("present params"),
+            size: std::mem::size_of::<PresentUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("upscale"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let font = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hud font"),
+            contents: bytemuck::cast_slice(&FONT),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hud = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hud text"),
+            size: (HUD_COLS * HUD_ROWS * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            pipeline,
+            layout,
+            uniform,
+            sampler,
+            font,
+            hud,
+            bind: None,
+            hud_cache: Vec::new(),
+        }
+    }
+
+    /// Rebind after the internal image was (re)created.
+    pub fn set_source(&mut self, ctx: &GpuContext, view: &wgpu::TextureView) {
+        self.bind = Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("present"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.font.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.hud.as_entire_binding(),
+                },
+            ],
+        }));
+    }
+
+    /// Upload HUD lines (ASCII; longer lines and extra rows are cut).
+    pub fn set_hud_text(&mut self, ctx: &GpuContext, lines: &[String]) {
+        let mut cells = vec![0u32; (HUD_COLS * HUD_ROWS) as usize];
+        for (r, line) in lines.iter().take(HUD_ROWS as usize).enumerate() {
+            for (c, ch) in line.bytes().take(HUD_COLS as usize).enumerate() {
+                cells[r * HUD_COLS as usize + c] = ch as u32;
+            }
+        }
+        if cells != self.hud_cache {
+            ctx.queue.write_buffer(&self.hud, 0, bytemuck::cast_slice(&cells));
+            self.hud_cache = cells;
+        }
+    }
+
+    pub fn encode(
+        &self,
+        ctx: &GpuContext,
+        enc: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        params: &PresentUniform,
+        tw: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        ctx.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(params));
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("present"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: tw,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, self.bind.as_ref().expect("present source set"), &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// HUD scale that keeps text readable on Retina displays.
+pub fn hud_scale(output_height: u32) -> f32 {
+    ((output_height as f32 / 900.0).round()).max(1.0)
+}
+
+pub const GLYPH: (u32, u32) = (GLYPH_W, GLYPH_H);
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn uniform_layout_matches_wgsl() {
+        assert_eq!(std::mem::size_of::<super::PresentUniform>(), 48);
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "voxel-gen"
+description = "The ChunkSource trait and the procedural stress worlds"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+glam.workspace = true

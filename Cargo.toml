@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/voxel-core",
+    "crates/voxel-gen",
+    "crates/voxel-stream",
+    "crates/voxel-trace-cpu",
+    "crates/voxel-render",
+    "crates/voxel-app",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.1"
+rust-version = "1.88"
+
+[workspace.dependencies]
+# wgpu ships a breaking major release about every quarter: pinned, upgraded
+# deliberately between phases with the benchmark as the regression test.
+wgpu = "=31.0.1"
+naga = { version = "=31.0.1", features = ["wgsl-in", "msl-out"] }
+winit = "0.30.13"
+glam = { version = "0.34", features = ["bytemuck"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+pollster = "1"
+log = "0.4"
+env_logger = "0.11"
+png = "0.18"
+crossbeam-channel = "0.5"
+
+voxel-core = { path = "crates/voxel-core" }
+voxel-gen = { path = "crates/voxel-gen" }
+voxel-stream = { path = "crates/voxel-stream" }
+voxel-trace-cpu = { path = "crates/voxel-trace-cpu" }
+voxel-render = { path = "crates/voxel-render" }
+
+[profile.release]
+debug = 1
+codegen-units = 4
+
+[profile.dev.package."*"]
+opt-level = 2
