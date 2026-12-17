@@ -231,7 +231,12 @@ impl BenchRunner {
                 let speed = r.kind.speed() as f64;
                 // Soak circles back on itself (radius 600 m); the others
                 // turn gently.
-                let turn = if r.kind == Kind::Soak { speed / 600.0 } else { 0.08 };
+                let mut turn = if r.kind == Kind::Soak { speed / 600.0 } else { 0.08 };
+                // Finite scenes (lattice): circle tightly enough that the
+                // path stays within the play radius of where it started.
+                if let Some(radius) = eng.streamer.source().play_radius() {
+                    turn = turn.max(speed / radius);
+                }
                 cam.yaw += (turn * dt) as f32;
                 cam.pitch = if r.kind == Kind::Fly { -0.2 } else { -0.05 };
                 let fwd = DVec3::new(cam.yaw.cos() as f64, 0.0, cam.yaw.sin() as f64);
@@ -283,6 +288,13 @@ impl BenchRunner {
                     segments: Vec::new(),
                 });
                 eng.set_scene(scene);
+            }
+            let moves = matches!(kind, Kind::Walk | Kind::Ride | Kind::Fly | Kind::Soak | Kind::Edit | Kind::Teleport);
+            if moves && eng.streamer.source().play_radius().is_some() {
+                // Finite scene: every moving segment starts from the spawn so
+                // the circling paths stay inside it.
+                let spawn = eng.streamer.source().spawn_point();
+                eng.camera.pos = voxel_core::WorldPos::from_metres(spawn);
             }
             if kind == Kind::Teleport {
                 let p = eng.camera.pos.to_metres();

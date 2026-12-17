@@ -448,8 +448,11 @@ fn camera_dir(px: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
 }
 
 // Per-pixel cross-fade threshold in [0, 1).
+// One value per 8x8 tile (one primary workgroup), new every frame: every
+// lane of a SIMD group then switches level at the same distance, which avoids
+// divergence. The temporal pass averages the tile pattern away.
 fn pixel_noise(x: u32, y: u32) -> f32 {
-    return f32(hash2(i32(x), i32(y), frame.frame_index) >> 8u) / 16777216.0;
+    return f32(hash2(i32(x >> 3u), i32(y >> 3u), frame.frame_index) >> 8u) / 16777216.0;
 }
 
 // Cone growth per metre for one internal pixel.

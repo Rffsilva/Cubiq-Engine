@@ -151,9 +151,10 @@ pub fn pixel_dir(basis: (Vec3, Vec3, Vec3), px: (f32, f32), size: (u32, u32)) ->
     (basis.0 + basis.1 * ndc.0 + basis.2 * ndc.1).normalize()
 }
 
-/// Per-pixel cross-fade threshold, as `pixel_noise` in world.wgsl.
+/// Cross-fade threshold (one per 8x8 pixel tile), as `pixel_noise` in
+/// world.wgsl.
 pub fn pixel_noise(x: u32, y: u32, frame: u32) -> f32 {
-    (voxel_core::hash::hash2(x as i32, y as i32, frame) >> 8) as f32 / 16_777_216.0
+    (voxel_core::hash::hash2((x >> 3) as i32, (y >> 3) as i32, frame) >> 8) as f32 / 16_777_216.0
 }
 
 fn bounds_for(settings: &Settings, output: (u32, u32)) -> (f32, f32, f32) {

@@ -1,6 +1,7 @@
 //! Lattice stress world: a sparse 3D field of small floating cubes with no
 //! ground. Deliberately pathological: rays take the maximum number of steps
-//! and the beam prepass finds nothing to skip.
+//! and the beam prepass finds nothing to skip. A 640 m island, repeated
+//! every 5 km along the benchmark's teleport jump.
 
 use glam::{DVec3, IVec3, Vec3};
 use voxel_core::coords::voxel_size;
@@ -16,6 +17,24 @@ const CELL: f32 = 3.0;
 const HALF_EXTENT: f32 = 320.0;
 const Y0: f32 = 0.0;
 const Y1: f32 = 140.0;
+/// The island repeats along this vector, which is the benchmark's teleport
+/// jump, so a teleport lands at the same place on the next copy.
+const REPEAT: (f32, f32) = (5000.0, 300.0);
+
+/// Offset (x, z) of island copy `k`.
+fn island_offset(k: i32) -> (f32, f32) {
+    (REPEAT.0 * k as f32, REPEAT.1 * k as f32)
+}
+
+/// Whether the horizontal rectangle [lo, hi] (padded) meets any copy.
+fn meets_island(lo: (f32, f32), hi: (f32, f32), pad: f32) -> bool {
+    let k0 = ((lo.0 - pad - HALF_EXTENT) / REPEAT.0).floor() as i32;
+    let k1 = ((hi.0 + pad + HALF_EXTENT) / REPEAT.0).ceil() as i32;
+    (k0..=k1).any(|k| {
+        let (ox, oz) = island_offset(k);
+        lo.0 <= ox + HALF_EXTENT + pad && hi.0 >= ox - HALF_EXTENT - pad && lo.1 <= oz + HALF_EXTENT + pad && hi.1 >= oz - HALF_EXTENT - pad
+    })
+}
 
 pub struct Lattice {
     seed: u32,
@@ -34,7 +53,8 @@ impl Lattice {
         }
         let half = 0.12 + 0.35 * r(1);
         let pos = (c.as_vec3() + Vec3::new(0.2 + 0.6 * r(2), 0.2 + 0.6 * r(3), 0.2 + 0.6 * r(4))) * CELL;
-        if pos.x.abs() > HALF_EXTENT || pos.z.abs() > HALF_EXTENT || pos.y < Y0 || pos.y > Y1 {
+        let (ox, oz) = island_offset((pos.x / REPEAT.0).round() as i32);
+        if (pos.x - ox).abs() > HALF_EXTENT || (pos.z - oz).abs() > HALF_EXTENT || pos.y < Y0 || pos.y > Y1 {
             return None;
         }
         Some((pos, half, if r(5) > 0.5 { id::LATTICE_A } else { id::LATTICE_B }))
@@ -49,13 +69,7 @@ impl Field for Lattice {
     fn classify(&self, _: Option<&()>, level: LevelIndex, b: VoxelBox) -> Region {
         let (lo, hi) = box_metres(level, b);
         let pad = 0.5 + voxel_size(level) as f32;
-        if hi.y < Y0 - pad
-            || lo.y > Y1 + pad
-            || lo.x > HALF_EXTENT + pad
-            || hi.x < -HALF_EXTENT - pad
-            || lo.z > HALF_EXTENT + pad
-            || hi.z < -HALF_EXTENT - pad
-        {
+        if hi.y < Y0 - pad || lo.y > Y1 + pad || !meets_island((lo.x, lo.z), (hi.x, hi.z), pad) {
             return Region::Empty;
         }
         // Small boxes: check the cells directly.
@@ -109,5 +123,9 @@ impl Field for Lattice {
 
     fn spawn_point(&self) -> DVec3 {
         DVec3::new(0.0, 110.0, 0.0)
+    }
+
+    fn play_radius(&self) -> Option<f64> {
+        Some(150.0)
     }
 }
