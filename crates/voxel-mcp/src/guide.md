@@ -71,6 +71,15 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   `solid: false` for open shells such as a house you want to walk into.
   Textures and colours are reduced to at most `max_colours` (default 16)
   exact project materials, like .vox imports.
+- To build or change one model on its own, use the workshop:
+  `workshop_open {"prefab": "chair"}` opens a world of its own with a build
+  box on a concrete floor (an existing prefab is placed in it). Build with
+  `edit` inside the box, look with `render_view`, use `workshop_mirror` to
+  copy one half onto the other for symmetric things, then `workshop_save`.
+  Small detailed props (tools, weapons, furniture) can use `detail: 2` or
+  `4` (3.125 or 1.5625 cm voxels): the workshop shows them 2x or 4x bigger,
+  so a 0.5 m chair at detail 2 is built 1 m tall. `world_open` goes back
+  to the level.
 - `prefab_preview` shows a prefab from four sides without touching a world.
 - Place copies with the `edit` tool's `stamp` op:
   `{"op": "stamp", "prefab": "house", "at": [x, ground_y, z], "rotation": 90}`.

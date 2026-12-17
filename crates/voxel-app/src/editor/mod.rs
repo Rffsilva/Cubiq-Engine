@@ -14,6 +14,7 @@ mod share;
 mod tools;
 mod ui;
 pub mod view;
+mod workshop;
 mod worlds;
 
 use std::path::{Path, PathBuf};
@@ -239,6 +240,9 @@ pub enum Action {
     PrefabDelete(String),
     BookmarkSave(String),
     SetCamera(CameraPose),
+    WorkshopOpen(voxel_api::session::workshop::WorkshopOpen),
+    WorkshopSave,
+    WorkshopMirror(voxel_api::session::workshop::WorkshopMirror),
 }
 
 /// Editor state the UI reads and writes, apart from the engine.
@@ -264,6 +268,7 @@ pub struct EditorState {
     pub worlds_ui: worlds::WorldsState,
     pub left_tab: ui::LeftTab,
     pub library: library::LibraryState,
+    pub workshop: workshop::WorkshopUi,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
@@ -297,6 +302,14 @@ struct Gfx {
     sampler: Sampler,
 }
 
+/// The Stamp tool's preview object.
+struct Ghost {
+    name: String,
+    id: u64,
+    voxel_size: f64,
+    height: f64,
+}
+
 struct EditorApp {
     common: Common,
     settings: Settings,
@@ -316,7 +329,9 @@ struct EditorApp {
     joined: Option<share::Joined>,
     share_log: Receiver<(bool, String)>,
     /// Prefab shown as a moving object under the Stamp tool: (name, id).
-    ghost: Option<(String, u64)>,
+    ghost: Option<Ghost>,
+    /// The prefab list was reloaded: the ghost's prefab may have changed.
+    ghost_stale: bool,
     quit: bool,
     exit_code: i32,
 }
@@ -346,6 +361,7 @@ impl EditorApp {
             worlds_ui: worlds::WorldsState::default(),
             left_tab: ui::LeftTab::Build,
             library: library::LibraryState::default(),
+            workshop: workshop::WorkshopUi::default(),
             materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
@@ -404,6 +420,7 @@ impl EditorApp {
         }
         Self {
             ghost: None,
+            ghost_stale: false,
             share_host,
             joined,
             share_log,
@@ -583,10 +600,12 @@ impl EditorApp {
                 }
                 Event::WorldOpened { world } => {
                     self.st.log(false, format!("world {world} opened"));
-                    // A joiner's copy reloads when the host switches worlds,
-                    // compacts or changes materials.
-                    if self.joined.is_some() && self.gfx.is_some() {
-                        self.show_session_world(world != self.st.world.name);
+                    // Follow the session when an agent opens another world.
+                    // A joiner's copy also reloads when the host compacts or
+                    // changes materials (same world name).
+                    let other = world != self.st.world.name;
+                    if (other || self.joined.is_some()) && self.gfx.is_some() {
+                        self.show_session_world(other);
                     }
                 }
                 Event::MaterialsChanged => self.sync_materials(),
@@ -615,6 +634,12 @@ impl EditorApp {
             self.st.share_status = Some(format!("disconnected from {}", j.host));
         }
         let mut actions = std::mem::take(&mut self.st.actions);
+        // Workshop symmetry repeats edits on the other side of the box.
+        for a in &mut actions {
+            if let Action::Edit(ops, _) = a {
+                *ops = self.st.workshop.symmetric(std::mem::take(ops));
+            }
+        }
         if let Some(j) = &self.joined {
             // A joiner's changes go to the host; local-only actions stay.
             let mut keep = Vec::new();
@@ -630,7 +655,10 @@ impl EditorApp {
                     | Action::CreateWorld { .. }
                     | Action::ImportVox { .. }
                     | Action::ImportMesh(_)
-                    | Action::BookmarkSave(_) => {
+                    | Action::BookmarkSave(_)
+                    | Action::WorkshopOpen(_)
+                    | Action::WorkshopSave
+                    | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
                         None
                     }
@@ -747,6 +775,38 @@ impl EditorApp {
                         None => continue,
                     }
                 }
+                Action::WorkshopOpen(req) => {
+                    self.handle.call(move |s| s.workshop_open(&author, &req)).map(|w| {
+                        let t = format!(
+                            "{} workshop for {} ({})",
+                            if w.created { "new" } else { "opened" },
+                            w.prefab,
+                            w.hint
+                        );
+                        self.show_session_world(false);
+                        if let Some(g) = &mut self.gfx {
+                            // Look at the box from the front and above.
+                            let (lo, hi) = (DVec3::from_array(w.box_min), DVec3::from_array(w.box_max));
+                            let c = (lo + hi) * 0.5;
+                            let r = (hi - lo).length().max(1.0);
+                            let cam = &mut g.eng.camera;
+                            cam.pos = WorldPos::from_metres(c + DVec3::new(0.0, 0.45 * r, -1.1 * r));
+                            cam.yaw = std::f32::consts::FRAC_PI_2;
+                            cam.pitch = -0.35;
+                        }
+                        t
+                    })
+                }
+                Action::WorkshopSave => {
+                    self.st.library.dirty = true;
+                    self.handle
+                        .call(|s| s.workshop_save(&Default::default()))
+                        .map(|p| prefab_line("saved model", &p))
+                }
+                Action::WorkshopMirror(m) => self
+                    .handle
+                    .call(move |s| s.workshop_mirror(&author, &m))
+                    .map(|r| format!("edit #{}: mirrored half", r.seq)),
                 Action::SetCamera(p) => {
                     if let Some(g) = &mut self.gfx {
                         let c = &mut g.eng.camera;
@@ -798,14 +858,15 @@ impl EditorApp {
             _ => None,
         };
         let objects = &mut g.eng.renderer.objects;
-        let Some((name, size, at, rotation)) = want else {
+        let Some((name, _size, at, rotation)) = want else {
             objects.set_instances(Vec::new());
             return;
         };
-        if self.ghost.as_ref().is_none_or(|(n, _)| *n != name) {
+        if self.ghost_stale || self.ghost.as_ref().is_none_or(|gh| gh.name != name) {
+            self.ghost_stale = false;
             let n = name.clone();
-            let model = self.handle.call(move |s| Ok((s.prefab_info(&n)?.model, s.prefab_model(&n)?)));
-            let Ok((hash, model)) = model else {
+            let model = self.handle.call(move |s| s.prefab_object(&n));
+            let Ok((hash, model, vs)) = model else {
                 objects.set_instances(Vec::new());
                 return;
             };
@@ -815,19 +876,27 @@ impl EditorApp {
             {
                 self.st.log(true, format!("preview: {e}"));
             }
-            if let Some((_, old)) = self.ghost.replace((name, id))
-                && old != id
+            let new = Ghost {
+                name,
+                id,
+                voxel_size: vs,
+                height: model.size().y as f64 * vs,
+            };
+            if let Some(old) = self.ghost.replace(new)
+                && old.id != id
             {
-                objects.remove_model(old);
+                objects.remove_model(old.id);
             }
         }
-        let id = self.ghost.as_ref().map(|g| g.1).unwrap_or(0);
+        let Some(gh) = &self.ghost else {
+            return;
+        };
         objects.set_instances(vec![voxel_render::ObjectInstance {
-            model: id,
-            position: at + DVec3::Y * (size[1] * 0.5),
+            model: gh.id,
+            position: at + DVec3::Y * (gh.height * 0.5),
             // Stamps turn +x towards +z for positive angles.
             rotation: glam::DQuat::from_rotation_y(-(rotation as f64).to_radians()),
-            voxel_size: voxel_core::coords::voxel_size(0),
+            voxel_size: gh.voxel_size,
         }]);
     }
 
@@ -844,6 +913,7 @@ impl EditorApp {
     }
 
     fn refresh_library(&mut self) {
+        self.ghost_stale = true;
         let lib = &mut self.st.library;
         lib.dirty = false;
         lib.loaded_at = Some(std::time::Instant::now());
@@ -876,6 +946,7 @@ impl EditorApp {
         self.source = source.clone();
         self.edits = edits.clone();
         self.st.library.dirty = true;
+        let previous = self.st.world.name.clone();
         if let Ok(w) = self.handle.call(|s| s.world_info("")) {
             self.st.world = w;
         }
@@ -884,6 +955,14 @@ impl EditorApp {
         }
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
+        let ws = &mut self.st.workshop;
+        let was_workshop = ws.info.is_some();
+        ws.info = self.handle.call(|s| s.workshop_info()).ok();
+        if ws.info.is_none() {
+            ws.return_world = None;
+        } else if !was_workshop && previous != self.st.world.name {
+            ws.return_world = Some(previous);
+        }
         if let Some(g) = &mut self.gfx {
             g.eng.set_source(source.clone(), edits);
             g.sampler = Sampler::new(source, 0);

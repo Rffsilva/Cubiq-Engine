@@ -14,6 +14,7 @@ mod prefab_tools;
 mod render_tools;
 mod test_tools;
 mod tools;
+mod workshop_tools;
 
 pub use tools::{ServerOptions, VoxelServer};
 

@@ -88,6 +88,35 @@ step of multiplayer: the same change log will later carry the game itself.
 - **History**: every change in the journal, with checkpoints.
 - **Log**: what happened, errors in red.
 
+## Model workshop: building props and objects
+
+Big things (houses, bridges) are built in the level and saved with
+*Save selection*. Small things (a chair, a lamp, a crate, a sword) are
+easier to build on their own, in a **workshop**: a little world with a
+concrete floor and a blue build box.
+
+- Library tab, *Build a new model*: pick a name, a box size and a voxel
+  size, then *Open workshop*. To change an existing prefab, press *Edit*
+  next to it.
+- Build inside the blue box with the usual tools. The *Model* panel at the
+  top of the Build tab has **symmetry** (every brush or box edit is
+  repeated on the other side, left/right and/or front/back) and **mirror
+  half** (copy one finished side onto the other).
+- *Save model* stores everything in the box as the prefab. Copies already
+  placed in levels keep the old version. *Back to ...* returns to the
+  level you came from.
+- **Finer voxels**: 3.1 cm or 1.6 cm instead of the world's 6.25 cm, for
+  detailed props. The workshop shows such a model 2x or 4x bigger so you
+  can work on it. The prefab keeps the fine voxels for moving objects and
+  a world-size copy for stamping into levels; the Stamp tool's preview
+  shows the fine version.
+
+Agents do the same with `workshop_open`, `workshop_mirror`,
+`workshop_save` and `workshop_info` (plus the normal `edit` tool), and the
+editor follows along when an agent opens a workshop.
+
+![A chair built by an agent in the workshop](images/editor-workshop.png)
+
 ## Moving objects (engine groundwork)
 
 The renderer can now draw voxel objects that move and rotate freely,

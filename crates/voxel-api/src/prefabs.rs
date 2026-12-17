@@ -38,6 +38,10 @@ pub struct PrefabInfo {
     /// Content hash; edits that placed this prefab keep working even if
     /// the prefab is later replaced or deleted.
     pub model: String,
+    /// Model voxels per world voxel edge: 1 = world voxels (6.25 cm),
+    /// 2 = 3.125 cm, 4 = 1.5625 cm. Finer prefabs are stamped into the
+    /// world at world size; moving objects use the fine voxels.
+    pub detail: u8,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -55,7 +59,7 @@ pub struct ColourMapping {
     pub material: String,
 }
 
-fn info(name: &str, p: &Prefab, mats: &materials::Materials) -> PrefabInfo {
+pub(crate) fn info(name: &str, p: &Prefab, mats: &materials::Materials) -> PrefabInfo {
     PrefabInfo {
         name: name.into(),
         size: p.size,
@@ -73,6 +77,7 @@ fn info(name: &str, p: &Prefab, mats: &materials::Materials) -> PrefabInfo {
         source: p.source.clone(),
         created: p.created.clone(),
         model: p.model.clone(),
+        detail: p.fine.as_ref().map_or(1, |f| f.detail),
     }
 }
 

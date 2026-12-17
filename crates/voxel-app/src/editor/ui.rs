@@ -233,6 +233,7 @@ fn material_picker(ui: &mut egui::Ui, list: &[MaterialInfo], id_salt: &str, valu
 }
 
 fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    super::workshop::panel(ui, st);
     let mut action = None;
     let t = &mut st.tools;
     ui.heading("Tools");
@@ -571,6 +572,25 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             painter.line_segment([to_pt(pa), to_pt(pb)], stroke);
         }
     };
+    if let Some((lo, hi)) = st.workshop.bounds() {
+        for (a, b) in box_edges(DVec3::from_array(lo), DVec3::from_array(hi)) {
+            seg(a, b, Stroke::new(1.5, Color32::from_rgb(90, 200, 255)));
+        }
+        // The symmetry planes, through the box centre.
+        let (lo, hi) = (DVec3::from_array(lo), DVec3::from_array(hi));
+        let c = (lo + hi) * 0.5;
+        let plane = Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 255, 140));
+        if st.workshop.sym_x {
+            for (a, b) in box_edges(DVec3::new(c.x, lo.y, lo.z), DVec3::new(c.x, hi.y, hi.z)) {
+                seg(a, b, plane);
+            }
+        }
+        if st.workshop.sym_z {
+            for (a, b) in box_edges(DVec3::new(lo.x, lo.y, c.z), DVec3::new(hi.x, hi.y, c.z)) {
+                seg(a, b, plane);
+            }
+        }
+    }
     if let Some((lo, hi)) = st.tools.selection {
         for (a, b) in box_edges(lo, hi) {
             seg(a, b, Stroke::new(2.0, Color32::from_rgb(255, 210, 60)));

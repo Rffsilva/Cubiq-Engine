@@ -224,6 +224,20 @@ pub struct Prefab {
     /// Material counts, most common first: [material id, voxels].
     #[serde(default)]
     pub materials: Vec<(u16, u64)>,
+    /// A finer version for moving objects, made in a model workshop. The
+    /// main `model` is that version shrunk to world voxels for stamping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fine: Option<FineModel>,
+}
+
+/// A prefab's finer voxels: `detail` model voxels per world voxel edge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FineModel {
+    pub model: String,
+    pub size: [i32; 3],
+    /// 2 (3.125 cm voxels) or 4 (1.5625 cm voxels).
+    pub detail: u8,
 }
 
 impl Prefab {
@@ -246,6 +260,7 @@ impl Prefab {
             source,
             created: voxel_project::project::now_rfc3339(),
             materials,
+            fine: None,
         }
     }
 }

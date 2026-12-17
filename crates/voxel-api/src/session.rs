@@ -24,6 +24,8 @@ use crate::history::History;
 
 #[path = "replica.rs"]
 pub mod replica;
+#[path = "workshop.rs"]
+pub mod workshop;
 use crate::limits::*;
 use crate::models::ModelStore;
 use crate::ops::{EditOp, Record, StoredOp, Vec3m};
@@ -938,6 +940,18 @@ impl Session {
                     .with_hint("aim the stroke path at the ground surface"),
             );
         }
+        self.commit_stored(author, label, stored, ops.len())
+    }
+
+    /// Journal ops that are already in their stored form (resolved or
+    /// baked) as one undoable batch.
+    pub(crate) fn commit_stored(
+        &mut self,
+        author: &str,
+        label: Option<&str>,
+        stored: Vec<StoredOp>,
+        ops_applied: usize,
+    ) -> ApiResult<EditResult> {
         let w = self.writable_world()?;
         if w.history.active_op_count() + stored.len() > MAX_EDITS_PER_WORLD {
             return Err(ApiError::new(
@@ -966,7 +980,7 @@ impl Session {
         let (lo, hi) = bounds.unwrap_or_default();
         Ok(EditResult {
             seq: entry.seq,
-            ops_applied: ops.len(),
+            ops_applied,
             changed_min: lo.to_array(),
             changed_max: hi.to_array(),
             active_ops_in_world: active,

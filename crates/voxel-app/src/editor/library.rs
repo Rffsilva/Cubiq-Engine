@@ -176,7 +176,8 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
         for p in &lib.prefabs {
             let picked = tools.tool == Tool::Stamp && tools.stamp.prefab.as_ref().is_some_and(|(n, _)| n == &p.name);
             ui.horizontal(|ui| {
-                let label = format!("{}   {:.1} x {:.1} x {:.1} m", p.name, p.size_m[0], p.size_m[1], p.size_m[2]);
+                let fine = if p.detail > 1 { "  (fine)" } else { "" };
+                let label = format!("{}   {:.1} x {:.1} x {:.1} m{fine}", p.name, p.size_m[0], p.size_m[1], p.size_m[2]);
                 let tip = if p.description.is_empty() {
                     p.source.clone()
                 } else {
@@ -185,6 +186,16 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                 if ui.selectable_label(picked, label).on_hover_text(tip).clicked() {
                     tools.stamp.prefab = Some((p.name.clone(), p.size_m));
                     tools.tool = Tool::Stamp;
+                }
+                if ui
+                    .small_button("Edit")
+                    .on_hover_text("Open it in its own workshop world to change it")
+                    .clicked()
+                {
+                    actions.push(Action::WorkshopOpen(voxel_api::session::workshop::WorkshopOpen {
+                        prefab: p.name.clone(),
+                        ..Default::default()
+                    }));
                 }
                 let confirm = lib.confirm_delete.as_deref() == Some(&p.name);
                 if ui
@@ -291,6 +302,8 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
         }
     });
     st.actions.extend(actions);
+    ui.separator();
+    super::workshop::new_model_form(ui, st);
 }
 
 #[cfg(test)]
