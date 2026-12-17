@@ -77,7 +77,7 @@ const CROSSFADE: f32 = 0.12;
 const MISS_T: f32 = 1.0e9;
 // Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
 // None changes what a ray hits, only how it gets there.
-const OPT_WORD_CACHE: bool = true;
+const OPT_WORD_CACHE: bool = false;
 const OPT_PAIR_SKIP: bool = true;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
 const BEAM_TILE: u32 = 8u;
