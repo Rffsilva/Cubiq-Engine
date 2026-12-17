@@ -117,7 +117,32 @@ pub struct Streamer {
     gen_ms_sum: f64,
     shrink_calm_s: f64,
     last_cam: Option<WorldPos>,
+    /// (level, chunk) of every change the GPU may see since `take_changed`.
+    log: ChangeLog,
 }
+
+struct ChangeLog {
+    list: Vec<(u32, IVec3)>,
+    /// Too many changes to list (or unknown): `take_changed` gives None.
+    all: bool,
+}
+
+impl ChangeLog {
+    fn note(&mut self, level: usize, c: IVec3) {
+        if self.all {
+            return;
+        }
+        if self.list.len() >= CHANGED_CAP {
+            self.all = true;
+            self.list.clear();
+        } else {
+            self.list.push((level as u32, c));
+        }
+    }
+}
+
+/// More recorded changes than this and we stop listing them.
+const CHANGED_CAP: usize = 1 << 15;
 
 fn chunk_center(level: LevelIndex, c: IVec3) -> DVec3 {
     (c.as_dvec3() + DVec3::splat(0.5)) * chunk_size(level)
@@ -164,7 +189,20 @@ impl Streamer {
             gen_ms_sum: 0.0,
             shrink_calm_s: 0.0,
             last_cam: None,
+            log: ChangeLog {
+                list: Vec::new(),
+                all: true,
+            },
         }
+    }
+
+    /// Drain the chunks whose GPU-visible content (or level coverage)
+    /// changed since the last call, as (level, chunk on that level's grid).
+    /// None: everything may have changed (start, reset, too many).
+    pub fn take_changed(&mut self) -> Option<Vec<(u32, IVec3)>> {
+        let all = std::mem::take(&mut self.log.all);
+        let list = std::mem::take(&mut self.log.list);
+        if all { None } else { Some(list) }
     }
 
     pub fn layout(&self) -> &ClipLayout {
@@ -211,6 +249,7 @@ impl Streamer {
             if self.slot_owner[level][e.slot as usize] == Some(c) {
                 self.slot_owner[level][e.slot as usize] = None;
                 sink.write_clip(level as u32, e.slot, CLIP_NOT_LOADED);
+                self.log.note(level, c);
             }
         }
     }
@@ -236,13 +275,16 @@ impl Streamer {
                 e.state = State::Visible;
                 e.top = i32::MIN;
                 sink.write_clip(level as u32, slot, CLIP_EMPTY);
+                self.log.note(level, c);
             }
             Region::Solid(m) => {
                 e.state = State::Visible;
                 sink.write_clip(level as u32, slot, solid_ref(m));
+                self.log.note(level, c);
             }
             Region::Mixed => {
                 sink.write_clip(level as u32, slot, CLIP_NOT_LOADED);
+                self.log.note(level, c);
                 jobs.push(Job {
                     level: level as LevelIndex,
                     chunk: c,
@@ -270,6 +312,16 @@ impl Streamer {
             }
             if self.boxes[level] == Some(b) {
                 continue;
+            }
+            // The region a level covers changes with its box: chunks that
+            // enter or leave it switch between this level and a coarser one.
+            match self.boxes[level] {
+                Some(old) if old.size == b.size => {
+                    for c in old.chunks().filter(|&c| !b.contains(c)).chain(b.chunks().filter(|&c| !old.contains(c))) {
+                        self.log.note(level, c);
+                    }
+                }
+                _ => self.log.all = true,
             }
             self.boxes[level] = Some(b);
             let stale: Vec<IVec3> = self.entries[level]
@@ -455,6 +507,7 @@ impl Streamer {
                 Some((v, alloc, top)) => {
                     e.top = top;
                     sink.write_clip(level as u32, slot, v);
+                    self.log.note(level, d.chunk);
                     bytes += 4;
                     if let Some(old) = std::mem::replace(&mut e.alloc, alloc) {
                         self.pools.free(&old);
@@ -561,6 +614,7 @@ impl Streamer {
                             other => {
                                 let v = if let Region::Solid(m) = other { solid_ref(m) } else { CLIP_EMPTY };
                                 sink.write_clip(level as u32, e.slot, v);
+                                self.log.note(level, c);
                                 e.state = State::Visible;
                                 if let Some(a) = e.alloc.take() {
                                     self.pools.free(&a);
@@ -591,6 +645,8 @@ impl Streamer {
         }
         self.shared.queue.lock().unwrap().clear();
         self.stats.level0_shrink = 0;
+        self.log.all = true;
+        self.log.list.clear();
     }
 
     /// Is every wanted chunk loaded and every result uploaded?
@@ -802,6 +858,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Counts clip writes next to a real sink.
+    struct RecSink {
+        inner: CpuSink,
+        clips: Vec<(u32, u32)>,
+    }
+    impl GpuSink for RecSink {
+        fn write(&mut self, pool: PoolId, offset_words: u64, data: &[u32]) {
+            self.inner.write(pool, offset_words, data);
+        }
+        fn write_clip(&mut self, level: u32, slot: u32, value: u32) {
+            self.clips.push((level, slot));
+            self.inner.write_clip(level, slot, value);
+        }
+    }
+
+    #[test]
+    fn every_clip_write_is_reported() {
+        let (mut st, sink) = setup(0, 0.6);
+        let mut sink = RecSink {
+            inner: sink,
+            clips: Vec::new(),
+        };
+        let layout = *st.layout();
+        let check = |st: &mut Streamer, sink: &mut RecSink, what: &str| {
+            let writes = std::mem::take(&mut sink.clips);
+            let ch = st.take_changed().unwrap_or_else(|| panic!("{what}: unexpected None"));
+            let slots: std::collections::HashSet<(u32, u32)> =
+                ch.iter().map(|&(l, c)| (l, layout.slot(ChunkCoord(c.to_array())))).collect();
+            for w in writes {
+                assert!(slots.contains(&w), "{what}: clip write {w:?} not reported");
+            }
+        };
+        let start = WorldPos::from_metres(st.source().spawn_point());
+        st.update(start, Vec3::ZERO, Vec3::X, 0.016, &mut sink);
+        assert!(st.take_changed().is_none(), "first load is 'everything'");
+        sink.clips.clear();
+        assert_eq!(st.take_changed(), Some(vec![]));
+        let mut prev = st.boxes();
+        for i in 1..=24 {
+            let p = start.translate(Vec3::new(8.0 * i as f32, 0.0, 2.0 * i as f32));
+            st.update(p, Vec3::X * 60.0, Vec3::X, 0.016, &mut sink);
+            let now = st.boxes();
+            let mut ch_all = st.take_changed();
+            // Box moves: every chunk that left or entered a level box is listed.
+            if let Some(ch) = &ch_all {
+                let set: std::collections::HashSet<(u32, IVec3)> = ch.iter().copied().collect();
+                for (a, b) in prev.iter().zip(&now) {
+                    for c in a.chunks().filter(|&c| !b.contains(c)).chain(b.chunks().filter(|&c| !a.contains(c))) {
+                        assert!(set.contains(&(a.level as u32, c)), "box move chunk {c:?} missing");
+                    }
+                }
+            }
+            prev = now;
+            // Re-feed for the clip-write check.
+            let writes = std::mem::take(&mut sink.clips);
+            let ch = ch_all.take().expect("moving camera must not overflow");
+            let slots: std::collections::HashSet<(u32, u32)> =
+                ch.iter().map(|&(l, c)| (l, layout.slot(ChunkCoord(c.to_array())))).collect();
+            for w in writes {
+                assert!(slots.contains(&w), "step {i}: clip write {w:?} not reported");
+            }
+        }
+        // Edits: invalidate, then regenerate.
+        let c = start.translate(Vec3::new(180.0, 0.0, 60.0)).to_metres();
+        st.invalidate(c - DVec3::splat(3.0), c + DVec3::splat(3.0), &mut sink);
+        check(&mut st, &mut sink, "invalidate");
+        st.update(start.translate(Vec3::new(180.0, 0.0, 60.0)), Vec3::ZERO, Vec3::X, 0.016, &mut sink);
+        check(&mut st, &mut sink, "regenerate");
+        st.reset(&mut sink);
+        assert!(st.take_changed().is_none(), "reset is 'everything'");
     }
 
     #[test]
