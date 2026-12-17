@@ -149,6 +149,34 @@ agents can drive them with the MCP tools `entity_list`, `entity_place`,
 
 ![Play mode with 16 bots](images/editor-play-bots.png)
 
+## Scripts: making it a game
+
+![A trigger script showing GOAL on the player's screen](images/editor-scripts.png)
+
+Game rules are small [Luau](https://luau.org) scripts in the project's
+`scripts/` folder. Open the **Scripts** tab at the bottom: pick a
+script, or type a name and press **New** for a template. **Save**
+(Ctrl+S) checks the script and lists problems with their line. Tick
+**Show reference** for everything scripts can do (the same text agents
+get from the `script_reference` MCP tool).
+
+There are two kinds of script:
+
+- A **behaviour** returns a table of methods. Put its name in an
+  entity's *script* field (Entity tool, side panel) and its
+  `enter(self, who)` runs when a player walks into that trigger,
+  `tick(self, dt)` runs every tick, and so on.
+- Any other script runs once when the game starts and reacts to events
+  with `game.on("join", function(player, name) ... end)` and timers
+  (`game.after`, `game.every`).
+
+Scripts run on the game server only, never on players' computers. They
+cannot touch files or the clock, so the same game plays out the same way
+for everyone. A script stuck in an endless loop is stopped after 50 ms
+and the game goes on; errors appear in the **Log** tab with the script
+and line. Saving a script while you play reloads all scripts at once,
+in the editor and in `voxel serve`.
+
 ## Playing and multiplayer
 
 Open the **Play** menu:

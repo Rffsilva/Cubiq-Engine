@@ -12,6 +12,7 @@ mod library;
 mod live;
 pub mod play;
 mod profiler;
+pub mod scripts;
 mod share;
 mod tools;
 mod ui;
@@ -250,6 +251,13 @@ pub enum Action {
     EntityDelete(u32),
     PlayStart(play::Start),
     PlayStop,
+    ScriptsRefresh,
+    ScriptOpen(String),
+    ScriptSave {
+        name: String,
+        source: String,
+    },
+    ScriptDelete(String),
 }
 
 /// The Play menu's fields.
@@ -300,6 +308,7 @@ pub struct EditorState {
     /// Set while playing.
     pub play: Option<play::PlayUi>,
     pub play_form: PlayForm,
+    pub scripts: scripts::ScriptsUi,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
 }
@@ -331,6 +340,9 @@ struct Gfx {
     egui_state: egui_winit::State,
     painter: Painter,
     sampler: Sampler,
+    /// Texture changes egui asked for that are not on the GPU yet (kept
+    /// across frames that are skipped).
+    textures: egui::TexturesDelta,
 }
 
 /// A prefab uploaded as an object model.
@@ -406,6 +418,7 @@ impl EditorApp {
             entity_tool: entities::EntityTool::default(),
             play: None,
             play_form: PlayForm::default(),
+            scripts: Default::default(),
             materials: voxel_api::materials::list(),
         };
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
@@ -617,6 +630,7 @@ impl EditorApp {
             egui_state,
             painter,
             sampler: Sampler::new(self.source.clone(), 0),
+            textures: Default::default(),
         });
         self.sync_materials();
         if let Some(port) = self.mcp_port {
@@ -865,6 +879,41 @@ impl EditorApp {
                     .handle
                     .call(move |s| s.entity_delete(id))
                     .map(|_| format!("deleted entity #{id}")),
+                Action::ScriptsRefresh => match self.handle.call(|s| s.script_list()) {
+                    Ok(l) => {
+                        self.st.scripts.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::ScriptOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.script_read(&n)) {
+                        Ok(text) => {
+                            self.st.scripts.opened(name, text);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::ScriptSave { name, source } => {
+                    let (n, src) = (name.clone(), source.clone());
+                    self.handle.call(move |s| s.script_write(&n, &src)).map(|i| {
+                        self.st.scripts.saved_now(&name, &source);
+                        format!("saved scripts/{}.luau ({} lines)", i.name, i.lines)
+                    })
+                }
+                Action::ScriptDelete(name) => {
+                    let n = name.clone();
+                    self.handle.call(move |s| s.script_delete(&n)).map(|_| {
+                        let sc = &mut self.st.scripts;
+                        if sc.open.as_deref() == Some(name.as_str()) {
+                            sc.open = None;
+                        }
+                        sc.dirty = true;
+                        format!("deleted scripts/{name}.luau")
+                    })
+                }
                 Action::PlayStart(how) => {
                     if self.game.is_some() {
                         continue;
@@ -1270,6 +1319,7 @@ impl EditorApp {
             ctx.run_ui(raw, |ui| ui::draw(ui, eng, st, sampler, size, dt))
         };
         g.egui_state.handle_platform_output(&g.window, full.platform_output);
+        g.textures.append(full.textures_delta);
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
         self.update_play(dt);
@@ -1297,7 +1347,7 @@ impl EditorApp {
         let input = eng.frame_input(self.st.started.elapsed().as_secs_f32(), false);
         eng.renderer.render(&view, size, &input);
         let (device, queue) = (&eng.renderer.ctx.device, &eng.renderer.ctx.queue);
-        g.painter.update_textures(device, queue, &full.textures_delta);
+        g.painter.update_textures(device, queue, &g.textures);
         let mut enc = device.create_command_encoder(&Default::default());
         g.painter.paint(
             device,
@@ -1311,7 +1361,8 @@ impl EditorApp {
             },
         );
         queue.submit([enc.finish()]);
-        g.painter.free_textures(&full.textures_delta);
+        g.painter.free_textures(&g.textures);
+        g.textures.clear();
         if !captures.is_empty() {
             if g.can_capture {
                 let img = live::read_rgba(device, queue, &frame.texture);
