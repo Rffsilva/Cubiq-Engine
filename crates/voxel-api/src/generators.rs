@@ -40,9 +40,9 @@ fn quarter() -> f64 {
 #[serde(rename_all = "snake_case")]
 pub enum TerrainStyle {
     /// Ridged mountains with overhangs, valleys and snow.
-    #[default]
     Mountains,
-    /// Rolling hills.
+    /// Rolling hills (the default: easy ground to build and play on).
+    #[default]
     Gentle,
 }
 
@@ -84,7 +84,7 @@ pub fn list() -> Vec<GeneratorInfo> {
         ),
         info(
             "terrain",
-            "Procedural open-world terrain about 6 km across with mountains, valleys, rock, sand and snow.",
+            "Procedural open-world terrain about 6 km across. style \"gentle\" (default): rolling hills, easy to build and play on; \"mountains\": ridged peaks, valleys, rock, sand and snow.",
             schema_for!(TerrainParams),
         ),
         info(

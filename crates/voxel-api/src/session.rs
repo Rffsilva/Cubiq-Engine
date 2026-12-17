@@ -22,6 +22,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generators;
 use crate::history::History;
 
+#[path = "destruction.rs"]
+pub mod destruction;
 #[path = "entities.rs"]
 pub mod entities;
 #[path = "replica.rs"]

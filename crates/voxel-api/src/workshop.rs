@@ -506,7 +506,11 @@ impl Session {
 
     /// A prefab's voxels for a moving object: the fine version when there
     /// is one, with the size of one voxel in metres.
+    /// `#<hash>` names a stored model directly (debris, runtime objects).
     pub fn prefab_object(&self, name: &str) -> ApiResult<(String, Arc<VoxelModel>, f64)> {
+        if let Some(hash) = name.strip_prefix('#') {
+            return Ok((hash.to_string(), self.models.get(hash)?, VOXEL));
+        }
         let p = self.models.prefab(name)?;
         match &p.fine {
             Some(f) => Ok((f.model.clone(), self.models.get(&f.model)?, VOXEL / f.detail as f64)),

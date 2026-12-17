@@ -409,7 +409,7 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                 }
             });
             ui.add(
-                egui::Slider::new(&mut t.sculpt_radius, 0.25..=16.0)
+                egui::Slider::new(&mut t.sculpt_radius, 0.25..=voxel_api::sculpt::MAX_SCULPT_RADIUS)
                     .logarithmic(true)
                     .text("radius m  [ ]"),
             );

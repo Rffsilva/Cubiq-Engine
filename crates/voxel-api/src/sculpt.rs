@@ -47,7 +47,7 @@ pub struct SculptStroke {
     /// Points the brush passes through, metres (1 to 256). Only x and z
     /// steer the brush; y is used for flatten's default target.
     pub path: Vec<Vec3m>,
-    /// Brush radius, metres (0.25 to 16).
+    /// Brush radius, metres (0.25 to 6).
     pub radius: f64,
     /// 0 to 1. Raise and lower move the centre by up to `strength * radius`
     /// metres; flatten, smooth and erode blend this far towards their goal.
@@ -68,6 +68,9 @@ fn half() -> f64 {
 
 /// Most voxels one stroke may read and write.
 pub const MAX_STROKE_VOXELS: i64 = 12 * 1024 * 1024;
+/// Largest brush radius, metres: a 6 m stroke at one point just fits the
+/// voxel limit.
+pub const MAX_SCULPT_RADIUS: f64 = 6.0;
 const MAX_PATH: usize = 256;
 
 /// The ground under a stroke as a dense block of voxels.
@@ -150,8 +153,11 @@ impl SculptStroke {
                 ));
             }
         }
-        if !(0.25..=16.0).contains(&self.radius) {
-            return Err(ApiError::invalid(format!("{field}.radius"), "must be 0.25 to 16 metres"));
+        if !(0.25..=MAX_SCULPT_RADIUS).contains(&self.radius) {
+            return Err(ApiError::invalid(
+                format!("{field}.radius"),
+                format!("must be 0.25 to {MAX_SCULPT_RADIUS} metres (for wider changes use several strokes side by side)"),
+            ));
         }
         if !(0.0..=1.0).contains(&self.strength) {
             return Err(ApiError::invalid(format!("{field}.strength"), "must be 0 to 1"));
@@ -185,7 +191,7 @@ impl SculptStroke {
                 ),
             )
             .with_field(field.to_string())
-            .with_hint("use a smaller radius"));
+            .with_hint("use a shorter path (split it into several strokes) or a smaller radius"));
         }
         Ok((vlo, vhi))
     }
@@ -530,7 +536,8 @@ mod tests {
         assert!(s.plan("ops[0]").is_ok());
         s.radius = 100.0;
         assert_eq!(s.plan("ops[0]").unwrap_err().field.as_deref(), Some("ops[0].radius"));
-        s.radius = 16.0;
+        s.radius = MAX_SCULPT_RADIUS;
+        assert!(s.plan("ops[0]").is_ok(), "the largest radius fits at one point");
         s.path = (0..200).map(|i| [i as f64 * 10.0, 0.0, 0.0]).collect();
         assert!(s.plan("ops[0]").is_err());
     }
