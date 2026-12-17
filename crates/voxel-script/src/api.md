@@ -319,3 +319,62 @@ Voxel changes made by scripts are sent to every player like any edit.
 When a dig (by a player or a script) leaves a piece of the world with
 nothing holding it up, the piece breaks off and falls as a `"debris"`
 entity, and the `"break"` event fires.
+
+## Game kit
+
+Ready-made behaviours are built into the engine: use them before writing
+your own. Put one on an entity with `script = "kit/pickup"` and tune it
+with the entity's props, or use its functions from your script with
+`local pickup = require("kit/pickup")`. Nothing needs copying into the
+project. (A project file `scripts/kit/pickup.luau` replaces the built-in
+one, if you ever need to change how a behaviour works.)
+
+- `kit/core`: shared helpers: kit events, values on the HUD, players.
+- `kit/health`: hit points for players and entities: damage, healing,
+  death, and respawn at the last checkpoint.
+- `kit/score`: points for players and teams, a leader, a winning score.
+- `kit/pickup`: a coin, key or heart players collect by touching it:
+  points, an item, health; sound and effect; can come back after a while.
+- `kit/door`: blocks that open by a trigger, a key item, or coming close.
+- `kit/checkpoint`: where a player comes back after dying or falling.
+- `kit/killzone`: lava, spikes, or "everything below this height".
+- `kit/platform`: a solid platform that travels between points and
+  carries the players standing on it.
+- `kit/spawner`: makes entities every few seconds up to a limit.
+- `kit/enemy`: walks after players it can see, hurts them on touch, and
+  is beaten by jumping on its head.
+- `kit/race`: start line, gates and finish with a clock, laps, best times.
+- `kit/round`: waiting, countdown, playing, ended, and again.
+
+Each behaviour's props, functions and events are documented at the top of
+its source (the `kit_list` and `kit_get` tools show them). Behaviours
+report what happens as kit events, which any script can listen to:
+
+```lua
+local kit = require("kit/core")
+local score = require("kit/score")
+
+-- Coins are entities with script = "kit/pickup"; this adds a bonus.
+kit.on("pickup", function(player, id, info)
+    if info.name == "big_coin" then
+        score.add(player, 10)
+        kit.message(player, "Bonus!", 2)
+    end
+end)
+kit.on("death", function(who, by)
+    if kit.is_player(who) then game.broadcast(kit.name(who) .. " is out") end
+end)
+```
+
+Values the kit shows (`score`, `health`, `time`, `message`...) go to the
+player's game screen under those names when there is one
+(`kit.screen("hud")`); without a screen they show as a line of text.
+
+Entities of kind `"platform"` are solid boxes (their `size`): characters
+stand on them and are carried along when a script moves them with
+`game.move`. Everything else about an entity stays as it is: it does not
+block anything unless its kind is `"platform"`.
+
+Whole games built from these (coin hunt, race, arena survival, parkour)
+are stamped into a project with the `template_apply` tool; each writes a
+short script of its own that you can read and change.

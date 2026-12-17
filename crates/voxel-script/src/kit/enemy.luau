@@ -1,0 +1,172 @@
+-- kit/enemy: A walking enemy that chases players it can see and hurts them on touch.
+--
+-- Use: script = "kit/enemy" on an entity with rig = "player" (or your own
+--   rig), or let a kit/spawner make them. Players lose health (kit/health).
+--   Players beat an enemy by jumping on its head.
+--
+-- Props:
+--   damage (number, default 10): health a touch takes from a player.
+--   hit_every (number, default 1): seconds between its hits.
+--   reach (number, default 1.4): how close counts as touching, metres.
+--   sight (number, default 20): how far it notices players, metres.
+--   needs_sight (true/false, default true): only chase players it can
+--     really see (not through walls).
+--   run (true/false, default false): it runs instead of walking.
+--   max_hp (number, default 30): its health.
+--   stomp (true/false, default true): a player landing on it hurts it.
+--   stomp_damage (number, default 1000): health a stomp takes from it.
+--   points (number, default 1): score for the player who beats it (kit/score).
+--
+-- Functions:
+--   enemy.count(): enemies alive now.
+--   enemy.clear(): remove them all.
+--
+-- Events:
+--   "enemy_hit" (enemy_id, player, damage): an enemy hurt a player.
+--   "enemy_down" (enemy_id, player): a player beat an enemy (player may be nil).
+--   Also "death" from kit/health for both players and enemies.
+
+local kit = require("kit/core")
+local health = require("kit/health")
+local score = require("kit/score")
+
+local enemy = {}
+
+local all = {}
+
+function enemy.count()
+    local n = 0
+    for _ in all do
+        n += 1
+    end
+    return n
+end
+
+function enemy.clear()
+    for id in all do
+        if game.entity(id) ~= nil then
+            game.remove(id)
+        end
+    end
+end
+
+kit.on("death", function(id, by)
+    local self = all[id]
+    if not self then
+        return
+    end
+    local e = game.entity(id)
+    if e then
+        kit.effect("smoke", { x = e.pos.x, y = e.pos.y + 0.8, z = e.pos.z })
+        kit.sound("impact", e.pos)
+    end
+    local killer = if by and kit.is_player(by) then by else nil
+    if killer and self.points ~= 0 then
+        score.add(killer, self.points)
+    end
+    kit.emit("enemy_down", id, killer)
+end)
+
+local function drop_target(self)
+    if self.target then
+        self.target = nil
+        game.stop(self.id)
+    end
+end
+
+local function think(self)
+    local e = game.entity(self.id)
+    if e == nil then
+        return
+    end
+    local t = self.target
+    if t then
+        local te = game.entity(t)
+        if te == nil or te.props.dead or kit.dist(te.pos, e.pos) > self.sight * 1.5 then
+            drop_target(self)
+        elseif not game.walking(self.id) then
+            -- Lost the path (it got stuck or was stopped): look again.
+            self.target = nil
+        end
+    end
+    if self.target then
+        return
+    end
+    for _, p in kit.players() do
+        if kit.dist(p.pos, e.pos) <= self.sight and not game.prop(p.id, "dead") then
+            if not self.needs_sight or game.can_see(self.id, p.id) then
+                local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run })
+                if ok and found then
+                    self.target = p.id
+                end
+                return
+            end
+        end
+    end
+end
+
+function enemy.init(self)
+    local id = self.id
+    self.damage = kit.prop(id, "damage", 10)
+    self.hit_every = kit.prop(id, "hit_every", 1)
+    self.reach = kit.prop(id, "reach", 1.4)
+    self.sight = kit.prop(id, "sight", 20)
+    self.needs_sight = kit.prop(id, "needs_sight", true)
+    self.run = kit.prop(id, "run", false)
+    self.stomp = kit.prop(id, "stomp", true)
+    self.stomp_damage = kit.prop(id, "stomp_damage", 1000)
+    self.points = kit.prop(id, "points", 1)
+    if type(game.prop(id, "max_hp")) ~= "number" then
+        game.set_prop(id, "max_hp", 30)
+    end
+    if type(game.prop(id, "hp")) ~= "number" then
+        game.set_prop(id, "hp", game.prop(id, "max_hp"))
+    end
+    self.next_hit = 0
+    self.last_y = {}
+    all[id] = self
+    -- Enemies take turns looking for players, so their path searches spread out.
+    self.timer = game.every(0.5 + (id % 7) / 30, function()
+        think(self)
+    end)
+end
+
+function enemy.removed(self)
+    all[self.id] = nil
+    game.cancel(self.timer)
+end
+
+function enemy.stuck(self)
+    self.target = nil
+end
+
+function enemy.tick(self)
+    local e = game.entity(self.id)
+    if e == nil then
+        return
+    end
+    local pos = e.pos
+    local now = game.time()
+    for _, p in kit.players() do
+        local q = p.pos
+        local dx, dz = q.x - pos.x, q.z - pos.z
+        local flat = dx * dx + dz * dz
+        local above = q.y - pos.y
+        local before = self.last_y[p.id]
+        self.last_y[p.id] = q.y
+        if flat < 9 and not game.prop(p.id, "dead") then
+            if self.stomp and flat < 0.7 * 0.7 and above > 0.7 and above < 2.2 and before and q.y < before - 0.01 then
+                health.damage(self.id, self.stomp_damage, p.id)
+                return
+            end
+            if now >= self.next_hit and flat <= self.reach * self.reach and math.abs(above) < 1.6 then
+                self.next_hit = now + self.hit_every
+                kit.sound("hurt", q)
+                kit.emit("enemy_hit", self.id, p.id, self.damage)
+                health.damage(p.id, self.damage, self.id)
+            end
+        end
+    end
+end
+
+return enemy

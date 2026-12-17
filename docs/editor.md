@@ -411,6 +411,31 @@ and the game goes on; errors appear in the **Log** tab with the script
 and line. Saving a script while you play reloads all scripts at once,
 in the editor and in `voxel serve`.
 
+## Game kit: ready-made behaviours and whole games
+
+You rarely need to write a script from nothing. The engine has a kit of
+tested behaviours built in: health, pickups (coins, keys, hearts), doors,
+checkpoints, spawners, enemies, races with a clock, scores and teams,
+kill zones, moving platforms and rounds. To use one, select an entity
+with the Entity tool and type its name in the *script* field, for
+example `kit/pickup`; the entity's props (like `value` or `respawn`) tune
+it. Nothing is copied into the project. The scripting reference (Scripts
+tab, **Show reference**) lists them under *Game kit*, and the top of each
+behaviour's source documents its props.
+
+Entities of kind **platform** are solid boxes: players stand on them, and
+`kit/platform` moves them between points with the players on top.
+
+**Templates** go one step further: an AI agent connected to the editor
+can build a whole small game in one call with the MCP tool
+`template_apply`: *coin hunt*, *race*, *arena survival* (waves of
+enemies) or *parkour*. A template makes or opens a world and adds spawn
+points, entities, a short game script, a game screen and an intro
+cutscene, standing on the real ground. Press **Play** to try it, then
+change it like anything else: move the entities, edit their props, edit
+the script. The tools `kit_list`, `kit_get` and `template_list` show
+what is available.
+
 ## Playing and multiplayer
 
 Open the **Play** menu:

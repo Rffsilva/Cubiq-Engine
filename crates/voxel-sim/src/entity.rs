@@ -20,6 +20,9 @@ pub mod kinds {
     pub const TRIGGER: &str = "trigger";
     /// A prefab drawn as a separate object (not stamped into the voxels).
     pub const PROP: &str = "prop";
+    /// A solid box (its `size`) characters can stand on. Scripts move it
+    /// and what stands on it rides along.
+    pub const PLATFORM: &str = "platform";
     /// A player's character (made by the game, never placed in a level).
     pub const PLAYER: &str = "player";
 }

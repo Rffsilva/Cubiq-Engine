@@ -284,7 +284,7 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
             .add(
                 egui::TextEdit::singleline(&mut script)
                     .desired_width(120.0)
-                    .hint_text("scripts/<name>.luau"),
+                    .hint_text("a script, or kit/pickup..."),
             )
             .lost_focus()
             && Some(&script) != e.script.as_ref()

@@ -206,6 +206,12 @@ pub struct BotState {
     /// The items the bot holds (name: count).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub items: BTreeMap<String, u32>,
+    /// The game screen the bot is shown (game.ui), if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// The values its screen shows (game.ui_set): score, health, message...
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub screen_values: BTreeMap<String, serde_json::Value>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -738,6 +744,8 @@ impl PlaySession {
                     hud: b.client.hud.clone(),
                     dialogue: b.client.dialogue.clone(),
                     items: b.client.items.clone(),
+                    screen: b.client.ui.screen.clone(),
+                    screen_values: b.client.ui.values.clone(),
                     arrived: b.arrived,
                 }
             })

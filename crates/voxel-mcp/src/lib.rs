@@ -14,6 +14,7 @@ mod graph_tools;
 pub mod image;
 mod import_tools;
 mod job_tools;
+mod kit_tools;
 mod look_tools;
 mod nav_tools;
 mod perf_tools;

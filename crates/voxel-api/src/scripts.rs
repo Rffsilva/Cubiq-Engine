@@ -20,9 +20,12 @@ pub struct ScriptInfo {
     pub lines: usize,
 }
 
-/// Letters, digits, `_` and `-`; no folders or extension.
+/// Letters, digits, `_` and `-`; no extension. The only folder is `kit/`:
+/// `kit/pickup` (scripts/kit/pickup.luau) replaces the built-in kit
+/// behaviour of that name in this project.
 pub fn check_script_name(name: &str) -> ApiResult<()> {
-    let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let plain = name.strip_prefix("kit/").unwrap_or(name);
+    let ok = !plain.is_empty() && name.len() <= 64 && plain.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if ok {
         Ok(())
     } else {
@@ -60,6 +63,24 @@ impl Session {
                 lines: text.lines().count(),
             });
         }
+        if let Ok(rd) = std::fs::read_dir(dir.join("kit")) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".luau")) else {
+                    continue;
+                };
+                let name = format!("kit/{name}");
+                if check_script_name(&name).is_err() {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                out.push(ScriptInfo {
+                    name,
+                    bytes: text.len() as u64,
+                    lines: text.lines().count(),
+                });
+            }
+        }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(out)
     }
@@ -93,7 +114,8 @@ impl Session {
                 format!("a project holds at most {MAX_SCRIPTS} scripts"),
             ));
         }
-        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        let parent = p.parent().unwrap_or(&dir);
+        voxel_project::fsutil::create_dir_all(parent).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         voxel_project::fsutil::atomic_write(&p, source.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         Ok(ScriptInfo {
             name: name.to_string(),

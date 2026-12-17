@@ -35,7 +35,8 @@ struct EntitiesFile {
 pub struct EntityPlace {
     /// "spawn" (players appear here), "trigger" (a box that reports
     /// players entering and leaving), "prop" (a prefab drawn as its own
-    /// object), or any lowercase name your scripts use ("coin", "door").
+    /// object), "platform" (a solid box of `size` players stand on; scripts
+    /// move it), or any lowercase name your scripts use ("coin", "door").
     pub kind: String,
     /// Optional name scripts can find it by.
     #[serde(default)]
@@ -51,7 +52,8 @@ pub struct EntityPlace {
     /// Box size in metres; triggers default to [2, 2, 2].
     #[serde(default)]
     pub size: Option<[f64; 3]>,
-    /// Script for it: scripts/<name>.luau.
+    /// Script for it: scripts/<name>.luau, or a built-in kit behaviour
+    /// like "kit/pickup" (kit_list shows them).
     #[serde(default)]
     pub script: Option<String>,
     /// Rig that animates it (rig_list shows them; "player" is built in).
@@ -168,7 +170,11 @@ impl Session {
                 .map_err(|err| err.with_field("model").with_hint("prefab_list shows the prefabs"))?;
         }
         if let Some(s) = &e.script {
-            check_word("script", s, 64)?;
+            // "kit/pickup": a built-in kit behaviour.
+            match s.strip_prefix("kit/") {
+                Some(k) => check_word("script", k, 60)?,
+                None => check_word("script", s, 64)?,
+            }
         }
         if let Some(r) = &e.rig {
             self.rig_get(r).map_err(|err| err.with_field("rig"))?;
@@ -192,7 +198,10 @@ impl Session {
         if id >= RUNTIME_IDS {
             return Err(ApiError::new(ErrorCode::LimitExceeded, "entity ids are used up in this level"));
         }
-        let size = req.size.or((req.kind == kinds::TRIGGER).then_some([2.0, 2.0, 2.0]));
+        let size = req
+            .size
+            .or((req.kind == kinds::TRIGGER).then_some([2.0, 2.0, 2.0]))
+            .or((req.kind == kinds::PLATFORM).then_some([2.0, 0.5, 2.0]));
         let e = LevelEntity {
             id,
             kind: req.kind.clone(),
