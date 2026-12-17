@@ -128,19 +128,25 @@ impl Engine {
         workers: usize,
     ) -> Self {
         let mut eng = Self::new(ctx, settings, Scene::Terrain, pool_scale, format, output, 0);
-        // Replace the placeholder world before it streams anything.
-        {
-            let mut sink = eng.renderer.world.sink(&eng.renderer.ctx.queue);
-            eng.streamer.reset(&mut sink);
-        }
-        eng.renderer.world.clear_clip();
         eng.workers = workers;
-        eng.streamer = streamer_for(&eng.settings, &eng.renderer, source, workers);
-        eng.edits = edits;
+        eng.set_source(source, edits);
         eng.camera = spawn_camera(&eng.streamer);
         eng.last_pos = eng.camera.pos;
-        eng.reset_history = true;
         eng
+    }
+
+    /// Show another world (or a preview): fresh streamer and pools, camera
+    /// kept where it is.
+    pub fn set_source(&mut self, source: Arc<dyn ChunkSource>, edits: Arc<EditList>) {
+        {
+            let mut sink = self.renderer.world.sink(&self.renderer.ctx.queue);
+            self.streamer.reset(&mut sink);
+        }
+        self.renderer.world.clear_clip();
+        self.streamer = streamer_for(&self.settings, &self.renderer, source, self.workers);
+        self.edits = edits;
+        self.last_pos = self.camera.pos;
+        self.reset_history = true;
     }
 
     /// Regenerate everything inside a box (metres) after the world changed

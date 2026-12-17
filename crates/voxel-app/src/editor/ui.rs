@@ -13,6 +13,12 @@ use crate::camera::MoveInput;
 use crate::engine::Engine;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftTab {
+    Build,
+    Worlds,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BottomTab {
     Profiler,
     History,
@@ -40,10 +46,17 @@ pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     shortcuts(ui.ctx(), eng, st);
     menu_bar(ui, eng, st);
     if st.show_left {
-        egui::Panel::left("tools")
-            .resizable(true)
-            .default_size(230.0)
-            .show(ui, |ui| tools_panel(ui, st));
+        egui::Panel::left("tools").resizable(true).default_size(260.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut st.left_tab, LeftTab::Build, "Build");
+                ui.selectable_value(&mut st.left_tab, LeftTab::Worlds, "Worlds");
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| match st.left_tab {
+                LeftTab::Build => tools_panel(ui, st),
+                LeftTab::Worlds => super::worlds::ui(ui, st),
+            });
+        });
     }
     if st.show_right {
         egui::Panel::right("inspector")
@@ -443,6 +456,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     }
 
     if resp.clicked_by(egui::PointerButton::Primary)
+        && !st.worlds_ui.previewing
         && let Some(hit) = st.tools.hover.clone()
     {
         match st.tools.tool {

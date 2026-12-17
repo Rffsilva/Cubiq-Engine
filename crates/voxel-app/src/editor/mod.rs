@@ -12,6 +12,7 @@ mod profiler;
 mod tools;
 mod ui;
 pub mod view;
+mod worlds;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,6 +66,10 @@ pub struct EditArgs {
     /// Seconds to wait before --capture, so the world can stream in.
     #[arg(long, default_value_t = 8.0)]
     pub capture_after: f64,
+    /// Start on the Worlds tab previewing this generator (with its
+    /// defaults), for screenshots and tests.
+    #[arg(long)]
+    pub preview: Option<String>,
 }
 
 pub fn run(common: Common, args: EditArgs) -> i32 {
@@ -167,6 +172,16 @@ pub enum Action {
     Checkpoint(String),
     RefreshHistory,
     Teleport(DVec3),
+    OpenWorld(String),
+    CreateWorld {
+        name: String,
+        generator: String,
+        params: serde_json::Value,
+        seed: u32,
+    },
+    /// Show the Worlds workspace's generator settings (true) or go back to
+    /// the open world (false).
+    Preview(bool),
 }
 
 /// Editor state the UI reads and writes, apart from the engine.
@@ -187,6 +202,8 @@ pub struct EditorState {
     pub bottom_tab: ui::BottomTab,
     pub checkpoint_name: String,
     pub started: Instant,
+    pub worlds_ui: worlds::WorldsState,
+    pub left_tab: ui::LeftTab,
 }
 
 impl EditorState {
@@ -258,7 +275,18 @@ impl EditorApp {
             bottom_tab: ui::BottomTab::Profiler,
             checkpoint_name: String::new(),
             started: Instant::now(),
+            worlds_ui: worlds::WorldsState::default(),
+            left_tab: ui::LeftTab::Build,
         };
+        if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
+            st.worlds_ui.worlds = w;
+        }
+        if let Some(g) = &args.preview {
+            st.left_tab = ui::LeftTab::Worlds;
+            st.worlds_ui.generator = g.clone();
+            st.worlds_ui.reset_params();
+            st.actions.push(Action::Preview(true));
+        }
         st.log(false, format!("opened {} / world {}", st.project.root, st.world.name));
         if !st.project.writable {
             st.log(
@@ -473,6 +501,32 @@ impl EditorApp {
                     }
                     continue;
                 }
+                Action::OpenWorld(name) => self.handle.call(move |s| s.world_open(&name)).map(|w| {
+                    let t = format!("opened world {}", w.name);
+                    self.show_session_world(true);
+                    t
+                }),
+                Action::CreateWorld {
+                    name,
+                    generator,
+                    params,
+                    seed,
+                } => self
+                    .handle
+                    .call(move |s| s.world_create(&name, &generator, &params, seed, "", false))
+                    .map(|w| {
+                        let t = format!("created world {} ({})", w.name, w.generator);
+                        self.show_session_world(true);
+                        t
+                    }),
+                Action::Preview(on) => {
+                    if on {
+                        self.preview();
+                    } else {
+                        self.show_session_world(false);
+                    }
+                    continue;
+                }
             };
             match r {
                 Ok(t) => self.st.log(false, t),
@@ -489,6 +543,61 @@ impl EditorApp {
             if let Ok(w) = self.handle.call(move |s| s.world_info(&author)) {
                 self.st.world = w;
             }
+        }
+    }
+
+    /// Point the viewport at the session's open world again (after opening
+    /// or creating a world, or leaving a preview).
+    fn show_session_world(&mut self, to_spawn: bool) {
+        let Ok((_, source, edits)) = self.handle.call(|s| s.world_source()) else { return };
+        self.source = source.clone();
+        self.edits = edits.clone();
+        if let Ok(w) = self.handle.call(|s| s.world_info("")) {
+            self.st.world = w;
+        }
+        if let Ok(w) = self.handle.call(|s| s.world_list()) {
+            self.st.worlds_ui.worlds = w;
+        }
+        self.st.worlds_ui.previewing = false;
+        self.st.history_dirty = true;
+        if let Some(g) = &mut self.gfx {
+            g.eng.set_source(source.clone(), edits);
+            g.sampler = Sampler::new(source, 0);
+            if to_spawn {
+                g.eng.camera.pos = WorldPos::from_metres(DVec3::from_array(self.st.world.spawn_point) + DVec3::Y * 4.0);
+            }
+            g.window.set_title(&format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name));
+        }
+    }
+
+    /// Show the Worlds workspace's generator settings without saving them.
+    fn preview(&mut self) {
+        let w = &mut self.st.worlds_ui;
+        w.dirty = false;
+        let params = match w.parsed() {
+            Ok(p) => p,
+            Err(e) => {
+                w.error = Some(e);
+                return;
+            }
+        };
+        match voxel_api::generators::build(&w.generator, &params) {
+            Ok((generator, _)) => {
+                w.error = None;
+                let first = !w.previewing;
+                w.previewing = true;
+                let edits = Arc::new(voxel_gen::EditList::default());
+                let source = generator.source(w.seed, edits.clone());
+                if let Some(g) = &mut self.gfx {
+                    g.eng.set_source(source.clone(), edits);
+                    g.sampler = Sampler::new(source.clone(), 0);
+                    if first {
+                        let p = source.spawn_point();
+                        g.eng.camera.pos = WorldPos::from_metres(p + DVec3::new(0.0, 30.0, 0.0));
+                    }
+                }
+            }
+            Err(e) => w.error = Some(e.to_string()),
         }
     }
 
