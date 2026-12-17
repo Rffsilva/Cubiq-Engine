@@ -63,6 +63,12 @@ async fn tools_are_listed_with_schemas() {
         "world_check",
         "test_save",
         "test_run",
+        "material_define",
+        "world_compact",
+        "bench_run",
+        "selftest_run",
+        "job_status",
+        "bench_compare",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }
@@ -74,6 +80,10 @@ async fn tools_are_listed_with_schemas() {
         );
         assert!(t.output_schema.is_some(), "{} needs an output schema", t.name);
     }
+    // Without the engine program, runs are refused with a readable error.
+    let r = call(&c, "selftest_run", json!({})).await;
+    assert_eq!(r.is_error, Some(true));
+    assert_eq!(r.structured_content.unwrap()["code"], "failed_precondition");
     // The order is stable, so clients can cache the list.
     let again: Vec<_> = c.list_all_tools().await.unwrap().iter().map(|t| t.name.to_string()).collect();
     assert_eq!(names, again);

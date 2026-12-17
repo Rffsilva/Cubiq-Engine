@@ -7,6 +7,7 @@
 //! runtime; each has a time limit and stops early when the client cancels.
 
 pub mod image;
+mod job_tools;
 mod perf_tools;
 mod prefab_tools;
 mod render_tools;

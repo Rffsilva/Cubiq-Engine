@@ -11,7 +11,7 @@ voxel-gen.workspace = true
 voxel-core.workspace = true
 voxel-project.workspace = true
 rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["process", "io-util"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

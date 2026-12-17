@@ -114,3 +114,15 @@ pictures tell you whether it looks right.
 A good loop: build one feature, `world_check` it, look at it with
 `render_views`, then save the checks with `test_save`. Run `test_run`
 after every larger change.
+
+## Engine benchmarks and self test
+
+- `selftest_run` checks the GPU renders correctly on this machine (seconds).
+- `bench_run` runs the engine benchmark as a background job (a window
+  opens; about 5 minutes, `quick` about 1). Ask the person first: it needs
+  the machine plugged in and left alone while it runs.
+- Poll with `job_status` and `wait_s: 60` until the state is not
+  `running`; the result lists PASS/FAIL checks and GPU frame times.
+- `bench_compare` compares the two newest results and flags segments that
+  got slower than the tolerance (default 10%).
+

@@ -39,6 +39,9 @@ pub struct ServerOptions {
     pub renderer: Option<Arc<dyn WorldRenderer>>,
     /// The editor's viewport, when the server runs inside the editor.
     pub live_view: Option<Arc<dyn LiveView>>,
+    /// The engine program (`voxel`), for benchmark and self-test jobs.
+    /// Usually `std::env::current_exe()`. None: those tools are refused.
+    pub engine_exe: Option<PathBuf>,
 }
 
 impl Default for ServerOptions {
@@ -49,6 +52,7 @@ impl Default for ServerOptions {
             open: None,
             renderer: None,
             live_view: None,
+            engine_exe: None,
         }
     }
 }
@@ -59,6 +63,7 @@ pub struct VoxelServer {
     author: String,
     renderer: Option<Arc<dyn WorldRenderer>>,
     live_view: Option<Arc<dyn LiveView>>,
+    jobs: Arc<crate::job_tools::Jobs>,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
 }
@@ -313,8 +318,24 @@ impl VoxelServer {
             author: opts.author.clone(),
             renderer: opts.renderer.clone(),
             live_view: opts.live_view.clone(),
-            tool_router: Self::tool_router() + Self::render_router() + Self::test_router() + Self::perf_router() + Self::prefab_router(),
+            jobs: crate::job_tools::Jobs::new(
+                opts.engine_exe.clone(),
+                opts.projects_root
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join("bench-results"),
+            ),
+            tool_router: Self::tool_router()
+                + Self::render_router()
+                + Self::test_router()
+                + Self::perf_router()
+                + Self::prefab_router()
+                + Self::job_router(),
         }
+    }
+
+    pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {
+        &self.jobs
     }
 
     pub(crate) fn renderer_opt(&self) -> Option<Arc<dyn WorldRenderer>> {

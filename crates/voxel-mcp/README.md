@@ -41,6 +41,10 @@ names this server's edits in the journal (undo is per author),
   contact sheet), `render_map` (top-down with grid), `pixel_pick`,
   `image_compare`, camera bookmarks, and the editor's viewport when the
   editor is connected.
+- Engine runs as background jobs: `selftest_run`, `bench_run`,
+  `job_status` (waits up to a minute), `job_cancel`, `bench_results`,
+  `bench_compare` (flags regressions). Results go to
+  `<projects folder>/bench-results/`.
 - Testing: `world_check`, saved tests with `test_save` / `test_run`,
   `golden_check` image regression, `perf_probe` frame budgets with
   baselines.
