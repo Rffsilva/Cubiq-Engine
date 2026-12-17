@@ -56,7 +56,7 @@ pub fn with_world(body: &str) -> String {
             world = world
                 .lines()
                 .map(|l| match (l.starts_with(&prefix), l.find('=')) {
-                    (true, Some(eq)) => format!("{} = {};", &l[..eq].trim_end(), value.trim()),
+                    (true, Some(eq)) => format!("{} = {};", l[..eq].trim_end(), value.trim()),
                     _ => l.to_string(),
                 })
                 .collect::<Vec<_>>()
