@@ -6,6 +6,9 @@
 //!   voxel screenshot out.png      one headless frame
 //!   voxel edit my-game            the editor (creates the project if needed)
 //!   voxel mcp                     MCP server on stdio, for AI agents
+//!   voxel new my-game             a new game project, ready for Claude
+//!   voxel play my-game            play a game the way players will
+//!   voxel package my-game         a Mac app players can download
 
 mod app;
 mod bench;
@@ -17,7 +20,10 @@ mod game_cli;
 mod headless;
 mod machine;
 mod mcp_render;
+mod new_game;
 mod objects_bench;
+mod package;
+mod player;
 mod results;
 mod stats;
 
@@ -113,6 +119,11 @@ enum Command {
         /// Project to open at start, relative to the projects folder.
         #[arg(long)]
         open: Option<String>,
+        /// Serve one game project folder (usually `.` inside a game made
+        /// with `voxel new`): sets the projects folder to its parent and
+        /// opens it. Replaces --projects-root and --open.
+        #[arg(long, conflicts_with_all = ["projects_root", "open"])]
+        project: Option<PathBuf>,
         /// Serve without the GPU renderer (no render_* tools work; queries
         /// and edits still do).
         #[arg(long)]
@@ -127,6 +138,13 @@ enum Command {
     Serve(game_cli::ServeArgs),
     /// Headless players that walk around a server (network and load tests).
     Bots(game_cli::BotsArgs),
+    /// Start a new game project: world, starter script, CLAUDE.md and the
+    /// MCP settings Claude Code needs.
+    New(new_game::NewArgs),
+    /// Play a game project the way players will: no editor, just the game.
+    Play(player::PlayArgs),
+    /// Package a game project for players (a Mac .app, zipped).
+    Package(package::PackageArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -181,6 +199,12 @@ impl BenchArgs {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // A packaged game (`voxel package`) starts straight into the game.
+    if std::env::args_os().len() <= 1
+        && let Some(game) = player::bundled_game()
+    {
+        std::process::exit(player::run_bundled(&game));
+    }
     let cli = Cli::parse();
     let code = match cli.command.unwrap_or(Command::Run) {
         Command::Run => app::run(cli.common, None),
@@ -188,6 +212,9 @@ fn main() {
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
+        Command::New(a) => new_game::run(&a),
+        Command::Play(a) => player::run(cli.common, &a),
+        Command::Package(a) => package::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
@@ -205,10 +232,43 @@ fn main() {
             projects_root,
             author,
             open,
+            project,
             no_render,
-        } => mcp(&cli.common, projects_root, author, open, no_render),
+        } => {
+            let (projects_root, open) = match project {
+                Some(p) => match one_project(&p) {
+                    Ok((root, name)) => (Some(root), Some(name)),
+                    Err(e) => {
+                        eprintln!("voxel mcp: {e}");
+                        std::process::exit(2);
+                    }
+                },
+                None => (projects_root, open),
+            };
+            mcp(&cli.common, projects_root, author, open, no_render)
+        }
     };
     std::process::exit(code);
+}
+
+/// `--project <dir>`: the folder's parent becomes the projects folder and
+/// the folder's name the project to open.
+fn one_project(p: &std::path::Path) -> Result<(PathBuf, String), String> {
+    let full = p.canonicalize().map_err(|e| format!("--project {}: {e}", p.display()))?;
+    if !full.join(voxel_project::project::MANIFEST_FILE).exists() {
+        return Err(format!(
+            "{} is not a game project (no {}); make one with `voxel new <name>`",
+            full.display(),
+            voxel_project::project::MANIFEST_FILE
+        ));
+    }
+    let parent = full.parent().ok_or("the project folder needs a parent folder")?.to_path_buf();
+    let name = full
+        .file_name()
+        .ok_or("the project folder has no name")?
+        .to_string_lossy()
+        .to_string();
+    Ok((parent, name))
 }
 
 fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Option<String>, no_render: bool) -> i32 {
