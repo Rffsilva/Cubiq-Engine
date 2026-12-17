@@ -14,11 +14,11 @@
 use glam::{DVec2, DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use voxel_gen::VoxelModel;
+use voxel_gen::{MODEL_KEEP, VoxelModel};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
-use crate::materials::{MaterialRef, resolve};
+use crate::materials::MaterialRef;
 use crate::ops::{StoredOp, Vec3m};
 use crate::query::Sampler;
 use crate::session::Session;
@@ -353,7 +353,7 @@ impl Session {
         let fill = stroke
             .material
             .as_ref()
-            .map(|m| resolve(&format!("{field}.material"), m))
+            .map(|m| self.materials().resolve(&format!("{field}.material"), m))
             .transpose()?;
         // Long strokes are baked in parts that each fit the voxel budget.
         // Each part is pushed into the world's edit list before the next
@@ -433,7 +433,15 @@ impl Session {
         for z in cmin.z..=cmax.z {
             for y in cmin.y..=cmax.y {
                 for x in cmin.x..=cmax.x {
-                    out.push(block.get(x, y, z));
+                    // Unchanged voxels are left to whatever is under the
+                    // stamp at replay, so undoing an older edit (another
+                    // author's) still shows through a later stroke.
+                    let i = block.idx(x, y, z);
+                    out.push(if block.voxels[i] == before[i] {
+                        MODEL_KEEP
+                    } else {
+                        block.voxels[i]
+                    });
                 }
             }
         }

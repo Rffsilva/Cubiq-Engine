@@ -225,6 +225,7 @@ fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Op
         open,
         renderer,
         live_view: None,
+        engine_exe: std::env::current_exe().ok(),
     };
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(rt) => rt,

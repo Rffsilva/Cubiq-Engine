@@ -100,3 +100,56 @@ fn long_strokes_split_without_seams() {
     s.undo("t").unwrap();
     assert_eq!(mat(&s, [30.0, 0.5, 0.0]), "air");
 }
+
+/// Ops before a brush in the same batch are part of the world the brush
+/// reads: fill a block and smooth it in one batch.
+#[test]
+fn brush_sees_earlier_ops_in_its_batch() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    s.project_create("g", None, "").unwrap();
+    s.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    let fill = json!({"op": "fill", "shape": {"kind": "box", "min": [-1, 0, -1], "max": [1, 1.5, 1]}, "material": "dirt"});
+    let smooth = json!({"op": "sculpt", "brush": "smooth", "path": [[0, 1.5, 0]], "radius": 3, "strength": 1});
+    s.edit("t", &ops(json!([fill, smooth])), None).unwrap();
+    // The block's sharp top corner was smoothed away, its middle kept.
+    assert_eq!(mat(&s, [0.95, 1.45, 0.95]), "air");
+    assert_ne!(mat(&s, [0.0, 0.5, 0.0]), "air");
+    // One undo step for the batch, and replay gives the same world.
+    let probe = |s: &Session| -> Vec<String> { (0..16).map(|i| mat(s, [i as f64 * 0.15 - 1.2, 1.0, 0.4])).collect() };
+    let before = probe(&s);
+    drop(s);
+    let mut s = session(d.path());
+    s.project_open("g").unwrap();
+    s.world_open("w").unwrap();
+    assert_eq!(probe(&s), before);
+    s.undo("t").unwrap();
+    assert_eq!(mat(&s, [0.0, 0.5, 0.0]), "air");
+}
+
+/// A stroke only stores the voxels it changed: undoing another author's
+/// older edit under the stroke still removes that edit's voxels.
+#[test]
+fn undo_under_a_later_stroke() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    s.project_create("g", None, "").unwrap();
+    s.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    let stroke = ops(json!([{"op": "sculpt", "brush": "raise", "path": [[0, 0, 0]], "radius": 2, "strength": 0.6}]));
+    // Where the stroke's stamp box ends: its corner is outside the brush.
+    let r = s.edit("b", &stroke, None).unwrap();
+    let (lo, hi) = (r.changed_min, r.changed_max);
+    s.undo("b").unwrap();
+    assert!(lo[1] <= 0.0);
+    // Author a puts one voxel in that corner, then b strokes again.
+    let v = 0.0625;
+    let corner = json!({"op": "fill", "shape": {"kind": "box", "min": [hi[0] - v, 0, hi[2] - v], "max": [hi[0], v, hi[2]]}, "material": "brick_red"});
+    s.edit("a", &ops(json!([corner])), None).unwrap();
+    let r2 = s.edit("b", &stroke, None).unwrap();
+    assert_eq!((r2.changed_min, r2.changed_max), (lo, hi), "same stamp box");
+    let probe = [hi[0] - v / 2.0, v / 2.0, hi[2] - v / 2.0];
+    assert_eq!(mat(&s, probe), "brick_red");
+    // Undoing a's older edit removes its voxel even under b's stroke.
+    s.undo("a").unwrap();
+    assert_eq!(mat(&s, probe), "air");
+}

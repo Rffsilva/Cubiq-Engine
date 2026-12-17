@@ -8,6 +8,7 @@
 
 pub mod image;
 mod import_tools;
+mod job_tools;
 mod perf_tools;
 mod prefab_tools;
 mod render_tools;

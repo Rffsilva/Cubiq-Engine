@@ -353,6 +353,9 @@ impl EditorApp {
             author: "agent".into(),
             renderer: Some(renderer),
             live_view: Some(Arc::new(EditorLiveView { shared: self.live.clone() })),
+            // Benchmarks and self-tests run as child processes of this binary.
+            engine_exe: std::env::current_exe().ok(),
+            projects_root: std::path::Path::new(&self.st.project.root).parent().map(Path::to_path_buf),
             ..Default::default()
         };
         let server = voxel_mcp::VoxelServer::with_handle(self.handle.clone(), &opts);

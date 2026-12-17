@@ -169,4 +169,31 @@ fn render_tools_see_edits() {
     );
     assert_eq!(perf["baseline"], "created");
     assert!(perf["profile"]["frame_ms_median"].as_f64().unwrap() > 0.0, "{perf}");
+
+    // Long runs as jobs: the GPU self test, then a short headless bench.
+    let (j, _) = c.ok("selftest_run", json!({}));
+    let id = j["id"].clone();
+    let mut st = Value::Null;
+    for _ in 0..10 {
+        st = c.ok("job_status", json!({"id": id, "wait_s": 60})).0;
+        if st["state"] != "running" {
+            break;
+        }
+    }
+    assert_eq!(st["state"], "passed", "{st}");
+    let (j, _) = c.ok(
+        "bench_run",
+        json!({"headless": true, "quick": true, "scenes": ["terrain"], "size": [320, 200], "pool_scale": 0.5, "no_calibration": true}),
+    );
+    let id = j["id"].clone();
+    for _ in 0..15 {
+        st = c.ok("job_status", json!({"id": id, "wait_s": 60})).0;
+        if st["state"] != "running" {
+            break;
+        }
+    }
+    assert_ne!(st["state"], "running", "{st}");
+    assert!(st["result"]["segments"].as_array().is_some_and(|a| !a.is_empty()), "{st}");
+    let (list, _) = c.ok("bench_results", json!({}));
+    assert_eq!(list["results"].as_array().unwrap().len(), 1, "{list}");
 }

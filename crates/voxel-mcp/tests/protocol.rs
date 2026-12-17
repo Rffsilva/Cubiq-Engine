@@ -63,6 +63,12 @@ async fn tools_are_listed_with_schemas() {
         "world_check",
         "test_save",
         "test_run",
+        "material_define",
+        "world_compact",
+        "bench_run",
+        "selftest_run",
+        "job_status",
+        "bench_compare",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }
@@ -74,6 +80,10 @@ async fn tools_are_listed_with_schemas() {
         );
         assert!(t.output_schema.is_some(), "{} needs an output schema", t.name);
     }
+    // Without the engine program, runs are refused with a readable error.
+    let r = call(&c, "selftest_run", json!({})).await;
+    assert_eq!(r.is_error, Some(true));
+    assert_eq!(r.structured_content.unwrap()["code"], "failed_precondition");
     // The order is stable, so clients can cache the list.
     let again: Vec<_> = c.list_all_tools().await.unwrap().iter().map(|t| t.name.to_string()).collect();
     assert_eq!(names, again);
@@ -128,6 +138,20 @@ async fn build_a_level_over_mcp() {
     ok(&c, "redo", json!({})).await;
     let h = ok(&c, "history_list", json!({})).await;
     assert_eq!(h["total"], 1);
+
+    // Compaction keeps the hut and leaves one journal entry.
+    let k = ok(&c, "world_compact", json!({})).await;
+    assert_eq!(k["entries_after"], 1, "{k}");
+    assert_eq!(k["ops_baked"], 3, "{k}");
+    let v = ok(&c, "voxel_get", json!({"points": [[2, 1, 2], [0.1, 1, 2], [2, 1, 0.1]]})).await;
+    assert_eq!(v["voxels"][0]["material_name"], "air");
+    assert_eq!(v["voxels"][1]["material_name"], "bark");
+    assert_eq!(v["voxels"][2]["material_name"], "air", "door");
+    assert_eq!(
+        call(&c, "undo", json!({})).await.is_error,
+        Some(true),
+        "the compacted base can't be undone"
+    );
 
     // Resources.
     let guide = c.read_resource(ReadResourceRequestParams::new("voxel://guide")).await.unwrap();

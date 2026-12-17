@@ -28,7 +28,8 @@ names this server's edits in the journal (undo is per author),
 - Projects and worlds: create, open, validate; generators `flat`, `empty`,
   `terrain`, `forest`, `city`, `lattice`.
 - Building: `edit` batches of fill, carve, paint and replace with boxes,
-  spheres, cylinders and capsules; undo, redo, checkpoints, revert.
+  spheres, cylinders and capsules; undo, redo, checkpoints, revert;
+  `world_compact` for worlds with long histories.
 - Materials: built-ins plus the project's own exact colours
   (`material_define`); .vox imports keep their exact colours.
 - Looking: `voxel_get`, `raycast`, `ground_height`, `region_stats`.
@@ -40,6 +41,10 @@ names this server's edits in the journal (undo is per author),
   contact sheet), `render_map` (top-down with grid), `pixel_pick`,
   `image_compare`, camera bookmarks, and the editor's viewport when the
   editor is connected.
+- Engine runs as background jobs: `selftest_run`, `bench_run`,
+  `job_status` (waits up to a minute), `job_cancel`, `bench_results`,
+  `bench_compare` (flags regressions). Results go to
+  `<projects folder>/bench-results/`.
 - Testing: `world_check`, saved tests with `test_save` / `test_run`,
   `golden_check` image regression, `perf_probe` frame budgets with
   baselines.
