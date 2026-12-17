@@ -37,3 +37,45 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   result before sending one that depends on it.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
+
+## Seeing what you built
+
+- `render_view`: a picture from any camera ({position, look_at} is
+  easiest). Add `markers` to label world points on it. The picture comes
+  back inline and is saved in the project's `.voxel/renders`.
+- `render_views`: four or eight views around a target in one contact
+  sheet. The fastest way to check something from every side.
+- `render_map`: top-down map with a coordinate grid and scale bar, for
+  layouts, paths and spacing.
+- `pixel_pick`: what is at a pixel of a picture (pass the camera and size
+  you rendered with). Turns "the gap on the left" into coordinates.
+- `image_compare`: difference between two saved pictures.
+- `viewport_capture`, `viewport_camera_get/set`: the editor window the
+  person is looking at, when the editor is connected.
+- `camera_bookmark_save/list`: named cameras per world, shared with the
+  editor. Pass a bookmark's `camera` straight to any render tool.
+
+Look at pictures often. Coordinates and checks tell you what is there;
+pictures tell you whether it looks right.
+
+## Testing your work
+
+- `world_check`: state facts and get pass/fail per fact. Kinds: `voxel`
+  (solid, empty or a material at a point), `region` (how full a box is,
+  materials it must or must not contain), `ray` (hits or clear line of
+  sight), `ground` (height and material), `standable` (a 1.8 m character
+  fits on that spot). Label each check, such as "door is open".
+- `test_save`: keep checks (and golden image names) as a named test in
+  the project, so they can be rerun forever. `test_run` runs all of them
+  and lists each failure in one line.
+- `golden_check`: visual regression. The first call stores the picture;
+  later calls fail if more than 0.1% of pixels changed. Renders are
+  deterministic on one machine. Use `update: true` after an intended
+  change.
+- `perf_probe`: frame time of a view as the game draws it, against a
+  budget (default 16.7 ms = 60 fps) and optionally a saved baseline.
+  Numbers from a software GPU are not meaningful; say so if you report them.
+
+A good loop: build one feature, `world_check` it, look at it with
+`render_views`, then save the checks with `test_save`. Run `test_run`
+after every larger change.

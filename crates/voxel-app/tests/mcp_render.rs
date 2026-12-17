@@ -1,0 +1,138 @@
+//! `voxel mcp` end to end with the GPU renderer: a client builds a small
+//! scene over stdio and checks the pictures. Needs a GPU (lavapipe is
+//! enough), so it only runs when asked:
+//! `WGPU_BACKEND=vulkan cargo test -p voxel-app --test mcp_render -- --ignored`
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use serde_json::{Value, json};
+
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    id: u64,
+}
+
+impl Client {
+    fn start(root: &std::path::Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_voxel"))
+            .args(["--pool-scale", "0.25", "--workers", "2", "mcp", "--projects-root"])
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("start voxel mcp");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut c = Self {
+            child,
+            stdin,
+            stdout,
+            id: 0,
+        };
+        c.request(
+            "initialize",
+            json!({"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}),
+        );
+        c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        c
+    }
+
+    fn send(&mut self, v: Value) {
+        writeln!(self.stdin, "{v}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let id = self.id;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let mut line = String::new();
+            assert!(self.stdout.read_line(&mut line).unwrap() > 0, "server closed");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"] == id {
+                assert!(v.get("error").is_none(), "{method}: {v}");
+                return v["result"].clone();
+            }
+        }
+    }
+
+    /// Call a tool that must succeed; returns (structured result, has image).
+    fn ok(&mut self, name: &str, args: Value) -> (Value, bool) {
+        let r = self.request("tools/call", json!({"name": name, "arguments": args}));
+        assert_ne!(r["isError"], true, "{name}: {r}");
+        let image = r["content"].as_array().unwrap().iter().any(|c| c["type"] == "image");
+        (r["structuredContent"].clone(), image)
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn render_tools_see_edits() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    let (info, _) = c.ok("render_info", json!({}));
+    assert!(info["headless"]["kind"] == "headless GPU", "no GPU: {info}");
+
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    c.ok(
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [-2, 0, -2], "max": [2, 6, 2]}, "material": "rock"}]}),
+    );
+    let cam = json!({"position": [14, 6, 10], "look_at": [0, 2, 0]});
+    let (r, img) = c.ok(
+        "render_view",
+        json!({"camera": cam, "width": 256, "height": 160, "markers": [{"at": [0, 6, 0], "label": "top"}]}),
+    );
+    assert!(img);
+    assert!(d.path().join("g").join(r["path"].as_str().unwrap()).exists());
+
+    // The tower is in the middle of the picture.
+    let (p, _) = c.ok(
+        "pixel_pick",
+        json!({"camera": cam, "width": 256, "height": 160, "pixels": [[128, 80], [128, 2]]}),
+    );
+    assert_eq!(p["picks"][0]["hit"]["material_name"], "rock", "{p}");
+    assert!(p["picks"][1]["hit"].is_null(), "{p}");
+
+    // Same scene, same picture; an edit in view changes it.
+    let golden = json!({"name": "front", "camera": cam, "width": 256, "height": 160});
+    assert_eq!(c.ok("golden_check", golden.clone()).0["outcome"], "created");
+    let (g, _) = c.ok("golden_check", json!({"name": "front"}));
+    assert_eq!(g["outcome"], "matched", "{g}");
+    assert_eq!(g["stats"]["changed_fraction"], 0.0, "renders must be deterministic: {g}");
+    c.ok(
+        "edit",
+        json!({"ops": [{"op": "carve", "shape": {"kind": "sphere", "center": [2, 3, 0], "radius": 1.2}}]}),
+    );
+    let (g, _) = c.ok("golden_check", json!({"name": "front"}));
+    assert_eq!(g["outcome"], "differs", "the carve must show: {g}");
+
+    let (m, img) = c.ok("render_map", json!({"center": [0, 0], "size": 32, "resolution": 256}));
+    assert!(img, "{m}");
+    let (v, img) = c.ok(
+        "render_views",
+        json!({"target": [0, 2, 0], "distance": 16, "tile_width": 128, "tile_height": 96}),
+    );
+    assert!(img);
+    assert_eq!(v["cameras"].as_array().unwrap().len(), 4);
+
+    let (perf, _) = c.ok(
+        "perf_probe",
+        json!({"camera": cam, "width": 256, "height": 160, "frames": 10, "baseline": "front"}),
+    );
+    assert_eq!(perf["baseline"], "created");
+    assert!(perf["profile"]["frame_ms_median"].as_f64().unwrap() > 0.0, "{perf}");
+}

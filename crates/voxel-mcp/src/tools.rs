@@ -24,7 +24,7 @@ use voxel_api::{ApiError, ApiResult, Cancel, Session, SessionConfig, SessionHand
 
 const GUIDE: &str = include_str!("guide.md");
 /// Default time limit for a command.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct ServerOptions {
@@ -75,7 +75,7 @@ impl IntoCallToolResult for ToolError {
     }
 }
 
-type ToolResult<T> = Result<Json<T>, ToolError>;
+pub(crate) type ToolResult<T> = Result<Json<T>, ToolError>;
 
 // ------------------------------------------------------------------ inputs
 
@@ -274,7 +274,7 @@ impl VoxelServer {
             author: opts.author.clone(),
             renderer: opts.renderer.clone(),
             live_view: opts.live_view.clone(),
-            tool_router: Self::tool_router() + Self::render_router(),
+            tool_router: Self::tool_router() + Self::render_router() + Self::test_router() + Self::perf_router(),
         }
     }
 
@@ -305,7 +305,7 @@ impl VoxelServer {
 
     /// Run a command on the session thread with a time limit, stopping it
     /// early if the client cancels the request.
-    async fn run<R, F>(&self, ct: CancellationToken, timeout: Duration, f: F) -> ToolResult<R>
+    pub(crate) async fn run<R, F>(&self, ct: CancellationToken, timeout: Duration, f: F) -> ToolResult<R>
     where
         R: Send + 'static,
         F: FnOnce(&mut Session, &Cancel, &str) -> ApiResult<R> + Send + 'static,

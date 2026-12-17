@@ -3801,6 +3801,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "voxel-api",

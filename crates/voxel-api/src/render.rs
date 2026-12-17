@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_gen::{ChunkSource, EditList};
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::ops::Vec3m;
 use crate::session::{Cancel, Event};
 
@@ -118,6 +118,76 @@ pub fn forward(p: &CameraPose) -> DVec3 {
     DVec3::new(y.cos() * pt.cos(), pt.sin(), y.sin() * pt.cos())
 }
 
+/// Direction of the ray through pixel (`px`, `py`) of a `width` x `height`
+/// picture (origin top-left, pixel centres at .5), as the renderer casts it.
+pub fn pixel_ray(p: &CameraPose, width: u32, height: u32, px: f64, py: f64) -> DVec3 {
+    let f = forward(p);
+    let r = f.cross(DVec3::Y).normalize();
+    let u = r.cross(f);
+    let half = ((p.fov_deg as f64).to_radians() * 0.5).tan();
+    let aspect = width as f64 / height.max(1) as f64;
+    let ndc = (px / width as f64 * 2.0 - 1.0, 1.0 - py / height as f64 * 2.0);
+    (f + r * half * ndc.0 + u * (half / aspect) * ndc.1).normalize()
+}
+
+/// Where a world point lands in a `width` x `height` picture, in pixels
+/// from the top left, or None when it is behind the camera.
+pub fn project_point(p: &CameraPose, width: u32, height: u32, point: DVec3) -> Option<(f64, f64)> {
+    let f = forward(p);
+    let r = f.cross(DVec3::Y).normalize();
+    let u = r.cross(f);
+    let d = point - DVec3::from_array(p.position);
+    let z = d.dot(f);
+    if z <= 1e-6 {
+        return None;
+    }
+    let half = ((p.fov_deg as f64).to_radians() * 0.5).tan();
+    let aspect = width as f64 / height.max(1) as f64;
+    let nx = d.dot(r) / z / half;
+    let ny = d.dot(u) / z / (half / aspect);
+    Some(((nx + 1.0) * 0.5 * width as f64, (1.0 - ny) * 0.5 * height as f64))
+}
+
+/// Ask for a timing run: `frames` frames of one view after streaming settles.
+#[derive(Clone, Debug)]
+pub struct ProfileRequest {
+    pub camera: CameraPose,
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PassTime {
+    pub name: String,
+    pub ms_median: f64,
+    pub ms_p95: f64,
+}
+
+/// How long frames of one view take, and what the world costs in memory.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Profile {
+    pub frames: u32,
+    pub output: [u32; 2],
+    /// Resolution the rays are traced at before upscaling.
+    pub internal: [u32; 2],
+    /// "gpu timestamps" (per pass) or "wall clock" (whole frame, includes
+    /// waiting for the GPU; less precise).
+    pub timing_source: String,
+    pub frame_ms_median: f64,
+    pub frame_ms_p95: f64,
+    pub frame_ms_max: f64,
+    pub passes: Vec<PassTime>,
+    /// Seconds streaming took to load everything in view before timing.
+    pub stream_settle_s: f64,
+    /// Chunks resident with real detail / uniform (all air or all solid).
+    pub chunks_mixed: usize,
+    pub chunks_uniform: usize,
+    /// GPU memory reserved for the world, MB, and the fullest pool's fill.
+    pub gpu_pools_mb: f64,
+    pub pool_fill: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct ViewRequest {
     pub camera: CameraPose,
@@ -159,11 +229,46 @@ pub trait WorldRenderer: Send + Sync {
     fn render(&self, world: &WorldRef, views: &[ViewRequest], cancel: &Cancel) -> ApiResult<Vec<Image>>;
     /// The session's events, in order: invalidate what changed.
     fn on_event(&self, event: &Event);
+
+    /// Time frames of one view. Renderers that cannot measure say so.
+    fn profile(&self, world: &WorldRef, req: &ProfileRequest, cancel: &Cancel) -> ApiResult<Profile> {
+        let _ = (world, req, cancel);
+        Err(ApiError::new(ErrorCode::FailedPrecondition, "this renderer cannot profile"))
+    }
+}
+
+/// A window a person is looking at (the editor's viewport). Lets an agent
+/// see exactly what the person sees and move the shared camera.
+pub trait LiveView: Send + Sync {
+    /// The viewport as it is now, scaled to fit `max_width` x `max_height`
+    /// (aspect kept).
+    fn capture(&self, max_width: u32, max_height: u32) -> ApiResult<Image>;
+    fn camera(&self) -> ApiResult<CameraPose>;
+    fn set_camera(&self, pose: CameraPose) -> ApiResult<()>;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_inverts_pixel_ray() {
+        let c = CameraSpec {
+            position: [3.0, 5.0, -2.0],
+            look_at: Some([10.0, 0.0, 4.0]),
+            fov: Some(65.0),
+            ..Default::default()
+        }
+        .resolve("c")
+        .unwrap();
+        for (x, y) in [(0.5, 0.5), (320.0, 200.0), (639.5, 10.25)] {
+            let d = pixel_ray(&c, 640, 400, x, y);
+            let p = DVec3::from_array(c.position) + d * 17.0;
+            let (px, py) = project_point(&c, 640, 400, p).unwrap();
+            assert!((px - x).abs() < 1e-6 && (py - y).abs() < 1e-6, "{px} {py}");
+        }
+        assert!(project_point(&c, 640, 400, DVec3::from_array(c.position) - forward(&c)).is_none());
+    }
 
     #[test]
     fn look_at_angles() {
@@ -196,14 +301,4 @@ mod tests {
             .is_err()
         );
     }
-}
-
-/// A window a person is looking at (the editor's viewport). Lets an agent
-/// see exactly what the person sees and move the shared camera.
-pub trait LiveView: Send + Sync {
-    /// The viewport as it is now, scaled to fit `max_width` x `max_height`
-    /// (aspect kept).
-    fn capture(&self, max_width: u32, max_height: u32) -> ApiResult<Image>;
-    fn camera(&self) -> ApiResult<CameraPose>;
-    fn set_camera(&self, pose: CameraPose) -> ApiResult<()>;
 }

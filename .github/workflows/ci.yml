@@ -30,6 +30,10 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: cargo run --release -p voxel-app -- selftest --image selftest.png
+      - name: MCP server renders on lavapipe
+        env:
+          WGPU_BACKEND: vulkan
+        run: cargo test --release -p voxel-app --test mcp_render -- --ignored
       - name: Headless bench smoke run
         env:
           WGPU_BACKEND: vulkan

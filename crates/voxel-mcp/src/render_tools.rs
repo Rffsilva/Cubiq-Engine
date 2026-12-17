@@ -14,20 +14,22 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use voxel_api::render::{CameraPose, CameraSpec, DebugView, Image, RendererInfo, ViewRequest, WorldRef, WorldRenderer, look_angles};
+use voxel_api::render::{
+    CameraPose, CameraSpec, DebugView, Image, RendererInfo, ViewRequest, WorldRef, WorldRenderer, look_angles, project_point,
+};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
 use crate::image as im;
 use crate::tools::{ToolError, VoxelServer};
 
-const RENDER_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const RENDER_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest side of an image returned inline (vision models downscale
 /// anything larger). The saved file keeps full size.
 const INLINE_MAX: u32 = 1536;
 const MAX_SIZE: u32 = 2048;
 const MIN_SIZE: u32 = 64;
 
-fn size(field: &str, v: u32) -> ApiResult<u32> {
+pub(crate) fn size(field: &str, v: u32) -> ApiResult<u32> {
     if !(MIN_SIZE..=MAX_SIZE).contains(&v) {
         return Err(ApiError::invalid(field, format!("must be {MIN_SIZE} to {MAX_SIZE} pixels")));
     }
@@ -56,6 +58,43 @@ pub struct RenderViewArgs {
     /// Draw the camera position, heading and a compass on the picture.
     #[serde(default = "default_true")]
     pub annotate: bool,
+    /// World points to mark and label on the picture, such as
+    /// [{"at": [0, 2, 0], "label": "door"}]. Up to 32.
+    #[serde(default)]
+    pub markers: Vec<Marker>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct Marker {
+    pub at: [f64; 3],
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Cross and label at each marker; markers off-picture are listed in notes.
+fn draw_markers(img: &mut Image, c: &CameraPose, markers: &[Marker], notes: &mut Vec<String>) {
+    let s = if img.width >= 900 { 2 } else { 1 };
+    for (i, m) in markers.iter().enumerate() {
+        let name = if m.label.is_empty() {
+            format!("{}", i + 1)
+        } else {
+            m.label.clone()
+        };
+        match project_point(c, img.width, img.height, DVec3::from_array(m.at)) {
+            Some((x, y)) if x >= 0.0 && y >= 0.0 && x < img.width as f64 && y < img.height as f64 => {
+                let (x, y) = (x as i32, y as i32);
+                let a = 5 * s;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1)] {
+                    im::line(img, (x - a + dx, y - a + dy), (x + a + dx, y + a + dy), [255, 40, 200], 1.0);
+                    im::line(img, (x - a + dx, y + a + dy), (x + a + dx, y - a + dy), [255, 40, 200], 1.0);
+                }
+                let tx = (x + a + 3 * s).min(img.width as i32 - im::text_width(&name, s) - 3 * s);
+                im::label(img, tx, y - a - 8 * s, &name, s, [255, 140, 230]);
+            }
+            Some(_) => notes.push(format!("marker '{name}' is outside the picture")),
+            None => notes.push(format!("marker '{name}' is behind the camera")),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -215,6 +254,45 @@ struct GoldenMeta {
     view: DebugView,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BookmarkSaveArgs {
+    /// Bookmark name (a-z, 0-9, '-', '_').
+    pub name: String,
+    pub camera: CameraSpec,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BookmarkEntry {
+    pub name: String,
+    pub camera: CameraSpec,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BookmarkList {
+    pub world: String,
+    pub bookmarks: Vec<BookmarkEntry>,
+}
+
+fn bookmark_list(s: &mut voxel_api::Session) -> ApiResult<BookmarkList> {
+    Ok(BookmarkList {
+        world: s.world_name()?,
+        bookmarks: s
+            .bookmark_list()?
+            .into_iter()
+            .map(|(name, p)| BookmarkEntry {
+                name,
+                camera: CameraSpec {
+                    position: p.position,
+                    look_at: None,
+                    yaw: Some(p.yaw_deg),
+                    pitch: Some(p.pitch_deg),
+                    fov: Some(p.fov_deg),
+                },
+            })
+            .collect(),
+    })
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct CameraState {
     pub camera: CameraPose,
@@ -283,7 +361,7 @@ fn annotate(img: &mut Image, c: &CameraPose, view: DebugView) {
 }
 
 impl VoxelServer {
-    fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
+    pub(crate) fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
         self.renderer_opt().ok_or_else(|| {
             ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer")
                 .with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
@@ -313,12 +391,84 @@ impl VoxelServer {
         let images = res.map_err(|e| ApiError::internal(e.to_string()))??;
         Ok((images, root, dir, info))
     }
+
+    /// Render a golden view and compare (or store) it.
+    pub(crate) async fn golden_inner(&self, ct: CancellationToken, a: GoldenArgs) -> ApiResult<(Image, GoldenResult)> {
+        voxel_project::validate_name("golden", &a.name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let root = self.session_call(|s| s.project_root()).await?;
+        let gdir = root.join("tests").join("goldens");
+        std::fs::create_dir_all(&gdir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        let (gpng, gmeta) = (gdir.join(format!("{}.png", a.name)), gdir.join(format!("{}.json", a.name)));
+        let exists = gpng.exists() && gmeta.exists();
+        let meta = match (&a.camera, exists) {
+            (Some(c), _) => GoldenMeta {
+                camera: c.resolve("camera")?,
+                width: size("width", a.width)?,
+                height: size("height", a.height)?,
+                view: a.view,
+            },
+            (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
+                .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
+            (None, false) => {
+                return Err(
+                    ApiError::new(ErrorCode::NotFound, format!("golden '{}' does not exist yet", a.name))
+                        .with_field("camera")
+                        .with_hint("call golden_check with a camera to create it"),
+                );
+            }
+        };
+        let req = ViewRequest {
+            camera: meta.camera,
+            width: meta.width,
+            height: meta.height,
+            view: meta.view,
+        };
+        let (mut imgs, root, dir, _) = self.render_views_inner(ct, vec![req]).await?;
+        let img = imgs.remove(0);
+        let render_path = save(&dir, &format!("golden-{}", a.name), &img)?;
+        let write_golden = || -> ApiResult<()> {
+            voxel_project::fsutil::atomic_write(&gpng, &im::encode_png(&img)?)?;
+            voxel_project::fsutil::atomic_write(&gmeta, serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
+            Ok(())
+        };
+        if !exists || a.update {
+            write_golden()?;
+            return Ok((
+                img.clone(),
+                GoldenResult {
+                    name: a.name.clone(),
+                    passed: true,
+                    outcome: if exists { "updated" } else { "created" }.into(),
+                    golden_path: rel(&root, &gpng),
+                    render_path: rel(&root, &render_path),
+                    diff_path: None,
+                    stats: None,
+                },
+            ));
+        }
+        let golden = im::decode_png(&std::fs::read(&gpng).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)?;
+        let (stats, pic) = im::diff(&golden, &img, 16)?;
+        let diff_path = save(&dir, &format!("golden-{}-diff", a.name), &pic)?;
+        let passed = stats.changed_fraction <= a.max_changed_fraction;
+        Ok((
+            pic,
+            GoldenResult {
+                name: a.name.clone(),
+                passed,
+                outcome: if passed { "matched" } else { "differs" }.into(),
+                golden_path: rel(&root, &gpng),
+                render_path: rel(&root, &render_path),
+                diff_path: Some(rel(&root, &diff_path)),
+                stats: Some(stats),
+            },
+        ))
+    }
 }
 
 #[tool_router(router = render_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders.",
+        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders. Add markers [{at, label}] to label world points on the picture; use pixel_pick to go from a pixel back to the world.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -331,8 +481,13 @@ impl VoxelServer {
                 height: size("height", a.height)?,
                 view: a.view,
             };
+            if a.markers.len() > 32 {
+                return Err(ApiError::invalid("markers", "at most 32 markers"));
+            }
             let (mut imgs, root, dir, info) = self.render_views_inner(ct, vec![req]).await?;
             let mut img = imgs.remove(0);
+            let mut marker_notes = Vec::new();
+            draw_markers(&mut img, &camera, &a.markers, &mut marker_notes);
             if a.annotate {
                 annotate(&mut img, &camera, a.view);
             }
@@ -344,10 +499,12 @@ impl VoxelServer {
                     width: a.width,
                     height: a.height,
                     cameras: vec![camera],
-                    notes: if info.software {
-                        vec!["rendered on a software GPU: correct but slow".into()]
-                    } else {
-                        vec![]
+                    notes: {
+                        let mut n = marker_notes;
+                        if info.software {
+                            n.push("rendered on a software GPU: correct but slow".into());
+                        }
+                        n
                     },
                     renderer: info,
                 },
@@ -539,75 +696,7 @@ impl VoxelServer {
         output_schema = schema_for_output::<GoldenResult>()
     )]
     async fn golden_check(&self, ct: CancellationToken, Parameters(a): Parameters<GoldenArgs>) -> Result<CallToolResult, ToolError> {
-        let go = async {
-            voxel_project::validate_name("golden", &a.name).map_err(|e| ApiError::from(e).with_field("name"))?;
-            let root = self.session_call(|s| s.project_root()).await?;
-            let gdir = root.join("tests").join("goldens");
-            std::fs::create_dir_all(&gdir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
-            let (gpng, gmeta) = (gdir.join(format!("{}.png", a.name)), gdir.join(format!("{}.json", a.name)));
-            let exists = gpng.exists() && gmeta.exists();
-            let meta = match (&a.camera, exists) {
-                (Some(c), _) => GoldenMeta {
-                    camera: c.resolve("camera")?,
-                    width: size("width", a.width)?,
-                    height: size("height", a.height)?,
-                    view: a.view,
-                },
-                (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
-                    .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
-                (None, false) => {
-                    return Err(ApiError::invalid(
-                        "camera",
-                        format!("golden '{}' does not exist yet; give a camera to create it", a.name),
-                    ));
-                }
-            };
-            let req = ViewRequest {
-                camera: meta.camera,
-                width: meta.width,
-                height: meta.height,
-                view: meta.view,
-            };
-            let (mut imgs, root, dir, _) = self.render_views_inner(ct, vec![req]).await?;
-            let img = imgs.remove(0);
-            let render_path = save(&dir, &format!("golden-{}", a.name), &img)?;
-            let write_golden = || -> ApiResult<()> {
-                voxel_project::fsutil::atomic_write(&gpng, &im::encode_png(&img)?)?;
-                voxel_project::fsutil::atomic_write(&gmeta, serde_json::to_string_pretty(&meta).unwrap().as_bytes())?;
-                Ok(())
-            };
-            if !exists || a.update {
-                write_golden()?;
-                return Ok((
-                    img.clone(),
-                    GoldenResult {
-                        name: a.name.clone(),
-                        passed: true,
-                        outcome: if exists { "updated" } else { "created" }.into(),
-                        golden_path: rel(&root, &gpng),
-                        render_path: rel(&root, &render_path),
-                        diff_path: None,
-                        stats: None,
-                    },
-                ));
-            }
-            let golden = im::decode_png(&std::fs::read(&gpng).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)?;
-            let (stats, pic) = im::diff(&golden, &img, 16)?;
-            let diff_path = save(&dir, &format!("golden-{}-diff", a.name), &pic)?;
-            let passed = stats.changed_fraction <= a.max_changed_fraction;
-            Ok((
-                pic,
-                GoldenResult {
-                    name: a.name.clone(),
-                    passed,
-                    outcome: if passed { "matched" } else { "differs" }.into(),
-                    golden_path: rel(&root, &gpng),
-                    render_path: rel(&root, &render_path),
-                    diff_path: Some(rel(&root, &diff_path)),
-                    stats: Some(stats),
-                },
-            ))
-        };
+        let go = self.golden_inner(ct, a);
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
     }
@@ -672,6 +761,28 @@ impl VoxelServer {
             .map_err(|e| ToolError(ApiError::internal(e.to_string())))?
             .map_err(ToolError)?;
         Ok(rmcp::Json(CameraState { camera }))
+    }
+
+    #[tool(
+        description = "Save a named camera for the open world (in the project's cameras.toml, shared with the editor), replacing one of the same name. Use for views you check often: the level entrance, a building's front."
+    )]
+    async fn camera_bookmark_save(&self, Parameters(a): Parameters<BookmarkSaveArgs>) -> Result<rmcp::Json<BookmarkList>, ToolError> {
+        self.session_call(move |s| {
+            let pose = a.camera.resolve("camera")?;
+            s.bookmark_save(&a.name, &pose)?;
+            bookmark_list(s)
+        })
+        .await
+        .map(rmcp::Json)
+        .map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Saved cameras for the open world. Each `camera` can be passed as is to render_view, golden_check, perf_probe or viewport_camera_set.",
+        annotations(read_only_hint = true)
+    )]
+    async fn camera_bookmark_list(&self) -> Result<rmcp::Json<BookmarkList>, ToolError> {
+        self.session_call(bookmark_list).await.map(rmcp::Json).map_err(ToolError)
     }
 
     #[tool(

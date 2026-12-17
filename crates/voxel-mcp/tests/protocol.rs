@@ -54,6 +54,15 @@ async fn tools_are_listed_with_schemas() {
         "ground_height",
         "region_stats",
         "history_revert_to",
+        "render_view",
+        "render_views",
+        "render_map",
+        "image_compare",
+        "golden_check",
+        "viewport_capture",
+        "world_check",
+        "test_save",
+        "test_run",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }
@@ -190,5 +199,88 @@ async fn a_cancelled_request_leaves_the_server_usable() {
     let t = std::time::Instant::now();
     ok(&c, "world_info", json!({})).await;
     assert!(t.elapsed() < Duration::from_secs(30));
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_and_saved_tests_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(&c, "world_create", json!({"name": "a", "generator": "flat"})).await;
+    ok(&c, "world_create", json!({"name": "b", "generator": "flat"})).await;
+    ok(&c, "world_open", json!({"name": "a"})).await;
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [2, 2, 2]}, "material": "rock"}]}),
+    )
+    .await;
+    let checks = json!([
+        {"check": "voxel", "at": [1, 1, 1], "expect": "rock", "label": "cube"},
+        {"check": "standable", "at": [1, 1], "ground": {"min": 1.9, "max": 2.1}, "label": "on the cube"},
+    ]);
+    let r = ok(&c, "world_check", json!({"checks": checks})).await;
+    assert_eq!(r["passed"], true, "{r}");
+    assert_eq!(r["total"], 2);
+
+    ok(
+        &c,
+        "test_save",
+        json!({"name": "cube", "world": "a", "description": "the cube", "checks": checks}),
+    )
+    .await;
+    ok(&c, "test_save", json!({"name": "cube-on-b", "world": "b", "checks": checks})).await;
+    let l = ok(&c, "test_list", json!({})).await;
+    assert_eq!(l["tests"].as_array().unwrap().len(), 2);
+
+    // Run from world b: "cube" passes on a, "cube-on-b" fails on b, and
+    // b is open again afterwards.
+    ok(&c, "world_open", json!({"name": "b"})).await;
+    let r = ok(&c, "test_run", json!({})).await;
+    assert_eq!(r["total"], 2);
+    assert_eq!(r["failed"], 1, "{r}");
+    let fails = r["failures"].as_array().unwrap();
+    assert!(fails.iter().all(|f| f.as_str().unwrap().starts_with("cube-on-b: ")), "{r}");
+    assert_eq!(ok(&c, "world_info", json!({})).await["name"], "b");
+
+    // A missing golden: the test reports why it could not run.
+    ok(&c, "test_save", json!({"name": "pic", "goldens": ["front"]})).await;
+    let r = ok(&c, "test_run", json!({"names": ["pic"]})).await;
+    assert_eq!(r["passed"], false);
+    assert_eq!(r["tests"][0]["error"]["code"], "not_found", "{r}");
+
+    // Render tools without a GPU are readable errors, not crashes.
+    let e = call(&c, "render_view", json!({"camera": {"position": [5, 5, 5], "look_at": [0, 0, 0]}})).await;
+    assert_eq!(e.is_error, Some(true));
+    ok(&c, "test_delete", json!({"name": "pic"})).await;
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn camera_bookmarks_round_trip() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(&c, "world_create", json!({"name": "a", "generator": "flat"})).await;
+    let cam = json!({"position": [10, 5, 0], "look_at": [0, 0, 0]});
+    ok(&c, "camera_bookmark_save", json!({"name": "front", "camera": cam})).await;
+    ok(
+        &c,
+        "camera_bookmark_save",
+        json!({"name": "front", "camera": {"position": [1, 2, 3], "yaw": 90, "pitch": 0}}),
+    )
+    .await;
+    let l = ok(&c, "camera_bookmark_list", json!({})).await;
+    let b = l["bookmarks"].as_array().unwrap();
+    assert_eq!(b.len(), 1, "{l}");
+    assert_eq!(b[0]["camera"]["position"], json!([1.0, 2.0, 3.0]));
+    assert_eq!(b[0]["camera"]["yaw"], 90.0);
+    // Bookmarks belong to their world.
+    ok(&c, "world_create", json!({"name": "b", "generator": "flat"})).await;
+    ok(&c, "world_open", json!({"name": "b"})).await;
+    assert_eq!(ok(&c, "camera_bookmark_list", json!({})).await["bookmarks"], json!([]));
+    let e = call(&c, "camera_bookmark_save", json!({"name": "Bad Name", "camera": cam})).await;
+    assert_eq!(e.is_error, Some(true));
     c.cancel().await.unwrap();
 }
