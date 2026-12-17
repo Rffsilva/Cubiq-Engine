@@ -9,9 +9,16 @@ pub const MARKER: &str = ".voxel/game-copy.txt";
 /// Files a snapshot may hold, relative to the project root.
 pub fn allowed_path(p: &str) -> bool {
     let ok_prefix = ["voxel.project.toml", "materials.toml", "cameras.toml"].contains(&p)
-        || ["worlds/", "assets/models/", "assets/prefabs/", "assets/rigs/", "assets/sounds/"]
-            .iter()
-            .any(|d| p.starts_with(d));
+        || [
+            "worlds/",
+            "assets/models/",
+            "assets/prefabs/",
+            "assets/rigs/",
+            "assets/sounds/",
+            "assets/effects/",
+        ]
+        .iter()
+        .any(|d| p.starts_with(d));
     ok_prefix && !p.contains('\\') && !p.contains(':') && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 

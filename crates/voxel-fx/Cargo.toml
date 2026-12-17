@@ -1,0 +1,12 @@
+[package]
+name = "voxel-fx"
+description = "Particle effects: effect definitions and a stateless particle simulation (each particle's place at any time comes from the effect, the seed and the time), drawn as tiny voxel cubes"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+schemars.workspace = true
+toml.workspace = true

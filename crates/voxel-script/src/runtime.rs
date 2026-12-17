@@ -766,6 +766,24 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "effect",
+        scope.create_function(move |_, (name, pos, dir, material): (String, Value, Value, Option<String>)| {
+            let pos = vec3(&pos, "game.effect: pos")?.to_array();
+            let dir = match dir {
+                Value::Nil => None,
+                v => Some(vec3(&v, "game.effect: dir")?.to_array()),
+            };
+            let mut a = ac.borrow_mut();
+            if a.session.effect_get(&name).is_err() {
+                return Err(rt_err(format!(
+                    "game.effect: there is no effect '{name}' (built in: dust, debris, sparks, smoke, splash)"
+                )));
+            }
+            a.effect(voxel_net::proto::EffectCue { name, pos, dir, material }, None);
+            Ok(())
+        })?,
+    )?;
+    set(
         "players",
         scope.create_function(move |_, ()| {
             let mut v: Vec<u32> = ac.borrow().sim.players.values().map(|p| p.entity.0).collect();

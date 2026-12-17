@@ -302,3 +302,38 @@ end)
     assert_eq!(sounds[0].volume, 0.5);
     assert!(sounds[1].pos.is_none());
 }
+
+#[test]
+fn effects_reach_players_and_bad_names_are_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = r#"
+game.on("join", function(p)
+    game.effect("sparks", {x = 1, y = 2, z = 0}, {x = 0, y = 0, z = 1})
+    game.effect("dust", {x = 0, y = 0, z = 1}, nil, "sand")
+    game.effect("smoke", {x = 900, y = 0, z = 0})
+    local ok, err = pcall(game.effect, "nope", {x = 0, y = 0, z = 0})
+    game.log("bad", tostring(err))
+end)
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..3 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l.contains("no effect 'nope'")), "{info:?}");
+    let fx: Vec<voxel_net::proto::EffectCue> = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            voxel_net::proto::ServerMsg::State(s) => Some(s.effects),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let names: Vec<&str> = fx.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["sparks", "dust"], "the far one is not sent: {fx:?}");
+    assert_eq!(fx[0].dir, Some([0.0, 0.0, 1.0]));
+    assert_eq!(fx[1].material.as_deref(), Some("sand"));
+}

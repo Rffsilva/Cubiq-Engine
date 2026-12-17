@@ -170,6 +170,20 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   Areas up to 128 m a side (raise up to 64 m); tile bigger areas. One
   undo step. Another `seed` gives another layout.
 
+## Particles and effects
+
+- An effect is a short burst of small voxel particles (dust when digging,
+  debris when a piece breaks, sparks, smoke, splashes). Built-ins:
+  `dust`, `debris`, `sparks`, `smoke`, `splash`; list them with
+  `effect_list`. Make your own with `effect_save` (stored in
+  `assets/effects/<name>.toml`); the material `"surface"` means "the
+  material of what was hit".
+- Check an effect with `effect_preview`: a strip of moments over a 1 m
+  checker floor, with particle counts (`night: true` for glows).
+- Scripts fire one with `game.effect(name, pos, dir?, material?)`; every
+  player near it sees it. Digging, building and breaking fire dust and
+  debris on their own.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

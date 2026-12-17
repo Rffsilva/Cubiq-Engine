@@ -96,6 +96,21 @@ the same rules.
 Agents use `graph_save`, `graph_preview` (maps of the nodes, to tune them
 before running) and the edit tool's `graph` op.
 
+## Effects: particles
+
+The *Effects* bottom tab lists the particle effects: the built-in `dust`,
+`debris`, `sparks`, `smoke` and `splash`, and your own in
+`assets/effects/<name>.toml`. Pick one to edit its numbers as text (how
+many particles, how fast, how far they spread, gravity, size, which
+materials). *Show here* plays it in front of the camera (tick *repeat*
+to loop it while you tune), *Save* stores it for the whole project.
+While you play, digging and building throw dust of the material you
+touched and pieces that break off throw debris; scripts fire any effect
+with `game.effect(name, pos)`, and every player near it sees it.
+
+Agents use `effect_save`, `effect_preview` (a strip of moments) and the
+other `effect_*` tools.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).

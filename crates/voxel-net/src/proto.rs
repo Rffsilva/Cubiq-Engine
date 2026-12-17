@@ -136,6 +136,9 @@ pub struct State {
     /// Sounds to play since the last state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sounds: Vec<SoundCue>,
+    /// Particle effects to start since the last state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectCue>,
     /// HUD text set by scripts for this player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
@@ -158,6 +161,21 @@ pub struct SoundCue {
     /// The entity that caused it (its own client already played it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<u32>,
+}
+
+/// A particle effect for clients to show (crate voxel-fx).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EffectCue {
+    /// A built-in effect ("dust", "debris", "sparks", "smoke", "splash")
+    /// or a project effect (assets/effects/<name>.toml).
+    pub name: String,
+    pub pos: [f64; 3],
+    /// Which way it points (the effect's up); None: straight up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<[f64; 3]>,
+    /// What "surface" means in the effect (dust of this material).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
 }
 
 impl EntityView {

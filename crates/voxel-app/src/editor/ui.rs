@@ -28,6 +28,7 @@ pub enum BottomTab {
     Scripts,
     Animation,
     Graphs,
+    Effects,
     Log,
 }
 
@@ -589,6 +590,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Scripts, "Scripts");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Animation, "Animation");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Graphs, "Graphs");
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Effects, "Effects");
         let errors = st.log.iter().filter(|l| l.error).count();
         let log_label = if errors > 0 {
             format!("Log ({errors} errors)")
@@ -606,6 +608,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             BottomTab::Scripts => super::scripts::ui(ui, st),
             BottomTab::Animation => super::animation::ui(ui, st),
             BottomTab::Graphs => super::graphs::ui(ui, st),
+            BottomTab::Effects => super::effects::ui(ui, st),
             BottomTab::Log => {
                 for l in st.log.iter().rev() {
                     let text = format!("{:8.1}s  {}", l.at, l.text);

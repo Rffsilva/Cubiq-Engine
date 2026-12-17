@@ -24,6 +24,8 @@ use crate::history::History;
 
 #[path = "destruction.rs"]
 pub mod destruction;
+#[path = "effects.rs"]
+pub mod effects;
 #[path = "entities.rs"]
 pub mod entities;
 #[path = "lighting.rs"]

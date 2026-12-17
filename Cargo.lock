@@ -4167,6 +4167,7 @@ dependencies = [
  "voxel-anim",
  "voxel-audio",
  "voxel-core",
+ "voxel-fx",
  "voxel-gen",
  "voxel-mesh",
  "voxel-project",
@@ -4197,6 +4198,7 @@ dependencies = [
  "voxel-audio",
  "voxel-core",
  "voxel-egui",
+ "voxel-fx",
  "voxel-gen",
  "voxel-mcp",
  "voxel-net",
@@ -4243,6 +4245,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-fx"
+version = "0.0.1"
+dependencies = [
+ "glam",
+ "schemars",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "voxel-gen"
 version = "0.0.1"
 dependencies = [
@@ -4274,6 +4286,7 @@ dependencies = [
  "voxel-api",
  "voxel-audio",
  "voxel-core",
+ "voxel-fx",
  "voxel-gen",
  "voxel-net",
  "voxel-project",
