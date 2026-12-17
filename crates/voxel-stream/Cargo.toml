@@ -7,4 +7,3 @@ rust-version.workspace = true
 
 [dependencies]
 voxel-core.workspace = true
-voxel-gen.workspace = true

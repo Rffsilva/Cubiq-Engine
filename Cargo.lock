@@ -2105,7 +2105,6 @@ dependencies = [
  "serde",
  "serde_json",
  "voxel-core",
- "voxel-gen",
  "voxel-render",
  "voxel-trace-cpu",
  "wgpu",
@@ -2147,7 +2146,6 @@ name = "voxel-stream"
 version = "0.0.1"
 dependencies = [
  "voxel-core",
- "voxel-gen",
 ]
 
 [[package]]

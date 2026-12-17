@@ -100,7 +100,7 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
     // 3. The test image renders and is not blank.
     let cam = FlyCamera::new(START_METRES);
     let img = renderer.render_to_image((320, 200), &frame_input(&cam, n, 0, 0.0));
-    let distinct: std::collections::HashSet<[u8; 4]> = img.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+    let distinct: std::collections::HashSet<[u8; 4]> = img.as_chunks::<4>().0.iter().copied().collect();
     println!("test image: {} distinct colours", distinct.len());
     ok &= distinct.len() > 50;
     if let Some(path) = image {
