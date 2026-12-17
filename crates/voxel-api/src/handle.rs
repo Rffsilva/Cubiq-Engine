@@ -47,6 +47,13 @@ impl SessionHandle {
 
     /// Run `f` on the session thread and wait for its result.
     pub fn call<R: Send + 'static>(&self, f: impl FnOnce(&mut Session) -> ApiResult<R> + Send + 'static) -> ApiResult<R> {
+        self.submit(f).wait()
+    }
+
+    /// Queue `f` now and return a ticket for its result. Commands run in
+    /// the order they were submitted, so an async caller that submits
+    /// before its first `await` keeps its requests in arrival order.
+    pub fn submit<R: Send + 'static>(&self, f: impl FnOnce(&mut Session) -> ApiResult<R> + Send + 'static) -> Ticket<R> {
         let (rtx, rrx) = bounded(1);
         let job: Job = Box::new(move |s: &mut Session| {
             let r = match catch_unwind(AssertUnwindSafe(|| f(s))) {
@@ -64,10 +71,25 @@ impl SessionHandle {
             };
             let _ = rtx.send(r);
         });
-        self.tx
-            .send(job)
-            .map_err(|_| ApiError::internal("the session thread has stopped"))?;
-        rrx.recv()
+        let sent = self.tx.send(job).is_ok();
+        Ticket { rx: rrx, sent }
+    }
+}
+
+/// A queued command's result.
+pub struct Ticket<R> {
+    rx: crossbeam_channel::Receiver<ApiResult<R>>,
+    sent: bool,
+}
+
+impl<R> Ticket<R> {
+    /// Block until the command has run.
+    pub fn wait(self) -> ApiResult<R> {
+        if !self.sent {
+            return Err(ApiError::internal("the session thread has stopped"));
+        }
+        self.rx
+            .recv()
             .map_err(|_| ApiError::internal("the session thread stopped while running the command"))?
     }
 }

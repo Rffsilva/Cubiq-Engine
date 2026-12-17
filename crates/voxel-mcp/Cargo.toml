@@ -1,4 +1,22 @@
 [package]
-name="voxel-mcp"
-edition.workspace=true
-version.workspace=true
+name = "voxel-mcp"
+description = "Model Context Protocol server for the engine: lets AI agents build and inspect game worlds"
+edition.workspace = true
+version.workspace = true
+rust-version = "1.89"
+
+[dependencies]
+voxel-api.workspace = true
+rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
+tokio.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+tokio-util = "0.7"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+
+[dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }

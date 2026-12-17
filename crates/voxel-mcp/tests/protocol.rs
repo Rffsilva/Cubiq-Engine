@@ -1,0 +1,194 @@
+//! The MCP server as a client sees it, over an in-memory transport.
+
+use std::time::Duration;
+
+use rmcp::model::{CallToolRequestParams, CallToolResult, ClientRequest, ReadResourceRequestParams, Request};
+use rmcp::service::{PeerRequestOptions, RunningService};
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{Value, json};
+use voxel_mcp::{ServerOptions, VoxelServer};
+
+async fn connect(root: &std::path::Path) -> RunningService<RoleClient, ()> {
+    let (server, thread) = VoxelServer::new(ServerOptions {
+        projects_root: Some(root.to_path_buf()),
+        ..Default::default()
+    });
+    let (a, b) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move {
+        let s = server.serve(a).await.unwrap();
+        let _ = s.waiting().await;
+        drop(thread);
+    });
+    ().serve(b).await.unwrap()
+}
+
+async fn call(c: &RunningService<RoleClient, ()>, name: &'static str, args: Value) -> CallToolResult {
+    let mut p = CallToolRequestParams::new(name);
+    if let Value::Object(m) = args {
+        p = p.with_arguments(m);
+    }
+    c.call_tool(p).await.unwrap()
+}
+
+async fn ok(c: &RunningService<RoleClient, ()>, name: &'static str, args: Value) -> Value {
+    let r = call(c, name, args).await;
+    assert_ne!(r.is_error, Some(true), "{name} failed: {r:?}");
+    r.structured_content.unwrap_or(Value::Null)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tools_are_listed_with_schemas() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    for want in [
+        "engine_info",
+        "project_create",
+        "project_open",
+        "world_create",
+        "edit",
+        "undo",
+        "redo",
+        "raycast",
+        "ground_height",
+        "region_stats",
+        "history_revert_to",
+    ] {
+        assert!(names.contains(&want.to_string()), "missing {want}");
+    }
+    for t in &tools {
+        assert!(
+            t.description.as_ref().is_some_and(|d| d.len() > 20),
+            "{} needs a description",
+            t.name
+        );
+        assert!(t.output_schema.is_some(), "{} needs an output schema", t.name);
+    }
+    // The order is stable, so clients can cache the list.
+    let again: Vec<_> = c.list_all_tools().await.unwrap().iter().map(|t| t.name.to_string()).collect();
+    assert_eq!(names, again);
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_a_level_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    let info = ok(&c, "engine_info", json!({})).await;
+    assert_eq!(info["limits"]["voxel_size_m"], 0.0625);
+
+    ok(&c, "project_create", json!({"path": "test-game", "description": "protocol test"})).await;
+    let w = ok(
+        &c,
+        "world_create",
+        json!({"name": "level-1", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    assert_eq!(w["generator"], "flat");
+
+    let e = ok(
+        &c,
+        "edit",
+        json!({"label": "hut", "ops": [
+            {"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [4, 3, 4]}, "material": "bark"},
+            {"op": "carve", "shape": {"kind": "box", "min": [0.25, 0, 0.25], "max": [3.75, 2.75, 3.75]}},
+            {"op": "carve", "shape": {"kind": "box", "min": [1.5, 0, -0.1], "max": [2.5, 2.1, 0.5]}}
+        ]}),
+    )
+    .await;
+    assert_eq!(e["ops_applied"], 3);
+
+    // Inside is hollow, the wall is wood, the roof is at 3 m.
+    let v = ok(&c, "voxel_get", json!({"points": [[2, 1, 2], [0.1, 1, 2], [2, 1, 0.1]]})).await;
+    assert_eq!(v["voxels"][0]["material_name"], "air");
+    assert_eq!(v["voxels"][1]["material_name"], "bark");
+    assert_eq!(v["voxels"][2]["material_name"], "air", "door");
+    let g = ok(&c, "ground_height", json!({"points": [[2, 2], [10, 10]]})).await;
+    assert!((g["samples"][0]["height"].as_f64().unwrap() - 3.0).abs() < 0.07);
+    assert!(g["samples"][1]["height"].as_f64().unwrap().abs() < 0.07);
+    let r = ok(&c, "raycast", json!({"origin": [2, 1.5, -5], "direction": [0, 0, 1]})).await;
+    assert!(
+        (r["hit"]["point"][2].as_f64().unwrap() - 3.75).abs() < 0.07,
+        "through the door to the inside of the back wall: {r}"
+    );
+
+    ok(&c, "undo", json!({})).await;
+    let v = ok(&c, "voxel_get", json!({"points": [[0.1, 1, 2]]})).await;
+    assert_eq!(v["voxels"][0]["material_name"], "air");
+    ok(&c, "redo", json!({})).await;
+    let h = ok(&c, "history_list", json!({})).await;
+    assert_eq!(h["total"], 1);
+
+    // Resources.
+    let guide = c.read_resource(ReadResourceRequestParams::new("voxel://guide")).await.unwrap();
+    assert!(format!("{guide:?}").contains("0.0625"));
+    let proj = c.read_resource(ReadResourceRequestParams::new("voxel://project")).await.unwrap();
+    assert!(format!("{proj:?}").contains("test-game"));
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn errors_are_readable_tool_results() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    // No project yet.
+    let r = call(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "carve", "shape": {"kind": "sphere", "center": [0, 0, 0], "radius": 1}}]}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    let err = r.structured_content.unwrap();
+    assert_eq!(err["code"], "failed_precondition");
+    assert!(err["hint"].as_str().unwrap().contains("project_open"));
+
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(&c, "world_create", json!({"name": "w", "generator": "flat"})).await;
+    let r = call(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "material": "lava"}]}),
+    )
+    .await;
+    let err = r.structured_content.unwrap();
+    assert_eq!(err["code"], "invalid_argument");
+    assert_eq!(err["field"], "ops[0].material");
+    // Escaping the projects folder is refused.
+    let r = call(&c, "project_create", json!({"path": "../outside"})).await;
+    assert_eq!(r.is_error, Some(true));
+    // Malformed arguments are refused before reaching the engine.
+    let r = c
+        .call_tool(CallToolRequestParams::new("edit").with_arguments(json!({"ops": "lots"}).as_object().unwrap().clone()))
+        .await;
+    assert!(r.is_err() || r.unwrap().is_error == Some(true));
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_request_leaves_the_server_usable() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(&c, "world_create", json!({"name": "w", "generator": "terrain"})).await;
+    let mut p = CallToolRequestParams::new("region_stats");
+    p = p.with_arguments(
+        json!({"min": [-500, -100, -500], "max": [500, 400, 500]})
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let h = c
+        .send_request_with_option(
+            ClientRequest::CallToolRequest(Request::new(p)),
+            PeerRequestOptions::with_timeout(Duration::from_millis(20)),
+        )
+        .await
+        .unwrap();
+    let _ = h.await_response().await;
+    let t = std::time::Instant::now();
+    ok(&c, "world_info", json!({})).await;
+    assert!(t.elapsed() < Duration::from_secs(30));
+    c.cancel().await.unwrap();
+}

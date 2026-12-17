@@ -4,6 +4,7 @@
 //!   voxel bench --preset m1       benchmark, writes bench-results/*.json
 //!   voxel selftest                GPU results vs the CPU reference
 //!   voxel screenshot out.png      one headless frame
+//!   voxel mcp                     MCP server on stdio, for AI agents
 
 mod app;
 mod bench;
@@ -94,6 +95,20 @@ enum Command {
         #[arg(long, value_delimiter = ',')]
         at: Option<Vec<f64>>,
     },
+    /// Model Context Protocol server on stdin/stdout, so Claude and other
+    /// agents can build and inspect game projects. Logs go to stderr.
+    Mcp {
+        /// Folder that holds the game projects (created if missing).
+        /// Default: VoxelGames in your home folder.
+        #[arg(long)]
+        projects_root: Option<PathBuf>,
+        /// Name recorded in each world's journal for this server's edits.
+        #[arg(long, default_value = "claude")]
+        author: String,
+        /// Project to open at start, relative to the projects folder.
+        #[arg(long)]
+        open: Option<String>,
+    },
 }
 
 #[derive(Args, Debug, Clone)]
@@ -164,8 +179,46 @@ fn main() {
             pitch,
             at,
         } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
+        Command::Mcp {
+            projects_root,
+            author,
+            open,
+        } => mcp(projects_root, author, open),
     };
     std::process::exit(code);
+}
+
+fn mcp(projects_root: Option<PathBuf>, author: String, open: Option<String>) -> i32 {
+    let root = match projects_root.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("VoxelGames"))) {
+        Some(r) => r,
+        None => {
+            eprintln!("voxel mcp: no --projects-root given and HOME is not set");
+            return 2;
+        }
+    };
+    if let Err(e) = std::fs::create_dir_all(&root) {
+        eprintln!("voxel mcp: cannot create {}: {e}", root.display());
+        return 2;
+    }
+    let opts = voxel_mcp::ServerOptions {
+        projects_root: Some(root),
+        author,
+        open,
+    };
+    let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("voxel mcp: {e}");
+            return 2;
+        }
+    };
+    match rt.block_on(voxel_mcp::serve_stdio(opts)) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("voxel mcp: {e}");
+            1
+        }
+    }
 }
 
 impl Common {

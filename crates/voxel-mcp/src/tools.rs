@@ -1,0 +1,553 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::IntoCallToolResult;
+use rmcp::handler::server::wrapper::{Json, Parameters};
+use rmcp::model::{
+    CallToolResponse, CallToolResult, ContentBlock, Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use voxel_api::generators::GeneratorInfo;
+use voxel_api::materials::MaterialInfo;
+use voxel_api::ops::{EditOp, Vec3m};
+use voxel_api::query::{RayHit, RegionStats};
+use voxel_api::session::*;
+use voxel_api::{ApiError, ApiResult, Cancel, Session, SessionConfig, SessionHandle};
+
+const GUIDE: &str = include_str!("guide.md");
+/// Default time limit for a command.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug)]
+pub struct ServerOptions {
+    pub projects_root: Option<PathBuf>,
+    /// Name recorded in the journal for this server's edits; undo and redo
+    /// apply to this author's edits only.
+    pub author: String,
+    /// Open this project (relative to `projects_root`) at start.
+    pub open: Option<String>,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            projects_root: None,
+            author: "claude".into(),
+            open: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct VoxelServer {
+    session: SessionHandle,
+    author: String,
+    #[allow(dead_code)]
+    tool_router: ToolRouter<Self>,
+}
+
+/// A failed command, returned as a tool result the agent can read
+/// (`isError: true`) with the error as structured content.
+pub struct ToolError(pub ApiError);
+
+impl IntoCallToolResult for ToolError {
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> {
+        let mut r = CallToolResult::error(vec![ContentBlock::text(self.0.to_string())]);
+        r.structured_content = serde_json::to_value(&self.0).ok();
+        Ok(r.into())
+    }
+}
+
+type ToolResult<T> = Result<Json<T>, ToolError>;
+
+// ------------------------------------------------------------------ inputs
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectCreateArgs {
+    /// Folder for the new project: a name such as "my-game" (created in the
+    /// server's projects folder) or an absolute path inside it. Must not
+    /// exist or must be empty.
+    pub path: String,
+    /// Project name (a-z, 0-9, '-', '_'). Defaults to the folder name.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectOpenArgs {
+    /// Project folder: a name in the projects folder, or an absolute path.
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WorldCreateArgs {
+    /// World name (a-z, 0-9, '-', '_'), for example "level-1".
+    pub name: String,
+    /// Generator id from generator_list: "flat", "empty", "terrain", ...
+    pub generator: String,
+    /// Generator settings; see the generator's params_schema. Omit for defaults.
+    #[serde(default)]
+    pub params: serde_json::Value,
+    /// Seed for procedural generators. Same seed, same world.
+    #[serde(default = "one")]
+    pub seed: u32,
+    #[serde(default)]
+    pub description: String,
+    /// Make this the world that opens with the project. The first world
+    /// always becomes the default.
+    #[serde(default)]
+    pub make_default: bool,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct NameArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditArgs {
+    /// 1 to 1000 ops, applied in order (later ops win). The batch is
+    /// checked whole before anything changes, and undone as one step.
+    pub ops: Vec<EditOp>,
+    /// Short description shown in the history, such as "house walls".
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HistoryArgs {
+    /// Items to return, newest first (1 to 500, default 50).
+    #[serde(default = "fifty")]
+    pub limit: usize,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+fn fifty() -> usize {
+    50
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RevertArgs {
+    /// Checkpoint name to go back to.
+    #[serde(default)]
+    pub checkpoint: Option<String>,
+    /// Or a journal entry number (from an edit result or history_list):
+    /// everything after it is turned off.
+    #[serde(default)]
+    pub seq: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PointsArgs {
+    /// 1 to 1000 points, metres.
+    pub points: Vec<Vec3m>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RaycastArgs {
+    pub origin: Vec3m,
+    /// Any non-zero length.
+    pub direction: Vec3m,
+    /// Metres, up to 4000 (default 500).
+    #[serde(default = "five_hundred")]
+    pub max_distance: f64,
+}
+
+fn five_hundred() -> f64 {
+    500.0
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GroundArgs {
+    /// 1 to 256 [x, z] pairs, metres.
+    pub points: Vec<[f64; 2]>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RegionArgs {
+    /// One corner of the box, metres.
+    pub min: Vec3m,
+    /// The opposite corner.
+    pub max: Vec3m,
+}
+
+// ----------------------------------------------------------------- outputs
+
+#[derive(Serialize, JsonSchema)]
+pub struct Closed {
+    pub closed: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Generators {
+    pub generators: Vec<GeneratorInfo>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Materials {
+    pub materials: Vec<MaterialInfo>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Worlds {
+    pub worlds: Vec<WorldSummary>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Voxels {
+    pub voxels: Vec<VoxelSample>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Raycast {
+    /// Null when nothing solid is within max_distance.
+    pub hit: Option<RayHit>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Ground {
+    pub samples: Vec<GroundSample>,
+}
+
+impl VoxelServer {
+    pub fn new(opts: ServerOptions) -> (Self, voxel_api::handle::SessionThread) {
+        let thread = SessionHandle::spawn(Session::new(SessionConfig {
+            projects_root: opts.projects_root.clone(),
+        }));
+        if let Some(p) = &opts.open {
+            let p = p.clone();
+            if let Err(e) = thread.handle.call(move |s| s.project_open(&p)) {
+                log::warn!("could not open the start-up project: {e}");
+            }
+        }
+        let server = Self::with_handle(thread.handle.clone(), &opts.author);
+        (server, thread)
+    }
+
+    /// Serve a session that already exists, such as the editor's, so the
+    /// agent and the person edit one world in one process.
+    pub fn with_handle(session: SessionHandle, author: &str) -> Self {
+        Self {
+            session,
+            author: author.to_string(),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Run a command on the session thread with a time limit, stopping it
+    /// early if the client cancels the request.
+    async fn run<R, F>(&self, ct: CancellationToken, timeout: Duration, f: F) -> ToolResult<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Session, &Cancel, &str) -> ApiResult<R> + Send + 'static,
+    {
+        let cancel = Cancel::new(Some(timeout));
+        let c2 = cancel.clone();
+        let watcher = tokio::spawn(async move {
+            ct.cancelled().await;
+            c2.cancel();
+        });
+        let author = self.author.clone();
+        // Queued before the first await, so requests keep arrival order.
+        let ticket = self.session.submit(move |s| f(s, &cancel, &author));
+        let r = tokio::task::spawn_blocking(move || ticket.wait()).await;
+        watcher.abort();
+        match r {
+            Ok(Ok(v)) => Ok(Json(v)),
+            Ok(Err(e)) => Err(ToolError(e)),
+            Err(e) => Err(ToolError(ApiError::internal(format!("command task failed: {e}")))),
+        }
+    }
+}
+
+#[tool_router]
+impl VoxelServer {
+    #[tool(
+        description = "Engine version, file formats, limits (sizes, counts), coordinate conventions, and what is open. Call first in a new session.",
+        annotations(read_only_hint = true)
+    )]
+    async fn engine_info(&self, ct: CancellationToken) -> Result<Json<EngineInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| Ok(s.engine_info())).await
+    }
+
+    #[tool(
+        description = "Create a new game project folder and open it. Example: {\"path\": \"space-miners\", \"description\": \"co-op mining game\"}. Then call world_create.",
+        annotations(destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn project_create(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<ProjectCreateArgs>,
+    ) -> Result<Json<ProjectInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.project_create(&a.path, a.name.as_deref(), &a.description)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Open an existing project and its default world. If another process is writing it, it opens read-only and says so in notes.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn project_open(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<ProjectOpenArgs>,
+    ) -> Result<Json<ProjectInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.project_open(&a.path)).await
+    }
+
+    #[tool(
+        description = "The open project: name, folder, worlds, default and open world, whether it is writable.",
+        annotations(read_only_hint = true)
+    )]
+    async fn project_info(&self, ct: CancellationToken) -> Result<Json<ProjectInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| s.project_info()).await
+    }
+
+    #[tool(
+        description = "Check every file of the open project parses and every reference resolves; lists problems with their file.",
+        annotations(read_only_hint = true)
+    )]
+    async fn project_validate(&self, ct: CancellationToken) -> Result<Json<ValidationReport>, ToolError> {
+        self.run(ct, Duration::from_secs(300), |s, _, _| s.project_validate()).await
+    }
+
+    #[tool(
+        description = "Close the open project and release its lock so another program (the viewer, another agent) can write it. Everything is already saved.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn project_close(&self, ct: CancellationToken) -> Result<Json<Closed>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
+            s.close();
+            Ok(Closed { closed: true })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "World generators and the JSON schema of each one's params.",
+        annotations(read_only_hint = true)
+    )]
+    async fn generator_list(&self) -> Result<Json<Generators>, ToolError> {
+        Ok(Json(Generators {
+            generators: voxel_api::generators::list(),
+        }))
+    }
+
+    #[tool(
+        description = "Materials you can build with: name, id, colour, roughness.",
+        annotations(read_only_hint = true)
+    )]
+    async fn material_list(&self) -> Result<Json<Materials>, ToolError> {
+        Ok(Json(Materials {
+            materials: voxel_api::materials::list(),
+        }))
+    }
+
+    #[tool(
+        description = "Create a world in the open project and open it. Example: {\"name\": \"level-1\", \"generator\": \"flat\", \"params\": {\"height\": 0, \"top\": \"grass\"}}.",
+        annotations(destructive_hint = false, idempotent_hint = false)
+    )]
+    async fn world_create(&self, ct: CancellationToken, Parameters(a): Parameters<WorldCreateArgs>) -> Result<Json<WorldInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.world_create(&a.name, &a.generator, &a.params, a.seed, &a.description, a.make_default)
+        })
+        .await
+    }
+
+    #[tool(description = "Worlds in the open project.", annotations(read_only_hint = true))]
+    async fn world_list(&self, ct: CancellationToken) -> Result<Json<Worlds>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| s.world_list().map(|worlds| Worlds { worlds }))
+            .await
+    }
+
+    #[tool(
+        description = "Open a world of the project for editing and queries.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn world_open(&self, ct: CancellationToken, Parameters(a): Parameters<NameArgs>) -> Result<Json<WorldInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.world_open(&a.name)).await
+    }
+
+    #[tool(
+        description = "The open world: generator, seed, spawn point, edit count, checkpoints, and whether you can undo or redo.",
+        annotations(read_only_hint = true)
+    )]
+    async fn world_info(&self, ct: CancellationToken) -> Result<Json<WorldInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, author| s.world_info(author)).await
+    }
+
+    #[tool(
+        description = "Change the open world with a batch of ops, saved at once and undone as one step. Ops: fill, carve, paint (recolour solid only), replace (one material with another). Shapes: box {min,max}, sphere {center,radius}, cylinder {base,height,radius} (upright), capsule {a,b,radius}. Materials by name (\"rock\") or id. Example: {\"label\":\"hut\",\"ops\":[{\"op\":\"fill\",\"shape\":{\"kind\":\"box\",\"min\":[0,0,0],\"max\":[4,3,4]},\"material\":\"bark\"},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[0.25,0,0.25],\"max\":[3.75,2.75,3.75]}},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[1.5,0,-0.1],\"max\":[2.5,2.1,0.5]}}]}",
+        annotations(destructive_hint = true, idempotent_hint = false)
+    )]
+    async fn edit(&self, ct: CancellationToken, Parameters(a): Parameters<EditArgs>) -> Result<Json<EditResult>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, author| s.edit(author, &a.ops, a.label.as_deref()))
+            .await
+    }
+
+    #[tool(description = "Undo your most recent edit batch that is still in effect (other authors' edits are not touched).")]
+    async fn undo(&self, ct: CancellationToken) -> Result<Json<UndoResult>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, author| s.undo(author)).await
+    }
+
+    #[tool(description = "Redo the edit batch you most recently undid.")]
+    async fn redo(&self, ct: CancellationToken) -> Result<Json<UndoResult>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, author| s.redo(author)).await
+    }
+
+    #[tool(
+        description = "Edit batches in the open world, newest first, with author, label and whether each is in effect.",
+        annotations(read_only_hint = true)
+    )]
+    async fn history_list(&self, ct: CancellationToken, Parameters(a): Parameters<HistoryArgs>) -> Result<Json<HistoryPage>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.history(a.limit, a.offset)).await
+    }
+
+    #[tool(description = "Name the current state of the open world so history_revert_to can return to it. Name: a-z, 0-9, '-', '_'.")]
+    async fn history_checkpoint(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<NameArgs>,
+    ) -> Result<Json<CheckpointInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, author| s.checkpoint(author, &a.name))
+            .await
+    }
+
+    #[tool(
+        description = "Go back to a checkpoint (or journal entry): every edit batch after it, by anyone, is turned off. Recorded in the journal; not undoable with undo.",
+        annotations(destructive_hint = true)
+    )]
+    async fn history_revert_to(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<RevertArgs>,
+    ) -> Result<Json<RevertResult>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, author| {
+            s.revert_to(author, a.checkpoint.as_deref(), a.seq)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Material of the voxel at each point (edits included). No GPU needed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn voxel_get(&self, ct: CancellationToken, Parameters(a): Parameters<PointsArgs>) -> Result<Json<Voxels>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.voxel_get(&a.points).map(|voxels| Voxels { voxels })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Cast a ray and return the first solid voxel: point, face normal, distance, material. Use it to find surfaces, line of sight, or where to place things.",
+        annotations(read_only_hint = true)
+    )]
+    async fn raycast(&self, ct: CancellationToken, Parameters(a): Parameters<RaycastArgs>) -> Result<Json<Raycast>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
+            s.raycast(a.origin, a.direction, a.max_distance, c).map(|hit| Raycast { hit })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Exact height of the top solid surface at each [x, z], edits included, and its material. Use before placing buildings or props.",
+        annotations(read_only_hint = true)
+    )]
+    async fn ground_height(&self, ct: CancellationToken, Parameters(a): Parameters<GroundArgs>) -> Result<Json<Ground>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
+            s.ground_height(&a.points, c).map(|samples| Ground { samples })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Material counts, solid fraction and solid height range inside a box. Large boxes are sampled at a coarser level (reported).",
+        annotations(read_only_hint = true)
+    )]
+    async fn region_stats(&self, ct: CancellationToken, Parameters(a): Parameters<RegionArgs>) -> Result<Json<RegionStats>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| s.region_stats(a.min, a.max, c)).await
+    }
+}
+
+const RESOURCES: [(&str, &str, &str); 4] = [
+    (
+        "voxel://guide",
+        "guide",
+        "How to build with this engine: scale, coordinates, workflow, good practice",
+    ),
+    ("voxel://project", "project", "The open project (same as project_info)"),
+    ("voxel://materials", "materials", "Materials you can build with"),
+    ("voxel://generators", "generators", "World generators and their settings"),
+];
+
+#[tool_handler]
+impl ServerHandler for VoxelServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
+            .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
+            .with_instructions(
+                "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building. \
+                 Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone.",
+            )
+    }
+
+    async fn list_resources(
+        &self,
+        _r: Option<PaginatedRequestParams>,
+        _c: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult::with_all_items(
+            RESOURCES
+                .iter()
+                .map(|(uri, name, d)| {
+                    Resource::new(*uri, *name)
+                        .with_description(*d)
+                        .with_mime_type(if *uri == "voxel://guide" {
+                            "text/markdown"
+                        } else {
+                            "application/json"
+                        })
+                })
+                .collect(),
+        ))
+    }
+
+    async fn read_resource(&self, r: ReadResourceRequestParams, _c: RequestContext<RoleServer>) -> Result<ReadResourceResponse, ErrorData> {
+        let json = |v: serde_json::Value| serde_json::to_string_pretty(&v).unwrap_or_default();
+        let text = match r.uri.as_str() {
+            "voxel://guide" => GUIDE.to_string(),
+            "voxel://materials" => json(serde_json::to_value(voxel_api::materials::list()).unwrap_or_default()),
+            "voxel://generators" => json(serde_json::to_value(voxel_api::generators::list()).unwrap_or_default()),
+            "voxel://project" => {
+                let h = self.session.clone();
+                let info = tokio::task::spawn_blocking(move || h.call(|s| s.project_info()))
+                    .await
+                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+                match info {
+                    Ok(i) => json(serde_json::to_value(i).unwrap_or_default()),
+                    Err(e) => json(serde_json::to_value(e).unwrap_or_default()),
+                }
+            }
+            other => return Err(ErrorData::resource_not_found(format!("no resource {other}"), None)),
+        };
+        Ok(ReadResourceResponse::Complete(ReadResourceResult::new(vec![
+            ResourceContents::text(text, r.uri),
+        ])))
+    }
+}
