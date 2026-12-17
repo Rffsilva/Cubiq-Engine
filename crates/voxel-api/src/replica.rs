@@ -18,7 +18,7 @@ use std::path::Path;
 
 use voxel_project::journal::{Entry, Journal};
 
-use super::{Session, op_bounds};
+use super::{Session, notes, op_bounds};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::models;
 use crate::ops::{Record, StoredOp};
@@ -124,7 +124,7 @@ impl Session {
 
     /// The files a joiner needs to open the same world: the project
     /// manifest, materials, cameras, the open world's folder (settings and
-    /// journal), model blobs and prefabs. Paths are relative to the root.
+    /// journal), model blobs, prefabs and other assets, and notes. Paths are relative to the root.
     pub fn snapshot_files(&self) -> ApiResult<(String, SnapshotFiles)> {
         let p = self.project()?;
         let world = self.world()?.name.clone();
@@ -145,6 +145,7 @@ impl Session {
         read_dir_files(&root, &root.join("assets").join("effects"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("cutscenes"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("ui"), &mut out, &mut total)?;
+        read_dir_files(&root, &root.join(notes::NOTES_DIR), &mut out, &mut total)?;
         Ok((world, out))
     }
 

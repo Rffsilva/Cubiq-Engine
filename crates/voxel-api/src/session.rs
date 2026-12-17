@@ -34,6 +34,8 @@ pub mod effects;
 pub mod entities;
 #[path = "lighting.rs"]
 pub mod lighting;
+#[path = "notes.rs"]
+pub mod notes;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]
@@ -114,6 +116,12 @@ pub enum Event {
     },
     /// The world's light settings changed (see `Session::lighting`).
     LightingChanged {
+        world: String,
+    },
+    /// Notes (pins with comments, see `notes_list`) of this world were
+    /// added, changed or deleted. Not a world edit: nothing to redraw
+    /// except note markers and the notes panel.
+    NotesChanged {
         world: String,
     },
 }

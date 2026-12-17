@@ -69,6 +69,14 @@ async fn tools_are_listed_with_schemas() {
         "selftest_run",
         "job_status",
         "bench_compare",
+        "note_add",
+        "note_list",
+        "note_get",
+        "note_reply",
+        "note_resolve",
+        "note_update",
+        "note_delete",
+        "note_show",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }
@@ -594,5 +602,83 @@ async fn understand_a_world_in_three_calls() {
     assert_eq!(ch["by_author"][0]["author"], "claude");
     let next = ch["next_since"].as_u64().unwrap();
     assert_eq!(ok(&c, "world_changes", json!({"since": next})).await["total"], 0);
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "w", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(&c, "entity_place", json!({"kind": "prop", "name": "door", "pos": [20, 0, 0]})).await;
+
+    let a = ok(&c, "note_add", json!({"text": "door too small", "entity": "door", "tags": ["bug"]})).await;
+    assert_eq!(a["note"]["id"], 1);
+    assert_eq!(a["note"]["author"], "claude");
+    assert_eq!(a["note"]["point"], json!([20.0, 0.0, 0.0]));
+    let b = ok(
+        &c,
+        "note_add",
+        json!({"text": "Is this wall right?\nIt looks thin.", "pos": [1, 2, 3],
+               "camera": {"position": [0, 10, -10], "look_at": [1, 2, 3]}}),
+    )
+    .await;
+    assert_eq!(b["note"]["id"], 2);
+    assert!(b["note"]["camera"]["yaw_deg"].is_number());
+
+    let l = ok(&c, "note_list", json!({})).await;
+    assert_eq!(l["count"], 2);
+    assert_eq!(l["world"], "w");
+    let line = l["lines"][0].as_str().unwrap();
+    assert!(
+        line.starts_with("#1 open [20.0 0.0 0.0] entity door claude: \"door too small\""),
+        "{line}"
+    );
+    assert!(line.contains("tags bug"), "{line}");
+    assert_eq!(ok(&c, "note_list", json!({"near": [0, 0, 0], "radius": 5})).await["count"], 1);
+
+    let r = ok(&c, "note_reply", json!({"id": 2, "text": "which side?"})).await;
+    assert_eq!(r["replies"][0]["author"], "claude");
+    assert_eq!(r["status"], "open");
+    let r = ok(&c, "note_resolve", json!({"id": 1, "reply": "made it 3 m wide"})).await;
+    assert_eq!(r["status"], "done");
+    assert_eq!(ok(&c, "note_list", json!({})).await["count"], 1);
+    assert_eq!(ok(&c, "note_list", json!({"status": "all"})).await["count"], 2);
+    let line = ok(&c, "note_list", json!({"status": "done"})).await["lines"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(line.contains("1 reply, last claude: \"made it 3 m wide\""), "{line}");
+
+    let u = ok(
+        &c,
+        "note_update",
+        json!({"id": 1, "status": "open", "pos": [5, 0, 5], "clear_place": true}),
+    )
+    .await;
+    assert_eq!(u["point"], json!([5.0, 0.0, 5.0]));
+    assert!(u.get("entity").is_none());
+    let g = ok(&c, "note_get", json!({"id": 2})).await;
+    assert_eq!(g["text"], "Is this wall right?\nIt looks thin.");
+
+    // Pictures need a renderer: refused before anything is saved.
+    let r = call(&c, "note_add", json!({"text": "x", "pos": [0, 0, 0], "capture": true})).await;
+    assert_eq!(r.is_error, Some(true));
+    assert_eq!(r.structured_content.unwrap()["code"], "gpu_unavailable");
+    let r = call(&c, "note_show", json!({})).await;
+    assert_eq!(r.is_error, Some(true));
+    let r = call(&c, "note_show", json!({"live": true})).await;
+    assert_eq!(r.structured_content.unwrap()["code"], "failed_precondition");
+
+    ok(&c, "note_delete", json!({"id": 2})).await;
+    let r = call(&c, "note_get", json!({"id": 2})).await;
+    assert_eq!(r.structured_content.unwrap()["code"], "not_found");
+    assert_eq!(ok(&c, "note_add", json!({"text": "next"})).await["note"]["id"], 3);
     c.cancel().await.unwrap();
 }

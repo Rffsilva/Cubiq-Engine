@@ -260,6 +260,37 @@ the editor at the same time, call it before each step and keep its
 Look at pictures often. Coordinates and checks tell you what is there;
 pictures tell you whether it looks right.
 
+## Notes: pointing at things
+
+Notes are pins with a comment, on a point (`pos`), a box (`area`), a level
+entity (`entity`) or nowhere in particular. They are how the person and you
+point at things for each other. They live in the project's `notes/` folder
+(one TOML file each, picture `notes/<id>.png`), are not world edits (no
+undo, no journal) and every editor sees them.
+
+When the person says "I left notes", "look at my pins" or "fix what I
+marked":
+
+1. `note_list` (open notes of the open world, one line each: id, place,
+   author, text, replies).
+2. `note_show` for a picture with every note drawn as `#id` (areas outlined
+   in yellow); `note_show {"ids": [4]}` uses the note's saved camera, the
+   view the person had when writing it. `note_get` gives the full note, its
+   camera and picture path. `render_view` with `show_notes: true` marks
+   notes on any picture.
+3. Fix it, look again (`render_view`, `note_show`).
+4. `note_resolve {"id": 4, "reply": "what you did"}`. The person reads the
+   reply in the notes panel. If unsure what they meant, `note_reply` with
+   a question and leave it open.
+
+You can leave notes too: after a change worth reviewing, or to ask
+something, `note_add {"text": "...", "pos": [x, y, z], "capture": true}`
+pins it with a picture (the editor viewport when connected, else a render
+looking at the place). Tag them (`"tags": ["question"]`) so they can be
+filtered with `note_list {"tag": "question"}`. `note_show {"live": true}`
+moves the person's editor camera to the notes. Prefer resolving over
+`note_delete`: done notes are the record of what changed and why.
+
 ## Testing your work
 
 - `world_check`: state facts and get pass/fail per fact. Kinds: `voxel`
