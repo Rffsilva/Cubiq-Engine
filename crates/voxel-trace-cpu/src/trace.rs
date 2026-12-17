@@ -102,7 +102,7 @@ impl World<'_> {
         }
         let b: IVec3 = (ip >> 3) & IVec3::splat(7);
         let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
-        let br = self.sink.sector[(sr - 1) as usize * SECTOR_WORDS + 16 + bi];
+        let br = self.sink.sector[ref_index(sr) as usize * SECTOR_WORDS + 16 + bi];
         if br == REF_EMPTY {
             return false;
         }
@@ -111,7 +111,7 @@ impl World<'_> {
         }
         let v = ip & IVec3::splat(7);
         let vi = cell512(v.x as u32, v.y as u32, v.z as u32) as usize;
-        self.sink.brick[(br - 1) as usize * BRICK_WORDS + (vi >> 5)] >> (vi & 31) & 1 != 0
+        self.sink.brick[ref_index(br) as usize * BRICK_WORDS + (vi >> 5)] >> (vi & 31) & 1 != 0
     }
 
     fn margin(&self, level: usize, p: &RayParams) -> f32 {
@@ -247,10 +247,10 @@ impl World<'_> {
                     solid = Some(sr & 0xffff);
                     break 'desc;
                 }
-                let sector = (sr - 1) as usize;
+                let sector = ref_index(sr) as usize;
                 let b: IVec3 = (ip >> 3) & IVec3::splat(7);
                 let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
-                if block4_empty(&self.sink.sector[sector * SECTOR_WORDS..], b >> 2) {
+                if summary_empty(sr, b >> 2) {
                     size = 32;
                     break 'desc;
                 }
@@ -269,10 +269,10 @@ impl World<'_> {
                 if p.beam && 8.0 <= cone {
                     return Walk::Hit(self.beam_hit(t, vs, level, *steps));
                 }
-                let brick = br - 1;
+                let brick = ref_index(br);
                 let v = ip & IVec3::splat(7);
                 let vi = cell512(v.x as u32, v.y as u32, v.z as u32);
-                if block4_empty(&self.sink.brick[brick as usize * BRICK_WORDS..], v >> 2) {
+                if summary_empty(br, v >> 2) {
                     size = 4;
                     break 'desc;
                 }
@@ -344,6 +344,12 @@ pub fn block4_empty(words: &[u32], h: IVec3) -> bool {
     let m = 0x0F0F_0F0Fu32 << (4 * h.x as u32);
     let w = (h.z * 8 + h.y) as usize;
     (words[w] | words[w + 2] | words[w + 4] | words[w + 6]) & m == 0
+}
+
+/// Is the 4x4x4 block `h` of a stored child empty, by its reference's
+/// summary bits? (Same answer as `block4_empty` on the child's mask.)
+pub fn summary_empty(r: u32, h: IVec3) -> bool {
+    ref_summary(r) >> (h.x + 2 * h.y + 4 * h.z) & 1 == 0
 }
 
 /// Is the 2x2x2 sector group `h` of a chunk's 64-bit mask empty?
@@ -510,6 +516,7 @@ mod tests {
                             }
                         }
                         assert_eq!(block4_empty(&words, h), !any);
+                        assert_eq!(summary_empty(child_ref(1, mask_summary(&words)), h), !any);
                         let mut any2 = false;
                         for z in 0..2 {
                             for y in 0..2 {

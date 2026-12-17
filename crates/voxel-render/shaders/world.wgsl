@@ -61,6 +61,18 @@ const BRICK_WORDS: u32 = 16u;
 const CLIP_NOT_LOADED: u32 = 0u;
 const CLIP_EMPTY: u32 = 1u;
 const SOLID_BIT: u32 = 0x80000000u;
+// Stored child reference: index + 1 in the low 23 bits, 8-bit 4^3-block
+// summary in bits 23..30 (format.rs).
+const REF_INDEX_MASK: u32 = 0x7fffffu;
+
+fn ref_index(r: u32) -> u32 {
+    return (r & REF_INDEX_MASK) - 1u;
+}
+
+// Is 4^3 block h of a stored child empty, by the reference's summary?
+fn summary_empty(r: u32, h: vec3<i32>) -> bool {
+    return ((r >> (23u + u32(h.x + 2 * h.y + 4 * h.z))) & 1u) == 0u;
+}
 const CROSSFADE: f32 = 0.12;
 const MISS_T: f32 = 1.0e9;
 
@@ -167,7 +179,7 @@ fn solid_at(level: u32, ip: vec3<i32>) -> bool {
         return true;
     }
     let bi = cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7));
-    let br = sectors[(sr - 1u) * SECTOR_WORDS + 16u + bi];
+    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + bi];
     if (br == 0u) {
         return false;
     }
@@ -175,7 +187,7 @@ fn solid_at(level: u32, ip: vec3<i32>) -> bool {
         return true;
     }
     let vi = cell512(ip & vec3<i32>(7));
-    return ((bricks[(br - 1u) * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+    return ((bricks[ref_index(br) * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
 }
 
 fn level_margin(level: u32, p: RayParams) -> f32 {
@@ -215,20 +227,6 @@ fn walk_exit(kind: u32, t: f32) -> WalkResult {
 
 fn walk_beam(t: f32, vs: f32, level: u32, steps: u32) -> WalkResult {
     return WalkResult(WALK_HIT, t * vs, Hit(true, t * vs, level, 7u, 0u, vec3<i32>(0), steps, false));
-}
-
-// Is the 4x4x4 block (hx, hy, hz in {0, 1}) of a 512-bit mask empty? The
-// mask is 16 words at `base` of `buf`, bit index x + 8y + 64z.
-fn block4_empty_bricks(base: u32, h: vec3<i32>) -> bool {
-    let m = 0x0F0F0F0Fu << (4u * u32(h.x));
-    let w = base + u32(h.z) * 8u + u32(h.y);
-    return ((bricks[w] | bricks[w + 2u] | bricks[w + 4u] | bricks[w + 6u]) & m) == 0u;
-}
-
-fn block4_empty_sectors(base: u32, h: vec3<i32>) -> bool {
-    let m = 0x0F0F0F0Fu << (4u * u32(h.x));
-    let w = base + u32(h.z) * 8u + u32(h.y);
-    return ((sectors[w] | sectors[w + 2u] | sectors[w + 4u] | sectors[w + 6u]) & m) == 0u;
 }
 
 // Is the 2x2x2 group of sectors (h in {0, 1}^3) of a chunk's 64-bit mask
@@ -322,10 +320,10 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                         solid = true;
                         mat = sr & 0xffffu;
                     } else {
-                        let sbase = (sr - 1u) * SECTOR_WORDS;
+                        let sbase = ref_index(sr) * SECTOR_WORDS;
                         let bc = (ip >> vec3<u32>(3u)) & vec3<i32>(7);
                         let bi = cell512(bc);
-                        if (block4_empty_sectors(sbase, bc >> vec3<u32>(2u))) {
+                        if (summary_empty(sr, bc >> vec3<u32>(2u))) {
                             size = 32;
                         } else if (((sectors[sbase + (bi >> 5u)] >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
@@ -346,11 +344,11 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                 if (p.beam && 8.0 <= cone) {
                                     return walk_beam(t, vs, level, *steps);
                                 }
-                                let brick = br - 1u;
+                                let brick = ref_index(br);
                                 let bbase = brick * BRICK_WORDS;
                                 let vc = ip & vec3<i32>(7);
                                 let vi = cell512(vc);
-                                if (block4_empty_bricks(bbase, vc >> vec3<u32>(2u))) {
+                                if (summary_empty(br, vc >> vec3<u32>(2u))) {
                                     size = 4;
                                 } else if (((bricks[bbase + (vi >> 5u)] >> (vi & 31u)) & 1u) == 0u) {
                                     size = 1;

@@ -78,14 +78,14 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
         r.state = 1u;
         return r;
     }
-    let br = sectors[(sr - 1u) * SECTOR_WORDS + 16u + cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7))];
+    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7))];
     if (br == 0u) {
         r.state = 0u;
     } else if ((br & SOLID_BIT) != 0u) {
         r.state = 1u;
     } else {
         r.state = 2u;
-        r.index = br - 1u;
+        r.index = ref_index(br);
     }
     return r;
 }

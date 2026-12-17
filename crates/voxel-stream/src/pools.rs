@@ -24,12 +24,14 @@ impl PoolLayout {
     /// Capacities from settings, scaled (CI uses small pools).
     pub fn from_settings(s: &Settings, scale: f64) -> Self {
         let sc = |v: u32, page: u32| (((v as f64 * scale) as u32) / page).max(4) * page;
+        // Sector and brick references address at most MAX_REF_POOL children.
+        let cap = |n: u32, page: u32| n.min(voxel_core::format::MAX_REF_POOL / page * page);
         let b = s.brick_pool as f64;
         let m = s.mat_blocks_per_brick;
         Self {
             chunks: sc(s.chunk_pool, CHUNK_PAGE),
-            sectors: sc(s.sector_pool, SECTOR_PAGE),
-            bricks: sc(s.brick_pool, BRICK_PAGE),
+            sectors: cap(sc(s.sector_pool, SECTOR_PAGE), SECTOR_PAGE),
+            bricks: cap(sc(s.brick_pool, BRICK_PAGE), BRICK_PAGE),
             mat_blocks: [
                 sc((b * m[0] as f64) as u32, MAT_PAGES[0]),
                 sc((b * m[1] as f64) as u32, MAT_PAGES[1]),

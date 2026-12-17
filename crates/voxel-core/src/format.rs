@@ -7,7 +7,11 @@
 //! References (`u32`):
 //! - `0`: empty child.
 //! - top bit set: uniformly solid child, material id in the low 16 bits.
-//! - anything else: pool index plus one.
+//! - anything else: pool index plus one in the low 23 bits, and in bits
+//!   23..30 an 8-bit summary of the child's 512-bit mask: bit
+//!   `hx + 2hy + 4hz` is set when the 4x4x4 block `(hx, hy, hz)` has any
+//!   set bit. The ray walk skips empty 4^3 blocks from the reference alone,
+//!   without reading the child's mask.
 //!
 //! Clip table entries add a "not loaded" state, since a missing chunk must
 //! fall through to the next coarser level:
@@ -16,6 +20,48 @@
 
 pub const REF_EMPTY: u32 = 0;
 pub const REF_SOLID_BIT: u32 = 0x8000_0000;
+/// Pool index plus one, in a non-solid reference.
+pub const REF_INDEX_MASK: u32 = (1 << 23) - 1;
+pub const REF_SUMMARY_SHIFT: u32 = 23;
+/// Largest pool (bricks or sectors) a reference can address.
+pub const MAX_REF_POOL: u32 = REF_INDEX_MASK - 1;
+
+/// Reference to a stored child: `index_plus_one` with the child mask's
+/// block summary.
+pub fn child_ref(index_plus_one: u32, summary: u8) -> u32 {
+    debug_assert!(index_plus_one != 0 && index_plus_one <= REF_INDEX_MASK);
+    index_plus_one | (summary as u32) << REF_SUMMARY_SHIFT
+}
+
+/// Pool index of a stored (non-empty, non-solid) child.
+pub fn ref_index(r: u32) -> u32 {
+    (r & REF_INDEX_MASK) - 1
+}
+
+pub fn ref_summary(r: u32) -> u8 {
+    ((r >> REF_SUMMARY_SHIFT) & 0xff) as u8
+}
+
+/// Replace the index of a stored child, keeping its summary.
+pub fn with_ref_index(r: u32, index: u32) -> u32 {
+    debug_assert!(index < REF_INDEX_MASK);
+    (r & !REF_INDEX_MASK) | (index + 1)
+}
+
+/// 8-bit summary of a 512-bit mask (bit `x + 8y + 64z`): bit
+/// `hx + 2hy + 4hz` set when the 4x4x4 block `(hx, hy, hz)` is not empty.
+pub fn mask_summary(mask: &[u32]) -> u8 {
+    let mut s = 0u8;
+    for h in 0..8u32 {
+        let (hx, hy, hz) = (h & 1, h >> 1 & 1, h >> 2);
+        let m = 0x0F0F_0F0Fu32 << (4 * hx);
+        let w = (hz * 8 + hy) as usize;
+        if (mask[w] | mask[w + 2] | mask[w + 4] | mask[w + 6]) & m != 0 {
+            s |= 1 << h;
+        }
+    }
+    s
+}
 
 pub const CLIP_NOT_LOADED: u32 = 0;
 pub const CLIP_EMPTY: u32 = 1;

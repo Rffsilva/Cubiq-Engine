@@ -685,7 +685,7 @@ fn write_payload(pools: &Pools, a: &Allocation, p: &ChunkPayload, sink: &mut dyn
     for s in 0..ns {
         for r in &mut sectors[s * SECTOR_WORDS + 16..(s + 1) * SECTOR_WORDS] {
             if *r != REF_EMPTY && !is_solid_ref(*r) {
-                *r = pools.brick.global(&a.brick, (*r - 1) as usize) + 1;
+                *r = with_ref_index(*r, pools.brick.global(&a.brick, ref_index(*r) as usize));
             }
         }
     }
@@ -703,7 +703,7 @@ fn write_payload(pools: &Pools, a: &Allocation, p: &ChunkPayload, sink: &mut dyn
     let mut chunk = p.chunk.clone();
     for r in &mut chunk[2..] {
         if *r != REF_EMPTY && !is_solid_ref(*r) {
-            *r = pools.sector.global(&a.sector, (*r - 1) as usize) + 1;
+            *r = with_ref_index(*r, pools.sector.global(&a.sector, ref_index(*r) as usize));
         }
     }
     sink.write(PoolId::Chunk, a.chunk[0] as u64 * CHUNK_WORDS as u64, &chunk);
