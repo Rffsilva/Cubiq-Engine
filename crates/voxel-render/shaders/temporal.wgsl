@@ -11,17 +11,6 @@
 
 const MAX_AGE: f32 = 24.0;
 
-fn project_prev(rel: vec3<f32>) -> vec3<f32> {
-    // Returns (uv, valid).
-    let z = dot(rel, frame.prev_forward);
-    if (z <= 1e-4) {
-        return vec3<f32>(0.0, 0.0, 0.0);
-    }
-    let sx = dot(rel, frame.prev_right) / (z * dot(frame.prev_right, frame.prev_right));
-    let sy = dot(rel, frame.prev_up) / (z * dot(frame.prev_up, frame.prev_up));
-    return vec3<f32>(sx * 0.5 + 0.5, 0.5 - sy * 0.5, 1.0);
-}
-
 // The 3x3 neighbourhoods of a workgroup's 8x8 output pixels cover at most
 // TILE_N x TILE_N internal pixels (upscaling): colour and depth are loaded
 // into workgroup memory once instead of 18 texture reads per output pixel.

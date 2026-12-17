@@ -110,6 +110,9 @@ struct PrevCam {
     up: Vec3,
     size: (u32, u32),
     output: (u32, u32),
+    /// Level 0's box (min chunk, size in chunks): depth reuse compares
+    /// level 0 between frames and needs it unchanged.
+    box0: Option<([i32; 3], i32)>,
 }
 
 const PICK_IDLE: u8 = 0;
@@ -133,6 +136,11 @@ pub struct Renderer {
     in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     pub render_size: (u32, u32),
     pub last_parity: usize,
+    /// Which reach image the last frame wrote (the next one reads it). Kept
+    /// apart from the frame parity, which tests rewind.
+    reach_slot: usize,
+    /// Whether the last frame's primary rays could reuse depth (stats).
+    pub reuse_active: bool,
     prev: Option<PrevCam>,
     pick_buf: wgpu::Buffer,
     pick_state: Arc<AtomicU8>,
@@ -220,6 +228,8 @@ impl Renderer {
             in_flight: std::collections::VecDeque::new(),
             render_size: scaled(output, start),
             last_parity: 0,
+            reach_slot: 0,
+            reuse_active: false,
             prev: None,
             pick_buf,
             pick_state: Arc::new(AtomicU8::new(PICK_IDLE)),
@@ -324,6 +334,18 @@ impl Renderer {
         for (dst, l) in levels.iter_mut().zip(&input.levels) {
             *dst = *l;
         }
+        // Depth reuse needs last frame's reach image to belong to the frame
+        // `prev` describes (true whenever `prev` is set: every frame writes
+        // one), an unchanged level 0 box and a change list.
+        let box0 = input.levels.first().map(|l| (l.box_min, l.box_chunks));
+        let reuse =
+            input.toggles.reuse && history_valid && input.changed.is_some() && box0.is_some() && prev.is_some_and(|p| p.box0 == box0);
+        self.reuse_active = reuse;
+        if reuse {
+            let mask = crate::reuse_mask::build_tile_mask(input.changed.as_deref(), forward, right, up, size.0, size.1);
+            self.passes.write_change_mask(&self.ctx.queue, size, &mask);
+        }
+        let reach_write = 1 - self.reach_slot;
         let jitter = if input.toggles.jitter {
             halton_jitter(self.frame_index)
         } else {
@@ -343,7 +365,11 @@ impl Renderer {
             cone0: 0.0,
             table: self.world.table as i32,
             max_steps: input.max_steps,
-            flags: input.toggles.flags(),
+            flags: if reuse {
+                input.toggles.flags()
+            } else {
+                input.toggles.flags() & !FLAG_REUSE
+            },
             debug_view: input.debug_view,
             prev_forward: prev.map(|p| p.forward).unwrap_or(forward).into(),
             out_width: output.0,
@@ -384,7 +410,7 @@ impl Renderer {
             p.beam(&mut enc, size, self.timers.compute_writes(t));
         }
         let t = self.timers.pass("primary");
-        p.primary(&mut enc, parity, size, self.timers.compute_writes(t));
+        p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
         let t = self.timers.pass("shadow");
         p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
         let t = self.timers.pass("shade");
@@ -457,7 +483,9 @@ impl Renderer {
             up: cu,
             size,
             output,
+            box0,
         });
+        self.reach_slot = reach_write;
         self.frame_index = self.frame_index.wrapping_add(1);
     }
 

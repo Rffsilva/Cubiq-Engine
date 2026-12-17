@@ -122,12 +122,40 @@ pub struct Images {
     pub shadow: Image,
     pub colour: Image,
     pub history: [Image; 2],
+    /// Per 8x8 pixel tile: the stretch its primary rays walked and found
+    /// clear (x = smallest reach, y = largest start). Written by one frame,
+    /// read by the next (depth reuse).
+    pub reach: [Image; 2],
+    /// Per 8x8 pixel tile: non-zero where the world may have changed since
+    /// the last frame (R8Uint, written from the CPU).
+    pub change_mask: Image,
 }
+
+/// Edge of the tiles of `Images::reach` and `Images::change_mask`, pixels
+/// (one primary workgroup).
+pub const REUSE_TILE: u32 = 8;
 
 impl Images {
     fn new(device: &wgpu::Device, alloc: (u32, u32), output: (u32, u32)) -> Self {
         use wgpu::TextureFormat as F;
         let tiles = (alloc.0.div_ceil(beam_tile()), alloc.1.div_ceil(beam_tile()));
+        let reuse_tiles = (alloc.0.div_ceil(REUSE_TILE), alloc.1.div_ceil(REUSE_TILE));
+        let mask_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("change mask"),
+            size: wgpu::Extent3d {
+                width: reuse_tiles.0.max(1),
+                height: reuse_tiles.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: F::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let mask_view = mask_texture.create_view(&Default::default());
         Self {
             alloc,
             output,
@@ -144,6 +172,15 @@ impl Images {
                 Image::new(device, "history a", output, F::Rgba16Float),
                 Image::new(device, "history b", output, F::Rgba16Float),
             ],
+            reach: [
+                Image::new(device, "reach a", reuse_tiles, F::Rg32Float),
+                Image::new(device, "reach b", reuse_tiles, F::Rg32Float),
+            ],
+            change_mask: Image {
+                texture: mask_texture,
+                view: mask_view,
+                size: reuse_tiles,
+            },
         }
     }
 }
@@ -257,6 +294,9 @@ impl WorldPasses {
                 Slot::StoreTex(F::R32Uint),
                 Slot::StoreTex(F::R32Uint),
                 Slot::Tex(float),
+                Slot::StoreTex(F::Rg32Float),
+                Slot::Tex(float),
+                Slot::Tex(T::Uint),
             ],
         );
         let shadow = mk(
@@ -317,13 +357,23 @@ impl WorldPasses {
         let d = &ctx.device;
         let im = &self.images;
         self.beam.binds = vec![bind(d, "beam", &self.beam.layout1, &[V(&im.beam.view)])];
-        self.primary.binds = (0..2)
+        // Index: depth parity + 2 * the reach image written.
+        self.primary.binds = (0..4)
             .map(|i| {
+                let (parity, reach) = (i % 2, i / 2);
                 bind(
                     d,
                     "primary",
                     &self.primary.layout1,
-                    &[V(&im.depth[i].view), V(&im.id.view), V(&im.steps.view), V(&im.beam.view)],
+                    &[
+                        V(&im.depth[parity].view),
+                        V(&im.id.view),
+                        V(&im.steps.view),
+                        V(&im.beam.view),
+                        V(&im.reach[reach].view),
+                        V(&im.reach[1 - reach].view),
+                        V(&im.change_mask.view),
+                    ],
                 )
             })
             .collect();
@@ -396,14 +446,52 @@ impl WorldPasses {
         self.run(enc, &self.beam, 0, (tiles.0.div_ceil(8), tiles.1.div_ceil(8)), "beam", tw);
     }
 
+    /// `reach`: which of `Images::reach` this frame writes; it reads the
+    /// other one.
     pub fn primary(
         &self,
         enc: &mut wgpu::CommandEncoder,
         parity: usize,
+        reach: usize,
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        self.run(enc, &self.primary, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "primary", tw);
+        self.run(
+            enc,
+            &self.primary,
+            parity + 2 * reach,
+            (size.0.div_ceil(8), size.1.div_ceil(8)),
+            "primary",
+            tw,
+        );
+    }
+
+    /// Upload the change mask for a frame of `size` pixels: one byte per
+    /// 8x8 tile, row-major (`reuse_mask::build_tile_mask`).
+    pub fn write_change_mask(&self, queue: &wgpu::Queue, size: (u32, u32), mask: &[u8]) {
+        let tiles = (size.0.div_ceil(REUSE_TILE), size.1.div_ceil(REUSE_TILE));
+        assert_eq!(mask.len(), (tiles.0 * tiles.1) as usize, "change mask size");
+        let m = &self.images.change_mask;
+        assert!(tiles.0 <= m.size.0 && tiles.1 <= m.size.1);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &m.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            mask,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(tiles.0),
+                rows_per_image: Some(tiles.1),
+            },
+            wgpu::Extent3d {
+                width: tiles.0,
+                height: tiles.1,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     pub fn shadow(

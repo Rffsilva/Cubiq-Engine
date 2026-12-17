@@ -85,6 +85,14 @@ const OPT_PAIR_SKIP: bool = true;
 const OPT_TEMPORAL_TILE: bool = false;
 // Temporal clamp over the 5-pixel cross instead of the full 3x3.
 const OPT_TEMPORAL_CROSS: bool = false;
+// Depth reuse (primary.wgsl): only where a level 0 voxel covers at least
+// this many pixels in both frames, so that no voxel fits between the
+// previous frame's pixel rays. 1.5 is the proven bound (sqrt(2) plus slack);
+// below it small voxels can be skipped.
+const REUSE_VOXEL_PX: f32 = 1.5;
+// Every tile traces in full once per this many frames (staggered), which
+// bounds how long any error can be carried from frame to frame. 0 = never.
+const REUSE_REFRESH: u32 = 16u;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
 const BEAM_TILE: u32 = 8u;
 
@@ -118,10 +126,14 @@ struct Hit {
     voxel: vec3<i32>,
     steps: u32,
     fallback: bool,
+    // Distance at which the ray first met a chunk that is not loaded
+    // (MISS_T if none); set by trace(). Beyond it the ray walked a coarser
+    // level than it would have with the chunk present.
+    unknown_t: f32,
 }
 
 fn miss_hit(t: f32, steps: u32, fallback: bool) -> Hit {
-    return Hit(false, t, frame.num_levels, 7u, 0u, vec3<i32>(0), steps, fallback);
+    return Hit(false, t, frame.num_levels, 7u, 0u, vec3<i32>(0), steps, fallback, MISS_T);
 }
 
 fn cell512(c: vec3<i32>) -> u32 {
@@ -238,7 +250,7 @@ fn walk_exit(kind: u32, t: f32) -> WalkResult {
 }
 
 fn walk_beam(t: f32, vs: f32, level: u32, steps: u32) -> WalkResult {
-    return WalkResult(WALK_HIT, t * vs, Hit(true, t * vs, level, 7u, 0u, vec3<i32>(0), steps, false));
+    return WalkResult(WALK_HIT, t * vs, Hit(true, t * vs, level, 7u, 0u, vec3<i32>(0), steps, false, MISS_T));
 }
 
 // Is the 2x2x2 group of sectors (h in {0, 1}^3) of a chunk's 64-bit mask
@@ -442,7 +454,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 face += 1u;
             }
             let th = max(t - 1e-4, 0.0) * vs;
-            return WalkResult(WALK_HIT, th, Hit(true, th, level, face, mat, ip, *steps, false));
+            return WalkResult(WALK_HIT, th, Hit(true, th, level, face, mat, ip, *steps, false, MISS_T));
         }
         // Leave the empty cell.
         let lo = ip & vec3<i32>(~(size - 1));
@@ -486,6 +498,7 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
         level += 1u;
     }
     var fallback = false;
+    var unknown_t = MISS_T;
     loop {
         if (level >= n) {
             break;
@@ -496,21 +509,37 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
         if (w.kind == WALK_HIT) {
             var h = w.hit;
             h.fallback = fallback;
+            h.unknown_t = unknown_t;
             return h;
         }
         t = w.t;
         if (w.kind == WALK_NOT_LOADED) {
             fallback = true;
+            unknown_t = min(unknown_t, t);
         }
         if (t >= t_max || steps >= p.max_steps) {
             break;
         }
         level += 1u;
     }
-    return miss_hit(t, steps, fallback);
+    var h = miss_hit(t, steps, fallback);
+    h.unknown_t = unknown_t;
+    return h;
 }
 
 // Shared camera helpers.
+
+// Where a point (relative to the previous camera, metres) fell in the
+// previous frame: (uv, valid).
+fn project_prev(rel: vec3<f32>) -> vec3<f32> {
+    let z = dot(rel, frame.prev_forward);
+    if (z <= 1e-4) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let sx = dot(rel, frame.prev_right) / (z * dot(frame.prev_right, frame.prev_right));
+    let sy = dot(rel, frame.prev_up) / (z * dot(frame.prev_up, frame.prev_up));
+    return vec3<f32>(sx * 0.5 + 0.5, 0.5 - sy * 0.5, 1.0);
+}
 
 // Unit ray direction through internal pixel coordinate `px` (pixel centre =
 // integer + 0.5, already jittered) of a `size` image.
