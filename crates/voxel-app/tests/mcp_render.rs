@@ -129,6 +129,20 @@ fn render_tools_see_edits() {
     assert!(img);
     assert_eq!(v["cameras"].as_array().unwrap().len(), 4);
 
+    // A prefab copied from the tower, previewed and stamped back in view.
+    c.ok("prefab_from_region", json!({"name": "tower", "min": [-3, 0, -3], "max": [3, 7, 3]}));
+    let (pv, img) = c.ok("prefab_preview", json!({"name": "tower", "tile_width": 128, "tile_height": 96}));
+    assert!(img && pv["cameras"].as_array().unwrap().len() == 4, "{pv}");
+    c.ok(
+        "edit",
+        json!({"ops": [{"op": "stamp", "prefab": "tower", "at": [8, 0, -4], "rotation": 90}]}),
+    );
+    let (p, _) = c.ok(
+        "pixel_pick",
+        json!({"camera": {"position": [8, 3, 6], "look_at": [8, 3, -4]}, "width": 64, "height": 64, "pixels": [[32, 32]]}),
+    );
+    assert_eq!(p["picks"][0]["hit"]["material_name"], "rock", "the stamp must be there: {p}");
+
     let (perf, _) = c.ok(
         "perf_probe",
         json!({"camera": cam, "width": 256, "height": 160, "frames": 10, "baseline": "front"}),
