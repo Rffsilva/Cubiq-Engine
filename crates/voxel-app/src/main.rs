@@ -130,6 +130,10 @@ enum Command {
         /// at output size; 2 matches an M1 Air's 2560x1600 panel).
         #[arg(long, default_value_t = 2.0)]
         upscale: f32,
+        /// Camera speed in m/s along the view (with a slow yaw), so reuse
+        /// of the previous frame is measured with real motion. 0 = static.
+        #[arg(long = "move", default_value_t = 6.0)]
+        move_speed: f32,
     },
 }
 
@@ -215,9 +219,10 @@ fn main() {
             frames,
             views,
             upscale,
+            move_speed,
         } => {
             let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
-            headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale)
+            headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale, move_speed)
         }
     };
     std::process::exit(code);

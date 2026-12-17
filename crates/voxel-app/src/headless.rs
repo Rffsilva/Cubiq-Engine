@@ -6,7 +6,7 @@ use std::time::Instant;
 use glam::{DVec3, Vec3};
 use voxel_gen::Scene;
 use voxel_render::calibration::{CalibResult, CalibUniform, CalibrationPass, read_buffer_u32};
-use voxel_render::renderer::{pixel_dir, pixel_noise, scaled_basis};
+use voxel_render::renderer::{camera_basis, pixel_dir, pixel_noise, scaled_basis};
 use voxel_render::volume::CalibVolume;
 use voxel_render::{GpuContext, Toggles};
 use voxel_stream::CpuSink;
@@ -79,6 +79,113 @@ fn settle_mirrored(eng: &mut Engine, mirror: &mut CpuSink, max_s: f64) -> bool {
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
+}
+
+/// Move the camera `fwd` metres along the view and `side` metres to the
+/// right, and turn it by `dyaw` radians.
+fn advance_camera(eng: &mut Engine, fwd: f32, side: f32, dyaw: f32) {
+    let (f, r, _) = camera_basis(eng.camera.yaw, eng.camera.pitch);
+    let p = eng.camera.pos.to_metres() + (f * fwd + r * side).as_dvec3();
+    eng.camera.pos = voxel_core::WorldPos::from_metres(p);
+    eng.camera.yaw += dyaw;
+}
+
+/// Moving-camera checks with `toggles.reuse` on: every frame streams
+/// (mirrored into the CPU world), then the last frame's primary hits are
+/// compared with the CPU tracer, with reuse on and again off at the same pose.
+/// Reuse may legitimately miss sub-pixel features, so the moving checks
+/// accept 99% agreement where the static ones need 99.5%.
+fn moving_check(
+    eng: &mut Engine,
+    mirror: &mut CpuSink,
+    view: &wgpu::TextureView,
+    size: (u32, u32),
+    exact: Toggles,
+    label: &str,
+) -> bool {
+    const MOVING_MIN: f64 = 0.99;
+    const STATIC_MIN: f64 = 0.995;
+    let mut ok = true;
+    let on = Toggles { reuse: true, ..exact };
+    let off = Toggles { reuse: false, ..exact };
+    // One streamed, rendered frame; returns the frame index it used.
+    let step = |eng: &mut Engine, mirror: &mut CpuSink, toggles: Toggles| -> u32 {
+        eng.toggles = toggles;
+        eng.update_with(1.0 / 60.0, Some(mirror));
+        let frame = eng.renderer.frame_index;
+        let input = eng.frame_input(1.0 / 60.0, false);
+        eng.renderer.render(view, size, &input);
+        eng.renderer.wait();
+        frame
+    };
+    let report = |eng: &mut Engine, mirror: &CpuSink, name: &str, frame: u32, toggles: Toggles, min: f64| -> bool {
+        let c = compare_with_cpu(eng, mirror, size, frame, toggles);
+        let rate = c.agree as f64 / c.total as f64;
+        println!(
+            "moving [{label}] {name}: {:.2}% of {} pixels agree ({} hits, need {:.1}%)",
+            rate * 100.0,
+            c.total,
+            c.hits,
+            min * 100.0
+        );
+        for w in &c.worst {
+            println!("  {w}");
+        }
+        rate >= min && c.hits > c.total / 8
+    };
+    // Same pose, reuse on then off. Rewinding the frame index keeps the
+    // pixel noise identical for the CPU comparison.
+    let both = |eng: &mut Engine, mirror: &CpuSink, name: &str, frame: u32| -> bool {
+        let a = report(eng, mirror, &format!("{name}, reuse on"), frame, on, MOVING_MIN);
+        eng.renderer.frame_index = frame;
+        eng.toggles = off;
+        eng.reset_history = true;
+        let input = eng.frame_input(1.0 / 60.0, false);
+        eng.renderer.render(view, size, &input);
+        eng.renderer.wait();
+        let b = report(eng, mirror, &format!("{name}, reuse off"), frame, off, STATIC_MIN);
+        a && b
+    };
+
+    // Walking: ~12 m/s forward with a little strafe, 0.75 degree yaw a frame.
+    eng.reset_history = true;
+    step(eng, mirror, on);
+    let mut frame = 0;
+    for i in 0..8 {
+        advance_camera(eng, 0.2, if i % 2 == 0 { 0.1 } else { -0.1 }, 0.75f32.to_radians());
+        frame = step(eng, mirror, on);
+    }
+    ok &= both(eng, mirror, "8 frames walking", frame);
+
+    // An edit right before a frame, then keep walking while the rebuilt
+    // chunks stream in.
+    {
+        let (f, _, _) = camera_basis(eng.camera.yaw, eng.camera.pitch);
+        let centre = (size.1 / 2 * size.0 + size.0 / 2) as usize;
+        let d = eng.renderer.read_depth()[centre];
+        let point = eng.camera.pos.to_metres() + (f * d.min(30.0)).as_dvec3();
+        eng.apply_edit(EditMode::Carve, point, -f, None);
+        for i in 0..60 {
+            advance_camera(eng, 0.1, 0.0, 0.5f32.to_radians());
+            frame = step(eng, mirror, on);
+            if i >= 3 && eng.streamer.idle() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        ok &= both(eng, mirror, "edit + streaming", frame);
+    }
+
+    // Jump of 30 m with whatever streamed so far, then walk on.
+    advance_camera(eng, 30.0, 0.0, 0.0);
+    frame = step(eng, mirror, on);
+    ok &= both(eng, mirror, "30 m jump", frame);
+    for _ in 0..8 {
+        advance_camera(eng, 0.2, 0.0, 0.75f32.to_radians());
+        frame = step(eng, mirror, on);
+    }
+    ok &= both(eng, mirror, "walking after the jump", frame);
+    ok
 }
 
 struct Compare {
@@ -249,6 +356,19 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
             println!("  {w}");
         }
         ok &= rate >= 0.995 && c.hits > c.total / 4;
+    }
+
+    // 2b. Moving camera with reuse (last frame's depth) on.
+    {
+        let saved = (eng.camera.pos, eng.camera.yaw, eng.camera.pitch);
+        eng.camera.pitch = -0.05;
+        ok &= moving_check(&mut eng, &mut mirror, &view, size, exact, "terrain");
+        let settled = settle_mirrored(&mut eng, &mut mirror, 240.0);
+        ok &= settled;
+        eng.camera.pos = saved.0;
+        eng.camera.yaw = saved.1;
+        eng.camera.pitch = saved.2;
+        ok &= settle_mirrored(&mut eng, &mut mirror, 240.0);
     }
 
     // 3. Beam prepass must not change what rays hit.
@@ -542,12 +662,13 @@ type Variant = (&'static str, fn(&mut Toggles), u32);
 /// Last field: SIMD efficiency (mean steps / per-8x4-group max steps).
 type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64, f64);
 
-const PROFILE_VARIANTS: [Variant; 7] = [
+const PROFILE_VARIANTS: [Variant; 8] = [
     ("default", |_| {}, 0),
     ("no-ao", |t| t.ao = false, 0),
     ("no-beam", |t| t.beam = false, 0),
     ("no-shadows", |t| t.shadows = false, 0),
     ("no-crossfade", |t| t.crossfade = false, 0),
+    ("no-reuse", |t| t.reuse = false, 0),
     // Fixed per-pixel cost: setup, level loop, stores (rays stop at once).
     ("steps-1", |t| t.shadows = false, 1),
     ("steps-16", |t| t.shadows = false, 16),
@@ -556,7 +677,7 @@ const PROFILE_VARIANTS: [Variant; 7] = [
 /// Headless GPU profile: per scene, several fixed views, every variant;
 /// prints the median per-pass GPU time and primary steps per pixel. Quick
 /// (no window, no vsync), so it can run while the machine is otherwise idle.
-pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32, views: u32, upscale: f32) -> i32 {
+pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32, views: u32, upscale: f32, move_speed: f32) -> i32 {
     let ctx = match context() {
         Ok(c) => c,
         Err(e) => {
@@ -565,8 +686,14 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
         }
     };
     let adapter = ctx.summary();
+    let move_speed = move_speed.max(0.0);
+    let mode = if move_speed > 0.0 {
+        format!("camera moving {move_speed} m/s forward, yaw 6 deg/s")
+    } else {
+        "static camera".to_string()
+    };
     println!(
-        "profile on {} ({}), preset {:?}, internal {}x{} upscaled x{upscale}, {} views x {} frames",
+        "profile on {} ({}), preset {:?}, internal {}x{} upscaled x{upscale}, {} views x {} frames, {mode}",
         adapter.name, adapter.backend, common.preset, size.0, size.1, views, frames
     );
     let upscale = upscale.max(1.0);
@@ -604,6 +731,11 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
                 eng.toggles = toggles;
                 eng.reset_history = true;
                 for f in 0..frames.max(4) {
+                    if move_speed > 0.0 && f > 0 {
+                        // Same path for every variant; streaming keeps up as in play.
+                        advance_camera(&mut eng, move_speed / 60.0, 0.0, 6.0f32.to_radians() / 60.0);
+                        eng.update(1.0 / 60.0);
+                    }
                     let input = eng.frame_input(f as f32 / 60.0, false);
                     eng.renderer.render(&view, size, &input);
                     if eng.renderer.wait() && f >= 2 {
