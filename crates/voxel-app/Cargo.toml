@@ -29,6 +29,8 @@ voxel-mcp.workspace = true
 voxel-api.workspace = true
 crossbeam-channel.workspace = true
 tokio.workspace = true
+voxel-egui.workspace = true
+tokio-util = "0.7"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

@@ -1,0 +1,511 @@
+//! The editor's panels and the viewport (the central area, where the
+//! world shows through).
+
+use glam::{DVec3, Vec3};
+use voxel_api::query::{Sampler, raycast};
+use voxel_core::coords::voxel_size;
+use voxel_egui::egui::{self, Color32, Key, Stroke};
+
+use super::tools::{BrushMode, SelectionOp, Tool, brush_center};
+use super::view::{ViewCam, box_edges, sphere_rings};
+use super::{Action, EditorState};
+use crate::camera::MoveInput;
+use crate::engine::Engine;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BottomTab {
+    Profiler,
+    History,
+    Log,
+}
+
+/// Furthest the mouse reaches into the world, metres.
+const PICK_RANGE: f64 = 600.0;
+
+fn srgb(c: f32) -> u8 {
+    let s = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn material_color(id: u16) -> Color32 {
+    let m = voxel_core::materials::table()[id as usize];
+    Color32::from_rgb(srgb(m.albedo[0]), srgb(m.albedo[1]), srgb(m.albedo[2]))
+}
+
+pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
+    shortcuts(ui.ctx(), eng, st);
+    menu_bar(ui, eng, st);
+    if st.show_left {
+        egui::Panel::left("tools")
+            .resizable(true)
+            .default_size(230.0)
+            .show(ui, |ui| tools_panel(ui, st));
+    }
+    if st.show_right {
+        egui::Panel::right("inspector")
+            .resizable(true)
+            .default_size(280.0)
+            .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| inspector(ui, eng, st)));
+    }
+    if st.show_bottom {
+        egui::Panel::bottom("bottom")
+            .resizable(true)
+            .default_size(230.0)
+            .show(ui, |ui| bottom_panel(ui, eng, st));
+    }
+    egui::CentralPanel::no_frame().show(ui, |ui| viewport(ui, eng, st, sampler, size, dt));
+}
+
+fn shortcuts(ctx: &egui::Context, eng: &mut Engine, st: &mut EditorState) {
+    if ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    ctx.input(|i| {
+        let cmd = i.modifiers.command;
+        if cmd && i.key_pressed(Key::Z) {
+            st.actions.push(if i.modifiers.shift { Action::Redo } else { Action::Undo });
+        }
+        if cmd && i.key_pressed(Key::Y) {
+            st.actions.push(Action::Redo);
+        }
+        if cmd {
+            return;
+        }
+        if i.key_pressed(Key::B) {
+            st.tools.tool = Tool::Brush;
+        }
+        if i.key_pressed(Key::V) {
+            st.tools.tool = Tool::Select;
+        }
+        if i.key_pressed(Key::Escape) {
+            st.tools.selection = None;
+            st.tools.corner = None;
+        }
+        if i.key_pressed(Key::OpenBracket) {
+            st.tools.brush_radius = (st.tools.brush_radius / 1.25).max(0.1);
+        }
+        if i.key_pressed(Key::CloseBracket) {
+            st.tools.brush_radius = (st.tools.brush_radius * 1.25).min(16.0);
+        }
+        if (i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
+            && let Some((op, label)) = st.tools.selection_op(SelectionOp::Carve)
+        {
+            st.actions.push(Action::Edit(vec![op], label));
+        }
+        for (k, speed) in [(Key::Num1, 6.0), (Key::Num2, 20.0), (Key::Num3, 60.0), (Key::Num4, 250.0)] {
+            if i.key_pressed(k) {
+                eng.camera.speed = speed;
+            }
+        }
+        if i.key_pressed(Key::F1) {
+            let all = st.show_left && st.show_right && st.show_bottom;
+            st.show_left = !all;
+            st.show_right = !all;
+            st.show_bottom = !all;
+        }
+    });
+}
+
+fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
+    egui::Panel::top("menu").show(ui, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("Edit", |ui| {
+                if ui.button("Undo   (Cmd/Ctrl+Z)").clicked() {
+                    st.actions.push(Action::Undo);
+                }
+                if ui.button("Redo   (Cmd/Ctrl+Shift+Z)").clicked() {
+                    st.actions.push(Action::Redo);
+                }
+                ui.separator();
+                if ui.button("Clear selection   (Esc)").clicked() {
+                    st.tools.selection = None;
+                }
+            });
+            ui.menu_button("View", |ui| {
+                ui.checkbox(&mut st.show_left, "Tools panel");
+                ui.checkbox(&mut st.show_right, "Inspector");
+                ui.checkbox(&mut st.show_bottom, "Profiler, history and log");
+                ui.separator();
+                for (i, name) in crate::engine::DEBUG_VIEWS.iter().enumerate() {
+                    ui.radio_value(&mut eng.debug_view, i as u32, *name);
+                }
+            });
+            ui.menu_button("Camera", |ui| {
+                if ui.button("Go to spawn point").clicked() {
+                    st.actions
+                        .push(Action::Teleport(DVec3::from_array(st.world.spawn_point) + DVec3::Y * 4.0));
+                }
+                for (label, s) in [
+                    ("Walk 6 m/s (1)", 6.0),
+                    ("Ride 20 m/s (2)", 20.0),
+                    ("Fly 60 m/s (3)", 60.0),
+                    ("Fast 250 m/s (4)", 250.0),
+                ] {
+                    ui.radio_value(&mut eng.camera.speed, s, label);
+                }
+            });
+            ui.separator();
+            ui.add_enabled(false, egui::Button::new("Play"))
+                .on_disabled_hover_text("Play mode arrives with entities and the game loop (Phase D).");
+            ui.separator();
+            ui.label(format!("{} / {}", st.project.name, st.world.name));
+            if !st.project.writable {
+                ui.colored_label(Color32::from_rgb(255, 150, 80), "read-only");
+            }
+            if let Some(url) = &st.mcp_url {
+                ui.separator();
+                ui.label("MCP").on_hover_text(format!("AI agents connect at {url}"));
+                ui.monospace(url);
+            }
+        });
+    });
+}
+
+fn material_picker(ui: &mut egui::Ui, id_salt: &str, value: &mut u16) {
+    let list = voxel_api::materials::list();
+    let name = list
+        .iter()
+        .find(|m| m.id == *value)
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| value.to_string());
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        ui.painter().rect_filled(r, 2.0, material_color(*value));
+        egui::ComboBox::from_id_salt(id_salt).selected_text(name).show_ui(ui, |ui| {
+            for m in &list {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 2.0, material_color(m.id));
+                    ui.selectable_value(value, m.id, &m.name).on_hover_text(&m.description);
+                });
+            }
+        });
+    });
+}
+
+fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
+    let mut action = None;
+    let t = &mut st.tools;
+    ui.heading("Tools");
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut t.tool, Tool::Brush, "Brush (B)");
+        ui.selectable_value(&mut t.tool, Tool::Select, "Select box (V)");
+    });
+    ui.separator();
+    ui.label("Material");
+    material_picker(ui, "material", &mut t.material);
+    ui.add_space(4.0);
+    // Palette of swatches for quick picking.
+    ui.horizontal_wrapped(|ui| {
+        for m in voxel_api::materials::list() {
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            ui.painter().rect_filled(r, 3.0, material_color(m.id));
+            if t.material == m.id {
+                ui.painter()
+                    .rect_stroke(r, 3.0, Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Outside);
+            }
+            if resp.on_hover_text(&m.name).clicked() {
+                t.material = m.id;
+            }
+        }
+    });
+    ui.separator();
+    match t.tool {
+        Tool::Brush => {
+            ui.label("Brush");
+            ui.horizontal(|ui| {
+                for m in BrushMode::ALL {
+                    ui.selectable_value(&mut t.brush_mode, m, m.label());
+                }
+            });
+            ui.add(
+                egui::Slider::new(&mut t.brush_radius, 0.1..=16.0)
+                    .logarithmic(true)
+                    .text("radius m  [ ]"),
+            );
+            ui.weak("Left click: apply. Each click is one undo step.");
+        }
+        Tool::Select => {
+            ui.label("Select box");
+            ui.weak("Click two corners. Esc clears. Delete carves the box.");
+            if let Some((lo, hi)) = t.selection {
+                let d = hi - lo;
+                ui.monospace(format!("{:.2} x {:.2} x {:.2} m", d.x, d.y, d.z));
+                ui.horizontal_wrapped(|ui| {
+                    for (k, label) in [
+                        (SelectionOp::Fill, "Fill"),
+                        (SelectionOp::Carve, "Carve"),
+                        (SelectionOp::Paint, "Paint"),
+                        (SelectionOp::Replace, "Replace"),
+                    ] {
+                        if ui.button(label).clicked()
+                            && let Some((op, l)) = t.selection_op(k)
+                        {
+                            action = Some(Action::Edit(vec![op], l));
+                        }
+                    }
+                });
+                ui.label("Replace this material:");
+                material_picker(ui, "replace_from", &mut t.replace_from);
+            }
+        }
+    }
+    if let Some(a) = action {
+        st.actions.push(a);
+    }
+    ui.separator();
+    ui.weak("Right drag: look.  WASD, E/Space up, Q/Ctrl down, Shift fast.  1-4: speed.  F1: hide panels.");
+}
+
+fn inspector(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
+    ui.heading("Inspector");
+    egui::CollapsingHeader::new("Under the mouse")
+        .default_open(true)
+        .show(ui, |ui| match &st.tools.hover {
+            Some(h) => {
+                ui.monospace(format!("{:.2}, {:.2}, {:.2} m", h.point[0], h.point[1], h.point[2]));
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 2.0, material_color(h.material));
+                    ui.label(format!("{} ({})", h.material_name, h.material));
+                });
+                ui.monospace(format!("{:.1} m away", h.distance));
+            }
+            None => {
+                ui.weak("sky, or beyond reach");
+            }
+        });
+    egui::CollapsingHeader::new("Camera").default_open(true).show(ui, |ui| {
+        let p = eng.camera.pos.to_metres();
+        ui.monospace(format!("{:.1}, {:.1}, {:.1} m", p.x, p.y, p.z));
+        ui.monospace(format!(
+            "yaw {:.0}°  pitch {:.0}°",
+            eng.camera.yaw.to_degrees().rem_euclid(360.0),
+            eng.camera.pitch.to_degrees()
+        ));
+        ui.add(egui::Slider::new(&mut eng.camera.speed, 1.0..=500.0).logarithmic(true).text("m/s"));
+        let mut fov = eng.camera.hfov.to_degrees();
+        if ui.add(egui::Slider::new(&mut fov, 40.0..=120.0).text("fov °")).changed() {
+            eng.camera.hfov = fov.to_radians();
+        }
+        let mut sun_angle = eng.sun.z.atan2(eng.sun.x).to_degrees();
+        if ui.add(egui::Slider::new(&mut sun_angle, -180.0..=180.0).text("sun °")).changed() {
+            let a = sun_angle.to_radians();
+            let flat = (eng.sun.x * eng.sun.x + eng.sun.z * eng.sun.z).sqrt();
+            eng.sun = Vec3::new(a.cos() * flat, eng.sun.y, a.sin() * flat).normalize();
+        }
+    });
+    egui::CollapsingHeader::new("World").default_open(true).show(ui, |ui| {
+        let w = &st.world;
+        ui.label(format!("{}  (generator {}, seed {})", w.name, w.generator, w.seed));
+        ui.label(format!("{} edit ops active, {} journal entries", w.active_ops, w.journal_entries));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut st.checkpoint_name)
+                    .hint_text("checkpoint name")
+                    .desired_width(140.0),
+            );
+            if ui
+                .add_enabled(!st.checkpoint_name.trim().is_empty(), egui::Button::new("Save checkpoint"))
+                .clicked()
+            {
+                st.actions.push(Action::Checkpoint(st.checkpoint_name.trim().to_string()));
+                st.checkpoint_name.clear();
+            }
+        });
+        if !w.checkpoints.is_empty() {
+            ui.label(format!(
+                "checkpoints: {}",
+                w.checkpoints.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        ui.weak("Every change is saved to the journal as it happens.");
+    });
+}
+
+fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Profiler, "Profiler");
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::History, "History");
+        let errors = st.log.iter().filter(|l| l.error).count();
+        let log_label = if errors > 0 {
+            format!("Log ({errors} errors)")
+        } else {
+            "Log".into()
+        };
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Log, log_label);
+    });
+    ui.separator();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| match st.bottom_tab {
+            BottomTab::Profiler => st.profiler.ui(ui, eng),
+            BottomTab::History => history(ui, st),
+            BottomTab::Log => {
+                for l in st.log.iter().rev() {
+                    let text = format!("{:8.1}s  {}", l.at, l.text);
+                    if l.error {
+                        ui.colored_label(Color32::from_rgb(255, 120, 100), text);
+                    } else {
+                        ui.monospace(text);
+                    }
+                }
+            }
+        });
+}
+
+fn history(ui: &mut egui::Ui, st: &mut EditorState) {
+    ui.horizontal(|ui| {
+        if ui.button("Undo").clicked() {
+            st.actions.push(Action::Undo);
+        }
+        if ui.button("Redo").clicked() {
+            st.actions.push(Action::Redo);
+        }
+        if ui.button("Refresh").clicked() {
+            st.actions.push(Action::RefreshHistory);
+        }
+        ui.weak(format!("Undo and redo apply to your own edits (author \"{}\").", st.author));
+    });
+    let Some(h) = &st.history else {
+        ui.weak("loading");
+        return;
+    };
+    egui::Grid::new("history").striped(true).num_columns(5).show(ui, |ui| {
+        ui.strong("#");
+        ui.strong("who");
+        ui.strong("when (UTC)");
+        ui.strong("what");
+        ui.strong("ops");
+        ui.end_row();
+        for it in &h.items {
+            let dim = |t: String| {
+                if it.active {
+                    egui::RichText::new(t)
+                } else {
+                    egui::RichText::new(t).weak().strikethrough()
+                }
+            };
+            ui.label(dim(it.seq.to_string()));
+            ui.label(dim(it.author.clone()));
+            ui.label(dim(it.time.clone()));
+            ui.label(dim(it.label.clone().unwrap_or_default()));
+            ui.label(dim(it.ops.to_string()));
+            ui.end_row();
+        }
+    });
+}
+
+/// The world view: camera control, picking, tool clicks and gizmos.
+fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
+    let rect = ui.max_rect();
+    let resp = ui.interact(rect, ui.scope_id().with("viewport"), egui::Sense::click_and_drag());
+    let ppp = ui.ctx().pixels_per_point();
+
+    // Camera: right drag looks (relative mouse motion arrives as device
+    // events while `looking`), WASD moves when no text field has focus.
+    st.tools.looking = resp.dragged_by(egui::PointerButton::Secondary);
+    ui.ctx().set_cursor_icon(if st.tools.looking {
+        egui::CursorIcon::None
+    } else {
+        egui::CursorIcon::Crosshair
+    });
+    if !ui.ctx().egui_wants_keyboard_input() {
+        let input = ui.ctx().input(|i| {
+            let ax = |p: bool, n: bool| (p as i32 - n as i32) as f32;
+            let m = i.modifiers;
+            MoveInput {
+                forward: ax(i.key_down(Key::W), i.key_down(Key::S)) * (!m.command) as i32 as f32,
+                right: ax(i.key_down(Key::D), i.key_down(Key::A)) * (!m.command) as i32 as f32,
+                up: ax(i.key_down(Key::E) || i.key_down(Key::Space), i.key_down(Key::Q) || m.ctrl),
+                boost: m.shift,
+            }
+        });
+        eng.camera.update(input, dt.min(0.1) as f32);
+    }
+
+    let cam = ViewCam::new(eng.camera.pos.to_metres(), eng.camera.yaw, eng.camera.pitch, eng.camera.hfov, size);
+
+    // Hover pick on the CPU from the same source the renderer streams, so
+    // it is exact at full detail and works for far-away terrain too.
+    let hover_px = resp.hover_pos().map(|p| (p.x * ppp, p.y * ppp));
+    // Every frame: the camera and the world move under a still mouse.
+    {
+        st.tools.hover_px = hover_px;
+        st.tools.hover = hover_px.and_then(|px| {
+            let d = cam.ray(px);
+            raycast(sampler, cam.pos, d, PICK_RANGE, &|| false).ok().flatten()
+        });
+    }
+
+    if resp.clicked_by(egui::PointerButton::Primary)
+        && let Some(hit) = st.tools.hover.clone()
+    {
+        match st.tools.tool {
+            Tool::Brush => {
+                let (op, label) = st.tools.brush_op(&hit);
+                st.actions.push(Action::Edit(vec![op], label));
+            }
+            Tool::Select => st.tools.select_click(&hit, voxel_size(0)),
+        }
+    }
+
+    // Gizmos.
+    let painter = ui.painter_at(rect);
+    let to_pt = |p: (f32, f32)| egui::pos2(p.0 / ppp, p.1 / ppp);
+    let seg = |a: DVec3, b: DVec3, stroke: Stroke| {
+        if let Some((pa, pb)) = cam.project_segment(a, b) {
+            painter.line_segment([to_pt(pa), to_pt(pb)], stroke);
+        }
+    };
+    if let Some((lo, hi)) = st.tools.selection {
+        for (a, b) in box_edges(lo, hi) {
+            seg(a, b, Stroke::new(2.0, Color32::from_rgb(255, 210, 60)));
+        }
+    }
+    if let Some(hit) = &st.tools.hover {
+        match st.tools.tool {
+            Tool::Brush => {
+                let r = st.tools.brush_radius;
+                let c = brush_center(st.tools.brush_mode, hit, r);
+                let col = match st.tools.brush_mode {
+                    BrushMode::Carve => Color32::from_rgb(255, 110, 90),
+                    BrushMode::Fill => Color32::from_rgb(110, 220, 120),
+                    BrushMode::Paint => material_color(st.tools.material),
+                };
+                for (a, b) in sphere_rings(c, r, 48) {
+                    seg(a, b, Stroke::new(1.5, col));
+                }
+            }
+            Tool::Select => {
+                let v = DVec3::from_array(hit.voxel_center);
+                let h = voxel_size(0) * 0.5;
+                for (a, b) in box_edges(v - h, v + h) {
+                    seg(a, b, Stroke::new(1.5, Color32::WHITE));
+                }
+                if let Some(a) = st.tools.corner {
+                    let lo = a.min(v) - h;
+                    let hi = a.max(v) + h;
+                    for (a, b) in box_edges(lo, hi) {
+                        seg(a, b, Stroke::new(1.0, Color32::from_rgb(255, 230, 140)));
+                    }
+                }
+            }
+        }
+    }
+    // A small axis gizmo in the corner: x red, y green, z blue.
+    let origin = rect.left_bottom() + egui::vec2(40.0, -40.0);
+    for (axis, col) in [
+        (Vec3::X, Color32::from_rgb(230, 80, 80)),
+        (Vec3::Y, Color32::from_rgb(80, 220, 80)),
+        (Vec3::Z, Color32::from_rgb(90, 140, 255)),
+    ] {
+        let x = axis.dot(cam.right);
+        let y = axis.dot(cam.up);
+        painter.line_segment([origin, origin + egui::vec2(x, -y) * 26.0], Stroke::new(2.0, col));
+    }
+}

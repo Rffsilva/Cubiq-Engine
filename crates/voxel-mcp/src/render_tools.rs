@@ -232,7 +232,10 @@ fn rel(root: &Path, p: &Path) -> String {
 }
 
 fn stamp() -> String {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     format!("{ms}")
 }
 
@@ -282,15 +285,22 @@ fn annotate(img: &mut Image, c: &CameraPose, view: DebugView) {
 impl VoxelServer {
     fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
         self.renderer_opt().ok_or_else(|| {
-            ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer").with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
+            ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer")
+                .with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
         })
     }
 
     /// Render views of the open world off the session thread. Returns the
     /// images plus the project folder and renders folder.
-    async fn render_views_inner(&self, ct: CancellationToken, views: Vec<ViewRequest>) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
+    async fn render_views_inner(
+        &self,
+        ct: CancellationToken,
+        views: Vec<ViewRequest>,
+    ) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
         let r = self.renderer()?;
-        let (world, root, dir): (WorldRef, PathBuf, PathBuf) = self.session_call(|s| Ok((s.world_ref()?, s.project_root()?, s.output_dir("renders")?))).await?;
+        let (world, root, dir): (WorldRef, PathBuf, PathBuf) = self
+            .session_call(|s| Ok((s.world_ref()?, s.project_root()?, s.output_dir("renders")?)))
+            .await?;
         let cancel = Cancel::new(Some(RENDER_TIMEOUT));
         let c2 = cancel.clone();
         let watcher = tokio::spawn(async move {
@@ -384,7 +394,11 @@ impl VoxelServer {
             let views: Vec<ViewRequest> = eyes
                 .iter()
                 .map(|(p, _)| {
-                    let (yaw, pitch) = if (p - t).length() < 1e-6 { (0.0, -89.0) } else { look_angles(t - *p) };
+                    let (yaw, pitch) = if (p - t).length() < 1e-6 {
+                        (0.0, -89.0)
+                    } else {
+                        look_angles(t - *p)
+                    };
                     let (yaw, pitch) = if pitch < -88.0 { (-90.0, -89.0) } else { (yaw, pitch) };
                     ViewRequest {
                         camera: CameraPose {
@@ -413,7 +427,9 @@ impl VoxelServer {
                     height: sheet.height,
                     cameras: cams,
                     renderer: info,
-                    notes: vec![format!("tiles left to right, top to bottom, {cols} per row; each is labelled with where the camera stands")],
+                    notes: vec![format!(
+                        "tiles left to right, top to bottom, {cols} per row; each is labelled with where the camera stands"
+                    )],
                 },
             ))
         };
@@ -474,7 +490,13 @@ impl VoxelServer {
                     cameras: vec![cam],
                     renderer: info,
                     notes: vec![
-                        format!("covers x {:.1} to {:.1}, z {:.1} to {:.1} at ground level {ground:.1} m", a.center[0] - a.size / 2.0, a.center[0] + a.size / 2.0, a.center[1] - a.size / 2.0, a.center[1] + a.size / 2.0),
+                        format!(
+                            "covers x {:.1} to {:.1}, z {:.1} to {:.1} at ground level {ground:.1} m",
+                            a.center[0] - a.size / 2.0,
+                            a.center[0] + a.size / 2.0,
+                            a.center[1] - a.size / 2.0,
+                            a.center[1] + a.size / 2.0
+                        ),
                         "up is -z, right is +x; tall things look slightly larger than their footprint (perspective)".into(),
                     ],
                 },
@@ -500,7 +522,13 @@ impl VoxelServer {
             let (x, y) = (load("a", &a.a)?, load("b", &a.b)?);
             let (stats, pic) = im::diff(&x, &y, a.threshold)?;
             let path = save(&dir, "diff", &pic)?;
-            Ok((pic, Compared { stats, diff_path: rel(&root, &path) }))
+            Ok((
+                pic,
+                Compared {
+                    stats,
+                    diff_path: rel(&root, &path),
+                },
+            ))
         };
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
@@ -527,7 +555,12 @@ impl VoxelServer {
                 },
                 (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
                     .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
-                (None, false) => return Err(ApiError::invalid("camera", format!("golden '{}' does not exist yet; give a camera to create it", a.name))),
+                (None, false) => {
+                    return Err(ApiError::invalid(
+                        "camera",
+                        format!("golden '{}' does not exist yet; give a camera to create it", a.name),
+                    ));
+                }
             };
             let req = ViewRequest {
                 camera: meta.camera,
@@ -615,7 +648,9 @@ impl VoxelServer {
         image_result(&img, &data)
     }
 
-    #[tool(description = "Move the editor viewport's camera (only when connected to the editor), for example to show the person what you built.")]
+    #[tool(
+        description = "Move the editor viewport's camera (only when connected to the editor), for example to show the person what you built."
+    )]
     async fn viewport_camera_set(&self, Parameters(a): Parameters<CameraArgs>) -> Result<rmcp::Json<CameraState>, ToolError> {
         let pose = a.camera.resolve("camera").map_err(ToolError)?;
         let live = self.live_view().map_err(ToolError)?;
@@ -626,7 +661,10 @@ impl VoxelServer {
         Ok(rmcp::Json(CameraState { camera: pose }))
     }
 
-    #[tool(description = "The editor viewport's current camera (only when connected to the editor).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "The editor viewport's current camera (only when connected to the editor).",
+        annotations(read_only_hint = true)
+    )]
     async fn viewport_camera_get(&self) -> Result<rmcp::Json<CameraState>, ToolError> {
         let live = self.live_view().map_err(ToolError)?;
         let camera = tokio::task::spawn_blocking(move || live.camera())
@@ -636,7 +674,10 @@ impl VoxelServer {
         Ok(rmcp::Json(CameraState { camera }))
     }
 
-    #[tool(description = "Which renderer this server has (GPU name, software or not) and whether an editor viewport is attached.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Which renderer this server has (GPU name, software or not) and whether an editor viewport is attached.",
+        annotations(read_only_hint = true)
+    )]
     async fn render_info(&self) -> Result<rmcp::Json<RenderInfo>, ToolError> {
         Ok(rmcp::Json(RenderInfo {
             headless: self.renderer_opt().map(|r| r.info()),
@@ -650,7 +691,11 @@ fn draw_grid(img: &mut Image, center: [f64; 2], size: f64) {
     let (w, h) = (img.width as f64, img.height as f64);
     let raw = size / 6.0;
     let mag = 10f64.powf(raw.log10().floor());
-    let step = [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    let step = [1.0, 2.0, 5.0, 10.0]
+        .iter()
+        .map(|m| m * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
     let x0 = center[0] - size / 2.0;
     let z0 = center[1] - size / 2.0;
     let to_px = |x: f64| (x - x0) / size * w;

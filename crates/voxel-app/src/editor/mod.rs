@@ -1,0 +1,657 @@
+//! `voxel edit`: the editor app.
+//!
+//! One window: the ray-traced world fills it, egui panels sit on top. The
+//! world belongs to a `voxel_api` session running on its own thread; the
+//! editor is one client of it, and an AI agent connected over MCP
+//! (`--mcp-port`) is another, editing the same world at the same time.
+//! Every change goes through session commands, never straight to voxels,
+//! so undo, saving and (later) network replication all see it.
+
+mod live;
+mod profiler;
+mod tools;
+mod ui;
+pub mod view;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use clap::Args;
+use crossbeam_channel::{Receiver, unbounded};
+use glam::DVec3;
+use voxel_api::handle::SessionThread;
+use voxel_api::query::Sampler;
+use voxel_api::render::CameraPose;
+use voxel_api::session::{Event, ProjectInfo, WorldInfo};
+use voxel_api::{ApiResult, EditOp, Session, SessionConfig, SessionHandle};
+use voxel_core::{Settings, WorldPos};
+use voxel_egui::{Painter, ScreenDesc, egui, egui_winit};
+use voxel_gen::ChunkSource;
+use voxel_render::GpuContext;
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
+
+use crate::Common;
+use crate::engine::Engine;
+use live::{EditorLiveView, LiveRequest, LiveShared};
+use profiler::Profiler;
+use tools::ToolState;
+
+#[derive(Args, Debug, Clone)]
+pub struct EditArgs {
+    /// Project folder. Created (with one world) if it does not exist.
+    pub project: PathBuf,
+    /// World to open (default: the project's default world).
+    #[arg(long)]
+    pub world: Option<String>,
+    /// Generator for the first world of a new project: flat, terrain,
+    /// forest, city, empty or lattice.
+    #[arg(long, default_value = "terrain")]
+    pub generator: String,
+    /// Name recorded in the journal for edits made in the editor.
+    #[arg(long, default_value = "editor")]
+    pub author: String,
+    /// Also serve MCP on http://127.0.0.1:PORT/mcp, sharing this editor's
+    /// world, so an AI agent can build alongside you.
+    #[arg(long)]
+    pub mcp_port: Option<u16>,
+    /// Save a picture of the whole editor window to this PNG and quit
+    /// (testing and docs). See --capture-after.
+    #[arg(long)]
+    pub capture: Option<PathBuf>,
+    /// Seconds to wait before --capture, so the world can stream in.
+    #[arg(long, default_value_t = 8.0)]
+    pub capture_after: f64,
+}
+
+pub fn run(common: Common, args: EditArgs) -> i32 {
+    let opened = match open_session(&args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("voxel edit: {e}");
+            return 2;
+        }
+    };
+    let event_loop = match EventLoop::new() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("cannot open a window: {e}");
+            return 2;
+        }
+    };
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = EditorApp::new(common, args, opened);
+    if let Err(e) = event_loop.run_app(&mut app) {
+        eprintln!("event loop error: {e}");
+        return 1;
+    }
+    app.shutdown();
+    app.exit_code
+}
+
+struct Opened {
+    thread: SessionThread,
+    events: Receiver<Event>,
+    project: ProjectInfo,
+    world: WorldInfo,
+    source: Arc<dyn ChunkSource>,
+    edits: Arc<voxel_gen::EditList>,
+}
+
+fn absolute(p: &Path) -> std::io::Result<PathBuf> {
+    if p.is_absolute() {
+        Ok(p.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()?.join(p))
+    }
+}
+
+fn open_session(args: &EditArgs) -> Result<Opened, String> {
+    let path = absolute(&args.project).map_err(|e| e.to_string())?;
+    let thread = SessionHandle::spawn(Session::new(SessionConfig::default()));
+    let h = thread.handle.clone();
+    let (tx, events) = unbounded();
+    h.call(move |s| {
+        s.subscribe(tx);
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    let p = path.to_string_lossy().to_string();
+    let exists = path.join("project.toml").exists() || path.exists() && path.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false);
+    let project = if exists {
+        h.call(move |s| s.project_open(&p))
+    } else {
+        h.call(move |s| s.project_create(&p, None, "Created by voxel edit"))
+    }
+    .map_err(|e| e.to_string())?;
+    let wanted = args
+        .world
+        .clone()
+        .or(project.default_world.clone())
+        .or(project.worlds.first().cloned());
+    let world = match wanted {
+        Some(name) => h.call(move |s| s.world_open(&name)),
+        None => {
+            let generator = args.generator.clone();
+            h.call(move |s| s.world_create("main", &generator, &serde_json::Value::Null, 1, "", true))
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    let (_, source, edits) = h.call(|s| s.world_source()).map_err(|e| e.to_string())?;
+    let project = h.call(|s| s.project_info()).map_err(|e| e.to_string())?;
+    Ok(Opened {
+        thread,
+        events,
+        project,
+        world,
+        source,
+        edits,
+    })
+}
+
+/// A line in the editor's log panel.
+pub struct LogLine {
+    pub at: f64,
+    pub error: bool,
+    pub text: String,
+}
+
+/// Things the UI asks for; applied after the UI pass.
+pub enum Action {
+    Edit(Vec<EditOp>, String),
+    Undo,
+    Redo,
+    Checkpoint(String),
+    RefreshHistory,
+    Teleport(DVec3),
+}
+
+/// Editor state the UI reads and writes, apart from the engine.
+pub struct EditorState {
+    pub author: String,
+    pub project: ProjectInfo,
+    pub world: WorldInfo,
+    pub tools: ToolState,
+    pub profiler: Profiler,
+    pub log: Vec<LogLine>,
+    pub history: Option<voxel_api::session::HistoryPage>,
+    pub history_dirty: bool,
+    pub actions: Vec<Action>,
+    pub mcp_url: Option<String>,
+    pub show_left: bool,
+    pub show_right: bool,
+    pub show_bottom: bool,
+    pub bottom_tab: ui::BottomTab,
+    pub checkpoint_name: String,
+    pub started: Instant,
+}
+
+impl EditorState {
+    pub fn log(&mut self, error: bool, text: impl Into<String>) {
+        let text = text.into();
+        if error {
+            log::warn!("{text}");
+        }
+        self.log.push(LogLine {
+            at: self.started.elapsed().as_secs_f64(),
+            error,
+            text,
+        });
+        if self.log.len() > 500 {
+            self.log.drain(..100);
+        }
+    }
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    can_capture: bool,
+    eng: Engine,
+    egui_ctx: egui::Context,
+    egui_state: egui_winit::State,
+    painter: Painter,
+    sampler: Sampler,
+}
+
+struct EditorApp {
+    common: Common,
+    settings: Settings,
+    handle: SessionHandle,
+    thread: Option<SessionThread>,
+    events: Receiver<Event>,
+    source: Arc<dyn ChunkSource>,
+    edits: Arc<voxel_gen::EditList>,
+    live: Arc<LiveShared>,
+    gfx: Option<Gfx>,
+    st: EditorState,
+    last_frame: Option<Instant>,
+    mcp: Option<(tokio::runtime::Runtime, tokio_util::sync::CancellationToken)>,
+    mcp_port: Option<u16>,
+    capture: Option<(PathBuf, f64)>,
+    quit: bool,
+    exit_code: i32,
+}
+
+impl EditorApp {
+    fn new(common: Common, args: EditArgs, o: Opened) -> Self {
+        let settings = Settings::preset(common.preset);
+        let handle = o.thread.handle.clone();
+        let mut st = EditorState {
+            author: args.author.clone(),
+            project: o.project,
+            world: o.world,
+            tools: ToolState::default(),
+            profiler: Profiler::new(),
+            log: Vec::new(),
+            history: None,
+            history_dirty: true,
+            actions: Vec::new(),
+            mcp_url: None,
+            show_left: true,
+            show_right: true,
+            show_bottom: true,
+            bottom_tab: ui::BottomTab::Profiler,
+            checkpoint_name: String::new(),
+            started: Instant::now(),
+        };
+        st.log(false, format!("opened {} / world {}", st.project.root, st.world.name));
+        if !st.project.writable {
+            st.log(
+                true,
+                "read-only: another program has this project open (close `voxel mcp` and reopen, or use --mcp-port to share one world)",
+            );
+        }
+        Self {
+            common,
+            settings,
+            handle,
+            thread: Some(o.thread),
+            events: o.events,
+            source: o.source,
+            edits: o.edits,
+            live: Arc::new(LiveShared::default()),
+            gfx: None,
+            st,
+            last_frame: None,
+            mcp: None,
+            mcp_port: args.mcp_port,
+            capture: args.capture.clone().map(|p| (p, args.capture_after)),
+            quit: false,
+            exit_code: 0,
+        }
+    }
+
+    fn start_mcp(&mut self, port: u16) {
+        let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+            Ok(rt) => rt,
+            Err(e) => {
+                self.st.log(true, format!("MCP: cannot start: {e}"));
+                return;
+            }
+        };
+        // Agents get two kinds of pictures: the live viewport (exactly what
+        // the person sees) and free renders from any camera. The second
+        // needs its own engine; it is created on the first render request,
+        // with half-size pools so the editor and it fit an 8 GB Mac.
+        let renderer = crate::mcp_render::GpuRenderer::start(self.common.preset, self.common.pool_scale * 0.5, 2);
+        let opts = voxel_mcp::ServerOptions {
+            author: "agent".into(),
+            renderer: Some(renderer),
+            live_view: Some(Arc::new(EditorLiveView { shared: self.live.clone() })),
+            ..Default::default()
+        };
+        let server = voxel_mcp::VoxelServer::with_handle(self.handle.clone(), &opts);
+        let stop = tokio_util::sync::CancellationToken::new();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        match rt.block_on(voxel_mcp::serve_http(server, addr, stop.clone())) {
+            Ok((bound, _join)) => {
+                let url = format!("http://{bound}/mcp");
+                self.st.log(false, format!("MCP server for agents at {url}"));
+                println!("MCP server for agents at {url}");
+                self.st.mcp_url = Some(url);
+                self.mcp = Some((rt, stop));
+            }
+            Err(e) => self.st.log(true, format!("MCP: cannot listen on {addr}: {e}")),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        if let Some((rt, stop)) = self.mcp.take() {
+            stop.cancel();
+            rt.shutdown_timeout(std::time::Duration::from_secs(1));
+        }
+        self.gfx = None;
+        // Release the project (lock, journal) before the process exits.
+        let _ = self.handle.call(|s| {
+            s.close();
+            Ok(())
+        });
+        self.thread = None;
+    }
+
+    fn init(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
+        let attrs = Window::default_attributes()
+            .with_title(format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name))
+            .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 1000.0));
+        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        let instance = GpuContext::instance();
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let ctx = pollster::block_on(GpuContext::new(&instance, Some(&surface)))?;
+        let caps = surface.get_capabilities(&ctx.adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.remove_srgb_suffix() != *f)
+            .unwrap_or(caps.formats[0]);
+        let can_capture = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if can_capture {
+            usage |= wgpu::TextureUsages::COPY_SRC;
+        }
+        let size = window.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: if self.settings.vsync {
+                wgpu::PresentMode::Fifo
+            } else {
+                wgpu::PresentMode::AutoNoVsync
+            },
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        surface.configure(&ctx.device, &config);
+        let workers = self.common.workers(&self.settings);
+        let painter = Painter::new(&ctx.device, format);
+        let mut eng = Engine::with_source(
+            ctx,
+            self.settings.clone(),
+            self.source.clone(),
+            self.edits.clone(),
+            self.common.pool_scale,
+            format,
+            (config.width, config.height),
+            workers,
+        );
+        let sp = self.st.world.spawn_point;
+        eng.camera.pos = WorldPos::from_metres(DVec3::from_array(sp) + DVec3::new(0.0, 4.0, 0.0));
+        let egui_ctx = egui::Context::default();
+        egui_ctx.set_visuals(egui::Visuals::dark());
+        let egui_state = egui_winit::State::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(eng.renderer.ctx.device.limits().max_texture_dimension_2d as usize),
+        );
+        self.gfx = Some(Gfx {
+            window,
+            surface,
+            config,
+            can_capture,
+            eng,
+            egui_ctx,
+            egui_state,
+            painter,
+            sampler: Sampler::new(self.source.clone(), 0),
+        });
+        if let Some(port) = self.mcp_port {
+            self.start_mcp(port);
+        }
+        Ok(())
+    }
+
+    fn reconfigure(&mut self) {
+        if let Some(g) = &mut self.gfx {
+            let size = g.window.inner_size();
+            g.config.width = size.width.max(1);
+            g.config.height = size.height.max(1);
+            g.surface.configure(&g.eng.renderer.ctx.device, &g.config);
+        }
+    }
+
+    /// Session events: what changed must be regenerated.
+    fn drain_events(&mut self) {
+        while let Ok(ev) = self.events.try_recv() {
+            match ev {
+                Event::WorldChanged { min, max, seq, .. } => {
+                    if let Some(g) = &mut self.gfx {
+                        let pad = DVec3::splat(0.5);
+                        g.eng.invalidate(DVec3::from_array(min) - pad, DVec3::from_array(max) + pad);
+                        g.sampler = Sampler::new(self.source.clone(), 0);
+                    }
+                    self.st.profiler.note_edit(seq);
+                    self.st.history_dirty = true;
+                }
+                Event::WorldOpened { world } => self.st.log(false, format!("world {world} opened")),
+                Event::ProjectOpened { .. } | Event::ProjectClosed => {}
+            }
+        }
+    }
+
+    fn apply_actions(&mut self) {
+        let actions = std::mem::take(&mut self.st.actions);
+        for a in actions {
+            let author = self.st.author.clone();
+            let r: ApiResult<String> = match a {
+                Action::Edit(ops, label) => {
+                    let n = ops.len();
+                    self.handle
+                        .call(move |s| s.edit(&author, &ops, Some(&label)))
+                        .map(|r| format!("edit #{}: {n} op(s)", r.seq))
+                }
+                Action::Undo => self
+                    .handle
+                    .call(move |s| s.undo(&author))
+                    .map(|r| format!("undo {}", r.label.unwrap_or_else(|| format!("#{}", r.target)))),
+                Action::Redo => self
+                    .handle
+                    .call(move |s| s.redo(&author))
+                    .map(|r| format!("redo {}", r.label.unwrap_or_else(|| format!("#{}", r.target)))),
+                Action::Checkpoint(name) => self
+                    .handle
+                    .call(move |s| s.checkpoint(&author, &name))
+                    .map(|c| format!("checkpoint {} at #{}", c.name, c.seq)),
+                Action::RefreshHistory => {
+                    self.st.history_dirty = true;
+                    continue;
+                }
+                Action::Teleport(p) => {
+                    if let Some(g) = &mut self.gfx {
+                        g.eng.camera.pos = WorldPos::from_metres(p);
+                    }
+                    continue;
+                }
+            };
+            match r {
+                Ok(t) => self.st.log(false, t),
+                Err(e) => self.st.log(true, e.to_string()),
+            }
+            self.st.history_dirty = true;
+        }
+        if self.st.history_dirty {
+            self.st.history_dirty = false;
+            let author = self.st.author.clone();
+            if let Ok(h) = self.handle.call(|s| s.history(200, 0)) {
+                self.st.history = Some(h);
+            }
+            if let Ok(w) = self.handle.call(move |s| s.world_info(&author)) {
+                self.st.world = w;
+            }
+        }
+    }
+
+    fn live_requests(&mut self) -> Vec<(u32, u32, crossbeam_channel::Sender<ApiResult<voxel_api::render::Image>>)> {
+        let reqs = std::mem::take(&mut *self.live.requests.lock().unwrap());
+        let mut captures = Vec::new();
+        for r in reqs {
+            match r {
+                LiveRequest::Capture { max_w, max_h, reply } => captures.push((max_w, max_h, reply)),
+                LiveRequest::SetCamera(p) => {
+                    if let Some(g) = &mut self.gfx {
+                        let c = &mut g.eng.camera;
+                        c.pos = WorldPos::from_metres(DVec3::from_array(p.position));
+                        c.yaw = p.yaw_deg.to_radians();
+                        c.pitch = p.pitch_deg.to_radians().clamp(-1.55, 1.55);
+                        c.hfov = p.fov_deg.to_radians();
+                        self.st.log(false, "camera moved by agent");
+                    }
+                }
+            }
+        }
+        captures
+    }
+
+    fn frame(&mut self) {
+        let now = Instant::now();
+        let dt = self.last_frame.map(|l| (now - l).as_secs_f64()).unwrap_or(1.0 / 60.0);
+        self.last_frame = Some(now);
+        self.drain_events();
+        let captures = self.live_requests();
+        let cpu_start = Instant::now();
+
+        let Some(g) = &mut self.gfx else { return };
+        // UI pass. The closure gets the engine and the editor state.
+        let raw = g.egui_state.take_egui_input(&g.window);
+        let ctx = g.egui_ctx.clone();
+        let size = (g.config.width, g.config.height);
+        let ppp = ctx.pixels_per_point();
+        let full = {
+            let eng = &mut g.eng;
+            let st = &mut self.st;
+            let sampler = &mut g.sampler;
+            ctx.run_ui(raw, |ui| ui::draw(ui, eng, st, sampler, size, dt))
+        };
+        g.egui_state.handle_platform_output(&g.window, full.platform_output);
+        let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
+
+        let eng = &mut g.eng;
+        eng.update(dt);
+        *self.live.camera.lock().unwrap() = Some(CameraPose {
+            position: eng.camera.pos.to_metres().to_array(),
+            yaw_deg: eng.camera.yaw.to_degrees(),
+            pitch_deg: eng.camera.pitch.to_degrees(),
+            fov_deg: eng.camera.hfov.to_degrees(),
+        });
+
+        let frame = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) => f,
+            wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.reconfigure();
+                return;
+            }
+            _ => return,
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let input = eng.frame_input(self.st.started.elapsed().as_secs_f32(), false);
+        eng.renderer.render(&view, size, &input);
+        let (device, queue) = (&eng.renderer.ctx.device, &eng.renderer.ctx.queue);
+        g.painter.update_textures(device, queue, &full.textures_delta);
+        let mut enc = device.create_command_encoder(&Default::default());
+        g.painter.paint(
+            device,
+            queue,
+            &mut enc,
+            &view,
+            &prims,
+            ScreenDesc {
+                size_px: [size.0, size.1],
+                pixels_per_point: ppp,
+            },
+        );
+        queue.submit([enc.finish()]);
+        g.painter.free_textures(&full.textures_delta);
+        if !captures.is_empty() {
+            if g.can_capture {
+                let img = live::read_rgba(device, queue, &frame.texture);
+                for (w, h, reply) in captures {
+                    let _ = reply.send(Ok(live::fit(img.clone(), w, h)));
+                }
+            } else {
+                for (_, _, reply) in captures {
+                    let _ = reply.send(Err(voxel_api::ApiError::precondition(
+                        "this GPU cannot read back the window; use render_view instead",
+                    )));
+                }
+            }
+        }
+        if let Some((path, after)) = &self.capture
+            && self.st.started.elapsed().as_secs_f64() >= *after
+        {
+            let img = live::read_rgba(device, queue, &frame.texture);
+            match crate::headless::save_png(path, (img.width, img.height), &img.rgba) {
+                Ok(()) => println!("saved {}", path.display()),
+                Err(e) => {
+                    eprintln!("cannot save {}: {e}", path.display());
+                    self.exit_code = 1;
+                }
+            }
+            self.quit = true;
+        }
+        queue.present(frame);
+        let cpu_ms = cpu_start.elapsed().as_secs_f64() * 1e3;
+        let got = eng.renderer.poll();
+        if got {
+            let total: f64 = eng.renderer.timers.latest().iter().map(|p| p.ms).sum();
+            eng.renderer.update_scale(total);
+        }
+        self.st.profiler.record(dt * 1e3, cpu_ms, eng);
+
+        self.apply_actions();
+    }
+}
+
+impl ApplicationHandler for EditorApp {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.gfx.is_none()
+            && let Err(e) = self.init(el)
+        {
+            eprintln!("startup failed: {e}");
+            self.exit_code = 2;
+            el.exit();
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if let Some(g) = &mut self.gfx {
+            let _ = g.egui_state.on_window_event(&g.window, &event);
+        }
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.reconfigure(),
+            WindowEvent::RedrawRequested => self.frame(),
+            _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _el: &ActiveEventLoop, _id: winit::event::DeviceId, event: winit::event::DeviceEvent) {
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event
+            && let Some(g) = &mut self.gfx
+            && self.st.tools.looking
+        {
+            g.eng.camera.look(delta.0 as f32, delta.1 as f32);
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.quit {
+            el.exit();
+            return;
+        }
+        if let Some(g) = &self.gfx {
+            g.window.request_redraw();
+        }
+    }
+}

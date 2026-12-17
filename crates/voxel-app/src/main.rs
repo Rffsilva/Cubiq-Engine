@@ -4,11 +4,13 @@
 //!   voxel bench --preset m1       benchmark, writes bench-results/*.json
 //!   voxel selftest                GPU results vs the CPU reference
 //!   voxel screenshot out.png      one headless frame
+//!   voxel edit my-game            the editor (creates the project if needed)
 //!   voxel mcp                     MCP server on stdio, for AI agents
 
 mod app;
 mod bench;
 mod camera;
+mod editor;
 mod engine;
 mod estimate;
 mod headless;
@@ -114,6 +116,8 @@ enum Command {
         #[arg(long)]
         no_render: bool,
     },
+    /// The editor: build a project's world by hand, alongside AI agents.
+    Edit(editor::EditArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -171,6 +175,7 @@ fn main() {
     let cli = Cli::parse();
     let code = match cli.command.unwrap_or(Command::Run) {
         Command::Run => app::run(cli.common, None),
+        Command::Edit(a) => editor::run(cli.common, a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
