@@ -41,6 +41,10 @@ names this server's edits in the journal (undo is per author),
   contact sheet), `render_map` (top-down with grid), `pixel_pick`,
   `image_compare`, camera bookmarks, and the editor's viewport when the
   editor is connected.
+- Playtesting: `play_start` (real game server plus bot players in
+  memory), `play_step`, `play_state`, `play_events`, `play_expect`,
+  `play_view` (bot's eye), saved play tests (`play_test_save`,
+  `play_test_run`), `play_stop`.
 - Engine runs as background jobs: `selftest_run`, `bench_run`,
   `job_status` (waits up to a minute), `job_cancel`, `bench_results`,
   `bench_compare` (flags regressions). Results go to

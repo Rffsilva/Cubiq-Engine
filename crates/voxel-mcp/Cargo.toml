@@ -10,6 +10,8 @@ voxel-api.workspace = true
 voxel-gen.workspace = true
 voxel-core.workspace = true
 voxel-project.workspace = true
+voxel-net.workspace = true
+voxel-sim.workspace = true
 rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
 tokio = { workspace = true, features = ["process", "io-util"] }
 schemars.workspace = true

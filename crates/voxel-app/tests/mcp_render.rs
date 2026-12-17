@@ -170,6 +170,15 @@ fn render_tools_see_edits() {
     assert_eq!(perf["baseline"], "created");
     assert!(perf["profile"]["frame_ms_median"].as_f64().unwrap() > 0.0, "{perf}");
 
+    // A bot's view in a running game, with the other bot marked.
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [-6, 0, 6]}));
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [-6, 0, 2]}));
+    c.ok("play_start", json!({"bots": ["ana", "ben"]}));
+    c.ok("play_step", json!({"ticks": 15, "inputs": [{"bot": "ana", "yaw": -90}]}));
+    let (v, img) = c.ok("play_view", json!({"bot": "ana", "width": 160, "height": 100}));
+    assert!(img, "{v}");
+    c.ok("play_stop", json!({}));
+
     // Long runs as jobs: the GPU self test, then a short headless bench.
     let (j, _) = c.ok("selftest_run", json!({}));
     let id = j["id"].clone();

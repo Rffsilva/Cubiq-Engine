@@ -64,6 +64,7 @@ pub struct VoxelServer {
     renderer: Option<Arc<dyn WorldRenderer>>,
     live_view: Option<Arc<dyn LiveView>>,
     jobs: Arc<crate::job_tools::Jobs>,
+    play: crate::play_tools::PlaySlot,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
 }
@@ -325,6 +326,7 @@ impl VoxelServer {
                     .unwrap_or_else(|| PathBuf::from("."))
                     .join("bench-results"),
             ),
+            play: crate::play_tools::PlaySlot::default(),
             tool_router: Self::tool_router()
                 + Self::render_router()
                 + Self::test_router()
@@ -333,8 +335,13 @@ impl VoxelServer {
                 + Self::import_router()
                 + Self::workshop_router()
                 + Self::entity_router()
-                + Self::job_router(),
+                + Self::job_router()
+                + Self::play_router(),
         }
+    }
+
+    pub(crate) fn play_slot(&self) -> &crate::play_tools::PlaySlot {
+        &self.play
     }
 
     pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {

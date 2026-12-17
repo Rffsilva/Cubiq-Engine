@@ -1,0 +1,550 @@
+//! Play tools: run the game with bot players and check what happens.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rmcp::handler::server::wrapper::{Json, Parameters};
+use rmcp::model::CallToolResult;
+use rmcp::{tool, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use voxel_api::render::{CameraPose, DebugView, ViewRequest};
+use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
+
+use crate::play::{
+    EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, StepReport, StepSpec, play_test_names, play_test_path,
+};
+use crate::render_tools::{Marker, draw_markers, image_result, rel, save, size};
+use crate::tools::{ToolError, VoxelServer};
+
+const PLAY_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// The server's play session, if one is running.
+pub type PlaySlot = Arc<Mutex<Option<PlaySession>>>;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayStartArgs {
+    /// Bot player names, joined in this order (1 to 64). Default ["bot1"].
+    #[serde(default = "one_bot")]
+    pub bots: Vec<String>,
+    /// World to play (default: the open world). Unsaved changes don't
+    /// exist: every edit is already saved.
+    #[serde(default)]
+    pub world: Option<String>,
+}
+
+fn one_bot() -> Vec<String> {
+    vec!["bot1".into()]
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayStarted {
+    pub world: String,
+    pub tick: u64,
+    pub tick_hz: u32,
+    pub state: PlayState,
+    pub events: Vec<EventLine>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayEventsArgs {
+    /// Events and messages from this tick on (default 0: all kept).
+    #[serde(default)]
+    pub since_tick: u64,
+    /// Log lines to return (default 50).
+    #[serde(default = "fifty")]
+    pub log_lines: usize,
+}
+
+fn fifty() -> usize {
+    50
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayEvents {
+    pub tick: u64,
+    pub events: Vec<EventLine>,
+    pub messages: Vec<MessageLine>,
+    pub log: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExpectArgs {
+    pub expect: Vec<Expect>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ExpectReport {
+    pub passed: bool,
+    pub tick: u64,
+    /// Failures first.
+    pub results: Vec<ExpectResult>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayViewArgs {
+    /// See through this bot's eyes.
+    pub bot: String,
+    #[serde(default = "w640")]
+    pub width: u32,
+    #[serde(default = "h400")]
+    pub height: u32,
+    /// Mark the other entities (players, triggers, props) with labels.
+    #[serde(default = "yes")]
+    pub mark_entities: bool,
+}
+
+fn w640() -> u32 {
+    640
+}
+fn h400() -> u32 {
+    400
+}
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayView {
+    pub path: String,
+    pub tick: u64,
+    pub camera: CameraPose,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayStopped {
+    pub stopped: bool,
+    pub tick: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayTestSaveArgs {
+    pub name: String,
+    pub test: PlayTest,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayTestRunArgs {
+    /// Tests to run (default: all in tests/play/).
+    #[serde(default)]
+    pub names: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayTestOutcome {
+    pub name: String,
+    pub passed: bool,
+    pub tick: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ExpectResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ApiError>,
+    pub real_ms: f64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayTestReport {
+    pub passed: usize,
+    pub failed: usize,
+    pub tests: Vec<PlayTestOutcome>,
+    /// One line per failed expectation or error.
+    pub failures: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayTestSaved {
+    pub path: String,
+    /// The test was run once before saving; its result.
+    pub dry_run: PlayTestOutcome,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayTestList {
+    pub tests: Vec<String>,
+}
+
+fn no_play() -> ApiError {
+    ApiError::new(ErrorCode::FailedPrecondition, "no game is running").with_hint("call play_start first")
+}
+
+fn sorted(mut r: Vec<ExpectResult>) -> Vec<ExpectResult> {
+    r.sort_by_key(|x| x.passed);
+    r
+}
+
+impl VoxelServer {
+    /// Run `f` on the play session off the async runtime.
+    async fn with_play<R: Send + 'static>(
+        &self,
+        ct: CancellationToken,
+        f: impl FnOnce(&mut PlaySession, &Cancel) -> ApiResult<R> + Send + 'static,
+    ) -> ApiResult<R> {
+        let slot = self.play_slot().clone();
+        let cancel = Cancel::new(Some(PLAY_TIMEOUT));
+        let c2 = cancel.clone();
+        let watcher = tokio::spawn(async move {
+            ct.cancelled().await;
+            c2.cancel();
+        });
+        let r = tokio::task::spawn_blocking(move || {
+            let mut g = slot.lock().unwrap();
+            let p = g.as_mut().ok_or_else(no_play)?;
+            f(p, &cancel)
+        })
+        .await;
+        watcher.abort();
+        r.map_err(|e| ApiError::internal(e.to_string()))?
+    }
+
+    /// Start a session from the open project (copy of its files).
+    async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
+        let (world_name, files, dir) = self
+            .session_call(move |s| {
+                if let Some(w) = &world
+                    && s.world_name().ok().as_deref() != Some(w.as_str())
+                {
+                    s.world_open(w).map_err(|e| e.with_field("world"))?;
+                }
+                let (name, files) = s.snapshot_files()?;
+                let dir = s.project_root()?.join(".voxel").join("play").join(std::process::id().to_string());
+                Ok((name, files, dir))
+            })
+            .await?;
+        tokio::task::spawn_blocking(move || PlaySession::start(&dir, &world_name, files, &bots))
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+    }
+
+    async fn run_play_test(&self, name: String, t: PlayTest, ct: CancellationToken) -> PlayTestOutcome {
+        let t0 = std::time::Instant::now();
+        let mut out = PlayTestOutcome {
+            name,
+            passed: false,
+            tick: 0,
+            results: Vec::new(),
+            error: None,
+            real_ms: 0.0,
+        };
+        let r: ApiResult<(u64, Vec<ExpectResult>)> = async {
+            t.validate()?;
+            let session = self.start_play(Some(t.world.clone()), t.bots.clone()).await?;
+            let cancel = Cancel::new(Some(PLAY_TIMEOUT));
+            let c2 = cancel.clone();
+            let watcher = tokio::spawn(async move {
+                ct.cancelled().await;
+                c2.cancel();
+            });
+            let r = tokio::task::spawn_blocking(move || {
+                let mut session = session;
+                for (i, st) in t.steps.iter().enumerate() {
+                    session.step(st, &cancel).map_err(|e| {
+                        let f = e.field.clone().map(|f| format!("steps[{i}].{f}")).unwrap_or(format!("steps[{i}]"));
+                        e.with_field(f)
+                    })?;
+                }
+                Ok((session.tick(), session.check(&t.expect)?))
+            })
+            .await;
+            watcher.abort();
+            r.map_err(|e| ApiError::internal(e.to_string()))?
+        }
+        .await;
+        match r {
+            Ok((tick, results)) => {
+                out.tick = tick;
+                out.passed = results.iter().all(|r| r.passed);
+                out.results = sorted(results);
+            }
+            Err(e) => out.error = Some(e),
+        }
+        out.real_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        out
+    }
+}
+
+#[tool_router(router = play_router, vis = "pub(crate)")]
+impl VoxelServer {
+    #[tool(
+        description = "Start the game on the open world (or `world`) with bot players: the real game server and real clients, in memory, frozen at tick 0 until play_step runs it. Use it to playtest a level: walk bots through it, check triggers fire, scripts react and players can reach places. Replaces any running game. Example: {\"bots\": [\"ana\", \"ben\"]}."
+    )]
+    async fn play_start(&self, Parameters(a): Parameters<PlayStartArgs>) -> Result<Json<PlayStarted>, ToolError> {
+        let go = async {
+            // Stop the old game first so its folder is free.
+            let slot = self.play_slot().clone();
+            tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let s = self.start_play(a.world, a.bots).await?;
+            let started = PlayStarted {
+                world: s.world.clone(),
+                tick: s.tick(),
+                tick_hz: voxel_sim::TICK_HZ,
+                state: s.state(),
+                events: s.events_since(0),
+            };
+            *self.play_slot().lock().unwrap() = Some(s);
+            Ok(started)
+        };
+        go.await.map(Json).map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build) and `chat`. `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins), messages and log lines. Same inputs, same result. Example: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}."
+    )]
+    async fn play_step(&self, ct: CancellationToken, Parameters(a): Parameters<StepSpec>) -> Result<Json<StepReport>, ToolError> {
+        self.with_play(ct, move |p, c| p.step(&a, c)).await.map(Json).map_err(ToolError)
+    }
+
+    #[tool(
+        description = "The running game now: tick, every bot (server position, velocity, on ground, client prediction, HUD text) and every entity (players, spawns, triggers, props with their props).",
+        annotations(read_only_hint = true)
+    )]
+    async fn play_state(&self, ct: CancellationToken) -> Result<Json<PlayState>, ToolError> {
+        self.with_play(ct, |p, _| Ok(p.state())).await.map(Json).map_err(ToolError)
+    }
+
+    #[tool(
+        description = "The running game's event log (trigger enter/leave, joins and leaves), messages bots received, and server/script log lines (errors start with ERROR).",
+        annotations(read_only_hint = true)
+    )]
+    async fn play_events(&self, ct: CancellationToken, Parameters(a): Parameters<PlayEventsArgs>) -> Result<Json<PlayEvents>, ToolError> {
+        self.with_play(ct, move |p, _| {
+            if a.log_lines > 5000 {
+                return Err(ApiError::invalid("log_lines", "at most 5000"));
+            }
+            Ok(PlayEvents {
+                tick: p.tick(),
+                events: p.events_since(a.since_tick),
+                messages: p.messages_since(a.since_tick),
+                log: p.log_tail(a.log_lines),
+            })
+        })
+        .await
+        .map(Json)
+        .map_err(ToolError)
+    }
+
+    #[tool(
+        description = "Check expectations on the running game: an event happened (by a tick), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts. Returns pass/fail with what was found.",
+        annotations(read_only_hint = true)
+    )]
+    async fn play_expect(&self, ct: CancellationToken, Parameters(a): Parameters<ExpectArgs>) -> Result<Json<ExpectReport>, ToolError> {
+        self.with_play(ct, move |p, _| {
+            if a.expect.is_empty() || a.expect.len() > 100 {
+                return Err(ApiError::invalid("expect", "1 to 100 expectations"));
+            }
+            let results = sorted(p.check(&a.expect)?);
+            Ok(ExpectReport {
+                passed: results.iter().all(|r| r.passed),
+                tick: p.tick(),
+                results,
+            })
+        })
+        .await
+        .map(Json)
+        .map_err(ToolError)
+    }
+
+    #[tool(
+        description = "A picture through a bot's eyes in the running game, with the other entities marked and labelled. Use it to see what a player sees: is the goal visible, is the path blocked.",
+        annotations(read_only_hint = true),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PlayView>()
+    )]
+    async fn play_view(&self, ct: CancellationToken, Parameters(a): Parameters<PlayViewArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            let (w, h) = (size("width", a.width)?, size("height", a.height)?);
+            let bot = a.bot.clone();
+            let (world, (eye, yaw, pitch), markers, tick) = self
+                .with_play(ct.clone(), move |p, _| {
+                    let eye = p.eye(&bot)?;
+                    let st = p.state();
+                    let me = st.bots.iter().find(|b| b.name == bot).map(|b| b.entity);
+                    let markers: Vec<Marker> = st
+                        .entities
+                        .iter()
+                        .filter(|e| Some(e.id) != me)
+                        .take(32)
+                        .map(|e| {
+                            let label = e
+                                .bot
+                                .clone()
+                                .unwrap_or_else(|| if e.name.is_empty() { e.kind.clone() } else { e.name.clone() });
+                            // Mark the middle of a character or trigger, not its feet.
+                            let up = e.size.map(|s| s[1] / 2.0).unwrap_or(if e.bot.is_some() { 1.0 } else { 0.3 });
+                            Marker {
+                                at: [e.pos[0], e.pos[1] + up, e.pos[2]],
+                                label,
+                            }
+                        })
+                        .collect();
+                    Ok((p.world_ref()?, eye, markers, p.tick()))
+                })
+                .await?;
+            let camera = CameraPose {
+                position: eye.to_array(),
+                yaw_deg: yaw as f32,
+                pitch_deg: pitch as f32,
+                fov_deg: 75.0,
+            };
+            let req = ViewRequest {
+                camera,
+                width: w,
+                height: h,
+                view: DebugView::default(),
+            };
+            let (mut imgs, root, dir, _) = self.render_world_views(ct, Some(world), vec![req]).await?;
+            let mut img = imgs.remove(0);
+            let mut notes = Vec::new();
+            if a.mark_entities {
+                draw_markers(&mut img, &camera, &markers, &mut notes);
+            }
+            let path = save(&dir, &format!("play-{}", a.bot), &img)?;
+            Ok((
+                img,
+                PlayView {
+                    path: rel(&root, &path),
+                    tick,
+                    camera,
+                    notes,
+                },
+            ))
+        };
+        let (img, v) = go.await.map_err(ToolError)?;
+        image_result(&img, &v)
+    }
+
+    #[tool(description = "Stop the running game and delete its scratch copy. The project is not changed by playing.")]
+    async fn play_stop(&self) -> Result<Json<PlayStopped>, ToolError> {
+        let slot = self.play_slot().clone();
+        let old = tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
+            .await
+            .map_err(|e| ToolError(ApiError::internal(e.to_string())))?;
+        Ok(Json(PlayStopped {
+            stopped: old.is_some(),
+            tick: old.map(|p| p.tick()).unwrap_or(0),
+        }))
+    }
+
+    #[tool(
+        description = "Save a play test in tests/play/<name>.json: a world, bots, steps (as play_step takes them) and expectations checked at the end. It is run once first and saved whatever the result; the dry run is returned. Example test: {\"world\": \"level-1\", \"bots\": [\"ana\"], \"steps\": [{\"ticks\": 600, \"inputs\": [{\"bot\": \"ana\", \"toward\": [20, 0, 0]}], \"until\": {\"trigger_enter\": \"goal\"}}], \"expect\": [{\"expect\": \"event\", \"event\": \"trigger_enter\", \"trigger\": \"goal\", \"bot\": \"ana\"}]}."
+    )]
+    async fn play_test_save(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<PlayTestSaveArgs>,
+    ) -> Result<Json<PlayTestSaved>, ToolError> {
+        let go = async {
+            a.test.validate()?;
+            let name = a.name.clone();
+            let root = self.session_call(|s| s.project_root()).await?;
+            let path = play_test_path(&root, &name)?;
+            let dry_run = self.run_play_test(name, a.test.clone(), ct).await;
+            if let Some(e) = &dry_run.error
+                && e.code == ErrorCode::InvalidArgument
+            {
+                return Err(e.clone());
+            }
+            std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+            let json = serde_json::to_vec_pretty(&a.test).map_err(|e| ApiError::internal(e.to_string()))?;
+            voxel_project::fsutil::atomic_write(&path, &json)?;
+            Ok(PlayTestSaved {
+                path: rel(&root, &path),
+                dry_run,
+            })
+        };
+        go.await.map(Json).map_err(ToolError)
+    }
+
+    #[tool(description = "The project's saved play tests (tests/play/).", annotations(read_only_hint = true))]
+    async fn play_test_list(&self) -> Result<Json<PlayTestList>, ToolError> {
+        let root = self.session_call(|s| s.project_root()).await.map_err(ToolError)?;
+        Ok(Json(PlayTestList {
+            tests: play_test_names(&root),
+        }))
+    }
+
+    #[tool(
+        description = "Run saved play tests (all, or the named ones), each in a fresh game, and report pass/fail with one line per failed expectation. Stops any running game. Run after changing a level or its scripts.",
+        annotations(read_only_hint = true)
+    )]
+    async fn play_test_run(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<PlayTestRunArgs>,
+    ) -> Result<Json<PlayTestReport>, ToolError> {
+        let go = async {
+            let root = self.session_call(|s| s.project_root()).await?;
+            let names = match a.names {
+                Some(n) if n.is_empty() => return Err(ApiError::invalid("names", "give at least one name, or omit it")),
+                Some(n) => n,
+                None => play_test_names(&root),
+            };
+            if names.is_empty() {
+                return Err(ApiError::new(ErrorCode::NotFound, "this project has no play tests").with_hint("play_test_save makes one"));
+            }
+            let before = self.session_call(|s| Ok(s.world_name().ok())).await?;
+            let slot = self.play_slot().clone();
+            tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let mut tests = Vec::new();
+            for n in names {
+                let path = play_test_path(&root, &n)?;
+                let t: ApiResult<PlayTest> = std::fs::read(&path)
+                    .map_err(|e| ApiError::new(ErrorCode::NotFound, format!("play test '{n}': {e}")).with_field("names"))
+                    .and_then(|b| {
+                        serde_json::from_slice(&b).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", path.display())))
+                    });
+                tests.push(match t {
+                    Ok(t) => self.run_play_test(n, t, ct.clone()).await,
+                    Err(e) => PlayTestOutcome {
+                        name: n,
+                        passed: false,
+                        tick: 0,
+                        results: Vec::new(),
+                        error: Some(e),
+                        real_ms: 0.0,
+                    },
+                });
+                if ct.is_cancelled() {
+                    break;
+                }
+            }
+            if let Some(w) = before {
+                let _ = self
+                    .session_call(move |s| {
+                        if s.world_name().ok().as_deref() != Some(w.as_str()) {
+                            s.world_open(&w)?;
+                        }
+                        Ok(())
+                    })
+                    .await;
+            }
+            let mut failures = Vec::new();
+            for t in &tests {
+                if let Some(e) = &t.error {
+                    failures.push(format!("{}: {}", t.name, e));
+                }
+                for r in t.results.iter().filter(|r| !r.passed) {
+                    failures.push(format!(
+                        "{}: {} ({})",
+                        t.name,
+                        serde_json::to_string(&r.expect).unwrap_or_default(),
+                        r.detail
+                    ));
+                }
+            }
+            let passed = tests.iter().filter(|t| t.passed).count();
+            Ok(PlayTestReport {
+                passed,
+                failed: tests.len() - passed,
+                tests,
+                failures,
+            })
+        };
+        go.await.map(Json).map_err(ToolError)
+    }
+}

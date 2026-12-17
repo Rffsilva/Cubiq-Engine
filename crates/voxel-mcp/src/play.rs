@@ -1,0 +1,932 @@
+//! Play sessions for agents: the real game server and bot players, in
+//! memory, stepped tick by tick.
+//!
+//! A play session copies the open world into a scratch folder, starts a
+//! [`ServerCore`] on it and joins bot players as [`ClientCore`]s, the same
+//! code real players run, with prediction. No sockets and no clock: each
+//! step runs whole 30 Hz ticks as fast as the machine allows, so the same
+//! inputs always give the same result. Agents steer bots, read what
+//! happened (events, messages, HUD text, positions) and check it with
+//! expectations; a saved play test replays a script and its expectations.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use glam::{DVec2, DVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
+use voxel_net::client::{ClientCore, Controls};
+use voxel_net::core::{CoreAccess, GameRules, LogLine, ServerCore};
+use voxel_net::proto::{Action, ClientMsg};
+use voxel_sim::{DT, SimEvent, TICK_HZ};
+
+/// Most bots in one play session.
+pub const MAX_BOTS: usize = 64;
+/// Most ticks one step may run (5 minutes of game time).
+pub const MAX_STEP_TICKS: u64 = 9000;
+/// Most bot-ticks (bots x ticks) one step may run.
+pub const MAX_BOT_TICKS: u64 = 300_000;
+/// Events and messages kept for `play_events`.
+const KEEP_LOG: usize = 5000;
+/// A bot walking `toward` a point stops this close to it, metres.
+pub const ARRIVE_M: f64 = 0.35;
+
+// ------------------------------------------------------------------ inputs
+
+/// What one bot does during a step. Everything is held for the whole step.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BotInput {
+    /// The bot's name.
+    pub bot: String,
+    /// Walk in this world direction [x, z] (length up to 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<[f64; 2]>,
+    /// Walk to this point (metres); the bot stops when it gets there.
+    /// Steering is straight-line: walls are not avoided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward: Option<[f64; 3]>,
+    /// Facing, degrees (0 = +x, 90 = +z). Default: the walking direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw: Option<f64>,
+    /// Looking up (+) or down (-), degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
+    /// Hold jump.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jump: bool,
+    /// Hold run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
+    /// Dig or build once, at the start of the step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
+    /// Say this in chat once, at the start of the step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+}
+
+/// Stop a step early when this happens.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Until {
+    /// A bot (any, or `bot`) enters the trigger with this name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_enter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// Every bot that has a `toward` point has reached it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arrived: bool,
+    /// A message containing this text reaches any bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// One step of a play script.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StepSpec {
+    /// Ticks to run (30 per second), 1 to 9000.
+    pub ticks: u64,
+    /// What bots do; bots not listed stand still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<BotInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Until>,
+}
+
+/// Something that must be true. Checked by `play_expect` and play tests.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "expect", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Expect {
+    /// An event happened (since the session started).
+    Event {
+        /// "trigger_enter", "trigger_leave", "player_joined" or "player_left".
+        event: String,
+        /// Trigger name, for trigger events.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<String>,
+        /// Which bot, if it matters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        /// It must have happened by this tick.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
+    },
+    /// The event must not have happened.
+    NoEvent {
+        event: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+    },
+    /// The bot's feet are within `within` metres of `at`.
+    Near { bot: String, at: [f64; 3], within: f64 },
+    /// The bot's feet are further than `beyond` metres from `at`.
+    Far { bot: String, at: [f64; 3], beyond: f64 },
+    /// The bot stands on the ground (not falling or jumping).
+    OnGround { bot: String },
+    /// The bot's feet are above this height (fell through the world if not).
+    Above { bot: String, y: f64 },
+    /// The bot's HUD text contains this.
+    Hud { bot: String, contains: String },
+    /// A chat or script message containing this reached the bot (any bot
+    /// when omitted).
+    Message {
+        contains: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+    },
+    /// No script or server errors were logged.
+    NoErrors,
+    /// Client prediction matched the server: at most this many corrections
+    /// per bot (default 0).
+    InSync {
+        #[serde(default)]
+        max_corrections: u64,
+    },
+    /// Entities of this kind exist in the running game: exactly `count`.
+    EntityCount { kind: String, count: usize },
+}
+
+// ----------------------------------------------------------------- outputs
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BotState {
+    pub name: String,
+    pub entity: u32,
+    /// Feet, metres (the server's view).
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub on_ground: bool,
+    /// Where the bot's own client predicted it.
+    pub predicted: [f64; 3],
+    /// Times the server corrected the bot's prediction.
+    pub corrections: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hud: Option<String>,
+    /// Arrived at its `toward` point during the last step.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub arrived: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EventLine {
+    pub tick: u64,
+    #[serde(flatten)]
+    pub event: SimEvent,
+    /// Name of the entity involved, for reading.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub who: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MessageLine {
+    pub tick: u64,
+    pub to: String,
+    pub from: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct StepReport {
+    pub tick: u64,
+    pub ticks_run: u64,
+    /// Game seconds since the session started.
+    pub game_time_s: f64,
+    /// Why the step ended before its ticks ran out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_because: Option<String>,
+    pub bots: Vec<BotState>,
+    /// Events during this step.
+    pub events: Vec<EventLine>,
+    /// Messages bots received during this step.
+    pub messages: Vec<MessageLine>,
+    /// Server and script log lines during this step; errors start "ERROR".
+    pub log: Vec<String>,
+    /// Milliseconds of real time the step took.
+    pub real_ms: f64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EntityLine {
+    pub id: u32,
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub pos: [f64; 3],
+    pub yaw: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The bot controlling it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PlayState {
+    pub world: String,
+    pub tick: u64,
+    pub game_time_s: f64,
+    pub tick_hz: u32,
+    pub bots: Vec<BotState>,
+    pub entities: Vec<EntityLine>,
+    /// Milliseconds the server's last tick took.
+    pub server_tick_ms: f64,
+    pub errors_logged: usize,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ExpectResult {
+    pub passed: bool,
+    pub expect: Expect,
+    /// What was found, in words.
+    pub detail: String,
+}
+
+// ------------------------------------------------------------------ session
+
+/// Records events for the agent, then hands them to the game's own rules.
+struct Recorder {
+    log: Arc<Mutex<Vec<(u64, SimEvent)>>>,
+    inner: Option<Box<dyn GameRules>>,
+}
+
+impl GameRules for Recorder {
+    fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
+        if !events.is_empty() {
+            let tick = core.sim.tick;
+            let mut l = self.log.lock().unwrap();
+            l.extend(events.iter().map(|e| (tick, e.clone())));
+            let n = l.len();
+            if n > KEEP_LOG {
+                l.drain(..n - KEEP_LOG);
+            }
+        }
+        if let Some(r) = self.inner.as_mut() {
+            r.on_tick(core, events);
+        }
+    }
+}
+
+struct Bot {
+    name: String,
+    id: u64,
+    client: ClientCore,
+    arrived: bool,
+    seen_messages: usize,
+}
+
+pub struct PlaySession {
+    pub world: String,
+    dir: PathBuf,
+    core: ServerCore,
+    bots: Vec<Bot>,
+    events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
+    messages: Vec<MessageLine>,
+    log: Vec<String>,
+    errors: usize,
+    now: f64,
+}
+
+impl Drop for PlaySession {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn bot_name(n: &str) -> ApiResult<()> {
+    let ok = !n.is_empty() && n.len() <= 32 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !ok {
+        return Err(ApiError::invalid(
+            "bots",
+            format!("bot name '{n}': 1 to 32 letters, digits, '-' or '_'"),
+        ));
+    }
+    Ok(())
+}
+
+fn err(e: impl std::fmt::Display) -> ApiError {
+    ApiError::new(ErrorCode::Internal, e.to_string())
+}
+
+impl PlaySession {
+    /// Start a game of `world` (with its project files) in `dir`, with
+    /// bots joined and spawned.
+    pub fn start(dir: &Path, world: &str, files: Vec<(String, Vec<u8>)>, bots: &[String]) -> ApiResult<Self> {
+        if bots.is_empty() || bots.len() > MAX_BOTS {
+            return Err(ApiError::invalid("bots", format!("1 to {MAX_BOTS} bots")));
+        }
+        for (i, b) in bots.iter().enumerate() {
+            bot_name(b)?;
+            if bots[..i].contains(b) {
+                return Err(ApiError::invalid("bots", format!("bot name '{b}' appears twice")));
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+        let mut core = ServerCore::new(&dir.join("server"), world, files, "play").map_err(|e| {
+            let _ = std::fs::remove_dir_all(dir);
+            ApiError::new(ErrorCode::FailedPrecondition, format!("could not start the game: {e}"))
+        })?;
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let inner = core.rules.take();
+        core.rules = Some(Box::new(Recorder {
+            log: events.clone(),
+            inner,
+        }));
+        let mut s = Self {
+            world: world.into(),
+            dir: dir.to_path_buf(),
+            core,
+            bots: Vec::new(),
+            events,
+            messages: Vec::new(),
+            log: Vec::new(),
+            errors: 0,
+            now: 0.0,
+        };
+        for (i, name) in bots.iter().enumerate() {
+            let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);
+            client.hello("");
+            s.bots.push(Bot {
+                name: name.clone(),
+                id: i as u64 + 1,
+                client,
+                arrived: false,
+                seen_messages: 0,
+            });
+        }
+        s.pump()?;
+        if let Some(b) = s.bots.iter().find(|b| !b.client.ready) {
+            return Err(ApiError::new(
+                ErrorCode::Internal,
+                format!("bot '{}' did not get into the game", b.name),
+            ));
+        }
+        // One tick so joins are simulated and reported.
+        s.core.tick();
+        s.pump()?;
+        s.collect_log();
+        Ok(s)
+    }
+
+    /// Deliver queued messages both ways until quiet.
+    fn pump(&mut self) -> ApiResult<()> {
+        for _ in 0..4 {
+            let mut any = false;
+            for b in self.bots.iter_mut() {
+                for m in b.client.take_out() {
+                    any = true;
+                    match m {
+                        ClientMsg::Hello { version, name, .. } => {
+                            self.core
+                                .connect(b.id, version, &name, true)
+                                .map_err(|e| ApiError::new(ErrorCode::FailedPrecondition, format!("bot '{name}' refused: {e}")))?;
+                        }
+                        m => self.core.handle(b.id, m),
+                    }
+                }
+            }
+            for o in self.core.take_outgoing() {
+                any = true;
+                if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {
+                    b.client.receive(o.msg, o.blob, self.now).map_err(err)?;
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_log(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        for l in self.core.log.drain(..) {
+            out.push(match l {
+                LogLine::Info(t) => t,
+                LogLine::Error(t) => {
+                    self.errors += 1;
+                    format!("ERROR {t}")
+                }
+            });
+        }
+        self.log.extend(out.iter().cloned());
+        let n = self.log.len();
+        if n > KEEP_LOG {
+            self.log.drain(..n - KEEP_LOG);
+        }
+        out
+    }
+
+    fn collect_messages(&mut self) -> Vec<MessageLine> {
+        let tick = self.core.sim.tick;
+        let mut out = Vec::new();
+        for b in self.bots.iter_mut() {
+            for (from, text) in &b.client.messages[b.seen_messages..] {
+                out.push(MessageLine {
+                    tick,
+                    to: b.name.clone(),
+                    from: from.clone(),
+                    text: text.clone(),
+                });
+            }
+            b.seen_messages = b.client.messages.len();
+        }
+        self.messages.extend(out.iter().cloned());
+        let n = self.messages.len();
+        if n > KEEP_LOG {
+            self.messages.drain(..n - KEEP_LOG);
+        }
+        out
+    }
+
+    fn bot_index(&self, name: &str, field: &str) -> ApiResult<usize> {
+        self.bots.iter().position(|b| b.name == name).ok_or_else(|| {
+            ApiError::invalid(field, format!("no bot named '{name}'")).with_hint(format!(
+                "bots: {}",
+                self.bots.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")
+            ))
+        })
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.core.sim.tick
+    }
+
+    /// Run a step: bots follow their inputs for up to `spec.ticks` ticks.
+    pub fn step(&mut self, spec: &StepSpec, cancel: &Cancel) -> ApiResult<StepReport> {
+        let t0 = std::time::Instant::now();
+        if spec.ticks == 0 || spec.ticks > MAX_STEP_TICKS {
+            return Err(ApiError::invalid("ticks", format!("1 to {MAX_STEP_TICKS} (30 per second)")));
+        }
+        if spec.ticks * self.bots.len() as u64 > MAX_BOT_TICKS {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("{} ticks x {} bots is over {MAX_BOT_TICKS}", spec.ticks, self.bots.len()),
+            )
+            .with_field("ticks")
+            .with_hint("run fewer ticks per step"));
+        }
+        // Check every input before anything runs.
+        let mut plan: Vec<Option<BotInput>> = vec![None; self.bots.len()];
+        for (i, inp) in spec.inputs.iter().enumerate() {
+            let f = format!("inputs[{i}]");
+            let b = self.bot_index(&inp.bot, &format!("{f}.bot"))?;
+            if plan[b].is_some() {
+                return Err(ApiError::invalid(format!("{f}.bot"), format!("bot '{}' is listed twice", inp.bot)));
+            }
+            if inp.r#move.is_some() && inp.toward.is_some() {
+                return Err(ApiError::invalid(f, "give move or toward, not both"));
+            }
+            for (name, v) in [("move", inp.r#move.map(|m| m.to_vec())), ("toward", inp.toward.map(|m| m.to_vec()))] {
+                if let Some(v) = v
+                    && v.iter().any(|x| !x.is_finite() || x.abs() > 1e6)
+                {
+                    return Err(ApiError::invalid(format!("{f}.{name}"), "must be finite numbers"));
+                }
+            }
+            if let Some(c) = &inp.chat
+                && (c.is_empty() || c.chars().count() > 200)
+            {
+                return Err(ApiError::invalid(format!("{f}.chat"), "1 to 200 characters"));
+            }
+            plan[b] = Some(inp.clone());
+        }
+        for b in self.bots.iter_mut() {
+            b.arrived = false;
+        }
+        // One-shot actions and chat first.
+        for (b, p) in self.bots.iter_mut().zip(&plan) {
+            if let Some(p) = p {
+                if let Some(a) = &p.action {
+                    b.client.act(a.clone());
+                }
+                if let Some(c) = &p.chat {
+                    b.client.chat(c);
+                }
+            }
+        }
+        let first_event = self.events.lock().unwrap().len();
+        let first_message = self.messages.len();
+        let mut log = Vec::new();
+        let mut stopped = None;
+        let mut ran = 0;
+        while ran < spec.ticks {
+            cancel.check()?;
+            self.now += DT;
+            for (b, p) in self.bots.iter_mut().zip(&plan) {
+                let c = controls(&b.client, p.as_ref(), &mut b.arrived);
+                b.client.update(DT, c);
+            }
+            self.pump()?;
+            self.core.tick();
+            self.pump()?;
+            ran += 1;
+            log.extend(self.collect_log());
+            self.collect_messages();
+            if let Some(u) = &spec.until
+                && let Some(why) = self.until_met(u, first_event, first_message, &plan)
+            {
+                stopped = Some(why);
+                break;
+            }
+        }
+        let events = self.event_lines(first_event);
+        Ok(StepReport {
+            tick: self.tick(),
+            ticks_run: ran,
+            game_time_s: self.tick() as f64 / TICK_HZ as f64,
+            stopped_because: stopped,
+            bots: self.bot_states(),
+            events,
+            messages: self.messages[first_message.min(self.messages.len())..].to_vec(),
+            log,
+            real_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        })
+    }
+
+    fn until_met(&self, u: &Until, first_event: usize, first_message: usize, plan: &[Option<BotInput>]) -> Option<String> {
+        if let Some(t) = &u.trigger_enter {
+            let ev = self.events.lock().unwrap();
+            for (_, e) in &ev[first_event.min(ev.len())..] {
+                if let SimEvent::TriggerEnter { trigger_name, entity, .. } = e
+                    && trigger_name == t
+                    && u.bot.as_ref().is_none_or(|b| self.bot_entity(b) == Some(entity.0))
+                {
+                    return Some(format!("trigger_enter {t}"));
+                }
+            }
+        }
+        if u.arrived {
+            let walkers: Vec<_> = self
+                .bots
+                .iter()
+                .zip(plan)
+                .filter(|(_, p)| p.as_ref().is_some_and(|p| p.toward.is_some()))
+                .collect();
+            if !walkers.is_empty() && walkers.iter().all(|(b, _)| b.arrived) {
+                return Some("arrived".into());
+            }
+        }
+        if let Some(m) = &u.message
+            && self.messages[first_message.min(self.messages.len())..]
+                .iter()
+                .any(|l| l.text.contains(m.as_str()))
+        {
+            return Some(format!("message \"{m}\""));
+        }
+        None
+    }
+
+    fn bot_entity(&self, name: &str) -> Option<u32> {
+        self.bots.iter().find(|b| b.name == name).map(|b| b.client.entity)
+    }
+
+    fn entity_name(&self, id: u32) -> String {
+        if let Some(b) = self.bots.iter().find(|b| b.client.entity == id) {
+            return b.name.clone();
+        }
+        self.core
+            .sim
+            .entities
+            .get(&voxel_sim::EntityId(id))
+            .map(|e| {
+                if e.name.is_empty() {
+                    format!("{} {}", e.kind, id)
+                } else {
+                    e.name.clone()
+                }
+            })
+            .unwrap_or_default()
+    }
+
+    fn event_lines(&self, from: usize) -> Vec<EventLine> {
+        let ev = self.events.lock().unwrap();
+        ev[from.min(ev.len())..]
+            .iter()
+            .map(|(tick, e)| {
+                let who = match e {
+                    SimEvent::PlayerJoined { name, .. } | SimEvent::PlayerLeft { name, .. } => name.clone(),
+                    SimEvent::TriggerEnter { entity, .. } | SimEvent::TriggerLeave { entity, .. } => self.entity_name(entity.0),
+                };
+                EventLine {
+                    tick: *tick,
+                    event: e.clone(),
+                    who,
+                }
+            })
+            .collect()
+    }
+
+    pub fn events_since(&self, tick: u64) -> Vec<EventLine> {
+        self.event_lines(0).into_iter().filter(|e| e.tick >= tick).collect()
+    }
+
+    pub fn messages_since(&self, tick: u64) -> Vec<MessageLine> {
+        self.messages.iter().filter(|m| m.tick >= tick).cloned().collect()
+    }
+
+    pub fn log_tail(&self, n: usize) -> Vec<String> {
+        self.log[self.log.len().saturating_sub(n)..].to_vec()
+    }
+
+    pub fn bot_states(&self) -> Vec<BotState> {
+        self.bots
+            .iter()
+            .map(|b| {
+                let e = self.core.sim.entities.get(&voxel_sim::EntityId(b.client.entity));
+                let ch = e.and_then(|e| e.character).unwrap_or_default();
+                BotState {
+                    name: b.name.clone(),
+                    entity: b.client.entity,
+                    pos: e.map(|e| e.pos).unwrap_or(ch.pos),
+                    vel: ch.vel,
+                    on_ground: ch.on_ground,
+                    predicted: b.client.predicted.pos,
+                    corrections: b.client.stats.corrections,
+                    hud: b.client.hud.clone(),
+                    arrived: b.arrived,
+                }
+            })
+            .collect()
+    }
+
+    pub fn state(&self) -> PlayState {
+        let bot_of: BTreeMap<u32, String> = self.bots.iter().map(|b| (b.client.entity, b.name.clone())).collect();
+        PlayState {
+            world: self.world.clone(),
+            tick: self.tick(),
+            game_time_s: self.tick() as f64 / TICK_HZ as f64,
+            tick_hz: TICK_HZ,
+            bots: self.bot_states(),
+            entities: self
+                .core
+                .sim
+                .entities
+                .values()
+                .map(|e| EntityLine {
+                    id: e.id.0,
+                    kind: e.kind.clone(),
+                    name: e.name.clone(),
+                    pos: e.pos,
+                    yaw: e.yaw,
+                    size: e.size,
+                    model: e.model.clone(),
+                    bot: bot_of.get(&e.id.0).cloned(),
+                    props: e.props.clone(),
+                })
+                .collect(),
+            server_tick_ms: self.core.tick_ms,
+            errors_logged: self.errors,
+        }
+    }
+
+    /// The server's world, for pictures.
+    pub fn world_ref(&self) -> ApiResult<voxel_api::render::WorldRef> {
+        self.core.session.world_ref()
+    }
+
+    /// A bot's eye: position and facing.
+    pub fn eye(&self, bot: &str) -> ApiResult<(DVec3, f64, f64)> {
+        let b = &self.bots[self.bot_index(bot, "bot")?];
+        let (yaw, pitch) = b.client.look();
+        Ok((b.client.eye(), yaw, pitch))
+    }
+
+    /// Check expectations against everything so far.
+    pub fn check(&self, expects: &[Expect]) -> ApiResult<Vec<ExpectResult>> {
+        let mut out = Vec::new();
+        for (i, x) in expects.iter().enumerate() {
+            let (passed, detail) = self.check_one(x, &format!("expect[{i}]"))?;
+            out.push(ExpectResult {
+                passed,
+                expect: x.clone(),
+                detail,
+            });
+        }
+        Ok(out)
+    }
+
+    fn matches(&self, e: &SimEvent, event: &str, trigger: Option<&str>, bot: Option<u32>) -> bool {
+        let (kind, tname, ent) = match e {
+            SimEvent::PlayerJoined { entity, .. } => ("player_joined", None, *entity),
+            SimEvent::PlayerLeft { entity, .. } => ("player_left", None, *entity),
+            SimEvent::TriggerEnter { trigger_name, entity, .. } => ("trigger_enter", Some(trigger_name.as_str()), *entity),
+            SimEvent::TriggerLeave { trigger_name, entity, .. } => ("trigger_leave", Some(trigger_name.as_str()), *entity),
+        };
+        kind == event && trigger.is_none_or(|t| tname == Some(t)) && bot.is_none_or(|b| ent.0 == b)
+    }
+
+    fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
+        const EVENTS: [&str; 4] = ["trigger_enter", "trigger_leave", "player_joined", "player_left"];
+        let states = self.bot_states();
+        let bot = |name: &str| -> ApiResult<BotState> {
+            self.bot_index(name, &format!("{f}.bot"))?;
+            Ok(states.iter().find(|b| b.name == name).cloned().expect("bot exists"))
+        };
+        Ok(match x {
+            Expect::Event { event, .. } | Expect::NoEvent { event, .. } if !EVENTS.contains(&event.as_str()) => {
+                return Err(ApiError::invalid(format!("{f}.event"), format!("unknown event '{event}'")).with_hint(EVENTS.join(", ")));
+            }
+            Expect::Event {
+                event,
+                trigger,
+                bot: who,
+                by_tick,
+            } => {
+                let ent = match who {
+                    Some(n) => Some(bot(n)?.entity),
+                    None => None,
+                };
+                let ev = self.events.lock().unwrap();
+                let hit = ev.iter().find(|(_, e)| self.matches(e, event, trigger.as_deref(), ent));
+                match (hit, by_tick) {
+                    (Some((t, _)), Some(by)) if t > by => (false, format!("happened at tick {t}, after tick {by}")),
+                    (Some((t, _)), _) => (true, format!("at tick {t}")),
+                    (None, _) => (false, format!("no {event} so far (tick {})", self.tick())),
+                }
+            }
+            Expect::NoEvent { event, trigger, bot: who } => {
+                let ent = match who {
+                    Some(n) => Some(bot(n)?.entity),
+                    None => None,
+                };
+                let ev = self.events.lock().unwrap();
+                match ev.iter().find(|(_, e)| self.matches(e, event, trigger.as_deref(), ent)) {
+                    Some((t, _)) => (false, format!("{event} happened at tick {t}")),
+                    None => (true, "did not happen".into()),
+                }
+            }
+            Expect::Near { bot: n, at, within } => {
+                let d = DVec3::from_array(bot(n)?.pos).distance(DVec3::from_array(*at));
+                (d <= *within, format!("{n} is {d:.2} m away"))
+            }
+            Expect::Far { bot: n, at, beyond } => {
+                let d = DVec3::from_array(bot(n)?.pos).distance(DVec3::from_array(*at));
+                (d > *beyond, format!("{n} is {d:.2} m away"))
+            }
+            Expect::OnGround { bot: n } => {
+                let b = bot(n)?;
+                (b.on_ground, format!("on_ground = {}", b.on_ground))
+            }
+            Expect::Above { bot: n, y } => {
+                let b = bot(n)?;
+                (b.pos[1] > *y, format!("feet at y = {:.2}", b.pos[1]))
+            }
+            Expect::Hud { bot: n, contains } => {
+                let b = bot(n)?;
+                let h = b.hud.clone().unwrap_or_default();
+                (h.contains(contains.as_str()), format!("HUD is \"{h}\""))
+            }
+            Expect::Message { contains, bot: who } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .messages
+                    .iter()
+                    .find(|m| m.text.contains(contains.as_str()) && who.as_ref().is_none_or(|w| &m.to == w));
+                match hit {
+                    Some(m) => (true, format!("\"{}\" from {} at tick {}", m.text, m.from, m.tick)),
+                    None => (false, format!("no such message among {}", self.messages.len())),
+                }
+            }
+            Expect::NoErrors => {
+                let errs: Vec<_> = self.log.iter().filter(|l| l.starts_with("ERROR")).collect();
+                (
+                    self.errors == 0,
+                    errs.first().map(|e| e.to_string()).unwrap_or_else(|| "no errors".into()),
+                )
+            }
+            Expect::InSync { max_corrections } => {
+                let worst = states.iter().max_by_key(|b| b.corrections);
+                match worst {
+                    Some(b) => (
+                        b.corrections <= *max_corrections,
+                        format!("most corrections: {} ({})", b.corrections, b.name),
+                    ),
+                    None => (true, "no bots".into()),
+                }
+            }
+            Expect::EntityCount { kind, count } => {
+                let n = self.core.sim.entities.values().filter(|e| &e.kind == kind).count();
+                (n == *count, format!("{n} entities of kind '{kind}'"))
+            }
+        })
+    }
+}
+
+/// The controls for one bot this tick.
+fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Controls {
+    let Some(p) = p else {
+        let (yaw, pitch) = c.look();
+        return Controls {
+            yaw_deg: yaw,
+            pitch_deg: pitch,
+            ..Default::default()
+        };
+    };
+    let mut dir = DVec2::ZERO;
+    if let Some(m) = p.r#move {
+        dir = DVec2::from_array(m);
+        if dir.length() > 1.0 {
+            dir = dir.normalize();
+        }
+    }
+    if let Some(t) = p.toward {
+        let here = c.feet();
+        let d = DVec2::new(t[0] - here.x, t[2] - here.z);
+        if *arrived || d.length() <= ARRIVE_M {
+            *arrived = true;
+        } else {
+            dir = d.normalize();
+        }
+    }
+    let walk_yaw = if dir.length() > 1e-6 {
+        dir.y.atan2(dir.x).to_degrees()
+    } else {
+        c.look().0
+    };
+    Controls {
+        dir_xz: dir.to_array(),
+        yaw_deg: p.yaw.unwrap_or(walk_yaw),
+        pitch_deg: p.pitch.unwrap_or(0.0),
+        jump: p.jump,
+        run: p.run,
+    }
+}
+
+// --------------------------------------------------------------- play tests
+
+/// A saved play test: bots, a script and expectations. Saved in the
+/// project's tests/play/<name>.json.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayTest {
+    #[serde(default)]
+    pub description: String,
+    /// World to play.
+    pub world: String,
+    /// Bot names, joined in this order (spawn points in turn).
+    pub bots: Vec<String>,
+    pub steps: Vec<StepSpec>,
+    /// Checked after the last step.
+    pub expect: Vec<Expect>,
+}
+
+pub const MAX_SCRIPT_STEPS: usize = 200;
+
+impl PlayTest {
+    pub fn validate(&self) -> ApiResult<()> {
+        if self.steps.len() > MAX_SCRIPT_STEPS {
+            return Err(ApiError::invalid("steps", format!("at most {MAX_SCRIPT_STEPS} steps")));
+        }
+        if self.expect.is_empty() {
+            return Err(ApiError::invalid("expect", "a test needs at least one expectation"));
+        }
+        if self.bots.is_empty() || self.bots.len() > MAX_BOTS {
+            return Err(ApiError::invalid("bots", format!("1 to {MAX_BOTS} bots")));
+        }
+        for b in &self.bots {
+            bot_name(b)?;
+        }
+        let total: u64 = self.steps.iter().map(|s| s.ticks).sum();
+        if total * self.bots.len() as u64 > MAX_BOT_TICKS * 4 {
+            return Err(ApiError::new(ErrorCode::LimitExceeded, "the script is too long for one test").with_field("steps"));
+        }
+        Ok(())
+    }
+}
+
+pub fn play_test_path(root: &Path, name: &str) -> ApiResult<PathBuf> {
+    voxel_project::validate_name("test", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+    Ok(root.join("tests").join("play").join(format!("{name}.json")))
+}
+
+pub fn play_test_names(root: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(root.join("tests").join("play"))
+        .map(|r| {
+            r.flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    if p.extension()? != "json" {
+                        return None;
+                    }
+                    Some(p.file_stem()?.to_string_lossy().into_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
