@@ -172,3 +172,90 @@ fn import_vox() {
     );
     assert_eq!(s.prefab_list().unwrap().len(), 1);
 }
+
+/// A closed 1 x 2 x 1 box in OBJ with a red material.
+fn obj_box() -> (String, String) {
+    let mut o = String::from("mtllib box.mtl\nusemtl red\n");
+    for (x, y, z) in [
+        (0, 0, 0),
+        (1, 0, 0),
+        (1, 2, 0),
+        (0, 2, 0),
+        (0, 0, 1),
+        (1, 0, 1),
+        (1, 2, 1),
+        (0, 2, 1),
+    ] {
+        o += &format!("v {x} {y} {z}\n");
+    }
+    for f in [
+        [1, 3, 2],
+        [1, 4, 3],
+        [5, 6, 7],
+        [5, 7, 8],
+        [1, 2, 6],
+        [1, 6, 5],
+        [4, 8, 7],
+        [4, 7, 3],
+        [1, 5, 8],
+        [1, 8, 4],
+        [2, 3, 7],
+        [2, 7, 6],
+    ] {
+        o += &format!("f {} {} {}\n", f[0], f[1], f[2]);
+    }
+    (o, "newmtl red\nKd 0.67 0.16 0.14\n".into())
+}
+
+#[test]
+fn import_mesh() {
+    use voxel_api::mesh_import::MeshImport;
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    s.project_create("g", None, "").unwrap();
+    let dir = d.path().join("g/assets/import");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (obj, mtl) = obj_box();
+    std::fs::write(dir.join("box.obj"), obj).unwrap();
+    std::fs::write(dir.join("box.mtl"), mtl).unwrap();
+    let req = |v: serde_json::Value| -> MeshImport { serde_json::from_value(v).unwrap() };
+
+    // 1 m tall box at its own size: 16 x 32 x 16 voxels, filled.
+    let r = s
+        .prefab_import_mesh(&req(json!({"name": "pillar", "path": "assets/import/box.obj"})))
+        .unwrap();
+    assert_eq!(r.prefab.size, [16, 32, 16]);
+    assert_eq!(r.prefab.solid_voxels, 16 * 32 * 16);
+    assert_eq!(r.colours[0].material, "brick_red");
+
+    // Scaled to 0.5 m, hollow: only the skin.
+    let r = s
+        .prefab_import_mesh(&req(
+            json!({"name": "shell", "path": "assets/import/box.obj", "size_m": 0.5, "solid": false}),
+        ))
+        .unwrap();
+    assert_eq!(r.prefab.size, [4, 8, 4]);
+    assert!(r.prefab.solid_voxels < 4 * 8 * 4);
+
+    // Z up: the 2 m side lies along z.
+    let r = s
+        .prefab_import_mesh(&req(
+            json!({"name": "lying", "path": "assets/import/box.obj", "up": "z", "overwrite": true}),
+        ))
+        .unwrap();
+    assert_eq!(r.prefab.size, [16, 16, 32]);
+
+    // Errors: too big, existing name, missing file.
+    let e = s
+        .prefab_import_mesh(&req(json!({"name": "huge", "path": "assets/import/box.obj", "size_m": 500.0})))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::LimitExceeded);
+    let e = s
+        .prefab_import_mesh(&req(json!({"name": "pillar", "path": "assets/import/box.obj"})))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::AlreadyExists);
+    let e = s
+        .prefab_import_mesh(&req(json!({"name": "x", "path": "assets/import/none.obj"})))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound);
+}

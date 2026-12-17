@@ -76,7 +76,20 @@ fn info(name: &str, p: &Prefab) -> PrefabInfo {
     }
 }
 
-fn check_description(d: &str) -> ApiResult<()> {
+/// Built-in, non-emissive materials with their colours: what imported
+/// colours are matched against.
+pub(crate) fn import_palette() -> Vec<(u16, [u8; 3])> {
+    materials::list()
+        .into_iter()
+        .filter(|m| !m.emissive)
+        .filter_map(|m| {
+            let c = u32::from_str_radix(m.color.trim_start_matches('#'), 16).ok()?;
+            Some((m.id, [(c >> 16) as u8, (c >> 8) as u8, c as u8]))
+        })
+        .collect()
+}
+
+pub(crate) fn check_description(d: &str) -> ApiResult<()> {
     if d.chars().count() > 500 || d.chars().any(|c| c.is_control() && c != '\n') {
         return Err(ApiError::invalid("description", "at most 500 printable characters"));
     }
@@ -84,14 +97,21 @@ fn check_description(d: &str) -> ApiResult<()> {
 }
 
 impl Session {
-    fn writable_check(&self) -> ApiResult<()> {
+    pub(crate) fn writable_check(&self) -> ApiResult<()> {
         if !self.project_info()?.writable {
             return Err(ApiError::new(ErrorCode::ReadOnly, "the project is open read-only"));
         }
         Ok(())
     }
 
-    fn save_prefab(&self, name: &str, model: VoxelModel, description: &str, source: String, overwrite: bool) -> ApiResult<PrefabInfo> {
+    pub(crate) fn save_prefab(
+        &self,
+        name: &str,
+        model: VoxelModel,
+        description: &str,
+        source: String,
+        overwrite: bool,
+    ) -> ApiResult<PrefabInfo> {
         if !overwrite && self.models.prefab(name).is_ok() {
             return Err(ApiError::new(ErrorCode::AlreadyExists, format!("prefab '{name}' already exists"))
                 .with_field("name")
@@ -170,11 +190,9 @@ impl Session {
         self.save_prefab(name, model, description, source, overwrite)
     }
 
-    /// Import a MagicaVoxel `.vox` file from inside the projects folder.
-    pub fn prefab_import_vox(&mut self, name: &str, path: &str, description: &str, overwrite: bool) -> ApiResult<ImportReport> {
-        self.writable_check()?;
-        voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        check_description(description)?;
+    /// A file to import: inside the project (relative path) or anywhere in
+    /// the projects folder (absolute path), at most 64 MB.
+    pub(crate) fn import_path(&self, path: &str) -> ApiResult<std::path::PathBuf> {
         let root = self.project_root()?;
         let file = if std::path::Path::new(path).is_absolute() {
             let p = std::path::PathBuf::from(path);
@@ -197,16 +215,18 @@ impl Session {
         if meta.len() > 64 << 20 {
             return Err(ApiError::new(ErrorCode::LimitExceeded, "the file is larger than 64 MB").with_field("path"));
         }
+        Ok(file)
+    }
+
+    /// Import a MagicaVoxel `.vox` file from inside the projects folder.
+    pub fn prefab_import_vox(&mut self, name: &str, path: &str, description: &str, overwrite: bool) -> ApiResult<ImportReport> {
+        self.writable_check()?;
+        voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        check_description(description)?;
+        let file = self.import_path(path)?;
         let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
         let vox = models::parse_vox(&bytes).map_err(|e| ApiError::invalid("path", e))?;
-        let palette: Vec<(u16, [u8; 3])> = materials::list()
-            .into_iter()
-            .filter(|m| !m.emissive)
-            .filter_map(|m| {
-                let c = u32::from_str_radix(m.color.trim_start_matches('#'), 16).ok()?;
-                Some((m.id, [(c >> 16) as u8, (c >> 8) as u8, c as u8]))
-            })
-            .collect();
+        let palette = import_palette();
         let (model, used) = models::vox_to_model(&vox, &palette).map_err(|e| ApiError::invalid("path", e))?;
         let mut notes = vec![
             "colours were matched to the nearest built-in material; project materials will keep exact colours in a later version"

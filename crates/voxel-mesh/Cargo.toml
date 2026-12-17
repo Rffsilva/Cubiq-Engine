@@ -1,0 +1,11 @@
+[package]
+name = "voxel-mesh"
+description = "Load triangle meshes (glTF, GLB, OBJ) and voxelize them with their colours"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+gltf = { version = "1.4.1", default-features = false, features = ["import", "utils", "names"] }
+tobj = "4"

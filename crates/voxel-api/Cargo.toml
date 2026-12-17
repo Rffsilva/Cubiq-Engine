@@ -17,6 +17,7 @@ toml.workspace = true
 log.workspace = true
 crossbeam-channel.workspace = true
 blake3.workspace = true
+voxel-mesh.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

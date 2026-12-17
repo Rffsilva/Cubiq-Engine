@@ -14,6 +14,7 @@ pub mod handle;
 pub mod history;
 pub mod limits;
 pub mod materials;
+pub mod mesh_import;
 pub mod models;
 pub mod ops;
 pub mod prefabs;

@@ -378,6 +378,19 @@ fn default_palette() -> [[u8; 4]; 256] {
 /// Colour from a file and the material it became.
 pub type ColourMap = Vec<([u8; 3], u16)>;
 
+/// The material whose colour is closest to `c`, weighted for perceived
+/// brightness. `materials` pairs material ids with their colours.
+pub fn nearest_material(materials: &[(u16, [u8; 3])], c: [u8; 3]) -> u16 {
+    materials
+        .iter()
+        .min_by_key(|(_, m)| {
+            let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
+            2 * d(c[0], m[0]) + 4 * d(c[1], m[1]) + 3 * d(c[2], m[2])
+        })
+        .map(|m| m.0)
+        .unwrap_or(1)
+}
+
 pub fn vox_to_model(v: &VoxFile, materials: &[(u16, [u8; 3])]) -> Result<(VoxelModel, ColourMap), String> {
     let [sx, sy, sz] = v.size;
     // Engine x = vox x, engine y = vox z (up), engine z = vox y mirrored
@@ -390,17 +403,7 @@ pub fn vox_to_model(v: &VoxFile, materials: &[(u16, [u8; 3])]) -> Result<(VoxelM
     if total > MAX_MODEL_VOXELS {
         return Err("model has too many voxels".into());
     }
-    let nearest = |c: [u8; 4]| -> u16 {
-        materials
-            .iter()
-            .min_by_key(|(_, m)| {
-                let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
-                // Weighted for perceived brightness.
-                2 * d(c[0], m[0]) + 4 * d(c[1], m[1]) + 3 * d(c[2], m[2])
-            })
-            .map(|m| m.0)
-            .unwrap_or(1)
-    };
+    let nearest = |c: [u8; 4]| nearest_material(materials, [c[0], c[1], c[2]]);
     let mut map: HashMap<u8, u16> = HashMap::new();
     let mut voxels = vec![0u16; total];
     for &[x, y, z, ci] in &v.voxels {

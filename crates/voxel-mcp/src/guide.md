@@ -46,6 +46,11 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
   project (for example `assets/import/`). One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall.
+- `prefab_import_mesh` brings in ordinary 3D models (.gltf, .glb, .obj)
+  from the same place. Give `size_m` (longest side in metres, e.g. 3 for a
+  small tree); leave it out only when the file is already in metres. Use
+  `up: "z"` for Blender files exported without axis conversion, and
+  `solid: false` for open shells such as a house you want to walk into.
 - `prefab_preview` shows a prefab from four sides without touching a world.
 - Place copies with the `edit` tool's `stamp` op:
   `{"op": "stamp", "prefab": "house", "at": [x, ground_y, z], "rotation": 90}`.
