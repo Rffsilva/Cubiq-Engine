@@ -54,6 +54,8 @@ pub trait ChunkSource: Send + Sync {
     fn generate(&self, level: LevelIndex, chunk: ChunkCoord) -> ChunkData;
     /// A reasonable camera start, in metres.
     fn spawn_point(&self) -> DVec3;
+    /// Approximate ground height at (x, z) in metres (camera placement).
+    fn ground_height(&self, x: f64, z: f64) -> f64;
     fn name(&self) -> &'static str;
 }
 
@@ -67,6 +69,10 @@ pub trait Field: Send + Sync {
     /// Materials of the 8^3 voxels at `min` (index `x + 8y + 64z`), 0 = air.
     fn fill(&self, ctx: &Self::Ctx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]);
     fn spawn_point(&self) -> DVec3;
+    /// Approximate ground height at (x, z), metres.
+    fn ground_height(&self, _x: f64, _z: f64) -> f64 {
+        self.spawn_point().y - 1.8
+    }
 }
 
 /// Scenes from the plan.
@@ -133,6 +139,10 @@ impl<F: Field> ChunkSource for Source<F> {
 
     fn spawn_point(&self) -> DVec3 {
         self.field.spawn_point()
+    }
+
+    fn ground_height(&self, x: f64, z: f64) -> f64 {
+        self.field.ground_height(x, z)
     }
 
     fn name(&self) -> &'static str {

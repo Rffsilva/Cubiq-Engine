@@ -1,21 +1,38 @@
 //! WGSL sources. WGSL has no includes, so `common.wgsl` is prepended to each
-//! module here.
+//! module here, and `world.wgsl` (world bindings and the ray walk) to every
+//! world pass.
 
 pub const COMMON: &str = include_str!("../shaders/common.wgsl");
+pub const WORLD: &str = include_str!("../shaders/world.wgsl");
 
 pub const VOLUME_INIT: &str = include_str!("../shaders/volume_init.wgsl");
 pub const CALIBRATE: &str = include_str!("../shaders/calibrate.wgsl");
-pub const SCENE: &str = include_str!("../shaders/scene.wgsl");
+pub const BEAM: &str = include_str!("../shaders/beam.wgsl");
+pub const PRIMARY: &str = include_str!("../shaders/primary.wgsl");
+pub const SHADOW: &str = include_str!("../shaders/shadow.wgsl");
+pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
+pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 
-/// Every module by name, for validation tests and the Metal translation
-/// check.
-pub const ALL: &[(&str, &str)] = &[
-    ("volume_init", VOLUME_INIT),
-    ("calibrate", CALIBRATE),
-    ("scene", SCENE),
-    ("present", PRESENT),
-];
+/// Every module by name and its full source, for validation tests and the
+/// Metal translation check.
+pub fn all() -> Vec<(&'static str, String)> {
+    let mut v = vec![
+        ("volume_init", with_common(VOLUME_INIT)),
+        ("calibrate", with_common(CALIBRATE)),
+        ("present", with_common(PRESENT)),
+    ];
+    for (name, body) in [
+        ("beam", BEAM),
+        ("primary", PRIMARY),
+        ("shadow", SHADOW),
+        ("shade", SHADE),
+        ("temporal", TEMPORAL),
+    ] {
+        v.push((name, with_world(body)));
+    }
+    v
+}
 
 pub fn with_common(body: &str) -> String {
     let mut s = String::with_capacity(COMMON.len() + body.len() + 1);
@@ -25,9 +42,23 @@ pub fn with_common(body: &str) -> String {
     s
 }
 
+pub fn with_world(body: &str) -> String {
+    let mut s = with_common(WORLD);
+    s.push('\n');
+    s.push_str(body);
+    s
+}
+
 pub fn module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(with_common(body).into()),
+    })
+}
+
+pub fn world_module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(with_world(body).into()),
     })
 }

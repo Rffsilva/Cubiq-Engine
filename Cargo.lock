@@ -2106,7 +2106,9 @@ dependencies = [
  "serde",
  "serde_json",
  "voxel-core",
+ "voxel-gen",
  "voxel-render",
+ "voxel-stream",
  "voxel-trace-cpu",
  "wgpu",
  "winit",
@@ -2140,6 +2142,7 @@ dependencies = [
  "naga",
  "serde",
  "voxel-core",
+ "voxel-stream",
  "wgpu",
 ]
 
@@ -2147,6 +2150,7 @@ dependencies = [
 name = "voxel-stream"
 version = "0.0.1"
 dependencies = [
+ "bytemuck",
  "glam",
  "serde",
  "voxel-core",

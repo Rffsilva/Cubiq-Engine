@@ -1,6 +1,6 @@
 // Scales the internal image to the output, tonemaps and draws the HUD.
-// P0 uses bilinear upscaling (the plan's debug fallback); the temporal
-// upscaler replaces it in P5.
+// The source is the temporal upscaler's output-resolution history (or the
+// internal image when the upscaler is off: bilinear fallback).
 
 struct PresentParams {
     // Part of the internal texture that holds this frame (dynamic resolution
@@ -12,7 +12,7 @@ struct PresentParams {
     hud_enabled: u32,
     hud_cols: u32,
     hud_rows: u32,
-    _pad0: u32,
+    exposure: f32,
     _pad1: u32,
 }
 
@@ -66,8 +66,10 @@ fn hud_sample(px: vec2<f32>) -> vec2<f32> {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var c = textureSampleLevel(src, src_sampler, in.uv * params.uv_scale, 0.0).rgb;
-    // Placeholder tonemap: the P0 image is already in [0, 1].
-    c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Filmic tonemap (Narkowicz ACES fit) from linear HDR; the sRGB
+    // surface applies the transfer curve.
+    c = c * params.exposure;
+    c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
     if (params.hud_enabled != 0u) {
         let h = hud_sample(in.pos.xy);
         if (h.y > 0.0) {

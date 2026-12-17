@@ -1,38 +1,132 @@
-//! Frame orchestration for P0: primary (test image) pass, then upscale +
-//! HUD + present, each wrapped in GPU timers.
+//! Frame orchestration: beam, primary, shadow, shade, temporal upscale, then
+//! tonemap + HUD + present, each wrapped in GPU timers. Also dynamic
+//! resolution, the edit pick readback and image readbacks for tests.
 
-use glam::Vec3;
-use voxel_core::Settings;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
+use glam::{DVec3, Vec3};
+use voxel_core::{Settings, WorldPos};
+use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
+
+use crate::frame::*;
 use crate::gpu::GpuContext;
+use crate::passes::WorldPasses;
 use crate::present::{self, HUD_COLS, HUD_ROWS, PresentPass, PresentUniform};
-use crate::scene::{ScenePass, SceneUniform};
 use crate::timers::GpuTimers;
-use crate::volume::CalibVolume;
+use crate::world::WorldGpu;
+
+/// Feature switches (debug keys, benchmark A/B runs, the self test).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Toggles {
+    pub beam: bool,
+    pub shadows: bool,
+    pub temporal: bool,
+    pub ao: bool,
+    pub crossfade: bool,
+    pub cone_lod: bool,
+    pub jitter: bool,
+}
+
+impl Default for Toggles {
+    fn default() -> Self {
+        Self {
+            beam: true,
+            shadows: true,
+            temporal: true,
+            ao: true,
+            crossfade: true,
+            cone_lod: true,
+            jitter: true,
+        }
+    }
+}
+
+impl Toggles {
+    fn flags(&self) -> u32 {
+        let mut f = 0;
+        for (on, bit) in [
+            (self.crossfade, FLAG_CROSSFADE),
+            (self.cone_lod, FLAG_CONE_LOD),
+            (self.beam, FLAG_BEAM),
+            (self.shadows, FLAG_SHADOWS),
+            (self.temporal, FLAG_TEMPORAL),
+            (self.ao, FLAG_AO),
+        ] {
+            if on {
+                f |= bit;
+            }
+        }
+        f
+    }
+}
 
 /// What the app hands the renderer each frame.
 #[derive(Clone, Debug)]
 pub struct FrameInput {
-    /// Camera position in volume voxels (wrapped into [0, N) by the caller).
-    pub camera_voxels: Vec3,
+    pub camera: WorldPos,
     pub yaw: f32,
     pub pitch: f32,
     /// Horizontal field of view in radians.
     pub hfov: f32,
+    pub sun: Vec3,
     pub debug_view: u32,
     pub max_steps: u32,
+    pub shadow_steps: u32,
     pub time: f32,
     pub hud_enabled: bool,
+    pub exposure: f32,
+    pub toggles: Toggles,
+    /// One entry per clipmap level, from the streamer's boxes.
+    pub levels: Vec<LevelGpu>,
+    /// Drop temporal history (teleports, scene changes).
+    pub reset_history: bool,
 }
+
+/// Result of a centre-pixel pick (world editing).
+#[derive(Clone, Copy, Debug)]
+pub struct Pick {
+    /// Hit point in world metres, or None on sky.
+    pub point: Option<DVec3>,
+    /// Surface normal of the hit face.
+    pub normal: Vec3,
+    pub level: u32,
+}
+
+struct PrevCam {
+    pos: WorldPos,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    size: (u32, u32),
+    output: (u32, u32),
+}
+
+const PICK_IDLE: u8 = 0;
+const PICK_MAPPING: u8 = 1;
+const PICK_READY: u8 = 2;
 
 pub struct Renderer {
     pub ctx: GpuContext,
     pub settings: Settings,
-    pub volume: CalibVolume,
-    pub scene: ScenePass,
+    pub world: WorldGpu,
+    pub passes: WorldPasses,
     pub present: PresentPass,
     pub timers: GpuTimers,
     pub output_format: wgpu::TextureFormat,
+    pub frame_index: u32,
+    /// Current dynamic resolution scale (of output, per axis) and bounds.
+    pub scale: f32,
+    pub scale_bounds: (f32, f32),
+    /// Fixed scale (bench A/B runs, tests): disables the controller.
+    pub fixed_scale: Option<f32>,
+    pub render_size: (u32, u32),
+    pub last_parity: usize,
+    prev: Option<PrevCam>,
+    pick_buf: wgpu::Buffer,
+    pick_state: Arc<AtomicU8>,
+    pick_requested: bool,
+    pick_ray: (WorldPos, Vec3),
 }
 
 pub fn camera_basis(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
@@ -42,69 +136,225 @@ pub fn camera_basis(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
     (forward, right, up)
 }
 
+/// Scaled basis as the shaders use it: `forward + right * ndc.x + up * ndc.y`.
+pub fn scaled_basis(yaw: f32, pitch: f32, hfov: f32, size: (u32, u32)) -> (Vec3, Vec3, Vec3) {
+    let (f, r, u) = camera_basis(yaw, pitch);
+    let half = (hfov * 0.5).tan();
+    let aspect = size.0 as f32 / size.1.max(1) as f32;
+    (f, r * half, u * half / aspect)
+}
+
+/// Ray direction for internal pixel coordinate `px` (pixel centre = i + 0.5),
+/// as `camera_dir` in world.wgsl computes it.
+pub fn pixel_dir(basis: (Vec3, Vec3, Vec3), px: (f32, f32), size: (u32, u32)) -> Vec3 {
+    let ndc = (px.0 / size.0 as f32 * 2.0 - 1.0, 1.0 - px.1 / size.1 as f32 * 2.0);
+    (basis.0 + basis.1 * ndc.0 + basis.2 * ndc.1).normalize()
+}
+
+/// Per-pixel cross-fade threshold, as `pixel_noise` in world.wgsl.
+pub fn pixel_noise(x: u32, y: u32, frame: u32) -> f32 {
+    (voxel_core::hash::hash2(x as i32, y as i32, frame) >> 8) as f32 / 16_777_216.0
+}
+
+fn bounds_for(settings: &Settings, output: (u32, u32)) -> (f32, f32, f32) {
+    let internal = settings.internal_size(output);
+    if internal == output {
+        return (1.0, 1.0, 1.0);
+    }
+    let start = internal.1 as f32 / output.1 as f32;
+    let lo = settings.dynamic_scale_min.min(start);
+    let hi = settings.dynamic_scale_max.max(start).min(1.0);
+    (lo, hi, start)
+}
+
+fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
+    (
+        ((output.0 as f32 * s).round() as u32).max(8),
+        ((output.1 as f32 * s).round() as u32).max(8),
+    )
+}
+
 impl Renderer {
-    pub fn new(ctx: GpuContext, settings: Settings, volume_n: i32, output_format: wgpu::TextureFormat, output_size: (u32, u32)) -> Self {
-        let volume = CalibVolume::new(&ctx.device, &ctx.queue, volume_n);
-        let internal = settings.internal_size(output_size);
-        let scene = ScenePass::new(&ctx, &volume, internal);
+    /// `pool_scale` shrinks the world pools (software GPUs, CI).
+    pub fn new(ctx: GpuContext, settings: Settings, pool_scale: f64, output_format: wgpu::TextureFormat, output: (u32, u32)) -> Self {
+        let world = WorldGpu::new(&ctx, &settings, pool_scale);
+        let (lo, hi, start) = bounds_for(&settings, output);
+        let alloc = scaled(output, hi);
+        let passes = WorldPasses::new(&ctx, &world, alloc, output);
         let mut present = PresentPass::new(&ctx, output_format);
-        present.set_source(&ctx, &scene.view);
+        present.set_sources(&ctx, &[&passes.images.history[0].view, &passes.images.history[1].view]);
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
+        let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pick readback"),
+            size: 512,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
             ctx,
             settings,
-            volume,
-            scene,
+            world,
+            passes,
             present,
             timers,
             output_format,
+            frame_index: 0,
+            scale: start,
+            scale_bounds: (lo, hi),
+            fixed_scale: None,
+            render_size: scaled(output, start),
+            last_parity: 0,
+            prev: None,
+            pick_buf,
+            pick_state: Arc::new(AtomicU8::new(PICK_IDLE)),
+            pick_requested: false,
+            pick_ray: (WorldPos::default(), Vec3::Z),
         }
     }
 
     pub fn internal_size(&self) -> (u32, u32) {
-        self.scene.size
+        self.render_size
     }
 
     pub fn set_hud(&mut self, lines: &[String]) {
         self.present.set_hud_text(&self.ctx, lines);
     }
 
-    /// Encode and submit one frame into `target`.
-    pub fn render(&mut self, target: &wgpu::TextureView, output_size: (u32, u32), input: &FrameInput) {
-        let internal = self.settings.internal_size(output_size);
-        if internal != self.scene.size {
-            self.scene.resize(&self.ctx, &self.volume, internal);
-            self.present.set_source(&self.ctx, &self.scene.view);
+    fn ensure_output(&mut self, output: (u32, u32)) {
+        if self.passes.images.output == output {
+            return;
         }
-        let (forward, right, up) = camera_basis(input.yaw, input.pitch);
-        let half = (input.hfov * 0.5).tan();
-        let aspect = internal.0 as f32 / internal.1 as f32;
-        let sun = Vec3::new(0.45, 0.8, 0.35).normalize();
-        let scene_params = SceneUniform {
-            origin: input.camera_voxels.into(),
-            max_steps: input.max_steps,
-            forward: forward.into(),
-            debug_view: input.debug_view,
-            right: (right * half).into(),
-            width: internal.0,
-            up: (up * half / aspect).into(),
-            height: internal.1,
-            sun: sun.into(),
-            n: self.volume.n,
-            jitter: [0.0, 0.0],
-            time: input.time,
-            _pad: 0,
+        let (lo, hi, start) = bounds_for(&self.settings, output);
+        self.scale_bounds = (lo, hi);
+        self.scale = start;
+        self.passes.resize(&self.ctx, scaled(output, hi), output);
+        let h = &self.passes.images.history;
+        self.present.set_sources(&self.ctx, &[&h[0].view, &h[1].view]);
+        self.prev = None;
+    }
+
+    /// Dynamic resolution controller: call with each frame's measured GPU
+    /// time. Steps down fast when over budget, up slowly when under.
+    pub fn update_scale(&mut self, gpu_ms: f64) {
+        if self.fixed_scale.is_some() {
+            return;
+        }
+        let s = &self.settings;
+        let (lo, hi) = self.scale_bounds;
+        if gpu_ms > s.dynamic_lower_above_ms as f64 {
+            self.scale = (self.scale * 0.94).max(lo);
+        } else if gpu_ms < s.dynamic_raise_below_ms as f64 {
+            self.scale = (self.scale * 1.01).min(hi);
+        }
+    }
+
+    /// Ask for the centre pixel's surface next frame (world editing).
+    pub fn request_pick(&mut self) {
+        if self.pick_state.load(Ordering::Acquire) == PICK_IDLE {
+            self.pick_requested = true;
+        }
+    }
+
+    /// The pick result, once the GPU has finished it.
+    pub fn take_pick(&mut self) -> Option<Pick> {
+        if self.pick_state.load(Ordering::Acquire) != PICK_READY {
+            return None;
+        }
+        let words: Vec<u32> = {
+            let data = self.pick_buf.get_mapped_range(..).expect("pick mapped");
+            bytemuck::cast_slice(&data).to_vec()
         };
-        let scale = present::hud_scale(output_size.1);
+        self.pick_buf.unmap();
+        self.pick_state.store(PICK_IDLE, Ordering::Release);
+        let t = f32::from_bits(words[0]);
+        let id = words[64];
+        let face = id & 7;
+        let (cam, dir) = self.pick_ray;
+        let normal = if face < 6 {
+            let mut n = Vec3::ZERO;
+            n[(face / 2) as usize] = if face & 1 == 1 { -1.0 } else { 1.0 };
+            n
+        } else {
+            Vec3::ZERO
+        };
+        Some(Pick {
+            point: (face < 6 && t < 1.0e8).then(|| cam.to_metres() + dir.as_dvec3() * t as f64),
+            normal,
+            level: (id >> 3) & 7,
+        })
+    }
+
+    /// Encode and submit one frame into `target`.
+    pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
+        self.ensure_output(output);
+        self.world.flush(&self.ctx.queue);
+        let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
+        let alloc = self.passes.images.alloc;
+        let size = {
+            let s = scaled(output, scale);
+            (s.0.min(alloc.0), s.1.min(alloc.1))
+        };
+        self.render_size = size;
+        let parity = (self.frame_index % 2) as usize;
+        self.last_parity = parity;
+        let (forward, right, up) = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+        let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
+        let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
+        let prev = self.prev.as_ref();
+        let prev_delta = prev
+            .map(|p| (p.pos.to_metres() - input.camera.to_metres()).as_vec3())
+            .unwrap_or(Vec3::ZERO);
+        let mut levels = [LevelGpu::default(); MAX_LEVELS];
+        for (dst, l) in levels.iter_mut().zip(&input.levels) {
+            *dst = *l;
+        }
+        let jitter = if input.toggles.jitter {
+            halton_jitter(self.frame_index)
+        } else {
+            [0.0, 0.0]
+        };
+        let fu = FrameUniform {
+            forward: forward.into(),
+            width: size.0,
+            right: right.into(),
+            height: size.1,
+            up: up.into(),
+            frame_index: self.frame_index,
+            sun: input.sun.normalize().into(),
+            num_levels: input.levels.len().min(MAX_LEVELS) as u32,
+            jitter,
+            cone_slope: pixel_angle,
+            cone0: 0.0,
+            table: self.world.table as i32,
+            max_steps: input.max_steps,
+            flags: input.toggles.flags(),
+            debug_view: input.debug_view,
+            prev_forward: prev.map(|p| p.forward).unwrap_or(forward).into(),
+            out_width: output.0,
+            prev_right: prev.map(|p| p.right).unwrap_or(right).into(),
+            out_height: output.1,
+            prev_up: prev.map(|p| p.up).unwrap_or(up).into(),
+            time: input.time,
+            prev_delta: prev_delta.into(),
+            history_valid: history_valid as u32,
+            mat_base: self.world.mat_bases(),
+            shadow_steps: input.shadow_steps,
+            alloc_size: [alloc.0, alloc.1],
+            prev_size: prev.map(|p| [p.size.0, p.size.1]).unwrap_or([size.0, size.1]),
+            levels,
+        };
+        self.ctx.queue.write_buffer(&self.passes.frame_buffer, 0, bytemuck::bytes_of(&fu));
+        let scale_hud = present::hud_scale(output.1);
         let present_params = PresentUniform {
             uv_scale: [1.0, 1.0],
-            output_size: [output_size.0 as f32, output_size.1 as f32],
-            hud_origin: [12.0 * scale, 12.0 * scale],
-            hud_scale: scale,
+            output_size: [output.0 as f32, output.1 as f32],
+            hud_origin: [12.0 * scale_hud, 12.0 * scale_hud],
+            hud_scale: scale_hud,
             hud_enabled: input.hud_enabled as u32,
             hud_cols: HUD_COLS,
             hud_rows: HUD_ROWS,
-            _pad: [0; 2],
+            exposure: input.exposure,
+            _pad: 0,
         };
 
         let mut enc = self
@@ -112,15 +362,75 @@ impl Renderer {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         self.timers.begin_frame();
-        let t_primary = self.timers.pass("primary");
-        self.scene
-            .encode(&self.ctx, &mut enc, &scene_params, self.timers.compute_writes(t_primary));
-        let t_present = self.timers.pass("upscale+hud");
+        let p = &self.passes;
+        if input.toggles.beam {
+            let t = self.timers.pass("beam");
+            p.beam(&mut enc, size, self.timers.compute_writes(t));
+        }
+        let t = self.timers.pass("primary");
+        p.primary(&mut enc, parity, size, self.timers.compute_writes(t));
+        let t = self.timers.pass("shadow");
+        p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        let t = self.timers.pass("shade");
+        p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        let t = self.timers.pass("temporal");
+        p.temporal(&mut enc, parity, self.timers.compute_writes(t));
+        let t = self.timers.pass("present+hud");
         self.present
-            .encode(&self.ctx, &mut enc, target, &present_params, self.timers.render_writes(t_present));
+            .encode(&self.ctx, &mut enc, target, &present_params, parity, self.timers.render_writes(t));
+        let picking = self.pick_requested;
+        if picking {
+            let c = (size.0 / 2, size.1 / 2);
+            let im = &self.passes.images;
+            for (tex, offset) in [(&im.depth[parity].texture, 0u64), (&im.id.texture, 256)] {
+                enc.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: c.0, y: c.1, z: 0 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &self.pick_buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset,
+                            bytes_per_row: None,
+                            rows_per_image: None,
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            let (f, r, u) = (forward, right, up);
+            let px = (c.0 as f32 + 0.5 + jitter[0], c.1 as f32 + 0.5 + jitter[1]);
+            self.pick_ray = (input.camera, pixel_dir((f, r, u), px, size));
+        }
         self.timers.resolve(&mut enc);
         self.ctx.queue.submit([enc.finish()]);
         self.timers.after_submit();
+        if picking {
+            self.pick_requested = false;
+            self.pick_state.store(PICK_MAPPING, Ordering::Release);
+            let state = self.pick_state.clone();
+            self.pick_buf.map_async(wgpu::MapMode::Read, .., move |r| {
+                state.store(if r.is_ok() { PICK_READY } else { PICK_IDLE }, Ordering::Release);
+            });
+        }
+        self.world.begin_frame();
+        let (cf, cr, cu) = (forward, right, up);
+        self.prev = Some(PrevCam {
+            pos: input.camera,
+            forward: cf,
+            right: cr,
+            up: cu,
+            size,
+            output,
+        });
+        self.frame_index = self.frame_index.wrapping_add(1);
     }
 
     /// Poll for finished GPU work and timer results. Non-blocking.
@@ -129,12 +439,28 @@ impl Renderer {
         self.timers.collect()
     }
 
+    /// Wait for all submitted work. True if new timer results arrived.
+    pub fn wait(&mut self) -> bool {
+        let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
+        self.timers.collect()
+    }
+
     /// Render one frame into an offscreen RGBA8 sRGB image and read it back
     /// (headless runs and screenshots). Requires `output_format` to be
     /// `Rgba8UnormSrgb`.
     pub fn render_to_image(&mut self, size: (u32, u32), input: &FrameInput) -> Vec<u8> {
+        let texture = self.offscreen_target(size);
+        let view = texture.create_view(&Default::default());
+        self.render(&view, size, input);
+        read_texture_words(&self.ctx, &texture, size)
+            .into_iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect()
+    }
+
+    pub fn offscreen_target(&self, size: (u32, u32)) -> wgpu::Texture {
         assert_eq!(self.output_format, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let texture = self.ctx.device.create_texture(&wgpu::TextureDescriptor {
+        self.ctx.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen output"),
             size: wgpu::Extent3d {
                 width: size.0,
@@ -148,14 +474,31 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
-        });
-        let view = texture.create_view(&Default::default());
-        self.render(&view, size, input);
-        read_texture_rgba8(&self.ctx, &texture, size)
+        })
+    }
+
+    /// Last frame's hit distances (metres; >= 1e8 = sky), render size.
+    pub fn read_depth(&self) -> Vec<f32> {
+        let t = &self.passes.images.depth[self.last_parity].texture;
+        read_texture_words(&self.ctx, t, self.render_size)
+            .into_iter()
+            .map(f32::from_bits)
+            .collect()
+    }
+
+    /// Last frame's packed surface ids, render size.
+    pub fn read_ids(&self) -> Vec<u32> {
+        read_texture_words(&self.ctx, &self.passes.images.id.texture, self.render_size)
+    }
+
+    /// Last frame's step counts, render size.
+    pub fn read_steps(&self) -> Vec<u32> {
+        read_texture_words(&self.ctx, &self.passes.images.steps.texture, self.render_size)
     }
 }
 
-pub fn read_texture_rgba8(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u8> {
+/// Read the top-left `size` texels of a 4-byte-per-texel texture.
+pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u32> {
     let row = size.0 * 4;
     let padded = row.div_ceil(256) * 256;
     let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -191,10 +534,18 @@ pub fn read_texture_rgba8(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32,
     let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
     let data = buffer.get_mapped_range(..).expect("mapped").to_vec();
     buffer.unmap();
-    let mut out = Vec::with_capacity((row * size.1) as usize);
+    let mut out = Vec::with_capacity((size.0 * size.1) as usize);
     for y in 0..size.1 as usize {
         let start = y * padded as usize;
-        out.extend_from_slice(&data[start..start + row as usize]);
+        out.extend(bytemuck::pod_collect_to_vec::<u8, u32>(&data[start..start + row as usize]));
     }
     out
+}
+
+/// RGBA8 bytes of a texture (screenshots).
+pub fn read_texture_rgba8(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u8> {
+    read_texture_words(ctx, texture, size)
+        .into_iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect()
 }

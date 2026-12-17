@@ -9,4 +9,5 @@ rust-version.workspace = true
 voxel-core.workspace = true
 voxel-gen.workspace = true
 glam.workspace = true
+bytemuck.workspace = true
 serde.workspace = true

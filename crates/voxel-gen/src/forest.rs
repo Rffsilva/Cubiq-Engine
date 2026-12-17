@@ -242,6 +242,10 @@ impl Field for Forest {
         stamp(&near, level, min, out);
     }
 
+    fn ground_height(&self, x: f64, z: f64) -> f64 {
+        self.terrain.height(x as f32, z as f32, 0) as f64
+    }
+
     fn spawn_point(&self) -> DVec3 {
         let h = self.terrain.height(3.0, 3.0, 0) as f64;
         DVec3::new(3.0, h + 2.0, 3.0)

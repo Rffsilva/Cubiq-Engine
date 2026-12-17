@@ -77,3 +77,22 @@ impl GpuSink for CpuSink {
         self.bytes += 4;
     }
 }
+
+/// Sends every write to two sinks (GPU pools plus a CPU mirror for the
+/// self test's reference tracer).
+pub struct TeeSink<'a> {
+    pub a: &'a mut dyn GpuSink,
+    pub b: &'a mut dyn GpuSink,
+}
+
+impl GpuSink for TeeSink<'_> {
+    fn write(&mut self, pool: PoolId, offset_words: u64, data: &[u32]) {
+        self.a.write(pool, offset_words, data);
+        self.b.write(pool, offset_words, data);
+    }
+
+    fn write_clip(&mut self, level: u32, slot: u32, value: u32) {
+        self.a.write_clip(level, slot, value);
+        self.b.write_clip(level, slot, value);
+    }
+}

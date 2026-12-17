@@ -8,7 +8,7 @@ use crate::gpu::GpuContext;
 use crate::shaders;
 
 pub const HUD_COLS: u32 = 72;
-pub const HUD_ROWS: u32 = 24;
+pub const HUD_ROWS: u32 = 30;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -20,7 +20,8 @@ pub struct PresentUniform {
     pub hud_enabled: u32,
     pub hud_cols: u32,
     pub hud_rows: u32,
-    pub _pad: [u32; 2],
+    pub exposure: f32,
+    pub _pad: u32,
 }
 
 pub struct PresentPass {
@@ -30,7 +31,7 @@ pub struct PresentPass {
     sampler: wgpu::Sampler,
     font: wgpu::Buffer,
     hud: wgpu::Buffer,
-    bind: Option<wgpu::BindGroup>,
+    binds: Vec<wgpu::BindGroup>,
     hud_cache: Vec<u32>,
 }
 
@@ -90,14 +91,19 @@ impl PresentPass {
             sampler,
             font,
             hud,
-            bind: None,
+            binds: Vec::new(),
             hud_cache: Vec::new(),
         }
     }
 
-    /// Rebind after the internal image was (re)created.
-    pub fn set_source(&mut self, ctx: &GpuContext, view: &wgpu::TextureView) {
-        self.bind = Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+    /// Rebind after the source images were (re)created. `encode` picks one
+    /// of them by index (ping-pong history).
+    pub fn set_sources(&mut self, ctx: &GpuContext, views: &[&wgpu::TextureView]) {
+        self.binds = views.iter().map(|v| self.make_bind(ctx, v)).collect();
+    }
+
+    fn make_bind(&self, ctx: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("present"),
             layout: &self.layout,
             entries: &[
@@ -122,7 +128,7 @@ impl PresentPass {
                     resource: self.hud.as_entire_binding(),
                 },
             ],
-        }));
+        })
     }
 
     /// Upload HUD lines (ASCII; longer lines and extra rows are cut).
@@ -145,6 +151,7 @@ impl PresentPass {
         enc: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         params: &PresentUniform,
+        source: usize,
         tw: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         ctx.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(params));
@@ -165,7 +172,7 @@ impl PresentPass {
             multiview_mask: None,
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, self.bind.as_ref().expect("present source set"), &[]);
+        pass.set_bind_group(0, &self.binds[source], &[]);
         pass.draw(0..3, 0..1);
     }
 }

@@ -2,43 +2,11 @@
 //! `crates/voxel-render/shaders/trace.wgsl` step for step; keep the two in
 //! sync.
 
-use bytemuck::{Pod, Zeroable};
 use glam::{IVec3, Vec3};
-use voxel_core::coords::{CHUNK_VOXELS, voxel_size};
+use voxel_core::coords::CHUNK_VOXELS;
 use voxel_core::format::*;
-use voxel_stream::{CpuSink, LevelBox, PoolLayout};
-
-/// Per-level data the shaders receive (std140/std430-compatible).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
-pub struct LevelGpu {
-    /// Camera in level voxels, relative to the box's min corner.
-    pub cam_local: [f32; 3],
-    pub voxel_size: f32,
-    /// Box min chunk modulo the table (for wrap slots), and box size.
-    pub slot_offset: [i32; 3],
-    pub box_chunks: i32,
-    /// Box min chunk on the level's grid (absolute, for material hashing).
-    pub box_min: [i32; 3],
-    pub _pad: i32,
-}
-
-pub const CROSSFADE: f32 = 0.12;
-pub const MAX_LEVELS: usize = 8;
-
-pub fn level_gpu(b: &LevelBox, cam_m: glam::DVec3, table: i32) -> LevelGpu {
-    let vs = voxel_size(b.level);
-    let origin_m = b.min.as_dvec3() * CHUNK_VOXELS as f64 * vs;
-    let cam_local = ((cam_m - origin_m) / vs).as_vec3();
-    LevelGpu {
-        cam_local: cam_local.into(),
-        voxel_size: vs as f32,
-        slot_offset: b.min.to_array().map(|v| v.rem_euclid(table)),
-        box_chunks: b.size,
-        box_min: b.min.to_array(),
-        _pad: 0,
-    }
-}
+pub use voxel_stream::gpu_layout::{CROSSFADE, LevelGpu, MAX_LEVELS, level_gpu};
+use voxel_stream::{CpuSink, PoolLayout};
 
 /// Everything the traversal reads.
 pub struct World<'a> {
@@ -60,6 +28,9 @@ pub struct RayParams {
     pub cone_lod: bool,
     /// Beam mode: stop at the first non-empty cell no larger than the cone.
     pub beam: bool,
+    /// Each level's walk starts at least this many of its voxels from the
+    /// origin (shadow rays: keeps coarser levels off the surface they start on).
+    pub bias: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -179,6 +150,7 @@ impl World<'_> {
         let mut fallback = false;
         while level < n {
             let limit = t_max.min(self.lod_limit(level, p));
+            t = t.max(p.bias * self.levels[level].voxel_size);
             match self.walk(level, o_rel, d, t, limit, p, &mut steps) {
                 Walk::Hit(mut h) => {
                     h.fallback = fallback;
@@ -213,7 +185,8 @@ impl World<'_> {
         let o = Vec3::from(l.cam_local) + o_rel / vs;
         let m = self.margin(level, p);
         let bv = (l.box_chunks * CHUNK_VOXELS) as f32;
-        let dd = Vec3::select(d.abs().cmplt(Vec3::splat(1e-8)), Vec3::splat(1e-8).copysign(d), d);
+        let tiny = Vec3::select(d.cmplt(Vec3::ZERO), Vec3::splat(-1e-8), Vec3::splat(1e-8));
+        let dd = Vec3::select(d.abs().cmplt(Vec3::splat(1e-8)), tiny, d);
         let inv = Vec3::ONE / dd;
         let pos = dd.cmpgt(Vec3::ZERO);
         let mut t = t_enter / vs + 1e-4;
@@ -284,6 +257,9 @@ impl World<'_> {
                 if is_solid_ref(br) {
                     solid = Some(br & 0xffff);
                     break 'desc;
+                }
+                if p.beam && 8.0 <= cone {
+                    return Walk::Hit(self.beam_hit(t, vs, level, *steps));
                 }
                 let brick = br - 1;
                 let v = ip & IVec3::splat(7);
@@ -466,6 +442,7 @@ mod tests {
                     cone_slope: 0.0012,
                     noise: (i % 16) as f32 / 16.0,
                     beam: false,
+                    bias: 0.0,
                 };
                 let plain = RayParams {
                     crossfade: false,
