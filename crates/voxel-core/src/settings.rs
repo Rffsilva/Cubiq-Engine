@@ -65,7 +65,10 @@ pub struct Settings {
 
     // Pools (capacities, allocated once at startup)
     pub brick_pool: u32,
-    pub material_blocks: u32,
+    /// Material blocks per brick slot, per kind (2-bit, 4-bit, 16-bit).
+    /// Measured on the stress worlds: most surface bricks hold 2-4
+    /// materials, so the 2-bit kind dominates.
+    pub mat_blocks_per_brick: [f32; 3],
     pub sector_pool: u32,
     pub chunk_pool: u32,
 
@@ -97,8 +100,8 @@ impl Settings {
             levels: 7,
             level_box_chunks: 6,
             clip_table_chunks: 8,
-            brick_pool: 2_000_000,
-            material_blocks: 1_000_000,
+            brick_pool: 1_600_000,
+            mat_blocks_per_brick: [0.75, 0.10, 0.01],
             sector_pool: 20_000,
             chunk_pool: 4_000,
             worker_threads: 0,
@@ -117,8 +120,7 @@ impl Settings {
                 dynamic_scale_max: 0.70,
                 level_box_chunks: 12,
                 clip_table_chunks: 16,
-                brick_pool: 8_000_000,
-                material_blocks: 4_000_000,
+                brick_pool: 6_400_000,
                 sector_pool: 80_000,
                 chunk_pool: 16_000,
                 payload_backlog_bytes: 128 << 20,

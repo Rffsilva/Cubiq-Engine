@@ -1,7 +1,8 @@
 //! CPU reference implementations of the GPU kernels.
 //!
-//! P0 holds the calibration kernel and its volume. From P1 this crate grows
-//! the reference `trace` over the real brick hierarchy, used for golden
-//! images and hole detection.
+//! `trace` walks the same pool bytes with the same algorithm as
+//! `trace.wgsl`. It is how traversal correctness, golden images and holes
+//! between levels are tested without a GPU.
 
 pub mod calibration;
+pub mod trace;

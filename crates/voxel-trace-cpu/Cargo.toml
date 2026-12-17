@@ -7,4 +7,9 @@ rust-version.workspace = true
 
 [dependencies]
 voxel-core.workspace = true
+voxel-stream.workspace = true
 glam.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+voxel-gen.workspace = true

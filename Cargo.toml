@@ -20,7 +20,7 @@ rust-version = "1.88"
 wgpu = "=31.0.1"
 naga = { version = "=31.0.1", features = ["wgsl-in", "msl-out"] }
 winit = "0.30.13"
-glam = { version = "0.34", features = ["bytemuck"] }
+glam = { version = "0.34", features = ["bytemuck", "serde"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

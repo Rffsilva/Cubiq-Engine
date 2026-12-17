@@ -639,6 +639,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 dependencies = [
  "bytemuck",
+ "serde_core",
 ]
 
 [[package]]
@@ -2125,6 +2126,7 @@ name = "voxel-gen"
 version = "0.0.1"
 dependencies = [
  "glam",
+ "serde",
  "voxel-core",
 ]
 
@@ -2145,15 +2147,21 @@ dependencies = [
 name = "voxel-stream"
 version = "0.0.1"
 dependencies = [
+ "glam",
+ "serde",
  "voxel-core",
+ "voxel-gen",
 ]
 
 [[package]]
 name = "voxel-trace-cpu"
 version = "0.0.1"
 dependencies = [
+ "bytemuck",
  "glam",
  "voxel-core",
+ "voxel-gen",
+ "voxel-stream",
 ]
 
 [[package]]
