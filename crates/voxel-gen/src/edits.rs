@@ -13,16 +13,111 @@
 
 use glam::{DVec2, DVec3, IVec3};
 use std::collections::HashMap;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use voxel_core::LevelIndex;
 use voxel_core::coords::voxel_size;
 use voxel_core::format::cell512;
 
 use crate::VoxelBox;
 
+/// A block of level-0 voxels: a prefab, a copied region, an imported
+/// model. Materials in x-fastest, then z, then y order is not assumed by
+/// users: use `get`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct VoxelModel {
+    size: IVec3,
+    voxels: Vec<u16>,
+}
+
+/// Largest model edge, voxels (64 m).
+pub const MAX_MODEL_EDGE: i32 = 1024;
+/// Most voxels in one model.
+pub const MAX_MODEL_VOXELS: usize = 1 << 24;
+
+impl VoxelModel {
+    /// `voxels` in x-fastest, then y, then z order. None if the size is
+    /// out of range or the data does not match it.
+    pub fn new(size: IVec3, voxels: Vec<u16>) -> Option<Self> {
+        let ok = size.min_element() >= 1
+            && size.max_element() <= MAX_MODEL_EDGE
+            && (size.x as usize) * (size.y as usize) * (size.z as usize) == voxels.len()
+            && voxels.len() <= MAX_MODEL_VOXELS;
+        ok.then_some(Self { size, voxels })
+    }
+
+    pub fn size(&self) -> IVec3 {
+        self.size
+    }
+
+    /// Materials, x fastest, then y, then z.
+    pub fn voxels(&self) -> &[u16] {
+        &self.voxels
+    }
+
+    fn index(&self, v: IVec3) -> Option<usize> {
+        let s = self.size;
+        (v.cmpge(IVec3::ZERO).all() && v.cmplt(s).all()).then(|| (v.x + s.x * (v.y + s.y * v.z)) as usize)
+    }
+
+    /// Material at a model voxel; None outside the model.
+    pub fn get(&self, v: IVec3) -> Option<u16> {
+        self.index(v).map(|i| self.voxels[i])
+    }
+}
+
+/// How a model sits in the world: quarter turns about +y (each turns +x
+/// towards +z), an optional mirror across x applied first, and the world
+/// voxel of the placed model's minimum corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub origin: IVec3,
+    pub turns: u8,
+    pub mirror: bool,
+}
+
+impl Placement {
+    /// Size of the model once turned.
+    pub fn placed_size(&self, size: IVec3) -> IVec3 {
+        if self.turns % 2 == 1 {
+            IVec3::new(size.z, size.y, size.x)
+        } else {
+            size
+        }
+    }
+
+    /// Model voxel shown at world voxel `w` (may be outside the model).
+    pub fn to_model(&self, size: IVec3, w: IVec3) -> IVec3 {
+        let o = w - self.origin;
+        let (sx, sz) = (size.x, size.z);
+        let mut m = match self.turns % 4 {
+            0 => o,
+            1 => IVec3::new(o.z, o.y, sz - 1 - o.x),
+            2 => IVec3::new(sx - 1 - o.x, o.y, sz - 1 - o.z),
+            _ => IVec3::new(sx - 1 - o.z, o.y, o.x),
+        };
+        if self.mirror {
+            m.x = sx - 1 - m.x;
+        }
+        m
+    }
+
+    /// World voxel where model voxel `m` lands (the inverse of `to_model`).
+    pub fn to_world(&self, size: IVec3, m: IVec3) -> IVec3 {
+        let (sx, sz) = (size.x, size.z);
+        let m = if self.mirror { IVec3::new(sx - 1 - m.x, m.y, m.z) } else { m };
+        let o = match self.turns % 4 {
+            0 => m,
+            1 => IVec3::new(sz - 1 - m.z, m.y, m.x),
+            2 => IVec3::new(sx - 1 - m.x, m.y, sz - 1 - m.z),
+            _ => IVec3::new(m.z, m.y, sx - 1 - m.x),
+        };
+        o + self.origin
+    }
+}
+
 /// A solid shape in world metres.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Sphere {
         center: DVec3,
@@ -44,6 +139,12 @@ pub enum Shape {
         a: DVec3,
         b: DVec3,
         radius: f64,
+    },
+    /// A voxel model placed on the level-0 grid. Only `EditMode::Stamp`
+    /// uses its materials; other modes treat its solid voxels as the shape.
+    Model {
+        model: Arc<VoxelModel>,
+        at: Placement,
     },
 }
 
@@ -74,6 +175,14 @@ impl Shape {
                 };
                 (p - (a + ab * t)).length() - radius
             }
+            Shape::Model { ref model, at } => {
+                let vs = voxel_size(0);
+                let w = (p / vs).floor().as_ivec3();
+                match model.get(at.to_model(model.size(), w)) {
+                    Some(m) if m != 0 => -0.5 * vs,
+                    _ => vs,
+                }
+            }
         }
     }
 
@@ -84,6 +193,11 @@ impl Shape {
             Shape::Box { min, max } => (min, max),
             Shape::Cylinder { base, height, radius } => (base - DVec3::new(radius, 0.0, radius), base + DVec3::new(radius, height, radius)),
             Shape::Capsule { a, b, radius } => (a.min(b) - DVec3::splat(radius), a.max(b) + DVec3::splat(radius)),
+            Shape::Model { ref model, at } => {
+                let vs = voxel_size(0);
+                let lo = at.origin.as_dvec3() * vs;
+                (lo, lo + at.placed_size(model.size()).as_dvec3() * vs)
+            }
         }
     }
 }
@@ -99,9 +213,13 @@ pub enum EditMode {
     Paint,
     /// Recolour only voxels of this material.
     Replace { from: u16 },
+    /// Copy a model's voxels with their own materials (shape must be a
+    /// model). Its air voxels leave the world alone, or carve when
+    /// `carve_air` is set.
+    Stamp { carve_air: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
     pub shape: Shape,
     pub mode: EditMode,
@@ -122,13 +240,13 @@ impl Edit {
     /// Can this edit add solid voxels where there were none? Carves, paints
     /// and replaces never turn air into solid, so an empty box stays empty.
     pub fn adds_solid(&self) -> bool {
-        matches!(self.mode, EditMode::Fill)
+        matches!(self.mode, EditMode::Fill | EditMode::Stamp { .. })
     }
 
     /// Can this edit change a box that the field reports as uniformly solid?
     pub fn changes_solid(&self, material: u16) -> bool {
         match self.mode {
-            EditMode::Carve => true,
+            EditMode::Carve | EditMode::Stamp { .. } => true,
             EditMode::Fill | EditMode::Paint => material != self.material,
             EditMode::Replace { from } => from == material && from != self.material,
         }
@@ -148,6 +266,9 @@ impl Edit {
                     *m = self.material
                 }
             }
+            // Handled per voxel in `EditList::apply`; a stamp without a
+            // model shape fills like `Fill`.
+            EditMode::Stamp { .. } => *m = self.material,
         }
     }
 }
@@ -314,6 +435,10 @@ impl EditList {
             // Solid when the shape's signed distance at the voxel centre is
             // within a quarter voxel (the same rule the fields use).
             let limit = 0.25 * vs;
+            if let (Shape::Model { model, at }, EditMode::Stamp { carve_air }) = (&e.shape, e.mode) {
+                stamp(model, *at, carve_air, min, vs, mats);
+                continue;
+            }
             for z in 0..8 {
                 for y in 0..8 {
                     for x in 0..8 {
@@ -335,6 +460,25 @@ impl EditList {
     }
 }
 
+/// Copy model materials into one brick. Each brick voxel takes the model
+/// voxel under its centre, so coarse levels show the model sampled.
+fn stamp(model: &VoxelModel, at: Placement, carve_air: bool, min: IVec3, vs: f64, mats: &mut [u16; 512]) {
+    let vs0 = voxel_size(0);
+    for z in 0..8 {
+        for y in 0..8 {
+            for x in 0..8 {
+                let p = (min + IVec3::new(x, y, z)).as_dvec3() * vs + DVec3::splat(0.5 * vs);
+                let w = (p / vs0).floor().as_ivec3();
+                match model.get(at.to_model(model.size(), w)) {
+                    Some(0) if carve_air => mats[cell512(x as u32, y as u32, z as u32) as usize] = 0,
+                    Some(m) if m != 0 => mats[cell512(x as u32, y as u32, z as u32) as usize] = m,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// Smallest box containing all the given boxes.
 pub fn union_bounds(it: impl IntoIterator<Item = (DVec3, DVec3)>) -> Option<(DVec3, DVec3)> {
     it.into_iter().fold(None, |acc, (lo, hi)| {
@@ -348,6 +492,83 @@ pub fn union_bounds(it: impl IntoIterator<Item = (DVec3, DVec3)>) -> Option<(DVe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_round_trips() {
+        let size = IVec3::new(3, 2, 5);
+        for turns in 0..4 {
+            for mirror in [false, true] {
+                let at = Placement {
+                    origin: IVec3::new(10, -4, 7),
+                    turns,
+                    mirror,
+                };
+                let ps = at.placed_size(size);
+                let mut seen = std::collections::HashSet::new();
+                for z in 0..size.z {
+                    for y in 0..size.y {
+                        for x in 0..size.x {
+                            let m = IVec3::new(x, y, z);
+                            let w = at.to_world(size, m);
+                            assert!(
+                                w.cmpge(at.origin).all() && w.cmplt(at.origin + ps).all(),
+                                "{turns} {mirror} {m} {w}"
+                            );
+                            assert_eq!(at.to_model(size, w), m);
+                            assert!(seen.insert(w));
+                        }
+                    }
+                }
+            }
+        }
+        // One quarter turn sends the model's +x to the world's +z.
+        let at = Placement {
+            origin: IVec3::ZERO,
+            turns: 1,
+            mirror: false,
+        };
+        let a = at.to_world(size, IVec3::new(0, 0, 0));
+        let b = at.to_world(size, IVec3::new(1, 0, 0));
+        assert_eq!(b - a, IVec3::new(0, 0, 1));
+    }
+
+    #[test]
+    fn stamp_copies_materials() {
+        // 2x1x1 model: material 5 then air; carve_air clears the air voxel.
+        let model = Arc::new(VoxelModel::new(IVec3::new(2, 1, 1), vec![5, 0]).unwrap());
+        let list = EditList::default();
+        let mut mats = [7u16; 512];
+        list.push(Edit {
+            shape: Shape::Model {
+                model: model.clone(),
+                at: Placement {
+                    origin: IVec3::new(1, 0, 0),
+                    turns: 0,
+                    mirror: false,
+                },
+            },
+            mode: EditMode::Stamp { carve_air: false },
+            material: 0,
+        });
+        list.apply(0, IVec3::ZERO, &mut mats);
+        assert_eq!(mats[cell512(1, 0, 0) as usize], 5);
+        assert_eq!(mats[cell512(2, 0, 0) as usize], 7);
+        assert_eq!(mats[cell512(0, 0, 0) as usize], 7);
+        list.push(Edit {
+            shape: Shape::Model {
+                model,
+                at: Placement {
+                    origin: IVec3::new(1, 0, 0),
+                    turns: 0,
+                    mirror: false,
+                },
+            },
+            mode: EditMode::Stamp { carve_air: true },
+            material: 0,
+        });
+        list.apply(0, IVec3::ZERO, &mut mats);
+        assert_eq!(mats[cell512(2, 0, 0) as usize], 0);
+    }
 
     #[test]
     fn carve_then_fill_order() {
@@ -403,7 +624,7 @@ mod tests {
             max: DVec3::splat(2.0),
         };
         l.push(Edit {
-            shape: all,
+            shape: all.clone(),
             mode: EditMode::Paint,
             material: 7,
         });

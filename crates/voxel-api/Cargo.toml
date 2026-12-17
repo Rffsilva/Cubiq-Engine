@@ -16,6 +16,7 @@ schemars.workspace = true
 toml.workspace = true
 log.workspace = true
 crossbeam-channel.workspace = true
+blake3.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

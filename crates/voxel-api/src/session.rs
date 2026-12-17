@@ -21,6 +21,7 @@ use voxel_project::{Journal, Project, WorldConfig, validate_name};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::history::History;
 use crate::limits::*;
+use crate::models::ModelStore;
 use crate::ops::{EditOp, Record, StoredOp, Vec3m};
 use crate::query::{RayHit, RegionStats, Sampler};
 use crate::{generators, materials};
@@ -106,6 +107,7 @@ pub struct Session {
     project: Option<Project>,
     world: Option<OpenWorld>,
     listeners: Vec<Sender<Event>>,
+    pub(crate) models: ModelStore,
 }
 
 // ---------------------------------------------------------------------------
@@ -280,10 +282,10 @@ fn check_author(a: &str) -> ApiResult<()> {
     Ok(())
 }
 
-fn op_bounds(ops: &[StoredOp]) -> ApiResult<Option<(DVec3, DVec3)>> {
+fn op_bounds(ops: &[StoredOp], models: &ModelStore) -> ApiResult<Option<(DVec3, DVec3)>> {
     let mut b = Vec::with_capacity(ops.len());
     for op in ops {
-        b.push(op.to_edit()?.shape.bounds());
+        b.push(op.to_edit(models)?.shape.bounds());
     }
     Ok(union_bounds(b))
 }
@@ -295,6 +297,7 @@ impl Session {
             project: None,
             world: None,
             listeners: Vec::new(),
+            models: ModelStore::default(),
         }
     }
 
@@ -406,6 +409,7 @@ impl Session {
         let project = Project::create(&root, &name, description, ENGINE_VERSION).map_err(|e| ApiError::from(e).with_field("path"))?;
         self.close();
         self.project = Some(project);
+        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
         let root = self.project()?.root().display().to_string();
         self.emit(Event::ProjectOpened { root });
         self.project_info()
@@ -425,6 +429,7 @@ impl Session {
         };
         self.close();
         self.project = Some(project);
+        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
         let root = self.project()?.root().display().to_string();
         self.emit(Event::ProjectOpened { root });
         if let Some(w) = self.project()?.manifest().default_world.clone() {
@@ -442,6 +447,7 @@ impl Session {
         let had = self.project.is_some();
         self.world = None;
         self.project = None;
+        self.models = ModelStore::default();
         if had {
             self.emit(Event::ProjectClosed);
         }
@@ -492,7 +498,7 @@ impl Session {
                     match History::from_entries(&entries) {
                         Ok(h) => {
                             for op in h.active_ops() {
-                                if let Err(e) = op.to_edit() {
+                                if let Err(e) = op.to_edit(&self.models) {
                                     issues.push(ValidationIssue {
                                         path: rel.clone(),
                                         message: e.message,
@@ -590,7 +596,7 @@ impl Session {
         let edits = Arc::new(EditList::default());
         let mut list = Vec::with_capacity(history.active_op_count());
         for op in history.active_ops() {
-            list.push(op.to_edit()?);
+            list.push(op.to_edit(&self.models)?);
         }
         edits.set_all(list);
         let source = generator.source(config.seed, edits.clone());
@@ -650,6 +656,11 @@ impl Session {
         Ok((w.name.clone(), w.source.clone(), w.edits.clone()))
     }
 
+    /// The folder projects live in, if the session was given one.
+    pub fn projects_root(&self) -> Option<PathBuf> {
+        self.config.projects_root.clone()
+    }
+
     /// Name of the open world.
     pub fn world_name(&self) -> ApiResult<String> {
         Ok(self.world()?.name.clone())
@@ -701,7 +712,7 @@ impl Session {
         let w = self.world()?;
         let mut list = Vec::with_capacity(w.history.active_op_count());
         for op in w.history.active_ops() {
-            list.push(op.to_edit()?);
+            list.push(op.to_edit(&self.models)?);
         }
         w.edits.set_all(list);
         Ok(())
@@ -740,7 +751,7 @@ impl Session {
         let stored = ops
             .iter()
             .enumerate()
-            .map(|(i, op)| op.resolve(&format!("ops[{i}]")))
+            .map(|(i, op)| op.resolve(&format!("ops[{i}]"), &self.models))
             .collect::<ApiResult<Vec<_>>>()?;
         let w = self.writable_world()?;
         if w.history.active_op_count() + stored.len() > MAX_EDITS_PER_WORLD {
@@ -749,10 +760,10 @@ impl Session {
                 format!("the world would hold more than {MAX_EDITS_PER_WORLD} edit ops"),
             ));
         }
-        let bounds = op_bounds(&stored)?;
+        let bounds = op_bounds(&stored, &self.models)?;
         let mut new_edits = Vec::with_capacity(stored.len());
         for op in &stored {
-            new_edits.push(op.to_edit()?);
+            new_edits.push(op.to_edit(&self.models)?);
         }
         let entry = self.append(
             author,
@@ -803,7 +814,7 @@ impl Session {
         let w = self.world()?;
         let g = w.history.groups.iter().find(|g| g.seq == target).cloned();
         let bounds = match &g {
-            Some(g) => op_bounds(&g.ops)?,
+            Some(g) => op_bounds(&g.ops, &self.models)?,
             None => None,
         };
         let (can_undo, can_redo) = (w.history.undo_target(author).is_some(), w.history.redo_target(author).is_some());
@@ -879,7 +890,7 @@ impl Session {
         let off: Vec<_> = w.history.groups.iter().filter(|g| g.active && g.seq > to).cloned().collect();
         let bounds = union_bounds(
             off.iter()
-                .map(|g| op_bounds(&g.ops))
+                .map(|g| op_bounds(&g.ops, &self.models))
                 .collect::<ApiResult<Vec<_>>>()?
                 .into_iter()
                 .flatten(),

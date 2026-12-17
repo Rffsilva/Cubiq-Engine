@@ -30,6 +30,10 @@ names this server's edits in the journal (undo is per author),
 - Building: `edit` batches of fill, carve, paint and replace with boxes,
   spheres, cylinders and capsules; undo, redo, checkpoints, revert.
 - Looking: `voxel_get`, `raycast`, `ground_height`, `region_stats`.
+- Prefabs: `prefab_from_region` (copy what you built), `prefab_import_vox`
+  (MagicaVoxel), `prefab_preview`, list, info, delete; place copies with
+  the `stamp` op (rotate, mirror), stored by content hash so placed copies
+  never change.
 - Seeing: `render_view` (with labelled markers), `render_views` (turntable
   contact sheet), `render_map` (top-down with grid), `pixel_pick`,
   `image_compare`, camera bookmarks, and the editor's viewport when the

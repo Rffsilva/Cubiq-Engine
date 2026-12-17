@@ -8,6 +8,7 @@
 
 pub mod image;
 mod perf_tools;
+mod prefab_tools;
 mod render_tools;
 mod test_tools;
 mod tools;

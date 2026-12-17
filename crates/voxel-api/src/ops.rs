@@ -9,11 +9,12 @@
 use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use voxel_gen::{Edit, EditMode, Shape};
+use voxel_gen::{Edit, EditMode, Placement, Shape};
 
 use crate::error::{ApiError, ApiResult};
 use crate::limits::*;
 use crate::materials::{MaterialRef, resolve};
+use crate::models::ModelStore;
 
 /// A point or vector in metres: `[x, y, z]`, y up.
 pub type Vec3m = [f64; 3];
@@ -61,16 +62,66 @@ pub enum EditOp {
         from: MaterialRef,
         to: MaterialRef,
     },
+    /// Place a copy of a prefab (see prefab_list) with its own materials.
+    Stamp {
+        prefab: String,
+        /// Where the prefab goes, metres. With the default anchor this is
+        /// the centre of its bottom face: put it on the ground height.
+        at: Vec3m,
+        /// Turn about the vertical axis, degrees: 0, 90, 180 or 270
+        /// (90 turns the prefab's +x towards +z).
+        #[serde(default)]
+        rotation: u16,
+        /// Mirror the prefab across its x axis before turning.
+        #[serde(default)]
+        mirror: bool,
+        /// Clear the world where the prefab has air (inside its box).
+        #[serde(default)]
+        carve_air: bool,
+        #[serde(default)]
+        anchor: Anchor,
+    },
+}
+
+/// Which point of a prefab `at` refers to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor {
+    /// Centre of the bottom face (after turning).
+    #[default]
+    BottomCenter,
+    /// The minimum corner (after turning).
+    MinCorner,
 }
 
 /// An op as stored in the journal: shape plus numeric materials.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum StoredOp {
-    Carve { shape: ShapeSpec },
-    Fill { shape: ShapeSpec, material: u16 },
-    Paint { shape: ShapeSpec, material: u16 },
-    Replace { shape: ShapeSpec, from: u16, to: u16 },
+    Carve {
+        shape: ShapeSpec,
+    },
+    Fill {
+        shape: ShapeSpec,
+        material: u16,
+    },
+    Paint {
+        shape: ShapeSpec,
+        material: u16,
+    },
+    Replace {
+        shape: ShapeSpec,
+        from: u16,
+        to: u16,
+    },
+    /// A model by content hash, at a level-0 voxel origin.
+    Stamp {
+        model: String,
+        origin: [i32; 3],
+        turns: u8,
+        mirror: bool,
+        carve_air: bool,
+    },
 }
 
 fn finite3(field: &str, v: Vec3m) -> ApiResult<DVec3> {
@@ -148,9 +199,47 @@ impl ShapeSpec {
 }
 
 impl EditOp {
-    pub fn resolve(&self, field: &str) -> ApiResult<StoredOp> {
+    /// Check an op and turn it into its journal form. Prefab names are
+    /// looked up in `models` and stored by content hash.
+    pub fn resolve(&self, field: &str, models: &ModelStore) -> ApiResult<StoredOp> {
         let sf = format!("{field}.shape");
         Ok(match self {
+            EditOp::Stamp {
+                prefab,
+                at,
+                rotation,
+                mirror,
+                carve_air,
+                anchor,
+            } => {
+                let at = finite3(&format!("{field}.at"), *at)?;
+                if ![0, 90, 180, 270].contains(rotation) {
+                    return Err(ApiError::invalid(format!("{field}.rotation"), "must be 0, 90, 180 or 270"));
+                }
+                let p = models.prefab(prefab).map_err(|e| e.with_field(format!("{field}.prefab")))?;
+                let size = glam::IVec3::from_array(p.size);
+                let turns = (rotation / 90) as u8;
+                let placed = Placement {
+                    origin: glam::IVec3::ZERO,
+                    turns,
+                    mirror: *mirror,
+                }
+                .placed_size(size);
+                let base = (at / VOXEL).floor().as_ivec3();
+                let origin = match anchor {
+                    Anchor::BottomCenter => base - glam::IVec3::new(placed.x / 2, 0, placed.z / 2),
+                    Anchor::MinCorner => base,
+                };
+                // Load now so a missing blob fails the batch, not a replay.
+                models.get(&p.model).map_err(|e| e.with_field(format!("{field}.prefab")))?;
+                StoredOp::Stamp {
+                    model: p.model,
+                    origin: origin.to_array(),
+                    turns,
+                    mirror: *mirror,
+                    carve_air: *carve_air,
+                }
+            }
             EditOp::Carve { shape } => {
                 shape.to_shape(&sf)?;
                 StoredOp::Carve { shape: shape.clone() }
@@ -182,19 +271,45 @@ impl EditOp {
 }
 
 impl StoredOp {
-    pub fn shape(&self) -> &ShapeSpec {
+    pub fn shape(&self) -> Option<&ShapeSpec> {
         match self {
             StoredOp::Carve { shape } | StoredOp::Fill { shape, .. } | StoredOp::Paint { shape, .. } | StoredOp::Replace { shape, .. } => {
-                shape
+                Some(shape)
             }
+            StoredOp::Stamp { .. } => None,
         }
     }
 
     /// The engine edit. Stored ops were validated when written; a damaged
     /// journal line that no longer converts is reported as corrupt.
-    pub fn to_edit(&self) -> ApiResult<Edit> {
+    pub fn to_edit(&self, models: &ModelStore) -> ApiResult<Edit> {
+        if let StoredOp::Stamp {
+            model,
+            origin,
+            turns,
+            mirror,
+            carve_air,
+        } = self
+        {
+            if *turns > 3 || origin.iter().any(|c| (*c as f64 * VOXEL).abs() > MAX_COORD) {
+                return Err(ApiError::new(crate::error::ErrorCode::Corrupt, "stamp op out of range"));
+            }
+            return Ok(Edit {
+                shape: Shape::Model {
+                    model: models.get(model)?,
+                    at: Placement {
+                        origin: glam::IVec3::from_array(*origin),
+                        turns: *turns,
+                        mirror: *mirror,
+                    },
+                },
+                mode: EditMode::Stamp { carve_air: *carve_air },
+                material: 0,
+            });
+        }
         let shape = self
             .shape()
+            .expect("non-stamp ops have shapes")
             .to_shape("op.shape")
             .map_err(|e| ApiError::new(crate::error::ErrorCode::Corrupt, e.message))?;
         Ok(match *self {
@@ -218,6 +333,7 @@ impl StoredOp {
                 mode: EditMode::Replace { from },
                 material: to,
             },
+            StoredOp::Stamp { .. } => unreachable!("handled above"),
         })
     }
 }
@@ -250,9 +366,9 @@ mod tests {
     fn json_shapes() {
         let op: EditOp =
             serde_json::from_str(r#"{"op":"fill","shape":{"kind":"box","min":[0,0,0],"max":[2,1,2]},"material":"rock"}"#).unwrap();
-        let s = op.resolve("ops[0]").unwrap();
+        let s = op.resolve("ops[0]", &ModelStore::default()).unwrap();
         assert!(matches!(s, StoredOp::Fill { material: 3, .. }));
-        let e = s.to_edit().unwrap();
+        let e = s.to_edit(&ModelStore::default()).unwrap();
         assert_eq!(e.mode, EditMode::Fill);
         // Unknown fields are refused rather than silently ignored.
         assert!(
@@ -268,21 +384,30 @@ mod tests {
                 radius: 1.0,
             },
         };
-        assert_eq!(bad.resolve("ops[2]").unwrap_err().field.as_deref(), Some("ops[2].shape.center[1]"));
+        assert_eq!(
+            bad.resolve("ops[2]", &ModelStore::default()).unwrap_err().field.as_deref(),
+            Some("ops[2].shape.center[1]")
+        );
         let big = EditOp::Carve {
             shape: ShapeSpec::Box {
                 min: [0.0; 3],
                 max: [600.0, 1.0, 1.0],
             },
         };
-        assert_eq!(big.resolve("o").unwrap_err().code, crate::error::ErrorCode::LimitExceeded);
+        assert_eq!(
+            big.resolve("o", &ModelStore::default()).unwrap_err().code,
+            crate::error::ErrorCode::LimitExceeded
+        );
         let tiny = EditOp::Carve {
             shape: ShapeSpec::Sphere {
                 center: [0.0; 3],
                 radius: 0.001,
             },
         };
-        assert_eq!(tiny.resolve("o").unwrap_err().field.as_deref(), Some("o.shape.radius"));
+        assert_eq!(
+            tiny.resolve("o", &ModelStore::default()).unwrap_err().field.as_deref(),
+            Some("o.shape.radius")
+        );
         // Corners in any order make the same box.
         let s = ShapeSpec::Box {
             min: [2.0, 1.0, 2.0],

@@ -274,7 +274,7 @@ impl VoxelServer {
             author: opts.author.clone(),
             renderer: opts.renderer.clone(),
             live_view: opts.live_view.clone(),
-            tool_router: Self::tool_router() + Self::render_router() + Self::test_router() + Self::perf_router(),
+            tool_router: Self::tool_router() + Self::render_router() + Self::test_router() + Self::perf_router() + Self::prefab_router(),
         }
     }
 

@@ -305,7 +305,7 @@ pub struct RenderInfo {
     pub live_view: bool,
 }
 
-fn rel(root: &Path, p: &Path) -> String {
+pub(crate) fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).display().to_string()
 }
 
@@ -318,7 +318,7 @@ fn stamp() -> String {
 }
 
 /// An image result: the picture inline (scaled to fit) plus structured data.
-fn image_result<T: Serialize>(img: &Image, data: &T) -> Result<CallToolResult, ToolError> {
+pub(crate) fn image_result<T: Serialize>(img: &Image, data: &T) -> Result<CallToolResult, ToolError> {
     let small = im::fit(img, INLINE_MAX, INLINE_MAX);
     let png = im::encode_png(&small).map_err(ToolError)?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(png);
@@ -328,7 +328,7 @@ fn image_result<T: Serialize>(img: &Image, data: &T) -> Result<CallToolResult, T
     Ok(r)
 }
 
-fn save(dir: &Path, name: &str, img: &Image) -> ApiResult<PathBuf> {
+pub(crate) fn save(dir: &Path, name: &str, img: &Image) -> ApiResult<PathBuf> {
     let p = dir.join(format!("{}-{name}.png", stamp()));
     std::fs::write(&p, im::encode_png(img)?).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
     Ok(p)
@@ -375,9 +375,25 @@ impl VoxelServer {
         ct: CancellationToken,
         views: Vec<ViewRequest>,
     ) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
+        self.render_world_views(ct, None, views).await
+    }
+
+    /// Render views of `world`, or of the open world when None.
+    pub(crate) async fn render_world_views(
+        &self,
+        ct: CancellationToken,
+        world: Option<WorldRef>,
+        views: Vec<ViewRequest>,
+    ) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
         let r = self.renderer()?;
         let (world, root, dir): (WorldRef, PathBuf, PathBuf) = self
-            .session_call(|s| Ok((s.world_ref()?, s.project_root()?, s.output_dir("renders")?)))
+            .session_call(move |s| {
+                let w = match world {
+                    Some(w) => w,
+                    None => s.world_ref()?,
+                };
+                Ok((w, s.project_root()?, s.output_dir("renders")?))
+            })
             .await?;
         let cancel = Cancel::new(Some(RENDER_TIMEOUT));
         let c2 = cancel.clone();
