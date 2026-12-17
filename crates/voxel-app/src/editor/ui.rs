@@ -18,6 +18,7 @@ pub enum LeftTab {
     Build,
     Library,
     Worlds,
+    Look,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,12 +66,14 @@ pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 ui.selectable_value(&mut st.left_tab, LeftTab::Build, "Build");
                 ui.selectable_value(&mut st.left_tab, LeftTab::Library, "Library");
                 ui.selectable_value(&mut st.left_tab, LeftTab::Worlds, "Worlds");
+                ui.selectable_value(&mut st.left_tab, LeftTab::Look, "Look");
             });
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| match st.left_tab {
                 LeftTab::Build => tools_panel(ui, st),
                 LeftTab::Library => super::library::ui(ui, st),
                 LeftTab::Worlds => super::worlds::ui(ui, st),
+                LeftTab::Look => super::look::ui(ui, st),
             });
         });
     }

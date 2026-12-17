@@ -12,6 +12,7 @@ mod entities;
 mod figures;
 mod library;
 mod live;
+mod look;
 pub mod play;
 mod profiler;
 pub mod scripts;
@@ -266,6 +267,10 @@ pub enum Action {
     AnimSave(String, voxel_anim::Rig),
     /// Stand the Animation tab's figure in front of the camera.
     AnimStage,
+    /// Save the world's light settings.
+    LightingSet(voxel_api::lighting::Lighting),
+    /// Create or change a project material.
+    MaterialSave(voxel_api::materials::MaterialSpec),
 }
 
 /// The Play menu's fields.
@@ -317,6 +322,7 @@ pub struct EditorState {
     pub play: Option<play::PlayUi>,
     pub play_form: PlayForm,
     pub scripts: scripts::ScriptsUi,
+    pub look: look::LookUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -435,6 +441,7 @@ impl EditorApp {
             play: None,
             play_form: PlayForm::default(),
             scripts: Default::default(),
+            look: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -656,6 +663,7 @@ impl EditorApp {
             textures: Default::default(),
         });
         self.sync_materials();
+        self.sync_lighting();
         if let Some(port) = self.mcp_port {
             self.start_mcp(port);
         }
@@ -699,6 +707,7 @@ impl EditorApp {
                 }
                 Event::MaterialsChanged => self.sync_materials(),
                 Event::EntitiesChanged { .. } => self.refresh_entities(),
+                Event::LightingChanged { .. } => self.sync_lighting(),
                 Event::ProjectOpened { .. } => self.sync_materials(),
                 Event::ProjectClosed => {}
             }
@@ -722,6 +731,13 @@ impl EditorApp {
             && j.lost.load(std::sync::atomic::Ordering::Relaxed)
         {
             self.st.share_status = Some(format!("disconnected from {}", j.host));
+        }
+        // Lighting sliders show at once; they are saved when let go.
+        if let Some(p) = self.st.look.preview.take()
+            && let Some(g) = &mut self.gfx
+            && self.game.is_none()
+        {
+            g.eng.set_light(&p);
         }
         let mut actions = std::mem::take(&mut self.st.actions);
         // Workshop symmetry repeats edits on the other side of the box.
@@ -751,6 +767,8 @@ impl EditorApp {
                     | Action::BookmarkSave(_)
                     | Action::WorkshopOpen(_)
                     | Action::WorkshopSave
+                    | Action::LightingSet(_)
+                    | Action::MaterialSave(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
                         None
@@ -902,6 +920,14 @@ impl EditorApp {
                     .handle
                     .call(move |s| s.entity_delete(id))
                     .map(|_| format!("deleted entity #{id}")),
+                Action::LightingSet(l) => self
+                    .handle
+                    .call(move |s| s.lighting_set(&l))
+                    .map(|p| format!("lighting saved (sun {:.0} degrees above the horizon)", p.sun_elevation)),
+                Action::MaterialSave(spec) => self
+                    .handle
+                    .call(move |s| s.material_define_full(&spec))
+                    .map(|m| format!("material {} saved (id {})", m.name, m.id)),
                 Action::ScriptsRefresh => match self.handle.call(|s| s.script_list()) {
                     Ok(l) => {
                         self.st.scripts.list = l;
@@ -1214,6 +1240,22 @@ impl EditorApp {
 
     /// Project materials changed (or a project opened): new swatches, and
     /// the renderer's material table, so voxels already on the GPU recolour.
+    /// Load the open world's light into the viewport and the Lighting tab.
+    fn sync_lighting(&mut self) {
+        let Ok(l) = self.handle.call(|s| s.lighting()) else { return };
+        match l.params() {
+            Ok(p) => {
+                if let Some(g) = &mut self.gfx
+                    && self.game.is_none()
+                {
+                    g.eng.set_light(&p);
+                }
+                self.st.look.loaded(l, p);
+            }
+            Err(e) => self.st.log(true, format!("lighting: {e}")),
+        }
+    }
+
     fn sync_materials(&mut self) {
         if let Ok(list) = self.handle.call(|s| Ok(s.materials().list())) {
             self.st.materials = list;
@@ -1368,6 +1410,7 @@ impl EditorApp {
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
         self.refresh_entities();
+        self.sync_lighting();
         let ws = &mut self.st.workshop;
         let was_workshop = ws.info.is_some();
         ws.info = self.handle.call(|s| s.workshop_info()).ok();

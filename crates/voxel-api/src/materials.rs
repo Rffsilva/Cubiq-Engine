@@ -54,6 +54,15 @@ pub struct MaterialInfo {
     /// 0 (mirror) to 1 (matte).
     pub roughness: f32,
     pub emissive: bool,
+    /// 0 (none) to 1 (glows brightly).
+    #[serde(default)]
+    pub emission: f32,
+    /// Metal: shiny highlights take the material's colour.
+    #[serde(default)]
+    pub metal: bool,
+    /// Per-voxel brightness speckle, 0 (flat) to 1 (strong).
+    #[serde(default)]
+    pub variation: f32,
     /// True for the project's own materials, false for built-ins.
     #[serde(default)]
     pub project: bool,
@@ -86,6 +95,9 @@ pub fn list() -> Vec<MaterialInfo> {
                 ),
                 roughness: (m.packed & 255) as f32 / 255.0,
                 emissive: (m.packed >> 8 & 255) > 0,
+                emission: (m.packed >> 8 & 255) as f32 / 255.0,
+                metal: m.packed & voxel_core::materials::FLAG_METAL != 0,
+                variation: (m.packed >> 24) as f32 / 255.0,
                 project: false,
             }
         })
@@ -144,6 +156,45 @@ pub struct ProjectMaterial {
     /// 0 (none) to 1 (glows).
     #[serde(default)]
     pub emission: f32,
+    /// Shiny highlights take the material's colour (gold, copper, steel).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metal: bool,
+    /// Per-voxel brightness speckle, 0 (flat) to 1 (strong).
+    #[serde(default = "default_variation")]
+    pub variation: f32,
+}
+
+pub fn default_variation() -> f32 {
+    voxel_core::materials::DEFAULT_VARIATION as f32 / 255.0
+}
+
+/// Everything about a material, for [`Materials::define_full`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialSpec {
+    /// Lowercase name, e.g. "lava".
+    pub name: String,
+    /// sRGB `#rrggbb`.
+    pub color: String,
+    /// 0 (mirror-smooth, sharp highlights) to 1 (matte). Default 0.8.
+    #[serde(default = "rough_default")]
+    pub roughness: f32,
+    /// 0 (none) to 1 (glows brightly, also at night).
+    #[serde(default)]
+    pub emission: f32,
+    /// Metal: highlights take the material's colour (gold, copper, steel).
+    #[serde(default)]
+    pub metal: bool,
+    /// Per-voxel brightness speckle, 0 (flat, plastic) to 1 (strong).
+    /// Default 0.2.
+    #[serde(default = "default_variation")]
+    pub variation: f32,
+    #[serde(default)]
+    pub description: String,
+}
+
+fn rough_default() -> f32 {
+    0.8
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -227,7 +278,37 @@ impl Materials {
     }
 
     /// Create a material, or change the one with that name. Returns its id.
+    /// A changed material keeps its metal and variation settings.
     pub fn define(&mut self, name: &str, color: &str, roughness: f32, emission: f32, description: &str) -> ApiResult<u16> {
+        let old = self.project.iter().find(|m| m.name == name);
+        let spec = MaterialSpec {
+            name: name.into(),
+            color: color.into(),
+            roughness,
+            emission,
+            metal: old.is_some_and(|m| m.metal),
+            variation: old.map_or_else(default_variation, |m| m.variation),
+            description: description.into(),
+        };
+        self.define_full(&spec)
+    }
+
+    /// Create or change a material with every setting.
+    pub fn define_full(&mut self, spec: &MaterialSpec) -> ApiResult<u16> {
+        let MaterialSpec {
+            name,
+            color,
+            roughness,
+            emission,
+            metal,
+            variation,
+            description,
+        } = spec;
+        let (name, color, roughness, emission, metal, variation) =
+            (name.as_str(), color.as_str(), *roughness, *emission, *metal, *variation);
+        if !(variation.is_finite() && (0.0..=1.0).contains(&variation)) {
+            return Err(ApiError::invalid("variation", "must be 0 to 1"));
+        }
         voxel_project::validate_name("material", name).map_err(|e| ApiError::from(e).with_field("name"))?;
         if BUILTIN.iter().any(|b| b.1 == name) || name == "air" {
             return Err(ApiError::invalid("name", format!("'{name}' is a built-in material")).with_hint("pick another name"));
@@ -247,7 +328,9 @@ impl Materials {
             m.color = color;
             m.roughness = roughness;
             m.emission = emission;
-            m.description = description.into();
+            m.metal = metal;
+            m.variation = variation;
+            m.description = description.as_str().into();
             return Ok(m.id);
         }
         if self.project.len() >= MAX_PROJECT_MATERIALS {
@@ -266,10 +349,12 @@ impl Materials {
         self.project.push(ProjectMaterial {
             id,
             name: name.into(),
-            description: description.into(),
+            description: description.as_str().into(),
             color,
             roughness,
             emission,
+            metal,
+            variation,
         });
         Ok(id)
     }
@@ -328,6 +413,9 @@ impl Materials {
             color: m.color.clone(),
             roughness: m.roughness,
             emissive: m.emission > 0.0,
+            emission: m.emission,
+            metal: m.metal,
+            variation: m.variation,
             project: true,
         }));
         v
@@ -348,7 +436,14 @@ impl Materials {
         }
         for m in &self.project {
             let rgb = parse_color("color", &m.color).unwrap_or(0xff00ff);
-            t[m.id as usize] = from_srgb(rgb, (m.roughness * 255.0).round() as u8, (m.emission * 255.0).round() as u8);
+            let mut g = from_srgb(rgb, (m.roughness * 255.0).round() as u8, (m.emission * 255.0).round() as u8);
+            g.packed = voxel_core::materials::pack(
+                (m.roughness * 255.0).round() as u8,
+                (m.emission * 255.0).round() as u8,
+                m.metal,
+                (m.variation * 255.0).round() as u8,
+            );
+            t[m.id as usize] = g;
         }
         t
     }

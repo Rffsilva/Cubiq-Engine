@@ -1,0 +1,405 @@
+//! World lighting: time of day, sun and moon, sky colours, ambient and
+//! bounced light, fog, glow and exposure. Saved per world in
+//! `worlds/<w>/lighting.toml`; a change emits `Event::LightingChanged`.
+//!
+//! [`Lighting`] is what people and agents write (a few plain settings);
+//! [`LightParams`] is what the renderer needs (directions and linear
+//! colours), worked out by [`Lighting::params`]. With no `time` the
+//! params are the engine's classic fixed afternoon light, so worlds that
+//! never touch lighting look exactly as before.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::materials::parse_color;
+use crate::session::{Event, Session};
+
+pub const LIGHTING_FILE: &str = "lighting.toml";
+
+/// A world's light settings. Every field is optional; leave fields out
+/// to keep the defaults.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Lighting {
+    /// Hour of the day, 0 to 24 (6 sunrise, 12 noon, 18 sunset, 0
+    /// midnight with moonlight). Leave out for the classic fixed
+    /// afternoon sun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    /// Compass direction the sun rises from, degrees: 0 = +x, 90 = +z.
+    #[serde(default)]
+    pub sun_heading: f64,
+    /// Highest sun of the day (at noon), degrees above the horizon.
+    #[serde(default = "sixty")]
+    pub sun_height: f64,
+    /// Multiplies the sun (or moon) light.
+    #[serde(default = "one")]
+    pub sun_strength: f64,
+    /// Sun colour as "#rrggbb", replacing the time-of-day colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sun_colour: Option<String>,
+    /// Sky colour straight up, "#rrggbb".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky_colour: Option<String>,
+    /// Sky colour at the horizon (also the fog colour), "#rrggbb".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_colour: Option<String>,
+    /// Multiplies the soft light from the sky (shadows get lighter).
+    #[serde(default = "one")]
+    pub ambient: f64,
+    /// Bounced light: sunlight reflected off the ground onto surfaces
+    /// facing down or sideways (under roofs, overhangs). 0 = none.
+    #[serde(default = "one")]
+    pub bounce: f64,
+    /// Colour of the ground that light bounces off, "#rrggbb".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_colour: Option<String>,
+    /// Distance in metres at which fog hides about two thirds of a view.
+    /// Small numbers make thick fog.
+    #[serde(default = "fog_default")]
+    pub fog_m: f64,
+    /// Brightness of the final picture (1 = normal).
+    #[serde(default = "one")]
+    pub exposure: f64,
+    /// Multiplies how bright glowing materials are.
+    #[serde(default = "one")]
+    pub glow: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+fn sixty() -> f64 {
+    60.0
+}
+fn fog_default() -> f64 {
+    CLASSIC_FOG
+}
+
+impl Default for Lighting {
+    fn default() -> Self {
+        Self {
+            time: None,
+            sun_heading: 0.0,
+            sun_height: 60.0,
+            sun_strength: 1.0,
+            sun_colour: None,
+            sky_colour: None,
+            horizon_colour: None,
+            ambient: 1.0,
+            bounce: 1.0,
+            ground_colour: None,
+            fog_m: CLASSIC_FOG,
+            exposure: 1.0,
+            glow: 1.0,
+        }
+    }
+}
+
+/// What the renderer needs: unit direction to the light, linear colours.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct LightParams {
+    /// Unit vector towards the sun, or the moon at night.
+    pub sun_dir: [f32; 3],
+    pub sun_colour: [f32; 3],
+    /// Tint of the sun's disc and glow in the sky.
+    pub sun_disc: [f32; 3],
+    pub zenith: [f32; 3],
+    pub horizon: [f32; 3],
+    /// Sky light on surfaces facing up.
+    pub ambient_sky: [f32; 3],
+    /// Bounced light on surfaces facing down.
+    pub ambient_ground: [f32; 3],
+    pub fog_m: f32,
+    pub exposure: f32,
+    pub glow: f32,
+    /// Sun height above the horizon, degrees (negative: night).
+    pub sun_elevation: f32,
+}
+
+impl LightParams {
+    /// The classic fixed afternoon light (previews, worlds without
+    /// lighting settings).
+    pub fn classic() -> Self {
+        Lighting::default().params().expect("default light is valid")
+    }
+}
+
+pub const CLASSIC_SUN_DIR: [f32; 3] = [0.48, 0.72, 0.30];
+pub const CLASSIC_SUN: [f32; 3] = [2.7, 2.5, 2.2];
+pub const CLASSIC_DISC: [f32; 3] = [1.0, 0.85, 0.6];
+pub const CLASSIC_ZENITH: [f32; 3] = [0.16, 0.32, 0.72];
+pub const CLASSIC_HORIZON: [f32; 3] = [0.62, 0.74, 0.88];
+pub const CLASSIC_AMBIENT: [f32; 3] = [0.34, 0.42, 0.56];
+pub const CLASSIC_BOUNCE: [f32; 3] = [0.10, 0.09, 0.07];
+pub const CLASSIC_FOG: f64 = 2200.0;
+
+type C3 = [f32; 3];
+
+fn mix(a: C3, b: C3, t: f32) -> C3 {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+fn mul(a: C3, s: f32) -> C3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn mulc(a: C3, b: C3) -> C3 {
+    [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
+}
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+/// sRGB "#rrggbb" to linear.
+fn linear(field: &str, c: &str) -> ApiResult<C3> {
+    let rgb = parse_color(field, c)?;
+    let f = |v: u32| {
+        let x = v as f32 / 255.0;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    Ok([f(rgb >> 16 & 255), f(rgb >> 8 & 255), f(rgb & 255)])
+}
+fn normalize(v: [f64; 3]) -> C3 {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+    [(v[0] / l) as f32, (v[1] / l) as f32, (v[2] / l) as f32]
+}
+
+impl Lighting {
+    /// Reject values out of range, naming the field.
+    pub fn check(&self) -> ApiResult<()> {
+        let range = |f: &str, v: f64, lo: f64, hi: f64| {
+            if v.is_finite() && (lo..=hi).contains(&v) {
+                Ok(())
+            } else {
+                Err(ApiError::invalid(f, format!("{lo} to {hi}")))
+            }
+        };
+        if let Some(t) = self.time {
+            range("time", t, 0.0, 24.0)?;
+        }
+        range("sun_heading", self.sun_heading, -360.0, 360.0)?;
+        range("sun_height", self.sun_height, 5.0, 90.0)?;
+        range("sun_strength", self.sun_strength, 0.0, 10.0)?;
+        range("ambient", self.ambient, 0.0, 10.0)?;
+        range("bounce", self.bounce, 0.0, 10.0)?;
+        range("fog_m", self.fog_m, 5.0, 100_000.0)?;
+        range("exposure", self.exposure, 0.05, 20.0)?;
+        range("glow", self.glow, 0.0, 20.0)?;
+        for (f, c) in [
+            ("sun_colour", &self.sun_colour),
+            ("sky_colour", &self.sky_colour),
+            ("horizon_colour", &self.horizon_colour),
+            ("ground_colour", &self.ground_colour),
+        ] {
+            if let Some(c) = c {
+                parse_color(f, c)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Unit vector to the sun at `hours` (it may be below the horizon).
+    pub fn sun_at(&self, hours: f64) -> C3 {
+        let h = self.sun_heading.to_radians();
+        let east = [h.cos(), 0.0, h.sin()];
+        let side = [-h.sin(), 0.0, h.cos()];
+        let el = self.sun_height.to_radians();
+        // 0 at sunrise (6 h), pi at sunset (18 h).
+        let a = (hours - 6.0) / 12.0 * std::f64::consts::PI;
+        let (s, c) = a.sin_cos();
+        normalize([
+            east[0] * c + side[0] * el.cos() * s,
+            el.sin() * s,
+            east[2] * c + side[2] * el.cos() * s,
+        ])
+    }
+
+    /// The renderer's light for these settings.
+    pub fn params(&self) -> ApiResult<LightParams> {
+        self.check()?;
+        let mut p = match self.time {
+            None => LightParams {
+                sun_dir: normalize(CLASSIC_SUN_DIR.map(f64::from)),
+                sun_colour: CLASSIC_SUN,
+                sun_disc: CLASSIC_DISC,
+                zenith: CLASSIC_ZENITH,
+                horizon: CLASSIC_HORIZON,
+                ambient_sky: CLASSIC_AMBIENT,
+                ambient_ground: CLASSIC_BOUNCE,
+                fog_m: self.fog_m as f32,
+                exposure: 1.0,
+                glow: 1.0,
+                sun_elevation: 0.0,
+            },
+            Some(t) => self.time_params(t),
+        };
+        if self.time.is_none() {
+            p.sun_elevation = p.sun_dir[1].clamp(-1.0, 1.0).asin().to_degrees();
+        }
+        // Overrides and multipliers.
+        if let Some(c) = &self.sun_colour {
+            let lum = |v: C3| v[0] * 0.3 + v[1] * 0.5 + v[2] * 0.2;
+            let k = lum(p.sun_colour).max(1e-4);
+            let c = linear("sun_colour", c)?;
+            p.sun_colour = mul(c, k / lum(c).max(1e-4));
+        }
+        if let Some(c) = &self.sky_colour {
+            p.zenith = linear("sky_colour", c)?;
+        }
+        if let Some(c) = &self.horizon_colour {
+            p.horizon = linear("horizon_colour", c)?;
+        }
+        p.sun_colour = mul(p.sun_colour, self.sun_strength as f32);
+        p.ambient_sky = mul(p.ambient_sky, self.ambient as f32);
+        if self.time.is_none() && self.ground_colour.is_none() {
+            p.ambient_ground = mul(p.ambient_ground, self.bounce as f32);
+        } else {
+            let ground = match &self.ground_colour {
+                Some(c) => linear("ground_colour", c)?,
+                None => [0.12, 0.11, 0.09],
+            };
+            // Sunlight that reaches the ground, plus sky light on it.
+            let up = p.sun_dir[1].max(0.0);
+            let lit = mul(p.sun_colour, up * 0.32);
+            let total = [
+                lit[0] + p.ambient_sky[0] * 0.5,
+                lit[1] + p.ambient_sky[1] * 0.5,
+                lit[2] + p.ambient_sky[2] * 0.5,
+            ];
+            p.ambient_ground = mul(mulc(ground, total), self.bounce as f32);
+        }
+        p.fog_m = self.fog_m as f32;
+        p.exposure *= self.exposure as f32;
+        p.glow = self.glow as f32;
+        Ok(p)
+    }
+
+    fn time_params(&self, hours: f64) -> LightParams {
+        let sun = self.sun_at(hours);
+        let e = sun[1].asin().to_degrees();
+        // Day 1 at e >= 10, 0 below -6; warm near the horizon.
+        let day = smooth(-6.0, 10.0, e);
+        let warm = 1.0 - smooth(2.0, 25.0, e);
+        let sunset: C3 = [2.6, 1.25, 0.5];
+        let moon: C3 = [0.11, 0.14, 0.25];
+        let sun_light = mul(mix(CLASSIC_SUN, sunset, warm), smooth(-3.0, 4.0, e));
+        let moon_light = mul(moon, 1.0 - smooth(-6.0, -1.0, e));
+        let sun_strong = sun_light.iter().sum::<f32>() >= moon_light.iter().sum::<f32>();
+        let (dir, colour) = if sun_strong {
+            (sun, sun_light)
+        } else {
+            ([-sun[0], -sun[1], -sun[2]], moon_light)
+        };
+        let night_zenith: C3 = [0.004, 0.007, 0.022];
+        let night_horizon: C3 = [0.02, 0.028, 0.055];
+        let dusk_zenith: C3 = [0.18, 0.22, 0.45];
+        let dusk_horizon: C3 = [0.95, 0.5, 0.25];
+        let zenith = mix(night_zenith, mix(CLASSIC_ZENITH, dusk_zenith, warm), day);
+        let horizon = mix(night_horizon, mix(CLASSIC_HORIZON, dusk_horizon, warm * 0.85), day);
+        let ambient = mix([0.02, 0.026, 0.05], mix(CLASSIC_AMBIENT, [0.32, 0.3, 0.36], warm), day);
+        LightParams {
+            sun_dir: dir,
+            sun_colour: colour,
+            sun_disc: mix(CLASSIC_DISC, [1.0, 0.55, 0.25], warm),
+            zenith,
+            horizon,
+            ambient_sky: ambient,
+            ambient_ground: CLASSIC_BOUNCE,
+            fog_m: self.fog_m as f32,
+            // Eyes adapt: nights are brightened, though still dark.
+            exposure: 1.0 + 0.8 * (1.0 - day),
+            glow: 1.0,
+            sun_elevation: e,
+        }
+    }
+}
+
+impl Session {
+    fn lighting_path(&self) -> ApiResult<std::path::PathBuf> {
+        let w = self.world_name()?;
+        Ok(self.project()?.world_dir(&w).join(LIGHTING_FILE))
+    }
+
+    /// The open world's light settings (defaults when it has none).
+    pub fn lighting(&self) -> ApiResult<Lighting> {
+        let path = self.lighting_path()?;
+        match std::fs::read_to_string(&path) {
+            Ok(t) => toml::from_str(&t).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Lighting::default()),
+            Err(e) => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display()))),
+        }
+    }
+
+    /// Replace the open world's light settings.
+    pub fn lighting_set(&mut self, l: &Lighting) -> ApiResult<LightParams> {
+        let params = l.params()?;
+        self.writable_project()?;
+        let path = self.lighting_path()?;
+        let text = toml::to_string(l).map_err(|e| ApiError::internal(e.to_string()))?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text)
+            .and_then(|_| std::fs::rename(&tmp, &path))
+            .map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display())))?;
+        let world = self.world_name()?;
+        self.emit(Event::LightingChanged { world });
+        Ok(params)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classic_by_default() {
+        let p = Lighting::default().params().unwrap();
+        assert_eq!(p.sun_colour, CLASSIC_SUN);
+        assert_eq!(p.ambient_ground, CLASSIC_BOUNCE);
+        assert_eq!(p.exposure, 1.0);
+        let text = toml::to_string(&Lighting::default()).unwrap();
+        let back: Lighting = toml::from_str(&text).unwrap();
+        assert_eq!(back, Lighting::default());
+        assert_eq!(toml::from_str::<Lighting>("").unwrap(), Lighting::default());
+    }
+
+    #[test]
+    fn day_and_night() {
+        let l = |t| Lighting {
+            time: Some(t),
+            ..Default::default()
+        };
+        let noon = l(12.0).params().unwrap();
+        assert!((noon.sun_elevation - 60.0).abs() < 0.5, "{}", noon.sun_elevation);
+        let dawn = l(6.5).params().unwrap();
+        assert!(dawn.sun_elevation > 0.0 && dawn.sun_elevation < 15.0);
+        // Warm light at dawn: more red than blue.
+        assert!(dawn.sun_colour[0] > dawn.sun_colour[2] * 2.0);
+        let night = l(0.0).params().unwrap();
+        // Moonlight from above, dim and blue.
+        assert!(night.sun_dir[1] > 0.5);
+        assert!(night.sun_colour[2] > night.sun_colour[0]);
+        assert!(night.sun_colour[2] < 1.0);
+        assert!(night.zenith[2] < 0.05);
+        // Sun from +x in the morning, -x in the evening (heading 0).
+        assert!(l(8.0).sun_at(8.0)[0] > 0.3);
+        assert!(l(16.0).sun_at(16.0)[0] < -0.3);
+    }
+
+    #[test]
+    fn bad_values_name_the_field() {
+        let e = Lighting {
+            time: Some(25.0),
+            ..Default::default()
+        }
+        .params()
+        .unwrap_err();
+        assert_eq!(e.field.as_deref(), Some("time"));
+        let e = Lighting {
+            sky_colour: Some("blue".into()),
+            ..Default::default()
+        }
+        .params()
+        .unwrap_err();
+        assert_eq!(e.field.as_deref(), Some("sky_colour"));
+    }
+}

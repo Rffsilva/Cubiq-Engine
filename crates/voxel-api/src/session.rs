@@ -26,6 +26,8 @@ use crate::history::History;
 pub mod destruction;
 #[path = "entities.rs"]
 pub mod entities;
+#[path = "lighting.rs"]
+pub mod lighting;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]
@@ -102,6 +104,10 @@ pub enum Event {
     MaterialsChanged,
     /// The world's level entities changed (see `entity_list`).
     EntitiesChanged {
+        world: String,
+    },
+    /// The world's light settings changed (see `Session::lighting`).
+    LightingChanged {
         world: String,
     },
 }
@@ -752,6 +758,15 @@ impl Session {
         Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just defined"))
     }
 
+    /// Create or change a project material with every setting (metal,
+    /// variation...).
+    pub fn material_define_full(&mut self, spec: &crate::materials::MaterialSpec) -> ApiResult<crate::materials::MaterialInfo> {
+        let mut m = self.materials.clone();
+        let id = m.define_full(spec)?;
+        self.commit_materials(m)?;
+        Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just defined"))
+    }
+
     /// Save a changed material table and tell renderers.
     pub(crate) fn commit_materials(&mut self, m: crate::materials::Materials) -> ApiResult<()> {
         let root = self.writable_project()?.root().to_path_buf();
@@ -778,6 +793,10 @@ impl Session {
             source,
             edits,
             palette: self.palette.clone(),
+            light: self.lighting().and_then(|l| l.params()).unwrap_or_else(|e| {
+                log::warn!("lighting: {e}; using the default light");
+                crate::lighting::LightParams::classic()
+            }),
         })
     }
 

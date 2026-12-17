@@ -205,6 +205,8 @@ pub struct WorldRef {
     /// Material table (built-ins plus the project's), indexed by id. A new
     /// Arc means the materials changed: upload it before drawing.
     pub palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    /// The world's light (see `Session::lighting`).
+    pub light: crate::lighting::LightParams,
 }
 
 /// An RGBA8 image, rows top to bottom.

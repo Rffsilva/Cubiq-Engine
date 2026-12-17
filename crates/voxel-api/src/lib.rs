@@ -24,6 +24,7 @@ pub mod query;
 pub mod render;
 pub mod sculpt;
 pub mod session;
+pub use session::lighting;
 
 pub use error::{ApiError, ApiResult, ErrorCode};
 pub use handle::SessionHandle;

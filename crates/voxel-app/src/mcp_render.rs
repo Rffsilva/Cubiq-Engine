@@ -222,6 +222,7 @@ impl State {
             eng.renderer.world.set_materials(&eng.renderer.ctx.queue, &world.palette);
             self.palette = Some(world.palette.clone());
         }
+        eng.set_light(&world.light);
         Ok(eng)
     }
 
@@ -358,6 +359,7 @@ impl State {
             | Event::ProjectOpened { .. }
             | Event::ProjectClosed
             | Event::MaterialsChanged
+            | Event::LightingChanged { .. }
             | Event::EntitiesChanged { .. } => {}
         }
     }

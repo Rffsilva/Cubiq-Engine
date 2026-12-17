@@ -7,8 +7,19 @@ use bytemuck::{Pod, Zeroable};
 pub struct MaterialGpu {
     /// Linear albedo.
     pub albedo: [f32; 3],
-    /// Bits 0-7 roughness, 8-15 emission, 16+ flags.
+    /// Bits 0-7 roughness, 8-15 emission, 16 metal, 24-31 variation
+    /// (per-voxel brightness speckle). See [`pack`].
     pub packed: u32,
+}
+
+/// Default per-voxel brightness variation, 0..255 (0.2).
+pub const DEFAULT_VARIATION: u8 = 51;
+pub const FLAG_METAL: u32 = 1 << 16;
+
+/// The `packed` word: roughness and emission 0..255, metal, variation
+/// 0..255.
+pub fn pack(roughness: u8, emission: u8, metal: bool, variation: u8) -> u32 {
+    roughness as u32 | (emission as u32) << 8 | if metal { FLAG_METAL } else { 0 } | (variation as u32) << 24
 }
 
 pub mod id {
@@ -52,7 +63,7 @@ pub const PROJECT_BASE: u16 = 256;
 pub fn from_srgb(rgb: u32, roughness: u8, emission: u8) -> MaterialGpu {
     MaterialGpu {
         albedo: srgb(rgb),
-        packed: roughness as u32 | (emission as u32) << 8,
+        packed: pack(roughness, emission, false, DEFAULT_VARIATION),
     }
 }
 
@@ -68,7 +79,7 @@ pub fn table() -> Vec<MaterialGpu> {
     let mut set = |i: u16, rgb: u32, rough: u32, emit: u32| {
         t[i as usize] = MaterialGpu {
             albedo: srgb(rgb),
-            packed: rough | emit << 8,
+            packed: rough | emit << 8 | (DEFAULT_VARIATION as u32) << 24,
         };
     };
     set(GRASS, 0x5a8a3a, 220, 0);
