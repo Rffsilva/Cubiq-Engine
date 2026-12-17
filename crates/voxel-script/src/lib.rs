@@ -62,10 +62,12 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "can_see",
     "cutscene",
     "stop_cutscene",
+    "ui",
+    "ui_set",
 ];
 
 /// Events `game.on` accepts.
-pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck"];
+pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck", "ui_click"];
 
 /// Methods a behaviour table may have.
 pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "removed"];

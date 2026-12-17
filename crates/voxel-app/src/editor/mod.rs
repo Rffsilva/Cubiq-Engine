@@ -19,7 +19,8 @@ mod look;
 mod paths;
 pub mod play;
 mod profiler;
-pub mod scripts;
+pub mod screens;
+mod scripts;
 mod share;
 mod sound;
 mod tools;
@@ -291,6 +292,10 @@ pub enum Action {
     CutsceneAddKey,
     CutsceneSave(String, voxel_cutscene::Cutscene),
     CutsceneDelete(String),
+    ScreensRefresh,
+    ScreenOpen(String),
+    ScreenSave(String, voxel_ui::Layout),
+    ScreenDelete(String),
     GraphsRefresh,
     GraphOpen(String),
     GraphSave(String, voxel_api::graph::Graph),
@@ -353,6 +358,7 @@ pub struct EditorState {
     pub cutscenes: cutscenes::CutscenesUi,
     /// Bars and captions over the viewport while a cutscene plays.
     pub cutscene_view: Option<cutscenes::Overlay>,
+    pub screens: screens::ScreensUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -443,6 +449,8 @@ struct EditorApp {
     cutscene_camera: Option<(WorldPos, f32, f32, f32)>,
     /// Cutscenes a game played, by name.
     cutscene_cache: std::collections::HashMap<String, Option<voxel_cutscene::Cutscene>>,
+    /// Game screens a game showed, by name.
+    screen_cache: std::collections::HashMap<String, Option<std::sync::Arc<voxel_ui::Layout>>>,
     quit: bool,
     exit_code: i32,
 }
@@ -484,6 +492,7 @@ impl EditorApp {
             paths: Default::default(),
             cutscenes: Default::default(),
             cutscene_view: None,
+            screens: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -559,6 +568,7 @@ impl EditorApp {
             editor_camera: None,
             cutscene_camera: None,
             cutscene_cache: Default::default(),
+            screen_cache: Default::default(),
             share_host,
             joined,
             share_log,
@@ -820,6 +830,8 @@ impl EditorApp {
                     | Action::EffectSave(..)
                     | Action::CutsceneSave(..)
                     | Action::CutsceneDelete(_)
+                    | Action::ScreenSave(..)
+                    | Action::ScreenDelete(_)
                     | Action::EffectDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
@@ -1151,6 +1163,37 @@ impl EditorApp {
                     self.st.cutscenes.open = None;
                     self.st.actions.push(Action::CutscenesRefresh);
                     r.map(|_| format!("deleted cutscene {name}"))
+                }
+                Action::ScreensRefresh => match self.handle.call(|s| s.ui_list()) {
+                    Ok(l) => {
+                        self.st.screens.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::ScreenOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.ui_get(&n)) {
+                        Ok(l) => {
+                            self.st.screens.opened(name, &l);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::ScreenSave(name, l) => {
+                    let r = self.handle.call(move |s| s.ui_save(&name, &l));
+                    self.screen_cache.clear();
+                    self.st.actions.push(Action::ScreensRefresh);
+                    r.map(|i| format!("saved screen {} ({} elements)", i.name, i.elements))
+                }
+                Action::ScreenDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.ui_delete(&n));
+                    self.st.screens.open = None;
+                    self.screen_cache.clear();
+                    self.st.actions.push(Action::ScreensRefresh);
+                    r.map(|_| format!("deleted screen {name}"))
                 }
                 Action::GraphsRefresh => match self.handle.call(|s| s.graph_list()) {
                     Ok(l) => {
@@ -1618,6 +1661,16 @@ impl EditorApp {
             ui.controls.run = false;
         }
         let lines = game.update(dt, &mut ui);
+        // The player's game screen, loaded once per name.
+        let core = &game.client.core;
+        ui.screen = core.ui.screen.as_ref().and_then(|name| {
+            let l = self
+                .screen_cache
+                .entry(name.clone())
+                .or_insert_with(|| core.session.ui_get(name).ok().map(std::sync::Arc::new))
+                .clone()?;
+            Some((l, core.ui.values.clone()))
+        });
         let lost = game.client.lost();
         let mut show = None;
         if !game.shown && game.client.core.ready {
@@ -1768,6 +1821,8 @@ impl EditorApp {
         self.st.play = None;
         self.play_events = None;
         self.play_source = None;
+        self.screen_cache.clear();
+        self.cutscene_cache.clear();
         self.st.log(false, "game stopped");
         self.show_session_world(false);
         if let (Some((pos, yaw, pitch)), Some(g)) = (self.editor_camera.take(), &mut self.gfx) {

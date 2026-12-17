@@ -11,6 +11,7 @@ voxel-script.workspace = true
 voxel-anim.workspace = true
 voxel-fx.workspace = true
 voxel-cutscene.workspace = true
+voxel-ui.workspace = true
 voxel-audio.workspace = true
 voxel-gen.workspace = true
 voxel-core.workspace = true

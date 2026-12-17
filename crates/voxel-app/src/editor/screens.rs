@@ -1,0 +1,406 @@
+//! Screens tab: game screens (HUDs and menus, crate voxel-ui). The text is
+//! the screen file itself (`assets/ui/<name>.toml`); "Preview on viewport"
+//! draws it over the world with its example values, where clicking an
+//! element selects it and dragging moves it. Games show screens with
+//! `game.ui(player, name)` and fill them with `game.ui_set`; in play mode
+//! the player's screen is drawn the same way and its buttons click.
+
+use std::collections::BTreeMap;
+
+use voxel_api::session::screens::ScreenInfo;
+use voxel_egui::egui::{self, Color32, Stroke};
+use voxel_ui::{Anchor, Kind, Layout, Placed};
+
+use super::{Action, EditorState};
+
+#[derive(Default)]
+pub struct ScreensUi {
+    pub list: Vec<ScreenInfo>,
+    pub loaded: bool,
+    pub open: Option<String>,
+    pub text: String,
+    pub problem: Option<String>,
+    /// Draw the screen over the viewport.
+    pub preview: bool,
+    /// Element picked in the preview (index into the layout's elements).
+    pub selected: Option<usize>,
+    /// Dragging an element: its index and where the pointer grabbed it,
+    /// from its top-left corner, points.
+    drag: Option<(usize, egui::Vec2)>,
+    /// The text last parsed and its layout (None: it does not parse).
+    cached: Option<(String, Option<Layout>)>,
+    new_name: String,
+}
+
+impl ScreensUi {
+    pub fn opened(&mut self, name: String, l: &Layout) {
+        self.text = voxel_ui::to_text(l).unwrap_or_default();
+        self.open = Some(name);
+        self.problem = None;
+        self.selected = None;
+        self.drag = None;
+    }
+
+    /// The text as a layout, parsed once per change.
+    pub fn layout(&mut self) -> Option<&Layout> {
+        if self.cached.as_ref().is_none_or(|(t, _)| *t != self.text) {
+            self.cached = Some((self.text.clone(), voxel_ui::parse(&self.text).ok()));
+        }
+        self.cached.as_ref().and_then(|(_, l)| l.as_ref())
+    }
+
+    /// The text as a layout to save, or the first problem.
+    pub fn parse(&mut self) -> Option<Layout> {
+        match voxel_ui::parse(&self.text) {
+            Ok(l) => match l.problems().into_iter().next() {
+                None => {
+                    self.problem = None;
+                    Some(l)
+                }
+                Some((f, m)) => {
+                    self.problem = Some(format!("{f}: {m}"));
+                    None
+                }
+            },
+            Err(e) => {
+                self.problem = Some(e);
+                None
+            }
+        }
+    }
+
+    /// Change the layout and write it back as text.
+    fn change(&mut self, f: impl FnOnce(&mut Layout)) {
+        let Some(mut l) = self.layout().cloned() else {
+            self.problem = Some("fix the text first".into());
+            return;
+        };
+        f(&mut l);
+        self.text = voxel_ui::to_text(&l).unwrap_or_default();
+        self.problem = None;
+    }
+
+    fn add(&mut self, kind: Kind) {
+        let mut at = None;
+        self.change(|l| at = Some(l.add(kind)));
+        if at.is_some() {
+            self.selected = at;
+        }
+    }
+}
+
+fn anchor_name(a: Anchor) -> &'static str {
+    match a {
+        Anchor::TopLeft => "top left",
+        Anchor::Top => "top",
+        Anchor::TopRight => "top right",
+        Anchor::Left => "left",
+        Anchor::Center => "center",
+        Anchor::Right => "right",
+        Anchor::BottomLeft => "bottom left",
+        Anchor::Bottom => "bottom",
+        Anchor::BottomRight => "bottom right",
+    }
+}
+
+pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
+    if !st.screens.loaded {
+        st.screens.loaded = true;
+        st.actions.push(Action::ScreensRefresh);
+    }
+    let c = &mut st.screens;
+    let mut actions = Vec::new();
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(210.0);
+            ui.label("Screens");
+            egui::ScrollArea::vertical().id_salt("screen list").max_height(150.0).show(ui, |ui| {
+                for i in &c.list {
+                    let on = c.open.as_deref() == Some(i.name.as_str());
+                    let label = format!("{}  ({} elements)", i.name, i.elements);
+                    let mut hover = i.description.clone();
+                    if !i.buttons.is_empty() {
+                        hover += &format!("\nbuttons: {}", i.buttons.join(", "));
+                    }
+                    if !i.values.is_empty() {
+                        hover += &format!("\nvalues: {}", i.values.join(", "));
+                    }
+                    if ui.selectable_label(on, label).on_hover_text(hover).clicked() {
+                        actions.push(Action::ScreenOpen(i.name.clone()));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut c.new_name).hint_text("new name").desired_width(110.0));
+                if ui
+                    .button("New")
+                    .on_hover_text("Start with a health bar, a score and a message line")
+                    .clicked()
+                    && !c.new_name.trim().is_empty()
+                {
+                    let name = c.new_name.trim().to_string();
+                    c.opened(name, &voxel_ui::example());
+                    c.preview = true;
+                    c.new_name.clear();
+                }
+            });
+            ui.checkbox(&mut c.preview, "Preview on viewport")
+                .on_hover_text("Draw the screen over the world with its example values. Click an element there to pick it, drag to move it.");
+        });
+        ui.separator();
+        ui.vertical(|ui| {
+            let Some(name) = c.open.clone() else {
+                ui.weak("Pick a screen or make a new one. A screen is a HUD (health, score) or a menu (buttons) drawn over the game. Scripts show it with game.ui(player, name) and fill in values with game.ui_set(player, \"score\", 10).");
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.strong(&name);
+                if ui.button("Save").clicked()
+                    && let Some(l) = c.parse()
+                {
+                    actions.push(Action::ScreenSave(name.clone(), l));
+                }
+                if ui.button("Delete").clicked() {
+                    actions.push(Action::ScreenDelete(name.clone()));
+                }
+                ui.separator();
+                for (label, kind) in [
+                    ("Add text", Kind::Text),
+                    ("Add bar", Kind::Bar),
+                    ("Add panel", Kind::Panel),
+                    ("Add button", Kind::Button),
+                ] {
+                    if ui.button(label).clicked() {
+                        c.add(kind);
+                        c.preview = true;
+                    }
+                }
+            });
+            if let Some(p) = &c.problem {
+                ui.colored_label(egui::Color32::from_rgb(240, 120, 100), p);
+            }
+            selected_fields(ui, c);
+            ui.weak("Sizes are pixels of a 1920 x 1080 screen; other screens scale with their height. anchor pins an element to a corner, edge or the centre; offset moves it from there. text can show values: \"Score: {score}\". preview holds example values.");
+            egui::ScrollArea::vertical().id_salt("screen text").show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut c.text)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(12),
+                );
+            });
+        });
+    });
+    st.actions.extend(actions);
+}
+
+/// Small fields for the element picked in the preview.
+fn selected_fields(ui: &mut egui::Ui, c: &mut ScreensUi) {
+    let Some(i) = c.selected else {
+        if c.preview {
+            ui.weak("Click an element in the viewport to pick it.");
+        }
+        return;
+    };
+    let Some(mut e) = c.layout().and_then(|l| l.elements.get(i)).cloned() else {
+        c.selected = None;
+        return;
+    };
+    let before = e.clone();
+    let mut remove = false;
+    ui.horizontal(|ui| {
+        ui.label(format!("{:?}", e.kind).to_lowercase());
+        ui.label("id");
+        ui.add(egui::TextEdit::singleline(&mut e.id).desired_width(90.0));
+        ui.label("anchor");
+        egui::ComboBox::from_id_salt("screen anchor")
+            .selected_text(anchor_name(e.anchor))
+            .show_ui(ui, |ui| {
+                for a in Anchor::ALL {
+                    ui.selectable_value(&mut e.anchor, a, anchor_name(a));
+                }
+            });
+        ui.label("size");
+        ui.add(egui::DragValue::new(&mut e.size[0]).range(1.0..=4000.0).speed(2.0));
+        ui.add(egui::DragValue::new(&mut e.size[1]).range(1.0..=4000.0).speed(2.0));
+        ui.label("font");
+        ui.add(egui::DragValue::new(&mut e.font).range(4.0..=300.0));
+        if ui.button("Remove").clicked() {
+            remove = true;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("text");
+        ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(200.0));
+        if e.kind == Kind::Bar {
+            ui.label("value");
+            ui.add(egui::TextEdit::singleline(&mut e.value).desired_width(80.0));
+            ui.label("max");
+            ui.add(egui::TextEdit::singleline(&mut e.max).desired_width(50.0));
+        }
+        ui.label("show if");
+        ui.add(egui::TextEdit::singleline(&mut e.show_if).desired_width(80.0))
+            .on_hover_text("Shown only while this value is set (and not 0, \"\" or false). Empty: always shown.");
+    });
+    if remove {
+        c.change(|l| {
+            if i < l.elements.len() {
+                l.elements.remove(i);
+            }
+        });
+        c.selected = None;
+    } else if e != before {
+        // Keep it where it is on screen when its anchor changes.
+        if e.anchor != before.anchor {
+            let r = before.rect(voxel_ui::DESIGN_WIDTH, voxel_ui::DESIGN_HEIGHT);
+            let o = e.offset_for(r[0], r[1], voxel_ui::DESIGN_WIDTH, voxel_ui::DESIGN_HEIGHT);
+            e.offset = o.map(f64::round);
+        }
+        c.change(|l| {
+            if let Some(x) = l.elements.get_mut(i) {
+                *x = e;
+            }
+        });
+    }
+}
+
+fn col(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+fn screen_rect(rect: egui::Rect, p: &Placed) -> egui::Rect {
+    egui::Rect::from_min_size(
+        rect.min + egui::vec2(p.rect[0] as f32, p.rect[1] as f32),
+        egui::vec2(p.rect[2] as f32, p.rect[3] as f32),
+    )
+}
+
+/// Draw a screen over the viewport `rect`. Placed in points, so text
+/// sizes come out right at any pixels-per-point. `edit`: thin outlines
+/// round every element and a yellow one round `selected`.
+pub fn draw(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    layout: &Layout,
+    values: &BTreeMap<String, serde_json::Value>,
+    edit: Option<Option<usize>>,
+    hover: Option<egui::Pos2>,
+) {
+    let painter = ui.painter_at(rect);
+    let placed = layout.place(rect.width() as f64, rect.height() as f64, values);
+    for p in &placed {
+        let r = screen_rect(rect, p);
+        let round = |k: f32| (r.height() * k).min(10.0);
+        let text_col = if p.kind == Kind::Bar { Color32::WHITE } else { col(p.color) };
+        match p.kind {
+            Kind::Panel => {
+                if let Some(bg) = p.background {
+                    painter.rect_filled(r, round(0.04), col(bg));
+                }
+            }
+            Kind::Bar => {
+                let bg = p.background.map_or(Color32::from_black_alpha(150), col);
+                painter.rect_filled(r, round(0.2), bg);
+                let mut f = r;
+                f.set_width(r.width() * p.fill as f32);
+                if f.width() > 0.5 {
+                    painter.rect_filled(f, round(0.2), col(p.color));
+                }
+            }
+            Kind::Button => {
+                let bg = p.background.map_or(Color32::from_rgba_unmultiplied(43, 93, 140, 230), col);
+                painter.rect_filled(r, round(0.2), bg);
+                if hover.is_some_and(|h| r.contains(h)) {
+                    painter.rect_filled(r, round(0.2), Color32::from_white_alpha(40));
+                }
+                painter.rect_stroke(
+                    r,
+                    round(0.2),
+                    Stroke::new(1.0, Color32::from_white_alpha(110)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            Kind::Text => {
+                if let Some(bg) = p.background {
+                    painter.rect_filled(r, round(0.1), col(bg));
+                }
+            }
+        }
+        if !p.text.is_empty() && p.kind != Kind::Panel {
+            let font = egui::FontId::proportional((p.font as f32).max(1.0));
+            let shadow = (p.font as f32 * 0.06).max(1.0);
+            painter.text(
+                r.center() + egui::vec2(shadow, shadow),
+                egui::Align2::CENTER_CENTER,
+                &p.text,
+                font.clone(),
+                Color32::from_black_alpha(170),
+            );
+            painter.text(r.center(), egui::Align2::CENTER_CENTER, &p.text, font, text_col);
+        }
+    }
+    if let Some(selected) = edit {
+        for p in &placed {
+            let r = screen_rect(rect, p);
+            let (w, c) = if Some(p.index) == selected {
+                (2.0, Color32::from_rgb(255, 210, 60))
+            } else {
+                (1.0, Color32::from_white_alpha(70))
+            };
+            painter.rect_stroke(r, 0.0, Stroke::new(w, c), egui::StrokeKind::Outside);
+        }
+    }
+}
+
+/// The preview in the editor: draw the open screen, pick and drag its
+/// elements. Returns true when the mouse is busy with the screen (tools
+/// should leave this click alone).
+pub fn viewport(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, c: &mut ScreensUi) -> bool {
+    if !c.preview || c.open.is_none() {
+        c.drag = None;
+        return false;
+    }
+    let Some(layout) = c.layout().cloned() else {
+        return false;
+    };
+    let (w, h) = (rect.width() as f64, rect.height() as f64);
+    let values = layout.preview.clone();
+    let (pressed, down, pos) = ui
+        .ctx()
+        .input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos()));
+    let busy = c.drag.is_some();
+    if pressed
+        && resp.hovered()
+        && let Some(pos) = pos
+    {
+        let (x, y) = ((pos.x - rect.min.x) as f64, (pos.y - rect.min.y) as f64);
+        let hit = layout
+            .place(w, h, &values)
+            .into_iter()
+            .rev()
+            .find(|p| x >= p.rect[0] && y >= p.rect[1] && x < p.rect[0] + p.rect[2] && y < p.rect[1] + p.rect[3]);
+        match hit {
+            Some(p) => {
+                c.selected = Some(p.index);
+                c.drag = Some((p.index, pos - screen_rect(rect, &p).min));
+            }
+            None => c.selected = None,
+        }
+    }
+    if let Some((i, grab)) = c.drag {
+        if down {
+            if let (Some(pos), Some(e)) = (pos, layout.elements.get(i)) {
+                let tl = pos - grab - rect.min;
+                let o = e.offset_for(tl.x as f64, tl.y as f64, w, h).map(f64::round);
+                if o != e.offset {
+                    c.change(|l| l.elements[i].offset = o);
+                }
+            }
+        } else {
+            c.drag = None;
+        }
+    }
+    let layout = c.layout().cloned().unwrap_or(layout);
+    draw(ui, rect, &layout, &values, Some(c.selected), None);
+    busy || c.drag.is_some()
+}

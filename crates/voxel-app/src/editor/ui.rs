@@ -31,6 +31,7 @@ pub enum BottomTab {
     Effects,
     Paths,
     Cutscenes,
+    Screens,
     Log,
 }
 
@@ -595,6 +596,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Effects, "Effects");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Paths, "AI paths");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Cutscenes, "Cutscenes");
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Screens, "Screens");
         let errors = st.log.iter().filter(|l| l.error).count();
         let log_label = if errors > 0 {
             format!("Log ({errors} errors)")
@@ -615,6 +617,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             BottomTab::Effects => super::effects::ui(ui, st),
             BottomTab::Paths => super::paths::ui(ui, st),
             BottomTab::Cutscenes => super::cutscenes::ui(ui, st),
+            BottomTab::Screens => super::screens::ui(ui, st),
             BottomTab::Log => {
                 for l in st.log.iter().rev() {
                     let text = format!("{:8.1}s  {}", l.at, l.text);
@@ -743,7 +746,26 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         super::cutscenes::overlay(ui, rect, o);
     }
     if let Some(p) = &mut st.play {
+        // The game screen: a click on one of its buttons goes to the game.
+        let hover = resp.hover_pos();
+        let button = p.screen.as_ref().and_then(|(l, v)| {
+            let h = hover?;
+            l.button_at(
+                (h.x - rect.min.x) as f64,
+                (h.y - rect.min.y) as f64,
+                rect.width() as f64,
+                rect.height() as f64,
+                v,
+            )
+        });
+        if let Some((l, v)) = &p.screen {
+            super::screens::draw(ui, rect, l, v, None, hover);
+        }
         if resp.clicked_by(egui::PointerButton::Primary)
+            && let Some(id) = button
+        {
+            p.ui_click = Some(id);
+        } else if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(hit) = st.tools.hover.clone()
         {
             if ui.ctx().input(|i| i.modifiers.shift) {
@@ -755,7 +777,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         play_hud(ui, rect, p);
         return;
     }
+    let screen_busy = super::screens::viewport(ui, rect, &resp, &mut st.screens);
     if resp.clicked_by(egui::PointerButton::Primary)
+        && !screen_busy
         && !st.worlds_ui.previewing
         && let Some(hit) = st.tools.hover.clone()
     {
@@ -785,7 +809,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         }
     }
     // Sculpt strokes: collect points while dragging, send on release.
-    if st.tools.tool == Tool::Sculpt && !st.worlds_ui.previewing {
+    if st.tools.tool == Tool::Sculpt && !st.worlds_ui.previewing && !screen_busy {
         if resp.dragged_by(egui::PointerButton::Primary)
             && let Some(hit) = &st.tools.hover
         {

@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 voxel-api.workspace = true
 voxel-sim.workspace = true
+voxel-ui.workspace = true
 voxel-project.workspace = true
 glam.workspace = true
 serde.workspace = true

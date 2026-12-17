@@ -36,6 +36,8 @@ pub mod lighting;
 pub mod replica;
 #[path = "rigs.rs"]
 pub mod rigs;
+#[path = "screens.rs"]
+pub mod screens;
 #[path = "scripts.rs"]
 pub mod scripts;
 #[path = "sounds.rs"]

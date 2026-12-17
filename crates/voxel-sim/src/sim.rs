@@ -105,6 +105,12 @@ pub enum SimEvent {
     Stuck {
         entity: EntityId,
     },
+    /// A player clicked a button of the screen they are shown.
+    UiClick {
+        entity: EntityId,
+        screen: String,
+        element: String,
+    },
 }
 
 /// Speed change (m/s) that counts as a body hitting something.

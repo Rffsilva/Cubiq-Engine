@@ -16,7 +16,7 @@ use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
 use crate::files;
-use crate::proto::{Action, ClientMsg, CutsceneCue, EffectCue, EntityView, ServerMsg, SoundCue, State};
+use crate::proto::{Action, ClientMsg, CutsceneCue, EffectCue, EntityView, ServerMsg, SoundCue, State, UiState};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
 
 pub type ClientId = u64;
@@ -50,7 +50,14 @@ pub struct ClientSlot {
     effects: Vec<EffectCue>,
     /// The cutscene this player is watching.
     pub cutscene: Option<CutsceneCue>,
+    /// The game screen this player is shown.
+    pub ui: UiState,
+    /// The screen or its values changed since the last state.
+    ui_dirty: bool,
 }
+
+/// Most characters of a screen value.
+pub const MAX_UI_TEXT: usize = 300;
 
 /// Most sounds sent in one state (the rest are dropped).
 pub const MAX_SOUNDS_PER_STATE: usize = 24;
@@ -168,6 +175,53 @@ impl CoreAccess<'_> {
             }
         }
         Ok(cue.seconds)
+    }
+
+    /// Show a game screen to the player who owns `entity`, or everyone
+    /// (None hides it). Values stay.
+    pub fn ui_show(&mut self, entity: Option<EntityId>, screen: Option<&str>) -> Result<(), String> {
+        if let Some(n) = screen {
+            self.session.ui_get(n).map_err(|e| e.message)?;
+        }
+        for s in self.clients.values_mut() {
+            if entity.is_none_or(|e| s.entity == e) {
+                s.ui.screen = screen.map(str::to_string);
+                s.ui_dirty = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Set a value screens show (None removes it) for one player or all.
+    pub fn ui_set(&mut self, entity: Option<EntityId>, key: &str, value: Option<serde_json::Value>) -> Result<(), String> {
+        if key.is_empty() || key.len() > 64 {
+            return Err("value names are 1 to 64 characters".into());
+        }
+        if let Some(serde_json::Value::String(s)) = &value
+            && s.chars().count() > MAX_UI_TEXT
+        {
+            return Err(format!("text values are at most {MAX_UI_TEXT} characters"));
+        }
+        for s in self.clients.values_mut() {
+            if entity.is_none_or(|e| s.entity == e) {
+                match &value {
+                    None => {
+                        s.ui.values.remove(key);
+                    }
+                    Some(v) => {
+                        if !s.ui.values.contains_key(key) && s.ui.values.len() >= voxel_ui::MAX_VALUES {
+                            return Err(format!("at most {} values per player", voxel_ui::MAX_VALUES));
+                        }
+                        if s.ui.values.get(key) == Some(v) {
+                            continue;
+                        }
+                        s.ui.values.insert(key.to_string(), v.clone());
+                    }
+                }
+                s.ui_dirty = true;
+            }
+        }
+        Ok(())
     }
 
     /// Stop the cutscene of the player who owns `entity`, or everyone's.
@@ -314,6 +368,8 @@ impl ServerCore {
                 sounds: Vec::new(),
                 effects: Vec::new(),
                 cutscene: None,
+                ui: UiState::default(),
+                ui_dirty: false,
             },
         );
         self.out.push(msg(
@@ -377,6 +433,18 @@ impl ServerCore {
                     server_tick_ms: self.tick_ms,
                 },
             )),
+            ClientMsg::UiClick { element } => {
+                let Some(screen) = self.clients.get(&id).and_then(|c| c.ui.screen.clone()) else {
+                    return;
+                };
+                let ok = self
+                    .session
+                    .ui_get(&screen)
+                    .is_ok_and(|l| l.elements.iter().any(|e| e.id == element && e.kind == voxel_ui::Kind::Button));
+                if ok && self.pending_events.len() < 256 {
+                    self.pending_events.push(SimEvent::UiClick { entity, screen, element });
+                }
+            }
             ClientMsg::Resync => {
                 if let Err(e) = self.send_snapshot(id) {
                     self.log.push(LogLine::Error(format!("snapshot for {name}: {e}")));
@@ -754,7 +822,11 @@ impl ServerCore {
             effects,
             hud: slot.hud.clone(),
             cutscene: slot.cutscene.clone(),
+            ui: slot.ui_dirty.then(|| slot.ui.clone()),
         };
+        if let Some(s) = self.clients.get_mut(&id) {
+            s.ui_dirty = false;
+        }
         self.out.push(msg(id, ServerMsg::State(state)));
         Ok(())
     }

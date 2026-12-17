@@ -39,6 +39,13 @@ pub struct PlayUi {
     pub dig: Option<RayHit>,
     pub build: Option<RayHit>,
     pub hud: Option<String>,
+    /// The game screen the server shows this player, with its values.
+    pub screen: Option<(
+        std::sync::Arc<voxel_ui::Layout>,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    )>,
+    /// A button of the game screen was clicked (its id).
+    pub ui_click: Option<String>,
     pub messages: Vec<String>,
     pub stats: String,
     pub ready: bool,
@@ -132,6 +139,9 @@ impl Play {
                 at: hit.voxel_center,
                 radius: 0.4,
             });
+        }
+        if let Some(id) = ui.ui_click.take() {
+            c.core.ui_click(&id);
         }
         if let Some(hit) = ui.build.take() {
             let n = DVec3::from_array(hit.normal);

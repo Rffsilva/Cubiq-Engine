@@ -210,6 +210,24 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - A script plays it: `game.cutscene(player, name)` (nil = everyone).
   Players' characters stand still while they watch.
 
+## Game screens (HUD and menus)
+
+- A screen is a list of elements (text, panel, bar, button) pinned to an
+  anchor (top_left ... bottom_right, center), saved with `screen_save`.
+  Sizes are pixels of a 1920x1080 screen and scale with the height.
+  `screen_save`'s description has a full HUD + pause menu example.
+- Text shows values with `{name}`; bars fill from `value` / `max`;
+  `show_if` hides an element until a value is set (use it for menus that
+  come and go). List panels before what sits on them.
+- Put example values in `preview` and check with `screen_preview`: it
+  draws the screen over the world and warns about elements off the
+  screen, overlapping buttons, text too wide for its box and values
+  that are used but not given. Pass `aspects: [[1080,1080],[2560,1080]]`
+  to check square and very wide screens too.
+- Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
+  value)` sets values (nil removes), and `game.on("ui_click", function(p,
+  button, screen) ... end)` hears button clicks.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

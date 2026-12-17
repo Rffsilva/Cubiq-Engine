@@ -477,6 +477,11 @@ impl ScriptRules {
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
+                SimEvent::UiClick { entity, screen, element } => {
+                    for (s, f) in self.handlers("ui_click") {
+                        self.call(ac, &s, &f, (entity.0, element.as_str(), screen.as_str()));
+                    }
+                }
                 SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => {
                     let event = if matches!(ev, SimEvent::Arrived { .. }) {
                         "arrive"
@@ -744,6 +749,30 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             ac.borrow_mut()
                 .play_cutscene(player.map(EntityId), &name)
                 .map_err(|e| rt_err(format!("game.cutscene: {e}")))
+        })?,
+    )?;
+    set(
+        "ui",
+        scope.create_function(move |_, (player, screen): (Option<u32>, Option<String>)| {
+            ac.borrow_mut()
+                .ui_show(player.map(EntityId), screen.as_deref())
+                .map_err(|e| rt_err(format!("game.ui: {e}")))
+        })?,
+    )?;
+    set(
+        "ui_set",
+        scope.create_function(move |_, (player, key, value): (Option<u32>, String, Value)| {
+            let v = match value {
+                Value::Nil => None,
+                Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
+                Value::Integer(n) => Some(serde_json::json!(n)),
+                Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
+                Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
+                _ => return Err(rt_err("game.ui_set: values are numbers, text, true/false or nil")),
+            };
+            ac.borrow_mut()
+                .ui_set(player.map(EntityId), &key, v)
+                .map_err(|e| rt_err(format!("game.ui_set: {e}")))
         })?,
     )?;
     set(
