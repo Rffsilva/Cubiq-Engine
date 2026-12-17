@@ -352,6 +352,31 @@ fn material_picker(ui: &mut egui::Ui, list: &[MaterialInfo], id_salt: &str, valu
     });
 }
 
+/// The pattern brush's settings: the tool material mixed with a second.
+fn texture_options(ui: &mut egui::Ui, materials: &[MaterialInfo], t: &mut super::tools::TextureState) {
+    use voxel_api::bake::Pattern as P;
+    ui.label("Pattern: the tool material mixed with");
+    material_picker(ui, materials, "texture_second", &mut t.second);
+    ui.horizontal_wrapped(|ui| {
+        for (p, name, tip) in [
+            (P::Patches, "Patches", "soft patches, like moss on stone"),
+            (P::Random, "Speckle", "each voxel picks at random, like gravel"),
+            (P::Layers, "Layers", "horizontal bands, like rock strata"),
+            (P::Height, "Height", "first at the bottom, second at the top"),
+            (P::Slope, "Slope", "first on flat ground, second on steep sides"),
+        ] {
+            ui.selectable_value(&mut t.pattern, p, name).on_hover_text(tip);
+        }
+    });
+    ui.add(egui::Slider::new(&mut t.share, 0.0..=1.0).text("share of second"));
+    ui.add(egui::Slider::new(&mut t.scale, 0.1..=16.0).logarithmic(true).text("size m"));
+    ui.add(egui::Slider::new(&mut t.depth, 0.0..=4.0).text("skin m (0 = solid)"));
+    ui.horizontal(|ui| {
+        ui.label("seed");
+        ui.add(egui::DragValue::new(&mut t.seed));
+    });
+}
+
 fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
     super::workshop::panel(ui, st);
     let mut action = None;
@@ -396,6 +421,9 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     .logarithmic(true)
                     .text("radius m  [ ]"),
             );
+            if t.brush_mode == BrushMode::Texture {
+                texture_options(ui, &st.materials, &mut t.texture);
+            }
             ui.weak("Left click: apply. Each click is one undo step.");
         }
         Tool::Sculpt => {
@@ -446,6 +474,8 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                         (SelectionOp::Carve, "Carve"),
                         (SelectionOp::Paint, "Paint"),
                         (SelectionOp::Replace, "Replace"),
+                        (SelectionOp::Texture, "Pattern"),
+                        (SelectionOp::Scatter, "Scatter"),
                     ] {
                         if ui.button(label).clicked()
                             && let Some((op, l)) = t.selection_op(k)
@@ -456,6 +486,19 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                 });
                 ui.label("Replace this material:");
                 material_picker(ui, &st.materials, "replace_from", &mut t.replace_from);
+                ui.collapsing("Pattern options", |ui| texture_options(ui, &st.materials, &mut t.texture));
+                ui.collapsing("Scatter options", |ui| {
+                    match &t.stamp.prefab {
+                        Some((name, _)) => ui.label(format!("Prefab: {name}")),
+                        None => ui.weak("Pick a prefab in the Library tab first."),
+                    };
+                    ui.add(
+                        egui::Slider::new(&mut t.scatter_density, 0.05..=50.0)
+                            .logarithmic(true)
+                            .text("per 100 m²"),
+                    );
+                    ui.weak("Places copies on ground under the box: not too steep, turned at random.");
+                });
             }
         }
     }
@@ -786,7 +829,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 let col = match st.tools.brush_mode {
                     BrushMode::Carve => Color32::from_rgb(255, 110, 90),
                     BrushMode::Fill => Color32::from_rgb(110, 220, 120),
-                    BrushMode::Paint => material_color(&st.materials, st.tools.material),
+                    BrushMode::Paint | BrushMode::Texture => material_color(&st.materials, st.tools.material),
                 };
                 for (a, b) in sphere_rings(c, r, 48) {
                     seg(a, b, Stroke::new(1.5, col));

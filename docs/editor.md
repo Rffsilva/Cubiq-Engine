@@ -26,10 +26,23 @@ speed. Keys 1 to 4 pick a speed (6, 20, 60, 250 m/s). F1 hides the panels.
 
 | Tool | Key | What it does |
 |---|---|---|
-| Brush | B | Click to carve, fill or paint a sphere. `[` and `]` change the radius. |
-| Select | V | Click two corners to select a box; fill, carve, paint or replace it. Delete carves it. |
+| Brush | B | Click to carve, fill, paint or pattern-paint a sphere. `[` and `]` change the radius. |
+| Select | V | Click two corners to select a box; fill, carve, paint, replace, pattern-paint or scatter over it. Delete carves it. |
 | Sculpt | G | Drag across the ground to raise, lower, flatten, smooth or erode it. One drag is one undo step. |
 | Stamp | T | Click to place the prefab picked in the Library. R turns it 90 degrees. |
+
+**Pattern painting.** Real ground is never one colour. The brush's
+*Pattern* mode (and the selection's *Pattern* button) mixes the tool
+material with a second one: *Patches* (moss on stone), *Speckle*
+(gravel), *Layers* (rock strata), *Height* (bottom to top) or *Slope*
+(first material on flat ground, second on steep sides). *Skin* paints only
+the outer metres; 0 paints all the way through.
+
+**Scatter.** Pick a prefab in the Library (a tree, a rock), select a box
+over the area and press *Scatter*: copies land on the ground at the
+density you set, skipping cliffs, each turned at random. The whole scatter
+is one undo step. Agents do the same with the `scatter` op and can mix
+several prefabs, limit it to some ground materials or heights.
 
 Cmd+Z undoes your own last change (an agent's changes have their own undo),
 Shift+Cmd+Z or Cmd+Y redoes.

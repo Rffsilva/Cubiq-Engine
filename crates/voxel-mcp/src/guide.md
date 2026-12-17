@@ -52,6 +52,29 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   trying a palette.
 - Give materials meaningful names (`roof_tile`, `team_red`), not colours,
   so a later recolour still reads right.
+- Never paint big areas with one material: real ground is mixed. The
+  `texture` op paints a pattern of several weighted materials over what is
+  already solid: `"pattern": "patches"` (moss on stone, dirt in grass,
+  `scale` = patch size in m), `"random"` (gravel speckle), `"layers"`
+  (strata `scale` m thick), `"height"` (bottom to top of the shape) or
+  `"slope"` (first material on flat ground, last on steep sides: grass on
+  top, rock on cliffs). `depth` paints only the skin (metres from air),
+  `only` limits it to some materials (so props stay untouched). Example:
+  `{"op": "texture", "shape": {...}, "materials": [{"material": "grass"},
+  {"material": "rock"}], "pattern": "slope", "depth": 1}`. Texture the
+  ground before placing props on it.
+
+## Vegetation and scatter
+
+- The `scatter` op places many copies of prefabs (trees, rocks, bushes,
+  flowers) over the ground of an area in one undo step:
+  `{"op": "scatter", "prefabs": [{"prefab": "pine"}, {"prefab": "rock",
+  "weight": 0.3}], "min": [x, z], "max": [x, z], "density": 3}`. Density is
+  copies per 100 m²; `spacing` keeps them apart (m), `max_slope` (degrees,
+  default 30) skips cliffs, `on` only uses ground of some materials,
+  `heights` [low, high] a band of altitude, `turn` gives random turns and
+  `sink` pushes them into the ground (m). Change `seed` for another layout.
+  Check the result from above with `render_map`.
 
 ## Prefabs: build once, place many
 
