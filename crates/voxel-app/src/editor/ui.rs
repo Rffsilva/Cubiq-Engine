@@ -63,6 +63,11 @@ fn material_color(mats: &[MaterialInfo], id: u16) -> Color32 {
 }
 
 pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
+    if st.player.is_some() {
+        // Player mode: the game fills the window, nothing of the editor.
+        egui::CentralPanel::no_frame().show(ui, |ui| viewport(ui, eng, st, sampler, size, dt));
+        return;
+    }
     shortcuts(ui.ctx(), eng, st);
     menu_bar(ui, eng, st);
     if st.show_left {
@@ -226,8 +231,13 @@ fn menu_bar(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
     });
 }
 
+/// How long player mode shows the controls hint once the game is ready.
+const HINT_SECS: f64 = 10.0;
+
 /// Crosshair, script HUD text, chat and network numbers while playing.
-fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
+/// In player mode (`player` with the seconds since start) the network
+/// numbers give way to a short controls hint and the pause notice.
+fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Option<(&super::PlayerUi, f64)>) {
     let painter = ui.painter_at(rect);
     let c = rect.center();
     let white = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
@@ -245,7 +255,22 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
         painter.text(pos, align, text, font, col);
     };
     let top = rect.left_top() + egui::vec2(10.0, 8.0);
-    let title = if p.ready {
+    if let Some((pl, now)) = player {
+        if !p.ready {
+            shadowed(top, egui::Align2::LEFT_TOP, "Loading...", 15.0, white);
+        } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS) && !pl.paused {
+            shadowed(
+                top,
+                egui::Align2::LEFT_TOP,
+                "WASD walk, Shift run, Space jump, mouse look, click dig, Shift+click build, Esc pause",
+                15.0,
+                white,
+            );
+        }
+    }
+    let title = if player.is_some() {
+        String::new()
+    } else if p.ready {
         format!(
             "{}   WASD walk, Shift run, Space jump, right drag look, click dig, Shift+click build, Esc stop",
             p.title
@@ -254,7 +279,8 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
         format!("{}   joining...", p.title)
     };
     shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
-    for (i, line) in p.stats.lines().enumerate() {
+    let stats = if player.is_some() { "" } else { p.stats.as_str() };
+    for (i, line) in stats.lines().enumerate() {
         shadowed(
             top + egui::vec2(0.0, 18.0 + 15.0 * i as f32),
             egui::Align2::LEFT_TOP,
@@ -279,6 +305,18 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
             egui::Align2::LEFT_BOTTOM,
             m,
             13.0,
+            white,
+        );
+    }
+    if let Some((pl, _)) = player
+        && pl.paused
+    {
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(110));
+        shadowed(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Paused: click to resume, Esc again to quit",
+            26.0,
             white,
         );
     }
@@ -681,12 +719,35 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
 
     // Camera: right drag looks (relative mouse motion arrives as device
     // events while `looking`), WASD moves when no text field has focus.
-    st.tools.looking = resp.dragged_by(egui::PointerButton::Secondary);
+    st.tools.looking = match &st.player {
+        Some(pl) => pl.grabbed,
+        None => resp.dragged_by(egui::PointerButton::Secondary),
+    };
     ui.ctx().set_cursor_icon(if st.tools.looking {
         egui::CursorIcon::None
+    } else if st.player.is_some() {
+        egui::CursorIcon::Default
     } else {
         egui::CursorIcon::Crosshair
     });
+    if let Some(pl) = &mut st.player
+        && st.play.is_none()
+    {
+        // Player mode before the game is up: no editor controls at all.
+        if ui.ctx().input(|i| i.key_pressed(Key::Escape)) {
+            pl.quit = true;
+        }
+        let painter = ui.painter_at(rect);
+        let at = rect.left_top() + egui::vec2(10.0, 8.0);
+        painter.text(
+            at,
+            egui::Align2::LEFT_TOP,
+            "Loading...",
+            egui::FontId::proportional(15.0),
+            Color32::WHITE,
+        );
+        return;
+    }
     if let Some(p) = &mut st.play {
         // Play: WASD walks relative to where the camera looks.
         let typing = ui.ctx().egui_wants_keyboard_input();
@@ -711,8 +772,13 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         c.yaw_deg = yaw.to_degrees();
         c.pitch_deg = pitch.to_degrees();
         p.controls = c;
-        if stop {
-            st.actions.push(Action::PlayStop);
+        match &mut st.player {
+            // Player mode: Esc frees the mouse, Esc again quits.
+            Some(pl) if stop && pl.paused => pl.quit = true,
+            Some(pl) if stop => pl.paused = true,
+            Some(_) => {}
+            None if stop => st.actions.push(Action::PlayStop),
+            None => {}
         }
     } else if !ui.ctx().egui_wants_keyboard_input() {
         let input = ui.ctx().input(|i| {
@@ -732,7 +798,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
 
     // Hover pick on the CPU from the same source the renderer streams, so
     // it is exact at full detail and works for far-away terrain too.
-    let hover_px = resp.hover_pos().map(|p| (p.x * ppp, p.y * ppp));
+    // With the mouse captured, the crosshair (the viewport centre) picks.
+    let hover_px = match &st.player {
+        Some(pl) if pl.grabbed => Some((rect.center().x * ppp, rect.center().y * ppp)),
+        _ => resp.hover_pos().map(|p| (p.x * ppp, p.y * ppp)),
+    };
     // Every frame: the camera and the world move under a still mouse.
     {
         st.tools.hover_px = hover_px;
@@ -761,6 +831,37 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if let Some((l, v)) = &p.screen {
             super::screens::draw(ui, rect, l, v, None, hover);
         }
+        if let Some(pl) = &mut st.player {
+            pl.pointer = p.screen.as_ref().is_some_and(|(l, v)| {
+                l.place(rect.width() as f64, rect.height() as f64, v)
+                    .iter()
+                    .any(|e| e.kind == voxel_ui::Kind::Button)
+            });
+            let (pressed, shift) = ui
+                .ctx()
+                .input(|i| (i.pointer.button_pressed(egui::PointerButton::Primary), i.modifiers.shift));
+            let now = st.started.elapsed().as_secs_f64();
+            if pl.paused {
+                if pressed {
+                    pl.paused = false;
+                }
+            } else if pl.grabbed {
+                // The cursor is hidden and still: clicks act at the crosshair.
+                if pressed && let Some(hit) = st.tools.hover.clone() {
+                    if shift {
+                        p.build = Some(hit);
+                    } else {
+                        p.dig = Some(hit);
+                    }
+                }
+            } else if resp.clicked_by(egui::PointerButton::Primary)
+                && let Some(id) = button
+            {
+                p.ui_click = Some(id);
+            }
+            play_hud(ui, rect, p, Some((pl, now)));
+            return;
+        }
         if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(id) = button
         {
@@ -774,7 +875,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 p.dig = Some(hit);
             }
         }
-        play_hud(ui, rect, p);
+        play_hud(ui, rect, p, None);
         return;
     }
     let screen_busy = super::screens::viewport(ui, rect, &resp, &mut st.screens);

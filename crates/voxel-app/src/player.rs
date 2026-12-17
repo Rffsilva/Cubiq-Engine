@@ -1,25 +1,205 @@
 //! `voxel play` and packaged games: the game without the editor.
+//!
+//! Both run the editor in player mode (`EditArgs::player`): the game starts
+//! at once in single player, fills the screen, and nothing of the editor
+//! shows. Playing runs on a copy of the world in `<project>/.voxel/play`,
+//! so the project's worlds never change.
 
 use std::path::{Path, PathBuf};
 
 use crate::Common;
+use crate::editor::{self, EditArgs};
+use crate::package::{STAMP_FILE, Stamp, copy_tree};
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct PlayArgs {
     /// The game project folder.
     pub project: PathBuf,
+    /// World to play (default: the project's default world).
+    #[arg(long)]
+    pub world: Option<String>,
+    /// Save a picture of the window to this PNG and quit (testing and
+    /// docs). See --capture-after.
+    #[arg(long)]
+    pub capture: Option<PathBuf>,
+    /// Seconds to wait before --capture.
+    #[arg(long, default_value_t = 12.0)]
+    pub capture_after: f64,
 }
 
 /// The game inside a packaged app, if this binary is one.
 pub fn bundled_game() -> Option<PathBuf> {
-    None
+    bundled_game_at(&std::env::current_exe().ok()?)
 }
 
-pub fn run_bundled(_game: &Path) -> i32 {
-    1
+/// `<X>.app/Contents/MacOS/<exe>` with
+/// `<X>.app/Contents/Resources/game/voxel.project.toml`: that game folder.
+/// Checked by path shape, so it works on any OS.
+pub fn bundled_game_at(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" || app.extension()? != "app" {
+        return None;
+    }
+    let game = contents.join("Resources").join("game");
+    game.join(voxel_project::project::MANIFEST_FILE).is_file().then_some(game)
 }
 
-pub fn run(_common: Common, _a: &PlayArgs) -> i32 {
-    eprintln!("voxel play: not built yet");
-    1
+/// Where a packaged game keeps its playable copy: the app bundle may be
+/// read-only (and signed: it must not change).
+pub fn data_dir(id: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        home?.join("Library").join("Application Support")
+    } else {
+        match std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
+            Some(d) => PathBuf::from(d),
+            None => home?.join(".local").join("share"),
+        }
+    };
+    Some(base.join(id).join("game"))
+}
+
+/// Make `dst` a copy of the bundled game `src`, unless it already is one
+/// (same stamp). Keeps `dst/.voxel` (play state). Returns whether it copied.
+pub fn sync_copy(src: &Path, dst: &Path) -> std::io::Result<bool> {
+    let want = std::fs::read_to_string(src.join(STAMP_FILE)).ok();
+    let have = std::fs::read_to_string(dst.join(STAMP_FILE)).ok();
+    if want.is_some() && want == have && dst.join(voxel_project::project::MANIFEST_FILE).is_file() {
+        return Ok(false);
+    }
+    if dst.exists() {
+        for e in std::fs::read_dir(dst)? {
+            let e = e?;
+            if e.file_name() == ".voxel" {
+                continue;
+            }
+            if e.file_type()?.is_dir() {
+                std::fs::remove_dir_all(e.path())?;
+            } else {
+                std::fs::remove_file(e.path())?;
+            }
+        }
+    }
+    let top = |rel: &Path, name: &str| rel.components().next().is_some_and(|c| c.as_os_str() == name);
+    copy_tree(src, dst, &|rel| top(rel, ".voxel") || rel == Path::new(STAMP_FILE))?;
+    // The stamp last: an interrupted copy is redone next time.
+    if want.is_some() {
+        std::fs::copy(src.join(STAMP_FILE), dst.join(STAMP_FILE))?;
+    }
+    Ok(true)
+}
+
+/// A packaged app was started: copy its game where it can be written and
+/// play it. `VOXEL_CAPTURE` / `VOXEL_CAPTURE_AFTER` / `VOXEL_WINDOWED` in
+/// the environment are for tests (the app gets no arguments).
+pub fn run_bundled(game: &Path) -> i32 {
+    let id = Stamp::read(game).map(|s| s.id).unwrap_or_else(|| "voxel-game".into());
+    let Some(dir) = data_dir(&id) else {
+        eprintln!("cannot find a folder for game data (HOME is not set)");
+        return 2;
+    };
+    match sync_copy(game, &dir) {
+        Ok(true) => log::info!("copied the game to {}", dir.display()),
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("cannot copy the game to {}: {e}", dir.display());
+            return 2;
+        }
+    }
+    let Ok(cli) = <crate::Cli as clap::Parser>::try_parse_from(["voxel"]) else {
+        return 2;
+    };
+    let mut common = cli.common;
+    common.windowed = std::env::var_os("VOXEL_WINDOWED").is_some();
+    let a = PlayArgs {
+        project: dir,
+        world: None,
+        capture: std::env::var_os("VOXEL_CAPTURE").map(PathBuf::from),
+        capture_after: std::env::var("VOXEL_CAPTURE_AFTER")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(12.0),
+    };
+    run(common, &a)
+}
+
+pub fn run(common: Common, a: &PlayArgs) -> i32 {
+    let args = EditArgs {
+        project: a.project.clone(),
+        world: a.world.clone(),
+        generator: "terrain".into(),
+        author: "player".into(),
+        mcp_port: None,
+        capture: a.capture.clone(),
+        capture_after: a.capture_after,
+        preview: None,
+        share: None,
+        join: None,
+        key: None,
+        player: true,
+    };
+    editor::run(common, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_detection() {
+        let d = tempfile::tempdir().unwrap();
+        let app = d.path().join("My Game.app");
+        let exe = app.join("Contents/MacOS/MyGame");
+        // No game inside yet.
+        assert_eq!(bundled_game_at(&exe), None);
+        let game = app.join("Contents/Resources/game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("voxel.project.toml"), "x").unwrap();
+        assert_eq!(bundled_game_at(&exe), Some(game));
+        // Wrong shapes.
+        assert_eq!(bundled_game_at(&app.join("Contents/Other/MyGame")), None);
+        assert_eq!(bundled_game_at(Path::new("/usr/bin/voxel")), None);
+        assert_eq!(bundled_game_at(Path::new("voxel")), None);
+        let notapp = d.path().join("Plain/Contents/MacOS/x");
+        std::fs::create_dir_all(d.path().join("Plain/Contents/Resources/game")).unwrap();
+        std::fs::write(d.path().join("Plain/Contents/Resources/game/voxel.project.toml"), "x").unwrap();
+        assert_eq!(bundled_game_at(&notapp), None);
+    }
+
+    #[test]
+    fn copy_follows_stamp() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("bundle");
+        let dst = d.path().join("data/game");
+        std::fs::create_dir_all(src.join("scripts")).unwrap();
+        std::fs::create_dir_all(src.join(".voxel")).unwrap();
+        std::fs::write(src.join("voxel.project.toml"), "x").unwrap();
+        std::fs::write(src.join("scripts/a.luau"), "1").unwrap();
+        std::fs::write(src.join(".voxel/junk"), "j").unwrap();
+        std::fs::write(src.join(STAMP_FILE), "hash = \"1\"").unwrap();
+        assert!(sync_copy(&src, &dst).unwrap());
+        assert!(dst.join("scripts/a.luau").is_file());
+        assert!(!dst.join(".voxel/junk").exists());
+        // Same stamp: left alone, play state kept.
+        std::fs::create_dir_all(dst.join(".voxel/play")).unwrap();
+        std::fs::write(dst.join(".voxel/play/save"), "s").unwrap();
+        assert!(!sync_copy(&src, &dst).unwrap());
+        // New version: copied again, stale files gone, play state kept.
+        std::fs::remove_file(src.join("scripts/a.luau")).unwrap();
+        std::fs::write(src.join("scripts/b.luau"), "2").unwrap();
+        std::fs::write(src.join(STAMP_FILE), "hash = \"2\"").unwrap();
+        assert!(sync_copy(&src, &dst).unwrap());
+        assert!(!dst.join("scripts/a.luau").exists());
+        assert!(dst.join("scripts/b.luau").is_file());
+        assert!(dst.join(".voxel/play/save").is_file());
+        assert_eq!(std::fs::read_to_string(dst.join(STAMP_FILE)).unwrap(), "hash = \"2\"");
+    }
+
+    #[test]
+    fn data_dirs() {
+        let d = data_dir("com.example.game").unwrap();
+        assert!(d.ends_with("com.example.game/game"), "{}", d.display());
+    }
 }
