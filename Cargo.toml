@@ -7,6 +7,9 @@ members = [
     "crates/voxel-trace-cpu",
     "crates/voxel-render",
     "crates/voxel-app",
+    "crates/voxel-project",
+    "crates/voxel-api",
+    "crates/voxel-mcp",
 ]
 
 [workspace.package]
@@ -30,12 +33,22 @@ log = "0.4"
 env_logger = "0.11"
 png = "0.18"
 crossbeam-channel = "0.5"
+toml = "1.2"
+schemars = "1.2"
+rmcp = { version = "3.15", features = ["server", "macros", "transport-io", "schemars"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
+base64 = "0.23"
+tempfile = "3.27"
+proptest = "1.12"
 
 voxel-core = { path = "crates/voxel-core" }
 voxel-gen = { path = "crates/voxel-gen" }
 voxel-stream = { path = "crates/voxel-stream" }
 voxel-trace-cpu = { path = "crates/voxel-trace-cpu" }
 voxel-render = { path = "crates/voxel-render" }
+voxel-project = { path = "crates/voxel-project" }
+voxel-api = { path = "crates/voxel-api" }
+voxel-mcp = { path = "crates/voxel-mcp" }
 
 [profile.release]
 debug = 1

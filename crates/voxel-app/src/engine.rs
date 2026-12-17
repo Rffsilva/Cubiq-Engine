@@ -146,11 +146,7 @@ impl Engine {
             EditMode::Carve => (point - normal.as_dvec3() * (r * 0.3), 0),
             EditMode::Place => (point + normal.as_dvec3() * (r * 0.8), self.place_material),
         };
-        self.edits.push(Edit {
-            center,
-            radius: r,
-            material,
-        });
+        self.edits.push(Edit::sphere(center, r, material));
         let lo = center - DVec3::splat(r + 0.5);
         let hi = center + DVec3::splat(r + 0.5);
         match sink {

@@ -1,0 +1,24 @@
+//! The engine's command layer.
+//!
+//! Everything that reads or changes a game project goes through a
+//! [`Session`]: the MCP server, the viewer's live link, scripts and tests.
+//! Commands check every argument against [`limits`] before doing anything,
+//! return [`ApiError`]s an agent can act on, and write each change to the
+//! world's journal before applying it, which is what gives undo, crash
+//! safety and (later) multiplayer replication.
+
+pub mod error;
+pub mod generators;
+pub mod handle;
+pub mod history;
+pub mod limits;
+pub mod materials;
+pub mod ops;
+pub mod query;
+pub mod session;
+
+pub use error::{ApiError, ApiResult, ErrorCode};
+pub use handle::SessionHandle;
+pub use materials::MaterialRef;
+pub use ops::{EditOp, ShapeSpec, Vec3m};
+pub use session::{Cancel, Event, Session, SessionConfig};

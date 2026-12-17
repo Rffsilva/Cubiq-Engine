@@ -16,18 +16,21 @@ pub mod builder;
 pub mod city;
 pub mod edits;
 pub mod features;
+pub mod flat;
 pub mod forest;
 pub mod lattice;
 pub mod noise;
 pub mod terrain;
 
 use glam::{DVec3, IVec3};
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use voxel_core::coords::CHUNK_VOXELS;
 use voxel_core::format::ChunkData;
 use voxel_core::{ChunkCoord, LevelIndex};
 
 pub use builder::generate_chunk;
-pub use edits::{Edit, EditList};
+pub use edits::{Edit, EditList, EditMode, Shape, union_bounds};
 
 /// Cheap answer for a box of space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +60,9 @@ pub trait ChunkSource: Send + Sync {
     /// Approximate ground height at (x, z) in metres (camera placement).
     fn ground_height(&self, x: f64, z: f64) -> f64;
     fn name(&self) -> &'static str;
+    /// Materials of the 8^3 voxels at `min` (level voxel coordinates, a
+    /// multiple of 8), edits included. For queries; not on the streaming path.
+    fn sample_brick(&self, level: LevelIndex, min: IVec3, out: &mut [u16; 512]);
 }
 
 /// A scene's density field, evaluated by the shared chunk builder.
@@ -117,20 +123,56 @@ impl std::fmt::Display for Scene {
     }
 }
 
+/// Chunk contexts kept for queries (terrain height maps cost milliseconds).
+const CTX_CACHE: usize = 16;
+
+type CtxKey = (LevelIndex, [i32; 3]);
+
 /// A field plus the edit list, as a [`ChunkSource`].
 pub struct Source<F: Field> {
     pub field: F,
     pub edits: Arc<EditList>,
     pub name: &'static str,
+    ctx_cache: Mutex<VecDeque<(CtxKey, Arc<F::Ctx>)>>,
 }
 
-impl<F: Field> ChunkSource for Source<F> {
+impl<F: Field> Source<F> {
+    pub fn new(field: F, edits: Arc<EditList>, name: &'static str) -> Self {
+        Self {
+            field,
+            edits,
+            name,
+            ctx_cache: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    fn context(&self, level: LevelIndex, chunk: ChunkCoord) -> Arc<F::Ctx> {
+        let key = (level, chunk.0);
+        if let Some((_, c)) = self.ctx_cache.lock().unwrap().iter().find(|(k, _)| *k == key) {
+            return c.clone();
+        }
+        // Built outside the lock: other queries keep going meanwhile.
+        let c = Arc::new(self.field.context(level, chunk));
+        let mut cache = self.ctx_cache.lock().unwrap();
+        if cache.len() >= CTX_CACHE {
+            cache.pop_front();
+        }
+        cache.push_back((key, c.clone()));
+        c
+    }
+}
+
+impl<F: Field> ChunkSource for Source<F>
+where
+    F::Ctx: Send + Sync,
+{
     fn classify(&self, level: LevelIndex, chunk: ChunkCoord) -> Region {
         let b = builder::chunk_box(chunk);
-        if self.edits.touches(level, b) {
+        let r = self.field.classify(None, level, b);
+        if r != Region::Mixed && self.edits.touches_region(level, b, r) {
             return Region::Mixed;
         }
-        self.field.classify(None, level, b)
+        r
     }
 
     fn generate(&self, level: LevelIndex, chunk: ChunkCoord) -> ChunkData {
@@ -148,30 +190,59 @@ impl<F: Field> ChunkSource for Source<F> {
     fn name(&self) -> &'static str {
         self.name
     }
+
+    fn sample_brick(&self, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
+        let b = VoxelBox { min, size: 8 };
+        match self.field.classify(None, level, b) {
+            Region::Empty if !self.edits.touches_region(level, b, Region::Empty) => out.fill(0),
+            Region::Solid(m) if !self.edits.touches_region(level, b, Region::Solid(m)) => out.fill(m),
+            _ => {
+                let chunk = ChunkCoord(min.div_euclid(IVec3::splat(CHUNK_VOXELS)).to_array());
+                let ctx = self.context(level, chunk);
+                self.field.fill(&ctx, level, min, out);
+                self.edits.apply(level, min, out);
+            }
+        }
+    }
+}
+
+/// A world generator and its settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Generator {
+    /// Mountains with overhangs (`gentle`: the forest scene's rolling hills).
+    Terrain {
+        gentle: bool,
+    },
+    Forest,
+    City,
+    Lattice,
+    Flat(flat::Flat),
+    Empty,
+}
+
+impl Generator {
+    pub fn source(&self, seed: u32, edits: Arc<EditList>) -> Arc<dyn ChunkSource> {
+        use terrain::{Terrain, TerrainStyle};
+        match *self {
+            Generator::Terrain { gentle } => {
+                let style = if gentle { TerrainStyle::Gentle } else { TerrainStyle::Mountains };
+                Arc::new(Source::new(Terrain::new(seed, style), edits, "terrain"))
+            }
+            Generator::Forest => Arc::new(Source::new(forest::Forest::new(seed), edits, "forest")),
+            Generator::City => Arc::new(Source::new(city::City::new(seed), edits, "city")),
+            Generator::Lattice => Arc::new(Source::new(lattice::Lattice::new(seed), edits, "lattice")),
+            Generator::Flat(f) => Arc::new(Source::new(f, edits, "flat")),
+            Generator::Empty => Arc::new(Source::new(flat::Void, edits, "empty")),
+        }
+    }
 }
 
 pub fn make_source(scene: Scene, seed: u32, edits: Arc<EditList>) -> Arc<dyn ChunkSource> {
-    let name = scene.name();
-    match scene {
-        Scene::Terrain => Arc::new(Source {
-            field: terrain::Terrain::new(seed, terrain::TerrainStyle::Mountains),
-            edits,
-            name,
-        }),
-        Scene::Forest => Arc::new(Source {
-            field: forest::Forest::new(seed),
-            edits,
-            name,
-        }),
-        Scene::City => Arc::new(Source {
-            field: city::City::new(seed),
-            edits,
-            name,
-        }),
-        Scene::Lattice => Arc::new(Source {
-            field: lattice::Lattice::new(seed),
-            edits,
-            name,
-        }),
-    }
+    let g = match scene {
+        Scene::Terrain => Generator::Terrain { gentle: false },
+        Scene::Forest => Generator::Forest,
+        Scene::City => Generator::City,
+        Scene::Lattice => Generator::Lattice,
+    };
+    g.source(seed, edits)
 }

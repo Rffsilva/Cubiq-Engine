@@ -1,0 +1,4 @@
+[package]
+name="voxel-mcp"
+edition.workspace=true
+version.workspace=true
