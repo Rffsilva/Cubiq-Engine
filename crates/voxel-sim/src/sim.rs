@@ -18,6 +18,8 @@ pub const FALL_OUT_Y: f64 = -500.0;
 struct WithBodies<'a, 'w> {
     w: &'w mut dyn VoxelWorld,
     bodies: &'a [(EntityId, Box<Body>)],
+    /// Boxes of "platform" entities: solid for characters.
+    boxes: &'a [Aabb],
 }
 
 impl VoxelWorld for WithBodies<'_, '_> {
@@ -29,11 +31,11 @@ impl VoxelWorld for WithBodies<'_, '_> {
         if self.w.solid(v) {
             return true;
         }
-        if self.bodies.is_empty() {
+        if self.bodies.is_empty() && self.boxes.is_empty() {
             return false;
         }
         let c = (v.as_dvec3() + DVec3::splat(0.5)) * self.w.voxel_size();
-        self.bodies.iter().any(|b| b.1.contains(c))
+        self.boxes.iter().any(|b| b.contains(c)) || self.bodies.iter().any(|b| b.1.contains(c))
     }
 }
 use crate::controller::{self, CharacterParams, CharacterState, Input};
@@ -127,6 +129,8 @@ pub struct Sim {
     next_player: u32,
     spawn_turn: usize,
     default_spawn: DVec3,
+    /// Where each platform's box was last tick, to carry what stands on it.
+    platform_prev: BTreeMap<EntityId, Aabb>,
 }
 
 impl Sim {
@@ -148,6 +152,7 @@ impl Sim {
             next_player: 1,
             spawn_turn: 0,
             default_spawn,
+            platform_prev: BTreeMap::new(),
         }
     }
 
@@ -287,6 +292,57 @@ impl Sim {
         }
     }
 
+    /// The boxes of "platform" entities (solid for characters). Characters
+    /// standing on a platform that moved since the last tick move with it,
+    /// and ones it moved into are pushed along.
+    fn carry_platforms(&mut self, vs: f64) -> Vec<Aabb> {
+        let now: BTreeMap<EntityId, Aabb> = self
+            .entities
+            .values()
+            .filter(|e| e.kind == kinds::PLATFORM)
+            .filter_map(|e| Some((e.id, e.zone()?)))
+            .collect();
+        if now.is_empty() && self.platform_prev.is_empty() {
+            return Vec::new();
+        }
+        // Moves of 4 m or more in a tick are teleports: nothing is carried.
+        let moved: Vec<(Aabb, Aabb, DVec3)> = now
+            .iter()
+            .filter_map(|(id, b)| {
+                let old = self.platform_prev.get(id)?;
+                let d = b.min - old.min;
+                (d.length_squared() > 1e-12 && d.length() < 4.0).then_some((*old, *b, d))
+            })
+            .collect();
+        if !moved.is_empty() {
+            let (hw, h) = (self.params.half_width, self.params.height);
+            for e in self.entities.values_mut() {
+                let Some(c) = e.character.as_mut() else {
+                    continue;
+                };
+                let body = Aabb::standing(c.pos(), hw, h);
+                for (old, new, d) in &moved {
+                    let over = body.min.x < old.max.x && body.max.x > old.min.x && body.min.z < old.max.z && body.max.z > old.min.z;
+                    let riding = over && (body.min.y - old.max.y).abs() < 0.15;
+                    if riding || new.overlaps(&body) {
+                        let mut p = c.pos() + *d;
+                        if riding {
+                            // Collision is per voxel: stand on the top voxel
+                            // the box fills, not a little inside it.
+                            p.y = ((new.max.y / vs - 0.5).floor() + 1.0) * vs + 1e-4;
+                        }
+                        c.pos = p.to_array();
+                        e.pos = c.pos;
+                        break;
+                    }
+                }
+            }
+        }
+        let boxes = now.values().copied().collect();
+        self.platform_prev = now;
+        boxes
+    }
+
     /// One fixed step.
     pub fn step(&mut self, w: &mut dyn VoxelWorld) -> Vec<SimEvent> {
         self.tick += 1;
@@ -300,7 +356,12 @@ impl Sim {
         // Bodies are taken out while characters move (they collide with
         // them) and while they step themselves.
         let mut bodies: Vec<(EntityId, Box<Body>)> = self.entities.values_mut().filter_map(|e| Some((e.id, e.body.take()?))).collect();
-        let mut bw = WithBodies { w, bodies: &bodies };
+        let boxes = self.carry_platforms(w.voxel_size());
+        let mut bw = WithBodies {
+            w,
+            bodies: &bodies,
+            boxes: &boxes,
+        };
         for p in self.players.values_mut() {
             let input = Self::next_input(p);
             let Some(e) = self.entities.get_mut(&p.entity) else {
@@ -613,6 +674,43 @@ mod tests {
         let left = sim.leave(a);
         assert!(matches!(left[0], SimEvent::PlayerLeft { .. }));
         assert!(!sim.entities.contains_key(&ea));
+    }
+
+    #[test]
+    fn platforms_are_solid_and_carry_who_stands_on_them() {
+        let mut w = flat();
+        let lift = LevelEntity {
+            id: 1,
+            kind: kinds::PLATFORM.into(),
+            name: "lift".into(),
+            pos: [0.0, 2.0, 0.0],
+            yaw: 0.0,
+            model: None,
+            size: Some([2.0, 0.5, 2.0]),
+            script: None,
+            rig: None,
+            props: Default::default(),
+        };
+        let mut sim = Sim::new(&[lift], DVec3::new(0.0, 3.0, 0.0));
+        let (_, e, _) = sim.join("ana", &mut w);
+        for _ in 0..30 {
+            sim.step(&mut w);
+        }
+        let c = sim.entities[&e].character.unwrap();
+        assert!(c.on_ground && (c.pos[1] - 2.5).abs() < 0.04, "standing on the box: {c:?}");
+        // Scripts move it (here: up and along x); the rider goes with it.
+        for i in 1..=60 {
+            let p = sim.entities.get_mut(&EntityId(1)).unwrap();
+            p.pos = [i as f64 * 0.05, 2.0 + i as f64 * 0.03, 0.0];
+            sim.step(&mut w);
+        }
+        let c = sim.entities[&e].character.unwrap();
+        assert!(c.on_ground, "{c:?}");
+        assert!((c.pos[0] - 3.0).abs() < 0.06 && (c.pos[1] - 4.3).abs() < 0.07, "rode along: {c:?}");
+        // A teleport does not drag the rider along.
+        sim.entities.get_mut(&EntityId(1)).unwrap().pos = [50.0, 2.0, 0.0];
+        sim.step(&mut w);
+        assert!(sim.entities[&e].pos[0] < 4.0);
     }
 
     #[test]

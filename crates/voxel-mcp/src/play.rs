@@ -192,6 +192,12 @@ pub struct BotState {
     pub corrections: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
+    /// The game screen the bot is shown (game.ui), if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// The values its screen shows (game.ui_set): score, health, message...
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub screen_values: BTreeMap<String, serde_json::Value>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -699,6 +705,8 @@ impl PlaySession {
                     predicted: b.client.predicted.pos,
                     corrections: b.client.stats.corrections,
                     hud: b.client.hud.clone(),
+                    screen: b.client.ui.screen.clone(),
+                    screen_values: b.client.ui.values.clone(),
                     arrived: b.arrived,
                 }
             })

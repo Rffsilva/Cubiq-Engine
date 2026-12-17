@@ -42,6 +42,8 @@ pub mod screens;
 pub mod scripts;
 #[path = "sounds.rs"]
 pub mod sounds;
+#[path = "templates.rs"]
+pub mod templates;
 #[path = "workshop.rs"]
 pub mod workshop;
 use crate::limits::*;

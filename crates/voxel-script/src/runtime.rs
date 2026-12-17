@@ -86,6 +86,8 @@ struct Rt {
     errors: HashMap<String, u32>,
     edits: u32,
     paths: u32,
+    /// The project's scripts were run (on the first tick).
+    started: bool,
     /// Scripts that ran out of time; they no longer run.
     stopped: std::collections::HashSet<String>,
 }
@@ -331,10 +333,22 @@ impl ScriptRules {
             Some(Module::Loading) => return Err(rt_err(format!("require loop: '{name}' requires itself through others"))),
             None => {}
         }
-        let src = self
-            .sources
-            .get(name)
-            .ok_or_else(|| rt_err(format!("there is no script '{name}' (scripts/{name}.luau)")))?;
+        // The project's own script wins; kit behaviours are built in.
+        let src = match self.sources.get(name) {
+            Some(s) => s.as_str(),
+            None => crate::kit::source(name)
+                .filter(|_| name.starts_with(crate::kit::PREFIX))
+                .ok_or_else(|| {
+                    if name.starts_with(crate::kit::PREFIX) {
+                        rt_err(format!(
+                            "there is no kit script '{name}' (the kit has: {})",
+                            crate::kit::names().join(", ")
+                        ))
+                    } else {
+                        rt_err(format!("there is no script '{name}' (scripts/{name}.luau)"))
+                    }
+                })?,
+        };
         let env = self.lua.create_table()?;
         env.raw_set("game", self.game.clone())?;
         env.raw_set("math", self.math.clone())?;
@@ -345,7 +359,7 @@ impl ScriptRules {
         env.set_metatable(Some(mt))?;
         let f = self
             .lua
-            .load(src.as_str())
+            .load(src)
             .set_name(format!("={}", chunk_name(name)))
             .set_environment(env)
             .into_function()?;
@@ -522,8 +536,9 @@ impl ScriptRules {
 
     fn run_tick(&self, ac: &RefCell<&mut CoreAccess<'_>>, events: &[SimEvent]) {
         let mut events = events.to_vec();
-        if self.rt.borrow().modules.is_empty() {
-            for name in &self.names {
+        if !std::mem::replace(&mut self.rt.borrow_mut().started, true) {
+            // Kit scripts load when something requires or uses them.
+            for name in self.names.iter().filter(|n| !n.starts_with(crate::kit::PREFIX)) {
                 if let Err(e) = self.load_module(name) {
                     self.failed(ac, name, &e);
                 }
@@ -594,7 +609,8 @@ impl ScriptRules {
 
 impl voxel_net::core::GameRules for ScriptRules {
     fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
-        if self.names.is_empty() {
+        // No project scripts: still run, for entities that use kit behaviours.
+        if self.names.is_empty() && !self.rt.borrow().started && !core.sim.entities.values().any(|e| e.script.is_some()) {
             return;
         }
         {
@@ -926,6 +942,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             };
             let size = if kind == voxel_sim::entity::kinds::TRIGGER && size.is_none() {
                 Some([2.0; 3])
+            } else if kind == voxel_sim::entity::kinds::PLATFORM && size.is_none() {
+                Some([2.0, 0.5, 2.0])
             } else {
                 size
             };

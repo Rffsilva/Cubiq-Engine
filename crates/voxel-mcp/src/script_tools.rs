@@ -130,6 +130,7 @@ impl VoxelServer {
                 for e in entities {
                     if let Some(name) = e.script.filter(|n| !n.is_empty())
                         && !scripts.iter().any(|x| x.name == name)
+                        && !(name.starts_with(voxel_script::kit::PREFIX) && voxel_script::kit::source(&name).is_some())
                     {
                         problems.push(Problem {
                             script: name.clone(),

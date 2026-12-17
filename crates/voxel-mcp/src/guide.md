@@ -128,7 +128,9 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   `entity_place {"kind": "spawn", "pos": [x, ground_y, z]}` where players
   appear (place several for multiplayer), `"trigger"` boxes that notice
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
-  object), or any kind of your own (`coin`, `door`) for scripts.
+  object), `"platform"` (a solid box of `size` that players stand on and
+  ride when scripts move it), or any kind of your own (`coin`, `door`)
+  for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
   first. `script_write` saves one and reports problems; repeat until
   there are none, then `script_check` checks them all. A script that
@@ -158,6 +160,51 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
+
+## Game kit: ready-made behaviours and templates
+
+- Start a game from a template, then make it your own. `template_list`
+  shows them (coin hunt, race, arena survival, parkour); `template_apply
+  {"template": "coin_hunt", "world": "level-1"}` builds a whole working
+  game in one call: a world (or an existing one, at `options.center`),
+  spawn points, entities, a short game script, a game screen and an intro
+  cutscene, standing on the real ground. Then `play_start` and
+  `play_step` to see it run before you change anything.
+- Customise in this order, smallest change first: (1) entity props
+  (`entity_update`): the entity named after the template holds the game's
+  settings, and every coin, door or spawner has props of its own;
+  (2) add, move or remove entities; (3) the template's script
+  (`script_read`, `script_write`): the rules of the game, about a page of
+  Luau; (4) the world itself with the editing tools, the screen
+  (`screen_get`) and the cutscene.
+- The behaviours are built into the engine: `kit_list` documents each one
+  (what it does, its props, functions and events), `kit_get` shows its
+  source. Use one by setting an entity's `script` to its name, like
+  `"kit/pickup"`: a coin is `entity_place {"kind": "coin", "pos": [x, y +
+  0.5, z], "model": "kit_coin", "script": "kit/pickup", "props":
+  {"value": 5}}`. No script file is needed for that.
+- Behaviours: `kit/health` (hit points, death, respawn), `kit/pickup`
+  (coins, keys, hearts), `kit/door` (opens by trigger, key or coming
+  close), `kit/checkpoint`, `kit/killzone` (lava, or everything below a
+  height), `kit/platform` (moving platforms players ride; the entity's
+  kind must be `"platform"`, which makes it solid), `kit/spawner`,
+  `kit/enemy` (chases and hurts players; beaten by jumping on it),
+  `kit/race` (start, gates, finish, clock), `kit/score` (points, teams, a
+  winning score), `kit/round` (waiting, countdown, playing, ended).
+- Your own scripts work with the kit instead of replacing it:
+  `local kit = require("kit/core")` then `kit.on("pickup", function(player,
+  id, info) ... end)`, `kit.on("death", ...)`, `kit.on("round_start",
+  ...)`; `require("kit/score").add(player, 5)`; `kit.show(player, "keys",
+  2, "Keys")` puts a value on the HUD. Write a behaviour from scratch only
+  for something the kit does not have.
+- Entities with kit behaviours that have no model are invisible: give
+  coins, flags and platforms a `model` (templates add small prefabs named
+  `kit_coin`, `kit_heart`, `kit_flag`, `kit_platform`...; make better ones
+  in the model workshop and keep the names, or set another `model`).
+- Always finish with a playtest: `play_state` counts script errors
+  (`play_events` shows them) and gives each bot's `screen_values` (score,
+  health, time, message...) and each entity's props, so a bot walking
+  into a pickup or a kill zone shows the behaviour working.
 
 ## Procedural graphs: rules instead of hand placement
 
