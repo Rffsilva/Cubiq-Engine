@@ -1,0 +1,247 @@
+#!/bin/sh
+# Install the voxel engine from a GitHub release.
+#
+#   curl -fsSL https://raw.githubusercontent.com/Rffsilva/Voxel-engine-/main/scripts/install.sh | sh
+#   curl -fsSL .../install.sh | sh -s -- --version v0.1.0
+#
+# Each GitHub release also carries this script as an asset.
+#
+# Options:
+#   --version <tag>     install this release (default: newest, prereleases included)
+#   --no-modify-path    do not add the voxel bin folder to your shell startup files
+#   --uninstall         remove the install folder and the PATH lines this script added
+#   -h, --help          show this help
+#
+# Environment:
+#   VOXEL_VERSION       same as --version
+#   VOXEL_HOME          install folder (default: ~/.voxel)
+#
+# Safe to run again: it replaces the installed binary and docs, and adds the
+# PATH line only once.
+set -eu
+
+REPO="Rffsilva/Voxel-engine-"
+MARKER="# added by the voxel installer"
+
+say() { printf '%s\n' "$*"; }
+err() { printf 'voxel install: error: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<EOF
+Install the voxel engine from a GitHub release.
+
+  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh
+  curl -fsSL .../install.sh | sh -s -- [options]
+
+Options:
+  --version <tag>     install this release (default: newest, prereleases included)
+  --no-modify-path    do not add the voxel bin folder to your shell startup files
+  --uninstall         remove the install folder and the PATH lines this script added
+  -h, --help          show this help
+
+Environment: VOXEL_VERSION (same as --version), VOXEL_HOME (default ~/.voxel)
+EOF
+}
+
+version="${VOXEL_VERSION:-}"
+modify_path=1
+uninstall=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --version) [ $# -ge 2 ] || err "--version needs a value, like v0.1.0"; version=$2; shift 2 ;;
+        --version=*) version=${1#--version=}; shift ;;
+        --no-modify-path) modify_path=0; shift ;;
+        --uninstall) uninstall=1; shift ;;
+        -h|--help) usage; say "See https://github.com/$REPO"; exit 0 ;;
+        *) err "unknown option: $1 (try --help)" ;;
+    esac
+done
+
+[ -n "${HOME:-}" ] || err "HOME is not set"
+VOXEL_HOME="${VOXEL_HOME:-$HOME/.voxel}"
+case $VOXEL_HOME in
+    /*) ;;
+    *) VOXEL_HOME="$(pwd)/$VOXEL_HOME" ;;
+esac
+VOXEL_HOME=${VOXEL_HOME%/}
+if [ -z "$VOXEL_HOME" ] || [ "$VOXEL_HOME" = "${HOME%/}" ]; then
+    err "VOXEL_HOME must be its own folder, not / or your home folder"
+fi
+
+os=$(uname -s)
+arch=$(uname -m)
+
+# Shell startup files that get the PATH line.
+rc_files() {
+    if [ "$os" = Darwin ]; then
+        say "$HOME/.zshrc"
+        if [ -f "$HOME/.bash_profile" ]; then say "$HOME/.bash_profile"; fi
+    else
+        say "$HOME/.bashrc"
+        say "$HOME/.profile"
+        if [ -f "$HOME/.zshrc" ]; then say "$HOME/.zshrc"; fi
+    fi
+}
+
+remove_path_lines() {
+    rc_files | while IFS= read -r rc; do
+        if [ -f "$rc" ] && grep -qF "$MARKER" "$rc"; then
+            tmp_rc=$(mktemp)
+            grep -vF "$MARKER" "$rc" > "$tmp_rc" || true
+            cat "$tmp_rc" > "$rc"   # keeps the file's permissions and symlinks
+            rm -f "$tmp_rc"
+            say "Removed the PATH line from $rc"
+        fi
+    done
+}
+
+if [ "$uninstall" = 1 ]; then
+    if [ -d "$VOXEL_HOME" ]; then
+        if [ -f "$VOXEL_HOME/VERSION" ] || [ -f "$VOXEL_HOME/bin/voxel" ]; then
+            rm -rf "$VOXEL_HOME"
+            say "Removed $VOXEL_HOME"
+        else
+            err "$VOXEL_HOME does not look like a voxel install (no VERSION or bin/voxel); not removing it"
+        fi
+    else
+        say "Nothing installed at $VOXEL_HOME"
+    fi
+    remove_path_lines
+    say "Your games (for example in ~/VoxelGames or your project folders) were not touched."
+    exit 0
+fi
+
+# Platform.
+platform=""
+case "$os/$arch" in
+    Darwin/arm64) platform=macos-arm64 ;;
+    Linux/x86_64|Linux/amd64) platform=linux-x86_64 ;;
+esac
+if [ -z "$platform" ]; then
+    cat >&2 <<EOF
+voxel install: there is no prebuilt binary for $os $arch.
+Prebuilt binaries exist for macOS on Apple Silicon (arm64) and Linux x86_64.
+Build from source instead (needs Rust 1.89 or newer, https://rustup.rs):
+
+  git clone https://github.com/$REPO.git
+  cd Voxel-engine-
+  cargo build --release -p voxel-app --locked
+  mkdir -p ~/.voxel/bin && cp target/release/voxel ~/.voxel/bin/
+  export PATH="\$HOME/.voxel/bin:\$PATH"
+
+On macOS, if linking fails with "unknown architecture arm64e.x1-macos",
+build with: export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+EOF
+    exit 1
+fi
+
+# Download helpers.
+if command -v curl >/dev/null 2>&1; then
+    fetch() { curl -fsSL --retry 3 -o "$2" "$1"; }
+    fetch_stdout() { curl -fsSL --retry 3 "$1"; }
+elif command -v wget >/dev/null 2>&1; then
+    fetch() { wget -q -O "$2" "$1"; }
+    fetch_stdout() { wget -q -O - "$1"; }
+else
+    err "need curl or wget"
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+    sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else
+    err "need sha256sum or shasum to check the download"
+fi
+
+# Version: flag, then VOXEL_VERSION, then the newest release (prereleases too).
+if [ -z "$version" ]; then
+    api="https://api.github.com/repos/$REPO/releases?per_page=1"
+    json=$(fetch_stdout "$api") || err "could not ask GitHub for the newest release ($api). Pass --version v0.1.0 to choose one."
+    version=$(printf '%s\n' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$version" ] || err "no releases found for $REPO yet. Pass --version to choose one."
+fi
+case $version in
+    v*) ;;
+    *) version="v$version" ;;
+esac
+
+base="${VOXEL_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
+base=${base%/}
+name="voxel-$version-$platform"
+archive="$name.tar.gz"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+say "Installing voxel $version for $platform into $VOXEL_HOME"
+fetch "$base/$version/$archive" "$tmp/$archive" || err "download failed: $base/$version/$archive (does release $version exist?)"
+fetch "$base/$version/SHA256SUMS" "$tmp/SHA256SUMS" || err "download failed: $base/$version/SHA256SUMS"
+
+expected=$(awk -v f="$archive" '{ n = $2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "$tmp/SHA256SUMS")
+[ -n "$expected" ] || err "SHA256SUMS has no line for $archive"
+actual=$(sha256 "$tmp/$archive")
+if [ "$expected" != "$actual" ]; then
+    err "checksum mismatch for $archive (expected $expected, got $actual). Nothing was installed."
+fi
+say "Checksum OK"
+
+mkdir -p "$tmp/x"
+tar -xzf "$tmp/$archive" -C "$tmp/x"
+src="$tmp/x/$name"
+[ -x "$src/bin/voxel" ] || err "archive does not contain $name/bin/voxel"
+
+if [ "$os" = Darwin ] && command -v xattr >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine "$src" 2>/dev/null || true
+fi
+
+# Move into place: new copies sit beside the old ones, then swap.
+mkdir -p "$VOXEL_HOME"
+rm -rf "$VOXEL_HOME/bin.new" "$VOXEL_HOME/docs.new"
+mv "$src/bin" "$VOXEL_HOME/bin.new"
+if [ -d "$src/docs" ]; then mv "$src/docs" "$VOXEL_HOME/docs.new"; else mkdir "$VOXEL_HOME/docs.new"; fi
+for f in README.md LICENSE LICENSE.md LICENSE.txt LICENSE-MIT LICENSE-APACHE; do
+    if [ -f "$src/$f" ]; then cp "$src/$f" "$VOXEL_HOME/docs.new/"; fi
+done
+rm -rf "${VOXEL_HOME:?}/bin" "${VOXEL_HOME:?}/docs"
+mv "$VOXEL_HOME/bin.new" "$VOXEL_HOME/bin"
+mv "$VOXEL_HOME/docs.new" "$VOXEL_HOME/docs"
+printf '%s\n' "$version" > "$VOXEL_HOME/VERSION"
+
+# PATH.
+bindir="$VOXEL_HOME/bin"
+path_line="export PATH=\"$bindir:\$PATH\" $MARKER"
+if [ "$modify_path" = 1 ]; then
+    rc_files | while IFS= read -r rc; do
+        if [ -f "$rc" ] && grep -qF "$MARKER" "$rc"; then
+            continue
+        fi
+        printf '\n%s\n' "$path_line" >> "$rc"
+        say "Added $bindir to PATH in $rc"
+    done
+fi
+
+say ""
+"$bindir/voxel" --version || err "the installed binary did not run: $bindir/voxel --version"
+
+say ""
+say "Done. Next steps:"
+case ":${PATH:-}:" in
+    *":$bindir:"*) ;;
+    *) say "  - Open a new terminal, or run:  export PATH=\"$bindir:\$PATH\"" ;;
+esac
+say "  - voxel new my-game"
+say "  - cd my-game"
+say "  - Start Claude Code there (run: claude). It reads the .mcp.json that"
+say "    'voxel new' wrote, so it can build the game with the voxel tools."
+say "  Docs: $VOXEL_HOME/docs (START_HERE.md, agent-guide.md, scripting.md)"
+if [ "$platform" = linux-x86_64 ]; then
+    say ""
+    say "  Linux without a GPU: rendering needs software Vulkan."
+    say "  Install it with: sudo apt-get install -y mesa-vulkan-drivers"
+    say "  then run with WGPU_BACKEND=vulkan if needed."
+fi
+if [ "$modify_path" = 0 ]; then
+    say ""
+    say "  PATH was not changed (--no-modify-path). Add $bindir to PATH yourself."
+fi
