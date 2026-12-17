@@ -228,6 +228,15 @@ impl Engine {
         }
     }
 
+    /// Upload pending world writes without rendering (no drawable this
+    /// frame), so they do not accumulate.
+    pub fn flush_world(&mut self) {
+        self.renderer.world.flush(&self.renderer.ctx.queue);
+        self.renderer.world.begin_frame();
+        self.renderer.ctx.queue.submit([]);
+        let _ = self.renderer.ctx.device.poll(wgpu::PollType::Poll);
+    }
+
     /// Headless: stream (and render nothing) until every wanted chunk is
     /// loaded, or `max_s` passes. Returns seconds taken, or None on timeout.
     pub fn settle(&mut self, max_s: f64) -> Option<f64> {

@@ -307,10 +307,17 @@ impl App {
             wgpu::CurrentSurfaceTexture::Success(f) => f,
             wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                eng.flush_world();
                 self.reconfigure();
                 return;
             }
-            _ => return,
+            _ => {
+                // No drawable (window hidden, occluded or the screen is
+                // locked): still hand this frame's streaming writes to the
+                // GPU, or they pile up in memory.
+                eng.flush_world();
+                return;
+            }
         };
         let view = frame.texture.create_view(&Default::default());
         let input = eng.frame_input(self.started.elapsed().as_secs_f32(), self.hud);
