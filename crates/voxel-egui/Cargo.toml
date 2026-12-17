@@ -1,0 +1,13 @@
+[package]
+name = "voxel-egui"
+description = "egui painter for the pinned wgpu, plus winit input glue (egui-wgpu lags our wgpu pin)"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+bytemuck.workspace = true
+egui.workspace = true
+egui-winit.workspace = true
+winit.workspace = true
