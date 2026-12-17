@@ -224,7 +224,12 @@ async fn checks_and_saved_tests_over_mcp() {
     assert_eq!(r["passed"], true, "{r}");
     assert_eq!(r["total"], 2);
 
-    ok(&c, "test_save", json!({"name": "cube", "world": "a", "description": "the cube", "checks": checks})).await;
+    ok(
+        &c,
+        "test_save",
+        json!({"name": "cube", "world": "a", "description": "the cube", "checks": checks}),
+    )
+    .await;
     ok(&c, "test_save", json!({"name": "cube-on-b", "world": "b", "checks": checks})).await;
     let l = ok(&c, "test_list", json!({})).await;
     assert_eq!(l["tests"].as_array().unwrap().len(), 2);

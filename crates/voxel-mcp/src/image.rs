@@ -50,7 +50,10 @@ pub fn fit(img: &Image, max_w: u32, max_h: u32) -> Image {
         return img.clone();
     }
     let s = (max_w as f64 / img.width as f64).min(max_h as f64 / img.height as f64);
-    let (w, h) = (((img.width as f64 * s).round() as u32).max(1), ((img.height as f64 * s).round() as u32).max(1));
+    let (w, h) = (
+        ((img.width as f64 * s).round() as u32).max(1),
+        ((img.height as f64 * s).round() as u32).max(1),
+    );
     let mut out = blank(w, h, [0, 0, 0]);
     for y in 0..h {
         let y0 = (y as f64 / s) as u32;
@@ -183,13 +186,29 @@ pub fn text_width(text: &str, scale: i32) -> i32 {
 /// Draw text with a dark backing box so it reads on any picture.
 pub fn label(img: &mut Image, x: i32, y: i32, text: &str, scale: i32, rgb: [u8; 3]) {
     let pad = scale * 2;
-    fill_rect(img, x - pad, y - pad, text_width(text, scale) + pad * 2 - scale, 7 * scale + pad * 2, [0, 0, 0], 0.6);
+    fill_rect(
+        img,
+        x - pad,
+        y - pad,
+        text_width(text, scale) + pad * 2 - scale,
+        7 * scale + pad * 2,
+        [0, 0, 0],
+        0.6,
+    );
     for (i, c) in text.chars().enumerate() {
         let g = glyph(c);
         for (row, bits) in g.iter().enumerate() {
             for col in 0..5 {
                 if bits >> (4 - col) & 1 == 1 {
-                    fill_rect(img, x + (i as i32 * 6 + col) * scale, y + row as i32 * scale, scale, scale, rgb, 1.0);
+                    fill_rect(
+                        img,
+                        x + (i as i32 * 6 + col) * scale,
+                        y + row as i32 * scale,
+                        scale,
+                        scale,
+                        rgb,
+                        1.0,
+                    );
                 }
             }
         }

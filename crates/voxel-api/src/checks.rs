@@ -364,7 +364,12 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
                     problems.push(format!("has {}", mat_name(id)));
                 }
             }
-            let top: Vec<String> = st.materials.iter().take(4).map(|m| format!("{} {:.1}%", m.name, m.fraction * 100.0)).collect();
+            let top: Vec<String> = st
+                .materials
+                .iter()
+                .take(4)
+                .map(|m| format!("{} {:.1}%", m.name, m.fraction * 100.0))
+                .collect();
             let coarse = if st.level > 0 {
                 format!(" (sampled at {} m voxels)", st.voxel_size)
             } else {
@@ -373,10 +378,18 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
             let found = format!(
                 "solid {:.1}%{}{coarse}",
                 st.solid_fraction * 100.0,
-                if top.is_empty() { String::new() } else { format!(": {}", top.join(", ")) }
+                if top.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", top.join(", "))
+                }
             );
             let ok = problems.is_empty();
-            let detail = if ok { found } else { format!("{}; found {found}", problems.join("; ")) };
+            let detail = if ok {
+                found
+            } else {
+                format!("{}; found {found}", problems.join("; "))
+            };
             ("region", ok, detail)
         }
         Check::Ray {
@@ -398,7 +411,11 @@ fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, 
             };
             let r = s.raycast(*from, dir, max, cancel)?;
             match r {
-                None => ("ray", !hit, format!("no hit within {max:.2} m (expected {})", if *hit { "a hit" } else { "none" })),
+                None => (
+                    "ray",
+                    !hit,
+                    format!("no hit within {max:.2} m (expected {})", if *hit { "a hit" } else { "none" }),
+                ),
                 Some(h) => {
                     let mut problems = Vec::new();
                     if !hit {

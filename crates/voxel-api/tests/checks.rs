@@ -107,7 +107,8 @@ fn blocked_spot_is_not_standable() {
     assert!(r.passed, "{:?}", r.results);
     assert!(r.results[0].detail.contains("concrete"));
     // Under the slab, from the side: a ray hits the slab underside.
-    let c = specs(json!([{"check": "ray", "from": [10, 0.5, 10], "direction": [0, 1, 0], "distance": {"max": 0.6}, "material": "concrete"}]));
+    let c =
+        specs(json!([{"check": "ray", "from": [10, 0.5, 10], "direction": [0, 1, 0], "distance": {"max": 0.6}, "material": "concrete"}]));
     assert!(checks::run(&s, &c, &Cancel::new(None)).unwrap().passed);
     // A 0.5 m tall gap is not standable for a 1.8 m person.
     let c = specs(json!([{"check": "standable", "at": [2, 2], "ground": {"max": 1.0}}]));
@@ -119,10 +120,16 @@ fn blocked_spot_is_not_standable() {
 fn bad_checks_are_argument_errors() {
     let (_d, s) = world();
     for (bad, field) in [
-        (json!([{"check": "voxel", "at": [0, 0, 0], "expect": "unobtainium"}]), "checks[0].expect"),
+        (
+            json!([{"check": "voxel", "at": [0, 0, 0], "expect": "unobtainium"}]),
+            "checks[0].expect",
+        ),
         (json!([{"check": "ray", "from": [0, 0, 0]}]), "checks[0].to"),
         (json!([{"check": "region", "min": [0, 0, 0], "max": [1, 0, 1]}]), "checks[0].max"),
-        (json!([{"check": "ground", "at": [0, 0], "height": {"min": 2, "max": 1}}]), "checks[0].height"),
+        (
+            json!([{"check": "ground", "at": [0, 0], "height": {"min": 2, "max": 1}}]),
+            "checks[0].height",
+        ),
     ] {
         let e = checks::run(&s, &specs(bad), &Cancel::new(None)).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidArgument);

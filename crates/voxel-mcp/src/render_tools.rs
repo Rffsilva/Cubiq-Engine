@@ -14,20 +14,22 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use voxel_api::render::{CameraPose, CameraSpec, DebugView, Image, RendererInfo, ViewRequest, WorldRef, WorldRenderer, look_angles};
+use voxel_api::render::{
+    CameraPose, CameraSpec, DebugView, Image, RendererInfo, ViewRequest, WorldRef, WorldRenderer, look_angles, project_point,
+};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
 use crate::image as im;
 use crate::tools::{ToolError, VoxelServer};
 
-const RENDER_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const RENDER_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest side of an image returned inline (vision models downscale
 /// anything larger). The saved file keeps full size.
 const INLINE_MAX: u32 = 1536;
 const MAX_SIZE: u32 = 2048;
 const MIN_SIZE: u32 = 64;
 
-fn size(field: &str, v: u32) -> ApiResult<u32> {
+pub(crate) fn size(field: &str, v: u32) -> ApiResult<u32> {
     if !(MIN_SIZE..=MAX_SIZE).contains(&v) {
         return Err(ApiError::invalid(field, format!("must be {MIN_SIZE} to {MAX_SIZE} pixels")));
     }
@@ -56,6 +58,43 @@ pub struct RenderViewArgs {
     /// Draw the camera position, heading and a compass on the picture.
     #[serde(default = "default_true")]
     pub annotate: bool,
+    /// World points to mark and label on the picture, such as
+    /// [{"at": [0, 2, 0], "label": "door"}]. Up to 32.
+    #[serde(default)]
+    pub markers: Vec<Marker>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct Marker {
+    pub at: [f64; 3],
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Cross and label at each marker; markers off-picture are listed in notes.
+fn draw_markers(img: &mut Image, c: &CameraPose, markers: &[Marker], notes: &mut Vec<String>) {
+    let s = if img.width >= 900 { 2 } else { 1 };
+    for (i, m) in markers.iter().enumerate() {
+        let name = if m.label.is_empty() {
+            format!("{}", i + 1)
+        } else {
+            m.label.clone()
+        };
+        match project_point(c, img.width, img.height, DVec3::from_array(m.at)) {
+            Some((x, y)) if x >= 0.0 && y >= 0.0 && x < img.width as f64 && y < img.height as f64 => {
+                let (x, y) = (x as i32, y as i32);
+                let a = 5 * s;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1)] {
+                    im::line(img, (x - a + dx, y - a + dy), (x + a + dx, y + a + dy), [255, 40, 200], 1.0);
+                    im::line(img, (x - a + dx, y + a + dy), (x + a + dx, y - a + dy), [255, 40, 200], 1.0);
+                }
+                let tx = (x + a + 3 * s).min(img.width as i32 - im::text_width(&name, s) - 3 * s);
+                im::label(img, tx, y - a - 8 * s, &name, s, [255, 140, 230]);
+            }
+            Some(_) => notes.push(format!("marker '{name}' is outside the picture")),
+            None => notes.push(format!("marker '{name}' is behind the camera")),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -232,7 +271,10 @@ fn rel(root: &Path, p: &Path) -> String {
 }
 
 fn stamp() -> String {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     format!("{ms}")
 }
 
@@ -280,17 +322,24 @@ fn annotate(img: &mut Image, c: &CameraPose, view: DebugView) {
 }
 
 impl VoxelServer {
-    fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
+    pub(crate) fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
         self.renderer_opt().ok_or_else(|| {
-            ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer").with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
+            ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer")
+                .with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
         })
     }
 
     /// Render views of the open world off the session thread. Returns the
     /// images plus the project folder and renders folder.
-    async fn render_views_inner(&self, ct: CancellationToken, views: Vec<ViewRequest>) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
+    async fn render_views_inner(
+        &self,
+        ct: CancellationToken,
+        views: Vec<ViewRequest>,
+    ) -> ApiResult<(Vec<Image>, PathBuf, PathBuf, RendererInfo)> {
         let r = self.renderer()?;
-        let (world, root, dir): (WorldRef, PathBuf, PathBuf) = self.session_call(|s| Ok((s.world_ref()?, s.project_root()?, s.output_dir("renders")?))).await?;
+        let (world, root, dir): (WorldRef, PathBuf, PathBuf) = self
+            .session_call(|s| Ok((s.world_ref()?, s.project_root()?, s.output_dir("renders")?)))
+            .await?;
         let cancel = Cancel::new(Some(RENDER_TIMEOUT));
         let c2 = cancel.clone();
         let watcher = tokio::spawn(async move {
@@ -322,9 +371,11 @@ impl VoxelServer {
             (None, true) => serde_json::from_slice(&std::fs::read(&gmeta).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?)
                 .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", gmeta.display())))?,
             (None, false) => {
-                return Err(ApiError::new(ErrorCode::NotFound, format!("golden '{}' does not exist yet", a.name))
-                    .with_field("camera")
-                    .with_hint("call golden_check with a camera to create it"));
+                return Err(
+                    ApiError::new(ErrorCode::NotFound, format!("golden '{}' does not exist yet", a.name))
+                        .with_field("camera")
+                        .with_hint("call golden_check with a camera to create it"),
+                );
             }
         };
         let req = ViewRequest {
@@ -378,7 +429,7 @@ impl VoxelServer {
 #[tool_router(router = render_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders.",
+        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders. Add markers [{at, label}] to label world points on the picture; use pixel_pick to go from a pixel back to the world.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -391,8 +442,13 @@ impl VoxelServer {
                 height: size("height", a.height)?,
                 view: a.view,
             };
+            if a.markers.len() > 32 {
+                return Err(ApiError::invalid("markers", "at most 32 markers"));
+            }
             let (mut imgs, root, dir, info) = self.render_views_inner(ct, vec![req]).await?;
             let mut img = imgs.remove(0);
+            let mut marker_notes = Vec::new();
+            draw_markers(&mut img, &camera, &a.markers, &mut marker_notes);
             if a.annotate {
                 annotate(&mut img, &camera, a.view);
             }
@@ -404,10 +460,12 @@ impl VoxelServer {
                     width: a.width,
                     height: a.height,
                     cameras: vec![camera],
-                    notes: if info.software {
-                        vec!["rendered on a software GPU: correct but slow".into()]
-                    } else {
-                        vec![]
+                    notes: {
+                        let mut n = marker_notes;
+                        if info.software {
+                            n.push("rendered on a software GPU: correct but slow".into());
+                        }
+                        n
                     },
                     renderer: info,
                 },
@@ -454,7 +512,11 @@ impl VoxelServer {
             let views: Vec<ViewRequest> = eyes
                 .iter()
                 .map(|(p, _)| {
-                    let (yaw, pitch) = if (p - t).length() < 1e-6 { (0.0, -89.0) } else { look_angles(t - *p) };
+                    let (yaw, pitch) = if (p - t).length() < 1e-6 {
+                        (0.0, -89.0)
+                    } else {
+                        look_angles(t - *p)
+                    };
                     let (yaw, pitch) = if pitch < -88.0 { (-90.0, -89.0) } else { (yaw, pitch) };
                     ViewRequest {
                         camera: CameraPose {
@@ -483,7 +545,9 @@ impl VoxelServer {
                     height: sheet.height,
                     cameras: cams,
                     renderer: info,
-                    notes: vec![format!("tiles left to right, top to bottom, {cols} per row; each is labelled with where the camera stands")],
+                    notes: vec![format!(
+                        "tiles left to right, top to bottom, {cols} per row; each is labelled with where the camera stands"
+                    )],
                 },
             ))
         };
@@ -544,7 +608,13 @@ impl VoxelServer {
                     cameras: vec![cam],
                     renderer: info,
                     notes: vec![
-                        format!("covers x {:.1} to {:.1}, z {:.1} to {:.1} at ground level {ground:.1} m", a.center[0] - a.size / 2.0, a.center[0] + a.size / 2.0, a.center[1] - a.size / 2.0, a.center[1] + a.size / 2.0),
+                        format!(
+                            "covers x {:.1} to {:.1}, z {:.1} to {:.1} at ground level {ground:.1} m",
+                            a.center[0] - a.size / 2.0,
+                            a.center[0] + a.size / 2.0,
+                            a.center[1] - a.size / 2.0,
+                            a.center[1] + a.size / 2.0
+                        ),
                         "up is -z, right is +x; tall things look slightly larger than their footprint (perspective)".into(),
                     ],
                 },
@@ -570,7 +640,13 @@ impl VoxelServer {
             let (x, y) = (load("a", &a.a)?, load("b", &a.b)?);
             let (stats, pic) = im::diff(&x, &y, a.threshold)?;
             let path = save(&dir, "diff", &pic)?;
-            Ok((pic, Compared { stats, diff_path: rel(&root, &path) }))
+            Ok((
+                pic,
+                Compared {
+                    stats,
+                    diff_path: rel(&root, &path),
+                },
+            ))
         };
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
@@ -622,7 +698,9 @@ impl VoxelServer {
         image_result(&img, &data)
     }
 
-    #[tool(description = "Move the editor viewport's camera (only when connected to the editor), for example to show the person what you built.")]
+    #[tool(
+        description = "Move the editor viewport's camera (only when connected to the editor), for example to show the person what you built."
+    )]
     async fn viewport_camera_set(&self, Parameters(a): Parameters<CameraArgs>) -> Result<rmcp::Json<CameraState>, ToolError> {
         let pose = a.camera.resolve("camera").map_err(ToolError)?;
         let live = self.live_view().map_err(ToolError)?;
@@ -633,7 +711,10 @@ impl VoxelServer {
         Ok(rmcp::Json(CameraState { camera: pose }))
     }
 
-    #[tool(description = "The editor viewport's current camera (only when connected to the editor).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "The editor viewport's current camera (only when connected to the editor).",
+        annotations(read_only_hint = true)
+    )]
     async fn viewport_camera_get(&self) -> Result<rmcp::Json<CameraState>, ToolError> {
         let live = self.live_view().map_err(ToolError)?;
         let camera = tokio::task::spawn_blocking(move || live.camera())
@@ -643,7 +724,10 @@ impl VoxelServer {
         Ok(rmcp::Json(CameraState { camera }))
     }
 
-    #[tool(description = "Which renderer this server has (GPU name, software or not) and whether an editor viewport is attached.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Which renderer this server has (GPU name, software or not) and whether an editor viewport is attached.",
+        annotations(read_only_hint = true)
+    )]
     async fn render_info(&self) -> Result<rmcp::Json<RenderInfo>, ToolError> {
         Ok(rmcp::Json(RenderInfo {
             headless: self.renderer_opt().map(|r| r.info()),
@@ -657,7 +741,11 @@ fn draw_grid(img: &mut Image, center: [f64; 2], size: f64) {
     let (w, h) = (img.width as f64, img.height as f64);
     let raw = size / 6.0;
     let mag = 10f64.powf(raw.log10().floor());
-    let step = [1.0, 2.0, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    let step = [1.0, 2.0, 5.0, 10.0]
+        .iter()
+        .map(|m| m * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
     let x0 = center[0] - size / 2.0;
     let z0 = center[1] - size / 2.0;
     let to_px = |x: f64| (x - x0) / size * w;

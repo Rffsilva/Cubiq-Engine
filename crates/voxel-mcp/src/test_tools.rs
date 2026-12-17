@@ -5,9 +5,9 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
+use voxel_api::ApiError;
 use voxel_api::checks::{self, CheckReport, CheckSpec, TestSpec, TestSummary};
 use voxel_api::render::DebugView;
-use voxel_api::ApiError;
 
 use crate::render_tools::{GoldenArgs, GoldenResult};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -116,7 +116,10 @@ impl VoxelServer {
         let mut passed = true;
         if !spec.checks.is_empty() {
             let c = spec.checks.clone();
-            match self.run(ct.clone(), DEFAULT_TIMEOUT, move |s, cancel, _| checks::run(s, &c, cancel)).await {
+            match self
+                .run(ct.clone(), DEFAULT_TIMEOUT, move |s, cancel, _| checks::run(s, &c, cancel))
+                .await
+            {
                 Ok(Json(r)) => {
                     passed &= r.passed;
                     out.checks = Some(r);
@@ -183,10 +186,13 @@ impl VoxelServer {
         annotations(read_only_hint = true)
     )]
     async fn world_check(&self, ct: CancellationToken, Parameters(a): Parameters<WorldCheckArgs>) -> Result<Json<CheckReport>, ToolError> {
-        self.run(ct, DEFAULT_TIMEOUT, move |s, cancel, _| checks::run(s, &a.checks, cancel)).await
+        self.run(ct, DEFAULT_TIMEOUT, move |s, cancel, _| checks::run(s, &a.checks, cancel))
+            .await
     }
 
-    #[tool(description = "Save a named test (checks, as for world_check, plus optional golden image names, and the world to run on) in the project's tests/checks/, replacing one of the same name. Saved tests are versioned with the game; rerun them all with test_run after changes.")]
+    #[tool(
+        description = "Save a named test (checks, as for world_check, plus optional golden image names, and the world to run on) in the project's tests/checks/, replacing one of the same name. Saved tests are versioned with the game; rerun them all with test_run after changes."
+    )]
     async fn test_save(&self, Parameters(a): Parameters<TestSaveArgs>) -> Result<Json<TestSaved>, ToolError> {
         let r = self
             .session_call(move |s| {
@@ -210,15 +216,25 @@ impl VoxelServer {
         r.map(Json).map_err(ToolError)
     }
 
-    #[tool(description = "List the project's saved tests with their worlds and how many checks and goldens each has. Broken test files are listed as BROKEN.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "List the project's saved tests with their worlds and how many checks and goldens each has. Broken test files are listed as BROKEN.",
+        annotations(read_only_hint = true)
+    )]
     async fn test_list(&self) -> Result<Json<TestList>, ToolError> {
-        self.session_call(|s| Ok(TestList { tests: checks::test_list(&s.project_root()?)? }))
-            .await
-            .map(Json)
-            .map_err(ToolError)
+        self.session_call(|s| {
+            Ok(TestList {
+                tests: checks::test_list(&s.project_root()?)?,
+            })
+        })
+        .await
+        .map(Json)
+        .map_err(ToolError)
     }
 
-    #[tool(description = "Delete a saved test from the project's tests/checks/ folder.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete a saved test from the project's tests/checks/ folder.",
+        annotations(destructive_hint = true)
+    )]
     async fn test_delete(&self, Parameters(a): Parameters<TestNameArgs>) -> Result<Json<Deleted>, ToolError> {
         self.session_call(move |s| {
             if !s.project_info()?.writable {
@@ -246,7 +262,8 @@ impl VoxelServer {
                         Some(n) if n.is_empty() => return Err(ApiError::invalid("names", "give at least one name, or omit it")),
                         Some(n) => n,
                         None if all.is_empty() => {
-                            return Err(ApiError::new(voxel_api::ErrorCode::NotFound, "this project has no saved tests").with_hint("save one with test_save"))
+                            return Err(ApiError::new(voxel_api::ErrorCode::NotFound, "this project has no saved tests")
+                                .with_hint("save one with test_save"));
                         }
                         None => all,
                     };

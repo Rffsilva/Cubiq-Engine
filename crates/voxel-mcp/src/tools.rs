@@ -274,7 +274,7 @@ impl VoxelServer {
             author: opts.author.clone(),
             renderer: opts.renderer.clone(),
             live_view: opts.live_view.clone(),
-            tool_router: Self::tool_router() + Self::render_router() + Self::test_router(),
+            tool_router: Self::tool_router() + Self::render_router() + Self::test_router() + Self::perf_router(),
         }
     }
 
@@ -284,13 +284,19 @@ impl VoxelServer {
 
     pub(crate) fn live_view(&self) -> ApiResult<Arc<dyn LiveView>> {
         self.live_view.clone().ok_or_else(|| {
-            ApiError::new(voxel_api::ErrorCode::FailedPrecondition, "no editor window is attached to this server")
-                .with_hint("open the project in the editor and connect to its MCP address, or use render_view for a headless picture")
+            ApiError::new(
+                voxel_api::ErrorCode::FailedPrecondition,
+                "no editor window is attached to this server",
+            )
+            .with_hint("open the project in the editor and connect to its MCP address, or use render_view for a headless picture")
         })
     }
 
     /// Run a quick command on the session thread (no time limit needed).
-    pub(crate) async fn session_call<R: Send + 'static>(&self, f: impl FnOnce(&mut Session) -> ApiResult<R> + Send + 'static) -> ApiResult<R> {
+    pub(crate) async fn session_call<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Session) -> ApiResult<R> + Send + 'static,
+    ) -> ApiResult<R> {
         let ticket = self.session.submit(f);
         tokio::task::spawn_blocking(move || ticket.wait())
             .await
