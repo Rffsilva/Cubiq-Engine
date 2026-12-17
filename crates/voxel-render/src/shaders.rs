@@ -43,7 +43,11 @@ pub fn with_common(body: &str) -> String {
 }
 
 pub fn with_world(body: &str) -> String {
-    let mut s = with_common(WORLD);
+    let world = WORLD.replace(
+        "const BEAM_TILE: u32 = 4u;",
+        &format!("const BEAM_TILE: u32 = {}u;", crate::passes::beam_tile()),
+    );
+    let mut s = with_common(&world);
     s.push('\n');
     s.push_str(body);
     s

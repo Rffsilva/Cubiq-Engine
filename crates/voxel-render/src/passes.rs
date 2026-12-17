@@ -9,7 +9,15 @@ use crate::gpu::GpuContext;
 use crate::shaders;
 use crate::world::WorldGpu;
 
-pub const BEAM_TILE: u32 = 8;
+/// Beam prepass tile edge in pixels (4 or 8). Default 4; the environment
+/// variable VOXEL_BEAM_TILE overrides it for A/B profiling.
+pub fn beam_tile() -> u32 {
+    static T: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| match std::env::var("VOXEL_BEAM_TILE").ok().and_then(|v| v.parse().ok()) {
+        Some(8) => 8,
+        _ => 4,
+    })
+}
 
 #[derive(Clone, Copy)]
 enum Slot {
@@ -119,7 +127,7 @@ pub struct Images {
 impl Images {
     fn new(device: &wgpu::Device, alloc: (u32, u32), output: (u32, u32)) -> Self {
         use wgpu::TextureFormat as F;
-        let tiles = (alloc.0.div_ceil(BEAM_TILE), alloc.1.div_ceil(BEAM_TILE));
+        let tiles = (alloc.0.div_ceil(beam_tile()), alloc.1.div_ceil(beam_tile()));
         Self {
             alloc,
             output,
@@ -384,7 +392,7 @@ impl WorldPasses {
     }
 
     pub fn beam(&self, enc: &mut wgpu::CommandEncoder, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
-        let tiles = (size.0.div_ceil(BEAM_TILE), size.1.div_ceil(BEAM_TILE));
+        let tiles = (size.0.div_ceil(beam_tile()), size.1.div_ceil(beam_tile()));
         self.run(enc, &self.beam, 0, (tiles.0.div_ceil(8), tiles.1.div_ceil(8)), "beam", tw);
     }
 

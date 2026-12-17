@@ -538,7 +538,8 @@ pub fn finish(results: &mut BenchResults, out: &Path) -> i32 {
 /// One `profile` variant: a name and how it changes the default toggles.
 type Variant = (&'static str, fn(&mut Toggles));
 /// Per variant: name, per-pass GPU samples, mean primary steps per pixel.
-type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64);
+/// Last field: SIMD efficiency (mean steps / per-8x4-group max steps).
+type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64, f64);
 
 const PROFILE_VARIANTS: [Variant; 5] = [
     ("default", |_| {}),
@@ -582,6 +583,7 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
         for (name, apply) in PROFILE_VARIANTS {
             let mut per_pass: Vec<(&'static str, Vec<f64>)> = Vec::new();
             let mut steps_total = 0.0;
+            let mut simd_total = 0.0;
             for v in 0..views.max(1) {
                 eng.camera.pos = spawn;
                 eng.camera.yaw = std::f32::consts::TAU * v as f32 / views.max(1) as f32;
@@ -608,22 +610,40 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
                         }
                     }
                 }
-                let steps: u64 = eng.renderer.read_steps().iter().map(|&s| (s & 0xffff) as u64).sum();
+                let st = eng.renderer.read_steps();
+                let steps: u64 = st.iter().map(|&s| (s & 0xffff) as u64).sum();
                 steps_total += steps as f64 / (size.0 as f64 * size.1 as f64);
+                // SIMD-group view: a group of 32 lanes (8x4 pixels) runs as
+                // long as its slowest ray.
+                let (w, h) = (size.0 as usize, size.1 as usize);
+                let mut group_max = 0u64;
+                for gy in (0..h).step_by(4) {
+                    for gx in (0..w).step_by(8) {
+                        let mut m = 0u32;
+                        for y in gy..(gy + 4).min(h) {
+                            for x in gx..(gx + 8).min(w) {
+                                m = m.max(st[y * w + x] & 0xffff);
+                            }
+                        }
+                        group_max += m as u64 * 32;
+                    }
+                }
+                simd_total += steps as f64 / group_max.max(1) as f64;
             }
-            rows.push((name, per_pass, steps_total / views.max(1) as f64));
+            rows.push((name, per_pass, steps_total / views.max(1) as f64, simd_total / views.max(1) as f64));
         }
         eng.toggles = Toggles::default();
         eng.camera.pos = spawn;
         println!("\n== {scene} (median ms per pass) ==");
         println!(
-            "{:<13} {} {:>8} {:>9}",
+            "{:<13} {} {:>8} {:>9} {:>6}",
             "variant",
             names.iter().map(|n| format!("{n:>9}")).collect::<String>(),
             "total",
-            "steps/px"
+            "steps/px",
+            "simd"
         );
-        for (name, per_pass, steps) in &rows {
+        for (name, per_pass, steps, simd) in &rows {
             let med: Vec<f64> = names
                 .iter()
                 .map(|n| {
@@ -633,11 +653,12 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
                 })
                 .collect();
             println!(
-                "{:<13} {} {:>8.2} {:>9.1}",
+                "{:<13} {} {:>8.2} {:>9.1} {:>5.0}%",
                 name,
                 med.iter().map(|m| format!("{m:>9.2}")).collect::<String>(),
                 med.iter().sum::<f64>(),
-                steps
+                steps,
+                simd * 100.0
             );
         }
     }

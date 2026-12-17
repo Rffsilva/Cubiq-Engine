@@ -75,6 +75,8 @@ fn summary_empty(r: u32, h: vec3<i32>) -> bool {
 }
 const CROSSFADE: f32 = 0.12;
 const MISS_T: f32 = 1.0e9;
+// Beam prepass tile edge in pixels; replaced from passes::beam_tile().
+const BEAM_TILE: u32 = 4u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> clip_table: array<u32>;
@@ -230,11 +232,28 @@ fn walk_beam(t: f32, vs: f32, level: u32, steps: u32) -> WalkResult {
 }
 
 // Is the 2x2x2 group of sectors (h in {0, 1}^3) of a chunk's 64-bit mask
-// (bit x + 4y + 16z) empty?
-fn group2_empty(chunk_base: u32, h: vec3<i32>) -> bool {
+// (bit x + 4y + 16z, already in registers) empty?
+fn group2_empty_mask(mask: vec2<u32>, h: vec3<i32>) -> bool {
     let row = 0x3u << (2u * u32(h.x));
     let m = ((row | (row << 4u)) << (8u * u32(h.y))) * 0x10001u;
-    return (chunks[chunk_base + u32(h.z)] & m) == 0u;
+    return (mask[h.z] & m) == 0u;
+}
+
+// One-entry caches for mask words.
+fn sector_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 {
+    if (*key != i) {
+        *key = i;
+        *val = sectors[i];
+    }
+    return *val;
+}
+
+fn brick_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 {
+    if (*key != i) {
+        *key = i;
+        *val = bricks[i];
+    }
+    return *val;
 }
 
 fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, p: RayParams, steps: ptr<function, u32>) -> WalkResult {
@@ -267,6 +286,13 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
     var c_sr = 0u;
     var c_brick = vec3<i32>(-2147483647);
     var c_br = 0u;
+    // The chunk's 64-bit sector mask, and the last sector-mask and
+    // brick-occupancy words read (key = buffer index), kept in registers.
+    var c_mask = vec2<u32>(0u);
+    var c_sw_key = 0xffffffffu;
+    var c_sw = 0u;
+    var c_bw_key = 0xffffffffu;
+    var c_bw = 0u;
     var ip = vec3<i32>(floor(o + dd * t));
     loop {
         if (*steps >= p.max_steps) {
@@ -283,6 +309,10 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
             c_chunk = lc;
             let s = (lc + slot_off) & vec3<i32>(tb - 1);
             c_e = clip_table[slot_base + u32(s.x + tb * (s.y + tb * s.z))];
+            if (c_e > CLIP_EMPTY && (c_e & SOLID_BIT) == 0u) {
+                let cb = (c_e - 2u) * CHUNK_WORDS;
+                c_mask = vec2<u32>(chunks[cb], chunks[cb + 1u]);
+            }
             c_sector = vec3<i32>(-2147483647);
             c_brick = vec3<i32>(-2147483647);
         }
@@ -301,9 +331,9 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 let cbase = (e - 2u) * CHUNK_WORDS;
                 let sc = (ip >> vec3<u32>(6u)) & vec3<i32>(3);
                 let si = cell64(sc);
-                if (group2_empty(cbase, sc >> vec3<u32>(1u))) {
+                if (group2_empty_mask(c_mask, sc >> vec3<u32>(1u))) {
                     size = 128;
-                } else if (((chunks[cbase + (si >> 5u)] >> (si & 31u)) & 1u) == 0u) {
+                } else if (((c_mask[si >> 5u] >> (si & 31u)) & 1u) == 0u) {
                     size = 64;
                 } else {
                     if (p.beam && 256.0 <= cone) {
@@ -325,7 +355,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                         let bi = cell512(bc);
                         if (summary_empty(sr, bc >> vec3<u32>(2u))) {
                             size = 32;
-                        } else if (((sectors[sbase + (bi >> 5u)] >> (bi & 31u)) & 1u) == 0u) {
+                        } else if (((sector_word(sbase + (bi >> 5u), &c_sw_key, &c_sw) >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
                         } else {
                             if (p.beam && 64.0 <= cone) {
@@ -350,7 +380,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                 let vi = cell512(vc);
                                 if (summary_empty(br, vc >> vec3<u32>(2u))) {
                                     size = 4;
-                                } else if (((bricks[bbase + (vi >> 5u)] >> (vi & 31u)) & 1u) == 0u) {
+                                } else if (((brick_word(bbase + (vi >> 5u), &c_bw_key, &c_bw) >> (vi & 31u)) & 1u) == 0u) {
                                     size = 1;
                                 } else {
                                     solid = true;

@@ -1,9 +1,9 @@
-// Beam prepass: one coarse cone ray per 8x8 pixel tile finds how far the
+// Beam prepass: one coarse cone ray per BEAM_TILE^2 pixel tile finds how far the
 // tile's rays can skip before anything could be hit.
 
 @group(1) @binding(0) var beam_out: texture_storage_2d<r32float, write>;
 
-const TILE: u32 = 8u;
+const TILE: u32 = BEAM_TILE;
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {

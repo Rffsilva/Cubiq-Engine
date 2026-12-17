@@ -133,8 +133,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var t0 = 0.0;
     if ((frame.flags & FLAG_BEAM) != 0u) {
         // Most conservative of this tile and its neighbours, minus a cone.
-        let tile = vec2<i32>(gid.xy / 8u);
-        let tiles = vec2<i32>((vec2<u32>(frame.width, frame.height) + vec2<u32>(7u)) / 8u);
+        let tile = vec2<i32>(gid.xy / BEAM_TILE);
+        let tiles = vec2<i32>((vec2<u32>(frame.width, frame.height) + vec2<u32>(BEAM_TILE - 1u)) / BEAM_TILE);
         var tb = 3.0e38;
         for (var j = -1; j <= 1; j++) {
             for (var i = -1; i <= 1; i++) {
@@ -142,7 +142,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 tb = min(tb, textureLoad(beam_in, c, 0).x);
             }
         }
-        t0 = max(tb - (frame.cone0 + frame.cone_slope * 12.0 * tb), 0.0);
+        t0 = max(tb - (frame.cone0 + frame.cone_slope * f32(BEAM_TILE) * 1.5 * tb), 0.0);
     }
     let h = trace(vec3<f32>(0.0), d, t0, MISS_T, 0u, p);
     var id = pack_id(7u, 7u, 0u, 15u, 0u, h.fallback);
