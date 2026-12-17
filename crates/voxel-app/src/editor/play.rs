@@ -50,6 +50,16 @@ pub struct Play {
     pub title: String,
     /// The client's world is on screen.
     pub shown: bool,
+    /// Reloads scripts into the server inside the editor when they change.
+    scripts: Option<voxel_script::Watcher>,
+}
+
+/// A script problem as one log line.
+pub fn problem_line(p: &voxel_script::Problem) -> String {
+    match p.line {
+        Some(l) => format!("scripts/{}.luau:{l}: {}", p.script, p.message),
+        None => format!("scripts/{}.luau: {}", p.script, p.message),
+    }
 }
 
 fn play_dir(project_root: &Path, name: &str) -> PathBuf {
@@ -63,7 +73,15 @@ impl Play {
             Start::Join { addr, key } => (None, addr.clone(), key.clone(), format!("joined {addr}")),
             Start::Single | Start::Host { .. } => {
                 let (world, files) = editor.call(|s| s.snapshot_files()).map_err(|e| e.to_string())?;
-                let core = ServerCore::new(&play_dir(project_root, "server"), &world, files, name)?;
+                let mut core = ServerCore::new(&play_dir(project_root, "server"), &world, files, name)?;
+                let scripts = voxel_script::load_dir(project_root)?;
+                for p in voxel_script::check(&scripts) {
+                    core.log.push(LogLine::Error(problem_line(&p)));
+                }
+                if !scripts.is_empty() {
+                    core.log.push(LogLine::Info(format!("{} scripts loaded", scripts.len())));
+                }
+                core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?));
                 let (bind, key) = match how {
                     Start::Host { port } => (format!("0.0.0.0:{port}"), Some(voxel_net::new_key())),
                     _ => ("127.0.0.1:0".to_string(), None),
@@ -85,6 +103,7 @@ impl Play {
             last_ping: -10.0,
             title,
             shown: false,
+            scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
         })
     }
 
@@ -120,6 +139,20 @@ impl Play {
         }
         for e in c.poll(now) {
             log.push((true, e));
+        }
+        if let (Some(w), Some(s)) = (&mut self.scripts, &self.server) {
+            match w.poll() {
+                Some(Ok((rules, problems))) => {
+                    for p in &problems {
+                        log.push((true, format!("server: {}", problem_line(p))));
+                    }
+                    let n = rules.scripts().len();
+                    s.with_core(move |core| core.rules = Some(Box::new(rules)));
+                    log.push((false, format!("server: scripts reloaded ({n})")));
+                }
+                Some(Err(e)) => log.push((true, format!("server: scripts not reloaded: {e}"))),
+                None => {}
+            }
         }
         if let Some(s) = &self.server {
             for l in s.log.try_iter() {

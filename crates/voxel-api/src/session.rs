@@ -26,6 +26,8 @@ use crate::history::History;
 pub mod entities;
 #[path = "replica.rs"]
 pub mod replica;
+#[path = "scripts.rs"]
+pub mod scripts;
 #[path = "workshop.rs"]
 pub mod workshop;
 use crate::limits::*;
@@ -386,6 +388,11 @@ impl Session {
         self.project
             .as_ref()
             .ok_or_else(|| ApiError::precondition("no project is open").with_hint("call project_open or project_create first"))
+    }
+
+    /// Refuses when the project may not be changed (read-only or joined).
+    pub(crate) fn writable_root(&self) -> ApiResult<()> {
+        self.writable_project().map(|_| ())
     }
 
     fn writable_project(&self) -> ApiResult<&Project> {

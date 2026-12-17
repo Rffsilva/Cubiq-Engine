@@ -89,6 +89,23 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   like any edit, and a placed copy never changes if the prefab is later
   replaced or deleted.
 
+## Making it a game
+
+- Entities are the things in a level that are not voxels:
+  `entity_place {"kind": "spawn", "pos": [x, ground_y, z]}` where players
+  appear (place several for multiplayer), `"trigger"` boxes that notice
+  players walking in, `"prop"` with a `model` (a prefab drawn as its own
+  object), or any kind of your own (`coin`, `door`) for scripts.
+- Game rules are Luau scripts in `scripts/`. Read `script_reference`
+  first. `script_write` saves one and reports problems; repeat until
+  there are none, then `script_check` checks them all. A script that
+  `return`s a table of methods is a behaviour: name it in an entity's
+  `script` field and its `enter(self, who)` runs when a player walks into
+  that trigger, `tick(self, dt)` every tick. Scripts without a return use
+  `game.on("join", fn)` and timers. Scripts are deterministic (no clock;
+  use `game.time()` and `game.random()`), so a multiplayer game runs the
+  same for everyone.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is

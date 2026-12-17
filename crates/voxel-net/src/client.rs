@@ -72,6 +72,8 @@ pub struct ClientCore {
     events: Receiver<Event>,
     world_dirty: bool,
     snaps: VecDeque<(f64, State)>,
+    /// The server has told us where our character is.
+    placed: bool,
     /// Everything known about entities, from full updates.
     known: std::collections::HashMap<u32, EntityView>,
     clock: Option<f64>,
@@ -110,6 +112,7 @@ impl ClientCore {
             events,
             world_dirty: false,
             snaps: VecDeque::new(),
+            placed: false,
             known: Default::default(),
             clock: None,
             hud: None,
@@ -249,12 +252,14 @@ impl ClientCore {
             }
             let diff = self.predicted.pos() - st.pos();
             let d = diff.length();
-            if d > 1e-6 && self.next_seq > 1 {
+            // The first state places the character: not a correction.
+            if d > 1e-6 && self.placed {
                 self.stats.corrections += 1;
                 self.stats.last_correction_m = d;
                 self.error = if d < SNAP_ERROR { self.error + diff } else { DVec3::ZERO };
             }
             self.predicted = st;
+            self.placed = true;
         }
         self.stats.pending_inputs = self.pending.len();
         self.snaps.push_back((now, s));
@@ -274,8 +279,9 @@ impl ClientCore {
         }
         self.acc = (self.acc + dt).min(0.25);
         let mut jump = c.jump;
-        while self.acc >= DT {
-            self.acc -= DT;
+        // A small slack so frames of exactly one tick never round down to none.
+        while self.acc >= DT - 1e-9 {
+            self.acc = (self.acc - DT).max(0.0);
             let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run);
             jump = false;
             self.next_seq += 1;

@@ -44,6 +44,7 @@ pub struct GameServer {
     pub log: Receiver<LogLine>,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    control: Sender<In>,
 }
 
 enum In {
@@ -56,6 +57,7 @@ enum In {
     },
     Msg(ClientId, ClientMsg, usize),
     Gone(ClientId),
+    With(Box<dyn FnOnce(&mut ServerCore) + Send>),
 }
 
 impl GameServer {
@@ -67,6 +69,7 @@ impl GameServer {
         let stop = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(Mutex::new(ServerStats::default()));
         let (in_tx, in_rx) = unbounded::<In>();
+        let control = in_tx.clone();
         let (log_tx, log) = unbounded();
         let mut threads = Vec::new();
 
@@ -134,6 +137,7 @@ impl GameServer {
                                         bin += n as u64;
                                         core.handle(id, m);
                                     }
+                                    In::With(f) => f(&mut core),
                                     In::Gone(id) => {
                                         outs.remove(&id);
                                         core.disconnect(id);
@@ -188,7 +192,14 @@ impl GameServer {
             log,
             stop,
             threads,
+            control,
         })
+    }
+
+    /// Run `f` on the server's core between ticks: swap the game rules
+    /// (script reload), inspect or change the game.
+    pub fn with_core(&self, f: impl FnOnce(&mut ServerCore) + Send + 'static) {
+        let _ = self.control.send(In::With(Box::new(f)));
     }
 
     pub fn stop(&mut self) {

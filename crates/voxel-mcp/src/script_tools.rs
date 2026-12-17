@@ -1,0 +1,153 @@
+//! Game scripts over MCP: write, read and check the Luau scripts that make
+//! a level into a game. The scripting reference explains the `game` API.
+
+use rmcp::handler::server::wrapper::{Json, Parameters};
+use rmcp::{tool, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use voxel_api::session::scripts::ScriptInfo;
+use voxel_script::{Problem, Script};
+
+use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScriptList {
+    pub scripts: Vec<ScriptInfo>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScriptName {
+    /// `coin` for scripts/coin.luau.
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScriptSource {
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScriptWrite {
+    /// `coin` for scripts/coin.luau: letters, digits, '_' or '-'.
+    pub name: String,
+    /// The whole Luau source.
+    pub source: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScriptWritten {
+    pub script: ScriptInfo,
+    /// Problems found in it (empty when it looks right). It is saved either
+    /// way; a running game reloads it.
+    pub problems: Vec<Problem>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScriptCheck {
+    pub scripts: usize,
+    pub problems: Vec<Problem>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScriptReference {
+    /// Markdown: rules, events, every game.* function, examples.
+    pub reference: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScriptDeleted {
+    pub deleted: String,
+}
+
+#[tool_router(router = script_router, vis = "pub(crate)")]
+impl VoxelServer {
+    #[tool(
+        description = "The scripting reference for game scripts (Luau): rules, events, every game.* function and examples. Read it before writing scripts.",
+        annotations(read_only_hint = true)
+    )]
+    async fn script_reference(&self) -> Result<Json<ScriptReference>, ToolError> {
+        Ok(Json(ScriptReference {
+            reference: voxel_script::API_DOC.to_string(),
+        }))
+    }
+
+    #[tool(
+        description = "The project's game scripts (scripts/<name>.luau) with size and line count.",
+        annotations(read_only_hint = true)
+    )]
+    async fn script_list(&self, ct: CancellationToken) -> Result<Json<ScriptList>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| Ok(ScriptList { scripts: s.script_list()? }))
+            .await
+    }
+
+    #[tool(description = "Read a game script's source.", annotations(read_only_hint = true))]
+    async fn script_read(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptName>) -> Result<Json<ScriptSource>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            Ok(ScriptSource {
+                source: s.script_read(&a.name)?,
+                name: a.name,
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Create or replace a game script (scripts/<name>.luau) and check it. A script that returns a table of methods is a behaviour: entities use it by naming it in their script field (entity_update). Others register handlers with game.on. Returns problems found (syntax errors, unknown game.* functions or events); fix and write again until there are none. A running game reloads scripts when they change."
+    )]
+    async fn script_write(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptWrite>) -> Result<Json<ScriptWritten>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            let info = s.script_write(&a.name, &a.source)?;
+            let problems = voxel_script::check(&[Script {
+                name: a.name,
+                source: a.source,
+            }]);
+            Ok(ScriptWritten { script: info, problems })
+        })
+        .await
+    }
+
+    #[tool(description = "Delete a game script.", annotations(destructive_hint = true))]
+    async fn script_delete(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptName>) -> Result<Json<ScriptDeleted>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.script_delete(&a.name)?;
+            Ok(ScriptDeleted { deleted: a.name })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Check every game script without running it: syntax errors, unknown game.* functions, unknown events. Also reports entities whose script field names a script that does not exist.",
+        annotations(read_only_hint = true)
+    )]
+    async fn script_check(&self, ct: CancellationToken) -> Result<Json<ScriptCheck>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
+            let root = s.project_root()?;
+            let scripts = voxel_script::load_dir(&root).map_err(voxel_api::ApiError::internal)?;
+            let mut problems = voxel_script::check(&scripts);
+            if let Ok(entities) = s.entity_list() {
+                for e in entities {
+                    if let Some(name) = e.script.filter(|n| !n.is_empty())
+                        && !scripts.iter().any(|x| x.name == name)
+                    {
+                        problems.push(Problem {
+                            script: name.clone(),
+                            line: None,
+                            severity: "error".into(),
+                            message: format!(
+                                "entity {} ({} '{}') uses script '{name}', which does not exist",
+                                e.id, e.kind, e.name
+                            ),
+                        });
+                    }
+                }
+            }
+            Ok(ScriptCheck {
+                scripts: scripts.len(),
+                problems,
+            })
+        })
+        .await
+    }
+}

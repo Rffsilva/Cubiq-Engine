@@ -67,7 +67,14 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
     s.world_open(&world).map_err(|e| e.to_string())?;
     let (world, files) = s.snapshot_files().map_err(|e| e.to_string())?;
     s.close();
-    let core = ServerCore::new(&project.join(".voxel").join("serve").join("server"), &world, files, "dedicated")?;
+    let mut core = ServerCore::new(&project.join(".voxel").join("serve").join("server"), &world, files, "dedicated")?;
+    let scripts = voxel_script::load_dir(&project)?;
+    for p in voxel_script::check(&scripts) {
+        eprintln!("error: {}", crate::editor::play::problem_line(&p));
+    }
+    println!("{} scripts loaded", scripts.len());
+    core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?));
+    let mut watcher = voxel_script::Watcher::new(&project);
     let key = a.key.clone().unwrap_or_else(voxel_net::new_key);
     let srv = GameServer::start(
         core,
@@ -84,6 +91,17 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
     let t0 = Instant::now();
     let mut last = Instant::now();
     loop {
+        match watcher.poll() {
+            Some(Ok((rules, problems))) => {
+                for p in &problems {
+                    eprintln!("error: {}", crate::editor::play::problem_line(p));
+                }
+                println!("scripts reloaded ({})", rules.scripts().len());
+                srv.with_core(move |core| core.rules = Some(Box::new(rules)));
+            }
+            Some(Err(e)) => eprintln!("error: scripts not reloaded: {e}"),
+            None => {}
+        }
         for l in srv.log.try_iter() {
             match l {
                 LogLine::Info(t) => println!("{t}"),

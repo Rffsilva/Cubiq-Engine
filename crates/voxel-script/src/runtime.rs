@@ -1,0 +1,1020 @@
+//! The script runtime: one Luau state for all of a game's scripts.
+//!
+//! The `game.*` functions reach the server only during a tick: each tick
+//! binds them afresh inside a [`mlua::Lua::scope`] that borrows the
+//! server's [`CoreAccess`]. Scripts see small Luau wrappers that look the
+//! current binding up on each call, so keeping `local spawn = game.spawn`
+//! in a script works across ticks.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use glam::DVec3;
+use mlua::{Function, Lua, LuaSerdeExt, MultiValue, Table, Value, VmState};
+use voxel_api::{Cancel, EditOp, MaterialRef, ShapeSpec};
+use voxel_net::core::{CoreAccess, LogLine, Outgoing};
+use voxel_net::proto::ServerMsg;
+use voxel_sim::{DT, Entity, EntityId, SimEvent, TICK_HZ};
+
+use crate::{EVENTS, GAME_FUNCTIONS, Script};
+
+/// Script time allowed per tick, all scripts together.
+pub const TICK_BUDGET_MS: u64 = 50;
+/// Memory all scripts together may use.
+pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+/// Voxel edits scripts may make per tick.
+pub const MAX_EDITS_PER_TICK: u32 = 64;
+/// Entities a game may have in total.
+pub const MAX_ENTITIES: usize = 20_000;
+/// The author scripts' voxel edits are recorded under.
+pub const AUTHOR: &str = "script";
+/// How often the same error is shown before it is hidden.
+const ERROR_REPEATS: u32 = 3;
+/// Marks the interrupt's error.
+const TIMEOUT: &str = "script time is up";
+
+const SETUP: &str = r#"
+local core, names = ...
+local game = {}
+for _, n in ipairs(names) do
+    game[n] = function(...) return core[n](...) end
+end
+table.freeze(game)
+local m = table.clone(math)
+m.random = function(...) return core.random(...) end
+m.randomseed = function() end
+table.freeze(m)
+local function print_(...) return core.log(...) end
+local function require_(name) return core.require(name) end
+return game, m, print_, require_
+"#;
+
+enum Module {
+    Loading,
+    Done(Value),
+}
+
+struct Timer {
+    script: String,
+    due: u64,
+    every: u64,
+    f: Function,
+}
+
+struct Instance {
+    script: String,
+    me: Table,
+    methods: Table,
+}
+
+#[derive(Default)]
+struct Rt {
+    current: String,
+    handlers: Vec<(String, String, Function)>,
+    timers: BTreeMap<u64, Timer>,
+    next_timer: u64,
+    modules: HashMap<String, Module>,
+    instances: BTreeMap<u32, Instance>,
+    rng: u64,
+    errors: HashMap<String, u32>,
+    edits: u32,
+    /// Scripts that ran out of time; they no longer run.
+    stopped: std::collections::HashSet<String>,
+}
+
+/// Runs a project's scripts as the game server's rules.
+pub struct ScriptRules {
+    lua: Lua,
+    rt: RefCell<Rt>,
+    sources: HashMap<String, String>,
+    names: Vec<String>,
+    core: Table,
+    game: Table,
+    math: Table,
+    print: Function,
+    require: Function,
+    deadline: Arc<AtomicU64>,
+    epoch: Instant,
+}
+
+pub(crate) fn chunk_name(script: &str) -> String {
+    format!("scripts/{script}.luau")
+}
+
+fn rt_err(s: impl Into<String>) -> mlua::Error {
+    mlua::Error::runtime(s.into())
+}
+
+/// A readable one-line error with the script line when there is one.
+fn describe(e: &mlua::Error) -> String {
+    match e {
+        mlua::Error::CallbackError { traceback, cause } => {
+            let inner = describe(cause);
+            if inner.contains("scripts/") {
+                return inner;
+            }
+            let at = traceback
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with("scripts/"))
+                .map(|l| l.split_whitespace().next().unwrap_or(l).trim_end_matches(':').to_string());
+            match at {
+                Some(at) => format!("{at}: {inner}"),
+                None => inner,
+            }
+        }
+        mlua::Error::RuntimeError(s) | mlua::Error::SyntaxError { message: s, .. } => s.lines().next().unwrap_or(s).to_string(),
+        mlua::Error::MemoryError(_) => format!("scripts used more than {} MB of memory", MEMORY_LIMIT >> 20),
+        mlua::Error::WithContext { cause, .. } => describe(cause),
+        other => other.to_string().lines().next().unwrap_or("").to_string(),
+    }
+}
+
+fn vec3(v: &Value, what: &str) -> mlua::Result<DVec3> {
+    let p = match v {
+        Value::Table(t) => {
+            let x: Option<f64> = t.get("x")?;
+            match x {
+                Some(x) => DVec3::new(
+                    x,
+                    t.get::<Option<f64>>("y")?.unwrap_or(0.0),
+                    t.get::<Option<f64>>("z")?.unwrap_or(0.0),
+                ),
+                None => DVec3::new(t.raw_get(1)?, t.raw_get(2)?, t.raw_get(3)?),
+            }
+        }
+        Value::Vector(v) => DVec3::new(v.x() as f64, v.y() as f64, v.z() as f64),
+        _ => return Err(rt_err(format!("{what} must be a position like {{x = 1, y = 2, z = 3}}"))),
+    };
+    if !p.is_finite() {
+        return Err(rt_err(format!("{what} must be finite numbers")));
+    }
+    Ok(p)
+}
+
+fn pos_table(lua: &Lua, p: [f64; 3]) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("x", p[0])?;
+    t.raw_set("y", p[1])?;
+    t.raw_set("z", p[2])?;
+    Ok(t)
+}
+
+fn material(v: &Value) -> mlua::Result<MaterialRef> {
+    match v {
+        Value::Integer(n) => Ok(MaterialRef::Id(u16::try_from(*n).map_err(|_| rt_err("material id out of range"))?)),
+        Value::Number(n) if n.fract() == 0.0 && (0.0..65536.0).contains(n) => Ok(MaterialRef::Id(*n as u16)),
+        Value::String(s) => Ok(MaterialRef::Name(s.to_str()?.to_string())),
+        _ => Err(rt_err("material must be a name like \"stone\" or a number")),
+    }
+}
+
+fn entity_table(lua: &Lua, e: &Entity) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("id", e.id.0)?;
+    t.raw_set("kind", e.kind.as_str())?;
+    t.raw_set("name", e.name.as_str())?;
+    t.raw_set("pos", pos_table(lua, e.pos)?)?;
+    t.raw_set("yaw", e.yaw)?;
+    t.raw_set("model", e.model.clone())?;
+    if let Some(s) = e.size {
+        t.raw_set("size", pos_table(lua, s)?)?;
+    }
+    t.raw_set("script", e.script.clone())?;
+    t.raw_set("is_player", e.player.is_some())?;
+    t.raw_set("props", lua.to_value(&e.props)?)?;
+    Ok(t)
+}
+
+impl ScriptRules {
+    /// Rules running `scripts` (they load on the first tick).
+    pub fn new(scripts: Vec<Script>) -> Result<Self, String> {
+        Self::build(scripts).map_err(|e| describe(&e))
+    }
+
+    /// Rules running the scripts of the project at `root`.
+    pub fn from_project(root: &std::path::Path) -> Result<Self, String> {
+        Self::new(crate::load_dir(root)?)
+    }
+
+    fn build(scripts: Vec<Script>) -> mlua::Result<Self> {
+        let lua = Lua::new();
+        let g = lua.globals();
+        for name in [
+            "os",
+            "getfenv",
+            "setfenv",
+            "loadstring",
+            "load",
+            "dofile",
+            "loadfile",
+            "collectgarbage",
+        ] {
+            g.raw_set(name, Value::Nil)?;
+        }
+        lua.set_memory_limit(MEMORY_LIMIT)?;
+        lua.sandbox(true)?;
+        let deadline = Arc::new(AtomicU64::new(u64::MAX));
+        let epoch = Instant::now();
+        {
+            let deadline = deadline.clone();
+            lua.set_interrupt(move |_| {
+                if epoch.elapsed().as_nanos() as u64 > deadline.load(Ordering::Relaxed) {
+                    return Err(rt_err(TIMEOUT));
+                }
+                Ok(VmState::Continue)
+            });
+        }
+        let core = lua.create_table()?;
+        let names = lua.create_sequence_from(GAME_FUNCTIONS.iter().copied().chain(["require"]))?;
+        let (game, math, print, require): (Table, Table, Function, Function) =
+            lua.load(SETUP).set_name("=engine").call((core.clone(), names))?;
+        let sources: HashMap<String, String> = scripts.iter().map(|s| (s.name.clone(), s.source.clone())).collect();
+        let names = scripts.into_iter().map(|s| s.name).collect();
+        Ok(Self {
+            lua,
+            rt: RefCell::new(Rt {
+                rng: 0x9E37_79B9_7F4A_7C15,
+                ..Default::default()
+            }),
+            sources,
+            names,
+            core,
+            game,
+            math,
+            print,
+            require,
+            deadline,
+            epoch,
+        })
+    }
+
+    /// Script names, sorted.
+    pub fn scripts(&self) -> &[String] {
+        &self.names
+    }
+
+    fn report(&self, ac: &RefCell<&mut CoreAccess<'_>>, msg: String) {
+        let n = {
+            let mut rt = self.rt.borrow_mut();
+            let n = rt.errors.entry(msg.clone()).or_insert(0);
+            *n += 1;
+            *n
+        };
+        let line = match n {
+            n if n <= ERROR_REPEATS => msg,
+            n if n == ERROR_REPEATS + 1 => format!("{msg} (repeats; hiding it from now on)"),
+            _ => return,
+        };
+        log::warn!("script: {line}");
+        ac.borrow_mut().log.push(LogLine::Error(line));
+    }
+
+    /// Call `f` as `script`, reporting errors. Stopped scripts are skipped.
+    fn call(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, f: &Function, args: impl mlua::IntoLuaMulti) {
+        {
+            let mut rt = self.rt.borrow_mut();
+            if rt.stopped.contains(script) {
+                return;
+            }
+            rt.current = script.to_string();
+        }
+        if let Err(e) = f.call::<()>(args) {
+            self.failed(ac, script, &e);
+        }
+    }
+
+    /// Report an error of `script`. One that ran out of time is stopped, and
+    /// the others get a fresh budget.
+    fn failed(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, e: &mlua::Error) {
+        let msg = describe(e);
+        if msg.contains(TIMEOUT) {
+            self.rt.borrow_mut().stopped.insert(script.to_string());
+            self.deadline.store(
+                self.epoch.elapsed().as_nanos() as u64 + TICK_BUDGET_MS * 1_000_000,
+                Ordering::Relaxed,
+            );
+            self.report(
+                ac,
+                format!(
+                    "{} ran longer than {TICK_BUDGET_MS} ms in one tick (an endless loop?); it is stopped until the scripts reload",
+                    chunk_name(script)
+                ),
+            );
+            return;
+        }
+        if msg.contains("scripts/") {
+            self.report(ac, msg);
+        } else {
+            self.report(ac, format!("{}: {msg}", chunk_name(script)));
+        }
+    }
+
+    /// Run a script file once and keep what it returned.
+    fn load_module(&self, name: &str) -> mlua::Result<Value> {
+        match self.rt.borrow().modules.get(name) {
+            Some(Module::Done(v)) => return Ok(v.clone()),
+            Some(Module::Loading) => return Err(rt_err(format!("require loop: '{name}' requires itself through others"))),
+            None => {}
+        }
+        let src = self
+            .sources
+            .get(name)
+            .ok_or_else(|| rt_err(format!("there is no script '{name}' (scripts/{name}.luau)")))?;
+        let env = self.lua.create_table()?;
+        env.raw_set("game", self.game.clone())?;
+        env.raw_set("math", self.math.clone())?;
+        env.raw_set("print", self.print.clone())?;
+        env.raw_set("require", self.require.clone())?;
+        let mt = self.lua.create_table()?;
+        mt.raw_set("__index", self.lua.globals())?;
+        env.set_metatable(Some(mt))?;
+        let f = self
+            .lua
+            .load(src.as_str())
+            .set_name(format!("={}", chunk_name(name)))
+            .set_environment(env)
+            .into_function()?;
+        let before = std::mem::replace(&mut self.rt.borrow_mut().current, name.to_string());
+        self.rt.borrow_mut().modules.insert(name.to_string(), Module::Loading);
+        let r = f.call::<Value>(());
+        let mut rt = self.rt.borrow_mut();
+        rt.current = before;
+        match r {
+            Ok(v) => {
+                rt.modules.insert(name.to_string(), Module::Done(v.clone()));
+                Ok(v)
+            }
+            Err(e) => {
+                rt.modules.insert(name.to_string(), Module::Done(Value::Nil));
+                Err(e)
+            }
+        }
+    }
+
+    /// Make instances for entities that name a script, and drop those of
+    /// entities that are gone.
+    fn sync_instances(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
+        let wanted: Vec<(u32, String, String, String)> = ac
+            .borrow()
+            .sim
+            .entities
+            .values()
+            .filter_map(|e| Some((e.id.0, e.script.clone()?, e.name.clone(), e.kind.clone())))
+            .filter(|e| !e.1.is_empty())
+            .collect();
+        let gone: Vec<u32> = {
+            let rt = self.rt.borrow();
+            let ids: std::collections::HashSet<u32> = wanted.iter().map(|w| w.0).collect();
+            rt.instances.keys().filter(|id| !ids.contains(id)).copied().collect()
+        };
+        for id in gone {
+            let Some(inst) = self.rt.borrow_mut().instances.remove(&id) else {
+                continue;
+            };
+            if let Ok(Some(f)) = inst.methods.get::<Option<Function>>("removed") {
+                self.call(ac, &inst.script, &f, inst.me.clone());
+            }
+        }
+        for (id, script, name, kind) in wanted {
+            if self.rt.borrow().instances.get(&id).is_some_and(|i| i.script == script) {
+                continue;
+            }
+            let methods = match self.load_module(&script) {
+                Ok(Value::Table(t)) => t,
+                Ok(_) => {
+                    self.report(
+                        ac,
+                        format!(
+                            "entity {id} ({kind} '{name}') uses script '{script}', but scripts/{script}.luau does not return a table of methods"
+                        ),
+                    );
+                    continue;
+                }
+                Err(e) => {
+                    self.report(ac, format!("entity {id} uses script '{script}': {}", describe(&e)));
+                    continue;
+                }
+            };
+            let made = (|| -> mlua::Result<Table> {
+                let me = self.lua.create_table()?;
+                me.raw_set("id", id)?;
+                me.raw_set("name", name.as_str())?;
+                me.raw_set("kind", kind.as_str())?;
+                let mt = self.lua.create_table()?;
+                mt.raw_set("__index", methods.clone())?;
+                me.set_metatable(Some(mt))?;
+                Ok(me)
+            })();
+            let me = match made {
+                Ok(m) => m,
+                Err(e) => {
+                    self.report(ac, describe(&e));
+                    continue;
+                }
+            };
+            self.rt.borrow_mut().instances.insert(
+                id,
+                Instance {
+                    script: script.clone(),
+                    me: me.clone(),
+                    methods: methods.clone(),
+                },
+            );
+            if let Ok(Some(f)) = methods.get::<Option<Function>>("init") {
+                self.call(ac, &script, &f, me);
+            }
+        }
+    }
+
+    fn method(&self, id: u32, name: &str) -> Option<(String, Function, Table)> {
+        let rt = self.rt.borrow();
+        let i = rt.instances.get(&id)?;
+        let f = i.methods.get::<Option<Function>>(name).ok()??;
+        Some((i.script.clone(), f, i.me.clone()))
+    }
+
+    fn handlers(&self, event: &str) -> Vec<(String, Function)> {
+        self.rt
+            .borrow()
+            .handlers
+            .iter()
+            .filter(|h| h.1 == event)
+            .map(|h| (h.0.clone(), h.2.clone()))
+            .collect()
+    }
+
+    fn dispatch(&self, ac: &RefCell<&mut CoreAccess<'_>>, events: &[SimEvent]) {
+        for ev in events {
+            match ev {
+                SimEvent::PlayerJoined { entity, name, .. } => {
+                    for (s, f) in self.handlers("join") {
+                        self.call(ac, &s, &f, (entity.0, name.as_str()));
+                    }
+                }
+                SimEvent::PlayerLeft { entity, name, .. } => {
+                    for (s, f) in self.handlers("leave") {
+                        self.call(ac, &s, &f, (entity.0, name.as_str()));
+                    }
+                }
+                SimEvent::TriggerEnter {
+                    trigger,
+                    trigger_name,
+                    entity,
+                }
+                | SimEvent::TriggerLeave {
+                    trigger,
+                    trigger_name,
+                    entity,
+                } => {
+                    let (event, method) = match ev {
+                        SimEvent::TriggerEnter { .. } => ("enter", "enter"),
+                        _ => ("exit", "exit"),
+                    };
+                    if let Some((s, f, me)) = self.method(trigger.0, method) {
+                        self.call(ac, &s, &f, (me, entity.0));
+                    }
+                    for (s, f) in self.handlers(event) {
+                        self.call(ac, &s, &f, (trigger.0, entity.0, trigger_name.as_str()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn run_tick(&self, ac: &RefCell<&mut CoreAccess<'_>>, events: &[SimEvent]) {
+        let mut events = events.to_vec();
+        if self.rt.borrow().modules.is_empty() {
+            for name in &self.names {
+                if let Err(e) = self.load_module(name) {
+                    self.failed(ac, name, &e);
+                }
+            }
+            // Players already in the game join again for fresh scripts.
+            let already: Vec<SimEvent> = {
+                let a = ac.borrow();
+                let mut v: Vec<SimEvent> = a
+                    .sim
+                    .players
+                    .values()
+                    .filter(|p| {
+                        !events
+                            .iter()
+                            .any(|e| matches!(e, SimEvent::PlayerJoined { player, .. } if *player == p.id))
+                    })
+                    .map(|p| SimEvent::PlayerJoined {
+                        player: p.id,
+                        entity: p.entity,
+                        name: p.name.clone(),
+                    })
+                    .collect();
+                v.sort_by_key(|e| match e {
+                    SimEvent::PlayerJoined { entity, .. } => entity.0,
+                    _ => 0,
+                });
+                v
+            };
+            events.splice(0..0, already);
+        }
+        self.sync_instances(ac);
+        self.dispatch(ac, &events);
+        self.sync_instances(ac);
+        // Per-tick methods and handlers.
+        let tickers: Vec<(String, Function, Table)> = {
+            let rt = self.rt.borrow();
+            rt.instances
+                .values()
+                .filter_map(|i| Some((i.script.clone(), i.methods.get::<Option<Function>>("tick").ok()??, i.me.clone())))
+                .collect()
+        };
+        for (s, f, me) in tickers {
+            self.call(ac, &s, &f, (me, DT));
+        }
+        for (s, f) in self.handlers("tick") {
+            self.call(ac, &s, &f, DT);
+        }
+        // Timers due now, in id order.
+        let now = ac.borrow().sim.tick;
+        let due: Vec<u64> = self.rt.borrow().timers.iter().filter(|t| t.1.due <= now).map(|t| *t.0).collect();
+        for id in due {
+            let (s, f) = {
+                let mut rt = self.rt.borrow_mut();
+                let Some(t) = rt.timers.get_mut(&id) else { continue };
+                let sf = (t.script.clone(), t.f.clone());
+                if t.every > 0 {
+                    t.due = now + t.every;
+                } else {
+                    rt.timers.remove(&id);
+                }
+                sf
+            };
+            self.call(ac, &s, &f, ());
+        }
+        self.sync_instances(ac);
+    }
+}
+
+impl voxel_net::core::GameRules for ScriptRules {
+    fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
+        if self.names.is_empty() {
+            return;
+        }
+        self.rt.borrow_mut().edits = 0;
+        let ac = RefCell::new(core);
+        let start = self.epoch.elapsed().as_nanos() as u64;
+        self.deadline.store(start + TICK_BUDGET_MS * 1_000_000, Ordering::Relaxed);
+        let this = &*self;
+        let r = this.lua.scope(|scope| {
+            bind(scope, this, &ac)?;
+            this.run_tick(&ac, events);
+            Ok(())
+        });
+        self.deadline.store(u64::MAX, Ordering::Relaxed);
+        if let Err(e) = r {
+            let msg = describe(&e);
+            ac.borrow_mut().log.push(LogLine::Error(format!("scripting: {msg}")));
+        }
+    }
+}
+
+/// Bind every `game.*` function to this tick's server access.
+fn bind<'s, 'a: 's, 'b, 'c>(
+    scope: &'s mlua::Scope<'s, '_>,
+    this: &'a ScriptRules,
+    ac: &'a RefCell<&'b mut CoreAccess<'c>>,
+) -> mlua::Result<()> {
+    let set = |name: &str, f: Function| this.core.raw_set(name, f);
+    let rt = &this.rt;
+
+    set(
+        "on",
+        scope.create_function(move |_, (event, f): (String, Function)| {
+            if !EVENTS.contains(&event.as_str()) {
+                return Err(rt_err(format!(
+                    "game.on: unknown event '{event}'; events are {}",
+                    EVENTS.join(", ")
+                )));
+            }
+            let mut rt = rt.borrow_mut();
+            let s = rt.current.clone();
+            rt.handlers.push((s, event, f));
+            Ok(())
+        })?,
+    )?;
+    let timer = move |secs: f64, f: Function, repeat: bool| -> mlua::Result<u64> {
+        if !(secs.is_finite() && (0.0..=1e6).contains(&secs)) {
+            return Err(rt_err("seconds must be between 0 and 1000000"));
+        }
+        let ticks = ((secs * TICK_HZ as f64).round() as u64).max(1);
+        let now = ac.borrow().sim.tick;
+        let mut rt = rt.borrow_mut();
+        rt.next_timer += 1;
+        let id = rt.next_timer;
+        let script = rt.current.clone();
+        rt.timers.insert(
+            id,
+            Timer {
+                script,
+                due: now + ticks,
+                every: if repeat { ticks } else { 0 },
+                f,
+            },
+        );
+        Ok(id)
+    };
+    set(
+        "after",
+        scope.create_function(move |_, (s, f): (f64, Function)| timer(s, f, false))?,
+    )?;
+    set("every", scope.create_function(move |_, (s, f): (f64, Function)| timer(s, f, true))?)?;
+    set(
+        "cancel",
+        scope.create_function(move |_, id: u64| Ok(rt.borrow_mut().timers.remove(&id).is_some()))?,
+    )?;
+    set("time", scope.create_function(move |_, ()| Ok(ac.borrow().sim.tick as f64 * DT))?)?;
+    set("tick", scope.create_function(move |_, ()| Ok(ac.borrow().sim.tick))?)?;
+    set(
+        "random",
+        scope.create_function(move |_, (a, b): (Option<i64>, Option<i64>)| {
+            let r = {
+                let mut rt = rt.borrow_mut();
+                // xorshift64*
+                let mut x = rt.rng;
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                rt.rng = x;
+                x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+            };
+            let (lo, hi) = match (a, b) {
+                (None, _) => return Ok(Value::Number((r >> 11) as f64 / (1u64 << 53) as f64)),
+                (Some(n), None) => (1, n),
+                (Some(a), Some(b)) => (a, b),
+            };
+            if hi < lo {
+                return Err(rt_err(format!("game.random: empty range {lo}..{hi}")));
+            }
+            let span = (hi - lo) as u64 + 1;
+            Ok(Value::Integer(lo + (r % span) as i64))
+        })?,
+    )?;
+    set(
+        "log",
+        scope.create_function(move |_, args: MultiValue| {
+            let parts: Vec<String> = args.iter().map(|v| v.to_string().unwrap_or_else(|_| "?".into())).collect();
+            let text: String = parts.join(" ").chars().take(2000).collect();
+            let s = rt.borrow().current.clone();
+            ac.borrow_mut().log.push(LogLine::Info(format!("[{s}] {text}")));
+            Ok(())
+        })?,
+    )?;
+    let clip = |s: String| -> String { s.chars().filter(|c| !c.is_control() || *c == '\n').take(500).collect() };
+    set(
+        "broadcast",
+        scope.create_function(move |_, text: String| {
+            ac.borrow_mut().broadcast("game", &clip(text));
+            Ok(())
+        })?,
+    )?;
+    set(
+        "tell",
+        scope.create_function(move |_, (player, text): (u32, String)| {
+            let mut a = ac.borrow_mut();
+            let to: Vec<u64> = a.clients.iter().filter(|c| c.1.entity.0 == player).map(|c| *c.0).collect();
+            for to in to {
+                a.out.push(Outgoing {
+                    to,
+                    msg: ServerMsg::Message {
+                        text: clip(text.clone()),
+                        from: "game".into(),
+                    },
+                    blob: Vec::new(),
+                });
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "hud",
+        scope.create_function(move |_, (player, text): (u32, Option<String>)| {
+            ac.borrow_mut().set_hud(EntityId(player), text.map(clip));
+            Ok(())
+        })?,
+    )?;
+    set(
+        "players",
+        scope.create_function(move |_, ()| {
+            let mut v: Vec<u32> = ac.borrow().sim.players.values().map(|p| p.entity.0).collect();
+            v.sort();
+            Ok(v)
+        })?,
+    )?;
+    set(
+        "entity",
+        scope.create_function(move |lua, id: u32| match ac.borrow().sim.entities.get(&EntityId(id)) {
+            Some(e) => Ok(Value::Table(entity_table(lua, e)?)),
+            None => Ok(Value::Nil),
+        })?,
+    )?;
+    set(
+        "find",
+        scope.create_function(move |_, name: String| Ok(ac.borrow().sim.entities.values().find(|e| e.name == name).map(|e| e.id.0)))?,
+    )?;
+    set(
+        "entities",
+        scope.create_function(move |_, kind: Option<String>| {
+            Ok(ac
+                .borrow()
+                .sim
+                .entities
+                .values()
+                .filter(|e| kind.as_ref().is_none_or(|k| *k == e.kind))
+                .map(|e| e.id.0)
+                .collect::<Vec<u32>>())
+        })?,
+    )?;
+    set(
+        "near",
+        scope.create_function(move |_, (pos, radius, kind): (Value, f64, Option<String>)| {
+            let p = vec3(&pos, "game.near: pos")?;
+            if !(radius.is_finite() && radius >= 0.0) {
+                return Err(rt_err("game.near: radius must be 0 or more"));
+            }
+            let a = ac.borrow();
+            let mut v: Vec<(f64, u32)> = a
+                .sim
+                .entities
+                .values()
+                .filter(|e| kind.as_ref().is_none_or(|k| *k == e.kind))
+                .map(|e| (e.pos().distance(p), e.id.0))
+                .filter(|(d, _)| *d <= radius)
+                .collect();
+            v.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            Ok(v.into_iter().map(|x| x.1).collect::<Vec<u32>>())
+        })?,
+    )?;
+    set(
+        "spawn",
+        scope.create_function(move |lua, def: Table| {
+            let kind: String = def
+                .get::<Option<String>>("kind")?
+                .ok_or_else(|| rt_err("game.spawn: kind is required"))?;
+            if kind.is_empty() || kind.len() > 40 || !kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                return Err(rt_err("game.spawn: kind must be a word like \"coin\""));
+            }
+            if kind == voxel_sim::entity::kinds::PLAYER {
+                return Err(rt_err("game.spawn: players appear by joining, not by spawning"));
+            }
+            let pos = vec3(&def.get::<Value>("pos")?, "game.spawn: pos")?;
+            let size = match def.get::<Value>("size")? {
+                Value::Nil => None,
+                v => {
+                    let s = vec3(&v, "game.spawn: size")?;
+                    if s.min_element() <= 0.0 || s.max_element() > 1000.0 {
+                        return Err(rt_err("game.spawn: size must be between 0 and 1000 m"));
+                    }
+                    Some(s.to_array())
+                }
+            };
+            let size = if kind == voxel_sim::entity::kinds::TRIGGER && size.is_none() {
+                Some([2.0; 3])
+            } else {
+                size
+            };
+            let model: Option<String> = def.get("model")?;
+            let script: Option<String> = def.get("script")?;
+            let props: Value = def.get("props")?;
+            let props: BTreeMap<String, serde_json::Value> = match props {
+                Value::Nil => BTreeMap::new(),
+                v => lua
+                    .from_value(v)
+                    .map_err(|_| rt_err("game.spawn: props must be a table of names to values"))?,
+            };
+            let mut a = ac.borrow_mut();
+            if let Some(m) = &model
+                && a.session.prefab_info(m).is_err()
+            {
+                return Err(rt_err(format!("game.spawn: there is no prefab '{m}'")));
+            }
+            if a.sim.entities.len() >= MAX_ENTITIES {
+                return Err(rt_err(format!("game.spawn: the game already has {MAX_ENTITIES} entities")));
+            }
+            let id = a.sim.spawn(Entity {
+                id: EntityId(0),
+                kind,
+                name: def.get::<Option<String>>("name")?.unwrap_or_default(),
+                pos: pos.to_array(),
+                yaw: def.get::<Option<f64>>("yaw")?.unwrap_or(0.0),
+                pitch: 0.0,
+                model,
+                size,
+                character: None,
+                player: None,
+                script,
+                props,
+            });
+            Ok(id.0)
+        })?,
+    )?;
+    set(
+        "remove",
+        scope.create_function(move |_, id: u32| {
+            let mut a = ac.borrow_mut();
+            match a.sim.entities.get(&EntityId(id)) {
+                None => Ok(false),
+                Some(e) if e.player.is_some() => Err(rt_err("game.remove: players cannot be removed")),
+                Some(_) => Ok(a.sim.remove(EntityId(id)).is_some()),
+            }
+        })?,
+    )?;
+    set(
+        "move",
+        scope.create_function(move |_, (id, pos, yaw): (u32, Value, Option<f64>)| {
+            let p = vec3(&pos, "game.move: pos")?;
+            let mut a = ac.borrow_mut();
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.move: there is no entity {id}")))?;
+            e.pos = p.to_array();
+            if let Some(y) = yaw.filter(|y| y.is_finite()) {
+                e.yaw = y;
+            }
+            if let Some(c) = e.character.as_mut() {
+                c.pos = p.to_array();
+                c.vel = [0.0; 3];
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "prop",
+        scope.create_function(move |lua, (id, key): (u32, String)| {
+            let a = ac.borrow();
+            match a.sim.entities.get(&EntityId(id)).and_then(|e| e.props.get(&key)) {
+                Some(v) => lua.to_value(v),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    set(
+        "set_prop",
+        scope.create_function(move |lua, (id, key, value): (u32, String, Value)| {
+            if key.is_empty() || key.len() > 64 {
+                return Err(rt_err("game.set_prop: keys are 1 to 64 characters"));
+            }
+            let v: serde_json::Value = match value {
+                Value::Nil => serde_json::Value::Null,
+                v => lua.from_value(v).map_err(|e| rt_err(format!("game.set_prop: {e}")))?,
+            };
+            if serde_json::to_string(&v).map(|s| s.len()).unwrap_or(usize::MAX) > 16 * 1024 {
+                return Err(rt_err("game.set_prop: values are at most 16 KB"));
+            }
+            let mut a = ac.borrow_mut();
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.set_prop: there is no entity {id}")))?;
+            if v.is_null() {
+                e.props.remove(&key);
+            } else {
+                e.props.insert(key, v);
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "voxel",
+        scope.create_function(move |_, pos: Value| {
+            let p = vec3(&pos, "game.voxel: pos")?;
+            let a = ac.borrow();
+            let s = a
+                .session
+                .voxel_get(&[p.to_array()])
+                .map_err(|e| rt_err(format!("game.voxel: {}", e.message)))?;
+            Ok(s.into_iter().next().filter(|s| s.solid).map(|s| s.material_name))
+        })?,
+    )?;
+    set(
+        "ground",
+        scope.create_function(move |_, (x, z): (f64, f64)| {
+            let a = ac.borrow();
+            let s = a
+                .session
+                .ground_height(&[[x, z]], &Cancel::new(None))
+                .map_err(|e| rt_err(format!("game.ground: {}", e.message)))?;
+            Ok(s.first().and_then(|s| s.height))
+        })?,
+    )?;
+    set(
+        "raycast",
+        scope.create_function(move |lua, (from, dir, max): (Value, Value, Option<f64>)| {
+            let o = vec3(&from, "game.raycast: from")?;
+            let d = vec3(&dir, "game.raycast: dir")?;
+            let a = ac.borrow();
+            let hit = a
+                .session
+                .raycast(o.to_array(), d.to_array(), max.unwrap_or(100.0), &Cancel::new(None))
+                .map_err(|e| rt_err(format!("game.raycast: {}", e.message)))?;
+            match hit {
+                None => Ok(Value::Nil),
+                Some(h) => {
+                    let t = lua.create_table()?;
+                    t.raw_set("point", pos_table(lua, h.point)?)?;
+                    t.raw_set("normal", pos_table(lua, h.normal)?)?;
+                    t.raw_set("distance", h.distance)?;
+                    t.raw_set("material", h.material_name)?;
+                    Ok(Value::Table(t))
+                }
+            }
+        })?,
+    )?;
+    let edit = move |what: &str, op: EditOp| -> mlua::Result<()> {
+        {
+            let mut rt = rt.borrow_mut();
+            if rt.edits >= MAX_EDITS_PER_TICK {
+                return Err(rt_err(format!("game.{what}: at most {MAX_EDITS_PER_TICK} voxel edits per tick")));
+            }
+            rt.edits += 1;
+        }
+        let label = format!("script {}", rt.borrow().current);
+        ac.borrow_mut()
+            .session
+            .edit(AUTHOR, &[op], Some(&label))
+            .map(|_| ())
+            .map_err(|e| rt_err(format!("game.{what}: {}", e.message)))
+    };
+    let radius = |what: &str, r: f64| -> mlua::Result<f64> {
+        if !(r.is_finite() && (0.05..=8.0).contains(&r)) {
+            return Err(rt_err(format!("game.{what}: radius must be 0.05 to 8 m")));
+        }
+        Ok(r)
+    };
+    set(
+        "dig",
+        scope.create_function(move |_, (pos, r): (Value, f64)| {
+            let center = vec3(&pos, "game.dig: pos")?.to_array();
+            let radius = radius("dig", r)?;
+            edit(
+                "dig",
+                EditOp::Carve {
+                    shape: ShapeSpec::Sphere { center, radius },
+                },
+            )
+        })?,
+    )?;
+    set(
+        "fill",
+        scope.create_function(move |_, (pos, r, m): (Value, f64, Value)| {
+            let center = vec3(&pos, "game.fill: pos")?.to_array();
+            let radius = radius("fill", r)?;
+            edit(
+                "fill",
+                EditOp::Fill {
+                    shape: ShapeSpec::Sphere { center, radius },
+                    material: material(&m)?,
+                },
+            )
+        })?,
+    )?;
+    set(
+        "box",
+        scope.create_function(move |_, (lo, hi, m): (Value, Value, Value)| {
+            let min = vec3(&lo, "game.box: min")?;
+            let max = vec3(&hi, "game.box: max")?;
+            if (max - min).abs().max_element() > 64.0 {
+                return Err(rt_err("game.box: boxes are at most 64 m on a side"));
+            }
+            let shape = ShapeSpec::Box {
+                min: min.to_array(),
+                max: max.to_array(),
+            };
+            match m {
+                Value::Nil => edit("box", EditOp::Carve { shape }),
+                m => edit(
+                    "box",
+                    EditOp::Fill {
+                        shape,
+                        material: material(&m)?,
+                    },
+                ),
+            }
+        })?,
+    )?;
+    set(
+        "require",
+        scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,
+    )?;
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn _assert_send() {
+    fn is_send<T: Send>() {}
+    is_send::<ScriptRules>();
+}
