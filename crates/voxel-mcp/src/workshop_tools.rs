@@ -19,7 +19,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "The open model workshop: its prefab, build box, detail and real size.",
+        description = "The open model workshop (world_list marks workshop worlds with workshop: true): its prefab, build box, detail and real size.",
         annotations(read_only_hint = true)
     )]
     async fn workshop_info(&self, ct: CancellationToken) -> Result<Json<WorkshopInfo>, ToolError> {
@@ -34,7 +34,7 @@ impl VoxelServer {
         ct: CancellationToken,
         Parameters(a): Parameters<WorkshopMirror>,
     ) -> Result<Json<EditResult>, ToolError> {
-        self.run(ct, DEFAULT_TIMEOUT, move |s, _, author| s.workshop_mirror(author, &a))
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, author| s.workshop_mirror(author, &a, c))
             .await
     }
 
@@ -42,6 +42,6 @@ impl VoxelServer {
         description = "Save everything solid in the workshop box as its prefab (trimmed to the solid voxels), replacing the old version; places that already stamped it keep the old voxels. Fine models (detail 2 or 4) also get a copy shrunk to world voxels for stamping. save_as saves a copy under another name."
     )]
     async fn workshop_save(&self, ct: CancellationToken, Parameters(a): Parameters<WorkshopSave>) -> Result<Json<PrefabInfo>, ToolError> {
-        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.workshop_save(&a)).await
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| s.workshop_save(&a, c)).await
     }
 }

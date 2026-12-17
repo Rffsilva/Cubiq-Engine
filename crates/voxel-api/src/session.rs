@@ -183,6 +183,8 @@ pub struct WorldSummary {
     pub description: String,
     pub is_default: bool,
     pub is_open: bool,
+    /// A model workshop (see workshop_open), not a level.
+    pub workshop: bool,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -607,7 +609,9 @@ impl Session {
         let mut out = Vec::new();
         for w in p.list_worlds()? {
             let cfg = p.read_world(&w)?;
+            let workshop = p.world_dir(&w).join(workshop::WORKSHOP_FILE).exists();
             out.push(WorldSummary {
+                workshop,
                 is_default: default.as_deref() == Some(&w),
                 is_open: open.as_deref() == Some(&w),
                 name: w,

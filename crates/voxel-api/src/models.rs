@@ -232,7 +232,6 @@ pub struct Prefab {
 
 /// A prefab's finer voxels: `detail` model voxels per world voxel edge.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct FineModel {
     pub model: String,
     pub size: [i32; 3],

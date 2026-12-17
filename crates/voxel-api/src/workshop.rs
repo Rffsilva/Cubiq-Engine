@@ -19,7 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
-use super::{EditResult, Session};
+use super::{Cancel, EditResult, Session};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
 use crate::models::{self, FineModel};
@@ -395,11 +395,12 @@ impl Session {
         }
     }
 
-    fn workshop_voxels(&self, lo: IVec3, size: IVec3) -> ApiResult<VoxelModel> {
+    fn workshop_voxels(&self, lo: IVec3, size: IVec3, cancel: &Cancel) -> ApiResult<VoxelModel> {
         let (_, source, _) = self.world_source()?;
         let mut s = Sampler::new(source, 0);
         let mut voxels = Vec::with_capacity((size.x * size.y * size.z) as usize);
         for z in 0..size.z {
+            cancel.check()?;
             for y in 0..size.y {
                 for x in 0..size.x {
                     voxels.push(s.voxel(lo + IVec3::new(x, y, z)));
@@ -411,7 +412,7 @@ impl Session {
 
     /// Save what is in the workshop box as the prefab (replacing it).
     /// Places that already stamped the old version keep it.
-    pub fn workshop_save(&mut self, req: &WorkshopSave) -> ApiResult<PrefabInfo> {
+    pub fn workshop_save(&mut self, req: &WorkshopSave, cancel: &Cancel) -> ApiResult<PrefabInfo> {
         self.writable_check()?;
         let ws = self.need_workshop()?;
         let name = req.save_as.clone().unwrap_or_else(|| ws.prefab.clone());
@@ -425,7 +426,7 @@ impl Session {
             .clone()
             .or_else(|| old.as_ref().map(|p| p.description.clone()))
             .unwrap_or_default();
-        let full = self.workshop_voxels(ws.lo(), IVec3::from_array(ws.size))?;
+        let full = self.workshop_voxels(ws.lo(), IVec3::from_array(ws.size), cancel)?;
         let Some((l, h)) = models::solid_bounds(&full) else {
             return Err(ApiError::precondition("the workshop box is empty").with_hint("build something inside the box first"));
         };
@@ -434,6 +435,7 @@ impl Session {
         if ws.detail == 1 {
             return self.save_prefab(&name, fine, &description, source, true);
         }
+        cancel.check()?;
         let small = downsample(&fine, ws.detail as i32);
         let fs = fine.size();
         let (hash, _) = self.models.put(fine)?;
@@ -450,7 +452,7 @@ impl Session {
 
     /// Copy one half of the box onto the other half, mirrored, as one
     /// undoable edit. Build one side, then mirror for a symmetric model.
-    pub fn workshop_mirror(&mut self, author: &str, req: &WorkshopMirror) -> ApiResult<EditResult> {
+    pub fn workshop_mirror(&mut self, author: &str, req: &WorkshopMirror, cancel: &Cancel) -> ApiResult<EditResult> {
         let ws = self.need_workshop()?;
         let i = req.axis.index();
         let (lo, size) = (ws.lo(), IVec3::from_array(ws.size));
@@ -463,7 +465,7 @@ impl Session {
             MirrorFrom::Low => ((n + 1) / 2, n),
             MirrorFrom::High => (0, n / 2),
         };
-        let full = self.workshop_voxels(lo, size)?;
+        let full = self.workshop_voxels(lo, size, cancel)?;
         let mut dsize = size;
         dsize[i] = d1 - d0;
         let mut voxels = Vec::with_capacity((dsize.x * dsize.y * dsize.z) as usize);

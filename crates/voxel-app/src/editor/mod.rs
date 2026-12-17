@@ -800,12 +800,12 @@ impl EditorApp {
                 Action::WorkshopSave => {
                     self.st.library.dirty = true;
                     self.handle
-                        .call(|s| s.workshop_save(&Default::default()))
+                        .call(|s| s.workshop_save(&Default::default(), &Cancel::default()))
                         .map(|p| prefab_line("saved model", &p))
                 }
                 Action::WorkshopMirror(m) => self
                     .handle
-                    .call(move |s| s.workshop_mirror(&author, &m))
+                    .call(move |s| s.workshop_mirror(&author, &m, &Cancel::default()))
                     .map(|r| format!("edit #{}: mirrored half", r.seq)),
                 Action::SetCamera(p) => {
                     if let Some(g) = &mut self.gfx {

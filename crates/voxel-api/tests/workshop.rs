@@ -26,6 +26,7 @@ fn build_mirror_save_fine_model() {
     let mut s = session(d.path());
     s.project_create("g", None, "").unwrap();
     s.world_create("level", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    let c = voxel_api::Cancel::new(None);
 
     let open = WorkshopOpen {
         prefab: "chair".into(),
@@ -53,7 +54,7 @@ fn build_mirror_save_fine_model() {
         axis: MirrorAxis::X,
         from: MirrorFrom::Low,
     };
-    s.workshop_mirror("t", &mirror).unwrap();
+    s.workshop_mirror("t", &mirror, &c).unwrap();
     assert_eq!(mat(&s, [0.3, 0.1, 0.0]), "rock");
     // The floor under the box is untouched.
     assert_eq!(mat(&s, [0.3, -0.1, 0.0]), "concrete");
@@ -62,7 +63,7 @@ fn build_mirror_save_fine_model() {
     assert_eq!(mat(&s, [0.3, 0.1, 0.0]), "air");
     s.redo("t").unwrap();
 
-    let p = s.workshop_save(&WorkshopSave::default()).unwrap();
+    let p = s.workshop_save(&WorkshopSave::default(), &c).unwrap();
     assert_eq!(p.detail, 2);
     // 16 x 4 x 16 fine voxels shrink to 8 x 2 x 8 world voxels.
     assert_eq!(p.size, [8, 2, 8]);
@@ -73,12 +74,15 @@ fn build_mirror_save_fine_model() {
     // Reopening finds the same workshop.
     let again = s.workshop_open("t", &open).unwrap();
     assert!(!again.created);
+    let worlds = s.world_list().unwrap();
+    assert!(worlds.iter().any(|w| w.name == "model-chair" && w.workshop));
+    assert!(worlds.iter().any(|w| w.name == "level" && !w.workshop));
     assert_eq!(again.detail, 2);
 
     // The prefab stamps into a level at world size.
     s.world_open("level").unwrap();
     assert_eq!(
-        s.workshop_save(&WorkshopSave::default()).unwrap_err().code,
+        s.workshop_save(&WorkshopSave::default(), &c).unwrap_err().code,
         ErrorCode::FailedPrecondition
     );
     s.edit("t", &ops(json!([{"op": "stamp", "prefab": "chair", "at": [5, 0, 5]}])), None)
@@ -123,15 +127,18 @@ fn existing_prefab_opens_with_room_to_spare() {
         None,
     )
     .unwrap();
-    let p = s.workshop_save(&WorkshopSave::default()).unwrap();
+    let p = s.workshop_save(&WorkshopSave::default(), &c).unwrap();
     assert_eq!(p.description, "a bar");
     assert_eq!(p.size, [12, 8, 8]);
     // A copy under another name.
     let copy = s
-        .workshop_save(&WorkshopSave {
-            save_as: Some("bar-short".into()),
-            description: Some("shorter".into()),
-        })
+        .workshop_save(
+            &WorkshopSave {
+                save_as: Some("bar-short".into()),
+                description: Some("shorter".into()),
+            },
+            &c,
+        )
         .unwrap();
     assert_eq!(copy.name, "bar-short");
     assert_eq!(
