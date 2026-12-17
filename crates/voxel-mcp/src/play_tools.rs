@@ -329,7 +329,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Check expectations on the running game: an event happened (by a tick), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts. Returns pass/fail with what was found.",
+        description = "Check expectations on the running game: an event happened (by a tick), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts, a prop a script set, a clip a script is playing. Returns pass/fail with what was found.",
         annotations(read_only_hint = true)
     )]
     async fn play_expect(&self, ct: CancellationToken, Parameters(a): Parameters<ExpectArgs>) -> Result<Json<ExpectReport>, ToolError> {

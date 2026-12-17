@@ -153,6 +153,23 @@ pub enum Expect {
     },
     /// Entities of this kind exist in the running game: exactly `count`.
     EntityCount { kind: String, count: usize },
+    /// An entity (by name) or a bot has this prop value, set by scripts.
+    Prop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        prop: String,
+        equals: serde_json::Value,
+    },
+    /// A script is playing this clip on an entity (by name) or a bot.
+    Playing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        clip: String,
+    },
 }
 
 // ----------------------------------------------------------------- outputs
@@ -229,6 +246,13 @@ pub struct EntityLine {
     /// The bot controlling it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
+    /// Animation rig.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// Clip a script is playing (characters otherwise pick idle, walk,
+    /// run, jump or fall from how they move).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub props: BTreeMap<String, serde_json::Value>,
 }
@@ -694,6 +718,8 @@ impl PlaySession {
                     size: e.size,
                     model: e.model.clone(),
                     bot: bot_of.get(&e.id.0).cloned(),
+                    rig: e.rig.clone(),
+                    clip: e.anim.as_ref().map(|a| a.clip.clone()),
                     props: e.props.clone(),
                 })
                 .collect(),
@@ -738,6 +764,19 @@ impl PlaySession {
             SimEvent::FellOut { entity } => ("fell_out", None, *entity),
         };
         kind == event && trigger.is_none_or(|t| tname == Some(t)) && bot.is_none_or(|b| ent.0 == b)
+    }
+
+    /// An entity by name, or a bot's character.
+    fn find_entity(&self, name: Option<&str>, bot: Option<&str>, f: &str) -> ApiResult<&voxel_sim::Entity> {
+        let found = match (name, bot) {
+            (Some(n), None) => self.core.sim.entities.values().find(|e| e.name == n),
+            (None, Some(b)) => {
+                let id = self.bots[self.bot_index(b, &format!("{f}.bot"))?].client.entity;
+                self.core.sim.entities.get(&voxel_sim::EntityId(id))
+            }
+            _ => return Err(ApiError::invalid(f.to_string(), "give entity (a name) or bot, not both")),
+        };
+        found.ok_or_else(|| ApiError::invalid(format!("{f}.entity"), format!("no entity named '{}'", name.unwrap_or_default())))
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
@@ -837,6 +876,24 @@ impl PlaySession {
                     ),
                     None => (true, "no bots".into()),
                 }
+            }
+            Expect::Prop {
+                entity,
+                bot: who,
+                prop,
+                equals,
+            } => {
+                let e = self.find_entity(entity.as_deref(), who.as_deref(), f)?;
+                let got = e.props.get(prop).cloned().unwrap_or(serde_json::Value::Null);
+                (&got == equals, format!("{prop} = {got}"))
+            }
+            Expect::Playing { entity, bot: who, clip } => {
+                let e = self.find_entity(entity.as_deref(), who.as_deref(), f)?;
+                let got = e.anim.as_ref().map(|a| a.clip.clone());
+                (
+                    got.as_deref() == Some(clip.as_str()),
+                    format!("clip {}", got.unwrap_or_else(|| "(automatic)".into())),
+                )
             }
             Expect::EntityCount { kind, count } => {
                 let n = self.core.sim.entities.values().filter(|e| &e.kind == kind).count();
