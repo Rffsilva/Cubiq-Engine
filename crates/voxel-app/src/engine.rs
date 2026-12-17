@@ -225,6 +225,7 @@ impl Engine {
             toggles: self.toggles,
             levels,
             reset_history: reset,
+            changed: None,
         }
     }
 

@@ -26,6 +26,9 @@ pub struct Toggles {
     pub crossfade: bool,
     pub cone_lod: bool,
     pub jitter: bool,
+    /// Start primary rays from last frame's depth where that is provably
+    /// safe (FLAG_REUSE).
+    pub reuse: bool,
 }
 
 impl Default for Toggles {
@@ -38,6 +41,7 @@ impl Default for Toggles {
             crossfade: true,
             cone_lod: true,
             jitter: true,
+            reuse: true,
         }
     }
 }
@@ -52,6 +56,7 @@ impl Toggles {
             (self.shadows, FLAG_SHADOWS),
             (self.temporal, FLAG_TEMPORAL),
             (self.ao, FLAG_AO),
+            (self.reuse, FLAG_REUSE),
         ] {
             if on {
                 f |= bit;
@@ -81,6 +86,11 @@ pub struct FrameInput {
     pub levels: Vec<LevelGpu>,
     /// Drop temporal history (teleports, scene changes).
     pub reset_history: bool,
+    /// World-space boxes whose contents changed since the last frame
+    /// (streaming uploads and evictions, edits), as (min, max) in metres
+    /// relative to the camera. Rays through them may not reuse last
+    /// frame's depth. None = too many to list: no reuse this frame.
+    pub changed: Option<Vec<[Vec3; 2]>>,
 }
 
 /// Result of a centre-pixel pick (world editing).
