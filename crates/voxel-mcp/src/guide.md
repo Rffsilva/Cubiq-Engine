@@ -262,8 +262,11 @@ after every larger change.
   `jump`, `run`, a one-time `action` (dig/build) or `chat`. End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
-  show what happened, including sounds bots heard and effects they saw; `play_expect` checks
-  it (events, positions, HUD, messages, props, clips, sounds, effects, errors).
+  show what happened, including sounds bots heard, effects they saw and
+  where script characters are walking; `play_expect` checks it (events,
+  positions, HUD, messages, props, clips, sounds, effects, errors).
+  `near`, `far` and event checks take a bot or a named entity, so
+  `{"expect": "event", "event": "arrived", "bot": "guard"}` tests AI.
 - Same inputs give the same result, so save scripts as play tests with
   `play_test_save` and rerun them all with `play_test_run` after every
   change to a level or its scripts.

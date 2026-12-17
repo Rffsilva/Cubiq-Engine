@@ -475,3 +475,55 @@ async fn playtest_with_bots() {
     );
     c.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn npc_walks_round_a_wall() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "lvl", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(&c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, -10]})).await;
+    // A wall between the guard and its goal, with a way round at x > 4.
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [-6, 0, 4], "max": [4, 3, 5]}, "material": "rock"}]}),
+    )
+    .await;
+    ok(
+        &c,
+        "script_write",
+        json!({"name": "main", "source": "local started = false\ngame.on(\"tick\", function()\n  if started then return end\n  started = true\n  local g = game.spawn{kind = \"guard\", name = \"guard\", pos = {x = 0, y = 0, z = 0}, rig = \"player\"}\n  game.walk_to(g, {x = 0, y = 0, z = 9})\nend)\n"}),
+    )
+    .await;
+    ok(&c, "play_start", json!({"bots": ["ana"]})).await;
+    ok(&c, "play_step", json!({"ticks": 15})).await;
+    let s = ok(&c, "play_state", json!({})).await;
+    let guard = s["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "guard")
+        .unwrap_or_else(|| panic!("guard spawned: {s}"))
+        .clone();
+    assert_eq!(guard["walking"]["arrived"], false, "{guard}");
+    assert_eq!(guard["walking"]["goal"][2].as_f64().unwrap().round(), 9.0, "{guard}");
+    ok(&c, "play_step", json!({"ticks": 600})).await;
+    let x = ok(
+        &c,
+        "play_expect",
+        json!({"expect": [
+            {"expect": "event", "event": "arrived", "bot": "guard"},
+            {"expect": "no_event", "event": "stuck"},
+            {"expect": "near", "bot": "guard", "at": [0, 0, 9], "within": 1},
+            {"expect": "no_errors"}
+        ]}),
+    )
+    .await;
+    assert_eq!(x["passed"], true, "{x}");
+}

@@ -113,7 +113,7 @@ pub enum Expect {
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger: Option<String>,
-        /// Which bot, if it matters.
+        /// Which bot (or named entity), if it matters.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
         /// It must have happened by this tick.
@@ -128,9 +128,11 @@ pub enum Expect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
     },
-    /// The bot's feet are within `within` metres of `at`.
+    /// The feet of a bot (or of a named entity, such as a script's
+    /// character) are within `within` metres of `at`.
     Near { bot: String, at: [f64; 3], within: f64 },
-    /// The bot's feet are further than `beyond` metres from `at`.
+    /// The feet of a bot (or named entity) are further than `beyond`
+    /// metres from `at`.
     Far { bot: String, at: [f64; 3], beyond: f64 },
     /// The bot stands on the ground (not falling or jumping).
     OnGround { bot: String },
@@ -303,8 +305,23 @@ pub struct EntityLine {
     /// run, jump or fall from how they move).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<String>,
+    /// Where a script sent it walking (game.walk_to / game.follow).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub walking: Option<WalkLine>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub props: BTreeMap<String, serde_json::Value>,
+}
+
+/// A walking character's goal.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct WalkLine {
+    pub goal: [f64; 3],
+    /// Entity id it follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub following: Option<u32>,
+    pub arrived: bool,
+    /// Path points left.
+    pub points_left: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -831,6 +848,12 @@ impl PlaySession {
                     bot: bot_of.get(&e.id.0).cloned(),
                     rig: e.rig.clone(),
                     clip: e.anim.as_ref().map(|a| a.clip.clone()),
+                    walking: e.walk.as_ref().map(|w| WalkLine {
+                        goal: w.goal.to_array(),
+                        following: w.follow.map(|(id, _)| id.0),
+                        arrived: w.arrived,
+                        points_left: w.path.len().saturating_sub(w.next),
+                    }),
                     props: e.props.clone(),
                 })
                 .collect(),
@@ -910,6 +933,16 @@ impl PlaySession {
             self.bot_index(name, &format!("{f}.bot"))?;
             Ok(states.iter().find(|b| b.name == name).cloned().expect("bot exists"))
         };
+        // A bot, or else a named entity (a script's character): (id, feet).
+        let who_pos = |name: &str| -> ApiResult<(u32, DVec3)> {
+            if let Some(b) = states.iter().find(|b| b.name == name) {
+                return Ok((b.entity, DVec3::from_array(b.pos)));
+            }
+            match self.core.sim.entities.values().find(|e| e.name == name) {
+                Some(e) => Ok((e.id.0, DVec3::from_array(e.pos))),
+                None => bot(name).map(|b| (b.entity, DVec3::from_array(b.pos))),
+            }
+        };
         Ok(match x {
             Expect::Event { event, .. } | Expect::NoEvent { event, .. } if !EVENTS.contains(&event.as_str()) => {
                 return Err(ApiError::invalid(format!("{f}.event"), format!("unknown event '{event}'")).with_hint(EVENTS.join(", ")));
@@ -921,7 +954,7 @@ impl PlaySession {
                 by_tick,
             } => {
                 let ent = match who {
-                    Some(n) => Some(bot(n)?.entity),
+                    Some(n) => Some(who_pos(n)?.0),
                     None => None,
                 };
                 let ev = self.events.lock().unwrap();
@@ -934,7 +967,7 @@ impl PlaySession {
             }
             Expect::NoEvent { event, trigger, bot: who } => {
                 let ent = match who {
-                    Some(n) => Some(bot(n)?.entity),
+                    Some(n) => Some(who_pos(n)?.0),
                     None => None,
                 };
                 let ev = self.events.lock().unwrap();
@@ -944,11 +977,11 @@ impl PlaySession {
                 }
             }
             Expect::Near { bot: n, at, within } => {
-                let d = DVec3::from_array(bot(n)?.pos).distance(DVec3::from_array(*at));
+                let d = who_pos(n)?.1.distance(DVec3::from_array(*at));
                 (d <= *within, format!("{n} is {d:.2} m away"))
             }
             Expect::Far { bot: n, at, beyond } => {
-                let d = DVec3::from_array(bot(n)?.pos).distance(DVec3::from_array(*at));
+                let d = who_pos(n)?.1.distance(DVec3::from_array(*at));
                 (d > *beyond, format!("{n} is {d:.2} m away"))
             }
             Expect::OnGround { bot: n } => {
