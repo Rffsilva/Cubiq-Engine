@@ -228,6 +228,32 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   value)` sets values (nil removes), and `game.on("ui_click", function(p,
   button, screen) ... end)` hears button clicks.
 
+## Dialogue and player data
+
+- A dialogue is a conversation: nodes (what someone says) joined by
+  choices (what the player answers), saved with `dialogue_save`. Its
+  description has a full example. Each choice has a `goto` (a node id or
+  "end"), and optionally `if` (offered only while a saved value is set or
+  an item is held; "!key" for the opposite) and `set` (values saved to
+  the player when picked).
+- Run `dialogue_check` after every change: it lists every problem
+  (gotos that point nowhere, unreachable nodes, empty text) and writes
+  every path out as a text tree. Read the tree as the player would.
+- A script starts it: `game.talk(player, name)`, usually from a trigger's
+  `enter`. The player's character stands still while they talk. The
+  `"choice"` and `"talk_end"` events tell scripts what was picked.
+- Player data is what the game remembers about each player: values
+  (`game.data` / `game.set_data`) and items (`game.give`, `game.take`,
+  `game.count`, `game.items`). It is saved by player name and is back
+  the next time they join, so use it for progress, quests and inventory.
+  Dialogue text shows it with `{key}`.
+- Test it with bots: `play_start`, walk a bot into the trigger, then
+  `play_state` shows the bot's `dialogue` (text and answers) and `items`;
+  `play_step` with `{"bot": "ana", "choose": 1}` picks an answer.
+  `play_expect` knows the events "dialogue_choice" and "dialogue_end"
+  (`trigger` is the dialogue's name). Each `play_start` begins with empty
+  player data.
+
 ## Seeing what you built
 
 - `render_view`: a picture from any camera ({position, look_at} is
@@ -287,7 +313,8 @@ after every larger change.
   players (real clients, in memory). Nothing moves until `play_step`.
 - `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
   or `toward` a point (straight line; walls are not avoided), plus
-  `jump`, `run`, a one-time `action` (dig/build) or `chat`. End early
+  `jump`, `run`, a one-time `action` (dig/build), `chat` or `choose`
+  (an answer in a conversation). End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
   show what happened; `play_expect` checks it.

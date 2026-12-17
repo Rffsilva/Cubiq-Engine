@@ -293,7 +293,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build) and `chat`. `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins), messages and log lines. Same inputs, same result. Example: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}."
+        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it). `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins), messages and log lines. Same inputs, same result. Example: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}."
     )]
     async fn play_step(&self, ct: CancellationToken, Parameters(a): Parameters<StepSpec>) -> Result<Json<StepReport>, ToolError> {
         self.with_play(ct, move |p, c| p.step(&a, c)).await.map(Json).map_err(ToolError)

@@ -46,6 +46,12 @@ pub struct PlayUi {
     )>,
     /// A button of the game screen was clicked (its id).
     pub ui_click: Option<String>,
+    /// The conversation the player is in.
+    pub dialogue: Option<voxel_net::proto::DialogueView>,
+    /// An answer of the conversation was picked (from 0).
+    pub dialogue_choose: Option<u32>,
+    /// The items the player holds.
+    pub items: std::collections::BTreeMap<String, u32>,
     pub messages: Vec<String>,
     pub stats: String,
     pub ready: bool,
@@ -77,6 +83,11 @@ pub fn problem_line(p: &voxel_script::Problem) -> String {
 
 fn play_dir(project_root: &Path, name: &str) -> PathBuf {
     project_root.join(".voxel").join("play").join(name)
+}
+
+/// Where games played from the editor keep their players' saved data.
+pub fn saves_dir(project_root: &Path) -> PathBuf {
+    play_dir(project_root, "server").join("saves")
 }
 
 impl Play {
@@ -143,6 +154,9 @@ impl Play {
         if let Some(id) = ui.ui_click.take() {
             c.core.ui_click(&id);
         }
+        if let Some(i) = ui.dialogue_choose.take() {
+            c.core.dialogue_choose(i);
+        }
         if let Some(hit) = ui.build.take() {
             let n = DVec3::from_array(hit.normal);
             let at = DVec3::from_array(hit.voxel_center) + n * 0.3;
@@ -203,6 +217,8 @@ impl Play {
         }
         ui.stats = stats;
         ui.hud = c.core.hud.clone();
+        ui.dialogue = c.core.dialogue.clone();
+        ui.items = c.core.items.clone();
         ui.messages = c
             .core
             .messages

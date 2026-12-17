@@ -482,6 +482,21 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, element.as_str(), screen.as_str()));
                     }
                 }
+                SimEvent::DialogueChoice {
+                    entity,
+                    dialogue,
+                    node,
+                    choice,
+                } => {
+                    for (s, f) in self.handlers("choice") {
+                        self.call(ac, &s, &f, (entity.0, dialogue.as_str(), node.as_str(), *choice));
+                    }
+                }
+                SimEvent::DialogueEnd { entity, dialogue } => {
+                    for (s, f) in self.handlers("talk_end") {
+                        self.call(ac, &s, &f, (entity.0, dialogue.as_str()));
+                    }
+                }
                 SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => {
                     let event = if matches!(ev, SimEvent::Arrived { .. }) {
                         "arrive"
@@ -773,6 +788,87 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             ac.borrow_mut()
                 .ui_set(player.map(EntityId), &key, v)
                 .map_err(|e| rt_err(format!("game.ui_set: {e}")))
+        })?,
+    )?;
+    set(
+        "talk",
+        scope.create_function(move |_, (player, name, start): (u32, String, Option<String>)| {
+            ac.borrow_mut()
+                .talk(EntityId(player), &name, start.as_deref())
+                .map_err(|e| rt_err(format!("game.talk: {e}")))
+        })?,
+    )?;
+    set(
+        "end_talk",
+        scope.create_function(move |_, player: u32| Ok(ac.borrow_mut().end_talk(EntityId(player))))?,
+    )?;
+    set(
+        "data",
+        scope.create_function(move |lua, (player, key): (u32, String)| {
+            let a = ac.borrow();
+            match a.player_data(EntityId(player)).and_then(|d| d.data.get(&key)) {
+                Some(v) => lua.to_value(v),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    set(
+        "set_data",
+        scope.create_function(move |_, (player, key, value): (u32, String, Value)| {
+            let v = match value {
+                Value::Nil => None,
+                Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
+                Value::Integer(n) => Some(serde_json::json!(n)),
+                Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
+                Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
+                _ => return Err(rt_err("game.set_data: values are numbers, text, true/false or nil")),
+            };
+            ac.borrow_mut()
+                .data_set(EntityId(player), &key, v)
+                .map_err(|e| rt_err(format!("game.set_data: {e}")))
+        })?,
+    )?;
+    let item_count = |f: &str, n: Option<f64>| -> mlua::Result<u32> {
+        match n {
+            None => Ok(1),
+            Some(n) if n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= 1e9 => Ok(n as u32),
+            Some(_) => Err(rt_err(format!("game.{f}: count must be a whole number from 0 to 1000000000"))),
+        }
+    };
+    set(
+        "give",
+        scope.create_function(move |_, (player, item, count): (u32, String, Option<f64>)| {
+            let n = item_count("give", count)?;
+            ac.borrow_mut()
+                .give(EntityId(player), &item, n)
+                .map_err(|e| rt_err(format!("game.give: {e}")))
+        })?,
+    )?;
+    set(
+        "take",
+        scope.create_function(move |_, (player, item, count): (u32, String, Option<f64>)| {
+            let n = item_count("take", count)?;
+            ac.borrow_mut()
+                .take(EntityId(player), &item, n)
+                .map_err(|e| rt_err(format!("game.take: {e}")))
+        })?,
+    )?;
+    set(
+        "count",
+        scope.create_function(move |_, (player, item): (u32, String)| {
+            Ok(ac.borrow().player_data(EntityId(player)).map_or(0, |d| d.count(&item)))
+        })?,
+    )?;
+    set(
+        "items",
+        scope.create_function(move |lua, player: u32| {
+            let t = lua.create_table()?;
+            if let Some(d) = ac.borrow().player_data(EntityId(player)) {
+                for (k, n) in &d.items {
+                    t.raw_set(k.as_str(), *n)?;
+                }
+            }
+            Ok(t)
         })?,
     )?;
     set(

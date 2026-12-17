@@ -111,6 +111,21 @@ pub enum SimEvent {
         screen: String,
         element: String,
     },
+    /// A player picked an answer in a conversation.
+    DialogueChoice {
+        entity: EntityId,
+        dialogue: String,
+        /// The node the answer belongs to.
+        node: String,
+        /// Which of the node's choices, counted from 1 as written in the
+        /// dialogue; 0: the "Continue" of a node without choices.
+        choice: u32,
+    },
+    /// A player's conversation ended.
+    DialogueEnd {
+        entity: EntityId,
+        dialogue: String,
+    },
 }
 
 /// Speed change (m/s) that counts as a body hitting something.

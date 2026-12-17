@@ -9,6 +9,7 @@
 
 mod animation;
 mod cutscenes;
+mod dialogue;
 mod effects;
 mod entities;
 mod figures;
@@ -292,6 +293,12 @@ pub enum Action {
     CutsceneAddKey,
     CutsceneSave(String, voxel_cutscene::Cutscene),
     CutsceneDelete(String),
+    DialoguesRefresh,
+    DialogueOpen(String),
+    DialogueSave(String, voxel_api::session::dialogue::Dialogue),
+    DialogueDelete(String),
+    /// Forget the saved player data of games played from the editor.
+    PlayForgetPlayers,
     ScreensRefresh,
     ScreenOpen(String),
     ScreenSave(String, voxel_ui::Layout),
@@ -359,6 +366,7 @@ pub struct EditorState {
     /// Bars and captions over the viewport while a cutscene plays.
     pub cutscene_view: Option<cutscenes::Overlay>,
     pub screens: screens::ScreensUi,
+    pub dialogue: dialogue::DialogueUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -493,6 +501,7 @@ impl EditorApp {
             cutscenes: Default::default(),
             cutscene_view: None,
             screens: Default::default(),
+            dialogue: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -832,6 +841,8 @@ impl EditorApp {
                     | Action::CutsceneDelete(_)
                     | Action::ScreenSave(..)
                     | Action::ScreenDelete(_)
+                    | Action::DialogueSave(..)
+                    | Action::DialogueDelete(_)
                     | Action::EffectDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
@@ -1163,6 +1174,51 @@ impl EditorApp {
                     self.st.cutscenes.open = None;
                     self.st.actions.push(Action::CutscenesRefresh);
                     r.map(|_| format!("deleted cutscene {name}"))
+                }
+                Action::DialoguesRefresh => match self.handle.call(|s| s.dialogue_list()) {
+                    Ok(l) => {
+                        self.st.dialogue.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::DialogueOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.dialogue_get(&n)) {
+                        Ok(d) => {
+                            self.st.dialogue.opened(name, &d);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::DialogueSave(name, d) => {
+                    let r = self.handle.call(move |s| s.dialogue_save(&name, &d));
+                    self.st.actions.push(Action::DialoguesRefresh);
+                    r.map(|i| format!("saved dialogue {} ({} nodes)", i.name, i.nodes))
+                }
+                Action::DialogueDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.dialogue_delete(&n));
+                    self.st.dialogue.open = None;
+                    self.st.dialogue.trial = None;
+                    self.st.actions.push(Action::DialoguesRefresh);
+                    r.map(|_| format!("deleted dialogue {name}"))
+                }
+                Action::PlayForgetPlayers => {
+                    if self.game.is_some() {
+                        Err(voxel_api::ApiError::precondition("stop the game first, then forget its saves"))
+                    } else {
+                        let saves = play::saves_dir(&PathBuf::from(&self.st.project.root));
+                        match std::fs::remove_dir_all(&saves) {
+                            Ok(()) => Ok("forgot the play-test saves: the next play starts fresh".to_string()),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("there were no play-test saves".to_string()),
+                            Err(e) => Err(voxel_api::ApiError::new(
+                                voxel_api::ErrorCode::Io,
+                                format!("{}: {e}", saves.display()),
+                            )),
+                        }
+                    }
                 }
                 Action::ScreensRefresh => match self.handle.call(|s| s.ui_list()) {
                     Ok(l) => {
@@ -1655,7 +1711,8 @@ impl EditorApp {
         let mut ui = self.st.play.take().unwrap_or_default();
         // Watching a cutscene: the character stands still.
         let watching = game.client.core.cutscene_time(game.now()).is_some();
-        if watching {
+        // Talking: the character stands still too.
+        if watching || game.client.core.dialogue.is_some() {
             ui.controls.dir_xz = [0.0, 0.0];
             ui.controls.jump = false;
             ui.controls.run = false;

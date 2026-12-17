@@ -32,6 +32,7 @@ pub enum BottomTab {
     Paths,
     Cutscenes,
     Screens,
+    Dialogue,
     Log,
 }
 
@@ -261,6 +262,16 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
             line,
             11.0,
             Color32::from_rgb(150, 220, 255),
+        );
+    }
+    if !p.items.is_empty() {
+        let items: Vec<String> = p.items.iter().take(12).map(|(k, n)| format!("{k} {n}")).collect();
+        shadowed(
+            rect.right_top() + egui::vec2(-10.0, 8.0),
+            egui::Align2::RIGHT_TOP,
+            &format!("Items: {}", items.join(", ")),
+            13.0,
+            white,
         );
     }
     if let Some(h) = &p.hud {
@@ -597,6 +608,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Paths, "AI paths");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Cutscenes, "Cutscenes");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Screens, "Screens");
+        ui.selectable_value(&mut st.bottom_tab, BottomTab::Dialogue, "Dialogue");
         let errors = st.log.iter().filter(|l| l.error).count();
         let log_label = if errors > 0 {
             format!("Log ({errors} errors)")
@@ -618,6 +630,7 @@ fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
             BottomTab::Paths => super::paths::ui(ui, st),
             BottomTab::Cutscenes => super::cutscenes::ui(ui, st),
             BottomTab::Screens => super::screens::ui(ui, st),
+            BottomTab::Dialogue => super::dialogue::ui(ui, st),
             BottomTab::Log => {
                 for l in st.log.iter().rev() {
                     let text = format!("{:8.1}s  {}", l.at, l.text);
@@ -761,7 +774,16 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if let Some((l, v)) = &p.screen {
             super::screens::draw(ui, rect, l, v, None, hover);
         }
-        if resp.clicked_by(egui::PointerButton::Primary)
+        // A conversation takes the clicks (and keys 1 to 9) while it is open.
+        let talking = p.dialogue.is_some();
+        if let Some(d) = &p.dialogue {
+            let clicked = resp.clicked_by(egui::PointerButton::Primary);
+            if let Some(i) = super::dialogue::play_box(ui, rect, d, hover, clicked) {
+                p.dialogue_choose = Some(i);
+            }
+        }
+        if talking {
+        } else if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(id) = button
         {
             p.ui_click = Some(id);

@@ -171,6 +171,65 @@ Scripts show a screen with `game.ui(player, "hud")`, change values with
 game and clicking its buttons works. Agents use `screen_save` and
 `screen_preview`.
 
+## Dialogue: conversations and saved player data
+
+The *Dialogue* bottom tab makes conversations: someone says something,
+the player picks an answer, and the answer leads somewhere. *New* starts
+with a short example. The text is the file itself
+(`assets/dialogue/<name>.toml`):
+
+```toml
+start = "halt"
+
+[[nodes]]
+id = "halt"
+speaker = "Guard"
+text = "Halt, {name}! The gate is closed."
+
+[[nodes.choices]]
+text = "I have a pass."
+goto = "pass"
+if = "pass"
+
+[[nodes.choices]]
+text = "Who are you?"
+goto = "who"
+if = "!met_guard"
+set = { met_guard = true }
+
+[[nodes.choices]]
+text = "Never mind."
+```
+
+Each `[[nodes]]` block is one thing someone says; the `[[nodes.choices]]`
+blocks under it are the answers (at most 9). `goto` names the node an
+answer leads to; leave it out, or write `"end"`, to finish. `if` offers
+an answer only while the player has that saved value or item (`"!name"`:
+only while they do not), and `set` saves values when the answer is
+picked. `{name}` in a text is the player's name, and `{coin}` shows a
+saved value or how many of that item they hold.
+
+*Check* lists everything that is wrong: an answer that leads to a node
+that does not exist, a node no answer leads to, empty text. *Try it*
+opens the conversation beside the text so you can click through it as a
+player, without saving or starting the game; *Have / not have* pretends
+the player has a value or item, to see which answers appear. *Save*
+stores the dialogue for the project.
+
+A script starts a conversation with `game.talk(player, "guard")`,
+usually when the player walks into a trigger. In *Play* it shows as a
+box at the bottom of the view: click an answer or press its number
+(1 to 9). The character stands still while talking.
+
+What `set` saves is the player's data: named values and items the game
+keeps for each player name, also after the game is closed and started
+again. Scripts read and change it with `game.data`, `game.set_data`,
+`game.give`, `game.take` and `game.count`; the items a player holds are
+listed at the top right while playing. Games played from the editor
+remember this between plays too; *Forget play-test saves* in the
+Dialogue tab starts the next play fresh. Agents use `dialogue_save` and
+`dialogue_check`, and answer for a bot with `choose` in `play_step`.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).
@@ -226,6 +285,7 @@ step of multiplayer: the same change log will later carry the game itself.
 - **Scripts**: game scripts (see below).
 - **Animation**: rigs and their clips (see below).
 - **Screens**: HUDs and menus (see above).
+- **Dialogue**: conversations with choices (see above).
 - **Log**: what happened, errors in red.
 
 ## Model workshop: building props and objects
