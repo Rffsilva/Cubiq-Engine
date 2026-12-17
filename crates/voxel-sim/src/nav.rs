@@ -1,0 +1,799 @@
+//! Navigation: where a character can stand, paths between places, and
+//! characters that walk them.
+//!
+//! The ground is seen as a grid of [`NavParams::cell`]-sized squares. A
+//! square is *standable* at a height when the voxel under the middle of it
+//! is solid and a character-sized box fits on top. A* searches from square
+//! to square (eight directions): up a step without jumping, up a ledge by
+//! jumping, down any drop up to [`NavParams::max_drop`]. Nothing is built
+//! in advance, so paths always follow the world as it is now, edits
+//! included; the price is that a search costs time in proportion to the
+//! area it explores ([`NavParams::max_nodes`] caps it).
+
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+
+use glam::{DVec3, IVec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::collide::{Aabb, SKIN, VoxelWorld, overlaps_solid};
+use crate::controller::{CharacterParams, CharacterState, Input};
+use crate::entity::EntityId;
+
+/// How a path search sees a character.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct NavParams {
+    /// Grid square, metres. Smaller finds narrower gaps but costs more.
+    pub cell: f64,
+    /// Half the width of the box that must fit, metres (a little under the
+    /// character's own, so corridors as wide as the character count).
+    pub half_width: f64,
+    /// Height that must be free above the feet, metres.
+    pub height: f64,
+    /// Highest ledge walked up without jumping, metres.
+    pub step_up: f64,
+    /// Highest ledge reached by jumping, metres (0: never jump).
+    pub jump_up: f64,
+    /// Deepest drop walked off, metres.
+    pub max_drop: f64,
+    /// Most squares a search may look at before giving up.
+    pub max_nodes: usize,
+}
+
+impl Default for NavParams {
+    fn default() -> Self {
+        Self::for_character(&CharacterParams::default())
+    }
+}
+
+impl NavParams {
+    /// Settings that match a character's size and moves.
+    pub fn for_character(c: &CharacterParams) -> Self {
+        // Highest jump: v^2 / 2g, less a margin.
+        let jump = c.jump_speed * c.jump_speed / (2.0 * c.gravity) - 0.1;
+        Self {
+            cell: 0.5,
+            half_width: (c.half_width - 0.02).max(0.05),
+            height: c.height,
+            step_up: c.step_up,
+            jump_up: jump.max(0.0),
+            max_drop: 3.0,
+            max_nodes: 6000,
+        }
+    }
+}
+
+/// One corner of a path.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Waypoint {
+    /// Where the feet go, metres.
+    pub pos: [f64; 3],
+    /// Reaching it from the previous point needs a jump.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jump: bool,
+}
+
+/// The answer of a path search.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NavPath {
+    /// From the start (first) to the goal or the nearest reachable place
+    /// to it (last).
+    pub points: Vec<Waypoint>,
+    /// Metres along the points.
+    pub length: f64,
+    /// True if it reaches the goal; false if it ends as close as the
+    /// search could get.
+    pub complete: bool,
+    /// Squares looked at (cost of the search).
+    pub explored: usize,
+}
+
+/// Why no path came back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NavError {
+    /// Nowhere to stand near the start.
+    NoStart,
+    /// Nowhere to stand near the goal.
+    NoGoal,
+}
+
+impl std::fmt::Display for NavError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NavError::NoStart => write!(f, "there is nowhere to stand near the start"),
+            NavError::NoGoal => write!(f, "there is nowhere to stand near the goal"),
+        }
+    }
+}
+
+/// Bumps up to this high under a character are stepped over, so they do
+/// not stop it standing (metres; at most half the step height).
+pub const KNEE: f64 = 0.25;
+
+/// True if a character of these settings fits standing with its feet at
+/// `feet`: the box from knee height to the top of the head is free.
+pub fn fits(w: &mut dyn VoxelWorld, p: &NavParams, feet: DVec3) -> bool {
+    let knee = KNEE.min(p.step_up * 0.5);
+    let b = Aabb::standing(feet + DVec3::new(0.0, knee + SKIN, 0.0), p.half_width, p.height - knee - 2.0 * SKIN);
+    !overlaps_solid(w, &b)
+}
+
+/// Floors (voxel rows the feet could rest on) under a box of half width
+/// `hw` centred on `x, z`, between rows `lo` and `hi`, nearest to `near`
+/// first. Columns at the middle, edges and corners of the box are looked
+/// at, so a box can stand at the edge of a ledge.
+fn floors(w: &mut dyn VoxelWorld, x: f64, z: f64, hw: f64, lo: i32, hi: i32, near: i32) -> Vec<i32> {
+    let vs = w.voxel_size();
+    let mut out = Vec::new();
+    let e = hw - 1e-6;
+    for (ox, oz) in [
+        (0.0, 0.0),
+        (-e, 0.0),
+        (e, 0.0),
+        (0.0, -e),
+        (0.0, e),
+        (-e, -e),
+        (e, -e),
+        (-e, e),
+        (e, e),
+    ] {
+        let vx = ((x + ox) / vs).floor() as i32;
+        let vz = ((z + oz) / vs).floor() as i32;
+        let mut above = w.solid(IVec3::new(vx, hi, vz));
+        let mut y = hi;
+        while y > lo {
+            let below = w.solid(IVec3::new(vx, y - 1, vz));
+            if below && !above && !out.contains(&y) {
+                out.push(y);
+            }
+            above = below;
+            y -= 1;
+        }
+    }
+    out.sort_by_key(|f| ((f - near).abs(), -f));
+    out
+}
+
+/// Where a character could stand near `p`: within `up` metres above and
+/// `down` below, the nearest floor that fits. Returns the feet position.
+pub fn floor_near(w: &mut dyn VoxelWorld, p: &NavParams, at: DVec3, up: f64, down: f64) -> Option<DVec3> {
+    let vs = w.voxel_size();
+    let y0 = (at.y / vs).round() as i32;
+    let hi = ((at.y + up) / vs).ceil() as i32;
+    let lo = ((at.y - down) / vs).floor() as i32;
+    for f in floors(w, at.x, at.z, p.half_width, lo, hi, y0) {
+        let feet = DVec3::new(at.x, f as f64 * vs, at.z);
+        if fits(w, p, feet) {
+            return Some(feet);
+        }
+    }
+    None
+}
+
+/// True if nothing solid lies on the straight line from `a` to `b`.
+pub fn line_of_sight(w: &mut dyn VoxelWorld, a: DVec3, b: DVec3) -> bool {
+    let vs = w.voxel_size();
+    let d = b - a;
+    let len = d.length();
+    if len < 1e-9 {
+        return !w.solid((a / vs).floor().as_ivec3());
+    }
+    // Amanatides-Woo voxel walk.
+    let dir = d / len;
+    let mut v = (a / vs).floor().as_ivec3();
+    let end = (b / vs).floor().as_ivec3();
+    let step = IVec3::new(sign(dir.x), sign(dir.y), sign(dir.z));
+    let next = |c: i32, s: i32| if s > 0 { (c + 1) as f64 * vs } else { c as f64 * vs };
+    let t_of = |o: f64, dd: f64, b: f64| if dd.abs() < 1e-12 { f64::INFINITY } else { (b - o) / dd };
+    let mut t_max = DVec3::new(
+        t_of(a.x, dir.x, next(v.x, step.x)),
+        t_of(a.y, dir.y, next(v.y, step.y)),
+        t_of(a.z, dir.z, next(v.z, step.z)),
+    );
+    let delta = DVec3::new(
+        if dir.x == 0.0 { f64::INFINITY } else { vs / dir.x.abs() },
+        if dir.y == 0.0 { f64::INFINITY } else { vs / dir.y.abs() },
+        if dir.z == 0.0 { f64::INFINITY } else { vs / dir.z.abs() },
+    );
+    let limit = 4 * ((len / vs) as usize + 3);
+    for _ in 0..limit {
+        if w.solid(v) {
+            return false;
+        }
+        if v == end {
+            return true;
+        }
+        let axis = if t_max.x < t_max.y {
+            if t_max.x < t_max.z { 0 } else { 2 }
+        } else if t_max.y < t_max.z {
+            1
+        } else {
+            2
+        };
+        if t_max[axis] > len {
+            return true;
+        }
+        v[axis] += step[axis];
+        t_max[axis] += delta[axis];
+    }
+    true
+}
+
+fn sign(x: f64) -> i32 {
+    if x > 0.0 {
+        1
+    } else if x < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// How much more than the straight-line estimate A* trusts it (1 is
+/// exact shortest paths; more is faster with slightly longer paths).
+pub const HEURISTIC_WEIGHT: f64 = 1.3;
+
+/// A square of the grid at a floor row.
+type Key = (i32, i32, i32);
+
+#[derive(Clone, Copy)]
+struct Open {
+    f: f64,
+    g: f64,
+    node: usize,
+}
+
+impl PartialEq for Open {
+    fn eq(&self, o: &Self) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for Open {}
+impl PartialOrd for Open {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Open {
+    fn cmp(&self, o: &Self) -> Ordering {
+        // Smallest f first; ties: largest g (deeper), then oldest node.
+        o.f.total_cmp(&self.f).then(self.g.total_cmp(&o.g)).then(o.node.cmp(&self.node))
+    }
+}
+
+/// The search over squares.
+struct Grid<'w> {
+    w: &'w mut dyn VoxelWorld,
+    p: NavParams,
+    vs: f64,
+    /// Floor reached in a square coming from a floor row: (ix, iz, from).
+    reach: HashMap<Key, Option<i32>>,
+    /// Floors found in a square's columns: rows looked at (lo, hi) and
+    /// the floors among them.
+    cols: HashMap<(i32, i32), (i32, i32, Vec<i32>)>,
+    /// Whether a character fits on a square at a floor row.
+    fit: HashMap<Key, bool>,
+}
+
+impl Grid<'_> {
+    fn centre(&self, ix: i32, iz: i32) -> (f64, f64) {
+        ((ix as f64 + 0.5) * self.p.cell, (iz as f64 + 0.5) * self.p.cell)
+    }
+
+    fn rows(&self, m: f64) -> i32 {
+        (m / self.vs).floor() as i32
+    }
+
+    /// The floor of square (ix, iz) that a character on row `from` can
+    /// get to, if any.
+    fn floor(&mut self, ix: i32, iz: i32, from: i32) -> Option<i32> {
+        if let Some(r) = self.reach.get(&(ix, iz, from)) {
+            return *r;
+        }
+        let (x, z) = self.centre(ix, iz);
+        let up = self.rows(self.p.step_up.max(self.p.jump_up));
+        let down = self.rows(self.p.max_drop);
+        let (lo, hi) = (from - down - 1, from + up + 1);
+        let covered = self.cols.get(&(ix, iz)).is_some_and(|c| c.0 <= lo && c.1 >= hi);
+        if !covered {
+            let (lo2, hi2) = match self.cols.get(&(ix, iz)) {
+                Some(c) => (c.0.min(lo), c.1.max(hi)),
+                None => (lo, hi),
+            };
+            let f = floors(self.w, x, z, self.p.half_width, lo2, hi2, from);
+            self.cols.insert((ix, iz), (lo2, hi2, f));
+        }
+        let mut cands: Vec<i32> = self.cols[&(ix, iz)].2.iter().copied().filter(|f| *f > lo && *f < hi).collect();
+        cands.sort_by_key(|f| ((f - from).abs(), -f));
+        let mut found = None;
+        for f in cands {
+            let ok = match self.fit.get(&(ix, iz, f)) {
+                Some(&ok) => ok,
+                None => {
+                    let ok = fits(self.w, &self.p, DVec3::new(x, f as f64 * self.vs, z));
+                    self.fit.insert((ix, iz, f), ok);
+                    ok
+                }
+            };
+            if ok {
+                found = Some(f);
+                break;
+            }
+        }
+        self.reach.insert((ix, iz, from), found);
+        found
+    }
+
+    fn feet(&self, k: Key) -> DVec3 {
+        let (x, z) = self.centre(k.0, k.1);
+        DVec3::new(x, k.2 as f64 * self.vs, z)
+    }
+
+    fn needs_jump(&self, from: i32, to: i32) -> bool {
+        (to - from) as f64 * self.vs > self.p.step_up + 1e-9
+    }
+
+    /// True if a character can walk (no jump) straight from `a` to `b`,
+    /// checked every half a square.
+    fn straight(&mut self, a: DVec3, b: DVec3) -> bool {
+        let d = DVec3::new(b.x - a.x, 0.0, b.z - a.z);
+        let len = d.length();
+        let n = (len / (self.p.cell * 0.75)).ceil().max(1.0) as usize;
+        let mut y = a.y;
+        for i in 1..=n {
+            let t = i as f64 / n as f64;
+            let at = DVec3::new(a.x + d.x * t, y, a.z + d.z * t);
+            let Some(f) = floor_near(self.w, &self.p, at, self.p.step_up, self.p.step_up) else {
+                return false;
+            };
+            y = f.y;
+        }
+        (y - b.y).abs() <= self.p.step_up
+    }
+}
+
+/// Find a path for a character from `from` to `to` (both feet positions,
+/// roughly: each is moved to the nearest floor within a few metres).
+pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<NavPath, NavError> {
+    let vs = w.voxel_size();
+    let start = floor_near(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
+    let goal = floor_near(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
+    let mut g = Grid {
+        w,
+        p: *p,
+        vs,
+        reach: HashMap::new(),
+        cols: HashMap::new(),
+        fit: HashMap::new(),
+    };
+    let cell = |x: f64| (x / p.cell).floor() as i32;
+    let sk: Key = (cell(start.x), cell(start.z), (start.y / vs).round() as i32);
+    let gk: Key = (cell(goal.x), cell(goal.z), (goal.y / vs).round() as i32);
+    // Octile distance over the grid (exact for its eight directions on
+    // flat ground), weighted a little: a slightly longer path found much
+    // faster. Smoothing straightens it afterwards.
+    let h = |k: Key, g: &Grid| {
+        let d = g.feet(k) - goal;
+        let (a, b) = (d.x.abs(), d.z.abs());
+        let octile = a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b);
+        HEURISTIC_WEIGHT * octile
+    };
+
+    let mut keys: Vec<Key> = vec![sk];
+    let mut parent: Vec<usize> = vec![usize::MAX];
+    let mut cost: Vec<f64> = vec![0.0];
+    let mut closed: Vec<bool> = vec![false];
+    let mut index: HashMap<Key, usize> = HashMap::from([(sk, 0)]);
+    let mut open = BinaryHeap::from([Open {
+        f: h(sk, &g),
+        g: 0.0,
+        node: 0,
+    }]);
+    let mut best = (h(sk, &g), 0usize);
+    let mut reached = None;
+    let mut explored = 0;
+    const DIRS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+    while let Some(o) = open.pop() {
+        if closed[o.node] || o.g > cost[o.node] {
+            continue;
+        }
+        closed[o.node] = true;
+        explored += 1;
+        let k = keys[o.node];
+        let hk = h(k, &g);
+        if hk < best.0 {
+            best = (hk, o.node);
+        }
+        if (k.0, k.1) == (gk.0, gk.1) && ((k.2 - gk.2) as f64 * vs).abs() <= p.step_up + 1e-9 {
+            reached = Some(o.node);
+            break;
+        }
+        if explored >= p.max_nodes {
+            break;
+        }
+        let here = g.feet(k);
+        for (dx, dz) in DIRS {
+            let Some(f) = g.floor(k.0 + dx, k.1 + dz, k.2) else {
+                continue;
+            };
+            if dx != 0 && dz != 0 {
+                // No cutting corners: both side squares must be open too.
+                let a = g.floor(k.0 + dx, k.1, k.2);
+                let b = g.floor(k.0, k.1 + dz, k.2);
+                let near = |x: Option<i32>| x.is_some_and(|x| ((x - k.2) as f64 * vs).abs() <= p.step_up.max(p.jump_up));
+                if !near(a) || !near(b) || g.needs_jump(k.2, f) {
+                    continue;
+                }
+            }
+            let nk = (k.0 + dx, k.1 + dz, f);
+            let jump = g.needs_jump(k.2, f);
+            let step = (g.feet(nk) - here).length() + if jump { 2.0 } else { 0.0 };
+            let ng = o.g + step;
+            let i = match index.get(&nk) {
+                Some(&i) => {
+                    if closed[i] || ng >= cost[i] {
+                        continue;
+                    }
+                    cost[i] = ng;
+                    parent[i] = o.node;
+                    i
+                }
+                None => {
+                    let i = keys.len();
+                    keys.push(nk);
+                    parent.push(o.node);
+                    cost.push(ng);
+                    closed.push(false);
+                    index.insert(nk, i);
+                    i
+                }
+            };
+            open.push(Open {
+                f: ng + h(nk, &g),
+                g: ng,
+                node: i,
+            });
+        }
+    }
+    let complete = reached.is_some();
+    let end = reached.unwrap_or(best.1);
+    let mut chain = Vec::new();
+    let mut i = end;
+    while i != usize::MAX {
+        chain.push(keys[i]);
+        i = parent[i];
+    }
+    chain.reverse();
+    // Squares to points: the real start and goal at the ends.
+    let mut pts: Vec<Waypoint> = Vec::with_capacity(chain.len() + 1);
+    for (n, k) in chain.iter().enumerate() {
+        let jump = n > 0 && g.needs_jump(chain[n - 1].2, k.2);
+        pts.push(Waypoint {
+            pos: g.feet(*k).to_array(),
+            jump,
+        });
+    }
+    pts[0].pos = start.to_array();
+    if complete {
+        let last = pts.len() - 1;
+        if last == 0 || !pts[last].jump {
+            pts[last].pos = goal.to_array();
+        } else {
+            pts.push(Waypoint {
+                pos: goal.to_array(),
+                jump: false,
+            });
+        }
+    }
+    let points = smooth(&mut g, pts);
+    let length = points
+        .windows(2)
+        .map(|w| (DVec3::from_array(w[1].pos) - DVec3::from_array(w[0].pos)).length())
+        .sum();
+    Ok(NavPath {
+        points,
+        length,
+        complete,
+        explored,
+    })
+}
+
+/// Drop corners that a straight walk can skip.
+fn smooth(g: &mut Grid, pts: Vec<Waypoint>) -> Vec<Waypoint> {
+    if pts.len() <= 2 {
+        return pts;
+    }
+    let mut out = vec![pts[0]];
+    let mut i = 0;
+    while i < pts.len() - 1 {
+        // The furthest point (up to 16 on) reachable in a straight walk,
+        // trying the furthest first; no skipping over a jump.
+        let mut j = i + 1;
+        let far = (i + 16).min(pts.len() - 1);
+        let far = (i + 2..=far).find(|&k| pts[k].jump).map_or(far, |k| k - 1);
+        for k in (i + 2..=far).rev() {
+            if g.straight(DVec3::from_array(pts[i].pos), DVec3::from_array(pts[k].pos)) {
+                j = k;
+                break;
+            }
+        }
+        out.push(pts[j]);
+        i = j;
+    }
+    out
+}
+
+/// What a walking character is doing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Walk {
+    pub path: Vec<Waypoint>,
+    /// Index of the point it heads for.
+    pub next: usize,
+    pub run: bool,
+    /// Where it was asked to go (paths are found again from here when it
+    /// gets stuck or the goal moves).
+    pub goal: DVec3,
+    /// Follow this entity, stopping this close to it.
+    pub follow: Option<(EntityId, f64)>,
+    /// Arrived (for followers: close enough for now).
+    pub arrived: bool,
+    /// Position at the last progress check, and failed checks in a row.
+    check_pos: DVec3,
+    check_tick: u64,
+    stuck: u32,
+}
+
+/// How a walk ended, or changed, during a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WalkNews {
+    Arrived,
+    Stuck,
+}
+
+/// Ticks between progress checks and repaths of followers.
+pub const CHECK_TICKS: u64 = 15;
+/// Progress checks without moving before a walk gives up.
+pub const GIVE_UP_CHECKS: u32 = 6;
+
+impl Walk {
+    pub fn new(path: NavPath, goal: DVec3, run: bool, now: u64, pos: DVec3) -> Self {
+        Self {
+            next: 1.min(path.points.len().saturating_sub(1)),
+            arrived: path.points.len() <= 1,
+            path: path.points,
+            run,
+            goal,
+            follow: None,
+            check_pos: pos,
+            check_tick: now,
+            stuck: 0,
+        }
+    }
+
+    /// The control input that moves the character along the path this
+    /// tick, and any news.
+    pub fn steer(&mut self, c: &CharacterState, p: &CharacterParams, now: u64, yaw: f64) -> (Input, Option<WalkNews>) {
+        let pos = c.pos();
+        let idle = Input::new(0, [0.0, 0.0], yaw, 0.0, false, false);
+        if self.arrived {
+            return (idle, None);
+        }
+        // Advance past points already reached.
+        loop {
+            let t = DVec3::from_array(self.path[self.next].pos);
+            let last = self.next + 1 == self.path.len();
+            let flat = DVec3::new(t.x - pos.x, 0.0, t.z - pos.z).length();
+            let close = if last { 0.3 } else { 0.4 };
+            if flat < close && (t.y - pos.y).abs() < p.height * 0.5 {
+                if last {
+                    self.arrived = true;
+                    return (idle, Some(WalkNews::Arrived));
+                }
+                self.next += 1;
+                continue;
+            }
+            break;
+        }
+        let target = DVec3::from_array(self.path[self.next].pos);
+        let d = DVec3::new(target.x - pos.x, 0.0, target.z - pos.z);
+        let flat = d.length();
+        let dir = if flat > 1e-6 { d / flat } else { DVec3::ZERO };
+        // Slow down for the last metre so it doesn't overshoot.
+        let last = self.next + 1 == self.path.len();
+        let scale = if last { (flat / 1.0).clamp(0.35, 1.0) } else { 1.0 };
+        let wp = self.path[self.next];
+        let mut jump = c.on_ground && wp.jump && flat < 1.2 && target.y > pos.y + p.step_up * 0.5;
+        let mut news = None;
+        if now >= self.check_tick + CHECK_TICKS {
+            let moved = (pos - self.check_pos).length();
+            self.check_pos = pos;
+            self.check_tick = now;
+            if moved < 0.15 {
+                self.stuck += 1;
+                jump |= c.on_ground;
+                if self.stuck >= GIVE_UP_CHECKS {
+                    self.arrived = true;
+                    news = Some(WalkNews::Stuck);
+                }
+            } else {
+                self.stuck = 0;
+            }
+        }
+        let yaw = if flat > 1e-6 { dir.z.atan2(dir.x).to_degrees() } else { yaw };
+        (Input::new(0, [dir.x * scale, dir.z * scale], yaw, 0.0, jump, self.run), news)
+    }
+
+    /// Checks in a row without progress.
+    pub fn stuck_checks(&self) -> u32 {
+        self.stuck
+    }
+}
+
+/// A map of where characters can stand, for pictures and agents.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WalkMap {
+    /// Corner of the first square (x, z), metres.
+    pub min: [f64; 2],
+    pub cell: f64,
+    pub width: usize,
+    pub depth: usize,
+    /// Row by row (z, then x): feet height where a character can stand,
+    /// or None.
+    pub floor: Vec<Option<f64>>,
+}
+
+/// Where a character can stand over an area, nearest to height `y` in each
+/// square (within `range` metres up or down). At most 512 x 512 squares.
+pub fn walk_map(w: &mut dyn VoxelWorld, p: &NavParams, min: [f64; 2], max: [f64; 2], y: f64, range: f64) -> WalkMap {
+    walk_map_with(w, p, min, max, &mut |_, _| Some(y), range)
+}
+
+/// [`walk_map`] with a height to look around per square (for example the
+/// ground's), given the square's centre; None leaves the square empty.
+pub fn walk_map_with(
+    w: &mut dyn VoxelWorld,
+    p: &NavParams,
+    min: [f64; 2],
+    max: [f64; 2],
+    near: &mut dyn FnMut(f64, f64) -> Option<f64>,
+    range: f64,
+) -> WalkMap {
+    let width = (((max[0] - min[0]) / p.cell).ceil().max(1.0) as usize).min(512);
+    let depth = (((max[1] - min[1]) / p.cell).ceil().max(1.0) as usize).min(512);
+    let mut floor = Vec::with_capacity(width * depth);
+    for j in 0..depth {
+        for i in 0..width {
+            let x = min[0] + (i as f64 + 0.5) * p.cell;
+            let z = min[1] + (j as f64 + 0.5) * p.cell;
+            let f = near(x, z).and_then(|y| floor_near(w, p, DVec3::new(x, y, z), range, range));
+            floor.push(f.map(|f| f.y));
+        }
+    }
+    WalkMap {
+        min,
+        cell: p.cell,
+        width,
+        depth,
+        floor,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collide::TestWorld;
+
+    fn flat() -> TestWorld {
+        TestWorld {
+            vs: 0.0625,
+            ground_below: Some(0),
+            ..Default::default()
+        }
+    }
+
+    /// A wall along x = 2 m from z = -6 to z = 4 m, 2.5 m high.
+    fn wall(w: &mut TestWorld) {
+        for y in 0..40 {
+            for z in -96..64 {
+                for x in 32..36 {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn straight_line_on_open_ground() {
+        let mut w = flat();
+        let p = NavParams::default();
+        let r = find_path(&mut w, &p, DVec3::new(0.0, 0.0, 0.0), DVec3::new(6.0, 0.0, 3.0)).unwrap();
+        assert!(r.complete);
+        assert_eq!(r.points.len(), 2, "{:?}", r.points);
+        assert!((r.length - 45f64.sqrt()).abs() < 0.01);
+    }
+
+    #[test]
+    fn goes_round_a_wall() {
+        let mut w = flat();
+        wall(&mut w);
+        let p = NavParams::default();
+        let r = find_path(&mut w, &p, DVec3::new(0.0, 0.0, 0.0), DVec3::new(4.0, 0.0, 0.0)).unwrap();
+        assert!(r.complete);
+        // Around the end at z = 4: at least 4 + 4 + 2 metres.
+        assert!(r.length > 8.5, "{}", r.length);
+        // Every leg is walkable: no point inside the wall.
+        for pt in &r.points {
+            assert!(fits(&mut w, &p, DVec3::from_array(pt.pos)), "{pt:?}");
+        }
+        // And without the jump it is the same (the wall is too high).
+        assert!(!r.points.iter().any(|p| p.jump));
+    }
+
+    #[test]
+    fn jumps_onto_a_ledge_and_walks_up_steps() {
+        let mut w = flat();
+        // A 0.75 m block from x = 2 to 6 m: needs a jump.
+        for y in 0..12 {
+            for z in -16..16 {
+                for x in 32..96 {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+        let p = NavParams::default();
+        let r = find_path(&mut w, &p, DVec3::ZERO, DVec3::new(4.0, 0.75, 0.0)).unwrap();
+        assert!(r.complete);
+        assert!(r.points.iter().any(|p| p.jump), "{:?}", r.points);
+        assert!((r.points.last().unwrap().pos[1] - 0.75).abs() < 1e-9);
+        // With jumping off, it can't get there.
+        let p2 = NavParams { jump_up: 0.0, ..p };
+        let r2 = find_path(&mut w, &p2, DVec3::ZERO, DVec3::new(4.0, 0.75, 0.0)).unwrap();
+        assert!(!r2.complete);
+    }
+
+    #[test]
+    fn unreachable_goal_gives_the_closest_place() {
+        let mut w = flat();
+        // A closed ring of wall around the goal.
+        for y in 0..48 {
+            for i in -48..=48 {
+                for (x, z) in [(i, -48), (i, 48), (-48, i), (48, i)] {
+                    w.solid.insert(IVec3::new(x + 160, y, z));
+                }
+            }
+        }
+        let p = NavParams {
+            max_nodes: 3000,
+            ..Default::default()
+        };
+        let r = find_path(&mut w, &p, DVec3::ZERO, DVec3::new(10.0, 0.0, 0.0)).unwrap();
+        assert!(!r.complete);
+        let end = DVec3::from_array(r.points.last().unwrap().pos);
+        assert!((end - DVec3::new(10.0, 0.0, 0.0)).length() < 8.0, "{end}");
+    }
+
+    #[test]
+    fn sight_lines() {
+        let mut w = flat();
+        wall(&mut w);
+        assert!(line_of_sight(&mut w, DVec3::new(0.0, 1.5, 0.0), DVec3::new(1.9, 1.5, 3.0)));
+        assert!(!line_of_sight(&mut w, DVec3::new(0.0, 1.5, 0.0), DVec3::new(4.0, 1.5, 0.0)));
+        assert!(line_of_sight(&mut w, DVec3::new(0.0, 1.5, 0.0), DVec3::new(4.0, 4.0, 0.0)));
+        assert!(!line_of_sight(&mut w, DVec3::new(0.0, 1.5, 0.0), DVec3::new(0.0, -1.0, 0.0)));
+    }
+
+    #[test]
+    fn walk_map_marks_the_wall() {
+        let mut w = flat();
+        wall(&mut w);
+        let p = NavParams::default();
+        let m = walk_map(&mut w, &p, [0.0, 0.0], [4.0, 2.0], 0.0, 1.0);
+        assert_eq!((m.width, m.depth), (8, 4));
+        let at = |i: usize, j: usize| m.floor[j * m.width + i];
+        assert_eq!(at(0, 0), Some(0.0));
+        assert_eq!(at(4, 0), None); // x 2.0-2.5: the wall
+        assert_eq!(at(7, 3), Some(0.0));
+    }
+}

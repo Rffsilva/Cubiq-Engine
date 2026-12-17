@@ -111,6 +111,22 @@ with `game.effect(name, pos)`, and every player near it sees it.
 Agents use `effect_save`, `effect_preview` (a strip of moments) and the
 other `effect_*` tools.
 
+## AI paths: where characters can walk
+
+![The AI paths tab: a path round a cliff edge](images/editor-ai-paths.png)
+
+Game characters that scripts send walking (`game.walk_to`,
+`game.follow`) find their own way round walls, up steps and over hills.
+The *AI paths* bottom tab shows what they will do. Point the middle of
+the view at the ground and press *Start here*, then at another place and
+*Goal here*, then *Find path*: yellow dots show the path (orange where
+the character must jump), and the text says whether it reaches the goal.
+*Show walkable here* puts blue dots on every square around that point a
+character fits on, so blocked doorways and too-steep slopes stand out.
+Nothing is saved.
+
+Agents use `nav_map`, `nav_path` and `nav_sight`.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).

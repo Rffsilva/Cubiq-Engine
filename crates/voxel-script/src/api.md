@@ -14,7 +14,8 @@ Every script file runs once when the game starts. A script can:
   its own `self` table (`self.id`, `self.name`, `self.kind`, plus anything
   you store on it) and these methods are called when they apply:
   `init(self)`, `tick(self, dt)`, `enter(self, who)` and `exit(self, who)`
-  (trigger entities: a character walked in or out), `removed(self)`.
+  (trigger entities: a character walked in or out), `arrive(self)` and
+  `stuck(self)` (walking characters), `removed(self)`.
 
 ```lua
 -- scripts/coin.luau: put on trigger entities with kind "trigger"
@@ -72,6 +73,8 @@ end)
 | `"exit"` | trigger, who, trigger_name | a character left a trigger box |
 | `"tick"` | dt | every game tick (30 per second; dt = 1/30) |
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
+| `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
+| `"stuck"` | who | a walking character could not get further and stopped |
 
 ## Functions
 
@@ -144,6 +147,48 @@ by themselves.
 - `game.prop(id, key)`: read a custom property.
 - `game.set_prop(id, key, value)`: store a custom property (numbers,
   strings, booleans, tables).
+
+### AI: walking characters
+Any entity that is not a player can walk the world like a player does
+(gravity, steps, jumps onto ledges up to about 0.85 m, falls up to 3 m),
+along a path the server finds round walls and over hills. Give it
+`rig = "player"` (or your own rig) and it animates as it walks.
+- `game.walk_to(id, pos, opts)`: send it walking to `pos`. Returns `true`
+  if the path reaches there, `false` if it will get as close as it can,
+  `nil` if there is nowhere to stand near it. `opts` (optional):
+  `{run = true, jump = false, max_drop = 1, max_nodes = 20000}`. When it
+  arrives, `arrive(self)` and the `"arrive"` event run; if it is blocked
+  for about 3 seconds it stops and `"stuck"` runs.
+- `game.follow(id, target, distance, opts)`: keep walking after another
+  entity (a player), stopping `distance` metres from it (default 2). The
+  path is found again as the target moves. `"arrive"` runs each time it
+  catches up.
+- `game.stop(id)`: stop walking or following.
+- `game.walking(id)`: true while it is walking or following.
+- `game.path(from, to, opts)`: the path without walking it:
+  `{points = {{x, y, z, jump}...}, length, complete}`, or `nil`.
+- `game.can_see(a, b)`: true if nothing solid is between them. `a` and
+  `b` are entity ids (their eyes) or positions.
+
+At most 8 path searches (`walk_to`, `follow`, `path`) per tick; a search
+looks at up to 6000 squares of 0.5 m by default (`max_nodes` up to
+40000). Long paths cost more: send characters in short hops, or start
+searches on different ticks. A guard that chases players it can see:
+
+```lua
+local Guard = {}
+function Guard.init(self) game.every(0.5, function() Guard.look(self) end) end
+function Guard.look(self)
+    for _, p in game.players() do
+        if game.can_see(self.id, p) and not self.chasing then
+            self.chasing = p
+            game.follow(self.id, p, 1.5, {run = true})
+        end
+    end
+end
+function Guard.arrive(self) if self.chasing then game.broadcast("Caught!") end end
+return Guard
+```
 
 ### Voxels
 - `game.voxel(pos)`: the material name at a point, or `nil` for air.

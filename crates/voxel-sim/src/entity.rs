@@ -120,6 +120,10 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub body: Option<Box<crate::body::Body>>,
+    /// A path it is walking (server only; others see it move).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub walk: Option<Box<crate::nav::Walk>>,
 }
 
 impl Entity {
@@ -142,6 +146,7 @@ impl Entity {
             rig: None,
             anim: None,
             body: None,
+            walk: None,
         }
     }
 
@@ -163,6 +168,7 @@ impl Entity {
             rig: e.rig.clone(),
             anim: None,
             body: None,
+            walk: None,
         }
     }
 

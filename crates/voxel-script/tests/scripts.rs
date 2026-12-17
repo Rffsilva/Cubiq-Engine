@@ -337,3 +337,46 @@ end)
     assert_eq!(fx[0].dir, Some([0.0, 0.0, 1.0]));
     assert_eq!(fx[1].material.as_deref(), Some("sand"));
 }
+
+#[test]
+fn characters_walk_where_scripts_send_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = r#"
+local Guard = {}
+function Guard.arrive(self)
+    game.log("arrived", self.name)
+    game.follow(self.id, game.players()[1], 2)
+end
+return Guard
+"#;
+    let s = r#"
+game.on("join", function(p)
+    local path = game.path({x = 0, y = 0, z = 0}, {x = 6, y = 0, z = 0})
+    game.log("path", path.complete, #path.points, math.floor(path.length))
+    local guard = game.spawn{kind = "npc", name = "guard", pos = {x = -4, y = 0, z = 3}, rig = "player", script = "guard"}
+    game.log("sent", game.walk_to(guard, {x = 2, y = 0, z = 3}))
+    game.log("walking", game.walking(guard))
+    game.log("sees", game.can_see(p, guard), game.can_see({x = 0, y = 1, z = 0}, {x = 0, y = -5, z = 0}))
+    local ok, err = pcall(game.walk_to, p, {x = 1, y = 0, z = 0})
+    game.log("bad", tostring(err))
+end)
+game.on("arrive", function(e) game.log("on arrive", e) end)
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s), ("guard", guard)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..200 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l == "[s] path true 2 6"), "{info:?}");
+    assert!(info.iter().any(|l| l == "[s] sent true"), "{info:?}");
+    assert!(info.iter().any(|l| l == "[s] walking true"), "{info:?}");
+    assert!(info.iter().any(|l| l == "[s] sees true false"), "{info:?}");
+    assert!(info.iter().any(|l| l.contains("players walk with their own controls")), "{info:?}");
+    assert!(info.iter().any(|l| l == "[guard] arrived guard"), "{info:?}");
+    assert!(info.iter().any(|l| l.starts_with("[s] on arrive")), "{info:?}");
+    let g = core.sim.entities.values().find(|e| e.name == "guard").unwrap();
+    let p = core.sim.entities[&player(&core, 1)].pos();
+    assert!((g.pos() - p).length() < 2.2, "followed the player: {:?} vs {p}", g.pos);
+}

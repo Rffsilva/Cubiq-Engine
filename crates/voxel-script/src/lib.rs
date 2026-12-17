@@ -54,10 +54,16 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "dig",
     "fill",
     "box",
+    "path",
+    "walk_to",
+    "follow",
+    "stop",
+    "walking",
+    "can_see",
 ];
 
 /// Events `game.on` accepts.
-pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick", "break"];
+pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck"];
 
 /// Methods a behaviour table may have.
 pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "removed"];

@@ -11,11 +11,13 @@ pub mod body;
 pub mod collide;
 pub mod controller;
 pub mod entity;
+pub mod nav;
 pub mod sim;
 
 pub use collide::{Aabb, VoxelWorld};
 pub use controller::{CharacterParams, CharacterState, Input};
 pub use entity::{Entity, EntityId, LevelEntity};
+pub use nav::{NavParams, NavPath, Waypoint};
 pub use sim::{PlayerId, Sim, SimEvent};
 
 /// Simulation steps per second.

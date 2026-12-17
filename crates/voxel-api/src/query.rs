@@ -53,6 +53,14 @@ impl Sampler {
         brick[cell512(l.x as u32, l.y as u32, l.z as u32) as usize]
     }
 
+    /// Drop cached bricks touching the box (metres) after the world changed
+    /// there.
+    pub fn forget(&mut self, lo: DVec3, hi: DVec3) {
+        let b0 = (lo / self.vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) - IVec3::ONE;
+        let b1 = (hi / self.vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) + IVec3::ONE;
+        self.bricks.retain(|b, _| b.cmplt(b0).any() || b.cmpgt(b1).any());
+    }
+
     pub fn voxel_at(&mut self, p: DVec3) -> u16 {
         self.voxel((p / self.vs).floor().as_ivec3())
     }
