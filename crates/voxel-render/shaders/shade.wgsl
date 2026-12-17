@@ -23,6 +23,29 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
+// Half-resolution shadow, upsampled: average the 2x2 nearest shadow
+// samples that were traced from a surface at about this distance.
+fn shadow_at(c: vec2<i32>, t: f32) -> f32 {
+    let half = vec2<i32>((vec2<u32>(frame.width, frame.height) + vec2<u32>(1u)) / 2u);
+    let base = (c + vec2<i32>(1)) / 2 - vec2<i32>(1);
+    let h0 = clamp(c / 2, vec2<i32>(0), half - 1);
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var j = 0; j < 2; j++) {
+        for (var i = 0; i < 2; i++) {
+            let q = clamp(base + vec2<i32>(i, j), vec2<i32>(0), half - 1);
+            let s = textureLoad(shadow_in, q, 0).xy;
+            let w = select(0.0, 1.0, abs(s.y - t) <= 0.03 * t + 0.1);
+            sum += s.x * w;
+            wsum += w;
+        }
+    }
+    if (wsum > 0.0) {
+        return sum / wsum;
+    }
+    return textureLoad(shadow_in, h0, 0).x;
+}
+
 fn heat(x: f32) -> vec3<f32> {
     let v = clamp(x, 0.0, 1.0);
     return clamp(vec3<f32>(v * 3.0, v * 3.0 - 1.0, v * 3.0 - 2.0), vec3<f32>(0.0), vec3<f32>(1.0)) + vec3<f32>(0.0, 0.0, 0.25 * (1.0 - v));
@@ -52,7 +75,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let t = textureLoad(depth_in, c, 0).x;
     let id = textureLoad(id_in, c, 0).x;
     let steps = textureLoad(steps_in, c, 0).x;
-    let lit = textureLoad(shadow_in, c, 0).x;
+    let lit = shadow_at(c, t);
     let face = id_face(id);
     let hit = face < 6u;
     let n = face_normal(face);

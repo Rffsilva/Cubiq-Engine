@@ -130,7 +130,7 @@ impl Images {
             ],
             id: Image::new(device, "surface id", alloc, F::R32Uint),
             steps: Image::new(device, "steps", alloc, F::R32Uint),
-            shadow: Image::new(device, "shadow", alloc, F::R32Float),
+            shadow: Image::new(device, "shadow", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
             colour: Image::new(device, "colour", alloc, F::Rgba16Float),
             history: [
                 Image::new(device, "history a", output, F::Rgba16Float),
@@ -254,7 +254,7 @@ impl WorldPasses {
         let shadow = mk(
             "shadow",
             shaders::SHADOW,
-            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::StoreTex(F::R32Float)],
+            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::StoreTex(F::Rg32Float)],
         );
         let shade = mk(
             "shade",

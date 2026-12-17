@@ -395,6 +395,21 @@ pub fn screenshot(
         img = eng.renderer.render_to_image(size, &input);
         eng.renderer.poll();
     }
+    let timings = eng.renderer.timers.latest();
+    if !timings.is_empty() {
+        let total: f64 = timings.iter().map(|p| p.ms).sum();
+        println!(
+            "gpu: {} | total {total:.2} ms",
+            timings
+                .iter()
+                .map(|p| format!("{} {:.2}", p.name, p.ms))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let steps: u64 = eng.renderer.read_steps().iter().map(|&s| (s & 0xffff) as u64).sum();
+    let px = (eng.renderer.render_size.0 * eng.renderer.render_size.1) as f64;
+    println!("primary steps: {:.1} per pixel", steps as f64 / px);
     match save_png(path, size, &img) {
         Ok(()) => {
             let i = eng.renderer.internal_size();

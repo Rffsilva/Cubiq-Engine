@@ -371,7 +371,7 @@ impl BenchRunner {
         }
         let done = match r.kind {
             Kind::Settle => r.idle_at.is_some() || wall >= plan.settle_max_s,
-            Kind::Teleport => r.idle_at.is_some() && r.full_at.is_some() || wall >= plan.teleport_max_s,
+            Kind::Teleport => r.idle_at.is_some() && r.full_at.is_some() && r.frames > 30 || wall >= plan.teleport_max_s,
             Kind::Poses => r.frames >= plan.pose_frames * plan.poses as u32,
             Kind::Spin => r.t >= plan.segment_s * 0.5,
             Kind::Edit => r.edits_done >= 20 && (eng.streamer.idle() || r.t > plan.segment_s * 2.0),

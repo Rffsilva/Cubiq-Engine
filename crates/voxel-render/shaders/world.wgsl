@@ -217,6 +217,28 @@ fn walk_beam(t: f32, vs: f32, level: u32, steps: u32) -> WalkResult {
     return WalkResult(WALK_HIT, t * vs, Hit(true, t * vs, level, 7u, 0u, vec3<i32>(0), steps, false));
 }
 
+// Is the 4x4x4 block (hx, hy, hz in {0, 1}) of a 512-bit mask empty? The
+// mask is 16 words at `base` of `buf`, bit index x + 8y + 64z.
+fn block4_empty_bricks(base: u32, h: vec3<i32>) -> bool {
+    let m = 0x0F0F0F0Fu << (4u * u32(h.x));
+    let w = base + u32(h.z) * 8u + u32(h.y);
+    return ((bricks[w] | bricks[w + 2u] | bricks[w + 4u] | bricks[w + 6u]) & m) == 0u;
+}
+
+fn block4_empty_sectors(base: u32, h: vec3<i32>) -> bool {
+    let m = 0x0F0F0F0Fu << (4u * u32(h.x));
+    let w = base + u32(h.z) * 8u + u32(h.y);
+    return ((sectors[w] | sectors[w + 2u] | sectors[w + 4u] | sectors[w + 6u]) & m) == 0u;
+}
+
+// Is the 2x2x2 group of sectors (h in {0, 1}^3) of a chunk's 64-bit mask
+// (bit x + 4y + 16z) empty?
+fn group2_empty(chunk_base: u32, h: vec3<i32>) -> bool {
+    let row = 0x3u << (2u * u32(h.x));
+    let m = ((row | (row << 4u)) << (8u * u32(h.y))) * 0x10001u;
+    return (chunks[chunk_base + u32(h.z)] & m) == 0u;
+}
+
 fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, p: RayParams, steps: ptr<function, u32>) -> WalkResult {
     let l = frame.levels[level];
     let vs = l.voxel_size;
@@ -236,6 +258,17 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
     } else if (a.y >= a.z) {
         axis = 1u;
     }
+    // Clip table addressing, hoisted out of the loop.
+    let tb = frame.table;
+    let slot_base = level * u32(tb * tb * tb);
+    let slot_off = l.slot_offset;
+    // Descent cache: the chunk, sector and brick the last step was in.
+    var c_chunk = vec3<i32>(-2147483647);
+    var c_e = 0u;
+    var c_sector = vec3<i32>(-2147483647);
+    var c_sr = 0u;
+    var c_brick = vec3<i32>(-2147483647);
+    var c_br = 0u;
     var ip = vec3<i32>(floor(o + dd * t));
     loop {
         if (*steps >= p.max_steps) {
@@ -247,7 +280,15 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
             return walk_exit(WALK_EXIT, t * vs);
         }
         let cone = (p.cone0 + p.cone_slope * t * vs) / vs;
-        let e = clip_entry(level, ip >> vec3<u32>(8u));
+        let lc = ip >> vec3<u32>(8u);
+        if (any(lc != c_chunk)) {
+            c_chunk = lc;
+            let s = (lc + slot_off) & vec3<i32>(tb - 1);
+            c_e = clip_table[slot_base + u32(s.x + tb * (s.y + tb * s.z))];
+            c_sector = vec3<i32>(-2147483647);
+            c_brick = vec3<i32>(-2147483647);
+        }
+        let e = c_e;
         var size = 256;
         var solid = false;
         var mat = 0u;
@@ -259,28 +300,45 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 solid = true;
                 mat = e & 0xffffu;
             } else {
-                let chunk = e - 2u;
-                let si = cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3));
-                if (((chunks[chunk * CHUNK_WORDS + (si >> 5u)] >> (si & 31u)) & 1u) == 0u) {
+                let cbase = (e - 2u) * CHUNK_WORDS;
+                let sc = (ip >> vec3<u32>(6u)) & vec3<i32>(3);
+                let si = cell64(sc);
+                if (group2_empty(cbase, sc >> vec3<u32>(1u))) {
+                    size = 128;
+                } else if (((chunks[cbase + (si >> 5u)] >> (si & 31u)) & 1u) == 0u) {
                     size = 64;
                 } else {
                     if (p.beam && 256.0 <= cone) {
                         return walk_beam(t, vs, level, *steps);
                     }
-                    let sr = chunks[chunk * CHUNK_WORDS + 2u + si];
+                    let sk = ip >> vec3<u32>(6u);
+                    if (any(sk != c_sector)) {
+                        c_sector = sk;
+                        c_sr = chunks[cbase + 2u + si];
+                        c_brick = vec3<i32>(-2147483647);
+                    }
+                    let sr = c_sr;
                     if ((sr & SOLID_BIT) != 0u) {
                         solid = true;
                         mat = sr & 0xffffu;
                     } else {
-                        let sector = sr - 1u;
-                        let bi = cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7));
-                        if (((sectors[sector * SECTOR_WORDS + (bi >> 5u)] >> (bi & 31u)) & 1u) == 0u) {
+                        let sbase = (sr - 1u) * SECTOR_WORDS;
+                        let bc = (ip >> vec3<u32>(3u)) & vec3<i32>(7);
+                        let bi = cell512(bc);
+                        if (block4_empty_sectors(sbase, bc >> vec3<u32>(2u))) {
+                            size = 32;
+                        } else if (((sectors[sbase + (bi >> 5u)] >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
                         } else {
                             if (p.beam && 64.0 <= cone) {
                                 return walk_beam(t, vs, level, *steps);
                             }
-                            let br = sectors[sector * SECTOR_WORDS + 16u + bi];
+                            let bk = ip >> vec3<u32>(3u);
+                            if (any(bk != c_brick)) {
+                                c_brick = bk;
+                                c_br = sectors[sbase + 16u + bi];
+                            }
+                            let br = c_br;
                             if ((br & SOLID_BIT) != 0u) {
                                 solid = true;
                                 mat = br & 0xffffu;
@@ -289,8 +347,12 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                     return walk_beam(t, vs, level, *steps);
                                 }
                                 let brick = br - 1u;
-                                let vi = cell512(ip & vec3<i32>(7));
-                                if (((bricks[brick * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) == 0u) {
+                                let bbase = brick * BRICK_WORDS;
+                                let vc = ip & vec3<i32>(7);
+                                let vi = cell512(vc);
+                                if (block4_empty_bricks(bbase, vc >> vec3<u32>(2u))) {
+                                    size = 4;
+                                } else if (((bricks[bbase + (vi >> 5u)] >> (vi & 31u)) & 1u) == 0u) {
                                     size = 1;
                                 } else {
                                     solid = true;

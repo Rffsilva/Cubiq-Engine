@@ -1,14 +1,21 @@
-// Sun shadow: one ray per lit pixel toward a slightly jittered sun.
+// Sun shadow at half resolution: one ray per 2x2 pixel block, from a pixel
+// of the block that rotates every frame (the temporal pass averages them),
+// toward a slightly jittered sun. Writes (lit, distance of the traced pixel)
+// so shading can reject samples from another surface.
 
 @group(1) @binding(0) var depth_in: texture_2d<f32>;
 @group(1) @binding(1) var id_in: texture_2d<u32>;
-@group(1) @binding(2) var shadow_out: texture_storage_2d<r32float, write>;
+@group(1) @binding(2) var shadow_out: texture_storage_2d<rg32float, write>;
 
 @compute @workgroup_size(8, 8, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= frame.width || gid.y >= frame.height) {
+fn main(@builtin(global_invocation_id) hid: vec3<u32>) {
+    let half = (vec2<u32>(frame.width, frame.height) + vec2<u32>(1u)) / 2u;
+    if (hid.x >= half.x || hid.y >= half.y) {
         return;
     }
+    let k = frame.frame_index % 4u;
+    let pick = vec2<u32>(k & 1u, (k >> 1u) ^ (k & 1u));
+    let gid = min(hid.xy * 2u + pick, vec2<u32>(frame.width, frame.height) - 1u);
     let c = vec2<i32>(gid.xy);
     let t = textureLoad(depth_in, c, 0).x;
     let id = textureLoad(id_in, c, 0).x;
@@ -44,5 +51,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             lit = select(1.0, 0.0, h.hit);
         }
     }
-    textureStore(shadow_out, c, vec4<f32>(lit, 0.0, 0.0, 1.0));
+    textureStore(shadow_out, vec2<i32>(hid.xy), vec4<f32>(lit, t, 0.0, 1.0));
 }

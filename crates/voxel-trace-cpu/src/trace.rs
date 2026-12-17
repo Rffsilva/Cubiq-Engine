@@ -231,6 +231,10 @@ impl World<'_> {
                 let chunk = (e - 2) as usize;
                 let s: IVec3 = (ip >> 6) & IVec3::splat(3);
                 let si = cell64(s.x as u32, s.y as u32, s.z as u32) as usize;
+                if group2_empty(&self.sink.chunk[chunk * CHUNK_WORDS..], s >> 1) {
+                    size = 128;
+                    break 'desc;
+                }
                 if self.sink.chunk[chunk * CHUNK_WORDS + (si >> 5)] >> (si & 31) & 1 == 0 {
                     size = 64;
                     break 'desc;
@@ -246,6 +250,10 @@ impl World<'_> {
                 let sector = (sr - 1) as usize;
                 let b: IVec3 = (ip >> 3) & IVec3::splat(7);
                 let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
+                if block4_empty(&self.sink.sector[sector * SECTOR_WORDS..], b >> 2) {
+                    size = 32;
+                    break 'desc;
+                }
                 if self.sink.sector[sector * SECTOR_WORDS + (bi >> 5)] >> (bi & 31) & 1 == 0 {
                     size = 8;
                     break 'desc;
@@ -264,6 +272,10 @@ impl World<'_> {
                 let brick = br - 1;
                 let v = ip & IVec3::splat(7);
                 let vi = cell512(v.x as u32, v.y as u32, v.z as u32);
+                if block4_empty(&self.sink.brick[brick as usize * BRICK_WORDS..], v >> 2) {
+                    size = 4;
+                    break 'desc;
+                }
                 if self.sink.brick[brick as usize * BRICK_WORDS + (vi >> 5) as usize] >> (vi & 31) & 1 == 0 {
                     size = 1;
                     break 'desc;
@@ -324,6 +336,22 @@ impl World<'_> {
             fallback: false,
         }
     }
+}
+
+/// Is the 4x4x4 block `h` (each axis 0 or 1) of a 512-bit mask empty?
+/// Bit index x + 8y + 64z, 16 words.
+pub fn block4_empty(words: &[u32], h: IVec3) -> bool {
+    let m = 0x0F0F_0F0Fu32 << (4 * h.x as u32);
+    let w = (h.z * 8 + h.y) as usize;
+    (words[w] | words[w + 2] | words[w + 4] | words[w + 6]) & m == 0
+}
+
+/// Is the 2x2x2 sector group `h` of a chunk's 64-bit mask empty?
+/// Bit index x + 4y + 16z, 2 words.
+pub fn group2_empty(words: &[u32], h: IVec3) -> bool {
+    let row = 0x3u32 << (2 * h.x as u32);
+    let m = ((row | (row << 4)) << (8 * h.y as u32)).wrapping_mul(0x10001);
+    words[h.z as usize] & m == 0
 }
 
 /// Face index to normal.
@@ -458,6 +486,44 @@ mod tests {
                 }
             }
             assert_eq!(holes, 0, "{scene}: {holes} of {rays} rays show sky where a level has a surface");
+        }
+    }
+
+    #[test]
+    fn block_masks_match_bit_tests() {
+        for seed in 0..64u32 {
+            let words: Vec<u32> = (0..16)
+                .map(|i| voxel_core::hash::hash_u32(seed * 31 + i) & voxel_core::hash::hash_u32(seed + 99 * i) & 0x0101_0000)
+                .collect();
+            for hz in 0..2 {
+                for hy in 0..2 {
+                    for hx in 0..2 {
+                        let h = IVec3::new(hx, hy, hz);
+                        let mut any = false;
+                        for z in 0..4 {
+                            for y in 0..4 {
+                                for x in 0..4 {
+                                    let c = h * 4 + IVec3::new(x, y, z);
+                                    let i = cell512(c.x as u32, c.y as u32, c.z as u32) as usize;
+                                    any |= words[i >> 5] >> (i & 31) & 1 != 0;
+                                }
+                            }
+                        }
+                        assert_eq!(block4_empty(&words, h), !any);
+                        let mut any2 = false;
+                        for z in 0..2 {
+                            for y in 0..2 {
+                                for x in 0..2 {
+                                    let c = h * 2 + IVec3::new(x, y, z);
+                                    let i = cell64(c.x as u32, c.y as u32, c.z as u32) as usize;
+                                    any2 |= words[i >> 5] >> (i & 31) & 1 != 0;
+                                }
+                            }
+                        }
+                        assert_eq!(group2_empty(&words, h), !any2);
+                    }
+                }
+            }
         }
     }
 
