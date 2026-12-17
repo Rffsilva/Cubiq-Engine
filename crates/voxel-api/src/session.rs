@@ -26,6 +26,8 @@ use crate::history::History;
 pub mod cutscenes;
 #[path = "destruction.rs"]
 pub mod destruction;
+#[path = "digest.rs"]
+pub mod digest;
 #[path = "effects.rs"]
 pub mod effects;
 #[path = "entities.rs"]

@@ -534,3 +534,65 @@ async fn npc_walks_round_a_wall() {
     .await;
     assert_eq!(x["passed"], true, "{x}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn understand_a_world_in_three_calls() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "a", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(
+        &c,
+        "edit",
+        json!({"label": "wall", "ops": [{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [8, 2, 0.5]}, "material": "brick_red"}]}),
+    )
+    .await;
+    ok(&c, "entity_place", json!({"kind": "spawn", "pos": [4, 0, 4]})).await;
+    ok(&c, "entity_place", json!({"kind": "trigger", "name": "exit", "pos": [7, 0, 6]})).await;
+
+    let dg = ok(&c, "world_describe", json!({})).await;
+    assert!(dg.to_string().len() < 8 * 1024, "{dg}");
+    assert_eq!(dg["world"], "a");
+    assert_eq!(dg["entities"]["by_kind"]["spawn"]["count"], 1);
+    assert_eq!(dg["ops"]["fill"], 1);
+    assert!(
+        dg["grid"]["shape"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap().contains('^')),
+        "{dg}"
+    );
+    assert!(dg["notes"].to_string().contains("'exit'"), "trigger nothing uses: {dg}");
+    assert!(dg["next"][0].as_str().unwrap().starts_with("world_text_map"));
+
+    let m = ok(&c, "world_text_map", json!({"min": [-2, -2], "max": [10, 8], "cell": 1})).await;
+    let rows: Vec<&str> = m["map"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[6].as_bytes()[6] as char, 'S', "{rows:?}");
+    assert_eq!(rows[2].as_bytes()[4] as char, 'B', "raised brick wall: {rows:?}");
+    let side = ok(
+        &c,
+        "world_text_map",
+        json!({"mode": "side", "axis": "x", "at": 0.25, "min": [-2, -2], "max": [10, 8]}),
+    )
+    .await;
+    assert!(side["axes"].as_str().unwrap().contains("side view"));
+    let bad = call(&c, "world_text_map", json!({"min": [0, 0], "max": [5, 5], "cell": 1000})).await;
+    assert_eq!(bad.is_error, Some(true));
+
+    ok(&c, "undo", json!({})).await;
+    let ch = ok(&c, "world_changes", json!({"since": 0})).await;
+    assert_eq!(ch["total"], 2);
+    assert_eq!(ch["entries"][0]["kind"], "undo");
+    assert_eq!(ch["entries"][1]["materials"], json!(["brick_red"]));
+    assert_eq!(ch["by_author"][0]["author"], "claude");
+    let next = ch["next_since"].as_u64().unwrap();
+    assert_eq!(ok(&c, "world_changes", json!({"since": next})).await["total"], 0);
+    c.cancel().await.unwrap();
+}

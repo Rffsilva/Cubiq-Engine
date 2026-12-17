@@ -17,7 +17,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 1. `project_create` (or `project_open`), then `world_create` with the
    `flat` generator for hand-built levels or `terrain` for open landscapes.
-2. Look before you build: `ground_height`, `raycast`, `region_stats`.
+2. Look before you build: `world_describe` first (see below), then
+   `ground_height`, `raycast`, `region_stats`.
 3. Build with `edit`: a batch of up to 1000 ops (`fill`, `carve`, `paint`,
    `replace`) with shapes (`box`, `sphere`, `cylinder`, `capsule`). A batch
    is applied whole or not at all and undone as one step, so group the
@@ -40,6 +41,35 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   history and checkpoints before it are gone, so finish undoing first.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
+
+## Understanding a world fast
+
+When you open a world you did not just build (or come back to one a person
+has been editing), get the picture in three calls before changing anything:
+
+1. `world_describe {}`: one small JSON answer (under 8 KB) with the area
+   that holds anything, ground heights, a coarse grid (`heights`, `top`
+   material letters, `shape`: `.` plain, `^` raised, `R` roofed, `v` dug),
+   materials by volume, prefab stamps, entities by kind, project assets,
+   light, who edited last, and `notes` (no spawn, a spawn in the air,
+   triggers nothing listens to, missing scripts or prefabs). Fix the
+   notes first. Its `next` field holds the calls to make next.
+2. `world_text_map {"min": [x, z], "max": [x, z], "cell": 1}`: the area as
+   text, one character per cell (at most 120 x 60): material letters
+   (UPPERCASE where the top is raised: walls, roofs), entities on top (`S`
+   spawn, `T` trigger, `P` prop, `@` named). `mode: "height"` shows height
+   bands, `"shape"` shows rooms and overhangs, and `"side"` with `axis` and
+   `at` cuts a vertical slice (floors, ceilings, caves). Read `axes` for
+   which way rows and columns run. Use it to plan coordinates: cell
+   (col, row) is at x = origin.x + col * cell, z = origin.z + row * cell.
+3. `render_view` (or `render_map`): look at the place you will change.
+
+`world_changes {"since": seq}` lists what anyone changed after a journal
+entry: author, kind (edit, undo, redo, revert), op kinds, materials,
+prefabs and box, plus a summary per author. When a person is editing in
+the editor at the same time, call it before each step and keep its
+`next_since`. Entities and scripts are files, not journal entries:
+`world_describe` shows their current state.
 
 ## Materials and colours
 

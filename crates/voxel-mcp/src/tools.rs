@@ -353,7 +353,8 @@ impl VoxelServer {
                 + Self::nav_router()
                 + Self::cutscene_router()
                 + Self::job_router()
-                + Self::play_router(),
+                + Self::play_router()
+                + Self::describe_router(),
         }
     }
 
@@ -694,7 +695,7 @@ impl ServerHandler for VoxelServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
             .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
             .with_instructions(
-                "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building. \
+                "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building, and call world_describe to understand an open world in one call. \
                  Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone.",
             )
     }

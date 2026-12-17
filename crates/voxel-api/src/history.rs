@@ -22,10 +22,41 @@ pub struct Group {
     pub active: bool,
 }
 
+/// A journal entry that is not an edit: undo, redo, checkpoint or revert.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub seq: u64,
+    pub author: String,
+    pub time: String,
+    pub kind: StepKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StepKind {
+    /// Turned off edit entry `target`.
+    Undo {
+        target: u64,
+    },
+    /// Turned edit entry `target` back on.
+    Redo {
+        target: u64,
+    },
+    Checkpoint {
+        name: String,
+    },
+    /// Turned off every edit after entry `to`.
+    Revert {
+        to: u64,
+    },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct History {
     /// Edit entries in journal order.
     pub groups: Vec<Group>,
+    /// The other entries (undo, redo, checkpoint, revert) in journal order,
+    /// so readers can say what happened since a given entry.
+    pub steps: Vec<Step>,
     /// Checkpoint name -> the journal sequence number it was taken at.
     pub checkpoints: Vec<(String, u64)>,
     redo: HashMap<String, Vec<u64>>,
@@ -94,6 +125,21 @@ impl History {
                 }
                 self.redo.clear();
             }
+        }
+        let kind = match &e.record {
+            Record::Edit { .. } => None,
+            Record::Undo { target } => Some(StepKind::Undo { target: *target }),
+            Record::Redo { target } => Some(StepKind::Redo { target: *target }),
+            Record::Checkpoint { name } => Some(StepKind::Checkpoint { name: name.clone() }),
+            Record::Revert { to } => Some(StepKind::Revert { to: *to }),
+        };
+        if let Some(kind) = kind {
+            self.steps.push(Step {
+                seq: e.seq,
+                author: e.author.clone(),
+                time: e.time.clone(),
+                kind,
+            });
         }
         self.last_seq = e.seq;
         Ok(())
