@@ -26,7 +26,8 @@ pub struct Toggles {
     pub crossfade: bool,
     pub cone_lod: bool,
     pub jitter: bool,
-    /// Start primary rays from last frame's depth where that is provably
+    /// Off by default: on the M5 it saved nothing in normal scenes and cost
+    /// ~1 ms in lattice. Start primary rays from last frame's depth where that is provably
     /// safe (FLAG_REUSE).
     pub reuse: bool,
     /// Sun shadows: tiles of shadow rays trace on alternate frames and
@@ -45,7 +46,7 @@ impl Default for Toggles {
             crossfade: true,
             cone_lod: true,
             jitter: true,
-            reuse: true,
+            reuse: false,
             shadow_reuse: false,
         }
     }

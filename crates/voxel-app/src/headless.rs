@@ -737,7 +737,7 @@ const PROFILE_VARIANTS: [Variant; 9] = [
     ("no-beam", |t| t.beam = false, 0),
     ("no-shadows", |t| t.shadows = false, 0),
     ("no-crossfade", |t| t.crossfade = false, 0),
-    ("no-reuse", |t| t.reuse = false, 0),
+    ("reuse", |t| t.reuse = true, 0),
     // Fixed per-pixel cost: setup, level loop, stores (rays stop at once).
     ("steps-1", |t| t.shadows = false, 1),
     ("steps-16", |t| t.shadows = false, 16),
