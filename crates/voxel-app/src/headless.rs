@@ -894,7 +894,7 @@ pub fn profile(
         println!(
             "{:<13} {} {:>8} {:>9} {:>6}",
             "variant",
-            names.iter().map(|n| format!("{n:>9}")).collect::<String>(),
+            names.iter().map(|n| format!(" {n:>w$}", w = col_width(n))).collect::<String>(),
             "total",
             "steps/px",
             "simd"
@@ -911,7 +911,11 @@ pub fn profile(
             println!(
                 "{:<13} {} {:>8.2} {:>9.1} {:>5.0}%",
                 name,
-                med.iter().map(|m| format!("{m:>9.2}")).collect::<String>(),
+                names
+                    .iter()
+                    .zip(&med)
+                    .map(|(n, m)| format!(" {m:>w$.2}", w = col_width(n)))
+                    .collect::<String>(),
                 med.iter().sum::<f64>(),
                 steps,
                 simd * 100.0
@@ -1135,4 +1139,10 @@ fn shadow_stats(
             );
         }
     });
+}
+
+/// Width of a profile table column: at least 8, and wide enough that a
+/// long pass name ("gi resolve") keeps a space before it.
+fn col_width(name: &str) -> usize {
+    name.len().max(8)
 }

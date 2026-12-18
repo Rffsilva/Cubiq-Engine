@@ -112,6 +112,13 @@ pub fn gi_tile(gi_quality: u32) -> u32 {
     if gi_quality >= 2 { 4 } else { 8 }
 }
 
+/// Light cache lookups per shaded pixel for a GI quality. Each lookup
+/// lands in a jittered neighbouring cell; more taps blur the cells
+/// together sooner, at the cost of hash probes in the shading pass.
+pub fn gi_taps(gi_quality: u32) -> u32 {
+    if gi_quality >= 2 { 2 } else { 1 }
+}
+
 /// shade.wgsl for a water quality (Settings::water_quality) and a GI
 /// quality (Settings::gi_quality): the traced reflection, below water
 /// quality 1 all water shading, and at GI quality 0 the light cache are
@@ -130,7 +137,10 @@ pub fn shade(water_quality: u32, gi_quality: u32) -> String {
         // gi_ambient is still used by the debug view.
         out.push_str(&gi_lib_ambient_only());
     } else {
-        out.push_str(&gi_lib());
+        out.push_str(&gi_lib().replace(
+            "const GI_TAPS: u32 = 2u;",
+            &format!("const GI_TAPS: u32 = {}u;", gi_taps(gi_quality)),
+        ));
     }
     out.push('\n');
     out.push_str(&s);
