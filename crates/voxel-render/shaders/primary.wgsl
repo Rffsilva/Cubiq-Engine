@@ -348,8 +348,12 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
             break;
         }
         // Nothing in [t0, s_lo]. The walk stops at a cell boundary at or
-        // past s_lo, possibly past t_hi.
-        start = max(resume, h.t);
+        // past s_lo, possibly past t_hi. Even then go on from t_hi, not from
+        // that boundary: the cell behind it may be solid, and a walk that
+        // starts in a solid cell reports the hit with its initial axis, not
+        // the face it entered by (wrong normals on floors seen through box
+        // hints). [t_hi, h.t] is clear, so this only costs a step or two.
+        start = resume;
         if (h.unknown_t < MISS_T) {
             // It crossed an unloaded chunk and went on at a coarser level,
             // which the full trace would keep: do the full trace.
