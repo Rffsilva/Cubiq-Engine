@@ -347,7 +347,13 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     }
     var h: Hit;
     var steps = 0u;
-    for (var phase = 0; phase < 2; phase++) {
+    if (!OPT_REUSE_TILES) {
+        // Reuse compiled out: one plain trace (the loop below and its
+        // variable bounds cost 4-7% of this pass on the M5).
+        h = trace(vec3<f32>(0.0), d, t0, MISS_T, 0u, p);
+        steps = h.steps;
+    }
+    for (var phase = 0; phase < select(0, 2, OPT_REUSE_TILES); phase++) {
         h = trace(vec3<f32>(0.0), d, start, limit, 0u, p);
         steps += h.steps;
         if (h.hit || resume < 0.0 || h.steps >= p.max_steps) {
