@@ -55,6 +55,30 @@ fn present_variant(packed: bool) -> String {
     }
 }
 
+/// primary.wgsl as built: with OPT_REUSE_TILES off, the depth reuse code
+/// (workgroup memory, barrier, reach bindings) is left out of the text, not
+/// just behind a false constant.
+pub fn primary() -> String {
+    primary_variant(world_const_bool("OPT_REUSE_TILES"))
+}
+
+const PRIMARY_PLAIN_MAIN: &str = "@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < frame.width && gid.y < frame.height) {
+        _ = shade_pixel(gid.xy);
+    }
+}
+";
+
+fn primary_variant(reuse: bool) -> String {
+    if reuse {
+        return PRIMARY.to_string();
+    }
+    let s = swap_block(PRIMARY, "// REUSE {", "// REUSE }", "");
+    let s = swap_block(&s, "// MAIN {", "// MAIN }", PRIMARY_PLAIN_MAIN);
+    swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
+}
+
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
 pub fn all() -> Vec<(&'static str, String)> {
@@ -65,9 +89,11 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("present", with_common(&present_variant(false))),
         ("present packed", with_common(&present_variant(true))),
     ];
-    for (name, body) in [("beam", BEAM), ("primary", PRIMARY), ("shadow", SHADOW), ("shade", SHADE)] {
+    for (name, body) in [("beam", BEAM), ("shadow", SHADOW), ("shade", SHADE)] {
         v.push((name, with_world(body)));
     }
+    v.push(("primary", with_world(&primary_variant(false))));
+    v.push(("primary reuse", with_world(&primary_variant(true))));
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));
     v

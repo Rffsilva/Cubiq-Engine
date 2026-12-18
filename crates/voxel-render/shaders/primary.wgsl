@@ -7,6 +7,10 @@
 @group(1) @binding(1) var id_out: texture_storage_2d<r32uint, write>;
 @group(1) @binding(2) var steps_out: texture_storage_2d<r32uint, write>;
 @group(1) @binding(3) var beam_in: texture_2d<f32>;
+// REUSE {
+// Everything up to "REUSE }" is left out of the shader when OPT_REUSE_TILES
+// is off (shaders::primary): with workgroup memory and the barrier merely
+// present, the M5's walk cost ~0.01 ms more per step per pixel.
 // Per 8x8 tile, this frame / last frame: x = minimum reach of its pixels,
 // y = maximum distance at which one of them started walking.
 @group(1) @binding(4) var reach_out: texture_storage_2d<rg32float, write>;
@@ -173,6 +177,7 @@ fn reuse_range(d: vec3<f32>, t_beam: f32, tile: vec2<i32>) -> vec2<f32> {
     }
     return vec2<f32>(s_lo, t_hi);
 }
+// REUSE }
 
 // Per-vertex ambient occlusion (0 = fully occluded corner, 1 = open),
 // interpolated across the face.
@@ -280,6 +285,7 @@ fn corner_ao(s1: f32, s2: f32, c: f32) -> f32 {
     return 1.0 - (s1 + s2 + c) * 0.25;
 }
 
+// MAIN {
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     if (!OPT_REUSE_TILES) {
@@ -300,6 +306,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
         textureStore(reach_out, vec2<i32>(gid.xy >> vec2<u32>(3u)), vec4<f32>(r, b, 0.0, 1.0));
     }
 }
+// MAIN }
 
 // Traces one pixel, writes its outputs and returns (reach, start).
 fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
@@ -334,6 +341,7 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     var start = t0;
     var limit = MISS_T;
     var resume = -1.0;
+    // REUSE CALL {
     if (OPT_REUSE_TILES && (frame.flags & FLAG_REUSE) != 0u && frame.history_valid != 0u && frame.num_levels > 0u) {
         let r = reuse_range(d, t0, vec2<i32>(px_i >> vec2<u32>(3u)));
         if (r.y > r.x) {
@@ -345,6 +353,7 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
             }
         }
     }
+    // REUSE CALL }
     var h: Hit;
     var steps = 0u;
     if (!OPT_REUSE_TILES) {
