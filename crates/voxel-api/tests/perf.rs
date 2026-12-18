@@ -132,6 +132,7 @@ fn nav(s: &Session, from: [f64; 2], to: [f64; 2]) -> (voxel_sim::NavPath, f64, f
     let again = voxel_sim::nav::find_path(&mut w, &p, a, b).unwrap();
     let warm = t.elapsed().as_secs_f64();
     assert_eq!(hash_json(&path), hash_json(&again));
+    eprintln!("NAVDBG complete {} length {:.2} points {}", path.complete, path.length, path.points.len());
     (path, cold, warm)
 }
 
@@ -256,8 +257,10 @@ fn same_results_describe_and_nav() {
     let g = terrain(&tempfile::tempdir().unwrap(), "gentle", 1);
     let (path, _, _) = nav(&g, [0.0, 0.0], [14.0, 9.0]);
     check("nav gentle", &hash_json(&path), "64fe113376f56442");
+    // (Updated when paths stopped walking along the rims of drops: the
+    // mountain path is longer and safer.)
     let (path, _, _) = nav(&s, [0.0, 0.0], [9.0, 14.0]);
-    check("nav mountains", &hash_json(&path), "3f7154bef5725809");
+    check("nav mountains", &hash_json(&path), "8f18427c3b8ba318");
 }
 
 #[test]
@@ -286,7 +289,7 @@ fn same_results_templates() {
 #[test]
 fn same_results_other_generators() {
     for (generator, params, want) in [
-        ("layered", Value::Null, "667b9d5273ff9294"),
+        ("layered", Value::Null, "0261564a909e1551"),
         ("flat", json!({"height": 2}), "2b9f069ef08812b6"),
         ("forest", Value::Null, "be61e013cf85056f"),
     ] {

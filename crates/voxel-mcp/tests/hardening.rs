@@ -167,3 +167,21 @@ async fn game_check_plays_quests_with_saved_settings() {
     let saved = std::fs::read_to_string(d.path().join("g/tests/checks/home.json")).unwrap();
     assert!(saved.contains("drove off") && saved.contains("150"), "{saved}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_jumps_gaps_and_rides_platforms() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "template_apply",
+        json!({"template": "parkour", "world": "course", "options": {"platforms": 12, "moving": 2, "intro": false}}),
+    )
+    .await;
+    // Paths across gaps are marked, and none goes down past the kill zone.
+    let r = ok(&c, "game_check", json!({})).await;
+    assert_eq!(r["passed"], true, "{}", r["summary"]);
+    let finish = r["goals"].as_array().unwrap().iter().find(|g| g["name"] == "finish").unwrap();
+    assert_eq!(finish["reached"], true, "{finish}");
+}

@@ -45,6 +45,12 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   higher ledge needs steps in between (stairs of 0.25 to 0.5 m are
   comfortable). Bots in `game_check` and `nav_path` walk down drops of
   up to 3 m. These are the numbers the path finder uses too.
+- Gaps: a running jump clears about **2.4 m** from edge to edge on the
+  level and about 1.9 m onto a ledge 0.5 m higher (parkour courses: 1 to
+  1.5 m gaps are fair). Paths mark such jumps `leap: true`. Paths keep
+  the middle of the character over ground, never on the very rim of a
+  ledge, and keep above a `kit/killzone`'s `below` height (falling under
+  it counts as dying, not as a way down).
 - Things to pick up float about 0.5 m over the ground: use
   `ground_height` for y and add 0.5. An entity inside solid ground can
   not be seen or reached; `world_describe` lists such entities in its
@@ -994,8 +1000,12 @@ after every larger change.
   every trigger that isn't a hazard (lava, kill, spike, ...). Per goal it
   reports the path from every spawn (reachable, length, jumps, where a
   blocked path ends), then really drives the bots there through the game
-  server, following the path, jumping and re-planning when stuck, and
-  says whether it was reached (tick, seconds) or where the closest player
+  server, following the path, jumping ledges and gaps (at the speed that
+  lands each jump) and re-planning when stuck or sent back to a
+  checkpoint. Where only a moving platform (kind `"platform"`, `move` or
+  `points`) leads on, the bots ride it: they walk to a firm place next to
+  one stop, wait for it to arrive, jump on, stand in its middle and jump
+  off at the next stop. Each goal says whether it was reached (tick, seconds) or where the closest player
   got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
   (`time_limit_s`).
 - Winning: `win` is what the scripts show when the game is won:

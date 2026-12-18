@@ -14,11 +14,9 @@ VOXEL="${1:-target/release/voxel}"
 OUT="${2:-bot-farm}"
 TEMPLATES="${FARM_TEMPLATES:-coin_hunt race arena_survival parkour village}"
 SEEDS="${FARM_SEEDS:-1 2}"
-# Templates the bots cannot finish yet, for a reason written down here:
-# they are played and reported, but do not fail the farm.
-#   parkour: the bots' path finder does not plan jumps across gaps or
-#   rides on moving platforms yet.
-KNOWN_GAPS="${FARM_KNOWN_GAPS:-parkour}"
+# Templates the bots cannot finish yet, for a reason written down here
+# (none today): they are played and reported, but do not fail the farm.
+KNOWN_GAPS="${FARM_KNOWN_GAPS-}"
 
 if [ ! -x "$VOXEL" ]; then
     echo "bot-farm: no voxel program at $VOXEL (build it: cargo build --release -p voxel-app)" >&2
