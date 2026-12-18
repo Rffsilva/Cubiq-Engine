@@ -65,10 +65,12 @@ async fn game_package_over_mcp() {
     assert_eq!(p["game"], "coins");
     assert_eq!(p["world"], "level-1");
     let script = p["start_script"].as_str().unwrap();
-    assert!(script == "play.sh" || script == "play.command");
+    assert!(["play.sh", "play.command", "play.bat"].contains(&script), "{script}");
+    let program = p["program"].as_str().unwrap();
+    assert_eq!(program, if cfg!(windows) { "voxel.exe" } else { "voxel" });
     for f in [
         script,
-        "voxel",
+        program,
         "README.txt",
         "game/voxel.project.toml",
         "game/scripts/coin_hunt.luau",
@@ -76,12 +78,14 @@ async fn game_package_over_mcp() {
         assert!(folder.join(f).is_file(), "{f} is missing");
     }
     assert!(!folder.join("game/.voxel").exists());
-    assert_eq!(std::fs::read(folder.join("voxel")).unwrap(), b"engine");
-    assert!(
-        std::fs::read_to_string(folder.join(script))
-            .unwrap()
-            .contains("play ./game --world 'level-1'")
-    );
+    assert_eq!(std::fs::read(folder.join(program)).unwrap(), b"engine");
+    let start = if cfg!(windows) {
+        "play .\\game --world \"level-1\""
+    } else {
+        "play ./game --world 'level-1'"
+    };
+    let text = std::fs::read_to_string(folder.join(script)).unwrap();
+    assert!(text.contains(start), "{text}");
     assert!(p["files"].as_u64().unwrap() > 5);
 
     // Again to the same folder, and to a named one.

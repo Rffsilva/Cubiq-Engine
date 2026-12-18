@@ -37,7 +37,8 @@ async fn ok(c: &RunningService<RoleClient, ()>, name: &'static str, args: Value)
 
 /// The example scene printed in the agent guide.
 fn guide_scene() -> Value {
-    let guide = include_str!("../src/guide.md");
+    // A Windows checkout may have CRLF line ends.
+    let guide = include_str!("../src/guide.md").replace("\r\n", "\n");
     let section = &guide[guide.find("## Describe a world and write whole levels as scenes").unwrap()..];
     let start = section.find("```json\n").unwrap() + 8;
     let end = start + section[start..].find("```").unwrap();

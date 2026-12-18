@@ -29,6 +29,7 @@ const SKIP: &[&str] = &[".voxel", ".git"];
 pub enum PackageOs {
     Macos,
     Linux,
+    Windows,
 }
 
 impl PackageOs {
@@ -38,6 +39,8 @@ impl PackageOs {
             Some(Self::Macos)
         } else if cfg!(target_os = "linux") {
             Some(Self::Linux)
+        } else if cfg!(target_os = "windows") {
+            Some(Self::Windows)
         } else {
             None
         }
@@ -48,6 +51,15 @@ impl PackageOs {
         match self {
             Self::Macos => "play.command",
             Self::Linux => "play.sh",
+            Self::Windows => "play.bat",
+        }
+    }
+
+    /// The engine program's file name inside the package.
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Windows => "voxel.exe",
+            _ => "voxel",
         }
     }
 
@@ -55,6 +67,7 @@ impl PackageOs {
         match self {
             Self::Macos => "macOS",
             Self::Linux => "Linux",
+            Self::Windows => "Windows",
         }
     }
 }
@@ -118,11 +131,16 @@ fn copy_tree(from: &Path, to: &Path, top: bool) -> ApiResult<(usize, u64)> {
 }
 
 fn start_script(os: PackageOs, world: &str) -> String {
+    if os == PackageOs::Windows {
+        return format!(
+            "@echo off\r\nrem Starts the game. Made by `voxel package`; safe to read.\r\ncd /d \"%~dp0\"\r\nvoxel.exe play .\\{GAME_DIR} --world \"{world}\" %*\r\n"
+        );
+    }
     let unquarantine = match os {
         // Files that came through a browser or a chat app are quarantined;
         // clearing the flag on our own folder lets the program start.
         PackageOs::Macos => "xattr -dr com.apple.quarantine . 2>/dev/null || true\n",
-        PackageOs::Linux => "",
+        PackageOs::Linux | PackageOs::Windows => "",
     };
     format!(
         "#!/bin/sh\n# Starts the game. Made by `voxel package`; safe to read.\ncd \"$(dirname \"$0\")\" || exit 1\n{unquarantine}chmod +x ./voxel 2>/dev/null || true\nexec ./voxel play ./{GAME_DIR} --world '{world}' \"$@\"\n"
@@ -135,6 +153,9 @@ fn readme(os: PackageOs, game: &str, world: &str, engine: &str) -> String {
         PackageOs::Macos => format!(
             "1. Double-click {script}.\n2. The first time, macOS may say it cannot check the file. If it does:\n   right-click {script}, choose Open, then Open again. (Or open\n   System Settings > Privacy & Security and click \"Open Anyway\".)\n3. A Terminal window opens next to the game; leave it open while you play.\n\nNeeds a Mac with Apple Silicon or the same kind of processor this\npackage was made on."
         ),
+        PackageOs::Windows => format!(
+            "1. Double-click {script}.\n2. The first time, Windows may say it protected your PC. If it does:\n   click \"More info\", then \"Run anyway\".\n3. A console window opens next to the game; leave it open while you play.\n\nNeeds a 64-bit Windows 10 or 11 PC with a DirectX 12 graphics card."
+        ),
         PackageOs::Linux => format!(
             "1. Open a terminal in this folder and run:  ./{script}\n   (or mark {script} as executable in your file manager and double-click it)\n\nNeeds a graphics card with Vulkan drivers, and the same kind of\nprocessor this package was made on."
         ),
@@ -143,7 +164,7 @@ fn readme(os: PackageOs, game: &str, world: &str, engine: &str) -> String {
         "{game}\n{line}\n\nA game for {os_title}, made with the Voxel engine {engine}.\n\nHow to start\n------------\n{start}\n\nHow to play\n-----------\nW A S D        walk\nSpace          jump\nShift          run\nHold the right mouse button and move the mouse to look around\nLeft click     dig, or press a button on the screen\nShift + click  build\n1 to 9         pick an answer in a conversation\nEsc            quit\n\nWhat is in this folder\n----------------------\n{script:<14} starts the game (world: {world})\n{program:<14} the game engine\n{game_dir:<14} the game itself\n\nYour progress is saved inside {GAME_DIR}/.voxel/. Delete that folder to\nstart over. Keep the files of this folder together.\n",
         line = "=".repeat(game.chars().count().max(4)),
         os_title = os.title(),
-        program = "voxel",
+        program = os.program(),
         game_dir = format!("{GAME_DIR}/"),
     )
 }
@@ -252,7 +273,7 @@ impl Session {
         std::fs::create_dir_all(out).map_err(|e| io(out, e))?;
 
         let (files, mut bytes) = copy_tree(&root, &out.join(GAME_DIR), true)?;
-        let program = out.join("voxel");
+        let program = out.join(os.program());
         // Remove first: the old program may be running, or be a link.
         let _ = std::fs::remove_file(&program);
         bytes += std::fs::copy(exe, &program).map_err(|e| io(exe, e))?;
@@ -273,7 +294,7 @@ impl Session {
             world,
             os,
             start_script: os.start_script().into(),
-            program: "voxel".into(),
+            program: os.program().into(),
             files,
             bytes,
             engine: super::ENGINE_VERSION.into(),

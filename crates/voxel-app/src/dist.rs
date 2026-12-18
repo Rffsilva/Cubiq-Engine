@@ -76,9 +76,16 @@ pub struct McpConfig {
 
 /// Quote for a POSIX shell when the text needs it.
 fn sh_quote(s: &str) -> String {
-    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:=@%".contains(c));
+    // Windows shells (PowerShell, cmd) take backslash paths as they are
+    // and double quotes around spaces; POSIX shells need single quotes.
+    let extra = if cfg!(windows) { "\\?" } else { "" };
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:=@%".contains(c) || extra.contains(c));
     if plain {
         s.to_string()
+    } else if cfg!(windows) {
+        format!("\"{}\"", s.replace('"', "\\\""))
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
     }
@@ -367,9 +374,15 @@ mod tests {
     #[test]
     fn shell_quoting() {
         assert_eq!(sh_quote("/usr/local/bin/voxel"), "/usr/local/bin/voxel");
-        assert_eq!(sh_quote("/Users/me/My Games"), "'/Users/me/My Games'");
-        assert_eq!(sh_quote("it's"), r"'it'\''s'");
-        assert_eq!(sh_quote(""), "''");
+        if cfg!(windows) {
+            assert_eq!(sh_quote(r"\\?\C:\Program Files\voxel.exe"), r#""\\?\C:\Program Files\voxel.exe""#);
+            assert_eq!(sh_quote(r"C:\voxel\voxel.exe"), r"C:\voxel\voxel.exe");
+            assert_eq!(sh_quote(""), r#""""#);
+        } else {
+            assert_eq!(sh_quote("/Users/me/My Games"), "'/Users/me/My Games'");
+            assert_eq!(sh_quote("it's"), r"'it'\''s'");
+            assert_eq!(sh_quote(""), "''");
+        }
     }
 
     #[test]
@@ -379,9 +392,10 @@ mod tests {
             command: "/opt/voxel".into(),
             args: vec!["mcp".into(), "--projects-root".into(), "/home/me/My Games".into()],
         };
+        let q = if cfg!(windows) { '"' } else { '\'' };
         assert_eq!(
             c.claude_code(),
-            "claude mcp add -s user voxel -- /opt/voxel mcp --projects-root '/home/me/My Games'"
+            format!("claude mcp add -s user voxel -- /opt/voxel mcp --projects-root {q}/home/me/My Games{q}")
         );
         let d = c.claude_desktop();
         assert_eq!(d["mcpServers"]["voxel"]["command"], "/opt/voxel");
