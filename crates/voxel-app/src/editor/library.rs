@@ -8,9 +8,11 @@
 
 use std::path::Path;
 
+use voxel_api::library_icon::LibraryIcon;
 use voxel_api::mesh_import::{MeshImport, MeshUp};
 use voxel_api::prefabs::PrefabInfo;
 use voxel_api::render::CameraPose;
+use voxel_api::session::library::LibraryItem;
 use voxel_egui::egui;
 
 use super::tools::{StampState, Tool};
@@ -20,8 +22,25 @@ use super::{Action, EditorState};
 pub const IMPORT_DIR: &str = "assets/import";
 const IMPORTABLE: [&str; 4] = ["vox", "gltf", "glb", "obj"];
 
+/// Edge of a starter-library icon, pixels.
+pub const ICON_PX: u32 = 96;
+
+/// One starter-library icon: drawn pixels (None if it could not be drawn)
+/// until the panel uploads them as a texture.
+pub enum IconSlot {
+    Pixels(Option<LibraryIcon>),
+    Texture(Option<egui::TextureHandle>),
+}
+
 pub struct LibraryState {
     pub prefabs: Vec<PrefabInfo>,
+    /// The engine's starter library, with whether the game has each item.
+    pub starter: Vec<LibraryItem>,
+    pub icons: std::collections::HashMap<String, IconSlot>,
+    pub starter_open: bool,
+    /// Kind filter: None for all, else "prop", "character", "sound", "effect".
+    pub starter_kind: Option<&'static str>,
+    pub starter_search: String,
     /// Files under assets/import, relative to the project.
     pub files: Vec<String>,
     pub bookmarks: Vec<(String, CameraPose)>,
@@ -60,6 +79,11 @@ impl Default for LibraryState {
     fn default() -> Self {
         Self {
             prefabs: Vec::new(),
+            starter: Vec::new(),
+            icons: Default::default(),
+            starter_open: true,
+            starter_kind: None,
+            starter_search: String::new(),
             files: Vec::new(),
             bookmarks: Vec::new(),
             dirty: true,
@@ -158,10 +182,90 @@ pub fn stamp_options(ui: &mut egui::Ui, s: &mut StampState) {
         .on_hover_text("Also clear the world where the prefab is empty (cut a doorway into a hill)");
 }
 
+/// The starter library as a grid of icons: click one to copy it into the
+/// game (a prop is then ready to stamp).
+fn starter_ui(ui: &mut egui::Ui, lib: &mut LibraryState, actions: &mut Vec<Action>) {
+    let open = egui::CollapsingHeader::new(format!("Starter library ({} items)", lib.starter.len()))
+        .id_salt("starter-library")
+        .default_open(lib.starter_open)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (label, k) in [
+                    ("All", None),
+                    ("Props", Some("prop")),
+                    ("Characters", Some("character")),
+                    ("Sounds", Some("sound")),
+                    ("Effects", Some("effect")),
+                ] {
+                    ui.selectable_value(&mut lib.starter_kind, k, label);
+                }
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut lib.starter_search)
+                    .hint_text("Search")
+                    .desired_width(f32::INFINITY),
+            );
+            let words = lib.starter_search.trim().to_ascii_lowercase();
+            let ctx = ui.ctx().clone();
+            let side = 52.0;
+            egui::ScrollArea::vertical().id_salt("starter").max_height(260.0).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                    for item in &lib.starter {
+                        if lib.starter_kind.is_some_and(|k| k != item.kind)
+                            || (!words.is_empty()
+                                && !item.name.contains(&words)
+                                && !item.tags.iter().any(|t| t.contains(&words))
+                                && !item.description.to_ascii_lowercase().contains(&words))
+                        {
+                            continue;
+                        }
+                        // Upload drawn pixels once.
+                        if let Some(IconSlot::Pixels(px)) = lib.icons.get_mut(&item.name) {
+                            let tex = px.take().map(|i| {
+                                let img = egui::ColorImage::from_rgba_unmultiplied([i.size as usize, i.size as usize], &i.rgba);
+                                ctx.load_texture(format!("lib-icon-{}", i.name), img, egui::TextureOptions::LINEAR)
+                            });
+                            lib.icons.insert(item.name.clone(), IconSlot::Texture(tex));
+                        }
+                        let tip = format!(
+                            "{} ({})\n{}{}",
+                            item.name,
+                            item.kind,
+                            item.description,
+                            if item.in_game {
+                                "\nAlready in the game"
+                            } else {
+                                "\nClick to add it to the game"
+                            }
+                        );
+                        let resp = match lib.icons.get(&item.name) {
+                            Some(IconSlot::Texture(Some(t))) => ui.add(
+                                egui::Button::image(egui::Image::new(t).fit_to_exact_size(egui::vec2(side, side))).selected(item.in_game),
+                            ),
+                            _ => ui.add_sized(
+                                [side + 6.0, side + 6.0],
+                                egui::Button::new(egui::RichText::new(&item.name).small()).selected(item.in_game),
+                            ),
+                        };
+                        if resp.on_hover_text(tip).clicked() {
+                            actions.push(Action::LibraryAdd(item.name.clone()));
+                        }
+                    }
+                });
+            });
+            ui.weak("Highlighted items are already in the game. Added props are ready to place.");
+        });
+    lib.starter_open = open.body_returned.is_some();
+}
+
 pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
     let mut actions = Vec::new();
     let lib = &mut st.library;
     let tools = &mut st.tools;
+
+    starter_ui(ui, lib, &mut actions);
+    ui.separator();
 
     ui.horizontal(|ui| {
         ui.heading("Prefabs");

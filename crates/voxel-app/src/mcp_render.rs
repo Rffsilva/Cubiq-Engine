@@ -18,7 +18,7 @@ use crate::engine::{Engine, streamer_for};
 use crate::headless::FORMAT;
 
 /// Frames accumulated per picture: the temporal upscaler converges in about
-/// this many, as in `voxel screenshot`.
+/// this many, as in `cubiq screenshot`.
 const FRAMES: u32 = 16;
 /// Longest the renderer waits for streaming before taking the picture anyway.
 const SETTLE_MAX_S: f64 = 120.0;

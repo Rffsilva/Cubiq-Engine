@@ -67,7 +67,7 @@ async fn game_package_over_mcp() {
     let script = p["start_script"].as_str().unwrap();
     assert!(["play.sh", "play.command", "play.bat"].contains(&script), "{script}");
     let program = p["program"].as_str().unwrap();
-    assert_eq!(program, if cfg!(windows) { "voxel.exe" } else { "voxel" });
+    assert_eq!(program, if cfg!(windows) { "cubiq.exe" } else { "cubiq" });
     for f in [
         script,
         program,
@@ -105,5 +105,5 @@ async fn game_package_over_mcp() {
     // A server that does not know its engine program says how to do it.
     let c2 = connect(&d.path().join("other"), None).await;
     let e = err(&c2, "game_package", json!({})).await;
-    assert!(e.contains("voxel package"), "{e}");
+    assert!(e.contains("cubiq package"), "{e}");
 }

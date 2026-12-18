@@ -1,4 +1,4 @@
-//! `voxel check <project>`: bots play every world of a game to the end
+//! `cubiq check <project>`: bots play every world of a game to the end
 //! (with each world's saved check settings: goals, how it is won, time)
 //! and every saved play test; prints a PASS/FAIL table. Exit code 0 when
 //! everything passes, 1 when something fails, 2 when the check could not
@@ -27,18 +27,18 @@ pub fn check(a: &CheckArgs) -> i32 {
     let project = match a.project.canonicalize() {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("voxel check: {}: {e}", a.project.display());
+            eprintln!("cubiq check: {}: {e}", a.project.display());
             return 2;
         }
     };
     let (Some(parent), Some(name)) = (project.parent(), project.file_name()) else {
-        eprintln!("voxel check: {} needs a parent folder", project.display());
+        eprintln!("cubiq check: {} needs a parent folder", project.display());
         return 2;
     };
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("voxel check: {e}");
+            eprintln!("cubiq check: {e}");
             return 2;
         }
     };
@@ -51,14 +51,14 @@ pub fn check(a: &CheckArgs) -> i32 {
     let all = match r {
         Ok(all) => all,
         Err(e) => {
-            eprintln!("voxel check: {e}");
+            eprintln!("cubiq check: {e}");
             return 2;
         }
     };
     if let Some(path) = &a.json {
         let text = serde_json::to_string_pretty(&all).unwrap_or_default();
         if let Err(e) = std::fs::write(path, text) {
-            eprintln!("voxel check: {}: {e}", path.display());
+            eprintln!("cubiq check: {}: {e}", path.display());
             return 2;
         }
     }

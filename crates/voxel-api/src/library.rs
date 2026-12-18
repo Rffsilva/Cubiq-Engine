@@ -108,7 +108,7 @@ pub struct LibraryPicture {
     pub kind: Kind,
 }
 
-fn not_found(name: &str) -> ApiError {
+pub(crate) fn not_found(name: &str) -> ApiError {
     let near: Vec<&str> = voxel_library::catalog()
         .iter()
         .filter(|e| {

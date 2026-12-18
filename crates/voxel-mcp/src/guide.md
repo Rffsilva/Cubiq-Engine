@@ -1,4 +1,4 @@
-# Voxel engine: guide for agents
+# Cubiq: guide for agents
 
 You are driving a voxel game engine. A **project** is a folder holding one
 game. A project has **worlds** (levels, maps). A world is a **generator**
@@ -233,6 +233,12 @@ around it, free to use, change and sell, with no credit needed.
 - `library_preview {"name": "cottage"}` shows a prop or character from
   four sides (or a sound as a picture and a WAV) without changing the
   game. Effects: add them, then `effect_preview`.
+- `library_icon {"names": ["chest", "knight", "bell"], "size": 96}`
+  draws item icons, the same ones the editor's Library tab shows: the
+  item's own picture with a kind badge in the corner (props amber, characters
+  blue, sounds purple over their waveform, effects red over a burst of
+  their colours). `save: true` also writes `assets/icons/<name>.png`, ready
+  for an inventory, shop or menu screen.
 - `library_add {"names": ["barrel", "tree_oak", "wolf", "bell", "fire"]}`
   copies items into the game as its own files: props become prefabs (stamp
   or scatter them), characters a rig plus part prefabs (give an entity
@@ -1063,10 +1069,10 @@ after every larger change.
   on, and it is a snapshot: after changing the game, call `game_package`
   again (the same folder is updated).
 - The owner plays the project itself, without packaging, with the command
-  line `voxel play <project folder>`: the game only, no editor. You cannot
+  line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.
-- Setting up on a new machine (`scripts/install-from-source.sh`, `voxel doctor`,
-  `voxel mcp-config`, `voxel new`) is described in the repository's
+- Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
+  `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.
 
 ## Is the game OK? game_check
@@ -1132,10 +1138,10 @@ after every larger change.
 - Remember the settings: `remember: true` saves this call's `goals`,
   `win` and `time_limit_s` to `tests/checks/<world>.json`. A later
   `game_check` with no goals and no win uses them, and so do
-  `game_check_all` and `voxel check`. `template_apply` writes them for
+  `game_check_all` and `cubiq check`. `template_apply` writes them for
   you. Save them once the game passes, so every later check (and the
   nightly bot farm) knows what winning looks like.
-- From a terminal: `voxel check <project>` runs game_check_all and
+- From a terminal: `cubiq check <project>` runs game_check_all and
   prints the table; exit code 0 = all passed, 1 = something failed.
   `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.

@@ -52,7 +52,7 @@ pub struct GameCheckArgs {
     pub save_as: Option<String>,
     /// Keep `goals`, `win`, `time_limit_s` and `run` as this world's
     /// check settings (tests/checks/<world>.json): later game_check calls
-    /// without goals or win, game_check_all and `voxel check` use them.
+    /// without goals or win, game_check_all and `cubiq check` use them.
     #[serde(default)]
     pub remember: bool,
     /// Also time rendering the world from the first spawn (needs a GPU
@@ -297,7 +297,7 @@ impl VoxelServer {
         if a.render_perf {
             let render = match (self.renderer_opt(), first_spawn) {
                 (None, _) => {
-                    serde_json::json!({"skipped": "no GPU renderer is attached to this server (headless); start it with `voxel mcp` or from the editor to time rendering"})
+                    serde_json::json!({"skipped": "no GPU renderer is attached to this server (headless); start it with `cubiq mcp` or from the editor to time rendering"})
                 }
                 (Some(_), None) => serde_json::json!({"skipped": "no spawn to look from"}),
                 (Some(_), Some(p)) => {
@@ -378,7 +378,7 @@ impl VoxelServer {
         } else if a.remember {
             report
                 .notes
-                .push("these goals, win and time limit are saved for this world: game_check_all and `voxel check` use them".into());
+                .push("these goals, win and time limit are saved for this world: game_check_all and `cubiq check` use them".into());
         }
         Ok(report)
     }

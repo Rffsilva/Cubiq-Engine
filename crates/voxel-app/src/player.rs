@@ -1,4 +1,4 @@
-//! `voxel play` and packaged games: the game without the editor.
+//! `cubiq play` and packaged games: the game without the editor.
 //!
 //! Both run the editor in player mode (`EditArgs::player`): the game starts
 //! at once in single player, fills the screen, and nothing of the editor
@@ -32,7 +32,7 @@ pub fn bundled_game() -> Option<PathBuf> {
     bundled_game_at(&std::env::current_exe().ok()?)
 }
 
-/// Where `voxel package` puts the game next to the engine binary:
+/// Where `cubiq package` puts the game next to the engine binary:
 ///
 /// - Mac: `<X>.app/Contents/MacOS/<exe>` with
 ///   `<X>.app/Contents/Resources/game/voxel.project.toml`;
@@ -123,7 +123,7 @@ pub fn run_bundled(game: &Path) -> i32 {
             return 2;
         }
     }
-    let Ok(cli) = <crate::Cli as clap::Parser>::try_parse_from(["voxel"]) else {
+    let Ok(cli) = <crate::Cli as clap::Parser>::try_parse_from(["cubiq"]) else {
         return 2;
     };
     let mut common = cli.common;
@@ -145,7 +145,7 @@ pub fn run(common: Common, a: &PlayArgs) -> i32 {
     let project = match crate::dist::project_dir(&a.project) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("voxel play: {e}");
+            eprintln!("cubiq play: {e}");
             return 1;
         }
     };
@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(bundled_game_at(&exe), Some(game));
         // Wrong shapes.
         assert_eq!(bundled_game_at(&app.join("Contents/Other/MyGame")), None);
-        assert_eq!(bundled_game_at(Path::new("/usr/bin/voxel")), None);
+        assert_eq!(bundled_game_at(Path::new("/usr/bin/cubiq")), None);
         assert_eq!(bundled_game_at(Path::new("voxel")), None);
         // Windows layout: <X>/<exe>.exe beside <X>/game with the stamp.
         let win = d.path().join("My Game");

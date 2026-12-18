@@ -1,19 +1,19 @@
 # The editor
 
-`voxel edit <project>` opens a project (creating it if the folder is new)
+`cubiq edit <project>` opens a project (creating it if the folder is new)
 in a window with the world in the middle and panels around it.
 
 ```sh
-voxel edit ~/games/my-game                       # open or create
-voxel edit ~/games/my-game --generator layered   # new project: hills, biomes, trees
-voxel edit ~/games/my-game --mcp-port 7781       # also let an AI agent drive it
+cubiq edit ~/games/my-game                       # open or create
+cubiq edit ~/games/my-game --generator layered   # new project: hills, biomes, trees
+cubiq edit ~/games/my-game --mcp-port 7781       # also let an AI agent drive it
 ```
 
 To play a project as a player would, with no editor around it, use
-`voxel play ~/games/my-game` (Esc quits). `voxel new <folder> --template
+`cubiq play ~/games/my-game` (Esc quits). `cubiq new <folder> --template
 coin_hunt` makes a project that is a working game from the start.
 
-With `--mcp-port`, the editor serves the same MCP tools as `voxel mcp`
+With `--mcp-port`, the editor serves the same MCP tools as `cubiq mcp`
 over HTTP at `http://127.0.0.1:<port>/mcp`, on the same open project. What
 an agent changes shows up in the window at once, and `viewport_capture`
 gives the agent a screenshot of the window. Every button in the editor runs
@@ -384,10 +384,10 @@ One editor shares its world; others join it over the network.
 
 ```sh
 # On the host (the computer with the project):
-voxel edit ~/games/my-game --share 0.0.0.0:7790
+cubiq edit ~/games/my-game --share 0.0.0.0:7790
 #   prints: ... --key 0c00d2e1a267
 # On another computer:
-voxel edit ~/joined/my-game --join 192.168.1.20:7790 --key 0c00d2e1a267 --author sam
+cubiq edit ~/joined/my-game --join 192.168.1.20:7790 --key 0c00d2e1a267 --author sam
 ```
 
 The joiner gets a copy of the world in the folder it names and sees every
@@ -503,7 +503,7 @@ cannot touch files or the clock, so the same game plays out the same way
 for everyone. A script stuck in an endless loop is stopped after 50 ms
 and the game goes on; errors appear in the **Log** tab with the script
 and line. Saving a script while you play reloads all scripts at once,
-in the editor and in `voxel serve`.
+in the editor and in `cubiq serve`.
 
 ## Game kit: ready-made behaviours and whole games
 

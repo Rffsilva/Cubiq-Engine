@@ -1,8 +1,8 @@
-//! Setting the engine up (`voxel new`, `play` and `package` are in
+//! Setting the engine up (`cubiq new`, `play` and `package` are in
 //! `new_game.rs`, `player.rs` and `package.rs`):
 //!
-//!   voxel mcp-config --project my-game       MCP settings to paste
-//!   voxel doctor                             is this machine ready?
+//!   cubiq mcp-config --project my-game       MCP settings to paste
+//!   cubiq doctor                             is this machine ready?
 
 use std::path::{Path, PathBuf};
 
@@ -48,11 +48,11 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
 pub(crate) fn project_dir(p: &Path) -> Result<PathBuf, String> {
     let dir = p
         .canonicalize()
-        .map_err(|e| format!("{}: {e}. Create a project with `voxel new <folder>`", p.display()))?;
+        .map_err(|e| format!("{}: {e}. Create a project with `cubiq new <folder>`", p.display()))?;
     let manifest = voxel_project::project::MANIFEST_FILE;
     if !dir.join(manifest).is_file() {
         return Err(format!(
-            "{} is not a game project (it has no {manifest}). Create one with `voxel new <folder>`",
+            "{} is not a game project (it has no {manifest}). Create one with `cubiq new <folder>`",
             dir.display()
         ));
     }
@@ -233,7 +233,7 @@ fn check_gpu() -> Level {
                 Level::Fail,
                 "GPU",
                 &format!(
-                    "{e}. The editor, `voxel play` and pictures for agents need one ({fix}). Without it, `voxel mcp --no-render` still builds worlds"
+                    "{e}. The editor, `cubiq play` and pictures for agents need one ({fix}). Without it, `cubiq mcp --no-render` still builds worlds"
                 ),
             )
         }
@@ -280,18 +280,22 @@ fn check_luau() -> Level {
 }
 
 fn check_path(exe: &Path) -> Level {
-    let found = std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|d| d.join("voxel")).find(|p| p.is_file()));
+    let found = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join(if cfg!(windows) { "cubiq.exe" } else { "cubiq" }))
+            .find(|p| p.is_file())
+    });
     match found {
         Some(p) if p.canonicalize().ok().as_deref() == Some(exe) => line(
             Level::Ok,
             "Command",
-            &format!("`voxel` on your PATH is this program ({})", p.display()),
+            &format!("`cubiq` on your PATH is this program ({})", p.display()),
         ),
         Some(p) => line(
             Level::Warn,
             "Command",
             &format!(
-                "`voxel` on your PATH is {}, not this program ({}). Run scripts/install-from-source.sh again to update it",
+                "`cubiq` on your PATH is {}, not this program ({}). Run scripts/install-from-source.sh again to update it",
                 p.display(),
                 exe.display()
             ),
@@ -300,7 +304,7 @@ fn check_path(exe: &Path) -> Level {
             Level::Warn,
             "Command",
             &format!(
-                "`voxel` is not on your PATH; use the full path {} or run scripts/install-from-source.sh",
+                "`cubiq` is not on your PATH; use the full path {} or run scripts/install-from-source.sh",
                 exe.display()
             ),
         ),
@@ -310,7 +314,7 @@ fn check_path(exe: &Path) -> Level {
 pub fn doctor(a: &DoctorArgs) -> i32 {
     let exe = std::env::current_exe().and_then(|e| e.canonicalize()).unwrap_or_default();
     println!(
-        "Voxel engine {} on {} {}",
+        "Cubiq {} on {} {}",
         voxel_api::session::ENGINE_VERSION,
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -373,7 +377,7 @@ mod tests {
 
     #[test]
     fn shell_quoting() {
-        assert_eq!(sh_quote("/usr/local/bin/voxel"), "/usr/local/bin/voxel");
+        assert_eq!(sh_quote("/usr/local/bin/cubiq"), "/usr/local/bin/cubiq");
         if cfg!(windows) {
             assert_eq!(sh_quote(r"\\?\C:\Program Files\voxel.exe"), r#""\\?\C:\Program Files\voxel.exe""#);
             assert_eq!(sh_quote(r"C:\voxel\voxel.exe"), r"C:\voxel\voxel.exe");
