@@ -764,7 +764,7 @@ impl VoxelServer {
                 vec![s("Rigs"), Value::from(a.rigs)],
                 vec![s("Sounds"), Value::from(a.sounds)],
                 vec![s("Saved level tests"), Value::from(f.tests.len())],
-                vec![s("Notes open / done"), s(format!("{} / {}", f.notes.open, f.notes.done))],
+                vec![s("Pins open / done"), s(format!("{} / {}", f.pins.open, f.pins.done))],
             ];
             p.body.push_str(&table_html(&asset_rows));
             if !f.warnings.is_empty() {

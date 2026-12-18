@@ -1,10 +1,10 @@
 //! Facts about the whole open project in one pass, for a newcomer (person
 //! or agent): every world with its size, last change, entity count and
-//! checkpoints; asset counts by kind; saved level tests; open notes; and
+//! checkpoints; asset counts by kind; saved level tests; open pins; and
 //! references that point at nothing. Read-only and deterministic: the same
 //! project gives the same answer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use voxel_project::Journal;
 
 use super::Session;
 use super::entities::{ENTITIES_FILE, LevelEntity};
-use super::notes::{NoteFilter, NoteStatus};
+use super::pins::PinStatus;
 use crate::error::ApiResult;
 use crate::history::{History, StepKind};
 use crate::ops::Record;
@@ -80,21 +80,22 @@ pub struct TestBrief {
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct NoteBrief {
+pub struct PinBrief {
     pub id: u32,
     pub world: String,
     pub author: String,
-    /// The note text, cut to 100 characters.
+    /// The pin's note, cut to 100 characters.
     pub text: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, JsonSchema)]
-pub struct NotesBrief {
+pub struct PinsBrief {
+    /// Open and done pins across every world.
     pub open: usize,
     pub done: usize,
-    /// The 5 newest open notes.
+    /// The 5 newest open pins, across worlds.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub newest: Vec<NoteBrief>,
+    pub newest: Vec<PinBrief>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -110,7 +111,8 @@ pub struct ProjectFacts {
     pub assets: AssetCounts,
     /// Saved level tests (tests/checks/).
     pub tests: Vec<TestBrief>,
-    pub notes: NotesBrief,
+    /// Pins the owner and agents left in the worlds (see pin_list).
+    pub pins: PinsBrief,
     /// References that point at nothing, broken files.
     pub warnings: Vec<String>,
 }
@@ -340,30 +342,29 @@ impl Session {
             })
             .collect();
 
-        // Notes.
-        let all = self.notes_list(&NoteFilter::default()).unwrap_or_default();
-        let mut by_world: BTreeMap<&str, usize> = BTreeMap::new();
-        for n in all.iter().filter(|n| n.status == NoteStatus::Open) {
-            *by_world.entry(n.world.as_str()).or_default() += 1;
-        }
-        for (w, n) in by_world {
-            if !world_set.contains(w) {
-                warnings.push(format!("{n} open note(s) are on world '{w}', which does not exist"));
+        // Pins, across worlds.
+        let mut all = Vec::new();
+        for w in &names {
+            match self.pins_of_world(w) {
+                Ok(v) => all.extend(v.into_iter().map(|p| (w.as_str(), p))),
+                Err(e) => warnings.push(format!("world '{w}': pins could not be read: {}", cut(&e.message, 120))),
             }
         }
-        let mut open_notes: Vec<_> = all.iter().filter(|n| n.status == NoteStatus::Open).collect();
-        open_notes.sort_by_key(|n| std::cmp::Reverse(n.id));
-        let notes = NotesBrief {
-            open: open_notes.len(),
-            done: all.len() - open_notes.len(),
-            newest: open_notes
+        let mut open_pins: Vec<_> = all.iter().filter(|(_, p)| p.status == PinStatus::Open).collect();
+        // Newest first: by time placed, then (for pins from before times
+        // were kept) by world and number.
+        open_pins.sort_by(|a, b| (b.1.added_ms, b.0, b.1.id).cmp(&(a.1.added_ms, a.0, a.1.id)));
+        let pins = PinsBrief {
+            open: open_pins.len(),
+            done: all.len() - open_pins.len(),
+            newest: open_pins
                 .iter()
                 .take(5)
-                .map(|n| NoteBrief {
-                    id: n.id,
-                    world: n.world.clone(),
-                    author: n.author.clone(),
-                    text: cut(&n.text, 100),
+                .map(|(w, p)| PinBrief {
+                    id: p.id,
+                    world: w.to_string(),
+                    author: p.author.clone(),
+                    text: cut(&p.text, 100),
                 })
                 .collect(),
         };
@@ -377,7 +378,7 @@ impl Session {
             worlds,
             assets,
             tests,
-            notes,
+            pins,
             warnings,
         })
     }

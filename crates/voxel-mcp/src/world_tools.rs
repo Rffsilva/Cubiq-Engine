@@ -151,7 +151,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Rename a world. Its bookmarks, notes and default-world mark follow; if it is open it stays open under the new name. Example: {\"from\": \"level-1-moat-try\", \"to\": \"level-1\"}.",
+        description = "Rename a world. Its bookmarks, pins and default-world mark follow; if it is open it stays open under the new name. Example: {\"from\": \"level-1-moat-try\", \"to\": \"level-1\"}.",
         annotations(destructive_hint = false, idempotent_hint = false)
     )]
     async fn world_rename(

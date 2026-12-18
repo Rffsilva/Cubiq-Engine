@@ -64,7 +64,8 @@ pub struct WorldRenameResult {
     /// The world was open; it is open again under the new name.
     pub was_open: bool,
     pub bookmarks_moved: usize,
-    pub notes_moved: usize,
+    /// Pins of the world (they live in its folder, so they always move).
+    pub pins_moved: usize,
     pub default_world: Option<String>,
 }
 
@@ -312,25 +313,6 @@ impl Session {
         Ok(mine.len())
     }
 
-    /// Point the notes of world `from` at `to`.
-    fn notes_follow(&mut self, from: &str, to: &str) -> ApiResult<usize> {
-        let notes = self.notes_list(&super::notes::NoteFilter {
-            world: Some(from.to_string()),
-            ..Default::default()
-        })?;
-        if notes.is_empty() {
-            return Ok(0);
-        }
-        let dir = self.project_root()?.join(super::notes::NOTES_DIR);
-        for mut n in notes.iter().cloned() {
-            n.world = to.to_string();
-            let text = toml::to_string_pretty(&n).map_err(|e| ApiError::internal(e.to_string()))?;
-            voxel_project::fsutil::atomic_write(&dir.join(format!("{}.toml", n.id)), text.as_bytes())?;
-        }
-        self.emit(Event::NotesChanged { world: to.to_string() });
-        Ok(notes.len())
-    }
-
     /// Journal entry `seq`, or the latest checkpoint called `name`, in a
     /// world's history.
     fn resolve_upto(h: &History, checkpoint: Option<&str>, seq: Option<u64>) -> ApiResult<Option<u64>> {
@@ -428,7 +410,7 @@ impl Session {
         })
     }
 
-    /// Rename a world. Its bookmarks and notes follow, and so does the
+    /// Rename a world. Its bookmarks and pins follow, and so does the
     /// default world. If it is open it is reopened under the new name.
     pub fn world_rename(&mut self, from: &str, to: &str) -> ApiResult<WorldRenameResult> {
         self.require_world("from", from)?;
@@ -451,7 +433,7 @@ impl Session {
             self.project.as_mut().expect("open").set_default_world(Some(to))?;
         }
         let bookmarks_moved = self.bookmarks_follow(from, to, false)?;
-        let notes_moved = self.notes_follow(from, to)?;
+        let pins_moved = self.pins_of_world(to).map_or(0, |p| p.len());
         if was_open {
             self.world_open(to)?;
         }
@@ -460,7 +442,7 @@ impl Session {
             to: to.into(),
             was_open,
             bookmarks_moved,
-            notes_moved,
+            pins_moved,
             default_world: self.project()?.manifest().default_world.clone(),
         })
     }
@@ -620,12 +602,6 @@ impl Session {
         }
         if meta.was_default && self.project()?.manifest().default_world.is_none() {
             self.project.as_mut().expect("open").set_default_world(Some(&target))?;
-        }
-        if target != meta.world {
-            let n = self.notes_follow(&meta.world, &target)?;
-            if n > 0 {
-                notes.push(format!("{n} notes of '{}' now belong to '{target}'", meta.world));
-            }
         }
         if open {
             self.world_open(&target)?;

@@ -95,13 +95,13 @@ async fn tool_help_index_task_and_detail() {
     let t = ok(&c, "tool_help", json!({"task": "pin a comment"})).await;
     assert_eq!(t["mode"], "task");
     let names: Vec<&str> = t["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"note_add"), "{names:?}");
+    assert!(names.contains(&"pin_add"), "{names:?}");
     assert!(
         t["guide"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|g| g["title"].as_str().unwrap().starts_with("Notes")),
+            .any(|g| g["title"].as_str().unwrap().starts_with("Pins")),
         "{t}"
     );
 
@@ -116,15 +116,14 @@ async fn tool_help_index_task_and_detail() {
         "{names:?}"
     );
 
-    let g = ok(&c, "tool_help", json!({"group": "notes"})).await;
-    assert!(g["tools"].as_array().unwrap().iter().all(|x| {
-        let n = x["name"].as_str().unwrap();
-        n.starts_with("note_") || n.starts_with("pin_")
-    }));
+    let g = ok(&c, "tool_help", json!({"group": "pins"})).await;
+    let tools = g["tools"].as_array().unwrap();
+    assert!(tools.iter().all(|x| x["name"].as_str().unwrap().starts_with("pin_")));
+    assert_eq!(tools.len(), 9, "{g}");
 
-    let detail = ok(&c, "tool_help", json!({"tool": "note_add"})).await;
+    let detail = ok(&c, "tool_help", json!({"tool": "pin_add"})).await;
     let tool = &detail["tool"];
-    assert_eq!(tool["group"], "notes");
+    assert_eq!(tool["group"], "pins");
     assert!(
         tool["inputs"]
             .as_array()
@@ -132,18 +131,18 @@ async fn tool_help_index_task_and_detail() {
             .iter()
             .any(|i| i["name"] == "text" && i["required"] == true)
     );
-    assert_eq!(tool["example"]["text"], "Widened the gate to 3 m. Better?");
-    assert!(tool["related"].as_array().unwrap().iter().any(|r| r == "note_list"));
+    assert_eq!(tool["example"]["text"], "I made the door 1 m wide. Wide enough?");
+    assert!(tool["related"].as_array().unwrap().iter().any(|r| r == "pin_list"));
 
     // No example in the description: one is made from the required inputs.
     let detail = ok(&c, "tool_help", json!({"tool": "world_open"})).await;
     assert_eq!(detail["tool"]["example"]["name"], "<name>");
 
-    let r = call(&c, "tool_help", json!({"tool": "note_ad"})).await;
+    let r = call(&c, "tool_help", json!({"tool": "pin_ad"})).await;
     assert_eq!(r.is_error, Some(true));
     let e = r.structured_content.unwrap();
     assert_eq!(e["code"], "not_found");
-    assert!(e["hint"].as_str().unwrap().contains("note_add"), "{e}");
+    assert!(e["hint"].as_str().unwrap().contains("pin_add"), "{e}");
     c.cancel().await.unwrap();
 }
 
@@ -190,7 +189,7 @@ async fn project_overview_sums_up_a_project() {
         json!({"name": "bad", "source": "game.on(\"join\", function(\n"}),
     )
     .await;
-    ok(&c, "note_add", json!({"text": "make the cube bigger", "pos": [1, 2, 1]})).await;
+    ok(&c, "pin_add", json!({"text": "make the cube bigger", "pos": [1, 2, 1]})).await;
     ok(
         &c,
         "world_create",
@@ -214,8 +213,9 @@ async fn project_overview_sums_up_a_project() {
     assert_eq!(p["assets"]["scripts"], 1);
     assert_eq!(p["assets"]["materials"], 1);
     assert_eq!(p["tests"][0]["name"], "cube");
-    assert_eq!(p["notes"]["open"], 1);
-    assert_eq!(p["notes"]["newest"][0]["text"], "make the cube bigger");
+    assert_eq!(p["pins"]["open"], 1);
+    assert_eq!(p["pins"]["newest"][0]["text"], "make the cube bigger");
+    assert_eq!(p["pins"]["newest"][0]["world"], "a");
     assert_eq!(o["scripts"]["scripts"], 1);
     assert!(o["scripts"]["errors"].as_u64().unwrap() >= 1, "{o}");
     let warnings = serde_json::to_string(&o["warnings"]).unwrap();
@@ -226,7 +226,7 @@ async fn project_overview_sums_up_a_project() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|n| n.as_str().unwrap().starts_with("note_list"))
+            .any(|n| n.as_str().unwrap().starts_with("pin_list"))
     );
 
     // Deterministic: the same project gives the same answer.
@@ -245,7 +245,7 @@ async fn recipes_and_prompts() {
 
     let prompts = c.list_all_prompts().await.unwrap();
     let names: Vec<&str> = prompts.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["build_level", "fix_notes", "playtest", "make_game"]);
+    assert_eq!(names, ["build_level", "fix_pins", "playtest", "make_game"]);
     let mk = prompts.iter().find(|p| p.name == "make_game").unwrap();
     assert_eq!(mk.arguments.as_ref().unwrap().len(), 2);
 
