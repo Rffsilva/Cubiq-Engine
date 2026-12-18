@@ -13,7 +13,8 @@ use voxel_api::render::{CameraPose, DebugView, ViewRequest};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
 use crate::play::{
-    EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, StepReport, StepSpec, play_test_names, play_test_path,
+    CutsceneLine, EffectLine, EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, SoundLine, StepReport,
+    StepSpec, play_test_names, play_test_path,
 };
 use crate::render_tools::{Marker, draw_markers, image_result, rel, save, size};
 use crate::tools::{ToolError, VoxelServer};
@@ -66,6 +67,9 @@ pub struct PlayEvents {
     pub tick: u64,
     pub events: Vec<EventLine>,
     pub messages: Vec<MessageLine>,
+    pub sounds: Vec<SoundLine>,
+    pub effects: Vec<EffectLine>,
+    pub cutscenes: Vec<CutsceneLine>,
     pub log: Vec<String>,
 }
 
@@ -166,6 +170,27 @@ pub struct PlayTestList {
     pub tests: Vec<String>,
 }
 
+/// A marker on each entity of the game (up to 32), except `skip`: the
+/// middle of a character or trigger, not its feet.
+pub(crate) fn entity_markers(st: &PlayState, skip: Option<u32>) -> Vec<Marker> {
+    st.entities
+        .iter()
+        .filter(|e| Some(e.id) != skip)
+        .take(32)
+        .map(|e| {
+            let label = e
+                .bot
+                .clone()
+                .unwrap_or_else(|| if e.name.is_empty() { e.kind.clone() } else { e.name.clone() });
+            let up = e.size.map(|s| s[1] / 2.0).unwrap_or(if e.bot.is_some() { 1.0 } else { 0.3 });
+            Marker {
+                at: [e.pos[0], e.pos[1] + up, e.pos[2]],
+                label,
+            }
+        })
+        .collect()
+}
+
 fn no_play() -> ApiError {
     ApiError::new(ErrorCode::FailedPrecondition, "no game is running").with_hint("call play_start first")
 }
@@ -200,7 +225,7 @@ impl VoxelServer {
     }
 
     /// Start a session from the open project (copy of its files).
-    async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
+    pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
         let (world_name, files, dir, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
@@ -219,7 +244,7 @@ impl VoxelServer {
             .map_err(|e| ApiError::internal(e.to_string()))?
     }
 
-    async fn run_play_test(&self, name: String, t: PlayTest, ct: CancellationToken) -> PlayTestOutcome {
+    pub(crate) async fn run_play_test(&self, name: String, t: PlayTest, ct: CancellationToken) -> PlayTestOutcome {
         let t0 = std::time::Instant::now();
         let mut out = PlayTestOutcome {
             name,
@@ -320,6 +345,9 @@ impl VoxelServer {
                 tick: p.tick(),
                 events: p.events_since(a.since_tick),
                 messages: p.messages_since(a.since_tick),
+                sounds: p.sounds_since(a.since_tick),
+                effects: p.effects_since(a.since_tick),
+                cutscenes: p.cutscenes_since(a.since_tick),
                 log: p.log_tail(a.log_lines),
             })
         })
@@ -329,7 +357,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Check expectations on the running game: an event happened (by a tick; also \"action\" and \"projectile_hit\"), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts, a prop a script set, a clip a script is playing. Returns pass/fail with what was found.",
+        description = "Check expectations on the running game: an event happened (by a tick; also \"action\" and \"projectile_hit\"), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts, a prop a script set, a clip a script is playing, a sound a bot heard, an effect a bot saw. Returns pass/fail with what was found.",
         annotations(read_only_hint = true)
     )]
     async fn play_expect(&self, ct: CancellationToken, Parameters(a): Parameters<ExpectArgs>) -> Result<Json<ExpectReport>, ToolError> {
@@ -363,24 +391,7 @@ impl VoxelServer {
                     let eye = p.eye(&bot)?;
                     let st = p.state();
                     let me = st.bots.iter().find(|b| b.name == bot).map(|b| b.entity);
-                    let markers: Vec<Marker> = st
-                        .entities
-                        .iter()
-                        .filter(|e| Some(e.id) != me)
-                        .take(32)
-                        .map(|e| {
-                            let label = e
-                                .bot
-                                .clone()
-                                .unwrap_or_else(|| if e.name.is_empty() { e.kind.clone() } else { e.name.clone() });
-                            // Mark the middle of a character or trigger, not its feet.
-                            let up = e.size.map(|s| s[1] / 2.0).unwrap_or(if e.bot.is_some() { 1.0 } else { 0.3 });
-                            Marker {
-                                at: [e.pos[0], e.pos[1] + up, e.pos[2]],
-                                label,
-                            }
-                        })
-                        .collect();
+                    let markers = entity_markers(&st, me);
                     Ok((p.world_ref()?, eye, markers, p.tick()))
                 })
                 .await?;

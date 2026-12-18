@@ -61,7 +61,7 @@ impl ScriptRules {
             rt.current.clone()
         };
         if let Some((s, f, me)) = self.method(target, "damaged") {
-            self.call(ac, &s, &f, (me, amount, source));
+            self.call(ac, &s, &f, (me, amount, source), &format!("damaged(self) of entity {}", target));
         }
         let mut died = false;
         for (s, f) in self.handlers("damage") {
@@ -112,13 +112,19 @@ impl ScriptRules {
             if let Some((_, id)) = nearest
                 && let Some((s, f, me)) = self.method(id, "interact")
             {
-                self.call(ac, &s, &f, (me, entity.0));
+                self.call(ac, &s, &f, (me, entity.0), &format!("interact(self) of entity {}", id));
             }
         }
         for (s, f) in self.handlers("action") {
             let args = (|| Ok::<_, mlua::Error>((pos_table(&self.lua, aim)?, pos_table(&self.lua, eye.to_array())?)))();
             match args {
-                Ok((aim, eye)) => self.call(ac, &s, &f, (entity.0, which.name(), aim, eye)),
+                Ok((aim, eye)) => self.call(
+                    ac,
+                    &s,
+                    &f,
+                    (entity.0, which.name(), aim, eye),
+                    &format!("'action' {} of {}", which.name(), entity.0),
+                ),
                 Err(e) => self.failed(ac, &s, &e),
             }
         }
@@ -151,7 +157,7 @@ impl ScriptRules {
         };
         for (s, f) in self.handlers("projectile_hit") {
             match info(&self.lua) {
-                Ok(t) => self.call(ac, &s, &f, t),
+                Ok(t) => self.call(ac, &s, &f, t, "'projectile_hit'"),
                 Err(e) => self.failed(ac, &s, &e),
             }
         }

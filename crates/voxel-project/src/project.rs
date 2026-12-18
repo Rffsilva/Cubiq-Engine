@@ -226,6 +226,16 @@ impl Project {
         Ok(Self { root, manifest, lock })
     }
 
+    /// Read the manifest again, after its file was replaced on disk (a
+    /// project restore). The lock is kept.
+    pub fn reload_manifest(&mut self) -> Result<()> {
+        let mpath = self.root.join(MANIFEST_FILE);
+        let manifest: Manifest = load_versioned(&mpath, MANIFEST_FORMAT, no_migrations, self.writable())?;
+        validate_name("project", &manifest.name).map_err(|e| ProjectError::corrupt(&mpath, e.message))?;
+        self.manifest = manifest;
+        Ok(())
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

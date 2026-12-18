@@ -1,4 +1,4 @@
-//! world_describe and scenes over MCP, end to end: the guide's own
+//! world_summary and scenes over MCP, end to end: the guide's own
 //! example scene is checked, built, described, exported and rebuilt.
 
 use rmcp::model::{CallToolRequestParams, CallToolResult};
@@ -50,7 +50,7 @@ async fn describe_and_scenes_over_mcp() {
     let c = connect(d.path()).await;
     let scene = guide_scene();
 
-    let r = call(&c, "world_describe", json!({})).await;
+    let r = call(&c, "world_summary", json!({})).await;
     assert_eq!(r.is_error, Some(true), "no project yet");
     ok(&c, "project_create", json!({"path": "g"})).await;
 
@@ -128,7 +128,7 @@ async fn describe_and_scenes_over_mcp() {
     assert_eq!(hist["items"][0]["label"], "scene garden");
 
     // One call tells an agent what is there.
-    let w = ok(&c, "world_describe", json!({})).await;
+    let w = ok(&c, "world_summary", json!({})).await;
     assert_eq!((w["world"].clone(), w["generator"].clone()), (json!("garden"), json!("flat")));
     assert!(w["terrain"].as_str().unwrap().starts_with("flat ground at y = 0"));
     assert_eq!(w["entities"]["total"], 4);
@@ -162,7 +162,7 @@ async fn describe_and_scenes_over_mcp() {
     )
     .await;
     ok(&c, "entity_place", json!({"kind": "prop", "name": "lost", "pos": [8, -4, 0]})).await;
-    let w = ok(&c, "world_describe", json!({"detail": 0})).await;
+    let w = ok(&c, "world_summary", json!({"detail": 0})).await;
     let kinds: Vec<&str> = w["problems"]
         .as_array()
         .unwrap()
@@ -173,7 +173,7 @@ async fn describe_and_scenes_over_mcp() {
     assert!(w["problems"][1]["message"].as_str().unwrap().contains("broken"), "{w}");
     assert!(w["problems"][2]["message"].as_str().unwrap().contains("opener"), "{w}");
     assert!(w.get("grid").is_none());
-    let r = call(&c, "world_describe", json!({"box": {"min": [0, 0], "max": [1e9, 5]}})).await;
+    let r = call(&c, "world_summary", json!({"box": {"min": [0, 0], "max": [1e9, 5]}})).await;
     assert_eq!(r.structured_content.unwrap()["field"], "box");
 
     // Export, and rebuild the level in another world from the export.

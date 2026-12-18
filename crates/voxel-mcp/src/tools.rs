@@ -6,8 +6,9 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{
-    CallToolResponse, CallToolResult, ContentBlock, Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
+    CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, Implementation, ListPromptsResult,
+    ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
@@ -273,6 +274,9 @@ fn default_roughness() -> f32 {
 #[derive(Serialize, JsonSchema)]
 pub struct Worlds {
     pub worlds: Vec<WorldSummary>,
+    /// Deleted worlds (newest first): world_restore brings one back by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trash: Vec<voxel_api::session::worlds::TrashEntry>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -359,17 +363,28 @@ impl VoxelServer {
                 + Self::fx_router()
                 + Self::nav_router()
                 + Self::cutscene_router()
+                + Self::job_router()
+                + Self::play_router()
+                + Self::describe_router()
+                + Self::record_router()
+                + Self::gamecheck_router()
+                + Self::world_router()
+                + Self::onboard_router()
                 + Self::screen_router()
                 + Self::dialogue_router()
                 + Self::quest_router()
                 + Self::pin_router()
-                + Self::job_router()
                 + Self::kit_router()
                 + Self::scene_router()
                 + Self::dist_router()
                 + Self::combat_router()
-                + Self::play_router(),
+                + Self::report_router(),
         }
+    }
+
+    /// Every tool this server offers, as clients see them.
+    pub(crate) fn tool_list(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router.list_all()
     }
 
     pub(crate) fn play_slot(&self) -> &crate::play_tools::PlaySlot {
@@ -378,6 +393,11 @@ impl VoxelServer {
 
     pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {
         &self.jobs
+    }
+
+    /// Name written on this server's edits, pins and replies.
+    pub(crate) fn author_name(&self) -> String {
+        self.author.clone()
     }
 
     pub(crate) fn renderer_opt(&self) -> Option<Arc<dyn WorldRenderer>> {
@@ -562,10 +582,18 @@ impl VoxelServer {
         .await
     }
 
-    #[tool(description = "Worlds in the open project.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Worlds in the open project, with which one is open and the default, and deleted worlds in the trash (`trash`, each with deleted_world: true and an id for world_restore). project_overview gives per-world stats.",
+        annotations(read_only_hint = true)
+    )]
     async fn world_list(&self, ct: CancellationToken) -> Result<Json<Worlds>, ToolError> {
-        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| s.world_list().map(|worlds| Worlds { worlds }))
-            .await
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
+            Ok(Worlds {
+                worlds: s.world_list()?,
+                trash: s.world_trash_list()?,
+            })
+        })
+        .await
     }
 
     #[tool(
@@ -611,7 +639,9 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.history(a.limit, a.offset)).await
     }
 
-    #[tool(description = "Name the current state of the open world so history_revert_to can return to it. Name: a-z, 0-9, '-', '_'.")]
+    #[tool(
+        description = "Name the current state of the open world so revert can return to it. Name: a-z, 0-9, '-', '_'. checkpoint_save does the same with a note."
+    )]
     async fn history_checkpoint(
         &self,
         ct: CancellationToken,
@@ -622,7 +652,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Go back to a checkpoint (or journal entry): every edit batch after it, by anyone, is turned off. Recorded in the journal; not undoable with undo.",
+        description = "Same as revert: go back to a checkpoint (or journal entry); every edit batch after it, by anyone, is turned off. Your next undo takes the revert back.",
         annotations(destructive_hint = true)
     )]
     async fn history_revert_to(
@@ -693,6 +723,18 @@ impl VoxelServer {
     }
 }
 
+/// What a client shows the model when it connects: where to start.
+const INSTRUCTIONS: &str = "Builds, tests and plays voxel games. Start here:\n\
+0. In a project that already exists, pin_list {} first: the owner's pins (notes stuck to places in the editor) say what to work on; pin_show {} draws them on one picture.\n\
+1. project_overview {}: the whole project in one call (worlds, assets, tests, open pins, warnings, next steps).\n\
+2. world_describe {}: the open world in one call; world_text_map for coordinates; render_view to look.\n\
+3. tool_help {\"task\": \"what you want to do\"}: the right tools out of ~150 (tool_help {} is the index; {\"tool\": name} gives inputs and an example).\n\
+4. recipe {} (also served as prompts): step-by-step workflows: build_level, fix_pins, playtest, make_game.\n\
+5. Read the resource voxel://guide once before building.\n\
+6. Check work with world_check / test_save / play_test_save; leave the person a pin with pin_add (capture: true), answer theirs with pin_resolve.\n\
+Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone. \
+Errors carry a code, the field at fault and a hint: fix the call rather than retrying it unchanged.";
+
 const RESOURCES: [(&str, &str, &str); 4] = [
     (
         "voxel://guide",
@@ -707,13 +749,27 @@ const RESOURCES: [(&str, &str, &str); 4] = [
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for VoxelServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
-            .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
-            .with_instructions(
-                "Builds and inspects voxel game worlds. Read the resource voxel://guide once before building. \
-                 Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone. \
-                 Call pin_list at the start of a session: the owner leaves notes pinned to places in the world.",
-            )
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_prompts()
+                .build(),
+        )
+        .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
+        .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_prompts(
+        &self,
+        _r: Option<PaginatedRequestParams>,
+        _c: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        Ok(ListPromptsResult::with_all_items(crate::onboard_tools::prompt_list()))
+    }
+
+    async fn get_prompt(&self, r: GetPromptRequestParams, _c: RequestContext<RoleServer>) -> Result<GetPromptResponse, ErrorData> {
+        crate::onboard_tools::prompt_get(&r.name, r.arguments.as_ref()).map(GetPromptResponse::Complete)
     }
 
     async fn list_resources(

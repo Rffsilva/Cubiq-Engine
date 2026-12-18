@@ -124,7 +124,7 @@ impl Session {
 
     /// The files a joiner needs to open the same world: the project
     /// manifest, materials, cameras, the open world's folder (settings and
-    /// journal), model blobs and prefabs. Paths are relative to the root.
+    /// journal), model blobs, prefabs and other assets, and notes. Paths are relative to the root.
     pub fn snapshot_files(&self) -> ApiResult<(String, SnapshotFiles)> {
         let p = self.project()?;
         let world = self.world()?.name.clone();
@@ -202,7 +202,7 @@ impl Session {
             // Which groups the entry turns on or off, for the redraw.
             let touched: Vec<u64> = match &e.record {
                 Record::Edit { .. } => vec![e.seq],
-                Record::Undo { target } | Record::Redo { target } => vec![*target],
+                Record::Undo { target } | Record::Redo { target } => w.history.groups_switched_by(*target),
                 Record::Revert { to } => w.history.groups.iter().filter(|g| g.seq > *to && g.active).map(|g| g.seq).collect(),
                 Record::Checkpoint { .. } => Vec::new(),
             };

@@ -52,7 +52,10 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.entity_update(&a)).await
     }
 
-    #[tool(description = "Delete an entity by id.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete an entity (spawn, trigger, prop, ...) from the open world by id. Example: {\"id\": 3}.",
+        annotations(destructive_hint = true)
+    )]
     async fn entity_delete(&self, ct: CancellationToken, Parameters(a): Parameters<EntityIdArgs>) -> Result<Json<Deleted>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             s.entity_delete(a.id).map(|_| Deleted { deleted: a.id })

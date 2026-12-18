@@ -1,4 +1,4 @@
-//! Orienting and whole levels over MCP: `world_describe` (the open world
+//! Orienting and whole levels over MCP: `world_summary` (the open world
 //! as one JSON summary) and scenes (a level as a document of steps that
 //! is checked, applied, exported and saved in the project).
 
@@ -21,7 +21,7 @@ use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 /// Describing probes the ground and applying bakes brushes: both can take
 /// a while on big areas.
 const SCENE_TIMEOUT: Duration = Duration::from_secs(300);
-/// Most problems world_describe lists (as the session's own cap).
+/// Most problems world_summary lists (as the session's own cap).
 const MAX_PROBLEMS: usize = 30;
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -163,16 +163,16 @@ fn check(s: &Session, scene: &Scene) -> ApiResult<SceneCheck> {
 #[tool_router(router = scene_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Start here in a world you did not just build: the whole open world as one compact JSON summary. Gives the natural ground (generator, in words), the box around everything edited, the ground's height range, a coarse grid of the area (per cell: ground min/max, most common surface material, how many edit ops, prefab copies and entities are in it), the prefabs placed (name, count, first positions), entities by kind (spawns and triggers first; id, name, pos, model, script, props), the project's scripts, screens, dialogues, cutscenes, effects, scenes, prefabs, graphs and materials by name, the lighting, open owner pins, journal size, and `problems`: script errors (as script_check), entities inside the ground or hanging in the air, spawns players would drop from, prefabs that no longer exist, a world without a spawn. Lists are capped and say how many they left out (`more`). detail 0: totals only; 1 (default): up to 100 grid cells of 32 m and 6 entities per kind; 2: up to 400 cells of 16 m and 25 per kind. `box` {\"min\": [x, z], \"max\": [x, z]} describes one part closer. Cells grow (64, 128 m...) when the area is large. Roads, rivers and sculpting are plain voxels once applied: they show in the grid, not as objects. Follow up with render_map for a picture and entity_list, region_stats or ground_height for exact values.",
+        description = "The open world as a grid summary that goes with scenes (world_describe is the usual first look). Gives the natural ground (generator, in words), the box around everything edited, the ground's height range, a coarse grid of the area (per cell: ground min/max, most common surface material, how many edit ops, prefab copies and entities are in it), the prefabs placed (name, count, first positions), entities by kind (spawns and triggers first; id, name, pos, model, script, props), the project's scripts, screens, dialogues, cutscenes, effects, scenes, prefabs, graphs and materials by name, the lighting, open owner pins, journal size, and `problems`: script errors (as script_check), entities inside the ground or hanging in the air, spawns players would drop from, prefabs that no longer exist, a world without a spawn. Lists are capped and say how many they left out (`more`). detail 0: totals only; 1 (default): up to 100 grid cells of 32 m and 6 entities per kind; 2: up to 400 cells of 16 m and 25 per kind. `box` {\"min\": [x, z], \"max\": [x, z]} describes one part closer. Cells grow (64, 128 m...) when the area is large. Roads, rivers and sculpting are plain voxels once applied: they show in the grid, not as objects. Follow up with render_map for a picture and entity_list, region_stats or ground_height for exact values.",
         annotations(read_only_hint = true)
     )]
-    async fn world_describe(
+    async fn world_summary(
         &self,
         ct: CancellationToken,
         Parameters(a): Parameters<DescribeArgs>,
     ) -> Result<Json<WorldDescription>, ToolError> {
         self.run(ct, SCENE_TIMEOUT, move |s, cancel, _| {
-            let mut d = s.world_describe(&a, cancel)?;
+            let mut d = s.world_summary(&a, cancel)?;
             if let Ok((_, problems)) = crate::script_tools::script_problems(s) {
                 for p in problems {
                     if d.problems.len() >= MAX_PROBLEMS {

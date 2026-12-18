@@ -262,7 +262,10 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.ui_save(&a.name, &a.screen)).await
     }
 
-    #[tool(description = "Delete a saved game screen.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete a saved game screen (HUD, menu or panel layout).",
+        annotations(destructive_hint = true)
+    )]
     async fn screen_delete(&self, ct: CancellationToken, Parameters(a): Parameters<ScreenName>) -> Result<Json<ScreenDeleted>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             s.ui_delete(&a.name)?;

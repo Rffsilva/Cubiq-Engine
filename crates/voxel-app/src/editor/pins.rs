@@ -366,8 +366,9 @@ pub fn viewport(
         // The note under the mouse, readable without opening the tab.
         if let (Some(p), Some(m), None) = (hovered, mouse, &st.pins.draft) {
             let mut text = format!("{} ({}): {}", p.id, p.author, p.text);
-            if !p.reply.is_empty() {
-                text.push_str(&format!("\n{}: {}", p.reply_author, p.reply));
+            if !p.replies.is_empty() {
+                text.push('\n');
+                text.push_str(&p.thread_text());
             }
             let galley = painter.layout(text, egui::FontId::proportional(13.0), Color32::WHITE, 300.0);
             let size = galley.size();
@@ -402,6 +403,7 @@ pub fn viewport(
             camera: Some(d.camera),
             selection: d.selection,
             entity: d.entity.map(|e| e.0),
+            ..Default::default()
         }));
         st.bottom_tab = super::ui::BottomTab::Pins;
     } else if cancel {
@@ -505,8 +507,10 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
             if p.reply.is_empty() {
                 ui.weak(if done { "done" } else { "" });
             } else {
-                ui.label(dim(format!("{}: {}", p.reply_author, short(&p.reply, 90))))
-                    .on_hover_text(&p.reply);
+                let n = p.replies.len();
+                let more = if n > 1 { format!(" ({n} replies)") } else { String::new() };
+                ui.label(dim(format!("{}: {}{more}", p.reply_author, short(&p.reply, 90))))
+                    .on_hover_text(p.thread_text());
             }
             ui.horizontal(|ui| {
                 if done {
@@ -548,6 +552,10 @@ mod tests {
             created: 0,
             reply: String::new(),
             reply_author: String::new(),
+            replies: Vec::new(),
+            tags: Vec::new(),
+            image: None,
+            added_ms: 0,
             selection: None,
             entity: None,
             camera: CameraPose {

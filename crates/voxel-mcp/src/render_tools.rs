@@ -62,6 +62,9 @@ pub struct RenderViewArgs {
     /// [{"at": [0, 2, 0], "label": "door"}]. Up to 32.
     #[serde(default)]
     pub markers: Vec<Marker>,
+    /// Also mark the open world's open pins, labelled #id (see pin_list).
+    #[serde(default)]
+    pub show_pins: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -484,7 +487,7 @@ impl VoxelServer {
 #[tool_router(router = render_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders. Add markers [{at, label}] to label world points on the picture; use pixel_pick to go from a pixel back to the world.",
+        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders. Add markers [{at, label}] to label world points on the picture, and show_pins=true to mark the open pins; use pixel_pick to go from a pixel back to the world.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -500,10 +503,14 @@ impl VoxelServer {
             if a.markers.len() > 32 {
                 return Err(ApiError::invalid("markers", "at most 32 markers"));
             }
+            let mut markers = a.markers.clone();
+            if a.show_pins {
+                markers.extend(self.open_pin_markers().await?);
+            }
             let (mut imgs, root, dir, info) = self.render_views_inner(ct, vec![req]).await?;
             let mut img = imgs.remove(0);
             let mut marker_notes = Vec::new();
-            draw_markers(&mut img, &camera, &a.markers, &mut marker_notes);
+            draw_markers(&mut img, &camera, &markers, &mut marker_notes);
             if a.annotate {
                 annotate(&mut img, &camera, a.view);
             }
@@ -615,7 +622,11 @@ impl VoxelServer {
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
-    async fn render_map(&self, ct: CancellationToken, Parameters(a): Parameters<RenderMapArgs>) -> Result<CallToolResult, ToolError> {
+    pub(crate) async fn render_map(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<RenderMapArgs>,
+    ) -> Result<CallToolResult, ToolError> {
         let go = async {
             voxel_api::ops::finite3_pub("center", [a.center[0], 0.0, a.center[1]])?;
             if !(a.size.is_finite() && (8.0..=2000.0).contains(&a.size)) {

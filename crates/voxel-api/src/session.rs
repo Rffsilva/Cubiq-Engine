@@ -30,6 +30,8 @@ pub mod describe;
 pub mod destruction;
 #[path = "dialogue.rs"]
 pub mod dialogue;
+#[path = "digest.rs"]
+pub mod digest;
 #[path = "dist.rs"]
 pub mod dist;
 #[path = "effects.rs"]
@@ -38,6 +40,8 @@ pub mod effects;
 pub mod entities;
 #[path = "lighting.rs"]
 pub mod lighting;
+#[path = "overview.rs"]
+pub mod overview;
 #[path = "pins.rs"]
 pub mod pins;
 #[path = "quests.rs"]
@@ -52,12 +56,16 @@ pub mod scene;
 pub mod screens;
 #[path = "scripts.rs"]
 pub mod scripts;
+#[path = "snapshots.rs"]
+pub mod snapshots;
 #[path = "sounds.rs"]
 pub mod sounds;
 #[path = "templates.rs"]
 pub mod templates;
 #[path = "workshop.rs"]
 pub mod workshop;
+#[path = "worlds.rs"]
+pub mod worlds;
 use crate::limits::*;
 use crate::models::ModelStore;
 use crate::ops::{EditOp, Record, StoredOp, Vec3m};
@@ -130,7 +138,8 @@ pub enum Event {
     LightingChanged {
         world: String,
     },
-    /// The world's feedback pins changed (see `pin_list`).
+    /// The world's pins changed (see `pin_list`). Not a world edit:
+    /// nothing to redraw except pin markers and the Pins tab.
     PinsChanged {
         world: String,
     },
@@ -256,11 +265,14 @@ pub struct WorldInfo {
 pub struct CheckpointInfo {
     pub name: String,
     pub seq: u64,
+    /// What the checkpoint holds, as written when it was saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct EditResult {
-    /// Journal entry of this batch: name it in `history_revert_to`.
+    /// Journal entry of this batch: name it in `revert`.
     pub seq: u64,
     pub ops_applied: usize,
     /// Box (metres) of everything the batch may have changed.
@@ -303,6 +315,8 @@ pub struct RevertResult {
     pub seq: u64,
     pub reverted_to: u64,
     pub entries_turned_off: usize,
+    /// How to take the revert back.
+    pub undo_hint: String,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -737,7 +751,11 @@ impl Session {
                 .history
                 .checkpoints
                 .iter()
-                .map(|(n, s)| CheckpointInfo { name: n.clone(), seq: *s })
+                .map(|(n, s)| CheckpointInfo {
+                    name: n.clone(),
+                    seq: *s,
+                    note: w.history.checkpoint_notes.get(s).cloned(),
+                })
                 .collect(),
             can_undo,
             can_redo,
@@ -1075,7 +1093,7 @@ impl Session {
         let w = self.writable_world()?;
         let target = w.history.undo_target(author).ok_or_else(|| {
             ApiError::precondition(format!("nothing to undo for '{author}'"))
-                .with_hint("undo only reverses your own edits; history_revert_to reverses anyone's")
+                .with_hint("undo only reverses your own edits and reverts; revert goes back past anyone's")
         })?;
         self.step(author, Record::Undo { target }, target)
     }
@@ -1095,28 +1113,48 @@ impl Session {
         self.sync_edits()?;
         let w = self.world()?;
         let g = w.history.groups.iter().find(|g| g.seq == target).cloned();
-        let bounds = match &g {
-            Some(g) => op_bounds(&g.ops, &self.models)?,
-            None => None,
-        };
+        let switched = w.history.groups_switched_by(target);
+        let mut parts = Vec::new();
+        for gr in w.history.groups.iter().filter(|gr| switched.contains(&gr.seq)) {
+            parts.push(op_bounds(&gr.ops, &self.models)?);
+        }
+        let bounds = union_bounds(parts.into_iter().flatten());
+        let revert_label = w.history.revert(target).map(|r| format!("revert to entry {}", r.to));
         let (can_undo, can_redo) = (w.history.undo_target(author).is_some(), w.history.redo_target(author).is_some());
         self.changed(entry.seq, bounds);
         Ok(UndoResult {
             seq: entry.seq,
             target,
-            label: g.and_then(|g| g.label),
+            label: g.and_then(|g| g.label).or(revert_label),
             can_undo,
             can_redo,
         })
     }
 
     pub fn checkpoint(&mut self, author: &str, name: &str) -> ApiResult<CheckpointInfo> {
+        self.checkpoint_with_note(author, name, None)
+    }
+
+    /// Name the current state, with a note on what it holds ("before the
+    /// castle rework"). Saving a name again moves it to now.
+    pub fn checkpoint_with_note(&mut self, author: &str, name: &str, note: Option<&str>) -> ApiResult<CheckpointInfo> {
         check_author(author)?;
         validate_name("checkpoint", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let entry = self.append(author, Record::Checkpoint { name: name.into() })?;
+        let note = note.map(str::trim).filter(|n| !n.is_empty());
+        if let Some(n) = note {
+            check_text("note", n, MAX_LABEL)?;
+        }
+        let entry = self.append(
+            author,
+            Record::Checkpoint {
+                name: name.into(),
+                note: note.map(str::to_string),
+            },
+        )?;
         Ok(CheckpointInfo {
             name: name.into(),
             seq: entry.seq,
+            note: note.map(str::to_string),
         })
     }
 
@@ -1146,7 +1184,11 @@ impl Session {
                 .history
                 .checkpoints
                 .iter()
-                .map(|(n, s)| CheckpointInfo { name: n.clone(), seq: *s })
+                .map(|(n, s)| CheckpointInfo {
+                    name: n.clone(),
+                    seq: *s,
+                    note: w.history.checkpoint_notes.get(s).cloned(),
+                })
                 .collect(),
         })
     }
@@ -1184,6 +1226,7 @@ impl Session {
             seq: entry.seq,
             reverted_to: to,
             entries_turned_off: off.len(),
+            undo_hint: "your next undo turns these edits back on (redo reverts again)".into(),
         })
     }
 

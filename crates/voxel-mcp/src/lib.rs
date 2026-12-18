@@ -8,10 +8,13 @@
 
 mod combat_tools;
 mod cutscene_tools;
+mod describe_tools;
 mod dialogue_tools;
 mod dist_tools;
 mod entity_tools;
 mod fx_tools;
+mod gamecheck;
+mod gamecheck_tools;
 mod graph_tools;
 pub mod image;
 mod import_tools;
@@ -19,6 +22,7 @@ mod job_tools;
 mod kit_tools;
 mod look_tools;
 mod nav_tools;
+mod onboard_tools;
 mod perf_tools;
 mod physics_tools;
 mod pin_tools;
@@ -26,7 +30,9 @@ pub mod play;
 mod play_tools;
 mod prefab_tools;
 mod quest_tools;
+mod record_tools;
 mod render_tools;
+mod report_tools;
 mod rig_tools;
 mod scene_tools;
 mod screen_tools;
@@ -37,6 +43,7 @@ mod test_tools;
 mod tools;
 mod water_tools;
 mod workshop_tools;
+mod world_tools;
 
 pub use tools::{ServerOptions, VoxelServer};
 

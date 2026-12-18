@@ -4308,6 +4308,7 @@ dependencies = [
  "voxel-script",
  "voxel-sim",
  "voxel-ui",
+ "weezl",
 ]
 
 [[package]]

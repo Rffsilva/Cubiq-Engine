@@ -812,6 +812,7 @@ impl EditorApp {
                 Event::MaterialsChanged => self.sync_materials(),
                 Event::EntitiesChanged { .. } => self.refresh_entities(),
                 Event::LightingChanged { .. } => self.sync_lighting(),
+                // Notes have no editor panel yet (see notes.rs).
                 Event::PinsChanged { .. } => self.refresh_pins(true),
                 Event::ProjectOpened { .. } => self.sync_materials(),
                 Event::ProjectClosed => {}

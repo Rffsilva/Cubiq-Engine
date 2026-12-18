@@ -25,8 +25,8 @@ Release build, 4-core Linux box. "Before" is commit 4f8e7b0.
 | texture 32x32x16 m, slope (skin 0.5 m) | 24 326 ms | 515 ms |
 | scatter 64x64 m (437 bushes) | 11 388 ms | 105 ms |
 | graph run 64x64 m (raise, paint, scatter) | 71 522 ms | 933 ms |
-| world_describe detail 2, edited world | 2 921 ms | 598 ms |
-| world_describe detail 2, bare mountains | 504 ms | 52 ms |
+| world_summary detail 2, edited world | 2 921 ms | 598 ms |
+| world_summary detail 2, bare mountains | 504 ms | 52 ms |
 | nav 72 m, gentle: first search / again | 441 / 32 ms | 103 / 13 ms |
 | nav 72 m, mountains: first search / again | 2 110 / 462 ms | 508 / 194 ms |
 | template_apply (each of the four) | 8 to 13 ms | 6 to 8 ms |

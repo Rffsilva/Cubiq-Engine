@@ -1,4 +1,4 @@
-//! `world_describe`: the open world as one bounded JSON summary, so an
+//! `world_summary`: the open world as one bounded JSON summary, so an
 //! agent can orient itself in a single call instead of dozens of queries.
 //!
 //! Everything here is read from what the session already has (the
@@ -305,7 +305,7 @@ fn terrain_words(generator: &str, params: &Value) -> String {
 
 impl Session {
     /// A compact summary of the open world: see [`WorldDescription`].
-    pub fn world_describe(&self, args: &DescribeArgs, cancel: &Cancel) -> ApiResult<WorldDescription> {
+    pub fn world_summary(&self, args: &DescribeArgs, cancel: &Cancel) -> ApiResult<WorldDescription> {
         if args.detail > 2 {
             return Err(ApiError::invalid("detail", "must be 0, 1 or 2"));
         }

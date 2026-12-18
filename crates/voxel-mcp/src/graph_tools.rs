@@ -105,7 +105,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "One saved graph, to read or change.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "One saved procedural graph (nodes and parameters), to read or change.",
+        annotations(read_only_hint = true)
+    )]
     async fn graph_get(&self, ct: CancellationToken, Parameters(a): Parameters<GraphName>) -> Result<Json<GraphFile>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(GraphFile {

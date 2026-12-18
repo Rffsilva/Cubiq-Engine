@@ -28,7 +28,7 @@ pub mod sculpt;
 pub mod session;
 pub mod spline;
 pub mod water;
-pub use session::lighting;
+pub use session::{digest, lighting, overview};
 
 pub use error::{ApiError, ApiResult, ErrorCode};
 pub use handle::SessionHandle;

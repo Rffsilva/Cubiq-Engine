@@ -245,7 +245,7 @@ fn same_results_describe_and_nav() {
             detail,
             area: serde_json::from_value(area).unwrap(),
         };
-        let dsc = s.world_describe(&args, &c).unwrap();
+        let dsc = s.world_summary(&args, &c).unwrap();
         let v = serde_json::to_value(&dsc).unwrap();
         check(
             &format!("describe {detail}"),
@@ -316,7 +316,7 @@ fn same_results_other_generators() {
             .region_stats([-4.0, y - 4.0, -4.0], [12.0, y + 6.0, 12.0], &Cancel::default())
             .unwrap();
         let dsc = s
-            .world_describe(&DescribeArgs { detail: 2, area: None }, &Cancel::default())
+            .world_summary(&DescribeArgs { detail: 2, area: None }, &Cancel::default())
             .unwrap();
         // A path, or why there is none (the forest may put a tree there).
         let ends = [[-8.0, -8.0], [12.0, 6.0]].map(|[x, z]| DVec3::new(x, ground(&s, x, z), z));
@@ -439,18 +439,18 @@ fn bench_authoring() {
 
         // Describe: the edited world, then bare terrain.
         let t = Instant::now();
-        let dsc = s.world_describe(&DescribeArgs { detail: 2, area: None }, &c).unwrap();
+        let dsc = s.world_summary(&DescribeArgs { detail: 2, area: None }, &c).unwrap();
         row(
-            "world_describe detail 2, edited",
+            "world_summary detail 2, edited",
             t.elapsed().as_secs_f64(),
             &hash_json(&serde_json::to_value(&dsc).unwrap()["grid"]),
         );
         let d = tempfile::tempdir().unwrap();
         let s = terrain(&d, "mountains", 5);
         let t = Instant::now();
-        let dsc = s.world_describe(&DescribeArgs { detail: 2, area: None }, &c).unwrap();
+        let dsc = s.world_summary(&DescribeArgs { detail: 2, area: None }, &c).unwrap();
         row(
-            "world_describe detail 2, mountains",
+            "world_summary detail 2, mountains",
             t.elapsed().as_secs_f64(),
             &hash_json(&serde_json::to_value(&dsc).unwrap()["grid"]),
         );

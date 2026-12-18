@@ -390,9 +390,14 @@ pub enum Record {
     Undo { target: u64 },
     /// Turn `target` back on.
     Redo { target: u64 },
-    /// A named point to return to.
-    Checkpoint { name: String },
-    /// Turn off every edit entry after `to`, by any author. Not redoable.
+    /// A named point to return to, with an optional note on what it holds.
+    Checkpoint {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Turn off every edit entry after `to`, by any author. Its author can
+    /// undo it (an `Undo` whose target is the revert) and redo it.
     Revert { to: u64 },
 }
 

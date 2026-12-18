@@ -109,7 +109,10 @@ impl VoxelServer {
         .await
     }
 
-    #[tool(description = "One saved dialogue, to read or change.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "One saved dialogue (its nodes, lines and choices), to read or change.",
+        annotations(read_only_hint = true)
+    )]
     async fn dialogue_get(&self, ct: CancellationToken, Parameters(a): Parameters<DialogueName>) -> Result<Json<DialogueFile>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(DialogueFile {
@@ -129,7 +132,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "Delete a saved dialogue.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete a saved dialogue (characters using it stop talking).",
+        annotations(destructive_hint = true)
+    )]
     async fn dialogue_delete(
         &self,
         ct: CancellationToken,

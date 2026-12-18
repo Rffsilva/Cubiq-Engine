@@ -360,8 +360,8 @@ impl State {
             | Event::ProjectClosed
             | Event::MaterialsChanged
             | Event::LightingChanged { .. }
-            | Event::PinsChanged { .. }
-            | Event::EntitiesChanged { .. } => {}
+            | Event::EntitiesChanged { .. }
+            | Event::PinsChanged { .. } => {}
         }
     }
 }

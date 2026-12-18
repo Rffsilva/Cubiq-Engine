@@ -144,7 +144,7 @@ pub enum Expect {
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger: Option<String>,
-        /// Which bot, if it matters.
+        /// Which bot (or named entity), if it matters.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
         /// It must have happened by this tick.
@@ -159,9 +159,11 @@ pub enum Expect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
     },
-    /// The bot's feet are within `within` metres of `at`.
+    /// The feet of a bot (or of a named entity, such as a script's
+    /// character) are within `within` metres of `at`.
     Near { bot: String, at: [f64; 3], within: f64 },
-    /// The bot's feet are further than `beyond` metres from `at`.
+    /// The feet of a bot (or named entity) are further than `beyond`
+    /// metres from `at`.
     Far { bot: String, at: [f64; 3], beyond: f64 },
     /// The bot stands on the ground (not falling or jumping).
     OnGround { bot: String },
@@ -194,6 +196,30 @@ pub enum Expect {
         bot: Option<String>,
         prop: String,
         equals: serde_json::Value,
+    },
+    /// A bot's client was told to play this sound (any bot when omitted).
+    Heard {
+        sound: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
+    },
+    /// A bot's client started showing this cutscene (any bot when omitted).
+    Cutscene {
+        cutscene: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
+    },
+    /// A bot's client was told to show this effect (any bot when omitted).
+    Effect {
+        effect: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_tick: Option<u64>,
     },
     /// A script is playing this clip on an entity (by name) or a bot.
     Playing {
@@ -244,6 +270,9 @@ pub struct BotState {
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
+    /// The cutscene its client is showing, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watching: Option<Watching>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -265,6 +294,53 @@ pub struct MessageLine {
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SoundLine {
+    pub tick: u64,
+    /// The bot whose client received it.
+    pub heard_by: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f64; 3]>,
+    pub volume: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// Who caused it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+/// A cutscene a bot's client started showing.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CutsceneLine {
+    pub tick: u64,
+    pub seen_by: String,
+    pub name: String,
+    /// Server tick it started on.
+    pub start: u64,
+    pub seconds: f64,
+}
+
+/// The cutscene a bot is watching now.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Watching {
+    pub name: String,
+    /// Seconds into it.
+    pub t: f64,
+    pub seconds: f64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EffectLine {
+    pub tick: u64,
+    /// The bot whose client was told to show it.
+    pub seen_by: String,
+    pub name: String,
+    pub pos: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct StepReport {
     pub tick: u64,
     pub ticks_run: u64,
@@ -278,6 +354,11 @@ pub struct StepReport {
     pub events: Vec<EventLine>,
     /// Messages bots received during this step.
     pub messages: Vec<MessageLine>,
+    /// Sounds bots' clients were told to play during this step (a bot's
+    /// own actions play locally and are not sent back to it).
+    pub sounds: Vec<SoundLine>,
+    /// Effects (particles) bots' clients were told to show.
+    pub effects: Vec<EffectLine>,
     /// Server and script log lines during this step; errors start "ERROR".
     pub log: Vec<String>,
     /// Milliseconds of real time the step took.
@@ -306,8 +387,23 @@ pub struct EntityLine {
     /// run, jump or fall from how they move).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<String>,
+    /// Where a script sent it walking (game.walk_to / game.follow).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub walking: Option<WalkLine>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub props: BTreeMap<String, serde_json::Value>,
+}
+
+/// A walking character's goal.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct WalkLine {
+    pub goal: [f64; 3],
+    /// Entity id it follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub following: Option<u32>,
+    pub arrived: bool,
+    /// Path points left.
+    pub points_left: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -399,9 +495,17 @@ pub struct PlaySession {
     bots: Vec<Bot>,
     events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
     messages: Vec<MessageLine>,
+    sounds: Vec<SoundLine>,
+    effects: Vec<EffectLine>,
+    cutscenes: Vec<CutsceneLine>,
     log: Vec<String>,
     errors: usize,
     now: f64,
+    /// Count the bytes of every message between bots and server (as the
+    /// wire would carry them), for bandwidth measurements.
+    count_bytes: bool,
+    bytes_down: u64,
+    bytes_up: u64,
 }
 
 impl Drop for PlaySession {
@@ -465,9 +569,15 @@ impl PlaySession {
             bots: Vec::new(),
             events,
             messages: Vec::new(),
+            sounds: Vec::new(),
+            effects: Vec::new(),
+            cutscenes: Vec::new(),
             log: Vec::new(),
             errors: 0,
             now: 0.0,
+            count_bytes: false,
+            bytes_down: 0,
+            bytes_up: 0,
         };
         for (i, name) in bots.iter().enumerate() {
             let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);
@@ -501,6 +611,9 @@ impl PlaySession {
             for b in self.bots.iter_mut() {
                 for m in b.client.take_out() {
                     any = true;
+                    if self.count_bytes {
+                        self.bytes_up += 8 + serde_json::to_vec(&m).map_or(0, |v| v.len() as u64);
+                    }
                     match m {
                         ClientMsg::Hello { version, name, .. } => {
                             self.core
@@ -513,6 +626,9 @@ impl PlaySession {
             }
             for o in self.core.take_outgoing() {
                 any = true;
+                if self.count_bytes {
+                    self.bytes_down += 8 + serde_json::to_vec(&o.msg).map_or(0, |v| v.len() as u64) + o.blob.len() as u64;
+                }
                 if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {
                     b.client.receive(o.msg, o.blob, self.now).map_err(err)?;
                 }
@@ -565,6 +681,80 @@ impl PlaySession {
         out
     }
 
+    fn collect_sounds(&mut self) {
+        let tick = self.core.sim.tick;
+        let mut out = Vec::new();
+        for b in self.bots.iter_mut() {
+            for c in b.client.sounds.drain(..) {
+                out.push((b.name.clone(), c));
+            }
+        }
+        for (heard_by, c) in out {
+            let by = c.by.map(|id| self.entity_name(id));
+            self.sounds.push(SoundLine {
+                tick,
+                heard_by,
+                name: c.name,
+                pos: c.pos,
+                volume: c.volume,
+                material: c.material,
+                by,
+            });
+        }
+        let n = self.sounds.len();
+        if n > KEEP_LOG {
+            self.sounds.drain(..n - KEEP_LOG);
+        }
+        for b in self.bots.iter_mut() {
+            for c in b.client.effects.drain(..) {
+                self.effects.push(EffectLine {
+                    tick,
+                    seen_by: b.name.clone(),
+                    name: c.name,
+                    pos: c.pos,
+                    material: c.material,
+                });
+            }
+        }
+        let n = self.effects.len();
+        if n > KEEP_LOG {
+            self.effects.drain(..n - KEEP_LOG);
+        }
+        for b in &self.bots {
+            let Some(c) = &b.client.cutscene else { continue };
+            let seen = self
+                .cutscenes
+                .iter()
+                .rev()
+                .any(|x| x.seen_by == b.name && x.name == c.name && x.start == c.start);
+            if !seen {
+                self.cutscenes.push(CutsceneLine {
+                    tick,
+                    seen_by: b.name.clone(),
+                    name: c.name.clone(),
+                    start: c.start,
+                    seconds: c.seconds,
+                });
+            }
+        }
+        let n = self.cutscenes.len();
+        if n > KEEP_LOG {
+            self.cutscenes.drain(..n - KEEP_LOG);
+        }
+    }
+
+    pub fn cutscenes_since(&self, tick: u64) -> Vec<CutsceneLine> {
+        self.cutscenes.iter().filter(|x| x.tick >= tick).cloned().collect()
+    }
+
+    pub fn effects_since(&self, tick: u64) -> Vec<EffectLine> {
+        self.effects.iter().filter(|x| x.tick >= tick).cloned().collect()
+    }
+
+    pub fn sounds_since(&self, tick: u64) -> Vec<SoundLine> {
+        self.sounds.iter().filter(|x| x.tick >= tick).cloned().collect()
+    }
+
     fn bot_index(&self, name: &str, field: &str) -> ApiResult<usize> {
         self.bots.iter().position(|b| b.name == name).ok_or_else(|| {
             ApiError::invalid(field, format!("no bot named '{name}'")).with_hint(format!(
@@ -578,8 +768,67 @@ impl PlaySession {
         self.core.sim.tick
     }
 
+    /// Milliseconds the server's last tick took, measured on this machine.
+    pub(crate) fn server_tick_ms(&self) -> f64 {
+        self.core.tick_ms
+    }
+
+    /// The running simulation (entities, players), read-only.
+    pub(crate) fn sim(&self) -> &voxel_sim::Sim {
+        &self.core.sim
+    }
+
+    /// Start counting message bytes between bots and server from zero.
+    pub(crate) fn count_bytes(&mut self) {
+        self.count_bytes = true;
+        self.bytes_down = 0;
+        self.bytes_up = 0;
+    }
+
+    /// Bytes counted since [`Self::count_bytes`]: (server to bots, bots
+    /// to server).
+    pub(crate) fn bytes(&self) -> (u64, u64) {
+        (self.bytes_down, self.bytes_up)
+    }
+
+    /// Events recorded so far (index into the event log).
+    pub(crate) fn event_count(&self) -> usize {
+        self.events.lock().unwrap().len()
+    }
+
+    /// Events from index `from` of the event log, with names.
+    pub(crate) fn events_from(&self, from: usize) -> Vec<EventLine> {
+        self.event_lines(from)
+    }
+
+    /// Path a character would walk in the game's world as it is now
+    /// (scripts may have opened or closed ways).
+    pub(crate) fn nav_path(&self, from: DVec3, to: DVec3, max_nodes: usize) -> Result<voxel_sim::nav::NavPath, String> {
+        let mut w = self.core.session.sim_world().map_err(|e| e.message)?;
+        let mut p = self.core.sim.nav;
+        p.max_nodes = max_nodes;
+        voxel_sim::nav::find_path(&mut w, &p, from, to).map_err(|e| e.to_string())
+    }
+
+    /// Every log line kept (errors start "ERROR") and the number of errors
+    /// logged in all.
+    pub(crate) fn log_all(&self) -> (&[String], usize) {
+        (&self.log, self.errors)
+    }
+
     /// Run a step: bots follow their inputs for up to `spec.ticks` ticks.
     pub fn step(&mut self, spec: &StepSpec, cancel: &Cancel) -> ApiResult<StepReport> {
+        self.step_observed(spec, cancel, &mut |_, _| Ok(()))
+    }
+
+    /// [`Self::step`], calling `on_tick(self, ticks_run)` after every tick
+    /// (before `until` is checked), for recordings.
+    pub(crate) fn step_observed(
+        &mut self,
+        spec: &StepSpec,
+        cancel: &Cancel,
+        on_tick: &mut dyn FnMut(&Self, u64) -> ApiResult<()>,
+    ) -> ApiResult<StepReport> {
         let t0 = std::time::Instant::now();
         if spec.ticks == 0 || spec.ticks > MAX_STEP_TICKS {
             return Err(ApiError::invalid("ticks", format!("1 to {MAX_STEP_TICKS} (30 per second)")));
@@ -675,6 +924,8 @@ impl PlaySession {
         }
         let first_event = self.events.lock().unwrap().len();
         let first_message = self.messages.len();
+        let first_sound = self.sounds.len();
+        let first_effect = self.effects.len();
         let mut log = Vec::new();
         let mut stopped = None;
         let mut ran = 0;
@@ -691,6 +942,8 @@ impl PlaySession {
             ran += 1;
             log.extend(self.collect_log());
             self.collect_messages();
+            self.collect_sounds();
+            on_tick(self, ran)?;
             if let Some(u) = &spec.until
                 && let Some(why) = self.until_met(u, first_event, first_message, &plan)
             {
@@ -707,6 +960,8 @@ impl PlaySession {
             bots: self.bot_states(),
             events,
             messages: self.messages[first_message.min(self.messages.len())..].to_vec(),
+            sounds: self.sounds[first_sound.min(self.sounds.len())..].to_vec(),
+            effects: self.effects[first_effect.min(self.effects.len())..].to_vec(),
             log,
             real_ms: t0.elapsed().as_secs_f64() * 1000.0,
         })
@@ -917,6 +1172,11 @@ impl PlaySession {
                     screen: b.client.ui.screen.clone(),
                     screen_values: b.client.ui.values.clone(),
                     arrived: b.arrived,
+                    watching: b.client.cutscene.as_ref().map(|c| Watching {
+                        name: c.name.clone(),
+                        t: self.core.sim.tick.saturating_sub(c.start) as f64 / voxel_sim::TICK_HZ as f64,
+                        seconds: c.seconds,
+                    }),
                 }
             })
             .collect()
@@ -946,6 +1206,12 @@ impl PlaySession {
                     bot: bot_of.get(&e.id.0).cloned(),
                     rig: e.rig.clone(),
                     clip: e.anim.as_ref().map(|a| a.clip.clone()),
+                    walking: e.walk.as_ref().map(|w| WalkLine {
+                        goal: w.goal.to_array(),
+                        following: w.follow.map(|(id, _)| id.0),
+                        arrived: w.arrived,
+                        points_left: w.path.len().saturating_sub(w.next),
+                    }),
                     props: e.props.clone(),
                 })
                 .collect(),
@@ -1045,6 +1311,16 @@ impl PlaySession {
             self.bot_index(name, &format!("{f}.bot"))?;
             Ok(states.iter().find(|b| b.name == name).cloned().expect("bot exists"))
         };
+        // A bot, or else a named entity (a script's character): (id, feet).
+        let who_pos = |name: &str| -> ApiResult<(u32, DVec3)> {
+            if let Some(b) = states.iter().find(|b| b.name == name) {
+                return Ok((b.entity, DVec3::from_array(b.pos)));
+            }
+            match self.core.sim.entities.values().find(|e| e.name == name) {
+                Some(e) => Ok((e.id.0, DVec3::from_array(e.pos))),
+                None => bot(name).map(|b| (b.entity, DVec3::from_array(b.pos))),
+            }
+        };
         Ok(match x {
             Expect::Event { event, .. } | Expect::NoEvent { event, .. } if !EVENTS.contains(&event.as_str()) => {
                 return Err(ApiError::invalid(format!("{f}.event"), format!("unknown event '{event}'")).with_hint(EVENTS.join(", ")));
@@ -1056,7 +1332,7 @@ impl PlaySession {
                 by_tick,
             } => {
                 let ent = match who {
-                    Some(n) => Some(bot(n)?.entity),
+                    Some(n) => Some(who_pos(n)?.0),
                     None => None,
                 };
                 let ev = self.events.lock().unwrap();
@@ -1069,7 +1345,7 @@ impl PlaySession {
             }
             Expect::NoEvent { event, trigger, bot: who } => {
                 let ent = match who {
-                    Some(n) => Some(bot(n)?.entity),
+                    Some(n) => Some(who_pos(n)?.0),
                     None => None,
                 };
                 let ev = self.events.lock().unwrap();
@@ -1079,11 +1355,11 @@ impl PlaySession {
                 }
             }
             Expect::Near { bot: n, at, within } => {
-                let d = DVec3::from_array(bot(n)?.pos).distance(DVec3::from_array(*at));
+                let d = who_pos(n)?.1.distance(DVec3::from_array(*at));
                 (d <= *within, format!("{n} is {d:.2} m away"))
             }
             Expect::Far { bot: n, at, beyond } => {
-                let d = DVec3::from_array(bot(n)?.pos).distance(DVec3::from_array(*at));
+                let d = who_pos(n)?.1.distance(DVec3::from_array(*at));
                 (d > *beyond, format!("{n} is {d:.2} m away"))
             }
             Expect::OnGround { bot: n } => {
@@ -1127,6 +1403,84 @@ impl PlaySession {
                         format!("most corrections: {} ({})", b.corrections, b.name),
                     ),
                     None => (true, "no bots".into()),
+                }
+            }
+            Expect::Heard { sound, bot: who, by_tick } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .sounds
+                    .iter()
+                    .find(|x| &x.name == sound && who.as_ref().is_none_or(|w| &x.heard_by == w));
+                match (hit, by_tick) {
+                    (Some(x), Some(t)) if x.tick > *t => (false, format!("heard at tick {}, after tick {t}", x.tick)),
+                    (Some(x), _) => (true, format!("{} heard it at tick {}", x.heard_by, x.tick)),
+                    (None, _) => {
+                        let mut names: Vec<&str> = self.sounds.iter().map(|x| x.name.as_str()).collect();
+                        names.sort();
+                        names.dedup();
+                        (
+                            false,
+                            format!(
+                                "not heard; sounds heard: {}",
+                                if names.is_empty() { "none".into() } else { names.join(", ") }
+                            ),
+                        )
+                    }
+                }
+            }
+            Expect::Cutscene {
+                cutscene,
+                bot: who,
+                by_tick,
+            } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .cutscenes
+                    .iter()
+                    .find(|x| &x.name == cutscene && who.as_ref().is_none_or(|w| &x.seen_by == w));
+                match (hit, by_tick) {
+                    (Some(x), Some(t)) if x.tick > *t => (false, format!("shown at tick {}, after tick {t}", x.tick)),
+                    (Some(x), _) => (true, format!("{} saw it at tick {}", x.seen_by, x.tick)),
+                    (None, _) => {
+                        let mut names: Vec<&str> = self.cutscenes.iter().map(|x| x.name.as_str()).collect();
+                        names.dedup();
+                        (
+                            false,
+                            format!(
+                                "not shown; cutscenes shown: {}",
+                                if names.is_empty() { "none".into() } else { names.join(", ") }
+                            ),
+                        )
+                    }
+                }
+            }
+            Expect::Effect { effect, bot: who, by_tick } => {
+                if let Some(n) = who {
+                    bot(n)?;
+                }
+                let hit = self
+                    .effects
+                    .iter()
+                    .find(|x| &x.name == effect && who.as_ref().is_none_or(|w| &x.seen_by == w));
+                match (hit, by_tick) {
+                    (Some(x), Some(t)) if x.tick > *t => (false, format!("shown at tick {}, after tick {t}", x.tick)),
+                    (Some(x), _) => (true, format!("{} saw it at tick {}", x.seen_by, x.tick)),
+                    (None, _) => {
+                        let mut names: Vec<&str> = self.effects.iter().map(|x| x.name.as_str()).collect();
+                        names.sort();
+                        names.dedup();
+                        (
+                            false,
+                            format!(
+                                "not shown; effects shown: {}",
+                                if names.is_empty() { "none".into() } else { names.join(", ") }
+                            ),
+                        )
+                    }
                 }
             }
             Expect::Prop {

@@ -1,4 +1,4 @@
-//! Scenes (check, apply, export, files) and world_describe.
+//! Scenes (check, apply, export, files) and world_summary.
 
 use serde_json::{Value, json};
 use voxel_api::session::describe::DescribeArgs;
@@ -317,7 +317,7 @@ fn export_then_apply_reproduces_entities_and_prefabs() {
 
     // The same prefab copies stand in the same places in both worlds.
     let placed = |s: &Session| {
-        let dsc = s.world_describe(&DescribeArgs { detail: 2, area: None }, &c).unwrap();
+        let dsc = s.world_summary(&DescribeArgs { detail: 2, area: None }, &c).unwrap();
         serde_json::to_value(&dsc.prefabs_placed.prefabs).unwrap()
     };
     let copy = placed(&s);
@@ -393,7 +393,7 @@ fn describe_summarises_a_world_in_one_bounded_answer() {
     let high = place(&mut s, json!({"kind": "spawn", "name": "sky", "pos": [-4, 6, -4]}));
     place(&mut s, json!({"kind": "coin", "pos": [2, 3, 2], "script": "kit/pickup"}));
 
-    let w = s.world_describe(&DescribeArgs { detail: 1, area: None }, &c).unwrap();
+    let w = s.world_summary(&DescribeArgs { detail: 1, area: None }, &c).unwrap();
     assert_eq!((w.world.as_str(), w.generator.as_str()), ("yard", "flat"));
     assert_eq!(w.terrain, "flat ground at y = 0 m (grass over dirt)");
     let e = w.edited.unwrap();
@@ -435,10 +435,10 @@ fn describe_summarises_a_world_in_one_bounded_answer() {
     assert!(w.problems[1].message.contains("6.0 m above the ground") && w.problems[1].message.contains("sky"));
 
     // Levels of detail and a box to look closer.
-    let brief = s.world_describe(&DescribeArgs { detail: 0, area: None }, &c).unwrap();
+    let brief = s.world_summary(&DescribeArgs { detail: 0, area: None }, &c).unwrap();
     assert!(brief.grid.is_none() && brief.entities.kinds[0].items.is_empty() && brief.entities.kinds[0].more == 2);
     let near = s
-        .world_describe(
+        .world_summary(
             &DescribeArgs {
                 detail: 2,
                 area: Some(voxel_api::session::describe::Area {
@@ -452,7 +452,7 @@ fn describe_summarises_a_world_in_one_bounded_answer() {
     assert_eq!(near.grid.as_ref().unwrap().cell_m, 16.0);
     assert_eq!((near.entities.total, near.prefabs_placed.total), (1, 1), "only what is in the box");
     assert_eq!(
-        s.world_describe(&DescribeArgs { detail: 3, area: None }, &c)
+        s.world_summary(&DescribeArgs { detail: 3, area: None }, &c)
             .unwrap_err()
             .field
             .as_deref(),
@@ -470,7 +470,7 @@ fn describe_summarises_a_world_in_one_bounded_answer() {
     s.scene_apply("me", "many", &scene(json!({"steps": steps})), &SceneApplyOptions::default(), &c)
         .unwrap();
     for detail in 0..=2 {
-        let big = s.world_describe(&DescribeArgs { detail, area: None }, &c).unwrap();
+        let big = s.world_summary(&DescribeArgs { detail, area: None }, &c).unwrap();
         let bytes = serde_json::to_string(&big).unwrap().len();
         assert!(bytes < [8, 40, 110][detail as usize] * 1024, "detail {detail}: {bytes} bytes");
         assert_eq!((big.entities.total, big.prefabs_placed.total), (606, 302));
@@ -495,7 +495,7 @@ fn describe_reads_terrain_heights() {
     s.world_create("hills", "terrain", &json!({"style": "gentle"}), 3, "", false)
         .unwrap();
     let t = std::time::Instant::now();
-    let w = s.world_describe(&DescribeArgs { detail: 1, area: None }, &c).unwrap();
+    let w = s.world_summary(&DescribeArgs { detail: 1, area: None }, &c).unwrap();
     eprintln!("describe of fresh terrain: {:?}", t.elapsed());
     assert!(w.edited.is_none() && w.terrain.contains("gentle"));
     let g = w.grid.unwrap();

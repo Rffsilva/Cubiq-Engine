@@ -4,6 +4,34 @@ You are driving a voxel game engine. A **project** is a folder holding one
 game. A project has **worlds** (levels, maps). A world is a **generator**
 (flat ground, procedural terrain, nothing) plus a journal of **edits**.
 
+## Start here
+
+1. `project_overview {}`: the whole project in one call: worlds (size,
+   last change, entities, checkpoints), assets by kind, saved tests,
+   open pins, warnings and `next` calls. No project open? It lists them.
+2. `world_describe {}`: the open world in one call (see "Understanding a
+   world fast"), then `world_text_map` and `render_view`.
+3. `tool_help {"task": "what you want to do"}`: the few tools that matter
+   for a job, out of ~150, with the guide section that explains them.
+4. `recipe {}`: step-by-step workflows (`build_level`, `fix_pins`,
+   `playtest`, `make_game`), also offered as MCP prompts.
+5. Build, then prove it (`world_check`, `test_save`, `play_test_save`),
+   then tell the person (`pin_add` with `capture: true`).
+6. End the session with `report_make`: one page that shows the person
+   what you did (see "Showing the person your work").
+
+## Finding tools
+
+- `tool_help {}` is the index: tool groups (start, inspect, author,
+  assets, render, test, play, script, nav, audio, effects, cutscenes,
+  lighting, pins, jobs), one line each with their tool names.
+- `tool_help {"group": "pins"}`: one line per tool in a group.
+- `tool_help {"task": "pin a comment"}`: plain words in, the most
+  relevant tools, guide sections and recipes out.
+- `tool_help {"tool": "edit"}`: the full description, every input
+  (type, required, meaning) and an example call to start from.
+- The index is built from the live tool list, so it is always current.
+
 ## Scale and coordinates
 
 - Metres, right-handed, **y is up**. Ground is usually near y = 0.
@@ -15,25 +43,24 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 ## Workflow
 
-Orient first: in a world you did not just build, `world_describe` is the
-first call. It returns the whole world as one small JSON summary (ground,
-what is built where, prefabs, entities, scripts and other assets,
-lighting, open pins, problems), so you know where things are before you
-query or change anything. See "Describe a world and write whole levels as
-scenes".
+Orient first: in a world you did not just build, start with
+`world_describe` (see "Understanding a world"). `world_summary` gives the
+same world as a grid of cells with placed prefabs and problems, and goes
+with scenes (see "Describe a world and write whole levels as scenes").
 
 0. In a project that already exists, call `pin_list` first: the owner's
-   notes say what to work on (see "Owner feedback pins").
+   pins say what to work on (see "Pins: pointing at things").
 1. `project_create` (or `project_open`), then `world_create` with the
    `flat` generator for hand-built levels or `terrain` for open landscapes.
-2. Look before you build: `ground_height`, `raycast`, `region_stats`.
+2. Look before you build: `world_describe` first (see below), then
+   `ground_height`, `raycast`, `region_stats`.
 3. Build with `edit`: a batch of up to 1000 ops (`fill`, `carve`, `paint`,
    `replace`) with shapes (`box`, `sphere`, `cylinder`, `capsule`). A batch
    is applied whole or not at all and undone as one step, so group the
    parts of one feature (a house, a bridge) into one batch with a `label`.
 4. Check the result with queries; `undo` and `redo` step through your own
-   edits. Before a risky change, `history_checkpoint`; `history_revert_to`
-   goes back to it.
+   edits. Before a risky change, `checkpoint_save`; `revert` goes back to
+   it (see "Experiment safely" below).
 
 ## Good practice
 
@@ -49,6 +76,71 @@ scenes".
   history and checkpoints before it are gone, so finish undoing first.
 - Errors carry a `code`, the `field` at fault and a `hint`: read them and
   correct the call rather than retrying it unchanged.
+
+## Understanding a world fast
+
+When you open a world you did not just build (or come back to one a person
+has been editing), get the picture in three calls before changing anything:
+
+1. `world_describe {}`: one small JSON answer (under 8 KB) with the area
+   that holds anything, ground heights, a coarse grid (`heights`, `top`
+   material letters, `shape`: `.` plain, `^` raised, `R` roofed, `v` dug),
+   materials by volume, prefab stamps, entities by kind, project assets,
+   light, who edited last, and `notes` (no spawn, a spawn in the air,
+   triggers nothing listens to, missing scripts or prefabs). Fix the
+   notes first. Its `next` field holds the calls to make next.
+2. `world_text_map {"min": [x, z], "max": [x, z], "cell": 1}`: the area as
+   text, one character per cell (at most 120 x 60): material letters
+   (UPPERCASE where the top is raised: walls, roofs), entities on top (`S`
+   spawn, `T` trigger, `P` prop, `@` named). `mode: "height"` shows height
+   bands, `"shape"` shows rooms and overhangs, and `"side"` with `axis` and
+   `at` cuts a vertical slice (floors, ceilings, caves). Read `axes` for
+   which way rows and columns run. Use it to plan coordinates: cell
+   (col, row) is at x = origin.x + col * cell, z = origin.z + row * cell.
+3. `render_view` (or `render_map`): look at the place you will change.
+
+`world_changes {"since": seq}` lists what anyone changed after a journal
+entry: author, kind (edit, undo, redo, revert), op kinds, materials,
+prefabs and box, plus a summary per author. When a person is editing in
+the editor at the same time, call it before each step and keep its
+`next_since`. Entities and scripts are files, not journal entries:
+`world_describe` shows their current state.
+
+## Experiment safely
+
+Nothing you do needs to lose work. Pick the smallest safety net that fits:
+
+- **One world, a few steps**: `undo` and `redo` (your own edits only).
+- **One world, an experiment**: `checkpoint_save {"name": "walls-done",
+  "note": "before trying a moat"}` first. Then build. If it is worse,
+  `revert {"checkpoint": "walls-done"}` turns off every edit after it (by
+  anyone). A revert deletes nothing and is itself undoable: your next
+  `undo` turns the edits back on, `redo` reverts again.
+  `checkpoint_list` shows each checkpoint with its note and how many edits
+  came after it.
+- **Compare**: `world_diff {"from": "walls-done"}` (to now) lists the edit
+  batches added and removed, op kinds, materials, the changed box and
+  solid voxel counts per material. `from` and `to` take a checkpoint name,
+  a journal entry number or `"now"`. Use it to tell the person what an
+  experiment changed.
+- **Try two versions side by side**: `world_copy {"to": "level-1-moat"}`
+  copies the open world (voxels, settings, entities, lighting, bookmarks);
+  add `"checkpoint"` or `"upto_seq"` to branch from an earlier state, and
+  `"open": true` to switch to the copy. Keep the one you like:
+  `world_rename` it, and `world_delete` the other.
+- **Deleting is never final**: `world_delete` moves a world to the
+  project trash; `world_list` shows it under `trash` with an id, and
+  `world_restore {"id": "...", "as": "new-name"}` brings it back.
+- **Project-wide changes** (materials, prefabs, scripts, many worlds):
+  `project_snapshot {"name": "before-rework", "note": "..."}` copies the
+  whole project (not the `.voxel` caches). `project_restore {"name":
+  "before-rework"}` puts it all back, after saving the current state as
+  `before-restore-<n>`, so a restore can be undone too.
+  `project_snapshot_list` lists them.
+
+Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
+on each checkpoint, and tell the person which checkpoint or snapshot to
+go back to if they do not like the result.
 
 ## Materials and colours
 
@@ -146,8 +238,16 @@ scenes".
   lines at a steady speed, as `kit/platform` does), or any kind of your own (`coin`, `door`)
   for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
-  first. `script_write` saves one and reports problems; repeat until
-  there are none, then `script_check` checks them all. A script that
+  first. `script_write` saves one and checks it; repeat until
+  there are none, then `script_check` checks them all. Problems come as
+  `lines` like `scripts/main.luau:2:8: error[unknown-function] game.hdu
+  does not exist; did you mean game.hud?` and as fields (line, col, stable
+  code, hint, the source line with a caret); names of entities, triggers,
+  cutscenes, effects, sounds and rigs in strings are checked against the
+  world and project. `script_check {"name", "source"}` tries a fix without
+  saving it. Runtime errors in play (`play_events` log, `play_expect
+  no_errors`) name the line, the event being handled with its arguments
+  and the game-script trace. A script that
   `return`s a table of methods is a behaviour: name it in an entity's
   `script` field and its `enter(self, who)` runs when a player walks into
   that trigger, `tick(self, dt)` every tick. Scripts without a return use
@@ -527,7 +627,7 @@ scenes".
 Two tools let you read and write a level as a document instead of one
 call at a time.
 
-**Read: `world_describe`.** One call, one bounded JSON answer:
+**Read: `world_summary`.** One call, one bounded JSON answer:
 
 - `terrain` (the natural ground in words), `edited` (the box around
   everything built), `ground` (lowest and highest ground in the area).
@@ -619,7 +719,7 @@ The loop:
    opened when it does; leave it out to build in the open world. The
    answer says what each step made: the journal entry of voxel steps,
    the id and final position of entities.
-3. Look (`render_views`, `render_map`), then `world_describe` to see the
+3. Look (`render_views`, `render_map`), then `world_summary` to see the
    result as data and catch `problems`.
 4. `scene_save {"name": "garden", "scene": {...}}` keeps it in the
    project as `assets/scenes/garden.json` (`scene_list`, `scene_get`,
@@ -651,33 +751,48 @@ Good to know:
   (ground, buildings, gameplay) applied one after another to the same
   world.
 
-## Owner feedback pins
+## Pins: pointing at things
 
-The owner directs the work by pointing: in the editor they click a spot
-(or select a box, or click an entity) and type a note such as "make this
-wall taller". Each note is a numbered pin saved with the camera they were
-looking through.
+Pins are how the owner and you point at things for each other. A pin is a
+numbered note stuck to a place in a world (a point, optionally a selected
+box or a level entity), saved with the camera its author was looking
+through, a reply thread, tags and optionally a picture. They live in the
+world's folder (`worlds/<w>/pins.toml`, pictures `worlds/<w>/pins/<id>.png`),
+are not world edits (no undo, no journal) and every editor sees them: the
+owner places them with the Pin tool (key P) and reads them, with your
+replies, in the editor's **Pins** tab; clicking one flies the camera to it.
 
-- **Call `pin_list` at the start of every session**, and again whenever
-  the owner says they left notes. It lists the open pins with the exact
-  position, the material the pin sits on, materials and entities nearby,
-  the selection box or entity it is about, and `edits_since` (how much
-  the world changed after the note was written).
-- `pin_view {id}` returns two pictures: the owner's own view when they
-  placed the pin, and a close-up, with the pin marked. Look at it before
-  changing anything: "this" and "here" in the note mean what the pin
-  marks in that view.
-- Do the work, check it (render from the pin's `camera` again), then
-  `pin_resolve {id, reply}` with one or two plain sentences: what you
-  changed, or why you did not. The owner reads the reply in the editor.
-  The owner is not a game developer: no jargon, no coordinates unless
-  they help.
-- Not sure what the note means? `pin_resolve {id, reply, done: false}`
-  writes a question back and leaves the pin open. Do not guess at big
-  changes.
-- `pin_add {pos, text, camera}` leaves your own note for the owner at a
-  place: a question, or something they should look at. Give a `camera`
-  that frames it well; clicking the pin flies the owner there.
+When the owner says "I left notes", "look at my pins" or "fix what I
+marked" (and at the start of every session):
+
+1. `pin_list {}`: the open pins of the open world. `lines` has one line
+   each (`#id status [x y z] author: "text" (replies; picture; tags)`);
+   `pins` has each in full: exact position, the material it sits on,
+   materials and entities nearby, the box or entity it is about, the
+   thread, and `edits_since` (how much the world changed after the note).
+   Filters: `status` (open, done, all), `tag`, `near` + `radius`;
+   `brief: true` for lines only; `all_worlds: true` for every world.
+2. `pin_show {}`: one picture with every open pin drawn as `#id`
+   (selection boxes in yellow). `pin_view {"id": 4}` gives two pictures:
+   the author's own view when placing it and a close-up. Look before
+   changing anything: "this" and "here" mean what the pin marks in that
+   view. `render_view` with `show_pins: true` marks pins on any picture.
+3. Do the work, look again (`pin_view`, `render_view` from the pin's
+   `camera`).
+4. `pin_resolve {"id": 4, "reply": "what you did"}`: marks it done and adds
+   your reply to its thread. One or two plain sentences: the owner is not
+   a game developer, so no jargon and no coordinates unless they help.
+   Not sure what they meant? `pin_reply {"id": 4, "text": "your question"}`
+   adds to the thread and leaves it open. Do not guess at big changes.
+
+You can leave pins too: after a change worth reviewing, or to ask
+something, `pin_add {"text": "...", "pos": [x, y, z], "tags": ["question"],
+"capture": true}` pins it with a picture (the editor viewport when one is
+connected, else a render from the pin's camera; pass a `camera` that frames
+it well). `pin_update` changes text, tags, status (reopen), place or
+camera; `pin_get` reads one in full. `pin_show {"live": true}` moves the
+owner's editor camera to the pins. Prefer resolving over `pin_delete`: done
+pins are the record of what changed and why.
 
 ## Seeing what you built
 
@@ -698,6 +813,88 @@ looking through.
 
 Look at pictures often. Coordinates and checks tell you what is there;
 pictures tell you whether it looks right.
+
+## Showing the person your work
+
+The owner is not a programmer and mostly reads on a phone. Coordinates
+and JSON mean nothing to them; pictures, films and plain sentences do.
+**At the end of every session, make a report and give them the file.**
+
+- While you work, keep the pictures that show progress: `render_view`,
+  `render_map`, `edit_preview` (before and after), `play_record` and
+  `render_path` (GIF films). Their results give the saved file's path.
+  Note the world's journal number (`world_info`, or an edit's `seq`) when
+  you start.
+- `report_make {title, summary, sections, include}` writes ONE HTML file,
+  `.voxel/reports/<name>.html`, with every picture inside it: it opens
+  offline in any browser, reads well on a phone, and follows the phone's
+  light or dark mode. GIF films play right in the page.
+  - `summary`: two to five plain sentences: what you did, what changed for
+    the player, and what they should look at or decide.
+  - `sections`: `[{heading, text, images, table}]`. `text` is plain words
+    (a blank line starts a paragraph, "- " lines become bullets);
+    `images` are project paths from render and record results; `table`
+    is rows, the first one the header (true/false and "pass"/"fail" show
+    as ticks and crosses).
+  - `include`: sections the engine writes for you: `overview` (the
+    project), `world_describe` (what is in the open world),
+    `changes_since: <seq>` (every change since you started),
+    `pins: true` (their notes, open and done, with your replies),
+    `game_check: true` (bots play it; pass or fail per check) and
+    `map: true` (top-down picture; needs a GPU, skipped with a note
+    when headless).
+- Pictures are scaled to 1000 px wide, films over 4 MB are replaced by
+  their first frame, and the file stays under 15 MB (biggest pictures are
+  shrunk or left out first, with a note). Check `notes` in the result.
+- Then hand the file over: give its `full_path`, attach it, or send it
+  however your setup shares files. `report_list` lists earlier reports,
+  newest first.
+
+Example:
+
+```json
+{"title": "Castle: the drawbridge works",
+ "summary": "The drawbridge now opens when a player steps on the plate. I also fixed the gap players fell through.",
+ "sections": [{"heading": "The bridge opening", "text": "Recorded with two bot players.", "images": [".voxel/captures/1712-play.gif"]}],
+ "include": {"changes_since": 120, "pins": true, "game_check": true}}
+```
+
+## Seeing motion and change
+
+A single picture cannot show movement or what an edit did. These tools
+return one contact sheet (every frame in a labelled grid, so you see the
+whole sequence in one image) and save an animated GIF in
+`.voxel/captures` for the person: give them `gif_path`, it plays on a
+phone. Frames are small (320 x 200 by default, up to 48); each frame's
+`changed` says how much of it differs from the one before (0 everywhere
+means nothing visible moved).
+
+- `play_record`: `play_step` while filming. Same `ticks`, `inputs` and
+  `until`, plus `camera`: `{"mode": "follow", "bot": "ana"}` (default,
+  behind the bot), `{"mode": "bot", ...}` (its eyes), `{"mode": "fixed",
+  "camera": {...}}` or `{"mode": "orbit", "target": [...], "distance":
+  20}`. Characters are not drawn by the renderer: entities are labelled
+  marks, bot paths coloured lines, and events are written on the frame
+  where they happened. Use it to see whether a bot walked the route, where
+  it got stuck, when a trigger fired. A fixed camera over the whole area
+  is usually the clearest; each still-camera picture is rendered once.
+- `render_path`: a moving camera with no game running: `keys` [{t, pos,
+  look_at}] flown smoothly, an `orbit` (loops seamlessly), or a saved
+  `cutscene` by name. Use it to show a place off, or to check a
+  cutscene's motion as a GIF (`cutscene_preview` gives fewer, larger
+  stills with captions).
+- `edit_preview`: before, after and difference side by side for edit ops
+  (as `edit` takes them), with the share of pixels changed. The edit is
+  undone afterwards unless `keep: true`, so try ideas freely and show the
+  person the picture before committing. Without a camera it frames what
+  the edit touches.
+- `viewport_record`: films the person's editor viewport every
+  `interval_ms` (when the editor is connected). Use it when they say
+  "look at this" about something that moves.
+
+Which to use: a still result, `render_view`; an edit you are unsure of,
+`edit_preview`; anything that moves in the game, `play_record`; a camera
+move or a showcase for the person, `render_path`.
 
 ## Testing your work
 
@@ -743,7 +940,13 @@ after every larger change.
   in a conversation). End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
-  show what happened; `play_expect` checks it.
+  show what happened, including sounds bots heard, effects and
+  cutscenes they saw, and
+  where script characters are walking; `play_expect` checks it (events,
+  positions, HUD, messages, props, clips, sounds, effects, cutscenes,
+  errors).
+  `near`, `far` and event checks take a bot or a named entity, so
+  `{"expect": "event", "event": "arrived", "bot": "guard"}` tests AI.
 - Same inputs give the same result, so save scripts as play tests with
   `play_test_save` and rerun them all with `play_test_run` after every
   change to a level or its scripts.
@@ -768,3 +971,44 @@ after every larger change.
 - Setting up on a new machine (`scripts/install.sh`, `voxel doctor`,
   `voxel mcp-config`, `voxel new`) is described in the repository's
   README.md and AGENTS.md.
+
+## Is the game OK? game_check
+
+- `game_check` answers "does this game work?" with no human playing. It
+  plays the open world (or `world`) headlessly to the end with bot
+  players (default 2) and returns `passed`, a plain-English `summary`,
+  `checks` [{name, passed, level, detail}] (failures first), `goals`,
+  `win`, `perf`, `players`, `errors` and `suggestions`.
+- Goals: pass `goals` (trigger or entity names), or it finds them:
+  entities named or of a kind like goal, finish, exit, win, flag, coin,
+  star, gem, treasure, chest, trophy, portal, checkpoint; failing that,
+  every trigger that isn't a hazard (lava, kill, spike, ...). Per goal it
+  reports the path from every spawn (reachable, length, jumps, where a
+  blocked path ends), then really drives the bots there through the game
+  server, following the path, jumping and re-planning when stuck, and
+  says whether it was reached (tick, seconds) or where the closest player
+  got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
+  (`time_limit_s`).
+- Winning: `win` is what the scripts show when the game is won:
+  `{"hud_contains": "you win"}`, `{"message_contains": "level complete"}`
+  or `{"prop": "score", "at_least": 10}` (`equals` instead of
+  `at_least`; `entity` to read the prop off a named entity).
+- Also checked: nothing fell out of the world (fell_out events, players
+  40 m under the lowest spawn); script and server errors, grouped, with
+  script:line (`scripts/main.luau:3`); entity counts that run away
+  (over 5000, or growing fast) and piles of debris; server tick time p50 /
+  p95 / max against the 33 ms budget (warning over 8 ms at p95, measured
+  on this machine; a debug build is several times slower); bandwidth per
+  player (counted from the messages, the same everywhere); multiplayer
+  sync (prediction corrections). `render_perf: true` also times
+  rendering from the first spawn when a GPU renderer is attached.
+- Everything but the timings is the same on every run of the same world.
+  `save_as: "name"` saves the run as a play test (the bots' inputs, plus
+  checks that each trigger goal is entered, the win shows and there are
+  no errors), replays it in a fresh game and says whether it passed.
+- `game_check_all` runs game_check on every world (goals found
+  automatically) and every saved play test, as one PASS/FAIL table with
+  the first problem of each. Run it after changing scripts, materials or
+  prefabs that many levels share.
+- Fix the first suggestion, run game_check again, repeat until PASS.
+
