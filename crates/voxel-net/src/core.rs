@@ -26,6 +26,14 @@ pub type ClientId = u64;
 /// removed beyond this.
 pub const MAX_BODIES: usize = 200;
 
+/// Ticks between two presses of one action button by one player.
+pub const ACTION_TICKS: u64 = (TICK_HZ as u64).div_ceil(crate::ACTIONS_PER_SECOND);
+/// Most holes explosive projectiles blow into the world in one tick (the
+/// rest still hit, without a hole).
+pub const MAX_EXPLOSIONS_PER_TICK: usize = 8;
+/// The author explosions' voxel edits are recorded under.
+pub const EXPLOSION_AUTHOR: &str = "script";
+
 /// A message for one client.
 pub struct Outgoing {
     pub to: ClientId,
@@ -66,6 +74,8 @@ pub struct ClientSlot {
     pub talk: Option<Talk>,
     /// The conversation changed since the last state.
     talk_dirty: bool,
+    /// The tick each action button was last pressed on (0: never).
+    acted: [u64; 3],
 }
 
 /// A conversation a player is in: what they see, and which of the node's
@@ -252,6 +262,8 @@ pub struct CoreAccess<'a> {
     pub world: &'a mut SimWorld,
     /// Events for the next tick's rules (conversations ending).
     pub events: &'a mut Vec<SimEvent>,
+    /// May players dig and build (see [`ServerCore::digging`])?
+    pub digging: &'a mut bool,
 }
 
 impl CoreAccess<'_> {
@@ -446,6 +458,9 @@ pub struct ServerCore {
     pub log: Vec<LogLine>,
     /// Milliseconds the last tick took.
     pub tick_ms: f64,
+    /// Players may dig and build with their clicks. Games with weapons
+    /// usually turn it off (scripts: `game.set_digging(false)`).
+    pub digging: bool,
     world: SimWorld,
     /// The game folder (player files are kept under it).
     dir: PathBuf,
@@ -484,12 +499,25 @@ impl ServerCore {
             rules: None,
             log: Vec::new(),
             tick_ms: 0.0,
+            digging: true,
             world,
             dir: dir.to_path_buf(),
             events,
             pending_events: Vec::new(),
             out: Vec::new(),
         })
+    }
+
+    /// The first thing a line from `from` along `dir` meets (see
+    /// [`Sim::hit_scan`]); for tools.
+    pub fn hit_scan(&mut self, from: DVec3, dir: DVec3, range: f64, ignore: &[EntityId]) -> Option<voxel_sim::Hit> {
+        self.sim.hit_scan(&mut self.world, from, dir, range, ignore)
+    }
+
+    /// The entities an attack reaching `radius` metres around `center`
+    /// touches, nearest first, walls considered (see [`Sim::hit_sphere`]).
+    pub fn hit_sphere(&mut self, center: DVec3, radius: f64, ignore: &[EntityId]) -> Vec<(EntityId, f64)> {
+        self.sim.hit_sphere(Some(&mut self.world), center, radius, ignore)
     }
 
     /// Messages to deliver, oldest first.
@@ -576,6 +604,7 @@ impl ServerCore {
                 items_dirty: true,
                 talk: None,
                 talk_dirty: false,
+                acted: [0; 3],
             },
         );
         self.out.push(msg(
@@ -620,6 +649,8 @@ impl ServerCore {
         match m {
             ClientMsg::Hello { .. } => {}
             ClientMsg::Input(i) => self.sim.push_input(player, i),
+            ClientMsg::Action(_) if !self.digging => {}
+            ClientMsg::Act { which, aim } => self.act(id, which, aim),
             ClientMsg::Action(a) => {
                 if let Err(e) = self.action(entity, &name, &a) {
                     self.out.push(msg(
@@ -661,6 +692,107 @@ impl ServerCore {
                 if let Err(e) = self.send_snapshot(id) {
                     self.log.push(LogLine::Error(format!("snapshot for {name}: {e}")));
                 }
+            }
+        }
+    }
+
+    /// A player pressed an action button. Presses that come too fast are
+    /// dropped; the rest reach the rules as an event next tick.
+    fn act(&mut self, id: ClientId, which: voxel_sim::ActionKind, aim: [f32; 3]) {
+        let tick = self.sim.tick;
+        let Some(slot) = self.clients.get_mut(&id) else { return };
+        let last = &mut slot.acted[which.index()];
+        if *last != 0 && tick < *last + ACTION_TICKS {
+            return;
+        }
+        *last = tick.max(1);
+        let entity = slot.entity;
+        let Some(e) = self.sim.entities.get(&entity) else { return };
+        // No aim given (or nonsense): where the character looks.
+        let aim = DVec3::new(aim[0] as f64, aim[1] as f64, aim[2] as f64);
+        let aim = aim.is_finite().then(|| aim.try_normalize()).flatten().unwrap_or_else(|| {
+            let (yaw, pitch) = (e.yaw.to_radians(), e.pitch.to_radians());
+            DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos())
+        });
+        if self.pending_events.len() < 256 {
+            self.pending_events.push(SimEvent::Action {
+                entity,
+                which,
+                aim: aim.to_array(),
+            });
+        }
+    }
+
+    /// What projectiles that hit something this tick do to the world:
+    /// their effect and sound, and the hole explosive ones leave (the
+    /// pieces that lose their support then fall, like after any dig).
+    fn projectile_hits(&mut self, events: &[SimEvent]) {
+        let mut holes = 0;
+        for ev in events {
+            let SimEvent::ProjectileHit {
+                pos,
+                normal,
+                explode,
+                effect,
+                sound,
+                ..
+            } = ev
+            else {
+                continue;
+            };
+            let mut material = None;
+            if *explode > 0.0 {
+                let at = DVec3::from_array(*pos);
+                // What it blew up, for the dust: just under the surface.
+                let inside = at - DVec3::from_array(*normal) * (voxel_sim::VoxelWorld::voxel_size(&self.world) * 0.5);
+                material = self
+                    .session
+                    .voxel_get(&[inside.to_array()])
+                    .ok()
+                    .and_then(|v| v.into_iter().next())
+                    .filter(|v| v.solid)
+                    .map(|v| v.material_name);
+                if holes < MAX_EXPLOSIONS_PER_TICK {
+                    holes += 1;
+                    let op = EditOp::Carve {
+                        shape: voxel_api::ShapeSpec::Sphere {
+                            center: *pos,
+                            radius: explode.max(0.05),
+                        },
+                    };
+                    if let Err(e) = self.session.edit(EXPLOSION_AUTHOR, &[op], Some("explosion")) {
+                        self.log.push(LogLine::Error(format!("explosion: {}", e.message)));
+                    }
+                    // The rules run next and must see the hole.
+                    let r = DVec3::splat(*explode + 0.5);
+                    self.world.forget(at - r, at + r);
+                }
+                let fx = EffectCue {
+                    name: "debris".into(),
+                    pos: *pos,
+                    dir: Some(*normal),
+                    material: material.clone(),
+                };
+                queue_effect(&mut self.clients, &self.sim, &fx, None);
+            }
+            if !effect.is_empty() {
+                let fx = EffectCue {
+                    name: effect.clone(),
+                    pos: *pos,
+                    dir: Some(*normal),
+                    material: material.clone(),
+                };
+                queue_effect(&mut self.clients, &self.sim, &fx, None);
+            }
+            if !sound.is_empty() {
+                let cue = SoundCue {
+                    name: sound.clone(),
+                    pos: Some(*pos),
+                    volume: 1.0,
+                    material,
+                    by: None,
+                };
+                queue_sound(&mut self.clients, &self.sim, &cue, None);
             }
         }
     }
@@ -815,6 +947,7 @@ impl ServerCore {
                 log: &mut self.log,
                 world: &mut self.world,
                 events: &mut self.pending_events,
+                digging: &mut self.digging,
             };
             r.on_tick(&mut acc, events);
             self.rules = Some(r);
@@ -852,6 +985,7 @@ impl ServerCore {
         }
         events.extend(self.sim.step(&mut self.world));
         self.event_sounds(&events);
+        self.projectile_hits(&events);
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
         let boxes: Vec<(DVec3, DVec3)> = self

@@ -253,7 +253,7 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
     let top = rect.left_top() + egui::vec2(10.0, 8.0);
     let title = if p.ready {
         format!(
-            "{}   WASD walk, Shift run, Space jump, right drag look, click dig, Shift+click build, Esc stop",
+            "{}   WASD walk, Shift run, Space jump, right drag look, click or F attack/use (and dig), right click second action, E interact, Shift+click build, Esc stop",
             p.title
         )
     } else {
@@ -800,19 +800,41 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 p.dialogue_choose = Some(i);
             }
         }
+        // Action buttons aim through the mouse pointer (the crosshair when
+        // the pointer is not over the view).
+        let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
+        let shift = ui.ctx().input(|i| i.modifiers.shift);
+        let (key_attack, key_interact) = if talking || ui.ctx().egui_wants_keyboard_input() {
+            (false, false)
+        } else {
+            ui.ctx().input(|i| (i.key_pressed(Key::F), i.key_pressed(Key::E)))
+        };
+        if key_attack {
+            p.press.push((voxel_sim::ActionKind::Primary, aim));
+        }
+        if key_interact {
+            p.press.push((voxel_sim::ActionKind::Interact, aim));
+        }
         if talking {
         } else if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(id) = button
         {
             p.ui_click = Some(id);
-        } else if resp.clicked_by(egui::PointerButton::Primary)
-            && let Some(hit) = st.tools.hover.clone()
-        {
-            if ui.ctx().input(|i| i.modifiers.shift) {
-                p.build = Some(hit);
-            } else {
-                p.dig = Some(hit);
+        } else if resp.clicked_by(egui::PointerButton::Primary) {
+            // A click attacks (or uses), and digs too in games that let
+            // players dig; Shift+click builds instead.
+            if !shift {
+                p.press.push((voxel_sim::ActionKind::Primary, aim));
             }
+            if let Some(hit) = st.tools.hover.clone() {
+                if shift {
+                    p.build = Some(hit);
+                } else {
+                    p.dig = Some(hit);
+                }
+            }
+        } else if resp.clicked_by(egui::PointerButton::Secondary) {
+            p.press.push((voxel_sim::ActionKind::Secondary, aim));
         }
         play_hud(ui, rect, p);
         return;

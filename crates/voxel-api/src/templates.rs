@@ -151,14 +151,19 @@ pub fn list() -> Vec<TemplateInfo> {
         t(
             "arena_survival",
             "Arena survival",
-            "Enemies come out of nests in waves, each wave bigger and tougher. They chase players and hurt them on touch; players beat them by jumping on their heads, and collect hearts for health. Survive every wave.",
-            "Spawn points, enemy nests (kind \"spawner\", script kit/spawner), hearts (script kit/pickup), the rules entities \"arena_survival\" and \"arena_health\", script arena_survival, screen arena_survival_hud, cutscene arena_survival_intro, prefabs kit_spawner and kit_heart.",
-            &["spawner", "enemy", "health", "pickup", "score"],
+            "Enemies come out of nests in waves, each wave bigger and tougher. They chase players and hurt them on touch; players shoot them with a blaster (or fight with a sword) using the attack button, can still beat them by jumping on their heads, and collect hearts for health. Survive every wave.",
+            "Spawn points, enemy nests (kind \"spawner\", script kit/spawner), hearts (script kit/pickup), the rules entities \"arena_survival\", \"arena_health\" and the players' weapon (kit/weapon; named \"blaster\" or \"sword\"), script arena_survival, screen arena_survival_hud, cutscene arena_survival_intro, prefabs kit_spawner, kit_heart and kit_bolt.",
+            &["spawner", "enemy", "weapon", "health", "pickup", "score"],
             vec![
                 opt("size", "Metres across the arena (16 to 200).", json!(36)),
                 opt("spawners", "Enemy nests round the edge (1 to 12).", json!(4)),
                 opt("waves", "Waves to survive (1 to 50).", json!(5)),
                 opt("hearts", "Hearts that give health back (0 to 20).", json!(3)),
+                opt(
+                    "weapon",
+                    "What every player fights with: \"blaster\" (shoots bolts), \"sword\" (hits what is right in front) or \"none\" (only jumping on heads).",
+                    json!("blaster"),
+                ),
             ],
         ),
         t(
@@ -230,6 +235,17 @@ impl Opts {
             _ => Err(ApiError::invalid(
                 format!("options.{name}"),
                 format!("must be a number from {lo} to {hi}"),
+            )),
+        }
+    }
+
+    /// One of a few words.
+    fn choice(&self, name: &str, allowed: &[&str]) -> ApiResult<String> {
+        match self.value(name).as_str() {
+            Some(v) if allowed.contains(&v) => Ok(v.to_string()),
+            _ => Err(ApiError::invalid(
+                format!("options.{name}"),
+                format!("must be one of \"{}\"", allowed.join("\", \"")),
             )),
         }
     }
@@ -625,7 +641,8 @@ impl Session {
                 spawners,
                 waves,
                 hearts,
-            } => arena(&mut b, center, size, spawners, waves, hearts, intro)?,
+                weapon,
+            } => arena(&mut b, center, size, spawners, waves, hearts, &weapon, intro)?,
             Plan::Parkour {
                 platforms,
                 moving,
@@ -668,6 +685,7 @@ enum Plan {
         spawners: usize,
         waves: i64,
         hearts: usize,
+        weapon: String,
     },
     Parkour {
         platforms: usize,
@@ -693,6 +711,7 @@ impl Plan {
                 spawners: o.int("spawners", 1, 12)? as usize,
                 waves: o.int("waves", 1, 50)?,
                 hearts: o.int("hearts", 0, 20)? as usize,
+                weapon: o.choice("weapon", &["blaster", "sword", "none"])?,
             },
             _ => Plan::Parkour {
                 platforms: o.int("platforms", 4, 80)? as usize,
@@ -804,7 +823,8 @@ fn race(b: &mut Build, c: [f64; 2], length: f64, gates: usize, intro: bool) -> A
     )
 }
 
-fn arena(b: &mut Build, c: [f64; 2], size: f64, spawners: usize, waves: i64, hearts: usize, intro: bool) -> ApiResult<()> {
+#[allow(clippy::too_many_arguments)]
+fn arena(b: &mut Build, c: [f64; 2], size: f64, spawners: usize, waves: i64, hearts: usize, weapon: &str, intro: bool) -> ApiResult<()> {
     let half = size / 2.0;
     let y = b.base(c, half + 6.0, half + 6.0)?;
     let (dark, red) = (b.material("asphalt")?, b.material("brick_red")?);
@@ -850,6 +870,26 @@ fn arena(b: &mut Build, c: [f64; 2], size: f64, spawners: usize, waves: i64, hea
         "kind": "rules", "name": "arena_health", "pos": [c[0], y, c[1]], "script": "kit/health",
         "props": {"max_hp": 100, "respawn_time": 3},
     }))?;
+    // The players' weapon: a rules entity, so everyone starts with it.
+    match weapon {
+        "blaster" => {
+            let glow = b.material("placed")?;
+            b.prefab(
+                "kit_bolt",
+                "a bright bolt, 25 cm long (what the blaster shoots)",
+                model([4, 2, 2], |_, _, _| Some(glow)),
+            )?;
+            b.place(json!({
+                "kind": "rules", "name": "blaster", "pos": [c[0], y, c[1]], "script": "kit/weapon",
+                "props": {"mode": "ranged", "damage": 15, "range": 40, "speed": 45, "cooldown": 0.35, "model": "kit_bolt"},
+            }))?;
+        }
+        "sword" => b.place(json!({
+            "kind": "rules", "name": "sword", "pos": [c[0], y, c[1]], "script": "kit/weapon",
+            "props": {"mode": "melee", "damage": 15, "range": 2.4, "cooldown": 0.4},
+        }))?,
+        _ => {}
+    }
     b.place(json!({
         "kind": "rules", "name": "arena_survival", "pos": [c[0], y, c[1]], "script": "arena_survival",
         "props": {"waves": waves, "wave_time": 25, "rest": 6, "enemies": 3, "more_each_wave": 2, "enemy_damage": 10, "intro": intro},
@@ -861,7 +901,11 @@ fn arena(b: &mut Build, c: [f64; 2], size: f64, spawners: usize, waves: i64, hea
     )?;
     b.intro(
         "arena_survival_intro",
-        "Survive the waves! Jump on enemies to beat them.",
+        if weapon == "none" {
+            "Survive the waves! Jump on enemies to beat them."
+        } else {
+            "Survive the waves! Attack the enemies to beat them."
+        },
         [c[0], y, c[1]],
         [c[0], y + 1.0, c[1]],
         half,

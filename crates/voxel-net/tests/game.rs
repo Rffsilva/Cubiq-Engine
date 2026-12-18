@@ -248,3 +248,128 @@ fn digging_out_a_pillar_drops_the_slab_as_debris() {
     assert!(seen.contains(&("dust".into(), Some("rock".into()))), "{seen:?}");
     assert!(seen.iter().any(|e| e.0 == "debris"), "{seen:?}");
 }
+
+/// Rules that answer the primary action with a shot along the aim.
+struct Shooter {
+    actions: Vec<(String, [f64; 3])>,
+    hits: Vec<Option<voxel_sim::EntityId>>,
+}
+
+impl GameRules for Shooter {
+    fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
+        for e in events {
+            match e {
+                SimEvent::Action { entity, which, aim } => {
+                    self.actions.push((which.name().to_string(), *aim));
+                    if *which != voxel_sim::ActionKind::Primary {
+                        continue;
+                    }
+                    let eye = core.sim.entities[entity].pos() + glam::DVec3::Y * 1.5;
+                    core.sim.shoot(voxel_sim::projectile::Shot {
+                        from: eye,
+                        vel: glam::DVec3::from_array(*aim) * 12.0,
+                        gravity: 6.0,
+                        owner: Some(*entity),
+                        ..Default::default()
+                    });
+                }
+                SimEvent::ProjectileHit { target, .. } => self.hits.push(*target),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn actions_are_rate_limited_and_projectiles_fly_on_clients_without_updates() {
+    use std::sync::{Arc, Mutex};
+    struct Shared(Arc<Mutex<Shooter>>);
+    impl GameRules for Shared {
+        fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
+            self.0.lock().unwrap().on_tick(core, events);
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (world, files) = project(d.path());
+    let mut core = ServerCore::new(&d.path().join("server"), &world, files, "test").unwrap();
+    let rules = Arc::new(Mutex::new(Shooter {
+        actions: Vec::new(),
+        hits: Vec::new(),
+    }));
+    core.rules = Some(Box::new(Shared(rules.clone())));
+    let mut a = ClientCore::new(&d.path().join("ca"), "ana");
+    let mut b = ClientCore::new(&d.path().join("cb"), "ben");
+    a.hello("");
+    b.hello("");
+    let mut now = 0.0;
+    pump(&mut core, &mut [(1, &mut a), (2, &mut b)], now);
+    let step = |core: &mut ServerCore, a: &mut ClientCore, b: &mut ClientCore, now: &mut f64| {
+        *now += DT;
+        a.update(DT, Controls::default());
+        b.update(DT, Controls::default());
+        pump(core, &mut [(1, &mut *a), (2, &mut *b)], *now);
+        core.tick();
+        pump(core, &mut [(1, &mut *a), (2, &mut *b)], *now);
+    };
+    for _ in 0..10 {
+        step(&mut core, &mut a, &mut b, &mut now);
+    }
+    // Ana holds the button down: a press every tick for a second. Ten a
+    // second get through. Her aim is sent as given; without one it is
+    // where her character looks (+x).
+    for i in 0..30 {
+        let aim = (i > 0).then_some(glam::DVec3::new(1.0, 1.0, 0.0));
+        a.press(voxel_sim::ActionKind::Primary, aim);
+        a.press(voxel_sim::ActionKind::Interact, None);
+        step(&mut core, &mut a, &mut b, &mut now);
+    }
+    {
+        let r = rules.lock().unwrap();
+        let primary: Vec<_> = r.actions.iter().filter(|x| x.0 == "primary").collect();
+        assert_eq!(primary.len(), voxel_net::ACTIONS_PER_SECOND as usize, "{:?}", r.actions);
+        assert_eq!(r.actions.iter().filter(|x| x.0 == "interact").count(), 10);
+        assert_eq!(primary[0].1, [1.0, 0.0, 0.0]);
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        assert!(
+            (primary[1].1[0] - h).abs() < 1e-3 && (primary[1].1[1] - h).abs() < 1e-3,
+            "{:?}",
+            primary[1]
+        );
+    }
+    // Ben sees the projectiles arc through the air, though the server
+    // never sends him a move for them.
+    let shots = |c: &ClientCore, now: f64| -> Vec<voxel_net::proto::EntityView> {
+        c.view(now).into_iter().filter(|e| e.kind == "projectile").collect()
+    };
+    let first = shots(&b, now);
+    assert!(first.len() >= 5, "{}", first.len());
+    for _ in 0..3 {
+        step(&mut core, &mut a, &mut b, &mut now);
+    }
+    let later = shots(&b, now);
+    let moved = later
+        .iter()
+        .filter_map(|l| Some((first.iter().find(|f| f.id == l.id)?, l)))
+        .filter(|(f, l)| l.pos[0] > f.pos[0] + 0.5 && l.pitch < f.pitch)
+        .count();
+    assert!(moved >= 4, "they fly and tip over: {first:?} {later:?}");
+    // What the client draws is where the server has it (the view runs
+    // 0.1 s behind, so compare at the server's own time).
+    let on_server: Vec<_> = core.sim.entities.values().filter(|e| e.projectile.is_some()).collect();
+    assert!(!on_server.is_empty());
+    for e in &on_server {
+        let v = voxel_net::proto::EntityView::of(e).rounded();
+        let (pos, _, _) = v.flight.as_ref().unwrap().at(v.pos, core.sim.tick as f64 * DT);
+        let d = (glam::DVec3::from_array(pos) - e.pos()).length();
+        assert!(d < 0.01, "client curve and server path agree: {d}");
+    }
+    // They come down on the ground and are gone everywhere.
+    for _ in 0..120 {
+        step(&mut core, &mut a, &mut b, &mut now);
+    }
+    assert_eq!(core.sim.projectile_count(), 0);
+    assert!(shots(&b, now).is_empty() && shots(&a, now).is_empty());
+    let r = rules.lock().unwrap();
+    assert_eq!(r.hits.len(), 10);
+    assert!(r.hits.iter().all(|t| t.is_none()), "all hit the ground: {:?}", r.hits);
+}

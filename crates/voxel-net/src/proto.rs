@@ -32,6 +32,16 @@ pub enum ClientMsg {
     UiClick {
         element: String,
     },
+    /// The player pressed an action button: attack or use, the other
+    /// mouse button, or interact. Scripts decide what it does; the server
+    /// drops presses that come faster than [`crate::ACTIONS_PER_SECOND`].
+    Act {
+        which: voxel_sim::ActionKind,
+        /// Where the player aims: a direction (the server makes it length
+        /// 1). All zero: where their character looks.
+        #[serde(default)]
+        aim: [f32; 3],
+    },
     /// The player picked an answer in the conversation they are shown.
     DialogueChoose {
         /// The node the answer belongs to (a late click on an earlier
@@ -127,6 +137,39 @@ pub struct EntityView {
     /// Clip a script started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim: Option<voxel_sim::entity::Anim>,
+    /// Projectiles: how it was launched. `pos` is then where it started
+    /// and never changes; clients work out where it is now (see
+    /// [`Flight::at`]), so nothing more is sent until it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight: Option<Flight>,
+}
+
+/// The launch of a projectile.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Flight {
+    /// Velocity at launch, metres per second.
+    pub v: [f64; 3],
+    /// Downward pull, m/s².
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub g: f64,
+    /// Server tick it was launched on.
+    pub t: u64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl Flight {
+    /// Where a projectile launched at `origin` is at server time `time`
+    /// (seconds), and which way it flies (yaw, pitch in degrees).
+    pub fn at(&self, origin: [f64; 3], time: f64) -> ([f64; 3], f64, f64) {
+        let t = (time - self.t as f64 * voxel_sim::DT).max(0.0);
+        let pos = voxel_sim::projectile::Projectile::at(origin, self.v, self.g, t);
+        let vy = self.v[1] - self.g * t;
+        let flat = (self.v[0] * self.v[0] + self.v[2] * self.v[2]).sqrt();
+        (pos, self.v[2].atan2(self.v[0]).to_degrees(), vy.atan2(flat).to_degrees())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -251,8 +294,8 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
-            self.kind, self.name, self.model, self.size, self.player, self.rig, self.anim
+            "{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.kind, self.name, self.model, self.size, self.player, self.rig, self.anim, self.flight
         )
     }
 
@@ -273,6 +316,12 @@ impl EntityView {
                 *c = (*c * 10000.0).round() / 10000.0;
             }
         }
+        if let Some(f) = &mut self.flight {
+            for c in f.v.iter_mut() {
+                *c = (*c * 100.0).round() / 100.0;
+            }
+            f.g = (f.g * 100.0).round() / 100.0;
+        }
         self
     }
 
@@ -282,11 +331,17 @@ impl EntityView {
     }
 
     pub fn of(e: &voxel_sim::Entity) -> Self {
+        // A projectile is sent as its launch, which never changes.
+        let flight = e.projectile.as_ref().map(|p| Flight {
+            v: p.v0,
+            g: p.gravity,
+            t: p.born,
+        });
         Self {
             id: e.id.0,
             kind: e.kind.clone(),
             name: e.name.clone(),
-            pos: e.pos,
+            pos: e.projectile.as_ref().map_or(e.pos, |p| p.origin),
             yaw: e.yaw,
             pitch: e.pitch,
             model: e.model.clone(),
@@ -295,6 +350,7 @@ impl EntityView {
             rot: e.rot,
             rig: e.rig.clone(),
             anim: e.anim.clone(),
+            flight,
         }
     }
 }

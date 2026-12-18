@@ -21,6 +21,8 @@ use voxel_sim::{DT, Entity, EntityId, SimEvent, TICK_HZ};
 
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
+mod combat;
+
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
 /// Memory all scripts together may use.
@@ -90,6 +92,8 @@ struct Rt {
     started: bool,
     /// Scripts that ran out of time; they no longer run.
     stopped: std::collections::HashSet<String>,
+    /// How deep inside "damage" handlers `game.damage` is being called.
+    damage_depth: u32,
 }
 
 /// Runs a project's scripts as the game server's rules.
@@ -491,6 +495,17 @@ impl ScriptRules {
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
+                SimEvent::Action { entity, which, aim } => self.on_action(ac, *entity, *which, *aim),
+                SimEvent::ProjectileHit {
+                    projectile,
+                    owner,
+                    target,
+                    pos,
+                    normal,
+                    damage,
+                    explode,
+                    ..
+                } => self.on_projectile_hit(ac, *projectile, *owner, *target, *pos, *normal, *damage, *explode),
                 SimEvent::UiClick { entity, screen, element } => {
                     for (s, f) in self.handlers("ui_click") {
                         self.call(ac, &s, &f, (entity.0, element.as_str(), screen.as_str()));
@@ -1025,6 +1040,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             if kind == voxel_sim::entity::kinds::PLAYER {
                 return Err(rt_err("game.spawn: players appear by joining, not by spawning"));
             }
+            if kind == voxel_sim::entity::kinds::PROJECTILE {
+                return Err(rt_err(
+                    "game.spawn: projectiles are launched with game.shoot{from = ..., dir = ...}",
+                ));
+            }
             let pos = vec3(&def.get::<Value>("pos")?, "game.spawn: pos")?;
             let size = match def.get::<Value>("size")? {
                 Value::Nil => None,
@@ -1085,6 +1105,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 anim: None,
                 body: None,
                 walk: None,
+                projectile: None,
             });
             Ok(id.0)
         })?,
@@ -1500,6 +1521,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             Ok(seen)
         })?,
     )?;
+    combat::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,

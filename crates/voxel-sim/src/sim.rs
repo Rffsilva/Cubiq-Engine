@@ -128,6 +128,30 @@ pub enum SimEvent {
         entity: EntityId,
         dialogue: String,
     },
+    /// A player pressed an action button (attack, use, interact).
+    Action {
+        entity: EntityId,
+        which: crate::hit::ActionKind,
+        /// Where they aim: a direction of length 1.
+        aim: [f64; 3],
+    },
+    /// A projectile hit the voxels or an entity (or, for explosive ones,
+    /// ran out of time) and is gone.
+    ProjectileHit {
+        projectile: EntityId,
+        /// Who shot it.
+        owner: Option<EntityId>,
+        /// The entity it hit; None: the voxels.
+        target: Option<EntityId>,
+        pos: [f64; 3],
+        /// Pointing away from the surface it hit.
+        normal: [f64; 3],
+        damage: f64,
+        /// Radius of the hole it leaves, metres (0: none).
+        explode: f64,
+        effect: String,
+        sound: String,
+    },
 }
 
 /// Speed change (m/s) that counts as a body hitting something.
@@ -241,6 +265,7 @@ impl Sim {
             anim: None,
             body: None,
             walk: None,
+            projectile: None,
         });
         self.players.insert(
             pid,
@@ -457,6 +482,7 @@ impl Sim {
                 e.body = Some(b);
             }
         }
+        self.step_projectiles(w, &mut events);
         events
     }
 

@@ -465,10 +465,20 @@ behaviour's source documents its props.
 Entities of kind **platform** are solid boxes: players stand on them, and
 `kit/platform` moves them between points with the players on top.
 
+**Fighting.** `kit/weapon` gives players something to attack with on the
+left mouse button (or F): a sword that hits what is right in front, or a
+gun whose shots fly, drop, and can blow holes into the world. Put it on
+an entity of kind *rules* and every player starts with it; put it on
+anything else and it lies there until a player picks it up. `kit/enemy`
+is a simple chaser; `kit/npc` is a character that stands guard or walks
+a patrol, comes after players it sees, strikes or shoots, runs away when
+badly hurt and walks back home afterwards. All of them share one health
+system (`kit/health`), so any weapon hurts any of them.
+
 **Templates** go one step further: an AI agent connected to the editor
 can build a whole small game in one call with the MCP tool
 `template_apply`: *coin hunt*, *race*, *arena survival* (waves of
-enemies) or *parkour*. A template makes or opens a world and adds spawn
+enemies you shoot with a blaster) or *parkour*. A template makes or opens a world and adds spawn
 points, entities, a short game script, a game screen and an intro
 cutscene, standing on the real ground. Press **Play** to try it, then
 change it like anything else: move the entities, edit their props, edit
@@ -479,10 +489,25 @@ what is available.
 
 Open the **Play** menu:
 
-- **Play here** runs the game on your computer. You walk with WASD,
-  Space jumps, Shift runs, the mouse looks around. Click to dig, Shift+
-  click to build. **Esc** stops and puts your camera back. Play runs on
-  a copy, so the level you are editing never changes.
+- **Play here** runs the game on your computer. **Esc** stops and puts
+  your camera back. Play runs on a copy, so the level you are editing
+  never changes. The keys while you play:
+
+  | key | what it does |
+  |---|---|
+  | W A S D | walk |
+  | Shift | run |
+  | Space | jump |
+  | right mouse, dragged | look around |
+  | left click, or F | attack or use (the *primary action*): swing or fire the weapon the game gave you, aimed at the mouse pointer |
+  | right click | the *secondary action*, for games that use it |
+  | E | interact with what is next to you (within 3 m) |
+  | Shift + left click | build a block |
+  | 1 to 9 | pick an answer in a conversation |
+
+  A left click also digs where you point, in games that allow digging.
+  Games with weapons usually switch digging off (the arena template
+  does), so a click only attacks there.
 - **Host** does the same and lets friends join on the given port. The
   menu shows the key they need.
 - **Join** connects to someone else's game with its address and key.

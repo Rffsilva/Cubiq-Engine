@@ -26,6 +26,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("platform", include_str!("kit/platform.luau")),
     ("spawner", include_str!("kit/spawner.luau")),
     ("enemy", include_str!("kit/enemy.luau")),
+    ("weapon", include_str!("kit/weapon.luau")),
+    ("npc", include_str!("kit/npc.luau")),
     ("race", include_str!("kit/race.luau")),
     ("round", include_str!("kit/round.luau")),
 ];

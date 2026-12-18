@@ -63,6 +63,22 @@ pub struct BotInput {
     /// Dig or build once, at the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
+    /// Press an action button once, at the start of the step: "primary"
+    /// (attack or use: what the left mouse button or F does), "secondary"
+    /// (right mouse) or "interact" (E). The game's scripts decide what it
+    /// does (kit/weapon attacks on "primary"). The bot aims where it
+    /// looks (`yaw`, `pitch`) unless `aim` or `aim_at` is given; a game
+    /// accepts at most 10 presses of a button per second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<voxel_sim::ActionKind>,
+    /// With `act`: the direction to aim in, [x, y, z] (any length).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim: Option<[f64; 3]>,
+    /// With `act`: a point to aim at, metres (an enemy's `pos` from
+    /// play_state plus about 1 m of height aims at its chest). The bot
+    /// turns to face it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim_at: Option<[f64; 3]>,
     /// Say this in chat once, at the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
@@ -117,7 +133,11 @@ pub enum Expect {
         /// "ui_click" (a player clicked a screen button; `trigger` is the
         /// button's id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
-        /// both, `trigger` is the dialogue's name.
+        /// both, `trigger` is the dialogue's name. "action" (a player
+        /// pressed an action button; `trigger` is "primary", "secondary" or
+        /// "interact") or "projectile_hit" (a projectile hit something;
+        /// `bot` is who shot it, and `trigger` the name of the entity it
+        /// hit).
         event: String,
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +312,34 @@ pub struct PlayState {
     /// Milliseconds the server's last tick took.
     pub server_tick_ms: f64,
     pub errors_logged: usize,
+}
+
+/// What an attack from a bot's eyes would meet.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AimHit {
+    /// "entity" or "voxels" (a wall, the ground).
+    pub what: String,
+    /// The entity hit, with its props (hp, state...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity: Option<EntityLine>,
+    pub point: [f64; 3],
+    /// Metres from the bot's eyes.
+    pub distance: f64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AimReport {
+    /// The bot's eyes, metres.
+    pub eye: [f64; 3],
+    /// The direction aimed in (length 1).
+    pub aim: [f64; 3],
+    /// The first thing on the line, as game.hit_scan finds it for a shot;
+    /// absent: nothing within `range`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hit: Option<AimHit>,
+    /// What a melee swing of `reach` metres would touch, nearest first
+    /// (as kit/weapon swings: game.hit_sphere in front of the eyes).
+    pub in_reach: Vec<EntityLine>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -553,6 +601,12 @@ impl PlaySession {
                     return Err(ApiError::invalid(format!("{f}.{name}"), "must be finite numbers"));
                 }
             }
+            if inp.act.is_none() && (inp.aim.is_some() || inp.aim_at.is_some()) {
+                let which = if inp.aim.is_some() { "aim" } else { "aim_at" };
+                return Err(ApiError::invalid(format!("{f}.{which}"), "aiming needs a button to press")
+                    .with_hint("add \"act\": \"primary\" (attack or use), \"secondary\" or \"interact\""));
+            }
+            let aim = self.aim_dir(b, inp.aim, inp.aim_at, &f)?;
             if let Some(c) = &inp.chat
                 && (c.is_empty() || c.chars().count() > 200)
             {
@@ -576,7 +630,14 @@ impl PlaySession {
                     Some(_) => {}
                 }
             }
-            plan[b] = Some(inp.clone());
+            let mut inp = inp.clone();
+            // Aiming somewhere turns the bot to face it, unless told otherwise.
+            if let (Some(_), Some(d)) = (inp.act, aim) {
+                inp.aim = Some(d.to_array());
+                inp.yaw.get_or_insert(d.z.atan2(d.x).to_degrees());
+                inp.pitch.get_or_insert(d.y.clamp(-1.0, 1.0).asin().to_degrees());
+            }
+            plan[b] = Some(inp);
         }
         for b in self.bots.iter_mut() {
             b.arrived = false;
@@ -586,6 +647,14 @@ impl PlaySession {
             if let Some(p) = p {
                 if let Some(a) = &p.action {
                     b.client.act(a.clone());
+                }
+                if let Some(which) = p.act {
+                    // No aim given: where the bot looks during this step.
+                    let d = p.aim.map(DVec3::from_array).unwrap_or_else(|| {
+                        let (yaw, pitch) = b.client.look();
+                        look_dir(p.yaw.unwrap_or(yaw), p.pitch.unwrap_or(pitch))
+                    });
+                    b.client.press(which, Some(d));
                 }
                 if let Some(c) = &p.chat {
                     b.client.chat(c);
@@ -667,6 +736,92 @@ impl PlaySession {
         None
     }
 
+    /// The direction a bot aims in: `aim` as given, or towards `aim_at`
+    /// from its eyes. None when neither is given. `f` names the input
+    /// for errors.
+    fn aim_dir(&self, bot: usize, aim: Option<[f64; 3]>, aim_at: Option<[f64; 3]>, f: &str) -> ApiResult<Option<DVec3>> {
+        let (name, v) = match (aim, aim_at) {
+            (None, None) => return Ok(None),
+            (Some(_), Some(_)) => {
+                return Err(ApiError::invalid(
+                    f.to_string(),
+                    "give aim (a direction) or aim_at (a point), not both",
+                ));
+            }
+            (Some(a), None) => ("aim", a),
+            (None, Some(a)) => ("aim_at", a),
+        };
+        if v.iter().any(|x| !x.is_finite() || x.abs() > 1e6) {
+            return Err(ApiError::invalid(format!("{f}.{name}"), "must be finite numbers"));
+        }
+        let v = DVec3::from_array(v);
+        let d = if name == "aim" { v } else { v - self.eye_of(bot) };
+        d.try_normalize().map(Some).ok_or_else(|| {
+            if name == "aim" {
+                ApiError::invalid(format!("{f}.aim"), "a direction cannot be [0, 0, 0]").with_hint("for example [1, 0, 0] aims along +x")
+            } else {
+                ApiError::invalid(format!("{f}.aim_at"), "that point is the bot's own eyes")
+                    .with_hint("aim at the target's position, about 1 m above its feet")
+            }
+        })
+    }
+
+    /// Where a bot's eyes are, as the server sees it.
+    fn eye_of(&self, bot: usize) -> DVec3 {
+        let id = voxel_sim::EntityId(self.bots[bot].client.entity);
+        let feet = self
+            .core
+            .sim
+            .entities
+            .get(&id)
+            .map(|e| e.pos())
+            .unwrap_or_else(|| self.bots[bot].client.feet());
+        feet + DVec3::Y * self.core.sim.params.eye_height
+    }
+
+    /// What a bot would hit if it attacked now: the first entity or voxel
+    /// on a line from its eyes (see [`AimReport`]).
+    pub fn aim(&mut self, bot: &str, aim: Option<[f64; 3]>, aim_at: Option<[f64; 3]>, range: f64, reach: f64) -> ApiResult<AimReport> {
+        let b = self.bot_index(bot, "bot")?;
+        if !(range.is_finite() && range > 0.0 && range <= voxel_sim::hit::MAX_RANGE) {
+            return Err(ApiError::invalid(
+                "range",
+                format!("more than 0 and at most {} m", voxel_sim::hit::MAX_RANGE),
+            ));
+        }
+        if !(reach.is_finite() && (0.0..=64.0).contains(&reach)) {
+            return Err(ApiError::invalid("reach", "0 to 64 m"));
+        }
+        let eye = self.eye_of(b);
+        let dir = match self.aim_dir(b, aim, aim_at, "")? {
+            Some(d) => d,
+            None => {
+                let (yaw, pitch) = self.bots[b].client.look();
+                look_dir(yaw, pitch)
+            }
+        };
+        let me = voxel_sim::EntityId(self.bots[b].client.entity);
+        let hit = self.core.hit_scan(eye, dir, range, &[me]);
+        let near = if reach > 0.0 {
+            self.core.hit_sphere(eye + dir * (reach * 0.5), reach * 0.5 + 0.2, &[me])
+        } else {
+            Vec::new()
+        };
+        let state = self.state();
+        let line = |id: voxel_sim::EntityId| state.entities.iter().find(|e| e.id == id.0).cloned();
+        Ok(AimReport {
+            eye: eye.to_array(),
+            aim: dir.to_array(),
+            hit: hit.map(|h| AimHit {
+                what: if h.entity.is_some() { "entity" } else { "voxels" }.into(),
+                entity: h.entity.and_then(line),
+                point: h.point.to_array(),
+                distance: h.distance,
+            }),
+            in_reach: near.into_iter().filter_map(|(id, _)| line(id)).collect(),
+        })
+    }
+
     fn bot_entity(&self, name: &str) -> Option<u32> {
         self.bots.iter().find(|b| b.name == name).map(|b| b.client.entity)
     }
@@ -704,7 +859,9 @@ impl PlaySession {
                     | SimEvent::Stuck { entity }
                     | SimEvent::UiClick { entity, .. }
                     | SimEvent::DialogueChoice { entity, .. }
+                    | SimEvent::Action { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
+                    SimEvent::ProjectileHit { owner, .. } => owner.map(|o| self.entity_name(o.0)).unwrap_or_default(),
                 };
                 EventLine {
                     tick: *tick,
@@ -811,7 +968,15 @@ impl PlaySession {
     }
 
     fn matches(&self, e: &SimEvent, event: &str, trigger: Option<&str>, bot: Option<u32>) -> bool {
+        // The entity a projectile hit may be gone by now: its name was
+        // noted when it happened.
+        let hit_name;
         let (kind, tname, ent) = match e {
+            SimEvent::Action { entity, which, .. } => ("action", Some(which.name()), *entity),
+            SimEvent::ProjectileHit { owner, target, .. } => {
+                hit_name = target.map(|t| self.entity_name(t.0)).unwrap_or_default();
+                ("projectile_hit", Some(hit_name.as_str()), owner.unwrap_or(voxel_sim::EntityId(0)))
+            }
             SimEvent::PlayerJoined { entity, .. } => ("player_joined", None, *entity),
             SimEvent::PlayerLeft { entity, .. } => ("player_left", None, *entity),
             SimEvent::TriggerEnter { trigger_name, entity, .. } => ("trigger_enter", Some(trigger_name.as_str()), *entity),
@@ -842,7 +1007,9 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 12] = [
+        const EVENTS: [&str; 14] = [
+            "action",
+            "projectile_hit",
             "trigger_enter",
             "trigger_leave",
             "player_joined",
@@ -969,6 +1136,12 @@ impl PlaySession {
             }
         })
     }
+}
+
+/// The direction of a facing (degrees), length 1.
+fn look_dir(yaw: f64, pitch: f64) -> DVec3 {
+    let (y, p) = (yaw.to_radians(), pitch.to_radians());
+    DVec3::new(y.cos() * p.cos(), p.sin(), y.sin() * p.cos())
 }
 
 /// The controls for one bot this tick.

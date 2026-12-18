@@ -9,16 +9,19 @@
 --   enemies (how many are alive at once in wave 1, default 3),
 --   more_each_wave (default 2), enemy_damage (default 10),
 --   intro (true/false: play the cutscene "arena_survival_intro")
--- Enemies come out of the "spawner" entities (script "kit/spawner");
--- players beat an enemy by jumping on its head. Hearts (kind "heart",
--- script "kit/pickup") give health back. Players' health is set by the
--- entity "arena_health".
+-- Enemies come out of the "spawner" entities (script "kit/spawner").
+-- Players fight with the weapon of the entity "blaster" or "sword" (script
+-- "kit/weapon": its props are damage, range, cooldown...), attacking with
+-- the left mouse button or F; jumping on an enemy's head beats it too.
+-- Hearts (kind "heart", script "kit/pickup") give health back. Players'
+-- health is set by the entity "arena_health".
 
 local kit = require("kit/core")
 local score = require("kit/score")
 local health = require("kit/health")
 local spawner = require("kit/spawner")
 local enemy = require("kit/enemy")
+local weapon = require("kit/weapon")
 
 local Game = {}
 
@@ -35,6 +38,9 @@ function Game.init(self)
     local wave = 0
     local running = false
     local start_wave
+
+    -- Clicks attack here; they do not dig holes into the arena.
+    game.set_digging(false)
 
     kit.screen("arena_survival_hud")
     kit.show(nil, "info", "Get ready!", "")
@@ -110,7 +116,15 @@ function Game.init(self)
                 wait += seconds
             end
         end
-        game.tell(player, "Enemies come in waves. Jump on their heads to beat them, and grab hearts for health.")
+        local mine = weapon.of(player)
+        if mine then
+            game.tell(
+                player,
+                "Enemies come in waves. Attack them with your " .. mine.name .. " (left mouse or F), and grab hearts for health."
+            )
+        else
+            game.tell(player, "Enemies come in waves. Jump on their heads to beat them, and grab hearts for health.")
+        end
         if not running then
             running = true
             game.after(wait, next_or_wait)
