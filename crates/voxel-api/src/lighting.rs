@@ -65,6 +65,37 @@ pub struct Lighting {
     /// Multiplies how bright glowing materials are.
     #[serde(default = "one")]
     pub glow: f64,
+    /// Height fog: a low layer of thick fog (6 times `fog_m`'s) at
+    /// `fog_base`, thinning to a third every `fog_height` metres up, on
+    /// top of the normal fog. 0 = none. Around 20-80 fills valleys and
+    /// leaves peaks clear.
+    #[serde(default)]
+    pub fog_height: f64,
+    /// Height (world y, metres) of the bottom of the height fog layer;
+    /// usually the valley floor or water level.
+    #[serde(default)]
+    pub fog_base: f64,
+    /// Sunlight scattered in the fog: a warm glow towards the sun through
+    /// haze. 0 = none, 1 = clear, 3 = strong.
+    #[serde(default)]
+    pub fog_sun: f64,
+    /// Glow around bright light (sun, sky, glowing materials). 0 = none,
+    /// 0.3 subtle, 1 strong.
+    #[serde(default)]
+    pub bloom: f64,
+    /// Colour intensity: 1 = unchanged, 0 = grey, 1.3 = vivid.
+    #[serde(default = "one")]
+    pub saturation: f64,
+    /// 1 = unchanged; above 1 darker darks and brighter lights.
+    #[serde(default = "one")]
+    pub contrast: f64,
+    /// Colour temperature: negative cooler (blue), positive warmer
+    /// (orange); -1 to 1.
+    #[serde(default)]
+    pub warmth: f64,
+    /// Darkens the corners of the picture: 0 = none, 0.3 subtle, 1 strong.
+    #[serde(default)]
+    pub vignette: f64,
 }
 
 fn one() -> f64 {
@@ -93,7 +124,37 @@ impl Default for Lighting {
             fog_m: CLASSIC_FOG,
             exposure: 1.0,
             glow: 1.0,
+            fog_height: 0.0,
+            fog_base: 0.0,
+            fog_sun: 0.0,
+            bloom: 0.0,
+            saturation: 1.0,
+            contrast: 1.0,
+            warmth: 0.0,
+            vignette: 0.0,
         }
+    }
+}
+
+impl Lighting {
+    /// The engine's stylised look on top of these settings: valley haze
+    /// with sun glow, soft bloom and a warm, slightly vivid grade. Fields
+    /// already changed from their defaults are kept.
+    pub fn stylised(mut self) -> Self {
+        let d = Self::default();
+        let set = |v: &mut f64, dv: f64, new: f64| {
+            if *v == dv {
+                *v = new;
+            }
+        };
+        set(&mut self.fog_height, d.fog_height, 40.0);
+        set(&mut self.fog_sun, d.fog_sun, 1.0);
+        set(&mut self.bloom, d.bloom, 0.3);
+        set(&mut self.saturation, d.saturation, 1.06);
+        set(&mut self.contrast, d.contrast, 1.04);
+        set(&mut self.warmth, d.warmth, 0.08);
+        set(&mut self.vignette, d.vignette, 0.2);
+        self
     }
 }
 
@@ -116,9 +177,40 @@ pub struct LightParams {
     pub glow: f32,
     /// Sun height above the horizon, degrees (negative: night).
     pub sun_elevation: f32,
+    pub fog_height: f32,
+    pub fog_base: f32,
+    pub fog_sun: f32,
+    pub bloom: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub warmth: f32,
+    pub vignette: f32,
 }
 
 impl LightParams {
+    /// Classic light with no stylised effects (struct update base).
+    const NEUTRAL: Self = Self {
+        sun_dir: [0.0, 1.0, 0.0],
+        sun_colour: CLASSIC_SUN,
+        sun_disc: CLASSIC_DISC,
+        zenith: CLASSIC_ZENITH,
+        horizon: CLASSIC_HORIZON,
+        ambient_sky: CLASSIC_AMBIENT,
+        ambient_ground: CLASSIC_BOUNCE,
+        fog_m: CLASSIC_FOG as f32,
+        exposure: 1.0,
+        glow: 1.0,
+        sun_elevation: 0.0,
+        fog_height: 0.0,
+        fog_base: 0.0,
+        fog_sun: 0.0,
+        bloom: 0.0,
+        saturation: 1.0,
+        contrast: 1.0,
+        warmth: 0.0,
+        vignette: 0.0,
+    };
+
     /// The classic fixed afternoon light (previews, worlds without
     /// lighting settings).
     pub fn classic() -> Self {
@@ -185,6 +277,14 @@ impl Lighting {
         range("fog_m", self.fog_m, 5.0, 100_000.0)?;
         range("exposure", self.exposure, 0.05, 20.0)?;
         range("glow", self.glow, 0.0, 20.0)?;
+        range("fog_height", self.fog_height, 0.0, 10_000.0)?;
+        range("fog_base", self.fog_base, -100_000.0, 100_000.0)?;
+        range("fog_sun", self.fog_sun, 0.0, 10.0)?;
+        range("bloom", self.bloom, 0.0, 4.0)?;
+        range("saturation", self.saturation, 0.0, 3.0)?;
+        range("contrast", self.contrast, 0.25, 3.0)?;
+        range("warmth", self.warmth, -1.0, 1.0)?;
+        range("vignette", self.vignette, 0.0, 1.0)?;
         for (f, c) in [
             ("sun_colour", &self.sun_colour),
             ("sky_colour", &self.sky_colour),
@@ -230,6 +330,7 @@ impl Lighting {
                 exposure: 1.0,
                 glow: 1.0,
                 sun_elevation: 0.0,
+                ..LightParams::NEUTRAL
             },
             Some(t) => self.time_params(t),
         };
@@ -271,6 +372,14 @@ impl Lighting {
         p.fog_m = self.fog_m as f32;
         p.exposure *= self.exposure as f32;
         p.glow = self.glow as f32;
+        p.fog_height = self.fog_height as f32;
+        p.fog_base = self.fog_base as f32;
+        p.fog_sun = self.fog_sun as f32;
+        p.bloom = self.bloom as f32;
+        p.saturation = self.saturation as f32;
+        p.contrast = self.contrast as f32;
+        p.warmth = self.warmth as f32;
+        p.vignette = self.vignette as f32;
         Ok(p)
     }
 
@@ -310,6 +419,7 @@ impl Lighting {
             exposure: 1.0 + 0.8 * (1.0 - day),
             glow: 1.0,
             sun_elevation: e,
+            ..LightParams::NEUTRAL
         }
     }
 }

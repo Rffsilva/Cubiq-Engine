@@ -135,6 +135,11 @@ enum Command {
         /// temporal upscaler fill the output (0 = the preset's dynamic start).
         #[arg(long, default_value_t = 0.0)]
         upscale: f32,
+        /// World light as lighting_set JSON, e.g. '{"time": 18, "bloom":
+        /// 0.4}', or "stylised" for the engine's stylised look (default:
+        /// the classic light).
+        #[arg(long)]
+        lighting: Option<String>,
     },
     /// CPU reference walk: where primary-ray steps go, by level and skip size.
     Stepstats {
@@ -178,6 +183,10 @@ enum Command {
         /// of the previous frame is measured with real motion. 0 = static.
         #[arg(long = "move", default_value_t = 6.0)]
         move_speed: f32,
+        /// World light as lighting_set JSON, or "stylised" (default: the
+        /// classic light, which runs no bloom pass).
+        #[arg(long)]
+        lighting: Option<String>,
     },
     /// Model Context Protocol server on stdin/stdout, so Claude and other
     /// agents can build and inspect game projects. Logs go to stderr.
@@ -325,7 +334,16 @@ fn main() {
             pitch,
             at,
             upscale,
-        } => headless::screenshot(&cli.common, &path, (width, height, upscale), view, frames, (yaw, pitch), at),
+            lighting,
+        } => headless::screenshot(
+            &cli.common,
+            &path,
+            (width, height, upscale),
+            view,
+            frames,
+            (yaw, pitch),
+            (at, lighting.as_deref()),
+        ),
         Command::Stepstats {
             rise,
             width,
@@ -341,9 +359,18 @@ fn main() {
             views,
             upscale,
             move_speed,
+            lighting,
         } => {
             let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
-            headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale, move_speed)
+            headless::profile(
+                &cli.common,
+                &scenes,
+                (width, height),
+                (frames, views),
+                upscale,
+                move_speed,
+                lighting.as_deref(),
+            )
         }
         Command::Mcp {
             projects_root,

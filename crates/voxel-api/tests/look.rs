@@ -37,6 +37,27 @@ fn lighting_and_materials() {
         "lighting travels with the world"
     );
 
+    // The stylised look: off by default, keeps fields already set, and
+    // reaches the renderer's params.
+    let st = Lighting {
+        bloom: 0.8,
+        ..Default::default()
+    }
+    .stylised();
+    assert_eq!(st.bloom, 0.8);
+    assert!(st.fog_height > 0.0 && st.vignette > 0.0 && st.saturation != 1.0);
+    let sp = st.params().unwrap();
+    assert_eq!((sp.bloom, sp.fog_height as f64), (0.8, st.fog_height));
+    let c = voxel_api::lighting::LightParams::classic();
+    assert_eq!((c.bloom, c.fog_height, c.saturation, c.vignette), (0.0, 0.0, 1.0, 0.0));
+    let e = s
+        .lighting_set(&Lighting {
+            vignette: 2.0,
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(e.field.as_deref(), Some("vignette"));
+
     // Bad settings are refused and nothing changes.
     let e = s
         .lighting_set(&Lighting {

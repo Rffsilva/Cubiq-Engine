@@ -15,13 +15,16 @@ struct Light {
     zenith: vec3<f32>,
     glow: f32,
     horizon: vec3<f32>,
-    _pad0: f32,
+    // Height fog scale height, metres (0 = the same fog at every height).
+    fog_height: f32,
     ambient_sky: vec3<f32>,
-    _pad1: f32,
+    // World height where height fog is as thick as fog_distance says.
+    fog_base: f32,
     ambient_ground: vec3<f32>,
-    _pad2: f32,
+    // Sunlight scattered in the fog (0 = none).
+    fog_sun: f32,
     sun_disc: vec3<f32>,
-    _pad3: f32,
+    camera_y: f32,
 }
 @group(1) @binding(5) var<uniform> light: Light;
 
@@ -39,6 +42,47 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
     }
     let s = max(dot(d, frame.sun), 0.0);
     c += light.sun_disc * (pow(s, 12.0) * 0.35 + pow(s, 900.0) * 20.0) * min(dot(light.sun_colour, vec3<f32>(0.3, 0.5, 0.2)) / 2.5, 1.0);
+    return c;
+}
+
+// Sun glow scattered in haze, seen looking along d.
+fn haze(d: vec3<f32>) -> vec3<f32> {
+    let s = max(dot(d, frame.sun), 0.0);
+    return light.sun_colour * (light.fog_sun * (0.06 + 0.3 * pow(s, 10.0)) * s);
+}
+
+// Height fog: at fog_base the fog is this many times thicker than the
+// distance fog, thinning by e every fog_height metres up.
+const HEIGHT_FOG_BOOST: f32 = 6.0;
+
+// Fog over distance t along d: x = fraction of the view fogged, y = the
+// share of it that is the height fog layer. The distance fog plus, with
+// height fog, a low layer whose optical depth is the integral of its
+// density along the ray (closed form).
+fn fog_amount(t: f32, d: vec3<f32>) -> vec2<f32> {
+    let tau = t / light.fog_distance;
+    var layer = 0.0;
+    if (light.fog_height > 0.0) {
+        let h0 = (light.camera_y - light.fog_base) / light.fog_height;
+        let k = max(d.y * t / light.fog_height, -60.0);
+        var g = 1.0 - 0.5 * k;
+        if (abs(k) > 1e-3) {
+            g = (1.0 - exp(-k)) / k;
+        }
+        layer = tau * HEIGHT_FOG_BOOST * exp(clamp(-h0, -60.0, 20.0)) * g;
+    }
+    return vec2<f32>(1.0 - exp(-(tau + layer)), layer / max(tau + layer, 1e-20));
+}
+
+// Colour of fog seen along d. The layer of height fog is lit like the
+// horizon whichever way one looks into it (not the grey below the horizon).
+fn fog_colour(d: vec3<f32>, layer: f32) -> vec3<f32> {
+    var c = sky(d) + haze(d);
+    if (layer > 0.0) {
+        let flat_d = vec3<f32>(d.x, max(d.y, 0.0), d.z);
+        let side = select(normalize(flat_d), vec3<f32>(1.0, 0.0, 0.0), dot(flat_d, flat_d) < 1e-6);
+        c = mix(c, sky(side) + haze(side), layer);
+    }
     return c;
 }
 
@@ -174,10 +218,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
                 col += diffuse * (light.sun_colour * ndl * lit + sky_amb * ao);
                 col += albedo * (emission * GLOW_SCALE * light.glow);
-                let fog = 1.0 - exp(-t / light.fog_distance);
-                col = mix(col, sky(d), fog);
+                let fog = fog_amount(t, d);
+                col = mix(col, fog_colour(d, fog.y), fog.x);
             } else {
-                col = sky(d);
+                // Haze over the horizon, fading towards the zenith.
+                col = sky(d) + haze(d) * (1.0 - smoothstep(0.0, 0.4, abs(d.y)));
             }
         }
     }

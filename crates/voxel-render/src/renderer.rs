@@ -9,11 +9,12 @@ use glam::{DVec3, Vec3};
 use voxel_core::{Settings, WorldPos};
 use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
 
+use crate::bloom::BloomPass;
 use crate::frame::*;
 use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
-use crate::present::{self, HUD_COLS, HUD_ROWS, PresentPass, PresentUniform};
+use crate::present::{self, Grade, HUD_COLS, HUD_ROWS, PresentExtra, PresentPass, PresentUniform};
 use crate::timers::GpuTimers;
 use crate::world::WorldGpu;
 
@@ -139,6 +140,9 @@ pub struct Renderer {
     pub objects: ObjectsGpu,
     pub passes: WorldPasses,
     pub present: PresentPass,
+    pub bloom: BloomPass,
+    /// Colour grading and bloom strength (the world's lighting).
+    pub grade: Grade,
     pub timers: GpuTimers,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
@@ -232,7 +236,12 @@ impl Renderer {
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
         let passes = WorldPasses::new(&ctx, &world, &objects, alloc, output);
         let mut present = PresentPass::new(&ctx, output_format);
-        present.set_sources(&ctx, &[&passes.images.history[0].view, &passes.images.history[1].view]);
+        let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
+        {
+            let h = &passes.images.history;
+            bloom.set_sources(&ctx, passes.images.output, [&h[0].view, &h[1].view]);
+            present.set_sources(&ctx, &[&h[0].view, &h[1].view], &PresentExtra { bloom: bloom.result() });
+        }
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
         let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pick readback"),
@@ -247,6 +256,8 @@ impl Renderer {
             objects,
             passes,
             present,
+            bloom,
+            grade: Grade::default(),
             timers,
             output_format,
             frame_index: 0,
@@ -285,7 +296,14 @@ impl Renderer {
         self.scale = start;
         self.passes.resize(&self.ctx, alloc, output);
         let h = &self.passes.images.history;
-        self.present.set_sources(&self.ctx, &[&h[0].view, &h[1].view]);
+        self.bloom.set_sources(&self.ctx, output, [&h[0].view, &h[1].view]);
+        self.present.set_sources(
+            &self.ctx,
+            &[&h[0].view, &h[1].view],
+            &PresentExtra {
+                bloom: self.bloom.result(),
+            },
+        );
         self.prev = None;
     }
 
@@ -440,9 +458,23 @@ impl Renderer {
             levels,
         };
         self.ctx.queue.write_buffer(&self.passes.frame_buffer, 0, bytemuck::bytes_of(&fu));
+        let mut light = self.light;
+        light.camera_y = input.camera.to_metres().y as f32;
+        if !self.settings.height_fog {
+            light.fog_height = 0.0;
+        }
         self.ctx
             .queue
-            .write_buffer(&self.passes.light_buffer, 0, bytemuck::bytes_of(&self.light));
+            .write_buffer(&self.passes.light_buffer, 0, bytemuck::bytes_of(&light));
+        let grade = if self.settings.grading {
+            self.grade
+        } else {
+            Grade {
+                bloom: self.grade.bloom,
+                ..Grade::default()
+            }
+        };
+        let bloom_on = grade.bloom > 0.0 && self.bloom.enabled();
         let scale_hud = present::hud_scale(output.1);
         let present_params = PresentUniform {
             uv_scale: [1.0, 1.0],
@@ -453,7 +485,15 @@ impl Renderer {
             hud_cols: HUD_COLS,
             hud_rows: HUD_ROWS,
             exposure: input.exposure,
-            _pad: 0,
+            bloom: if bloom_on {
+                grade.bloom / self.bloom.level_count().max(1) as f32
+            } else {
+                0.0
+            },
+            saturation: grade.saturation,
+            contrast: grade.contrast,
+            warmth: grade.warmth,
+            vignette: grade.vignette,
         };
 
         let mut enc = self
@@ -474,6 +514,11 @@ impl Renderer {
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));
+        if bloom_on {
+            let t = self.timers.pass("bloom");
+            self.bloom
+                .encode(&self.ctx, &mut enc, parity, input.exposure, self.timers.compute_writes(t));
+        }
         // Not timed: render-pass timestamps on Apple's tile-based GPUs
         // report nonsense (seen on an M5), which poisoned the GPU totals.
         // The pass is a fullscreen blit plus HUD, well under 0.5 ms.
