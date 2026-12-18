@@ -24,6 +24,8 @@ use crate::history::History;
 
 #[path = "cutscenes.rs"]
 pub mod cutscenes;
+#[path = "describe.rs"]
+pub mod describe;
 #[path = "destruction.rs"]
 pub mod destruction;
 #[path = "dialogue.rs"]
@@ -40,6 +42,8 @@ pub mod pins;
 pub mod replica;
 #[path = "rigs.rs"]
 pub mod rigs;
+#[path = "scene.rs"]
+pub mod scene;
 #[path = "screens.rs"]
 pub mod screens;
 #[path = "scripts.rs"]

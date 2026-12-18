@@ -15,6 +15,13 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 ## Workflow
 
+Orient first: in a world you did not just build, `world_describe` is the
+first call. It returns the whole world as one small JSON summary (ground,
+what is built where, prefabs, entities, scripts and other assets,
+lighting, open pins, problems), so you know where things are before you
+query or change anything. See "Describe a world and write whole levels as
+scenes".
+
 0. In a project that already exists, call `pin_list` first: the owner's
    notes say what to work on (see "Owner feedback pins").
 1. `project_create` (or `project_open`), then `world_create` with the
@@ -334,6 +341,135 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   `play_expect` knows the events "dialogue_choice" and "dialogue_end"
   (`trigger` is the dialogue's name). Each `play_start` begins with empty
   player data.
+
+## Describe a world and write whole levels as scenes
+
+Two tools let you read and write a level as a document instead of one
+call at a time.
+
+**Read: `world_describe`.** One call, one bounded JSON answer:
+
+- `terrain` (the natural ground in words), `edited` (the box around
+  everything built), `ground` (lowest and highest ground in the area).
+- `grid`: the area as cells of 32 m (16 m at `detail: 2`), each with
+  `ground` [min, max], the most common `surface` material, and how many
+  `edits`, `prefabs` and `entities` are in it. Busy cells are where the
+  level is. Cells grow (64 m, 128 m...) when the area is large; pass
+  `box: {"min": [x, z], "max": [x, z]}` to look closer at one part.
+- `prefabs_placed` (name, count, first positions), `entities` by kind
+  (spawns and triggers first) with name, pos, model, script and props.
+- `assets`: scripts, screens, dialogues, cutscenes, effects, scenes,
+  prefabs, graphs and materials of the project, by name.
+- `lighting`, `pins` (open owner notes), `journal` (size, can undo).
+- `problems`: script errors (the same as `script_check`), entities
+  inside the ground or hanging in the air, spawns players would drop
+  from, models that no longer exist, a world with no spawn. Fix these
+  first.
+- Lists are capped and say how many they left out (`more`); `detail: 0`
+  gives totals only. Roads, rivers, sculpting and textures are plain
+  voxels once applied: they show in the grid and in pictures, not as
+  objects. Ground probes are a few per cell, so thin walls can be missed:
+  use `render_map`, `region_stats` and `ground_height` for exact answers.
+
+**Write: scenes.** A scene is a level as one JSON document: optional
+`world` settings and a list of `steps` applied in order. A step is a flat
+object with an `op`, that op's fields, and an optional `id`.
+
+- Voxel steps are exactly the `edit` tool's ops, with the same fields:
+  `fill`, `carve`, `paint`, `replace`, `texture`, `scatter`, `sculpt`,
+  `graph`, `spline`, `stamp`. Anything you can put in an `edit` batch
+  you can put in a scene, unchanged.
+- Scene steps: `entity` (the fields of `entity_place`), `spawn` and
+  `trigger` (an entity of that kind), `lighting` (the fields of
+  `lighting_set`), `material` (the fields of `material_define`; put it
+  before the steps that use the material), and `require` (lists of
+  `scripts`, `screens`, `dialogues`, `cutscenes`, `effects`, `prefabs`,
+  `graphs`, `materials` the level needs: checked before anything is
+  built, so a missing asset is an error up front, not a broken game).
+- Units are metres, y up, the same as everywhere. Defaults are each op's
+  own: rotation 0, yaw 0 (facing +x), trigger size [2, 2, 2], world
+  `flat` at height 0 with seed 1.
+- `"on_ground": true` on `stamp`, `entity`, `spawn` and `trigger` makes
+  the y of `at` / `pos` a height above the ground found there when the
+  step runs: 0 stands on it, 0.5 hovers half a metre. Use it on hills,
+  and after steps that change the ground. `scatter` and `spline` follow
+  the ground by themselves.
+- Give steps an `id` (`hut-walls`, `start`): errors and results name it,
+  and `scene_apply` can run a few steps with `only: ["hut-walls", 4]`.
+
+A complete small scene:
+
+```json
+{
+  "description": "A plastered hut at the end of a path, a spawn, a goal and two coins",
+  "world": {"generator": "flat", "params": {"height": 0}},
+  "steps": [
+    {"id": "plaster", "op": "material", "name": "plaster", "color": "#e8dcc0", "roughness": 0.9},
+    {"id": "hut-walls", "op": "fill", "shape": {"kind": "box", "min": [-3, 0, 8], "max": [3, 3, 14]}, "material": "plaster"},
+    {"id": "hut-room", "op": "carve", "shape": {"kind": "box", "min": [-2.5, 0, 8.5], "max": [2.5, 2.5, 13.5]}},
+    {"id": "hut-door", "op": "carve", "shape": {"kind": "box", "min": [-0.5, 0, 7.9], "max": [0.5, 2.1, 8.6]}},
+    {"id": "hut-window", "op": "fill", "shape": {"kind": "box", "min": [2.5, 1, 10], "max": [3, 2, 12]}, "material": "window"},
+    {"id": "hut-roof", "op": "fill", "shape": {"kind": "box", "min": [-3.5, 3, 7.5], "max": [3.5, 3.4, 14.5]}, "material": "roof"},
+    {"id": "path", "op": "spline", "kind": "path", "points": [[0, 0, -12], [2, 0, -2], [0, 0, 7]]},
+    {"id": "lawn", "op": "texture", "shape": {"kind": "box", "min": [-16, -1, -16], "max": [16, 0.1, 16]},
+     "materials": [{"material": "grass", "weight": 3}, {"material": "undergrowth"}], "pattern": "patches", "scale": 3,
+     "depth": 0.3, "only": ["grass"]},
+    {"id": "evening", "op": "lighting", "time": 18, "fog_m": 400},
+    {"id": "start", "op": "spawn", "pos": [0, 0, -12], "yaw": 90, "on_ground": true},
+    {"id": "home", "op": "trigger", "name": "home", "pos": [0, 0, 11], "size": [5, 2.5, 5]},
+    {"id": "coin-1", "op": "entity", "kind": "coin", "name": "coin_1", "pos": [2, 0.5, -2], "on_ground": true,
+     "script": "kit/pickup", "props": {"value": 1}},
+    {"id": "coin-2", "op": "entity", "kind": "coin", "name": "coin_2", "pos": [0, 0.5, 11], "on_ground": true,
+     "script": "kit/pickup", "props": {"value": 5}}
+  ]
+}
+```
+
+(Give the coins a `model` once the project has a prefab for them; without
+one they work but cannot be seen.)
+
+The loop:
+
+1. `scene_check {"scene": {...}}` (or `{"name": "garden"}` for a saved
+   one) changes nothing and lists every problem at once, each with the
+   step's index and id, the field (`steps[3].shape.radius`) and a hint.
+   Fix them all, check again.
+2. `scene_apply {"scene": {...}, "world": "garden"}` builds it. `world`
+   is created from the scene's `world` settings when it does not exist,
+   opened when it does; leave it out to build in the open world. The
+   answer says what each step made: the journal entry of voxel steps,
+   the id and final position of entities.
+3. Look (`render_views`, `render_map`), then `world_describe` to see the
+   result as data and catch `problems`.
+4. `scene_save {"name": "garden", "scene": {...}}` keeps it in the
+   project as `assets/scenes/garden.json` (`scene_list`, `scene_get`,
+   `scene_delete`). A `.toml` file with the same fields, written by
+   hand, is read too.
+
+Good to know:
+
+- Voxel steps go through `edit`: consecutive ones are one batch and one
+  journal entry labelled `scene <name>`, so `undo` takes them back (once
+  per entry in the answer's `journal_entries`). Entities and light are
+  not in the journal, as always: `entity_delete` the `entity_ids`.
+- A scene with errors changes nothing. If a step still fails while
+  running (an `on_ground` step over a hole), the steps before it are
+  undone and the error names the step. Materials a scene defined and a
+  world it created stay.
+- Applying a scene twice repeats its voxel edits and is refused when its
+  named entities already exist. To change part of a level, undo and
+  apply again, or apply only the changed steps with `only`.
+- `scene_export` writes the open world as a scene: generator settings,
+  materials, every fill, carve, paint and replace, every placed prefab
+  (scattered ones too), lighting and entities. Applying it to a new
+  world name rebuilds the level, so you can copy a level, or read one
+  as JSON, change numbers and build it again. Sculpted, textured, graph
+  and spline ground is stored as raw voxels and is left out
+  (`skipped_ops` and `notes` say how much): keep the scene you built
+  from if you want those steps again.
+- A scene holds at most 5000 steps. For bigger levels use several scenes
+  (ground, buildings, gameplay) applied one after another to the same
+  world.
 
 ## Owner feedback pins
 
