@@ -32,6 +32,7 @@ mod package;
 mod platform;
 mod player;
 mod results;
+mod sign;
 mod stats;
 
 use clap::{Args, Parser, Subcommand};

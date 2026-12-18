@@ -35,7 +35,8 @@ Actions tab, or with `gh run watch`.
 1. Builds `voxel` on macOS 15 (Apple Silicon), Windows Server 2025
    (x86_64, MSVC, C runtime linked in statically by `.cargo/config.toml`)
    and Ubuntu 24.04 (x86_64) with `cargo build --release -p voxel-app
-   --locked`, strips it (not on Windows) and runs `voxel --version`.
+   --locked`, strips it (not on Windows), signs and notarizes the Mac
+   build if the secrets are there (below), and runs `voxel --version`.
 2. Runs `voxel selftest`. Linux uses lavapipe, a software GPU, and must
    pass. Hosted Macs and Windows runners may have no GPU (Windows usually
    offers WARP, its software Direct3D 12); exit code 2 (no adapter) is a
@@ -104,13 +105,33 @@ installed keeps the bad one until they run the installer again. Prefer
 releasing a fixed `v0.1.1` over reusing a version number. To reuse one
 anyway, delete as above, then tag and push again.
 
-## The macOS binary is unsigned
+## Signing the macOS binary
 
-The Mac build is not signed or notarized. That is fine for the curl
-install: curl does not mark downloads with the quarantine flag, and the
-installer also clears it. A `.tar.gz` downloaded with a browser is
-quarantined, and macOS will refuse to open `voxel` from it. In that case
-run `xattr -dr com.apple.quarantine <folder>`, or use the installer.
+The workflow signs the Mac build with an Apple Developer ID and has Apple
+notarize it (`scripts/sign-macos.sh`) when the repository has these five
+secrets. Set them yourself on GitHub, under Settings > Secrets and
+variables > Actions > New repository secret. Never put them in the repo or
+in a chat.
+
+| Secret | What it is |
+|---|---|
+| `MACOS_CERTIFICATE` | The certificate with its private key. In Keychain Access > My Certificates, right-click "Developer ID Application: ..." > Export, save it as a `.p12` with a password, then copy it as text: `base64 -i cert.p12 \| pbcopy`. Delete the file afterwards |
+| `MACOS_CERTIFICATE_PASSWORD` | The password chosen for the `.p12` |
+| `APPLE_ID` | The Apple account's email |
+| `APPLE_TEAM_ID` | The 10-character Team ID from developer.apple.com/account |
+| `APPLE_APP_PASSWORD` | An app-specific password from account.apple.com |
+
+With none of them set, the release is made with an unsigned Mac build and
+a warning. With only some, or if Apple refuses the program, the release
+stops. Renew the certificate secret when the certificate expires.
+
+Only apps can carry Apple's approval inside them; for a bare program like
+`voxel`, the Mac asks Apple online the first time it runs.
+
+An unsigned build is fine for the curl install: curl does not mark
+downloads with the quarantine flag, and the installer also clears it. An
+unsigned `.tar.gz` downloaded with a browser is refused by macOS; run
+`xattr -dr com.apple.quarantine <folder>`, or use the installer.
 
 ## Release from GitHub's website instead
 
