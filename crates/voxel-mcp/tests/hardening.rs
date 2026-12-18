@@ -185,3 +185,40 @@ async fn game_check_jumps_gaps_and_rides_platforms() {
     let finish = r["goals"].as_array().unwrap().iter().find(|g| g["name"] == "finish").unwrap();
     assert_eq!(finish["reached"], true, "{finish}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prefabs_from_shapes_need_no_world() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    // A tree: a trunk and a crown, with a hole carved through the crown.
+    let p = ok(
+        &c,
+        "prefab_from_shapes",
+        json!({"name": "tree", "parts": [
+            {"shape": {"kind": "cylinder", "base": [0, 0, 0], "height": 2.0, "radius": 0.125}, "material": "bark"},
+            {"shape": {"kind": "sphere", "center": [0, 2.5, 0], "radius": 1.0}, "material": "leaves"},
+            {"shape": {"kind": "box", "min": [-0.25, 2.25, -1.5], "max": [0.25, 2.75, 1.5]}, "carve": true}
+        ]}),
+    )
+    .await;
+    // 2 m wide (the crown), 3.5 m tall (trunk to the top of the crown);
+    // along z the tunnel cut away the crown's outermost voxels.
+    assert_eq!(p["size"], json!([32, 56, 30]), "{p}");
+    let names: Vec<&str> = p["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"bark") && names.contains(&"leaves"), "{names:?}");
+    // Mistakes get plain answers.
+    let r = call(
+        &c,
+        "prefab_from_shapes",
+        json!({"name": "bad", "parts": [{"shape": {"kind": "sphere", "center": [0, 0, 0], "radius": 1}}]}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("material"), "{}", text(&r));
+}

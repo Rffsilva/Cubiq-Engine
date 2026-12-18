@@ -208,6 +208,13 @@ go back to if they do not like the result.
 - Build a thing once (a house, tree, lamp post, wall segment), then
   `prefab_from_region` with a box around it. Start the box at the ground
   surface (use `ground_height`) so the ground under it is not copied.
+- Small things (a coin, a heart, a crate, a lamp, a simple tree) are
+  quicker with `prefab_from_shapes`: a list of shapes (box, sphere,
+  cylinder, capsule; `"kind"` as in the edit tool) each with a
+  `material`, or `carve: true` to cut a hole; later shapes win. No world
+  needed. A tree: a bark cylinder 0.25 m wide and 2 m tall, then a
+  leaves sphere of radius 1.2 m centred at y 2.5. Up to 64 shapes and
+  16 m a side.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
   project (for example `assets/import/`). One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
