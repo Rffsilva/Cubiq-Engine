@@ -196,8 +196,16 @@ go back to if they do not like the result.
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
   object), or any kind of your own (`coin`, `door`) for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
-  first. `script_write` saves one and reports problems; repeat until
-  there are none, then `script_check` checks them all. A script that
+  first. `script_write` saves one and checks it; repeat until
+  there are none, then `script_check` checks them all. Problems come as
+  `lines` like `scripts/main.luau:2:8: error[unknown-function] game.hdu
+  does not exist; did you mean game.hud?` and as fields (line, col, stable
+  code, hint, the source line with a caret); names of entities, triggers,
+  cutscenes, effects, sounds and rigs in strings are checked against the
+  world and project. `script_check {"name", "source"}` tries a fix without
+  saving it. Runtime errors in play (`play_events` log, `play_expect
+  no_errors`) name the line, the event being handled with its arguments
+  and the game-script trace. A script that
   `return`s a table of methods is a behaviour: name it in an entity's
   `script` field and its `enter(self, who)` runs when a player walks into
   that trigger, `tick(self, dt)` every tick. Scripts without a return use

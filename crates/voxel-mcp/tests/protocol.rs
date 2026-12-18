@@ -916,3 +916,94 @@ async fn experiment_safely_over_mcp() {
     assert_eq!(bad.is_error, Some(true));
     c.cancel().await.unwrap();
 }
+
+
+#[tokio::test(flavor = "multi_thread")]
+async fn script_problems_are_precise_enough_to_fix_in_one_try() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "lvl", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(&c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    ok(
+        &c,
+        "entity_place",
+        json!({"kind": "trigger", "name": "goal", "pos": [6, 0, 0], "size": [2, 2, 2]}),
+    )
+    .await;
+
+    // A typo: script_write answers with the line, column and the real name.
+    let w = ok(
+        &c,
+        "script_write",
+        json!({"name": "main", "source": "game.on(\"join\", function(p)\n  game.hdu(p, \"hi\")\nend)\n"}),
+    )
+    .await;
+    assert_eq!(w["errors"], 1, "{w}");
+    assert_eq!(
+        w["lines"][0],
+        "scripts/main.luau:2:8: error[unknown-function] game.hdu does not exist; did you mean game.hud? (hint: the game functions are listed in the scripting reference (script_reference))",
+        "{w}"
+    );
+    let p = &w["problems"][0];
+    assert_eq!((p["line"].as_u64(), p["col"].as_u64()), (Some(2), Some(8)), "{p}");
+    assert_eq!(p["code"], "unknown-function");
+    assert_eq!(p["snippet"], "2 |   game.hdu(p, \"hi\")\n  |        ^^^");
+
+    // Try a fix before saving it; names are checked against the world.
+    let fixed = "game.on(\"enter\", function(t, who, name)\n  if name == \"gaol\" then game.hud(who, \"win\") end\nend)\n";
+    let chk = ok(&c, "script_check", json!({"name": "main", "source": fixed})).await;
+    assert_eq!((chk["errors"].as_u64(), chk["warnings"].as_u64()), (Some(0), Some(1)), "{chk}");
+    assert!(
+        chk["lines"][0].as_str().unwrap().starts_with(
+            "scripts/main.luau:2:14: warning[unknown-trigger] there is no trigger named 'gaol' in world 'lvl'; did you mean 'goal'?"
+        ),
+        "{chk}"
+    );
+    // Not saved: the whole project still has the typo.
+    let all = ok(&c, "script_check", json!({})).await;
+    assert_eq!(all["errors"], 1, "{all}");
+
+    // A runtime error in play: plain words, the event and its arguments, a
+    // trace of game-script lines; play_expect no_errors shows it.
+    let broken = "local function award(who)\n  local e = game.entity(999)\n  game.hud(who, e.name)\nend\ngame.on(\"enter\", function(t, who, name)\n  award(who)\nend)\n";
+    let w = ok(&c, "script_write", json!({"name": "main", "source": broken})).await;
+    assert_eq!(w["errors"], 0, "{w}");
+    ok(&c, "play_start", json!({"bots": ["ana"]})).await;
+    ok(
+        &c,
+        "play_step",
+        json!({"ticks": 600, "inputs": [{"bot": "ana", "toward": [6, 0, 0]}], "until": {"trigger_enter": "goal"}}),
+    )
+    .await;
+    ok(&c, "play_step", json!({"ticks": 2})).await;
+    let x = ok(&c, "play_expect", json!({"expect": [{"expect": "no_errors"}]})).await;
+    assert_eq!(x["passed"], false, "{x}");
+    let detail = x["results"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("ERROR scripts/main.luau:3: attempt to index nil with 'name'"),
+        "{detail}"
+    );
+    assert!(detail.contains("\n  while handling 'enter' for trigger 'goal' with ("), "{detail}");
+    assert!(detail.contains("(player 'ana'), \"goal\")"), "{detail}");
+    assert!(detail.contains("\n  line 3: game.hud(who, e.name)"), "{detail}");
+    assert!(
+        detail.contains("\n    scripts/main.luau:3 in function 'award'\n    scripts/main.luau:6 in a function"),
+        "{detail}"
+    );
+    let ev = ok(&c, "play_events", json!({})).await;
+    assert!(
+        ev["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_str().unwrap().contains("while handling 'enter' for trigger 'goal'")),
+        "{ev}"
+    );
+    c.cancel().await.unwrap();
+}
