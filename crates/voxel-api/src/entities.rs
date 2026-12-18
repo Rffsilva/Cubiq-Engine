@@ -142,7 +142,7 @@ impl Session {
         Ok(())
     }
 
-    fn check_entity(&self, e: &LevelEntity) -> ApiResult<()> {
+    pub(crate) fn check_entity(&self, e: &LevelEntity) -> ApiResult<()> {
         check_word("kind", &e.kind, 32)?;
         if e.kind == kinds::PLAYER {
             return Err(ApiError::invalid("kind", "players are made by the game; place a 'spawn' instead"));

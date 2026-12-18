@@ -61,6 +61,34 @@ pub struct ScriptDeleted {
     pub deleted: String,
 }
 
+/// Check every script of the open project, and that every entity of the
+/// open world names a script that exists. Returns the number of scripts
+/// and the problems (shared by script_check and world_describe).
+pub(crate) fn script_problems(s: &voxel_api::Session) -> voxel_api::ApiResult<(usize, Vec<Problem>)> {
+    let root = s.project_root()?;
+    let scripts = voxel_script::load_dir(&root).map_err(voxel_api::ApiError::internal)?;
+    let mut problems = voxel_script::check(&scripts);
+    if let Ok(entities) = s.entity_list() {
+        for e in entities {
+            if let Some(name) = e.script.filter(|n| !n.is_empty())
+                && !scripts.iter().any(|x| x.name == name)
+                && !(name.starts_with(voxel_script::kit::PREFIX) && voxel_script::kit::source(&name).is_some())
+            {
+                problems.push(Problem {
+                    script: name.clone(),
+                    line: None,
+                    severity: "error".into(),
+                    message: format!(
+                        "entity {} ({} '{}') uses script '{name}', which does not exist",
+                        e.id, e.kind, e.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok((scripts.len(), problems))
+}
+
 #[tool_router(router = script_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
@@ -123,31 +151,8 @@ impl VoxelServer {
     )]
     async fn script_check(&self, ct: CancellationToken) -> Result<Json<ScriptCheck>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
-            let root = s.project_root()?;
-            let scripts = voxel_script::load_dir(&root).map_err(voxel_api::ApiError::internal)?;
-            let mut problems = voxel_script::check(&scripts);
-            if let Ok(entities) = s.entity_list() {
-                for e in entities {
-                    if let Some(name) = e.script.filter(|n| !n.is_empty())
-                        && !scripts.iter().any(|x| x.name == name)
-                        && !(name.starts_with(voxel_script::kit::PREFIX) && voxel_script::kit::source(&name).is_some())
-                    {
-                        problems.push(Problem {
-                            script: name.clone(),
-                            line: None,
-                            severity: "error".into(),
-                            message: format!(
-                                "entity {} ({} '{}') uses script '{name}', which does not exist",
-                                e.id, e.kind, e.name
-                            ),
-                        });
-                    }
-                }
-            }
-            Ok(ScriptCheck {
-                scripts: scripts.len(),
-                problems,
-            })
+            let (scripts, problems) = script_problems(s)?;
+            Ok(ScriptCheck { scripts, problems })
         })
         .await
     }
