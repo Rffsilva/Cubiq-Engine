@@ -551,7 +551,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         var lo = ip & vec3<i32>(~(size - 1));
         var hi = lo + vec3<i32>(size);
         var ex = cell_exit(lo, hi, o, inv, pos);
-        if (hint >= HINT_BITS) {
+        if (BOX_HINT_MAX > 0 && hint >= HINT_BITS) {
             var blo = lo;
             var bhi = hi;
             hint_box(hint, lc << vec3<u32>(8u), &blo, &bhi);

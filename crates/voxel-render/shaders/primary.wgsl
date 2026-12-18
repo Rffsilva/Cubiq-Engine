@@ -334,7 +334,7 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     var start = t0;
     var limit = MISS_T;
     var resume = -1.0;
-    if ((frame.flags & FLAG_REUSE) != 0u && frame.history_valid != 0u && frame.num_levels > 0u) {
+    if (OPT_REUSE_TILES && (frame.flags & FLAG_REUSE) != 0u && frame.history_valid != 0u && frame.num_levels > 0u) {
         let r = reuse_range(d, t0, vec2<i32>(px_i >> vec2<u32>(3u)));
         if (r.y > r.x) {
             if (r.x <= t0) {
