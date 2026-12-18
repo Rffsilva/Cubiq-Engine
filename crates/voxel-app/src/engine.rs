@@ -327,6 +327,16 @@ impl Engine {
         l.ambient_ground = p.ambient_ground;
         l.fog_distance = p.fog_m;
         l.glow = p.glow;
+        l.fog_height = p.fog_height;
+        l.fog_base = p.fog_base;
+        l.fog_sun = p.fog_sun;
+        self.renderer.grade = voxel_render::present::Grade {
+            bloom: p.bloom,
+            saturation: p.saturation,
+            contrast: p.contrast,
+            warmth: p.warmth,
+            vignette: p.vignette,
+        };
     }
 }
 

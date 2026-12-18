@@ -1,6 +1,7 @@
 //! GPU side of the engine: device setup, world pools, shaders, passes and
 //! timers.
 
+pub mod bloom;
 pub mod calibration;
 pub mod font_data;
 pub mod frame;

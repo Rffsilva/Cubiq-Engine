@@ -535,6 +535,18 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
     if ok { 0 } else { 1 }
 }
 
+/// Lighting JSON (as lighting_set takes it) or "stylised", to renderer
+/// light.
+fn parse_lighting(s: &str) -> Result<voxel_api::lighting::LightParams, String> {
+    use voxel_api::lighting::Lighting;
+    let l: Lighting = if s.trim() == "stylised" {
+        Lighting::default().stylised()
+    } else {
+        serde_json::from_str(s).map_err(|e| e.to_string())?
+    };
+    l.params().map_err(|e| e.to_string())
+}
+
 /// `size`: output width, height and a fixed upscale factor (0 = dynamic).
 pub fn screenshot(
     common: &Common,
@@ -543,8 +555,15 @@ pub fn screenshot(
     view: u32,
     frames: u32,
     (yaw, pitch): (f32, f32),
-    at: Option<Vec<f64>>,
+    (at, lighting): (Option<Vec<f64>>, Option<&str>),
 ) -> i32 {
+    let light = match lighting.map(parse_lighting).transpose() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("screenshot: --lighting: {e}");
+            return 1;
+        }
+    };
     let ctx = match context() {
         Ok(c) => c,
         Err(e) => {
@@ -565,10 +584,17 @@ pub fn screenshot(
     eng.camera.yaw = yaw.to_radians();
     eng.camera.pitch = pitch.to_radians();
     eng.debug_view = view;
+    if let Some(p) = &light {
+        eng.set_light(p);
+    }
     let t = eng.settle(300.0);
+    let cam = eng.camera.pos.to_metres();
     println!(
-        "{}: streamed {} chunks in {}",
+        "{} at {:.0},{:.0},{:.0}: streamed {} chunks in {}",
         common.scene,
+        cam.x,
+        cam.y,
+        cam.z,
         eng.streamer.stats().uploaded_chunks_total,
         t.map(|t| format!("{t:.1} s")).unwrap_or("300 s (timed out)".into())
     );
@@ -746,7 +772,22 @@ const PROFILE_VARIANTS: [Variant; 9] = [
 /// Headless GPU profile: per scene, several fixed views, every variant;
 /// prints the median per-pass GPU time and primary steps per pixel. Quick
 /// (no window, no vsync), so it can run while the machine is otherwise idle.
-pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32, views: u32, upscale: f32, move_speed: f32) -> i32 {
+pub fn profile(
+    common: &Common,
+    scenes: &[Scene],
+    size: (u32, u32),
+    (frames, views): (u32, u32),
+    upscale: f32,
+    move_speed: f32,
+    lighting: Option<&str>,
+) -> i32 {
+    let light = match lighting.map(parse_lighting).transpose() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("profile: --lighting: {e}");
+            return 1;
+        }
+    };
     let ctx = match context() {
         Ok(c) => c,
         Err(e) => {
@@ -772,6 +813,9 @@ pub fn profile(common: &Common, scenes: &[Scene], size: (u32, u32), frames: u32,
     let first = scenes.first().copied().unwrap_or(common.scene);
     let mut eng = Engine::new(ctx, settings, first, common.pool_scale, FORMAT, size, workers);
     eng.renderer.fixed_scale = Some(1.0 / upscale);
+    if let Some(p) = &light {
+        eng.set_light(p);
+    }
     let target = eng.renderer.offscreen_target(size);
     let view = target.create_view(&Default::default());
     let mut ok = true;
