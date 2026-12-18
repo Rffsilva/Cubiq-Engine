@@ -162,6 +162,10 @@ struct Rt {
     /// `game.spawn` made an entity with a script since the last instance
     /// sync: its behaviour starts before the next script code runs.
     spawned: bool,
+    /// Each player's HUD line set by the game's scripts, and the one the
+    /// game kit set (shown under it).
+    hud_game: HashMap<u32, String>,
+    hud_kit: HashMap<u32, String>,
 }
 
 /// Runs a project's scripts as the game server's rules.
@@ -1027,8 +1031,30 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "hud",
-        scope.create_function(move |_, (player, text): (u32, Option<String>)| {
-            ac.borrow_mut().set_hud(EntityId(player), text.map(clip));
+        scope.create_function(move |lua, (player, text): (u32, Option<String>)| {
+            // The game kit keeps its own line (health, score...) and the
+            // game's scripts theirs, so neither wipes out the other: the
+            // game's line shows first, the kit's under it.
+            let from_kit = (1..6)
+                .filter_map(|level| lua.inspect_stack(level, |d| d.source().short_src.map(|s| s.to_string()).unwrap_or_default()))
+                .find(|src| src.starts_with("scripts/"))
+                .is_some_and(|src| src.starts_with("scripts/kit/"));
+            let text = text.map(clip).filter(|t| !t.is_empty());
+            let shown = {
+                let mut r = rt.borrow_mut();
+                let lines = if from_kit { &mut r.hud_kit } else { &mut r.hud_game };
+                match text {
+                    Some(t) => lines.insert(player, t),
+                    None => lines.remove(&player),
+                };
+                match (r.hud_game.get(&player), r.hud_kit.get(&player)) {
+                    (Some(g), Some(k)) => Some(format!("{g}\n{k}")),
+                    (Some(g), None) => Some(g.clone()),
+                    (None, Some(k)) => Some(k.clone()),
+                    (None, None) => None,
+                }
+            };
+            ac.borrow_mut().set_hud(EntityId(player), shown);
             Ok(())
         })?,
     )?;

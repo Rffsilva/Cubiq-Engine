@@ -1,0 +1,21 @@
+title = "Mushrooms for the herbalist"
+description = "The herbalist needs three red mushrooms from the meadow west of the village."
+
+[[steps]]
+id = "gather"
+text = "Find 3 red mushrooms in the west meadow"
+goal = "collect"
+target = "mushroom"
+count = 3
+
+[[steps]]
+id = "return"
+text = "Bring the mushrooms to the herbalist"
+goal = "flag"
+target = "mushrooms_given"
+
+[rewards]
+score = 10.0
+
+[rewards.items]
+coin = 5

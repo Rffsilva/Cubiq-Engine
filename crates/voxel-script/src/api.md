@@ -127,7 +127,9 @@ end)
 - `game.broadcast(text)`: a message to everyone.
 - `game.tell(player, text)`: a message to one player.
 - `game.hud(player, text)`: text shown on that player's screen
-  (`nil` clears it).
+  (`nil` clears it). The game kit's behaviours show their values
+  (health, score, messages) on a line of their own under it, so your
+  text and theirs never replace each other.
 
 ### Sound
 - `game.sound(name, pos, volume, material)`: play a sound at a place

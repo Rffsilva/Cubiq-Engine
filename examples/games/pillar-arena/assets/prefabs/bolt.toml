@@ -1,0 +1,15 @@
+format = 1
+model = "edc2abf1c2af3def3dc0a94e10caa79a"
+size = [
+    9,
+    2,
+    2,
+]
+solid = 36
+description = ""
+source = "copied from world 'arena', box [119.500, 0.500, 99.500] to [121.000, 1.500, 100.500]"
+created = "2026-12-18T12:00:59Z"
+materials = [[
+    258,
+    36,
+]]

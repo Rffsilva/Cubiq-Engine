@@ -1,0 +1,21 @@
+title = "Goblin trouble"
+description = "Goblins are lurking east of the village. Drive them off."
+
+[[steps]]
+id = "hunt"
+text = "Beat 2 goblins east of the village"
+goal = "defeat"
+target = "goblin"
+count = 2
+
+[[steps]]
+id = "report"
+text = "Tell the guard"
+goal = "flag"
+target = "goblins_reported"
+
+[rewards]
+score = 20.0
+
+[rewards.items]
+coin = 10

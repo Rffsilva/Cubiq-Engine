@@ -1,0 +1,166 @@
+[[entity]]
+id = 1
+kind = "spawn"
+pos = [-2.0, 1.0, 0.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [0, 1, -18]
+
+[[entity]]
+id = 2
+kind = "spawn"
+pos = [2.0, 1.0, 0.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [0, 1, 18]
+
+[[entity]]
+id = 3
+kind = "rules"
+name = "blaster"
+pos = [0.0, 0.0, 0.0]
+yaw = 0.0
+script = "kit/weapon"
+
+[entity.props]
+cooldown = 0.35
+damage = 15
+mode = "ranged"
+model = "bolt"
+speed = 45
+
+[[entity]]
+id = 4
+kind = "rules"
+name = "health"
+pos = [0.0, 0.0, 0.0]
+yaw = 0.0
+script = "kit/health"
+
+[entity.props]
+max_hp = 100
+respawn_time = 3
+
+[[entity]]
+id = 5
+kind = "spawner"
+name = "nest_north"
+pos = [0.0, 0.0, -23.0]
+yaw = 0.0
+model = "nest"
+script = "kit/spawner"
+
+[entity.props]
+active = false
+every = 2
+follow = true
+max = 4
+radius = 1.5
+total = 0
+
+[entity.props.give]
+damage = 8
+max_hp = 30
+needs_sight = false
+sight = 40
+
+[[entity]]
+id = 6
+kind = "spawner"
+name = "nest_south"
+pos = [0.0, 0.0, 23.0]
+yaw = 0.0
+model = "nest"
+script = "kit/spawner"
+
+[entity.props]
+active = false
+every = 2
+follow = true
+max = 4
+radius = 1.5
+total = 0
+
+[entity.props.give]
+damage = 8
+max_hp = 30
+needs_sight = false
+sight = 40
+
+[[entity]]
+id = 7
+kind = "spawner"
+name = "nest_east"
+pos = [23.0, 0.0, 0.0]
+yaw = 0.0
+model = "nest"
+script = "kit/spawner"
+
+[entity.props]
+active = false
+every = 2
+follow = true
+max = 4
+radius = 1.5
+total = 0
+
+[entity.props.give]
+damage = 8
+max_hp = 30
+needs_sight = false
+sight = 40
+
+[[entity]]
+id = 8
+kind = "spawner"
+name = "nest_west"
+pos = [-23.0, 0.0, 0.0]
+yaw = 0.0
+model = "nest"
+script = "kit/spawner"
+
+[entity.props]
+active = false
+every = 2
+follow = true
+max = 4
+radius = 1.5
+total = 0
+
+[entity.props.give]
+damage = 8
+max_hp = 30
+needs_sight = false
+sight = 40
+
+[[entity]]
+id = 9
+kind = "heart"
+name = "heart1"
+pos = [12.0, 0.5, 0.0]
+yaw = 0.0
+model = "heart"
+script = "kit/pickup"
+
+[entity.props]
+heal = 30
+respawn = 20
+sound = "coin"
+value = 0
+
+[[entity]]
+id = 10
+kind = "heart"
+name = "heart2"
+pos = [-12.0, 0.5, 0.0]
+yaw = 0.0
+model = "heart"
+script = "kit/pickup"
+
+[entity.props]
+heal = 30
+respawn = 20
+sound = "coin"
+value = 0

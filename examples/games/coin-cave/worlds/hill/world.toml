@@ -1,0 +1,10 @@
+format = 1
+generator = "flat"
+seed = 1
+description = ""
+
+[params]
+height = 0.0
+top = "grass"
+top_depth = 0.25
+under = "dirt"

@@ -1,0 +1,21 @@
+# Project materials: ids are permanent, names and colours can change.
+format = 1
+
+[[material]]
+id = 256
+name = "steel"
+description = ""
+color = "#c8ccd4"
+roughness = 0.25
+emission = 0.0
+metal = true
+variation = 0.2
+
+[[material]]
+id = 257
+name = "mushroom_cap"
+description = ""
+color = "#d8402a"
+roughness = 0.8
+emission = 0.0
+variation = 0.2

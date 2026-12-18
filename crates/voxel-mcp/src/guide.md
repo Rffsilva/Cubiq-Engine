@@ -1002,6 +1002,15 @@ after every larger change.
   `{"hud_contains": "you win"}`, `{"message_contains": "level complete"}`
   or `{"prop": "score", "at_least": 10}` (`equals` instead of
   `at_least`; `entity` to read the prop off a named entity).
+- Fighting: when the game has enemies (anything with an `hp` prop that
+  is not a player and not `hostile: false`, or a `kit/spawner`) and the
+  bots hold a weapon (`kit/weapon`), the bots fight after the goals:
+  each aims at the nearest enemy, attacks when it is in range and walks
+  closer when out of range or when its shots do not hurt it, until the
+  `win` shows or `time_limit_s` (at least 60 s) is up. `fight` in the
+  answer says how many attacks, enemies beaten and bot deaths. So arena
+  and wave games are checked with `{"win": {"hud_contains": "you win"}}`
+  and no goals.
 - Also checked: nothing fell out of the world (fell_out events, players
   40 m under the lowest spawn); script and server errors, grouped, with
   script:line (`scripts/main.luau:3`); entity counts that run away
@@ -1019,5 +1028,23 @@ after every larger change.
   automatically) and every saved play test, as one PASS/FAIL table with
   the first problem of each. Run it after changing scripts, materials or
   prefabs that many levels share.
+- Quests: when the world has quests and someone to talk to
+  (`kit/talker` with a `dialogue`), the first bot plays them before the
+  fight: it talks to the quest giver, picks the dialogue answers that
+  start or move a quest along, then walks, picks up and fights for each
+  step until the quest is done. `quests` in the answer says how many
+  were started and finished, and where a bot got stuck. A quest that
+  does not finish is a warning; the `win` still decides PASS.
+- Races: goals named in order (start, gate_1, gate_2, ..., finish, or a
+  `kit/race` course) are driven in that order, not nearest first.
+- Remember the settings: `remember: true` saves this call's `goals`,
+  `win` and `time_limit_s` to `tests/checks/<world>.json`. A later
+  `game_check` with no goals and no win uses them, and so do
+  `game_check_all` and `voxel check`. `template_apply` writes them for
+  you. Save them once the game passes, so every later check (and the
+  nightly bot farm) knows what winning looks like.
+- From a terminal: `voxel check <project>` runs game_check_all and
+  prints the table; exit code 0 = all passed, 1 = something failed.
+  `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.
 

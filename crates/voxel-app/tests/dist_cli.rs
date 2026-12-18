@@ -283,3 +283,18 @@ fn doctor_reports_and_play_explains_itself() {
     let e = refused(&["play", s(&d.path().join("nothing"))]);
     assert!(e.contains("voxel new"), "{e}");
 }
+
+#[test]
+fn check_lets_bots_play_a_new_game() {
+    let d = tempfile::tempdir().unwrap();
+    let project = d.path().join("arena");
+    ok(&["new", s(&project), "--template", "arena_survival", "--seed", "1"]);
+    let json = d.path().join("result.json");
+    let out = ok(&["check", s(&project), "--json", s(&json)]);
+    assert!(out.contains("PASS"), "{out}");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    assert_eq!(v["passed"], true, "{v}");
+    // No project there: exit code 2, not a FAIL table.
+    let o = voxel(&["check", s(&d.path().join("nothing"))]);
+    assert_eq!(o.status.code(), Some(2));
+}

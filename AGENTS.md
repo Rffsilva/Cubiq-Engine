@@ -68,6 +68,16 @@ Useful single suites: `cargo test -p voxel-api`, `cargo test -p voxel-mcp`,
 `cargo test -p voxel-app --test dist_cli` (the `new`, `package`,
 `mcp-config` and `doctor` commands).
 
+Bots play the games: `voxel check <project>` plays every world of a
+project to its win and every saved play test (exit 0 = all passed).
+`scripts/bot-farm.sh [voxel] [out]` makes a fresh game from every
+starter template (two seeds each) and checks it, plus every game in
+`examples/games`; `.github/workflows/bot-farm.yml` runs it nightly on
+Linux and macOS and opens an issue when a game breaks. Run the farm after
+changing the sim, scripting, kit behaviours, templates or `game_check`.
+`examples/games` holds three small games built only through MCP tools
+(coin hunt, arena, quest village); keep them passing.
+
 New behaviour needs new tests. Prefer tests through the public surface: a
 `Session` call, an MCP tool call, or the `voxel` program.
 
