@@ -9,7 +9,8 @@ struct Level {
     slot_offset: vec3<i32>,
     box_chunks: i32,
     box_min: vec3<i32>,
-    _pad: i32,
+    // Solid voxels lie below this y (level voxels, box-relative).
+    top: i32,
 }
 
 // Must match `FrameUniform` in src/frame.rs.
@@ -53,6 +54,8 @@ const FLAG_BEAM: u32 = 4u;
 const FLAG_SHADOWS: u32 = 8u;
 const FLAG_TEMPORAL: u32 = 16u;
 const FLAG_AO: u32 = 32u;
+const FLAG_REUSE: u32 = 64u;
+const FLAG_SHADOW_REUSE: u32 = 128u;
 
 const CHUNK_VOXELS: i32 = 256;
 const CHUNK_WORDS: u32 = 66u;
@@ -61,8 +64,108 @@ const BRICK_WORDS: u32 = 16u;
 const CLIP_NOT_LOADED: u32 = 0u;
 const CLIP_EMPTY: u32 = 1u;
 const SOLID_BIT: u32 = 0x80000000u;
+// Stored child reference: index + 1 in the low 23 bits, 8-bit 4^3-block
+// summary in bits 23..30 (format.rs).
+const REF_INDEX_MASK: u32 = 0x7fffffu;
+
+fn ref_index(r: u32) -> u32 {
+    return (r & REF_INDEX_MASK) - 1u;
+}
+
+// Is 4^3 block h of a stored child empty, by the reference's summary?
+fn summary_empty(r: u32, h: vec3<i32>) -> bool {
+    return ((r >> (23u + u32(h.x + 2 * h.y + 4 * h.z))) & 1u) == 0u;
+}
+// Empty child with a box hint (voxel-core hints.rs): both top bits set, box
+// minimum and maximum (inclusive) in chunk bricks, 5 bits per axis.
+const HINT_BITS: u32 = 0xc0000000u;
+
+fn ref_is_empty(r: u32) -> bool {
+    return r == 0u || r >= HINT_BITS;
+}
+
+// Where a ray leaves the cell [lo, hi): distance (level voxels) and axis.
+struct CellExit {
+    t: f32,
+    axis: u32,
+}
+
+fn cell_exit(lo: vec3<i32>, hi: vec3<i32>, o: vec3<f32>, inv: vec3<f32>, pos: vec3<bool>) -> CellExit {
+    let tx = (select(vec3<f32>(lo), vec3<f32>(hi), pos) - o) * inv;
+    if (tx.x <= tx.y && tx.x <= tx.z) {
+        return CellExit(tx.x, 0u);
+    } else if (tx.y <= tx.z) {
+        return CellExit(tx.y, 1u);
+    }
+    return CellExit(tx.z, 2u);
+}
+
+// Replace an empty cell's bounds by its hint's box, which holds the cell.
+// c0: the chunk's first voxel. Bounds in level voxels, hi exclusive.
+fn hint_box(hint: u32, c0: vec3<i32>, lo: ptr<function, vec3<i32>>, hi: ptr<function, vec3<i32>>) {
+    let h = vec3<u32>(hint, hint >> 5u, hint >> 10u);
+    *lo = c0 + (vec3<i32>(h & vec3<u32>(31u)) << vec3<u32>(3u));
+    *hi = c0 + ((vec3<i32>((h >> vec3<u32>(15u)) & vec3<u32>(31u)) + vec3<i32>(1)) << vec3<u32>(3u));
+}
 const CROSSFADE: f32 = 0.12;
 const MISS_T: f32 = 1.0e9;
+// Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
+// None changes what a ray hits, only how it gets there.
+const OPT_WORD_CACHE: bool = false;
+const OPT_PAIR_SKIP: bool = true;
+// Largest aligned skip size (voxels) at which the walk reads the empty
+// cell's box hint and leaves through the box's faces instead of the cell's:
+// 0 = never, 32 = empty bricks only, 128 = empty sectors too.
+const BOX_HINT_MAX: i32 = 128;
+// Smallest skip size that reads the hint: smaller empty cells (mostly next
+// to surfaces, where boxes are small) skip the extra memory read. 8 = all.
+const BOX_HINT_MIN: i32 = 8;
+// Box steps never move the point where a ray changes level: hits are those
+// of the walk without hints, bit for bit. false lets a box step overshoot
+// the level's reach (fewer steps; a few LOD-boundary pixels change).
+const BOX_HINT_EXACT: bool = true;
+// Temporal clamp over the 5-pixel cross instead of the full 3x3.
+const OPT_TEMPORAL_CROSS: bool = false;
+// Temporal pass takes hit distances from colour.a (half float, written by
+// shade.wgsl) instead of a second texture: 9 fewer loads per pixel.
+const OPT_TEMPORAL_PACKED_DEPTH: bool = false;
+// Temporal pass filters the current colour from its neighbourhood taps
+// (exact bilinear weights) instead of a separate filtered sample.
+const OPT_TEMPORAL_TAP_FILTER: bool = false;
+// Temporal pass resolves a 2x2 output quad per thread from one 4x4 block
+// of internal taps (upscaling): 4 instead of 9 loads per output pixel.
+// The dispatch size follows this value (passes.rs).
+const OPT_TEMPORAL_QUAD: bool = false;
+// Temporal history as one u32 per pixel (8-bit shared-exponent colour and
+// an age code, common.wgsl) instead of rgba16float: halves the history
+// read, write and present read. Host code follows (shaders.rs, passes.rs).
+const OPT_TEMPORAL_PACKED_HISTORY: bool = false;
+// Depth reuse support in primary: per-8x8-tile reach reduction through
+// workgroup atomics and a barrier. The barrier is paid by every pixel even
+// with reuse off (it made terrain/forest primary ~10% slower on the M5), so
+// it is compiled out unless this is true; the renderer keeps FLAG_REUSE off
+// without it (shaders::world_const_bool).
+const OPT_REUSE_TILES: bool = false;
+// Depth reuse (primary.wgsl): only where a level 0 voxel covers at least
+// this many pixels in both frames, so that no voxel fits between the
+// previous frame's pixel rays. 1.5 is the proven bound (sqrt(2) plus slack);
+// below it small voxels can be skipped.
+const REUSE_VOXEL_PX: f32 = 1.5;
+// Every tile traces in full once per this many frames (staggered), which
+// bounds how long any error can be carried from frame to frame. 0 = never.
+const REUSE_REFRESH: u32 = 16u;
+// Sun shadows (shadow.wgsl).
+// Exact: pack each workgroup's rays that need tracing into its first lanes,
+// so that SIMD groups are not held up by lanes with nothing to trace
+// (sky, faces turned away from the sun, reused results).
+const SHADOW_COMPACT: bool = true;
+// Shadow reuse (FLAG_SHADOW_REUSE, Toggles::shadow_reuse): 8x8 tiles of
+// shadow rays trace on alternate frames; the other tiles take last frame's
+// result at the reprojected point when it was traced from a surface at the
+// same distance and is less than this many frames old, else trace.
+const SHADOW_REUSE_MAX_AGE: f32 = 2.0;
+// Beam prepass tile edge in pixels; replaced from passes::beam_tile().
+const BEAM_TILE: u32 = 8u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> clip_table: array<u32>;
@@ -97,10 +200,14 @@ struct Hit {
     voxel: vec3<i32>,
     steps: u32,
     fallback: bool,
+    // Distance at which the ray first met a chunk that is not loaded
+    // (MISS_T if none); set by trace(). Beyond it the ray walked a coarser
+    // level than it would have with the chunk present.
+    unknown_t: f32,
 }
 
 fn miss_hit(t: f32, steps: u32, fallback: bool) -> Hit {
-    return Hit(false, t, frame.num_levels, 7u, 0u, vec3<i32>(0), steps, fallback);
+    return Hit(false, t, frame.num_levels, 7u, 0u, vec3<i32>(0), steps, fallback, MISS_T);
 }
 
 fn cell512(c: vec3<i32>) -> u32 {
@@ -163,22 +270,22 @@ fn solid_at(level: u32, ip: vec3<i32>) -> bool {
     let chunk = e - 2u;
     let si = cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3));
     let sr = chunks[chunk * CHUNK_WORDS + 2u + si];
-    if (sr == 0u) {
+    if (ref_is_empty(sr)) {
         return false;
     }
     if ((sr & SOLID_BIT) != 0u) {
         return true;
     }
     let bi = cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7));
-    let br = sectors[(sr - 1u) * SECTOR_WORDS + 16u + bi];
-    if (br == 0u) {
+    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + bi];
+    if (ref_is_empty(br)) {
         return false;
     }
     if ((br & SOLID_BIT) != 0u) {
         return true;
     }
     let vi = cell512(ip & vec3<i32>(7));
-    return ((bricks[(br - 1u) * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+    return ((bricks[ref_index(br) * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
 }
 
 fn level_margin(level: u32, p: RayParams) -> f32 {
@@ -217,7 +324,57 @@ fn walk_exit(kind: u32, t: f32) -> WalkResult {
 }
 
 fn walk_beam(t: f32, vs: f32, level: u32, steps: u32) -> WalkResult {
-    return WalkResult(WALK_HIT, t * vs, Hit(true, t * vs, level, 7u, 0u, vec3<i32>(0), steps, false));
+    return WalkResult(WALK_HIT, t * vs, Hit(true, t * vs, level, 7u, 0u, vec3<i32>(0), steps, false, MISS_T));
+}
+
+// Is the 2x2x2 group of sectors (h in {0, 1}^3) of a chunk's 64-bit mask
+// (bit x + 4y + 16z, already in registers) empty?
+fn group2_empty_mask(mask: vec2<u32>, h: vec3<i32>) -> bool {
+    let row = 0x3u << (2u * u32(h.x));
+    let m = ((row | (row << 4u)) << (8u * u32(h.y))) * 0x10001u;
+    return (mask[h.z] & m) == 0u;
+}
+
+// Is the aligned 2x2x2 group holding cell c (0..8 per axis) of a 512-bit
+// mask (16 words at base, bit x + 8y + 64z) empty? Words: slices z0, z0 + 1.
+fn pair_mask(c: vec3<i32>) -> vec2<u32> {
+    let x0 = u32(c.x & ~1);
+    let y0 = u32(c.y & ~1);
+    let z0 = u32(c.z & ~1);
+    return vec2<u32>(0x0303u << (x0 + 8u * (y0 & 3u)), (y0 >> 2u) + 2u * z0);
+}
+
+fn pair_empty_sector(base: u32, c: vec3<i32>) -> bool {
+    let m = pair_mask(c);
+    return ((sectors[base + m.y] | sectors[base + m.y + 2u]) & m.x) == 0u;
+}
+
+fn pair_empty_brick(base: u32, c: vec3<i32>) -> bool {
+    let m = pair_mask(c);
+    return ((bricks[base + m.y] | bricks[base + m.y + 2u]) & m.x) == 0u;
+}
+
+// One-entry caches for mask words.
+fn sector_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 {
+    if (!OPT_WORD_CACHE) {
+        return sectors[i];
+    }
+    if (*key != i) {
+        *key = i;
+        *val = sectors[i];
+    }
+    return *val;
+}
+
+fn brick_word(i: u32, key: ptr<function, u32>, val: ptr<function, u32>) -> u32 {
+    if (!OPT_WORD_CACHE) {
+        return bricks[i];
+    }
+    if (*key != i) {
+        *key = i;
+        *val = bricks[i];
+    }
+    return *val;
 }
 
 fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, p: RayParams, steps: ptr<function, u32>) -> WalkResult {
@@ -232,14 +389,40 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
     let pos = dd > vec3<f32>(0.0);
     var t = t_enter / vs + 1e-4;
     let tl = t_limit / vs;
-    let a = abs(dd);
     var axis = 2u;
-    if (a.x >= a.y && a.x >= a.z) {
-        axis = 0u;
-    } else if (a.y >= a.z) {
-        axis = 1u;
-    }
+    // Clip table addressing, hoisted out of the loop.
+    let tb = frame.table;
+    let slot_base = level * u32(tb * tb * tb);
+    let slot_off = l.slot_offset;
+    // Descent cache: the chunk, sector and brick the last step was in.
+    var c_chunk = vec3<i32>(-2147483647);
+    var c_e = 0u;
+    var c_sector = vec3<i32>(-2147483647);
+    var c_sr = 0u;
+    var c_brick = vec3<i32>(-2147483647);
+    var c_br = 0u;
+    // The chunk's 64-bit sector mask, and the last sector-mask and
+    // brick-occupancy words read (key = buffer index), kept in registers.
+    var c_mask = vec2<u32>(0u);
+    var c_sw_key = 0xffffffffu;
+    var c_sw = 0u;
+    var c_bw_key = 0xffffffffu;
+    var c_bw = 0u;
     var ip = vec3<i32>(floor(o + dd * t));
+    // If the first cell is already solid (a walk that starts on a surface:
+    // a level switch at a grazing angle, a resumed trace), its face is the
+    // one the ray crossed last to get into that voxel, not the major axis
+    // (which showed as specks of side faces along a flat horizon).
+    {
+        let te = (select(vec3<f32>(ip) + 1.0, vec3<f32>(ip), pos) - o) * inv;
+        if (te.x >= te.y && te.x >= te.z) {
+            axis = 0u;
+        } else if (te.y >= te.z) {
+            axis = 1u;
+        } else {
+            axis = 2u;
+        }
+    }
     loop {
         if (*steps >= p.max_steps) {
             return walk_exit(WALK_EXIT, t * vs);
@@ -249,11 +432,30 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         if (t > tl || any(pf < vec3<f32>(m)) || any(pf >= vec3<f32>(bv - m))) {
             return walk_exit(WALK_EXIT, t * vs);
         }
+        if (dd.y > 0.0 && pf.y >= f32(l.top)) {
+            // Going up above everything in this level: straight to its exit.
+            let tb = (select(vec3<f32>(m), vec3<f32>(bv - m), pos) - o) * inv;
+            return walk_exit(WALK_EXIT, max(min(min(tb.x, min(tb.y, tb.z)), tl), t) * vs);
+        }
         let cone = (p.cone0 + p.cone_slope * t * vs) / vs;
-        let e = clip_entry(level, ip >> vec3<u32>(8u));
+        let lc = ip >> vec3<u32>(8u);
+        if (any(lc != c_chunk)) {
+            c_chunk = lc;
+            let s = (lc + slot_off) & vec3<i32>(tb - 1);
+            c_e = clip_table[slot_base + u32(s.x + tb * (s.y + tb * s.z))];
+            if (c_e > CLIP_EMPTY && (c_e & SOLID_BIT) == 0u) {
+                let cb = (c_e - 2u) * CHUNK_WORDS;
+                c_mask = vec2<u32>(chunks[cb], chunks[cb + 1u]);
+            }
+            c_sector = vec3<i32>(-2147483647);
+            c_brick = vec3<i32>(-2147483647);
+        }
+        let e = c_e;
         var size = 256;
         var solid = false;
         var mat = 0u;
+        // The empty cell's own reference word (box hint), when read.
+        var hint = 0u;
         if (e == CLIP_NOT_LOADED) {
             return walk_exit(WALK_NOT_LOADED, t * vs);
         }
@@ -262,28 +464,57 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 solid = true;
                 mat = e & 0xffffu;
             } else {
-                let chunk = e - 2u;
-                let si = cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3));
-                if (((chunks[chunk * CHUNK_WORDS + (si >> 5u)] >> (si & 31u)) & 1u) == 0u) {
+                let cbase = (e - 2u) * CHUNK_WORDS;
+                let sc = (ip >> vec3<u32>(6u)) & vec3<i32>(3);
+                let si = cell64(sc);
+                if (group2_empty_mask(c_mask, sc >> vec3<u32>(1u))) {
+                    size = 128;
+                    if (BOX_HINT_MAX >= 128 && BOX_HINT_MIN <= 128) {
+                        hint = chunks[cbase + 2u + si];
+                    }
+                } else if (((c_mask[si >> 5u] >> (si & 31u)) & 1u) == 0u) {
                     size = 64;
+                    if (BOX_HINT_MAX >= 64 && BOX_HINT_MIN <= 64) {
+                        hint = chunks[cbase + 2u + si];
+                    }
                 } else {
                     if (p.beam && 256.0 <= cone) {
                         return walk_beam(t, vs, level, *steps);
                     }
-                    let sr = chunks[chunk * CHUNK_WORDS + 2u + si];
+                    let sk = ip >> vec3<u32>(6u);
+                    if (any(sk != c_sector)) {
+                        c_sector = sk;
+                        c_sr = chunks[cbase + 2u + si];
+                        c_brick = vec3<i32>(-2147483647);
+                    }
+                    let sr = c_sr;
                     if ((sr & SOLID_BIT) != 0u) {
                         solid = true;
                         mat = sr & 0xffffu;
                     } else {
-                        let sector = sr - 1u;
-                        let bi = cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7));
-                        if (((sectors[sector * SECTOR_WORDS + (bi >> 5u)] >> (bi & 31u)) & 1u) == 0u) {
+                        let sbase = ref_index(sr) * SECTOR_WORDS;
+                        let bc = (ip >> vec3<u32>(3u)) & vec3<i32>(7);
+                        let bi = cell512(bc);
+                        if (summary_empty(sr, bc >> vec3<u32>(2u))) {
+                            size = 32;
+                        } else if (OPT_PAIR_SKIP && pair_empty_sector(sbase, bc)) {
+                            size = 16;
+                        } else if (((sector_word(sbase + (bi >> 5u), &c_sw_key, &c_sw) >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
-                        } else {
+                        }
+                        if (size <= BOX_HINT_MAX && size >= BOX_HINT_MIN) {
+                            hint = sectors[sbase + 16u + bi];
+                        }
+                        if (size == 256) {
                             if (p.beam && 64.0 <= cone) {
                                 return walk_beam(t, vs, level, *steps);
                             }
-                            let br = sectors[sector * SECTOR_WORDS + 16u + bi];
+                            let bk = ip >> vec3<u32>(3u);
+                            if (any(bk != c_brick)) {
+                                c_brick = bk;
+                                c_br = sectors[sbase + 16u + bi];
+                            }
+                            let br = c_br;
                             if ((br & SOLID_BIT) != 0u) {
                                 solid = true;
                                 mat = br & 0xffffu;
@@ -291,9 +522,15 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                 if (p.beam && 8.0 <= cone) {
                                     return walk_beam(t, vs, level, *steps);
                                 }
-                                let brick = br - 1u;
-                                let vi = cell512(ip & vec3<i32>(7));
-                                if (((bricks[brick * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) == 0u) {
+                                let brick = ref_index(br);
+                                let bbase = brick * BRICK_WORDS;
+                                let vc = ip & vec3<i32>(7);
+                                let vi = cell512(vc);
+                                if (summary_empty(br, vc >> vec3<u32>(2u))) {
+                                    size = 4;
+                                } else if (OPT_PAIR_SKIP && pair_empty_brick(bbase, vc)) {
+                                    size = 2;
+                                } else if (((brick_word(bbase + (vi >> 5u), &c_bw_key, &c_bw) >> (vi & 31u)) & 1u) == 0u) {
                                     size = 1;
                                 } else {
                                     solid = true;
@@ -311,28 +548,48 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 face += 1u;
             }
             let th = max(t - 1e-4, 0.0) * vs;
-            return WalkResult(WALK_HIT, th, Hit(true, th, level, face, mat, ip, *steps, false));
+            return WalkResult(WALK_HIT, th, Hit(true, th, level, face, mat, ip, *steps, false, MISS_T));
         }
         // Leave the empty cell.
-        let lo = ip & vec3<i32>(~(size - 1));
-        let bound = select(vec3<f32>(lo), vec3<f32>(lo + vec3<i32>(size)), pos);
-        let tx = (bound - o) * inv;
-        var te = tx.z;
-        var ax = 2u;
-        if (tx.x <= tx.y && tx.x <= tx.z) {
-            te = tx.x;
-            ax = 0u;
-        } else if (tx.y <= tx.z) {
-            te = tx.y;
-            ax = 1u;
+        var lo = ip & vec3<i32>(~(size - 1));
+        var hi = lo + vec3<i32>(size);
+        var ex = cell_exit(lo, hi, o, inv, pos);
+        if (hint >= HINT_BITS) {
+            var blo = lo;
+            var bhi = hi;
+            hint_box(hint, lc << vec3<u32>(8u), &blo, &bhi);
+            let bx = cell_exit(blo, bhi, o, inv, pos);
+            // A box step is the same as the cell steps it replaces only if
+            // none of those would have left the level (loop head): true when
+            // the box's exit point is still within the level's reach.
+            let pe = o + dd * max(bx.t, t);
+            if (!BOX_HINT_EXACT || (bx.t <= tl && all(pe >= vec3<f32>(m)) && all(pe < vec3<f32>(bv - m)))) {
+                lo = blo;
+                hi = bhi;
+                ex = bx;
+            } else {
+                // Otherwise go to just short of the level's reach, inside
+                // the box, and leave by cell steps from there: the ray then
+                // changes level at the very point it does without hints.
+                let tm = (select(vec3<f32>(m), vec3<f32>(bv - m), pos) - o) * inv;
+                let tj = min(tl, min(tm.x, min(tm.y, tm.z))) - 0.05;
+                let pj = o + dd * tj;
+                if (tj > ex.t + f32(size) && all(pj >= vec3<f32>(m)) && all(pj < vec3<f32>(bv - m)) && !(dd.y > 0.0 && pj.y >= f32(l.top))) {
+                    t = tj;
+                    ip = clamp(vec3<i32>(floor(pj)), blo, bhi - vec3<i32>(1));
+                    continue;
+                }
+            }
         }
+        let te = ex.t;
+        let ax = ex.axis;
         t = max(te, t);
         axis = ax;
         let prev = ip;
         ip = vec3<i32>(floor(o + dd * t));
         ip = select(min(ip, prev), max(ip, prev), pos);
         if (pos[ax]) {
-            ip[ax] = lo[ax] + size;
+            ip[ax] = hi[ax];
         } else {
             ip[ax] = lo[ax] - 1;
         }
@@ -355,6 +612,7 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
         level += 1u;
     }
     var fallback = false;
+    var unknown_t = MISS_T;
     loop {
         if (level >= n) {
             break;
@@ -365,21 +623,37 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
         if (w.kind == WALK_HIT) {
             var h = w.hit;
             h.fallback = fallback;
+            h.unknown_t = unknown_t;
             return h;
         }
         t = w.t;
         if (w.kind == WALK_NOT_LOADED) {
             fallback = true;
+            unknown_t = min(unknown_t, t);
         }
         if (t >= t_max || steps >= p.max_steps) {
             break;
         }
         level += 1u;
     }
-    return miss_hit(t, steps, fallback);
+    var h = miss_hit(t, steps, fallback);
+    h.unknown_t = unknown_t;
+    return h;
 }
 
 // Shared camera helpers.
+
+// Where a point (relative to the previous camera, metres) fell in the
+// previous frame: (uv, valid).
+fn project_prev(rel: vec3<f32>) -> vec3<f32> {
+    let z = dot(rel, frame.prev_forward);
+    if (z <= 1e-4) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let sx = dot(rel, frame.prev_right) / (z * dot(frame.prev_right, frame.prev_right));
+    let sy = dot(rel, frame.prev_up) / (z * dot(frame.prev_up, frame.prev_up));
+    return vec3<f32>(sx * 0.5 + 0.5, 0.5 - sy * 0.5, 1.0);
+}
 
 // Unit ray direction through internal pixel coordinate `px` (pixel centre =
 // integer + 0.5, already jittered) of a `size` image.
@@ -389,8 +663,11 @@ fn camera_dir(px: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
 }
 
 // Per-pixel cross-fade threshold in [0, 1).
+// One value per 8x8 tile (one primary workgroup), new every frame: every
+// lane of a SIMD group then switches level at the same distance, which avoids
+// divergence. The temporal pass averages the tile pattern away.
 fn pixel_noise(x: u32, y: u32) -> f32 {
-    return f32(hash2(i32(x), i32(y), frame.frame_index) >> 8u) / 16777216.0;
+    return f32(hash2(i32(x >> 3u), i32(y >> 3u), frame.frame_index) >> 8u) / 16777216.0;
 }
 
 // Cone growth per metre for one internal pixel.

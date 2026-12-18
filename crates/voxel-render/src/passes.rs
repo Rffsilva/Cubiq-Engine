@@ -10,7 +10,15 @@ use crate::objects::ObjectsGpu;
 use crate::shaders;
 use crate::world::WorldGpu;
 
-pub const BEAM_TILE: u32 = 8;
+/// Beam prepass tile edge in pixels (4 or 8). Default 8; the environment
+/// variable VOXEL_BEAM_TILE overrides it for A/B profiling.
+pub fn beam_tile() -> u32 {
+    static T: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| match std::env::var("VOXEL_BEAM_TILE").ok().and_then(|v| v.parse().ok()) {
+        Some(4) => 4,
+        _ => 8,
+    })
+}
 
 #[derive(Clone, Copy)]
 enum Slot {
@@ -19,6 +27,15 @@ enum Slot {
     Tex(wgpu::TextureSampleType),
     StoreTex(wgpu::TextureFormat),
     Sampler,
+}
+
+/// The temporal history's format (OPT_TEMPORAL_PACKED_HISTORY).
+pub fn history_format() -> wgpu::TextureFormat {
+    if shaders::packed_history() {
+        wgpu::TextureFormat::R32Uint
+    } else {
+        wgpu::TextureFormat::Rgba16Float
+    }
 }
 
 fn layout(device: &wgpu::Device, label: &str, slots: &[Slot]) -> wgpu::BindGroupLayout {
@@ -112,15 +129,44 @@ pub struct Images {
     pub depth: [Image; 2],
     pub id: Image,
     pub steps: Image,
-    pub shadow: Image,
+    /// Ping-pong by frame parity: each frame reads the other (reuse).
+    pub shadow: [Image; 2],
     pub colour: Image,
     pub history: [Image; 2],
+    /// Per 8x8 pixel tile: the stretch its primary rays walked and found
+    /// clear (x = smallest reach, y = largest start). Written by one frame,
+    /// read by the next (depth reuse).
+    pub reach: [Image; 2],
+    /// Per 8x8 pixel tile: non-zero where the world may have changed since
+    /// the last frame (R8Uint, written from the CPU).
+    pub change_mask: Image,
 }
+
+/// Edge of the tiles of `Images::reach` and `Images::change_mask`, pixels
+/// (one primary workgroup).
+pub const REUSE_TILE: u32 = 8;
 
 impl Images {
     fn new(device: &wgpu::Device, alloc: (u32, u32), output: (u32, u32)) -> Self {
         use wgpu::TextureFormat as F;
-        let tiles = (alloc.0.div_ceil(BEAM_TILE), alloc.1.div_ceil(BEAM_TILE));
+        let tiles = (alloc.0.div_ceil(beam_tile()), alloc.1.div_ceil(beam_tile()));
+        let reuse_tiles = (alloc.0.div_ceil(REUSE_TILE), alloc.1.div_ceil(REUSE_TILE));
+        let mask_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("change mask"),
+            size: wgpu::Extent3d {
+                width: reuse_tiles.0.max(1),
+                height: reuse_tiles.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: F::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let mask_view = mask_texture.create_view(&Default::default());
         Self {
             alloc,
             output,
@@ -131,12 +177,24 @@ impl Images {
             ],
             id: Image::new(device, "surface id", alloc, F::R32Uint),
             steps: Image::new(device, "steps", alloc, F::R32Uint),
-            shadow: Image::new(device, "shadow", alloc, F::R32Float),
+            shadow: [
+                Image::new(device, "shadow a", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
+                Image::new(device, "shadow b", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
+            ],
             colour: Image::new(device, "colour", alloc, F::Rgba16Float),
             history: [
-                Image::new(device, "history a", output, F::Rgba16Float),
-                Image::new(device, "history b", output, F::Rgba16Float),
+                Image::new(device, "history a", output, history_format()),
+                Image::new(device, "history b", output, history_format()),
             ],
+            reach: [
+                Image::new(device, "reach a", reuse_tiles, F::Rg32Float),
+                Image::new(device, "reach b", reuse_tiles, F::Rg32Float),
+            ],
+            change_mask: Image {
+                texture: mask_texture,
+                view: mask_view,
+                size: reuse_tiles,
+            },
         }
     }
 }
@@ -160,6 +218,7 @@ pub struct WorldPasses {
     shadow: Pass,
     shade: Pass,
     temporal: Pass,
+    temporal_quad: bool,
     pub images: Images,
 }
 
@@ -244,6 +303,7 @@ impl WorldPasses {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let packed = shaders::packed_history();
         let float = T::Float { filterable: false };
         let float_f = T::Float { filterable: true };
         let mk = |name: &str, body: &str, slots: &[Slot]| {
@@ -263,6 +323,9 @@ impl WorldPasses {
                 Slot::StoreTex(F::R32Uint),
                 Slot::StoreTex(F::R32Uint),
                 Slot::Tex(float),
+                Slot::StoreTex(F::Rg32Float),
+                Slot::Tex(float),
+                Slot::Tex(T::Uint),
             ],
         );
         let shadow = mk(
@@ -271,8 +334,9 @@ impl WorldPasses {
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
-                Slot::StoreTex(F::R32Float),
+                Slot::StoreTex(F::Rg32Float),
                 Slot::Tex(T::Uint),
+                Slot::Tex(float),
             ],
         );
         let shade = mk(
@@ -289,14 +353,14 @@ impl WorldPasses {
         );
         let temporal = mk(
             "temporal",
-            shaders::TEMPORAL,
+            &shaders::temporal(),
             &[
                 Slot::Tex(float_f),
                 Slot::Tex(float),
                 Slot::Tex(float),
-                Slot::Tex(float_f),
+                if packed { Slot::Tex(T::Uint) } else { Slot::Tex(float_f) },
                 Slot::Sampler,
-                Slot::StoreTex(F::Rgba16Float),
+                Slot::StoreTex(history_format()),
             ],
         );
         let mut s = Self {
@@ -310,6 +374,7 @@ impl WorldPasses {
             shadow,
             shade,
             temporal,
+            temporal_quad: shaders::world_const_bool("OPT_TEMPORAL_QUAD"),
             images: Images::new(device, alloc, output),
         };
         s.rebind(ctx);
@@ -330,13 +395,23 @@ impl WorldPasses {
         let d = &ctx.device;
         let im = &self.images;
         self.beam.binds = vec![bind(d, "beam", &self.beam.layout1, &[V(&im.beam.view)])];
-        self.primary.binds = (0..2)
+        // Index: depth parity + 2 * the reach image written.
+        self.primary.binds = (0..4)
             .map(|i| {
+                let (parity, reach) = (i % 2, i / 2);
                 bind(
                     d,
                     "primary",
                     &self.primary.layout1,
-                    &[V(&im.depth[i].view), V(&im.id.view), V(&im.steps.view), V(&im.beam.view)],
+                    &[
+                        V(&im.depth[parity].view),
+                        V(&im.id.view),
+                        V(&im.steps.view),
+                        V(&im.beam.view),
+                        V(&im.reach[reach].view),
+                        V(&im.reach[1 - reach].view),
+                        V(&im.change_mask.view),
+                    ],
                 )
             })
             .collect();
@@ -346,7 +421,13 @@ impl WorldPasses {
                     d,
                     "shadow",
                     &self.shadow.layout1,
-                    &[V(&im.depth[i].view), V(&im.id.view), V(&im.shadow.view), V(&im.steps.view)],
+                    &[
+                        V(&im.depth[i].view),
+                        V(&im.id.view),
+                        V(&im.shadow[i].view),
+                        V(&im.steps.view),
+                        V(&im.shadow[1 - i].view),
+                    ],
                 )
             })
             .collect();
@@ -360,7 +441,7 @@ impl WorldPasses {
                         V(&im.depth[i].view),
                         V(&im.id.view),
                         V(&im.steps.view),
-                        V(&im.shadow.view),
+                        V(&im.shadow[i].view),
                         V(&im.colour.view),
                         self.light_buffer.as_entire_binding(),
                     ],
@@ -406,18 +487,56 @@ impl WorldPasses {
     }
 
     pub fn beam(&self, enc: &mut wgpu::CommandEncoder, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
-        let tiles = (size.0.div_ceil(BEAM_TILE), size.1.div_ceil(BEAM_TILE));
+        let tiles = (size.0.div_ceil(beam_tile()), size.1.div_ceil(beam_tile()));
         self.run(enc, &self.beam, 0, (tiles.0.div_ceil(8), tiles.1.div_ceil(8)), "beam", tw);
     }
 
+    /// `reach`: which of `Images::reach` this frame writes; it reads the
+    /// other one.
     pub fn primary(
         &self,
         enc: &mut wgpu::CommandEncoder,
         parity: usize,
+        reach: usize,
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        self.run(enc, &self.primary, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "primary", tw);
+        self.run(
+            enc,
+            &self.primary,
+            parity + 2 * reach,
+            (size.0.div_ceil(8), size.1.div_ceil(8)),
+            "primary",
+            tw,
+        );
+    }
+
+    /// Upload the change mask for a frame of `size` pixels: one byte per
+    /// 8x8 tile, row-major (`reuse_mask::build_tile_mask`).
+    pub fn write_change_mask(&self, queue: &wgpu::Queue, size: (u32, u32), mask: &[u8]) {
+        let tiles = (size.0.div_ceil(REUSE_TILE), size.1.div_ceil(REUSE_TILE));
+        assert_eq!(mask.len(), (tiles.0 * tiles.1) as usize, "change mask size");
+        let m = &self.images.change_mask;
+        assert!(tiles.0 <= m.size.0 && tiles.1 <= m.size.1);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &m.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            mask,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(tiles.0),
+                rows_per_image: Some(tiles.1),
+            },
+            wgpu::Extent3d {
+                width: tiles.0,
+                height: tiles.1,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     pub fn shadow(
@@ -427,7 +546,9 @@ impl WorldPasses {
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        self.run(enc, &self.shadow, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "shadow", tw);
+        // One thread per 2x2 pixel block.
+        let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+        self.run(enc, &self.shadow, parity, (half.0.div_ceil(8), half.1.div_ceil(8)), "shadow", tw);
     }
 
     pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
@@ -436,6 +557,8 @@ impl WorldPasses {
 
     pub fn temporal(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         let o = self.images.output;
-        self.run(enc, &self.temporal, parity, (o.0.div_ceil(8), o.1.div_ceil(8)), "temporal", tw);
+        // OPT_TEMPORAL_QUAD: one thread per 2x2 output pixels.
+        let px = if self.temporal_quad { 16 } else { 8 };
+        self.run(enc, &self.temporal, parity, (o.0.div_ceil(px), o.1.div_ceil(px)), "temporal", tw);
     }
 }

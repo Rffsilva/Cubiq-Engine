@@ -46,3 +46,47 @@ fn calib_word_index(c: vec3<i32>, n: i32) -> u32 {
     let w = n >> 5u;
     return u32((c.z * n + c.y) * w + (c.x >> 5u));
 }
+
+// Packed temporal history (OPT_TEMPORAL_PACKED_HISTORY): one u32 per pixel,
+// half the bytes of rgba16float. Bits 0-23: r, g, b mantissas (8 bits each)
+// under a shared exponent in bits 24-28 (0 = black); bits 29-31: an age
+// code (HISTORY_AGES). Relative precision is 1/256 of the brightest
+// channel; the encoder rounds stochastically so the 8% per-frame blend
+// cannot stall on a rounding step.
+const HISTORY_EXP_BIAS: i32 = 20;
+// Above this, colours saturate (2^11).
+const HISTORY_MAX: f32 = 2047.0;
+
+fn history_age(code: u32) -> f32 {
+    // Ages the blend can tell apart: w = max(1/age, 0.08) stops changing at
+    // 12.5, and 7 -> 8 and 9 -> 12 differ by a few percent of weight.
+    var ages = array<f32, 8>(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 13.0);
+    return ages[min(code, 7u)];
+}
+
+// Smallest code whose age is at least `age`, so age + 1 always advances.
+fn history_age_code(age: f32) -> u32 {
+    if (age <= 6.0) {
+        return u32(max(ceil(age), 1.0)) - 1u;
+    }
+    return select(7u, 6u, age <= 8.0);
+}
+
+// `dither` in [0, 1): stochastic rounding offset.
+fn pack_history(rgb: vec3<f32>, code: u32, dither: f32) -> u32 {
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(HISTORY_MAX));
+    let m = max(c.r, max(c.g, c.b));
+    if (!(m >= 1.0e-6)) {
+        return code << 29u;
+    }
+    // m = fract * 2^e with fract in [0.5, 1): e in -19..11.
+    let e = max(frexp(m).exp, 1 - HISTORY_EXP_BIAS);
+    let q = vec3<u32>(min(floor(c * exp2(f32(8 - e)) + dither), vec3<f32>(255.0)));
+    return q.r | (q.g << 8u) | (q.b << 16u) | (u32(e + HISTORY_EXP_BIAS) << 24u) | (code << 29u);
+}
+
+fn unpack_history_rgb(v: u32) -> vec3<f32> {
+    let eb = (v >> 24u) & 31u;
+    let q = vec3<f32>(vec3<u32>(v, v >> 8u, v >> 16u) & vec3<u32>(255u));
+    return select(vec3<f32>(0.0), q * exp2(f32(i32(eb) - HISTORY_EXP_BIAS - 8)), eb != 0u);
+}

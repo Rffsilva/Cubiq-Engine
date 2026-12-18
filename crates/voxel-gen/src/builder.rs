@@ -110,6 +110,7 @@ pub fn generate_chunk<F: Field>(field: &F, edits: &EditList, level: LevelIndex, 
         }
         p.chunk[2 + i] = r;
     }
+    p.add_box_hints();
     ChunkData::Mixed(Box::new(p))
 }
 
@@ -144,7 +145,7 @@ fn build_sector<F: Field>(field: &F, edits: &EditList, ctx: &F::Ctx, level: Leve
                                 mat_ref(kind, idx)
                             };
                             p.brick_mats.push(mref);
-                            local + 1
+                            child_ref(local + 1, mask_summary(&occ))
                         }
                     },
                 };
@@ -170,7 +171,7 @@ fn build_sector<F: Field>(field: &F, edits: &EditList, ctx: &F::Ctx, level: Leve
     }
     p.sectors.extend_from_slice(&mask);
     p.sectors.extend_from_slice(&refs);
-    local + 1
+    child_ref(local + 1, mask_summary(&mask))
 }
 
 #[cfg(test)]

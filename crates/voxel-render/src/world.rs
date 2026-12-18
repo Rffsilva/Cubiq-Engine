@@ -1,7 +1,7 @@
 //! GPU copies of the streaming pools and the clip table.
 //!
 //! The streamer writes through [`WorldSink`]. Pool writes go straight into
-//! the queue; clip entries go to a CPU mirror that is uploaded whole once per
+//! the queue; clip entries go to a CPU mirror whose changed ranges are uploaded once per
 //! frame ([`WorldGpu::flush`]), after that frame's pool writes, so a chunk is
 //! never visible before its data.
 
@@ -27,7 +27,8 @@ pub struct WorldGpu {
     pub materials: wgpu::Buffer,
     pub mat_table: wgpu::Buffer,
     clip_mirror: Vec<u32>,
-    clip_dirty: bool,
+    /// Dirty word range of the mirror, per level (lo >= hi: clean).
+    clip_dirty: Vec<(usize, usize)>,
     /// Bytes written this frame and in total.
     pub frame_bytes: u64,
     pub total_bytes: u64,
@@ -107,7 +108,7 @@ impl WorldGpu {
             levels,
             table,
             clip_mirror: vec![0; clip_words],
-            clip_dirty: true,
+            clip_dirty: vec![(0, table as usize * table as usize * table as usize); levels as usize],
             frame_bytes: 0,
             total_bytes: 0,
         }
@@ -133,13 +134,17 @@ impl WorldGpu {
         WorldSink { world: self, queue }
     }
 
-    /// Upload the clip table if it changed. Call once per frame after the
+    /// Upload the changed range of each level's clip table. Call once per frame after the
     /// streamer's writes and before submitting the frame.
     pub fn flush(&mut self, queue: &wgpu::Queue) {
-        if self.clip_dirty {
-            queue.write_buffer(&self.clip, 0, bytemuck::cast_slice(&self.clip_mirror));
-            self.frame_bytes += self.clip_mirror.len() as u64 * 4;
-            self.clip_dirty = false;
+        let t3 = (self.table as usize).pow(3);
+        for (level, d) in self.clip_dirty.iter_mut().enumerate() {
+            if d.0 < d.1 {
+                let (lo, hi) = (level * t3 + d.0, level * t3 + d.1);
+                queue.write_buffer(&self.clip, lo as u64 * 4, bytemuck::cast_slice(&self.clip_mirror[lo..hi]));
+                self.frame_bytes += (hi - lo) as u64 * 4;
+                *d = (usize::MAX, 0);
+            }
         }
         self.total_bytes += self.frame_bytes;
     }
@@ -151,7 +156,8 @@ impl WorldGpu {
     /// Mark every chunk not loaded (scene switch).
     pub fn clear_clip(&mut self) {
         self.clip_mirror.fill(0);
-        self.clip_dirty = true;
+        let t3 = (self.table as usize).pow(3);
+        self.clip_dirty.fill((0, t3));
     }
 
     pub fn clip_mirror(&self) -> &[u32] {
@@ -183,7 +189,9 @@ impl GpuSink for WorldSink<'_> {
         let i = (level * t3 + slot) as usize;
         if self.world.clip_mirror[i] != value {
             self.world.clip_mirror[i] = value;
-            self.world.clip_dirty = true;
+            let d = &mut self.world.clip_dirty[level as usize];
+            d.0 = d.0.min(slot as usize);
+            d.1 = d.1.max(slot as usize + 1);
         }
     }
 }

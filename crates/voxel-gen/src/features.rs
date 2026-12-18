@@ -70,6 +70,17 @@ impl Feature {
         }
     }
 
+    /// Box outside of which `sdf` is certainly above `dil`.
+    fn reach(&self, dil: f32) -> (Vec3, Vec3) {
+        match self.shape {
+            Shape::Cylinder { .. } | Shape::Sphere { .. } => (self.lo - Vec3::splat(dil), self.hi + Vec3::splat(dil)),
+            Shape::Ellipsoid { center, radii } => {
+                let e = radii * (1.0 + dil / radii.min_element());
+                (center - e, center + e)
+            }
+        }
+    }
+
     pub fn overlaps(&self, lo: Vec3, hi: Vec3, pad: f32) -> bool {
         self.lo.x - pad <= hi.x
             && self.hi.x + pad >= lo.x
@@ -86,17 +97,28 @@ pub fn box_metres(level: LevelIndex, b: VoxelBox) -> (Vec3, Vec3) {
 }
 
 /// Stamp features into a brick. Later features win.
-pub fn stamp(features: &[Feature], level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
+pub fn stamp<'a>(features: impl Iterator<Item = &'a Feature>, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
     let vs = voxel_size(level) as f32;
     let (lo, hi) = box_metres(level, VoxelBox { min, size: 8 });
     let dil = 0.25 * vs;
-    for f in features.iter().filter(|f| f.overlaps(lo, hi, vs)) {
+    for f in features.filter(|f| f.overlaps(lo, hi, vs)) {
         // Porosity fades out once voxels are as large as the gaps.
         let density = if vs >= 0.25 { 1.0 } else { f.density };
         let cut = (density * 255.0) as u32;
-        for z in 0..8 {
-            for y in 0..8 {
-                for x in 0..8 {
+        // Voxels whose centre is outside the shape's reach cannot pass the
+        // test; one voxel of slack absorbs rounding.
+        let (rlo, rhi) = f.reach(dil);
+        let range = |lo: f32, hi: f32, m: i32| {
+            let a = ((lo / vs - 0.5).floor() as i64 - m as i64 - 1).clamp(0, 8) as i32;
+            let b = ((hi / vs - 0.5).ceil() as i64 - m as i64 + 2).clamp(0, 8) as i32;
+            (a, b)
+        };
+        let (x0, x1) = range(rlo.x, rhi.x, min.x);
+        let (y0, y1) = range(rlo.y, rhi.y, min.y);
+        let (z0, z1) = range(rlo.z, rhi.z, min.z);
+        for z in z0..z1 {
+            for y in y0..y1 {
+                for x in x0..x1 {
                     let g = min + IVec3::new(x, y, z);
                     let p = g.as_vec3() * vs + Vec3::splat(0.5 * vs);
                     if f.sdf(p) <= dil && (cut >= 255 || hash3(g.x, g.y, g.z, f.material as u32) & 255 < cut) {

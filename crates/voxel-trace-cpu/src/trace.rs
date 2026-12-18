@@ -8,6 +8,47 @@ use voxel_core::format::*;
 pub use voxel_stream::gpu_layout::{CROSSFADE, LevelGpu, MAX_LEVELS, level_gpu};
 use voxel_stream::{CpuSink, PoolLayout};
 
+thread_local! {
+    /// Empty-cell steps of this thread's walks, by level and by skip size
+    /// (STEP_SIZES). Diagnostics only (`voxel stepstats`).
+    pub static STEP_STATS: std::cell::RefCell<[[u64; 9]; 8]> = const { std::cell::RefCell::new([[0; 9]; 8]) };
+}
+
+/// Value of a world.wgsl const overridden through VOXEL_WGSL_CONSTS
+/// (voxel-render shaders.rs), so that this tracer follows the same switch.
+fn wgsl_const(name: &str) -> Option<String> {
+    let spec = std::env::var("VOXEL_WGSL_CONSTS").ok()?;
+    spec.split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| k.trim() == name)
+        .map(|(_, v)| v.trim().to_string())
+}
+
+/// Largest aligned skip size (voxels) at which the walk reads the empty
+/// cell's box hint (voxel_core::hints) and leaves through the box instead:
+/// 0 = never, 32 = empty bricks only, 128 = empty sectors too. Mirrors
+/// BOX_HINT_MAX in world.wgsl.
+pub fn box_hint_max() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| wgsl_const("BOX_HINT_MAX").and_then(|v| v.parse().ok()).unwrap_or(128))
+}
+
+/// Smallest skip size that reads the hint. Mirrors BOX_HINT_MIN in world.wgsl.
+pub fn box_hint_min() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| wgsl_const("BOX_HINT_MIN").and_then(|v| v.parse().ok()).unwrap_or(8))
+}
+
+/// Box steps never move the point where a ray changes level, so hits are
+/// those of the walk without hints. Mirrors BOX_HINT_EXACT in world.wgsl.
+pub fn box_hint_exact() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| wgsl_const("BOX_HINT_EXACT").is_none_or(|v| v != "false"))
+}
+
+/// Skip sizes in STEP_STATS column order.
+pub const STEP_SIZES: [i32; 9] = [256, 128, 64, 32, 16, 8, 4, 2, 1];
+
 /// Everything the traversal reads.
 pub struct World<'a> {
     pub sink: &'a CpuSink,
@@ -94,7 +135,7 @@ impl World<'_> {
         let s: IVec3 = (ip >> 6) & IVec3::splat(3);
         let si = cell64(s.x as u32, s.y as u32, s.z as u32) as usize;
         let sr = self.sink.chunk[chunk * CHUNK_WORDS + 2 + si];
-        if sr == REF_EMPTY {
+        if is_empty_ref(sr) {
             return false;
         }
         if is_solid_ref(sr) {
@@ -102,8 +143,8 @@ impl World<'_> {
         }
         let b: IVec3 = (ip >> 3) & IVec3::splat(7);
         let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
-        let br = self.sink.sector[(sr - 1) as usize * SECTOR_WORDS + 16 + bi];
-        if br == REF_EMPTY {
+        let br = self.sink.sector[ref_index(sr) as usize * SECTOR_WORDS + 16 + bi];
+        if is_empty_ref(br) {
             return false;
         }
         if is_solid_ref(br) {
@@ -111,7 +152,7 @@ impl World<'_> {
         }
         let v = ip & IVec3::splat(7);
         let vi = cell512(v.x as u32, v.y as u32, v.z as u32) as usize;
-        self.sink.brick[(br - 1) as usize * BRICK_WORDS + (vi >> 5)] >> (vi & 31) & 1 != 0
+        self.sink.brick[ref_index(br) as usize * BRICK_WORDS + (vi >> 5)] >> (vi & 31) & 1 != 0
     }
 
     fn margin(&self, level: usize, p: &RayParams) -> f32 {
@@ -191,16 +232,23 @@ impl World<'_> {
         let pos = dd.cmpgt(Vec3::ZERO);
         let mut t = t_enter / vs + 1e-4;
         let tl = t_limit / vs;
-        // Major axis as the face if the very first cell is solid.
-        let a = dd.abs();
-        let mut axis = if a.x >= a.y && a.x >= a.z {
-            0
-        } else if a.y >= a.z {
-            1
-        } else {
-            2
-        };
         let mut ip = (o + dd * t).floor().as_ivec3();
+        // If the first cell is already solid, its face is the one the ray
+        // crossed last to get into it (mirrors world.wgsl).
+        let mut axis = {
+            let lo = ip.as_vec3();
+            let te = (Vec3::select(pos, lo, lo + 1.0) - o) * inv;
+            if te.x >= te.y && te.x >= te.z {
+                0
+            } else if te.y >= te.z {
+                1
+            } else {
+                2
+            }
+        };
+        let hint_max = box_hint_max();
+        let hint_min = box_hint_min();
+        let hint_exact = box_hint_exact();
         loop {
             if *steps >= p.max_steps {
                 return Walk::Exit(t * vs);
@@ -210,6 +258,11 @@ impl World<'_> {
             if t > tl || pf.cmplt(Vec3::splat(m)).any() || pf.cmpge(Vec3::splat(bv - m)).any() {
                 return Walk::Exit(t * vs);
             }
+            if dd.y > 0.0 && pf.y >= l.top as f32 {
+                // Going up above everything in this level: straight to its exit.
+                let tb = (Vec3::select(pos, Vec3::splat(bv - m), Vec3::splat(m)) - o) * inv;
+                return Walk::Exit(tb.min_element().min(tl).max(t) * vs);
+            }
             let cone = (p.cone0 + p.cone_slope * t * vs) / vs; // in voxels
             // Cell the ray is in, and how big a cell is empty around it.
             let lc = ip >> 8;
@@ -217,6 +270,8 @@ impl World<'_> {
             let mut size = 256;
             let mut solid: Option<u32> = None;
             let mut hit_brick: Option<(u32, u32)> = None;
+            // The empty cell's own reference word (box hint), when it has one.
+            let mut hint = REF_EMPTY;
             'desc: {
                 if e == CLIP_NOT_LOADED {
                     return Walk::NotLoaded(t * vs);
@@ -231,8 +286,14 @@ impl World<'_> {
                 let chunk = (e - 2) as usize;
                 let s: IVec3 = (ip >> 6) & IVec3::splat(3);
                 let si = cell64(s.x as u32, s.y as u32, s.z as u32) as usize;
+                if group2_empty(&self.sink.chunk[chunk * CHUNK_WORDS..], s >> 1) {
+                    size = 128;
+                    hint = self.sink.chunk[chunk * CHUNK_WORDS + 2 + si];
+                    break 'desc;
+                }
                 if self.sink.chunk[chunk * CHUNK_WORDS + (si >> 5)] >> (si & 31) & 1 == 0 {
                     size = 64;
+                    hint = self.sink.chunk[chunk * CHUNK_WORDS + 2 + si];
                     break 'desc;
                 }
                 if p.beam && 256.0 <= cone {
@@ -243,13 +304,23 @@ impl World<'_> {
                     solid = Some(sr & 0xffff);
                     break 'desc;
                 }
-                let sector = (sr - 1) as usize;
+                let sector = ref_index(sr) as usize;
                 let b: IVec3 = (ip >> 3) & IVec3::splat(7);
                 let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
+                hint = self.sink.sector[sector * SECTOR_WORDS + 16 + bi];
+                if summary_empty(sr, b >> 2) {
+                    size = 32;
+                    break 'desc;
+                }
+                if pair_empty(&self.sink.sector[sector * SECTOR_WORDS..], b) {
+                    size = 16;
+                    break 'desc;
+                }
                 if self.sink.sector[sector * SECTOR_WORDS + (bi >> 5)] >> (bi & 31) & 1 == 0 {
                     size = 8;
                     break 'desc;
                 }
+                hint = REF_EMPTY;
                 if p.beam && 64.0 <= cone {
                     return Walk::Hit(self.beam_hit(t, vs, level, *steps));
                 }
@@ -261,9 +332,17 @@ impl World<'_> {
                 if p.beam && 8.0 <= cone {
                     return Walk::Hit(self.beam_hit(t, vs, level, *steps));
                 }
-                let brick = br - 1;
+                let brick = ref_index(br);
                 let v = ip & IVec3::splat(7);
                 let vi = cell512(v.x as u32, v.y as u32, v.z as u32);
+                if summary_empty(br, v >> 2) {
+                    size = 4;
+                    break 'desc;
+                }
+                if pair_empty(&self.sink.brick[brick as usize * BRICK_WORDS..], v) {
+                    size = 2;
+                    break 'desc;
+                }
                 if self.sink.brick[brick as usize * BRICK_WORDS + (vi >> 5) as usize] >> (vi & 31) & 1 == 0 {
                     size = 1;
                     break 'desc;
@@ -289,16 +368,62 @@ impl World<'_> {
                 });
             }
             // Leave the empty cell.
-            let lo = ip & IVec3::splat(!(size - 1));
-            let bound = Vec3::select(pos, (lo + IVec3::splat(size)).as_vec3(), lo.as_vec3());
-            let tx = (bound - o) * inv;
-            let (te, ax) = if tx.x <= tx.y && tx.x <= tx.z {
-                (tx.x, 0)
-            } else if tx.y <= tx.z {
-                (tx.y, 1)
-            } else {
-                (tx.z, 2)
+            STEP_STATS.with(|st| {
+                let class = match size {
+                    256 => 0,
+                    128 => 1,
+                    64 => 2,
+                    32 => 3,
+                    16 => 4,
+                    8 => 5,
+                    4 => 6,
+                    2 => 7,
+                    _ => 8,
+                };
+                st.borrow_mut()[level.min(7)][class] += 1;
+            });
+            let exit = |lo: IVec3, hi: IVec3| {
+                let bound = Vec3::select(pos, hi.as_vec3(), lo.as_vec3());
+                let tx = (bound - o) * inv;
+                if tx.x <= tx.y && tx.x <= tx.z {
+                    (tx.x, 0)
+                } else if tx.y <= tx.z {
+                    (tx.y, 1)
+                } else {
+                    (tx.z, 2)
+                }
             };
+            let mut lo = ip & IVec3::splat(!(size - 1));
+            let mut hi = lo + IVec3::splat(size);
+            let (mut te, mut ax) = exit(lo, hi);
+            if size <= hint_max
+                && size >= hint_min
+                && let Some((blo, bhi)) = voxel_core::hints::hint_box(hint)
+            {
+                // The box (chunk bricks) holds the aligned cell.
+                let c0 = lc << 8;
+                let blo = c0 + (IVec3::from_array(blo) << 3);
+                let bhi = c0 + ((IVec3::from_array(bhi) + 1) << 3);
+                let (tb, ab) = exit(blo, bhi);
+                // A box step is the same as the cell steps it replaces only
+                // if none of those would have left the level (loop head):
+                // true when the box's exit point is within the level's reach.
+                let inside = |q: Vec3| q.cmpge(Vec3::splat(m)).all() && q.cmplt(Vec3::splat(bv - m)).all();
+                if !hint_exact || (tb <= tl && inside(o + dd * tb.max(t))) {
+                    (lo, hi, te, ax) = (blo, bhi, tb, ab);
+                } else {
+                    // Otherwise go to just short of the level's reach,
+                    // inside the box, and leave by cell steps from there.
+                    let tm = (Vec3::select(pos, Vec3::splat(bv - m), Vec3::splat(m)) - o) * inv;
+                    let tj = tl.min(tm.min_element()) - 0.05;
+                    let pj = o + dd * tj;
+                    if tj > te + size as f32 && inside(pj) && !(dd.y > 0.0 && pj.y >= l.top as f32) {
+                        t = tj;
+                        ip = pj.floor().as_ivec3().clamp(blo, bhi - 1);
+                        continue;
+                    }
+                }
+            }
             t = te.max(t);
             axis = ax;
             let pf = o + dd * t;
@@ -307,7 +432,7 @@ impl World<'_> {
             let prev = ip;
             ip = pf.floor().as_ivec3();
             ip = IVec3::select(pos, ip.max(prev), ip.min(prev));
-            let next = if pos.test(ax) { lo[ax] + size } else { lo[ax] - 1 };
+            let next = if pos.test(ax) { hi[ax] } else { lo[ax] - 1 };
             ip[ax] = next;
         }
     }
@@ -324,6 +449,37 @@ impl World<'_> {
             fallback: false,
         }
     }
+}
+
+/// Is the 4x4x4 block `h` (each axis 0 or 1) of a 512-bit mask empty?
+/// Bit index x + 8y + 64z, 16 words.
+pub fn block4_empty(words: &[u32], h: IVec3) -> bool {
+    let m = 0x0F0F_0F0Fu32 << (4 * h.x as u32);
+    let w = (h.z * 8 + h.y) as usize;
+    (words[w] | words[w + 2] | words[w + 4] | words[w + 6]) & m == 0
+}
+
+/// Is the aligned 2x2x2 group holding cell `c` (0..8 per axis) of a 512-bit
+/// mask (bit x + 8y + 64z) empty? Two words: z slices z0 and z0 + 1.
+pub fn pair_empty(words: &[u32], c: IVec3) -> bool {
+    let (x0, y0, z0) = ((c.x & !1) as u32, (c.y & !1) as u32, (c.z & !1) as u32);
+    let m = 0x0303u32 << (x0 + 8 * (y0 & 3));
+    let w = ((y0 >> 2) + 2 * z0) as usize;
+    (words[w] | words[w + 2]) & m == 0
+}
+
+/// Is the 4x4x4 block `h` of a stored child empty, by its reference's
+/// summary bits? (Same answer as `block4_empty` on the child's mask.)
+pub fn summary_empty(r: u32, h: IVec3) -> bool {
+    ref_summary(r) >> (h.x + 2 * h.y + 4 * h.z) & 1 == 0
+}
+
+/// Is the 2x2x2 sector group `h` of a chunk's 64-bit mask empty?
+/// Bit index x + 4y + 16z, 2 words.
+pub fn group2_empty(words: &[u32], h: IVec3) -> bool {
+    let row = 0x3u32 << (2 * h.x as u32);
+    let m = ((row | (row << 4)) << (8 * h.y as u32)).wrapping_mul(0x10001);
+    words[h.z as usize] & m == 0
 }
 
 /// Face index to normal.
@@ -368,7 +524,11 @@ mod tests {
     fn levels(st: &Streamer, cam: WorldPos) -> Vec<LevelGpu> {
         st.boxes()
             .iter()
-            .map(|b| level_gpu(b, cam.to_metres(), st.layout().table))
+            .zip(st.level_tops())
+            .map(|(b, top)| LevelGpu {
+                top: voxel_stream::gpu_layout::box_relative_top(b, top),
+                ..level_gpu(b, cam.to_metres(), st.layout().table)
+            })
             .collect()
     }
 
@@ -458,6 +618,64 @@ mod tests {
                 }
             }
             assert_eq!(holes, 0, "{scene}: {holes} of {rays} rays show sky where a level has a surface");
+        }
+    }
+
+    #[test]
+    fn block_masks_match_bit_tests() {
+        for seed in 0..64u32 {
+            let words: Vec<u32> = (0..16)
+                .map(|i| voxel_core::hash::hash_u32(seed * 31 + i) & voxel_core::hash::hash_u32(seed + 99 * i) & 0x0101_0000)
+                .collect();
+            for z in 0..8 {
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let c = IVec3::new(x, y, z);
+                        let g = c & IVec3::splat(!1);
+                        let mut any = false;
+                        for dz in 0..2 {
+                            for dy in 0..2 {
+                                for dx in 0..2 {
+                                    let q = g + IVec3::new(dx, dy, dz);
+                                    let i = cell512(q.x as u32, q.y as u32, q.z as u32) as usize;
+                                    any |= words[i >> 5] >> (i & 31) & 1 != 0;
+                                }
+                            }
+                        }
+                        assert_eq!(pair_empty(&words, c), !any);
+                    }
+                }
+            }
+            for hz in 0..2 {
+                for hy in 0..2 {
+                    for hx in 0..2 {
+                        let h = IVec3::new(hx, hy, hz);
+                        let mut any = false;
+                        for z in 0..4 {
+                            for y in 0..4 {
+                                for x in 0..4 {
+                                    let c = h * 4 + IVec3::new(x, y, z);
+                                    let i = cell512(c.x as u32, c.y as u32, c.z as u32) as usize;
+                                    any |= words[i >> 5] >> (i & 31) & 1 != 0;
+                                }
+                            }
+                        }
+                        assert_eq!(block4_empty(&words, h), !any);
+                        assert_eq!(summary_empty(child_ref(1, mask_summary(&words)), h), !any);
+                        let mut any2 = false;
+                        for z in 0..2 {
+                            for y in 0..2 {
+                                for x in 0..2 {
+                                    let c = h * 2 + IVec3::new(x, y, z);
+                                    let i = cell64(c.x as u32, c.y as u32, c.z as u32) as usize;
+                                    any2 |= words[i >> 5] >> (i & 31) & 1 != 0;
+                                }
+                            }
+                        }
+                        assert_eq!(group2_empty(&words, h), !any2);
+                    }
+                }
+            }
         }
     }
 

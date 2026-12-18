@@ -10,6 +10,8 @@ pub const FLAG_BEAM: u32 = 4;
 pub const FLAG_SHADOWS: u32 = 8;
 pub const FLAG_TEMPORAL: u32 = 16;
 pub const FLAG_AO: u32 = 32;
+pub const FLAG_REUSE: u32 = 64;
+pub const FLAG_SHADOW_REUSE: u32 = 128;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
