@@ -174,7 +174,7 @@ scenes".
 
 - Start a game from a template, then make it your own. `template_list`
   shows them (coin hunt, race, arena survival with a blaster or sword,
-  parkour); `template_apply
+  parkour, an RPG village with quests); `template_apply
   {"template": "coin_hunt", "world": "level-1"}` builds a whole working
   game in one call: a world (or an existing one, at `options.center`),
   spawn points, entities, a short game script, a game screen and an intro
@@ -200,6 +200,7 @@ scenes".
   kind must be `"platform"`, which makes it solid), `kit/spawner`,
   `kit/enemy` (chases and hurts players; beaten with a weapon or by
   jumping on it), `kit/weapon` and `kit/npc` (see "Combat and NPCs"),
+  `kit/talker` and `kit/quests` (see "Quests and inventory"),
   `kit/race` (start, gates, finish, clock), `kit/score` (points, teams, a
   winning score), `kit/round` (waiting, countdown, playing, ended).
 - Your own scripts work with the kit instead of replacing it:
@@ -387,7 +388,8 @@ scenes".
 - Player data is what the game remembers about each player: values
   (`game.data` / `game.set_data`) and items (`game.give`, `game.take`,
   `game.count`, `game.items`). It is saved by player name and is back
-  the next time they join, so use it for progress, quests and inventory.
+  the next time they join, so use it for progress and inventory (quests
+  keep their state there too, see "Quests and inventory").
   Dialogue text shows it with `{key}`.
 - Test it with bots: `play_start`, walk a bot into the trigger, then
   `play_state` shows the bot's `dialogue` (text and answers) and `items`;
@@ -395,6 +397,58 @@ scenes".
   `play_expect` knows the events "dialogue_choice" and "dialogue_end"
   (`trigger` is the dialogue's name). Each `play_start` begins with empty
   player data.
+
+## Quests and inventory
+
+- A quest is a task for players: a title, steps done in order and
+  rewards, saved with `quest_save` (its description has a full example)
+  as `assets/quests/<name>.toml`. Each step has one goal: `talk_to` (a
+  dialogue), `collect` (hold N of an item), `reach` (come near a named
+  entity or trigger, or a point), `defeat` (beat N entities of a kind or
+  name) or `flag` (a saved value is set, or a script calls
+  `game.quest_progress`). Rewards are items, saved values and score.
+- No script is needed. The engine runs quests in every game that has
+  quest files (`kit/quests`): it watches the goals, tells the player
+  when a step is done and gives the rewards. Progress is saved player
+  data, so it survives leaving and server restarts.
+- Start a quest from a dialogue choice: `"set": {"quest_<name>":
+  "active"}`. Dialogue `if` reads quest state from the same saved data:
+  `"!quest_<name>"` (never started: offer the quest), `"quest_<name>_<step
+  id>"` (the step with that `id` is the current one: "I have the herbs"),
+  `"quest_<name>_done"` (finished). Also there: `quest_<name>` ("active"
+  or "done"), `quest_<name>_step` (the step number) and
+  `quest_<name>_count`. `quest_check` lists every key of a quest. From a
+  script: `game.quest_start(player, name)`, `game.quest_state`,
+  `game.quest_progress`, and the events `"quest_start"`, `"quest_step"`,
+  `"quest_done"`.
+- The pieces around a quest are entities, no scripts: someone to talk to
+  is an entity with `script: "kit/talker"` and `props: {"dialogue":
+  "healer"}` (give it `rig: "player"`; players press E near it); an item
+  to find is `script: "kit/pickup"` with `props: {"item": "herb",
+  "value": 0}` and a `model`; something to defeat is `kit/npc` or
+  `kit/enemy` with a `kind` like `"wolf"`; a place to reach is any named
+  entity or a `"trigger"`.
+- Run `quest_check` after every change: problems name their field
+  (`steps[1].target`), and warnings say what does not fit the project (a
+  dialogue that does not exist, a target no entity has, an item nothing
+  gives). Have the world open so it can look at the entities.
+- Players press I for the inventory screen: their items and active
+  quests with the current step ("Find 3 herbs (1/3)"). It is the built-in
+  game screen `inventory`; `screen_save` with the name `inventory`
+  replaces it with your own layout. Its values: `items`, `quests` (text,
+  one entry per line), `item_1`... `item_12`, `quest_1`... `quest_6`,
+  `item_count`, `quest_count`, `quests_done`, `no_items`, `no_quests`,
+  plus everything the game set with `game.ui_set`. For a quest line on
+  the HUD use the value `quest` (`"{quest}"` with `show_if: "quest"`).
+- Test with bots: `play_state` gives each bot's `items` and `quests`
+  (name, title, step, steps, text, have, need, done), the same data the
+  inventory screen shows. Walk a bot to the quest giver, `play_step` with
+  `"act": "interact"`, answer with `"choose"`, do the steps, and check
+  `quests[0].done` and the reward in `items`.
+- The `village` template is a complete example: three villagers with
+  dialogues, a fetch quest, a sword and a wolf quest. `template_apply
+  {"template": "village", "world": "home"}`, then read its quests
+  (`quest_get`), dialogues (`dialogue_get`) and script.
 
 ## Describe a world and write whole levels as scenes
 

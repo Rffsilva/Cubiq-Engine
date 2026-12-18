@@ -47,6 +47,13 @@ pub struct PlayUi {
         std::sync::Arc<voxel_ui::Layout>,
         std::collections::BTreeMap<String, serde_json::Value>,
     )>,
+    /// The inventory and quest log is open (the I key toggles it).
+    pub inventory_open: bool,
+    /// The inventory screen and its values, while it is open.
+    pub inventory: Option<(
+        std::sync::Arc<voxel_ui::Layout>,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    )>,
     /// A button of the game screen was clicked (its id).
     pub ui_click: Option<String>,
     /// The conversation the player is in.

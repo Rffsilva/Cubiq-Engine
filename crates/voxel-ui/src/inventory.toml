@@ -1,0 +1,78 @@
+description = "The inventory and quest log players open with I. Values the engine fills in: items (one per line) and quests (title, then the current step), item_1.. item_12 and quest_1.. quest_6 (single lines), item_count, quest_count, quests_done, no_items, no_quests; the game's own screen values work too."
+
+[[elements]]
+id = "back"
+kind = "panel"
+anchor = "center"
+size = [1240.0, 720.0]
+background = "#101418E6"
+
+[[elements]]
+id = "items_title"
+anchor = "center"
+offset = [-330.0, -300.0]
+size = [500.0, 60.0]
+text = "Items ({item_count})"
+font = 40.0
+color = "#FFE27A"
+
+[[elements]]
+id = "items"
+anchor = "center"
+offset = [-330.0, 10.0]
+size = [500.0, 520.0]
+text = "{items}"
+font = 30.0
+
+[[elements]]
+id = "no_items"
+anchor = "center"
+offset = [-330.0, -220.0]
+size = [500.0, 50.0]
+text = "Nothing yet"
+font = 28.0
+color = "#9AA4AD"
+show_if = "no_items"
+
+[[elements]]
+id = "quests_title"
+anchor = "center"
+offset = [290.0, -300.0]
+size = [620.0, 60.0]
+text = "Quests ({quest_count} active, {quests_done} done)"
+font = 40.0
+color = "#FFE27A"
+
+[[elements]]
+id = "quests"
+anchor = "center"
+offset = [290.0, 10.0]
+size = [620.0, 520.0]
+text = "{quests}"
+font = 28.0
+
+[[elements]]
+id = "no_quests"
+anchor = "center"
+offset = [290.0, -220.0]
+size = [620.0, 50.0]
+text = "No active quests"
+font = 28.0
+color = "#9AA4AD"
+show_if = "no_quests"
+
+[[elements]]
+id = "hint"
+anchor = "center"
+offset = [0.0, 325.0]
+size = [600.0, 40.0]
+text = "I: close"
+font = 24.0
+color = "#9AA4AD"
+
+[preview]
+items = "coin  x12\nherb  x2\nsword  x1"
+quests = "Herbs for the healer\n   Find 3 herbs (2/3)"
+item_count = 3
+quest_count = 1
+quests_done = 0

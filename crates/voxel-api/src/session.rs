@@ -40,6 +40,8 @@ pub mod entities;
 pub mod lighting;
 #[path = "pins.rs"]
 pub mod pins;
+#[path = "quests.rs"]
+pub mod quests;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]

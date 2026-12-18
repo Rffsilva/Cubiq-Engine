@@ -25,6 +25,7 @@ mod pin_tools;
 pub mod play;
 mod play_tools;
 mod prefab_tools;
+mod quest_tools;
 mod render_tools;
 mod rig_tools;
 mod scene_tools;

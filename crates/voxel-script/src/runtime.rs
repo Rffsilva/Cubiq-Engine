@@ -48,6 +48,18 @@ local game = {}
 for _, n in ipairs(names) do
     game[n] = function(...) return core[n](...) end
 end
+-- Quests live in the kit: these load it on first use.
+for _, n in ipairs({"start", "progress", "state"}) do
+    game["quest_" .. n] = function(...) return core.require("kit/quests")[n](...) end
+end
+local quest_events = {quest_start = true, quest_step = true, quest_done = true}
+game.on = function(event, fn)
+    if quest_events[event] and type(fn) == "function" then
+        core.require("kit/quests")
+        return core.require("kit/core").on(event, fn)
+    end
+    return core.on(event, fn)
+end
 table.freeze(game)
 local m = table.clone(math)
 m.random = function(...) return core.random(...) end
@@ -109,6 +121,8 @@ pub struct ScriptRules {
     require: Function,
     deadline: Arc<AtomicU64>,
     epoch: Instant,
+    /// The game has quest files (looked up once).
+    has_quests: std::cell::OnceCell<bool>,
 }
 
 pub(crate) fn chunk_name(script: &str) -> String {
@@ -266,6 +280,7 @@ impl ScriptRules {
             require,
             deadline,
             epoch,
+            has_quests: Default::default(),
         })
     }
 
@@ -573,6 +588,11 @@ impl ScriptRules {
                     self.failed(ac, name, &e);
                 }
             }
+            // A game with quest files gets the quest behaviour by itself.
+            let has_quests = ac.borrow().session.quest_list().is_ok_and(|l| !l.is_empty());
+            if has_quests && let Err(e) = self.load_module("kit/quests") {
+                self.failed(ac, "kit/quests", &e);
+            }
             // Players already in the game join again for fresh scripts.
             let already: Vec<SimEvent> = {
                 let a = ac.borrow();
@@ -640,7 +660,13 @@ impl ScriptRules {
 impl voxel_net::core::GameRules for ScriptRules {
     fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
         // No project scripts: still run, for entities that use kit behaviours.
-        if self.names.is_empty() && !self.rt.borrow().started && !core.sim.entities.values().any(|e| e.script.is_some()) {
+        if self.names.is_empty()
+            && !self.rt.borrow().started
+            && !core.sim.entities.values().any(|e| e.script.is_some())
+            && !*self
+                .has_quests
+                .get_or_init(|| core.session.quest_list().is_ok_and(|l| !l.is_empty()))
+        {
             return;
         }
         {
@@ -827,6 +853,35 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             ac.borrow_mut()
                 .talk(EntityId(player), &name, start.as_deref())
                 .map_err(|e| rt_err(format!("game.talk: {e}")))
+        })?,
+    )?;
+    set(
+        "quest_info",
+        scope.create_function(move |lua, name: String| {
+            let Some(q) = ac.borrow().quest(&name) else {
+                return Ok(Value::Nil);
+            };
+            let mut v = serde_json::to_value(&q).map_err(|e| rt_err(e.to_string()))?;
+            // What scripts need of each step without knowing the defaults.
+            if let Some(steps) = v.get_mut("steps").and_then(|s| s.as_array_mut()) {
+                for (s, step) in steps.iter_mut().zip(&q.steps) {
+                    s["line"] = step.line().into();
+                    s["need"] = step.need().into();
+                }
+            }
+            lua.to_value(&v)
+        })?,
+    )?;
+    set(
+        "quest_list",
+        scope.create_function(move |lua, ()| {
+            let names: Vec<String> = ac
+                .borrow()
+                .session
+                .quest_list()
+                .map(|l| l.into_iter().map(|q| q.name).collect())
+                .unwrap_or_default();
+            lua.create_sequence_from(names)
         })?,
     )?;
     set(

@@ -269,10 +269,31 @@ What `set` saves is the player's data: named values and items the game
 keeps for each player name, also after the game is closed and started
 again. Scripts read and change it with `game.data`, `game.set_data`,
 `game.give`, `game.take` and `game.count`; the items a player holds are
-listed at the top right while playing. Games played from the editor
+on the inventory screen (the I key while playing). Games played from the editor
 remember this between plays too; *Forget play-test saves* in the
 Dialogue tab starts the next play fresh. Agents use `dialogue_save` and
 `dialogue_check`, and answer for a bot with `choose` in `play_step`.
+
+## Quests and the inventory screen
+
+A quest is a task the game gives a player: a title, steps done in order
+(talk to someone, collect a number of items, reach a place, defeat a
+number of enemies, or anything a script decides) and rewards (items,
+points). Quests are files, `assets/quests/<name>.toml`; your AI agent
+writes them with the `quest_save` tool and checks them with
+`quest_check`. There is no editor tab for quests yet.
+
+Quests need no script. A dialogue choice starts one (its *set* writes
+`quest_<name> = "active"`), the game watches the steps, tells the player
+when one is done and hands out the rewards. Everything is saved with the
+player's name, like their items.
+
+While playing, press **I** to open the inventory and quest log: the
+items you hold on the left, your active quests with the current step on
+the right ("Find 3 herbs (1/3)"). Press I again to close it. The screen
+is built into the engine; a screen named `inventory` in the *Screens*
+tab replaces it with your own design (its values are listed in the
+scripting reference under "Quests and inventory").
 
 ## Pins: telling your AI agent what to change
 
@@ -494,7 +515,9 @@ system (`kit/health`), so any weapon hurts any of them.
 **Templates** go one step further: an AI agent connected to the editor
 can build a whole small game in one call with the MCP tool
 `template_apply`: *coin hunt*, *race*, *arena survival* (waves of
-enemies you shoot with a blaster) or *parkour*. A template makes or opens a world and adds spawn
+enemies you shoot with a blaster), *parkour* or *village* (a small
+role-playing game: villagers to talk to, a quest to fetch herbs, a sword
+from the smith and wolves to drive off). A template makes or opens a world and adds spawn
 points, entities, a short game script, a game screen and an intro
 cutscene, standing on the real ground. Press **Play** to try it, then
 change it like anything else: move the entities, edit their props, edit
@@ -520,6 +543,7 @@ Open the **Play** menu:
   | left click, or F | attack or use (the *primary action*): swing or fire the weapon the game gave you, aimed at the mouse pointer |
   | right click | the *secondary action*, for games that use it |
   | E | interact with what is next to you (within 3 m) |
+  | I | open or close your items and quests (the inventory screen) |
   | Shift + left click | build a block |
   | 1 to 9 | pick an answer in a conversation |
 

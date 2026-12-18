@@ -267,7 +267,7 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
     let top = rect.left_top() + egui::vec2(10.0, 8.0);
     let title = if p.ready {
         format!(
-            "{}   WASD walk, Shift run, Space jump, right drag look, click or F attack/use (and dig), right click second action, E interact, Shift+click build, Esc stop",
+            "{}   WASD walk, Shift run, Space jump, right drag look, click or F attack/use (and dig), right click second action, E interact, I items and quests, Shift+click build, Esc stop",
             p.title
         )
     } else {
@@ -288,7 +288,9 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
             );
         }
     }
-    if !p.items.is_empty() {
+    // The items line; games with their own screen show items on the
+    // inventory screen (I) instead.
+    if !p.items.is_empty() && !own_screen {
         let items: Vec<String> = p.items.iter().take(12).map(|(k, n)| format!("{k} {n}")).collect();
         shadowed(
             rect.right_top() + egui::vec2(-10.0, 8.0),
@@ -820,6 +822,14 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if let Some((l, v)) = &p.screen {
             super::screens::draw(ui, rect, l, v, None, hover);
         }
+        // I opens and closes the inventory and quest log, drawn over the
+        // game's own screen.
+        if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| i.key_pressed(Key::I)) {
+            p.inventory_open = !p.inventory_open;
+        }
+        if let Some((l, v)) = &p.inventory {
+            super::screens::draw(ui, rect, l, v, None, hover);
+        }
         // A conversation takes the clicks (and keys 1 to 9) while it is open.
         let talking = p.dialogue.is_some();
         if let Some(d) = &p.dialogue {
@@ -843,7 +853,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if key_interact {
             p.press.push((voxel_sim::ActionKind::Interact, aim));
         }
-        if talking {
+        if talking || p.inventory.is_some() {
         } else if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(id) = button
         {

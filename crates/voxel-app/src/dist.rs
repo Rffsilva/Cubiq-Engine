@@ -22,8 +22,9 @@ pub struct NewArgs {
     /// Folder to create (must be new or empty). Its name becomes the
     /// project's name: lowercase letters, digits and '-'.
     pub folder: PathBuf,
-    /// What to start from: coin_hunt, race, arena_survival, parkour (small
-    /// working games) or empty (one world, no game).
+    /// What to start from: coin_hunt, race, arena_survival, parkour,
+    /// village (small working games; village is a role-playing game with
+    /// quests) or empty (one world, no game).
     #[arg(long, default_value = EMPTY)]
     pub template: String,
     /// The world's landscape (its generator): flat, layered (hills,
@@ -180,6 +181,9 @@ fn new_inner(a: &NewArgs) -> Result<(), String> {
             t.entities,
             t.scripts.join(", ")
         );
+        if !t.quests.is_empty() {
+            println!("Quests: {}. Dialogues: {}.", t.quests.join(", "), t.dialogues.join(", "));
+        }
         println!("The game's settings are the props of the entity '{}'.", t.settings_entity);
     }
     s.close();

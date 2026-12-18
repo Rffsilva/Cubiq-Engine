@@ -70,6 +70,10 @@ pub struct ClientSlot {
     unsaved: bool,
     /// The items changed since the last state.
     items_dirty: bool,
+    /// Saved data changed since the quest log was last worked out.
+    quests_dirty: bool,
+    /// The quest log this client has.
+    quests_sent: Vec<crate::proto::QuestView>,
     /// The conversation this player is in.
     pub talk: Option<Talk>,
     /// The conversation changed since the last state.
@@ -373,8 +377,15 @@ impl CoreAccess<'_> {
         let s = self.slot_of(entity)?;
         if s.data.set(key, value)? {
             s.unsaved = true;
+            s.quests_dirty = true;
         }
         Ok(())
+    }
+
+    /// A quest of the game (assets/quests/<name>.toml), or None when
+    /// there is none or it has problems.
+    pub fn quest(&self, name: &str) -> Option<voxel_api::session::quests::Quest> {
+        self.session.quest_get(name).ok().filter(|q| q.problems().is_empty())
     }
 
     /// Give a player `count` of an item; returns how many they have now.
@@ -468,6 +479,8 @@ pub struct ServerCore {
     /// Events from after the rules ran, for the next tick's rules.
     pending_events: Vec<SimEvent>,
     out: Vec<Outgoing>,
+    /// Quest files read so far (the game's copy does not change).
+    quest_defs: crate::quests::QuestCache,
 }
 
 fn msg(to: ClientId, msg: ServerMsg) -> Outgoing {
@@ -505,6 +518,7 @@ impl ServerCore {
             events,
             pending_events: Vec::new(),
             out: Vec::new(),
+            quest_defs: Default::default(),
         })
     }
 
@@ -602,6 +616,8 @@ impl ServerCore {
                 data,
                 unsaved: false,
                 items_dirty: true,
+                quests_dirty: true,
+                quests_sent: Vec::new(),
                 talk: None,
                 talk_dirty: false,
                 acted: [0; 3],
@@ -812,6 +828,7 @@ impl ServerCore {
         let entity = slot.entity;
         let ended = p.next.is_none();
         slot.unsaved |= p.changed;
+        slot.quests_dirty |= p.changed;
         slot.talk = p.next;
         slot.talk_dirty = true;
         self.log.extend(p.problems.into_iter().map(LogLine::Error));
@@ -1199,6 +1216,17 @@ impl ServerCore {
         {
             slot.cutscene = None;
         }
+        // The quest log, when the player's saved data changed it.
+        let mut quests = None;
+        if let Some(slot) = self.clients.get_mut(&id)
+            && std::mem::take(&mut slot.quests_dirty)
+        {
+            let log = crate::quests::log(&self.session, &slot.data, &mut self.quest_defs);
+            if log != slot.quests_sent {
+                slot.quests_sent = log.clone();
+                quests = Some(log);
+            }
+        }
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -1221,6 +1249,7 @@ impl ServerCore {
                 .talk_dirty
                 .then(|| slot.talk.as_ref().map(|t| t.view.clone()).unwrap_or_default()),
             items: slot.items_dirty.then(|| slot.data.items.clone()),
+            quests,
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
