@@ -108,6 +108,12 @@ pub struct LightUniform {
     pub sun_disc: [f32; 3],
     /// Camera height (world y, metres); the renderer sets it each frame.
     pub camera_y: f32,
+    /// Camera x and z (metres) wrapped to the water wave period, so waves
+    /// stay put in the world; set by the renderer.
+    pub water_origin: [f32; 2],
+    /// Wave strength (0 = calm).
+    pub water_waves: f32,
+    pub _pad4: f32,
 }
 
 impl Default for LightUniform {
@@ -125,6 +131,9 @@ impl Default for LightUniform {
             fog_sun: 0.0,
             sun_disc: [1.0, 0.85, 0.6],
             camera_y: 0.0,
+            water_origin: [0.0, 0.0],
+            water_waves: 1.0,
+            _pad4: 0.0,
         }
     }
 }

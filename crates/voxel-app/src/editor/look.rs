@@ -159,6 +159,10 @@ fn lighting(ui: &mut egui::Ui, st: &mut EditorState) {
             ui.add(egui::Slider::new(&mut l.vignette, 0.0..=1.0).text("vignette"))
                 .on_hover_text("Darker corners"),
         );
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.water_waves, 0.0..=3.0).text("water waves"))
+                .on_hover_text("0 = a calm mirror, 1 = a light breeze, 3 = choppy"),
+        );
     });
     ui.collapsing("Colours", |ui| {
         for (label, tip, v, d) in [

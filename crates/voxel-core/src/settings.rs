@@ -99,6 +99,10 @@ pub struct Settings {
     pub height_fog: bool,
     /// Colour grading and vignette in the present pass.
     pub grading: bool,
+    /// Water: 0 = drawn like any material, 1 = waves, sky reflection and
+    /// sun glints, 2 = also traced reflections of the world (one more ray
+    /// per water pixel).
+    pub water_quality: u32,
 }
 
 impl Settings {
@@ -129,6 +133,7 @@ impl Settings {
             bloom_levels: 4,
             height_fog: true,
             grading: true,
+            water_quality: 1,
         };
         match preset {
             Preset::M1 => m1,
@@ -144,6 +149,7 @@ impl Settings {
                 gpu_budget_ms: 12.0,
                 memory_cap_mb: 3000,
                 bloom_levels: 6,
+                water_quality: 2,
                 ..m1
             },
             Preset::Reference => Self {
@@ -151,6 +157,7 @@ impl Settings {
                 dynamic_floor: 1.0,
                 dynamic_ceil: 1.0,
                 bloom_levels: 6,
+                water_quality: 2,
                 ..m1
             },
         }
