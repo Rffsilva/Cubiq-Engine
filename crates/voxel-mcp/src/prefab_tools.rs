@@ -11,7 +11,7 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use voxel_api::prefabs::{ImportReport, PrefabInfo};
+use voxel_api::prefabs::{ImportReport, PrefabInfo, ShapePart};
 use voxel_api::render::{CameraPose, DebugView, ViewRequest, WorldRef, look_angles};
 use voxel_api::{ApiError, limits::VOXEL};
 use voxel_gen::{Edit, EditList, EditMode, Generator, Placement, Shape, flat::Flat};
@@ -40,6 +40,21 @@ pub struct FromRegionArgs {
 
 fn yes() -> bool {
     true
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FromShapesArgs {
+    /// Prefab name (a-z, 0-9, '-', '_').
+    pub name: String,
+    /// The shapes, in order: later ones win where they overlap, and a
+    /// shape with `carve: true` cuts out of the ones before it. Metres;
+    /// only their positions relative to each other matter.
+    pub parts: Vec<ShapePart>,
+    #[serde(default)]
+    pub description: String,
+    /// Replace an existing prefab of that name.
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -108,6 +123,20 @@ impl VoxelServer {
     ) -> Result<Json<PrefabInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
             s.prefab_from_region(&a.name, a.min, a.max, &a.description, a.trim, a.overwrite, c)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Build a small prefab (a coin, a heart, a crate, a lamp, a tree) from shapes in one call, without building it in a world first. Each part is a shape (\"kind\": box with min/max, sphere with center/radius, cylinder with base/height/radius, capsule with a/b/radius; metres) with a material, or `carve: true` to cut a hole. Later parts win; the result is trimmed to its solid voxels, so its bottom centre is where a stamp puts it. Up to 64 parts, 16 m a side; voxels are 6.25 cm. Example, a yellow coin: {\"name\": \"coin\", \"parts\": [{\"shape\": {\"kind\": \"cylinder\", \"base\": [0, 0, 0], \"height\": 0.125, \"radius\": 0.3}, \"material\": \"placed\"}]}. Look at it with prefab_preview, place it with the edit tool's stamp op or as an entity's model."
+    )]
+    async fn prefab_from_shapes(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<FromShapesArgs>,
+    ) -> Result<Json<PrefabInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
+            s.prefab_from_shapes(&a.name, &a.description, &a.parts, a.overwrite, c)
         })
         .await
     }

@@ -22,6 +22,7 @@ use crate::play::{BotInput, Expect, PlaySession, PlayTest, StepSpec};
 
 mod fight;
 mod quests;
+mod ride;
 pub use fight::FightResult;
 pub use quests::QuestRun;
 
@@ -355,6 +356,56 @@ struct Driver {
     replans: u32,
     jump_next: bool,
     gave_up: Option<DVec3>,
+    /// Riding a moving platform towards the goal.
+    ride: Option<ride::Ride>,
+    /// Rides taken for this goal.
+    rides: u32,
+    /// In the air on a jump across a gap.
+    leaping: bool,
+    /// The speed (share of running) of that jump, set when it started.
+    leap_share: f64,
+    /// Where it was at the last decision (a big jump since is a teleport:
+    /// a respawn at a checkpoint).
+    prev_pos: DVec3,
+}
+
+/// The share of running speed (0 to 1) for a jump across a gap from
+/// `from` that comes down on `to`: too fast overshoots a small landing,
+/// too slow falls short.
+fn leap_speed(s: &PlaySession, from: DVec3, to: DVec3) -> f64 {
+    let (nav, c) = (&s.sim().nav, &s.sim().params);
+    let rise = to.y - from.y;
+    let disc = nav.jump_speed * nav.jump_speed - 2.0 * nav.gravity * rise;
+    if disc < 0.0 || nav.gravity <= 0.0 || c.run_speed <= 0.0 {
+        return 1.0;
+    }
+    let t = (nav.jump_speed + disc.sqrt()) / nav.gravity;
+    // A little long, to clear the near edge and land on the square
+    // rather than its rim.
+    ((flat(from, to) + 0.35) / t / c.run_speed).clamp(0.3, 1.0)
+}
+
+/// Most platform rides a bot takes on the way to one goal.
+const MAX_RIDES: u32 = 12;
+
+/// The way to `goal` from `pos`: a path, and when walking cannot get
+/// there, a moving platform ride that gets nearer (the path then leads to
+/// its boarding place).
+fn route(s: &PlaySession, pos: DVec3, goal: DVec3, walk: Result<NavPath, String>) -> (Vec<Waypoint>, Option<ride::Ride>) {
+    match walk {
+        Ok(p) if !p.complete => {
+            let left = p
+                .points
+                .last()
+                .map_or(f64::INFINITY, |e| (DVec3::from_array(e.pos) - goal).length());
+            match ride::plan(s, pos, goal, left) {
+                Some((r, path)) => (path, Some(r)),
+                None => (p.points, None),
+            }
+        }
+        Ok(p) => (p.points, None),
+        Err(_) => (Vec::new(), None),
+    }
 }
 
 fn has_word(s: &str, words: &[&str]) -> bool {
@@ -714,10 +765,15 @@ fn drive(
         .iter()
         .map(|b| {
             let pos = DVec3::from_array(b.pos);
-            let path = paths.get(s, pos, g.at).map(|p| p.points).unwrap_or_default();
+            let (path, ride) = route(s, pos, g.at, paths.get(s, pos, g.at));
             Driver {
                 next: 1.min(path.len()),
                 path,
+                ride,
+                rides: 0,
+                leaping: false,
+                leap_share: 1.0,
+                prev_pos: pos,
                 last_check_tick: start_tick,
                 last_check_pos: pos,
                 stuck: 0,
@@ -744,6 +800,9 @@ fn drive(
         }
         let states = s.bot_states();
         let mut inputs = Vec::new();
+        // Near a gap to jump, steer every tick: a chunk of ticks would
+        // carry the bot over the edge before it jumps.
+        let mut fine = false;
         for (d, b) in drivers.iter_mut().zip(&states) {
             let pos = DVec3::from_array(b.pos);
             if d.gave_up.is_some() {
@@ -752,6 +811,52 @@ fn drive(
             if pos.y < fall_y {
                 d.gave_up = Some(pos);
                 continue;
+            }
+            // Teleported (a respawn at a checkpoint, a script moving the
+            // player): the old path starts somewhere else now.
+            let teleported = (pos - d.prev_pos).length() > 4.0;
+            d.prev_pos = pos;
+            if teleported && d.ride.as_ref().is_none_or(|r| r.stage == ride::Stage::ToBoard) {
+                let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
+                let (path, ride) = route(s, pos, g.at, walk);
+                d.path = path;
+                d.next = 1.min(d.path.len());
+                d.ride = if d.rides < MAX_RIDES { ride } else { None };
+                d.leaping = false;
+                d.stuck = 0;
+                d.last_check_tick = now;
+                d.last_check_pos = pos;
+            }
+            if let Some(r) = d.ride.as_mut() {
+                match r.steer(s, pos, b.on_ground, now, d.next >= d.path.len()) {
+                    ride::RideStep::Follow => {}
+                    ride::RideStep::Drive { toward, jump } => {
+                        // Waiting and riding are not being stuck.
+                        d.last_check_tick = now;
+                        d.last_check_pos = pos;
+                        fine = true;
+                        inputs.push(BotInput {
+                            bot: b.name.clone(),
+                            toward: Some(r3(toward)),
+                            run: false,
+                            jump,
+                            ..Default::default()
+                        });
+                        continue;
+                    }
+                    ride::RideStep::Done => {
+                        d.ride = None;
+                        d.rides += 1;
+                        let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
+                        let (path, ride) = route(s, pos, g.at, walk);
+                        d.path = path;
+                        d.next = 1.min(d.path.len());
+                        d.ride = if d.rides < MAX_RIDES { ride } else { None };
+                        d.stuck = 0;
+                        d.last_check_tick = now;
+                        d.last_check_pos = pos;
+                    }
+                }
             }
             // Progress checks: jump, then find the way again, then give up.
             if now >= d.last_check_tick + CHECK_EVERY {
@@ -763,9 +868,12 @@ fn drive(
                     match d.stuck {
                         1 => d.jump_next = true,
                         2 | 3 => {
-                            if let Ok(p) = s.nav_path(pos, g.at, nav_nodes(pos, g.at)) {
-                                d.path = p.points;
+                            let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
+                            if walk.is_ok() {
+                                let (path, ride) = route(s, pos, g.at, walk);
+                                d.path = path;
                                 d.next = 1.min(d.path.len());
+                                d.ride = if d.rides < MAX_RIDES { ride } else { None };
                                 d.replans += 1;
                             }
                             d.jump_next = d.stuck == 3;
@@ -780,30 +888,104 @@ fn drive(
                     d.stuck = 0;
                 }
             }
+            // Down from a gap jump: on the far side (a landing past the
+            // landing point counts), or short of it.
+            if d.leaping && b.on_ground {
+                d.leaping = false;
+                if let Some(wp) = d.path.get(d.next)
+                    && wp.leap
+                {
+                    let t = DVec3::from_array(wp.pos);
+                    if flat(t, pos) < 1.5 && (t.y - pos.y).abs() < 0.4 {
+                        d.next += 1;
+                    }
+                }
+            }
             while d.next < d.path.len() {
                 let t = DVec3::from_array(d.path[d.next].pos);
+                // A gap's landing counts once down on it.
+                if d.path[d.next].leap && (d.leaping || !b.on_ground) {
+                    break;
+                }
                 if flat(t, pos) < 0.4 && (t.y - pos.y).abs() < 1.0 {
                     d.next += 1;
                 } else {
                     break;
                 }
             }
-            let (target, wp_jump) = match d.path.get(d.next) {
-                Some(wp) => (DVec3::from_array(wp.pos), wp.jump),
-                None => (g.at, false),
+            let (target, wp_jump, wp_leap) = match d.path.get(d.next) {
+                Some(wp) => (DVec3::from_array(wp.pos), wp.jump, wp.leap),
+                None => (g.at, false, false),
             };
+            let mut target = target;
             let near = flat(target, pos);
-            let jump = d.jump_next || (wp_jump && b.on_ground && near < 1.5 && target.y > pos.y + 0.3);
+            let takeoff = (d.next > 0)
+                .then(|| d.path.get(d.next - 1))
+                .flatten()
+                .map(|w| DVec3::from_array(w.pos));
+            // Heading for the far side of a gap: jump at the edge; on the
+            // ground away from the edge (back from a fall), walk to the
+            // edge first.
+            let mut leap_now = false;
+            if wp_leap && b.on_ground {
+                match takeoff {
+                    Some(t) if flat(t, pos) >= 0.9 => {
+                        d.next -= 1;
+                        target = t;
+                    }
+                    _ => leap_now = true,
+                }
+            }
+            if leap_now {
+                d.leaping = true;
+                d.leap_share = leap_speed(s, pos, target);
+            }
+            let to_edge = d.path.get(d.next + 1).is_some_and(|w| w.leap);
+            // Near a gap, steer with an exact speed: the one that carries
+            // the jump from the edge to the landing.
+            let leap_share = match (wp_leap, to_edge) {
+                (true, _) if d.leaping => Some(d.leap_share),
+                (true, _) => Some(takeoff.map_or(1.0, |t| leap_speed(s, t, DVec3::from_array(d.path[d.next].pos)))),
+                (_, true) => {
+                    let landing = DVec3::from_array(d.path[d.next + 1].pos);
+                    // Up to the speed for a jump from 0.4 m before the edge.
+                    Some(leap_speed(
+                        s,
+                        target,
+                        landing + (landing - target).with_y(0.0).normalize_or_zero() * 0.4,
+                    ))
+                }
+                _ => None,
+            };
+            let jump = d.jump_next || leap_now || (wp_jump && b.on_ground && near < 1.5 && target.y > pos.y + 0.3);
             d.jump_next = false;
-            inputs.push(BotInput {
-                bot: b.name.clone(),
-                toward: Some(r3(target)),
-                run: plan.run,
-                jump,
-                ..Default::default()
-            });
+            if (to_edge && near < 2.0) || wp_leap {
+                fine = true;
+            }
+            let input = match leap_share {
+                Some(share) => {
+                    let d2 = DVec2::new(target.x - pos.x, target.z - pos.z);
+                    let m = if d2.length() < 0.05 { DVec2::ZERO } else { d2.normalize() * share };
+                    BotInput {
+                        bot: b.name.clone(),
+                        r#move: Some([m.x, m.y]),
+                        run: true,
+                        jump,
+                        ..Default::default()
+                    }
+                }
+                None => BotInput {
+                    bot: b.name.clone(),
+                    toward: Some(r3(target)),
+                    run: plan.run,
+                    jump,
+                    ..Default::default()
+                },
+            };
+            inputs.push(input);
         }
-        let ticks = CHUNK.min(deadline.saturating_sub(now)).max(1);
+        let chunk = if fine { 1 } else { CHUNK };
+        let ticks = chunk.min(deadline.saturating_sub(now)).max(1);
         w.advance(s, inputs, ticks, cancel)?;
         if let Some(win) = &plan.win {
             w.check_win(s, win);
