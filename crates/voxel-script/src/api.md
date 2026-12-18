@@ -107,6 +107,9 @@ end)
 | `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse) or `"interact"` (E); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
+| `"quest_start"` | player, quest | a player started a quest (a script, a dialogue choice or `kit/quests` started it) |
+| `"quest_step"` | player, quest, step | a player finished step number `step` of a quest (the last one too, just before `"quest_done"`) |
+| `"quest_done"` | player, quest | a player finished a quest; its rewards are already theirs |
 
 ## Functions
 
@@ -263,6 +266,91 @@ game.on("join", function(p, name)
     game.tell(p, "Visit " .. visits .. ", coins: " .. game.count(p, "coin"))
 end)
 ```
+
+### Quests and inventory
+A quest is a file `assets/quests/<name>.toml` (made with `quest_save`):
+a title, steps done in order, and rewards. Each step has one goal:
+
+| goal | target | done when |
+|---|---|---|
+| `"talk_to"` | a dialogue's name | the player has had that conversation |
+| `"collect"` | an item's name, with `count` | the player holds that many (`take = true` takes them then) |
+| `"reach"` | an entity's or trigger's name, or `at = [x, y, z]` | the player is within `radius` metres (default 3), or walked into the trigger |
+| `"defeat"` | an entity kind or name, with `count` | the player beat that many (anything with `kit/health`: `kit/npc`, `kit/enemy`) |
+| `"flag"` | a saved data key | that value is set (a script's `game.set_data`, a dialogue choice's `set`), or a script calls `game.quest_progress` |
+
+```toml
+# assets/quests/herbs.toml
+title = "Herbs for the healer"
+description = "The healer needs three herbs from the meadow."
+
+[[steps]]
+id = "gather"
+text = "Find 3 herbs"
+goal = "collect"
+target = "herb"
+count = 3
+
+[[steps]]
+id = "return"
+text = "Bring the herbs to the healer"
+goal = "flag"
+target = "herbs_given"
+
+[rewards]
+items = { coin = 10 }
+score = 5
+```
+
+The game runs quests by itself: `kit/quests` loads in every game that
+has quest files, watches the goals and gives the rewards. Scripts only
+start quests and listen:
+- `game.quest_start(player, name)`: start a quest for a player. Returns
+  `false` when they already started or finished it.
+- `game.quest_state(player, name)`: `"none"`, `"active"` or `"done"`, and
+  for an active quest also the step number, how far that step is and out
+  of how many: `local state, step, have, need = game.quest_state(p, "herbs")`.
+- `game.quest_progress(player, name, amount?)`: count the player's
+  current step up by `amount` (default 1) from a script, for goals the
+  engine cannot see ("ring the bell"); a step that reaches its count is
+  done. Returns the state afterwards.
+- `game.quest_info(name)`: the quest file as a table (`title`, `steps`,
+  `rewards`; each step also has `line`, its text in the quest log, and
+  `need`), or `nil`. `game.quest_list()`: the names of the game's quests.
+- Events `"quest_start"`, `"quest_step"` and `"quest_done"` (above).
+- `require("kit/quests")` has more: `quests.list(player)`,
+  `quests.reset(player, name)`, settings for the messages and sounds.
+
+Progress is saved player data, so it lasts like everything else there,
+and **dialogue choices start and check quests with their `set` and
+`if`**, without any script. For a quest named `herbs`:
+
+| key | value |
+|---|---|
+| `quest_herbs` | not set: never started; `"active"`; `"done"`. A choice with `set = { quest_herbs = "active" }` starts the quest. `if = "!quest_herbs"`: only while it was never started |
+| `quest_herbs_done` | `true` once it is finished (`if = "quest_herbs_done"`) |
+| `quest_herbs_<step id>` | `true` while the step with that `id` is the current one (`if = "quest_herbs_return"`: the player is back with the herbs) |
+| `quest_herbs_step` | while active: the step number, counted from 1 |
+| `quest_herbs_count` | while active: how far the current step is |
+
+So a healer who gives the quest and takes the herbs is two choices:
+`{text = "Can I help?", if = "!quest_herbs", set = {quest_herbs = "active"}}`
+and `{text = "Here are your herbs.", if = "quest_herbs_return", set =
+{herbs_given = true}}`. Put the dialogue on a character with `script =
+"kit/talker"` and `props = {dialogue = "healer"}`: players talk to it
+with the interact key (E).
+
+**The inventory screen.** Players open it with I: their items and their
+active quests with the current step ("Find 3 herbs (1/3)"). It is the
+game screen `inventory`, built into the engine: save your own screen
+named `inventory` (`screen_save`) to restyle it. The engine fills in
+these values, on top of the values your game set with `game.ui_set`:
+`items` (one item per line), `quests` (each active quest: its title,
+then its step), `item_1`... `item_12` and `quest_1`... `quest_6` (single
+lines), `item_count`, `quest_count`, `quests_done`, `no_items` and
+`no_quests`. Items come from `game.give` (and `kit/pickup` with an
+`item` prop). `kit/quests` also sets the screen value `quest` (the
+player's first active quest and its step) for a line on the HUD.
 
 ### Entities
 - `game.players()`: list of player entity ids.
@@ -475,6 +563,10 @@ one, if you ever need to change how a behaviour works.)
 - `kit/npc`: a character that stands guard or patrols between points,
   chases and attacks (melee or ranged) players it sees, flees when badly
   hurt and goes back home.
+- `kit/talker`: someone players talk to: pressing interact (E) near it
+  starts a dialogue.
+- `kit/quests`: quests with steps and rewards, kept in saved player data
+  (see "Quests and inventory").
 - `kit/race`: start line, gates and finish with a clock, laps, best times.
 - `kit/round`: waiting, countdown, playing, ended, and again.
 
@@ -507,6 +599,7 @@ stand on them and are carried along when a script moves them with
 `game.move`. Everything else about an entity stays as it is: it does not
 block anything unless its kind is `"platform"`.
 
-Whole games built from these (coin hunt, race, arena survival, parkour)
+Whole games built from these (coin hunt, race, arena survival, parkour,
+an RPG village with quests)
 are stamped into a project with the `template_apply` tool; each writes a
 short script of its own that you can read and change.

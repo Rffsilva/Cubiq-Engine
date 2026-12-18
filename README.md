@@ -19,8 +19,8 @@ What is in the box:
 - **An MCP server** (`voxel mcp`): the connection Claude uses to build
   worlds, place things, write game scripts, take pictures of the result and
   play-test with bots. More than 130 tools, with a guide written for agents.
-- **Game templates**: coin hunt, race, arena survival and parkour, working
-  games to start from and change.
+- **Game templates**: coin hunt, race, arena survival, parkour and an RPG
+  village with quests, working games to start from and change.
 - **An editor** (`voxel edit`) for looking around, building by hand and
   leaving notes for the agent on the spot ("make this tower taller").
 
@@ -70,7 +70,7 @@ That is a working game: find the coins before the time runs out.
 | Shift + left click | Build |
 | Esc | Quit |
 
-Other templates: `race`, `arena_survival`, `parkour`, or `empty` for a
+Other templates: `race`, `arena_survival`, `parkour`, `village`, or `empty` for a
 world with no game in it. `--world-style terrain` (or `layered`, `forest`,
 `city`) puts it in a landscape instead of on flat ground.
 

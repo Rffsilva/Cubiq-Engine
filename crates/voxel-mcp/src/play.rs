@@ -231,6 +231,10 @@ pub struct BotState {
     /// The items the bot holds (name: count).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub items: BTreeMap<String, u32>,
+    /// The bot's quest log: every quest it started, active ones first,
+    /// with the step it is at and how far that step is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quests: Vec<voxel_net::proto::QuestView>,
     /// The game screen the bot is shown (game.ui), if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
@@ -909,6 +913,7 @@ impl PlaySession {
                     hud: b.client.hud.clone(),
                     dialogue: b.client.dialogue.clone(),
                     items: b.client.items.clone(),
+                    quests: b.client.quests.clone(),
                     screen: b.client.ui.screen.clone(),
                     screen_values: b.client.ui.values.clone(),
                     arrived: b.arrived,

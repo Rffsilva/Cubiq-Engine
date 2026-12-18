@@ -300,7 +300,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "The running game now: tick, every bot (server position, velocity, on ground, client prediction, HUD text) and every entity (players, spawns, triggers, props with their props).",
+        description = "The running game now: tick, every bot (server position, velocity, on ground, client prediction, HUD text, game screen and its values, the conversation it is in, and what a player sees on the inventory screen (I key): `items` it holds and `quests`, its quest log with each quest's step, text, have/need and done) and every entity (players, spawns, triggers, props with their props).",
         annotations(read_only_hint = true)
     )]
     async fn play_state(&self, ct: CancellationToken) -> Result<Json<PlayState>, ToolError> {

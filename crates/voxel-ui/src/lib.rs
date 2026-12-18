@@ -389,6 +389,18 @@ pub fn to_text(l: &Layout) -> Result<String, String> {
     toml::to_string(l).map_err(|e| e.to_string())
 }
 
+/// The name of the inventory and quest log screen.
+pub const INVENTORY: &str = "inventory";
+
+/// Screens built into the engine, as their TOML text. A project file
+/// `assets/ui/<name>.toml` replaces one.
+pub const BUILTIN: &[(&str, &str)] = &[(INVENTORY, include_str!("inventory.toml"))];
+
+/// A built-in screen by name.
+pub fn builtin(name: &str) -> Option<Layout> {
+    BUILTIN.iter().find(|b| b.0 == name).and_then(|b| parse(b.1).ok())
+}
+
 /// A starting HUD: health bar, score, a message line.
 pub fn example() -> Layout {
     let el = |id: &str, kind: Kind, anchor: Anchor, offset: [f64; 2], size: [f64; 2], text: &str| Element {
@@ -484,6 +496,16 @@ mod tests {
         assert_eq!(l.button_at(10.0, 10.0, 1920.0, 1080.0, &v), None);
         assert_eq!(l.add(Kind::Button), 1);
         assert_eq!(l.elements[1].id, "button2");
+    }
+
+    #[test]
+    fn built_in_screens_are_sound() {
+        for (name, text) in BUILTIN {
+            let l = parse(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(l.problems(), Vec::new(), "{name}");
+            assert_eq!(builtin(name), Some(l));
+        }
+        assert!(builtin("nope").is_none());
     }
 
     #[test]

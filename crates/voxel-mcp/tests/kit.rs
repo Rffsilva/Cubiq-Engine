@@ -80,7 +80,7 @@ async fn kit_and_templates_over_mcp() {
     let r = call(&c, "kit_get", json!({"name": "jetpack"})).await;
     assert_eq!(r.is_error, Some(true));
     let templates = ok(&c, "template_list", json!({})).await;
-    assert_eq!(templates["templates"].as_array().unwrap().len(), 4);
+    assert_eq!(templates["templates"].as_array().unwrap().len(), 5);
 
     let r = call(&c, "template_apply", json!({"template": "coin_hunt", "world": "lvl"})).await;
     assert_eq!(r.is_error, Some(true), "no project open yet");

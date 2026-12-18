@@ -84,9 +84,9 @@ fn prop(core: &ServerCore, key: &str) -> Value {
 fn every_template_runs_without_script_errors() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = project(dir.path());
-    // All four games in one project: each script only acts in its own world.
+    // All the games in one project: each script only acts in its own world.
     let names: Vec<String> = s.template_list().into_iter().map(|t| t.name).collect();
-    assert_eq!(names, ["coin_hunt", "race", "arena_survival", "parkour"]);
+    assert_eq!(names, ["coin_hunt", "race", "arena_survival", "parkour", "village"]);
     for name in &names {
         s.template_apply(name, &format!("{name}-world").replace('_', "-"), &Value::Null)
             .unwrap();
@@ -369,4 +369,78 @@ fn arena_survival_starts_again_for_whoever_joins_an_empty_arena() {
     run(&mut core, 3 * 30);
     assert_eq!(value(&core, "message"), json!("Wave 1 cleared! Next wave in 6 seconds."));
     assert_eq!(prop(&core, "score"), json!(10));
+}
+
+#[test]
+fn village_wolves_fall_to_the_smiths_sword_and_the_quest_pays() {
+    use voxel_net::proto::ClientMsg;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = project(dir.path());
+    s.template_apply("village", "home", &json!({"intro": false, "wolves": 2})).unwrap();
+    let mut core = serve(&s, dir.path(), "game");
+    run(&mut core, 10);
+    let data = |core: &ServerCore, key: &str| core.clients[&1].data.data.get(key).cloned().unwrap_or(Value::Null);
+    let smith = core.sim.entities.values().find(|e| e.name == "smith").unwrap().pos;
+    let talk = |core: &mut ServerCore, answers: usize| {
+        teleport(core, [smith[0] - 1.2, smith[1], smith[2] - 0.8]);
+        run(core, 2);
+        core.handle(
+            1,
+            ClientMsg::Act {
+                which: voxel_sim::ActionKind::Interact,
+                aim: [1.0, 0.0, 0.0],
+            },
+        );
+        run(core, 3);
+        for _ in 0..answers {
+            let node = core.clients[&1].talk.as_ref().expect("talking to the smith").view.node.clone();
+            core.handle(1, ClientMsg::DialogueChoose { node, index: 0 });
+            run(core, 3);
+        }
+        assert!(core.clients[&1].talk.is_none());
+        run(core, 10);
+    };
+    // "Do you have a weapon for me?", "Thank you.": the sword and the quest.
+    talk(&mut core, 2);
+    assert_eq!(data(&core, "quest_village_wolves"), "active");
+    assert_eq!(core.clients[&1].data.count("sword"), 1);
+    assert_eq!(value(&core, "weapon"), "sword");
+    assert_eq!(
+        value(&core, "quest"),
+        "Wolves on the road: Drive off the wolves east of the village (0/2)"
+    );
+
+    // Fight: stand next to the nearest wolf and swing until none is left.
+    let mut swings = 0;
+    loop {
+        let me = core.sim.entities[&player(&core)].pos;
+        let wolf = core
+            .sim
+            .entities
+            .values()
+            .filter(|e| e.kind == "wolf")
+            .map(|e| e.pos)
+            .min_by(|a, b| (a[0] - me[0]).hypot(a[2] - me[2]).total_cmp(&(b[0] - me[0]).hypot(b[2] - me[2])));
+        let Some(w) = wolf else { break };
+        assert!(swings < 80, "the wolves are still there after {swings} swings");
+        teleport(&mut core, [w[0] - 1.4, w[1] + 0.05, w[2]]);
+        core.handle(
+            1,
+            ClientMsg::Act {
+                which: voxel_sim::ActionKind::Primary,
+                aim: [1.0, 0.0, 0.0],
+            },
+        );
+        run(&mut core, 14);
+        swings += 1;
+    }
+    run(&mut core, 10);
+    assert_eq!(data(&core, "quest_village_wolves_step"), 2, "both wolves counted for the player");
+    assert_eq!(data(&core, "quest_village_wolves_report"), true);
+    // "The wolves are gone.", "Continue": talking to the smith ends the quest.
+    talk(&mut core, 2);
+    assert_eq!(data(&core, "quest_village_wolves"), "done");
+    assert_eq!(data(&core, "village_hero"), true);
+    assert_eq!(core.clients[&1].data.count("coin"), 20);
+    assert_eq!(value(&core, "score"), 30, "5 for each wolf and 20 for the quest");
 }

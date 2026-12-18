@@ -97,6 +97,8 @@ pub struct ClientCore {
     pub dialogue: Option<crate::proto::DialogueView>,
     /// The items this player holds (name: count).
     pub items: std::collections::BTreeMap<String, u32>,
+    /// The quests this player has started (active first).
+    pub quests: Vec<crate::proto::QuestView>,
     /// Sounds the server asked for, oldest first (the game takes them).
     pub sounds: Vec<crate::proto::SoundCue>,
     /// Effects the server asked for, oldest first (the game takes them).
@@ -158,6 +160,7 @@ impl ClientCore {
             ui: Default::default(),
             dialogue: None,
             items: Default::default(),
+            quests: Vec::new(),
             messages: Vec::new(),
             stats: ClientStats::default(),
             out: Vec::new(),
@@ -193,6 +196,24 @@ impl ClientCore {
             which,
             aim: [q(a.x), q(a.y), q(a.z)],
         });
+    }
+
+    /// The layout of the inventory and quest log screen (opened with I):
+    /// the project's `assets/ui/inventory.toml` when it has one, else the
+    /// built-in screen.
+    pub fn inventory_layout(&self) -> voxel_ui::Layout {
+        let name = crate::quests::INVENTORY_SCREEN;
+        self.session
+            .ui_get(name)
+            .ok()
+            .or_else(|| voxel_ui::builtin(name))
+            .unwrap_or_default()
+    }
+
+    /// The values the inventory screen shows now (see
+    /// [`crate::quests::inventory_values`]).
+    pub fn inventory_values(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
+        crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values)
     }
 
     /// Click a button of the game screen.
@@ -335,6 +356,9 @@ impl ClientCore {
         }
         if let Some(i) = &s.items {
             self.items = i.clone();
+        }
+        if let Some(q) = &s.quests {
+            self.quests = q.clone();
         }
         if self.sounds.len() < 256 {
             self.sounds.extend(s.sounds.iter().cloned());

@@ -1818,6 +1818,17 @@ impl EditorApp {
                 .clone()?;
             Some((l, core.ui.values.clone()))
         });
+        // The inventory and quest log: the project's screen "inventory",
+        // or the built-in one.
+        ui.inventory = if ui.inventory_open {
+            self.screen_cache
+                .entry(voxel_ui::INVENTORY.to_string())
+                .or_insert_with(|| Some(std::sync::Arc::new(core.inventory_layout())))
+                .clone()
+                .map(|l| (l, core.inventory_values()))
+        } else {
+            None
+        };
         let lost = game.client.lost();
         let mut show = None;
         if !game.shown && game.client.core.ready {

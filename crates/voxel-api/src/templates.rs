@@ -61,6 +61,12 @@ pub struct TemplateApplied {
     pub scripts: Vec<String>,
     pub screens: Vec<String>,
     pub cutscenes: Vec<String>,
+    /// Dialogues written (dialogue_get shows them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogues: Vec<String>,
+    /// Quests written (quest_get shows them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quests: Vec<String>,
     /// Prefabs added (ones the project already had are kept as they were).
     pub prefabs: Vec<String>,
     /// Voxel edits made (platforms, floors); one undo step.
@@ -74,7 +80,11 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("race", include_str!("templates/race.luau")),
     ("arena_survival", include_str!("templates/arena_survival.luau")),
     ("parkour", include_str!("templates/parkour.luau")),
+    ("village", include_str!("templates/village.luau")),
 ];
+
+#[path = "templates/village.rs"]
+mod village;
 
 fn opt(name: &str, description: &str, default: Value) -> TemplateOption {
     TemplateOption {
@@ -184,6 +194,17 @@ pub fn list() -> Vec<TemplateInfo> {
                     json!(2),
                 ),
                 opt("checkpoint_every", "A flag on every so many platforms (1 to 20).", json!(4)),
+            ],
+        ),
+        t(
+            "village",
+            "RPG village",
+            "A small role-playing game: a village with a well and three villagers to talk to (E). The elder asks for herbs from the meadow (a fetch quest), the smith hands out a sword and asks you to drive off the wolves east of the village, and a traveller gives hints. Quests pay coins and points; I shows items and quests; progress is saved per player.",
+            "A sandy path, three small houses and a well (voxels), spawn points, villagers (kind \"villager\", script kit/talker), herbs (kit/pickup, item \"herb\"), wolves (kind \"wolf\", script kit/npc), the rules entities \"village\" and \"village_health\", script village, dialogues village_elder, village_smith and village_traveller, quests village_herbs and village_wolves, screen village_hud, cutscene village_intro, prefabs village_house, village_hut, village_well and village_herb.",
+            &["talker", "quests", "pickup", "npc", "weapon", "health", "score"],
+            vec![
+                opt("herbs", "Herbs the elder asks for (1 to 10).", json!(3)),
+                opt("wolves", "Wolves east of the village (1 to 8).", json!(3)),
             ],
         ),
     ]
@@ -469,6 +490,13 @@ impl Build<'_> {
                     l.elements.push(e);
                     l.preview.insert("info".into(), json!("Wave 2 of 5"));
                 }
+                "quest" => {
+                    let mut e = el("quest", Kind::Text, Anchor::TopLeft, [40.0, 84.0], [900.0, 44.0], "{quest}", 28.0);
+                    e.show_if = "quest".into();
+                    e.color = "#FFE27A".into();
+                    l.elements.push(e);
+                    l.preview.insert("quest".into(), json!("Herbs for the healer: Pick 3 herbs (1/3)"));
+                }
                 "restart" => {
                     let mut e = el(
                         "kit_restart",
@@ -648,6 +676,7 @@ impl Session {
                 moving,
                 checkpoint_every,
             } => parkour(&mut b, &mut rng, center, platforms, moving, checkpoint_every, intro)?,
+            Plan::Village { herbs, wolves } => village::village(&mut b, &mut rng, center, herbs, wolves, intro)?,
         }
         if !b.ops.is_empty() {
             let ops = std::mem::take(&mut b.ops);
@@ -692,6 +721,10 @@ enum Plan {
         moving: usize,
         checkpoint_every: usize,
     },
+    Village {
+        herbs: usize,
+        wolves: usize,
+    },
 }
 
 impl Plan {
@@ -712,6 +745,10 @@ impl Plan {
                 waves: o.int("waves", 1, 50)?,
                 hearts: o.int("hearts", 0, 20)? as usize,
                 weapon: o.choice("weapon", &["blaster", "sword", "none"])?,
+            },
+            "village" => Plan::Village {
+                herbs: o.int("herbs", 1, 10)? as usize,
+                wolves: o.int("wolves", 1, 8)? as usize,
             },
             _ => Plan::Parkour {
                 platforms: o.int("platforms", 4, 80)? as usize,
@@ -1115,13 +1152,59 @@ mod tests {
             assert_eq!(again.code, ErrorCode::FailedPrecondition, "{again:?}");
             assert_eq!(s.entity_list().unwrap().len(), r.entities);
         }
-        assert_eq!(s.world_list().unwrap().len(), 4);
+        assert_eq!(s.world_list().unwrap().len(), 5);
         let parkour = s
             .template_apply("parkour", "second", &json!({"platforms": 20, "moving": 3}))
             .unwrap();
         assert!(parkour.prefabs.is_empty(), "prefabs are made once: {parkour:?}");
         assert_eq!(s.entity_list().unwrap().iter().filter(|e| e.kind == "platform").count(), 3);
         assert!(parkour.voxel_edits >= 20);
+    }
+
+    #[test]
+    fn the_village_stands_on_flat_ground_hills_and_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = session(dir.path());
+        for (world, opts) in [
+            ("flat", json!({"herbs": 4, "wolves": 2})),
+            ("hills", json!({"generator": "terrain", "center": [300, -200], "seed": 7})),
+            ("space", json!({"generator": "empty"})),
+        ] {
+            let r = s
+                .template_apply("village", world, &opts)
+                .unwrap_or_else(|e| panic!("{world}: {e:?}"));
+            assert_eq!(r.dialogues, ["village_elder", "village_smith", "village_traveller"]);
+            assert_eq!(r.quests, ["village_herbs", "village_wolves"]);
+            let list = s.entity_list().unwrap();
+            let count = |kind: &str| list.iter().filter(|e| e.kind == kind).count();
+            let (herbs, wolves) = if world == "flat" { (4, 2) } else { (3, 3) };
+            assert_eq!((count("villager"), count("herb"), count("wolf")), (3, herbs, wolves), "{world}");
+            // Everyone stands on the ground as it is after the houses and the path.
+            for e in list.iter().filter(|e| ["villager", "wolf", "spawn"].contains(&e.kind.as_str())) {
+                let g = s.ground_height(&[[e.pos[0], e.pos[2]]], &Cancel::new(None)).unwrap()[0]
+                    .height
+                    .unwrap_or_else(|| panic!("{world}: no ground under {} at {:?}", e.kind, e.pos));
+                assert!((e.pos[1] - g).abs() < 0.3, "{world}: {} at {:?}, ground {g}", e.kind, e.pos);
+            }
+            // The houses are real voxels: a wall, and air inside.
+            let c = if world == "hills" { [300.0, -200.0] } else { [0.0, 0.0] };
+            let house = [c[0] + 10.0, c[1] - 9.0];
+            let h = s.ground_height(&[house], &Cancel::new(None)).unwrap()[0].height.unwrap();
+            assert!(h > r.start[1] + 2.0, "{world}: the roof is the ground height over a house ({h})");
+            // The quests fit the options and pass their own check.
+            let q = s.quest_get("village_herbs").unwrap();
+            assert_eq!(q.steps[0].count as usize, herbs);
+            for name in &r.quests {
+                let q = s.quest_get(name).unwrap();
+                let check = s.quest_check(name, &q).unwrap();
+                assert!(check.ok && check.warnings.is_empty(), "{world} {name}: {check:?}");
+            }
+            for name in &r.dialogues {
+                assert_eq!(s.dialogue_get(name).unwrap().problems(), Vec::new(), "{name}");
+            }
+        }
+        let e = s.template_apply("village", "x", &json!({"wolves": 0})).unwrap_err();
+        assert_eq!(e.field.as_deref(), Some("options.wolves"));
     }
 
     #[test]

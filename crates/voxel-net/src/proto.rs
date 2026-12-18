@@ -225,6 +225,34 @@ pub struct State {
     /// The items this player holds (name: count), sent when they change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<std::collections::BTreeMap<String, u32>>,
+    /// The quests this player has started (their quest log), sent when
+    /// they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quests: Option<Vec<QuestView>>,
+}
+
+/// One quest in a player's quest log.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct QuestView {
+    /// assets/quests/<name>.toml
+    pub name: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Finished (its rewards were given).
+    #[serde(default)]
+    pub done: bool,
+    /// The step the player is at, counted from 1.
+    pub step: u32,
+    /// How many steps the quest has.
+    pub steps: u32,
+    /// What the current step asks ("Find 3 herbs"); empty when done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// How far the current step is...
+    pub have: u32,
+    /// ...out of this (1 for steps that do not count).
+    pub need: u32,
 }
 
 /// What a player in a conversation sees: who speaks, what they say, and

@@ -55,7 +55,7 @@ fn script_problems(session: &Session, root: &Path) -> Vec<String> {
 #[test]
 fn new_makes_a_valid_project_from_every_template() {
     let d = tempfile::tempdir().unwrap();
-    for template in ["coin_hunt", "race", "arena_survival", "parkour", "empty"] {
+    for template in ["coin_hunt", "race", "arena_survival", "parkour", "village", "empty"] {
         let dir = d.path().join(format!("game-{}", template.replace('_', "-")));
         let out = ok(&["new", s(&dir), "--template", template]);
         assert!(out.contains("voxel play"), "{out}");
@@ -77,6 +77,11 @@ fn new_makes_a_valid_project_from_every_template() {
             assert!(entities.iter().any(|e| e.kind == "spawn"), "{template} has no spawn point");
             assert!(entities.iter().any(|e| e.name == template), "{template} has no settings entity");
             assert!(scripts.iter().any(|x| x.name == template), "{template} has no game script");
+        }
+        if template == "village" {
+            assert!(out.contains("Quests: village_herbs, village_wolves"), "{out}");
+            assert_eq!(session.quest_list().unwrap().len(), 2);
+            assert_eq!(session.dialogue_list().unwrap().len(), 3);
         }
         assert_eq!(script_problems(&session, &dir), Vec::<String>::new(), "{template}");
     }

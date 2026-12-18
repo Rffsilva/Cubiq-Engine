@@ -361,6 +361,7 @@ impl VoxelServer {
                 + Self::cutscene_router()
                 + Self::screen_router()
                 + Self::dialogue_router()
+                + Self::quest_router()
                 + Self::pin_router()
                 + Self::job_router()
                 + Self::kit_router()

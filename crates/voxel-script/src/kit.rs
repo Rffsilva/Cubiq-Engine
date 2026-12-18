@@ -28,6 +28,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("enemy", include_str!("kit/enemy.luau")),
     ("weapon", include_str!("kit/weapon.luau")),
     ("npc", include_str!("kit/npc.luau")),
+    ("talker", include_str!("kit/talker.luau")),
+    ("quests", include_str!("kit/quests.luau")),
     ("race", include_str!("kit/race.luau")),
     ("round", include_str!("kit/round.luau")),
 ];

@@ -75,6 +75,11 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "take",
     "count",
     "items",
+    "quest_info",
+    "quest_list",
+    "quest_start",
+    "quest_progress",
+    "quest_state",
     "hit_scan",
     "hit_sphere",
     "damage",
@@ -100,7 +105,14 @@ pub const EVENTS: &[&str] = &[
     "projectile_hit",
     "enter_water",
     "leave_water",
+    "quest_start",
+    "quest_step",
+    "quest_done",
 ];
+
+/// Events of [`EVENTS`] that `kit/quests` reports: `game.on` hands them to
+/// the kit's own events.
+pub const QUEST_EVENTS: &[&str] = &["quest_start", "quest_step", "quest_done"];
 
 /// Methods a behaviour table may have.
 pub const METHODS: &[&str] = &[

@@ -19,6 +19,7 @@ pub fn allowed_path(p: &str) -> bool {
             "assets/cutscenes/",
             "assets/ui/",
             "assets/dialogue/",
+            "assets/quests/",
         ]
         .iter()
         .any(|d| p.starts_with(d));

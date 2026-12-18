@@ -5,8 +5,10 @@
 --
 -- Props:
 --   value (number, default 1): points for the player (kit/score). 0 = none.
---   item (text, default ""): also give the player this item: the player's
---     prop of that name counts up ("key_red" opens a kit/door with key = "key_red").
+--   item (text, default ""): also give the player this item: it goes into
+--     their saved inventory (game.give; the inventory screen shows it and
+--     quests count it) and the player's prop of that name counts up
+--     ("key_red" opens a kit/door with key = "key_red").
 --   heal (number, default 0): health given back (kit/health).
 --   radius (number, default 1.2): how close a player must come, metres
 --     (triggers use their box instead).
@@ -36,7 +38,7 @@ function pickup.count()
     return count
 end
 
-function pickup.has(player, item)
+local function prop_count(player, item)
     local n = game.prop(player, item)
     if type(n) == "number" then
         return n
@@ -44,8 +46,22 @@ function pickup.has(player, item)
     return if n then 1 else 0
 end
 
+function pickup.has(player, item)
+    -- Items are also in the player's saved inventory (game.give), which
+    -- still has them after the player comes back.
+    local saved = 0
+    if kit.is_player(player) then
+        local ok, n = pcall(game.count, player, item)
+        saved = if ok and type(n) == "number" then n else 0
+    end
+    return math.max(prop_count(player, item), saved)
+end
+
 function pickup.give(player, item, n)
-    game.set_prop(player, item, pickup.has(player, item) + (n or 1))
+    game.set_prop(player, item, prop_count(player, item) + (n or 1))
+    if kit.is_player(player) then
+        pcall(game.give, player, item, n or 1)
+    end
 end
 
 function pickup.init(self)
