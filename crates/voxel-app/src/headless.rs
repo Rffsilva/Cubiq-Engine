@@ -95,14 +95,7 @@ fn advance_camera(eng: &mut Engine, fwd: f32, side: f32, dyaw: f32) {
 /// compared with the CPU tracer, with reuse on and again off at the same pose.
 /// Reuse may legitimately miss sub-pixel features, so the moving checks
 /// accept 99% agreement where the static ones need 99.5%.
-fn moving_check(
-    eng: &mut Engine,
-    mirror: &mut CpuSink,
-    view: &wgpu::TextureView,
-    size: (u32, u32),
-    exact: Toggles,
-    label: &str,
-) -> bool {
+fn moving_check(eng: &mut Engine, mirror: &mut CpuSink, view: &wgpu::TextureView, size: (u32, u32), exact: Toggles, label: &str) -> bool {
     const MOVING_MIN: f64 = 0.99;
     const STATIC_MIN: f64 = 0.995;
     let mut ok = true;
@@ -913,7 +906,15 @@ pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32), ri
 /// CPU mirror of shadow.wgsl for one frame: one sun ray per 2x2 pixel block
 /// (from its top-left pixel), without the per-frame jitter. Prints steps per
 /// ray, by level and skip size, and the SIMD view (8x4 rays per group).
-fn shadow_stats(world: &World, prim: &[(f32, u32, u32)], basis: (Vec3, Vec3, Vec3), size: (u32, u32), sun: Vec3, pixel_angle: f32, max_steps: u32) {
+fn shadow_stats(
+    world: &World,
+    prim: &[(f32, u32, u32)],
+    basis: (Vec3, Vec3, Vec3),
+    size: (u32, u32),
+    sun: Vec3,
+    pixel_angle: f32,
+    max_steps: u32,
+) {
     use voxel_trace_cpu::trace::{STEP_SIZES, STEP_STATS, face_normal};
     STEP_STATS.with(|s| *s.borrow_mut() = [[0; 9]; 8]);
     let half = (size.0.div_ceil(2), size.1.div_ceil(2));
@@ -962,7 +963,11 @@ fn shadow_stats(world: &World, prim: &[(f32, u32, u32)], basis: (Vec3, Vec3, Vec
             let mut lanes = Vec::with_capacity(64);
             for y in gy..gy + 8 {
                 for x in gx..gx + 8 {
-                    let v = if x < half.0 && y < half.1 { steps[(y * half.0 + x) as usize] } else { 0 };
+                    let v = if x < half.0 && y < half.1 {
+                        steps[(y * half.0 + x) as usize]
+                    } else {
+                        0
+                    };
                     lanes.push(v);
                 }
             }
