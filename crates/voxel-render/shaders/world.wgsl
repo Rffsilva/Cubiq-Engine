@@ -93,6 +93,10 @@ const OPT_TEMPORAL_TAP_FILTER: bool = true;
 // of internal taps (upscaling): 4 instead of 9 loads per output pixel.
 // The dispatch size follows this value (passes.rs).
 const OPT_TEMPORAL_QUAD: bool = true;
+// Temporal history as one u32 per pixel (8-bit shared-exponent colour and
+// an age code, common.wgsl) instead of rgba16float: halves the history
+// read, write and present read. Host code follows (shaders.rs, passes.rs).
+const OPT_TEMPORAL_PACKED_HISTORY: bool = true;
 // Depth reuse (primary.wgsl): only where a level 0 voxel covers at least
 // this many pixels in both frames, so that no voxel fits between the
 // previous frame's pixel rays. 1.5 is the proven bound (sqrt(2) plus slack);

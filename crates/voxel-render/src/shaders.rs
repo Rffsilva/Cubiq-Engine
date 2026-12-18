@@ -13,6 +13,47 @@ pub const SHADOW: &str = include_str!("../shaders/shadow.wgsl");
 pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
+const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
+const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
+
+/// OPT_TEMPORAL_PACKED_HISTORY: the temporal history is one u32 per pixel
+/// (shared-exponent colour and an age code) instead of rgba16float.
+pub fn packed_history() -> bool {
+    world_const_bool("OPT_TEMPORAL_PACKED_HISTORY")
+}
+
+/// Replace the text from `start` through `end` (marker comments) with `with`.
+fn swap_block(src: &str, start: &str, end: &str, with: &str) -> String {
+    let a = src.find(start).expect("block start");
+    let b = src[a..].find(end).expect("block end") + a + end.len();
+    format!("{}{}{}", &src[..a], with, &src[b..])
+}
+
+/// temporal.wgsl with the history IO matching the history format.
+pub fn temporal() -> String {
+    temporal_variant(packed_history())
+}
+
+fn temporal_variant(packed: bool) -> String {
+    if packed {
+        swap_block(TEMPORAL, "// HISTORY IO {", "// HISTORY IO }", TEMPORAL_PACKED_IO)
+    } else {
+        TEMPORAL.to_string()
+    }
+}
+
+/// present.wgsl with the source matching the history format.
+pub fn present() -> String {
+    present_variant(packed_history())
+}
+
+fn present_variant(packed: bool) -> String {
+    if packed {
+        swap_block(PRESENT, "// SOURCE IO {", "// SOURCE IO }", PRESENT_PACKED_IO)
+    } else {
+        PRESENT.to_string()
+    }
+}
 
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
@@ -20,17 +61,15 @@ pub fn all() -> Vec<(&'static str, String)> {
     let mut v = vec![
         ("volume_init", with_common(VOLUME_INIT)),
         ("calibrate", with_common(CALIBRATE)),
-        ("present", with_common(PRESENT)),
+        // Both history formats, whichever OPT_TEMPORAL_PACKED_HISTORY picks.
+        ("present", with_common(&present_variant(false))),
+        ("present packed", with_common(&present_variant(true))),
     ];
-    for (name, body) in [
-        ("beam", BEAM),
-        ("primary", PRIMARY),
-        ("shadow", SHADOW),
-        ("shade", SHADE),
-        ("temporal", TEMPORAL),
-    ] {
+    for (name, body) in [("beam", BEAM), ("primary", PRIMARY), ("shadow", SHADOW), ("shade", SHADE)] {
         v.push((name, with_world(body)));
     }
+    v.push(("temporal", with_world(&temporal_variant(false))));
+    v.push(("temporal packed", with_world(&temporal_variant(true))));
     v
 }
 
@@ -109,5 +148,17 @@ mod tests {
         assert!(super::world_const_bool("OPT_PAIR_SKIP"));
         assert!(!super::world_const_bool("OPT_WORD_CACHE"));
         assert!(!super::world_const_bool("NO_SUCH_CONST"));
+    }
+
+    #[test]
+    fn packed_history_io_blocks_swap() {
+        use super::*;
+        for (src, start, end, with) in [
+            (TEMPORAL, "// HISTORY IO {", "// HISTORY IO }", TEMPORAL_PACKED_IO),
+            (PRESENT, "// SOURCE IO {", "// SOURCE IO }", PRESENT_PACKED_IO),
+        ] {
+            let s = swap_block(src, start, end, with);
+            assert!(s.contains(with) && !s.contains(start) && !s.contains(end));
+        }
     }
 }

@@ -5,16 +5,36 @@
 // Cost is texture traffic at output resolution. Per output pixel (2x
 // upscale, OPT_ defaults): 4 internal texel loads (a thread resolves a 2x2
 // output quad from one 4x4 internal block: colour with the distance packed
-// in alpha by shade.wgsl), one bilinear history sample, one previous-depth
+// in alpha by shade.wgsl), one bilinear history fetch, one previous-depth
 // load and one store. The current colour is filtered from the loaded taps
 // instead of a second sample.
+//
+// DRAM bytes per output pixel (internal texels count 1/4 at 2x):
+//   before: colour 8/4 + depth 4/4 + prev depth 4/4 + history 8 + store 8
+//           = 20, then present reads 8 (and writes the 4-byte surface).
+//   now:    colour 8/4 + prev depth 4/4 + history 4 + store 4 = 11, and
+//           present reads 4 (OPT_TEMPORAL_PACKED_HISTORY).
 
 @group(1) @binding(0) var colour_in: texture_2d<f32>;
 @group(1) @binding(1) var depth_in: texture_2d<f32>;
 @group(1) @binding(2) var prev_depth_in: texture_2d<f32>;
-@group(1) @binding(3) var history_in: texture_2d<f32>;
 @group(1) @binding(4) var lin: sampler;
+
+// HISTORY IO {
+// Replaced by temporal_packed_io.wgsl when OPT_TEMPORAL_PACKED_HISTORY is
+// on (shaders.rs): the binding types differ, which a const cannot switch.
+@group(1) @binding(3) var history_in: texture_2d<f32>;
 @group(1) @binding(5) var history_out: texture_storage_2d<rgba16float, write>;
+
+// Last frame's colour (rgb) and age (a), bilinear at uv.
+fn history_sample(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(history_in, lin, uv, 0.0);
+}
+
+fn history_store(p: vec2<u32>, v: vec4<f32>) {
+    textureStore(history_out, vec2<i32>(p), v);
+}
+// HISTORY IO }
 
 const MAX_AGE: f32 = 24.0;
 // Distances at or above this in colour.a are sky (half float range).
@@ -58,7 +78,7 @@ fn resolve(p: vec2<u32>, cur: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>, t: f32) -
             let expect = length(rel);
             let ok = t >= 1.0e8 || abs(pt - expect) <= 0.04 * expect + 0.25;
             if (ok) {
-                let h = textureSampleLevel(history_in, lin, pr.xy, 0.0);
+                let h = history_sample(pr.xy);
                 let age = min(h.a + 1.0, MAX_AGE);
                 let clamped = clamp(h.rgb, lo, hi);
                 let w = 1.0 / age;
@@ -108,7 +128,7 @@ fn resolve_pixel(p: vec2<u32>) {
     if (!OPT_TEMPORAL_TAP_FILTER) {
         cur = sample_cur(sp);
     }
-    textureStore(history_out, vec2<i32>(p), resolve(p, cur, lo, hi, t));
+    history_store(p, resolve(p, cur, lo, hi, t));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -205,6 +225,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (!OPT_TEMPORAL_TAP_FILTER) {
             c = sample_cur(sp[k]);
         }
-        textureStore(history_out, vec2<i32>(p), resolve(p, c, lo[k].rgb, hi[k], lo[k].w));
+        history_store(p, resolve(p, c, lo[k].rgb, hi[k], lo[k].w));
     }
 }

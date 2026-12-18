@@ -17,8 +17,15 @@ struct PresentParams {
 }
 
 @group(0) @binding(0) var<uniform> params: PresentParams;
+// SOURCE IO {
+// Replaced by present_packed_io.wgsl when OPT_TEMPORAL_PACKED_HISTORY is on.
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var src_sampler: sampler;
+
+fn src_colour(uv: vec2<f32>, px: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
+}
+// SOURCE IO }
 @group(0) @binding(3) var<storage, read> font: array<u32>;
 @group(0) @binding(4) var<storage, read> hud_text: array<u32>;
 
@@ -65,7 +72,7 @@ fn hud_sample(px: vec2<f32>) -> vec2<f32> {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    var c = textureSampleLevel(src, src_sampler, in.uv * params.uv_scale, 0.0).rgb;
+    var c = src_colour(in.uv * params.uv_scale, in.pos.xy);
     // Filmic tonemap (Narkowicz ACES fit) from linear HDR; the sRGB
     // surface applies the transfer curve.
     c = c * params.exposure;
