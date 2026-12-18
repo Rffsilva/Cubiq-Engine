@@ -1,0 +1,191 @@
+//! Sound while playing: what the server asks for (digs, pieces breaking,
+//! script sounds), footsteps of every figure on the material under its
+//! feet, your own steps, jumps and landings. Walls between you and a
+//! sound muffle it; caves and halls echo. Output is on macOS only.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::DVec3;
+use voxel_api::query::Sampler;
+use voxel_audio::{Play as Sound, Surface, acoustics};
+
+use super::play::Play;
+
+/// Metres walked per footstep at walking and running speed.
+const STRIDE_WALK: f64 = 0.8;
+const STRIDE_RUN: f64 = 1.3;
+
+pub struct GameSound {
+    out: Option<voxel_audio::Output>,
+    tried: bool,
+    bank: HashMap<(String, Surface, u32), Arc<[f32]>>,
+    project: HashMap<String, Option<Arc<[f32]>>>,
+    variant: u32,
+    probe_at: f64,
+    occlusion_at: f64,
+    walked: f64,
+    was_on_ground: bool,
+    last_vy: f64,
+    pub volume: f32,
+    pub muted: bool,
+    /// Sounds started (for the stats line).
+    pub played: u64,
+}
+
+impl Default for GameSound {
+    fn default() -> Self {
+        Self {
+            out: None,
+            tried: false,
+            bank: HashMap::new(),
+            project: HashMap::new(),
+            variant: 0,
+            probe_at: 0.0,
+            occlusion_at: 0.0,
+            walked: 0.0,
+            was_on_ground: true,
+            last_vy: 0.0,
+            volume: 0.8,
+            muted: false,
+            played: 0,
+        }
+    }
+}
+
+fn solid_at(sampler: &mut Sampler, p: DVec3) -> u16 {
+    let vs = sampler.voxel_size();
+    sampler.voxel((p / vs).floor().as_ivec3())
+}
+
+impl GameSound {
+    /// Open the speakers the first time; a line for the log if that fails.
+    pub fn start(&mut self) -> Option<String> {
+        if self.tried {
+            return None;
+        }
+        self.tried = true;
+        match voxel_audio::Output::start() {
+            Ok(o) => {
+                self.out = Some(o);
+                Some("sound on".into())
+            }
+            Err(e) => Some(format!("no sound: {e}")),
+        }
+    }
+
+    fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<Arc<[f32]>> {
+        if voxel_audio::synth::is_builtin(name) {
+            self.variant = self.variant.wrapping_add(1);
+            let key = (name.to_string(), surface, self.variant % 4);
+            if let Some(s) = self.bank.get(&key) {
+                return Some(s.clone());
+            }
+            let s: Arc<[f32]> = voxel_audio::synth(name, surface, key.2)?.into();
+            self.bank.insert(key, s.clone());
+            return Some(s);
+        }
+        self.project
+            .entry(name.to_string())
+            .or_insert_with(|| game.client.core.session.sound_samples(name).ok())
+            .clone()
+    }
+
+    /// One frame: start the sounds that happened, move the ears.
+    pub fn update(&mut self, dt: f64, now: f64, game: &mut Play, sampler: &mut Sampler, ear: DVec3, forward: DVec3) {
+        let cues = std::mem::take(&mut game.client.core.sounds);
+        let steps = std::mem::take(&mut game.clip_events);
+        let Some(out) = &self.out else {
+            return;
+        };
+        let mixer = out.mixer.clone();
+        let mut plays: Vec<Sound> = Vec::new();
+        let surface_under = |sampler: &mut Sampler, game: &Play, feet: DVec3| -> Option<Surface> {
+            let m = solid_at(sampler, feet - DVec3::Y * 0.1);
+            (m != 0).then(|| Surface::of_material(&game.client.core.session.materials().label(m)))
+        };
+        for c in cues {
+            let surface = c.material.as_deref().map(Surface::of_material).unwrap_or_default();
+            if let Some(s) = self.samples(game, &c.name, surface) {
+                plays.push(Sound {
+                    samples: s,
+                    pos: c.pos.map(DVec3::from_array),
+                    volume: c.volume,
+                    pitch: 1.0,
+                });
+            }
+        }
+        for (feet, ev) in steps {
+            if ev != "step" {
+                continue;
+            }
+            if let Some(surface) = surface_under(sampler, game, feet)
+                && let Some(s) = self.samples(game, "step", surface)
+            {
+                plays.push(voxel_audio::at(s, feet, 0.6));
+            }
+        }
+        // Your own character.
+        let c = game.client.core.predicted;
+        let feet = DVec3::from_array(c.pos);
+        let v = DVec3::from_array(c.vel);
+        let speed = DVec3::new(v.x, 0.0, v.z).length();
+        let mut own = Vec::new();
+        if c.on_ground {
+            self.walked += speed * dt;
+            let stride = if speed > 5.5 { STRIDE_RUN } else { STRIDE_WALK };
+            if speed < 0.3 {
+                self.walked = stride * 0.6;
+            } else if self.walked >= stride {
+                self.walked = 0.0;
+                own.push(("step", 0.5));
+            }
+            if !self.was_on_ground && self.last_vy < -4.0 {
+                own.push(("land", ((-self.last_vy as f32 - 3.0) / 10.0).clamp(0.3, 1.0)));
+            }
+        } else if self.was_on_ground && v.y > 2.0 {
+            own.push(("jump", 0.6));
+        }
+        self.was_on_ground = c.on_ground;
+        self.last_vy = v.y;
+        for (name, vol) in own {
+            let surface = surface_under(sampler, game, feet).unwrap_or_default();
+            if let Some(s) = self.samples(game, name, surface) {
+                plays.push(voxel_audio::at(s, feet + DVec3::Y * 0.05, vol));
+            }
+        }
+        let env = (now >= self.probe_at).then(|| {
+            self.probe_at = now + 0.25;
+            acoustics::probe(&mut |p| solid_at(sampler, p) != 0, ear)
+        });
+        let Ok(mut m) = mixer.lock() else { return };
+        m.volume = if self.muted { 0.0 } else { self.volume };
+        m.listener = voxel_audio::Listener::looking(ear, forward);
+        if let Some(env) = env {
+            m.set_env(env);
+        }
+        for p in plays {
+            if m.play(p).is_some() {
+                self.played += 1;
+            }
+        }
+        if now >= self.occlusion_at {
+            self.occlusion_at = now + 0.1;
+            for (id, pos) in m.positions() {
+                let occ = acoustics::occlusion(&mut |p| solid_at(sampler, p) != 0, ear, pos);
+                m.set_occlusion(id, occ);
+            }
+        }
+    }
+
+    /// Plain words about the sound, for the stats line.
+    pub fn describe(&self) -> String {
+        match &self.out {
+            None => "sound off (no output on this machine)".into(),
+            Some(o) => match o.mixer.lock() {
+                Ok(m) => format!("sound: {} playing, {}", m.playing(), m.env().describe()),
+                Err(_) => "sound".into(),
+            },
+        }
+    }
+}

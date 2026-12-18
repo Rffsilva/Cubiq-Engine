@@ -1,0 +1,127 @@
+//! Entities as the moving voxel objects a renderer draws over the world:
+//! props and debris as their models, rigged characters as their parts
+//! posed by a clip. The editor's viewport and the headless renderer draw
+//! the same objects from the same rules, so an agent's picture matches
+//! what a player sees.
+//!
+//! Poses here have no history: a figure's pose depends only on its clip
+//! and the game time, so the same game state always gives the same
+//! picture.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::{DQuat, DVec3};
+use voxel_anim::{Motion, Rig, pick_clip};
+use voxel_gen::VoxelModel;
+
+use crate::render::SceneObject;
+use crate::session::Session;
+
+/// Something to draw, as a game or a level knows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Figure<'a> {
+    /// Feet (bottom centre) of an upright thing; the box centre when `rot`
+    /// is given.
+    pub pos: DVec3,
+    /// Facing, degrees (0 = +x, 90 = +z).
+    pub yaw: f64,
+    /// Full orientation (x, y, z, w) of a tumbling thing (debris).
+    pub rot: Option<[f64; 4]>,
+    /// Prefab (or `#<hash>` model) drawn when there is no rig.
+    pub model: Option<&'a str>,
+    /// Rig drawn from its parts.
+    pub rig: Option<&'a str>,
+    /// A clip a script started: name and start time, seconds of game time.
+    pub clip: Option<(&'a str, f64)>,
+    /// How it moves, to pick idle, walk, run, jump or fall when no script
+    /// chose a clip.
+    pub motion: Motion,
+}
+
+/// Standing still on the ground.
+pub const STILL: Motion = Motion {
+    speed: 0.0,
+    on_ground: true,
+    rise: 0.0,
+};
+
+type Loaded = Option<(String, Arc<VoxelModel>, f64)>;
+
+impl Session {
+    /// The objects that draw `figures` at game time `t` (seconds). Things
+    /// whose model or rig cannot be loaded are left out (the level checks
+    /// report them).
+    pub fn scene_objects(&self, figures: &[Figure<'_>], t: f64) -> Vec<SceneObject> {
+        let mut rigs: HashMap<&str, Option<Rig>> = HashMap::new();
+        let mut models: HashMap<String, Loaded> = HashMap::new();
+        let mut model = |name: &str| -> Loaded {
+            models
+                .entry(name.to_string())
+                .or_insert_with(|| self.prefab_object(name).ok())
+                .clone()
+        };
+        let mut out = Vec::new();
+        for f in figures {
+            if let Some(r) = f.rig {
+                let Some(rig) = rigs.entry(r).or_insert_with(|| self.rig_get(r).ok()) else {
+                    continue;
+                };
+                let clip = f.clip.or_else(|| pick_clip(rig, f.motion).map(|c| (c, 0.0)));
+                let local = rig.pose_at(clip, t);
+                for (i, position, rotation) in rig.place(&local, f.pos, f.yaw) {
+                    if let Some((key, m, vs)) = model(&rig.parts[i].model) {
+                        out.push(SceneObject {
+                            key,
+                            model: m,
+                            position,
+                            rotation,
+                            voxel_size: vs,
+                        });
+                    }
+                }
+            } else if let Some(name) = f.model
+                && let Some((key, m, vs)) = model(name)
+            {
+                let (position, rotation) = match f.rot {
+                    Some(q) => (f.pos, DQuat::from_array(q).normalize()),
+                    None => (
+                        f.pos + DVec3::Y * (m.size().y as f64 * vs * 0.5),
+                        // Positive angles turn +x towards +z.
+                        DQuat::from_rotation_y(-f.yaw.to_radians()),
+                    ),
+                };
+                out.push(SceneObject {
+                    key,
+                    model: m,
+                    position,
+                    rotation,
+                    voxel_size: vs,
+                });
+            }
+        }
+        out
+    }
+
+    /// The open world's level entities as objects: props as their models,
+    /// rigged entities standing in their idle clip at its start.
+    pub fn level_objects(&self) -> Vec<SceneObject> {
+        let Ok(list) = self.entity_list() else {
+            return Vec::new();
+        };
+        let figs: Vec<Figure<'_>> = list
+            .iter()
+            .filter(|e| e.rig.is_some() || e.model.is_some())
+            .map(|e| Figure {
+                pos: DVec3::from_array(e.pos),
+                yaw: e.yaw,
+                rot: None,
+                model: e.model.as_deref(),
+                rig: e.rig.as_deref(),
+                clip: None,
+                motion: STILL,
+            })
+            .collect();
+        self.scene_objects(&figs, 0.0)
+    }
+}

@@ -7,6 +7,19 @@ members = [
     "crates/voxel-trace-cpu",
     "crates/voxel-render",
     "crates/voxel-app",
+    "crates/voxel-project",
+    "crates/voxel-api",
+    "crates/voxel-mcp",
+    "crates/voxel-egui",
+    "crates/voxel-mesh",
+    "crates/voxel-sim",
+    "crates/voxel-net",
+    "crates/voxel-script",
+    "crates/voxel-anim",
+    "crates/voxel-audio",
+    "crates/voxel-fx",
+    "crates/voxel-cutscene",
+    "crates/voxel-ui",
 ]
 
 [workspace.package]
@@ -30,12 +43,37 @@ log = "0.4"
 env_logger = "0.11"
 png = "0.18"
 crossbeam-channel = "0.5"
+toml = "1.2"
+schemars = "1.2"
+hound = "3.5"
+cpal = "0.18"
+rmcp = { version = "3.15", features = ["server", "macros", "transport-io", "schemars"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
+base64 = "0.23"
+blake3 = "1.8"
+tempfile = "3.27"
+proptest = "1.12"
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts", "bytemuck"] }
+egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
 
 voxel-core = { path = "crates/voxel-core" }
 voxel-gen = { path = "crates/voxel-gen" }
 voxel-stream = { path = "crates/voxel-stream" }
 voxel-trace-cpu = { path = "crates/voxel-trace-cpu" }
 voxel-render = { path = "crates/voxel-render" }
+voxel-project = { path = "crates/voxel-project" }
+voxel-api = { path = "crates/voxel-api" }
+voxel-mcp = { path = "crates/voxel-mcp" }
+voxel-egui = { path = "crates/voxel-egui" }
+voxel-mesh = { path = "crates/voxel-mesh" }
+voxel-sim = { path = "crates/voxel-sim" }
+voxel-net = { path = "crates/voxel-net" }
+voxel-script = { path = "crates/voxel-script" }
+voxel-anim = { path = "crates/voxel-anim" }
+voxel-audio = { path = "crates/voxel-audio" }
+voxel-fx = { path = "crates/voxel-fx" }
+voxel-cutscene = { path = "crates/voxel-cutscene" }
+voxel-ui = { path = "crates/voxel-ui" }
 
 [profile.release]
 debug = 1

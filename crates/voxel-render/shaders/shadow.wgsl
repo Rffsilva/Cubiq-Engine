@@ -8,7 +8,8 @@
 @group(1) @binding(0) var depth_in: texture_2d<f32>;
 @group(1) @binding(1) var id_in: texture_2d<u32>;
 @group(1) @binding(2) var shadow_out: texture_storage_2d<rg32float, write>;
-// Binding 3 is the steps image (bound, not read here).
+// Steps; the high half holds a moving object's index + 1.
+@group(1) @binding(3) var steps_in: texture_2d<u32>;
 // Last frame's shadow image (the other one of the ping-pong pair).
 @group(1) @binding(4) var shadow_prev: texture_2d<f32>;
 
@@ -58,11 +59,29 @@ fn view_dir(gid: vec2<u32>) -> vec3<f32> {
     return camera_dir(vec2<f32>(gid) + 0.5 + frame.jitter, size);
 }
 
+// Moving object at pixel `gid`: its index + 1, or 0 for the world.
+fn object_at(gid: vec2<u32>) -> u32 {
+    return textureLoad(steps_in, vec2<i32>(gid), 0).x >> 16u;
+}
+
+// Surface normal at pixel `gid`, a moving object's own if there is one.
+fn surface_normal(gid: vec2<u32>, face: u32) -> vec3<f32> {
+    let obj = object_at(gid);
+    if (obj > 0u) {
+        return obj_normal(obj - 1u, face);
+    }
+    return face_normal(face);
+}
+
 // Trace the sun ray from pixel `gid` (surface at distance t, id): 1 = lit.
 fn sun_ray(gid: vec2<u32>, t: f32, id: u32) -> f32 {
-    let n = face_normal(id_face(id));
+    let obj = object_at(gid);
+    let n = surface_normal(gid, id_face(id));
     let level = id_level(id);
-    let vs = frame.levels[level].voxel_size;
+    var vs = frame.levels[level].voxel_size;
+    if (obj > 0u) {
+        vs = obj_voxel_size(obj - 1u);
+    }
     let o = view_dir(gid) * t + n * (0.5 * vs);
     // Soft-ish sun: jitter the direction a little each frame; the temporal
     // pass averages it.
@@ -81,7 +100,10 @@ fn sun_ray(gid: vec2<u32>, t: f32, id: u32) -> f32 {
     p.beam = false;
     p.bias = 1.5;
     let h = trace(o, sd, 0.0, 4000.0, level, p);
-    return select(1.0, 0.0, h.hit);
+    if (h.hit || trace_objects(o, sd, 4000.0, true).hit) {
+        return 0.0;
+    }
+    return 1.0;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -100,7 +122,7 @@ fn main(@builtin(global_invocation_id) hid: vec3<u32>, @builtin(local_invocation
         var age = 0.0;
         let face = id_face(id);
         if (face < 6u && (frame.flags & FLAG_SHADOWS) != 0u) {
-            if (dot(face_normal(face), frame.sun) <= 0.0) {
+            if (dot(surface_normal(pk.gid, face), frame.sun) <= 0.0) {
                 lit = 0.0;
             } else {
                 need = true;

@@ -8,8 +8,8 @@ use voxel_core::format::cell512;
 use voxel_core::materials::id;
 use voxel_core::{ChunkCoord, LevelIndex};
 
-use crate::noise::{Cell2, GRAD_BOUND, noise2, noise2_cached, noise3};
-use crate::{Field, Region, VoxelBox};
+use crate::noise::{Cell2, GRAD_BOUND, Noise2Row, noise2, noise2_cached, noise3};
+use crate::{BoundsCache, Field, Region, VoxelBox};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerrainStyle {
@@ -49,6 +49,8 @@ pub struct Terrain {
     lipschitz: f32,
     overhang_amp: f32,
     base: f32,
+    /// Height bounds asked for without a chunk context (world queries).
+    bounds: BoundsCache,
 }
 
 /// Per-chunk context: height and slope over the chunk footprint at the
@@ -138,6 +140,7 @@ impl Terrain {
             lipschitz,
             overhang_amp,
             base,
+            bounds: BoundsCache::default(),
         }
     }
 
@@ -158,6 +161,29 @@ impl Terrain {
             h += t.contribution(noise2(x / t.wavelength, z / t.wavelength, t.seed));
         }
         h
+    }
+
+    /// [`Self::height`] at every `xs` for one `z`, a term at a time: the
+    /// same sums in the same order, with the noise worked out a row at a
+    /// time (see [`Noise2Row`]).
+    fn height_row(&self, xs: &[f32], z: f32, level: LevelIndex, out: &mut [f32]) {
+        let cut = Self::min_wavelength(level);
+        out.fill(self.base);
+        for t in &self.terms {
+            if t.wavelength < cut {
+                break;
+            }
+            let mut row = Noise2Row::new(z / t.wavelength, t.seed);
+            for (h, x) in out.iter_mut().zip(xs) {
+                let n = row.at(x / t.wavelength);
+                if t.ridged {
+                    let r = 1.0 - n.abs() * 1.4;
+                    *h += t.amp * (r.max(0.0).powi(2) - 0.35);
+                } else {
+                    *h += t.amp * n;
+                }
+            }
+        }
     }
 
     /// Overhang weight for a column: only steep ground, only fine levels.
@@ -187,9 +213,14 @@ impl Terrain {
         let n = 16;
         let s = size / n as f32;
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        let mut xs = [0f32; 17];
+        for (i, x) in xs.iter_mut().enumerate() {
+            *x = x0 + i as f32 * s;
+        }
+        let mut row = [0f32; 17];
         for j in 0..=n {
-            for i in 0..=n {
-                let h = self.height(x0 + i as f32 * s, z0 + j as f32 * s, level);
+            self.height_row(&xs, z0 + j as f32 * s, level, &mut row);
+            for &h in &row {
                 lo = lo.min(h);
                 hi = hi.max(h);
             }
@@ -231,23 +262,11 @@ impl Terrain {
         let origin = chunk.as_ivec3() * CHUNK_VOXELS;
         // One extra row and column for the slope.
         let m = n + 1;
-        // Term-major so each term's lattice cell hashes are reused along a
-        // row; the per-sample sum keeps the order of `height`.
-        let mut h1 = vec![self.base; m * m];
-        let cut = Self::min_wavelength(level);
-        for t in &self.terms {
-            if t.wavelength < cut {
-                break;
-            }
-            let mut cell = Cell2::new();
-            for z in 0..m {
-                let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
-                for x in 0..m {
-                    let wx = (origin.x + x as i32) as f32 * vs + 0.5 * vs;
-                    let nv = noise2_cached(wx / t.wavelength, wz / t.wavelength, t.seed, &mut cell);
-                    h1[z * m + x] += t.contribution(nv);
-                }
-            }
+        let mut h1 = vec![0f32; m * m];
+        let wxs: Vec<f32> = (0..m).map(|x| (origin.x + x as i32) as f32 * vs + 0.5 * vs).collect();
+        for (z, row) in h1.chunks_exact_mut(m).enumerate() {
+            let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
+            self.height_row(&wxs, wz, level, row);
         }
         let mut heights = vec![0f32; n * n];
         let mut slopes = vec![0f32; n * n];
@@ -284,7 +303,9 @@ impl Terrain {
         let y1 = (b.min.y + b.size) as f32 * vs;
         let (lo, hi) = match ctx {
             Some(c) => c.range(b.min.x, b.min.z, b.size),
-            None => self.height_bounds(b.min.x as f32 * vs, b.min.z as f32 * vs, b.size as f32 * vs, level),
+            None => self.bounds.get(level, b, || {
+                self.height_bounds(b.min.x as f32 * vs, b.min.z as f32 * vs, b.size as f32 * vs, level)
+            }),
         };
         let band = self.overhang_amp + 0.25 * vs;
         if y0 > hi + band {
@@ -350,6 +371,11 @@ impl Field for Terrain {
         self.build_ctx(level, chunk)
     }
 
+    /// The height map is the same for every chunk of a column.
+    fn context_key(&self, chunk: ChunkCoord) -> [i32; 3] {
+        [chunk.0[0], 0, chunk.0[2]]
+    }
+
     fn classify(&self, ctx: Option<&TerrainCtx>, level: LevelIndex, b: VoxelBox) -> Region {
         self.classify_terrain(ctx, level, b)
     }
@@ -387,6 +413,29 @@ mod tests {
                     ctx.hmin,
                     ctx.hmax
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn height_maps_match_point_heights_bit_for_bit() {
+        for style in [TerrainStyle::Mountains, TerrainStyle::Gentle] {
+            let t = Terrain::new(5, style);
+            for (level, c) in [(0i8, [0, 0]), (0, [-3, 7]), (2, [11, -4]), (6, [1, 1])] {
+                let chunk = ChunkCoord([c[0], 2, c[1]]);
+                let ctx = t.build_ctx(level, chunk);
+                let vs = voxel_size(level) as f32;
+                let n = CHUNK_VOXELS;
+                for (x, z) in [(0, 0), (1, 0), (17, 200), (n - 1, n - 1), (100, 3), (255, 128)] {
+                    let wx = (ctx.origin.x + x) as f32 * vs + 0.5 * vs;
+                    let wz = (ctx.origin.z + z) as f32 * vs + 0.5 * vs;
+                    let (h, _, _) = ctx.at(ctx.origin.x + x, ctx.origin.z + z);
+                    assert_eq!(
+                        h.to_bits(),
+                        t.height(wx, wz, level).to_bits(),
+                        "level {level} chunk {c:?} at {x}, {z}"
+                    );
+                }
             }
         }
     }

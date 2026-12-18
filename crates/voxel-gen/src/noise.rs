@@ -127,6 +127,60 @@ pub fn noise2_cached(x: f32, z: f32, seed: u32, cache: &mut Cell2) -> f32 {
     lerp(lerp(a, b, u), lerp(c, d, u), v) * 0.7
 }
 
+/// [`noise2`] along a line of constant `z`: what depends on `z` is worked
+/// out once, and the four corner hashes once per lattice cell instead of
+/// once per sample. Height maps sample thousands of points a row, most of
+/// them in the same cell of the long-wavelength terms. The arithmetic per
+/// sample is that of `noise2`, so the values are the same to the last bit.
+pub struct Noise2Row {
+    seed: u32,
+    zi: i32,
+    fz: f32,
+    v: f32,
+    /// The cell the hashes belong to, once there is one.
+    xi: Option<i32>,
+    h: [u32; 4],
+}
+
+impl Noise2Row {
+    pub fn new(z: f32, seed: u32) -> Self {
+        let zf = z.floor();
+        let fz = z - zf;
+        Self {
+            seed,
+            zi: zf as i32,
+            fz,
+            v: fade(fz),
+            xi: None,
+            h: [0; 4],
+        }
+    }
+
+    /// `noise2(x, z, seed)` for this row's `z` and `seed`.
+    #[inline]
+    pub fn at(&mut self, x: f32) -> f32 {
+        let xf = x.floor();
+        let xi = xf as i32;
+        if self.xi != Some(xi) {
+            let (zi, seed) = (self.zi, self.seed);
+            self.h = [
+                h2(xi, zi, seed),
+                h2(xi + 1, zi, seed),
+                h2(xi, zi + 1, seed),
+                h2(xi + 1, zi + 1, seed),
+            ];
+            self.xi = Some(xi);
+        }
+        let (fx, fz) = (x - xf, self.fz);
+        let u = fade(fx);
+        let a = grad2(self.h[0], fx, fz);
+        let b = grad2(self.h[1], fx - 1.0, fz);
+        let c = grad2(self.h[2], fx, fz - 1.0);
+        let d = grad2(self.h[3], fx - 1.0, fz - 1.0);
+        lerp(lerp(a, b, u), lerp(c, d, u), self.v) * 0.7
+    }
+}
+
 /// 3D gradient noise, roughly in [-1, 1].
 pub fn noise3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
     let (xf, yf, zf) = (x.floor(), y.floor(), z.floor());
@@ -189,6 +243,19 @@ mod tests {
             let x = (i % 250) as f32 * 0.043 - 5.0;
             let z = (i / 250) as f32 * 0.071 - 7.0;
             assert_eq!(noise2_cached(x, z, 5, &mut c).to_bits(), noise2(x, z, 5).to_bits());
+        }
+    }
+
+    #[test]
+    fn rows_match_point_samples_bit_for_bit() {
+        for (z, seed) in [(0.37f32, 1u32), (-12.9, 77), (5.0, 3), (-0.0, 9), (1e6, 4)] {
+            let mut row = Noise2Row::new(z, seed);
+            for i in -4000..4000 {
+                // Steps far below a cell, across cells, and backwards.
+                for x in [i as f32 * 0.013, i as f32 * 1.7, -(i as f32) * 0.31, i as f32] {
+                    assert_eq!(row.at(x).to_bits(), noise2(x, z, seed).to_bits(), "x {x} z {z}");
+                }
+            }
         }
     }
 

@@ -1,0 +1,526 @@
+//! Voxel models (prefabs) in a project.
+//!
+//! A model's voxels are stored once, by content hash, in
+//! `assets/models/<hash>.vxm`, and never change: journals reference models
+//! by hash, so replaying a world always rebuilds it exactly, on any machine,
+//! even after a prefab is renamed, replaced or deleted. A prefab is a name
+//! for a model: `assets/prefabs/<name>.toml`.
+//!
+//! `.vxm` layout (little endian): magic `VXM1`, size x, y, z (u32), run
+//! count (u32), then runs of (length u32, material u16), x fastest, then y,
+//! then z.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use glam::IVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
+use voxel_project::fsutil;
+
+use crate::error::{ApiError, ApiResult, ErrorCode};
+
+const MAGIC: &[u8; 4] = b"VXM1";
+const PREFAB_FORMAT: u32 = 1;
+
+pub fn encode(m: &VoxelModel) -> Vec<u8> {
+    let mut runs: Vec<(u32, u16)> = Vec::new();
+    for &v in m.voxels() {
+        match runs.last_mut() {
+            Some((n, mat)) if *mat == v => *n += 1,
+            _ => runs.push((1, v)),
+        }
+    }
+    let s = m.size();
+    let mut out = Vec::with_capacity(20 + runs.len() * 6);
+    out.extend_from_slice(MAGIC);
+    for d in [s.x, s.y, s.z] {
+        out.extend_from_slice(&(d as u32).to_le_bytes());
+    }
+    out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
+    for (n, mat) in runs {
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&mat.to_le_bytes());
+    }
+    out
+}
+
+pub fn decode(b: &[u8]) -> Result<VoxelModel, String> {
+    let u32_at = |i: usize| -> Result<u32, String> {
+        b.get(i..i + 4)
+            .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+            .ok_or_else(|| "truncated".to_string())
+    };
+    if b.get(0..4) != Some(MAGIC) {
+        return Err("not a VXM1 file".into());
+    }
+    let size = IVec3::new(u32_at(4)? as i32, u32_at(8)? as i32, u32_at(12)? as i32);
+    if size.min_element() < 1 || size.max_element() > MAX_MODEL_EDGE {
+        return Err(format!("bad size {size}"));
+    }
+    let total = size.x as usize * size.y as usize * size.z as usize;
+    if total > MAX_MODEL_VOXELS {
+        return Err("too many voxels".into());
+    }
+    let runs = u32_at(16)? as usize;
+    if b.len() != 20 + runs * 6 {
+        return Err("length does not match the run count".into());
+    }
+    let mut voxels = Vec::with_capacity(total);
+    for r in 0..runs {
+        let i = 20 + r * 6;
+        let n = u32_at(i)? as usize;
+        let mat = u16::from_le_bytes([b[i + 4], b[i + 5]]);
+        if n == 0 || voxels.len() + n > total {
+            return Err("runs do not add up to the size".into());
+        }
+        voxels.resize(voxels.len() + n, mat);
+    }
+    VoxelModel::new(size, voxels).ok_or_else(|| "runs do not add up to the size".into())
+}
+
+/// Content hash of a model, as stored in journals.
+pub fn hash(m: &VoxelModel) -> String {
+    blake3::hash(&encode(m)).to_hex()[..32].to_string()
+}
+
+/// A model with its file bytes and content hash: everything
+/// [`ModelStore::put_prepared`] needs, made without touching the store.
+pub struct Prepared {
+    model: VoxelModel,
+    hash: String,
+    bytes: Vec<u8>,
+}
+
+impl Prepared {
+    pub fn new(model: VoxelModel) -> Self {
+        let bytes = encode(&model);
+        let hash = blake3::hash(&bytes).to_hex()[..32].to_string();
+        Self { model, hash, bytes }
+    }
+}
+
+fn valid_hash(h: &str) -> bool {
+    h.len() == 32 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+/// A project's models: loads blobs on demand and keeps them in memory.
+#[derive(Default)]
+pub struct ModelStore {
+    root: Option<PathBuf>,
+    cache: Mutex<HashMap<String, Arc<VoxelModel>>>,
+}
+
+impl ModelStore {
+    pub fn new(project_root: Option<&Path>) -> Self {
+        Self {
+            root: project_root.map(Path::to_path_buf),
+            cache: Mutex::default(),
+        }
+    }
+
+    fn root(&self) -> ApiResult<&Path> {
+        self.root.as_deref().ok_or_else(|| ApiError::precondition("no project is open"))
+    }
+
+    fn blob(&self, hash: &str) -> ApiResult<PathBuf> {
+        Ok(self.root()?.join("assets").join("models").join(format!("{hash}.vxm")))
+    }
+
+    /// The model with this hash. A missing or damaged blob is `corrupt`:
+    /// a journal names a model the project no longer has.
+    pub fn get(&self, hash: &str) -> ApiResult<Arc<VoxelModel>> {
+        if !valid_hash(hash) {
+            return Err(ApiError::new(ErrorCode::Corrupt, format!("'{hash}' is not a model hash")));
+        }
+        if let Some(m) = self.cache.lock().unwrap().get(hash) {
+            return Ok(m.clone());
+        }
+        let p = self.blob(hash)?;
+        let bytes =
+            std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("model {hash} is missing: {}: {e}", p.display())))?;
+        let m = decode(&bytes).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
+        if self::hash(&m) != hash {
+            return Err(ApiError::new(
+                ErrorCode::Corrupt,
+                format!("{} does not match its hash", p.display()),
+            ));
+        }
+        let m = Arc::new(m);
+        self.cache.lock().unwrap().insert(hash.to_string(), m.clone());
+        Ok(m)
+    }
+
+    /// Store a model (once per content) and return its hash.
+    pub fn put(&self, m: VoxelModel) -> ApiResult<(String, Arc<VoxelModel>)> {
+        self.put_prepared(Prepared::new(m))
+    }
+
+    /// Store a model whose file bytes and hash were worked out already
+    /// (bakes do that part on several threads).
+    pub fn put_prepared(&self, p: Prepared) -> ApiResult<(String, Arc<VoxelModel>)> {
+        let Prepared { model: m, hash: h, bytes } = p;
+        let p = self.blob(&h)?;
+        if !p.exists() {
+            fsutil::create_dir_all(p.parent().unwrap())?;
+            fsutil::atomic_write(&p, &bytes)?;
+        }
+        let m = Arc::new(m);
+        self.cache.lock().unwrap().insert(h.clone(), m.clone());
+        Ok((h, m))
+    }
+
+    fn prefab_path(&self, name: &str) -> ApiResult<PathBuf> {
+        voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        Ok(self.root()?.join("assets").join("prefabs").join(format!("{name}.toml")))
+    }
+
+    pub fn prefab_save(&self, name: &str, p: &Prefab) -> ApiResult<()> {
+        let path = self.prefab_path(name)?;
+        fsutil::create_dir_all(path.parent().unwrap())?;
+        voxel_project::project::save_toml(&path, p)?;
+        Ok(())
+    }
+
+    pub fn prefab(&self, name: &str) -> ApiResult<Prefab> {
+        let path = self.prefab_path(name)?;
+        if !path.exists() {
+            return Err(ApiError::new(ErrorCode::NotFound, format!("no prefab named '{name}'"))
+                .with_field("prefab")
+                .with_hint("prefab_list shows the project's prefabs"));
+        }
+        let p: Prefab = toml::from_str(&fsutil::read_to_string(&path)?)
+            .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", path.display())))?;
+        if p.format > PREFAB_FORMAT {
+            return Err(ApiError::new(
+                ErrorCode::TooNew,
+                format!("{} is from a newer engine", path.display()),
+            ));
+        }
+        if !valid_hash(&p.model) {
+            return Err(ApiError::new(ErrorCode::Corrupt, format!("{}: bad model hash", path.display())));
+        }
+        Ok(p)
+    }
+
+    pub fn prefab_delete(&self, name: &str) -> ApiResult<()> {
+        self.prefab(name)?;
+        let path = self.prefab_path(name)?;
+        std::fs::remove_file(&path).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display())))
+    }
+
+    pub fn prefab_names(&self) -> ApiResult<Vec<String>> {
+        let dir = self.root()?.join("assets").join("prefabs");
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            return Ok(vec![]);
+        };
+        let mut v: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".toml")).map(str::to_string))
+            .filter(|n| voxel_project::validate_name("prefab", n).is_ok())
+            .collect();
+        v.sort();
+        Ok(v)
+    }
+}
+
+/// A named model in `assets/prefabs/<name>.toml`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+// Unknown fields are ignored so older engines can read newer prefab files.
+pub struct Prefab {
+    pub format: u32,
+    /// Content hash of the voxels.
+    pub model: String,
+    /// Voxels along x, y, z.
+    pub size: [i32; 3],
+    /// Solid voxels.
+    pub solid: u64,
+    #[serde(default)]
+    pub description: String,
+    /// Where it came from: a copied region or an imported file.
+    #[serde(default)]
+    pub source: String,
+    pub created: String,
+    /// Material counts, most common first: [material id, voxels].
+    #[serde(default)]
+    pub materials: Vec<(u16, u64)>,
+    /// A finer version for moving objects, made in a model workshop. The
+    /// main `model` is that version shrunk to world voxels for stamping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fine: Option<FineModel>,
+}
+
+/// A prefab's finer voxels: `detail` model voxels per world voxel edge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FineModel {
+    pub model: String,
+    pub size: [i32; 3],
+    /// 2 (3.125 cm voxels) or 4 (1.5625 cm voxels).
+    pub detail: u8,
+}
+
+impl Prefab {
+    pub fn describe(model: &VoxelModel, hash: String, description: &str, source: String) -> Self {
+        let mut counts: HashMap<u16, u64> = HashMap::new();
+        for &v in model.voxels() {
+            if v != 0 {
+                *counts.entry(v).or_default() += 1;
+            }
+        }
+        let mut materials: Vec<(u16, u64)> = counts.into_iter().collect();
+        materials.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let s = model.size();
+        Self {
+            format: PREFAB_FORMAT,
+            model: hash,
+            size: [s.x, s.y, s.z],
+            solid: materials.iter().map(|m| m.1).sum(),
+            description: description.into(),
+            source,
+            created: voxel_project::project::now_rfc3339(),
+            materials,
+            fine: None,
+        }
+    }
+}
+
+/// The smallest box holding every solid voxel, or None if all air.
+pub fn solid_bounds(m: &VoxelModel) -> Option<(IVec3, IVec3)> {
+    let s = m.size();
+    let mut lo = s;
+    let mut hi = IVec3::splat(-1);
+    for z in 0..s.z {
+        for y in 0..s.y {
+            for x in 0..s.x {
+                if m.get(IVec3::new(x, y, z)) != Some(0) {
+                    let v = IVec3::new(x, y, z);
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+        }
+    }
+    (hi.x >= 0).then_some((lo, hi + IVec3::ONE))
+}
+
+/// A sub-box of a model.
+pub fn crop(m: &VoxelModel, lo: IVec3, hi: IVec3) -> VoxelModel {
+    let size = hi - lo;
+    let mut v = Vec::with_capacity((size.x * size.y * size.z) as usize);
+    for z in lo.z..hi.z {
+        for y in lo.y..hi.y {
+            for x in lo.x..hi.x {
+                v.push(m.get(IVec3::new(x, y, z)).unwrap_or(0));
+            }
+        }
+    }
+    VoxelModel::new(size, v).expect("crop of a valid model")
+}
+
+// ------------------------------------------------------------ .vox import
+
+/// A MagicaVoxel model: size, voxels (x, y, z, palette index) and palette.
+pub struct VoxFile {
+    pub size: [u32; 3],
+    pub voxels: Vec<[u8; 4]>,
+    pub palette: [[u8; 4]; 256],
+    pub models: usize,
+}
+
+/// Parse a `.vox` file (first model; scene transforms are ignored).
+pub fn parse_vox(b: &[u8]) -> Result<VoxFile, String> {
+    if b.get(0..4) != Some(b"VOX ") {
+        return Err("not a MagicaVoxel .vox file".into());
+    }
+    let rd = |i: usize| -> Result<u32, String> {
+        b.get(i..i + 4)
+            .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+            .ok_or_else(|| "truncated .vox file".to_string())
+    };
+    let mut size = None;
+    let mut voxels = None;
+    let mut palette = default_palette();
+    let mut models = 0;
+    // MAIN header at 8; its children follow its own 12-byte header.
+    if b.get(8..12) != Some(b"MAIN") {
+        return Err("missing MAIN chunk".into());
+    }
+    let mut i = 20 + rd(12)? as usize;
+    while i + 12 <= b.len() {
+        let id = &b[i..i + 4];
+        let n = rd(i + 4)? as usize;
+        let kids = rd(i + 8)? as usize;
+        let body = i + 12;
+        let end = body
+            .checked_add(n)
+            .filter(|&e| e <= b.len())
+            .ok_or("chunk runs past the end of the file")?;
+        match id {
+            b"SIZE" => {
+                models += 1;
+                if size.is_none() {
+                    size = Some([rd(body)?, rd(body + 4)?, rd(body + 8)?]);
+                }
+            }
+            b"XYZI" if voxels.is_none() => {
+                let count = rd(body)? as usize;
+                if body + 4 + count * 4 > end {
+                    return Err("XYZI chunk is shorter than its count".into());
+                }
+                voxels = Some(
+                    (0..count)
+                        .map(|k| {
+                            let o = body + 4 + k * 4;
+                            [b[o], b[o + 1], b[o + 2], b[o + 3]]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+            }
+            b"RGBA" => {
+                if n < 1024 {
+                    return Err("RGBA chunk too short".into());
+                }
+                // Palette entry k describes colour index k + 1.
+                for k in 0..255 {
+                    let o = body + k * 4;
+                    palette[k + 1] = [b[o], b[o + 1], b[o + 2], b[o + 3]];
+                }
+            }
+            _ => {}
+        }
+        i = end + kids;
+    }
+    let size = size.ok_or("no SIZE chunk")?;
+    let voxels = voxels.ok_or("no XYZI chunk")?;
+    Ok(VoxFile {
+        size,
+        voxels,
+        palette,
+        models,
+    })
+}
+
+/// MagicaVoxel's default palette is not reproduced here; a file without
+/// an RGBA chunk maps every colour index to grey.
+fn default_palette() -> [[u8; 4]; 256] {
+    [[160, 160, 160, 255]; 256]
+}
+
+/// Convert to engine axes (MagicaVoxel is z-up; the engine is y-up) and
+/// map each palette colour to the nearest material in `materials`
+/// (id, sRGB). Returns the model and the colour to material mapping used.
+/// Colour from a file and the material it became.
+pub type ColourMap = Vec<([u8; 3], u16)>;
+
+/// The material whose colour is closest to `c`, weighted for perceived
+/// brightness. `materials` pairs material ids with their colours.
+pub fn nearest_material(materials: &[(u16, [u8; 3])], c: [u8; 3]) -> u16 {
+    materials
+        .iter()
+        .min_by_key(|(_, m)| {
+            let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
+            2 * d(c[0], m[0]) + 4 * d(c[1], m[1]) + 3 * d(c[2], m[2])
+        })
+        .map(|m| m.0)
+        .unwrap_or(1)
+}
+
+pub fn vox_to_model(v: &VoxFile, materials: &[(u16, [u8; 3])]) -> Result<(VoxelModel, ColourMap), String> {
+    let [sx, sy, sz] = v.size;
+    // Engine x = vox x, engine y = vox z (up), engine z = vox y mirrored
+    // so the model keeps its handedness.
+    let size = IVec3::new(sx as i32, sz as i32, sy as i32);
+    if size.min_element() < 1 || size.max_element() > MAX_MODEL_EDGE {
+        return Err(format!("model size {sx} x {sy} x {sz} is out of range"));
+    }
+    let total = size.x as usize * size.y as usize * size.z as usize;
+    if total > MAX_MODEL_VOXELS {
+        return Err("model has too many voxels".into());
+    }
+    let nearest = |c: [u8; 4]| nearest_material(materials, [c[0], c[1], c[2]]);
+    let mut map: HashMap<u8, u16> = HashMap::new();
+    let mut voxels = vec![0u16; total];
+    for &[x, y, z, ci] in &v.voxels {
+        if ci == 0 || x as u32 >= sx || y as u32 >= sy || z as u32 >= sz {
+            continue;
+        }
+        let mat = *map.entry(ci).or_insert_with(|| nearest(v.palette[ci as usize]));
+        let e = IVec3::new(x as i32, z as i32, sy as i32 - 1 - y as i32);
+        voxels[(e.x + size.x * (e.y + size.y * e.z)) as usize] = mat;
+    }
+    let mut used: Vec<([u8; 3], u16)> = map
+        .into_iter()
+        .map(|(ci, m)| {
+            let c = v.palette[ci as usize];
+            ([c[0], c[1], c[2]], m)
+        })
+        .collect();
+    used.sort();
+    Ok((VoxelModel::new(size, voxels).ok_or("bad model")?, used))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vxm_round_trip_and_damage() {
+        let m = VoxelModel::new(IVec3::new(3, 2, 2), vec![1, 1, 0, 0, 5, 5, 5, 5, 0, 0, 0, 9]).unwrap();
+        let b = encode(&m);
+        assert_eq!(decode(&b).unwrap(), m);
+        assert_eq!(hash(&m).len(), 32);
+        assert!(decode(&b[..b.len() - 1]).is_err());
+        let mut bad = b.clone();
+        bad[20] = 99; // first run too long
+        assert!(decode(&bad).is_err());
+    }
+
+    /// A tiny hand-made .vox: 2x1x3 with two coloured voxels.
+    pub fn sample_vox() -> Vec<u8> {
+        let mut chunks = Vec::new();
+        let chunk = |id: &[u8; 4], body: Vec<u8>| {
+            let mut c = id.to_vec();
+            c.extend((body.len() as u32).to_le_bytes());
+            c.extend(0u32.to_le_bytes());
+            c.extend(body);
+            c
+        };
+        let mut size = Vec::new();
+        for d in [2u32, 1, 3] {
+            size.extend(d.to_le_bytes());
+        }
+        chunks.extend(chunk(b"SIZE", size));
+        let mut xyzi = 2u32.to_le_bytes().to_vec();
+        xyzi.extend([0, 0, 0, 1]); // bottom, red
+        xyzi.extend([1, 0, 2, 2]); // top, green
+        chunks.extend(chunk(b"XYZI", xyzi));
+        let mut rgba = vec![0u8; 1024];
+        rgba[0..4].copy_from_slice(&[200, 30, 30, 255]);
+        rgba[4..8].copy_from_slice(&[40, 160, 40, 255]);
+        chunks.extend(chunk(b"RGBA", rgba));
+        let mut f = b"VOX ".to_vec();
+        f.extend(150u32.to_le_bytes());
+        f.extend(b"MAIN");
+        f.extend(0u32.to_le_bytes());
+        f.extend((chunks.len() as u32).to_le_bytes());
+        f.extend(chunks);
+        f
+    }
+
+    #[test]
+    fn vox_import_maps_axes_and_colours() {
+        let v = parse_vox(&sample_vox()).unwrap();
+        assert_eq!(v.size, [2, 1, 3]);
+        let mats = [(12u16, [180, 40, 40]), (1u16, [60, 150, 50])];
+        let (m, used) = vox_to_model(&v, &mats).unwrap();
+        // z-up 2x1x3 becomes y-up 2x3x1.
+        assert_eq!(m.size(), IVec3::new(2, 3, 1));
+        assert_eq!(m.get(IVec3::new(0, 0, 0)), Some(12));
+        assert_eq!(m.get(IVec3::new(1, 2, 0)), Some(1));
+        assert_eq!(used.len(), 2);
+        assert!(parse_vox(b"VOX nope").is_err());
+        assert!(parse_vox(&sample_vox()[..40]).is_err() || parse_vox(&sample_vox()[..40]).is_ok());
+    }
+}

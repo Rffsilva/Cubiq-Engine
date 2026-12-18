@@ -1,0 +1,481 @@
+//! The engine's headless GPU renderer, serving render requests from the MCP
+//! server. One GPU context and one engine live on their own thread for the
+//! whole server lifetime; switching worlds swaps the streamer, and session
+//! events invalidate exactly the regions an edit changed.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Sender, bounded, unbounded};
+use glam::DVec3;
+use voxel_api::render::{Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer};
+use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Event};
+use voxel_core::{Preset, Settings, WorldPos};
+use voxel_render::{GpuContext, ObjectInstance};
+
+use crate::engine::{Engine, streamer_for};
+use crate::headless::FORMAT;
+
+/// Frames accumulated per picture: the temporal upscaler converges in about
+/// this many, as in `voxel screenshot`.
+const FRAMES: u32 = 16;
+/// Longest the renderer waits for streaming before taking the picture anyway.
+const SETTLE_MAX_S: f64 = 120.0;
+
+enum Msg {
+    Render {
+        world: WorldRef,
+        views: Vec<ViewRequest>,
+        cancel: Cancel,
+        reply: Sender<ApiResult<Vec<Image>>>,
+    },
+    Profile {
+        world: WorldRef,
+        req: ProfileRequest,
+        cancel: Cancel,
+        reply: Sender<ApiResult<Profile>>,
+    },
+    Event(Event),
+}
+
+pub struct GpuRenderer {
+    tx: Sender<Msg>,
+    info: RendererInfo,
+}
+
+struct State {
+    ctx: Option<GpuContext>,
+    engine: Option<Engine>,
+    /// World the engine is streaming, by name and source identity.
+    current: Option<(String, usize)>,
+    /// Material table last uploaded. Held so its address can't be reused
+    /// by a newer table.
+    palette: Option<Arc<Vec<voxel_core::materials::MaterialGpu>>>,
+    settings: Settings,
+    pool_scale: f64,
+    workers: usize,
+    /// Object models on the GPU, by renderer id.
+    object_models: HashSet<u64>,
+    /// The edit list last drawn: (identity, version, each edit's box).
+    /// Edits made where no event tells the renderer (a running game's
+    /// digging and building) are found by comparing.
+    seen_edits: Option<SeenEdits>,
+}
+
+/// An edit list by identity, its version and each edit's box.
+type SeenEdits = (usize, u64, Vec<(DVec3, DVec3)>);
+
+fn source_id(w: &WorldRef) -> usize {
+    Arc::as_ptr(&w.source) as *const () as usize
+}
+
+impl GpuRenderer {
+    /// Starts the render thread and its GPU context. If no GPU is found the
+    /// renderer still exists and answers every request with
+    /// `gpu_unavailable`, so the rest of the server keeps working.
+    pub fn start(preset: Preset, pool_scale: f64, workers: usize) -> Arc<Self> {
+        let (tx, rx) = unbounded::<Msg>();
+        let (itx, irx) = bounded(1);
+        std::thread::Builder::new()
+            .name("voxel-mcp-render".into())
+            .spawn(move || {
+                let instance = GpuContext::instance();
+                let ctx = pollster::block_on(GpuContext::new(&instance, None));
+                let info = match &ctx {
+                    Ok(c) => {
+                        let s = c.summary();
+                        let software = s.device_type.contains("Cpu") || s.name.to_ascii_lowercase().contains("llvmpipe");
+                        RendererInfo {
+                            kind: "headless GPU".into(),
+                            gpu: s.name,
+                            backend: s.backend,
+                            software,
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("no GPU for rendering: {e}");
+                        RendererInfo {
+                            kind: "none".into(),
+                            gpu: format!("unavailable: {e}"),
+                            backend: String::new(),
+                            software: false,
+                        }
+                    }
+                };
+                let _ = itx.send(info);
+                let mut st = State {
+                    ctx: ctx.ok(),
+                    engine: None,
+                    current: None,
+                    palette: None,
+                    settings: Settings::preset(preset),
+                    pool_scale,
+                    workers,
+                    object_models: HashSet::new(),
+                    seen_edits: None,
+                };
+                for msg in rx {
+                    match msg {
+                        Msg::Render {
+                            world,
+                            views,
+                            cancel,
+                            reply,
+                        } => {
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.render(&world, &views, &cancel)))
+                                .unwrap_or_else(|_| {
+                                    // Drop the engine: the next request starts clean.
+                                    st.forget();
+                                    Err(ApiError::internal("the renderer hit a bug; it will restart on the next request"))
+                                });
+                            let _ = reply.send(r);
+                        }
+                        Msg::Profile { world, req, cancel, reply } => {
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.profile(&world, &req, &cancel)))
+                                .unwrap_or_else(|_| {
+                                    st.forget();
+                                    Err(ApiError::internal("the renderer hit a bug; it will restart on the next request"))
+                                });
+                            let _ = reply.send(r);
+                        }
+                        Msg::Event(e) => st.event(&e),
+                    }
+                }
+            })
+            .expect("spawn render thread");
+        let info = irx.recv().unwrap_or(RendererInfo {
+            kind: "none".into(),
+            gpu: "render thread failed to start".into(),
+            backend: String::new(),
+            software: false,
+        });
+        Arc::new(Self { tx, info })
+    }
+}
+
+impl WorldRenderer for GpuRenderer {
+    fn info(&self) -> RendererInfo {
+        self.info.clone()
+    }
+
+    fn render(&self, world: &WorldRef, views: &[ViewRequest], cancel: &Cancel) -> ApiResult<Vec<Image>> {
+        let (reply, rx) = bounded(1);
+        self.tx
+            .send(Msg::Render {
+                world: world.clone(),
+                views: views.to_vec(),
+                cancel: cancel.clone(),
+                reply,
+            })
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread has stopped"))?;
+        rx.recv()
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
+    }
+
+    fn profile(&self, world: &WorldRef, req: &ProfileRequest, cancel: &Cancel) -> ApiResult<Profile> {
+        let (reply, rx) = bounded(1);
+        self.tx
+            .send(Msg::Profile {
+                world: world.clone(),
+                req: req.clone(),
+                cancel: cancel.clone(),
+                reply,
+            })
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread has stopped"))?;
+        rx.recv()
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
+    }
+
+    fn on_event(&self, event: &Event) {
+        let _ = self.tx.send(Msg::Event(event.clone()));
+    }
+}
+
+impl State {
+    /// Drop the engine (after a bug): the next request starts clean.
+    fn forget(&mut self) {
+        self.engine = None;
+        self.current = None;
+        self.object_models.clear();
+        self.seen_edits = None;
+    }
+
+    /// The engine, ready to draw `world` as it is now: its voxels (with
+    /// edits made since the last picture) and its objects.
+    fn ready(&mut self, world: &WorldRef, output: (u32, u32)) -> ApiResult<&mut Engine> {
+        self.engine_for(world, output)?;
+        self.sync_edits(world);
+        self.set_objects(&world.objects);
+        Ok(self.engine.as_mut().expect("made above"))
+    }
+
+    /// Regenerate what changed in the world's edit list since the last
+    /// picture of it.
+    fn sync_edits(&mut self, world: &WorldRef) {
+        let Some(eng) = self.engine.as_mut() else { return };
+        let id = Arc::as_ptr(&world.edits) as usize;
+        let version = world.edits.version();
+        if let Some((seen, v, _)) = &self.seen_edits
+            && *seen == id
+            && *v == version
+        {
+            return;
+        }
+        let now = world.edits.bounds();
+        if let Some((seen, _, before)) = &self.seen_edits
+            && *seen == id
+        {
+            // Edits are replaced as a whole only by undo and redo; most
+            // changes add to the end. Everything after the first
+            // difference changed.
+            let same = before.iter().zip(&now).take_while(|(a, b)| a == b).count();
+            let changed = voxel_gen::union_bounds(before[same..].iter().chain(&now[same..]).copied());
+            if let Some((lo, hi)) = changed {
+                let pad = DVec3::splat(0.5);
+                eng.invalidate(lo - pad, hi + pad);
+            }
+        }
+        self.seen_edits = Some((id, version, now));
+    }
+
+    /// Draw `objects` from now on, uploading models the GPU lacks. When the
+    /// model pool is full, models this picture does not use are dropped.
+    fn set_objects(&mut self, objects: &[SceneObject]) {
+        let Some(eng) = self.engine.as_mut() else { return };
+        let r = &mut eng.renderer;
+        let mut inst = Vec::with_capacity(objects.len());
+        let wanted: HashSet<u64> = objects.iter().map(|o| crate::object_models::model_id(&o.key)).collect();
+        for o in objects {
+            let id = crate::object_models::model_id(&o.key);
+            let (size, voxels) = (o.model.size(), o.model.voxels());
+            let mut up = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, size, voxels);
+            if up.is_err() {
+                for old in self.object_models.iter().filter(|m| !wanted.contains(m)) {
+                    r.objects.remove_model(*old);
+                }
+                self.object_models.retain(|m| wanted.contains(m));
+                up = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, size, voxels);
+            }
+            if let Err(e) = up {
+                log::warn!("render: object model {}: {e}", o.key);
+                continue;
+            }
+            self.object_models.insert(id);
+            inst.push(ObjectInstance {
+                model: id,
+                position: o.position,
+                rotation: o.rotation,
+                voxel_size: o.voxel_size,
+            });
+        }
+        r.objects.set_instances(inst);
+    }
+
+    fn engine_for(&mut self, world: &WorldRef, output: (u32, u32)) -> ApiResult<&mut Engine> {
+        if self.engine.is_none() {
+            let Some(ctx) = self.ctx.take() else {
+                return Err(ApiError::new(ErrorCode::GpuUnavailable, "no GPU is available to this server")
+                    .with_hint("queries (voxel_get, raycast, region_stats) still work without one"));
+            };
+            let mut e = Engine::with_source(
+                ctx,
+                self.settings.clone(),
+                world.source.clone(),
+                world.edits.clone(),
+                self.pool_scale,
+                FORMAT,
+                output,
+                self.workers,
+            );
+            // Pictures, not a frame-rate target: full internal resolution.
+            e.renderer.fixed_scale = Some(1.0);
+            self.engine = Some(e);
+            self.current = Some((world.name.clone(), source_id(world)));
+        }
+        let want = (world.name.clone(), source_id(world));
+        let eng = self.engine.as_mut().unwrap();
+        if self.current.as_ref() != Some(&want) {
+            {
+                let mut sink = eng.renderer.world.sink(&eng.renderer.ctx.queue);
+                eng.streamer.reset(&mut sink);
+            }
+            eng.streamer = streamer_for(&self.settings, &eng.renderer, world.source.clone(), self.workers);
+            eng.renderer.world.clear_clip();
+            eng.edits = world.edits.clone();
+            self.current = Some(want);
+        }
+        // Project materials: colours are looked up while shading, so a new
+        // table needs only an upload.
+        if !self.palette.as_ref().is_some_and(|p| Arc::ptr_eq(p, &world.palette)) {
+            eng.renderer.world.set_materials(&eng.renderer.ctx.queue, &world.palette);
+            self.palette = Some(world.palette.clone());
+        }
+        eng.set_light(&world.light);
+        Ok(eng)
+    }
+
+    fn render(&mut self, world: &WorldRef, views: &[ViewRequest], cancel: &Cancel) -> ApiResult<Vec<Image>> {
+        let mut out = Vec::with_capacity(views.len());
+        for v in views {
+            cancel.check()?;
+            let size = (v.width, v.height);
+            let eng = self.ready(world, size)?;
+            let c = &v.camera;
+            eng.camera.pos = WorldPos::from_metres(DVec3::from_array(c.position));
+            eng.camera.yaw = c.yaw_deg.to_radians();
+            eng.camera.pitch = c.pitch_deg.to_radians();
+            eng.camera.hfov = c.fov_deg.to_radians();
+            eng.debug_view = v.view.index();
+            // dt 0: the camera jumped; don't read it as a velocity.
+            eng.update(0.0);
+            settle(eng, cancel)?;
+            // Same jitter and noise sequence every time: identical scenes give
+            // identical pictures, which golden checks rely on.
+            eng.renderer.frame_index = 0;
+            let mut img = Vec::new();
+            for i in 0..FRAMES {
+                let mut input = eng.frame_input(i as f32 / 60.0, false);
+                input.reset_history = i == 0;
+                img = eng.renderer.render_to_image(size, &input);
+                eng.renderer.poll();
+            }
+            out.push(Image {
+                width: v.width,
+                height: v.height,
+                rgba: img,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Frames of one view at the preset's own internal resolution, as the
+    /// game would draw them.
+    fn profile(&mut self, world: &WorldRef, req: &ProfileRequest, cancel: &Cancel) -> ApiResult<Profile> {
+        let size = (req.width, req.height);
+        let internal = self.settings.internal_size(size);
+        let eng = self.ready(world, size)?;
+        let c = &req.camera;
+        eng.camera.pos = WorldPos::from_metres(DVec3::from_array(c.position));
+        eng.camera.yaw = c.yaw_deg.to_radians();
+        eng.camera.pitch = c.pitch_deg.to_radians();
+        eng.camera.hfov = c.fov_deg.to_radians();
+        eng.debug_view = 0;
+        eng.update(0.0);
+        let t0 = Instant::now();
+        settle(eng, cancel)?;
+        let stream_settle_s = t0.elapsed().as_secs_f64();
+        let saved = eng.renderer.fixed_scale;
+        eng.renderer.fixed_scale = Some(internal.1 as f32 / size.1 as f32);
+        let target = eng.renderer.offscreen_target(size);
+        let view = target.create_view(&Default::default());
+        let timestamps = eng.renderer.ctx.timestamps;
+        let mut frame_ms = Vec::with_capacity(req.frames as usize);
+        let mut passes: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        let warmup = 8;
+        let result = (|| {
+            for i in 0..req.frames + warmup {
+                cancel.check()?;
+                eng.update(1.0 / 60.0);
+                let input = eng.frame_input(i as f32 / 60.0, false);
+                let t = Instant::now();
+                eng.renderer.render(&view, size, &input);
+                let got = eng.renderer.wait();
+                let wall = t.elapsed().as_secs_f64() * 1e3;
+                if i < warmup {
+                    continue;
+                }
+                if timestamps && got {
+                    let l = eng.renderer.timers.latest();
+                    frame_ms.push(l.iter().map(|p| p.ms).sum());
+                    for p in l {
+                        match passes.iter_mut().find(|(n, _)| *n == p.name) {
+                            Some((_, v)) => v.push(p.ms),
+                            None => passes.push((p.name, vec![p.ms])),
+                        }
+                    }
+                } else {
+                    frame_ms.push(wall);
+                }
+            }
+            Ok::<_, ApiError>(())
+        })();
+        eng.renderer.fixed_scale = saved;
+        result?;
+        let st = eng.streamer.stats();
+        let (med, p95, max) = stats(&mut frame_ms);
+        Ok(Profile {
+            frames: req.frames,
+            output: [size.0, size.1],
+            internal: [internal.0, internal.1],
+            timing_source: if timestamps { "gpu timestamps" } else { "wall clock" }.into(),
+            frame_ms_median: med,
+            frame_ms_p95: p95,
+            frame_ms_max: max,
+            passes: passes
+                .into_iter()
+                .map(|(n, mut v)| {
+                    let (m, p, _) = stats(&mut v);
+                    PassTime {
+                        name: n.into(),
+                        ms_median: m,
+                        ms_p95: p,
+                    }
+                })
+                .collect(),
+            stream_settle_s,
+            chunks_mixed: st.chunks_mixed,
+            chunks_uniform: st.chunks_empty_or_solid,
+            gpu_pools_mb: eng.renderer.world.bytes() as f64 / 1e6,
+            pool_fill: eng.streamer.pools().fill(),
+        })
+    }
+
+    fn event(&mut self, e: &Event) {
+        match e {
+            Event::WorldChanged { world, min, max, .. } => {
+                if let (Some(eng), Some((name, _))) = (self.engine.as_mut(), self.current.as_ref())
+                    && name == world
+                {
+                    let pad = DVec3::splat(0.5);
+                    eng.invalidate(DVec3::from_array(*min) - pad, DVec3::from_array(*max) + pad);
+                }
+            }
+            // A world reopened from disk is a new source: the next render
+            // notices by identity and restreams.
+            // New colours arrive with the next WorldRef's palette.
+            Event::WorldOpened { .. }
+            | Event::ProjectOpened { .. }
+            | Event::ProjectClosed
+            | Event::MaterialsChanged
+            | Event::LightingChanged { .. }
+            | Event::EntitiesChanged { .. }
+            | Event::PinsChanged { .. } => {}
+        }
+    }
+}
+
+/// Median, 95th percentile and maximum.
+fn stats(v: &mut [f64]) -> (f64, f64, f64) {
+    if v.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    v.sort_by(f64::total_cmp);
+    let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+    (at(0.5), at(0.95), v[v.len() - 1])
+}
+
+/// Stream until every wanted chunk is loaded, polling for cancellation.
+fn settle(eng: &mut Engine, cancel: &Cancel) -> ApiResult<()> {
+    let start = std::time::Instant::now();
+    loop {
+        cancel.check()?;
+        if eng.settle(0.25).is_some() {
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs_f64(SETTLE_MAX_S) {
+            log::warn!("render: streaming did not finish in {SETTLE_MAX_S} s; taking the picture anyway");
+            return Ok(());
+        }
+    }
+}

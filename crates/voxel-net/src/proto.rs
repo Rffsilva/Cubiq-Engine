@@ -1,0 +1,395 @@
+//! Messages between game clients and the server.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use voxel_api::ops::Record;
+use voxel_project::journal::Entry;
+use voxel_sim::{CharacterParams, CharacterState, Input};
+
+/// Client to server.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "msg", rename_all = "snake_case")]
+pub enum ClientMsg {
+    Hello {
+        version: u32,
+        name: String,
+        key: String,
+    },
+    /// This tick's controls (one per client tick, 30 per second).
+    Input(Input),
+    /// Dig or build; the server checks reach and applies it as an edit.
+    Action(Action),
+    Chat {
+        text: String,
+    },
+    /// Measuring round-trip time: the server answers with `Pong`.
+    Ping {
+        t: f64,
+    },
+    /// The client's world copy went wrong: send a fresh snapshot.
+    Resync,
+    /// The player clicked a button of the screen they are shown.
+    UiClick {
+        element: String,
+    },
+    /// The player pressed an action button: attack or use, the other
+    /// mouse button, or interact. Scripts decide what it does; the server
+    /// drops presses that come faster than [`crate::ACTIONS_PER_SECOND`].
+    Act {
+        which: voxel_sim::ActionKind,
+        /// Where the player aims: a direction (the server makes it length
+        /// 1). All zero: where their character looks.
+        #[serde(default)]
+        aim: [f32; 3],
+    },
+    /// The player picked an answer in the conversation they are shown.
+    DialogueChoose {
+        /// The node the answer belongs to (a late click on an earlier
+        /// node is ignored).
+        #[serde(default)]
+        node: String,
+        /// Which of the choices shown, counted from 0.
+        index: u32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Action {
+    /// Remove a ball of voxels.
+    Dig { at: [f64; 3], radius: f64 },
+    /// Add a ball of voxels of a material (name or id).
+    Build { at: [f64; 3], radius: f64, material: String },
+}
+
+/// Server to client.
+// `State` is the largest variant and by far the most frequent message, so
+// it stays inline instead of costing an allocation each time.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "msg", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Welcome {
+        player: u32,
+        entity: u32,
+        tick: u64,
+        tick_hz: u32,
+        params: CharacterParams,
+        server_name: String,
+        /// Which way the player faces at the start: the facing of the
+        /// spawn point they appear at, degrees (0 = +x, 90 = +z).
+        #[serde(default)]
+        yaw: f64,
+    },
+    Refused {
+        reason: String,
+    },
+    /// Project files follow in the blob, in order.
+    Snapshot {
+        world: String,
+        files: Vec<(String, u64)>,
+        seq: u64,
+    },
+    /// A model blob the next entries need.
+    Model {
+        hash: String,
+    },
+    /// New journal entries (world edits).
+    Entries {
+        entries: Vec<Entry<Record>>,
+    },
+    /// The world's level entities file follows in the blob.
+    LevelEntities,
+    /// The state of the game around the player after `tick`.
+    State(State),
+    /// Something to show: chat, joins, script messages.
+    Message {
+        text: String,
+        from: String,
+    },
+    Pong {
+        t: f64,
+        server_tick_ms: f64,
+    },
+}
+
+/// One entity as a client sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EntityView {
+    pub id: u32,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub pos: [f64; 3],
+    pub yaw: f64,
+    #[serde(default)]
+    pub pitch: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+    /// The player controlling it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<u32>,
+    /// Full orientation (x, y, z, w) of tumbling things (debris); their
+    /// `pos` is the centre of their box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rot: Option<[f64; 4]>,
+    /// Rig that animates it (drawn from its parts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// Clip a script started on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<voxel_sim::entity::Anim>,
+    /// Projectiles: how it was launched. `pos` is then where it started
+    /// and never changes; clients work out where it is now (see
+    /// [`Flight::at`]), so nothing more is sent until it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight: Option<Flight>,
+}
+
+/// The launch of a projectile.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Flight {
+    /// Velocity at launch, metres per second.
+    pub v: [f64; 3],
+    /// Downward pull, m/s².
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub g: f64,
+    /// Server tick it was launched on.
+    pub t: u64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl Flight {
+    /// Where a projectile launched at `origin` is at server time `time`
+    /// (seconds), and which way it flies (yaw, pitch in degrees).
+    pub fn at(&self, origin: [f64; 3], time: f64) -> ([f64; 3], f64, f64) {
+        let t = (time - self.t as f64 * voxel_sim::DT).max(0.0);
+        let pos = voxel_sim::projectile::Projectile::at(origin, self.v, self.g, t);
+        let vy = self.v[1] - self.g * t;
+        let flat = (self.v[0] * self.v[0] + self.v[2] * self.v[2]).sqrt();
+        (pos, self.v[2].atan2(self.v[0]).to_degrees(), vy.atan2(flat).to_degrees())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct State {
+    pub tick: u64,
+    /// The newest input of this client the server has applied.
+    pub ack: u32,
+    /// This client's character after that input.
+    pub you: Option<CharacterState>,
+    /// Entities near the player this client has not seen yet (or whose
+    /// kind, name, model, size, rig or clip changed): everything about them.
+    pub entities: Vec<EntityView>,
+    /// Known entities that moved: [id, x, y, z, yaw, pitch]. Known
+    /// entities in neither list are where they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<[f64; 6]>,
+    /// Known tumbling entities that turned: [id, x, y, z, w].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<[f64; 5]>,
+    /// Entities that left this player's area or the game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gone: Vec<u32>,
+    /// Platforms whose motion changed (started, stopped, turned, new to
+    /// this client): [id, x, y, z, step x, step y, step z], the exact
+    /// position after this tick and the move per tick. Until the next
+    /// one a platform is at `pos + step * ticks since`; clients predict
+    /// their player riding it from that (see [`crate::platforms`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<[f64; 7]>,
+    /// Sounds to play since the last state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<SoundCue>,
+    /// Particle effects to start since the last state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectCue>,
+    /// HUD text set by scripts for this player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hud: Option<String>,
+    /// The cutscene this player is watching (sent while it plays).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutscene: Option<CutsceneCue>,
+    /// The game screen and its values, sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiState>,
+    /// The conversation this player is in, sent when it changes. An empty
+    /// `name` means it closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<DialogueView>,
+    /// The items this player holds (name: count), sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<std::collections::BTreeMap<String, u32>>,
+    /// The quests this player has started (their quest log), sent when
+    /// they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quests: Option<Vec<QuestView>>,
+}
+
+/// One quest in a player's quest log.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct QuestView {
+    /// assets/quests/<name>.toml
+    pub name: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Finished (its rewards were given).
+    #[serde(default)]
+    pub done: bool,
+    /// The step the player is at, counted from 1.
+    pub step: u32,
+    /// How many steps the quest has.
+    pub steps: u32,
+    /// What the current step asks ("Find 3 herbs"); empty when done.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// How far the current step is...
+    pub have: u32,
+    /// ...out of this (1 for steps that do not count).
+    pub need: u32,
+}
+
+/// What a player in a conversation sees: who speaks, what they say, and
+/// the answers on offer. Text arrives filled in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DialogueView {
+    /// assets/dialogue/<name>.toml; empty: the conversation closed.
+    pub name: String,
+    /// The node being shown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub speaker: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// The answers the player may pick, in order (keys 1 to 9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+}
+
+/// The game screen a player is shown (crate voxel-ui) and the values it
+/// fills in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UiState {
+    /// assets/ui/<name>.toml; None: no screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+/// A sound for clients to play.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SoundCue {
+    /// A built-in sound ("step", "dig", "break", "coin"...) or a project
+    /// sound (assets/sounds/<name>.wav).
+    pub name: String,
+    /// Where it happens; None: heard everywhere at full volume (interface
+    /// sounds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f64; 3]>,
+    pub volume: f32,
+    /// Material it comes from (sets how built-in sounds sound).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// The entity that caused it (its own client already played it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<u32>,
+}
+
+/// A cutscene a player is watching (crate voxel-cutscene).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CutsceneCue {
+    /// assets/cutscenes/<name>.toml
+    pub name: String,
+    /// Server tick it started on.
+    pub start: u64,
+    /// How long it lasts.
+    pub seconds: f64,
+}
+
+/// A particle effect for clients to show (crate voxel-fx).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EffectCue {
+    /// A built-in effect ("dust", "debris", "sparks", "smoke", "splash")
+    /// or a project effect (assets/effects/<name>.toml).
+    pub name: String,
+    pub pos: [f64; 3],
+    /// Which way it points (the effect's up); None: straight up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<[f64; 3]>,
+    /// What "surface" means in the effect (dust of this material).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+}
+
+impl EntityView {
+    /// The parts that rarely change, to know when to send them again.
+    pub fn signature(&self) -> String {
+        format!(
+            "{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.kind, self.name, self.model, self.size, self.player, self.rig, self.anim, self.flight
+        )
+    }
+
+    pub fn moved(&self) -> [f64; 6] {
+        [self.id as f64, self.pos[0], self.pos[1], self.pos[2], self.yaw, self.pitch]
+    }
+
+    /// Millimetres and tenths of a degree are plenty to draw others, and
+    /// keep the messages short. (A player's own state is sent exact.)
+    pub fn rounded(mut self) -> Self {
+        for c in &mut self.pos {
+            *c = (*c * 1000.0).round() / 1000.0;
+        }
+        self.yaw = (self.yaw * 10.0).round() / 10.0;
+        self.pitch = (self.pitch * 10.0).round() / 10.0;
+        if let Some(r) = &mut self.rot {
+            for c in r.iter_mut() {
+                *c = (*c * 10000.0).round() / 10000.0;
+            }
+        }
+        if let Some(f) = &mut self.flight {
+            for c in f.v.iter_mut() {
+                *c = (*c * 100.0).round() / 100.0;
+            }
+            f.g = (f.g * 100.0).round() / 100.0;
+        }
+        self
+    }
+
+    pub fn turned(&self) -> Option<[f64; 5]> {
+        let r = self.rot?;
+        Some([self.id as f64, r[0], r[1], r[2], r[3]])
+    }
+
+    pub fn of(e: &voxel_sim::Entity) -> Self {
+        // A projectile is sent as its launch, which never changes.
+        let flight = e.projectile.as_ref().map(|p| Flight {
+            v: p.v0,
+            g: p.gravity,
+            t: p.born,
+        });
+        Self {
+            id: e.id.0,
+            kind: e.kind.clone(),
+            name: e.name.clone(),
+            pos: e.projectile.as_ref().map_or(e.pos, |p| p.origin),
+            yaw: e.yaw,
+            pitch: e.pitch,
+            model: e.model.clone(),
+            size: e.size,
+            player: e.player.map(|p| p.0),
+            rot: e.rot,
+            rig: e.rig.clone(),
+            anim: e.anim.clone(),
+            flight,
+        }
+    }
+}

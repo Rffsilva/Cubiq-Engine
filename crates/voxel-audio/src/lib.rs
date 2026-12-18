@@ -1,0 +1,226 @@
+//! Voxel-aware sound.
+//!
+//! - [`synth`]: built-in sounds made from the surface they come from
+//!   (footsteps on stone, wood, grass...), no recordings needed.
+//! - [`mixer`]: plays sounds at places in the world for a listener, with
+//!   distance, left/right, muffling behind walls and echo.
+//! - [`acoustics`]: what the voxels do to sound, from rays through the
+//!   world (walls muffle, caves echo).
+//! - [`analysis`]: numbers and pictures of sound, for tests and agents.
+//! - [`Output`]: the speakers (macOS; elsewhere sound stays silent).
+//! - Project sounds are WAV files ([`decode_wav`], [`write_wav`]).
+
+pub mod acoustics;
+pub mod analysis;
+pub mod mixer;
+pub mod synth;
+
+use std::sync::{Arc, Mutex};
+
+use glam::DVec3;
+
+pub use acoustics::Env;
+pub use mixer::{Listener, Mixer, Play, VoiceId};
+pub use synth::{SOUNDS, Surface, synth};
+
+/// Samples per second of all sounds.
+pub const RATE: u32 = 48000;
+/// Longest project sound, seconds.
+pub const MAX_SOUND_S: f32 = 20.0;
+
+/// A WAV file as mono samples at [`RATE`] (channels mixed, resampled).
+pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let mut r = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a WAV file: {e}"))?;
+    let spec = r.spec();
+    let ch = spec.channels.max(1) as usize;
+    if spec.sample_rate < 4000 || spec.sample_rate > 192_000 {
+        return Err(format!("sample rate {} is not supported", spec.sample_rate));
+    }
+    let frames = r.duration() as f32 / spec.sample_rate as f32;
+    if frames > MAX_SOUND_S {
+        return Err(format!("sounds are at most {MAX_SOUND_S} seconds (this one is {frames:.1})"));
+    }
+    let raw: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>().map_err(|e| e.to_string())?,
+        hound::SampleFormat::Int => {
+            let k = 1.0 / (1i64 << (spec.bits_per_sample.clamp(1, 32) - 1)) as f32;
+            r.samples::<i32>()
+                .map(|s| s.map(|v| v as f32 * k))
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?
+        }
+    };
+    let mono: Vec<f32> = raw.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
+    Ok(resample(&mono, spec.sample_rate, RATE))
+}
+
+/// Linear resampling (good enough for effects).
+pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || x.is_empty() {
+        return x.to_vec();
+    }
+    let n = (x.len() as u64 * to as u64 / from as u64) as usize;
+    let k = from as f64 / to as f64;
+    (0..n)
+        .map(|i| {
+            let p = i as f64 * k;
+            let j = p as usize;
+            let a = x[j.min(x.len() - 1)];
+            let b = x[(j + 1).min(x.len() - 1)];
+            a + (b - a) * (p - j as f64) as f32
+        })
+        .collect()
+}
+
+/// Write interleaved stereo as a 16-bit WAV file.
+pub fn write_wav(path: &std::path::Path, stereo: &[f32], rate: u32) -> Result<(), String> {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: rate,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?;
+    for s in stereo {
+        w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16).map_err(|e| e.to_string())?;
+    }
+    w.finalize().map_err(|e| e.to_string())
+}
+
+/// A sound placed in time, for offline scenes.
+#[derive(Clone, Debug)]
+pub struct Cue {
+    pub play: Play,
+    /// Seconds from the start.
+    pub at: f64,
+    /// 0 clear .. 1 behind thick walls.
+    pub occlusion: f32,
+}
+
+/// Mix a scene offline: what the listener hears over `seconds`.
+pub fn render_scene(listener: Listener, env: Env, cues: &[Cue], seconds: f64) -> Vec<f32> {
+    let mut m = Mixer::new(RATE);
+    m.volume = 1.0;
+    m.listener = listener;
+    m.set_env(env);
+    let block = 480usize;
+    let total = (seconds * RATE as f64) as usize;
+    let mut out = vec![0.0f32; total * 2];
+    let mut order: Vec<&Cue> = cues.iter().collect();
+    order.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let mut next = 0;
+    let mut f = 0;
+    while f < total {
+        let t = f as f64 / RATE as f64;
+        while next < order.len() && order[next].at <= t {
+            if let Some(id) = m.play(order[next].play.clone()) {
+                m.set_occlusion(id, order[next].occlusion);
+            }
+            next += 1;
+        }
+        let n = block.min(total - f);
+        m.render(&mut out[f * 2..(f + n) * 2]);
+        f += n;
+    }
+    out
+}
+
+/// Sounds on the speakers. Holds the output stream; dropping it stops.
+pub struct Output {
+    pub mixer: Arc<Mutex<Mixer>>,
+    #[cfg(target_os = "macos")]
+    _stream: cpal::Stream,
+}
+
+impl Output {
+    /// Open the default output device. Err on machines without sound
+    /// output (Linux builds of the engine are silent).
+    pub fn start() -> Result<Self, String> {
+        #[cfg(target_os = "macos")]
+        {
+            use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+            let host = cpal::default_host();
+            let device = host.default_output_device().ok_or("no sound output device")?;
+            let supported = device.default_output_config().map_err(|e| e.to_string())?;
+            if supported.sample_format() != cpal::SampleFormat::F32 {
+                return Err(format!("unsupported sample format {}", supported.sample_format()));
+            }
+            let config: cpal::StreamConfig = supported.config();
+            let channels = config.channels.max(1) as usize;
+            let mixer = Arc::new(Mutex::new(Mixer::new(config.sample_rate)));
+            let m = mixer.clone();
+            let mut buf: Vec<f32> = Vec::new();
+            let stream = device
+                .build_output_stream(
+                    config,
+                    move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                        let frames = data.len() / channels;
+                        buf.resize(frames * 2, 0.0);
+                        match m.try_lock() {
+                            Ok(mut mx) => mx.render(&mut buf),
+                            Err(_) => buf.fill(0.0),
+                        }
+                        for (f, out) in data.chunks_mut(channels).enumerate() {
+                            for (c, s) in out.iter_mut().enumerate() {
+                                *s = buf[f * 2 + c.min(1)];
+                            }
+                        }
+                    },
+                    |e| log::warn!("sound output: {e}"),
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            stream.play().map_err(|e| e.to_string())?;
+            Ok(Self { mixer, _stream: stream })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err("sound output is only built for macOS".into())
+        }
+    }
+}
+
+/// A sound playing at a place (helper for games).
+pub fn at(samples: Arc<[f32]>, pos: DVec3, volume: f32) -> Play {
+    Play {
+        samples,
+        pos: Some(pos),
+        volume,
+        pitch: 1.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wav_round_trip_and_scene() {
+        let d = std::env::temp_dir().join(format!("voxel-audio-{}.wav", std::process::id()));
+        let s: Vec<f32> = (0..4800).flat_map(|i| [(i as f32 * 0.1).sin() * 0.5, 0.0]).collect();
+        write_wav(&d, &s, RATE).unwrap();
+        let back = decode_wav(&std::fs::read(&d).unwrap()).unwrap();
+        assert_eq!(back.len(), 4800);
+        assert!((back[100] - s[200] * 0.5).abs() < 1e-3, "channels are averaged");
+        let _ = std::fs::remove_file(&d);
+
+        let step: Arc<[f32]> = synth("step", Surface::Wood, 0).unwrap().into();
+        let cues = vec![
+            Cue {
+                play: at(step.clone(), DVec3::new(0.0, 0.0, 3.0), 1.0),
+                at: 0.1,
+                occlusion: 0.0,
+            },
+            Cue {
+                play: at(step, DVec3::new(0.0, 0.0, -3.0), 1.0),
+                at: 0.6,
+                occlusion: 0.0,
+            },
+        ];
+        let out = render_scene(Listener::looking(DVec3::ZERO, DVec3::X), Env::default(), &cues, 1.0);
+        let first = analysis::analyse(&out[..RATE as usize], RATE);
+        let second = analysis::analyse(&out[RATE as usize..], RATE);
+        assert!(first.balance > 0.3 && second.balance < -0.3, "{first:?} {second:?}");
+        assert!((first.onset_s.unwrap() - 0.1).abs() < 0.02);
+    }
+}

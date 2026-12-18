@@ -1,0 +1,94 @@
+//! MCP server for the voxel engine.
+//!
+//! A thin adapter: each tool checks nothing itself and calls one command of
+//! the [`voxel_api`] session, which validates, journals and applies it.
+//! Tool input and output schemas come from the same Rust types the session
+//! uses. Commands run on the session thread, off the protocol's async
+//! runtime; each has a time limit and stops early when the client cancels.
+
+mod combat_tools;
+mod cutscene_tools;
+mod describe_tools;
+mod dialogue_tools;
+mod dist_tools;
+mod entity_tools;
+mod fx_tools;
+mod gamecheck;
+mod gamecheck_tools;
+mod graph_tools;
+pub mod image;
+mod import_tools;
+mod job_tools;
+mod kit_tools;
+mod look_tools;
+mod nav_tools;
+mod onboard_tools;
+mod perf_tools;
+mod physics_tools;
+mod pin_tools;
+pub mod play;
+mod play_tools;
+mod prefab_tools;
+mod quest_tools;
+mod record_tools;
+mod render_tools;
+mod report_tools;
+mod rig_tools;
+mod scene_tools;
+mod screen_tools;
+mod script_tools;
+mod sound_tools;
+mod spline_tools;
+mod test_tools;
+mod tools;
+mod water_tools;
+mod workshop_tools;
+mod world_tools;
+
+pub use tools::{ServerOptions, VoxelServer};
+
+use rmcp::ServiceExt;
+
+/// Serve MCP over stdin and stdout until the client disconnects.
+/// Nothing else may write to stdout: logs go to stderr.
+pub async fn serve_stdio(opts: ServerOptions) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (server, thread) = VoxelServer::new(opts);
+    let service = server.serve(rmcp::transport::stdio()).await?;
+    service.waiting().await?;
+    drop(thread);
+    Ok(())
+}
+
+/// Serve MCP over Streamable HTTP at `http://<addr>/mcp` until `stop` is
+/// cancelled. Only loopback hosts are accepted (rmcp's default Host check
+/// against DNS rebinding). Returns the bound address once listening, which
+/// matters when `addr` asks for port 0.
+pub async fn serve_http(
+    server: VoxelServer,
+    addr: std::net::SocketAddr,
+    stop: tokio_util::sync::CancellationToken,
+) -> std::io::Result<(std::net::SocketAddr, tokio::task::JoinHandle<()>)> {
+    use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
+    if !addr.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the MCP server only listens on loopback addresses (127.0.0.1 or ::1)",
+        ));
+    }
+    let mut config = StreamableHttpServerConfig::default();
+    config.cancellation_token = stop.child_token();
+    let service = StreamableHttpService::new(
+        move || Ok(server.clone()),
+        std::sync::Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    let router = axum::Router::new().route_service("/mcp", service);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let bound = listener.local_addr()?;
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, router)
+            .with_graceful_shutdown(async move { stop.cancelled().await })
+            .await;
+    });
+    Ok((bound, task))
+}

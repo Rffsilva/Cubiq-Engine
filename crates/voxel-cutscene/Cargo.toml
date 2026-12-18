@@ -1,0 +1,12 @@
+[package]
+name = "voxel-cutscene"
+description = "Cutscenes: camera moves through keyframes along smooth curves, with captions, played the same in the editor, in games and in agent renders"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+schemars.workspace = true
+toml.workspace = true

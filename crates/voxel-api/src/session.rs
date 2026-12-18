@@ -1,0 +1,1446 @@
+//! The session: one open project, one open world, and every command.
+//!
+//! A session is used from one thread (see [`crate::handle`]), so commands
+//! never interleave. Each change is written to the world's journal before
+//! it is applied, so what the session shows is always what a reopen would
+//! rebuild from disk.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::Sender;
+use glam::DVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use voxel_gen::{ChunkSource, EditList, Generator, union_bounds};
+use voxel_project::journal::Entry;
+use voxel_project::{Journal, Project, WorldConfig, validate_name};
+
+use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::generators;
+use crate::history::History;
+
+#[path = "cutscenes.rs"]
+pub mod cutscenes;
+#[path = "describe.rs"]
+pub mod describe;
+#[path = "destruction.rs"]
+pub mod destruction;
+#[path = "dialogue.rs"]
+pub mod dialogue;
+#[path = "digest.rs"]
+pub mod digest;
+#[path = "dist.rs"]
+pub mod dist;
+#[path = "effects.rs"]
+pub mod effects;
+#[path = "entities.rs"]
+pub mod entities;
+#[path = "figures.rs"]
+pub mod figures;
+#[path = "lighting.rs"]
+pub mod lighting;
+#[path = "overview.rs"]
+pub mod overview;
+#[path = "pins.rs"]
+pub mod pins;
+#[path = "quests.rs"]
+pub mod quests;
+#[path = "replica.rs"]
+pub mod replica;
+#[path = "rigs.rs"]
+pub mod rigs;
+#[path = "scene.rs"]
+pub mod scene;
+#[path = "screens.rs"]
+pub mod screens;
+#[path = "scripts.rs"]
+pub mod scripts;
+#[path = "snapshots.rs"]
+pub mod snapshots;
+#[path = "sounds.rs"]
+pub mod sounds;
+#[path = "templates.rs"]
+pub mod templates;
+#[path = "workshop.rs"]
+pub mod workshop;
+#[path = "worlds.rs"]
+pub mod worlds;
+use crate::limits::*;
+use crate::models::ModelStore;
+use crate::ops::{EditOp, Record, StoredOp, Vec3m};
+use crate::query::{RayHit, RegionStats, Sampler};
+
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Lets a long command stop early: set by the caller, polled by the work.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel {
+    flag: Arc<AtomicBool>,
+    deadline: Option<Instant>,
+}
+
+impl Cancel {
+    pub fn new(timeout: Option<Duration>) -> Self {
+        Self {
+            flag: Arc::default(),
+            deadline: timeout.map(|t| Instant::now() + t),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Acquire) || self.deadline.is_some_and(|d| Instant::now() > d)
+    }
+
+    pub fn check(&self) -> ApiResult<()> {
+        if self.flag.load(Ordering::Acquire) {
+            return Err(ApiError::new(ErrorCode::Cancelled, "cancelled by the caller"));
+        }
+        if self.deadline.is_some_and(|d| Instant::now() > d) {
+            return Err(
+                ApiError::new(ErrorCode::Timeout, "the command ran out of time").with_hint("use a smaller region or fewer items per call")
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Something other clients (the viewer, later the network) need to know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    ProjectOpened {
+        root: String,
+    },
+    ProjectClosed,
+    WorldOpened {
+        world: String,
+    },
+    /// Voxels inside `[min, max]` (metres) may have changed.
+    WorldChanged {
+        world: String,
+        seq: u64,
+        min: Vec3m,
+        max: Vec3m,
+    },
+    /// The project's material table changed: colours, not voxels. Upload
+    /// [`crate::render::WorldRef::palette`] (or `Session::palette`) again.
+    MaterialsChanged,
+    /// The world's level entities changed (see `entity_list`).
+    EntitiesChanged {
+        world: String,
+    },
+    /// The world's light settings changed (see `Session::lighting`).
+    LightingChanged {
+        world: String,
+    },
+    /// The world's pins changed (see `pin_list`). Not a world edit:
+    /// nothing to redraw except pin markers and the Pins tab.
+    PinsChanged {
+        world: String,
+    },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionConfig {
+    /// Projects are created and opened inside this folder; relative paths
+    /// resolve against it. Without it, paths must be absolute.
+    pub projects_root: Option<PathBuf>,
+}
+
+struct OpenWorld {
+    name: String,
+    config: WorldConfig,
+    #[allow(dead_code)]
+    generator: Generator,
+    edits: Arc<EditList>,
+    source: Arc<dyn ChunkSource>,
+    journal: Journal<Record>,
+    history: History,
+}
+
+pub struct Session {
+    config: SessionConfig,
+    project: Option<Project>,
+    world: Option<OpenWorld>,
+    listeners: Vec<Sender<Event>>,
+    pub(crate) models: ModelStore,
+    materials: crate::materials::Materials,
+    /// GPU material table for renderers, rebuilt when materials change.
+    palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    /// Set on a joined editor: the host it mirrors. Local changes are
+    /// refused; they go through the host (see replica.rs).
+    replica: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Results
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EngineInfo {
+    pub engine_version: String,
+    /// Every project and world file format this engine writes.
+    pub formats: Formats,
+    pub limits: Limits,
+    pub coordinates: String,
+    pub generators: Vec<String>,
+    pub materials: usize,
+    pub project_open: Option<String>,
+    pub world_open: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Formats {
+    pub manifest: u32,
+    pub world: u32,
+    pub cameras: u32,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ProjectInfo {
+    pub name: String,
+    pub description: String,
+    pub root: String,
+    /// False when another process holds the project; changes are refused.
+    pub writable: bool,
+    pub worlds: Vec<String>,
+    pub default_world: Option<String>,
+    pub open_world: Option<String>,
+    pub created: String,
+    pub engine_version_on_disk: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ValidationReport {
+    pub ok: bool,
+    pub issues: Vec<ValidationIssue>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ValidationIssue {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct WorldSummary {
+    pub name: String,
+    pub generator: String,
+    pub seed: u32,
+    pub description: String,
+    pub is_default: bool,
+    pub is_open: bool,
+    /// A model workshop (see workshop_open), not a level.
+    pub workshop: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct WorldInfo {
+    pub name: String,
+    pub generator: String,
+    pub params: serde_json::Value,
+    pub seed: u32,
+    pub description: String,
+    /// A good place to put a camera or a player, metres.
+    pub spawn_point: Vec3m,
+    /// Edit ops currently in effect.
+    pub active_ops: usize,
+    /// Journal entries written so far.
+    pub journal_entries: u64,
+    pub checkpoints: Vec<CheckpointInfo>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub writable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CheckpointInfo {
+    pub name: String,
+    pub seq: u64,
+    /// What the checkpoint holds, as written when it was saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EditResult {
+    /// Journal entry of this batch: name it in `revert`.
+    pub seq: u64,
+    pub ops_applied: usize,
+    /// Box (metres) of everything the batch may have changed.
+    pub changed_min: Vec3m,
+    pub changed_max: Vec3m,
+    pub active_ops_in_world: usize,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct UndoResult {
+    /// Journal entry of the undo or redo itself.
+    pub seq: u64,
+    /// The edit entry that was turned off or back on.
+    pub target: u64,
+    pub label: Option<String>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct HistoryItem {
+    pub seq: u64,
+    pub author: String,
+    pub time: String,
+    pub label: Option<String>,
+    pub ops: usize,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct HistoryPage {
+    /// Newest first.
+    pub items: Vec<HistoryItem>,
+    pub total: usize,
+    pub checkpoints: Vec<CheckpointInfo>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RevertResult {
+    pub seq: u64,
+    pub reverted_to: u64,
+    pub entries_turned_off: usize,
+    /// How to take the revert back.
+    pub undo_hint: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct VoxelSample {
+    pub point: Vec3m,
+    pub material: u16,
+    pub material_name: String,
+    /// False for air and for liquids (water).
+    pub solid: bool,
+    /// True for a liquid: drawn, but nothing collides with it.
+    pub liquid: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct GroundSample {
+    pub x: f64,
+    pub z: f64,
+    /// Top of the highest solid voxel under the probe, or null if none
+    /// within 1 km below the start height.
+    pub height: Option<f64>,
+    pub material_name: Option<String>,
+    /// Height of the water surface when the ground here is under water
+    /// (or another liquid): the ground height is the bed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub water: Option<f64>,
+}
+
+// ---------------------------------------------------------------------------
+
+fn check_text(field: &str, s: &str, max: usize) -> ApiResult<()> {
+    if s.chars().count() > max {
+        return Err(ApiError::invalid(field, format!("longer than {max} characters")));
+    }
+    if s.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(ApiError::invalid(field, "contains control characters"));
+    }
+    Ok(())
+}
+
+/// Author of a compacted world's base entry. Nobody else may use it, so
+/// nobody's undo can switch the base off.
+pub const COMPACT_AUTHOR: &str = "(compacted)";
+
+fn check_author(a: &str) -> ApiResult<()> {
+    if a.is_empty() || a.len() > 128 || a.chars().any(char::is_control) {
+        return Err(ApiError::invalid("author", "must be 1 to 128 printable characters"));
+    }
+    if a == COMPACT_AUTHOR {
+        return Err(ApiError::invalid("author", format!("'{COMPACT_AUTHOR}' is reserved")));
+    }
+    Ok(())
+}
+
+fn op_bounds(ops: &[StoredOp], models: &ModelStore) -> ApiResult<Option<(DVec3, DVec3)>> {
+    let mut b = Vec::with_capacity(ops.len());
+    for op in ops {
+        b.push(op.to_edit(models)?.shape.bounds());
+    }
+    Ok(union_bounds(b))
+}
+
+impl Session {
+    pub fn new(config: SessionConfig) -> Self {
+        Self {
+            config,
+            project: None,
+            world: None,
+            listeners: Vec::new(),
+            models: ModelStore::default(),
+            materials: Default::default(),
+            palette: Arc::new(voxel_core::materials::table()),
+            replica: None,
+        }
+    }
+
+    pub fn subscribe(&mut self, tx: Sender<Event>) {
+        self.listeners.push(tx);
+    }
+
+    fn emit(&mut self, e: Event) {
+        self.listeners.retain(|l| l.send(e.clone()).is_ok());
+    }
+
+    fn resolve_root(&self, path: &str) -> ApiResult<PathBuf> {
+        if path.trim().is_empty() {
+            return Err(ApiError::invalid("path", "must not be empty"));
+        }
+        let p = Path::new(path);
+        if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(ApiError::invalid("path", "must not contain '..'"));
+        }
+        match &self.config.projects_root {
+            Some(base) => {
+                let full = if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
+                // Compare without symlinks or `..`: normalise what exists.
+                let base_real = std::fs::canonicalize(base)
+                    .map_err(|e| ApiError::new(ErrorCode::Io, format!("projects folder {}: {e}", base.display())))?;
+                let mut probe = full.clone();
+                let mut tail = Vec::new();
+                while !probe.exists() {
+                    let Some(name) = probe.file_name() else { break };
+                    tail.push(name.to_os_string());
+                    probe.pop();
+                }
+                let mut real = std::fs::canonicalize(&probe).unwrap_or(probe);
+                for t in tail.iter().rev() {
+                    real.push(t);
+                }
+                if !real.starts_with(&base_real) {
+                    return Err(
+                        ApiError::invalid("path", format!("must be inside the projects folder {}", base_real.display()))
+                            .with_hint("pass a folder name such as 'my-game'"),
+                    );
+                }
+                Ok(real)
+            }
+            None if p.is_absolute() => Ok(p.to_path_buf()),
+            None => Err(ApiError::invalid(
+                "path",
+                "must be an absolute path (this server has no projects folder set)",
+            )),
+        }
+    }
+
+    fn project(&self) -> ApiResult<&Project> {
+        self.project
+            .as_ref()
+            .ok_or_else(|| ApiError::precondition("no project is open").with_hint("call project_open or project_create first"))
+    }
+
+    /// Refuses when the project may not be changed (read-only or joined).
+    pub(crate) fn writable_root(&self) -> ApiResult<()> {
+        self.writable_project().map(|_| ())
+    }
+
+    fn writable_project(&self) -> ApiResult<&Project> {
+        let p = self.project()?;
+        if let Some(host) = &self.replica {
+            return Err(ApiError::new(
+                ErrorCode::ReadOnly,
+                format!("this editor is joined to {host}; its world is a copy kept in sync by the host"),
+            )
+            .with_hint("make changes in the editor window (they go through the host), or connect agents to the host's MCP server"));
+        }
+        if !p.writable() {
+            return Err(ApiError::new(
+                ErrorCode::ReadOnly,
+                "the project is open read-only because another process is writing it",
+            )
+            .with_hint("close the other session (another MCP server or viewer), then project_open again"));
+        }
+        Ok(p)
+    }
+
+    fn world(&self) -> ApiResult<&OpenWorld> {
+        self.world
+            .as_ref()
+            .ok_or_else(|| ApiError::precondition("no world is open").with_hint("call world_open or world_create first"))
+    }
+
+    // ------------------------------------------------------------- engine
+
+    pub fn engine_info(&self) -> EngineInfo {
+        EngineInfo {
+            engine_version: ENGINE_VERSION.into(),
+            formats: Formats {
+                manifest: voxel_project::project::MANIFEST_FORMAT,
+                world: voxel_project::project::WORLD_FORMAT,
+                cameras: voxel_project::project::CAMERAS_FORMAT,
+            },
+            limits: limits(),
+            coordinates: "metres; right-handed, y up; ground level is usually near y = 0; one voxel is 0.0625 m".into(),
+            generators: generators::list().into_iter().map(|g| g.id).collect(),
+            materials: self.materials.list().len(),
+            project_open: self.project.as_ref().map(|p| p.root().display().to_string()),
+            world_open: self.world.as_ref().map(|w| w.name.clone()),
+        }
+    }
+
+    // ------------------------------------------------------------- project
+
+    pub fn project_create(&mut self, path: &str, name: Option<&str>, description: &str) -> ApiResult<ProjectInfo> {
+        check_text("description", description, MAX_DESCRIPTION)?;
+        let root = self.resolve_root(path)?;
+        let name = match name {
+            Some(n) => n.to_string(),
+            None => root
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default(),
+        };
+        validate_name("project", &name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let project = Project::create(&root, &name, description, ENGINE_VERSION).map_err(|e| ApiError::from(e).with_field("path"))?;
+        let materials = crate::materials::Materials::load(project.root())?;
+        self.close();
+        self.project = Some(project);
+        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
+        self.set_materials(materials);
+        let root = self.project()?.root().display().to_string();
+        self.emit(Event::ProjectOpened { root });
+        self.project_info()
+    }
+
+    /// Open a project. If another process holds it, open read-only.
+    pub fn project_open(&mut self, path: &str) -> ApiResult<ProjectInfo> {
+        let root = self.resolve_root(path)?;
+        let mut notes = Vec::new();
+        let project = match Project::open(&root, true) {
+            Ok(p) => p,
+            Err(e) if e.kind == voxel_project::ProjectErrorKind::Locked => {
+                notes.push(format!("opened read-only: {}", e.message));
+                Project::open(&root, false)?
+            }
+            Err(e) => return Err(ApiError::from(e).with_field("path")),
+        };
+        let materials = crate::materials::Materials::load(project.root())?;
+        self.close();
+        self.project = Some(project);
+        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
+        self.set_materials(materials);
+        let root = self.project()?.root().display().to_string();
+        self.emit(Event::ProjectOpened { root });
+        if let Some(w) = self.project()?.manifest().default_world.clone() {
+            match self.world_open(&w) {
+                Ok(i) => notes.extend(i.notes),
+                Err(e) => notes.push(format!("default world '{w}' did not open: {e}")),
+            }
+        }
+        let mut info = self.project_info()?;
+        info.notes = notes;
+        Ok(info)
+    }
+
+    pub fn close(&mut self) {
+        let had = self.project.is_some();
+        self.world = None;
+        self.project = None;
+        self.models = ModelStore::default();
+        self.set_materials(Default::default());
+        if had {
+            self.emit(Event::ProjectClosed);
+        }
+    }
+
+    pub fn project_info(&self) -> ApiResult<ProjectInfo> {
+        let p = self.project()?;
+        let m = p.manifest();
+        Ok(ProjectInfo {
+            name: m.name.clone(),
+            description: m.description.clone(),
+            root: p.root().display().to_string(),
+            writable: p.writable() && self.replica.is_none(),
+            worlds: p.list_worlds()?,
+            default_world: m.default_world.clone(),
+            open_world: self.world.as_ref().map(|w| w.name.clone()),
+            created: m.created.clone(),
+            engine_version_on_disk: m.engine.clone(),
+            notes: Vec::new(),
+        })
+    }
+
+    pub fn project_validate(&self) -> ApiResult<ValidationReport> {
+        let p = self.project()?;
+        let mut issues: Vec<ValidationIssue> = p
+            .validate()
+            .into_iter()
+            .map(|i| ValidationIssue {
+                path: i.path,
+                message: i.message,
+            })
+            .collect();
+        // Every journal must parse and replay.
+        for w in p.list_worlds()? {
+            let path = p.journal_path(&w);
+            let rel = format!("worlds/{w}/journal.jsonl");
+            match Journal::<Record>::open(&path, false) {
+                Ok((_, entries, report)) => {
+                    if report.truncated_bytes > 0 {
+                        issues.push(ValidationIssue {
+                            path: rel.clone(),
+                            message: format!(
+                                "ends with {} bytes of an unfinished entry (dropped on next open)",
+                                report.truncated_bytes
+                            ),
+                        });
+                    }
+                    match History::from_entries(&entries) {
+                        Ok(h) => {
+                            for op in h.active_ops() {
+                                if let Err(e) = op.to_edit(&self.models) {
+                                    issues.push(ValidationIssue {
+                                        path: rel.clone(),
+                                        message: e.message,
+                                    });
+                                    break;
+                                }
+                            }
+                        }
+                        Err(e) => issues.push(ValidationIssue {
+                            path: rel,
+                            message: e.message,
+                        }),
+                    }
+                }
+                Err(e) => issues.push(ValidationIssue {
+                    path: rel,
+                    message: e.message,
+                }),
+            }
+            if let Ok(cfg) = p.read_world(&w)
+                && let Err(e) = generators::build(&cfg.generator, &serde_json::to_value(&cfg.params).unwrap_or_default())
+            {
+                issues.push(ValidationIssue {
+                    path: format!("worlds/{w}/world.toml"),
+                    message: e.to_string(),
+                });
+            }
+        }
+        Ok(ValidationReport {
+            ok: issues.is_empty(),
+            issues,
+        })
+    }
+
+    // ------------------------------------------------------------- worlds
+
+    pub fn world_create(
+        &mut self,
+        name: &str,
+        generator: &str,
+        params: &serde_json::Value,
+        seed: u32,
+        description: &str,
+        make_default: bool,
+    ) -> ApiResult<WorldInfo> {
+        check_text("description", description, MAX_DESCRIPTION)?;
+        validate_name("world", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let (_, saved) = generators::build(generator, params)?;
+        let p = self.writable_project()?;
+        let table: toml::Table = toml::Table::try_from(&saved).map_err(|e| ApiError::internal(format!("params to TOML: {e}")))?;
+        let cfg = WorldConfig {
+            format: voxel_project::project::WORLD_FORMAT,
+            generator: generator.into(),
+            seed,
+            params: table,
+            description: description.into(),
+        };
+        p.create_world(name, &cfg).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let first = p.manifest().default_world.is_none();
+        if make_default || first {
+            self.project.as_mut().unwrap().set_default_world(Some(name))?;
+        }
+        self.world_open(name)
+    }
+
+    pub fn world_list(&self) -> ApiResult<Vec<WorldSummary>> {
+        let p = self.project()?;
+        let default = p.manifest().default_world.clone();
+        let open = self.world.as_ref().map(|w| w.name.clone());
+        let mut out = Vec::new();
+        for w in p.list_worlds()? {
+            let cfg = p.read_world(&w)?;
+            let workshop = p.world_dir(&w).join(workshop::WORKSHOP_FILE).exists();
+            out.push(WorldSummary {
+                workshop,
+                is_default: default.as_deref() == Some(&w),
+                is_open: open.as_deref() == Some(&w),
+                name: w,
+                generator: cfg.generator,
+                seed: cfg.seed,
+                description: cfg.description,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn world_open(&mut self, name: &str) -> ApiResult<WorldInfo> {
+        let p = self.project()?;
+        let config = p.read_world(name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let params = serde_json::to_value(&config.params).map_err(|e| ApiError::internal(e.to_string()))?;
+        let (generator, _) = generators::build(&config.generator, &params).map_err(|e| {
+            ApiError::new(ErrorCode::Corrupt, format!("worlds/{name}/world.toml: {}", e.message))
+                .with_hint("fix the file by hand, or run project_validate")
+        })?;
+        let (journal, entries, report) = Journal::<Record>::open(&p.journal_path(name), p.writable())?;
+        let history = History::from_entries(&entries)?;
+        let edits = Arc::new(EditList::default());
+        let mut list = Vec::with_capacity(history.active_op_count());
+        for op in history.active_ops() {
+            list.push(op.to_edit(&self.models)?);
+        }
+        edits.set_all(list);
+        let source = generator.source(config.seed, edits.clone());
+        self.world = Some(OpenWorld {
+            name: name.to_string(),
+            config,
+            generator,
+            edits,
+            source,
+            journal,
+            history,
+        });
+        self.emit(Event::WorldOpened { world: name.to_string() });
+        let mut info = self.world_info("")?;
+        if report.truncated_bytes > 0 {
+            info.notes.push(format!(
+                "the last journal entry was incomplete (the program stopped while writing it) and was dropped: {} bytes",
+                report.truncated_bytes
+            ));
+        }
+        Ok(info)
+    }
+
+    /// `author` decides `can_undo` and `can_redo`; empty means "anyone".
+    pub fn world_info(&self, author: &str) -> ApiResult<WorldInfo> {
+        let w = self.world()?;
+        let (can_undo, can_redo) = if author.is_empty() {
+            (w.history.groups.iter().any(|g| g.active), false)
+        } else {
+            (w.history.undo_target(author).is_some(), w.history.redo_target(author).is_some())
+        };
+        Ok(WorldInfo {
+            name: w.name.clone(),
+            generator: w.config.generator.clone(),
+            params: serde_json::to_value(&w.config.params).unwrap_or_default(),
+            seed: w.config.seed,
+            description: w.config.description.clone(),
+            spawn_point: w.source.spawn_point().to_array(),
+            active_ops: w.history.active_op_count(),
+            journal_entries: w.history.last_seq(),
+            checkpoints: w
+                .history
+                .checkpoints
+                .iter()
+                .map(|(n, s)| CheckpointInfo {
+                    name: n.clone(),
+                    seq: *s,
+                    note: w.history.checkpoint_notes.get(s).cloned(),
+                })
+                .collect(),
+            can_undo,
+            can_redo,
+            writable: w.journal.is_writable(),
+            notes: if w.journal.last_seq() >= 2000 || w.history.active_op_count() >= 5000 {
+                vec![
+                    "this world has a long edit history: world_compact makes it faster to load and stream (undo history is dropped)".into(),
+                ]
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    /// The open world's chunk source, for renderers and other readers.
+    pub fn world_source(&self) -> ApiResult<(String, Arc<dyn ChunkSource>, Arc<EditList>)> {
+        let w = self.world()?;
+        Ok((w.name.clone(), w.source.clone(), w.edits.clone()))
+    }
+
+    /// The GPU material table (built-ins plus project materials).
+    pub fn palette(&self) -> Arc<Vec<voxel_core::materials::MaterialGpu>> {
+        self.palette.clone()
+    }
+
+    /// Built-in and project materials.
+    pub fn materials(&self) -> &crate::materials::Materials {
+        &self.materials
+    }
+
+    /// Which materials are liquids (built-in water and the project's).
+    pub fn liquids(&self) -> voxel_core::materials::Liquids {
+        self.materials.liquids()
+    }
+
+    fn set_materials(&mut self, m: crate::materials::Materials) {
+        self.palette = Arc::new(m.gpu_table());
+        self.materials = m;
+    }
+
+    /// Create a project material or change one (by name). Its id never
+    /// changes, so voxels already placed take the new look.
+    pub fn material_define(
+        &mut self,
+        name: &str,
+        color: &str,
+        roughness: f32,
+        emission: f32,
+        description: &str,
+    ) -> ApiResult<crate::materials::MaterialInfo> {
+        let mut m = self.materials.clone();
+        let id = m.define(name, color, roughness, emission, description)?;
+        self.commit_materials(m)?;
+        Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just defined"))
+    }
+
+    /// Create or change a project material with every setting (metal,
+    /// variation...).
+    pub fn material_define_full(&mut self, spec: &crate::materials::MaterialSpec) -> ApiResult<crate::materials::MaterialInfo> {
+        let mut m = self.materials.clone();
+        let id = m.define_full(spec)?;
+        self.commit_materials(m)?;
+        Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just defined"))
+    }
+
+    /// Save a changed material table and tell renderers.
+    pub(crate) fn commit_materials(&mut self, m: crate::materials::Materials) -> ApiResult<()> {
+        let root = self.writable_project()?.root().to_path_buf();
+        m.save(&root)?;
+        self.set_materials(m);
+        self.emit(Event::MaterialsChanged);
+        Ok(())
+    }
+
+    /// The folder projects live in, if the session was given one.
+    pub fn projects_root(&self) -> Option<PathBuf> {
+        self.config.projects_root.clone()
+    }
+
+    /// Name of the open world.
+    pub fn world_name(&self) -> ApiResult<String> {
+        Ok(self.world()?.name.clone())
+    }
+
+    /// The open world for pictures, with its level entities (props,
+    /// rigged characters) as objects.
+    pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
+        let mut w = self.world_terrain_ref()?;
+        w.objects = Arc::new(self.level_objects());
+        Ok(w)
+    }
+
+    /// The open world for pictures: voxels only, no objects.
+    pub fn world_terrain_ref(&self) -> ApiResult<crate::render::WorldRef> {
+        let (name, source, edits) = self.world_source()?;
+        Ok(crate::render::WorldRef {
+            name,
+            source,
+            edits,
+            palette: self.palette.clone(),
+            light: self.lighting().and_then(|l| l.params()).unwrap_or_else(|e| {
+                log::warn!("lighting: {e}; using the default light");
+                crate::lighting::LightParams::classic()
+            }),
+            objects: Default::default(),
+        })
+    }
+
+    /// Where renders and other generated files go: `.voxel/<kind>/` in the
+    /// open project (never committed).
+    pub fn output_dir(&self, kind: &str) -> ApiResult<PathBuf> {
+        let dir = self.project()?.voxel_dir().join(kind);
+        std::fs::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+        Ok(dir)
+    }
+
+    pub fn project_root(&self) -> ApiResult<PathBuf> {
+        Ok(self.project()?.root().to_path_buf())
+    }
+
+    // ------------------------------------------------------------- editing
+
+    /// The open world's ops in effect and its journal length.
+    pub(crate) fn compact_snapshot(&self) -> ApiResult<crate::compact::Snapshot> {
+        let w = self.world()?;
+        Ok(crate::compact::Snapshot {
+            entries: w.journal.last_seq(),
+            ops: w.history.active_ops().cloned().collect(),
+        })
+    }
+
+    /// The open world's generator over another edit list.
+    pub(crate) fn compact_source(&self, edits: Arc<EditList>) -> ApiResult<Arc<dyn ChunkSource>> {
+        let w = self.world()?;
+        Ok(w.generator.source(w.config.seed, edits))
+    }
+
+    /// Replace the open world's journal with one entry holding `ops`,
+    /// keeping the old one under `history/`, and reopen the world.
+    /// Returns the backup path and the journal sizes before and after.
+    pub(crate) fn compact_replace_journal(&mut self, author: &str, label: &str, ops: Vec<StoredOp>) -> ApiResult<(PathBuf, u64, u64)> {
+        check_author(author)?;
+        let name = self.writable_world()?.name.clone();
+        let p = self.writable_project()?;
+        let path = p.journal_path(&name);
+        let dir = p.world_dir(&name);
+        let seq = self.world()?.journal.last_seq();
+        let before = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let hist = dir.join("history");
+        voxel_project::fsutil::create_dir_all(&hist)?;
+        let mut backup = hist.join(format!("journal-to-{seq}.jsonl"));
+        let mut k = 2;
+        while backup.exists() {
+            backup = hist.join(format!("journal-to-{seq}-{k}.jsonl"));
+            k += 1;
+        }
+        let io = |e: std::io::Error, what: &std::path::Path| ApiError::internal(format!("{}: {e}", what.display()));
+        // Copy, not move: journal.jsonl must exist at every moment.
+        std::fs::copy(&path, &backup).map_err(|e| io(e, &backup))?;
+        std::fs::File::open(&backup)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| io(e, &backup))?;
+        let tmp = dir.join("journal.jsonl.compact");
+        let _ = std::fs::remove_file(&tmp);
+        {
+            let (mut j, _, _) = Journal::<Record>::open(&tmp, true)?;
+            j.append(
+                COMPACT_AUTHOR,
+                Record::Edit {
+                    label: Some(format!("{label}, by {author}")),
+                    ops,
+                },
+            )?;
+        }
+        let after = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+        // The open journal's file handle points at the old file; drop it
+        // before the swap.
+        self.world = None;
+        std::fs::rename(&tmp, &path).map_err(|e| io(e, &path))?;
+        voxel_project::fsutil::sync_dir(&dir);
+        self.world_open(&name)?;
+        Ok((backup, before, after))
+    }
+
+    fn writable_world(&mut self) -> ApiResult<&mut OpenWorld> {
+        self.writable_project()?;
+        let w = self
+            .world
+            .as_mut()
+            .ok_or_else(|| ApiError::precondition("no world is open").with_hint("call world_open or world_create first"))?;
+        Ok(w)
+    }
+
+    fn append(&mut self, author: &str, record: Record) -> ApiResult<Entry<Record>> {
+        let w = self.writable_world()?;
+        let entry = w.journal.append(author, record)?;
+        if let Err(e) = w.history.apply(&entry) {
+            // The journal now holds an entry the history refused: a bug.
+            // Rebuild from disk so the session matches what a reopen shows.
+            log::error!("history refused entry {}: {e}", entry.seq);
+            let name = w.name.clone();
+            self.world_open(&name)?;
+            return Err(ApiError::internal(format!("history refused a new entry: {e}")));
+        }
+        Ok(entry)
+    }
+
+    fn sync_edits(&mut self) -> ApiResult<()> {
+        let w = self.world()?;
+        let mut list = Vec::with_capacity(w.history.active_op_count());
+        for op in w.history.active_ops() {
+            list.push(op.to_edit(&self.models)?);
+        }
+        w.edits.set_all(list);
+        Ok(())
+    }
+
+    fn changed(&mut self, seq: u64, b: Option<(DVec3, DVec3)>) {
+        if let (Some((lo, hi)), Some(w)) = (b, self.world.as_ref()) {
+            let world = w.name.clone();
+            self.emit(Event::WorldChanged {
+                world,
+                seq,
+                min: lo.to_array(),
+                max: hi.to_array(),
+            });
+        }
+    }
+
+    /// Apply a batch of ops as one undoable step. All ops are checked first;
+    /// if any is invalid, nothing changes.
+    pub fn edit(&mut self, author: &str, ops: &[EditOp], label: Option<&str>) -> ApiResult<EditResult> {
+        check_author(author)?;
+        if let Some(l) = label {
+            check_text("label", l, MAX_LABEL)?;
+        }
+        if ops.is_empty() {
+            return Err(ApiError::invalid("ops", "needs at least one op"));
+        }
+        if ops.len() > MAX_OPS_PER_BATCH {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("{} ops in one batch; the limit is {MAX_OPS_PER_BATCH}", ops.len()),
+            )
+            .with_field("ops")
+            .with_hint("split the work into several batches"));
+        }
+        // Ops apply in order and each sees the ones before it: brushes read
+        // the world, so they are baked into stamps here (see sculpt.rs),
+        // and baked parts are pushed into the live edit list as they go.
+        // On any failure the list is rebuilt from the journal.
+        // When a brush follows other ops, those ops must be in the live
+        // edit list before the brush reads the world.
+        let has_brush = ops.iter().any(EditOp::is_baked);
+        let mut stored = Vec::with_capacity(ops.len());
+        let mut pushed = 0usize;
+        let mut err = None;
+        for (i, op) in ops.iter().enumerate() {
+            let field = format!("ops[{i}]");
+            let r = match op {
+                EditOp::Sculpt(s) => self.sculpt_bake(&field, s).inspect(|v| pushed += v.len()),
+                EditOp::Texture(t) => self.texture_bake(&field, t).inspect(|v| pushed += v.len()),
+                EditOp::Scatter(t) => self.scatter_bake(&field, t).inspect(|v| pushed += v.len()),
+                EditOp::Graph(g) => self.graph_bake(&field, g).inspect(|v| pushed += v.len()),
+                EditOp::Spline(sp) => self.spline_bake(&field, sp).inspect(|v| pushed += v.len()),
+                EditOp::FillWater(f) => self.water_bake(&field, f).inspect(|v| pushed += v.len()),
+                _ => op.resolve(&field, &self.models, &self.materials).and_then(|o| {
+                    if has_brush {
+                        self.world_source()?.2.push(o.to_edit(&self.models)?);
+                        pushed += 1;
+                    }
+                    Ok(vec![o])
+                }),
+            };
+            match r {
+                Ok(v) => stored.extend(v),
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            }
+        }
+        if pushed > 0 {
+            // Back to the journal's state; the batch is pushed again below.
+            self.sync_edits()?;
+        }
+        if let Some(e) = err {
+            return Err(e);
+        }
+        if stored.is_empty() {
+            return Err(
+                ApiError::precondition("the batch changes nothing (the brush found no ground to shape)")
+                    .with_hint("aim the stroke path at the ground surface"),
+            );
+        }
+        self.commit_stored(author, label, stored, ops.len())
+    }
+
+    /// Journal ops that are already in their stored form (resolved or
+    /// baked) as one undoable batch.
+    pub(crate) fn commit_stored(
+        &mut self,
+        author: &str,
+        label: Option<&str>,
+        stored: Vec<StoredOp>,
+        ops_applied: usize,
+    ) -> ApiResult<EditResult> {
+        let w = self.writable_world()?;
+        if w.history.active_op_count() + stored.len() > MAX_EDITS_PER_WORLD {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("the world would hold more than {MAX_EDITS_PER_WORLD} edit ops"),
+            ));
+        }
+        let bounds = op_bounds(&stored, &self.models)?;
+        let mut new_edits = Vec::with_capacity(stored.len());
+        for op in &stored {
+            new_edits.push(op.to_edit(&self.models)?);
+        }
+        let entry = self.append(
+            author,
+            Record::Edit {
+                label: label.map(str::to_string),
+                ops: stored,
+            },
+        )?;
+        let w = self.world()?;
+        for e in new_edits {
+            w.edits.push(e);
+        }
+        let active = w.history.active_op_count();
+        self.changed(entry.seq, bounds);
+        let (lo, hi) = bounds.unwrap_or_default();
+        Ok(EditResult {
+            seq: entry.seq,
+            ops_applied,
+            changed_min: lo.to_array(),
+            changed_max: hi.to_array(),
+            active_ops_in_world: active,
+        })
+    }
+
+    pub fn undo(&mut self, author: &str) -> ApiResult<UndoResult> {
+        check_author(author)?;
+        let w = self.writable_world()?;
+        let target = w.history.undo_target(author).ok_or_else(|| {
+            ApiError::precondition(format!("nothing to undo for '{author}'"))
+                .with_hint("undo only reverses your own edits and reverts; revert goes back past anyone's")
+        })?;
+        self.step(author, Record::Undo { target }, target)
+    }
+
+    pub fn redo(&mut self, author: &str) -> ApiResult<UndoResult> {
+        check_author(author)?;
+        let w = self.writable_world()?;
+        let target = w
+            .history
+            .redo_target(author)
+            .ok_or_else(|| ApiError::precondition(format!("nothing to redo for '{author}'")))?;
+        self.step(author, Record::Redo { target }, target)
+    }
+
+    fn step(&mut self, author: &str, record: Record, target: u64) -> ApiResult<UndoResult> {
+        let entry = self.append(author, record)?;
+        self.sync_edits()?;
+        let w = self.world()?;
+        let g = w.history.groups.iter().find(|g| g.seq == target).cloned();
+        let switched = w.history.groups_switched_by(target);
+        let mut parts = Vec::new();
+        for gr in w.history.groups.iter().filter(|gr| switched.contains(&gr.seq)) {
+            parts.push(op_bounds(&gr.ops, &self.models)?);
+        }
+        let bounds = union_bounds(parts.into_iter().flatten());
+        let revert_label = w.history.revert(target).map(|r| format!("revert to entry {}", r.to));
+        let (can_undo, can_redo) = (w.history.undo_target(author).is_some(), w.history.redo_target(author).is_some());
+        self.changed(entry.seq, bounds);
+        Ok(UndoResult {
+            seq: entry.seq,
+            target,
+            label: g.and_then(|g| g.label).or(revert_label),
+            can_undo,
+            can_redo,
+        })
+    }
+
+    pub fn checkpoint(&mut self, author: &str, name: &str) -> ApiResult<CheckpointInfo> {
+        self.checkpoint_with_note(author, name, None)
+    }
+
+    /// Name the current state, with a note on what it holds ("before the
+    /// castle rework"). Saving a name again moves it to now.
+    pub fn checkpoint_with_note(&mut self, author: &str, name: &str, note: Option<&str>) -> ApiResult<CheckpointInfo> {
+        check_author(author)?;
+        validate_name("checkpoint", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let note = note.map(str::trim).filter(|n| !n.is_empty());
+        if let Some(n) = note {
+            check_text("note", n, MAX_LABEL)?;
+        }
+        let entry = self.append(
+            author,
+            Record::Checkpoint {
+                name: name.into(),
+                note: note.map(str::to_string),
+            },
+        )?;
+        Ok(CheckpointInfo {
+            name: name.into(),
+            seq: entry.seq,
+            note: note.map(str::to_string),
+        })
+    }
+
+    pub fn history(&self, limit: usize, offset: usize) -> ApiResult<HistoryPage> {
+        let w = self.world()?;
+        let limit = limit.clamp(1, 500);
+        let items = w
+            .history
+            .groups
+            .iter()
+            .rev()
+            .skip(offset)
+            .take(limit)
+            .map(|g| HistoryItem {
+                seq: g.seq,
+                author: g.author.clone(),
+                time: g.time.clone(),
+                label: g.label.clone(),
+                ops: g.ops.len(),
+                active: g.active,
+            })
+            .collect();
+        Ok(HistoryPage {
+            items,
+            total: w.history.groups.len(),
+            checkpoints: w
+                .history
+                .checkpoints
+                .iter()
+                .map(|(n, s)| CheckpointInfo {
+                    name: n.clone(),
+                    seq: *s,
+                    note: w.history.checkpoint_notes.get(s).cloned(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Turn off every edit after a checkpoint or journal entry, by anyone.
+    pub fn revert_to(&mut self, author: &str, checkpoint: Option<&str>, seq: Option<u64>) -> ApiResult<RevertResult> {
+        check_author(author)?;
+        let w = self.writable_world()?;
+        let to = match (checkpoint, seq) {
+            (Some(c), None) => w
+                .history
+                .checkpoint(c)
+                .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no checkpoint named '{c}'")).with_field("checkpoint"))?,
+            (None, Some(s)) if s <= w.history.last_seq() => s,
+            (None, Some(s)) => {
+                return Err(ApiError::invalid(
+                    "seq",
+                    format!("entry {s} does not exist yet (last is {})", w.history.last_seq()),
+                ));
+            }
+            _ => return Err(ApiError::invalid("checkpoint", "give exactly one of checkpoint or seq")),
+        };
+        let off: Vec<_> = w.history.groups.iter().filter(|g| g.active && g.seq > to).cloned().collect();
+        let bounds = union_bounds(
+            off.iter()
+                .map(|g| op_bounds(&g.ops, &self.models))
+                .collect::<ApiResult<Vec<_>>>()?
+                .into_iter()
+                .flatten(),
+        );
+        let entry = self.append(author, Record::Revert { to })?;
+        self.sync_edits()?;
+        self.changed(entry.seq, bounds);
+        Ok(RevertResult {
+            seq: entry.seq,
+            reverted_to: to,
+            entries_turned_off: off.len(),
+            undo_hint: "your next undo turns these edits back on (redo reverts again)".into(),
+        })
+    }
+
+    // ------------------------------------------------------------- queries
+
+    pub fn voxel_get(&self, points: &[Vec3m]) -> ApiResult<Vec<VoxelSample>> {
+        let w = self.world()?;
+        if points.is_empty() || points.len() > 1000 {
+            return Err(ApiError::invalid("points", "give 1 to 1000 points"));
+        }
+        let mut s = Sampler::new(w.source.clone(), 0);
+        let liquids = self.materials.liquids();
+        points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let v = crate::ops::finite3_pub(&format!("points[{i}]"), *p)?;
+                let m = s.voxel_at(v);
+                Ok(VoxelSample {
+                    point: *p,
+                    material: m,
+                    material_name: self.materials.label(m),
+                    solid: liquids.solid(m),
+                    liquid: liquids.is(m),
+                })
+            })
+            .collect()
+    }
+
+    pub fn raycast(&self, origin: Vec3m, direction: Vec3m, max_distance: f64, cancel: &Cancel) -> ApiResult<Option<RayHit>> {
+        let w = self.world()?;
+        let o = crate::ops::finite3_pub("origin", origin)?;
+        let d = crate::ops::finite3_pub("direction", direction)?;
+        if !(max_distance.is_finite() && max_distance > 0.0 && max_distance <= MAX_RAY_DISTANCE) {
+            return Err(ApiError::invalid(
+                "max_distance",
+                format!("must be between 0 and {MAX_RAY_DISTANCE} m"),
+            ));
+        }
+        let mut s = Sampler::new(w.source.clone(), 0);
+        let mut r = crate::query::raycast(&mut s, o, d, max_distance, &|| cancel.is_cancelled())?;
+        cancel.check()?;
+        if let Some(h) = r.as_mut() {
+            h.material_name = self.materials.label(h.material);
+        }
+        Ok(r)
+    }
+
+    /// Exact ground height (edits included) at each (x, z). Liquids are
+    /// not ground: under water the height is the bed, and `water` the
+    /// surface.
+    pub fn ground_height(&self, points: &[[f64; 2]], cancel: &Cancel) -> ApiResult<Vec<GroundSample>> {
+        let w = self.world()?;
+        if points.is_empty() || points.len() > 256 {
+            return Err(ApiError::invalid("points", "give 1 to 256 [x, z] pairs"));
+        }
+        let mut s = Sampler::new(w.source.clone(), 0);
+        let liquids = self.materials.liquids();
+        let mut out = Vec::with_capacity(points.len());
+        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
+        for (i, &[x, z]) in points.iter().enumerate() {
+            crate::ops::finite3_pub(&format!("points[{i}]"), [x, 0.0, z])?;
+            // Start above the generator's own estimate and above any edit.
+            let mut top = w.source.ground_height(x, z) + 64.0;
+            if let Some(t) = edits_top {
+                top = top.max(t);
+            }
+            let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| cancel.is_cancelled())?;
+            cancel.check()?;
+            let mut ground = hit.as_ref().map(|h| (h.point[1], h.material));
+            let mut water = None;
+            // Through liquid (and air pockets under it) down to the bed.
+            if let Some(h) = hit.as_ref().filter(|h| liquids.is(h.material)) {
+                water = Some(h.point[1]);
+                let mut v = (DVec3::from_array(h.voxel_center) / VOXEL).floor().as_ivec3();
+                let lowest = v.y - (1000.0 / VOXEL) as i32;
+                ground = None;
+                while v.y > lowest {
+                    v.y -= 1;
+                    let m = s.voxel(v);
+                    if liquids.solid(m) {
+                        ground = Some(((v.y + 1) as f64 * VOXEL, m));
+                        break;
+                    }
+                }
+                cancel.check()?;
+            }
+            out.push(GroundSample {
+                x,
+                z,
+                height: ground.map(|g| g.0),
+                material_name: ground.map(|g| self.materials.label(g.1)),
+                water,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The heights [`Self::ground_height`] gives, for any number of points
+    /// and without the materials: what bakes that look at the ground over
+    /// an area use. The points are shared out between threads; each
+    /// height is the same whichever thread works it out.
+    pub(crate) fn ground_heights(&self, points: &[[f64; 2]]) -> ApiResult<Vec<Option<f64>>> {
+        let w = self.world()?;
+        if let Some(i) = points.iter().position(|p| !(p[0].is_finite() && p[1].is_finite())) {
+            crate::ops::finite3_pub(&format!("points[{}]", i % 256), [points[i][0], 0.0, points[i][1]])?;
+        }
+        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
+        let source = &w.source;
+        const PIECE: usize = 64;
+        let pieces = crate::par::map(points.len().div_ceil(PIECE), |k| {
+            let mut s = Sampler::new(source.clone(), 0);
+            let piece = &points[k * PIECE..((k + 1) * PIECE).min(points.len())];
+            let height = |&[x, z]: &[f64; 2]| {
+                let mut top = source.ground_height(x, z) + 64.0;
+                if let Some(t) = edits_top {
+                    top = top.max(t);
+                }
+                let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| false)?;
+                Ok(hit.map(|h| h.point[1]))
+            };
+            piece.iter().map(height).collect::<ApiResult<Vec<_>>>()
+        });
+        let mut out = Vec::with_capacity(points.len());
+        for piece in pieces {
+            out.extend(piece?);
+        }
+        Ok(out)
+    }
+
+    pub fn region_stats(&self, min: Vec3m, max: Vec3m, cancel: &Cancel) -> ApiResult<RegionStats> {
+        let w = self.world()?;
+        let a = crate::ops::finite3_pub("min", min)?;
+        let b = crate::ops::finite3_pub("max", max)?;
+        let (lo, hi) = (a.min(b), a.max(b));
+        if (hi - lo).min_element() <= 0.0 {
+            return Err(ApiError::invalid("max", "the box has no volume"));
+        }
+        let mut r = crate::query::region_stats(w.source.clone(), lo, hi, &|| cancel.is_cancelled())?;
+        cancel.check()?;
+        for m in &mut r.materials {
+            m.name = self.materials.label(m.material);
+        }
+        Ok(r)
+    }
+}
+
+impl Session {
+    /// Save (or replace) a named camera for the open world in the
+    /// project's cameras.toml, shared with the editor.
+    pub fn bookmark_save(&mut self, name: &str, pose: &crate::render::CameraPose) -> ApiResult<()> {
+        voxel_project::validate_name("bookmark", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let world = self.world()?.name.clone();
+        let p = self.writable_project()?;
+        let mut c = p.read_cameras()?;
+        c.bookmarks.retain(|b| !(b.name == name && b.world == world));
+        c.bookmarks.push(voxel_project::Bookmark {
+            name: name.into(),
+            world,
+            position: pose.position,
+            yaw: pose.yaw_deg,
+            pitch: pose.pitch_deg,
+            fov: pose.fov_deg,
+        });
+        c.bookmarks.sort_by(|a, b| (&a.world, &a.name).cmp(&(&b.world, &b.name)));
+        p.write_cameras(&c)?;
+        Ok(())
+    }
+
+    /// Cameras saved for the open world.
+    pub fn bookmark_list(&self) -> ApiResult<Vec<(String, crate::render::CameraPose)>> {
+        let world = self.world()?.name.clone();
+        Ok(self
+            .project()?
+            .read_cameras()?
+            .bookmarks
+            .into_iter()
+            .filter(|b| b.world == world)
+            .map(|b| {
+                (
+                    b.name,
+                    crate::render::CameraPose {
+                        position: b.position,
+                        yaw_deg: b.yaw,
+                        pitch_deg: b.pitch,
+                        fov_deg: b.fov,
+                    },
+                )
+            })
+            .collect())
+    }
+}
+
+impl Session {
+    /// After a panic: reload the open world from disk so memory matches
+    /// the journal again.
+    pub fn recover(&mut self) {
+        if let Some(name) = self.world.as_ref().map(|w| w.name.clone()) {
+            self.world = None;
+            if let Err(e) = self.world_open(&name) {
+                log::error!("could not reload world '{name}' after a panic: {e}");
+            }
+        }
+    }
+}

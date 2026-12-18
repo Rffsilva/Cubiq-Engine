@@ -1,0 +1,530 @@
+//! The material table as agents see it: names, ids and colours. Project
+//! materials (M3) extend this; the built-in ids never change.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+use voxel_core::materials::{Liquids, MaterialGpu, PROJECT_BASE, TABLE_SIZE, from_srgb, id, table};
+
+use crate::error::{ApiError, ApiResult};
+
+/// A material given by name (`"rock"`) or numeric id (`3`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MaterialRef {
+    Id(u16),
+    Name(String),
+}
+
+impl From<&str> for MaterialRef {
+    fn from(s: &str) -> Self {
+        MaterialRef::Name(s.to_string())
+    }
+}
+
+const BUILTIN: [(u16, &str, &str); 19] = [
+    (id::GRASS, "grass", "grass turf"),
+    (id::DIRT, "dirt", "soil under grass"),
+    (id::ROCK, "rock", "grey stone"),
+    (id::SNOW, "snow", "snow and ice"),
+    (id::SAND, "sand", "beach and desert sand"),
+    (id::BARK, "bark", "tree trunks, wood"),
+    (id::LEAVES, "leaves", "foliage"),
+    (id::LEAVES_DARK, "leaves_dark", "darker foliage"),
+    (id::UNDERGROWTH, "undergrowth", "bushes and ground cover"),
+    (id::CONCRETE, "concrete", "walls, pavements"),
+    (id::ASPHALT, "asphalt", "roads"),
+    (id::WINDOW, "window", "glass, slightly emissive"),
+    (id::BRICK_RED, "brick_red", "red brick"),
+    (id::ROOF, "roof", "dark roof tiles"),
+    (id::LATTICE_A, "lattice_a", "orange test material"),
+    (id::LATTICE_B, "lattice_b", "blue test material"),
+    (id::MOSS_ROCK, "moss_rock", "mossy stone"),
+    (id::PLACED, "placed", "bright yellow, the viewer's place tool"),
+    (id::WATER, "water", "liquid: characters swim in it, nothing collides with it"),
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MaterialInfo {
+    pub id: u16,
+    pub name: String,
+    pub description: String,
+    /// sRGB colour, `#rrggbb`.
+    pub color: String,
+    /// 0 (mirror) to 1 (matte).
+    pub roughness: f32,
+    pub emissive: bool,
+    /// 0 (none) to 1 (glows brightly).
+    #[serde(default)]
+    pub emission: f32,
+    /// Metal: shiny highlights take the material's colour.
+    #[serde(default)]
+    pub metal: bool,
+    /// Per-voxel brightness speckle, 0 (flat) to 1 (strong).
+    #[serde(default)]
+    pub variation: f32,
+    /// Liquid: characters swim in it and nothing collides with it.
+    #[serde(default)]
+    pub liquid: bool,
+    /// True for the project's own materials, false for built-ins.
+    #[serde(default)]
+    pub project: bool,
+}
+
+fn to_srgb(x: f32) -> u8 {
+    let s = if x <= 0.003_130_8 {
+        x * 12.92
+    } else {
+        1.055 * x.powf(1.0 / 2.4) - 0.055
+    };
+    (s.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+pub fn list() -> Vec<MaterialInfo> {
+    let t = table();
+    BUILTIN
+        .iter()
+        .map(|&(i, name, desc)| {
+            let m = t[i as usize];
+            MaterialInfo {
+                id: i,
+                name: name.to_string(),
+                description: desc.to_string(),
+                color: format!(
+                    "#{:02x}{:02x}{:02x}",
+                    to_srgb(m.albedo[0]),
+                    to_srgb(m.albedo[1]),
+                    to_srgb(m.albedo[2])
+                ),
+                roughness: (m.packed & 255) as f32 / 255.0,
+                emissive: (m.packed >> 8 & 255) > 0,
+                emission: (m.packed >> 8 & 255) as f32 / 255.0,
+                metal: m.packed & voxel_core::materials::FLAG_METAL != 0,
+                variation: (m.packed >> 24) as f32 / 255.0,
+                liquid: i == id::WATER,
+                project: false,
+            }
+        })
+        .collect()
+}
+
+pub fn name_of(i: u16) -> Option<&'static str> {
+    if i == id::AIR {
+        return Some("air");
+    }
+    BUILTIN.iter().find(|b| b.0 == i).map(|b| b.1)
+}
+
+/// Resolve to a solid material id (air is refused: use a carve instead).
+pub fn resolve(field: &str, m: &MaterialRef) -> ApiResult<u16> {
+    let names = || BUILTIN.iter().map(|b| b.1).collect::<Vec<_>>().join(", ");
+    match m {
+        MaterialRef::Id(0) => Err(ApiError::invalid(field, "material 0 is air").with_hint("use a carve to remove voxels")),
+        MaterialRef::Id(i) if BUILTIN.iter().any(|b| b.0 == *i) => Ok(*i),
+        MaterialRef::Id(i) => {
+            Err(ApiError::invalid(field, format!("no material with id {i}")).with_hint(format!("materials: {}", names())))
+        }
+        MaterialRef::Name(n) => {
+            let n = n.trim().to_ascii_lowercase();
+            if n == "air" {
+                return Err(ApiError::invalid(field, "air is not a material you can place").with_hint("use a carve to remove voxels"));
+            }
+            BUILTIN
+                .iter()
+                .find(|b| b.1 == n)
+                .map(|b| b.0)
+                .ok_or_else(|| ApiError::invalid(field, format!("unknown material '{n}'")).with_hint(format!("materials: {}", names())))
+        }
+    }
+}
+
+// ------------------------------------------------------- project materials
+
+/// Most materials one project can define.
+pub const MAX_PROJECT_MATERIALS: usize = TABLE_SIZE - PROJECT_BASE as usize;
+const FILE_FORMAT: u32 = 1;
+
+/// A game's own material, saved in the project's `materials.toml`. Ids are
+/// handed out once and never reused, so journals stay valid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectMaterial {
+    pub id: u16,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// sRGB `#rrggbb`.
+    pub color: String,
+    /// 0 (mirror) to 1 (matte).
+    pub roughness: f32,
+    /// 0 (none) to 1 (glows).
+    #[serde(default)]
+    pub emission: f32,
+    /// Shiny highlights take the material's colour (gold, copper, steel).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metal: bool,
+    /// Per-voxel brightness speckle, 0 (flat) to 1 (strong).
+    #[serde(default = "default_variation")]
+    pub variation: f32,
+    /// A liquid (lava, swamp, acid): characters swim in it, and collision,
+    /// path finding, rays and ground queries pass through it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub liquid: bool,
+}
+
+pub fn default_variation() -> f32 {
+    voxel_core::materials::DEFAULT_VARIATION as f32 / 255.0
+}
+
+/// Everything about a material, for [`Materials::define_full`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialSpec {
+    /// Lowercase name, e.g. "lava".
+    pub name: String,
+    /// sRGB `#rrggbb`.
+    pub color: String,
+    /// 0 (mirror-smooth, sharp highlights) to 1 (matte). Default 0.8.
+    #[serde(default = "rough_default")]
+    pub roughness: f32,
+    /// 0 (none) to 1 (glows brightly, also at night).
+    #[serde(default)]
+    pub emission: f32,
+    /// Metal: highlights take the material's colour (gold, copper, steel).
+    #[serde(default)]
+    pub metal: bool,
+    /// Per-voxel brightness speckle, 0 (flat, plastic) to 1 (strong).
+    /// Default 0.2.
+    #[serde(default = "default_variation")]
+    pub variation: f32,
+    /// A liquid (lava, swamp, acid): characters swim in it and nothing
+    /// collides with it. It still looks solid: there is no transparency.
+    #[serde(default)]
+    pub liquid: bool,
+    #[serde(default)]
+    pub description: String,
+}
+
+fn rough_default() -> f32 {
+    0.8
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaterialsFile {
+    format: u32,
+    #[serde(default, rename = "material")]
+    materials: Vec<ProjectMaterial>,
+}
+
+pub fn parse_color(field: &str, c: &str) -> ApiResult<u32> {
+    let h = c.trim().trim_start_matches('#');
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ApiError::invalid(field, format!("'{c}' is not a #rrggbb colour")));
+    }
+    Ok(u32::from_str_radix(h, 16).unwrap())
+}
+
+/// Built-in materials plus one project's own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Materials {
+    project: Vec<ProjectMaterial>,
+}
+
+impl Materials {
+    /// Read `materials.toml` (missing file = no project materials).
+    pub fn load(project_root: &Path) -> ApiResult<Self> {
+        let p = project_root.join("materials.toml");
+        if !p.exists() {
+            return Ok(Self::default());
+        }
+        let text = voxel_project::fsutil::read_to_string(&p)?;
+        let f: MaterialsFile =
+            toml::from_str(&text).map_err(|e| ApiError::new(crate::ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
+        if f.format > FILE_FORMAT {
+            return Err(ApiError::new(
+                crate::ErrorCode::TooNew,
+                format!("{} is from a newer engine", p.display()),
+            ));
+        }
+        let m = Self { project: f.materials };
+        m.check()
+            .map_err(|e| ApiError::new(crate::ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
+        Ok(m)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for m in &self.project {
+            if m.id < PROJECT_BASE || m.id as usize >= TABLE_SIZE || !ids.insert(m.id) {
+                return Err(format!("material '{}' has a bad or repeated id {}", m.name, m.id));
+            }
+            // A project's own "water" from before water was built in
+            // keeps working (and wins over the built-in by name).
+            let builtin = BUILTIN.iter().any(|b| b.1 == m.name) && m.name != "water";
+            if voxel_project::validate_name("material", &m.name).is_err() || builtin || !names.insert(&m.name) {
+                return Err(format!("bad or repeated material name '{}'", m.name));
+            }
+            parse_color("color", &m.color).map_err(|e| e.message)?;
+            if !(0.0..=1.0).contains(&m.roughness) || !(0.0..=1.0).contains(&m.emission) {
+                return Err(format!("material '{}': roughness and emission must be 0 to 1", m.name));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, project_root: &Path) -> ApiResult<()> {
+        let f = MaterialsFile {
+            format: FILE_FORMAT,
+            materials: self.project.clone(),
+        };
+        let text = format!(
+            "# Project materials: ids are permanent, names and colours can change.\n{}",
+            toml::to_string(&f).map_err(|e| ApiError::internal(e.to_string()))?
+        );
+        voxel_project::fsutil::atomic_write(&project_root.join("materials.toml"), text.as_bytes())?;
+        Ok(())
+    }
+
+    pub fn project(&self) -> &[ProjectMaterial] {
+        &self.project
+    }
+
+    /// Create a material, or change the one with that name. Returns its id.
+    /// A changed material keeps its metal, variation and liquid settings.
+    pub fn define(&mut self, name: &str, color: &str, roughness: f32, emission: f32, description: &str) -> ApiResult<u16> {
+        let old = self.project.iter().find(|m| m.name == name);
+        let spec = MaterialSpec {
+            name: name.into(),
+            color: color.into(),
+            roughness,
+            emission,
+            metal: old.is_some_and(|m| m.metal),
+            variation: old.map_or_else(default_variation, |m| m.variation),
+            liquid: old.is_some_and(|m| m.liquid),
+            description: description.into(),
+        };
+        self.define_full(&spec)
+    }
+
+    /// Create or change a material with every setting.
+    pub fn define_full(&mut self, spec: &MaterialSpec) -> ApiResult<u16> {
+        let MaterialSpec {
+            name,
+            color,
+            roughness,
+            emission,
+            metal,
+            variation,
+            liquid,
+            description,
+        } = spec;
+        let (name, color, roughness, emission, metal, variation, liquid) =
+            (name.as_str(), color.as_str(), *roughness, *emission, *metal, *variation, *liquid);
+        if !(variation.is_finite() && (0.0..=1.0).contains(&variation)) {
+            return Err(ApiError::invalid("variation", "must be 0 to 1"));
+        }
+        voxel_project::validate_name("material", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        let own_water = name == "water" && self.project.iter().any(|m| m.name == name);
+        if (BUILTIN.iter().any(|b| b.1 == name) || name == "air") && !own_water {
+            let hint = if name == "water" {
+                "water is built in; for a different liquid define another name with liquid = true (for example \"lava\" or \"swamp_water\")"
+            } else {
+                "pick another name"
+            };
+            return Err(ApiError::invalid("name", format!("'{name}' is a built-in material")).with_hint(hint));
+        }
+        parse_color("color", color)?;
+        if !(roughness.is_finite() && (0.0..=1.0).contains(&roughness)) {
+            return Err(ApiError::invalid("roughness", "must be 0 to 1"));
+        }
+        if !(emission.is_finite() && (0.0..=1.0).contains(&emission)) {
+            return Err(ApiError::invalid("emission", "must be 0 to 1"));
+        }
+        if description.chars().count() > 200 {
+            return Err(ApiError::invalid("description", "at most 200 characters"));
+        }
+        let color = format!("#{:06x}", parse_color("color", color)?);
+        if let Some(m) = self.project.iter_mut().find(|m| m.name == name) {
+            m.color = color;
+            m.roughness = roughness;
+            m.emission = emission;
+            m.metal = metal;
+            m.variation = variation;
+            m.liquid = liquid;
+            m.description = description.as_str().into();
+            return Ok(m.id);
+        }
+        if self.project.len() >= MAX_PROJECT_MATERIALS {
+            return Err(ApiError::new(
+                crate::ErrorCode::LimitExceeded,
+                format!("a project can define {MAX_PROJECT_MATERIALS} materials"),
+            ));
+        }
+        let id = self
+            .project
+            .iter()
+            .map(|m| m.id + 1)
+            .max()
+            .unwrap_or(PROJECT_BASE)
+            .max(PROJECT_BASE);
+        self.project.push(ProjectMaterial {
+            id,
+            name: name.into(),
+            description: description.as_str().into(),
+            color,
+            roughness,
+            emission,
+            metal,
+            variation,
+            liquid,
+        });
+        Ok(id)
+    }
+
+    /// Whether a project material has this name.
+    pub fn name_of_str(&self, name: &str) -> bool {
+        self.project.iter().any(|m| m.name == name)
+    }
+
+    /// Project material with exactly this colour, if any.
+    pub fn by_color(&self, rgb: u32) -> Option<u16> {
+        let c = format!("#{rgb:06x}");
+        self.project.iter().find(|m| m.color == c).map(|m| m.id)
+    }
+
+    pub fn name_of(&self, i: u16) -> Option<String> {
+        name_of(i)
+            .map(str::to_string)
+            .or_else(|| self.project.iter().find(|m| m.id == i).map(|m| m.name.clone()))
+    }
+
+    /// Name for reports: unknown ids are named by number.
+    pub fn label(&self, i: u16) -> String {
+        self.name_of(i).unwrap_or_else(|| format!("material {i}"))
+    }
+
+    pub fn resolve(&self, field: &str, m: &MaterialRef) -> ApiResult<u16> {
+        let found = match m {
+            MaterialRef::Id(i) if *i >= PROJECT_BASE => self.project.iter().find(|p| p.id == *i).map(|p| p.id),
+            MaterialRef::Name(n) => {
+                let n = n.trim().to_ascii_lowercase();
+                self.project.iter().find(|p| p.name == n).map(|p| p.id)
+            }
+            _ => None,
+        };
+        if let Some(i) = found {
+            return Ok(i);
+        }
+        resolve(field, m).map_err(|e| {
+            if self.project.is_empty() {
+                e
+            } else {
+                let own: Vec<&str> = self.project.iter().take(30).map(|p| p.name.as_str()).collect();
+                let hint = e.hint.clone().unwrap_or_default();
+                e.with_hint(format!("{hint}; project materials: {}", own.join(", ")))
+            }
+        })
+    }
+
+    pub fn list(&self) -> Vec<MaterialInfo> {
+        let mut v = list();
+        v.extend(self.project.iter().map(|m| MaterialInfo {
+            id: m.id,
+            name: m.name.clone(),
+            description: m.description.clone(),
+            color: m.color.clone(),
+            roughness: m.roughness,
+            emissive: m.emission > 0.0,
+            emission: m.emission,
+            metal: m.metal,
+            variation: m.variation,
+            liquid: m.liquid || m.name == "water",
+            project: true,
+        }));
+        v
+    }
+
+    /// The liquid materials: built-in water and the project's own.
+    pub fn liquids(&self) -> Liquids {
+        let mut l = Liquids::default();
+        for m in self.project.iter().filter(|m| m.liquid || m.name == "water") {
+            l.set(m.id);
+        }
+        l
+    }
+
+    /// True if the material is a liquid.
+    pub fn is_liquid(&self, id: u16) -> bool {
+        id == id::WATER || self.project.iter().any(|m| m.id == id && (m.liquid || m.name == "water"))
+    }
+
+    /// The GPU table: built-ins, then project materials at their ids.
+    pub fn gpu_table(&self) -> Vec<MaterialGpu> {
+        let mut t = table();
+        let top = self.project.iter().map(|m| m.id as usize + 1).max().unwrap_or(0);
+        if t.len() < top {
+            t.resize(
+                top,
+                MaterialGpu {
+                    albedo: [1.0, 0.0, 1.0],
+                    packed: 0,
+                },
+            );
+        }
+        for m in &self.project {
+            let rgb = parse_color("color", &m.color).unwrap_or(0xff00ff);
+            let mut g = from_srgb(rgb, (m.roughness * 255.0).round() as u8, (m.emission * 255.0).round() as u8);
+            g.packed = voxel_core::materials::pack(
+                (m.roughness * 255.0).round() as u8,
+                (m.emission * 255.0).round() as u8,
+                m.metal,
+                (m.variation * 255.0).round() as u8,
+            );
+            t[m.id as usize] = g;
+        }
+        t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_names_and_ids() {
+        assert_eq!(resolve("m", &"Rock".into()).unwrap(), id::ROCK);
+        assert_eq!(resolve("m", &MaterialRef::Id(id::SAND)).unwrap(), id::SAND);
+        assert!(resolve("m", &"air".into()).is_err());
+        assert!(resolve("m", &MaterialRef::Id(0)).is_err());
+        let e = resolve("ops[0].material", &"lava".into()).unwrap_err();
+        assert_eq!(e.field.as_deref(), Some("ops[0].material"));
+        assert!(e.hint.unwrap().contains("grass"));
+        assert_eq!(list().len(), 19);
+        assert_eq!(list()[0].color, "#5a8a3a");
+    }
+
+    #[test]
+    fn project_materials() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Materials::default();
+        let a = m.define("lava", "#FF4010", 0.3, 1.0, "hot").unwrap();
+        let b = m.define("teal_tile", "#108080", 0.5, 0.0, "").unwrap();
+        assert_eq!((a, b), (PROJECT_BASE, PROJECT_BASE + 1));
+        // Redefining keeps the id.
+        assert_eq!(m.define("lava", "#ff5010", 0.3, 1.0, "").unwrap(), a);
+        assert_eq!(m.resolve("m", &"lava".into()).unwrap(), a);
+        assert_eq!(m.resolve("m", &MaterialRef::Id(b)).unwrap(), b);
+        assert_eq!(m.resolve("m", &"rock".into()).unwrap(), id::ROCK);
+        assert!(m.resolve("m", &"nope".into()).unwrap_err().hint.unwrap().contains("lava"));
+        assert!(m.define("rock", "#000000", 0.5, 0.0, "").is_err());
+        assert!(m.define("x", "red", 0.5, 0.0, "").is_err());
+        assert_eq!(m.by_color(0x108080), Some(b));
+        assert_eq!(m.gpu_table().len(), b as usize + 1);
+        m.save(d.path()).unwrap();
+        assert_eq!(Materials::load(d.path()).unwrap(), m);
+        assert_eq!(m.list().len(), 21);
+    }
+}

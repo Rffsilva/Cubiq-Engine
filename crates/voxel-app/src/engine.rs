@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::{DVec3, IVec3, Vec3};
 use voxel_core::coords::{chunk_size, voxel_size};
 use voxel_core::{Settings, WorldPos};
-use voxel_gen::{Edit, EditList, Scene, make_source};
+use voxel_gen::{ChunkSource, Edit, EditList, Scene, make_source};
 use voxel_render::renderer::camera_basis;
 use voxel_render::{FrameInput, GpuContext, Renderer, Toggles};
 use voxel_stream::gpu_layout::{LevelGpu, box_relative_top, level_gpu};
@@ -44,6 +44,8 @@ pub struct Engine {
     pub toggles: Toggles,
     pub debug_view: u32,
     pub sun: Vec3,
+    /// Picture brightness (the world's lighting exposure).
+    pub exposure: f32,
     pub edit_radius: f64,
     pub place_material: u16,
     pub workers: usize,
@@ -55,6 +57,11 @@ pub struct Engine {
 }
 
 pub fn make_streamer(settings: &Settings, renderer: &Renderer, scene: Scene, edits: &Arc<EditList>, workers: usize) -> Streamer {
+    streamer_for(settings, renderer, make_source(scene, SEED, edits.clone()), workers)
+}
+
+/// A streamer over any chunk source (a project world, a test scene).
+pub fn streamer_for(settings: &Settings, renderer: &Renderer, source: Arc<dyn ChunkSource>, workers: usize) -> Streamer {
     let layout = ClipLayout::new(settings.levels, settings.level_box_chunks, settings.clip_table_chunks);
     let cfg = StreamerConfig {
         layout,
@@ -63,7 +70,7 @@ pub fn make_streamer(settings: &Settings, renderer: &Renderer, scene: Scene, edi
         upload_budget_bytes: settings.upload_budget_bytes_per_frame,
         backlog_bytes: settings.payload_backlog_bytes,
     };
-    Streamer::new(cfg, make_source(scene, SEED, edits.clone()))
+    Streamer::new(cfg, source)
 }
 
 /// Camera start for a scene: spawn point, looking along +x a little down.
@@ -97,6 +104,7 @@ impl Engine {
             toggles: Toggles::default(),
             debug_view: 0,
             sun: Vec3::new(0.48, 0.72, 0.30).normalize(),
+            exposure: 1.0,
             edit_radius: 1.5,
             place_material: voxel_core::materials::id::PLACED,
             workers,
@@ -106,6 +114,50 @@ impl Engine {
             reset_history: true,
             edits_applied: 0,
         }
+    }
+
+    /// Render a world that something else owns, such as a `voxel_api`
+    /// session: `edits` must be the list `source` reads, so edits made
+    /// through the session show up after `invalidate`. `scene` only labels
+    /// the HUD; do not call `set_scene` on such an engine.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_source(
+        ctx: GpuContext,
+        settings: Settings,
+        source: Arc<dyn ChunkSource>,
+        edits: Arc<EditList>,
+        pool_scale: f64,
+        format: wgpu::TextureFormat,
+        output: (u32, u32),
+        workers: usize,
+    ) -> Self {
+        let mut eng = Self::new(ctx, settings, Scene::Terrain, pool_scale, format, output, 0);
+        eng.workers = workers;
+        eng.set_source(source, edits);
+        eng.camera = spawn_camera(&eng.streamer);
+        eng.last_pos = eng.camera.pos;
+        eng
+    }
+
+    /// Show another world (or a preview): fresh streamer and pools, camera
+    /// kept where it is.
+    pub fn set_source(&mut self, source: Arc<dyn ChunkSource>, edits: Arc<EditList>) {
+        {
+            let mut sink = self.renderer.world.sink(&self.renderer.ctx.queue);
+            self.streamer.reset(&mut sink);
+        }
+        self.renderer.world.clear_clip();
+        self.streamer = streamer_for(&self.settings, &self.renderer, source, self.workers);
+        self.edits = edits;
+        self.last_pos = self.camera.pos;
+        self.reset_history = true;
+    }
+
+    /// Regenerate everything inside a box (metres) after the world changed
+    /// underneath the engine, e.g. a session `WorldChanged` event.
+    pub fn invalidate(&mut self, lo: DVec3, hi: DVec3) {
+        let mut s = self.renderer.world.sink(&self.renderer.ctx.queue);
+        self.streamer.invalidate(lo, hi, &mut s);
     }
 
     /// Switch scene: new streamer, fresh pools, camera at the spawn point.
@@ -145,11 +197,7 @@ impl Engine {
             EditMode::Carve => (point - normal.as_dvec3() * (r * 0.3), 0),
             EditMode::Place => (point + normal.as_dvec3() * (r * 0.8), self.place_material),
         };
-        self.edits.push(Edit {
-            center,
-            radius: r,
-            material,
-        });
+        self.edits.push(Edit::sphere(center, r, material));
         let lo = center - DVec3::splat(r + 0.5);
         let hi = center + DVec3::splat(r + 0.5);
         match sink {
@@ -228,7 +276,7 @@ impl Engine {
             shadow_steps: (self.settings.max_ray_steps / 2).max(64),
             time,
             hud_enabled: hud,
-            exposure: 1.0,
+            exposure: self.exposure,
             toggles: self.toggles,
             levels,
             reset_history: reset,
@@ -262,6 +310,23 @@ impl Engine {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+}
+
+impl Engine {
+    /// Use a world's light: sun direction, colours and exposure.
+    pub fn set_light(&mut self, p: &voxel_api::lighting::LightParams) {
+        self.sun = Vec3::from_array(p.sun_dir);
+        self.exposure = p.exposure;
+        let l = &mut self.renderer.light;
+        l.sun_colour = p.sun_colour;
+        l.sun_disc = p.sun_disc;
+        l.zenith = p.zenith;
+        l.horizon = p.horizon;
+        l.ambient_sky = p.ambient_sky;
+        l.ambient_ground = p.ambient_ground;
+        l.fog_distance = p.fog_m;
+        l.glow = p.glow;
     }
 }
 

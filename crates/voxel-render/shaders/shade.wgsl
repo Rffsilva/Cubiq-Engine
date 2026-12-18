@@ -7,19 +7,38 @@
 @group(1) @binding(3) var shadow_in: texture_2d<f32>;
 @group(1) @binding(4) var colour_out: texture_storage_2d<rgba16float, write>;
 
-const SUN_COLOUR: vec3<f32> = vec3<f32>(2.7, 2.5, 2.2);
-const FOG_DISTANCE: f32 = 2200.0;
+// The world's light (LightUniform in frame.rs); its default is the
+// classic fixed afternoon light.
+struct Light {
+    sun_colour: vec3<f32>,
+    fog_distance: f32,
+    zenith: vec3<f32>,
+    glow: f32,
+    horizon: vec3<f32>,
+    _pad0: f32,
+    ambient_sky: vec3<f32>,
+    _pad1: f32,
+    ambient_ground: vec3<f32>,
+    _pad2: f32,
+    sun_disc: vec3<f32>,
+    _pad3: f32,
+}
+@group(1) @binding(5) var<uniform> light: Light;
+
+// Glow of emission 1 (the sun is about 2.7).
+const GLOW_SCALE: f32 = 1.5;
+const MAT_METAL: u32 = 0x10000u;
 
 fn sky(d: vec3<f32>) -> vec3<f32> {
     let h = clamp(d.y, -0.2, 1.0);
-    let zenith = vec3<f32>(0.16, 0.32, 0.72);
-    let horizon = vec3<f32>(0.62, 0.74, 0.88);
-    var c = mix(horizon, zenith, pow(max(h, 0.0), 0.55));
+    var c = mix(light.horizon, light.zenith, pow(max(h, 0.0), 0.55));
     if (h < 0.0) {
-        c = mix(horizon, vec3<f32>(0.35, 0.38, 0.4), min(-h * 5.0, 1.0));
+        // Below the horizon: the classic grey, scaled with the sky.
+        let below = vec3<f32>(0.35, 0.38, 0.4) * (dot(light.horizon, vec3<f32>(0.3, 0.5, 0.2)) / 0.732);
+        c = mix(light.horizon, below, min(-h * 5.0, 1.0));
     }
     let s = max(dot(d, frame.sun), 0.0);
-    c += vec3<f32>(1.0, 0.85, 0.6) * (pow(s, 12.0) * 0.35 + pow(s, 900.0) * 20.0);
+    c += light.sun_disc * (pow(s, 12.0) * 0.35 + pow(s, 900.0) * 20.0) * min(dot(light.sun_colour, vec3<f32>(0.3, 0.5, 0.2)) / 2.5, 1.0);
     return c;
 }
 
@@ -79,14 +98,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let d = camera_dir(vec2<f32>(gid.xy) + 0.5 + frame.jitter, size);
     let t = textureLoad(depth_in, c, 0).x;
     let id = textureLoad(id_in, c, 0).x;
-    let steps = textureLoad(steps_in, c, 0).x;
+    let steps_obj = textureLoad(steps_in, c, 0).x;
+    let steps = steps_obj & 0xffffu;
+    let obj = steps_obj >> 16u;
     let lit = shadow_at(c, t);
     let face = id_face(id);
     let hit = face < 6u;
-    let n = face_normal(face);
+    var n = face_normal(face);
+    if (hit && obj > 0u) {
+        n = obj_normal(obj - 1u, face);
+    }
     var albedo = vec3<f32>(0.0);
+    var rough = 1.0;
+    var emission = 0.0;
+    var metal = false;
     if (hit) {
-        albedo = mat_table[id_material(id)].xyz * (0.9 + 0.2 * id_variation(id));
+        let m = mat_table[id_material(id)];
+        let packed = bitcast<u32>(m.w);
+        let variation = f32(packed >> 24u) / 255.0;
+        albedo = m.xyz * (1.0 - 0.5 * variation + variation * id_variation(id));
+        rough = f32(packed & 255u) / 255.0;
+        emission = f32((packed >> 8u) & 255u) / 255.0;
+        metal = (packed & MAT_METAL) != 0u;
     }
     let ao = id_ao(id);
 
@@ -122,9 +155,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         default: {
             if (hit) {
                 let ndl = max(dot(n, frame.sun), 0.0);
-                let sky_amb = vec3<f32>(0.34, 0.42, 0.56) * (0.65 + 0.35 * n.y) + vec3<f32>(0.10, 0.09, 0.07) * (0.5 - 0.5 * n.y);
-                col = albedo * (SUN_COLOUR * ndl * lit + sky_amb * ao);
-                let fog = 1.0 - exp(-t / FOG_DISTANCE);
+                let sky_amb = light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);
+                var diffuse = albedo;
+                // Smooth materials (roughness under 0.5) get a sun
+                // highlight and a sky reflection; metals tint both.
+                let shine = smoothstep(0.5, 0.0, rough);
+                if (shine > 0.0) {
+                    let spec_col = select(vec3<f32>(0.04), albedo, metal);
+                    if (metal) {
+                        diffuse = albedo * mix(1.0, 0.15, shine);
+                    }
+                    let h = normalize(frame.sun - d);
+                    let p = exp2(11.0 * (1.0 - rough) + 1.0);
+                    let s = pow(max(dot(n, h), 0.0), p) * (p + 8.0) / 25.0;
+                    let fres = spec_col + (1.0 - spec_col) * pow(1.0 - max(dot(n, -d), 0.0), 5.0);
+                    col += light.sun_colour * fres * (s * ndl * lit * shine);
+                    col += sky(reflect(d, n)) * fres * (shine * ao * 0.6);
+                }
+                col += diffuse * (light.sun_colour * ndl * lit + sky_amb * ao);
+                col += albedo * (emission * GLOW_SCALE * light.glow);
+                let fog = 1.0 - exp(-t / light.fog_distance);
                 col = mix(col, sky(d), fog);
             } else {
                 col = sky(d);

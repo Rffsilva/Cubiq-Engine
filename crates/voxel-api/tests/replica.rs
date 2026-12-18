@@ -1,0 +1,140 @@
+//! Two sessions sharing a world: the host runs commands, the joiner
+//! mirrors its journal.
+
+use serde_json::json;
+use voxel_api::ops::EditOp;
+use voxel_api::{ErrorCode, Session, SessionConfig};
+
+fn session(root: &std::path::Path) -> Session {
+    Session::new(SessionConfig {
+        projects_root: Some(root.to_path_buf()),
+    })
+}
+
+fn ops(v: serde_json::Value) -> Vec<EditOp> {
+    serde_json::from_value(v).unwrap()
+}
+
+/// Materials along a line through everything the test builds.
+fn probe(s: &Session) -> Vec<String> {
+    let pts: Vec<[f64; 3]> = (0..60)
+        .flat_map(|i| [[i as f64 * 0.1 - 1.0, 0.3, 0.2], [i as f64 * 0.1 - 1.0, 1.1, 0.0]])
+        .collect();
+    s.voxel_get(&pts).unwrap().into_iter().map(|v| v.material_name).collect()
+}
+
+fn join(host: &Session, dir: &std::path::Path) -> Session {
+    let (world, files) = host.snapshot_files().unwrap();
+    for (path, bytes) in files {
+        let p = dir.join("copy").join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+    let mut j = session(dir);
+    j.project_open("copy").unwrap();
+    j.world_open(&world).unwrap();
+    j.set_replica(Some("host:1".into()));
+    j
+}
+
+fn sync(host: &Session, j: &mut Session) -> bool {
+    let tail = host.journal_since(j.journal_seq().unwrap()).unwrap();
+    if tail.reset {
+        return false;
+    }
+    for h in j.missing_models(&tail.entries).unwrap() {
+        j.store_model_blob(&h, &host.model_blob(&h).unwrap()).unwrap();
+    }
+    j.apply_remote(&tail.entries).unwrap();
+    true
+}
+
+#[test]
+fn joiner_mirrors_the_host() {
+    let d = tempfile::tempdir().unwrap();
+    let mut host = session(d.path());
+    host.project_create("g", None, "").unwrap();
+    host.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    host.edit(
+        "h",
+        &ops(json!([{"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "material": "rock"}])),
+        None,
+    )
+    .unwrap();
+
+    let jd = tempfile::tempdir().unwrap();
+    let mut j = join(&host, jd.path());
+    assert_eq!(probe(&j), probe(&host));
+    let events = {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        j.subscribe(tx);
+        rx
+    };
+
+    // The joiner's changes run on the host under the joiner's name; a
+    // sculpt stroke makes a new model blob the joiner fetches.
+    host.edit(
+        "j",
+        &ops(json!([{"op": "carve", "shape": {"kind": "sphere", "center": [0, 1, 0], "radius": 0.5}}])),
+        None,
+    )
+    .unwrap();
+    host.edit(
+        "h",
+        &ops(json!([{"op": "sculpt", "brush": "raise", "path": [[3, 0, 0]], "radius": 1.5, "strength": 0.7}])),
+        None,
+    )
+    .unwrap();
+    host.undo("j").unwrap();
+    host.checkpoint("h", "cp").unwrap();
+    assert!(sync(&host, &mut j));
+    assert_eq!(probe(&j), probe(&host));
+    assert_eq!(j.journal_seq().unwrap(), host.journal_seq().unwrap());
+    assert!(events.try_iter().count() >= 3, "the joiner's view redraws");
+    host.redo("j").unwrap();
+    assert!(sync(&host, &mut j));
+    assert_eq!(probe(&j), probe(&host));
+
+    // The replica refuses local changes and never touches its journal.
+    let e = j
+        .edit(
+            "j",
+            &ops(json!([{"op": "carve", "shape": {"kind": "sphere", "center": [0, 0, 0], "radius": 1}}])),
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::ReadOnly);
+    assert!(!j.project_info().unwrap().writable);
+    let journal = std::fs::read_to_string(jd.path().join("copy/worlds/w/journal.jsonl")).unwrap();
+    assert_eq!(journal.lines().count(), 1, "only the snapshot's entry is on disk");
+
+    // Out-of-order entries are refused.
+    let tail = host.journal_since(0).unwrap();
+    assert!(j.apply_remote(&tail.entries[..1]).is_err());
+}
+
+#[test]
+fn compaction_makes_joiners_start_over() {
+    let d = tempfile::tempdir().unwrap();
+    let mut host = session(d.path());
+    host.project_create("g", None, "").unwrap();
+    host.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    for i in 0..4 {
+        let x = i as f64 * 0.5;
+        host.edit(
+            "h",
+            &ops(json!([{"op": "fill", "shape": {"kind": "box", "min": [x, 0, 0], "max": [x + 0.25, 1.5, 0.25]}, "material": "rock"}])),
+            None,
+        )
+        .unwrap();
+    }
+    let jd = tempfile::tempdir().unwrap();
+    let mut j = join(&host, jd.path());
+    host.world_compact("h", true, None, &voxel_api::Cancel::default()).unwrap();
+    // The host's journal restarted below the joiner: a fresh snapshot.
+    assert!(!sync(&host, &mut j));
+    drop(j);
+    let jd2 = tempfile::tempdir().unwrap();
+    let j = join(&host, jd2.path());
+    assert_eq!(probe(&j), probe(&host));
+}
