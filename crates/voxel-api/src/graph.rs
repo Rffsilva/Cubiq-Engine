@@ -22,7 +22,7 @@ use crate::limits::VOXEL;
 use crate::materials::MaterialRef;
 use crate::ops::{ShapeSpec, StoredOp};
 use crate::query::Sampler;
-use crate::session::{Cancel, Session};
+use crate::session::Session;
 
 /// Most nodes in one graph.
 pub const MAX_NODES: usize = 64;
@@ -569,6 +569,97 @@ impl GroundGrid {
     }
 }
 
+/// One tile of a raise: the stamp of the voxels it changes and where
+/// it goes. `(tx, tz, sx, sz)` is the tile's corner and size, voxels.
+fn raise_tile(
+    source: &std::sync::Arc<dyn voxel_gen::ChunkSource>,
+    grid: &GroundGrid,
+    material: Option<u16>,
+    amount: &(dyn Fn(f64, f64, &mut Vec<f64>) -> f64 + Sync),
+    (tx, tz, sx, sz): (i32, i32, i32, i32),
+) -> ApiResult<Option<(crate::models::Prepared, [i32; 3])>> {
+    let mut vals = Vec::new();
+    // Amounts per column (voxels), and the tile's height range.
+    let mut amt = vec![0i32; (sx * sz) as usize];
+    let mut most = 0i32;
+    for z in 0..sz {
+        for x in 0..sx {
+            let (wx, wz) = ((tx + x) as f64 + 0.5, (tz + z) as f64 + 0.5);
+            let v = (amount(wx * VOXEL, wz * VOXEL, &mut vals) / VOXEL).round() as i32;
+            amt[(x + sx * z) as usize] = v;
+            most = most.max(v.abs());
+        }
+    }
+    if most == 0 {
+        return Ok(None);
+    }
+    let (gl, gh) = grid.range(
+        [tx as f64 * VOXEL, tz as f64 * VOXEL],
+        [(tx + sx) as f64 * VOXEL, (tz + sz) as f64 * VOXEL],
+    );
+    let y0 = (gl / VOXEL).floor() as i32 - most - 16;
+    let y1 = (gh / VOXEL).ceil() as i32 + most + 16;
+    let sy = y1 - y0;
+    if (sx * sy * sz) as usize > voxel_gen::MAX_MODEL_VOXELS {
+        return Err(ApiError::new(
+            ErrorCode::LimitExceeded,
+            "the ground here is too steep to raise in one go; use a smaller area",
+        ));
+    }
+    let mut s = Sampler::new(source.clone(), 0);
+    let idx = |x: i32, y: i32, z: i32| (x + sx * (y + sy * z)) as usize;
+    let mut block = vec![0u16; (sx * sy * sz) as usize];
+    s.read_box(IVec3::new(tx, y0, tz), IVec3::new(sx, sy, sz), &mut block);
+    let mut out = vec![MODEL_KEEP; block.len()];
+    let mut changed = false;
+    for z in 0..sz {
+        for x in 0..sx {
+            let d = amt[(x + sx * z) as usize];
+            if d == 0 {
+                continue;
+            }
+            // The column's top: topmost solid with air above.
+            let Some(top) = (0..sy).rev().find(|&y| block[idx(x, y, z)] != 0) else {
+                continue;
+            };
+            let surface = block[idx(x, top, z)];
+            let under = (1..8)
+                .map(|k| top - k)
+                .find(|&y| y >= 0 && block[idx(x, y, z)] != 0 && block[idx(x, y, z)] != surface);
+            let under = under.map_or(surface, |y| block[idx(x, y, z)]);
+            let skin = 4;
+            let new_top = (top + d).clamp(0, sy - 1);
+            let mut set = |y: i32, m: u16| {
+                if block[idx(x, y, z)] != m {
+                    out[idx(x, y, z)] = m;
+                    changed = true;
+                }
+            };
+            if new_top > top {
+                let top_mat = material.unwrap_or(surface);
+                for y in (top - skin + 1).max(0)..=new_top {
+                    set(y, if y > new_top - skin { top_mat } else { under });
+                }
+            } else {
+                for y in (new_top + 1)..=top {
+                    set(y, 0);
+                }
+                let top_mat = material.unwrap_or(surface);
+                for y in (new_top - skin + 1).max(0)..=new_top {
+                    if block[idx(x, y, z)] != 0 {
+                        set(y, top_mat);
+                    }
+                }
+            }
+        }
+    }
+    if !changed {
+        return Ok(None);
+    }
+    let model = VoxelModel::new(IVec3::new(sx, sy, sz), out).ok_or_else(|| ApiError::internal("raise block out of model limits"))?;
+    Ok(Some((crate::models::Prepared::new(model), [tx, y0, tz])))
+}
+
 fn check_name(name: &str) -> ApiResult<()> {
     voxel_project::validate_name("graph", name).map_err(|e| ApiError::from(e).with_field("name"))
 }
@@ -716,14 +807,11 @@ impl Session {
                 pts.push([lo[0] + x as f64 * step, lo[1] + z as f64 * step]);
             }
         }
-        let cancel = Cancel::default();
         let mut h = Vec::with_capacity(pts.len());
         let mut last = 0.0;
-        for c in pts.chunks(256) {
-            for g in self.ground_height(c, &cancel)? {
-                last = g.height.unwrap_or(last);
-                h.push(last);
-            }
+        for g in self.ground_heights(&pts)? {
+            last = g.unwrap_or(last);
+            h.push(last);
         }
         Ok(GroundGrid { min: lo, step, nx, nz, h })
     }
@@ -756,7 +844,6 @@ impl Session {
         let step = if hi[0] - lo[0] > 64.0 || hi[1] - lo[1] > 64.0 { 2.0 } else { 1.0 };
         let mut grid = self.ground_grid(lo, hi, step)?;
         let mut out = Vec::new();
-        let mut vals = Vec::new();
         for (i, o) in c.outputs.iter().enumerate() {
             let f = format!("{field}.outputs[{i}]");
             match o {
@@ -772,7 +859,7 @@ impl Session {
                         c.eval(&grid.here(x, z), vals);
                         c.input(amount, vals).clamp(-MAX_RAISE_M, MAX_RAISE_M)
                     };
-                    let ops = self.raise_bake(&grid, lo, hi, mat, &mut |x, z| amount_at(x, z, &mut vals))?;
+                    let ops = self.raise_bake(&grid, lo, hi, mat, &amount_at)?;
                     out.extend(ops);
                     // Later outputs see the new ground.
                     grid = self.ground_grid(lo, hi, step)?;
@@ -789,14 +876,19 @@ impl Session {
                     let a = [(lo[0] / VOXEL).floor() as i32, (lo[1] / VOXEL).floor() as i32];
                     let b = [(hi[0] / VOXEL).ceil() as i32, (hi[1] / VOXEL).ceil() as i32];
                     let (sx, sz) = ((b[0] - a[0]) as usize, (b[1] - a[1]) as usize);
-                    let mut yes = vec![false; sx * sz];
-                    for z in 0..sz {
+                    // A row of columns at a time, rows side by side.
+                    let (c, grid) = (&c, &grid);
+                    let rows = crate::par::map(sz, |z| {
+                        let mut vals = Vec::new();
+                        let mut row = Vec::with_capacity(sx);
                         for x in 0..sx {
                             let (wx, wz) = ((a[0] + x as i32) as f64 + 0.5, (a[1] + z as i32) as f64 + 0.5);
                             c.eval(&grid.here(wx * VOXEL, wz * VOXEL), &mut vals);
-                            yes[x + sx * z] = c.input(mask, &vals) > 0.5;
+                            row.push(c.input(mask, &vals) > 0.5);
                         }
-                    }
+                        row
+                    });
+                    let yes = rows.concat();
                     if !yes.iter().any(|v| *v) {
                         continue;
                     }
@@ -855,117 +947,42 @@ impl Session {
         Ok(out)
     }
 
-    /// Move the ground of an area by `amount(x, z)` metres, in 8 m tiles.
+    /// Move the ground of an area by `amount(x, z, scratch)` metres, in
+    /// 8 m tiles. A tile reads and changes only its own columns, so tiles
+    /// are worked out side by side and stored in order.
     fn raise_bake(
         &self,
         grid: &GroundGrid,
         lo: [f64; 2],
         hi: [f64; 2],
         material: Option<u16>,
-        amount: &mut dyn FnMut(f64, f64) -> f64,
+        amount: &(dyn Fn(f64, f64, &mut Vec<f64>) -> f64 + Sync),
     ) -> ApiResult<Vec<StoredOp>> {
         const TILE: i32 = 128;
         let a = [(lo[0] / VOXEL).floor() as i32, (lo[1] / VOXEL).floor() as i32];
         let b = [(hi[0] / VOXEL).ceil() as i32, (hi[1] / VOXEL).ceil() as i32];
-        let mut ops = Vec::new();
+        let mut tiles = Vec::new();
         for tz in (a[1]..b[1]).step_by(TILE as usize) {
             for tx in (a[0]..b[0]).step_by(TILE as usize) {
-                let (sx, sz) = ((b[0] - tx).min(TILE), (b[1] - tz).min(TILE));
-                // Amounts per column (voxels), and the tile's height range.
-                let mut amt = vec![0i32; (sx * sz) as usize];
-                let mut most = 0i32;
-                for z in 0..sz {
-                    for x in 0..sx {
-                        let (wx, wz) = ((tx + x) as f64 + 0.5, (tz + z) as f64 + 0.5);
-                        let v = (amount(wx * VOXEL, wz * VOXEL) / VOXEL).round() as i32;
-                        amt[(x + sx * z) as usize] = v;
-                        most = most.max(v.abs());
-                    }
-                }
-                if most == 0 {
-                    continue;
-                }
-                let (gl, gh) = grid.range(
-                    [tx as f64 * VOXEL, tz as f64 * VOXEL],
-                    [(tx + sx) as f64 * VOXEL, (tz + sz) as f64 * VOXEL],
-                );
-                let y0 = (gl / VOXEL).floor() as i32 - most - 16;
-                let y1 = (gh / VOXEL).ceil() as i32 + most + 16;
-                let sy = y1 - y0;
-                if (sx * sy * sz) as usize > voxel_gen::MAX_MODEL_VOXELS {
-                    return Err(ApiError::new(
-                        ErrorCode::LimitExceeded,
-                        "the ground here is too steep to raise in one go; use a smaller area",
-                    ));
-                }
-                let (_, source, _) = self.world_source()?;
-                let mut s = Sampler::new(source, 0);
-                let idx = |x: i32, y: i32, z: i32| (x + sx * (y + sy * z)) as usize;
-                let mut block = vec![0u16; (sx * sy * sz) as usize];
-                for z in 0..sz {
-                    for y in 0..sy {
-                        for x in 0..sx {
-                            block[idx(x, y, z)] = s.voxel(IVec3::new(tx + x, y0 + y, tz + z));
-                        }
-                    }
-                }
-                let mut out = vec![MODEL_KEEP; block.len()];
-                let mut changed = false;
-                for z in 0..sz {
-                    for x in 0..sx {
-                        let d = amt[(x + sx * z) as usize];
-                        if d == 0 {
-                            continue;
-                        }
-                        // The column's top: topmost solid with air above.
-                        let Some(top) = (0..sy).rev().find(|&y| block[idx(x, y, z)] != 0) else {
-                            continue;
-                        };
-                        let surface = block[idx(x, top, z)];
-                        let under = (1..8)
-                            .map(|k| top - k)
-                            .find(|&y| y >= 0 && block[idx(x, y, z)] != 0 && block[idx(x, y, z)] != surface);
-                        let under = under.map_or(surface, |y| block[idx(x, y, z)]);
-                        let skin = 4;
-                        let new_top = (top + d).clamp(0, sy - 1);
-                        let mut set = |y: i32, m: u16| {
-                            if block[idx(x, y, z)] != m {
-                                out[idx(x, y, z)] = m;
-                                changed = true;
-                            }
-                        };
-                        if new_top > top {
-                            let top_mat = material.unwrap_or(surface);
-                            for y in (top - skin + 1).max(0)..=new_top {
-                                set(y, if y > new_top - skin { top_mat } else { under });
-                            }
-                        } else {
-                            for y in (new_top + 1)..=top {
-                                set(y, 0);
-                            }
-                            let top_mat = material.unwrap_or(surface);
-                            for y in (new_top - skin + 1).max(0)..=new_top {
-                                if block[idx(x, y, z)] != 0 {
-                                    set(y, top_mat);
-                                }
-                            }
-                        }
-                    }
-                }
-                if !changed {
-                    continue;
-                }
-                let model =
-                    VoxelModel::new(IVec3::new(sx, sy, sz), out).ok_or_else(|| ApiError::internal("raise block out of model limits"))?;
-                let (hash, _) = self.models.put(model)?;
+                tiles.push((tx, tz, (b[0] - tx).min(TILE), (b[1] - tz).min(TILE)));
+            }
+        }
+        let (_, source, edits) = self.world_source()?;
+        let mut ops = Vec::new();
+        let threads = crate::par::threads();
+        for batch in tiles.chunks(threads * 2) {
+            let baked = crate::par::map_on(threads, batch.len(), |i| raise_tile(&source, grid, material, amount, batch[i]));
+            for stamp in baked {
+                let Some((model, origin)) = stamp? else { continue };
+                let (hash, _) = self.models.put_prepared(model)?;
                 let op = StoredOp::Stamp {
                     model: hash,
-                    origin: [tx, y0, tz],
+                    origin,
                     turns: 0,
                     mirror: false,
                     carve_air: true,
                 };
-                self.world_source()?.2.push(op.to_edit(&self.models)?);
+                edits.push(op.to_edit(&self.models)?);
                 ops.push(op);
             }
         }

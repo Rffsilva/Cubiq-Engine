@@ -8,11 +8,13 @@
 use glam::{DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use voxel_gen::{MODEL_KEEP, Shape, VoxelModel};
+use std::sync::Arc;
+use voxel_gen::{ChunkSource, MODEL_KEEP, Shape, VoxelModel};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
 use crate::materials::MaterialRef;
+use crate::models::Prepared;
 use crate::ops::{Anchor, EditOp, ShapeSpec, StoredOp};
 use crate::query::Sampler;
 use crate::session::{Cancel, Session};
@@ -161,9 +163,276 @@ pub(crate) fn noise(p: DVec3, seed: u32) -> f64 {
     lerp(lerp(x00, x10, s.y), lerp(x01, x11, s.y), s.z)
 }
 
+/// [`noise`] for runs of nearby points: the eight corner values of the
+/// lattice cell used last are kept, so they are hashed once per cell
+/// instead of once per point. The arithmetic is that of `noise`, so the
+/// values are the same to the last bit.
+pub(crate) struct NoiseCell {
+    seed: u32,
+    cell: IVec3,
+    c: [f64; 8],
+}
+
+impl NoiseCell {
+    pub(crate) fn new(seed: u32) -> Self {
+        Self {
+            seed,
+            // No point floors to this cell (`as_ivec3` saturates at MAX
+            // only for positions far outside any world).
+            cell: IVec3::splat(i32::MIN),
+            c: [0.0; 8],
+        }
+    }
+
+    /// The lattice cell and blend weight of one coordinate.
+    #[inline]
+    pub(crate) fn axis(p: f64) -> (i32, f64) {
+        let f = p.floor();
+        let t = p - f;
+        (f as i32, t * t * (3.0 - 2.0 * t))
+    }
+
+    /// The noise at a point given as its three [`Self::axis`] parts.
+    #[inline]
+    pub(crate) fn at(&mut self, i: IVec3, s: DVec3) -> f64 {
+        if i != self.cell {
+            let seed = self.seed;
+            let c = |dx, dy, dz| unit(hash3(i.x + dx, i.y + dy, i.z + dz, seed));
+            self.c = [
+                c(0, 0, 0),
+                c(1, 0, 0),
+                c(0, 1, 0),
+                c(1, 1, 0),
+                c(0, 0, 1),
+                c(1, 0, 1),
+                c(0, 1, 1),
+                c(1, 1, 1),
+            ];
+            self.cell = i;
+        }
+        let c = &self.c;
+        let lerp = |a: f64, b: f64, k: f64| a + (b - a) * k;
+        let x00 = lerp(c[0], c[1], s.x);
+        let x10 = lerp(c[2], c[3], s.x);
+        let x01 = lerp(c[4], c[5], s.x);
+        let x11 = lerp(c[6], c[7], s.x);
+        lerp(lerp(x00, x10, s.y), lerp(x01, x11, s.y), s.z)
+    }
+}
+
+/// True where a voxel has air within `d` voxels along every axis (a cube
+/// around it), for a block of `rs` voxels (x fastest, then y, then z):
+/// "is air" spread `d` voxels along x, then y, then z.
+fn near_air(block: &[u16], rs: IVec3, d: i32) -> Vec<bool> {
+    let mut cur: Vec<bool> = block.iter().map(|v| *v == 0).collect();
+    if !cur.iter().any(|air| *air) {
+        return cur;
+    }
+    let mut next = vec![false; cur.len()];
+    let (rx, rxy) = (rs.x as usize, rs.x as usize * rs.y as usize);
+    let d = d as usize;
+    for (len, slab) in [(rs.x as usize, 1), (rs.y as usize, rx), (rs.z as usize, rxy)] {
+        // Along this axis the block is runs of `len` slabs of `slab`
+        // voxels. A window of slabs slides along each run; `count` holds,
+        // per voxel of a slab, the air voxels inside the window.
+        let mut count = vec![0u32; slab];
+        for (run, out) in cur.chunks_exact(len * slab).zip(next.chunks_exact_mut(len * slab)) {
+            let row = |i: usize| &run[i * slab..(i + 1) * slab];
+            count.fill(0);
+            for i in 0..=d.min(len - 1) {
+                for (c, air) in count.iter_mut().zip(row(i)) {
+                    *c += *air as u32;
+                }
+            }
+            for i in 0..len {
+                for (o, c) in out[i * slab..(i + 1) * slab].iter_mut().zip(&count) {
+                    *o = *c > 0;
+                }
+                // Slide: slab i + d + 1 comes in, slab i - d goes out.
+                if i + d + 1 < len {
+                    for (c, air) in count.iter_mut().zip(row(i + d + 1)) {
+                        *c += *air as u32;
+                    }
+                }
+                if i >= d {
+                    for (c, air) in count.iter_mut().zip(row(i - d)) {
+                        *c -= *air as u32;
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut cur, &mut next);
+    }
+    cur
+}
+
 /// Pick from weights with a 0..1 value.
 pub(crate) fn pick(cum: &[f64], v: f64) -> usize {
     cum.iter().position(|c| v < *c).unwrap_or(cum.len() - 1)
+}
+
+/// What a texture bake needs to work out one tile, shareable between
+/// threads.
+struct TextureJob<'a> {
+    source: Arc<dyn ChunkSource>,
+    shape: &'a Shape,
+    pattern: Pattern,
+    /// Pattern scale in voxels.
+    scale_v: f64,
+    seed: u32,
+    mats: &'a [u16],
+    cum: &'a [f64],
+    only: &'a [u16],
+    /// Skin depth in voxels.
+    depth: Option<i32>,
+    /// The whole bake's box: min corner and size, voxels.
+    ga: IVec3,
+    gsize: IVec3,
+    mask: Option<&'a (dyn Fn(i32, i32) -> bool + Sync)>,
+}
+
+impl TextureJob<'_> {
+    /// One tile of a texture bake: the stamp voxels for the box
+    /// `a`..`a+size`, or None if nothing in it changes.
+    fn tile(&self, a: IVec3, size: IVec3) -> Option<Prepared> {
+        let n = size.x as usize * size.y as usize * size.z as usize;
+        let mut s = Sampler::new(self.source.clone(), 0);
+        // Read the block with a margin of `depth` (and 2 for slopes).
+        let m = self.depth.unwrap_or(0).max(if self.pattern == Pattern::Slope { 2 } else { 0 });
+        let ra = a - IVec3::splat(m);
+        let rs = size + IVec3::splat(2 * m);
+        let mut block = vec![0u16; rs.x as usize * rs.y as usize * rs.z as usize];
+        s.read_box(ra, rs, &mut block);
+        drop(s);
+        let (rx, rxy) = (rs.x as usize, rs.x as usize * rs.y as usize);
+        let idx = |v: IVec3| v.x as usize + rx * v.y as usize + rxy * v.z as usize;
+        // Voxels with air within `depth` (a cube around them).
+        let near: Vec<bool> = match self.depth {
+            None => Vec::new(),
+            Some(d) => near_air(&block, rs, d),
+        };
+        if self.depth.is_some() && !near.iter().any(|n| *n) {
+            // Solid through and through: no skin here.
+            return None;
+        }
+        let scale_v = self.scale_v;
+        let (mats, cum, only) = (self.mats, self.cum, self.only);
+        let mut out = vec![MODEL_KEEP; n];
+        let mut changed = false;
+        // What depends on x alone, worked out once per tile; the same
+        // goes for y and z once per row. The arithmetic per coordinate is
+        // the one `Shape::sdf` and `noise` do, so nothing changes.
+        let centre = |v: i32| (v as f64 + 0.5) * VOXEL;
+        let boxed = match *self.shape {
+            Shape::Box { min, max } => Some(((min + max) * 0.5, (max - min) * 0.5)),
+            _ => None,
+        };
+        let box_x: Vec<f64> = match boxed {
+            Some((c, h)) => (0..size.x).map(|x| (centre(a.x + x) - c.x).abs() - h.x).collect(),
+            None => Vec::new(),
+        };
+        let patches = self.pattern == Pattern::Patches;
+        let octave_x = |k: f64| -> Vec<(i32, f64)> {
+            let xs = if patches { 0..size.x } else { 0..0 };
+            xs.map(|x| NoiseCell::axis((a.x + x) as f64 / scale_v * k)).collect()
+        };
+        let (x1, x2) = (octave_x(1.0), octave_x(2.3));
+        let mut octave1 = NoiseCell::new(self.seed);
+        let mut octave2 = NoiseCell::new(self.seed ^ 0x55);
+        for z in 0..size.z {
+            for y in 0..size.y {
+                // This row in the block that was read.
+                let row = idx(IVec3::new(m, y + m, z + m));
+                let line = &block[row..row + size.x as usize];
+                if line.iter().all(|v| *v == 0) {
+                    continue;
+                }
+                let (wy, wz) = (a.y + y, a.z + z);
+                let box_yz = boxed.map(|(c, h)| ((centre(wy) - c.y).abs() - h.y, (centre(wz) - c.z).abs() - h.z));
+                let (py, pz) = (wy as f64 / scale_v, wz as f64 / scale_v);
+                let (y1, z1) = (NoiseCell::axis(py), NoiseCell::axis(pz));
+                let (y2, z2) = (NoiseCell::axis(py * 2.3), NoiseCell::axis(pz * 2.3));
+                for x in 0..size.x {
+                    let at = row + x as usize;
+                    let cur = block[at];
+                    if cur == 0 || (!only.is_empty() && !only.contains(&cur)) {
+                        continue;
+                    }
+                    if !near.is_empty() && !near[at] {
+                        continue;
+                    }
+                    let w = IVec3::new(a.x + x, wy, wz);
+                    if self.mask.is_some_and(|m| !m(w.x, w.z)) {
+                        continue;
+                    }
+                    let outside = match box_yz {
+                        Some((qy, qz)) => {
+                            // `Shape::sdf` of a box, with its three
+                            // per-axis distances taken from the tables.
+                            let q = DVec3::new(box_x[x as usize], qy, qz);
+                            q.max_element() > 0.0 && q.max(DVec3::ZERO).length() + q.max_element().min(0.0) > 0.0
+                        }
+                        None => self.shape.sdf((w.as_dvec3() + 0.5) * VOXEL) > 0.0,
+                    };
+                    if outside {
+                        continue;
+                    }
+                    let v = match self.pattern {
+                        Pattern::Random => unit(hash3(w.x, w.y, w.z, self.seed)),
+                        Pattern::Patches => {
+                            // Two octaves, then spread to fill 0..1.
+                            let ((ix1, sx1), (ix2, sx2)) = (x1[x as usize], x2[x as usize]);
+                            let n1 = octave1.at(IVec3::new(ix1, y1.0, z1.0), DVec3::new(sx1, y1.1, z1.1));
+                            let n2 = octave2.at(IVec3::new(ix2, y2.0, z2.0), DVec3::new(sx2, y2.1, z2.1));
+                            let n = n1 * 0.7 + n2 * 0.3;
+                            ((n - 0.5) * 2.2 + 0.5).clamp(0.0, 0.9999)
+                        }
+                        Pattern::Layers => {
+                            let band = (w.y as f64 / scale_v).floor() as i32;
+                            (band.rem_euclid(mats.len() as i32) as f64 + 0.5) / mats.len() as f64
+                        }
+                        Pattern::Height => {
+                            let f = ((w.y - self.ga.y) as f64 + 0.5) / self.gsize.y as f64;
+                            let jitter = (unit(hash3(w.x, w.y, w.z, self.seed)) - 0.5) * 0.15;
+                            (f + jitter).clamp(0.0, 0.9999)
+                        }
+                        Pattern::Slope => {
+                            // Normal from solid neighbours: points to the
+                            // air. The margin read around the tile (2 or
+                            // more) covers every neighbour. The offsets
+                            // are small whole numbers, so adding them up
+                            // as integers is exact.
+                            let mut sum = IVec3::ZERO;
+                            for dz in -2..=2i32 {
+                                for dy in -2..=2i32 {
+                                    let line = (at as isize + dy as isize * rx as isize + dz as isize * rxy as isize - 2) as usize;
+                                    for (k, v) in block[line..line + 5].iter().enumerate() {
+                                        if *v == 0 {
+                                            sum += IVec3::new(k as i32 - 2, dy, dz);
+                                        }
+                                    }
+                                }
+                            }
+                            let nrm = sum.as_dvec3();
+                            let up = if nrm.length() > 1e-9 { nrm.normalize().y } else { 1.0 };
+                            // Flat (up = 1) is 0, vertical (up = 0) is ~1.
+                            (1.0 - up.clamp(0.0, 1.0)).clamp(0.0, 0.9999)
+                        }
+                    };
+                    let mat = mats[pick(cum, v)];
+                    if mat != cur {
+                        out[(x + size.x * (y + size.y * z)) as usize] = mat;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return None;
+        }
+        // The stamp's file bytes and hash, while still off the main thread.
+        VoxelModel::new(size, out).map(Prepared::new)
+    }
 }
 
 impl Session {
@@ -178,7 +447,7 @@ impl Session {
         &self,
         field: &str,
         t: &Texture,
-        mask: Option<&dyn Fn(i32, i32) -> bool>,
+        mask: Option<&(dyn Fn(i32, i32) -> bool + Sync)>,
     ) -> ApiResult<Vec<StoredOp>> {
         let shape = t.shape.to_shape(&format!("{field}.shape"))?;
         if t.materials.is_empty() || t.materials.len() > 16 {
@@ -226,174 +495,53 @@ impl Session {
             ));
         }
         // Bake in tiles so memory stays small; each changed tile is a stamp.
-        let mut ops = Vec::new();
+        // A tile reads the world but never another tile's result (a
+        // texture changes materials, never what is solid, and a tile only
+        // looks at materials inside itself), so tiles are worked out side
+        // by side, a few at a time, and stored in order.
+        let mut tiles = Vec::new();
         for tz in (ga.z..gb.z).step_by(TILE as usize) {
             for ty in (ga.y..gb.y).step_by(TILE as usize) {
                 for tx in (ga.x..gb.x).step_by(TILE as usize) {
                     let a = IVec3::new(tx, ty, tz);
-                    let size = (gb - a).min(IVec3::splat(TILE));
-                    if let Some(op) = self.texture_tile(t, &shape, &mats, &cum, &only, depth, (ga, gsize), a, size, mask)? {
-                        ops.push(op);
-                    }
+                    tiles.push((a, (gb - a).min(IVec3::splat(TILE))));
                 }
+            }
+        }
+        let (_, source, edits) = self.world_source()?;
+        let job = TextureJob {
+            source,
+            shape: &shape,
+            pattern: t.pattern,
+            scale_v: t.scale / VOXEL,
+            seed: t.seed,
+            mats: &mats,
+            cum: &cum,
+            only: &only,
+            depth,
+            ga,
+            gsize,
+            mask,
+        };
+        let mut ops = Vec::new();
+        let threads = crate::par::threads();
+        for batch in tiles.chunks(threads * 2) {
+            let baked = crate::par::map_on(threads, batch.len(), |i| job.tile(batch[i].0, batch[i].1));
+            for ((a, _), model) in batch.iter().zip(baked) {
+                let Some(model) = model else { continue };
+                let (hash, _) = self.models.put_prepared(model)?;
+                let op = StoredOp::Stamp {
+                    model: hash,
+                    origin: a.to_array(),
+                    turns: 0,
+                    mirror: false,
+                    carve_air: true,
+                };
+                edits.push(op.to_edit(&self.models)?);
+                ops.push(op);
             }
         }
         Ok(ops)
-    }
-
-    /// One tile of a texture bake: the stamp for the box `a`..`a+size`.
-    #[allow(clippy::too_many_arguments)]
-    fn texture_tile(
-        &self,
-        t: &Texture,
-        shape: &Shape,
-        mats: &[u16],
-        cum: &[f64],
-        only: &[u16],
-        depth: Option<i32>,
-        (ga, gsize): (IVec3, IVec3),
-        a: IVec3,
-        size: IVec3,
-        mask: Option<&dyn Fn(i32, i32) -> bool>,
-    ) -> ApiResult<Option<StoredOp>> {
-        let n = size.x as usize * size.y as usize * size.z as usize;
-        let (_, source, _) = self.world_source()?;
-        let mut s = Sampler::new(source, 0);
-        // Read the block with a margin of `depth` (and 2 for slopes).
-        let m = depth.unwrap_or(0).max(if t.pattern == Pattern::Slope { 2 } else { 0 });
-        let ra = a - IVec3::splat(m);
-        let rs = size + IVec3::splat(2 * m);
-        let mut block = vec![0u16; rs.x as usize * rs.y as usize * rs.z as usize];
-        let idx = |v: IVec3| (v.x + rs.x * (v.y + rs.y * v.z)) as usize;
-        for z in 0..rs.z {
-            for y in 0..rs.y {
-                for x in 0..rs.x {
-                    let v = IVec3::new(x, y, z);
-                    block[idx(v)] = s.voxel(ra + v);
-                }
-            }
-        }
-        let get = |w: IVec3| -> u16 {
-            let l = w - ra;
-            if l.min_element() < 0 || l.x >= rs.x || l.y >= rs.y || l.z >= rs.z {
-                0
-            } else {
-                block[idx(l)]
-            }
-        };
-        // Voxels with air within `depth` (a cube around them): a min
-        // filter of "is air", one axis at a time.
-        let near: Vec<bool> = match depth {
-            None => Vec::new(),
-            Some(d) => {
-                let mut cur: Vec<bool> = block.iter().map(|v| *v == 0).collect();
-                for axis in 0..3 {
-                    let mut next = vec![false; cur.len()];
-                    let len = [rs.x, rs.y, rs.z][axis];
-                    let stride = [1, rs.x, rs.x * rs.y][axis] as usize;
-                    for z in 0..rs.z {
-                        for y in 0..rs.y {
-                            for x in 0..rs.x {
-                                let v = [x, y, z];
-                                if v[axis] != 0 {
-                                    continue;
-                                }
-                                // One line along the axis: prefix counts.
-                                let base = idx(IVec3::new(x, y, z));
-                                let mut pre = vec![0i32; len as usize + 1];
-                                for i in 0..len as usize {
-                                    pre[i + 1] = pre[i] + cur[base + i * stride] as i32;
-                                }
-                                for i in 0..len {
-                                    let a0 = (i - d).max(0) as usize;
-                                    let b0 = (i + d + 1).min(len) as usize;
-                                    next[base + i as usize * stride] = pre[b0] - pre[a0] > 0;
-                                }
-                            }
-                        }
-                    }
-                    cur = next;
-                }
-                cur
-            }
-        };
-        let scale_v = t.scale / VOXEL;
-        let mut out = vec![MODEL_KEEP; n];
-        let mut changed = false;
-        for z in 0..size.z {
-            for y in 0..size.y {
-                for x in 0..size.x {
-                    let w = a + IVec3::new(x, y, z);
-                    let cur = get(w);
-                    if cur == 0 || (!only.is_empty() && !only.contains(&cur)) {
-                        continue;
-                    }
-                    if mask.is_some_and(|m| !m(w.x, w.z)) {
-                        continue;
-                    }
-                    let centre = (w.as_dvec3() + 0.5) * VOXEL;
-                    if shape.sdf(centre) > 0.0 {
-                        continue;
-                    }
-                    if !near.is_empty() && !near[idx(w - ra)] {
-                        continue;
-                    }
-                    let v = match t.pattern {
-                        Pattern::Random => unit(hash3(w.x, w.y, w.z, t.seed)),
-                        Pattern::Patches => {
-                            let p = w.as_dvec3() / scale_v;
-                            // Two octaves, then spread to fill 0..1.
-                            let n = noise(p, t.seed) * 0.7 + noise(p * 2.3, t.seed ^ 0x55) * 0.3;
-                            ((n - 0.5) * 2.2 + 0.5).clamp(0.0, 0.9999)
-                        }
-                        Pattern::Layers => {
-                            let band = (w.y as f64 / scale_v).floor() as i32;
-                            (band.rem_euclid(mats.len() as i32) as f64 + 0.5) / mats.len() as f64
-                        }
-                        Pattern::Height => {
-                            let f = ((w.y - ga.y) as f64 + 0.5) / gsize.y as f64;
-                            let jitter = (unit(hash3(w.x, w.y, w.z, t.seed)) - 0.5) * 0.15;
-                            (f + jitter).clamp(0.0, 0.9999)
-                        }
-                        Pattern::Slope => {
-                            // Normal from solid neighbours: points to the air.
-                            let mut nrm = DVec3::ZERO;
-                            for dz in -2..=2 {
-                                for dy in -2..=2 {
-                                    for dx in -2..=2 {
-                                        if get(w + IVec3::new(dx, dy, dz)) == 0 {
-                                            nrm += DVec3::new(dx as f64, dy as f64, dz as f64);
-                                        }
-                                    }
-                                }
-                            }
-                            let up = if nrm.length() > 1e-9 { nrm.normalize().y } else { 1.0 };
-                            // Flat (up = 1) is 0, vertical (up = 0) is ~1.
-                            (1.0 - up.clamp(0.0, 1.0)).clamp(0.0, 0.9999)
-                        }
-                    };
-                    let mat = mats[pick(cum, v)];
-                    if mat != cur {
-                        out[(x + size.x * (y + size.y * z)) as usize] = mat;
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            return Ok(None);
-        }
-        let model = VoxelModel::new(size, out).ok_or_else(|| ApiError::internal("texture block out of model limits"))?;
-        let (hash, _) = self.models.put(model)?;
-        let op = StoredOp::Stamp {
-            model: hash,
-            origin: a.to_array(),
-            turns: 0,
-            mirror: false,
-            carve_air: true,
-        };
-        self.world_source()?.2.push(op.to_edit(&self.models)?);
-        Ok(Some(op))
     }
 
     /// Bake a scatter op into one stamp per prefab placed.

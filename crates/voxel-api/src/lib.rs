@@ -20,6 +20,7 @@ pub mod materials;
 pub mod mesh_import;
 pub mod models;
 pub mod ops;
+pub mod par;
 pub mod prefabs;
 pub mod query;
 pub mod render;

@@ -17,7 +17,6 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::MAX_COORD;
 use crate::query::Sampler;
 use glam::IVec3;
-use voxel_core::format::cell512;
 
 pub const ENTITIES_FILE: &str = "entities.toml";
 /// Most entities in one level.
@@ -318,8 +317,10 @@ pub struct SimWorld {
     cache: Vec<(IVec3, [u64; 8])>,
 }
 
-/// Bricks kept as solid bits (64 bytes each).
-const SOLID_CACHE: usize = 1024;
+/// Bricks kept as solid bits (76 bytes each); a power of two.
+const SOLID_CACHE: usize = 4096;
+/// No brick has this coordinate.
+const NO_BRICK: IVec3 = IVec3::splat(i32::MIN);
 
 impl SimWorld {
     pub fn new(source: std::sync::Arc<dyn voxel_gen::ChunkSource>) -> Self {
@@ -334,7 +335,7 @@ impl SimWorld {
         let b1 = (hi / vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) + IVec3::ONE;
         for e in &mut self.cache {
             if !(e.0.cmplt(b0).any() || e.0.cmpgt(b1).any()) {
-                e.0 = IVec3::splat(i32::MIN);
+                e.0 = NO_BRICK;
             }
         }
     }
@@ -342,8 +343,27 @@ impl SimWorld {
     fn from_sampler(sampler: Sampler) -> Self {
         Self {
             sampler,
-            cache: vec![(IVec3::splat(i32::MIN), [0; 8]); SOLID_CACHE],
+            cache: vec![(NO_BRICK, [0; 8]); SOLID_CACHE],
         }
+    }
+
+    /// Solid bits of brick `b`: word `z`, bit `x + 8 * y`.
+    #[inline]
+    fn bits(&mut self, b: IVec3) -> &[u64; 8] {
+        // Neighbouring bricks land in different places: 4 bits of each
+        // coordinate.
+        let h = ((b.x & 15) | (b.y & 15) << 4 | (b.z & 15) << 8) as usize;
+        if self.cache[h].0 != b {
+            let brick = self.sampler.brick(b);
+            let mut bits = [0u64; 8];
+            for (word, slice) in bits.iter_mut().zip(brick.chunks_exact(64)) {
+                for (i, m) in slice.iter().enumerate() {
+                    *word |= ((*m != 0) as u64) << i;
+                }
+            }
+            self.cache[h] = (b, bits);
+        }
+        &self.cache[h].1
     }
 }
 
@@ -352,26 +372,39 @@ impl voxel_sim::VoxelWorld for SimWorld {
         self.sampler.voxel_size()
     }
 
+    #[inline]
     fn solid(&mut self, v: IVec3) -> bool {
-        let b = v.div_euclid(IVec3::splat(8));
-        let h = (b.x.wrapping_mul(73_856_093) ^ b.y.wrapping_mul(19_349_663) ^ b.z.wrapping_mul(83_492_791)) as u32 as usize % SOLID_CACHE;
-        if self.cache[h].0 != b {
-            let brick = self.sampler.brick(b);
-            let mut bits = [0u64; 8];
-            for z in 0..8u32 {
-                for y in 0..8u32 {
-                    for x in 0..8u32 {
-                        if brick[cell512(x, y, z) as usize] != 0 {
-                            let i = x + 8 * (y + 8 * z);
-                            bits[(i / 64) as usize] |= 1 << (i % 64);
-                        }
+        let bits = self.bits(IVec3::new(v.x >> 3, v.y >> 3, v.z >> 3));
+        bits[(v.z & 7) as usize] >> ((v.x & 7) | (v.y & 7) << 3) & 1 != 0
+    }
+
+    /// A brick at a time: one mask per brick picks the voxels of the box
+    /// out of each layer of solid bits.
+    fn any_solid(&mut self, lo: IVec3, hi: IVec3) -> bool {
+        if lo.cmpge(hi).any() {
+            return false;
+        }
+        let (b0, b1): (IVec3, IVec3) = (lo >> 3i32, (hi - IVec3::ONE) >> 3i32);
+        for by in b0.y..=b1.y {
+            let y0 = lo.y.max(by * 8) - by * 8;
+            let y1 = hi.y.min(by * 8 + 8) - by * 8;
+            for bz in b0.z..=b1.z {
+                let z0 = lo.z.max(bz * 8) - bz * 8;
+                let z1 = hi.z.min(bz * 8 + 8) - bz * 8;
+                for bx in b0.x..=b1.x {
+                    let x0 = lo.x.max(bx * 8) - bx * 8;
+                    let x1 = hi.x.min(bx * 8 + 8) - bx * 8;
+                    // Bits x0..x1 of one row, repeated for rows y0..y1.
+                    let row = (0xffu64 >> (8 - (x1 - x0))) << x0;
+                    let rows = row.wrapping_mul(0x0101_0101_0101_0101);
+                    let mask = rows & (u64::MAX >> (64 - 8 * (y1 - y0))) << (8 * y0);
+                    let bits = self.bits(IVec3::new(bx, by, bz));
+                    if bits[z0 as usize..z1 as usize].iter().any(|w| w & mask != 0) {
+                        return true;
                     }
                 }
             }
-            self.cache[h] = (b, bits);
         }
-        let l = v - b * 8;
-        let i = (l.x + 8 * (l.y + 8 * l.z)) as u32;
-        self.cache[h].1[(i / 64) as usize] & (1 << (i % 64)) != 0
+        false
     }
 }
