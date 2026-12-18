@@ -668,7 +668,7 @@ impl EditorApp {
         // the person sees) and free renders from any camera. The second
         // needs its own engine; it is created on the first render request,
         // with half-size pools so the editor and it fit an 8 GB Mac.
-        let renderer = crate::mcp_render::GpuRenderer::start(self.common.preset, self.common.pool_scale * 0.5, 2);
+        let renderer = crate::mcp_render::GpuRenderer::start(self.common.settings(), self.common.pool_scale * 0.5, 2);
         let opts = voxel_mcp::ServerOptions {
             author: "agent".into(),
             renderer: Some(renderer),

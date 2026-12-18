@@ -236,6 +236,7 @@ impl App {
             KeyCode::F5 => eng.toggles.temporal = !eng.toggles.temporal,
             KeyCode::F6 => eng.toggles.ao = !eng.toggles.ao,
             KeyCode::F7 => eng.toggles.crossfade = !eng.toggles.crossfade,
+            KeyCode::F9 => eng.toggles.gi = !eng.toggles.gi,
             KeyCode::F8 => {
                 let r = &mut eng.renderer;
                 r.fixed_scale = if r.fixed_scale.is_some() { None } else { Some(r.scale) };
@@ -442,12 +443,13 @@ impl App {
             ),
             format!("view  {} [F2]", DEBUG_VIEWS[eng.debug_view as usize]),
             format!(
-                "F3 beam {}  F4 shadow {}  F5 temporal {}  F6 AO {}  F7 xfade {}",
+                "F3 beam {}  F4 shadow {}  F5 temporal {}  F6 AO {}  F7 xfade {}  F9 GI {}",
                 on(t.beam),
                 on(t.shadows),
                 on(t.temporal),
                 on(t.ao),
-                on(t.crossfade)
+                on(t.crossfade),
+                on(t.gi)
             ),
             format!("edit  radius {:.2} m  [ ]   edits {}", eng.edit_radius, eng.edits.len()),
         ];

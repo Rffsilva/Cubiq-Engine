@@ -56,6 +56,7 @@ const FLAG_TEMPORAL: u32 = 16u;
 const FLAG_AO: u32 = 32u;
 const FLAG_REUSE: u32 = 64u;
 const FLAG_SHADOW_REUSE: u32 = 128u;
+const FLAG_GI: u32 = 256u;
 
 const CHUNK_VOXELS: i32 = 256;
 const CHUNK_WORDS: u32 = 66u;

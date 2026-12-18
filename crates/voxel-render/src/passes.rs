@@ -1,5 +1,6 @@
-//! Compute passes of the world frame: beam, primary, shadow, shade and the
-//! temporal upscaler, with their textures and bind groups.
+//! Compute passes of the world frame: beam, primary, shadow, the light
+//! cache (bounced light), shade and the temporal upscaler, with their
+//! textures, buffers and bind groups.
 //!
 //! Group 0 (world: frame uniform + pools) is shared by every pass; group 1
 //! holds each pass's images. Internal images are allocated at the largest
@@ -24,6 +25,7 @@ pub fn beam_tile() -> u32 {
 enum Slot {
     Uniform,
     Storage,
+    StorageRw,
     Tex(wgpu::TextureSampleType),
     StoreTex(wgpu::TextureFormat),
     Sampler,
@@ -53,6 +55,11 @@ fn layout(device: &wgpu::Device, label: &str, slots: &[Slot]) -> wgpu::BindGroup
                 },
                 Slot::Storage => wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                Slot::StorageRw => wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
@@ -204,6 +211,60 @@ struct Pass {
     layout1: wgpu::BindGroupLayout,
     /// One bind group per ping-pong parity.
     binds: Vec<wgpu::BindGroup>,
+    /// Binds the light cache as group 2.
+    gi: bool,
+}
+
+/// The light cache's buffers (shaders/gi.wgsl): a hash table of
+/// `shaders::GI_SLOTS` cell faces.
+pub struct GiCache {
+    keys: wgpu::Buffer,
+    accum: wgpu::Buffer,
+    vals: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    bind: wgpu::BindGroup,
+    /// Settings::gi_quality: 0 = off (no passes, tiny buffers).
+    pub quality: u32,
+}
+
+impl GiCache {
+    fn new(device: &wgpu::Device, quality: u32) -> Self {
+        let slots = if quality == 0 { 64 } else { shaders::GI_SLOTS as u64 };
+        let buf = |label: &str, bytes: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let keys = buf("gi keys", slots * 4);
+        let accum = buf("gi accum", slots * 16);
+        let vals = buf("gi values", slots * 8);
+        let layout = layout(device, "gi", &[Slot::StorageRw, Slot::StorageRw, Slot::StorageRw]);
+        let bind = bind(
+            device,
+            "gi",
+            &layout,
+            &[keys.as_entire_binding(), accum.as_entire_binding(), vals.as_entire_binding()],
+        );
+        Self {
+            keys,
+            accum,
+            vals,
+            layout,
+            bind,
+            quality,
+        }
+    }
+
+    /// Forget everything (new world, teleport, a picture that must not
+    /// depend on earlier ones). Buffers start zeroed too.
+    pub fn clear(&self, enc: &mut wgpu::CommandEncoder) {
+        for b in [&self.keys, &self.accum, &self.vals] {
+            enc.clear_buffer(b, 0, None);
+        }
+    }
 }
 
 pub struct WorldPasses {
@@ -217,6 +278,9 @@ pub struct WorldPasses {
     primary: Pass,
     shadow: Pass,
     shade: Pass,
+    gi_update: Pass,
+    gi_resolve: Pass,
+    pub gi: GiCache,
     temporal: Pass,
     temporal_quad: bool,
     pub images: Images,
@@ -228,12 +292,13 @@ fn pipeline(
     body: &str,
     world: &wgpu::BindGroupLayout,
     layout1: &wgpu::BindGroupLayout,
+    gi: Option<&wgpu::BindGroupLayout>,
 ) -> wgpu::ComputePipeline {
     let device = &ctx.device;
     let module = shaders::world_module(device, name, body);
     let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(name),
-        bind_group_layouts: &[Some(world), Some(layout1)],
+        bind_group_layouts: &[Some(world), Some(layout1), gi],
         immediate_size: 0,
     });
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -253,6 +318,7 @@ impl WorldPasses {
         objects: &ObjectsGpu,
         (alloc, output): ((u32, u32), (u32, u32)),
         water_quality: u32,
+        gi_quality: u32,
     ) -> Self {
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
@@ -312,14 +378,17 @@ impl WorldPasses {
         let packed = shaders::packed_history();
         let float = T::Float { filterable: false };
         let float_f = T::Float { filterable: true };
-        let mk = |name: &str, body: &str, slots: &[Slot]| {
+        let gi = GiCache::new(device, gi_quality);
+        let mk_gi = |name: &str, body: &str, slots: &[Slot], with_gi: bool| {
             let layout1 = layout(device, name, slots);
             Pass {
-                pipeline: pipeline(ctx, name, body, &world_layout, &layout1),
+                pipeline: pipeline(ctx, name, body, &world_layout, &layout1, with_gi.then_some(&gi.layout)),
                 layout1,
                 binds: Vec::new(),
+                gi: with_gi,
             }
         };
+        let mk = |name: &str, body: &str, slots: &[Slot]| mk_gi(name, body, slots, false);
         let beam = mk("beam", shaders::BEAM, &[Slot::StoreTex(F::R32Float)]);
         let primary = mk(
             "primary",
@@ -345,9 +414,9 @@ impl WorldPasses {
                 Slot::Tex(float),
             ],
         );
-        let shade = mk(
+        let shade = mk_gi(
             "shade",
-            &shaders::shade(water_quality),
+            &shaders::shade(water_quality, gi_quality),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
@@ -356,7 +425,17 @@ impl WorldPasses {
                 Slot::StoreTex(F::Rgba16Float),
                 Slot::Uniform,
             ],
+            gi_quality > 0,
         );
+        // With GI off these two never run; build them anyway (cheap) so the
+        // struct stays simple.
+        let gi_update = mk_gi(
+            "gi update",
+            &shaders::gi_update(gi_quality.max(1)),
+            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::Tex(T::Uint), Slot::Uniform],
+            true,
+        );
+        let gi_resolve = mk_gi("gi resolve", &shaders::gi_resolve(), &[Slot::Uniform], true);
         let temporal = mk(
             "temporal",
             &shaders::temporal(),
@@ -379,6 +458,9 @@ impl WorldPasses {
             primary,
             shadow,
             shade,
+            gi_update,
+            gi_resolve,
+            gi,
             temporal,
             temporal_quad: shaders::world_const_bool("OPT_TEMPORAL_QUAD"),
             images: Images::new(device, alloc, output),
@@ -454,6 +536,27 @@ impl WorldPasses {
                 )
             })
             .collect();
+        self.gi_update.binds = (0..2)
+            .map(|i| {
+                bind(
+                    d,
+                    "gi update",
+                    &self.gi_update.layout1,
+                    &[
+                        V(&im.depth[i].view),
+                        V(&im.id.view),
+                        V(&im.steps.view),
+                        self.light_buffer.as_entire_binding(),
+                    ],
+                )
+            })
+            .collect();
+        self.gi_resolve.binds = vec![bind(
+            d,
+            "gi resolve",
+            &self.gi_resolve.layout1,
+            &[self.light_buffer.as_entire_binding()],
+        )];
         self.temporal.binds = (0..2)
             .map(|i| {
                 bind(
@@ -482,6 +585,18 @@ impl WorldPasses {
         name: &str,
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
+        self.run_layers(enc, pass, parity, (groups.0, groups.1, 1), name, tw);
+    }
+
+    fn run_layers(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        pass: &Pass,
+        parity: usize,
+        groups: (u32, u32, u32),
+        name: &str,
+        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
         let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(name),
             timestamp_writes: tw,
@@ -489,7 +604,38 @@ impl WorldPasses {
         cp.set_pipeline(&pass.pipeline);
         cp.set_bind_group(0, &self.world_bind, &[]);
         cp.set_bind_group(1, &pass.binds[parity.min(pass.binds.len() - 1)], &[]);
-        cp.dispatch_workgroups(groups.0.max(1), groups.1.max(1), 1);
+        if pass.gi {
+            cp.set_bind_group(2, &self.gi.bind, &[]);
+        }
+        cp.dispatch_workgroups(groups.0.max(1), groups.1.max(1), groups.2.max(1));
+    }
+
+    /// Light cache update from this frame's pixels: `layers` independent
+    /// rays per tile (1 normally, more to warm up an empty cache). Runs
+    /// between shadow and shade when GI is on, followed by `gi_resolve`.
+    pub fn gi_update(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        parity: usize,
+        size: (u32, u32),
+        layers: u32,
+        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        let tile = shaders::gi_tile(self.gi.quality);
+        let tiles = (size.0.div_ceil(tile), size.1.div_ceil(tile));
+        self.run_layers(
+            enc,
+            &self.gi_update,
+            parity,
+            (tiles.0.div_ceil(8), tiles.1.div_ceil(8), layers),
+            "gi update",
+            tw,
+        );
+    }
+
+    /// Fold the update's samples into the cache (one thread per slot).
+    pub fn gi_resolve(&self, enc: &mut wgpu::CommandEncoder, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+        self.run(enc, &self.gi_resolve, 0, (shaders::GI_SLOTS.div_ceil(64), 1), "gi resolve", tw);
     }
 
     pub fn beam(&self, enc: &mut wgpu::CommandEncoder, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {

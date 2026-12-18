@@ -179,6 +179,14 @@ go back to if they do not like the result.
   lighter shadows), `bounce` (light reflected off the ground under
   overhangs), `exposure`, `glow`, and colour overrides. Compare times
   with `lighting_preview` from one camera before choosing.
+- Light bounces on its own: the engine traces bounced light (a light
+  cache on every preset), so walls take colour from the sunlit ground
+  and each other, rooms and caves are dark unless light gets in, and
+  glowing materials (`emission`) light the surfaces around them. Make an
+  interior bright with openings (windows, a door, a skylight) or glowing
+  lamps, not by raising `ambient`. `render_view` with `"view":
+  "bounced_light"` shows only that light (no sun, no colours), which
+  tells you where a room is too dark.
 - Never paint big areas with one material: real ground is mixed. The
   `texture` op paints a pattern of several weighted materials over what is
   already solid: `"pattern": "patches"` (moss on stone, dirt in grass,

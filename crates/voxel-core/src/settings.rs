@@ -103,6 +103,10 @@ pub struct Settings {
     /// sun glints, 2 = also traced reflections of the world (one more ray
     /// per water pixel).
     pub water_quality: u32,
+    /// Bounced light (the light cache, voxel-render gi.wgsl): 0 = off (a
+    /// constant sky ambient), 1 = one cache ray per 8x8 pixels per frame,
+    /// 2 = one per 4x4.
+    pub gi_quality: u32,
 }
 
 impl Settings {
@@ -134,6 +138,7 @@ impl Settings {
             height_fog: true,
             grading: true,
             water_quality: 1,
+            gi_quality: 1,
         };
         match preset {
             Preset::M1 => m1,
@@ -150,6 +155,7 @@ impl Settings {
                 memory_cap_mb: 3000,
                 bloom_levels: 6,
                 water_quality: 2,
+                gi_quality: 2,
                 ..m1
             },
             Preset::Reference => Self {
@@ -158,6 +164,7 @@ impl Settings {
                 dynamic_ceil: 1.0,
                 bloom_levels: 6,
                 water_quality: 2,
+                gi_quality: 2,
                 ..m1
             },
         }

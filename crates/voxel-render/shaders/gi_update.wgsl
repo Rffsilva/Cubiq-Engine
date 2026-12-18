@@ -1,0 +1,120 @@
+// Light cache update (gi.wgsl): one ray per GI_TILE x GI_TILE pixel tile,
+// from a pixel of the tile that changes every frame, in a cosine-weighted
+// direction around the surface normal. What it meets (sunlight through a
+// shadow ray, glow, and the cache's own light there) is added to the
+// pixel's cell; gi_resolve.wgsl averages it in. The dispatch's z layers
+// are independent samples: one normally, more to warm an empty cache up.
+
+@group(1) @binding(0) var depth_in: texture_2d<f32>;
+@group(1) @binding(1) var id_in: texture_2d<u32>;
+@group(1) @binding(2) var steps_in: texture_2d<u32>;
+@group(1) @binding(3) var<uniform> light: Light;
+
+// Tile edge in pixels (Settings::gi_quality; shaders.rs sets it).
+const GI_TILE: u32 = 8u;
+// Rays look this far (metres) and take at most this many steps; past it
+// the sky is assumed.
+const GI_RANGE: f32 = 160.0;
+const GI_STEPS: u32 = 64u;
+// Rays widen this many times faster than a pixel, so they drop to coarse
+// levels quickly: bounced light is soft, it needs no fine detail.
+const GI_CONE: f32 = 8.0;
+// Brightest sample (fireflies from glowing voxels).
+const GI_MAX_RADIANCE: f32 = 16.0;
+
+// Cosine-weighted direction around n from two uniform numbers.
+fn cosine_dir(n: vec3<f32>, u1: f32, u2: f32) -> vec3<f32> {
+    let r = sqrt(u1);
+    let phi = 6.2831853 * u2;
+    let s = select(-1.0, 1.0, n.z >= 0.0);
+    let a = -1.0 / (s + n.z);
+    let b = n.x * n.y * a;
+    let t1 = vec3<f32>(1.0 + s * n.x * n.x * a, s * b, -s * n.x);
+    let t2 = vec3<f32>(b, s + n.y * n.y * a, -n.y);
+    return normalize(t1 * (r * cos(phi)) + t2 * (r * sin(phi)) + n * sqrt(max(1.0 - u1, 0.0)));
+}
+
+// Is the sun visible from o (metres from the camera) on level `level`?
+fn sun_visible(o: vec3<f32>, level: u32, cone0: f32) -> f32 {
+    var p: RayParams;
+    p.cone0 = cone0;
+    p.cone_slope = frame.cone_slope * GI_CONE;
+    p.noise = 0.0;
+    p.max_steps = frame.shadow_steps / 2u;
+    p.crossfade = false;
+    p.cone_lod = true;
+    p.beam = false;
+    p.bias = 1.5;
+    let h = trace(o, frame.sun, 0.0, 2000.0, level, p);
+    return select(1.0, 0.0, h.hit);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = vec2<u32>(frame.width, frame.height);
+    let tiles = (size + vec2<u32>(GI_TILE - 1u)) / GI_TILE;
+    if (gid.x >= tiles.x || gid.y >= tiles.y) {
+        return;
+    }
+    let salt = gid.z * 1024u;
+    let r0 = hash3(i32(gid.x), i32(gid.y), i32(frame.frame_index * 64u + gid.z), 41u);
+    let px = min(gid.xy * GI_TILE + vec2<u32>(r0 % GI_TILE, (r0 >> 8u) % GI_TILE), size - 1u);
+    let c = vec2<i32>(px);
+    let t = textureLoad(depth_in, c, 0).x;
+    let id = textureLoad(id_in, c, 0).x;
+    let face = id_face(id);
+    // Sky, and moving objects (they read the world's cells but do not
+    // feed them).
+    if (face >= 6u || (textureLoad(steps_in, c, 0).x >> 16u) != 0u) {
+        return;
+    }
+    let level = id_level(id);
+    let vs = frame.levels[level].voxel_size;
+    let n = face_normal(face);
+    let d = camera_dir(vec2<f32>(px) + 0.5 + frame.jitter, vec2<f32>(size));
+    let p = d * t;
+    let r = gi_rand3(px.x, px.y, 43u + salt);
+    let s = gi_insert(gi_key(p - n * (0.5 * vs), face, gi_level(t, r.z)));
+    if (s < 0) {
+        return;
+    }
+    let dir = cosine_dir(n, r.x, r.y);
+    let o = p + n * (0.5 * vs);
+    var rp: RayParams;
+    rp.cone0 = frame.cone0 + frame.cone_slope * t;
+    rp.cone_slope = frame.cone_slope * GI_CONE;
+    rp.noise = 0.0;
+    rp.max_steps = GI_STEPS;
+    rp.crossfade = false;
+    rp.cone_lod = true;
+    rp.beam = false;
+    rp.bias = 1.5;
+    let h = trace(o, dir, 0.0, GI_RANGE, level, rp);
+    var radiance = gi_sky(dir);
+    if (h.hit) {
+        let q = o + dir * h.t;
+        let nq = face_normal(h.face);
+        let vq = frame.levels[h.level].voxel_size;
+        let m = mat_table[h.material];
+        let packed = bitcast<u32>(m.w);
+        let emission = f32((packed >> 8u) & 255u) / 255.0;
+        var sun = 0.0;
+        let ndl = dot(nq, frame.sun);
+        if (ndl > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {
+            sun = ndl * sun_visible(q + nq * (0.5 * vq), h.level, rp.cone0 + rp.cone_slope * h.t);
+        } else if (ndl > 0.0) {
+            sun = ndl;
+        }
+        let r2 = gi_rand3(px.x, px.y, 47u + salt);
+        let bounce = gi_light_or_ambient(q - nq * (0.5 * vq), nq, length(q), r2);
+        radiance = m.xyz * (light.sun_colour * sun + bounce + emission * GLOW_SCALE * light.glow);
+    }
+    radiance = min(radiance, vec3<f32>(GI_MAX_RADIANCE));
+    let dither = f32(r0 >> 24u) / 256.0;
+    let q = vec3<u32>(radiance * GI_FIXED + dither);
+    let b = u32(s) * 4u;
+    atomicAdd(&gi_accum[b], q.x);
+    atomicAdd(&gi_accum[b + 1u], q.y);
+    atomicAdd(&gi_accum[b + 2u], q.z);
+    atomicAdd(&gi_accum[b + 3u], 1u);
+}
