@@ -20,6 +20,7 @@ pub mod image;
 mod import_tools;
 mod job_tools;
 mod kit_tools;
+mod library_tools;
 mod look_tools;
 mod nav_tools;
 mod onboard_tools;
@@ -45,9 +46,32 @@ mod water_tools;
 mod workshop_tools;
 mod world_tools;
 
+pub use gamecheck_tools::{CheckRow, GameCheckAll};
 pub use tools::{ServerOptions, VoxelServer};
 
 use rmcp::ServiceExt;
+
+/// `game_check_all` on one project without an MCP client (the `voxel
+/// check` command and the nightly bot farm): every world played to the
+/// end by bots with its saved check settings, and every saved play test.
+pub async fn check_project(
+    projects_root: std::path::PathBuf,
+    project: String,
+    players: Option<usize>,
+    time_limit_s: Option<f64>,
+) -> Result<GameCheckAll, String> {
+    let (server, thread) = VoxelServer::new(ServerOptions {
+        projects_root: Some(projects_root),
+        ..Default::default()
+    });
+    let r = server.check_all_direct(project, players, time_limit_s).await;
+    drop(server);
+    drop(thread);
+    r.map_err(|e| match e.hint {
+        Some(h) => format!("{} ({h})", e.message),
+        None => e.message,
+    })
+}
 
 /// Serve MCP over stdin and stdout until the client disconnects.
 /// Nothing else may write to stdout: logs go to stderr.

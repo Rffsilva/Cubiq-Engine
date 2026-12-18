@@ -1,0 +1,12 @@
+# Project materials: ids are permanent, names and colours can change.
+format = 1
+
+[[material]]
+id = 256
+name = "gold"
+description = ""
+color = "#ffcc33"
+roughness = 0.3
+emission = 0.6
+metal = true
+variation = 0.2

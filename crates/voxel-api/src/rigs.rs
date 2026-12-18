@@ -188,12 +188,20 @@ impl Session {
     /// size. Returns the model, its voxel size, and the position of the
     /// entity origin (feet) in model voxels.
     pub fn rig_pose_model(&self, rig: &Rig, local: &LocalPose) -> ApiResult<(VoxelModel, f64, DVec3)> {
-        let poses = rig.pose(local);
         let mut parts = Vec::with_capacity(rig.parts.len());
         for p in &rig.parts {
             let (_, m, vs) = self.prefab_object(&p.model).map_err(|e| e.with_field("rig"))?;
             parts.push((m, vs));
         }
+        pose_model(rig, local, &parts)
+    }
+}
+
+/// A rig posed into one model from its part models (voxels and voxel
+/// size, in the rig's part order): see [`Session::rig_pose_model`].
+pub fn pose_model(rig: &Rig, local: &LocalPose, parts: &[(Arc<VoxelModel>, f64)]) -> ApiResult<(VoxelModel, f64, DVec3)> {
+    {
+        let poses = rig.pose(local);
         let Some(v) = parts.iter().map(|p| p.1).reduce(f64::min) else {
             return Err(ApiError::invalid("rig", "the rig has no parts"));
         };

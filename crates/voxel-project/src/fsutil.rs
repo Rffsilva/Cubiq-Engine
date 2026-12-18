@@ -30,6 +30,13 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Make a rename durable. Best effort: not every platform can open a
 /// directory for syncing.
+/// Flush a file that is already written to disk. Opened for writing: on
+/// Windows, flushing (FlushFileBuffers) a read-only handle is "Access is
+/// denied".
+pub fn sync_file(path: &Path) -> std::io::Result<()> {
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
 pub fn sync_dir(dir: &Path) {
     if let Ok(d) = File::open(dir) {
         let _ = d.sync_all();
@@ -123,7 +130,7 @@ fn copy_dir_inner(src: &Path, dst: &Path, rel: &Path, skip: &dyn Fn(&Path) -> bo
             copy_dir_inner(&from, &to, &r, skip, stats)?;
         } else if ft.is_file() {
             let n = fs::copy(&from, &to).map_err(|e| ProjectError::io(&from, e))?;
-            File::open(&to).and_then(|f| f.sync_all()).map_err(|e| ProjectError::io(&to, e))?;
+            sync_file(&to).map_err(|e| ProjectError::io(&to, e))?;
             stats.files += 1;
             stats.bytes += n;
         }

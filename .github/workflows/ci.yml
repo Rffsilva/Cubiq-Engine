@@ -30,6 +30,11 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: cargo run --release -p voxel-app -- selftest --image selftest.png
+      - name: New game and package smoke test
+        run: |
+          ./target/release/voxel new "$RUNNER_TEMP/ci-game" --generator flat --no-git
+          ./target/release/voxel package "$RUNNER_TEMP/ci-game" --no-zip
+          test -f "$RUNNER_TEMP/ci-game/dist/Ci Game.app/Contents/Resources/game/voxel.project.toml"
       - name: MCP server renders on lavapipe
         env:
           WGPU_BACKEND: vulkan
@@ -80,4 +85,51 @@ jobs:
         with:
           name: macos-selftest
           path: selftest-metal.png
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows build, tests and Direct3D 12 smoke test
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --all-targets
+      - name: Tests
+        # All failures at once: Windows-only bugs tend to come in groups.
+        run: cargo test --release --all --no-fail-fast
+      - name: Direct3D 12 self test
+        # Hosted Windows runners have no GPU; wgpu usually finds WARP,
+        # Windows' software Direct3D 12. Exit 2 means no adapter: reported.
+        run: |
+          set +e
+          ./target/release/voxel.exe selftest --image selftest-d3d12.png
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::No Direct3D 12 adapter on this runner; self test skipped."
+            exit 0
+          fi
+          exit $code
+      - name: New game and Windows package smoke test
+        run: |
+          ./target/release/voxel.exe new "$RUNNER_TEMP/ci-game" --generator flat --no-git
+          ./target/release/voxel.exe package "$RUNNER_TEMP/ci-game"
+          test -f "$RUNNER_TEMP/ci-game/dist/Ci Game/CiGame.exe"
+          test -f "$RUNNER_TEMP/ci-game/dist/Ci Game/game/voxel.project.toml"
+          test -f "$RUNNER_TEMP/ci-game/dist/Ci Game-0.1.0-windows.zip"
+      - name: Installer parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-selftest
+          path: selftest-d3d12.png
           if-no-files-found: ignore

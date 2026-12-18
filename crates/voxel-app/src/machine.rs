@@ -129,7 +129,7 @@ fn gpu_cores_from_profiler(json: &str) -> Option<u32> {
 
 /// Physical memory footprint of this process in MB: the number Activity
 /// Monitor shows as Memory on macOS (includes GPU allocations on unified
-/// memory); resident set size elsewhere.
+/// memory); the working set on Windows; resident set size elsewhere.
 pub fn footprint_mb() -> Option<f64> {
     #[cfg(target_os = "macos")]
     {
@@ -146,7 +146,20 @@ pub fn footprint_mb() -> Option<f64> {
         }
         None
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut c: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        // SAFETY: `c` is a valid, sized PROCESS_MEMORY_COUNTERS.
+        let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+        if ok != 0 {
+            return Some(c.WorkingSetSize as f64 / (1u64 << 20) as f64);
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let s = std::fs::read_to_string("/proc/self/status").ok()?;
         let kb: f64 = s

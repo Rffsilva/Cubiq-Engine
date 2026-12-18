@@ -20,6 +20,33 @@ pub struct ScriptInfo {
     pub lines: usize,
 }
 
+/// The game kit's behaviours, built into the engine (crate voxel-script,
+/// `kit::names()`; a test there keeps the two lists the same). Entities may
+/// name them in their `script` field without any file in `scripts/`.
+pub const KIT_SCRIPTS: &[&str] = &[
+    "kit/core",
+    "kit/health",
+    "kit/score",
+    "kit/pickup",
+    "kit/door",
+    "kit/checkpoint",
+    "kit/killzone",
+    "kit/platform",
+    "kit/spawner",
+    "kit/enemy",
+    "kit/weapon",
+    "kit/npc",
+    "kit/talker",
+    "kit/quests",
+    "kit/race",
+    "kit/round",
+];
+
+/// Is `name` a built-in kit behaviour (`kit/pickup`)?
+pub fn is_kit_script(name: &str) -> bool {
+    KIT_SCRIPTS.contains(&name)
+}
+
 /// Letters, digits, `_` and `-`; no extension. The only folder is `kit/`:
 /// `kit/pickup` (scripts/kit/pickup.luau) replaces the built-in kit
 /// behaviour of that name in this project.

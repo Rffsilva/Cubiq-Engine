@@ -1,0 +1,21 @@
+format = 1
+model = "4bb9e56195cfa08c26d2d45a6ca584d6"
+size = [
+    8,
+    8,
+    8,
+]
+solid = 120
+description = ""
+source = "copied from world 'village', box [219.000, 99.500, 219.000] to [221.000, 101.000, 221.000]"
+created = "2026-12-18T12:33:20Z"
+materials = [
+    [
+    257,
+    104,
+],
+    [
+    4,
+    16,
+],
+]

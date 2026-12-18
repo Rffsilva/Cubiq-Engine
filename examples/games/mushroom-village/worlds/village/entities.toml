@@ -1,0 +1,131 @@
+[[entity]]
+id = 1
+kind = "spawn"
+pos = [0.0, 40.0, -8.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [0, 41, 6]
+
+[[entity]]
+id = 2
+kind = "spawn"
+pos = [2.0, 40.0, -8.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [0, 41, 6]
+
+[[entity]]
+id = 3
+kind = "villager"
+name = "herbalist"
+pos = [-9.0, 40.0, 6.5]
+yaw = 0.0
+script = "kit/talker"
+rig = "person_green"
+
+[entity.props]
+dialogue = "herbalist"
+
+[[entity]]
+id = 4
+kind = "villager"
+name = "guard"
+pos = [9.0, 40.0, 6.5]
+yaw = 0.0
+script = "kit/talker"
+rig = "person_blue"
+
+[entity.props]
+dialogue = "guard"
+
+[[entity]]
+id = 5
+kind = "sword"
+name = "sword"
+pos = [12.0, 40.3, 4.0]
+yaw = 0.0
+model = "sword"
+script = "kit/weapon"
+
+[entity.props]
+cooldown = 0.4
+damage = 20
+mode = "melee"
+range = 2.4
+
+[[entity]]
+id = 6
+kind = "mushroom"
+name = "mushroom1"
+pos = [-26.0, 41.0, -4.0]
+yaw = 0.0
+model = "mushroom"
+script = "kit/pickup"
+
+[entity.props]
+item = "mushroom"
+message = "You picked a mushroom."
+spin = 0
+value = 0
+
+[[entity]]
+id = 7
+kind = "mushroom"
+name = "mushroom2"
+pos = [-30.0, 41.6, 6.0]
+yaw = 0.0
+model = "mushroom"
+script = "kit/pickup"
+
+[entity.props]
+item = "mushroom"
+message = "You picked a mushroom."
+spin = 0
+value = 0
+
+[[entity]]
+id = 8
+kind = "mushroom"
+name = "mushroom3"
+pos = [-24.0, 41.6, 10.0]
+yaw = 0.0
+model = "mushroom"
+script = "kit/pickup"
+
+[entity.props]
+item = "mushroom"
+message = "You picked a mushroom."
+spin = 0
+value = 0
+
+[[entity]]
+id = 9
+kind = "goblin"
+name = "goblin1"
+pos = [30.0, 38.9, -6.0]
+yaw = 0.0
+script = "kit/npc"
+rig = "beast_grey"
+
+[entity.props]
+attack = "melee"
+damage = 6
+max_hp = 40
+sight = 12
+
+[[entity]]
+id = 10
+kind = "goblin"
+name = "goblin2"
+pos = [34.0, 39.2, 4.0]
+yaw = 0.0
+script = "kit/npc"
+rig = "beast_grey"
+
+[entity.props]
+attack = "melee"
+damage = 6
+max_hp = 40
+sight = 12

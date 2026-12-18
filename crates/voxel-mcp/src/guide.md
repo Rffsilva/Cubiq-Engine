@@ -40,6 +40,21 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - Shapes smaller than half a voxel are refused; a feature thinner than one
   voxel will not show.
 - Worlds are effectively unlimited; coordinates are accepted to +-100 km.
+- What a player can climb: walking goes up steps of up to **0.55 m**
+  by itself; a jump reaches ledges up to about **0.85 m** higher. A
+  higher ledge needs steps in between (stairs of 0.25 to 0.5 m are
+  comfortable). Bots in `game_check` and `nav_path` walk down drops of
+  up to 3 m. These are the numbers the path finder uses too.
+- Gaps: a running jump clears about **2.4 m** from edge to edge on the
+  level and about 1.9 m onto a ledge 0.5 m higher (parkour courses: 1 to
+  1.5 m gaps are fair). Paths mark such jumps `leap: true`. Paths keep
+  the middle of the character over ground, never on the very rim of a
+  ledge, and keep above a `kit/killzone`'s `below` height (falling under
+  it counts as dying, not as a way down).
+- Things to pick up float about 0.5 m over the ground: use
+  `ground_height` for y and add 0.5. An entity inside solid ground can
+  not be seen or reached; `world_describe` lists such entities in its
+  notes.
 
 ## Workflow
 
@@ -188,13 +203,95 @@ go back to if they do not like the result.
   `sink` pushes them into the ground (m). Change `seed` for another layout.
   Check the result from above with `render_map`.
 
+## Starter library: ready-made assets
+
+Before building or importing anything, look in the starter library: about
+130 items made by the engine itself for a fantasy village and the nature
+around it, free to use, change and sell, with no credit needed.
+
+- `library_list {}` lists everything; narrow with `kind` (prop,
+  character, sound, effect), a `tag` ("tree", "container", "light",
+  "pickup", "farm", "weapon", "house", "magic"...) or `search` words.
+  Props show their size in metres; every item says if the game has it.
+- Props (71): crates, barrels, chests, furniture, fences and a gate, lamp
+  posts, a well, a market stall, a cart, a campfire, a cottage, a stone
+  wall, a watchtower, a footbridge; oaks, pines, birches, autumn and dead
+  trees, bushes, rocks, flowers, mushrooms, reeds, crystals; pickups and
+  held things at 3 cm detail (coin, gems, key, potions, heart, apple,
+  sword, shield, axe, pickaxe, lantern, book, scroll). Fronts face +x.
+- Characters (14): villagers (farmer, baker, merchant), knight, guard,
+  wizard, skeleton, wolf, dog, pig, sheep, cow, chicken, slime. Each is a
+  rig whose idle, walk and run play by themselves, plus an action clip a
+  script plays with `game.play(id, "wave" | "attack" | "cast" | "eat")`.
+- Sounds (28): doors, chest, bell, pickups, level-up and win/lose
+  jingles, UI clicks, sword swing and hit, bow, boom, splash, magic, heal,
+  animal calls, and 4-6 s loops (fire, wind, rain, birds).
+- Effects (15): fire, torch flame, chimney smoke, embers, explosion,
+  magic sparkle, heal aura, level up, poof, coin sparkle, fireflies,
+  falling leaves, rain, snow, hit. Steady ones run 10-20 s: a script
+  starts them again to keep them going.
+- `library_preview {"name": "cottage"}` shows a prop or character from
+  four sides (or a sound as a picture and a WAV) without changing the
+  game. Effects: add them, then `effect_preview`.
+- `library_add {"names": ["barrel", "tree_oak", "wolf", "bell", "fire"]}`
+  copies items into the game as its own files: props become prefabs (stamp
+  or scatter them), characters a rig plus part prefabs (give an entity
+  `rig: "wolf"`), sounds and effects project files. Their colours become
+  project materials named `lib_*`; recolour one with `material_define` and
+  every library item using it changes. Items already in the game are
+  skipped unless `overwrite: true`. Engine updates never change a game's
+  copies.
+- Change a library prop like any prefab: `workshop_open {"prefab":
+  "cottage"}`, edit, `workshop_save`.
+
+## Art and sound packs from the web
+
+Free packs (MagicaVoxel models, glTF/GLB/OBJ models, WAV/OGG sounds) fill
+gaps the library leaves. The rule: **CC0 and CC-BY packs only**, unless
+the person confirms another licence.
+
+1. Unzip the pack into the project, e.g. `assets/import/nature-kit/`.
+2. `pack_import {"path": "assets/import/nature-kit", "dry_run": true}`:
+   the licence found in its LICENSE/readme file, the author, and every
+   asset it would make (named `<prefix>_<file name>`; prefix defaults to
+   the folder name). One model shipped in several formats is taken once
+   (.vox, then .glb, .gltf, .obj); FBX, Blender and MP3 files are listed
+   as not supported.
+3. Run it again without `dry_run`. CC0 and CC-BY go ahead; the credit is
+   written to `assets/credits.toml` and `CREDITS.md` (which ships with
+   the game). CC-BY needs the author's name: found in the licence file or
+   passed as `author`. No licence file: read the pack's web page and pass
+   `licence: "CC0"` or `"CC-BY"`.
+4. Non-commercial, share-alike, no-derivatives or unknown licences stop
+   the import. Ask the person (non-commercial forbids selling the game);
+   only if they say yes, pass `confirmed_by_person: true`.
+5. Look at a few results with `prefab_preview`; 3D models without a size
+   come in at the file's own size read as metres (pass `size_m` for the
+   longest side otherwise).
+
+- `credits_list` shows the credits and the CREDITS.md text: put it on a
+  credits screen, because CC-BY requires players to see it.
+  `credits_add` records a credit for a single file imported on its own.
+- `prefab_import_vox` reads whole MagicaVoxel scenes (moved, turned and
+  grouped objects; hidden objects and layers left out), uses MagicaVoxel's
+  default palette when a file has none, and keeps metal, glass and glow
+  settings. `separate: true` makes one prefab per object.
+- `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then
   `prefab_from_region` with a box around it. Start the box at the ground
   surface (use `ground_height`) so the ground under it is not copied.
+- Small things (a coin, a heart, a crate, a lamp, a simple tree) are
+  quicker with `prefab_from_shapes`: a list of shapes (box, sphere,
+  cylinder, capsule; `"kind"` as in the edit tool) each with a
+  `material`, or `carve: true` to cut a hole; later shapes win. No world
+  needed. A tree: a bark cylinder 0.25 m wide and 2 m tall, then a
+  leaves sphere of radius 1.2 m centred at y 2.5. Up to 64 shapes and
+  16 m a side.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
-  project (for example `assets/import/`). One .vox voxel is one 6.25 cm
+  project (for example `assets/import/`), whole scenes included. One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
   become exact project materials named after the prefab (`tree_0`,
   `tree_1`, ...), reused when a colour already exists; pass
@@ -275,7 +372,7 @@ go back to if they do not like the result.
   stone, wood, metal, grass...; digging, building, pieces breaking off,
   landings), muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
-  `sound_import` adds WAV files. You cannot hear, so check with numbers
+  `sound_import` adds WAV and OGG files; the starter library has 28 more. You cannot hear, so check with numbers
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
@@ -968,7 +1065,7 @@ after every larger change.
 - The owner plays the project itself, without packaging, with the command
   line `voxel play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.
-- Setting up on a new machine (`scripts/install.sh`, `voxel doctor`,
+- Setting up on a new machine (`scripts/install-from-source.sh`, `voxel doctor`,
   `voxel mcp-config`, `voxel new`) is described in the repository's
   README.md and AGENTS.md.
 
@@ -985,14 +1082,27 @@ after every larger change.
   every trigger that isn't a hazard (lava, kill, spike, ...). Per goal it
   reports the path from every spawn (reachable, length, jumps, where a
   blocked path ends), then really drives the bots there through the game
-  server, following the path, jumping and re-planning when stuck, and
-  says whether it was reached (tick, seconds) or where the closest player
+  server, following the path, jumping ledges and gaps (at the speed that
+  lands each jump) and re-planning when stuck or sent back to a
+  checkpoint. Where only a moving platform (kind `"platform"`, `move` or
+  `points`) leads on, the bots ride it: they walk to a firm place next to
+  one stop, wait for it to arrive, jump on, stand in its middle and jump
+  off at the next stop. Each goal says whether it was reached (tick, seconds) or where the closest player
   got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
   (`time_limit_s`).
 - Winning: `win` is what the scripts show when the game is won:
   `{"hud_contains": "you win"}`, `{"message_contains": "level complete"}`
   or `{"prop": "score", "at_least": 10}` (`equals` instead of
   `at_least`; `entity` to read the prop off a named entity).
+- Fighting: when the game has enemies (anything with an `hp` prop that
+  is not a player and not `hostile: false`, or a `kit/spawner`) and the
+  bots hold a weapon (`kit/weapon`), the bots fight after the goals:
+  each aims at the nearest enemy, attacks when it is in range and walks
+  closer when out of range or when its shots do not hurt it, until the
+  `win` shows or `time_limit_s` (at least 60 s) is up. `fight` in the
+  answer says how many attacks, enemies beaten and bot deaths. So arena
+  and wave games are checked with `{"win": {"hud_contains": "you win"}}`
+  and no goals.
 - Also checked: nothing fell out of the world (fell_out events, players
   40 m under the lowest spawn); script and server errors, grouped, with
   script:line (`scripts/main.luau:3`); entity counts that run away
@@ -1010,5 +1120,23 @@ after every larger change.
   automatically) and every saved play test, as one PASS/FAIL table with
   the first problem of each. Run it after changing scripts, materials or
   prefabs that many levels share.
+- Quests: when the world has quests and someone to talk to
+  (`kit/talker` with a `dialogue`), the first bot plays them before the
+  fight: it talks to the quest giver, picks the dialogue answers that
+  start or move a quest along, then walks, picks up and fights for each
+  step until the quest is done. `quests` in the answer says how many
+  were started and finished, and where a bot got stuck. A quest that
+  does not finish is a warning; the `win` still decides PASS.
+- Races: goals named in order (start, gate_1, gate_2, ..., finish, or a
+  `kit/race` course) are driven in that order, not nearest first.
+- Remember the settings: `remember: true` saves this call's `goals`,
+  `win` and `time_limit_s` to `tests/checks/<world>.json`. A later
+  `game_check` with no goals and no win uses them, and so do
+  `game_check_all` and `voxel check`. `template_apply` writes them for
+  you. Save them once the game passes, so every later check (and the
+  nightly bot farm) knows what winning looks like.
+- From a terminal: `voxel check <project>` runs game_check_all and
+  prints the table; exit code 0 = all passed, 1 = something failed.
+  `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.
 

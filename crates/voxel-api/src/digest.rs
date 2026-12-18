@@ -1303,6 +1303,38 @@ impl Session {
                 ));
             }
         }
+        // Things placed inside solid voxels (a coin in a hill): nobody can
+        // see or reach them. Rules entities and trigger boxes may overlap
+        // the ground; spawns are checked above.
+        let placed: Vec<_> = entities
+            .iter()
+            .filter(|e| !matches!(e.kind.as_str(), "spawn" | "trigger" | "rules" | "platform" | "debris"))
+            .take(256)
+            .collect();
+        if !placed.is_empty() {
+            let points: Vec<Vec3m> = placed.iter().map(|e| [e.pos[0], e.pos[1] + 0.2, e.pos[2]]).collect();
+            if let Ok(samples) = self.voxel_get(&points) {
+                for (e, v) in placed.iter().zip(samples).filter(|(_, v)| v.solid) {
+                    let top = self
+                        .ground_height(&[[e.pos[0], e.pos[2]]], cancel)
+                        .ok()
+                        .and_then(|g| g.first().and_then(|g| g.height));
+                    notes.push(match top {
+                        Some(h) => format!(
+                            "{} is buried inside {} at [{}, {}, {}]: nobody can see or reach it; the ground there is at y {} (entity_update its pos to y {})",
+                            label(e),
+                            v.material_name,
+                            r2(e.pos[0]),
+                            r2(e.pos[1]),
+                            r2(e.pos[2]),
+                            r2(h),
+                            r2(h + 0.5)
+                        ),
+                        None => format!("{} is buried inside {}: nobody can see or reach it", label(e), v.material_name),
+                    });
+                }
+            }
+        }
         cancel.check()?;
         // Scripts' text, to see whether anything mentions a trigger.
         let names: BTreeSet<&str> = scripts.iter().map(|s| s.name.as_str()).collect();
@@ -1319,6 +1351,7 @@ impl Session {
         for e in entities {
             if let Some(s) = &e.script
                 && !names.contains(s.as_str())
+                && !crate::session::scripts::is_kit_script(s)
             {
                 notes.push(format!("{} uses script '{s}', which does not exist", label(e)));
             }

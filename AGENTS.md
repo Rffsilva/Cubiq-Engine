@@ -35,7 +35,7 @@ commands. For a new feature:
 export CARGO_INCREMENTAL=0                      # always: incremental data fills the disk
 cargo build -p voxel-app                        # debug build: target/debug/voxel
 cargo build --release -p voxel-app              # what users run: target/release/voxel
-./scripts/install.sh                            # release build + `voxel` on PATH (users)
+./scripts/install-from-source.sh                            # release build + `voxel` on PATH (users)
 ```
 
 - Rust 1.88 or newer. Build only the crates you need with `-p`; a full
@@ -43,7 +43,7 @@ cargo build --release -p voxel-app              # what users run: target/release
 - macOS: if linking fails with "tapi error ... unknown architecture
   arm64e.x1-macos" (the macOS 27 SDK), build with the 26.x SDK:
   `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
-  `scripts/install.sh` does this retry by itself.
+  `scripts/install-from-source.sh` does this retry by itself.
 
 ## Test and check
 
@@ -67,6 +67,16 @@ WGPU_BACKEND=vulkan cargo test -p voxel-app --test mcp_render -- --ignored  # MC
 Useful single suites: `cargo test -p voxel-api`, `cargo test -p voxel-mcp`,
 `cargo test -p voxel-app --test dist_cli` (the `new`, `package`,
 `mcp-config` and `doctor` commands).
+
+Bots play the games: `voxel check <project>` plays every world of a
+project to its win and every saved play test (exit 0 = all passed).
+`scripts/bot-farm.sh [voxel] [out]` makes a fresh game from every
+starter template (two seeds each) and checks it, plus every game in
+`examples/games`; `.github/workflows/bot-farm.yml` runs it nightly on
+Linux and macOS and opens an issue when a game breaks. Run the farm after
+changing the sim, scripting, kit behaviours, templates or `game_check`.
+`examples/games` holds three small games built only through MCP tools
+(coin hunt, arena, quest village); keep them passing.
 
 New behaviour needs new tests. Prefer tests through the public surface: a
 `Session` call, an MCP tool call, or the `voxel` program.
@@ -121,6 +131,7 @@ say nothing about real speed. No window needed at all for: `voxel mcp`
 | `voxel-fx` | Particle effects |
 | `voxel-cutscene` | Camera cutscenes |
 | `voxel-ui` | Game screens (HUD, menus) |
+| `voxel-library` | The starter library: props, characters, sounds and effects made from code (no outside art) |
 | `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
 
 Docs: `docs/editor.md` (the editor, for people), `docs/engine.md`

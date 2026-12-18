@@ -220,6 +220,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_command_layer_knows_every_behaviour() {
+        assert_eq!(
+            names(),
+            voxel_api::session::scripts::KIT_SCRIPTS
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn every_behaviour_is_documented_and_passes_the_checker() {
         let all = list();
         assert_eq!(all.len(), SOURCES.len());

@@ -1,0 +1,6 @@
+format = 1
+name = "mushroom-village"
+description = "A small village where the herbalist needs mushrooms and the guard needs help with goblins"
+engine = "0.0.1"
+default_world = "village"
+created = "2026-12-18T12:32:41Z"

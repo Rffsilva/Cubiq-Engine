@@ -97,7 +97,7 @@ impl Session {
             .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))
     }
 
-    /// Bring a WAV file into the project as a sound (channels are mixed
+    /// Bring a WAV or Ogg Vorbis file into the project as a sound (channels are mixed
     /// to mono and it is resampled to 48 kHz).
     pub fn sound_import(&self, name: &str, path: &str, overwrite: bool) -> ApiResult<SoundInfo> {
         self.writable_root()?;
@@ -110,7 +110,20 @@ impl Session {
         }
         let file = self.import_path(path)?;
         let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
-        let mono = voxel_audio::decode_wav(&bytes).map_err(|e| ApiError::invalid("path", e))?;
+        let mono = voxel_audio::decode_audio(&bytes).map_err(|e| ApiError::invalid("path", e))?;
+        self.sound_save_samples(name, &mono, overwrite)
+    }
+
+    /// Save samples (mono, 48 kHz, -1..1) as a project sound.
+    pub fn sound_save_samples(&self, name: &str, mono: &[f32], overwrite: bool) -> ApiResult<SoundInfo> {
+        self.writable_root()?;
+        voxel_project::validate_name("sound", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        if voxel_audio::synth::is_builtin(name) {
+            return Err(ApiError::invalid(
+                "name",
+                format!("'{name}' is a built-in sound; pick another name"),
+            ));
+        }
         let dir = self.sounds_dir()?;
         let dest = dir.join(format!("{name}.wav"));
         if dest.exists() && !overwrite {
@@ -132,7 +145,7 @@ impl Session {
                 sample_format: hound::SampleFormat::Int,
             };
             let mut w = hound::WavWriter::new(&mut buf, spec).map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
-            for s in &mono {
+            for s in mono {
                 w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16)
                     .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
             }

@@ -308,8 +308,17 @@ pub struct RenderInfo {
     pub live_view: bool,
 }
 
+/// A path inside the project as the tools give it: relative, with `/`
+/// on every system (Windows takes `/` too); other paths as they are.
 pub(crate) fn rel(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root).unwrap_or(p).display().to_string()
+    match p.strip_prefix(root) {
+        Ok(r) => r
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => p.display().to_string(),
+    }
 }
 
 fn stamp() -> String {
@@ -487,7 +496,7 @@ impl VoxelServer {
 #[tool_router(router = render_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders. Add markers [{at, label}] to label world points on the picture, and show_pins=true to mark the open pins; use pixel_pick to go from a pixel back to the world.",
+        description = "Render a picture of the open world from a camera and return it. Camera: {position, look_at} or {position, yaw, pitch}; yaw 0 faces +x, 90 faces +z; negative pitch looks down. Views: shaded (default), albedo (material colours), normals, ambient_occlusion, shadow, distance, levels, step_heat_map, fallback. The full-size PNG is saved in the project's .voxel/renders. Add markers [{at, label}] to label world points on the picture, and show_pins=true to mark the open pins; use pixel_pick to go from a pixel back to the world. Example: {\"camera\": {\"position\": [-14, 9, -18], \"look_at\": [0, 2, 12]}, \"width\": 960, \"height\": 600}.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]

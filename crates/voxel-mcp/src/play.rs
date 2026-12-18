@@ -169,7 +169,8 @@ pub enum Expect {
     OnGround { bot: String },
     /// The bot's feet are above this height (fell through the world if not).
     Above { bot: String, y: f64 },
-    /// The bot's HUD text contains this.
+    /// The bot's HUD text or a text value of its game screen contains this
+    /// (case is ignored).
     Hud { bot: String, contains: String },
     /// A chat or script message containing this reached the bot (any bot
     /// when omitted).
@@ -232,6 +233,23 @@ pub enum Expect {
 }
 
 // ----------------------------------------------------------------- outputs
+
+impl BotState {
+    /// What the bot reads on its screen: the HUD line, then the text
+    /// values of its game screen (a kit message, "Wave 2 of 5"...), one
+    /// per line. Win checks and `hud` expectations look in all of it.
+    pub fn screen_text(&self) -> String {
+        let mut parts: Vec<String> = self.hud.iter().cloned().collect();
+        parts.extend(
+            self.screen_values
+                .values()
+                .filter_map(|v| v.as_str())
+                .filter(|t| !t.is_empty())
+                .map(str::to_string),
+        );
+        parts.join("\n")
+    }
+}
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct BotState {
@@ -803,10 +821,55 @@ impl PlaySession {
 
     /// Path a character would walk in the game's world as it is now
     /// (scripts may have opened or closed ways).
+    /// The project as the game server sees it (dialogues, quests).
+    pub(crate) fn session(&self) -> &voxel_api::Session {
+        &self.core.session
+    }
+
+    /// The highest `below` of the game's kit/killzone entities: players
+    /// under it are killed, so paths keep above it.
+    pub(crate) fn kill_below(&self) -> Option<f64> {
+        self.core
+            .sim
+            .entities
+            .values()
+            .filter(|e| e.script.as_deref() == Some("kit/killzone"))
+            .filter_map(|e| e.props.get("below").and_then(|v| v.as_f64()))
+            .reduce(f64::max)
+    }
+
+    /// Places a character can stand, firmly (not on a rim), within
+    /// `radius` metres of `at` (flat) and `dy` metres of its height, every
+    /// half metre, nearest to `at` first.
+    pub(crate) fn stand_spots(&self, at: DVec3, radius: f64, dy: f64) -> Vec<DVec3> {
+        let Ok(mut w) = self.core.session.sim_world() else {
+            return Vec::new();
+        };
+        let p = self.core.sim.nav;
+        let n = (radius / 0.5).ceil() as i32;
+        let mut out = Vec::new();
+        for ix in -n..=n {
+            for iz in -n..=n {
+                let q = DVec3::new(at.x + ix as f64 * 0.5, at.y, at.z + iz as f64 * 0.5);
+                if (q - at).length() > radius {
+                    continue;
+                }
+                if let Some(f) = voxel_sim::nav::floor_near(&mut w, &p, q, dy, dy)
+                    && voxel_sim::nav::over_ground(&mut w, &p, f)
+                {
+                    out.push(f);
+                }
+            }
+        }
+        out.sort_by(|a, b| (*a - at).length().total_cmp(&(*b - at).length()));
+        out
+    }
+
     pub(crate) fn nav_path(&self, from: DVec3, to: DVec3, max_nodes: usize) -> Result<voxel_sim::nav::NavPath, String> {
         let mut w = self.core.session.sim_world().map_err(|e| e.message)?;
         let mut p = self.core.sim.nav;
         p.max_nodes = max_nodes;
+        p.lowest = p.lowest.or(self.kill_below());
         voxel_sim::nav::find_path(&mut w, &p, from, to).map_err(|e| e.to_string())
     }
 
@@ -1414,17 +1477,18 @@ impl PlaySession {
             }
             Expect::Hud { bot: n, contains } => {
                 let b = bot(n)?;
-                let h = b.hud.clone().unwrap_or_default();
-                (h.contains(contains.as_str()), format!("HUD is \"{h}\""))
+                let h = b.screen_text();
+                (h.to_lowercase().contains(&contains.to_lowercase()), format!("HUD is \"{h}\""))
             }
             Expect::Message { contains, bot: who } => {
                 if let Some(n) = who {
                     bot(n)?;
                 }
+                let want = contains.to_lowercase();
                 let hit = self
                     .messages
                     .iter()
-                    .find(|m| m.text.contains(contains.as_str()) && who.as_ref().is_none_or(|w| &m.to == w));
+                    .find(|m| m.text.to_lowercase().contains(&want) && who.as_ref().is_none_or(|w| &m.to == w));
                 match hit {
                     Some(m) => (true, format!("\"{}\" from {} at tick {}", m.text, m.from, m.tick)),
                     None => (false, format!("no such message among {}", self.messages.len())),
@@ -1615,7 +1679,9 @@ pub struct PlayTest {
     pub expect: Vec<Expect>,
 }
 
-pub const MAX_SCRIPT_STEPS: usize = 200;
+/// Steps a saved play test may hold (a game_check run that fought through
+/// waves of enemies takes a few hundred).
+pub const MAX_SCRIPT_STEPS: usize = 2000;
 
 impl PlayTest {
     pub fn validate(&self) -> ApiResult<()> {

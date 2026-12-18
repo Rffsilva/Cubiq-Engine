@@ -684,6 +684,6 @@ pictures: `sound_preview` (a waveform and spectrogram of one sound),
 and `audio_scene` (a moment of a game mixed for a listener, with left and
 right loudness), each also saved as a WAV you can play.
 
-Sound output is built for macOS; on Linux the game runs silent. Not yet:
+Sound output is built for macOS and Windows; on Linux the game runs silent. Not yet:
 music, looping ambient sounds (wind, water), and per-material settings
 for project materials.

@@ -6,15 +6,16 @@
 //!   voxel screenshot out.png      one headless frame
 //!   voxel edit my-game            the editor (creates the project if needed)
 //!   voxel mcp                     MCP server on stdio, for AI agents
-//!   voxel new my-game             a ready project (see `dist.rs`)
-//!   voxel play my-game            the game only, as a player
-//!   voxel package my-game --out d a folder players can run
+//!   voxel new my-game             a new game project, ready for Claude
+//!   voxel play my-game            play a game the way players will
+//!   voxel package my-game         a Mac app players can download
 //!   voxel mcp-config              MCP settings to paste into Claude
 //!   voxel doctor                  is this machine ready?
 
 mod app;
 mod bench;
 mod camera;
+mod check_cli;
 mod cpuframes;
 mod dist;
 mod editor;
@@ -24,8 +25,12 @@ mod game_cli;
 mod headless;
 mod machine;
 mod mcp_render;
+mod new_game;
 mod object_models;
 mod objects_bench;
+mod package;
+mod platform;
+mod player;
 mod results;
 mod stats;
 
@@ -131,47 +136,6 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         upscale: f32,
     },
-    /// Model Context Protocol server on stdin/stdout, so Claude and other
-    /// agents can build and inspect game projects. Logs go to stderr.
-    Mcp {
-        /// Folder that holds the game projects (created if missing).
-        /// Default: VoxelGames in your home folder.
-        #[arg(long)]
-        projects_root: Option<PathBuf>,
-        /// Name recorded in each world's journal for this server's edits.
-        #[arg(long, default_value = "claude")]
-        author: String,
-        /// Project to open at start, relative to the projects folder.
-        #[arg(long)]
-        open: Option<String>,
-        /// Serve without the GPU renderer (no render_* tools work; queries
-        /// and edits still do).
-        #[arg(long)]
-        no_render: bool,
-    },
-    /// The editor: build a project's world by hand, alongside AI agents.
-    Edit(editor::EditArgs),
-    /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
-    /// spinning objects in view.
-    BenchObjects(objects_bench::ObjectsBenchArgs),
-    /// Dedicated game server: players join from the editor (Play > Join).
-    Serve(game_cli::ServeArgs),
-    /// Headless players that walk around a server (network and load tests).
-    Bots(game_cli::BotsArgs),
-    /// Create a ready game project, optionally from a game template.
-    New(dist::NewArgs),
-    /// Play a project's game as a player: the game only, no editor.
-    /// WASD walk, Space jump, Shift run, hold the right mouse button to
-    /// look, Esc quits.
-    Play(dist::PlayArgs),
-    /// Make a folder players can run: the engine, the project, a start
-    /// script (play.command on macOS, play.sh on Linux) and a README.
-    Package(dist::PackageArgs),
-    /// Print ready-to-paste MCP settings for Claude Code and Claude Desktop.
-    McpConfig(dist::McpConfigArgs),
-    /// Check this machine (GPU, projects folder, scripting) and print the
-    /// MCP settings.
-    Doctor(dist::DoctorArgs),
     /// CPU reference walk: where primary-ray steps go, by level and skip size.
     Stepstats {
         /// Camera height above the spawn point, metres.
@@ -215,6 +179,55 @@ enum Command {
         #[arg(long = "move", default_value_t = 6.0)]
         move_speed: f32,
     },
+    /// Model Context Protocol server on stdin/stdout, so Claude and other
+    /// agents can build and inspect game projects. Logs go to stderr.
+    Mcp {
+        /// Folder that holds the game projects (created if missing).
+        /// Default: VoxelGames in your home folder.
+        #[arg(long)]
+        projects_root: Option<PathBuf>,
+        /// Name recorded in each world's journal for this server's edits.
+        #[arg(long, default_value = "claude")]
+        author: String,
+        /// Project to open at start, relative to the projects folder.
+        #[arg(long)]
+        open: Option<String>,
+        /// Serve one game project folder (usually `.` inside a game made
+        /// with `voxel new`): sets the projects folder to its parent and
+        /// opens it. Replaces --projects-root and --open.
+        #[arg(long, conflicts_with_all = ["projects_root", "open"])]
+        project: Option<PathBuf>,
+        /// Serve without the GPU renderer (no render_* tools work; queries
+        /// and edits still do).
+        #[arg(long)]
+        no_render: bool,
+    },
+    /// The editor: build a project's world by hand, alongside AI agents.
+    Edit(editor::EditArgs),
+    /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
+    /// spinning objects in view.
+    BenchObjects(objects_bench::ObjectsBenchArgs),
+    /// Dedicated game server: players join from the editor (Play > Join).
+    Serve(game_cli::ServeArgs),
+    /// Headless players that walk around a server (network and load tests).
+    Bots(game_cli::BotsArgs),
+    /// Bots play every world of a game to the end and every saved play
+    /// test: PASS/FAIL table, exit code 1 when something fails.
+    Check(check_cli::CheckArgs),
+    /// Start a new game project: world, starter script, CLAUDE.md and the
+    /// MCP settings Claude Code needs.
+    New(new_game::NewArgs),
+    /// Play a game project the way players will: no editor, just the game.
+    /// WASD walk, Space jump, Shift run, hold the right mouse button to
+    /// look, Esc quits.
+    Play(player::PlayArgs),
+    /// Package a game project for players (a Mac .app, zipped).
+    Package(package::PackageArgs),
+    /// Print ready-to-paste MCP settings for Claude Code and Claude Desktop.
+    McpConfig(dist::McpConfigArgs),
+    /// Check this machine (GPU, projects folder, scripting) and print the
+    /// MCP settings.
+    Doctor(dist::DoctorArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -279,6 +292,12 @@ impl BenchArgs {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // A packaged game (`voxel package`) starts straight into the game.
+    if std::env::args_os().len() <= 1
+        && let Some(game) = player::bundled_game()
+    {
+        std::process::exit(player::run_bundled(&game));
+    }
     let cli = Cli::parse();
     let code = match cli.command.unwrap_or(Command::Run) {
         Command::Run => app::run(cli.common, None),
@@ -286,9 +305,10 @@ fn main() {
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
-        Command::New(a) => dist::new(&a),
-        Command::Play(a) => dist::play(cli.common, a),
-        Command::Package(a) => dist::package(&a),
+        Command::Check(a) => check_cli::check(&a),
+        Command::New(a) => new_game::run(&a),
+        Command::Play(a) => player::run(cli.common, &a),
+        Command::Package(a) => package::run(&a),
         Command::McpConfig(a) => dist::mcp_config(&a),
         Command::Doctor(a) => dist::doctor(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
@@ -306,12 +326,6 @@ fn main() {
             at,
             upscale,
         } => headless::screenshot(&cli.common, &path, (width, height, upscale), view, frames, (yaw, pitch), at),
-        Command::Mcp {
-            projects_root,
-            author,
-            open,
-            no_render,
-        } => mcp(&cli.common, projects_root, author, open, no_render),
         Command::Stepstats {
             rise,
             width,
@@ -331,15 +345,54 @@ fn main() {
             let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
             headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale, move_speed)
         }
+        Command::Mcp {
+            projects_root,
+            author,
+            open,
+            project,
+            no_render,
+        } => {
+            let (projects_root, open) = match project {
+                Some(p) => match one_project(&p) {
+                    Ok((root, name)) => (Some(root), Some(name)),
+                    Err(e) => {
+                        eprintln!("voxel mcp: {e}");
+                        std::process::exit(2);
+                    }
+                },
+                None => (projects_root, open),
+            };
+            mcp(&cli.common, projects_root, author, open, no_render)
+        }
     };
     std::process::exit(code);
 }
 
+/// `--project <dir>`: the folder's parent becomes the projects folder and
+/// the folder's name the project to open.
+fn one_project(p: &std::path::Path) -> Result<(PathBuf, String), String> {
+    let full = p.canonicalize().map_err(|e| format!("--project {}: {e}", p.display()))?;
+    if !full.join(voxel_project::project::MANIFEST_FILE).exists() {
+        return Err(format!(
+            "{} is not a game project (no {}); make one with `voxel new <name>`",
+            full.display(),
+            voxel_project::project::MANIFEST_FILE
+        ));
+    }
+    let parent = full.parent().ok_or("the project folder needs a parent folder")?.to_path_buf();
+    let name = full
+        .file_name()
+        .ok_or("the project folder has no name")?
+        .to_string_lossy()
+        .to_string();
+    Ok((parent, name))
+}
+
 fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Option<String>, no_render: bool) -> i32 {
-    let root = match projects_root.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("VoxelGames"))) {
+    let root = match projects_root.or_else(|| platform::home_dir().map(|h| h.join("VoxelGames"))) {
         Some(r) => r,
         None => {
-            eprintln!("voxel mcp: no --projects-root given and HOME is not set");
+            eprintln!("voxel mcp: no --projects-root given and no home folder is set (HOME, or USERPROFILE on Windows)");
             return 2;
         }
     };

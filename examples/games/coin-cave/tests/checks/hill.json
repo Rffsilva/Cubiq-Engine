@@ -1,0 +1,6 @@
+{
+  "win": {
+    "hud_contains": "you win"
+  },
+  "run": false
+}

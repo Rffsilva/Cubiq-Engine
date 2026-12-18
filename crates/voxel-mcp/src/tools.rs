@@ -349,6 +349,8 @@ impl VoxelServer {
                 + Self::test_router()
                 + Self::perf_router()
                 + Self::prefab_router()
+                + Self::library_router()
+                + Self::pack_router()
                 + Self::import_router()
                 + Self::workshop_router()
                 + Self::entity_router()
@@ -693,7 +695,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Cast a ray and return the first solid voxel: point, face normal, distance, material. Use it to find surfaces, line of sight, or where to place things.",
+        description = "Cast a ray and return the first solid voxel: point, face normal, distance, material. Use it to find surfaces, line of sight, or where to place things. Example: {\"origin\": [0, 20, 0], \"direction\": [0, -1, 0]}.",
         annotations(read_only_hint = true)
     )]
     async fn raycast(&self, ct: CancellationToken, Parameters(a): Parameters<RaycastArgs>) -> Result<Json<Raycast>, ToolError> {
@@ -704,7 +706,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Exact height of the top solid surface at each [x, z], edits included, and its material. Use before placing buildings or props.",
+        description = "Exact height of the top solid surface at each [x, z], edits included, and its material. Use before placing buildings or props. Example: {\"points\": [[0, 0], [12, -4]]}.",
         annotations(read_only_hint = true)
     )]
     async fn ground_height(&self, ct: CancellationToken, Parameters(a): Parameters<GroundArgs>) -> Result<Json<Ground>, ToolError> {
@@ -748,6 +750,28 @@ const RESOURCES: [(&str, &str, &str); 4] = [
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for VoxelServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        let name = request.name.to_string();
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let mut r = self.tool_router.call(tcc).await?;
+        // Arguments that do not fit the tool: say so in plain words, with
+        // the inputs and a call to copy, instead of the parser's message.
+        if let rmcp::model::CallToolResponse::Complete(res) = &mut r
+            && res.is_error == Some(true)
+            && let Some(first) = res.content.first()
+            && let Some(t) = first.as_text()
+            && t.text.starts_with("failed to deserialize parameters:")
+        {
+            let text = self.bad_arguments_text(&name, &t.text);
+            res.content = vec![rmcp::model::ContentBlock::text(text)];
+        }
+        Ok(r)
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()

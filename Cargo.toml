@@ -20,11 +20,12 @@ members = [
     "crates/voxel-fx",
     "crates/voxel-cutscene",
     "crates/voxel-ui",
+    "crates/voxel-library",
 ]
 
 [workspace.package]
 edition = "2024"
-version = "0.0.1"
+version = "0.1.0"
 rust-version = "1.88"
 
 [workspace.dependencies]
@@ -46,6 +47,7 @@ crossbeam-channel = "0.5"
 toml = "1.2"
 schemars = "1.2"
 hound = "3.5"
+lewton = "0.10"
 cpal = "0.18"
 rmcp = { version = "3.15", features = ["server", "macros", "transport-io", "schemars"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
@@ -72,6 +74,7 @@ voxel-script = { path = "crates/voxel-script" }
 voxel-anim = { path = "crates/voxel-anim" }
 voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
+voxel-library = { path = "crates/voxel-library" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
 

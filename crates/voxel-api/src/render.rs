@@ -252,6 +252,15 @@ pub trait WorldRenderer: Send + Sync {
     /// The session's events, in order: invalidate what changed.
     fn on_event(&self, event: &Event);
 
+    /// A channel the session can send its events to directly. A renderer
+    /// that offers one sees every event sent before a render request when
+    /// that request arrives: an edit followed at once by a render shows the
+    /// edit. Without one, events go through `on_event` from another thread
+    /// and may arrive after the next render.
+    fn event_sink(&self) -> Option<crossbeam_channel::Sender<Event>> {
+        None
+    }
+
     /// Time frames of one view. Renderers that cannot measure say so.
     fn profile(&self, world: &WorldRef, req: &ProfileRequest, cancel: &Cancel) -> ApiResult<Profile> {
         let _ = (world, req, cancel);

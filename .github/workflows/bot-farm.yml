@@ -1,0 +1,77 @@
+name: Bot farm
+
+# Every night bots play every starter template (fresh from `voxel new`) and
+# every game in examples/games to the end, on Linux and on a Mac. A broken
+# game opens a GitHub issue (or comments on the open one) with the report.
+#
+# GitHub runs scheduled workflows only from the repository's default branch,
+# so the nightly run starts once this file is on that branch. "Run workflow"
+# on the Actions tab starts it by hand from any branch.
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  farm:
+    name: Bots play every game (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Mac
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the voxel program
+        run: cargo build --release -p voxel-app
+      - name: Bots play every game
+        id: farm
+        shell: bash
+        run: |
+          set +e
+          scripts/bot-farm.sh target/release/voxel bot-farm
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          cat bot-farm/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bot-farm-${{ matrix.name }}
+          path: |
+            bot-farm/*.md
+            bot-farm/*.json
+            bot-farm/*.log
+      - name: Report a broken game as an issue
+        if: steps.farm.outputs.code != '0' && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Bot farm: a game broke on ${{ matrix.name }}"
+          body="$(printf 'The nightly bot farm found a broken game. Logs and full results: %s\n\n%s' "$RUN_URL" "$(cat bot-farm/report.md)")"
+          number="$(gh api "repos/${{ github.repository }}/issues?state=open&labels=bot-farm&per_page=100" \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [ -n "$number" ]; then
+            gh api "repos/${{ github.repository }}/issues/$number/comments" -f body="$body" > /dev/null
+          else
+            gh api "repos/${{ github.repository }}/issues" -f title="$title" -f body="$body" -f "labels[]=bot-farm" > /dev/null
+          fi
+      - name: Fail the run when a game broke
+        if: steps.farm.outputs.code != '0'
+        run: exit 1

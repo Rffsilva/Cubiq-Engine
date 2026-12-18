@@ -23,10 +23,10 @@ impl Flat {
         // voxel, the same rule every field uses.
         if y - self.height > 0.25 * vs {
             0
-        } else if y > self.height - self.top_depth || y + vs - self.height > 0.25 * vs {
-            // The surface voxel is always `top`, also at coarse levels
-            // where one voxel is thicker than the top layer (far ground
-            // would otherwise show its `under` layer).
+        } else if y > self.height - self.top_depth || (self.top_depth > 0.0 && y + 0.75 * vs > self.height) {
+            // The top material, and always on the topmost solid voxel: at
+            // coarse levels a voxel is thicker than the top layer, and
+            // without this far ground would show the material under it.
             self.top
         } else {
             self.under
@@ -124,6 +124,9 @@ mod tests {
         // surface is still `top`; the one under it is `under`.
         assert_eq!(f.material_at(1.5, 1.0), 1);
         assert_eq!(f.material_at(0.5, 1.0), 2);
+        // A coarse voxel thicker than the top layer still shows the top.
+        assert_eq!(f.material_at(0.0, 4.0), 1);
+        assert_eq!(f.material_at(-4.0, 4.0), 2);
         let e = EditList::default();
         assert!(matches!(generate_chunk(&f, &e, 0, ChunkCoord([0, 1, 0])), ChunkData::Empty));
         assert!(matches!(generate_chunk(&f, &e, 0, ChunkCoord([0, -1, 0])), ChunkData::Solid(2)));

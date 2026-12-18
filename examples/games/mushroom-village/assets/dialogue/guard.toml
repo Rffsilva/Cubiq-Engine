@@ -1,0 +1,38 @@
+start = "hello"
+
+[[nodes]]
+id = "hello"
+speaker = "Guard"
+text = "Halt, {name}. Goblins prowl east of here."
+
+[[nodes.choices]]
+text = "I will deal with them."
+goto = "go"
+if = "!quest_goblins"
+
+[[nodes.choices]]
+text = "The goblins are gone."
+goto = "thanks"
+if = "quest_goblins_report"
+
+[nodes.choices.set]
+goblins_reported = true
+
+[[nodes.choices]]
+text = "Goodbye."
+
+[[nodes]]
+id = "go"
+speaker = "Guard"
+text = "Take the sword by the wall, and be careful."
+
+[[nodes.choices]]
+text = "On my way."
+
+[nodes.choices.set]
+quest_goblins = "active"
+
+[[nodes]]
+id = "thanks"
+speaker = "Guard"
+text = "The village owes you. Here is your reward."

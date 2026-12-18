@@ -50,6 +50,11 @@ pub struct GameCheckArgs {
     /// no errors).
     #[serde(default)]
     pub save_as: Option<String>,
+    /// Keep `goals`, `win`, `time_limit_s` and `run` as this world's
+    /// check settings (tests/checks/<world>.json): later game_check calls
+    /// without goals or win, game_check_all and `voxel check` use them.
+    #[serde(default)]
+    pub remember: bool,
     /// Also time rendering the world from the first spawn (needs a GPU
     /// renderer; skipped with a note when headless).
     #[serde(default)]
@@ -62,7 +67,8 @@ pub struct GameCheckAllArgs {
     /// Bot players per world (default 2).
     #[serde(default)]
     pub players: Option<usize>,
-    /// Game seconds allowed per goal (default 60).
+    /// Game seconds allowed per goal (default: each world's saved check
+    /// settings, else 90).
     #[serde(default)]
     pub time_limit_s: Option<f64>,
     /// Skip the saved play tests.
@@ -99,6 +105,38 @@ pub struct GameCheckAll {
     /// The world's full report for each failed world (summary and
     /// suggestions); run game_check on it for everything.
     pub failures: Vec<String>,
+}
+
+/// A world's remembered check settings: tests/checks/<world>.json. Game
+/// templates write one, so their win is known without being told.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SavedCheck {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goals: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub win: Option<WinCondition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_limit_s: Option<f64>,
+    #[serde(default)]
+    pub run: bool,
+}
+
+pub(crate) fn saved_check_path(root: &std::path::Path, world: &str) -> std::path::PathBuf {
+    root.join("tests").join("checks").join(format!("{world}.json"))
+}
+
+/// The settings remembered for `world`, if any (a broken file is an error
+/// that names it).
+pub(crate) fn saved_check(root: &std::path::Path, world: &str) -> ApiResult<Option<SavedCheck>> {
+    let path = saved_check_path(root, world);
+    match std::fs::read(&path) {
+        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| {
+            ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", path.display()))
+                .with_hint("fix or delete the file, or save new settings with game_check {\"remember\": true}")
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ApiError::internal(format!("{}: {e}", path.display()))),
+    }
 }
 
 fn plan_from(a: &GameCheckArgs) -> ApiResult<CheckPlan> {
@@ -158,9 +196,57 @@ fn table(rows: &[CheckRow]) -> String {
 }
 
 impl VoxelServer {
+    /// Open `project` and run game_check_all on it.
+    pub(crate) async fn check_all_direct(
+        &self,
+        project: String,
+        players: Option<usize>,
+        time_limit_s: Option<f64>,
+    ) -> ApiResult<GameCheckAll> {
+        self.session_call(move |s| s.project_open(&project).map(|_| ())).await?;
+        let args = GameCheckAllArgs {
+            players,
+            time_limit_s,
+            skip_tests: false,
+        };
+        self.game_check_all(CancellationToken::new(), Parameters(args))
+            .await
+            .map(|j| j.0)
+            .map_err(|e| e.0)
+    }
+
     /// One check, start to end: play, judge, then optionally time
     /// rendering and save the run as a play test.
-    pub(crate) async fn game_check_inner(&self, ct: CancellationToken, a: GameCheckArgs) -> ApiResult<GameReport> {
+    pub(crate) async fn game_check_inner(&self, ct: CancellationToken, mut a: GameCheckArgs) -> ApiResult<GameReport> {
+        let root = self.session_call(|s| s.project_root()).await?;
+        let world_for_settings = match &a.world {
+            Some(w) => w.clone(),
+            None => self.session_call(|s| s.world_name()).await?,
+        };
+        let mut used_saved = false;
+        if a.remember {
+            plan_from(&a)?;
+            let saved = SavedCheck {
+                goals: a.goals.clone(),
+                win: a.win.clone(),
+                time_limit_s: a.time_limit_s,
+                run: a.run,
+            };
+            let path = saved_check_path(&root, &world_for_settings);
+            let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| ApiError::internal(e.to_string()))?;
+            std::fs::create_dir_all(path.parent().expect("tests/checks"))
+                .and_then(|_| std::fs::write(&path, bytes))
+                .map_err(|e| ApiError::internal(format!("{}: {e}", path.display())))?;
+        } else if a.goals.is_none()
+            && a.win.is_none()
+            && let Some(saved) = saved_check(&root, &world_for_settings)?
+        {
+            a.goals = saved.goals;
+            a.win = saved.win;
+            a.time_limit_s = a.time_limit_s.or(saved.time_limit_s);
+            a.run |= saved.run;
+            used_saved = true;
+        }
         let plan = plan_from(&a)?;
         let test_path = match &a.save_as {
             Some(n) => {
@@ -284,6 +370,16 @@ impl VoxelServer {
                 }
             });
         }
+        if used_saved {
+            report.notes.push(format!(
+                "goals, win and time limit came from this world's saved check settings ({}); pass goals or win to override them",
+                rel(&root, &saved_check_path(&root, &world_for_settings))
+            ));
+        } else if a.remember {
+            report
+                .notes
+                .push("these goals, win and time limit are saved for this world: game_check_all and `voxel check` use them".into());
+        }
         Ok(report)
     }
 }
@@ -322,7 +418,7 @@ impl VoxelServer {
                 let args = GameCheckArgs {
                     world: Some(w.name.clone()),
                     players: a.players,
-                    time_limit_s: Some(a.time_limit_s.unwrap_or(60.0)),
+                    time_limit_s: a.time_limit_s,
                     ..Default::default()
                 };
                 match self.game_check_inner(ct.clone(), args).await {

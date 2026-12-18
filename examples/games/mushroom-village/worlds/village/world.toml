@@ -1,0 +1,7 @@
+format = 1
+generator = "terrain"
+seed = 7
+description = ""
+
+[params]
+style = "gentle"

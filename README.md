@@ -6,7 +6,7 @@ say what game you want; Claude builds the world, writes the rules, tests it
 with robot players and hands you something to play. You need no game-dev
 experience and you never have to write code.
 
-It runs on macOS (Apple Silicon) and Linux.
+It runs on macOS (Apple Silicon), Windows and Linux.
 
 | Terrain | Forest | City | The editor |
 |---|---|---|---|
@@ -24,9 +24,32 @@ What is in the box:
 - **An editor** (`voxel edit`) for looking around, building by hand and
   leaving notes for the agent on the spot ("make this tower taller").
 
+## Make a game with it
+
+Install the engine and start a game in two commands. The Mac (Apple
+silicon) is the main platform; Windows 10/11 x86_64 and Linux x86_64 are
+supported too.
+
+```sh
+curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+voxel new my-game && cd my-game && voxel play .
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
+voxel new my-game; cd my-game; voxel play .
+```
+
+**New Claude project? Give it [START_HERE.md](START_HERE.md).** It covers
+installing, `voxel new`, connecting Claude through MCP, the build loop,
+and shipping. Giving a finished game to players: [docs/shipping.md](docs/shipping.md).
+Making engine releases: [docs/releasing.md](docs/releasing.md).
+
 **Arriving here as an AI agent?** Go to [For AI agents](#for-ai-agents).
 
-## Install
+## Run it from source
 
 On a Mac, first install Apple's developer tools if you never have (this
 also gives you `git`): open Terminal and run `xcode-select --install`.
@@ -36,7 +59,7 @@ Then three commands:
 ```sh
 git clone https://github.com/Rffsilva/Voxel-engine-.git voxel-engine
 cd voxel-engine
-./scripts/install.sh
+./scripts/install-from-source.sh
 ```
 
 The script checks for Rust (the language the engine is written in) and asks
@@ -118,6 +141,7 @@ the game.
 | `voxel mcp-config [--project P]` | Print the MCP settings to paste into Claude |
 | `voxel package <project> --out <dir>` | A folder players can run |
 | `voxel serve <project>` | Dedicated multiplayer server |
+| `voxel check <project>` | Bots play every level to its win; PASS/FAIL table |
 | `voxel doctor` | Check GPU, folders, scripting; print MCP settings |
 | `voxel selftest`, `voxel bench`, `voxel screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
 
@@ -134,7 +158,7 @@ Tools; Linux: `build-essential`) and Rust 1.88 or newer.
 ```sh
 git clone https://github.com/Rffsilva/Voxel-engine-.git voxel-engine
 cd voxel-engine
-./scripts/install.sh --yes     # --yes also installs rustup if Rust is missing and
+./scripts/install-from-source.sh --yes     # --yes also installs rustup if Rust is missing and
                                # may add a PATH line to the shell profile: ask the
                                # user first, or run without --yes and let them answer
 voxel doctor                   # must end with "Result: ready"
@@ -179,7 +203,7 @@ Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
 
 - **The build fails at "linking" on a Mac with "tapi error ... unknown
   architecture arm64e.x1-macos".** This is the macOS 27 SDK.
-  `scripts/install.sh` notices and builds again with the newest macOS 26
+  `scripts/install-from-source.sh` notices and builds again with the newest macOS 26
   SDK it finds. By hand:
 
   ```sh
@@ -190,7 +214,7 @@ Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
   (`ls /Library/Developer/CommandLineTools/SDKs` shows which you have.) Set
   the same `SDKROOT` for later `cargo` commands in this repository.
 - **`voxel: command not found`.** Open a new Terminal window. If it is
-  still missing, run `./scripts/install.sh` again and say yes to the PATH
+  still missing, run `./scripts/install-from-source.sh` again and say yes to the PATH
   question, or use `~/.local/bin/voxel`.
 - **`voxel doctor` says FAIL at GPU.** Macs with Apple Silicon work as they
   are. On Linux install your graphics card's Vulkan drivers. On a machine

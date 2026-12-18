@@ -159,6 +159,13 @@ struct Rt {
     stopped: std::collections::HashSet<String>,
     /// How deep inside "damage" handlers `game.damage` is being called.
     damage_depth: u32,
+    /// `game.spawn` made an entity with a script since the last instance
+    /// sync: its behaviour starts before the next script code runs.
+    spawned: bool,
+    /// Each player's HUD line set by the game's scripts, and the one the
+    /// game kit set (shown under it).
+    hud_game: HashMap<u32, String>,
+    hud_kit: HashMap<u32, String>,
 }
 
 /// Runs a project's scripts as the game server's rules.
@@ -557,6 +564,16 @@ impl ScriptRules {
         }
     }
 
+    /// After script code ran: start the behaviours of entities it spawned,
+    /// so the next code sees them (`enemy.count()` right after a spawner
+    /// made enemies counts them).
+    fn settle(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
+        let spawned = std::mem::take(&mut self.rt.borrow_mut().spawned);
+        if spawned {
+            self.sync_instances(ac);
+        }
+    }
+
     /// Make instances for entities that name a script, and drop those of
     /// entities that are gone.
     fn sync_instances(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
@@ -832,9 +849,11 @@ impl ScriptRules {
         };
         for (s, f, me) in tickers {
             self.call(ac, &s, &f, (me, DT), "tick(self, dt)");
+            self.settle(ac);
         }
         for (s, f) in self.handlers("tick") {
             self.call(ac, &s, &f, DT, "'tick'");
+            self.settle(ac);
         }
         // Timers due now, in id order.
         let now = ac.borrow().sim.tick;
@@ -852,6 +871,7 @@ impl ScriptRules {
                 sf
             };
             self.call(ac, &s, &f, (), "a timer (game.after/game.every)");
+            self.settle(ac);
         }
         self.sync_instances(ac);
     }
@@ -1011,8 +1031,30 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "hud",
-        scope.create_function(move |_, (player, text): (u32, Option<String>)| {
-            ac.borrow_mut().set_hud(EntityId(player), text.map(clip));
+        scope.create_function(move |lua, (player, text): (u32, Option<String>)| {
+            // The game kit keeps its own line (health, score...) and the
+            // game's scripts theirs, so neither wipes out the other: the
+            // game's line shows first, the kit's under it.
+            let from_kit = (1..6)
+                .filter_map(|level| lua.inspect_stack(level, |d| d.source().short_src.map(|s| s.to_string()).unwrap_or_default()))
+                .find(|src| src.starts_with("scripts/"))
+                .is_some_and(|src| src.starts_with("scripts/kit/"));
+            let text = text.map(clip).filter(|t| !t.is_empty());
+            let shown = {
+                let mut r = rt.borrow_mut();
+                let lines = if from_kit { &mut r.hud_kit } else { &mut r.hud_game };
+                match text {
+                    Some(t) => lines.insert(player, t),
+                    None => lines.remove(&player),
+                };
+                match (r.hud_game.get(&player), r.hud_kit.get(&player)) {
+                    (Some(g), Some(k)) => Some(format!("{g}\n{k}")),
+                    (Some(g), None) => Some(g.clone()),
+                    (None, Some(k)) => Some(k.clone()),
+                    (None, None) => None,
+                }
+            };
+            ac.borrow_mut().set_hud(EntityId(player), shown);
             Ok(())
         })?,
     )?;
@@ -1342,6 +1384,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             }
             if a.sim.entities.len() >= MAX_ENTITIES {
                 return Err(rt_err(format!("game.spawn: the game already has {MAX_ENTITIES} entities")));
+            }
+            if script.as_deref().is_some_and(|s| !s.is_empty()) {
+                rt.borrow_mut().spawned = true;
             }
             let id = a.sim.spawn(Entity {
                 id: EntityId(0),

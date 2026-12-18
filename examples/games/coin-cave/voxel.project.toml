@@ -1,0 +1,6 @@
+format = 1
+name = "coin-cave"
+description = "Collect all the coins hidden around a hill and inside its cave before time runs out"
+engine = "0.0.1"
+default_world = "hill"
+created = "2026-12-18T11:44:06Z"
