@@ -1,0 +1,200 @@
+//! Entities: anything in a game that is not voxels: players, spawn points,
+//! trigger zones, props, coins, doors.
+
+use std::collections::BTreeMap;
+
+use glam::DVec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::collide::Aabb;
+use crate::controller::CharacterState;
+use crate::sim::PlayerId;
+
+/// Entity kinds the engine itself understands. Any other kind is fine too:
+/// scripts give it meaning ("coin", "door", "enemy").
+pub mod kinds {
+    /// Where players appear when they join.
+    pub const SPAWN: &str = "spawn";
+    /// A box that reports characters entering and leaving it.
+    pub const TRIGGER: &str = "trigger";
+    /// A prefab drawn as a separate object (not stamped into the voxels).
+    pub const PROP: &str = "prop";
+    /// A solid box (its `size`) characters can stand on. Scripts move it
+    /// and what stands on it rides along.
+    pub const PLATFORM: &str = "platform";
+    /// A player's character (made by the game, never placed in a level).
+    pub const PLAYER: &str = "player";
+    /// Something shot: an arrow, a bullet, a rocket (made by scripts with
+    /// `game.shoot`, never placed in a level).
+    pub const PROJECTILE: &str = "projectile";
+}
+
+/// The rig players get (built into the engine; a project's
+/// assets/rigs/player.toml replaces it).
+pub const PLAYER_RIG: &str = "player";
+
+/// Level entity ids are below this; entities made while the game runs
+/// (players, script spawns) get ids from here up.
+pub const RUNTIME_IDS: u32 = 1_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct EntityId(pub u32);
+
+/// An entity placed in a level with the editor or an agent. Saved in the
+/// world's `entities.toml`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LevelEntity {
+    pub id: u32,
+    /// "spawn", "trigger", "prop", or any name your scripts use.
+    pub kind: String,
+    /// Optional name scripts can find it by ("exit_door").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Metres: the bottom centre for props and spawns, the centre of the
+    /// bottom face for triggers.
+    pub pos: [f64; 3],
+    /// Facing, degrees about the vertical axis (0 = +x, 90 = +z).
+    #[serde(default)]
+    pub yaw: f64,
+    /// Prefab drawn for it (props and custom kinds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Box size in metres (triggers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+    /// Script that runs for it (scripts/<name>.luau).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// Rig that animates it (assets/rigs/<name>.toml, or the built-in
+    /// "player"). It is drawn from the rig's parts instead of `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// Anything else, for scripts: {"points": 10}.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, serde_json::Value>,
+}
+
+/// A clip playing on an entity, started by a script.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Anim {
+    pub clip: String,
+    /// Game tick it started on (the same moment on every machine).
+    pub start: u64,
+}
+
+/// An entity while the game runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Entity {
+    pub id: EntityId,
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    /// Metres (feet for characters).
+    pub pos: [f64; 3],
+    /// Degrees.
+    pub yaw: f64,
+    #[serde(default)]
+    pub pitch: f64,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub size: Option<[f64; 3]>,
+    /// Present on characters (players).
+    #[serde(default)]
+    pub character: Option<CharacterState>,
+    /// The player controlling it.
+    #[serde(default)]
+    pub player: Option<PlayerId>,
+    #[serde(default)]
+    pub script: Option<String>,
+    #[serde(default)]
+    pub props: BTreeMap<String, serde_json::Value>,
+    /// Full orientation (x, y, z, w) for things that tumble, such as
+    /// debris; their `pos` is the centre of their box. None: upright,
+    /// facing `yaw`, `pos` at the bottom centre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rot: Option<[f64; 4]>,
+    /// Rig that animates it; drawn from the rig's parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
+    /// A clip a script asked for. None: characters pick idle, walk, run,
+    /// jump or fall from how they move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<Anim>,
+    /// Physics, for entities that fall and collide.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub body: Option<Box<crate::body::Body>>,
+    /// A path it is walking (server only; others see it move).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub walk: Option<Box<crate::nav::Walk>>,
+    /// How it flies, for projectiles (server only; clients get the launch).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub projectile: Option<Box<crate::projectile::Projectile>>,
+}
+
+impl Entity {
+    /// A plain entity of `kind` at `pos` (everything else empty).
+    pub fn new(kind: &str, pos: [f64; 3]) -> Self {
+        Self {
+            id: EntityId(0),
+            kind: kind.into(),
+            name: String::new(),
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+            model: None,
+            size: None,
+            character: None,
+            player: None,
+            script: None,
+            props: BTreeMap::new(),
+            rot: None,
+            rig: None,
+            anim: None,
+            body: None,
+            walk: None,
+            projectile: None,
+        }
+    }
+
+    pub fn from_level(e: &LevelEntity) -> Self {
+        Self {
+            id: EntityId(e.id),
+            kind: e.kind.clone(),
+            name: e.name.clone(),
+            pos: e.pos,
+            yaw: e.yaw,
+            pitch: 0.0,
+            model: e.model.clone(),
+            size: e.size,
+            character: None,
+            player: None,
+            script: e.script.clone(),
+            props: e.props.clone(),
+            rot: None,
+            rig: e.rig.clone(),
+            anim: None,
+            body: None,
+            walk: None,
+            projectile: None,
+        }
+    }
+
+    pub fn pos(&self) -> DVec3 {
+        DVec3::from_array(self.pos)
+    }
+
+    /// The trigger box (size centred on pos in x and z, rising from pos.y).
+    pub fn zone(&self) -> Option<Aabb> {
+        let s = DVec3::from_array(self.size?);
+        let p = self.pos();
+        Some(Aabb::new(
+            p - DVec3::new(s.x / 2.0, 0.0, s.z / 2.0),
+            p + DVec3::new(s.x / 2.0, s.y, s.z / 2.0),
+        ))
+    }
+}

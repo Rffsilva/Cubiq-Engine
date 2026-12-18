@@ -1,0 +1,249 @@
+//! Prefabs over MCP: copy, import, list, inspect, delete and preview.
+//! Placing one is the `stamp` op of the `edit` tool.
+
+use std::sync::Arc;
+
+use glam::{DVec3, IVec3};
+use rmcp::handler::server::common::schema_for_output;
+use rmcp::handler::server::wrapper::{Json, Parameters};
+use rmcp::model::CallToolResult;
+use rmcp::{tool, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use voxel_api::prefabs::{ImportReport, PrefabInfo};
+use voxel_api::render::{CameraPose, DebugView, ViewRequest, WorldRef, look_angles};
+use voxel_api::{ApiError, limits::VOXEL};
+use voxel_gen::{Edit, EditList, EditMode, Generator, Placement, Shape, flat::Flat};
+
+use crate::image as im;
+use crate::render_tools::{Rendered, image_result, rel, save, size};
+use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FromRegionArgs {
+    /// Prefab name (a-z, 0-9, '-', '_').
+    pub name: String,
+    /// Corners of the box to copy, metres (edits included).
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    #[serde(default)]
+    pub description: String,
+    /// Shrink to the solid voxels (default true), so the prefab's bottom
+    /// centre is the bottom centre of what you built.
+    #[serde(default = "yes")]
+    pub trim: bool,
+    /// Replace an existing prefab of that name.
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ImportArgs {
+    pub name: String,
+    /// Path of the .vox file: relative to the project (for example
+    /// "assets/import/tree.vox") or absolute inside the projects folder.
+    pub path: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub overwrite: bool,
+    /// true (default): every colour becomes an exact project material.
+    /// false: colours snap to the nearest built-in material.
+    #[serde(default = "yes")]
+    pub exact_colours: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PrefabNameArgs {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PreviewArgs {
+    pub name: String,
+    #[serde(default)]
+    pub view: DebugView,
+    #[serde(default = "tile_w")]
+    pub tile_width: u32,
+    #[serde(default = "tile_h")]
+    pub tile_height: u32,
+}
+
+fn tile_w() -> u32 {
+    384
+}
+fn tile_h() -> u32 {
+    288
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct PrefabList {
+    pub prefabs: Vec<PrefabInfo>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Deleted {
+    pub deleted: String,
+    pub note: String,
+}
+
+#[tool_router(router = prefab_router, vis = "pub(crate)")]
+impl VoxelServer {
+    #[tool(
+        description = "Save the voxels in a box of the open world as a prefab: build something once (a house, a tree, a lamp post), then place copies with the edit tool's stamp op. Copies keep their materials. Max 64 m per side."
+    )]
+    async fn prefab_from_region(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<FromRegionArgs>,
+    ) -> Result<Json<PrefabInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
+            s.prefab_from_region(&a.name, a.min, a.max, &a.description, a.trim, a.overwrite, c)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Import a MagicaVoxel .vox file as a prefab (first model in the file; z-up is converted to y-up; one .vox voxel becomes one 6.25 cm engine voxel). By default each colour becomes an exact project material (named after the prefab, reused when the colour already exists); with exact_colours=false colours snap to the nearest built-in material. The result lists the mapping."
+    )]
+    async fn prefab_import_vox(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<ImportArgs>,
+    ) -> Result<Json<ImportReport>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.prefab_import_vox(&a.name, &a.path, &a.description, a.overwrite, a.exact_colours)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The project's prefabs with sizes (voxels and metres) and materials.",
+        annotations(read_only_hint = true)
+    )]
+    async fn prefab_list(&self, ct: CancellationToken) -> Result<Json<PrefabList>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| Ok(PrefabList { prefabs: s.prefab_list()? }))
+            .await
+    }
+
+    #[tool(
+        description = "One prefab's size, materials, origin and content hash.",
+        annotations(read_only_hint = true)
+    )]
+    async fn prefab_info(&self, ct: CancellationToken, Parameters(a): Parameters<PrefabNameArgs>) -> Result<Json<PrefabInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.prefab_info(&a.name)).await
+    }
+
+    #[tool(
+        description = "Delete a prefab's name. Copies already placed in worlds stay exactly as they are (their voxels are kept by content hash).",
+        annotations(destructive_hint = true)
+    )]
+    async fn prefab_delete(&self, ct: CancellationToken, Parameters(a): Parameters<PrefabNameArgs>) -> Result<Json<Deleted>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.prefab_delete(&a.name)?;
+            Ok(Deleted {
+                deleted: a.name,
+                note: "placed copies are unchanged".into(),
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Look at a prefab from four sides on a plain ground, without placing it in any world. Use after importing or copying to check it before stamping copies.",
+        annotations(read_only_hint = true),
+        output_schema = schema_for_output::<Rendered>()
+    )]
+    async fn prefab_preview(&self, ct: CancellationToken, Parameters(a): Parameters<PreviewArgs>) -> Result<CallToolResult, ToolError> {
+        let go = async {
+            let (tw, th) = (size("tile_width", a.tile_width)?, size("tile_height", a.tile_height)?);
+            let name = a.name.clone();
+            let (model, palette) = self.session_call(move |s| Ok((s.prefab_model(&name)?, s.palette()))).await?;
+            let sz = model.size();
+            // Bottom centre at the origin, on a grass plane at y = 0.
+            let at = Placement {
+                origin: IVec3::new(-sz.x / 2, 0, -sz.z / 2),
+                turns: 0,
+                mirror: false,
+            };
+            let edits = Arc::new(EditList::default());
+            edits.push(Edit {
+                shape: Shape::Model { model: model.clone(), at },
+                mode: EditMode::Stamp { carve_air: false },
+                material: 0,
+            });
+            let ground = Generator::Flat(Flat {
+                height: 0.0,
+                top: voxel_core::materials::id::GRASS,
+                under: voxel_core::materials::id::DIRT,
+                top_depth: 0.25,
+            });
+            let world = WorldRef {
+                name: format!("prefab preview {}", a.name),
+                source: ground.source(1, edits.clone()),
+                edits,
+                palette,
+                light: voxel_api::lighting::LightParams::classic(),
+                objects: Default::default(),
+            };
+            let ext = sz.as_dvec3() * VOXEL;
+            let centre = DVec3::new(0.0, ext.y * 0.5, 0.0);
+            let dist = (ext.length() * 1.1).max(1.5);
+            let mut eyes = Vec::new();
+            for (i, label) in ["FROM +X", "FROM +Z", "FROM -X", "FROM -Z"].iter().enumerate() {
+                let ang = i as f64 * std::f64::consts::FRAC_PI_2 + 0.35;
+                eyes.push((
+                    centre + DVec3::new(ang.cos() * dist, dist * 0.45, ang.sin() * dist),
+                    label.to_string(),
+                ));
+            }
+            let views: Vec<ViewRequest> = eyes
+                .iter()
+                .map(|(p, _)| {
+                    let (yaw, pitch) = look_angles(centre - *p);
+                    ViewRequest {
+                        camera: CameraPose {
+                            position: p.to_array(),
+                            yaw_deg: yaw,
+                            pitch_deg: pitch,
+                            fov_deg: 60.0,
+                        },
+                        width: tw,
+                        height: th,
+                        view: a.view,
+                    }
+                })
+                .collect();
+            let cams: Vec<CameraPose> = views.iter().map(|v| v.camera).collect();
+            let (imgs, root, dir, info) = self.render_world_views(ct, Some(world), views).await?;
+            let tiles: Vec<(voxel_api::render::Image, String)> = imgs.into_iter().zip(eyes.into_iter().map(|e| e.1)).collect();
+            let sheet = im::contact_sheet(&tiles, 2);
+            let path = save(&dir, &format!("prefab-{}", a.name), &sheet)?;
+            let mut notes = vec![format!(
+                "{} is {:.2} x {:.2} x {:.2} m; shown with its bottom centre at the origin on grass",
+                a.name, ext.x, ext.y, ext.z
+            )];
+            if info.software {
+                notes.push("rendered on a software GPU: correct but slow".into());
+            }
+            Ok::<_, ApiError>((
+                sheet.clone(),
+                Rendered {
+                    path: rel(&root, &path),
+                    width: sheet.width,
+                    height: sheet.height,
+                    cameras: cams,
+                    renderer: info,
+                    notes,
+                },
+            ))
+        };
+        let (img, data) = go.await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+}

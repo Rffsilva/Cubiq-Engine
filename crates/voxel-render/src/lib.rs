@@ -5,6 +5,7 @@ pub mod calibration;
 pub mod font_data;
 pub mod frame;
 pub mod gpu;
+pub mod objects;
 pub mod passes;
 pub mod present;
 pub mod renderer;
@@ -15,6 +16,7 @@ pub mod volume;
 pub mod world;
 
 pub use gpu::{AdapterSummary, GpuContext};
+pub use objects::{ObjectInstance, ObjectsGpu};
 pub use renderer::{FrameInput, Pick, Renderer, Toggles};
 pub use timers::{GpuTimers, PassTiming};
 pub use world::WorldGpu;

@@ -7,8 +7,19 @@ use bytemuck::{Pod, Zeroable};
 pub struct MaterialGpu {
     /// Linear albedo.
     pub albedo: [f32; 3],
-    /// Bits 0-7 roughness, 8-15 emission, 16+ flags.
+    /// Bits 0-7 roughness, 8-15 emission, 16 metal, 24-31 variation
+    /// (per-voxel brightness speckle). See [`pack`].
     pub packed: u32,
+}
+
+/// Default per-voxel brightness variation, 0..255 (0.2).
+pub const DEFAULT_VARIATION: u8 = 51;
+pub const FLAG_METAL: u32 = 1 << 16;
+
+/// The `packed` word: roughness and emission 0..255, metal, variation
+/// 0..255.
+pub fn pack(roughness: u8, emission: u8, metal: bool, variation: u8) -> u32 {
+    roughness as u32 | (emission as u32) << 8 | if metal { FLAG_METAL } else { 0 } | (variation as u32) << 24
 }
 
 pub mod id {
@@ -31,7 +42,9 @@ pub mod id {
     pub const LATTICE_B: u16 = 16;
     pub const MOSS_ROCK: u16 = 17;
     pub const PLACED: u16 = 18;
-    pub const COUNT: usize = 19;
+    /// The built-in liquid: drawn as voxels, but nothing collides with it.
+    pub const WATER: u16 = 19;
+    pub const COUNT: usize = 20;
 }
 
 fn srgb(c: u32) -> [f32; 3] {
@@ -40,6 +53,20 @@ fn srgb(c: u32) -> [f32; 3] {
         if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
     };
     [f(c >> 16 & 255), f(c >> 8 & 255), f(c & 255)]
+}
+
+/// Slots in the GPU material table: built-in ids sit below
+/// `PROJECT_BASE`, a game's own materials from there up.
+pub const TABLE_SIZE: usize = 4096;
+/// First id for a project's own materials.
+pub const PROJECT_BASE: u16 = 256;
+
+/// sRGB `0xrrggbb` to the GPU's linear colour.
+pub fn from_srgb(rgb: u32, roughness: u8, emission: u8) -> MaterialGpu {
+    MaterialGpu {
+        albedo: srgb(rgb),
+        packed: pack(roughness, emission, false, DEFAULT_VARIATION),
+    }
 }
 
 pub fn table() -> Vec<MaterialGpu> {
@@ -54,7 +81,7 @@ pub fn table() -> Vec<MaterialGpu> {
     let mut set = |i: u16, rgb: u32, rough: u32, emit: u32| {
         t[i as usize] = MaterialGpu {
             albedo: srgb(rgb),
-            packed: rough | emit << 8,
+            packed: rough | emit << 8 | (DEFAULT_VARIATION as u32) << 24,
         };
     };
     set(GRASS, 0x5a8a3a, 220, 0);
@@ -75,5 +102,47 @@ pub fn table() -> Vec<MaterialGpu> {
     set(LATTICE_B, 0x3a8ad0, 160, 0);
     set(MOSS_ROCK, 0x5f6e4c, 220, 0);
     set(PLACED, 0xd8c040, 150, 0);
+    // Water: smooth (sharp sky highlights) and almost free of speckle, so
+    // a pond reads as one calm surface. It is opaque: the renderer has no
+    // transparency.
+    t[WATER as usize] = MaterialGpu {
+        albedo: srgb(0x2b6f9e),
+        packed: pack(26, 0, false, 10),
+    };
     t
+}
+
+/// Which material ids are liquids: voxels that are drawn but that
+/// characters, bodies, rays and ground queries pass through. One bit per
+/// slot of the material table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Liquids([u64; TABLE_SIZE / 64]);
+
+impl Default for Liquids {
+    /// Just the built-in water.
+    fn default() -> Self {
+        let mut l = Self([0; TABLE_SIZE / 64]);
+        l.set(id::WATER);
+        l
+    }
+}
+
+impl Liquids {
+    pub fn set(&mut self, id: u16) {
+        if (id as usize) < TABLE_SIZE {
+            self.0[id as usize / 64] |= 1 << (id % 64);
+        }
+    }
+
+    /// True for a liquid material (never for air).
+    #[inline]
+    pub fn is(&self, id: u16) -> bool {
+        (id as usize) < TABLE_SIZE && self.0[id as usize / 64] & (1 << (id % 64)) != 0
+    }
+
+    /// True for anything that is neither air nor liquid.
+    #[inline]
+    pub fn solid(&self, id: u16) -> bool {
+        id != 0 && !self.is(id)
+    }
 }

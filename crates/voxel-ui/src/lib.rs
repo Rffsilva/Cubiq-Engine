@@ -1,0 +1,527 @@
+//! Game screens: a HUD (health, score, timer) or a menu (buttons), made of
+//! elements pinned to a corner, edge or the centre of the screen.
+//!
+//! Sizes and offsets are in *units*: pixels of a 1920 x 1080 screen. On any
+//! other screen they scale with its height, so a layout looks the same on
+//! every window, and anchors keep elements at their edge when the screen
+//! is wider or narrower. Text can show values that scripts set per player
+//! (`"Score: {score}"`), and bars fill from a value (`value = "health"`).
+//! Saved as TOML in `assets/ui/<name>.toml`.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Height of the design screen, units.
+pub const DESIGN_HEIGHT: f64 = 1080.0;
+pub const DESIGN_WIDTH: f64 = 1920.0;
+pub const MAX_ELEMENTS: usize = 200;
+pub const MAX_TEXT: usize = 300;
+/// Most values a script may set for one player.
+pub const MAX_VALUES: usize = 64;
+
+/// Where an element is pinned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    #[default]
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl Anchor {
+    /// (0, 0.5 or 1) across and down.
+    fn frac(self) -> (f64, f64) {
+        match self {
+            Anchor::TopLeft => (0.0, 0.0),
+            Anchor::Top => (0.5, 0.0),
+            Anchor::TopRight => (1.0, 0.0),
+            Anchor::Left => (0.0, 0.5),
+            Anchor::Center => (0.5, 0.5),
+            Anchor::Right => (1.0, 0.5),
+            Anchor::BottomLeft => (0.0, 1.0),
+            Anchor::Bottom => (0.5, 1.0),
+            Anchor::BottomRight => (1.0, 1.0),
+        }
+    }
+
+    pub const ALL: [Anchor; 9] = [
+        Anchor::TopLeft,
+        Anchor::Top,
+        Anchor::TopRight,
+        Anchor::Left,
+        Anchor::Center,
+        Anchor::Right,
+        Anchor::BottomLeft,
+        Anchor::Bottom,
+        Anchor::BottomRight,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Text; `{name}` shows a value.
+    #[default]
+    Text,
+    /// A box, behind other elements (list it first).
+    Panel,
+    /// Fills from `value` / `max` (a health bar).
+    Bar,
+    /// Text in a box that players can click; scripts get the
+    /// `"ui_click"` event with the element's id.
+    Button,
+}
+
+fn white() -> String {
+    "#FFFFFF".into()
+}
+fn font() -> f64 {
+    32.0
+}
+fn hundred() -> String {
+    "100".into()
+}
+
+/// One thing on screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Element {
+    /// Name, for scripts (button clicks, `show_if`) and the editor.
+    pub id: String,
+    #[serde(default)]
+    pub kind: Kind,
+    #[serde(default)]
+    pub anchor: Anchor,
+    /// From the anchor, units (pixels of a 1080-high screen); x right,
+    /// y down. The element's own matching point sits there: a
+    /// bottom-right element's bottom-right corner.
+    #[serde(default)]
+    pub offset: [f64; 2],
+    /// Width and height, units.
+    pub size: [f64; 2],
+    /// Text (text, button; bars show it over the bar). `{name}` is
+    /// replaced by the player's value of that name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Text size, units (default 32).
+    #[serde(default = "font")]
+    pub font: f64,
+    /// Text colour, or the bar's fill, "#RRGGBB" or "#RRGGBBAA".
+    #[serde(default = "white")]
+    pub color: String,
+    /// Box colour behind it (panels, buttons, bars' empty part).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Bars: the value name (or a number) that sets how full it is...
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub value: String,
+    /// ...out of this (a value name or number, default 100).
+    #[serde(default = "hundred")]
+    pub max: String,
+    /// Show only while this value is set and not 0, "" or "false".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub show_if: String,
+}
+
+/// A screen layout.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Layout {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Drawn in order (later on top).
+    #[serde(default)]
+    pub elements: Vec<Element>,
+    /// Example values, for previews in the editor and for agents.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub preview: BTreeMap<String, serde_json::Value>,
+}
+
+/// An element placed on a screen of a given size, in pixels.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Placed {
+    pub index: usize,
+    pub id: String,
+    pub kind: Kind,
+    /// Left, top, width, height, pixels.
+    pub rect: [f64; 4],
+    /// Text with values filled in.
+    pub text: String,
+    /// Pixels.
+    pub font: f64,
+    pub color: [u8; 4],
+    pub background: Option<[u8; 4]>,
+    /// Bars: how full, 0..1.
+    pub fill: f64,
+}
+
+/// "#RRGGBB" or "#RRGGBBAA".
+pub fn colour(s: &str) -> Option<[u8; 4]> {
+    let h = s.strip_prefix('#')?;
+    let b = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
+    match h.len() {
+        6 => Some([b(0)?, b(2)?, b(4)?, 255]),
+        8 => Some([b(0)?, b(2)?, b(4)?, b(6)?]),
+        _ => None,
+    }
+}
+
+/// A value as text: strings as they are, whole numbers without ".0".
+pub fn value_text(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+            Some(f) => format!("{:.2}", f).trim_end_matches('0').trim_end_matches('.').to_string(),
+            None => n.to_string(),
+        },
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Replace `{name}` with values ("" when not set).
+pub fn fill(text: &str, values: &BTreeMap<String, serde_json::Value>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        match rest[i + 1..].find('}') {
+            Some(j) => {
+                let name = &rest[i + 1..i + 1 + j];
+                if let Some(v) = values.get(name) {
+                    out.push_str(&value_text(v));
+                }
+                rest = &rest[i + 2 + j..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn number(s: &str, values: &BTreeMap<String, serde_json::Value>) -> Option<f64> {
+    s.trim().parse::<f64>().ok().or_else(|| values.get(s.trim())?.as_f64())
+}
+
+fn truthy(v: Option<&serde_json::Value>) -> bool {
+    match v {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(serde_json::Value::String(s)) => !s.is_empty() && s != "false",
+        Some(_) => true,
+    }
+}
+
+impl Element {
+    /// Its rectangle on a screen (left, top, width, height), pixels.
+    pub fn rect(&self, width: f64, height: f64) -> [f64; 4] {
+        let s = height / DESIGN_HEIGHT;
+        let (fx, fy) = self.anchor.frac();
+        let (w, h) = (self.size[0] * s, self.size[1] * s);
+        let x = fx * width + self.offset[0] * s - fx * w;
+        let y = fy * height + self.offset[1] * s - fy * h;
+        [x, y, w, h]
+    }
+
+    /// The offset that puts its rectangle's top-left at (x, y) pixels.
+    pub fn offset_for(&self, x: f64, y: f64, width: f64, height: f64) -> [f64; 2] {
+        let s = height / DESIGN_HEIGHT;
+        let (fx, fy) = self.anchor.frac();
+        let (w, h) = (self.size[0] * s, self.size[1] * s);
+        [(x - fx * width + fx * w) / s, (y - fy * height + fy * h) / s]
+    }
+}
+
+impl Layout {
+    /// The elements to draw on a `width` x `height` screen with these
+    /// values, in drawing order.
+    pub fn place(&self, width: f64, height: f64, values: &BTreeMap<String, serde_json::Value>) -> Vec<Placed> {
+        let s = height / DESIGN_HEIGHT;
+        let mut out = Vec::new();
+        for (index, e) in self.elements.iter().enumerate() {
+            if !e.show_if.is_empty() && !truthy(values.get(&e.show_if)) {
+                continue;
+            }
+            let fill_frac = if e.kind == Kind::Bar {
+                let v = number(&e.value, values).unwrap_or(0.0);
+                let m = number(&e.max, values).unwrap_or(100.0);
+                if m > 0.0 { (v / m).clamp(0.0, 1.0) } else { 0.0 }
+            } else {
+                0.0
+            };
+            out.push(Placed {
+                index,
+                id: e.id.clone(),
+                kind: e.kind,
+                rect: e.rect(width, height),
+                text: fill(&e.text, values),
+                font: e.font * s,
+                color: colour(&e.color).unwrap_or([255; 4]),
+                background: e.background.as_deref().and_then(colour),
+                fill: fill_frac,
+            });
+        }
+        out
+    }
+
+    /// The button under a point (pixels), topmost first.
+    pub fn button_at(&self, x: f64, y: f64, width: f64, height: f64, values: &BTreeMap<String, serde_json::Value>) -> Option<String> {
+        self.place(width, height, values)
+            .into_iter()
+            .rev()
+            .find(|p| p.kind == Kind::Button && x >= p.rect[0] && y >= p.rect[1] && x < p.rect[0] + p.rect[2] && y < p.rect[1] + p.rect[3])
+            .map(|p| p.id)
+    }
+
+    /// Problems, each with the field it is about.
+    pub fn problems(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if self.elements.len() > MAX_ELEMENTS {
+            out.push(("elements".into(), format!("at most {MAX_ELEMENTS} elements")));
+        }
+        let mut ids = std::collections::HashSet::new();
+        for (i, e) in self.elements.iter().enumerate() {
+            let f = |n: &str| format!("elements[{i}].{n}");
+            if e.id.is_empty() || e.id.len() > 64 || !e.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                out.push((f("id"), "1 to 64 letters, digits, '_' or '-'".into()));
+            } else if !ids.insert(e.id.as_str()) {
+                out.push((f("id"), format!("'{}' is used twice", e.id)));
+            }
+            if !e.size.iter().all(|v| v.is_finite() && *v > 0.0 && *v <= 4000.0) {
+                out.push((f("size"), "width and height from 0 to 4000 units".into()));
+            }
+            if !e.offset.iter().all(|v| v.is_finite() && v.abs() <= 4000.0) {
+                out.push((f("offset"), "-4000 to 4000 units".into()));
+            }
+            if !(4.0..=300.0).contains(&e.font) {
+                out.push((f("font"), "4 to 300 units".into()));
+            }
+            if e.text.chars().count() > MAX_TEXT {
+                out.push((f("text"), format!("at most {MAX_TEXT} characters")));
+            }
+            if colour(&e.color).is_none() {
+                out.push((f("color"), "\"#RRGGBB\" or \"#RRGGBBAA\"".into()));
+            }
+            if e.background.as_deref().is_some_and(|b| colour(b).is_none()) {
+                out.push((f("background"), "\"#RRGGBB\" or \"#RRGGBBAA\"".into()));
+            }
+            if e.kind == Kind::Bar && e.value.is_empty() {
+                out.push((f("value"), "a bar needs a value name (or number) to fill from".into()));
+            }
+        }
+        out
+    }
+
+    /// Value names its text (`{name}`), bars and `show_if` use, sorted.
+    pub fn value_names(&self) -> Vec<String> {
+        let mut v = std::collections::BTreeSet::new();
+        for e in &self.elements {
+            let mut rest = e.text.as_str();
+            while let Some(i) = rest.find('{') {
+                let Some(j) = rest[i..].find('}') else { break };
+                v.insert(rest[i + 1..i + j].to_string());
+                rest = &rest[i + j + 1..];
+            }
+            for n in [&e.value, &e.max, &e.show_if] {
+                if !n.trim().is_empty() && n.trim().parse::<f64>().is_err() {
+                    v.insert(n.trim().to_string());
+                }
+            }
+        }
+        v.into_iter().collect()
+    }
+
+    /// A new element of `kind`, placed in the middle, with a free id.
+    pub fn add(&mut self, kind: Kind) -> usize {
+        let base = match kind {
+            Kind::Text => "text",
+            Kind::Panel => "panel",
+            Kind::Bar => "bar",
+            Kind::Button => "button",
+        };
+        let mut n = 1;
+        while self.elements.iter().any(|e| e.id == format!("{base}{n}")) {
+            n += 1;
+        }
+        let (size, text, bg, value) = match kind {
+            Kind::Text => ([400.0, 60.0], "Text", None, ""),
+            Kind::Panel => ([500.0, 300.0], "", Some("#00000099"), ""),
+            Kind::Bar => ([400.0, 36.0], "{health}", Some("#00000099"), "health"),
+            Kind::Button => ([300.0, 80.0], "Play", Some("#2B5D8CE6"), ""),
+        };
+        self.elements.push(Element {
+            id: format!("{base}{n}"),
+            kind,
+            anchor: Anchor::Center,
+            offset: [0.0, 0.0],
+            size,
+            text: text.into(),
+            font: 32.0,
+            color: if kind == Kind::Bar { "#D83A3A".into() } else { white() },
+            background: bg.map(String::from),
+            value: value.into(),
+            max: hundred(),
+            show_if: String::new(),
+        });
+        self.elements.len() - 1
+    }
+}
+
+pub fn parse(text: &str) -> Result<Layout, String> {
+    toml::from_str(text).map_err(|e| e.to_string())
+}
+
+pub fn to_text(l: &Layout) -> Result<String, String> {
+    toml::to_string(l).map_err(|e| e.to_string())
+}
+
+/// The name of the inventory and quest log screen.
+pub const INVENTORY: &str = "inventory";
+
+/// Screens built into the engine, as their TOML text. A project file
+/// `assets/ui/<name>.toml` replaces one.
+pub const BUILTIN: &[(&str, &str)] = &[(INVENTORY, include_str!("inventory.toml"))];
+
+/// A built-in screen by name.
+pub fn builtin(name: &str) -> Option<Layout> {
+    BUILTIN.iter().find(|b| b.0 == name).and_then(|b| parse(b.1).ok())
+}
+
+/// A starting HUD: health bar, score, a message line.
+pub fn example() -> Layout {
+    let el = |id: &str, kind: Kind, anchor: Anchor, offset: [f64; 2], size: [f64; 2], text: &str| Element {
+        id: id.into(),
+        kind,
+        anchor,
+        offset,
+        size,
+        text: text.into(),
+        font: 32.0,
+        color: white(),
+        background: None,
+        value: String::new(),
+        max: hundred(),
+        show_if: String::new(),
+    };
+    let mut health = el(
+        "health",
+        Kind::Bar,
+        Anchor::BottomLeft,
+        [40.0, -40.0],
+        [420.0, 40.0],
+        "{health} / 100",
+    );
+    health.value = "health".into();
+    health.color = "#D83A3A".into();
+    health.background = Some("#000000A0".into());
+    health.font = 26.0;
+    let mut score = el(
+        "score",
+        Kind::Text,
+        Anchor::TopRight,
+        [-40.0, 30.0],
+        [400.0, 60.0],
+        "Score: {score}",
+    );
+    score.font = 40.0;
+    let mut msg = el("message", Kind::Text, Anchor::Center, [0.0, -250.0], [1200.0, 80.0], "{message}");
+    msg.font = 48.0;
+    msg.color = "#FFE27A".into();
+    msg.show_if = "message".into();
+    Layout {
+        description: "health, score and a message line".into(),
+        elements: vec![health, score, msg],
+        preview: BTreeMap::from([
+            ("health".into(), serde_json::json!(72)),
+            ("score".into(), serde_json::json!(1250)),
+            ("message".into(), serde_json::json!("Find the key!")),
+        ]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchors_keep_elements_at_their_edges_and_scale_with_height() {
+        let l = example();
+        let v = l.preview.clone();
+        let p = l.place(1920.0, 1080.0, &v);
+        // Health bar: bottom-left corner 40 units in from the corner.
+        assert_eq!(p[0].rect, [40.0, 1080.0 - 40.0 - 40.0, 420.0, 40.0]);
+        assert!((p[0].fill - 0.72).abs() < 1e-9);
+        assert_eq!(p[0].text, "72 / 100");
+        // Score: top-right.
+        assert_eq!(p[1].rect, [1920.0 - 40.0 - 400.0, 30.0, 400.0, 60.0]);
+        assert_eq!(p[1].text, "Score: 1250");
+        // Half the height: everything half size, still at the corner.
+        let q = l.place(1000.0, 540.0, &v);
+        assert_eq!(q[1].rect, [1000.0 - 20.0 - 200.0, 15.0, 200.0, 30.0]);
+        assert_eq!(q[1].font, 20.0);
+        // The message hides without its value.
+        let mut v2 = v.clone();
+        v2.remove("message");
+        assert_eq!(l.place(1920.0, 1080.0, &v2).len(), 2);
+    }
+
+    #[test]
+    fn offsets_round_trip_and_buttons_are_found() {
+        let mut l = Layout::default();
+        let i = l.add(Kind::Button);
+        l.elements[i].anchor = Anchor::BottomRight;
+        let e = &l.elements[i];
+        let o = e.offset_for(1500.0, 800.0, 1920.0, 1080.0);
+        let mut e2 = e.clone();
+        e2.offset = o;
+        let r = e2.rect(1920.0, 1080.0);
+        assert!((r[0] - 1500.0).abs() < 1e-9 && (r[1] - 800.0).abs() < 1e-9);
+        l.elements[i] = e2;
+        let v = BTreeMap::new();
+        assert_eq!(l.button_at(1510.0, 810.0, 1920.0, 1080.0, &v).as_deref(), Some("button1"));
+        assert_eq!(l.button_at(10.0, 10.0, 1920.0, 1080.0, &v), None);
+        assert_eq!(l.add(Kind::Button), 1);
+        assert_eq!(l.elements[1].id, "button2");
+    }
+
+    #[test]
+    fn built_in_screens_are_sound() {
+        for (name, text) in BUILTIN {
+            let l = parse(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(l.problems(), Vec::new(), "{name}");
+            assert_eq!(builtin(name), Some(l));
+        }
+        assert!(builtin("nope").is_none());
+    }
+
+    #[test]
+    fn problems_and_text() {
+        let mut l = example();
+        l.elements[1].id = "health".into();
+        l.elements[2].color = "red".into();
+        let p: Vec<String> = l.problems().into_iter().map(|p| p.0).collect();
+        assert_eq!(p, ["elements[1].id", "elements[2].color"]);
+        let e = example();
+        assert_eq!(parse(&to_text(&e).unwrap()).unwrap(), e);
+        assert_eq!(
+            fill("{a}/{b}/{c", &BTreeMap::from([("a".into(), serde_json::json!(1.5))])),
+            "1.5//{c"
+        );
+        assert_eq!(colour("#10203040"), Some([16, 32, 48, 64]));
+        assert_eq!(example().value_names(), ["health", "message", "score"]);
+    }
+}

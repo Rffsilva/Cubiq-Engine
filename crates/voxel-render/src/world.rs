@@ -76,6 +76,13 @@ pub fn fit_layout(settings: &Settings, scale: f64, limits: &wgpu::Limits) -> (Po
 }
 
 impl WorldGpu {
+    /// Replace the material table (built-ins plus a project's materials).
+    /// Longer tables are cut to `TABLE_SIZE`.
+    pub fn set_materials(&self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
+        let n = table.len().min(materials::TABLE_SIZE);
+        queue.write_buffer(&self.mat_table, 0, bytemuck::cast_slice::<MaterialGpu, u8>(&table[..n]));
+    }
+
     pub fn new(ctx: &GpuContext, settings: &Settings, scale: f64) -> Self {
         let (layout, scale) = fit_layout(settings, scale, &ctx.device.limits());
         let device = &ctx.device;
@@ -83,7 +90,8 @@ impl WorldGpu {
         let table = settings.clip_table_chunks;
         let clip_words = (levels * table * table * table) as usize;
         let table_data = materials::table();
-        let mat_table = storage(device, "material table", table_data.len() * 4);
+        // Room for a project's own materials; set_materials fills it.
+        let mat_table = storage(device, "material table", materials::TABLE_SIZE * 4);
         ctx.queue
             .write_buffer(&mat_table, 0, bytemuck::cast_slice::<MaterialGpu, u8>(&table_data));
         let clip = storage(device, "clip table", clip_words);

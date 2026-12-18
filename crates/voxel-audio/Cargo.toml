@@ -1,0 +1,18 @@
+[package]
+name = "voxel-audio"
+description = "Voxel-aware sound: built-in sounds made from surfaces, a 3D mixer with occlusion and echo from the voxels around the listener, analysis for tests"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+schemars.workspace = true
+hound.workspace = true
+log.workspace = true
+
+# Sound output only on the Mac (the main platform); Linux builds are for
+# CI and servers and stay silent (no ALSA headers needed).
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal.workspace = true

@@ -1,0 +1,342 @@
+//! Prefab commands: copy a region of a world, import a `.vox` file, list,
+//! inspect and delete. Placing a prefab is an `EditOp::Stamp` in an edit
+//! batch, so it is journaled, undoable and replayable like any edit.
+
+use std::sync::Arc;
+
+use glam::IVec3;
+use schemars::JsonSchema;
+use serde::Serialize;
+use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
+
+use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::limits::VOXEL;
+use crate::materials;
+use crate::models::{self, Prefab};
+use crate::ops::Vec3m;
+use crate::query::Sampler;
+use crate::session::{Cancel, Session};
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MaterialShare {
+    pub name: String,
+    pub voxels: u64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PrefabInfo {
+    pub name: String,
+    /// Voxels along x, y, z.
+    pub size: [i32; 3],
+    /// Metres along x, y, z.
+    pub size_m: [f64; 3],
+    pub solid_voxels: u64,
+    pub materials: Vec<MaterialShare>,
+    pub description: String,
+    pub source: String,
+    pub created: String,
+    /// Content hash; edits that placed this prefab keep working even if
+    /// the prefab is later replaced or deleted.
+    pub model: String,
+    /// Model voxels per world voxel edge: 1 = world voxels (6.25 cm),
+    /// 2 = 3.125 cm, 4 = 1.5625 cm. Finer prefabs are stamped into the
+    /// world at world size; moving objects use the fine voxels.
+    pub detail: u8,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ImportReport {
+    pub prefab: PrefabInfo,
+    /// How each colour in the file became a material.
+    pub colours: Vec<ColourMapping>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ColourMapping {
+    /// `#rrggbb` from the file.
+    pub colour: String,
+    pub material: String,
+}
+
+pub(crate) fn info(name: &str, p: &Prefab, mats: &materials::Materials) -> PrefabInfo {
+    PrefabInfo {
+        name: name.into(),
+        size: p.size,
+        size_m: p.size.map(|v| v as f64 * VOXEL),
+        solid_voxels: p.solid,
+        materials: p
+            .materials
+            .iter()
+            .map(|&(m, n)| MaterialShare {
+                name: mats.label(m),
+                voxels: n,
+            })
+            .collect(),
+        description: p.description.clone(),
+        source: p.source.clone(),
+        created: p.created.clone(),
+        model: p.model.clone(),
+        detail: p.fine.as_ref().map_or(1, |f| f.detail),
+    }
+}
+
+/// Material ids with their colours, what imported colours match against.
+pub(crate) type ImportPalette = Vec<(u16, [u8; 3])>;
+
+pub(crate) fn check_description(d: &str) -> ApiResult<()> {
+    if d.chars().count() > 500 || d.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(ApiError::invalid("description", "at most 500 printable characters"));
+    }
+    Ok(())
+}
+
+impl Session {
+    pub(crate) fn writable_check(&self) -> ApiResult<()> {
+        if !self.project_info()?.writable {
+            return Err(ApiError::new(ErrorCode::ReadOnly, "the project is open read-only"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn save_prefab(
+        &self,
+        name: &str,
+        model: VoxelModel,
+        description: &str,
+        source: String,
+        overwrite: bool,
+    ) -> ApiResult<PrefabInfo> {
+        if !overwrite && self.models.prefab(name).is_ok() {
+            return Err(ApiError::new(ErrorCode::AlreadyExists, format!("prefab '{name}' already exists"))
+                .with_field("name")
+                .with_hint("pass overwrite: true to replace it; places that already use it keep the old voxels"));
+        }
+        let (hash, model) = self.models.put(model)?;
+        let p = Prefab::describe(&model, hash, description, source);
+        self.models.prefab_save(name, &p)?;
+        Ok(info(name, &p, self.materials()))
+    }
+
+    /// Copy the voxels in a box of the open world (edits included) into a
+    /// prefab. With `trim`, the prefab shrinks to its solid voxels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prefab_from_region(
+        &mut self,
+        name: &str,
+        min: Vec3m,
+        max: Vec3m,
+        description: &str,
+        trim: bool,
+        overwrite: bool,
+        cancel: &Cancel,
+    ) -> ApiResult<PrefabInfo> {
+        self.writable_check()?;
+        voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        check_description(description)?;
+        let a = crate::ops::finite3_pub("min", min)?;
+        let b = crate::ops::finite3_pub("max", max)?;
+        let (lo, hi) = (a.min(b), a.max(b));
+        let v0 = (lo / VOXEL).floor().as_ivec3();
+        let v1 = (hi / VOXEL).ceil().as_ivec3();
+        let size = v1 - v0;
+        if size.min_element() < 1 {
+            return Err(ApiError::invalid("max", "the box has no volume"));
+        }
+        let count = size.x as u64 * size.y as u64 * size.z as u64;
+        if size.max_element() > MAX_MODEL_EDGE || count > MAX_MODEL_VOXELS as u64 {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "the box is {} x {} x {} voxels; a prefab can be at most {MAX_MODEL_EDGE} per side and {MAX_MODEL_VOXELS} voxels",
+                    size.x, size.y, size.z
+                ),
+            )
+            .with_field("max")
+            .with_hint(format!(
+                "{} m per side at most; split big structures into parts",
+                MAX_MODEL_EDGE as f64 * VOXEL
+            )));
+        }
+        let (world, source, _) = self.world_source()?;
+        let mut s = Sampler::new(source, 0);
+        let mut voxels = Vec::with_capacity(count as usize);
+        for z in 0..size.z {
+            cancel.check()?;
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    voxels.push(s.voxel(v0 + IVec3::new(x, y, z)));
+                }
+            }
+        }
+        let mut model = VoxelModel::new(size, voxels).expect("size checked");
+        if trim {
+            match models::solid_bounds(&model) {
+                Some((l, h)) => model = models::crop(&model, l, h),
+                None => {
+                    return Err(ApiError::invalid("min", "the box holds no solid voxels").with_hint("check the box with region_stats"));
+                }
+            }
+        }
+        let source = format!(
+            "copied from world '{world}', box [{:.3}, {:.3}, {:.3}] to [{:.3}, {:.3}, {:.3}]",
+            lo.x, lo.y, lo.z, hi.x, hi.y, hi.z
+        );
+        self.save_prefab(name, model, description, source, overwrite)
+    }
+
+    /// A file to import: inside the project (relative path) or anywhere in
+    /// the projects folder (absolute path), at most 64 MB.
+    pub(crate) fn import_path(&self, path: &str) -> ApiResult<std::path::PathBuf> {
+        let root = self.project_root()?;
+        let file = if std::path::Path::new(path).is_absolute() {
+            let p = std::path::PathBuf::from(path);
+            let projects = self
+                .projects_root()
+                .ok_or_else(|| ApiError::invalid("path", "give a path inside the project"))?;
+            let canon = p
+                .canonicalize()
+                .map_err(|e| ApiError::new(ErrorCode::NotFound, format!("{path}: {e}")).with_field("path"))?;
+            let base = projects.canonicalize().unwrap_or(projects);
+            if !canon.starts_with(&base) {
+                return Err(ApiError::invalid("path", "the file must be inside the projects folder")
+                    .with_hint("copy it into the project, for example into assets/import/"));
+            }
+            canon
+        } else {
+            voxel_project::fsutil::resolve_inside(&root, path).map_err(|e| ApiError::from(e).with_field("path"))?
+        };
+        let meta = std::fs::metadata(&file).map_err(|e| ApiError::new(ErrorCode::NotFound, format!("{path}: {e}")).with_field("path"))?;
+        if meta.len() > 64 << 20 {
+            return Err(ApiError::new(ErrorCode::LimitExceeded, "the file is larger than 64 MB").with_field("path"));
+        }
+        Ok(file)
+    }
+
+    /// The materials imported colours (0xRRGGBB) are matched against.
+    /// With `exact`, every colour without a project material gets one of
+    /// exactly that colour (named `<name>_N`, reused across imports), and
+    /// only project materials are matched; otherwise colours snap to the
+    /// built-in materials. Returns the palette and notes for the report.
+    pub(crate) fn import_materials(
+        &mut self,
+        name: &str,
+        path: &str,
+        mut colours: Vec<u32>,
+        exact: bool,
+    ) -> ApiResult<(ImportPalette, Vec<String>)> {
+        let mut notes = Vec::new();
+        if exact {
+            colours.sort_unstable();
+            colours.dedup();
+            let mut mats = self.materials().clone();
+            let mut created = 0;
+            let base: String = name.chars().take(56).collect();
+            let mut k = 0;
+            for rgb in &colours {
+                if mats.by_color(*rgb).is_none() {
+                    // A fresh name: never recolour another import's material.
+                    while mats.name_of_str(&format!("{base}_{k}")) {
+                        k += 1;
+                    }
+                    let mname = format!("{base}_{k}");
+                    mats.define(&mname, &format!("#{rgb:06x}"), 0.85, 0.0, &format!("colour from {path}"))?;
+                    created += 1;
+                }
+            }
+            if created > 0 {
+                self.commit_materials(mats)?;
+                notes.push(format!(
+                    "created {created} project materials for the file's colours (named {name}_N); rename or recolour them with material_define"
+                ));
+            }
+        } else {
+            notes.push("colours were matched to the nearest built-in material".to_string());
+        }
+        let palette = self
+            .materials()
+            .list()
+            .into_iter()
+            .filter(|m| !m.emissive && m.project == exact)
+            .filter_map(|m| {
+                let c = u32::from_str_radix(m.color.trim_start_matches('#'), 16).ok()?;
+                Some((m.id, [(c >> 16) as u8, (c >> 8) as u8, c as u8]))
+            })
+            .collect();
+        Ok((palette, notes))
+    }
+
+    /// Import a MagicaVoxel `.vox` file from inside the projects folder.
+    /// With `exact_colours`, every colour becomes a project material of
+    /// exactly that colour; otherwise colours snap to built-in materials.
+    pub fn prefab_import_vox(
+        &mut self,
+        name: &str,
+        path: &str,
+        description: &str,
+        overwrite: bool,
+        exact_colours: bool,
+    ) -> ApiResult<ImportReport> {
+        self.writable_check()?;
+        voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        check_description(description)?;
+        let file = self.import_path(path)?;
+        let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
+        let vox = models::parse_vox(&bytes).map_err(|e| ApiError::invalid("path", e))?;
+        let colours: Vec<u32> = vox
+            .voxels
+            .iter()
+            .map(|v| v[3])
+            .filter(|&c| c != 0)
+            .map(|c| {
+                let p = vox.palette[c as usize];
+                (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+            })
+            .collect();
+        let (palette, mut notes) = self.import_materials(name, path, colours, exact_colours)?;
+        let (model, used) = models::vox_to_model(&vox, &palette).map_err(|e| ApiError::invalid("path", e))?;
+        if vox.models > 1 {
+            notes.push(format!("the file has {} models; only the first was imported", vox.models));
+        }
+        let file_name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let prefab = self.save_prefab(name, model, description, format!("imported from {file_name}"), overwrite)?;
+        Ok(ImportReport {
+            prefab,
+            colours: used
+                .into_iter()
+                .map(|(c, m)| ColourMapping {
+                    colour: format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]),
+                    material: self.materials().label(m),
+                })
+                .collect(),
+            notes,
+        })
+    }
+
+    pub fn prefab_list(&self) -> ApiResult<Vec<PrefabInfo>> {
+        self.project_root()?;
+        let mut out = Vec::new();
+        for n in self.models.prefab_names()? {
+            match self.models.prefab(&n) {
+                Ok(p) => out.push(info(&n, &p, self.materials())),
+                Err(e) => log::warn!("prefab {n}: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn prefab_info(&self, name: &str) -> ApiResult<PrefabInfo> {
+        Ok(info(name, &self.models.prefab(name)?, self.materials()))
+    }
+
+    pub fn prefab_delete(&mut self, name: &str) -> ApiResult<()> {
+        self.writable_check()?;
+        self.models.prefab_delete(name)
+    }
+
+    /// The prefab's voxels, for previews.
+    pub fn prefab_model(&self, name: &str) -> ApiResult<Arc<VoxelModel>> {
+        let p = self.models.prefab(name)?;
+        self.models.get(&p.model)
+    }
+}

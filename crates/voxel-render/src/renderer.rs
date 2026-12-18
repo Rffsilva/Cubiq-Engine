@@ -11,6 +11,7 @@ use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
 
 use crate::frame::*;
 use crate::gpu::GpuContext;
+use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
 use crate::present::{self, HUD_COLS, HUD_ROWS, PresentPass, PresentUniform};
 use crate::timers::GpuTimers;
@@ -134,11 +135,16 @@ pub struct Renderer {
     pub ctx: GpuContext,
     pub settings: Settings,
     pub world: WorldGpu,
+    /// Moving voxel objects drawn with the world.
+    pub objects: ObjectsGpu,
     pub passes: WorldPasses,
     pub present: PresentPass,
     pub timers: GpuTimers,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
+    /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
+    /// sun's direction comes with each [`FrameInput`].
+    pub light: crate::frame::LightUniform,
     /// Internal size as a share of the output, per axis (start value, then
     /// whatever the dynamic resolution controller last chose).
     pub scale: f32,
@@ -222,7 +228,9 @@ impl Renderer {
     pub fn new(ctx: GpuContext, settings: Settings, pool_scale: f64, output_format: wgpu::TextureFormat, output: (u32, u32)) -> Self {
         let world = WorldGpu::new(&ctx, &settings, pool_scale);
         let (dynres, alloc, start) = dynres_for(&settings, output);
-        let passes = WorldPasses::new(&ctx, &world, alloc, output);
+        // Model pool: a quarter of the world pools' scale, at least 16 MB.
+        let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
+        let passes = WorldPasses::new(&ctx, &world, &objects, alloc, output);
         let mut present = PresentPass::new(&ctx, output_format);
         present.set_sources(&ctx, &[&passes.images.history[0].view, &passes.images.history[1].view]);
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
@@ -236,11 +244,13 @@ impl Renderer {
             ctx,
             settings,
             world,
+            objects,
             passes,
             present,
             timers,
             output_format,
             frame_index: 0,
+            light: Default::default(),
             scale: start,
             dynres,
             fixed_scale: None,
@@ -339,6 +349,7 @@ impl Renderer {
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
         self.world.flush(&self.ctx.queue);
+        self.objects.prepare(&self.ctx.queue, input.camera.to_metres());
         let alloc = self.passes.images.alloc;
         let size = match (&self.dynres, self.fixed_scale) {
             // Controller sizes are already multiples of 8 and inside alloc.
@@ -429,6 +440,9 @@ impl Renderer {
             levels,
         };
         self.ctx.queue.write_buffer(&self.passes.frame_buffer, 0, bytemuck::bytes_of(&fu));
+        self.ctx
+            .queue
+            .write_buffer(&self.passes.light_buffer, 0, bytemuck::bytes_of(&self.light));
         let scale_hud = present::hud_scale(output.1);
         let present_params = PresentUniform {
             uv_scale: [1.0, 1.0],
@@ -605,7 +619,10 @@ impl Renderer {
 
     /// Last frame's step counts, render size.
     pub fn read_steps(&self) -> Vec<u32> {
-        read_texture_words(&self.ctx, &self.passes.images.steps.texture, self.render_size)
+        let mut v = read_texture_words(&self.ctx, &self.passes.images.steps.texture, self.render_size);
+        // The high half holds moving-object indices.
+        v.iter_mut().for_each(|s| *s &= 0xffff);
+        v
     }
 }
 

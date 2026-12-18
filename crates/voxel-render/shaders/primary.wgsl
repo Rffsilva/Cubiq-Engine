@@ -389,6 +389,18 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
         // Out of steps: clear only as far as the ray got.
         reach = h.t;
     }
+    // Moving objects in front of the world. Their index rides in the high
+    // half of the steps image so shadow and shade can find their normals.
+    // `reach` stays the world's: the beam and depth reuse only reason about
+    // world geometry, and an object's depth is never further than the world's.
+    steps = min(steps, 0xffffu);
+    let oh = trace_objects(vec3<f32>(0.0), d, t, false);
+    if (oh.hit) {
+        t = oh.t;
+        let variation = hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u;
+        id = pack_id(oh.face, 0u, oh.material, 15u, variation, false);
+        steps = steps | ((oh.index + 1u) << 16u);
+    }
     textureStore(depth_out, vec2<i32>(px_i), vec4<f32>(t, 0.0, 0.0, 1.0));
     textureStore(id_out, vec2<i32>(px_i), vec4<u32>(id, 0u, 0u, 0u));
     textureStore(steps_out, vec2<i32>(px_i), vec4<u32>(steps, 0u, 0u, 0u));

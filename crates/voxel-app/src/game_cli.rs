@@ -1,0 +1,230 @@
+//! `voxel serve` (a dedicated game server) and `voxel bots` (headless
+//! players for load and network tests).
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use voxel_api::{Session, SessionConfig};
+use voxel_net::client::{Controls, GameClient};
+use voxel_net::core::{LogLine, ServerCore};
+use voxel_net::server::{GameServer, ServerConfig};
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct ServeArgs {
+    /// The project folder.
+    pub project: PathBuf,
+    /// World to play (default: the project's default world).
+    #[arg(long)]
+    pub world: Option<String>,
+    /// Port to listen on, on every network interface.
+    #[arg(long, default_value_t = voxel_net::DEFAULT_PORT)]
+    pub port: u16,
+    /// Join key players must give (default: a new random key).
+    #[arg(long)]
+    pub key: Option<String>,
+    /// Stop after this many seconds (default: run until stopped).
+    #[arg(long)]
+    pub seconds: Option<f64>,
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct BotsArgs {
+    /// Server address, host:port.
+    pub addr: String,
+    #[arg(long, default_value_t = 8)]
+    pub count: usize,
+    #[arg(long, default_value = "")]
+    pub key: String,
+    #[arg(long, default_value_t = 60.0)]
+    pub seconds: f64,
+}
+
+pub fn serve(a: &ServeArgs) -> i32 {
+    match serve_inner(a) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("voxel serve: {e}");
+            1
+        }
+    }
+}
+
+fn serve_inner(a: &ServeArgs) -> Result<(), String> {
+    let project = a.project.canonicalize().map_err(|e| format!("{}: {e}", a.project.display()))?;
+    let parent = project.parent().ok_or("the project needs a parent folder")?.to_path_buf();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(parent),
+    });
+    s.project_open(&project.to_string_lossy()).map_err(|e| e.to_string())?;
+    let world = match &a.world {
+        Some(w) => w.clone(),
+        None => s
+            .project_info()
+            .map_err(|e| e.to_string())?
+            .default_world
+            .ok_or("the project has no default world; pass --world")?,
+    };
+    s.world_open(&world).map_err(|e| e.to_string())?;
+    let (world, files) = s.snapshot_files().map_err(|e| e.to_string())?;
+    s.close();
+    let mut core = ServerCore::new(&project.join(".voxel").join("serve").join("server"), &world, files, "dedicated")?;
+    let scripts = voxel_script::load_dir(&project)?;
+    for p in voxel_script::check(&scripts) {
+        eprintln!("error: {}", crate::editor::play::problem_line(&p));
+    }
+    println!("{} scripts loaded", scripts.len());
+    core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?));
+    let mut watcher = voxel_script::Watcher::new(&project);
+    let key = a.key.clone().unwrap_or_else(voxel_net::new_key);
+    let srv = GameServer::start(
+        core,
+        ServerConfig {
+            bind: format!("0.0.0.0:{}", a.port),
+            key: Some(key.clone()),
+        },
+    )?;
+    println!("Serving world '{world}' on port {} with key {key}", srv.addr.port());
+    println!(
+        "Players join from the editor: Play > Join a game, address <this machine>:{}",
+        srv.addr.port()
+    );
+    let t0 = Instant::now();
+    let mut last = Instant::now();
+    loop {
+        match watcher.poll() {
+            Some(Ok((rules, problems))) => {
+                for p in &problems {
+                    eprintln!("error: {}", crate::editor::play::problem_line(p));
+                }
+                println!("scripts reloaded ({})", rules.scripts().len());
+                srv.with_core(move |core| core.rules = Some(Box::new(rules)));
+            }
+            Some(Err(e)) => eprintln!("error: scripts not reloaded: {e}"),
+            None => {}
+        }
+        for l in srv.log.try_iter() {
+            match l {
+                LogLine::Info(t) => println!("{t}"),
+                LogLine::Error(t) => eprintln!("error: {t}"),
+            }
+        }
+        if last.elapsed() > Duration::from_secs(10) {
+            last = Instant::now();
+            let st = srv.stats.lock().unwrap().clone();
+            println!(
+                "tick {}  {:.2} ms  players {}  out {:.1} KB/s  in {:.1} KB/s",
+                st.tick,
+                st.tick_ms,
+                st.players.len(),
+                st.bytes_out_per_s / 1024.0,
+                st.bytes_in_per_s / 1024.0
+            );
+        }
+        if a.seconds.is_some_and(|s| t0.elapsed().as_secs_f64() > s) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A small deterministic random walk per bot.
+struct Walk {
+    state: u64,
+    dir: [f64; 2],
+    until: f64,
+}
+
+impl Walk {
+    fn next(&mut self) -> f64 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.state >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn controls(&mut self, now: f64) -> Controls {
+        if now >= self.until {
+            let a = self.next() * std::f64::consts::TAU;
+            let go = self.next() > 0.2;
+            self.dir = if go { [a.cos(), a.sin()] } else { [0.0, 0.0] };
+            self.until = now + 1.0 + self.next() * 3.0;
+        }
+        let yaw = self.dir[1].atan2(self.dir[0]).to_degrees();
+        Controls {
+            dir_xz: self.dir,
+            yaw_deg: yaw,
+            pitch_deg: 0.0,
+            jump: self.next() < 0.01,
+            run: false,
+        }
+    }
+}
+
+pub fn bots(a: &BotsArgs) -> i32 {
+    let base = std::env::temp_dir().join(format!("voxel-bots-{}", std::process::id()));
+    let mut bots = Vec::new();
+    for i in 0..a.count {
+        let name = format!("bot{}", i + 1);
+        match GameClient::connect(&a.addr, &name, &a.key, &base.join(&name)) {
+            Ok(c) => bots.push((
+                c,
+                Walk {
+                    state: 0x9E37_79B9_7F4A_7C15 ^ i as u64,
+                    dir: [0.0; 2],
+                    until: 0.0,
+                },
+            )),
+            Err(e) => {
+                eprintln!("{name}: {e}");
+            }
+        }
+    }
+    if bots.is_empty() {
+        return 1;
+    }
+    println!("{} bots walking on {} for {} s", bots.len(), a.addr, a.seconds);
+    let t0 = Instant::now();
+    let mut last = Instant::now();
+    let mut prev = t0;
+    let mut code = 0;
+    while t0.elapsed().as_secs_f64() < a.seconds {
+        let now = t0.elapsed().as_secs_f64();
+        let dt = prev.elapsed().as_secs_f64();
+        prev = Instant::now();
+        for (c, w) in &mut bots {
+            let ctl = w.controls(now);
+            c.core.update(dt, ctl);
+            if ((now * 10.0) as u64).is_multiple_of(20) {
+                c.core.ping(now);
+            }
+            for e in c.poll(now) {
+                eprintln!("{}: {e}", c.core.name);
+            }
+        }
+        bots.retain(|(c, _)| {
+            if c.lost() {
+                eprintln!("{} lost the connection", c.core.name);
+            }
+            !c.lost()
+        });
+        if bots.is_empty() {
+            code = 1;
+            break;
+        }
+        if last.elapsed() > Duration::from_secs(5) {
+            last = Instant::now();
+            let n = bots.len() as f64;
+            let rtt = bots.iter().map(|b| b.0.core.stats.rtt_ms).sum::<f64>() / n;
+            let corr: u64 = bots.iter().map(|b| b.0.core.stats.corrections).sum();
+            let kin: u64 = bots.iter().map(|b| b.0.core.stats.bytes_in).sum();
+            println!(
+                "{:.0} s: {} bots, ping {rtt:.0} ms, corrections {corr}, received {:.1} KB/s per bot",
+                now,
+                bots.len(),
+                kin as f64 / 1024.0 / now / n
+            );
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    drop(bots);
+    let _ = std::fs::remove_dir_all(&base);
+    code
+}

@@ -1,0 +1,160 @@
+//! Sounds: the engine's built-in sounds (made from surfaces, crate
+//! voxel-audio) and the project's own, `assets/sounds/<name>.wav`
+//! (stored mono, 48 kHz, 16-bit). Games play them by name.
+
+use std::sync::Arc;
+
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::session::Session;
+
+/// Names of the built-in sounds.
+pub const BUILTIN_NAMES: [&str; 12] = [
+    "step", "land", "jump", "dig", "build", "break", "impact", "coin", "beep", "goal", "hurt", "whoosh",
+];
+
+/// Most sounds a project may hold.
+pub const MAX_SOUNDS: usize = 500;
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SoundInfo {
+    pub name: String,
+    /// What it is (built-in sounds) or "project sound".
+    pub description: String,
+    pub builtin: bool,
+    /// Built-in sounds change with the material they come from.
+    pub uses_material: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f32>,
+}
+
+impl Session {
+    fn sounds_dir(&self) -> ApiResult<std::path::PathBuf> {
+        Ok(self.project_root()?.join("assets").join("sounds"))
+    }
+
+    /// Built-in sounds, then the project's.
+    pub fn sound_list(&self) -> ApiResult<Vec<SoundInfo>> {
+        let material = |n: &str| !["coin", "beep", "goal", "hurt", "whoosh"].contains(&n);
+        let mut out: Vec<SoundInfo> = voxel_audio::SOUNDS
+            .iter()
+            .map(|(n, d)| SoundInfo {
+                name: n.to_string(),
+                description: d.to_string(),
+                builtin: true,
+                uses_material: material(n),
+                seconds: None,
+            })
+            .collect();
+        let mut own = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(self.sounds_dir()?) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".wav")) else {
+                    continue;
+                };
+                if voxel_project::validate_name("sound", name).is_err() || voxel_audio::synth::is_builtin(name) {
+                    continue;
+                }
+                let seconds = hound::WavReader::open(&p)
+                    .ok()
+                    .map(|r| r.duration() as f32 / r.spec().sample_rate as f32);
+                own.push(SoundInfo {
+                    name: name.to_string(),
+                    description: "project sound".into(),
+                    builtin: false,
+                    uses_material: false,
+                    seconds,
+                });
+            }
+        }
+        own.sort_by(|a, b| a.name.cmp(&b.name));
+        out.extend(own);
+        Ok(out)
+    }
+
+    /// Is there a sound of this name (built-in or the project's)?
+    pub fn sound_exists(&self, name: &str) -> bool {
+        voxel_audio::synth::is_builtin(name)
+            || (voxel_project::validate_name("sound", name).is_ok()
+                && self.sounds_dir().is_ok_and(|d| d.join(format!("{name}.wav")).is_file()))
+    }
+
+    /// A project sound's samples (mono, 48 kHz).
+    pub fn sound_samples(&self, name: &str) -> ApiResult<Arc<[f32]>> {
+        voxel_project::validate_name("sound", name)?;
+        let p = self.sounds_dir()?.join(format!("{name}.wav"));
+        let bytes = std::fs::read(&p).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                ApiError::new(ErrorCode::NotFound, format!("there is no sound '{name}'")).with_hint("sound_list shows the sounds")
+            }
+            _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
+        })?;
+        voxel_audio::decode_wav(&bytes)
+            .map(Into::into)
+            .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))
+    }
+
+    /// Bring a WAV file into the project as a sound (channels are mixed
+    /// to mono and it is resampled to 48 kHz).
+    pub fn sound_import(&self, name: &str, path: &str, overwrite: bool) -> ApiResult<SoundInfo> {
+        self.writable_root()?;
+        voxel_project::validate_name("sound", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        if voxel_audio::synth::is_builtin(name) {
+            return Err(ApiError::invalid(
+                "name",
+                format!("'{name}' is a built-in sound; pick another name"),
+            ));
+        }
+        let file = self.import_path(path)?;
+        let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
+        let mono = voxel_audio::decode_wav(&bytes).map_err(|e| ApiError::invalid("path", e))?;
+        let dir = self.sounds_dir()?;
+        let dest = dir.join(format!("{name}.wav"));
+        if dest.exists() && !overwrite {
+            return Err(ApiError::new(ErrorCode::AlreadyExists, format!("a sound '{name}' exists")).with_hint("pass overwrite: true"));
+        }
+        if !dest.exists() && self.sound_list()?.iter().filter(|s| !s.builtin).count() >= MAX_SOUNDS {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("a project holds at most {MAX_SOUNDS} sounds"),
+            ));
+        }
+        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: voxel_audio::RATE,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut w = hound::WavWriter::new(&mut buf, spec).map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+            for s in &mono {
+                w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16)
+                    .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+            }
+            w.finalize().map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+        }
+        voxel_project::fsutil::atomic_write(&dest, buf.get_ref()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        Ok(SoundInfo {
+            name: name.to_string(),
+            description: "project sound".into(),
+            builtin: false,
+            uses_material: false,
+            seconds: Some(mono.len() as f32 / voxel_audio::RATE as f32),
+        })
+    }
+
+    pub fn sound_delete(&self, name: &str) -> ApiResult<()> {
+        self.writable_root()?;
+        voxel_project::validate_name("sound", name)?;
+        let p = self.sounds_dir()?.join(format!("{name}.wav"));
+        std::fs::remove_file(&p).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("there is no project sound '{name}'")),
+            _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
+        })
+    }
+}

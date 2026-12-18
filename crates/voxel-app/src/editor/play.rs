@@ -1,0 +1,374 @@
+//! Play mode: the editor becomes a game client. Single player runs a game
+//! server inside the editor (the same server others can join), so there
+//! is one code path for single player and multiplayer.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glam::{DVec3, IVec3};
+use voxel_api::SessionHandle;
+use voxel_api::query::RayHit;
+use voxel_net::client::{Controls, GameClient};
+use voxel_net::core::{LogLine, ServerCore};
+use voxel_net::proto::Action;
+use voxel_net::server::{GameServer, ServerConfig};
+use voxel_render::ObjectInstance;
+
+use super::figures::{Animators, ModelRef, RigCache, figure};
+
+/// Object model id of the built-in player figure.
+pub const PLAYER_MODEL: u64 = 0xF1A7_0000_0000_0001;
+
+/// How a game is started from the editor.
+#[derive(Clone, Debug)]
+pub enum Start {
+    /// A server inside the editor that only this machine can reach.
+    Single,
+    /// A server inside the editor that others can join on `port`.
+    Host { port: u16 },
+    /// Someone else's server.
+    Join { addr: String, key: String },
+}
+
+/// What the UI shows and collects while playing.
+#[derive(Clone, Debug, Default)]
+pub struct PlayUi {
+    pub title: String,
+    pub controls: Controls,
+    /// Left click: dig here. Shift+left: build here.
+    pub dig: Option<RayHit>,
+    pub build: Option<RayHit>,
+    /// Action buttons pressed this frame (left click or F: primary, right
+    /// click: secondary, E: interact), each with the direction aimed in.
+    pub press: Vec<(voxel_sim::ActionKind, [f64; 3])>,
+    pub hud: Option<String>,
+    /// The game screen the server shows this player, with its values.
+    pub screen: Option<(
+        std::sync::Arc<voxel_ui::Layout>,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    )>,
+    /// The inventory and quest log is open (the I key toggles it).
+    pub inventory_open: bool,
+    /// The inventory screen and its values, while it is open.
+    pub inventory: Option<(
+        std::sync::Arc<voxel_ui::Layout>,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    )>,
+    /// A button of the game screen was clicked (its id).
+    pub ui_click: Option<String>,
+    /// The conversation the player is in.
+    pub dialogue: Option<voxel_net::proto::DialogueView>,
+    /// An answer of the conversation was picked (from 0).
+    pub dialogue_choose: Option<u32>,
+    /// The items the player holds.
+    pub items: std::collections::BTreeMap<String, u32>,
+    pub messages: Vec<String>,
+    pub stats: String,
+    pub ready: bool,
+}
+
+pub struct Play {
+    pub server: Option<GameServer>,
+    pub client: GameClient,
+    started: Instant,
+    last_ping: f64,
+    pub title: String,
+    /// The client's world is on screen.
+    pub shown: bool,
+    /// Reloads scripts into the server inside the editor when they change.
+    scripts: Option<voxel_script::Watcher>,
+    rigs: RigCache,
+    animators: Animators,
+    /// Clip events of figures since the sound last took them: (feet, name).
+    pub clip_events: Vec<(DVec3, String)>,
+}
+
+/// A script problem as one log line.
+/// The camera (yaw, pitch in radians) a game starts with: level, along
+/// the facing of the spawn point the player appeared at (`yaw_deg`,
+/// 0 = +x, 90 = +z, the same angles the camera uses).
+pub fn start_look(yaw_deg: f64) -> (f32, f32) {
+    ((yaw_deg.rem_euclid(360.0) as f32).to_radians(), 0.0)
+}
+
+pub fn problem_line(p: &voxel_script::Problem) -> String {
+    match p.line {
+        Some(l) => format!("scripts/{}.luau:{l}: {}", p.script, p.message),
+        None => format!("scripts/{}.luau: {}", p.script, p.message),
+    }
+}
+
+fn play_dir(project_root: &Path, name: &str) -> PathBuf {
+    project_root.join(".voxel").join("play").join(name)
+}
+
+/// Where games played from the editor keep their players' saved data.
+pub fn saves_dir(project_root: &Path) -> PathBuf {
+    play_dir(project_root, "server").join("saves")
+}
+
+impl Play {
+    /// Start a game from the editor's session (its open world).
+    pub fn start(how: &Start, editor: &SessionHandle, project_root: &Path, name: &str) -> Result<Self, String> {
+        let (server, addr, key, title) = match how {
+            Start::Join { addr, key } => (None, addr.clone(), key.clone(), format!("joined {addr}")),
+            Start::Single | Start::Host { .. } => {
+                let (world, files) = editor.call(|s| s.snapshot_files()).map_err(|e| e.to_string())?;
+                let mut core = ServerCore::new(&play_dir(project_root, "server"), &world, files, name)?;
+                let scripts = voxel_script::load_dir(project_root)?;
+                for p in voxel_script::check(&scripts) {
+                    core.log.push(LogLine::Error(problem_line(&p)));
+                }
+                if !scripts.is_empty() {
+                    core.log.push(LogLine::Info(format!("{} scripts loaded", scripts.len())));
+                }
+                core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?));
+                let (bind, key) = match how {
+                    Start::Host { port } => (format!("0.0.0.0:{port}"), Some(voxel_net::new_key())),
+                    _ => ("127.0.0.1:0".to_string(), None),
+                };
+                let srv = GameServer::start(core, ServerConfig { bind, key: key.clone() })?;
+                let local = format!("127.0.0.1:{}", srv.addr.port());
+                let title = match &key {
+                    Some(k) => format!("hosting on port {} (key {k})", srv.addr.port()),
+                    None => "single player".to_string(),
+                };
+                (Some(srv), local, key.unwrap_or_default(), title)
+            }
+        };
+        let client = GameClient::connect(&addr, name, &key, &play_dir(project_root, &format!("client-{name}")))?;
+        Ok(Self {
+            server,
+            client,
+            started: Instant::now(),
+            last_ping: -10.0,
+            title,
+            shown: false,
+            scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
+            rigs: RigCache::default(),
+            animators: Animators::default(),
+            clip_events: Vec::new(),
+        })
+    }
+
+    pub fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// One editor frame: controls in, messages both ways. Returns lines
+    /// for the editor's log.
+    pub fn update(&mut self, dt: f64, ui: &mut PlayUi) -> Vec<(bool, String)> {
+        let now = self.now();
+        let mut log = Vec::new();
+        let c = &mut self.client;
+        c.core.update(dt, ui.controls);
+        if let Some(hit) = ui.dig.take() {
+            c.core.act(Action::Dig {
+                at: hit.voxel_center,
+                radius: 0.4,
+            });
+        }
+        for (which, aim) in ui.press.drain(..) {
+            c.core.press(which, Some(DVec3::from_array(aim)));
+        }
+        if let Some(id) = ui.ui_click.take() {
+            c.core.ui_click(&id);
+        }
+        if let Some(i) = ui.dialogue_choose.take() {
+            c.core.dialogue_choose(i);
+        }
+        if let Some(hit) = ui.build.take() {
+            let n = DVec3::from_array(hit.normal);
+            let at = DVec3::from_array(hit.voxel_center) + n * 0.3;
+            c.core.act(Action::Build {
+                at: at.to_array(),
+                radius: 0.3,
+                material: "brick_red".into(),
+            });
+        }
+        if now - self.last_ping > 1.0 {
+            self.last_ping = now;
+            c.core.ping(now);
+        }
+        for e in c.poll(now) {
+            log.push((true, e));
+        }
+        if let (Some(w), Some(s)) = (&mut self.scripts, &self.server) {
+            match w.poll() {
+                Some(Ok((rules, problems))) => {
+                    for p in &problems {
+                        log.push((true, format!("server: {}", problem_line(p))));
+                    }
+                    let n = rules.scripts().len();
+                    s.with_core(move |core| core.rules = Some(Box::new(rules)));
+                    log.push((false, format!("server: scripts reloaded ({n})")));
+                }
+                Some(Err(e)) => log.push((true, format!("server: scripts not reloaded: {e}"))),
+                None => {}
+            }
+        }
+        if let Some(s) = &self.server {
+            for l in s.log.try_iter() {
+                match l {
+                    LogLine::Info(t) => log.push((false, format!("server: {t}"))),
+                    LogLine::Error(t) => log.push((true, format!("server: {t}"))),
+                }
+            }
+        }
+        let st = &c.core.stats;
+        let mut stats = format!(
+            "ping {:.0} ms  corrections {} (last {:.2} m)  in {:.1} KB  out {:.1} KB  seen {}",
+            st.rtt_ms,
+            st.corrections,
+            st.last_correction_m,
+            st.bytes_in as f64 / 1024.0,
+            st.bytes_out as f64 / 1024.0,
+            st.entities_seen
+        );
+        if let Some(s) = &self.server {
+            let ss = s.stats.lock().unwrap();
+            stats += &format!(
+                "\nserver tick {:.2} ms  players {}  out {:.1} KB/s  in {:.1} KB/s",
+                ss.tick_ms,
+                ss.players.len(),
+                ss.bytes_out_per_s / 1024.0,
+                ss.bytes_in_per_s / 1024.0
+            );
+        }
+        ui.stats = stats;
+        ui.hud = c.core.hud.clone();
+        ui.dialogue = c.core.dialogue.clone();
+        ui.items = c.core.items.clone();
+        ui.messages = c
+            .core
+            .messages
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .map(|(f, t)| format!("{f}: {t}"))
+            .collect();
+        ui.ready = c.core.ready;
+        ui.title = self.title.clone();
+        if c.lost() {
+            log.push((true, "the game connection closed".into()));
+        }
+        log
+    }
+
+    fn rig(&mut self, name: &str) -> Option<std::sync::Arc<voxel_anim::Rig>> {
+        let session = &self.client.core.session;
+        self.rigs.get(name, |n| session.rig_get(n).ok())
+    }
+
+    /// Model names the entities in view need (their own and their rigs'
+    /// parts), to upload before [`Play::objects`].
+    pub fn model_names(&mut self) -> Vec<String> {
+        let now = self.now();
+        let mut out = Vec::new();
+        for e in self.client.core.view(now) {
+            match e.rig.as_deref().and_then(|r| self.rig(r)) {
+                Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
+                None => out.extend(e.model),
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Objects to draw: rigged entities (players) as animated figures,
+    /// other entities with a model. `model` returns an uploaded model's
+    /// (id, voxel size, height).
+    pub fn objects(&mut self, mut model: impl FnMut(&str) -> Option<ModelRef>) -> Vec<ObjectInstance> {
+        let now = self.now();
+        let t = self.client.core.view_time(now).unwrap_or(now);
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for e in self.client.core.view(now) {
+            let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
+            let feet = DVec3::from_array(e.pos);
+            if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
+                seen.insert(e.id);
+                let scripted = e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * voxel_sim::DT));
+                let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
+                for ev in events {
+                    self.clip_events.push((feet, ev));
+                }
+                out.extend(figure(&rig, &local, feet, e.yaw, &mut model));
+            } else if e.player.is_some() {
+                out.push(ObjectInstance {
+                    model: PLAYER_MODEL,
+                    position: feet + DVec3::Y * (PLAYER_SIZE.y as f64 * PLAYER_VOXEL * 0.5),
+                    rotation: rot,
+                    voxel_size: PLAYER_VOXEL,
+                });
+            } else if let Some(name) = &e.model
+                && let Some((id, vs, h)) = model(name)
+            {
+                // Tumbling things (debris) carry a full rotation and their
+                // box centre; the rest stand upright on `pos`.
+                // Projectiles carry their centre too, and point the way they fly.
+                let (position, rotation) = match e.rot {
+                    Some(q) => (feet, glam::DQuat::from_array(q).normalize()),
+                    None if e.flight.is_some() => (feet, rot * glam::DQuat::from_rotation_z(e.pitch.to_radians())),
+                    None => (feet + DVec3::Y * (h * 0.5), rot),
+                };
+                out.push(ObjectInstance {
+                    model: id,
+                    position,
+                    rotation,
+                    voxel_size: vs,
+                });
+            }
+        }
+        self.animators.keep(&seen);
+        out
+    }
+
+    pub fn stop(&mut self) {
+        self.client.close();
+        if let Some(s) = &mut self.server {
+            s.stop();
+        }
+    }
+}
+
+impl Drop for Play {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub const PLAYER_VOXEL: f64 = 0.0625;
+pub const PLAYER_SIZE: IVec3 = IVec3::new(6, 28, 10);
+
+/// A simple blocky figure facing +x (x is depth, z is shoulder width):
+/// legs, body, arms, head with hair and eyes. Built-in materials.
+pub fn player_model() -> (IVec3, Vec<u16>) {
+    let id = |n: &str| voxel_api::materials::resolve("m", &n.into()).unwrap_or(1);
+    let (legs, body, skin, hair) = (id("concrete"), id("brick_red"), id("sand"), id("bark"));
+    let s = PLAYER_SIZE;
+    let mut v = vec![0u16; (s.x * s.y * s.z) as usize];
+    for y in 0..s.y {
+        for z in 0..s.z {
+            for x in 0..s.x {
+                let m = match y {
+                    0..=11 if (2..=3).contains(&x) && matches!(z, 2 | 3 | 6 | 7) => legs,
+                    12..=20 if (1..=4).contains(&x) && (2..=7).contains(&z) => body,
+                    12..=20 if (2..=3).contains(&x) && matches!(z, 0 | 1 | 8 | 9) => body,
+                    21..=27 if (1..=4).contains(&x) && (3..=6).contains(&z) => {
+                        if y >= 26 || (x == 1 && y >= 22) || (x == 4 && y == 24 && matches!(z, 4 | 5)) {
+                            hair
+                        } else {
+                            skin
+                        }
+                    }
+                    _ => 0,
+                };
+                v[(x + y * s.x + z * s.x * s.y) as usize] = m;
+            }
+        }
+    }
+    (s, v)
+}

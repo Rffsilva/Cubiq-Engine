@@ -17,10 +17,11 @@ pub fn chunk_box(chunk: ChunkCoord) -> VoxelBox {
 }
 
 fn classify<F: Field>(field: &F, edits: &EditList, ctx: Option<&F::Ctx>, level: LevelIndex, b: VoxelBox) -> Region {
-    if edits.touches(level, b) {
+    let r = field.classify(ctx, level, b);
+    if r != Region::Mixed && edits.touches_region(level, b, r) {
         return Region::Mixed;
     }
-    field.classify(ctx, level, b)
+    r
 }
 
 enum BrickOut {
@@ -230,11 +231,7 @@ mod tests {
     #[test]
     fn edits_carve_solid_chunks() {
         let e = EditList::default();
-        e.push(crate::Edit {
-            center: DVec3::new(-8.0, -8.0, -8.0),
-            radius: 2.0,
-            material: 0,
-        });
+        e.push(crate::Edit::sphere(DVec3::new(-8.0, -8.0, -8.0), 2.0, 0));
         let ChunkData::Mixed(p) = generate_chunk(&Plane, &e, 0, ChunkCoord([-1, -1, -1])) else {
             panic!("carved chunk must be mixed")
         };

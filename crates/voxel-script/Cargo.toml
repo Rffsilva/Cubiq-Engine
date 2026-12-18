@@ -1,0 +1,22 @@
+[package]
+name = "voxel-script"
+description = "Luau game scripts: sandboxed, deterministic, run by the game server"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-api.workspace = true
+voxel-sim.workspace = true
+voxel-net.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+log.workspace = true
+mlua = { version = "0.12.3", features = ["luau", "vendored", "send", "serde"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+voxel-cutscene.workspace = true
+voxel-ui.workspace = true

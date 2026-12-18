@@ -6,6 +6,7 @@
 //! dynamic resolution and each frame renders into a sub-rectangle.
 
 use crate::gpu::GpuContext;
+use crate::objects::ObjectsGpu;
 use crate::shaders;
 use crate::world::WorldGpu;
 
@@ -209,6 +210,8 @@ pub struct WorldPasses {
     pub world_layout: wgpu::BindGroupLayout,
     pub world_bind: wgpu::BindGroup,
     pub frame_buffer: wgpu::Buffer,
+    /// [`crate::frame::LightUniform`] for the shade pass.
+    pub light_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
     beam: Pass,
     primary: Pass,
@@ -244,7 +247,7 @@ fn pipeline(
 }
 
 impl WorldPasses {
-    pub fn new(ctx: &GpuContext, world: &WorldGpu, alloc: (u32, u32), output: (u32, u32)) -> Self {
+    pub fn new(ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, alloc: (u32, u32), output: (u32, u32)) -> Self {
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
@@ -260,11 +263,20 @@ impl WorldPasses {
                 Slot::Storage,
                 Slot::Storage,
                 Slot::Storage,
+                // Moving objects: instances + hierarchy, model bricks.
+                Slot::Storage,
+                Slot::Storage,
             ],
         );
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniform"),
             size: std::mem::size_of::<crate::frame::FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let light_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("light uniform"),
+            size: std::mem::size_of::<crate::frame::LightUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -281,6 +293,8 @@ impl WorldPasses {
                 world.brick_mats.as_entire_binding(),
                 world.materials.as_entire_binding(),
                 world.mat_table.as_entire_binding(),
+                objects.meta.as_entire_binding(),
+                objects.vox.as_entire_binding(),
             ],
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -334,6 +348,7 @@ impl WorldPasses {
                 Slot::Tex(T::Uint),
                 Slot::Tex(float),
                 Slot::StoreTex(F::Rgba16Float),
+                Slot::Uniform,
             ],
         );
         let temporal = mk(
@@ -352,6 +367,7 @@ impl WorldPasses {
             world_layout,
             world_bind,
             frame_buffer,
+            light_buffer,
             sampler,
             beam,
             primary,
@@ -427,6 +443,7 @@ impl WorldPasses {
                         V(&im.steps.view),
                         V(&im.shadow[i].view),
                         V(&im.colour.view),
+                        self.light_buffer.as_entire_binding(),
                     ],
                 )
             })

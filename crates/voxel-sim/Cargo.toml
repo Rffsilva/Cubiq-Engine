@@ -1,0 +1,14 @@
+[package]
+name = "voxel-sim"
+description = "Game simulation: entities, fixed tick, character controller, voxel collision"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+
+[dev-dependencies]

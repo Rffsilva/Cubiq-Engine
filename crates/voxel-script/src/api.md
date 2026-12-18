@@ -1,0 +1,643 @@
+# Game scripts (Luau)
+
+Scripts make a level into a game: score points, open doors, count laps,
+spawn things, show text on players' screens. They are files in the
+project's `scripts/` folder, named `scripts/<name>.luau`, written in
+[Luau](https://luau.org) (Lua with optional types). The game server runs
+them; players never get the scripts.
+
+Every script file runs once when the game starts. A script can:
+
+- register handlers with `game.on(...)`, `game.after(...)`, `game.every(...)`;
+- `return` a table of methods: that makes it a **behaviour** that entities
+  use by naming the script in their `script` field. Each such entity gets
+  its own `self` table (`self.id`, `self.name`, `self.kind`, plus anything
+  you store on it) and these methods are called when they apply:
+  `init(self)`, `tick(self, dt)`, `enter(self, who)` and `exit(self, who)`
+  (trigger entities: a character walked in or out), `arrive(self)` and
+  `stuck(self)` (walking characters), `enter_water(self)` and
+  `leave_water(self)` (it went into or came out of water), `removed(self)`,
+  `interact(self, player)` (a player pressed the interact key, E, within
+  3 m of it: a lever, a shopkeeper) and `damaged(self, amount, source)`
+  (something hit it, see `game.damage`).
+
+```lua
+-- scripts/coin.luau: put on trigger entities with kind "trigger"
+local Coin = {}
+
+function Coin.enter(self, who)
+    local points = (game.prop(who, "points") or 0) + (game.prop(self.id, "value") or 1)
+    game.set_prop(who, "points", points)
+    game.hud(who, "Coins: " .. points)
+    game.sound("coin", game.entity(self.id).pos)
+    game.remove(self.id)
+end
+
+return Coin
+```
+
+```lua
+-- scripts/main.luau: a script with no entity
+game.on("join", function(player, name)
+    game.broadcast(name .. " joined")
+    game.hud(player, "Find the coins!")
+end)
+
+game.every(60, function()
+    game.broadcast("Another minute has passed")
+end)
+```
+
+## Rules
+
+- Scripts are **deterministic**: there is no wall clock and no `os`
+  library. Use `game.time()` (seconds of game time) and `game.random()`
+  (`math.random` is the same generator). The same inputs give the same
+  game on every machine, which multiplayer needs.
+- Positions are tables `{x = 1, y = 2, z = 3}`; functions also accept
+  `{1, 2, 3}` and Luau vectors. Metres; y is up.
+- Entities, including players, are numbers (their id). Players are
+  entities of kind `"player"`.
+- Each script has its own globals. Share code with `require("name")`,
+  which returns what `scripts/name.luau` returned.
+- Limits: 50 ms of script time per game tick in total and 64 MB of
+  memory. An endless loop stops with an error instead of freezing the
+  game. Errors name the script and line and do not stop other scripts.
+- Saving a script while the game runs reloads all scripts (players and
+  entities stay; script state starts fresh and `join` runs again for
+  everyone already playing).
+- **Which scripts run in a world.** A project's scripts are shared by all
+  its worlds. When a game starts, every script in `scripts/` is run once
+  (that is how `scripts/main.luau` above gets its `game.on` handlers),
+  unless its first comment lines say which worlds it is for:
+
+  ```lua
+  -- The arena's rules.
+  -- world: arena
+  ```
+
+  `-- world: arena, lobby` names several; `-- world: none` means "never
+  by itself". A script with such a line does not start in other worlds,
+  so one world's rules do not run in another. Two things always work
+  whatever the line says: a script named in an entity's `script` field
+  runs for that entity, and `require("name")` loads it. Scripts without
+  the line start in every world. Rule of thumb: put `-- world: <name>` at
+  the top of every script that sets up one world's game, and
+  `-- world: none` on behaviours that only entities use. The game's log
+  lists the scripts it did not start; `script_check` warns about a line
+  naming a world that does not exist.
+
+## Events: `game.on(event, fn)`
+
+| event | arguments | when |
+|---|---|---|
+| `"join"` | player, name | a player joined (also for players already in the game when scripts load) |
+| `"leave"` | player, name | a player left |
+| `"enter"` | trigger, who, trigger_name | a character walked into a trigger box |
+| `"exit"` | trigger, who, trigger_name | a character left a trigger box |
+| `"tick"` | dt | every game tick (30 per second; dt = 1/30) |
+| `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
+| `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
+| `"stuck"` | who | a walking character could not get further and stopped |
+| `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
+| `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
+| `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
+| `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
+| `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
+| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse) or `"interact"` (E); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
+| `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
+| `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
+| `"quest_start"` | player, quest | a player started a quest (a script, a dialogue choice or `kit/quests` started it) |
+| `"quest_step"` | player, quest, step | a player finished step number `step` of a quest (the last one too, just before `"quest_done"`) |
+| `"quest_done"` | player, quest | a player finished a quest; its rewards are already theirs |
+
+## Functions
+
+### Time and chance
+- `game.time()`: seconds of game time since the game started.
+- `game.tick()`: the tick number.
+- `game.after(seconds, fn)`: call `fn()` once later; returns a timer id.
+- `game.every(seconds, fn)`: call `fn()` repeatedly; returns a timer id.
+- `game.cancel(id)`: stop a timer.
+- `game.random()`: a number in [0, 1); `game.random(n)`: an integer 1..n;
+  `game.random(a, b)`: an integer a..b.
+
+### Messages
+- `game.log(...)` (and `print(...)`): a line in the server console.
+- `game.broadcast(text)`: a message to everyone.
+- `game.tell(player, text)`: a message to one player.
+- `game.hud(player, text)`: text shown on that player's screen
+  (`nil` clears it).
+
+### Sound
+- `game.sound(name, pos, volume, material)`: play a sound at a place
+  for the players near it (within 80 m). `pos = nil` plays it for
+  everyone, not placed. `volume` defaults to 1; `material` (like "bark"
+  or "rock") changes how built-in sounds sound. Built-in sounds: step,
+  land, jump, dig, build, break, impact, coin, beep, goal, hurt, whoosh;
+  project sounds are `assets/sounds/<name>.wav`.
+- `game.sound_to(player, name, volume)`: a sound only that player hears
+  (interface sounds).
+
+Players hear the world without scripts too: footsteps on the material
+underfoot, digging, building, landing, pieces breaking off and falling.
+Walls muffle sounds behind them and caves echo.
+
+### Effects
+- `game.effect(name, pos, dir, material)`: show a particle effect at
+  `pos` ({x, y, z}) to the players near it. `dir` (optional) is which way
+  it points; `material` (optional) is what "surface" means in it (dust of
+  sand). Built in: dust, debris, sparks, smoke, splash; project effects
+  are `assets/effects/<name>.toml`. Example:
+  `game.effect("sparks", e.pos, {x = 0, y = 1, z = 0})`.
+
+Digging, building, landings and pieces breaking off show dust and debris
+by themselves.
+
+### Cutscenes
+- `game.cutscene(player, name)`: play `assets/cutscenes/<name>.toml` for
+  one player, or everyone with `player = nil`. Their camera flies the
+  cutscene's path with its bars and captions, the same moment on every
+  screen, and their character stands still. Returns its length in
+  seconds, so `game.after(game.cutscene(p, "intro"), start_round)` runs
+  something when it ends.
+- `game.stop_cutscene(player)`: end it early (`nil`: everyone's).
+
+### Screens
+Game screens (HUDs and menus) are made in the editor's *Screens* tab or
+with `screen_save`, and saved as `assets/ui/<name>.toml`. Each player
+sees at most one screen at a time.
+- `game.ui(player, name)`: show screen `name` to one player, or everyone
+  with `player = nil`. `game.ui(player, nil)` hides it. The player's
+  values stay when the screen changes.
+- `game.ui_set(player, key, value)`: set a value the screen shows, for
+  one player or everyone (`nil`). Text shows it with `{key}` (`"Score:
+  {score}"`), bars fill from it, and elements with `show_if = "key"`
+  appear only while it is set and not `0`, `""` or `false`. Values are
+  numbers, text or true/false; `nil` removes one. Only changes are sent,
+  so setting the same value every tick costs nothing.
+- When a player clicks a button, the `"ui_click"` event runs with the
+  player, the button's id and the screen's name.
+
+```lua
+game.on("join", function(p)
+    game.ui(p, "hud")
+    game.ui_set(p, "health", 100)
+    game.ui_set(p, "paused", true)   -- shows the pause menu's buttons
+end)
+game.on("ui_click", function(p, button, screen)
+    if button == "resume" then game.ui_set(p, "paused", nil) end
+end)
+```
+
+### Dialogue
+Conversations are made in the editor's *Dialogue* tab or with
+`dialogue_save`, and saved as `assets/dialogue/<name>.toml`. A dialogue
+is a set of nodes (what someone says) joined by choices (what the player
+may answer). While a player is in one they see a box with the speaker,
+the text and the answers, and their character stands still.
+- `game.talk(player, name, start?)`: start dialogue `name` for a player,
+  at its start or at the node `start`. It replaces a conversation they
+  are already in. Fails when the dialogue does not exist or has problems
+  (`dialogue_check` lists them).
+- `game.end_talk(player)`: close the player's conversation. Returns
+  whether they were in one.
+- Choices do most of the work by themselves: `goto` leads to the next
+  node (or `"end"`), `set` writes the player's saved data (below), and
+  `if` offers a choice only while a saved value is set (or the player
+  holds that item); `if = "!key"` is the opposite. A node's text shows
+  saved values and item counts with `{key}`, and `{name}` is the
+  player's name.
+- `"choice"` runs after each answer and `"talk_end"` when the
+  conversation is over; use them for what a dialogue file cannot do
+  (give an item, open a door).
+
+```lua
+-- scripts/guard.luau, on a trigger around the guard
+local Guard = {}
+function Guard.enter(self, who)
+    if game.entity(who).is_player then game.talk(who, "guard") end
+end
+return Guard
+```
+```lua
+game.on("choice", function(p, dialogue, node, index)
+    if dialogue == "guard" and node == "bribe" and index == 1 then
+        if game.take(p, "coin", 5) then game.set_data(p, "gate_open", true) end
+    end
+end)
+game.on("talk_end", function(p, dialogue)
+    if dialogue == "guard" and game.data(p, "gate_open") then game.tell(p, "The gate opens.") end
+end)
+```
+
+### Player data and items
+What the game remembers about each player: named values (progress,
+choices they made) and items (an inventory of counts). Both are saved
+by player name in the server's game folder
+(`saves/players/<name>.json`), every 10 seconds and when the player
+leaves, and are back when a player with that name joins again, also
+after the server restarts. Entity props (`game.set_prop`) are not saved;
+use these for anything that must last.
+- `game.data(player, key)`: a saved value, or `nil` when it was never
+  set.
+- `game.set_data(player, key, value)`: save a number, text (at most 300
+  characters) or true/false; `nil` removes it. A player holds at most
+  256 values; keys are at most 64 characters.
+- `game.give(player, item, count?)`: give `count` (default 1) of an
+  item. Returns how many they have now. A player holds at most 64
+  different items.
+- `game.take(player, item, count?)`: take `count` (default 1). Returns
+  `false`, and takes nothing, when they have fewer.
+- `game.count(player, item)`: how many they have (0 when none).
+- `game.items(player)`: everything they hold, as `{item = count}`.
+- Dialogue choices read and write the same values (`set`, `if`), and
+  the player's client is told its items whenever they change.
+- Playing from the editor keeps this data between plays, like a real
+  game would; delete the `saves` folder of the play copy
+  (`.voxel/play/server/saves`) to start fresh. `play_start` (MCP) always
+  starts fresh.
+
+```lua
+game.on("join", function(p, name)
+    local visits = (game.data(p, "visits") or 0) + 1
+    game.set_data(p, "visits", visits)
+    if visits == 1 then game.give(p, "coin", 10) end
+    game.tell(p, "Visit " .. visits .. ", coins: " .. game.count(p, "coin"))
+end)
+```
+
+### Quests and inventory
+A quest is a file `assets/quests/<name>.toml` (made with `quest_save`):
+a title, steps done in order, and rewards. Each step has one goal:
+
+| goal | target | done when |
+|---|---|---|
+| `"talk_to"` | a dialogue's name | the player has had that conversation |
+| `"collect"` | an item's name, with `count` | the player holds that many (`take = true` takes them then) |
+| `"reach"` | an entity's or trigger's name, or `at = [x, y, z]` | the player is within `radius` metres (default 3), or walked into the trigger |
+| `"defeat"` | an entity kind or name, with `count` | the player beat that many (anything with `kit/health`: `kit/npc`, `kit/enemy`) |
+| `"flag"` | a saved data key | that value is set (a script's `game.set_data`, a dialogue choice's `set`), or a script calls `game.quest_progress` |
+
+```toml
+# assets/quests/herbs.toml
+title = "Herbs for the healer"
+description = "The healer needs three herbs from the meadow."
+
+[[steps]]
+id = "gather"
+text = "Find 3 herbs"
+goal = "collect"
+target = "herb"
+count = 3
+
+[[steps]]
+id = "return"
+text = "Bring the herbs to the healer"
+goal = "flag"
+target = "herbs_given"
+
+[rewards]
+items = { coin = 10 }
+score = 5
+```
+
+The game runs quests by itself: `kit/quests` loads in every game that
+has quest files, watches the goals and gives the rewards. Scripts only
+start quests and listen:
+- `game.quest_start(player, name)`: start a quest for a player. Returns
+  `false` when they already started or finished it.
+- `game.quest_state(player, name)`: `"none"`, `"active"` or `"done"`, and
+  for an active quest also the step number, how far that step is and out
+  of how many: `local state, step, have, need = game.quest_state(p, "herbs")`.
+- `game.quest_progress(player, name, amount?)`: count the player's
+  current step up by `amount` (default 1) from a script, for goals the
+  engine cannot see ("ring the bell"); a step that reaches its count is
+  done. Returns the state afterwards.
+- `game.quest_info(name)`: the quest file as a table (`title`, `steps`,
+  `rewards`; each step also has `line`, its text in the quest log, and
+  `need`), or `nil`. `game.quest_list()`: the names of the game's quests.
+- Events `"quest_start"`, `"quest_step"` and `"quest_done"` (above).
+- `require("kit/quests")` has more: `quests.list(player)`,
+  `quests.reset(player, name)`, settings for the messages and sounds.
+
+Progress is saved player data, so it lasts like everything else there,
+and **dialogue choices start and check quests with their `set` and
+`if`**, without any script. For a quest named `herbs`:
+
+| key | value |
+|---|---|
+| `quest_herbs` | not set: never started; `"active"`; `"done"`. A choice with `set = { quest_herbs = "active" }` starts the quest. `if = "!quest_herbs"`: only while it was never started |
+| `quest_herbs_done` | `true` once it is finished (`if = "quest_herbs_done"`) |
+| `quest_herbs_<step id>` | `true` while the step with that `id` is the current one (`if = "quest_herbs_return"`: the player is back with the herbs) |
+| `quest_herbs_step` | while active: the step number, counted from 1 |
+| `quest_herbs_count` | while active: how far the current step is |
+
+So a healer who gives the quest and takes the herbs is two choices:
+`{text = "Can I help?", if = "!quest_herbs", set = {quest_herbs = "active"}}`
+and `{text = "Here are your herbs.", if = "quest_herbs_return", set =
+{herbs_given = true}}`. Put the dialogue on a character with `script =
+"kit/talker"` and `props = {dialogue = "healer"}`: players talk to it
+with the interact key (E).
+
+**The inventory screen.** Players open it with I: their items and their
+active quests with the current step ("Find 3 herbs (1/3)"). It is the
+game screen `inventory`, built into the engine: save your own screen
+named `inventory` (`screen_save`) to restyle it. The engine fills in
+these values, on top of the values your game set with `game.ui_set`:
+`items` (one item per line), `quests` (each active quest: its title,
+then its step), `item_1`... `item_12` and `quest_1`... `quest_6` (single
+lines), `item_count`, `quest_count`, `quests_done`, `no_items` and
+`no_quests`. Items come from `game.give` (and `kit/pickup` with an
+`item` prop). `kit/quests` also sets the screen value `quest` (the
+player's first active quest and its step) for a line on the HUD.
+
+### Entities
+- `game.players()`: list of player entity ids.
+- `game.entity(id)`: a table `{id, kind, name, pos, yaw, model, size,
+  script, rig, clip, is_player, props}` or `nil` if it is gone.
+- `game.find(name)`: the id of the entity with that name, or `nil`.
+- `game.entities(kind)`: ids of all entities of a kind (all if `nil`).
+- `game.near(pos, radius, kind)`: ids within `radius` metres, nearest
+  first (`kind` optional).
+- `game.spawn{kind = "coin", name = "", pos = {...}, yaw = 0, model =
+  "prefab name", size = {x, y, z}, script = "coin", rig = "player",
+  props = {...}}`: make an entity; returns its id. `kind` and `pos` are
+  required; "player" is not allowed. `model` must be a saved prefab;
+  `rig` a rig (it is then drawn from the rig's parts and can animate).
+- `game.remove(id)`: remove an entity (not players).
+- `game.move(id, pos, yaw)`: move or teleport an entity (players too;
+  `yaw` optional, degrees).
+- `game.impulse(id, push)`: shove a physics body (debris): `push` is a
+  change of momentum in kg·m/s; returns the body's mass in kg (so
+  `game.impulse(id, {x = 0, y = 5 * mass, z = 0})` adds 5 m/s upward).
+- `game.in_water(id)`: true if the entity is in water or another liquid.
+  Players, walking characters and debris: at least a quarter under (the
+  same test as the `"enter_water"` event). Anything else: there is liquid
+  at its `pos`. False for an id that does not exist.
+- `game.set_density(id, density)`: how a physics body (debris) behaves
+  in liquid, as a multiple of water: below 1 it floats (0.5 rides half
+  out of the water), above 1 it sinks. Debris starts at 2.4 (stone),
+  except pieces of bark or leaves, which start at 0.6 and float.
+  Characters always float.
+- `game.play(id, clip)`: play an animation clip of the entity's rig
+  ("wave", "attack"); everyone sees it start at the same moment. Clips
+  that do not loop hold their last pose. `game.play(id, nil)` goes back
+  to the automatic clips (characters: idle, walk, run, jump, fall).
+- `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
+  start with the built-in rig "player". Built in as well, so a crowd
+  does not look like one person: "person_green", "person_dark", "person_orange" and "person_blue" are the same body in other clothes, and "beast_grey" is a grey figure for animals and monsters.
+- `game.prop(id, key)`: read a custom property.
+- `game.set_prop(id, key, value)`: store a custom property (numbers,
+  strings, booleans, tables).
+
+### AI: walking characters
+Any entity that is not a player can walk the world like a player does
+(gravity, steps, jumps onto ledges up to about 0.85 m, falls up to 3 m),
+along a path the server finds round walls and over hills. Give it
+`rig = "player"` (or your own rig) and it animates as it walks.
+- `game.walk_to(id, pos, opts)`: send it walking to `pos`. Returns `true`
+  if the path reaches there, `false` if it will get as close as it can,
+  `nil` if there is nowhere to stand near it. `opts` (optional):
+  `{run = true, jump = false, max_drop = 1, max_nodes = 20000}`. When it
+  arrives, `arrive(self)` and the `"arrive"` event run; if it is blocked
+  for about 3 seconds it stops and `"stuck"` runs.
+- `game.follow(id, target, distance, opts)`: keep walking after another
+  entity (a player), stopping `distance` metres from it (default 2). The
+  path is found again as the target moves. `"arrive"` runs each time it
+  catches up.
+- `game.stop(id)`: stop walking or following.
+- `game.walking(id)`: true while it is walking or following.
+- `game.path(from, to, opts)`: the path without walking it:
+  `{points = {{x, y, z, jump}...}, length, complete}`, or `nil`.
+- `game.can_see(a, b)`: true if nothing solid is between them. `a` and
+  `b` are entity ids (their eyes) or positions.
+
+At most 8 path searches (`walk_to`, `follow`, `path`) per tick; a search
+looks at up to 6000 squares of 0.5 m by default (`max_nodes` up to
+40000). Long paths cost more: send characters in short hops, or start
+searches on different ticks. A guard that chases players it can see:
+
+```lua
+local Guard = {}
+function Guard.init(self) game.every(0.5, function() Guard.look(self) end) end
+function Guard.look(self)
+    for _, p in game.players() do
+        if game.can_see(self.id, p) and not self.chasing then
+            self.chasing = p
+            game.follow(self.id, p, 1.5, {run = true})
+        end
+    end
+end
+function Guard.arrive(self) if self.chasing then game.broadcast("Caught!") end end
+return Guard
+```
+
+### Combat: actions, hits, damage, projectiles
+Players press action buttons (the `"action"` event); scripts decide what
+they do. The usual chain: an action arrives, the script asks what the
+attack touches (`game.hit_scan` for a shot, `game.hit_sphere` for a
+swing) or launches a projectile (`game.shoot`), and what is hit takes
+`game.damage`. `kit/weapon` and `kit/npc` do all of this from entity
+props; write it yourself only for something they cannot do.
+- `game.hit_scan(from, dir, range, ignore)`: the first thing a straight
+  line from `from` in direction `dir` meets within `range` metres
+  (default 50, up to 300): `{id, point, normal, distance, material}` or
+  `nil`. `id` is the entity hit; for the voxels (a wall, the ground) `id`
+  is nil and `material` names what was hit. `ignore` (optional) is an
+  entity id or a list of ids the line passes through: give the attacker,
+  or the line stops in their own body.
+- `game.hit_sphere(center, radius, ignore, through_walls)`: the ids of
+  the entities within `radius` metres of `center` (up to 64), nearest
+  first. Ones behind a wall are left out unless `through_walls` is true.
+- What can be hit: characters (players, anything that walks or has a
+  rig), physics bodies, and entities with a `size` or a `model`. Spawn
+  points, triggers and projectiles are never hit.
+- `game.damage(target, amount, source)`: tell the game that `target`
+  takes `amount` damage from `source` (an entity id, optional). It runs
+  the target's own `damaged(self, amount, source)` method and every
+  `"damage"` handler, and returns `true` if one of them says the target
+  died. With `kit/health` loaded (any kit behaviour that hurts loads it)
+  players and entities with an `hp` prop lose health; nothing else
+  happens to entities without health. All damage in a game goes through
+  here: weapons, projectiles, enemies, kill zones.
+- `game.shoot{from = pos, dir = {x, y, z}, speed = 30, gravity = 0,
+  life = 3, owner = id, damage = 0, radius = 0.1, explode = 0,
+  effect = "sparks", sound = "impact", model = "prefab", name = ""}`:
+  launch a projectile; returns its entity id (kind `"projectile"`), or
+  `nil` when 256 are already flying. Only `from` and `dir` are required.
+  It flies at `speed` m/s (up to 300), drops by `gravity` m/s² (9.8 for
+  an arrow), and ends after `life` seconds (up to 30). It hits the
+  voxels and any entity that can be hit except its `owner`; `radius`
+  makes it fatter against entities. When it hits, the `"projectile_hit"`
+  event runs, `effect` and `sound` play there, and with `damage` above 0
+  what it hit takes `game.damage(target, damage, owner)`. With `explode`
+  (metres, up to 4) it also blows a hole of that radius into the world,
+  pieces left without support break off and fall like after any dig,
+  everything in the blast takes the damage, and it also goes off when its
+  life runs out (a grenade). Projectiles are cheap: players are sent a
+  projectile once, when it is launched, and draw its flight themselves.
+- `game.set_digging(on)`: may players dig and build with their clicks
+  (true when the game starts)? Games with weapons usually turn it off.
+
+A blaster for everyone, written by hand:
+
+```lua
+game.set_digging(false)
+game.on("action", function(player, which, aim, eye)
+    if which == "primary" then
+        game.shoot{from = eye, dir = aim, speed = 40, owner = player,
+                   damage = 10, effect = "sparks"}
+    end
+end)
+game.on("projectile_hit", function(hit)
+    if hit.target and game.entity(hit.target).kind == "target" then
+        game.broadcast("Bullseye!")
+    end
+end)
+```
+
+### Voxels
+- `game.voxel(pos)`: the material name at a point, or `nil` for air
+  (`"water"` in water).
+- `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
+  Under water this is the bed, not the surface.
+- `game.raycast(from, dir, max)`: `{point, normal, distance, material}`
+  of the first voxel along a ray, or `nil`. This one stops at water too
+  (`material` is `"water"`); `game.hit_scan`, `game.can_see` and
+  projectiles pass through water.
+- `game.dig(pos, radius)`: remove a ball of voxels.
+- `game.fill(pos, radius, material)`: fill a ball with a material.
+- `game.box(min, max, material)`: fill a box; `material = nil` empties it.
+
+Voxel changes made by scripts are sent to every player like any edit.
+When a dig (by a player or a script) leaves a piece of the world with
+nothing holding it up, the piece breaks off and falls as a `"debris"`
+entity, and the `"break"` event fires.
+
+### Water
+
+Water (and any project material made with `liquid = true`) is voxels
+that nothing collides with. Characters in it float and swim (Space swims
+up), debris sinks or floats by its density, and walking characters path
+round water deeper than 0.7 m. `game.in_water(id)`, `game.set_density`
+and the `"enter_water"` / `"leave_water"` events are described above.
+Water does not flow and is not transparent. A pool that hurts:
+
+```lua
+game.every(0.5, function()
+    for _, p in game.players() do
+        local e = game.entity(p)
+        if game.in_water(p) and game.voxel({x = e.pos.x, y = e.pos.y + 0.1, z = e.pos.z}) == "lava" then
+            game.damage(p, 10)
+        end
+    end
+end)
+```
+
+## Errors
+
+Checking (`script_check`, and `script_write` for the script it saves)
+finds problems without running anything. Each has `script`, `line`,
+`col`, `severity`, a stable `code`, a plain `message`, a `hint` and a
+`snippet` (the line with a caret), and reads as one line:
+
+```text
+scripts/main.luau:2:8: error[unknown-function] game.hdu does not exist; did you mean game.hud?
+```
+
+| code | what |
+|---|---|
+| `syntax` | the script does not parse; a missing `end` points at the block that lacks it (by indentation) |
+| `unknown-function`, `colon-call` | a `game.*` function that does not exist (with did-you-mean), or `game:f()` |
+| `arg-count`, `arg-type`, `missing-field` | too few or too many arguments, a literal of the wrong type, `game.spawn` without `kind`/`pos` |
+| `unknown-event` | `game.on` with an event that does not exist |
+| `global-in-function` | a name assigned inside a function but never declared (did you mean `local`?) |
+| `unknown-entity`, `unknown-trigger` | `game.find("x")` or a trigger name compared in an `enter`/`exit` handler that nothing in the world (or spawned by a script) has |
+| `unknown-cutscene`, `unknown-effect`, `unknown-sound`, `unknown-rig`, `unknown-prefab`, `unknown-script` | a name the project does not have |
+| `missing-script` | an entity names a script that does not exist |
+
+Errors while the game runs go to the log with the script and line, the
+message in plain words, what was being handled with its arguments, the
+source line, a hint and the game-script lines that led there. The same
+error several times in a tick is one line with a count:
+
+```text
+scripts/main.luau:3: attempt to index nil with 'name' (2 times this tick)
+  while handling 'enter' for trigger 'goal' with (12 (trigger 'goal'), 1000000 (player 'ana'), "goal")
+  line 3: game.hud(who, e.name)
+  hint: something is nil where a table was expected (reading 'name'); ...
+  traceback (game scripts, innermost first):
+    scripts/main.luau:3 in function 'award'
+    scripts/main.luau:6 in a function
+```
+
+## Game kit
+
+Ready-made behaviours are built into the engine: use them before writing
+your own. Put one on an entity with `script = "kit/pickup"` and tune it
+with the entity's props, or use its functions from your script with
+`local pickup = require("kit/pickup")`. Nothing needs copying into the
+project. (A project file `scripts/kit/pickup.luau` replaces the built-in
+one, if you ever need to change how a behaviour works.)
+
+- `kit/core`: shared helpers: kit events, values on the HUD, players.
+- `kit/health`: hit points for players and entities: damage, healing,
+  death, and respawn at the last checkpoint.
+- `kit/score`: points for players and teams, a leader, a winning score.
+- `kit/pickup`: a coin, key or heart players collect by touching it:
+  points, an item, health; sound and effect; can come back after a while.
+- `kit/door`: blocks that open by a trigger, a key item, or coming close.
+- `kit/checkpoint`: where a player comes back after dying or falling.
+- `kit/killzone`: lava, spikes, or "everything below this height".
+- `kit/platform`: a solid platform that travels between points and
+  carries the players standing on it.
+- `kit/spawner`: makes entities every few seconds up to a limit.
+- `kit/enemy`: walks after players it can see, hurts them on touch, and
+  is beaten with a weapon or by jumping on its head.
+- `kit/weapon`: what players attack with on the attack button: a melee
+  swing, a shot, or an explosive; props set damage, range, cooldown,
+  projectile speed, effect and sound.
+- `kit/npc`: a character that stands guard or patrols between points,
+  chases and attacks (melee or ranged) players it sees, flees when badly
+  hurt and goes back home.
+- `kit/talker`: someone players talk to: pressing interact (E) near it
+  starts a dialogue.
+- `kit/quests`: quests with steps and rewards, kept in saved player data
+  (see "Quests and inventory").
+- `kit/race`: start line, gates and finish with a clock, laps, best times.
+- `kit/round`: waiting, countdown, playing, ended, and again.
+
+Each behaviour's props, functions and events are documented at the top of
+its source (the `kit_list` and `kit_get` tools show them). Behaviours
+report what happens as kit events, which any script can listen to:
+
+```lua
+local kit = require("kit/core")
+local score = require("kit/score")
+
+-- Coins are entities with script = "kit/pickup"; this adds a bonus.
+kit.on("pickup", function(player, id, info)
+    if info.name == "big_coin" then
+        score.add(player, 10)
+        kit.message(player, "Bonus!", 2)
+    end
+end)
+kit.on("death", function(who, by)
+    if kit.is_player(who) then game.broadcast(kit.name(who) .. " is out") end
+end)
+```
+
+Values the kit shows (`score`, `health`, `time`, `message`...) go to the
+player's game screen under those names when there is one
+(`kit.screen("hud")`); without a screen they show as a line of text.
+
+Entities of kind `"platform"` are solid boxes (their `size`): characters
+stand on them and are carried along when a script moves them with
+`game.move`. Everything else about an entity stays as it is: it does not
+block anything unless its kind is `"platform"`.
+
+Whole games built from these (coin hunt, race, arena survival, parkour,
+an RPG village with quests)
+are stamped into a project with the `template_apply` tool; each writes a
+short script of its own that you can read and change.

@@ -1,131 +1,215 @@
 # Voxel engine
 
-A GPU ray-traced voxel engine prototype in Rust + wgpu, aimed at open worlds
-at 16x Minecraft detail (6.25 cm voxels). The minimum spec is a base M1
-MacBook Air (8 GB); an M4 MacBook is the high-settings target.
+A game engine for worlds made of small cubes (6.25 cm each, 16 times finer
+than Minecraft), built so that **an AI agent does the game making**. You
+say what game you want; Claude builds the world, writes the rules, tests it
+with robot players and hands you something to play. You need no game-dev
+experience and you never have to write code.
 
-The work follows the approved prototype plan. **P0 to P7 are implemented:**
-calibration, the brick world, stress scenes, the GPU ray tracer, clipmap
-streaming and LOD, lighting and the temporal upscaler, the benchmark matrix
-and world editing. What is not done yet is measuring it on a Mac: every
-performance number below the "Verified without a Mac" line comes from a
-software GPU and says nothing about Metal speed.
+It runs on macOS (Apple Silicon) and Linux.
 
-| Terrain | Forest | City | Lattice |
+| Terrain | Forest | City | The editor |
 |---|---|---|---|
-| ![terrain](docs/images/terrain.png) | ![forest](docs/images/forest.png) | ![city](docs/images/city.png) | ![lattice](docs/images/lattice.png) |
+| ![terrain](docs/images/terrain.png) | ![forest](docs/images/forest.png) | ![city](docs/images/city.png) | ![editor](docs/images/editor-library.png) |
 
-*Rendered headless on lavapipe (software Vulkan) in the cloud, M1 preset.*
+What is in the box:
 
-## Run it
+- **`voxel`**, one program that does everything: makes projects, runs the
+  editor, plays games, serves AI agents, packages a game for friends.
+- **An MCP server** (`voxel mcp`): the connection Claude uses to build
+  worlds, place things, write game scripts, take pictures of the result and
+  play-test with bots. More than 130 tools, with a guide written for agents.
+- **Game templates**: coin hunt, race, arena survival, parkour and an RPG
+  village with quests, working games to start from and change.
+- **An editor** (`voxel edit`) for looking around, building by hand and
+  leaving notes for the agent on the spot ("make this tower taller").
 
-One-time setup on a Mac:
+**Arriving here as an AI agent?** Go to [For AI agents](#for-ai-agents).
+
+## Install
+
+On a Mac, first install Apple's developer tools if you never have (this
+also gives you `git`): open Terminal and run `xcode-select --install`.
+
+Then three commands:
 
 ```sh
-xcode-select --install
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git
+git clone https://github.com/Rffsilva/Voxel-engine-.git voxel-engine
+cd voxel-engine
+./scripts/install.sh
 ```
 
-Then:
+The script checks for Rust (the language the engine is written in) and asks
+before installing it, builds the engine (several minutes the first time),
+puts the `voxel` command on your PATH and checks your machine. Nothing
+needs `sudo`. If it says a folder was added to your PATH, open a new
+Terminal window afterwards.
+
+Check any time with:
 
 ```sh
-cd Voxel-engine-
-./scripts/bench.sh           # self test, then the benchmark with the m1 preset
-./scripts/bench.sh all       # m1 and m4 presets
-cargo run --release          # interactive viewer, fullscreen, terrain
-cargo run --release -- --windowed --preset m4 --scene city
+voxel doctor
 ```
 
-The benchmark runs every scene in turn: load from cold, 50 fixed poses, a
-180 deg/s spin, walking at 6 m/s, riding at 20 m/s, flying at 60 m/s, 20
-edits, and a 5 km teleport. That is about 4 to 5 minutes per preset. Add
-`--soak-minutes 10` for the memory soak. Don't touch the keyboard or
-trackpad while it runs. It prints per-segment numbers and PASS/FAIL lines,
-and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
+## Make your first game
 
-### Viewer controls
+```sh
+voxel new ~/VoxelGames/my-game --template coin_hunt
+voxel play ~/VoxelGames/my-game
+```
+
+That is a working game: find the coins before the time runs out.
 
 | Key | Does |
 |---|---|
-| Click | Grab the mouse. Then left click carves, right click places |
-| `[` `]` | Edit sphere radius |
-| WASD, Space/E, Ctrl/Q, Shift | Move, up, down, x4 |
-| 1 2 3 4 | 6, 20, 60, 250 m/s |
-| Tab | Next scene (terrain, forest, city, lattice) |
-| T / R | Teleport 5 km ahead / back to spawn |
-| O / P | Turn the sun |
-| F1 | HUD (frame and per-pass GPU times, streaming, pools, memory) |
-| F2 | Debug view: shaded, normals, levels, step heat map, fallback, albedo, AO, shadow, distance |
-| F3 to F7 | Beam prepass, shadows, temporal upscaler, AO, level cross-fade on/off |
-| F8 | Lock or unlock dynamic resolution |
-| Esc | Release the mouse, then quit |
+| W A S D | Walk |
+| Space | Jump |
+| Shift | Run |
+| Hold the right mouse button, move the mouse | Look around |
+| Left click | Dig, or press a button on the screen |
+| Shift + left click | Build |
+| Esc | Quit |
 
-## How it works
+Other templates: `race`, `arena_survival`, `parkour`, `village`, or `empty` for a
+world with no game in it. `--world-style terrain` (or `layered`, `forest`,
+`city`) puts it in a landscape instead of on flat ground.
 
-| Crate | Owns |
+## Make it yours, with Claude
+
+Connect Claude to the engine once:
+
+```sh
+voxel mcp-config
+```
+
+This prints two things to paste. For **Claude Code**, a `claude mcp add ...`
+command to run in the terminal. For **Claude Desktop**, a piece of JSON for
+its settings file (the output says which file). Then start a new Claude
+session and just ask:
+
+> Open my-game. Put the coins on a small island with a lighthouse, make it
+> dusk, and add a second level that is a race along the beach.
+
+Claude finds your games in `~/VoxelGames`. To watch it work, open the
+editor on the same project (`voxel edit ~/VoxelGames/my-game`); to tell it
+what to change, point at the spot in the editor and leave a pin note.
+
+## Give the game to someone
+
+```sh
+voxel package ~/VoxelGames/my-game --out ~/Desktop/my-game-package
+```
+
+This makes one folder with the engine, the game, a start file
+(`play.command` on a Mac, double-click it; `play.sh` on Linux) and a
+`README.txt` for players. Zip the folder and send it. It runs on the same
+kind of computer it was made on (a package made on an Apple Silicon Mac is
+for Apple Silicon Macs). Claude can do this for you too: ask it to package
+the game.
+
+## All the commands
+
+| Command | Does |
 |---|---|
-| `voxel-core` | Coordinates (integer chunk + float offset), byte formats, page allocator, materials, presets |
-| `voxel-gen` | Terrain, forest, city and lattice fields; the chunk builder; sphere edits |
-| `voxel-stream` | Clipmap levels, worker threads, priorities, upload budget, eviction, pool accounting |
-| `voxel-trace-cpu` | CPU reference for every GPU kernel, used by tests and the self test |
-| `voxel-render` | GPU pools, WGSL passes, temporal upscaler, dynamic resolution, GPU timers |
-| `voxel-app` | Window, camera, HUD, editing, `bench`, `selftest`, `screenshot`, `cpuframes` (main-thread ms per frame while streaming) |
+| `voxel new <folder> [--template T] [--world-style S]` | Create a project, optionally from a game template |
+| `voxel play <project> [--world W]` | Play the game; no editor |
+| `voxel edit <project> [--mcp-port 7781]` | The editor; with the port, an agent can share its world |
+| `voxel mcp [--projects-root DIR] [--open P]` | MCP server for AI agents (Claude starts this itself) |
+| `voxel mcp-config [--project P]` | Print the MCP settings to paste into Claude |
+| `voxel package <project> --out <dir>` | A folder players can run |
+| `voxel serve <project>` | Dedicated multiplayer server |
+| `voxel doctor` | Check GPU, folders, scripting; print MCP settings |
+| `voxel selftest`, `voxel bench`, `voxel screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
 
-- **World format.** A chunk is 256^3 voxels (16 m at level 0): a 64-bit mask
-  of 64^3 sectors, a sector is a 512-bit mask of 8^3 bricks, a brick is a
-  512-bit occupancy mask with one material reference. Empty and uniform
-  children collapse at every level. Materials use a 2-bit or 4-bit palette,
-  or 16 bits per voxel, chosen per brick (mostly 2-bit in practice).
-- **Levels.** Seven clipmap levels, each twice as coarse, each a box of 6^3
-  chunks on M1 (12^3 on M4) around the camera in a wrap-around table. Level 0
-  covers +-48 m at 6.25 cm; level 6 covers +-3 km at 4 m. A coarse voxel is
-  solid when at least a quarter of it is solid, so thin things fade instead of
-  swelling.
-- **Tracing.** One compute ray per pixel walks the hierarchy, skipping empty
-  chunks, sectors and bricks whole. Rays change level when the pixel cone
-  outgrows the voxel size or the ray leaves a level's box; a dithered band
-  hides the seam. Missing data falls back to the next coarser level. An 8x8
-  beam prepass finds where each tile's rays can start (about half the steps).
-- **Frame.** Beam, primary hit, sun shadow ray, shade (sun, sky ambient times
-  voxel AO, fog), temporal upscale to output resolution (reprojection,
-  neighbourhood clamp, depth rejection), tonemap and HUD. Dynamic resolution
-  holds the GPU budget; the M1 preset renders 800 lines and upscales.
-- **Streaming.** Worker threads generate chunks nearest the predicted camera
-  first, finest level first on ties. The main thread uploads within a
-  per-frame budget and writes a chunk's table entry last, so the GPU never
-  sees half a chunk. When a pool fills, level 0 shrinks rather than holes
-  appearing.
-- **Editing.** Edits are spheres applied after the generator, so every level
-  regenerates the edited chunks at its own resolution and the edit shows at
-  all distances.
+Every command explains itself with `--help`.
 
-## M1 and M4 numbers are estimated from an M5
+## For AI agents
 
-The only test machine is an M5 MacBook Air. The benchmark scales its
-measurements to the targets (M1 Air with a 7-core GPU, and a base M4 with a
-10-core GPU) by both the FP32 throughput ratio and the memory bandwidth
-ratio, and its checks use the more pessimistic of the two. For M5 to M1 that
-is the bandwidth ratio, about 0.45x. The benchmark runs at a fixed internal
-resolution so GPU times scale cleanly. Results files label these numbers
-`estimated`. The spec table is in `crates/voxel-app/src/estimate.rs`.
+You were given this repository's link and asked to set the engine up or
+make a game. Do exactly this.
 
-## Verified without a Mac
+**1. Install.** Needs `git`, a C/C++ compiler (macOS: Xcode Command Line
+Tools; Linux: `build-essential`) and Rust 1.88 or newer.
 
-- 58 unit and integration tests: formats, allocator, generators, streaming
-  under load and when pools are full, and the CPU tracer against brute force
-  and for holes between levels.
-- Every WGSL module is parsed, validated and translated to Metal Shading
-  Language by naga, the translator wgpu uses on macOS.
-- `voxel selftest` on lavapipe (software Vulkan): a streamed terrain is
-  mirrored on the CPU and every GPU pixel matches the CPU reference tracer
-  (100% of 36,000 pixels, with and without cross-fade), the beam prepass
-  changes 0.03% of pixels while halving ray steps, and a carve through the
-  pick readback moves the surface and still matches the CPU.
-- Pool sizes per preset: at the spawn points, the busiest scene uses 70% of
-  the brick pool, so the M1 world fits in about 400 MB of GPU memory.
-- A headless benchmark smoke run of all four scenes on lavapipe.
-- CI runs all of the above on Linux, and builds and runs the self test on a
-  macOS runner.
+```sh
+git clone https://github.com/Rffsilva/Voxel-engine-.git voxel-engine
+cd voxel-engine
+./scripts/install.sh --yes     # --yes also installs rustup if Rust is missing and
+                               # may add a PATH line to the shell profile: ask the
+                               # user first, or run without --yes and let them answer
+voxel doctor                   # must end with "Result: ready"
+```
 
-None of this measures Metal performance. Only a run on a Mac can.
+If `voxel` is not found afterwards, use the path the script printed
+(`~/.local/bin/voxel`), or `target/release/voxel` in the repository.
+
+**2. Connect MCP.** The engine is driven through its MCP server, not by
+editing project files.
+
+```sh
+voxel mcp-config               # prints the exact commands, with absolute paths
+```
+
+Run the `claude mcp add ...` line it prints (Claude Code), or put the JSON
+it prints into the Claude Desktop config file it names. MCP servers load
+when a session starts: **tell the user to start a new session**, and
+continue there. `voxel mcp-config --project <folder>` makes the server open
+one project at start; `--json` prints only the JSON.
+
+**3. Read the guide, then build.** In the new session read the MCP
+resource `voxel://guide` (the same text is
+[crates/voxel-mcp/src/guide.md](crates/voxel-mcp/src/guide.md)) before
+calling tools. A first game is three calls: `project_create
+{"path": "my-game"}`, `template_apply {"template": "coin_hunt", "world":
+"level-1"}`, then `play_start` / `play_step` to test it with bots. Look at
+what you build with `render_view`. In an existing project call `pin_list`
+first: those are the owner's notes.
+
+**4. Hand over.** The owner plays with `voxel play <project folder>` and
+looks around with `voxel edit <project folder>`; you cannot open those
+windows for them, so give them the command. `game_package` makes the folder
+they can send to friends.
+
+No MCP yet in this session? `voxel new <folder> --template coin_hunt`
+creates the same starting project from the shell.
+
+Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
+
+## Troubleshooting
+
+- **The build fails at "linking" on a Mac with "tapi error ... unknown
+  architecture arm64e.x1-macos".** This is the macOS 27 SDK.
+  `scripts/install.sh` notices and builds again with the newest macOS 26
+  SDK it finds. By hand:
+
+  ```sh
+  export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+  cargo build --release -p voxel-app
+  ```
+
+  (`ls /Library/Developer/CommandLineTools/SDKs` shows which you have.) Set
+  the same `SDKROOT` for later `cargo` commands in this repository.
+- **`voxel: command not found`.** Open a new Terminal window. If it is
+  still missing, run `./scripts/install.sh` again and say yes to the PATH
+  question, or use `~/.local/bin/voxel`.
+- **`voxel doctor` says FAIL at GPU.** Macs with Apple Silicon work as they
+  are. On Linux install your graphics card's Vulkan drivers. On a machine
+  with no graphics card (a server, a cloud sandbox) install the software
+  renderer (`sudo apt-get install -y mesa-vulkan-drivers`) and set
+  `WGPU_BACKEND=vulkan`: slow, but agents can build and take pictures.
+  `voxel mcp --no-render` works with no GPU at all, without pictures.
+- **A friend's Mac refuses to open `play.command`.** Right-click it, choose
+  Open, then Open again. The package's `README.txt` explains this.
+- **Claude does not see the voxel tools.** Start a new session after adding
+  the server. In Claude Code, `claude mcp list` should show `voxel`.
+
+## More to read
+
+- [crates/voxel-mcp/src/guide.md](crates/voxel-mcp/src/guide.md): the guide
+  agents read; also the best overview of what the engine can do.
+- [docs/editor.md](docs/editor.md): the editor.
+- [crates/voxel-script/src/api.md](crates/voxel-script/src/api.md): game
+  scripting (Luau).
+- [docs/engine.md](docs/engine.md): the renderer, the world format and the
+  benchmark.
+- [AGENTS.md](AGENTS.md): working on the engine's own code.

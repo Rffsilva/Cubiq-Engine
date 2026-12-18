@@ -25,6 +25,26 @@ pollster.workspace = true
 log.workspace = true
 env_logger.workspace = true
 png.workspace = true
+voxel-mcp.workspace = true
+voxel-api.workspace = true
+voxel-sim.workspace = true
+voxel-anim.workspace = true
+voxel-audio.workspace = true
+voxel-fx.workspace = true
+voxel-cutscene.workspace = true
+voxel-ui.workspace = true
+voxel-net.workspace = true
+voxel-script.workspace = true
+crossbeam-channel.workspace = true
+tokio.workspace = true
+voxel-egui.workspace = true
+tokio-util = "0.7"
+getrandom = "0.4"
+voxel-project.workspace = true
+blake3.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

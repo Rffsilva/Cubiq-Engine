@@ -1,0 +1,250 @@
+//! Rigs for animation: `assets/rigs/<name>.toml` in the project (crate
+//! voxel-anim describes them). A rig's parts are prefabs; the built-in
+//! "player" rig uses built-in models named `@player_<part>`. A project
+//! file of the same name replaces a built-in rig.
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use glam::{DVec3, IVec3};
+use schemars::JsonSchema;
+use serde::Serialize;
+use voxel_anim::{Clip, LocalPose, Rig};
+use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
+
+use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::limits::VOXEL;
+use crate::models;
+use crate::session::Session;
+
+/// Largest rig file.
+pub const MAX_RIG_BYTES: usize = 512 * 1024;
+/// Most rigs a project may hold.
+pub const MAX_RIGS: usize = 200;
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RigInfo {
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Part names, parents first.
+    pub parts: Vec<String>,
+    pub clips: Vec<String>,
+    /// Comes with the engine (no file in the project).
+    pub builtin: bool,
+}
+
+impl RigInfo {
+    fn of(name: &str, rig: &Rig, builtin: bool) -> Self {
+        Self {
+            name: name.into(),
+            description: rig.description.clone(),
+            parts: rig.parts.iter().map(|p| p.name.clone()).collect(),
+            clips: rig.clips.keys().cloned().collect(),
+            builtin,
+        }
+    }
+}
+
+/// Built-in part models by name: (hash, model, voxel size in metres).
+type Builtins = HashMap<String, (String, Arc<VoxelModel>, f64)>;
+
+fn builtins() -> &'static Builtins {
+    static B: OnceLock<Builtins> = OnceLock::new();
+    B.get_or_init(|| {
+        let vs = VOXEL / voxel_anim::builtin::BUILTIN_DETAIL as f64;
+        voxel_anim::builtin_models()
+            .into_iter()
+            .filter_map(|(name, size, voxels)| {
+                let m = VoxelModel::new(size, voxels)?;
+                Some((name, (models::hash(&m), Arc::new(m), vs)))
+            })
+            .collect()
+    })
+}
+
+/// A built-in part model (`@player_torso`): hash, voxels, voxel size.
+pub fn builtin_object(name: &str) -> ApiResult<(String, Arc<VoxelModel>, f64)> {
+    builtins()
+        .get(name)
+        .cloned()
+        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("there is no built-in model '{name}'")))
+}
+
+fn rig_problem(name: &str, problems: &[String]) -> ApiError {
+    ApiError::invalid("rig", format!("rig '{name}' has problems: {}", problems.join("; ")))
+        .with_hint("rig_get shows a working rig ('player') to copy from")
+}
+
+impl Session {
+    fn rigs_dir(&self) -> ApiResult<std::path::PathBuf> {
+        Ok(self.project_root()?.join("assets").join("rigs"))
+    }
+
+    /// The project's rigs and the built-in ones, sorted by name.
+    pub fn rig_list(&self) -> ApiResult<Vec<RigInfo>> {
+        let mut out: Vec<RigInfo> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(self.rigs_dir()?) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".toml")) else {
+                    continue;
+                };
+                if voxel_project::validate_name("rig", name).is_err() {
+                    continue;
+                }
+                if let Ok(rig) = self.rig_get(name) {
+                    out.push(RigInfo::of(name, &rig, false));
+                }
+            }
+        }
+        for name in voxel_anim::builtin_rig_names() {
+            if !out.iter().any(|r| r.name == name)
+                && let Some(rig) = voxel_anim::builtin_rig(name)
+            {
+                out.push(RigInfo::of(name, &rig, true));
+            }
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
+
+    /// A rig by name: the project's file, else a built-in rig.
+    pub fn rig_get(&self, name: &str) -> ApiResult<Rig> {
+        voxel_project::validate_name("rig", name)?;
+        let p = self.rigs_dir()?.join(format!("{name}.toml"));
+        match std::fs::read_to_string(&p) {
+            Ok(text) => voxel_anim::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => voxel_anim::builtin_rig(name).ok_or_else(|| {
+                ApiError::new(ErrorCode::NotFound, format!("there is no rig '{name}'")).with_hint("rig_list shows the rigs")
+            }),
+            Err(e) => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+        }
+    }
+
+    /// Everything wrong with a rig, including part models that do not
+    /// exist.
+    pub fn rig_problems(&self, rig: &Rig) -> Vec<String> {
+        let mut out = rig.check();
+        for p in &rig.parts {
+            if let Err(e) = self.prefab_object(&p.model) {
+                out.push(format!("part '{}': {}", p.name, e.message));
+            }
+        }
+        out
+    }
+
+    /// Create or replace a rig. Refused with a list of problems if it
+    /// would not work.
+    pub fn rig_save(&self, name: &str, rig: &Rig) -> ApiResult<RigInfo> {
+        self.writable_root()?;
+        voxel_project::validate_name("rig", name)?;
+        let problems = self.rig_problems(rig);
+        if !problems.is_empty() {
+            return Err(rig_problem(name, &problems));
+        }
+        let text = voxel_anim::to_text(rig).map_err(|e| ApiError::new(ErrorCode::Internal, e))?;
+        if text.len() > MAX_RIG_BYTES {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("a rig file is at most {} KB", MAX_RIG_BYTES / 1024),
+            ));
+        }
+        let dir = self.rigs_dir()?;
+        let p = dir.join(format!("{name}.toml"));
+        if !p.exists() && self.rig_list()?.iter().filter(|r| !r.builtin).count() >= MAX_RIGS {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("a project holds at most {MAX_RIGS} rigs"),
+            ));
+        }
+        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        Ok(RigInfo::of(name, rig, false))
+    }
+
+    /// Add or replace one clip of a rig (a built-in rig is copied into
+    /// the project first).
+    pub fn clip_save(&self, rig_name: &str, clip_name: &str, clip: &Clip) -> ApiResult<RigInfo> {
+        voxel_project::validate_name("clip", clip_name)?;
+        let mut rig = self.rig_get(rig_name)?;
+        rig.clips.insert(clip_name.to_string(), clip.clone());
+        self.rig_save(rig_name, &rig)
+    }
+
+    /// Delete a project rig file (a built-in rig of that name comes back).
+    pub fn rig_delete(&self, name: &str) -> ApiResult<()> {
+        self.writable_root()?;
+        voxel_project::validate_name("rig", name)?;
+        let p = self.rigs_dir()?.join(format!("{name}.toml"));
+        std::fs::remove_file(&p).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("the project has no rig file '{name}'")),
+            _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
+        })
+    }
+
+    /// The rig in one pose as a single model (for pictures and checks):
+    /// the parts' voxels resampled into one grid at the finest part voxel
+    /// size. Returns the model, its voxel size, and the position of the
+    /// entity origin (feet) in model voxels.
+    pub fn rig_pose_model(&self, rig: &Rig, local: &LocalPose) -> ApiResult<(VoxelModel, f64, DVec3)> {
+        let poses = rig.pose(local);
+        let mut parts = Vec::with_capacity(rig.parts.len());
+        for p in &rig.parts {
+            let (_, m, vs) = self.prefab_object(&p.model).map_err(|e| e.with_field("rig"))?;
+            parts.push((m, vs));
+        }
+        let Some(v) = parts.iter().map(|p| p.1).reduce(f64::min) else {
+            return Err(ApiError::invalid("rig", "the rig has no parts"));
+        };
+        let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+        for ((m, vs), pose) in parts.iter().zip(&poses) {
+            let e = m.size().as_dvec3() * *vs * 0.5;
+            for i in 0..8 {
+                let c = DVec3::new(
+                    if i & 1 == 0 { -e.x } else { e.x },
+                    if i & 2 == 0 { -e.y } else { e.y },
+                    if i & 4 == 0 { -e.z } else { e.z },
+                );
+                let w = pose.centre + pose.rot * c;
+                lo = lo.min(w);
+                hi = hi.max(w);
+            }
+        }
+        lo = lo.min(DVec3::ZERO);
+        let size = ((hi - lo) / v).ceil().as_ivec3().max(IVec3::ONE);
+        if size.max_element() > MAX_MODEL_EDGE || (size.x as usize) * (size.y as usize) * (size.z as usize) > MAX_MODEL_VOXELS {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                "the posed rig is too large to show as one model",
+            ));
+        }
+        let mut voxels = vec![0u16; (size.x * size.y * size.z) as usize];
+        for ((m, vs), pose) in parts.iter().zip(&poses) {
+            let ms = m.size();
+            let e = ms.as_dvec3() * *vs * 0.5;
+            let inv = pose.rot.inverse();
+            let r = e.length();
+            let a = (((pose.centre - r - lo) / v).floor().as_ivec3()).max(IVec3::ZERO);
+            let b = (((pose.centre + r - lo) / v).ceil().as_ivec3()).min(size);
+            for z in a.z..b.z {
+                for y in a.y..b.y {
+                    for x in a.x..b.x {
+                        let w = lo + (IVec3::new(x, y, z).as_dvec3() + 0.5) * v;
+                        let l = (inv * (w - pose.centre) + e) / *vs;
+                        let c = l.floor().as_ivec3();
+                        if c.min_element() < 0 || c.x >= ms.x || c.y >= ms.y || c.z >= ms.z {
+                            continue;
+                        }
+                        let mat = m.voxels()[(c.x + ms.x * (c.y + ms.y * c.z)) as usize];
+                        if mat != 0 && mat != voxel_gen::MODEL_KEEP {
+                            voxels[(x + size.x * (y + size.y * z)) as usize] = mat;
+                        }
+                    }
+                }
+            }
+        }
+        let model = VoxelModel::new(size, voxels).ok_or_else(|| ApiError::new(ErrorCode::Internal, "posed model size"))?;
+        Ok((model, v, -lo / v))
+    }
+}

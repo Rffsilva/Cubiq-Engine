@@ -1,0 +1,363 @@
+//! Combat for scripts: action buttons, hits, damage and projectiles.
+//!
+//! `game.hit_scan` and `game.hit_sphere` find what an attack touches,
+//! `game.damage` reports damage to every `"damage"` listener (kit/health
+//! is one, so all damage goes through one place), and `game.shoot`
+//! launches a projectile the simulation flies and the server replicates.
+
+use std::cell::RefCell;
+
+use glam::DVec3;
+use mlua::{Function, Lua, Table, Value};
+use voxel_net::core::CoreAccess;
+use voxel_sim::projectile::{MAX_EXPLODE, MAX_LIFE, MAX_PROJECTILES, MAX_SPEED, Shot};
+use voxel_sim::{ActionKind, EntityId, VoxelWorld};
+
+use super::{ScriptRules, pos_table, rt_err, vec3};
+
+/// How close an entity must be for the interact key to reach it, metres.
+pub const INTERACT_REACH: f64 = 3.0;
+/// How deep `game.damage` may be called from inside "damage" handlers.
+const MAX_DAMAGE_DEPTH: u32 = 8;
+/// What `game.shoot` understands.
+const SHOOT_FIELDS: &[&str] = &[
+    "from", "dir", "speed", "gravity", "life", "owner", "damage", "radius", "explode", "effect", "sound", "model", "name",
+];
+
+/// Entity ids to leave out: nil, one id, or a list of ids.
+fn ids(v: &Value, what: &str) -> mlua::Result<Vec<EntityId>> {
+    let one = |v: &Value| match v {
+        Value::Integer(n) if *n >= 0 => Some(EntityId(*n as u32)),
+        Value::Number(n) if *n >= 0.0 && n.fract() == 0.0 => Some(EntityId(*n as u32)),
+        _ => None,
+    };
+    match v {
+        Value::Nil => Ok(Vec::new()),
+        Value::Table(t) => t
+            .clone()
+            .sequence_values::<Value>()
+            .map(|v| one(&v?).ok_or_else(|| rt_err(format!("{what} must be an entity id or a list of ids"))))
+            .collect(),
+        v => Ok(vec![
+            one(v).ok_or_else(|| rt_err(format!("{what} must be an entity id or a list of ids")))?,
+        ]),
+    }
+}
+
+impl ScriptRules {
+    /// Tell everything that listens that `target` takes `amount` damage
+    /// from `source`: the target's own behaviour (`damaged` method), then
+    /// the "damage" handlers. True when a handler says it died.
+    pub(super) fn deal_damage(&self, ac: &RefCell<&mut CoreAccess<'_>>, target: u32, amount: f64, source: Option<u32>) -> bool {
+        if !(amount.is_finite() && amount > 0.0) || !ac.borrow().sim.entities.contains_key(&EntityId(target)) {
+            return false;
+        }
+        let before = {
+            let mut rt = self.rt.borrow_mut();
+            if rt.damage_depth >= MAX_DAMAGE_DEPTH {
+                return false;
+            }
+            rt.damage_depth += 1;
+            rt.current.clone()
+        };
+        if let Some((s, f, me)) = self.method(target, "damaged") {
+            self.call(ac, &s, &f, (me, amount, source), &format!("damaged(self) of entity {}", target));
+        }
+        let mut died = false;
+        for (s, f) in self.handlers("damage") {
+            {
+                let mut rt = self.rt.borrow_mut();
+                if rt.stopped.contains(&s) {
+                    continue;
+                }
+                rt.current = s.clone();
+            }
+            match f.call::<Value>((target, amount, source)) {
+                Ok(v) => died |= v == Value::Boolean(true),
+                Err(e) => self.failed(ac, &s, &e),
+            }
+        }
+        let mut rt = self.rt.borrow_mut();
+        rt.current = before;
+        rt.damage_depth -= 1;
+        died
+    }
+
+    /// A player pressed an action button: the "action" handlers hear it,
+    /// and the interact key also reaches the nearest entity whose
+    /// behaviour has an `interact` method.
+    pub(super) fn on_action(&self, ac: &RefCell<&mut CoreAccess<'_>>, entity: EntityId, which: ActionKind, aim: [f64; 3]) {
+        let eye = {
+            let a = ac.borrow();
+            let Some(e) = a.sim.entities.get(&entity) else { return };
+            e.pos() + DVec3::Y * a.sim.params.eye_height
+        };
+        if which == ActionKind::Interact {
+            let nearest = {
+                let a = ac.borrow();
+                let rt = self.rt.borrow();
+                rt.instances
+                    .iter()
+                    .filter(|(id, i)| **id != entity.0 && matches!(i.methods.get::<Option<Function>>("interact"), Ok(Some(_))))
+                    .filter_map(|(id, _)| {
+                        let e = a.sim.entities.get(&EntityId(*id))?;
+                        let d = match voxel_sim::hit::hit_box(e, &a.sim.params) {
+                            Some(b) => voxel_sim::hit::box_distance(&b, eye),
+                            None => e.zone().map_or(e.pos().distance(eye), |b| voxel_sim::hit::box_distance(&b, eye)),
+                        };
+                        (d <= INTERACT_REACH).then_some((d, *id))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            };
+            if let Some((_, id)) = nearest
+                && let Some((s, f, me)) = self.method(id, "interact")
+            {
+                self.call(ac, &s, &f, (me, entity.0), &format!("interact(self) of entity {}", id));
+            }
+        }
+        for (s, f) in self.handlers("action") {
+            let args = (|| Ok::<_, mlua::Error>((pos_table(&self.lua, aim)?, pos_table(&self.lua, eye.to_array())?)))();
+            match args {
+                Ok((aim, eye)) => self.call(
+                    ac,
+                    &s,
+                    &f,
+                    (entity.0, which.name(), aim, eye),
+                    &format!("'action' {} of {}", which.name(), entity.0),
+                ),
+                Err(e) => self.failed(ac, &s, &e),
+            }
+        }
+    }
+
+    /// A projectile hit: the "projectile_hit" handlers hear it, then what
+    /// it hit takes its damage (everything in the blast for explosive ones).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn on_projectile_hit(
+        &self,
+        ac: &RefCell<&mut CoreAccess<'_>>,
+        projectile: EntityId,
+        owner: Option<EntityId>,
+        target: Option<EntityId>,
+        pos: [f64; 3],
+        normal: [f64; 3],
+        damage: f64,
+        explode: f64,
+    ) {
+        let info = |lua: &Lua| -> mlua::Result<Table> {
+            let t = lua.create_table()?;
+            t.raw_set("id", projectile.0)?;
+            t.raw_set("owner", owner.map(|o| o.0))?;
+            t.raw_set("target", target.map(|o| o.0))?;
+            t.raw_set("pos", pos_table(lua, pos)?)?;
+            t.raw_set("normal", pos_table(lua, normal)?)?;
+            t.raw_set("damage", damage)?;
+            t.raw_set("explode", explode)?;
+            Ok(t)
+        };
+        for (s, f) in self.handlers("projectile_hit") {
+            match info(&self.lua) {
+                Ok(t) => self.call(ac, &s, &f, t, "'projectile_hit'"),
+                Err(e) => self.failed(ac, &s, &e),
+            }
+        }
+        if damage <= 0.0 {
+            return;
+        }
+        let mut hurt: Vec<EntityId> = target.into_iter().collect();
+        if explode > 0.0 {
+            let mut guard = ac.borrow_mut();
+            let acc = &mut **guard;
+            let w: &mut dyn VoxelWorld = &mut *acc.world;
+            for (id, _) in acc.sim.hit_sphere(Some(w), DVec3::from_array(pos), explode, &[]) {
+                if !hurt.contains(&id) {
+                    hurt.push(id);
+                }
+            }
+        }
+        for id in hurt {
+            self.deal_damage(ac, id.0, damage, owner.map(|o| o.0));
+        }
+    }
+}
+
+/// Bind the combat functions of `game` to this tick's server access.
+pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
+    scope: &'s mlua::Scope<'s, '_>,
+    this: &'a ScriptRules,
+    ac: &'a RefCell<&'b mut CoreAccess<'c>>,
+) -> mlua::Result<()> {
+    let set = |name: &str, f: Function| this.core.raw_set(name, f);
+    set(
+        "hit_scan",
+        scope.create_function(move |lua, (from, dir, range, ignore): (Value, Value, Option<f64>, Value)| {
+            let o = vec3(&from, "game.hit_scan: from")?;
+            let d = vec3(&dir, "game.hit_scan: dir")?;
+            if d.length() < 1e-9 {
+                return Err(rt_err("game.hit_scan: dir must not be zero (it is the direction of the ray)"));
+            }
+            let range = range.unwrap_or(50.0);
+            if !(range.is_finite() && range > 0.0 && range <= voxel_sim::hit::MAX_RANGE) {
+                return Err(rt_err(format!(
+                    "game.hit_scan: range must be more than 0 and at most {} m",
+                    voxel_sim::hit::MAX_RANGE
+                )));
+            }
+            let ignore = ids(&ignore, "game.hit_scan: ignore")?;
+            let mut guard = ac.borrow_mut();
+            let acc = &mut **guard;
+            let Some(h) = acc.sim.hit_scan(&mut *acc.world, o, d, range, &ignore) else {
+                return Ok(Value::Nil);
+            };
+            let t = lua.create_table()?;
+            t.raw_set("id", h.entity.map(|e| e.0))?;
+            t.raw_set("point", pos_table(lua, h.point.to_array())?)?;
+            t.raw_set("normal", pos_table(lua, h.normal.to_array())?)?;
+            t.raw_set("distance", h.distance)?;
+            if h.entity.is_none() {
+                // The voxel just behind the surface.
+                let inside = h.point - h.normal * (acc.world.voxel_size() * 0.5);
+                let m = acc
+                    .session
+                    .voxel_get(&[inside.to_array()])
+                    .ok()
+                    .and_then(|v| v.into_iter().next())
+                    .filter(|v| v.solid)
+                    .map(|v| v.material_name);
+                t.raw_set("material", m)?;
+            }
+            Ok(Value::Table(t))
+        })?,
+    )?;
+    set(
+        "hit_sphere",
+        scope.create_function(
+            move |_, (center, radius, ignore, through_walls): (Value, f64, Value, Option<bool>)| {
+                let c = vec3(&center, "game.hit_sphere: center")?;
+                if !(radius.is_finite() && radius > 0.0 && radius <= 64.0) {
+                    return Err(rt_err("game.hit_sphere: radius must be more than 0 and at most 64 m"));
+                }
+                let ignore = ids(&ignore, "game.hit_sphere: ignore")?;
+                let mut guard = ac.borrow_mut();
+                let acc = &mut **guard;
+                let w: Option<&mut dyn VoxelWorld> = if through_walls == Some(true) { None } else { Some(&mut *acc.world) };
+                Ok(acc
+                    .sim
+                    .hit_sphere(w, c, radius, &ignore)
+                    .into_iter()
+                    .map(|h| h.0.0)
+                    .collect::<Vec<u32>>())
+            },
+        )?,
+    )?;
+    set(
+        "damage",
+        scope.create_function(move |_, (target, amount, source): (u32, f64, Option<u32>)| {
+            if amount.is_nan() {
+                return Err(rt_err("game.damage: amount must be a number"));
+            }
+            Ok(this.deal_damage(ac, target, amount, source))
+        })?,
+    )?;
+    set(
+        "shoot",
+        scope.create_function(move |_, def: Table| {
+            for pair in def.clone().pairs::<Value, Value>() {
+                let key = pair?.0;
+                let known = key
+                    .as_string()
+                    .is_some_and(|k| k.to_str().is_ok_and(|k| SHOOT_FIELDS.contains(&&*k)));
+                if !known {
+                    return Err(rt_err(format!(
+                        "game.shoot: unknown field '{}'; fields are {}",
+                        key.to_string().unwrap_or_default(),
+                        SHOOT_FIELDS.join(", ")
+                    )));
+                }
+            }
+            let from = vec3(&def.get::<Value>("from")?, "game.shoot: from")?;
+            let dir = vec3(&def.get::<Value>("dir")?, "game.shoot: dir")?;
+            let Some(dir) = dir.try_normalize() else {
+                return Err(rt_err("game.shoot: dir must not be zero (it is the direction to shoot in)"));
+            };
+            let num = |key: &str, default: f64, lo: f64, hi: f64| -> mlua::Result<f64> {
+                let v = def
+                    .get::<Option<f64>>(key)
+                    .map_err(|_| rt_err(format!("game.shoot: {key} must be a number")))?
+                    .unwrap_or(default);
+                if !(v.is_finite() && (lo..=hi).contains(&v)) {
+                    return Err(rt_err(format!("game.shoot: {key} must be {lo} to {hi}")));
+                }
+                Ok(v)
+            };
+            let text = |key: &str| -> mlua::Result<String> {
+                Ok(def
+                    .get::<Option<String>>(key)
+                    .map_err(|_| rt_err(format!("game.shoot: {key} must be text")))?
+                    .unwrap_or_default())
+            };
+            let speed = num("speed", 30.0, 0.5, MAX_SPEED)?;
+            let gravity = num("gravity", 0.0, -100.0, 100.0)?;
+            let life = num("life", 3.0, 0.05, MAX_LIFE)?;
+            let damage = num("damage", 0.0, 0.0, 1e9)?;
+            let radius = num("radius", 0.1, 0.0, 2.0)?;
+            let explode = num("explode", 0.0, 0.0, MAX_EXPLODE)?;
+            let (effect, sound, model, name) = (text("effect")?, text("sound")?, text("model")?, text("name")?);
+            let owner = def
+                .get::<Option<u32>>("owner")
+                .map_err(|_| rt_err("game.shoot: owner must be an entity id"))?;
+            let mut a = ac.borrow_mut();
+            if let Some(o) = owner
+                && !a.sim.entities.contains_key(&EntityId(o))
+            {
+                return Err(rt_err(format!("game.shoot: owner: there is no entity {o}")));
+            }
+            if !effect.is_empty() && a.session.effect_get(&effect).is_err() {
+                return Err(rt_err(format!(
+                    "game.shoot: effect: there is no effect '{effect}' (built in: dust, debris, sparks, smoke, splash)"
+                )));
+            }
+            if !sound.is_empty() && !a.session.sound_exists(&sound) {
+                return Err(rt_err(format!(
+                    "game.shoot: sound: there is no sound '{sound}' (built in: {})",
+                    super::voxel_audio_names()
+                )));
+            }
+            if !model.is_empty() && a.session.prefab_info(&model).is_err() {
+                return Err(rt_err(format!("game.shoot: model: there is no prefab '{model}'")));
+            }
+            // Full: the shot is dropped rather than failing the script.
+            if a.sim.projectile_count() >= MAX_PROJECTILES || a.sim.entities.len() >= super::MAX_ENTITIES {
+                return Ok(None);
+            }
+            let id = a.sim.shoot(Shot {
+                from,
+                vel: dir * speed,
+                gravity,
+                life,
+                owner: owner.map(EntityId),
+                radius,
+                damage,
+                explode,
+                effect,
+                sound,
+                model: (!model.is_empty()).then_some(model),
+                name,
+            });
+            // Drawn pointing the way it flies.
+            if let Some(e) = a.sim.entities.get_mut(&id) {
+                e.yaw = dir.z.atan2(dir.x).to_degrees();
+                e.pitch = dir.y.asin().to_degrees();
+            }
+            Ok(Some(id.0))
+        })?,
+    )?;
+    set(
+        "set_digging",
+        scope.create_function(move |_, on: bool| {
+            *ac.borrow_mut().digging = on;
+            Ok(())
+        })?,
+    )?;
+    Ok(())
+}
