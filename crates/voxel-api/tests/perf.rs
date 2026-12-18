@@ -148,8 +148,8 @@ fn check(name: &str, got: &str, want: &str) {
 #[test]
 fn same_results_spline() {
     for (style, seed, len, want_preview, want) in [
-        ("gentle", 1, 36.0, "1de5a421ebf387eb", "8071ded2eb6efb0c"),
-        ("mountains", 7, 24.0, "f7fad390add090fd", "6ed9a3de2999f466"),
+        ("gentle", 1, 36.0, "1de5a421ebf387eb", "f7d9a3fb07f50177"),
+        ("mountains", 7, 24.0, "f7fad390add090fd", "4aa02370907d611d"),
     ] {
         let d = tempfile::tempdir().unwrap();
         let mut s = terrain(&d, style, seed);
@@ -157,6 +157,8 @@ fn same_results_spline() {
         check(&format!("spline preview {style}"), &preview(&s, &r), want_preview);
         s.edit("t", &[as_op(r)], None).unwrap();
         // A river and a fence across the road: they read what it built.
+        // (Fingerprints updated when rivers started filling with the
+        // built-in water.)
         let river = json!({"op": "spline", "kind": "river", "points": [[8, 0, -9], [10, 0, 9]], "width": 3});
         let fence = json!({"op": "spline", "kind": "fence", "points": [[2, 0, 6], [14, 0, 7], [20, 0, 12]]});
         let wall = json!({"op": "spline", "kind": "wall", "points": [[2, 0, -6], [14, 0, -7]], "closed": false});
