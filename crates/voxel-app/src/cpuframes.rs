@@ -1,4 +1,4 @@
-//! `voxel cpuframes`: main-thread CPU time per frame while streaming, without
+//! `cubiq cpuframes`: main-thread CPU time per frame while streaming, without
 //! a window or a render. Measures `Engine::update`, `frame_input` and the
 //! world flush (clip upload plus an empty submit), the parts of a frame that
 //! run on the main thread and must not spike.

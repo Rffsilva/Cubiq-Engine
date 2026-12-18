@@ -5,7 +5,8 @@
 //! square is *standable* at a height when the voxel under the middle of it
 //! is solid and a character-sized box fits on top. A* searches from square
 //! to square (eight directions): up a step without jumping, up a ledge by
-//! jumping, down any drop up to [`NavParams::max_drop`]. Nothing is built
+//! jumping, down any drop up to [`NavParams::max_drop`], and across gaps
+//! by a running jump ([`NavParams::leap_speed`]). Nothing is built
 //! in advance, so paths always follow the world as it is now, edits
 //! included; the price is that a search costs time in proportion to the
 //! area it explores ([`NavParams::max_nodes`] caps it).
@@ -40,6 +41,18 @@ pub struct NavParams {
     pub max_drop: f64,
     /// Most squares a search may look at before giving up.
     pub max_nodes: usize,
+    /// Speed over the ground in a running jump across a gap, m/s (0:
+    /// never jump gaps). Gaps a little shorter than this speed carries a
+    /// character while it is in the air are jumped.
+    pub leap_speed: f64,
+    /// Upward speed at take-off, m/s (as the character's).
+    pub jump_speed: f64,
+    /// Gravity, m/s^2 (as the character's).
+    pub gravity: f64,
+    /// No floor lower than this height counts (metres): below it the game
+    /// kills or resets characters (a kill zone under a course).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lowest: Option<f64>,
 }
 
 impl Default for NavParams {
@@ -61,7 +74,31 @@ impl NavParams {
             jump_up: jump.max(0.0),
             max_drop: 3.0,
             max_nodes: 6000,
+            leap_speed: c.run_speed * 0.8,
+            jump_speed: c.jump_speed,
+            gravity: c.gravity,
+            lowest: None,
         }
+    }
+
+    /// Longest jump across a gap, from the middle of the square jumped
+    /// from to the middle of the square landed on, when the landing is
+    /// `rise` metres higher (negative: lower). None if it is too high.
+    pub fn leap_reach(&self, rise: f64) -> Option<f64> {
+        if self.leap_speed <= 0.0 || self.gravity <= 0.0 || rise > self.jump_up {
+            return None;
+        }
+        // Time in the air until the feet come down to the landing:
+        // jump_speed * t - g t^2 / 2 = rise.
+        let (v, g) = (self.jump_speed, self.gravity);
+        let disc = v * v - 2.0 * g * rise;
+        if disc < 0.0 {
+            return None;
+        }
+        let t = (v + disc.sqrt()) / g;
+        // Less a margin for where the jump really starts (up to half a
+        // metre before or after the middle of the square).
+        Some((self.leap_speed * t - 0.6).max(0.0))
     }
 }
 
@@ -73,6 +110,10 @@ pub struct Waypoint {
     /// Reaching it from the previous point needs a jump.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub jump: bool,
+    /// Reaching it means a running jump across a gap from the previous
+    /// point (which is at the edge): run, and jump when there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leap: bool,
 }
 
 /// The answer of a path search.
@@ -179,6 +220,18 @@ pub fn floor_near(w: &mut dyn VoxelWorld, p: &NavParams, at: DVec3, up: f64, dow
         }
     }
     None
+}
+
+/// True if the middle of a character standing at `feet` is over ground
+/// (within a step below its feet, so slopes and stairs count), not over a
+/// drop with only the edge of its box on the rim of a ledge, where it
+/// slides off easily.
+pub fn over_ground(w: &mut dyn VoxelWorld, p: &NavParams, feet: DVec3) -> bool {
+    let vs = w.voxel_size();
+    let row = (feet.y / vs).round() as i32 - 1;
+    let depth = (p.step_up / vs).ceil() as i32;
+    let (x, z) = ((feet.x / vs).floor() as i32, (feet.z / vs).floor() as i32);
+    (0..=depth).any(|d| w.solid(IVec3::new(x, row - d, z)))
 }
 
 /// True if nothing solid lies on the straight line from `a` to `b`.
@@ -314,7 +367,13 @@ impl Grid<'_> {
             let f = floors(self.w, x, z, self.p.half_width, lo2, hi2, from);
             self.cols.insert((ix, iz), (lo2, hi2, f));
         }
-        let mut cands: Vec<i32> = self.cols[&(ix, iz)].2.iter().copied().filter(|f| *f > lo && *f < hi).collect();
+        let min = self.p.lowest.map_or(i32::MIN, |m| (m / self.vs).ceil() as i32);
+        let mut cands: Vec<i32> = self.cols[&(ix, iz)]
+            .2
+            .iter()
+            .copied()
+            .filter(|f| *f > lo && *f < hi && *f >= min)
+            .collect();
         cands.sort_by_key(|f| ((f - from).abs(), -f));
         let mut found = None;
         for f in cands {
@@ -333,6 +392,87 @@ impl Grid<'_> {
         }
         self.reach.insert((ix, iz, from), found);
         found
+    }
+
+    /// Whether a character fits on square (ix, iz) with its feet at row
+    /// `f` (cached).
+    fn fits_at(&mut self, ix: i32, iz: i32, f: i32) -> bool {
+        if let Some(&ok) = self.fit.get(&(ix, iz, f)) {
+            return ok;
+        }
+        let (x, z) = self.centre(ix, iz);
+        let ok = fits(self.w, &self.p, DVec3::new(x, f as f64 * self.vs, z));
+        self.fit.insert((ix, iz, f), ok);
+        ok
+    }
+
+    /// A running jump from square `k` in direction (dx, dz) across a gap:
+    /// the square landed on, if there is a gap there and a floor in reach
+    /// beyond it with room to fly over the gap.
+    fn leap(&mut self, k: Key, dx: i32, dz: i32) -> Option<Key> {
+        let reach = self.p.leap_reach(-self.p.max_drop)?;
+        let step = self.p.cell * if dx != 0 && dz != 0 { std::f64::consts::SQRT_2 } else { 1.0 };
+        let most = (reach / step).floor() as i32;
+        if most < 2 {
+            return None;
+        }
+        // A gap: the next square has no floor near this one's height, or
+        // only its rim (a character there stands on the edge of its box).
+        let next = (k.0 + dx, k.1 + dz);
+        if let Some(f) = self.floor(next.0, next.1, k.2)
+            && (f - k.2) as f64 * self.vs >= -self.p.step_up
+            && !self.on_edge((next.0, next.1, f))
+        {
+            return None;
+        }
+        for n in 2..=most {
+            let (ix, iz) = (k.0 + dx * n, k.1 + dz * n);
+            let Some(f) = self.floor(ix, iz, k.2) else {
+                continue;
+            };
+            let rise = (f - k.2) as f64 * self.vs;
+            if rise < -self.p.step_up {
+                // Still down in the gap.
+                continue;
+            }
+            let ok = self.p.leap_reach(rise).is_some_and(|r| n as f64 * step <= r + 1e-9);
+            if !ok {
+                return None;
+            }
+            // Land with the middle of the character over ground, not on
+            // the very edge.
+            if self.on_edge((ix, iz, f)) {
+                continue;
+            }
+            // Room to fly: the character fits over every square of the
+            // gap at the higher of the two heights.
+            let top = f.max(k.2);
+            for i in 1..n {
+                if !self.fits_at(k.0 + dx * i, k.1 + dz * i, top) {
+                    return None;
+                }
+            }
+            return Some((ix, iz, f));
+        }
+        None
+    }
+
+    /// True if the middle of square `k` is not over solid ground: the
+    /// character stands there on the edge of its box only, and slides off
+    /// easily.
+    fn on_edge(&mut self, k: Key) -> bool {
+        let feet = self.feet(k);
+        !over_ground(self.w, &self.p, feet)
+    }
+
+    /// True if there is ground under the middle half of a character
+    /// halfway between squares `a` and `b`, at a height between theirs
+    /// (or a step under the lower).
+    fn ground_between(&mut self, a: Key, b: Key) -> bool {
+        let m = (self.feet(a) + self.feet(b)) * 0.5;
+        let lo = a.2.min(b.2) - self.rows(self.p.step_up) - 1;
+        let hi = a.2.max(b.2) + 1;
+        !floors(self.w, m.x, m.z, self.p.half_width * 0.5, lo, hi, a.2).is_empty()
     }
 
     fn feet(&self, k: Key) -> DVec3 {
@@ -357,6 +497,12 @@ impl Grid<'_> {
             let Some(f) = floor_near(self.w, &self.p, at, self.p.step_up, self.p.step_up) else {
                 return false;
             };
+            // The middle of the character must be over ground all the way:
+            // a line that grazes corners or runs along a rim with only the
+            // edge of the box over ground walks it off into a gap.
+            if !over_ground(self.w, &self.p, f) {
+                return false;
+            }
             y = f.y;
         }
         (y - b.y).abs() <= self.p.step_up
@@ -394,6 +540,8 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
     let mut parent: Vec<usize> = vec![usize::MAX];
     let mut cost: Vec<f64> = vec![0.0];
     let mut closed: Vec<bool> = vec![false];
+    // The way into each node was a jump across a gap.
+    let mut leapt: Vec<bool> = vec![false];
     let mut index: HashMap<Key, usize> = HashMap::from([(sk, 0)]);
     let mut open = BinaryHeap::from([Open {
         f: h(sk, &g),
@@ -423,22 +571,46 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
             break;
         }
         let here = g.feet(k);
+        let mut moves: Vec<(Key, bool)> = Vec::with_capacity(16);
         for (dx, dz) in DIRS {
-            let Some(f) = g.floor(k.0 + dx, k.1 + dz, k.2) else {
-                continue;
-            };
-            if dx != 0 && dz != 0 {
-                // No cutting corners: both side squares must be open too.
-                let a = g.floor(k.0 + dx, k.1, k.2);
-                let b = g.floor(k.0, k.1 + dz, k.2);
-                let near = |x: Option<i32>| x.is_some_and(|x| ((x - k.2) as f64 * vs).abs() <= p.step_up.max(p.jump_up));
-                if !near(a) || !near(b) || g.needs_jump(k.2, f) {
-                    continue;
+            if let Some(f) = g.floor(k.0 + dx, k.1 + dz, k.2) {
+                let mut ok = true;
+                if dx != 0 && dz != 0 {
+                    // No cutting corners: both side squares must be open too.
+                    let a = g.floor(k.0 + dx, k.1, k.2);
+                    let b = g.floor(k.0, k.1 + dz, k.2);
+                    let near = |x: Option<i32>| x.is_some_and(|x| ((x - k.2) as f64 * vs).abs() <= p.step_up.max(p.jump_up));
+                    ok = near(a) && near(b) && !g.needs_jump(k.2, f);
+                }
+                // Never walk onto a square with only the edge of the box
+                // over ground (corners of platforms, the rim of a cliff):
+                // the character slides off. Going straight up a step or a
+                // ledge passes over its rim, and the goal's own square may
+                // be one.
+                let nk = (k.0 + dx, k.1 + dz, f);
+                let up_straight = f > k.2 && (dx == 0 || dz == 0);
+                let rims = g.on_edge(nk) || g.on_edge(k);
+                // Between two rims there may be a gap: walk only if there is
+                // ground under the middle of the way.
+                let ok = ok && (!rims || g.ground_between(k, nk));
+                if ok && ((nk.0, nk.1) == (gk.0, gk.1) || up_straight || !g.on_edge(nk)) {
+                    moves.push((nk, false));
                 }
             }
-            let nk = (k.0 + dx, k.1 + dz, f);
-            let jump = g.needs_jump(k.2, f);
-            let step = (g.feet(nk) - here).length() + if jump { 2.0 } else { 0.0 };
+            if let Some(nk) = g.leap(k, dx, dz) {
+                moves.push((nk, true));
+            }
+        }
+        for (nk, leap) in moves {
+            let jump = leap || g.needs_jump(k.2, nk.2);
+            let step = (g.feet(nk) - here).length()
+                + if leap {
+                    3.0
+                } else if jump {
+                    2.0
+                } else {
+                    0.0
+                };
             let ng = o.g + step;
             let i = match index.get(&nk) {
                 Some(&i) => {
@@ -447,6 +619,7 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
                     }
                     cost[i] = ng;
                     parent[i] = o.node;
+                    leapt[i] = leap;
                     i
                 }
                 None => {
@@ -455,6 +628,7 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
                     parent.push(o.node);
                     cost.push(ng);
                     closed.push(false);
+                    leapt.push(leap);
                     index.insert(nk, i);
                     i
                 }
@@ -471,17 +645,18 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
     let mut chain = Vec::new();
     let mut i = end;
     while i != usize::MAX {
-        chain.push(keys[i]);
+        chain.push((keys[i], leapt[i]));
         i = parent[i];
     }
     chain.reverse();
     // Squares to points: the real start and goal at the ends.
     let mut pts: Vec<Waypoint> = Vec::with_capacity(chain.len() + 1);
-    for (n, k) in chain.iter().enumerate() {
-        let jump = n > 0 && g.needs_jump(chain[n - 1].2, k.2);
+    for (n, (k, leap)) in chain.iter().enumerate() {
+        let jump = n > 0 && (*leap || g.needs_jump(chain[n - 1].0.2, k.2));
         pts.push(Waypoint {
             pos: g.feet(*k).to_array(),
             jump,
+            leap: *leap,
         });
     }
     pts[0].pos = start.to_array();
@@ -493,6 +668,7 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
             pts.push(Waypoint {
                 pos: goal.to_array(),
                 jump: false,
+                leap: false,
             });
         }
     }
@@ -613,7 +789,9 @@ impl Walk {
         let last = self.next + 1 == self.path.len();
         let scale = if last { (flat / 1.0).clamp(0.35, 1.0) } else { 1.0 };
         let wp = self.path[self.next];
-        let mut jump = c.on_ground && wp.jump && flat < 1.2 && target.y > pos.y + p.step_up * 0.5;
+        // A gap: the walker is at its edge once it heads for the far side.
+        let mut jump = c.on_ground && wp.jump && (wp.leap || (flat < 1.2 && target.y > pos.y + p.step_up * 0.5));
+        let leaping = wp.leap || self.path.get(self.next + 1).is_some_and(|w| w.leap);
         let mut news = None;
         if now >= self.check_tick + CHECK_TICKS {
             let moved = (pos - self.check_pos).length();
@@ -631,7 +809,10 @@ impl Walk {
             }
         }
         let yaw = if flat > 1e-6 { dir.z.atan2(dir.x).to_degrees() } else { yaw };
-        (Input::new(0, [dir.x * scale, dir.z * scale], yaw, 0.0, jump, self.run), news)
+        (
+            Input::new(0, [dir.x * scale, dir.z * scale], yaw, 0.0, jump, self.run || leaping),
+            news,
+        )
     }
 
     /// Checks in a row without progress.
@@ -753,13 +934,94 @@ mod tests {
         }
         let p = NavParams::default();
         let r = find_path(&mut w, &p, DVec3::ZERO, DVec3::new(4.0, 0.75, 0.0)).unwrap();
-        assert!(r.complete);
+        assert!(r.complete, "{r:?}");
         assert!(r.points.iter().any(|p| p.jump), "{:?}", r.points);
         assert!((r.points.last().unwrap().pos[1] - 0.75).abs() < 1e-9);
         // With jumping off, it can't get there.
         let p2 = NavParams { jump_up: 0.0, ..p };
         let r2 = find_path(&mut w, &p2, DVec3::ZERO, DVec3::new(4.0, 0.75, 0.0)).unwrap();
         assert!(!r2.complete);
+    }
+
+    /// A 0.5 m thick slab with its top at `top` metres, x from `x0` to
+    /// `x1` and z from -1.25 to 1.25 m (no ground anywhere else).
+    fn slab(w: &mut TestWorld, x0: f64, x1: f64, top: f64) {
+        let r = |m: f64| (m / 0.0625).round() as i32;
+        for y in r(top - 0.5)..r(top) {
+            for z in r(-1.25)..r(1.25) {
+                for x in r(x0)..r(x1) {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn jumps_across_gaps_it_can_clear() {
+        let mut w = TestWorld {
+            vs: 0.0625,
+            ..Default::default()
+        };
+        // Platform, a 1.5 m gap, a platform 0.5 m higher.
+        slab(&mut w, -2.0, 1.0, 0.0);
+        slab(&mut w, 2.5, 5.0, 0.5);
+        let p = NavParams::default();
+        let r = find_path(&mut w, &p, DVec3::new(-1.0, 0.0, 0.0), DVec3::new(4.0, 0.5, 0.0)).unwrap();
+        assert!(r.complete, "{:?}", r.points);
+        let leaps: Vec<_> = r.points.iter().enumerate().filter(|(_, p)| p.leap).collect();
+        assert_eq!(leaps.len(), 1, "{:?}", r.points);
+        let (i, landing) = leaps[0];
+        assert!(
+            landing.jump && landing.pos[0] >= 2.5 && (landing.pos[1] - 0.5).abs() < 1e-9,
+            "{landing:?}"
+        );
+        // It takes off at the edge.
+        assert!(r.points[i - 1].pos[0] > 0.5, "{:?}", r.points);
+        // Without leaping there is no way.
+        let off = NavParams { leap_speed: 0.0, ..p };
+        assert!(
+            !find_path(&mut w, &off, DVec3::new(-1.0, 0.0, 0.0), DVec3::new(4.0, 0.5, 0.0))
+                .unwrap()
+                .complete
+        );
+
+        // A 5 m gap is too far.
+        let mut far = TestWorld {
+            vs: 0.0625,
+            ..Default::default()
+        };
+        slab(&mut far, -2.0, 1.0, 0.0);
+        slab(&mut far, 6.0, 8.0, 0.0);
+        let r = find_path(&mut far, &p, DVec3::new(-1.0, 0.0, 0.0), DVec3::new(7.0, 0.0, 0.0)).unwrap();
+        assert!(!r.complete, "{:?}", r.points);
+    }
+
+    #[test]
+    fn keeps_above_the_lowest_floor() {
+        let mut w = TestWorld {
+            vs: 0.0625,
+            ground_below: Some(-48),
+            ..Default::default()
+        };
+        // Two platforms 3 m over the ground with a 6 m gap: too far to
+        // jump, but the ground below joins them.
+        slab(&mut w, -2.0, 1.0, 0.0);
+        slab(&mut w, 7.0, 10.0, 0.0);
+        let p = NavParams::default();
+        let (a, b) = (DVec3::new(-1.0, 0.0, 0.0), DVec3::new(8.0, 0.0, 0.0));
+        let low = find_path(&mut w, &p, a, b).unwrap();
+        assert!(low.points.iter().any(|w| w.pos[1] < -2.0), "{:?}", low.points);
+        let kept = NavParams { lowest: Some(-1.5), ..p };
+        assert!(!find_path(&mut w, &kept, a, b).unwrap().complete);
+    }
+
+    #[test]
+    fn leap_reach_follows_the_jump() {
+        let p = NavParams::default();
+        let level = p.leap_reach(0.0).unwrap();
+        let up = p.leap_reach(0.5).unwrap();
+        assert!(level > 2.5 && up < level && up > 2.0, "{level} {up}");
+        assert!(p.leap_reach(p.jump_up + 0.1).is_none());
     }
 
     #[test]

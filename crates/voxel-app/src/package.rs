@@ -1,4 +1,4 @@
-//! `voxel package`: a game project as an app players can download.
+//! `cubiq package`: a game project as an app players can download.
 //!
 //! For Mac players (the default on a Mac) the result is an app bundle:
 //!
@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sign::{self, Notarizing, Signing, Trust};
 
-/// The stamp `voxel package` writes into the bundled game folder. Packaged
+/// The stamp `cubiq package` writes into the bundled game folder. Packaged
 /// games compare it to know when their per-user copy is out of date.
 pub const STAMP_FILE: &str = ".voxel-package.toml";
 /// Optional packaging defaults in the project folder.
@@ -60,7 +60,7 @@ pub struct PackageArgs {
     /// Default: this computer's kind (mac on Linux).
     #[arg(long, value_enum, value_delimiter = ',')]
     pub platform: Vec<Platform>,
-    /// The Windows engine (voxel.exe) to put in a Windows package. Default:
+    /// The Windows engine (cubiq.exe) to put in a Windows package. Default:
     /// this program on Windows; elsewhere the release of this engine version,
     /// downloaded once from GitHub.
     #[arg(long)]
@@ -114,7 +114,7 @@ struct Config {
     platforms: Option<Vec<Platform>>,
 }
 
-/// What `voxel package` records about a bundle (the stamp).
+/// What `cubiq package` records about a bundle (the stamp).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stamp {
     pub name: String,
@@ -173,7 +173,7 @@ pub fn run(a: &PackageArgs) -> i32 {
     let opts = match options(a) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("voxel package: {e}");
+            eprintln!("cubiq package: {e}");
             return 2;
         }
     };
@@ -187,7 +187,7 @@ pub fn run(a: &PackageArgs) -> i32 {
     let r = match build(&opts) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("voxel package: {e}");
+            eprintln!("cubiq package: {e}");
             return 1;
         }
     };
@@ -595,13 +595,23 @@ fn build_mac(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
         let _ = std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755));
     }
 
+    // The game's own icon, or Cubiq's when it has none.
     let mut icon_file = None;
-    if let Some(icon) = &o.icon {
+    let engine_icon = std::env::temp_dir().join(format!("cubiq-icon-{}.png", std::process::id()));
+    let icon = match &o.icon {
+        Some(i) => Some(i.clone()),
+        None => std::fs::write(&engine_icon, crate::icon::APP_PNG).ok().map(|()| {
+            notes.push("the app has Cubiq's icon; set icon in package.toml (a square PNG) for the game's own".into());
+            engine_icon.clone()
+        }),
+    };
+    if let Some(icon) = &icon {
         match make_icns(icon, &resources.join("AppIcon.icns")) {
             Ok(()) => icon_file = Some("AppIcon.icns"),
             Err(e) => notes.push(format!("no app icon: {e}")),
         }
     }
+    let _ = std::fs::remove_file(&engine_icon);
     let plist = info_plist(&o.name, &o.id, &exe, &o.version, icon_file);
     std::fs::write(contents.join("Info.plist"), plist).map_err(|e| io(&contents, e))?;
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(|e| io(&contents, e))?;
@@ -620,7 +630,7 @@ fn build_mac(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
         }
     } else {
         notes.push(format!(
-            "built on {}: the .app folder is made, but this engine binary is for {} and the app is not signed or zipped. Run `voxel package` on a Mac to get an app Mac players can run",
+            "built on {}: the .app folder is made, but this engine binary is for {} and the app is not signed or zipped. Run `cubiq package` on a Mac to get an app Mac players can run",
             std::env::consts::OS,
             std::env::consts::OS
         ));
@@ -693,7 +703,7 @@ fn make_zip(folder: &Path, zip: &Path) -> Result<(), String> {
 
 /// The Windows engine for a Windows package: given, this program (on
 /// Windows), or the release of this version from GitHub, kept in
-/// `~/.voxel/engines/v<version>/windows-x86_64/voxel.exe`.
+/// `~/.voxel/engines/v<version>/windows-x86_64/cubiq.exe`.
 fn windows_engine(o: &Options) -> Result<PathBuf, String> {
     if let Some(p) = &o.windows_exe {
         return Ok(p.clone());
@@ -708,7 +718,7 @@ fn windows_engine(o: &Options) -> Result<PathBuf, String> {
         .join("engines")
         .join(format!("v{version}"))
         .join("windows-x86_64")
-        .join("voxel.exe");
+        .join("cubiq.exe");
     if cached.is_file() {
         return Ok(cached);
     }
@@ -716,15 +726,15 @@ fn windows_engine(o: &Options) -> Result<PathBuf, String> {
     download_windows_engine(version, &cached).map_err(|e| {
         format!(
             "{e}\nA Windows package needs the Windows engine of the same version (v{version}). \
-             Download voxel-v{version}-windows-x86_64.zip from {RELEASES}/v{version}/ yourself \
-             and pass its bin\\voxel.exe with --windows-engine, or package on a Windows PC."
+             Download cubiq-v{version}-windows-x86_64.zip from {RELEASES}/v{version}/ yourself \
+             and pass its bin\\cubiq.exe with --windows-engine, or package on a Windows PC."
         )
     })?;
     Ok(cached)
 }
 
 fn download_windows_engine(version: &str, dest: &Path) -> Result<(), String> {
-    let name = format!("voxel-v{version}-windows-x86_64");
+    let name = format!("cubiq-v{version}-windows-x86_64");
     let tmp = std::env::temp_dir().join(format!("voxel-win-engine-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| io_err(&tmp, e))?;
@@ -772,7 +782,7 @@ fn download_windows_engine(version: &str, dest: &Path) -> Result<(), String> {
                 .arg(&tmp)
                 .output()
                 .is_ok_and(|o| o.status.success());
-        let exe = tmp.join(&name).join("bin").join("voxel.exe");
+        let exe = tmp.join(&name).join("bin").join("cubiq.exe");
         if !ok || !exe.is_file() {
             return Err(format!("cannot unpack {name}.zip (needs tar or unzip)"));
         }
@@ -795,7 +805,7 @@ fn make_icns(png: &Path, icns: &Path) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Err("making an .icns needs macOS (sips and iconutil)".into());
     }
-    let tmp = std::env::temp_dir().join(format!("voxel-icon-{}.iconset", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("cubiq-icon-{}.iconset", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let r = (|| {
@@ -987,7 +997,7 @@ mod tests {
         build(&o).unwrap();
 
         // Windows, with a given engine: <Name>/<exe>.exe beside <Name>/game.
-        let win_exe = d.path().join("voxel.exe");
+        let win_exe = d.path().join("cubiq.exe");
         std::fs::write(&win_exe, b"windows binary").unwrap();
         let ow = Options {
             platforms: vec![Platform::Windows, Platform::Mac],

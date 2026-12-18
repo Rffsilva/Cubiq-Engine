@@ -5,14 +5,14 @@ what works today, and what is still to decide.
 
 ## What players get
 
-Players never install the engine. `voxel package` puts a copy of the
+Players never install the engine. `cubiq package` puts a copy of the
 engine and the game into one Mac app (and, if you ask, a Windows folder;
 see "Windows players" below):
 
 ```
 My Game.app/
   Contents/Info.plist            name, id, version, icon
-  Contents/MacOS/MyGame          the voxel engine itself
+  Contents/MacOS/MyGame          the Cubiq engine itself
   Contents/Resources/game/       the game project (worlds, scripts, models, sounds)
   Contents/Resources/AppIcon.icns
 ```
@@ -29,13 +29,13 @@ version of the app replaces that copy on its first start.
 On a Mac, in the game folder:
 
 ```sh
-voxel play .                                   # play it yourself first
-voxel package . --name "My Game" --version 0.1.0 --icon icon.png
+cubiq play .                                   # play it yourself first
+cubiq package . --name "My Game" --version 0.1.0 --icon icon.png
 ```
 
 Output: `dist/My Game.app` and `dist/My Game-0.1.0-mac.zip`. The zip is
 what you upload. Defaults can live in the game's `package.toml` so the
-command stays `voxel package .`:
+command stays `cubiq package .`:
 
 ```toml
 name = "My Game"
@@ -58,13 +58,13 @@ for tests only.
 The same command makes a Windows build, from your Mac:
 
 ```sh
-voxel package . --platform mac,windows        # both; or --platform windows
+cubiq package . --platform mac,windows        # both; or --platform windows
 ```
 
 or put `platforms = ["mac", "windows"]` in `package.toml`. Output:
 
 ```
-dist/My Game/MyGame.exe                    the Windows voxel engine
+dist/My Game/MyGame.exe                    the Windows Cubiq engine
 dist/My Game/game/                         the game project
 dist/My Game-0.1.0-windows.zip             what you upload
 ```
@@ -78,8 +78,8 @@ On a Mac or Linux, the Windows engine is not on your computer, so the
 first Windows package downloads the Windows build of the same engine
 version from the GitHub release (checked against its `SHA256SUMS`) and
 keeps it in `~/.voxel/engines/`. Offline, or with an engine built from
-source, pass one yourself: `--windows-engine path/to/voxel.exe`. On a
-Windows PC, `voxel package .` makes the Windows build with the engine
+source, pass one yourself: `--windows-engine path/to/cubiq.exe`. On a
+Windows PC, `cubiq package .` makes the Windows build with the engine
 that runs it.
 
 Not yet on Windows: a custom `.exe` icon (`--icon` only changes the Mac
@@ -87,7 +87,7 @@ app), and code signing. Unsigned, Windows SmartScreen says "Windows
 protected your PC" on first start; players click More info > Run anyway.
 Signing needs a code-signing certificate (from a certificate authority,
 or Microsoft's Trusted Signing service) and `signtool sign`; not done by
-`voxel package` yet.
+`cubiq package` yet.
 
 ## The "unidentified developer" warning
 
@@ -97,7 +97,7 @@ the player tries once, then goes to System Settings > Privacy & Security >
 Open Anyway. Fine for friends and testers; it puts
 off strangers.
 
-`voxel package` signs and notarizes the app by itself once this Mac is set
+`cubiq package` signs and notarizes the app by itself once this Mac is set
 up. You do this once:
 
 1. Join the [Apple Developer Program](https://developer.apple.com/programs/)
@@ -116,7 +116,7 @@ up. You do this once:
    Press Return at the API key question, then give your Apple account's
    email, that password and your Team ID.
 
-From then on `voxel package .` signs the app, sends it to Apple (usually a
+From then on `cubiq package .` signs the app, sends it to Apple (usually a
 few minutes), attaches Apple's approval to the app and zips it. Players
 double-click it and confirm once that they want to open a download. The
 certificate and the password stay in your keychain.
@@ -131,7 +131,7 @@ certificate and the password stay in your keychain.
 If notarizing fails, the app is still made, and the notes say what Apple
 answered.
 
-Apple's first check for a new account can take hours or days. `voxel
+Apple's first check for a new account can take hours or days. `cubiq
 package` waits 30 minutes, then prints the command that shows how the check
 is going and the one that attaches the approval later. Do not send the
 same game again meanwhile.
@@ -150,11 +150,11 @@ same game again meanwhile.
 Every packaged game already runs its own server inside the app for
 single player. For playing together:
 
-- **Today:** run `voxel serve <game> --port 7800` on a machine everyone
+- **Today:** run `cubiq serve <game> --port 7800` on a machine everyone
   can reach; people join from the editor (Play > Join, with address and
   key). The packaged app itself has no join screen yet. Traffic is not
   encrypted yet, so keep it to trusted networks.
-- **Planned:** a Linux server build of the game (`voxel serve` on a rented
+- **Planned:** a Linux server build of the game (`cubiq serve` on a rented
   server; the Linux engine release already runs it), a join screen in the
   game, and encrypted connections before any public launch.
 
@@ -162,11 +162,11 @@ single player. For playing together:
 
 In rough order of value:
 
-1. `voxel package --sign/--notarize` (one command for a warning-free app).
+1. `cubiq package --sign/--notarize` (one command for a warning-free app).
 2. A start screen (play, join a friend, settings, quit) made with the game
    screens tool, instead of starting straight into the world.
 3. Windows: a custom `.exe` icon and code signing. The Windows build and
-   `voxel package --platform windows` exist; they are tested in CI on
+   `cubiq package --platform windows` exist; they are tested in CI on
    Windows Server (software Direct3D), and still need a real Windows PC
    with a GPU to try the game on.
 4. Intel Mac and universal builds (`lipo`), if older Macs matter.

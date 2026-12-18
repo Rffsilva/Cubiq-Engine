@@ -15,19 +15,31 @@ struct Light {
     zenith: vec3<f32>,
     glow: f32,
     horizon: vec3<f32>,
-    _pad0: f32,
+    // Height fog scale height, metres (0 = the same fog at every height).
+    fog_height: f32,
     ambient_sky: vec3<f32>,
-    _pad1: f32,
+    // World height where height fog is as thick as fog_distance says.
+    fog_base: f32,
     ambient_ground: vec3<f32>,
-    _pad2: f32,
+    // Sunlight scattered in the fog (0 = none).
+    fog_sun: f32,
     sun_disc: vec3<f32>,
-    _pad3: f32,
+    camera_y: f32,
+    // Camera x, z wrapped to WATER_PERIOD (waves stay put in the world).
+    water_origin: vec2<f32>,
+    water_waves: f32,
+    _pad4: f32,
 }
 @group(1) @binding(5) var<uniform> light: Light;
 
 // Glow of emission 1 (the sun is about 2.7).
 const GLOW_SCALE: f32 = 1.5;
 const MAT_METAL: u32 = 0x10000u;
+const MAT_LIQUID: u32 = 0x20000u;
+// Water shading (Settings::water_quality >= 1; shaders::shade sets it).
+const WATER_ON: bool = true;
+// Waves repeat every this many metres (WATER_PERIOD_M in renderer.rs).
+const WATER_PERIOD: f32 = 1024.0;
 
 fn sky(d: vec3<f32>) -> vec3<f32> {
     let h = clamp(d.y, -0.2, 1.0);
@@ -40,6 +52,120 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
     let s = max(dot(d, frame.sun), 0.0);
     c += light.sun_disc * (pow(s, 12.0) * 0.35 + pow(s, 900.0) * 20.0) * min(dot(light.sun_colour, vec3<f32>(0.3, 0.5, 0.2)) / 2.5, 1.0);
     return c;
+}
+
+// Sun glow scattered in haze, seen looking along d.
+fn haze(d: vec3<f32>) -> vec3<f32> {
+    let s = max(dot(d, frame.sun), 0.0);
+    return light.sun_colour * (light.fog_sun * (0.06 + 0.3 * pow(s, 10.0)) * s);
+}
+
+// Height fog: at fog_base the fog is this many times thicker than the
+// distance fog, thinning by e every fog_height metres up.
+const HEIGHT_FOG_BOOST: f32 = 6.0;
+
+// Fog over distance t along d: x = fraction of the view fogged, y = the
+// share of it that is the height fog layer. The distance fog plus, with
+// height fog, a low layer whose optical depth is the integral of its
+// density along the ray (closed form).
+fn fog_amount(t: f32, d: vec3<f32>) -> vec2<f32> {
+    let tau = t / light.fog_distance;
+    var layer = 0.0;
+    if (light.fog_height > 0.0) {
+        let h0 = (light.camera_y - light.fog_base) / light.fog_height;
+        let k = max(d.y * t / light.fog_height, -60.0);
+        var g = 1.0 - 0.5 * k;
+        if (abs(k) > 1e-3) {
+            g = (1.0 - exp(-k)) / k;
+        }
+        layer = tau * HEIGHT_FOG_BOOST * exp(clamp(-h0, -60.0, 20.0)) * g;
+    }
+    return vec2<f32>(1.0 - exp(-(tau + layer)), layer / max(tau + layer, 1e-20));
+}
+
+// Colour of fog seen along d. The layer of height fog is lit like the
+// horizon whichever way one looks into it (not the grey below the horizon).
+fn fog_colour(d: vec3<f32>, layer: f32) -> vec3<f32> {
+    var c = sky(d) + haze(d);
+    if (layer > 0.0) {
+        let flat_d = vec3<f32>(d.x, max(d.y, 0.0), d.z);
+        let side = select(normalize(flat_d), vec3<f32>(1.0, 0.0, 0.0), dot(flat_d, flat_d) < 1e-6);
+        c = mix(c, sky(side) + haze(side), layer);
+    }
+    return c;
+}
+
+// Slope (dh/dx, dh/dz) of four travelling waves at world x, z (wrapped to
+// WATER_PERIOD). Wave vectors are whole cycles per period, so the pattern
+// is seamless across the wrap; speeds follow deep-water dispersion.
+fn wave_slope(p: vec2<f32>, time: f32) -> vec2<f32> {
+    let waves = array<vec3<f32>, 4>(
+        // (cycles per period in x, in z, steepness)
+        vec3<f32>(150.0, 40.0, 0.050),
+        vec3<f32>(-120.0, 190.0, 0.040),
+        vec3<f32>(260.0, -230.0, 0.030),
+        vec3<f32>(-90.0, -470.0, 0.022),
+    );
+    var g = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let kv = waves[i].xy * (6.2831853 / WATER_PERIOD);
+        let k = length(kv);
+        let ph = dot(kv, p) - sqrt(9.81 * k) * time;
+        g += (kv / k) * (waves[i].z * cos(ph));
+    }
+    return g;
+}
+
+// The world seen in a reflection from o (metres from the camera) along r.
+// `cone`: how wide a pixel's footprint already is at o (metres).
+fn water_reflection(o: vec3<f32>, r: vec3<f32>, t0: f32, cone: f32) -> vec3<f32> {
+// WATER TRACE {
+    var p: RayParams;
+    p.cone0 = cone;
+    p.cone_slope = frame.cone_slope;
+    p.noise = 0.5;
+    p.max_steps = 96u;
+    p.crossfade = false;
+    p.cone_lod = true;
+    p.beam = false;
+    p.bias = 0.0;
+    let h = trace(o, r, t0, MISS_T, 0u, p);
+    if (h.hit) {
+        let m = mat_table[h.material];
+        let hn = face_normal(h.face);
+        let amb = light.ambient_sky * (0.65 + 0.35 * hn.y) + light.ambient_ground * (0.5 - 0.5 * hn.y);
+        var c = m.xyz * (light.sun_colour * (max(dot(hn, frame.sun), 0.0) * 0.8) + amb * 0.8);
+        c += m.xyz * (f32((bitcast<u32>(m.w) >> 8u) & 255u) / 255.0 * GLOW_SCALE * light.glow);
+        let fog = 1.0 - exp(-h.t / light.fog_distance);
+        return mix(c, sky(r), fog);
+    }
+// WATER TRACE }
+    return sky(r);
+}
+
+// A water surface hit at distance t along d: waves bend the normal of top
+// faces; the sky (or, at water quality 2, the world) reflects by Fresnel
+// over the water's own colour; the sun glints.
+fn shade_water(d: vec3<f32>, t: f32, nf: vec3<f32>, albedo: vec3<f32>, lit: f32, ao: f32, vs: f32) -> vec3<f32> {
+    var n = nf;
+    if (nf.y > 0.5 && light.water_waves > 0.0) {
+        // Waves fade with distance before they shimmer under a pixel.
+        let fade = 1.0 / (1.0 + t * frame.cone_slope * 4.0);
+        let g = wave_slope(light.water_origin + (d * t).xz, frame.time) * (light.water_waves * fade);
+        n = normalize(vec3<f32>(-g.x, 1.0, -g.y));
+    }
+    var r = reflect(d, n);
+    r = normalize(vec3<f32>(r.x, max(r.y, 0.02), r.z));
+    let cosv = clamp(dot(n, -d), 0.0, 1.0);
+    let fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
+    let o = d * t + nf * (0.25 * vs);
+    let refl = water_reflection(o, r, 0.5 * vs, frame.cone0 + frame.cone_slope * t);
+    let ndl = max(dot(nf, frame.sun), 0.0);
+    // Water absorbs: its body is darker than an opaque surface of its colour.
+    let body = albedo * (light.sun_colour * (ndl * lit * 0.2) + light.ambient_sky * (ao * 0.4));
+    let h = normalize(frame.sun - d);
+    let glint = pow(max(dot(n, h), 0.0), 800.0) * (808.0 / 25.0) * lit;
+    return mix(body, refl, fres) + light.sun_colour * (glint * fres);
 }
 
 // A shadow sample's lit value: x holds lit + 2 * age (shadow.wgsl).
@@ -112,6 +238,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var rough = 1.0;
     var emission = 0.0;
     var metal = false;
+    var liquid = false;
     if (hit) {
         let m = mat_table[id_material(id)];
         let packed = bitcast<u32>(m.w);
@@ -120,6 +247,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         rough = f32(packed & 255u) / 255.0;
         emission = f32((packed >> 8u) & 255u) / 255.0;
         metal = (packed & MAT_METAL) != 0u;
+        liquid = WATER_ON && (packed & MAT_LIQUID) != 0u;
     }
     let ao = id_ao(id);
 
@@ -153,7 +281,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             col = vec3<f32>(fract(log2(max(t, 0.01)) * 0.5));
         }
         default: {
-            if (hit) {
+            if (hit && liquid) {
+                let vs = frame.levels[id_level(id)].voxel_size;
+                col = shade_water(d, t, n, albedo, lit, ao, vs);
+                let fog = fog_amount(t, d);
+                col = mix(col, fog_colour(d, fog.y), fog.x);
+            } else if (hit) {
                 let ndl = max(dot(n, frame.sun), 0.0);
                 let sky_amb = light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);
                 var diffuse = albedo;
@@ -174,10 +307,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
                 col += diffuse * (light.sun_colour * ndl * lit + sky_amb * ao);
                 col += albedo * (emission * GLOW_SCALE * light.glow);
-                let fog = 1.0 - exp(-t / light.fog_distance);
-                col = mix(col, sky(d), fog);
+                let fog = fog_amount(t, d);
+                col = mix(col, fog_colour(d, fog.y), fog.x);
             } else {
-                col = sky(d);
+                // Haze over the horizon, fading towards the zenith.
+                col = sky(d) + haze(d) * (1.0 - smoothstep(0.0, 0.4, abs(d.y)));
             }
         }
     }

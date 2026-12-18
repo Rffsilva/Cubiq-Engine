@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
 # The bot farm: make a fresh game from every starter template (with a few
 # seeds, so the random layouts differ), let bots play each one to the end
-# with `voxel check`, and write a report. Run nightly by
+# with `cubiq check`, and write a report. Run nightly by
 # .github/workflows/bot-farm.yml on macOS and Linux; run it by hand with
 #
-#   scripts/bot-farm.sh [path/to/voxel] [output folder]
+#   scripts/bot-farm.sh [path/to/cubiq] [output folder]
 #
 # Exit code 0 when every game passes (known gaps aside), 1 otherwise.
 # report.md is a table for people; results.json has every row.
 set -u
 
-VOXEL="${1:-target/release/voxel}"
+VOXEL="${1:-target/release/cubiq}"
 OUT="${2:-bot-farm}"
 TEMPLATES="${FARM_TEMPLATES:-coin_hunt race arena_survival parkour village}"
 SEEDS="${FARM_SEEDS:-1 2}"
-# Templates the bots cannot finish yet, for a reason written down here:
-# they are played and reported, but do not fail the farm.
-#   parkour: the bots' path finder does not plan jumps across gaps or
-#   rides on moving platforms yet.
-KNOWN_GAPS="${FARM_KNOWN_GAPS:-parkour}"
+# Templates the bots cannot finish yet, for a reason written down here
+# (none today): they are played and reported, but do not fail the farm.
+KNOWN_GAPS="${FARM_KNOWN_GAPS-}"
 
 if [ ! -x "$VOXEL" ]; then
     echo "bot-farm: no voxel program at $VOXEL (build it: cargo build --release -p voxel-app)" >&2
@@ -42,7 +40,7 @@ for t in $TEMPLATES; do
         start=$(date +%s)
         if ! "$VOXEL" new "$dir" --template "$t" --seed "$seed" >"$log" 2>&1; then
             result="FAIL"
-            detail="voxel new failed (see $name.log)"
+            detail="cubiq new failed (see $name.log)"
             code=2
         else
             "$VOXEL" check "$dir" --json "$OUT/$name.json" >>"$log" 2>&1
@@ -102,7 +100,7 @@ echo "$json]" >"$OUT/results.json"
 {
     echo "# Bot farm: $(uname -s) $(uname -m)"
     echo
-    echo "Every starter template made fresh with \`voxel new\`, and every game in examples/games, played to the end by bots with \`voxel check\`."
+    echo "Every starter template made fresh with \`cubiq new\`, and every game in examples/games, played to the end by bots with \`cubiq check\`."
     echo "Engine: $("$VOXEL" --version 2>/dev/null || echo unknown), $(date -u '+%Y-%m-%d %H:%M UTC')."
     echo
     echo "| Result | Template | Seed | Time | First problem |"

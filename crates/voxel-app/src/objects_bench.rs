@@ -1,4 +1,4 @@
-//! `voxel bench-objects`: the roadmap's go/no-go check for moving voxel
+//! `cubiq bench-objects`: the roadmap's go/no-go check for moving voxel
 //! objects (F3). Renders the terrain scene with 0, 64, 256, 1024 and 4096
 //! spinning objects in view and reports what they add to the frame.
 //!

@@ -32,24 +32,24 @@ Actions tab, or with `gh run watch`.
 
 `.github/workflows/release.yml`, on any pushed tag starting with `v`:
 
-1. Builds `voxel` on macOS 15 (Apple Silicon), Windows Server 2025
+1. Builds `cubiq` on macOS 15 (Apple Silicon), Windows Server 2025
    (x86_64, MSVC, C runtime linked in statically by `.cargo/config.toml`)
    and Ubuntu 24.04 (x86_64) with `cargo build --release -p voxel-app
    --locked`, strips it (not on Windows), signs and notarizes the Mac
-   build if the secrets are there (below), and runs `voxel --version`.
-2. Runs `voxel selftest`. Linux uses lavapipe, a software GPU, and must
+   build if the secrets are there (below), and runs `cubiq --version`.
+2. Runs `cubiq selftest`. Linux uses lavapipe, a software GPU, and must
    pass. Hosted Macs and Windows runners may have no GPU (Windows usually
    offers WARP, its software Direct3D 12); exit code 2 (no adapter) is a
    warning there, not a failure.
 3. Packs `voxel-<tag>-macos-arm64.tar.gz`,
    `voxel-<tag>-windows-x86_64.zip` and
    `voxel-<tag>-linux-x86_64.tar.gz` with `scripts/make-archive.sh`. Each
-   holds `bin/voxel` (`bin/voxel.exe` on Windows), `README.md`, `VERSION`
+   holds `bin/cubiq` (`bin/cubiq.exe` on Windows), `README.md`, `VERSION`
    and `docs/` (START_HERE.md, the docs folder, the agent guide and the
    scripting reference).
 4. Writes `SHA256SUMS` and creates the GitHub release with generated
    notes, attaching the three archives, `SHA256SUMS`, `install.sh` and
-   `install.ps1` (the Windows installer). `voxel package --platform
+   `install.ps1` (the Windows installer). `cubiq package --platform
    windows` on a Mac downloads the Windows archive of its own version, so
    every release needs the Windows build.
 
@@ -76,7 +76,7 @@ Build an archive from a local binary and serve it:
 ```sh
 cargo build --release -p voxel-app
 mkdir -p /tmp/rel/v0.0.0-test
-scripts/make-archive.sh v0.0.0-test linux-x86_64 target/release/voxel /tmp/rel/v0.0.0-test
+scripts/make-archive.sh v0.0.0-test linux-x86_64 target/release/cubiq /tmp/rel/v0.0.0-test
 (cd /tmp/rel/v0.0.0-test && sha256sum -- *.tar.gz > SHA256SUMS)   # shasum -a 256 on a Mac
 (cd /tmp/rel && python3 -m http.server 8765) &
 
@@ -126,7 +126,7 @@ a warning. With only some, or if Apple refuses the program, the release
 stops. Renew the certificate secret when the certificate expires.
 
 Only apps can carry Apple's approval inside them; for a bare program like
-`voxel`, the Mac asks Apple online the first time it runs.
+`cubiq`, the Mac asks Apple online the first time it runs.
 
 An unsigned build is fine for the curl install: curl does not mark
 downloads with the quarantine flag, and the installer also clears it. An
@@ -139,4 +139,4 @@ No terminal needed: on the repo's Releases page choose "Draft a new release",
 type a new tag such as `v0.1.0`, pick the branch to release, and publish. That
 creates the tag, which starts the same workflow; it adds the downloads to the
 release you made (about 20 minutes). Bump the version in `Cargo.toml` first so
-`voxel --version` matches.
+`cubiq --version` matches.

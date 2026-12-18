@@ -1,4 +1,4 @@
-# Voxel engine: guide for agents
+# Cubiq: guide for agents
 
 You are driving a voxel game engine. A **project** is a folder holding one
 game. A project has **worlds** (levels, maps). A world is a **generator**
@@ -45,6 +45,12 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
   higher ledge needs steps in between (stairs of 0.25 to 0.5 m are
   comfortable). Bots in `game_check` and `nav_path` walk down drops of
   up to 3 m. These are the numbers the path finder uses too.
+- Gaps: a running jump clears about **2.4 m** from edge to edge on the
+  level and about 1.9 m onto a ledge 0.5 m higher (parkour courses: 1 to
+  1.5 m gaps are fair). Paths mark such jumps `leap: true`. Paths keep
+  the middle of the character over ground, never on the very rim of a
+  ledge, and keep above a `kit/killzone`'s `below` height (falling under
+  it counts as dying, not as a way down).
 - Things to pick up float about 0.5 m over the ground: use
   `ground_height` for y and add 0.5. An entity inside solid ground can
   not be seen or reached; `world_describe` lists such entities in its
@@ -227,6 +233,12 @@ around it, free to use, change and sell, with no credit needed.
 - `library_preview {"name": "cottage"}` shows a prop or character from
   four sides (or a sound as a picture and a WAV) without changing the
   game. Effects: add them, then `effect_preview`.
+- `library_icon {"names": ["chest", "knight", "bell"], "size": 96}`
+  draws item icons, the same ones the editor's Library tab shows: the
+  item's own picture with a kind badge in the corner (props amber, characters
+  blue, sounds purple over their waveform, effects red over a burst of
+  their colours). `save: true` also writes `assets/icons/<name>.png`, ready
+  for an inventory, shop or menu screen.
 - `library_add {"names": ["barrel", "tree_oak", "wolf", "bell", "fire"]}`
   copies items into the game as its own files: props become prefabs (stamp
   or scatter them), characters a rig plus part prefabs (give an entity
@@ -277,6 +289,13 @@ the person confirms another licence.
 - Build a thing once (a house, tree, lamp post, wall segment), then
   `prefab_from_region` with a box around it. Start the box at the ground
   surface (use `ground_height`) so the ground under it is not copied.
+- Small things (a coin, a heart, a crate, a lamp, a simple tree) are
+  quicker with `prefab_from_shapes`: a list of shapes (box, sphere,
+  cylinder, capsule; `"kind"` as in the edit tool) each with a
+  `material`, or `carve: true` to cut a hole; later shapes win. No world
+  needed. A tree: a bark cylinder 0.25 m wide and 2 m tall, then a
+  leaves sphere of radius 1.2 m centred at y 2.5. Up to 64 shapes and
+  16 m a side.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
   project (for example `assets/import/`), whole scenes included. One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
@@ -1050,10 +1069,10 @@ after every larger change.
   on, and it is a snapshot: after changing the game, call `game_package`
   again (the same folder is updated).
 - The owner plays the project itself, without packaging, with the command
-  line `voxel play <project folder>`: the game only, no editor. You cannot
+  line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.
-- Setting up on a new machine (`scripts/install-from-source.sh`, `voxel doctor`,
-  `voxel mcp-config`, `voxel new`) is described in the repository's
+- Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
+  `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.
 
 ## Is the game OK? game_check
@@ -1069,8 +1088,12 @@ after every larger change.
   every trigger that isn't a hazard (lava, kill, spike, ...). Per goal it
   reports the path from every spawn (reachable, length, jumps, where a
   blocked path ends), then really drives the bots there through the game
-  server, following the path, jumping and re-planning when stuck, and
-  says whether it was reached (tick, seconds) or where the closest player
+  server, following the path, jumping ledges and gaps (at the speed that
+  lands each jump) and re-planning when stuck or sent back to a
+  checkpoint. Where only a moving platform (kind `"platform"`, `move` or
+  `points`) leads on, the bots ride it: they walk to a firm place next to
+  one stop, wait for it to arrive, jump on, stand in its middle and jump
+  off at the next stop. Each goal says whether it was reached (tick, seconds) or where the closest player
   got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
   (`time_limit_s`).
 - Winning: `win` is what the scripts show when the game is won:
@@ -1115,10 +1138,10 @@ after every larger change.
 - Remember the settings: `remember: true` saves this call's `goals`,
   `win` and `time_limit_s` to `tests/checks/<world>.json`. A later
   `game_check` with no goals and no win uses them, and so do
-  `game_check_all` and `voxel check`. `template_apply` writes them for
+  `game_check_all` and `cubiq check`. `template_apply` writes them for
   you. Save them once the game passes, so every later check (and the
   nightly bot farm) knows what winning looks like.
-- From a terminal: `voxel check <project>` runs game_check_all and
+- From a terminal: `cubiq check <project>` runs game_check_all and
   prints the table; exit code 0 = all passed, 1 = something failed.
   `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.

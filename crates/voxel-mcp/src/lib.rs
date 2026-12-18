@@ -1,4 +1,4 @@
-//! MCP server for the voxel engine.
+//! MCP server for Cubiq, the voxel engine.
 //!
 //! A thin adapter: each tool checks nothing itself and calls one command of
 //! the [`voxel_api`] session, which validates, journals and applies it.

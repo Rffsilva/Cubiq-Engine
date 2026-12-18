@@ -10,17 +10,17 @@ and readable errors.
 From the repository's root (macOS or Linux):
 
 ```sh
-./scripts/install-from-source.sh      # builds the engine and puts `voxel` on your PATH
-voxel mcp-config          # prints the settings to paste, with absolute paths
+./scripts/install-from-source.sh      # builds the engine and puts `cubiq` on your PATH
+cubiq mcp-config          # prints the settings to paste, with absolute paths
 ```
 
-`voxel mcp-config` prints a `claude mcp add ...` command for Claude Code
+`cubiq mcp-config` prints a `claude mcp add ...` command for Claude Code
 and the `mcpServers` JSON for Claude Desktop's `claude_desktop_config.json`.
 Then start a new Claude session. By hand it is:
 
 ```sh
 cargo build --release -p voxel-app
-claude mcp add -s user voxel -- "$PWD/target/release/voxel" mcp
+claude mcp add -s user voxel -- "$PWD/target/release/cubiq" mcp
 ```
 
 Rust 1.88 or newer is needed. If linking fails with "tapi error ... unknown
@@ -32,7 +32,7 @@ Projects go in `~/VoxelGames` unless you pass `--projects-root <folder>`.
 Useful flags: `--open <project>` opens a project at start, `--author <name>`
 names this server's edits in the journal (undo is per author),
 `--preset m1|m4`, `--no-render` to serve without the GPU renderer.
-`voxel mcp-config --project <folder>` writes the first two for you.
+`cubiq mcp-config --project <folder>` writes the first two for you.
 
 ## What Claude can do with it
 

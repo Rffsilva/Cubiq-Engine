@@ -58,8 +58,8 @@ impl PackageOs {
     /// The engine program's file name inside the package.
     pub fn program(self) -> &'static str {
         match self {
-            Self::Windows => "voxel.exe",
-            _ => "voxel",
+            Self::Windows => "cubiq.exe",
+            _ => "cubiq",
         }
     }
 
@@ -133,7 +133,7 @@ fn copy_tree(from: &Path, to: &Path, top: bool) -> ApiResult<(usize, u64)> {
 fn start_script(os: PackageOs, world: &str) -> String {
     if os == PackageOs::Windows {
         return format!(
-            "@echo off\r\nrem Starts the game. Made by `voxel package`; safe to read.\r\ncd /d \"%~dp0\"\r\nvoxel.exe play .\\{GAME_DIR} --world \"{world}\" %*\r\n"
+            "@echo off\r\nrem Starts the game. Made by `cubiq package`; safe to read.\r\ncd /d \"%~dp0\"\r\ncubiq.exe play .\\{GAME_DIR} --world \"{world}\" %*\r\n"
         );
     }
     let unquarantine = match os {
@@ -143,7 +143,7 @@ fn start_script(os: PackageOs, world: &str) -> String {
         PackageOs::Linux | PackageOs::Windows => "",
     };
     format!(
-        "#!/bin/sh\n# Starts the game. Made by `voxel package`; safe to read.\ncd \"$(dirname \"$0\")\" || exit 1\n{unquarantine}chmod +x ./voxel 2>/dev/null || true\nexec ./voxel play ./{GAME_DIR} --world '{world}' \"$@\"\n"
+        "#!/bin/sh\n# Starts the game. Made by `cubiq package`; safe to read.\ncd \"$(dirname \"$0\")\" || exit 1\n{unquarantine}chmod +x ./cubiq 2>/dev/null || true\nexec ./cubiq play ./{GAME_DIR} --world '{world}' \"$@\"\n"
     )
 }
 
@@ -161,7 +161,7 @@ fn readme(os: PackageOs, game: &str, world: &str, engine: &str) -> String {
         ),
     };
     format!(
-        "{game}\n{line}\n\nA game for {os_title}, made with the Voxel engine {engine}.\n\nHow to start\n------------\n{start}\n\nHow to play\n-----------\nW A S D        walk\nSpace          jump\nShift          run\nHold the right mouse button and move the mouse to look around\nLeft click     dig, or press a button on the screen\nShift + click  build\n1 to 9         pick an answer in a conversation\nEsc            quit\n\nWhat is in this folder\n----------------------\n{script:<14} starts the game (world: {world})\n{program:<14} the game engine\n{game_dir:<14} the game itself\n\nYour progress is saved inside {GAME_DIR}/.voxel/. Delete that folder to\nstart over. Keep the files of this folder together.\n",
+        "{game}\n{line}\n\nA game for {os_title}, made with Cubiq {engine}.\n\nHow to start\n------------\n{start}\n\nHow to play\n-----------\nW A S D        walk\nSpace          jump\nShift          run\nHold the right mouse button and move the mouse to look around\nLeft click     dig, or press a button on the screen\nShift + click  build\n1 to 9         pick an answer in a conversation\nEsc            quit\n\nWhat is in this folder\n----------------------\n{script:<14} starts the game (world: {world})\n{program:<14} the game engine\n{game_dir:<14} the game itself\n\nYour progress is saved inside {GAME_DIR}/.voxel/. Delete that folder to\nstart over. Keep the files of this folder together.\n",
         line = "=".repeat(game.chars().count().max(4)),
         os_title = os.title(),
         program = os.program(),
@@ -237,7 +237,7 @@ impl Session {
             return Err(
                 ApiError::new(ErrorCode::NotFound, format!("the engine program {} is not a file", exe.display()))
                     .with_field("exe")
-                    .with_hint("build it with `cargo build --release -p voxel-app` (target/release/voxel)"),
+                    .with_hint("build it with `cargo build --release -p voxel-app` (target/release/cubiq)"),
             );
         }
         if !out.is_absolute() {
@@ -315,7 +315,7 @@ impl Session {
             // A script cannot carry a Developer ID signature; an app can.
             report.next_steps.insert(
                 2,
-                "Other Macs warn about this folder's start script. For players, run `voxel package <project folder>` in a terminal instead: it makes a .app, signed and notarized when the owner's Apple Developer ID is set up.".into(),
+                "Other Macs warn about this folder's start script. For players, run `cubiq package <project folder>` in a terminal instead: it makes a .app, signed and notarized when the owner's Apple Developer ID is set up.".into(),
             );
         }
         let marker = out.join(MARKER_FILE);

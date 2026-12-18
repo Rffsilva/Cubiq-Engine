@@ -89,6 +89,20 @@ pub struct Settings {
 
     // Traversal
     pub max_ray_steps: u32,
+
+    // Stylised look: quality switches (how strong each effect is comes from
+    // the world's lighting settings)
+    /// Bloom chain length: 0 = off; each level is half the last, from 1/4
+    /// of the output, so fewer levels = a tighter, cheaper glow.
+    pub bloom_levels: u32,
+    /// Height fog (else fog is the same at every height).
+    pub height_fog: bool,
+    /// Colour grading and vignette in the present pass.
+    pub grading: bool,
+    /// Water: 0 = drawn like any material, 1 = waves, sky reflection and
+    /// sun glints, 2 = also traced reflections of the world (one more ray
+    /// per water pixel).
+    pub water_quality: u32,
 }
 
 impl Settings {
@@ -115,6 +129,11 @@ impl Settings {
             gpu_budget_ms: 11.7,
             memory_cap_mb: 1200,
             max_ray_steps: 384,
+            // Budget, not measured: the M1 keeps a shorter (cheaper) chain.
+            bloom_levels: 4,
+            height_fog: true,
+            grading: true,
+            water_quality: 1,
         };
         match preset {
             Preset::M1 => m1,
@@ -129,12 +148,16 @@ impl Settings {
                 payload_backlog_bytes: 128 << 20,
                 gpu_budget_ms: 12.0,
                 memory_cap_mb: 3000,
+                bloom_levels: 6,
+                water_quality: 2,
                 ..m1
             },
             Preset::Reference => Self {
                 internal_height: None,
                 dynamic_floor: 1.0,
                 dynamic_ceil: 1.0,
+                bloom_levels: 6,
+                water_quality: 2,
                 ..m1
             },
         }

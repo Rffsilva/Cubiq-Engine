@@ -436,3 +436,127 @@ impl Session {
         self.models.get(&p.model)
     }
 }
+
+/// One shape of a prefab built from shapes ([`Session::prefab_from_shapes`]).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShapePart {
+    /// The shape, in metres. Only where the shapes are relative to each
+    /// other matters: the prefab is trimmed to its solid voxels.
+    pub shape: crate::ops::ShapeSpec,
+    /// What to fill it with (a material name or id). Leave out with
+    /// `carve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<materials::MaterialRef>,
+    /// Cut this shape out of the shapes before it (a hole, a doorway, a
+    /// hollow).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carve: bool,
+}
+
+/// Most shapes in one prefab.
+pub const MAX_SHAPE_PARTS: usize = 64;
+/// Longest side of a prefab built from shapes, metres.
+pub const MAX_SHAPES_SIDE: f64 = 16.0;
+
+impl Session {
+    /// Build a prefab from boxes, spheres, cylinders and capsules, in
+    /// order (later shapes win where they overlap; `carve` cuts), without
+    /// building it in a world first.
+    pub fn prefab_from_shapes(
+        &mut self,
+        name: &str,
+        description: &str,
+        parts: &[ShapePart],
+        overwrite: bool,
+        cancel: &Cancel,
+    ) -> ApiResult<PrefabInfo> {
+        self.writable_check()?;
+        voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
+        check_description(description)?;
+        if parts.is_empty() || parts.len() > MAX_SHAPE_PARTS {
+            return Err(ApiError::invalid("parts", format!("give 1 to {MAX_SHAPE_PARTS} shapes")));
+        }
+        let mut shapes = Vec::with_capacity(parts.len());
+        let (mut lo, mut hi) = (glam::DVec3::splat(f64::INFINITY), glam::DVec3::splat(f64::NEG_INFINITY));
+        for (i, p) in parts.iter().enumerate() {
+            let field = format!("parts[{i}]");
+            let shape = p.shape.to_shape(&format!("{field}.shape"))?;
+            let material = match (&p.material, p.carve) {
+                (Some(_), true) => {
+                    return Err(ApiError::invalid(format!("{field}.material"), "a carve shape takes no material"));
+                }
+                (None, false) => {
+                    return Err(
+                        ApiError::invalid(format!("{field}.material"), "give the material to fill the shape with")
+                            .with_hint("for example \"material\": \"gold\", or \"carve\": true to cut a hole"),
+                    );
+                }
+                (Some(m), false) => self.materials().resolve(&format!("{field}.material"), m)?,
+                (None, true) => 0,
+            };
+            if !p.carve {
+                let (a, b) = shape.bounds();
+                lo = lo.min(a);
+                hi = hi.max(b);
+            }
+            shapes.push((shape, material, p.carve));
+        }
+        if !lo.is_finite() {
+            return Err(ApiError::invalid("parts", "every shape carves: nothing is left to keep")
+                .with_hint("give at least one shape with a material"));
+        }
+        let side = (hi - lo).max_element();
+        if side > MAX_SHAPES_SIDE {
+            return Err(ApiError::invalid(
+                "parts",
+                format!("the shapes span {side:.1} m; a prefab from shapes is at most {MAX_SHAPES_SIDE} m on a side"),
+            )
+            .with_hint("build bigger things in a world and save them with prefab_from_region"));
+        }
+        // Every voxel whose centre is inside the shapes.
+        let v0 = (lo / VOXEL).floor().as_ivec3();
+        let v1 = (hi / VOXEL).ceil().as_ivec3();
+        let size = v1 - v0;
+        let mut voxels = vec![0u16; (size.x * size.y * size.z) as usize];
+        let (mut smin, mut smax) = (IVec3::MAX, IVec3::MIN);
+        for z in 0..size.z {
+            cancel.check()?;
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    let c = ((v0 + IVec3::new(x, y, z)).as_dvec3() + 0.5) * VOXEL;
+                    let mut m = 0u16;
+                    for (shape, material, carve) in &shapes {
+                        if shape.sdf(c) <= 0.0 {
+                            m = if *carve { 0 } else { *material };
+                        }
+                    }
+                    if m != 0 {
+                        voxels[(x + size.x * (y + size.y * z)) as usize] = m;
+                        let v = IVec3::new(x, y, z);
+                        smin = smin.min(v);
+                        smax = smax.max(v);
+                    }
+                }
+            }
+        }
+        if smin.x > smax.x {
+            return Err(ApiError::invalid(
+                "parts",
+                "the shapes hold no voxel (each side must be at least 6.25 cm)",
+            ));
+        }
+        // Trim to the solid voxels.
+        let t = smax - smin + IVec3::ONE;
+        let mut trimmed = Vec::with_capacity((t.x * t.y * t.z) as usize);
+        for z in smin.z..=smax.z {
+            for y in smin.y..=smax.y {
+                for x in smin.x..=smax.x {
+                    trimmed.push(voxels[(x + size.x * (y + size.y * z)) as usize]);
+                }
+            }
+        }
+        let model = VoxelModel::new(t, trimmed).ok_or_else(|| ApiError::invalid("parts", "the prefab is too big"))?;
+        self.save_prefab(name, model, description, format!("built from {} shape(s)", parts.len()), overwrite)
+    }
+}

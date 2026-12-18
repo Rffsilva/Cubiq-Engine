@@ -21,7 +21,35 @@ pub struct PresentUniform {
     pub hud_cols: u32,
     pub hud_rows: u32,
     pub exposure: f32,
-    pub _pad: u32,
+    /// Bloom added per level of the bloom chain (0 = none).
+    pub bloom: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub warmth: f32,
+    pub vignette: f32,
+}
+
+/// Colour grading and bloom strength (the world's lighting settings).
+/// The default changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grade {
+    pub bloom: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub warmth: f32,
+    pub vignette: f32,
+}
+
+impl Default for Grade {
+    fn default() -> Self {
+        Self {
+            bloom: 0.0,
+            saturation: 1.0,
+            contrast: 1.0,
+            warmth: 0.0,
+            vignette: 0.0,
+        }
+    }
 }
 
 pub struct PresentPass {
@@ -29,12 +57,18 @@ pub struct PresentPass {
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    bloom_sampler: wgpu::Sampler,
     /// Packed history source: loaded, so no sampler binding.
     packed: bool,
     font: wgpu::Buffer,
     hud: wgpu::Buffer,
     binds: Vec<wgpu::BindGroup>,
     hud_cache: Vec<u32>,
+}
+
+/// What the present pass reads besides the frame: the bloom result.
+pub struct PresentExtra<'a> {
+    pub bloom: &'a wgpu::TextureView,
 }
 
 impl PresentPass {
@@ -76,6 +110,12 @@ impl PresentPass {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("bloom"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let font = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("hud font"),
             contents: bytemuck::cast_slice(&FONT),
@@ -92,6 +132,7 @@ impl PresentPass {
             layout,
             uniform,
             sampler,
+            bloom_sampler,
             packed,
             font,
             hud,
@@ -102,11 +143,11 @@ impl PresentPass {
 
     /// Rebind after the source images were (re)created. `encode` picks one
     /// of them by index (ping-pong history).
-    pub fn set_sources(&mut self, ctx: &GpuContext, views: &[&wgpu::TextureView]) {
-        self.binds = views.iter().map(|v| self.make_bind(ctx, v)).collect();
+    pub fn set_sources(&mut self, ctx: &GpuContext, views: &[&wgpu::TextureView], extra: &PresentExtra<'_>) {
+        self.binds = views.iter().map(|v| self.make_bind(ctx, v, extra)).collect();
     }
 
-    fn make_bind(&self, ctx: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    fn make_bind(&self, ctx: &GpuContext, view: &wgpu::TextureView, extra: &PresentExtra<'_>) -> wgpu::BindGroup {
         let mut entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -123,6 +164,14 @@ impl PresentPass {
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: self.hud.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(extra.bloom),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::Sampler(&self.bloom_sampler),
             },
         ];
         if !self.packed {
@@ -195,6 +244,6 @@ pub const GLYPH: (u32, u32) = (GLYPH_W, GLYPH_H);
 mod tests {
     #[test]
     fn uniform_layout_matches_wgsl() {
-        assert_eq!(std::mem::size_of::<super::PresentUniform>(), 48);
+        assert_eq!(std::mem::size_of::<super::PresentUniform>(), 64);
     }
 }

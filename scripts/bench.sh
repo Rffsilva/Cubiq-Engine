@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build in release mode, run the GPU self test, then the benchmark (all four
-# scenes, about 4 to 5 minutes per preset). Extra arguments go to `voxel bench`,
+# scenes, about 4 to 5 minutes per preset). Extra arguments go to `cubiq bench`,
 # e.g. `--scenes terrain,city` or `--soak-minutes 10`.
 #
 #   ./scripts/bench.sh            # m1 preset (the default target)
@@ -17,7 +17,7 @@ preset="${1:-m1}"
 shift || true
 
 cargo build --release -p voxel-app
-bin=./target/release/voxel
+bin=./target/release/cubiq
 
 echo "== self test =="
 "$bin" selftest

@@ -100,7 +100,7 @@ pub struct Image {
 }
 
 impl Image {
-    fn new(device: &wgpu::Device, label: &str, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, label: &str, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -247,7 +247,13 @@ fn pipeline(
 }
 
 impl WorldPasses {
-    pub fn new(ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, alloc: (u32, u32), output: (u32, u32)) -> Self {
+    pub fn new(
+        ctx: &GpuContext,
+        world: &WorldGpu,
+        objects: &ObjectsGpu,
+        (alloc, output): ((u32, u32), (u32, u32)),
+        water_quality: u32,
+    ) -> Self {
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
@@ -317,7 +323,7 @@ impl WorldPasses {
         let beam = mk("beam", shaders::BEAM, &[Slot::StoreTex(F::R32Float)]);
         let primary = mk(
             "primary",
-            shaders::PRIMARY,
+            &shaders::primary(),
             &[
                 Slot::StoreTex(F::R32Float),
                 Slot::StoreTex(F::R32Uint),
@@ -341,7 +347,7 @@ impl WorldPasses {
         );
         let shade = mk(
             "shade",
-            shaders::SHADE,
+            &shaders::shade(water_quality),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),

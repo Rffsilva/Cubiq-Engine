@@ -13,6 +13,7 @@ pub const SHADOW: &str = include_str!("../shaders/shadow.wgsl");
 pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
+pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
@@ -55,6 +56,45 @@ fn present_variant(packed: bool) -> String {
     }
 }
 
+/// primary.wgsl as built: with OPT_REUSE_TILES off, the depth reuse code
+/// (workgroup memory, barrier, reach bindings) is left out of the text, not
+/// just behind a false constant.
+pub fn primary() -> String {
+    primary_variant(world_const_bool("OPT_REUSE_TILES"))
+}
+
+const PRIMARY_PLAIN_MAIN: &str = "@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < frame.width && gid.y < frame.height) {
+        _ = shade_pixel(gid.xy);
+    }
+}
+";
+
+fn primary_variant(reuse: bool) -> String {
+    if reuse {
+        return PRIMARY.to_string();
+    }
+    let s = swap_block(PRIMARY, "// REUSE {", "// REUSE }", "");
+    let s = swap_block(&s, "// MAIN {", "// MAIN }", PRIMARY_PLAIN_MAIN);
+    swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
+}
+
+/// shade.wgsl for a water quality (Settings::water_quality): the traced
+/// reflection, and below 1 all water shading, is cut out of the text so
+/// it costs nothing when off.
+pub fn shade(water_quality: u32) -> String {
+    let s = SHADE.replace(
+        "const WATER_ON: bool = true;",
+        &format!("const WATER_ON: bool = {};", water_quality >= 1),
+    );
+    if water_quality >= 2 {
+        s
+    } else {
+        swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "")
+    }
+}
+
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
 pub fn all() -> Vec<(&'static str, String)> {
@@ -64,9 +104,18 @@ pub fn all() -> Vec<(&'static str, String)> {
         // Both history formats, whichever OPT_TEMPORAL_PACKED_HISTORY picks.
         ("present", with_common(&present_variant(false))),
         ("present packed", with_common(&present_variant(true))),
+        ("bloom", with_common(BLOOM)),
     ];
-    for (name, body) in [("beam", BEAM), ("primary", PRIMARY), ("shadow", SHADOW), ("shade", SHADE)] {
+    for (name, body) in [("beam", BEAM), ("shadow", SHADOW)] {
         v.push((name, with_world(body)));
+    }
+    v.push(("primary", with_world(&primary_variant(false))));
+    v.push(("primary reuse", with_world(&primary_variant(true))));
+    for q in 0..3 {
+        v.push((
+            ["shade water 0", "shade water 1", "shade water 2"][q as usize],
+            with_world(&shade(q)),
+        ));
     }
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));

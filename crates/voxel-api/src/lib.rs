@@ -15,6 +15,7 @@ pub mod generators;
 pub mod graph;
 pub mod handle;
 pub mod history;
+pub mod library_icon;
 pub mod limits;
 pub mod materials;
 pub mod mesh_import;

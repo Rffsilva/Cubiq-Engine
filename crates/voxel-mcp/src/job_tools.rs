@@ -1,7 +1,7 @@
 //! Long runs as background jobs: the engine benchmark and the GPU self test.
 //!
-//! They run as child processes of the engine binary (`voxel bench`,
-//! `voxel selftest`), so a run can take many minutes without holding a tool
+//! They run as child processes of the engine binary (`cubiq bench`,
+//! `cubiq selftest`), so a run can take many minutes without holding a tool
 //! call open. An agent starts one, then polls `job_status` (which can wait
 //! up to a minute for it to finish) and reads the summary. Finished bench
 //! results land in `<projects folder>/bench-results/` as JSON and can be
@@ -88,7 +88,7 @@ impl Jobs {
     fn start(self: &Arc<Self>, kind: JobKind, args: Vec<String>) -> ApiResult<JobInfo> {
         let exe = self.exe.clone().ok_or_else(|| {
             ApiError::new(ErrorCode::FailedPrecondition, "this server can't start engine runs")
-                .with_hint("run the server as `voxel mcp` from the engine's release build")
+                .with_hint("run the server as `cubiq mcp` from the engine's release build")
         })?;
         {
             let jobs = self.jobs.lock().unwrap();

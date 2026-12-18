@@ -13,7 +13,12 @@ struct PresentParams {
     hud_cols: u32,
     hud_rows: u32,
     exposure: f32,
-    _pad1: u32,
+    // Colour grading and bloom (present.rs Grade); defaults change nothing.
+    bloom: f32,
+    saturation: f32,
+    contrast: f32,
+    warmth: f32,
+    vignette: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: PresentParams;
@@ -28,6 +33,9 @@ fn src_colour(uv: vec2<f32>, px: vec2<f32>) -> vec3<f32> {
 // SOURCE IO }
 @group(0) @binding(3) var<storage, read> font: array<u32>;
 @group(0) @binding(4) var<storage, read> hud_text: array<u32>;
+// Bloom chain result (bloom.wgsl), after exposure; black when off.
+@group(0) @binding(5) var bloom_tex: texture_2d<f32>;
+@group(0) @binding(6) var bloom_sampler: sampler;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -70,13 +78,42 @@ fn hud_sample(px: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(f32((row >> inner.x) & 1u), 1.0);
 }
 
+// Colour grading on the tonemapped image (linear, 0-1): warmth, then
+// contrast around mid grey in a perceptual (square root) space, then
+// saturation, then the vignette.
+fn grade(c_in: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    var c = c_in;
+    if (params.warmth != 0.0) {
+        c *= vec3<f32>(1.0 + 0.16 * params.warmth, 1.0 + 0.02 * params.warmth, 1.0 - 0.16 * params.warmth);
+    }
+    if (params.contrast != 1.0) {
+        let g = (sqrt(max(c, vec3<f32>(0.0))) - 0.5) * params.contrast + 0.5;
+        c = max(g, vec3<f32>(0.0));
+        c *= c;
+    }
+    if (params.saturation != 1.0) {
+        let l = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+        c = max(mix(vec3<f32>(l), c, params.saturation), vec3<f32>(0.0));
+    }
+    if (params.vignette > 0.0) {
+        let a = params.output_size.x / params.output_size.y;
+        let r = length((uv - 0.5) * vec2<f32>(a, 1.0)) / length(vec2<f32>(a, 1.0) * 0.5);
+        c *= 1.0 - params.vignette * 0.6 * smoothstep(0.35, 1.0, r);
+    }
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var c = src_colour(in.uv * params.uv_scale, in.pos.xy);
     // Filmic tonemap (Narkowicz ACES fit) from linear HDR; the sRGB
     // surface applies the transfer curve.
     c = c * params.exposure;
+    if (params.bloom > 0.0) {
+        c += textureSampleLevel(bloom_tex, bloom_sampler, in.uv, 0.0).rgb * params.bloom;
+    }
     c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    c = grade(c, in.uv);
     if (params.hud_enabled != 0u) {
         let h = hud_sample(in.pos.xy);
         if (h.y > 0.0) {

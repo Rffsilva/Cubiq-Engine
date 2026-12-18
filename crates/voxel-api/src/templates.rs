@@ -59,7 +59,7 @@ pub struct TemplateApplied {
     pub settings_entity: String,
     /// How `game_check` knows this game is won, saved for the world as
     /// tests/checks/<world>.json: game_check without a `win`,
-    /// game_check_all and `voxel check` use it.
+    /// game_check_all and `cubiq check` use it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<Value>,
     /// Scripts written (script_read shows them; they are yours to change).

@@ -1,4 +1,4 @@
-//! `voxel serve` (a dedicated game server) and `voxel bots` (headless
+//! `cubiq serve` (a dedicated game server) and `cubiq bots` (headless
 //! players for load and network tests).
 
 use std::path::PathBuf;
@@ -43,7 +43,7 @@ pub fn serve(a: &ServeArgs) -> i32 {
     match serve_inner(a) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("voxel serve: {e}");
+            eprintln!("cubiq serve: {e}");
             1
         }
     }
