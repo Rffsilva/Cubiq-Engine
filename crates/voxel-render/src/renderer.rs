@@ -29,6 +29,10 @@ pub struct Toggles {
     /// Start primary rays from last frame's depth where that is provably
     /// safe (FLAG_REUSE).
     pub reuse: bool,
+    /// Sun shadows: tiles of shadow rays trace on alternate frames and
+    /// reproject last frame's result otherwise (FLAG_SHADOW_REUSE). Only
+    /// while the sun is still and the world change list is known.
+    pub shadow_reuse: bool,
 }
 
 impl Default for Toggles {
@@ -42,6 +46,7 @@ impl Default for Toggles {
             cone_lod: true,
             jitter: true,
             reuse: true,
+            shadow_reuse: false,
         }
     }
 }
@@ -57,6 +62,7 @@ impl Toggles {
             (self.temporal, FLAG_TEMPORAL),
             (self.ao, FLAG_AO),
             (self.reuse, FLAG_REUSE),
+            (self.shadow_reuse, FLAG_SHADOW_REUSE),
         ] {
             if on {
                 f |= bit;
@@ -110,6 +116,7 @@ struct PrevCam {
     up: Vec3,
     size: (u32, u32),
     output: (u32, u32),
+    sun: Vec3,
     /// Level 0's box (min chunk, size in chunks): depth reuse compares
     /// level 0 between frames and needs it unchanged.
     box0: Option<([i32; 3], i32)>,
@@ -322,6 +329,9 @@ impl Renderer {
         };
         self.render_size = size;
         let parity = (self.frame_index % 2) as usize;
+        // Shadow reuse reads the other shadow image, which must hold the
+        // last frame's (tests rewind frame_index).
+        let shadow_prev_ok = self.last_parity != parity;
         self.last_parity = parity;
         let (forward, right, up) = scaled_basis(input.yaw, input.pitch, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
@@ -365,10 +375,17 @@ impl Renderer {
             cone0: 0.0,
             table: self.world.table as i32,
             max_steps: input.max_steps,
-            flags: if reuse {
-                input.toggles.flags()
-            } else {
-                input.toggles.flags() & !FLAG_REUSE
+            flags: {
+                let mut f = input.toggles.flags();
+                if !reuse {
+                    f &= !FLAG_REUSE;
+                }
+                // Last frame's shadows are only reusable from the same sun.
+                // Edits and streaming lag at most SHADOW_REUSE_MAX_AGE frames.
+                if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun)) {
+                    f &= !FLAG_SHADOW_REUSE;
+                }
+                f
             },
             debug_view: input.debug_view,
             prev_forward: prev.map(|p| p.forward).unwrap_or(forward).into(),
@@ -483,6 +500,7 @@ impl Renderer {
             up: cu,
             size,
             output,
+            sun: input.sun,
             box0,
         });
         self.reach_slot = reach_write;

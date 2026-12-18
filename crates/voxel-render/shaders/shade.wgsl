@@ -23,6 +23,11 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
+// A shadow sample's lit value: x holds lit + 2 * age (shadow.wgsl).
+fn shadow_lit(x: f32) -> f32 {
+    return x - 2.0 * floor(x * 0.5);
+}
+
 // Half-resolution shadow, upsampled: average the 2x2 nearest shadow
 // samples that were traced from a surface at about this distance.
 fn shadow_at(c: vec2<i32>, t: f32) -> f32 {
@@ -36,14 +41,14 @@ fn shadow_at(c: vec2<i32>, t: f32) -> f32 {
             let q = clamp(base + vec2<i32>(i, j), vec2<i32>(0), half - 1);
             let s = textureLoad(shadow_in, q, 0).xy;
             let w = select(0.0, 1.0, abs(s.y - t) <= 0.03 * t + 0.1);
-            sum += s.x * w;
+            sum += shadow_lit(s.x) * w;
             wsum += w;
         }
     }
     if (wsum > 0.0) {
         return sum / wsum;
     }
-    return textureLoad(shadow_in, h0, 0).x;
+    return shadow_lit(textureLoad(shadow_in, h0, 0).x);
 }
 
 fn heat(x: f32) -> vec3<f32> {
