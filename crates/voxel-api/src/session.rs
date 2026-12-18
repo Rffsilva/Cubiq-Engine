@@ -34,6 +34,8 @@ pub mod digest;
 pub mod effects;
 #[path = "entities.rs"]
 pub mod entities;
+#[path = "figures.rs"]
+pub mod figures;
 #[path = "lighting.rs"]
 pub mod lighting;
 #[path = "overview.rs"]
@@ -820,7 +822,16 @@ impl Session {
         Ok(self.world()?.name.clone())
     }
 
+    /// The open world for pictures, with its level entities (props,
+    /// rigged characters) as objects.
     pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
+        let mut w = self.world_terrain_ref()?;
+        w.objects = Arc::new(self.level_objects());
+        Ok(w)
+    }
+
+    /// The open world for pictures: voxels only, no objects.
+    pub fn world_terrain_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let (name, source, edits) = self.world_source()?;
         Ok(crate::render::WorldRef {
             name,
@@ -831,6 +842,7 @@ impl Session {
                 log::warn!("lighting: {e}; using the default light");
                 crate::lighting::LightParams::classic()
             }),
+            objects: Default::default(),
         })
     }
 

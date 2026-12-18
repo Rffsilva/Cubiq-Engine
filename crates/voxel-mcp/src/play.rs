@@ -922,7 +922,7 @@ impl PlaySession {
         None
     }
 
-    fn bot_entity(&self, name: &str) -> Option<u32> {
+    pub(crate) fn bot_entity(&self, name: &str) -> Option<u32> {
         self.bots.iter().find(|b| b.name == name).map(|b| b.client.entity)
     }
 
@@ -1050,9 +1050,51 @@ impl PlaySession {
         }
     }
 
-    /// The server's world, for pictures.
-    pub fn world_ref(&self) -> ApiResult<voxel_api::render::WorldRef> {
-        self.core.session.world_ref()
+    /// The server's world as it is now, for pictures: its voxels, and its
+    /// entities as objects (props and debris as their models, characters
+    /// posed by their clip at this tick), except `skip` (the bot whose
+    /// eyes the camera is).
+    pub fn world_ref(&self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
+        let mut w = self.core.session.world_terrain_ref()?;
+        w.objects = std::sync::Arc::new(self.objects(skip));
+        Ok(w)
+    }
+
+    /// The game's entities as objects at this tick (see [`Self::world_ref`]).
+    pub fn objects(&self, skip: Option<u32>) -> Vec<voxel_api::render::SceneObject> {
+        use voxel_api::session::figures::{Figure, STILL};
+        let dt = voxel_sim::DT;
+        let figs: Vec<Figure<'_>> = self
+            .core
+            .sim
+            .entities
+            .values()
+            .filter(|e| Some(e.id.0) != skip && (e.rig.is_some() || e.model.is_some()))
+            .map(|e| {
+                let motion = match (&e.character, &e.walk) {
+                    (Some(c), _) => voxel_anim::Motion {
+                        speed: DVec3::new(c.vel[0], 0.0, c.vel[2]).length(),
+                        on_ground: c.on_ground,
+                        rise: c.vel[1],
+                    },
+                    (None, Some(w)) if !w.arrived => voxel_anim::Motion {
+                        speed: if w.run { 6.0 } else { 2.0 },
+                        ..STILL
+                    },
+                    _ => STILL,
+                };
+                Figure {
+                    pos: DVec3::from_array(e.pos),
+                    yaw: e.yaw,
+                    rot: e.rot,
+                    model: e.model.as_deref(),
+                    rig: e.rig.as_deref(),
+                    clip: e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * dt)),
+                    motion,
+                }
+            })
+            .collect();
+        self.core.session.scene_objects(&figs, self.core.sim.tick as f64 * dt)
     }
 
     /// A bot's eye: position and facing.

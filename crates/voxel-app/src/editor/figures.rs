@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{DQuat, DVec3};
+use glam::DVec3;
 use voxel_anim::{Animator, LocalPose, Motion, Rig, pick_clip};
 use voxel_render::ObjectInstance;
 
@@ -21,17 +21,15 @@ pub fn figure(
     yaw_deg: f64,
     mut model: impl FnMut(&str) -> Option<ModelRef>,
 ) -> Vec<ObjectInstance> {
-    // Positive angles turn +x towards +z.
-    let turn = DQuat::from_rotation_y(-yaw_deg.to_radians());
     let mut out = Vec::with_capacity(rig.parts.len());
-    for (part, pose) in rig.parts.iter().zip(rig.pose(local)) {
-        let Some((id, vs, _)) = model(&part.model) else {
+    for (i, position, rotation) in rig.place(local, feet, yaw_deg) {
+        let Some((id, vs, _)) = model(&rig.parts[i].model) else {
             continue;
         };
         out.push(ObjectInstance {
             model: id,
-            position: feet + turn * pose.centre,
-            rotation: (turn * pose.rot).normalize(),
+            position,
+            rotation,
             voxel_size: vs,
         });
     }

@@ -223,6 +223,31 @@ impl Rig {
     }
 }
 
+impl Rig {
+    /// Every part placed for an entity standing at `feet`, facing
+    /// `yaw_deg` (positive angles turn +x towards +z): (part index, centre
+    /// of the part's model box, turn), in world space.
+    pub fn place(&self, local: &LocalPose, feet: DVec3, yaw_deg: f64) -> Vec<(usize, DVec3, DQuat)> {
+        let turn = DQuat::from_rotation_y(-yaw_deg.to_radians());
+        self.pose(local)
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| (i, feet + turn * p.centre, (turn * p.rot).normalize()))
+            .collect()
+    }
+
+    /// The pose at game time `t` with no history (no blending from an
+    /// earlier clip): `clip` (name, start time in seconds) when the rig has
+    /// it, else the rest pose. The same arguments always give the same
+    /// pose, which pictures of a game rely on.
+    pub fn pose_at(&self, clip: Option<(&str, f64)>, t: f64) -> LocalPose {
+        match clip.and_then(|(n, start)| Some((self.clips.get(n)?, start))) {
+            Some((c, start)) => self.sample(c, t - start),
+            None => self.rest(),
+        }
+    }
+}
+
 /// Most parts in a rig.
 pub const MAX_PARTS: usize = 64;
 
@@ -408,6 +433,26 @@ pub fn to_text(rig: &Rig) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placed_parts_turn_with_the_entity() {
+        let rig = builtin_rig(PLAYER_RIG).unwrap();
+        let walk = &rig.clips["walk"];
+        // No history: the same clip and time give the same pose.
+        let t = 0.3;
+        assert_eq!(rig.pose_at(Some(("walk", 0.1)), t), rig.sample(walk, t - 0.1));
+        assert_eq!(rig.pose_at(Some(("nope", 0.0)), t), rig.rest());
+        assert_eq!(rig.pose_at(None, t), rig.rest());
+        // Facing +z (yaw 90): the head's forward offset moves from +x to +z.
+        let feet = DVec3::new(5.0, 1.0, -3.0);
+        let head = rig.part_index("head").unwrap();
+        let local = rig.pose(&rig.rest())[head].centre;
+        let (i, at, rot) = rig.place(&rig.rest(), feet, 90.0)[head];
+        assert_eq!(i, head);
+        let want = feet + DVec3::new(-local.z, local.y, local.x);
+        assert!(at.abs_diff_eq(want, 1e-9), "{at} {want}");
+        assert!((rot * DVec3::X).abs_diff_eq(DVec3::Z, 1e-9));
+    }
 
     #[test]
     fn walking_swings_the_legs() {

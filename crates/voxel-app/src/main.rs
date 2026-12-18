@@ -17,6 +17,7 @@ mod game_cli;
 mod headless;
 mod machine;
 mod mcp_render;
+mod object_models;
 mod objects_bench;
 mod results;
 mod stats;
