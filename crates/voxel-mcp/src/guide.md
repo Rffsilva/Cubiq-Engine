@@ -1052,7 +1052,7 @@ after every larger change.
 - The owner plays the project itself, without packaging, with the command
   line `voxel play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.
-- Setting up on a new machine (`scripts/install.sh`, `voxel doctor`,
+- Setting up on a new machine (`scripts/install-from-source.sh`, `voxel doctor`,
   `voxel mcp-config`, `voxel new`) is described in the repository's
   README.md and AGENTS.md.
 

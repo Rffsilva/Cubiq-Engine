@@ -35,7 +35,7 @@ commands. For a new feature:
 export CARGO_INCREMENTAL=0                      # always: incremental data fills the disk
 cargo build -p voxel-app                        # debug build: target/debug/voxel
 cargo build --release -p voxel-app              # what users run: target/release/voxel
-./scripts/install.sh                            # release build + `voxel` on PATH (users)
+./scripts/install-from-source.sh                            # release build + `voxel` on PATH (users)
 ```
 
 - Rust 1.88 or newer. Build only the crates you need with `-p`; a full
@@ -43,7 +43,7 @@ cargo build --release -p voxel-app              # what users run: target/release
 - macOS: if linking fails with "tapi error ... unknown architecture
   arm64e.x1-macos" (the macOS 27 SDK), build with the 26.x SDK:
   `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
-  `scripts/install.sh` does this retry by itself.
+  `scripts/install-from-source.sh` does this retry by itself.
 
 ## Test and check
 

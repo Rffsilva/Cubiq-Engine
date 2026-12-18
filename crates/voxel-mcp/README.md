@@ -10,7 +10,7 @@ and readable errors.
 From the repository's root (macOS or Linux):
 
 ```sh
-./scripts/install.sh      # builds the engine and puts `voxel` on your PATH
+./scripts/install-from-source.sh      # builds the engine and puts `voxel` on your PATH
 voxel mcp-config          # prints the settings to paste, with absolute paths
 ```
 
@@ -26,7 +26,7 @@ claude mcp add -s user voxel -- "$PWD/target/release/voxel" mcp
 Rust 1.88 or newer is needed. If linking fails with "tapi error ... unknown
 architecture arm64e.x1-macos" (the macOS 27.0 SDK), build with the 26.5
 SDK: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`
-(`scripts/install.sh` retries with it by itself).
+(`scripts/install-from-source.sh` retries with it by itself).
 
 Projects go in `~/VoxelGames` unless you pass `--projects-root <folder>`.
 Useful flags: `--open <project>` opens a project at start, `--author <name>`

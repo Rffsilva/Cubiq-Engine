@@ -1,0 +1,143 @@
+name: Release
+
+# Push a tag like v0.1.0 (or v0.2.0-rc.1 for a prerelease) to build the
+# macOS arm64, Windows x86_64 and Linux x86_64 binaries and publish a
+# GitHub release.
+# See docs/releasing.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+            bin: target/release/voxel
+          - os: windows-2025
+            platform: windows-x86_64
+            bin: target/release/voxel.exe
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+            bin: target/release/voxel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.platform }}
+
+      - name: Install lavapipe (software Vulkan)
+        if: runner.os == 'Linux'
+        # Only for the self test. No build packages are needed: cpal (ALSA)
+        # is a macOS-only dependency of voxel-audio, so Linux links nothing
+        # beyond libc, and wgpu loads libvulkan at run time.
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Build
+        run: cargo build --release -p voxel-app --locked
+
+      - name: Strip
+        # MSVC keeps debug info in a separate .pdb, so the .exe is already lean.
+        if: runner.os != 'Windows'
+        run: strip target/release/voxel
+
+      - name: Version
+        run: ./target/release/voxel --version
+
+      - name: Self test (lavapipe)
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: ./target/release/voxel selftest
+
+      - name: Self test (Direct3D 12)
+        if: runner.os == 'Windows'
+        # Hosted Windows runners have no GPU; wgpu usually finds WARP,
+        # Windows' software Direct3D 12. Exit 2 means no adapter: reported.
+        run: |
+          set +e
+          ./target/release/voxel.exe selftest
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::No Direct3D 12 adapter on this runner; self test skipped."
+            exit 0
+          fi
+          exit $code
+
+      - name: Self test (Metal)
+        if: runner.os == 'macOS'
+        # Hosted macOS runners may have no Metal device: exit 2 means no
+        # GPU adapter and is reported, not failed.
+        run: |
+          set +e
+          ./target/release/voxel selftest
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::No Metal adapter on this runner; self test skipped."
+            exit 0
+          fi
+          exit $code
+
+      - name: Archive
+        run: scripts/make-archive.sh "$GITHUB_REF_NAME" "${{ matrix.platform }}" "${{ matrix.bin }}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voxel-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: voxel-*
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum -- *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          # A release made on GitHub's website (which also makes the tag)
+          # gets the files added; otherwise the release is created here.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1
+          else
+            # shellcheck disable=SC2086
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --generate-notes \
+              $prerelease \
+              dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1
+          fi

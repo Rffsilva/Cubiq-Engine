@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Sender, bounded, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use glam::DVec3;
 use voxel_api::render::{Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Event};
@@ -36,11 +36,15 @@ enum Msg {
         cancel: Cancel,
         reply: Sender<ApiResult<Profile>>,
     },
-    Event(Event),
 }
 
 pub struct GpuRenderer {
     tx: Sender<Msg>,
+    /// Session events. Their own channel, drained by the render thread
+    /// before each request, so the session can send to it directly (see
+    /// `WorldRenderer::event_sink`): a render asked for right after an
+    /// edit then always sees the edit.
+    events: Sender<Event>,
     info: RendererInfo,
 }
 
@@ -76,6 +80,7 @@ impl GpuRenderer {
     /// `gpu_unavailable`, so the rest of the server keeps working.
     pub fn start(preset: Preset, pool_scale: f64, workers: usize) -> Arc<Self> {
         let (tx, rx) = unbounded::<Msg>();
+        let (events, events_rx) = unbounded::<Event>();
         let (itx, irx) = bounded(1);
         std::thread::Builder::new()
             .name("voxel-mcp-render".into())
@@ -115,7 +120,13 @@ impl GpuRenderer {
                     object_models: HashSet::new(),
                     seen_edits: None,
                 };
+                let drain = |st: &mut State, events_rx: &Receiver<Event>| {
+                    while let Ok(e) = events_rx.try_recv() {
+                        st.event(&e);
+                    }
+                };
                 for msg in rx {
+                    drain(&mut st, &events_rx);
                     match msg {
                         Msg::Render {
                             world,
@@ -139,7 +150,6 @@ impl GpuRenderer {
                                 });
                             let _ = reply.send(r);
                         }
-                        Msg::Event(e) => st.event(&e),
                     }
                 }
             })
@@ -150,7 +160,7 @@ impl GpuRenderer {
             backend: String::new(),
             software: false,
         });
-        Arc::new(Self { tx, info })
+        Arc::new(Self { tx, events, info })
     }
 }
 
@@ -188,7 +198,11 @@ impl WorldRenderer for GpuRenderer {
     }
 
     fn on_event(&self, event: &Event) {
-        let _ = self.tx.send(Msg::Event(event.clone()));
+        let _ = self.events.send(event.clone());
+    }
+
+    fn event_sink(&self) -> Option<Sender<Event>> {
+        Some(self.events.clone())
     }
 }
 

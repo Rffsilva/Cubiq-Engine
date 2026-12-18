@@ -100,8 +100,7 @@ pub struct EditArgs {
     /// The join key the host's log shows.
     #[arg(long)]
     pub key: Option<String>,
-    /// Set by `voxel play`: start the game at once, show no editor panels
-    /// and quit when the game stops.
+    /// Player mode (`voxel play`, packaged games): the game only, no editor.
     #[arg(skip)]
     pub player: bool,
 }
@@ -137,7 +136,7 @@ pub fn run(common: Common, mut args: EditArgs) -> i32 {
     let opened = match open_session(&args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("voxel edit: {e}");
+            eprintln!("voxel {}: {e}", if args.player { "play" } else { "edit" });
             return 2;
         }
     };
@@ -177,6 +176,10 @@ fn absolute(p: &Path) -> std::io::Result<PathBuf> {
 
 fn open_session(args: &EditArgs) -> Result<Opened, String> {
     let path = absolute(&args.project).map_err(|e| e.to_string())?;
+    let manifest = voxel_project::project::MANIFEST_FILE;
+    if args.player && !path.join(manifest).is_file() {
+        return Err(format!("{} is not a game project (no {manifest})", path.display()));
+    }
     let thread = SessionHandle::spawn(Session::new(SessionConfig::default()));
     let h = thread.handle.clone();
     let (tx, events) = unbounded();
@@ -200,6 +203,7 @@ fn open_session(args: &EditArgs) -> Result<Opened, String> {
         .or(project.worlds.first().cloned());
     let world = match wanted {
         Some(name) => h.call(move |s| s.world_open(&name)),
+        None if args.player => return Err(format!("{} has no worlds to play", path.display())),
         None => {
             let generator = args.generator.clone();
             h.call(move |s| s.world_create("main", &generator, &serde_json::Value::Null, 1, "", true))
@@ -340,10 +344,23 @@ impl Default for PlayForm {
     }
 }
 
+/// Player mode (`voxel play`, packaged games): the game without the editor.
+#[derive(Debug, Default)]
+pub struct PlayerUi {
+    /// Esc released the mouse; click to resume, Esc again to quit.
+    pub paused: bool,
+    /// The game screen has buttons: the mouse points instead of looking.
+    pub pointer: bool,
+    /// The mouse is captured and turns the camera.
+    pub grabbed: bool,
+    /// When the game became ready (seconds since start), for the hint.
+    pub ready_at: Option<f64>,
+    pub had_focus: bool,
+    pub quit: bool,
+}
+
 /// Editor state the UI reads and writes, apart from the engine.
 pub struct EditorState {
-    /// `voxel play`: the game only, no editor (see `EditArgs::player`).
-    pub player_only: bool,
     pub author: String,
     pub project: ProjectInfo,
     pub world: WorldInfo,
@@ -390,12 +407,14 @@ pub struct EditorState {
     pub sound_muted: bool,
     /// Built-in and project materials, for pickers and swatches.
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
+    /// Set in player mode: no editor, just the game.
+    pub player: Option<PlayerUi>,
 }
 
 impl EditorState {
     pub fn log(&mut self, error: bool, text: impl Into<String>) {
         let text = text.into();
-        if self.player_only {
+        if self.player.is_some() {
             // No log panel in `voxel play`: the terminal is the log.
             if error {
                 eprintln!("error: {text}");
@@ -473,8 +492,6 @@ struct EditorApp {
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
-    /// `voxel play`: the game has started (when it stops, the program quits).
-    player_ran: bool,
     /// World changes of the game client's copy, for the renderer.
     play_events: Option<Receiver<Event>>,
     play_source: Option<Arc<dyn ChunkSource>>,
@@ -495,7 +512,6 @@ impl EditorApp {
         let settings = Settings::preset(common.preset);
         let handle = o.thread.handle.clone();
         let mut st = EditorState {
-            player_only: args.player,
             author: args.author.clone(),
             project: o.project,
             world: o.world,
@@ -536,7 +552,15 @@ impl EditorApp {
             sound_volume: 0.8,
             sound_muted: false,
             materials: voxel_api::materials::list(),
+            player: None,
         };
+        if args.player {
+            st.player = Some(PlayerUi::default());
+            st.show_left = false;
+            st.show_right = false;
+            st.show_bottom = false;
+            st.actions.push(Action::PlayStart(play::Start::Single));
+        }
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
             st.worlds_ui.worlds = w;
         }
@@ -602,7 +626,6 @@ impl EditorApp {
             sound: Default::default(),
             started: std::time::Instant::now(),
             game: None,
-            player_ran: false,
             play_events: None,
             play_source: None,
             editor_camera: None,
@@ -686,13 +709,15 @@ impl EditorApp {
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let attrs = Window::default_attributes()
-            .with_title(if self.st.player_only {
-                self.st.project.name.clone()
-            } else {
-                format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name)
-            })
+        let mut attrs = Window::default_attributes()
+            .with_title(format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name))
             .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 1000.0));
+        if self.st.player.is_some() {
+            attrs = attrs.with_title(self.st.project.name.clone());
+            if !self.common.windowed {
+                attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+        }
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         let instance = GpuContext::instance();
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -1470,6 +1495,12 @@ impl EditorApp {
                             }
                             Ok(t)
                         }
+                        Err(e) if self.st.player.is_some() => {
+                            eprintln!("voxel play: the game did not start: {e}");
+                            self.exit_code = 1;
+                            self.quit = true;
+                            continue;
+                        }
                         Err(e) => Err(voxel_api::ApiError::precondition(e)),
                     }
                 }
@@ -1838,6 +1869,12 @@ impl EditorApp {
             show = game.client.core.session.world_source().ok();
         }
         let eye = (game.shown && !watching).then(|| game.client.core.eye());
+        if let Some(p) = &mut self.st.player
+            && game.shown
+            && p.ready_at.is_none()
+        {
+            p.ready_at = Some(self.st.started.elapsed().as_secs_f64());
+        }
         self.st.play = Some(ui);
         for (e, t) in lines {
             self.st.log(e, t);
@@ -1891,7 +1928,11 @@ impl EditorApp {
                 ui.stats += &format!("\n{}", self.sound.describe());
             }
         }
-        if lost {
+        if lost && self.st.player.is_some() {
+            eprintln!("voxel play: the connection to the game was lost");
+            self.exit_code = 1;
+            self.quit = true;
+        } else if lost {
             self.stop_play();
         }
     }
@@ -1972,26 +2013,26 @@ impl EditorApp {
         }
     }
 
-    /// `voxel play`: start the game on the first frame, and quit when it
-    /// stops (Esc, or the game could not start).
-    fn update_player_only(&mut self) {
-        if !self.st.player_only || self.quit {
+    /// Player mode: capture the mouse while playing, free it while paused
+    /// or while the game screen has buttons.
+    fn sync_grab(&mut self) {
+        let (Some(p), Some(g)) = (&mut self.st.player, &self.gfx) else {
+            return;
+        };
+        let want = self.game.is_some() && !p.paused && !p.pointer;
+        if want == p.grabbed {
             return;
         }
-        if self.game.is_some() {
-            self.player_ran = true;
-        } else if !self.player_ran && self.st.actions.is_empty() {
-            self.player_ran = true;
-            self.st.actions.push(Action::PlayStart(play::Start::Single));
-            self.apply_actions();
-            if self.game.is_none() {
-                // The reason is in the log, which player mode prints.
-                self.exit_code = 1;
-                self.quit = true;
-            }
-        } else if self.player_ran {
-            self.quit = true;
+        if want {
+            let _ = g
+                .window
+                .set_cursor_grab(winit::window::CursorGrabMode::Locked)
+                .or_else(|_| g.window.set_cursor_grab(winit::window::CursorGrabMode::Confined));
+        } else {
+            let _ = g.window.set_cursor_grab(winit::window::CursorGrabMode::None);
         }
+        g.window.set_cursor_visible(!want);
+        p.grabbed = want;
     }
 
     fn stop_play(&mut self) {
@@ -2188,6 +2229,7 @@ impl EditorApp {
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
         self.update_play(dt);
+        self.sync_grab();
         self.update_cutscene();
         self.update_objects();
         let Some(g) = &mut self.gfx else { return };
@@ -2266,7 +2308,6 @@ impl EditorApp {
         self.st.profiler.record(dt * 1e3, cpu_ms, eng);
 
         self.apply_actions();
-        self.update_player_only();
     }
 }
 
@@ -2287,6 +2328,14 @@ impl ApplicationHandler for EditorApp {
         }
         match event {
             WindowEvent::CloseRequested => el.exit(),
+            // Switching away pauses (once the window ever had focus: some
+            // window systems report no focus before the first).
+            WindowEvent::Focused(f) => {
+                if let Some(p) = &mut self.st.player {
+                    p.paused |= !f && p.had_focus;
+                    p.had_focus |= f;
+                }
+            }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.reconfigure(),
             WindowEvent::RedrawRequested => self.frame(),
             _ => {}
@@ -2303,7 +2352,7 @@ impl ApplicationHandler for EditorApp {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        if self.quit {
+        if self.quit || self.st.player.as_ref().is_some_and(|p| p.quit) {
             el.exit();
             return;
         }

@@ -6,7 +6,7 @@ map, the conventions and the MCP-first rule for this repository.
 The short version:
 
 - Making a game with the engine? Follow "For AI agents" in
-  [README.md](README.md): `./scripts/install.sh`, `voxel doctor`,
+  [README.md](README.md): `./scripts/install-from-source.sh`, `voxel doctor`,
   `voxel mcp-config`, then work through the MCP tools and read
   `voxel://guide` first.
 - Changing the engine? `export CARGO_INCREMENTAL=0`; build with

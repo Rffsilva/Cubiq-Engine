@@ -1,74 +1,12 @@
-//! Setting the engine up and giving games away:
+//! Setting the engine up (`voxel new`, `play` and `package` are in
+//! `new_game.rs`, `player.rs` and `package.rs`):
 //!
-//!   voxel new my-game --template coin_hunt   a ready project
-//!   voxel play my-game                       the game only, no editor
-//!   voxel package my-game --out my-game-pkg  a folder players can run
 //!   voxel mcp-config --project my-game       MCP settings to paste
 //!   voxel doctor                             is this machine ready?
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use voxel_api::session::dist::PackageOs;
-use voxel_api::{Session, SessionConfig};
-
-use crate::Common;
-
-/// The template name that makes a project with one world and no game.
-const EMPTY: &str = "empty";
-
-#[derive(clap::Args, Debug, Clone)]
-pub struct NewArgs {
-    /// Folder to create (must be new or empty). Its name becomes the
-    /// project's name: lowercase letters, digits and '-'.
-    pub folder: PathBuf,
-    /// What to start from: coin_hunt, race, arena_survival, parkour,
-    /// village (small working games; village is a role-playing game with
-    /// quests) or empty (one world, no game).
-    #[arg(long, default_value = EMPTY)]
-    pub template: String,
-    /// The world's landscape (its generator): flat, layered (hills,
-    /// biomes, trees), terrain, forest, city, lattice or empty.
-    #[arg(long, default_value = "flat")]
-    pub world_style: String,
-    /// Name of the world.
-    #[arg(long, default_value = "main")]
-    pub world: String,
-    /// Seed for the landscape and the template's random layout.
-    #[arg(long, default_value_t = 1)]
-    pub seed: u32,
-}
-
-#[derive(clap::Args, Debug, Clone)]
-pub struct PlayArgs {
-    /// The project folder.
-    pub project: PathBuf,
-    /// World to play (default: the project's default world).
-    #[arg(long)]
-    pub world: Option<String>,
-    /// Save a picture of the window to this PNG and quit (testing).
-    #[arg(long)]
-    pub capture: Option<PathBuf>,
-    /// Seconds to wait before --capture.
-    #[arg(long, default_value_t = 8.0)]
-    pub capture_after: f64,
-}
-
-#[derive(clap::Args, Debug, Clone)]
-pub struct PackageArgs {
-    /// The project folder.
-    pub project: PathBuf,
-    /// Folder to make: new, empty, or an earlier package (updated).
-    #[arg(long)]
-    pub out: PathBuf,
-    /// World players start in (default: the project's default world).
-    #[arg(long)]
-    pub world: Option<String>,
-    /// The engine program to put in the package (default: this program).
-    /// Use it to package with another build, such as target/release/voxel.
-    #[arg(long)]
-    pub engine: Option<PathBuf>,
-}
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct McpConfigArgs {
@@ -107,7 +45,7 @@ fn absolute(p: &Path) -> Result<PathBuf, String> {
 }
 
 /// An existing project folder, as a real absolute path.
-fn project_dir(p: &Path) -> Result<PathBuf, String> {
+pub(crate) fn project_dir(p: &Path) -> Result<PathBuf, String> {
     let dir = p
         .canonicalize()
         .map_err(|e| format!("{}: {e}. Create a project with `voxel new <folder>`", p.display()))?;
@@ -124,160 +62,6 @@ fn project_dir(p: &Path) -> Result<PathBuf, String> {
 fn fail(command: &str, e: impl std::fmt::Display) -> i32 {
     eprintln!("voxel {command}: {e}");
     1
-}
-
-// ------------------------------------------------------------------- new
-
-pub fn new(a: &NewArgs) -> i32 {
-    match new_inner(a) {
-        Ok(()) => 0,
-        Err(e) => fail("new", e),
-    }
-}
-
-fn new_inner(a: &NewArgs) -> Result<(), String> {
-    // Check the choices before anything is written.
-    let templates: Vec<String> = voxel_api::session::templates::list().into_iter().map(|t| t.name).collect();
-    if a.template != EMPTY && !templates.contains(&a.template) {
-        return Err(format!(
-            "there is no template '{}'. Use --template with one of: {}, {EMPTY}",
-            a.template,
-            templates.join(", ")
-        ));
-    }
-    let styles: Vec<String> = voxel_api::generators::list().into_iter().map(|g| g.id).collect();
-    if !styles.contains(&a.world_style) {
-        return Err(format!(
-            "there is no world style '{}'. Use --world-style with one of: {}",
-            a.world_style,
-            styles.join(", ")
-        ));
-    }
-    let folder = absolute(&a.folder)?;
-    let mut s = Session::new(SessionConfig { projects_root: None });
-    let info = s
-        .project_create(&folder.to_string_lossy(), None, "Created by voxel new")
-        .map_err(|e| format!("{e}. The folder's name is the project's name: use lowercase letters, digits and '-', such as my-game"))?;
-    let root = PathBuf::from(&info.root);
-    println!("Created project '{}' in {}", info.name, root.display());
-
-    if a.template == EMPTY {
-        let params = if a.world_style == "flat" {
-            json!({"height": 0})
-        } else {
-            Value::Null
-        };
-        s.world_create(&a.world, &a.world_style, &params, a.seed, "", true)
-            .map_err(|e| e.to_string())?;
-        println!("World '{}' ({}), no game yet.", a.world, a.world_style);
-    } else {
-        let options = json!({"generator": a.world_style, "seed": a.seed});
-        let t = s.template_apply(&a.template, &a.world, &options).map_err(|e| e.to_string())?;
-        println!(
-            "World '{}' ({}) with the {} game: {} entities, scripts: {}.",
-            t.world,
-            a.world_style,
-            t.template,
-            t.entities,
-            t.scripts.join(", ")
-        );
-        if !t.quests.is_empty() {
-            println!("Quests: {}. Dialogues: {}.", t.quests.join(", "), t.dialogues.join(", "));
-        }
-        println!("The game's settings are the props of the entity '{}'.", t.settings_entity);
-    }
-    s.close();
-
-    let scripts = voxel_script::load_dir(&root)?;
-    let problems = voxel_script::check(&scripts);
-    for p in &problems {
-        eprintln!("{}: {}", p.severity, crate::editor::play::problem_line(p));
-    }
-    if problems.iter().any(|p| p.severity == "error") {
-        return Err("the new project's scripts have errors (above); this is an engine bug".into());
-    }
-
-    let dir = root.display();
-    println!();
-    println!("Next:");
-    println!("  voxel play {dir}                  play it");
-    println!("  voxel edit {dir}                  open the editor");
-    println!("  voxel mcp-config --project {dir}  connect an AI agent (Claude) to it");
-    Ok(())
-}
-
-// ------------------------------------------------------------------ play
-
-pub fn play(common: Common, a: PlayArgs) -> i32 {
-    let project = match project_dir(&a.project) {
-        Ok(p) => p,
-        Err(e) => return fail("play", e),
-    };
-    // The editor in player mode: its play mode is the game client, and
-    // with `player` set it shows nothing else and quits when the game stops.
-    crate::editor::run(
-        common,
-        crate::editor::EditArgs {
-            project,
-            world: a.world,
-            generator: "flat".into(),
-            author: "player".into(),
-            mcp_port: None,
-            capture: a.capture,
-            capture_after: a.capture_after,
-            preview: None,
-            share: None,
-            join: None,
-            key: None,
-            player: true,
-        },
-    )
-}
-
-// --------------------------------------------------------------- package
-
-pub fn package(a: &PackageArgs) -> i32 {
-    match package_inner(a) {
-        Ok(()) => 0,
-        Err(e) => fail("package", e),
-    }
-}
-
-fn package_inner(a: &PackageArgs) -> Result<(), String> {
-    let project = project_dir(&a.project)?;
-    let out = absolute(&a.out)?;
-    let exe = match &a.engine {
-        Some(e) => absolute(e)?,
-        None => std::env::current_exe().map_err(|e| format!("cannot find this program's own file: {e}"))?,
-    };
-    let os = PackageOs::host().ok_or("packages can be made on macOS and Linux only")?;
-    let mut s = Session::new(SessionConfig { projects_root: None });
-    s.project_open(&project.to_string_lossy()).map_err(|e| e.to_string())?;
-    let r = s.game_package(&out, &exe, a.world.as_deref(), os).map_err(|e| e.to_string())?;
-    s.close();
-    println!(
-        "Packaged '{}' (world '{}') for {}: {} project files, {:.1} MB",
-        r.game,
-        r.world,
-        r.os.title(),
-        r.files,
-        r.bytes as f64 / 1e6
-    );
-    println!("  {}", r.folder);
-    println!("    {:<14} starts the game", r.start_script);
-    println!(
-        "    {:<14} how to start and play, for players",
-        voxel_api::session::dist::README_FILE
-    );
-    println!("    {:<14} the engine", r.program);
-    println!("    {:<14} the game", format!("{}/", voxel_api::session::dist::GAME_DIR));
-    for n in &r.next_steps {
-        println!("{n}");
-    }
-    if a.engine.is_none() && cfg!(debug_assertions) {
-        println!("Note: this is a debug build of the engine (slow and large). Package with the release build: target/release/voxel.");
-    }
-    Ok(())
 }
 
 // ------------------------------------------------------------ mcp-config
@@ -500,7 +284,7 @@ fn check_path(exe: &Path) -> Level {
             Level::Warn,
             "Command",
             &format!(
-                "`voxel` on your PATH is {}, not this program ({}). Run scripts/install.sh again to update it",
+                "`voxel` on your PATH is {}, not this program ({}). Run scripts/install-from-source.sh again to update it",
                 p.display(),
                 exe.display()
             ),
@@ -509,7 +293,7 @@ fn check_path(exe: &Path) -> Level {
             Level::Warn,
             "Command",
             &format!(
-                "`voxel` is not on your PATH; use the full path {} or run scripts/install.sh",
+                "`voxel` is not on your PATH; use the full path {} or run scripts/install-from-source.sh",
                 exe.display()
             ),
         ),

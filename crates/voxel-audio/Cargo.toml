@@ -13,7 +13,8 @@ hound.workspace = true
 lewton.workspace = true
 log.workspace = true
 
-# Sound output only on the Mac (the main platform); Linux builds are for
-# CI and servers and stay silent (no ALSA headers needed).
-[target.'cfg(target_os = "macos")'.dependencies]
+# Sound output on the Mac (the main platform) and Windows (WASAPI, no extra
+# installs). Linux builds are for CI and servers and stay silent (no ALSA
+# headers needed).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 cpal.workspace = true

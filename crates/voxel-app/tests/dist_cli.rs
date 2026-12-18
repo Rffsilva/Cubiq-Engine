@@ -1,5 +1,6 @@
 //! The set-up and distribution commands of the `voxel` program: `new`,
-//! `package`, `mcp-config`, `doctor` and the help of `play`.
+//! `mcp-config`, `doctor`, `check` and the help of `play` (`package` is
+//! tested in package.rs).
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -72,7 +73,9 @@ fn new_makes_a_valid_project_from_every_template() {
         let entities = session.entity_list().unwrap();
         let scripts = session.script_list().unwrap();
         if template == "empty" {
-            assert!(entities.is_empty() && scripts.is_empty());
+            // A spawn point and a starter script, no game.
+            assert!(entities.iter().any(|e| e.kind == "spawn"), "empty has no spawn point");
+            assert_eq!(scripts.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["main"]);
         } else {
             assert!(entities.iter().any(|e| e.kind == "spawn"), "{template} has no spawn point");
             assert!(entities.iter().any(|e| e.name == template), "{template} has no settings entity");
@@ -119,93 +122,6 @@ fn new_takes_a_world_style_and_names_bad_choices() {
     // A folder that already holds a project is not touched.
     let e = refused(&["new", s(&dir)]);
     assert!(e.contains("not empty"), "{e}");
-}
-
-#[test]
-fn package_makes_a_folder_players_can_run() {
-    let d = tempfile::tempdir().unwrap();
-    let project = d.path().join("coins");
-    ok(&["new", s(&project), "--template", "coin_hunt"]);
-    // A stand-in for the engine: the real debug program is very large.
-    let engine = d.path().join("engine-stand-in");
-    std::fs::write(&engine, b"#!/bin/sh\necho \"$@\"\n").unwrap();
-    let out = d.path().join("coins-package");
-    let text = ok(&["package", s(&project), "--out", s(&out), "--engine", s(&engine)]);
-    assert!(text.contains("Packaged 'coins'"), "{text}");
-
-    let script = if cfg!(target_os = "macos") { "play.command" } else { "play.sh" };
-    let mut names: Vec<String> = std::fs::read_dir(&out)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    let mut want = vec!["README.txt", "game", script, "voxel", "voxel-package.json"];
-    want.sort();
-    assert_eq!(names, want);
-
-    // The game is the project without its caches and lock.
-    let game = out.join("game");
-    assert!(game.join(voxel_project::project::MANIFEST_FILE).is_file());
-    assert!(game.join("scripts/coin_hunt.luau").is_file());
-    assert!(game.join("worlds/main").is_dir());
-    assert!(!game.join(".voxel").exists());
-    assert_eq!(std::fs::read(out.join("voxel")).unwrap(), std::fs::read(&engine).unwrap());
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for f in [script, "voxel"] {
-            let mode = std::fs::metadata(out.join(f)).unwrap().permissions().mode();
-            assert_eq!(mode & 0o111, 0o111, "{f} must be executable");
-        }
-        // The start script runs the packaged engine on the packaged game,
-        // from any folder.
-        let run = Command::new(out.join(script)).current_dir("/").output().unwrap();
-        assert!(run.status.success());
-        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "play ./game --world main");
-    }
-    let readme = std::fs::read_to_string(out.join("README.txt")).unwrap();
-    assert!(readme.contains(script) && readme.contains("W A S D"), "{readme}");
-    let marker: Value = serde_json::from_slice(&std::fs::read(out.join("voxel-package.json")).unwrap()).unwrap();
-    assert_eq!(marker["game"], "coins");
-    assert_eq!(marker["world"], "main");
-    assert_eq!(marker["start_script"], script);
-
-    // The packaged copy is a project the engine opens.
-    let mut session = Session::new(SessionConfig { projects_root: None });
-    let info = session.project_open(s(&game)).unwrap();
-    assert_eq!(info.default_world.as_deref(), Some("main"));
-    assert_eq!(script_problems(&session, &game), Vec::<String>::new());
-    session.close();
-
-    // Packaging again updates the folder: deleted project files go.
-    std::fs::write(out.join("game/stale.txt"), b"x").unwrap();
-    ok(&["package", s(&project), "--out", s(&out), "--engine", s(&engine)]);
-    assert!(!out.join("game/stale.txt").exists());
-
-    // Refused: a folder with someone else's files, a folder inside the
-    // project, an unknown world, a folder that is not a project.
-    let other = d.path().join("documents");
-    std::fs::create_dir(&other).unwrap();
-    std::fs::write(other.join("thesis.txt"), b"x").unwrap();
-    let e = refused(&["package", s(&project), "--out", s(&other), "--engine", s(&engine)]);
-    assert!(e.contains("argument out") && e.contains("empty folder"), "{e}");
-    assert!(other.join("thesis.txt").is_file());
-    let e = refused(&["package", s(&project), "--out", s(&project.join("pkg")), "--engine", s(&engine)]);
-    assert!(e.contains("argument out"), "{e}");
-    let e = refused(&[
-        "package",
-        s(&project),
-        "--out",
-        s(&d.path().join("p2")),
-        "--world",
-        "nope",
-        "--engine",
-        s(&engine),
-    ]);
-    assert!(e.contains("argument world") && e.contains("main"), "{e}");
-    let e = refused(&["package", s(&other), "--out", s(&d.path().join("p3"))]);
-    assert!(e.contains("not a game project") && e.contains("voxel new"), "{e}");
 }
 
 #[test]

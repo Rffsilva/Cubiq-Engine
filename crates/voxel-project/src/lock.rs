@@ -1,11 +1,13 @@
 //! One writer per project.
 //!
 //! An OS file lock on `.voxel/lock`: the operating system drops it when the
-//! process exits or crashes, so a stale lock can never block a project. The
-//! file also records who holds it, for the error message.
+//! process exits or crashes, so a stale lock can never block a project.
+//! Who holds it is recorded for the error message in `<lock>.owner`, a
+//! separate file: Windows locks are mandatory, so other processes cannot
+//! read the locked file itself.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::{ProjectError, ProjectErrorKind, Result};
@@ -29,8 +31,7 @@ impl ProjectLock {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                let mut holder = String::new();
-                let _ = file.read_to_string(&mut holder);
+                let holder = std::fs::read_to_string(owner_path(path)).unwrap_or_default();
                 let holder = holder.trim();
                 return Err(ProjectError::new(
                     ProjectErrorKind::Locked,
@@ -43,6 +44,7 @@ impl ProjectLock {
             Err(TryLockError::Error(e)) => return Err(ProjectError::io(path, e)),
         }
         let info = format!("pid {} since {}", std::process::id(), crate::project::now_rfc3339());
+        let _ = std::fs::write(owner_path(path), &info);
         let _ = file.set_len(0);
         let _ = file.seek(SeekFrom::Start(0));
         let _ = file.write_all(info.as_bytes());
@@ -58,8 +60,16 @@ impl ProjectLock {
     }
 }
 
+/// `<lock>.owner`: who holds the lock.
+fn owner_path(lock: &Path) -> PathBuf {
+    let mut name = lock.file_name().unwrap_or_default().to_os_string();
+    name.push(".owner");
+    lock.with_file_name(name)
+}
+
 impl Drop for ProjectLock {
     fn drop(&mut self) {
+        let _ = std::fs::remove_file(owner_path(&self.path));
         let _ = self.file.set_len(0);
         let _ = self.file.unlock();
     }

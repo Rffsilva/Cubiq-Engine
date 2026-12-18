@@ -1,0 +1,121 @@
+# Releasing
+
+People install the engine with one command:
+
+```sh
+curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+```
+
+That script downloads a prebuilt binary from this repo's GitHub releases.
+This page is for whoever makes those releases.
+
+## Cut a release
+
+From an up-to-date `main` with nothing uncommitted:
+
+```sh
+scripts/release.sh 0.1.0
+```
+
+It sets `version` in `[workspace.package]` of `Cargo.toml`, refreshes
+`Cargo.lock`, commits "Release v0.1.0" and creates the tag `v0.1.0`. It
+does not push. It prints the push command; run it:
+
+```sh
+git push origin HEAD v0.1.0
+```
+
+Pushing the tag starts the Release workflow. Watch it under the repo's
+Actions tab, or with `gh run watch`.
+
+## What the workflow does
+
+`.github/workflows/release.yml`, on any pushed tag starting with `v`:
+
+1. Builds `voxel` on macOS 15 (Apple Silicon), Windows Server 2025
+   (x86_64, MSVC, C runtime linked in statically by `.cargo/config.toml`)
+   and Ubuntu 24.04 (x86_64) with `cargo build --release -p voxel-app
+   --locked`, strips it (not on Windows) and runs `voxel --version`.
+2. Runs `voxel selftest`. Linux uses lavapipe, a software GPU, and must
+   pass. Hosted Macs and Windows runners may have no GPU (Windows usually
+   offers WARP, its software Direct3D 12); exit code 2 (no adapter) is a
+   warning there, not a failure.
+3. Packs `voxel-<tag>-macos-arm64.tar.gz`,
+   `voxel-<tag>-windows-x86_64.zip` and
+   `voxel-<tag>-linux-x86_64.tar.gz` with `scripts/make-archive.sh`. Each
+   holds `bin/voxel` (`bin/voxel.exe` on Windows), `README.md`, `VERSION`
+   and `docs/` (START_HERE.md, the docs folder, the agent guide and the
+   scripting reference).
+4. Writes `SHA256SUMS` and creates the GitHub release with generated
+   notes, attaching the three archives, `SHA256SUMS`, `install.sh` and
+   `install.ps1` (the Windows installer). `voxel package --platform
+   windows` on a Mac downloads the Windows archive of its own version, so
+   every release needs the Windows build.
+
+If a build fails, nothing is published. Fix it, then delete the tag and
+tag again (see Rollback).
+
+## Prerelease or latest
+
+A tag with a dash, like `v0.2.0-rc.1`, becomes a prerelease. Anything else
+becomes a normal release and GitHub marks it "latest".
+
+The installer takes the newest release of either kind, so a prerelease
+reaches everyone who installs after it. To hold one back, tell people to
+pin a version:
+
+```sh
+curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh -s -- --version v0.1.0
+```
+
+## Test the installer without publishing
+
+Build an archive from a local binary and serve it:
+
+```sh
+cargo build --release -p voxel-app
+mkdir -p /tmp/rel/v0.0.0-test
+scripts/make-archive.sh v0.0.0-test linux-x86_64 target/release/voxel /tmp/rel/v0.0.0-test
+(cd /tmp/rel/v0.0.0-test && sha256sum -- *.tar.gz > SHA256SUMS)   # shasum -a 256 on a Mac
+(cd /tmp/rel && python3 -m http.server 8765) &
+
+mkdir -p /tmp/fakehome
+HOME=/tmp/fakehome VOXEL_HOME=/tmp/fakehome/.voxel \
+VOXEL_RELEASE_BASE=http://127.0.0.1:8765 VOXEL_VERSION=v0.0.0-test \
+  sh scripts/install.sh
+```
+
+Use `macos-arm64` for the platform on a Mac. Add `--uninstall` to undo.
+`HOME` points at a scratch folder so your own shell files are not changed.
+Run `shellcheck scripts/install.sh scripts/make-archive.sh scripts/release.sh`
+after editing them.
+
+## Rollback
+
+To withdraw a bad release, delete the release and its tag:
+
+```sh
+gh release delete v0.1.0 --yes --cleanup-tag
+git tag -d v0.1.0
+```
+
+Installs then fall back to the next newest release. Anyone who already
+installed keeps the bad one until they run the installer again. Prefer
+releasing a fixed `v0.1.1` over reusing a version number. To reuse one
+anyway, delete as above, then tag and push again.
+
+## The macOS binary is unsigned
+
+The Mac build is not signed or notarized. That is fine for the curl
+install: curl does not mark downloads with the quarantine flag, and the
+installer also clears it. A `.tar.gz` downloaded with a browser is
+quarantined, and macOS will refuse to open `voxel` from it. In that case
+run `xattr -dr com.apple.quarantine <folder>`, or use the installer.
+
+## Release from GitHub's website instead
+
+No terminal needed: on the repo's Releases page choose "Draft a new release",
+type a new tag such as `v0.1.0`, pick the branch to release, and publish. That
+creates the tag, which starts the same workflow; it adds the downloads to the
+release you made (about 20 minutes). Bump the version in `Cargo.toml` first so
+`voxel --version` matches.
