@@ -641,7 +641,8 @@ clips idle, walk, run, jump and fall. They play by themselves from how
 the character moves, on every player's screen. Other entities get a rig
 in the entity panel (Rig) or from a script (`game.spawn{..., rig =
 "player"}`), and scripts play any clip with `game.play(id, "wave")`;
-everyone sees it start at the same moment.
+everyone sees it start at the same moment. So that characters do not
+all look alike, the engine also has "person_green", "person_dark", "person_orange" and "person_blue" are the same body in other clothes, and "beast_grey" is a grey figure for animals and monsters.
 
 ![Players and script characters walking and waving in a game](images/play-animation.png)
 
