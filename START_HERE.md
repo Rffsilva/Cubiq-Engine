@@ -21,7 +21,8 @@ engine (this repo)  --GitHub release-->  ~/.voxel/bin/voxel   (installed once)
 
 ## 1. Install the engine (one command)
 
-On a Mac with Apple silicon (M1 or newer), or on Linux x86_64:
+On a Mac with Apple silicon (M1 or newer), the main platform, or on Linux
+x86_64:
 
 ```sh
 curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
@@ -39,14 +40,25 @@ voxel selftest        # GPU check: exit 0 pass, 1 fail, 2 no GPU
 
 Run the same command again later to update. Options: `--version v0.1.0`
 for a specific release (`... | sh -s -- --version v0.1.0`),
-`--uninstall`. Intel Macs and Windows have no prebuilt release yet: build
-from source (section 6).
+`--uninstall`. Intel Macs have no prebuilt release yet: build from source
+(section 6).
+
+On Windows 10 or 11 (64-bit), in PowerShell:
+
+```powershell
+irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
+```
+
+It installs to `%USERPROFILE%\.voxel` (`bin\voxel.exe` plus `docs\`) and
+adds `bin` to your user PATH; open a new terminal, then run the same
+`voxel --version` and `voxel selftest`. Everything below works the same on
+Windows (paths use `\`). Releases from v0.2.0 on carry the Windows build.
 
 **Cloud containers (Linux, no GPU, no screen):** install as above, then
 `sudo apt-get install -y mesa-vulkan-drivers` so the engine can render
 pictures in software. You can build worlds, script, take pictures and
 playtest with bots there. Windows (the editor, playing) need a real
-screen: the owner's Mac.
+screen: the owner's Mac, or a Windows PC.
 
 ## 2. Make the game
 
@@ -91,12 +103,13 @@ game to players).
 | `voxel play .` | Plays the game the way players will |
 | `voxel edit .` | The editor (add `--mcp-port 7801` to let Claude build in the same window) |
 | `voxel serve . --port 7800` | Multiplayer server |
-| `voxel package .` | A Mac app for players in `dist/` |
+| `voxel package .` | A Mac app for players in `dist/` (`--platform mac,windows` adds a Windows build) |
 
 ## 5. Give the game to players
 
 `voxel package .` on a Mac makes `dist/<Name>.app` and a zip to upload
-(itch.io, your website, Steam later). See `docs/shipping.md` for signing,
+(itch.io, your website, Steam later). `voxel package . --platform
+mac,windows` also makes `dist/<Name>/<Name>.exe` and a Windows zip. See `docs/shipping.md` for signing,
 notarizing and stores.
 
 ## 6. Build the engine from source (only if no release fits)

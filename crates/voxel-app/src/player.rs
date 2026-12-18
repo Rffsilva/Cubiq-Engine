@@ -32,10 +32,21 @@ pub fn bundled_game() -> Option<PathBuf> {
     bundled_game_at(&std::env::current_exe().ok()?)
 }
 
-/// `<X>.app/Contents/MacOS/<exe>` with
-/// `<X>.app/Contents/Resources/game/voxel.project.toml`: that game folder.
-/// Checked by path shape, so it works on any OS.
+/// Where `voxel package` puts the game next to the engine binary:
+///
+/// - Mac: `<X>.app/Contents/MacOS/<exe>` with
+///   `<X>.app/Contents/Resources/game/voxel.project.toml`;
+/// - Windows: `<X>/<exe>.exe` with `<X>/game/voxel.project.toml` and the
+///   package stamp (`<X>/game/.voxel-package.toml`), so an engine binary that
+///   merely sits beside a project folder called `game` is not mistaken for a
+///   packaged game.
+///
+/// Checked by path shape, so it works on any OS. Returns the game folder.
 pub fn bundled_game_at(exe: &Path) -> Option<PathBuf> {
+    mac_bundled_game(exe).or_else(|| windows_bundled_game(exe))
+}
+
+fn mac_bundled_game(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
     let app = contents.parent()?;
@@ -46,19 +57,19 @@ pub fn bundled_game_at(exe: &Path) -> Option<PathBuf> {
     game.join(voxel_project::project::MANIFEST_FILE).is_file().then_some(game)
 }
 
+fn windows_bundled_game(exe: &Path) -> Option<PathBuf> {
+    if !exe.extension()?.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    let game = exe.parent()?.join("game");
+    (game.join(voxel_project::project::MANIFEST_FILE).is_file() && game.join(STAMP_FILE).is_file()).then_some(game)
+}
+
 /// Where a packaged game keeps its playable copy: the app bundle may be
-/// read-only (and signed: it must not change).
+/// read-only (and signed: it must not change). `~/Library/Application
+/// Support/<id>/game` on a Mac, `%APPDATA%\<id>\game` on Windows.
 pub fn data_dir(id: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
-    let base = if cfg!(target_os = "macos") {
-        home?.join("Library").join("Application Support")
-    } else {
-        match std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-            Some(d) => PathBuf::from(d),
-            None => home?.join(".local").join("share"),
-        }
-    };
-    Some(base.join(id).join("game"))
+    Some(crate::platform::data_base_dir()?.join(id).join("game"))
 }
 
 /// Make `dst` a copy of the bundled game `src`, unless it already is one
@@ -97,9 +108,13 @@ pub fn sync_copy(src: &Path, dst: &Path) -> std::io::Result<bool> {
 pub fn run_bundled(game: &Path) -> i32 {
     let id = Stamp::read(game).map(|s| s.id).unwrap_or_else(|| "voxel-game".into());
     let Some(dir) = data_dir(&id) else {
-        eprintln!("cannot find a folder for game data (HOME is not set)");
+        eprintln!("cannot find a folder for game data (no home folder is set)");
         return 2;
     };
+    // After the checks above: their messages still reach a terminal.
+    if std::env::var_os("VOXEL_KEEP_CONSOLE").is_none() {
+        crate::platform::hide_own_console();
+    }
     match sync_copy(game, &dir) {
         Ok(true) => log::info!("copied the game to {}", dir.display()),
         Ok(false) => {}
@@ -162,6 +177,18 @@ mod tests {
         assert_eq!(bundled_game_at(&app.join("Contents/Other/MyGame")), None);
         assert_eq!(bundled_game_at(Path::new("/usr/bin/voxel")), None);
         assert_eq!(bundled_game_at(Path::new("voxel")), None);
+        // Windows layout: <X>/<exe>.exe beside <X>/game with the stamp.
+        let win = d.path().join("My Game");
+        let wexe = win.join("MyGame.exe");
+        let wgame = win.join("game");
+        std::fs::create_dir_all(&wgame).unwrap();
+        std::fs::write(wgame.join("voxel.project.toml"), "x").unwrap();
+        // A project folder called `game` next to an engine is not a package.
+        assert_eq!(bundled_game_at(&wexe), None);
+        std::fs::write(wgame.join(STAMP_FILE), "hash = \"1\"").unwrap();
+        assert_eq!(bundled_game_at(&wexe), Some(wgame.clone()));
+        assert_eq!(bundled_game_at(&win.join("MyGame.EXE")), Some(wgame));
+        assert_eq!(bundled_game_at(&win.join("MyGame")), None);
         let notapp = d.path().join("Plain/Contents/MacOS/x");
         std::fs::create_dir_all(d.path().join("Plain/Contents/Resources/game")).unwrap();
         std::fs::write(d.path().join("Plain/Contents/Resources/game/voxel.project.toml"), "x").unwrap();

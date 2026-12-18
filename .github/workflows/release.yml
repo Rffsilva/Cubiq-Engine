@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.1.0 (or v0.2.0-rc.1 for a prerelease) to build the
-# macOS arm64 and Linux x86_64 binaries and publish a GitHub release.
+# macOS arm64, Windows x86_64 and Linux x86_64 binaries and publish a
+# GitHub release.
 # See docs/releasing.md.
 on:
   push:
@@ -23,8 +24,16 @@ jobs:
         include:
           - os: macos-15
             platform: macos-arm64
+            bin: target/release/voxel
+          - os: windows-2025
+            platform: windows-x86_64
+            bin: target/release/voxel.exe
           - os: ubuntu-24.04
             platform: linux-x86_64
+            bin: target/release/voxel
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -43,6 +52,8 @@ jobs:
         run: cargo build --release -p voxel-app --locked
 
       - name: Strip
+        # MSVC keeps debug info in a separate .pdb, so the .exe is already lean.
+        if: runner.os != 'Windows'
         run: strip target/release/voxel
 
       - name: Version
@@ -53,6 +64,20 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: ./target/release/voxel selftest
+
+      - name: Self test (Direct3D 12)
+        if: runner.os == 'Windows'
+        # Hosted Windows runners have no GPU; wgpu usually finds WARP,
+        # Windows' software Direct3D 12. Exit 2 means no adapter: reported.
+        run: |
+          set +e
+          ./target/release/voxel.exe selftest
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::No Direct3D 12 adapter on this runner; self test skipped."
+            exit 0
+          fi
+          exit $code
 
       - name: Self test (Metal)
         if: runner.os == 'macOS'
@@ -69,12 +94,14 @@ jobs:
           exit $code
 
       - name: Archive
-        run: scripts/make-archive.sh "$GITHUB_REF_NAME" "${{ matrix.platform }}" target/release/voxel dist
+        run: scripts/make-archive.sh "$GITHUB_REF_NAME" "${{ matrix.platform }}" "${{ matrix.bin }}" dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: voxel-${{ matrix.platform }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
 
   release:
@@ -91,7 +118,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum -- *.tar.gz > SHA256SUMS
+          sha256sum -- *.tar.gz *.zip > SHA256SUMS
           cat SHA256SUMS
       - name: Create release
         env:
@@ -104,7 +131,7 @@ jobs:
           # gets the files added; otherwise the release is created here.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-              dist/*.tar.gz dist/SHA256SUMS scripts/install.sh
+              dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1
           else
             # shellcheck disable=SC2086
             gh release create "$TAG" \
@@ -112,5 +139,5 @@ jobs:
               --title "$TAG" \
               --generate-notes \
               $prerelease \
-              dist/*.tar.gz dist/SHA256SUMS scripts/install.sh
+              dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1
           fi

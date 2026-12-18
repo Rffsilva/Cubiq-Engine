@@ -117,10 +117,20 @@ case "$os/$arch" in
     Darwin/arm64) platform=macos-arm64 ;;
     Linux/x86_64|Linux/amd64) platform=linux-x86_64 ;;
 esac
+case $os in
+    MINGW*|MSYS*|CYGWIN*)
+        cat >&2 <<EOF
+voxel install: on Windows, use the PowerShell installer instead:
+
+  irm https://github.com/$REPO/releases/latest/download/install.ps1 | iex
+EOF
+        exit 1 ;;
+esac
 if [ -z "$platform" ]; then
     cat >&2 <<EOF
 voxel install: there is no prebuilt binary for $os $arch.
-Prebuilt binaries exist for macOS on Apple Silicon (arm64) and Linux x86_64.
+Prebuilt binaries exist for macOS on Apple Silicon (arm64), Windows x86_64
+(install.ps1) and Linux x86_64.
 Build from source instead (needs Rust 1.89 or newer, https://rustup.rs):
 
   git clone https://github.com/$REPO.git

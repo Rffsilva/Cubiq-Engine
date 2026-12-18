@@ -8,6 +8,7 @@ A game made with the [Voxel engine](https://github.com/Rffsilva/Voxel-engine-).
 | Build it by hand (the editor) | `voxel edit .` |
 | Build it with Claude | open Claude Code in this folder (see `CLAUDE.md`) |
 | Make a Mac app for players | `voxel package .` (the app lands in `dist/`) |
+| Also make a Windows build | `voxel package . --platform mac,windows` |
 | Host a multiplayer game | `voxel serve . --port 7800` |
 
 Install or update the engine:

@@ -23,6 +23,7 @@ mod mcp_render;
 mod new_game;
 mod objects_bench;
 mod package;
+mod platform;
 mod player;
 mod results;
 mod stats;
@@ -272,10 +273,10 @@ fn one_project(p: &std::path::Path) -> Result<(PathBuf, String), String> {
 }
 
 fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Option<String>, no_render: bool) -> i32 {
-    let root = match projects_root.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("VoxelGames"))) {
+    let root = match projects_root.or_else(|| platform::home_dir().map(|h| h.join("VoxelGames"))) {
         Some(r) => r,
         None => {
-            eprintln!("voxel mcp: no --projects-root given and HOME is not set");
+            eprintln!("voxel mcp: no --projects-root given and no home folder is set (HOME, or USERPROFILE on Windows)");
             return 2;
         }
     };

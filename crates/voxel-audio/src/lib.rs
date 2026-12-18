@@ -128,7 +128,7 @@ pub fn render_scene(listener: Listener, env: Env, cues: &[Cue], seconds: f64) ->
 /// Sounds on the speakers. Holds the output stream; dropping it stops.
 pub struct Output {
     pub mixer: Arc<Mutex<Mixer>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     _stream: cpal::Stream,
 }
 
@@ -136,7 +136,7 @@ impl Output {
     /// Open the default output device. Err on machines without sound
     /// output (Linux builds of the engine are silent).
     pub fn start() -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
             let host = cpal::default_host();
@@ -173,9 +173,9 @@ impl Output {
             stream.play().map_err(|e| e.to_string())?;
             Ok(Self { mixer, _stream: stream })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
-            Err("sound output is only built for macOS".into())
+            Err("sound output is only built for macOS and Windows".into())
         }
     }
 }

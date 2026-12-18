@@ -19,12 +19,20 @@ software GPU and says nothing about Metal speed.
 
 ## Make a game with it
 
-Install the engine and start a game in two commands (Apple silicon Macs
-and Linux x86_64):
+Install the engine and start a game in two commands. The Mac (Apple
+silicon) is the main platform; Windows 10/11 x86_64 and Linux x86_64 are
+supported too.
 
 ```sh
 curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
 voxel new my-game && cd my-game && voxel play .
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
+voxel new my-game; cd my-game; voxel play .
 ```
 
 **New Claude project? Give it [START_HERE.md](START_HERE.md).** It covers

@@ -32,18 +32,25 @@ Actions tab, or with `gh run watch`.
 
 `.github/workflows/release.yml`, on any pushed tag starting with `v`:
 
-1. Builds `voxel` on macOS 15 (Apple Silicon) and Ubuntu 24.04 (x86_64)
-   with `cargo build --release -p voxel-app --locked`, strips it and runs
-   `voxel --version`.
+1. Builds `voxel` on macOS 15 (Apple Silicon), Windows Server 2025
+   (x86_64, MSVC, C runtime linked in statically by `.cargo/config.toml`)
+   and Ubuntu 24.04 (x86_64) with `cargo build --release -p voxel-app
+   --locked`, strips it (not on Windows) and runs `voxel --version`.
 2. Runs `voxel selftest`. Linux uses lavapipe, a software GPU, and must
-   pass. Hosted Macs may have no GPU; exit code 2 (no adapter) is a
+   pass. Hosted Macs and Windows runners may have no GPU (Windows usually
+   offers WARP, its software Direct3D 12); exit code 2 (no adapter) is a
    warning there, not a failure.
-3. Packs `voxel-<tag>-macos-arm64.tar.gz` and
+3. Packs `voxel-<tag>-macos-arm64.tar.gz`,
+   `voxel-<tag>-windows-x86_64.zip` and
    `voxel-<tag>-linux-x86_64.tar.gz` with `scripts/make-archive.sh`. Each
-   holds `bin/voxel`, `README.md`, `VERSION` and `docs/` (START_HERE.md,
-   the docs folder, the agent guide and the scripting reference).
+   holds `bin/voxel` (`bin/voxel.exe` on Windows), `README.md`, `VERSION`
+   and `docs/` (START_HERE.md, the docs folder, the agent guide and the
+   scripting reference).
 4. Writes `SHA256SUMS` and creates the GitHub release with generated
-   notes, attaching both archives, `SHA256SUMS` and `install.sh`.
+   notes, attaching the three archives, `SHA256SUMS`, `install.sh` and
+   `install.ps1` (the Windows installer). `voxel package --platform
+   windows` on a Mac downloads the Windows archive of its own version, so
+   every release needs the Windows build.
 
 If a build fails, nothing is published. Fix it, then delete the tag and
 tag again (see Rollback).

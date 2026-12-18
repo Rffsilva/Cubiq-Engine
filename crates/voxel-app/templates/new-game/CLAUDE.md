@@ -79,8 +79,11 @@ tools, which check and undo. Text files you write (scripts) are fine.
 
 ## Shipping to players
 
-`voxel package .` makes `dist/<Name>.app` and a zip. Optional defaults go
-in `package.toml` here (`name`, `id`, `version`, `icon`). Until the owner
+`voxel package .` makes `dist/<Name>.app` and a zip. `--platform
+mac,windows` also makes a Windows build (`dist/<Name>/` and a zip); on a
+Mac the first one downloads the matching Windows engine from the engine's
+GitHub release. Optional defaults go in `package.toml` here (`name`, `id`,
+`version`, `icon`, `platforms = ["mac", "windows"]`). Until the owner
 signs and notarizes it with an Apple Developer account, players see an
 "unidentified developer" warning and must right-click > Open the first
 time. The engine's `docs/shipping.md` explains the options.

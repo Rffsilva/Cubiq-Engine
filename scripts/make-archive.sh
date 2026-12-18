@@ -5,7 +5,9 @@
 #
 # Writes <outdir>/voxel-<tag>-<platform>.tar.gz whose single top folder
 # voxel-<tag>-<platform>/ holds bin/voxel, README.md, LICENSE (if any) and
-# docs/. Run from anywhere; paths in the repo are found from this script.
+# docs/. Windows platforms (windows-*) get bin/voxel.exe in a .zip instead,
+# made with 7z (on GitHub's Windows runners) or zip. Run from anywhere;
+# paths in the repo are found from this script.
 set -eu
 
 if [ $# -ne 4 ]; then
@@ -26,8 +28,12 @@ trap 'rm -rf "$stage"' EXIT INT TERM
 dir="$stage/$name"
 mkdir -p "$dir/bin" "$dir/docs"
 
-cp "$binary" "$dir/bin/voxel"
-chmod 755 "$dir/bin/voxel"
+case $platform in
+    windows-*) exe=voxel.exe ;;
+    *) exe=voxel ;;
+esac
+cp "$binary" "$dir/bin/$exe"
+chmod 755 "$dir/bin/$exe"
 cp "$root/README.md" "$dir/"
 for f in LICENSE LICENSE.md LICENSE.txt LICENSE-MIT LICENSE-APACHE; do
     if [ -f "$root/$f" ]; then cp "$root/$f" "$dir/"; fi
@@ -43,5 +49,21 @@ printf '%s\n' "$tag" > "$dir/VERSION"
 
 mkdir -p "$outdir"
 outdir=$(cd "$outdir" && pwd)
-tar -C "$stage" -czf "$outdir/$name.tar.gz" "$name"
-echo "$outdir/$name.tar.gz"
+case $platform in
+    windows-*)
+        rm -f "$outdir/$name.zip"
+        if command -v 7z >/dev/null 2>&1; then
+            (cd "$stage" && 7z a -tzip -bd -bso0 "$outdir/$name.zip" "$name")
+        elif command -v zip >/dev/null 2>&1; then
+            (cd "$stage" && zip -q -r -X "$outdir/$name.zip" "$name")
+        else
+            echo "error: need 7z or zip to make $name.zip" >&2
+            exit 1
+        fi
+        echo "$outdir/$name.zip"
+        ;;
+    *)
+        tar -C "$stage" -czf "$outdir/$name.tar.gz" "$name"
+        echo "$outdir/$name.tar.gz"
+        ;;
+esac

@@ -1,6 +1,6 @@
 //! `voxel package`: a game project as an app players can download.
 //!
-//! The result is a macOS app bundle:
+//! For Mac players (the default on a Mac) the result is an app bundle:
 //!
 //! ```text
 //! <Name>.app/Contents/Info.plist
@@ -9,9 +9,20 @@
 //! <Name>.app/Contents/Resources/game/.voxel-package.toml   the stamp
 //! ```
 //!
-//! The engine binary notices it sits in such a bundle (`player::bundled_game`)
+//! For Windows players (`--platform windows`, the default on Windows) it is
+//! a folder with the Windows engine renamed after the game:
+//!
+//! ```text
+//! <Name>/<exe>.exe                             the Windows engine binary
+//! <Name>/game/                                 the project, minus editor files
+//! <Name>/game/.voxel-package.toml              the stamp
+//! ```
+//!
+//! The engine binary notices it sits in such a layout (`player::bundled_game`)
 //! and starts straight into the game. On a Mac the app is also ad-hoc signed
-//! and zipped; elsewhere only the folder is built.
+//! and zipped. A Windows package can be made on a Mac: the Windows engine
+//! of the same version is downloaded from the GitHub release once and kept
+//! in `~/.voxel/engines/`.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,10 +54,37 @@ pub struct PackageArgs {
     /// App icon: a square PNG, ideally 1024 x 1024 (made into .icns on a Mac).
     #[arg(long)]
     pub icon: Option<PathBuf>,
-    /// Do not make the .zip (macOS only; the .app folder is always made).
+    /// Who the package is for: mac, windows, or both (`--platform mac,windows`).
+    /// Default: this computer's kind (mac on Linux).
+    #[arg(long, value_enum, value_delimiter = ',')]
+    pub platform: Vec<Platform>,
+    /// The Windows engine (voxel.exe) to put in a Windows package. Default:
+    /// this program on Windows; elsewhere the release of this engine version,
+    /// downloaded once from GitHub.
+    #[arg(long)]
+    pub windows_engine: Option<PathBuf>,
+    /// Do not make the .zip files (the app folders are always made).
     #[arg(long)]
     pub no_zip: bool,
 }
+
+/// The kinds of computer a game can be packaged for.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Mac,
+    Windows,
+}
+
+impl Platform {
+    /// This computer's kind; Linux packages for the Mac (the main platform).
+    pub fn host() -> Platform {
+        if cfg!(windows) { Platform::Windows } else { Platform::Mac }
+    }
+}
+
+/// Where the GitHub releases are, for downloading the Windows engine.
+pub const RELEASES: &str = "https://github.com/Rffsilva/Voxel-engine-/releases/download";
 
 /// `<project>/package.toml`: defaults for the flags.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -56,6 +94,7 @@ struct Config {
     id: Option<String>,
     version: Option<String>,
     icon: Option<PathBuf>,
+    platforms: Option<Vec<Platform>>,
 }
 
 /// What `voxel package` records about a bundle (the stamp).
@@ -85,15 +124,27 @@ pub struct Options {
     pub version: String,
     pub icon: Option<PathBuf>,
     pub zip: bool,
-    /// The engine binary to put in the app (normally this one).
+    /// The engine binary to put in the Mac app (normally this one).
     pub exe: PathBuf,
+    /// Who to package for, in order, without repeats.
+    pub platforms: Vec<Platform>,
+    /// The Windows engine, if given (see `PackageArgs::windows_engine`).
+    pub windows_exe: Option<PathBuf>,
+}
+
+/// One package `build` made.
+#[derive(Debug)]
+pub struct Built {
+    pub platform: Platform,
+    /// The `.app` (Mac) or the folder (Windows).
+    pub app: PathBuf,
+    pub zip: Option<PathBuf>,
 }
 
 /// What `build` made.
 #[derive(Debug)]
 pub struct Report {
-    pub app: PathBuf,
-    pub zip: Option<PathBuf>,
+    pub built: Vec<Built>,
     pub notes: Vec<String>,
 }
 
@@ -123,15 +174,23 @@ pub fn run(a: &PackageArgs) -> i32 {
         println!("note: {n}");
     }
     println!();
-    println!("Done. Your game is at:");
-    println!("  {}", r.app.display());
-    if let Some(z) = &r.zip {
-        println!("Send players this file:");
-        println!("  {}", z.display());
-        println!("They unzip it and double-click \"{}.app\".", opts.name);
+    for b in &r.built {
+        match b.platform {
+            Platform::Mac => print_mac_steps(b, &opts.name),
+            Platform::Windows => print_windows_steps(b, &opts.name),
+        }
     }
-    println!();
-    println!("Next steps:");
+    0
+}
+
+fn print_mac_steps(b: &Built, name: &str) {
+    println!("Mac: your game is at:");
+    println!("  {}", b.app.display());
+    if let Some(z) = &b.zip {
+        println!("Send Mac players this file:");
+        println!("  {}", z.display());
+        println!("They unzip it and double-click \"{name}.app\".");
+    }
     println!("  - Try it yourself first: double-click the app. It starts straight into the game");
     println!("    (Esc frees the mouse, Esc again quits).");
     println!("  - On other Macs, players see a warning that the app is from an unidentified");
@@ -141,7 +200,24 @@ pub fn run(a: &PackageArgs) -> i32 {
     println!("      System Settings > Privacy & Security > scroll down > Open Anyway.");
     println!("  - The app runs on macOS 13 or later, on Macs with the same kind of processor");
     println!("    (Apple silicon or Intel) as the Mac that packaged it.");
-    0
+    println!();
+}
+
+fn print_windows_steps(b: &Built, name: &str) {
+    let exe = format!("{}.exe", exe_name(name));
+    println!("Windows: your game is at:");
+    println!("  {}", b.app.display());
+    if let Some(z) = &b.zip {
+        println!("Send Windows players this file:");
+        println!("  {}", z.display());
+        println!("They right-click it > Extract All, open the \"{name}\" folder and double-click {exe}.");
+    }
+    println!("  - It runs on 64-bit Windows 10 or 11 with a DirectX 12 or Vulkan graphics card.");
+    println!("  - Windows SmartScreen warns about apps from unknown publishers until the .exe is");
+    println!("    signed with a code-signing certificate. Until then, players click");
+    println!("      More info > Run anyway.");
+    println!("  - Saves and the playable copy of the game go to %APPDATA%\\<game id>.");
+    println!();
 }
 
 /// Resolve flags, `<project>/package.toml` and defaults.
@@ -185,6 +261,24 @@ fn options(a: &PackageArgs) -> Result<Options, String> {
         None => project.join("dist"),
     };
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this program's file: {e}"))?;
+    let mut platforms = Vec::new();
+    for p in if a.platform.is_empty() {
+        cfg.platforms.unwrap_or_default()
+    } else {
+        a.platform.clone()
+    } {
+        if !platforms.contains(&p) {
+            platforms.push(p);
+        }
+    }
+    if platforms.is_empty() {
+        platforms.push(Platform::host());
+    }
+    let windows_exe = match &a.windows_engine {
+        Some(p) if p.is_file() => Some(p.clone()),
+        Some(p) => return Err(format!("Windows engine {} not found", p.display())),
+        None => None,
+    };
     Ok(Options {
         project,
         out,
@@ -194,6 +288,8 @@ fn options(a: &PackageArgs) -> Result<Options, String> {
         icon,
         zip: !a.no_zip,
         exe,
+        platforms,
+        windows_exe,
     })
 }
 
@@ -393,29 +489,33 @@ pub fn validate(project: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Build the app (and on a Mac, sign and zip it).
+/// Build a package for each platform asked for.
 pub fn build(o: &Options) -> Result<Report, String> {
     let mut notes = validate(&o.project)?;
-    let app = o.out.join(format!("{}.app", o.name));
-    if app.exists() {
-        std::fs::remove_dir_all(&app).map_err(|e| format!("cannot replace {}: {e}", app.display()))?;
+    let mut built = Vec::new();
+    for p in &o.platforms {
+        built.push(match p {
+            Platform::Mac => build_mac(o, &mut notes)?,
+            Platform::Windows => build_windows(o, &mut notes)?,
+        });
     }
-    let contents = app.join("Contents");
-    let macos = contents.join("MacOS");
-    let resources = contents.join("Resources");
-    let game = resources.join("game");
-    let io = |what: &Path, e: io::Error| format!("{}: {e}", what.display());
-    std::fs::create_dir_all(&macos).map_err(|e| io(&macos, e))?;
-    std::fs::create_dir_all(&resources).map_err(|e| io(&resources, e))?;
+    Ok(Report { built, notes })
+}
 
+fn io_err(what: &Path, e: io::Error) -> String {
+    format!("{}: {e}", what.display())
+}
+
+/// Copy the game into `game` (created) and write the stamp.
+fn stage_game(o: &Options, game: &Path) -> Result<(), String> {
     // The game: project files minus editor files (and the output folder,
     // if it is inside the project).
     let out_rel = std::fs::canonicalize(&o.out)
         .ok()
         .and_then(|out| out.strip_prefix(&o.project).ok().map(Path::to_path_buf));
     let skip = |rel: &Path| excluded_from_package(rel) || out_rel.as_deref().is_some_and(|r| !r.as_os_str().is_empty() && rel == r);
-    copy_tree(&o.project, &game, &skip).map_err(|e| format!("copying the game: {e}"))?;
-    let hash = hash_tree(&game, &|rel| rel == Path::new(STAMP_FILE)).map_err(|e| io(&game, e))?;
+    copy_tree(&o.project, game, &skip).map_err(|e| format!("copying the game: {e}"))?;
+    let hash = hash_tree(game, &|rel| rel == Path::new(STAMP_FILE)).map_err(|e| io_err(game, e))?;
     let stamp = Stamp {
         name: o.name.clone(),
         id: o.id.clone(),
@@ -424,7 +524,23 @@ pub fn build(o: &Options) -> Result<Report, String> {
         hash,
     };
     let text = toml::to_string(&stamp).map_err(|e| e.to_string())?;
-    std::fs::write(game.join(STAMP_FILE), text).map_err(|e| io(&game, e))?;
+    std::fs::write(game.join(STAMP_FILE), text).map_err(|e| io_err(game, e))
+}
+
+/// Build the Mac app (and on a Mac, sign and zip it).
+fn build_mac(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
+    let app = o.out.join(format!("{}.app", o.name));
+    if app.exists() {
+        std::fs::remove_dir_all(&app).map_err(|e| format!("cannot replace {}: {e}", app.display()))?;
+    }
+    let contents = app.join("Contents");
+    let macos = contents.join("MacOS");
+    let resources = contents.join("Resources");
+    let game = resources.join("game");
+    let io = io_err;
+    std::fs::create_dir_all(&macos).map_err(|e| io(&macos, e))?;
+    std::fs::create_dir_all(&resources).map_err(|e| io(&resources, e))?;
+    stage_game(o, &game)?;
 
     // The engine.
     let exe = exe_name(&o.name);
@@ -455,16 +571,9 @@ pub fn build(o: &Options) -> Result<Report, String> {
         }
         if o.zip {
             let z = o.out.join(format!("{}-{}-mac.zip", o.name, o.version));
-            let _ = std::fs::remove_file(&z);
-            let st = std::process::Command::new("ditto")
-                .args(["-c", "-k", "--keepParent"])
-                .arg(&app)
-                .arg(&z)
-                .status();
-            match st {
-                Ok(s) if s.success() => zip = Some(z),
-                Ok(s) => notes.push(format!("no zip: ditto failed ({s})")),
-                Err(e) => notes.push(format!("no zip: cannot run ditto: {e}")),
+            match make_zip(&app, &z) {
+                Ok(()) => zip = Some(z),
+                Err(e) => notes.push(format!("no Mac zip: {e}")),
             }
         }
     } else {
@@ -474,7 +583,167 @@ pub fn build(o: &Options) -> Result<Report, String> {
             std::env::consts::OS
         ));
     }
-    Ok(Report { app, zip, notes })
+    Ok(Built {
+        platform: Platform::Mac,
+        app,
+        zip,
+    })
+}
+
+/// Build the Windows folder (and zip it).
+fn build_windows(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
+    let engine = windows_engine(o)?;
+    let dir = o.out.join(&o.name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", dir.display()))?;
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
+    stage_game(o, &dir.join("game"))?;
+    let exe_path = dir.join(format!("{}.exe", exe_name(&o.name)));
+    std::fs::copy(&engine, &exe_path).map_err(|e| format!("copying {}: {e}", engine.display()))?;
+    if o.icon.is_some() {
+        notes.push("the Windows .exe keeps the engine's icon (custom Windows icons are not supported yet)".into());
+    }
+    let mut zip = None;
+    if o.zip {
+        let z = o.out.join(format!("{}-{}-windows.zip", o.name, o.version));
+        match make_zip(&dir, &z) {
+            Ok(()) => zip = Some(z),
+            Err(e) => notes.push(format!("no Windows zip: {e}")),
+        }
+    }
+    Ok(Built {
+        platform: Platform::Windows,
+        app: dir,
+        zip,
+    })
+}
+
+/// `folder` zipped as `zip`, with `folder` itself as the top entry. Uses
+/// the zip tools each system ships: ditto on macOS, tar on Windows 10+,
+/// zip elsewhere.
+fn make_zip(folder: &Path, zip: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_file(zip);
+    let parent = folder.parent().ok_or("the folder has no parent")?;
+    let name = folder.file_name().ok_or("the folder has no name")?;
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("ditto");
+        c.args(["-c", "-k", "--keepParent"]).arg(folder).arg(zip);
+        c
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("tar");
+        c.args(["-a", "-c", "-f"]).arg(zip).arg("-C").arg(parent).arg(name);
+        c
+    } else {
+        let mut c = std::process::Command::new("zip");
+        c.args(["-q", "-r", "-X"]).arg(zip).arg(name).current_dir(parent);
+        c
+    };
+    let prog = cmd.get_program().to_string_lossy().to_string();
+    match cmd.output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => Err(format!("{prog} failed: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        Err(e) => Err(format!("cannot run {prog}: {e}")),
+    }
+}
+
+/// The Windows engine for a Windows package: given, this program (on
+/// Windows), or the release of this version from GitHub, kept in
+/// `~/.voxel/engines/v<version>/windows-x86_64/voxel.exe`.
+fn windows_engine(o: &Options) -> Result<PathBuf, String> {
+    if let Some(p) = &o.windows_exe {
+        return Ok(p.clone());
+    }
+    if cfg!(windows) {
+        return Ok(o.exe.clone());
+    }
+    let version = voxel_api::session::ENGINE_VERSION;
+    let home = crate::platform::home_dir().ok_or("no home folder (HOME) to keep the Windows engine in")?;
+    let cached = home
+        .join(".voxel")
+        .join("engines")
+        .join(format!("v{version}"))
+        .join("windows-x86_64")
+        .join("voxel.exe");
+    if cached.is_file() {
+        return Ok(cached);
+    }
+    println!("Downloading the Windows engine v{version} (once; kept in {})", cached.display());
+    download_windows_engine(version, &cached).map_err(|e| {
+        format!(
+            "{e}\nA Windows package needs the Windows engine of the same version (v{version}). \
+             Download voxel-v{version}-windows-x86_64.zip from {RELEASES}/v{version}/ yourself \
+             and pass its bin\\voxel.exe with --windows-engine, or package on a Windows PC."
+        )
+    })?;
+    Ok(cached)
+}
+
+fn download_windows_engine(version: &str, dest: &Path) -> Result<(), String> {
+    let name = format!("voxel-v{version}-windows-x86_64");
+    let tmp = std::env::temp_dir().join(format!("voxel-win-engine-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| io_err(&tmp, e))?;
+    let r = (|| {
+        let zip = tmp.join(format!("{name}.zip"));
+        let sums = tmp.join("SHA256SUMS");
+        for (url, to) in [
+            (format!("{RELEASES}/v{version}/{name}.zip"), &zip),
+            (format!("{RELEASES}/v{version}/SHA256SUMS"), &sums),
+        ] {
+            let out = std::process::Command::new("curl")
+                .args(["-fsSL", "--retry", "2", "-o"])
+                .arg(to)
+                .arg(&url)
+                .output()
+                .map_err(|e| format!("cannot run curl: {e}"))?;
+            if !out.status.success() {
+                return Err(format!("downloading {url} failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            }
+        }
+        let want = std::fs::read_to_string(&sums)
+            .map_err(|e| io_err(&sums, e))?
+            .lines()
+            .find_map(|l| {
+                let (h, f) = l.split_once(char::is_whitespace)?;
+                (f.trim().trim_start_matches('*') == format!("{name}.zip")).then(|| h.to_ascii_lowercase())
+            })
+            .ok_or_else(|| format!("SHA256SUMS of v{version} does not list {name}.zip"))?;
+        let have = sha256_hex(&std::fs::read(&zip).map_err(|e| io_err(&zip, e))?);
+        if have != want {
+            return Err(format!("{name}.zip does not match its checksum (got {have}, want {want})"));
+        }
+        // bsdtar (macOS, Windows) reads zip files; GNU tar does not, so unzip there.
+        let ok = std::process::Command::new("tar")
+            .arg("-xf")
+            .arg(&zip)
+            .arg("-C")
+            .arg(&tmp)
+            .output()
+            .is_ok_and(|o| o.status.success())
+            || std::process::Command::new("unzip")
+                .args(["-q", "-o"])
+                .arg(&zip)
+                .arg("-d")
+                .arg(&tmp)
+                .output()
+                .is_ok_and(|o| o.status.success());
+        let exe = tmp.join(&name).join("bin").join("voxel.exe");
+        if !ok || !exe.is_file() {
+            return Err(format!("cannot unpack {name}.zip (needs tar or unzip)"));
+        }
+        let dir = dest.parent().ok_or("bad cache path")?;
+        std::fs::create_dir_all(dir).map_err(|e| io_err(dir, e))?;
+        std::fs::copy(&exe, dest).map_err(|e| io_err(dest, e))?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    r
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Run a tool on `target`; Err with its output on failure.
@@ -614,6 +883,14 @@ mod tests {
     }
 
     #[test]
+    fn checksum() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
     fn names_and_checks() {
         assert_eq!(slug("My Cool Game!"), "my-cool-game");
         assert_eq!(exe_name("My Cool Game!"), "MyCoolGame");
@@ -649,11 +926,14 @@ mod tests {
             version: "0.2.0".into(),
             icon: None,
             zip: false,
-            exe,
+            exe: exe.clone(),
+            platforms: vec![Platform::Mac],
+            windows_exe: None,
         };
         let r = build(&o).unwrap();
         let app = project.join("dist/Tiny Game.app");
-        assert_eq!(r.app, app);
+        assert_eq!(r.built.len(), 1);
+        assert_eq!(r.built[0].app, app);
         let c = app.join("Contents");
         assert_eq!(std::fs::read(c.join("MacOS/TinyGame")).unwrap(), b"binary");
         let plist = std::fs::read_to_string(c.join("Info.plist")).unwrap();
@@ -673,6 +953,28 @@ mod tests {
         assert_eq!(crate::player::bundled_game_at(&c.join("MacOS/TinyGame")), Some(game.clone()));
         // Packaging again replaces the app.
         build(&o).unwrap();
+
+        // Windows, with a given engine: <Name>/<exe>.exe beside <Name>/game.
+        let win_exe = d.path().join("voxel.exe");
+        std::fs::write(&win_exe, b"windows binary").unwrap();
+        let ow = Options {
+            platforms: vec![Platform::Windows, Platform::Mac],
+            windows_exe: Some(win_exe),
+            ..o.clone()
+        };
+        let r = build(&ow).unwrap();
+        assert_eq!(
+            r.built.iter().map(|b| b.platform).collect::<Vec<_>>(),
+            vec![Platform::Windows, Platform::Mac]
+        );
+        let win = project.join("dist/Tiny Game");
+        assert_eq!(r.built[0].app, win);
+        assert_eq!(std::fs::read(win.join("TinyGame.exe")).unwrap(), b"windows binary");
+        let wgame = win.join("game");
+        assert!(wgame.join("scripts/hello.luau").is_file());
+        assert!(!wgame.join("CLAUDE.md").exists());
+        assert_eq!(Stamp::read(&wgame).unwrap().hash, stamp.hash);
+        assert_eq!(crate::player::bundled_game_at(&win.join("TinyGame.exe")), Some(wgame));
 
         // Script errors stop packaging, listed.
         write(&project.join("scripts/bad.luau"), "if then end end\n");

@@ -72,7 +72,12 @@ pub fn title_from(name: &str) -> String {
 /// binary from the installer is written in a form that works for anyone
 /// who clones the game; any other binary by its full path.
 pub fn mcp_command(exe: Option<&Path>, home: Option<&Path>) -> String {
-    let installed = "${HOME}/.voxel/bin/voxel".to_string();
+    // Claude Code expands ${VAR} in .mcp.json. Windows has no HOME.
+    let installed = if cfg!(windows) {
+        "${USERPROFILE}/.voxel/bin/voxel.exe".to_string()
+    } else {
+        "${HOME}/.voxel/bin/voxel".to_string()
+    };
     match (exe, home) {
         (Some(e), Some(h)) if e.starts_with(h.join(".voxel").join("bin")) => installed,
         (Some(e), _) => e.display().to_string(),
@@ -152,7 +157,7 @@ fn create(a: &NewArgs) -> Result<String, String> {
     write(&root.join("README.md"), &fill(README_MD, &title, &name))?;
     write(&root.join(".gitignore"), GITIGNORE)?;
     let exe = std::env::current_exe().ok();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::platform::home_dir();
     write(&root.join(".mcp.json"), &mcp_json(&mcp_command(exe.as_deref(), home.as_deref())))?;
     write(&root.join(".claude").join("settings.json"), CLAUDE_SETTINGS)?;
 
@@ -195,11 +200,19 @@ mod tests {
 
     #[test]
     fn mcp_command_prefers_portable_path() {
-        let home = Path::new("/Users/sam");
-        let exe = home.join(".voxel/bin/voxel");
-        assert_eq!(mcp_command(Some(&exe), Some(home)), "${HOME}/.voxel/bin/voxel");
-        let dev = Path::new("/src/engine/target/release/voxel");
-        assert_eq!(mcp_command(Some(dev), Some(home)), "/src/engine/target/release/voxel");
+        if cfg!(windows) {
+            let home = Path::new(r"C:\Users\sam");
+            let exe = home.join(r".voxel\bin\voxel.exe");
+            assert_eq!(mcp_command(Some(&exe), Some(home)), "${USERPROFILE}/.voxel/bin/voxel.exe");
+            let dev = Path::new(r"C:\src\engine\target\release\voxel.exe");
+            assert_eq!(mcp_command(Some(dev), Some(home)), r"C:\src\engine\target\release\voxel.exe");
+        } else {
+            let home = Path::new("/Users/sam");
+            let exe = home.join(".voxel/bin/voxel");
+            assert_eq!(mcp_command(Some(&exe), Some(home)), "${HOME}/.voxel/bin/voxel");
+            let dev = Path::new("/src/engine/target/release/voxel");
+            assert_eq!(mcp_command(Some(dev), Some(home)), "/src/engine/target/release/voxel");
+        }
         let j: serde_json::Value = serde_json::from_str(&mcp_json("voxel")).unwrap();
         assert_eq!(j["mcpServers"]["voxel"]["args"][2], ".");
     }
