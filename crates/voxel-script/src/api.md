@@ -365,6 +365,11 @@ player's first active quest and its step) for a line on the HUD.
   props = {...}}`: make an entity; returns its id. `kind` and `pos` are
   required; "player" is not allowed. `model` must be a saved prefab;
   `rig` a rig (it is then drawn from the rig's parts and can animate).
+  A `script` behaviour starts (its `init` runs) as soon as the handler,
+  timer or method that spawned it returns, before any other script code,
+  so a timer that runs next already sees it (`enemy.count()` counts
+  enemies a spawner just made). Inside the same function it has not
+  started yet.
 - `game.remove(id)`: remove an entity (not players).
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
   `yaw` optional, degrees).

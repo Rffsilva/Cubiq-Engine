@@ -17,7 +17,12 @@ pub struct EntityList {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EntityIdArgs {
+    /// The entity's id. Leave it out and give `entity` instead.
+    #[serde(default)]
     pub id: u32,
+    /// The entity's name, instead of `id`.
+    #[serde(default)]
+    pub entity: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -47,18 +52,20 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.entity_place(&a)).await
     }
 
-    #[tool(description = "Change an entity's fields (only the ones given). model or script \"\" removes it; props replaces all props.")]
+    #[tool(
+        description = "Change an entity's fields (only the ones given). Say which entity by `id` or by its current name in `entity`; `name` renames it. model or script \"\" removes it; props replaces all props. Example: {\"entity\": \"coin3\", \"pos\": [4, 2.6, 10]}."
+    )]
     async fn entity_update(&self, ct: CancellationToken, Parameters(a): Parameters<EntityUpdate>) -> Result<Json<LevelEntity>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.entity_update(&a)).await
     }
 
     #[tool(
-        description = "Delete an entity (spawn, trigger, prop, ...) from the open world by id. Example: {\"id\": 3}.",
+        description = "Delete an entity (spawn, trigger, prop, ...) from the open world by id or by name. Example: {\"id\": 3} or {\"entity\": \"coin7\"}.",
         annotations(destructive_hint = true)
     )]
     async fn entity_delete(&self, ct: CancellationToken, Parameters(a): Parameters<EntityIdArgs>) -> Result<Json<Deleted>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            s.entity_delete(a.id).map(|_| Deleted { deleted: a.id })
+            s.entity_delete_by(a.id, a.entity.as_deref()).map(|id| Deleted { deleted: id })
         })
         .await
     }

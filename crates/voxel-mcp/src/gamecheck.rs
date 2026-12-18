@@ -1196,7 +1196,7 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
             let blocked: Vec<&SpawnPath> = g.paths.iter().filter(|p| !p.reachable).collect();
             if let Some(p) = blocked.first() {
                 sug.push(format!(
-                    "'{}' at {} can't be reached from the spawn at {}: the best path ends at {}. Open a way in (doorways at least 1 m wide and 2 m tall, ledges under 0.85 m); nav_map with from/to shows where it stops.",
+                    "'{}' at {} can't be reached from the spawn at {}: the best path ends at {}. Open a way in (doorways at least 1 m wide and 2 m tall, steps and ledges under 0.85 m); nav_map with from/to shows where it stops. If it sits inside the ground, world_describe's notes say so and give the height to move it to.",
                     g.name,
                     fmt_p(g.at),
                     fmt_p(p.spawn),

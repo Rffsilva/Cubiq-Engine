@@ -40,6 +40,15 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 - Shapes smaller than half a voxel are refused; a feature thinner than one
   voxel will not show.
 - Worlds are effectively unlimited; coordinates are accepted to +-100 km.
+- What a player can climb: walking goes up steps of up to **0.55 m**
+  by itself; a jump reaches ledges up to about **0.85 m** higher. A
+  higher ledge needs steps in between (stairs of 0.25 to 0.5 m are
+  comfortable). Bots in `game_check` and `nav_path` walk down drops of
+  up to 3 m. These are the numbers the path finder uses too.
+- Things to pick up float about 0.5 m over the ground: use
+  `ground_height` for y and add 0.5. An entity inside solid ground can
+  not be seen or reached; `world_describe` lists such entities in its
+  notes.
 
 ## Workflow
 

@@ -500,13 +500,66 @@ fn type_of(schema: &Value) -> String {
     "any".into()
 }
 
-fn placeholder(name: &str, schema: &Value) -> Value {
+/// A value of the right shape for an input with no example: required
+/// fields of objects filled in (following `$ref`s into `root`), fixed-size
+/// number arrays as zeros (`[0, 0, 0]` for a point), one item in a list.
+fn placeholder(name: &str, schema: &Value, root: &Value) -> Value {
+    placeholder_at(name, schema, root, 0)
+}
+
+fn placeholder_at(name: &str, schema: &Value, root: &Value, depth: u32) -> Value {
+    if depth > 6 {
+        return json!({});
+    }
+    if let Some(r) = schema.get("$ref").and_then(Value::as_str) {
+        let def = r.strip_prefix("#/$defs/").and_then(|d| root.get("$defs").and_then(|x| x.get(d)));
+        return match def {
+            Some(d) => placeholder_at(name, d, root, depth + 1),
+            None => json!({}),
+        };
+    }
+    for k in ["anyOf", "oneOf", "allOf"] {
+        if let Some(first) = schema
+            .get(k)
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().find(|s| s.get("type").and_then(Value::as_str) != Some("null")))
+        {
+            return placeholder_at(name, first, root, depth + 1);
+        }
+    }
+    if let Some(c) = schema.get("const") {
+        return c.clone();
+    }
+    if let Some(e) = schema.get("enum").and_then(Value::as_array).and_then(|a| a.first()) {
+        return e.clone();
+    }
     match type_of(schema).split('|').next().unwrap_or("") {
         "string" => Value::String(format!("<{name}>")),
         "integer" | "number" => json!(0),
         "boolean" => json!(false),
-        t if t.ends_with("[]") || t == "array" => json!([]),
-        _ => json!({}),
+        t if t.ends_with("[]") || t == "array" => {
+            let item = schema.get("items").cloned().unwrap_or(Value::Null);
+            let fixed = schema.get("minItems").and_then(Value::as_u64).filter(|n| *n > 0 && *n <= 4);
+            match fixed {
+                Some(n) => Value::Array((0..n).map(|_| placeholder_at(name, &item, root, depth + 1)).collect()),
+                None if item.is_object() => json!([placeholder_at(name, &item, root, depth + 1)]),
+                None => json!([]),
+            }
+        }
+        _ => {
+            let mut m = Map::new();
+            let required: BTreeSet<&str> = schema
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+                for (k, v) in props.iter().filter(|(k, _)| required.contains(k.as_str())) {
+                    m.insert(k.clone(), placeholder_at(k, v, root, depth + 1));
+                }
+            }
+            Value::Object(m)
+        }
     }
 }
 
@@ -922,6 +975,25 @@ impl VoxelServer {
         })
     }
 
+    /// The message for a call whose arguments do not fit the tool's inputs
+    /// (`raw` is the parser's own words, like "missing field `points`"):
+    /// what is wrong in plain words, the inputs it needs and a call to copy.
+    pub(crate) fn bad_arguments_text(&self, name: &str, raw: &str) -> String {
+        let what = raw.trim_start_matches("failed to deserialize parameters:").trim();
+        let mut text = format!("The arguments for {name} do not fit its inputs: {what}.");
+        if let Ok(help) = self.help_tool(&self.tool_list(), name)
+            && let Some(t) = help.tool
+        {
+            let required: Vec<&str> = t.inputs.iter().filter(|i| i.required).map(|i| i.name.as_str()).collect();
+            if !required.is_empty() {
+                text.push_str(&format!(" Required: {}.", required.join(", ")));
+            }
+            text.push_str(&format!(" A call to start from: {name} {}.", t.example));
+        }
+        text.push_str(&format!(" tool_help {{\"tool\": \"{name}\"}} explains every input."));
+        text
+    }
+
     fn help_tool(&self, tools: &[Tool], name: &str) -> Result<ToolHelp, ApiError> {
         let Some(t) = tools.iter().find(|t| t.name == name) else {
             let q = Query::new(&name.replace('_', " "));
@@ -958,7 +1030,7 @@ impl VoxelServer {
                     about: first_sentence(v.get("description").and_then(Value::as_str).unwrap_or(""), 200),
                 });
                 if req {
-                    synth.insert(k.clone(), placeholder(k, v));
+                    synth.insert(k.clone(), placeholder(k, v, &schema));
                 }
             }
         }
@@ -1229,6 +1301,20 @@ mod tests {
         assert_eq!(group_of("revert"), "author");
         assert_eq!(group_of("project_snapshot_save"), "start");
         assert_eq!(group_of("script_lint"), "script");
+    }
+
+    #[test]
+    fn placeholders_have_the_right_shape() {
+        let schema = json!({
+            "$defs": {"Cam": {"type": "object", "properties": {"position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "fov": {"type": ["number", "null"]}}, "required": ["position"]}},
+            "properties": {
+                "camera": {"$ref": "#/$defs/Cam"},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}
+            }
+        });
+        let p = &schema["properties"];
+        assert_eq!(placeholder("camera", &p["camera"], &schema), json!({"position": [0, 0, 0]}));
+        assert_eq!(placeholder("points", &p["points"], &schema), json!([[0, 0]]));
     }
 
     #[test]

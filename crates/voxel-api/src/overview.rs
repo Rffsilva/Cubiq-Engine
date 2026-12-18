@@ -284,6 +284,7 @@ impl Session {
                         for e in &f.entity {
                             if let Some(s) = e.script.as_deref().filter(|s| !s.is_empty())
                                 && !scripts.contains(s)
+                                && !crate::session::scripts::is_kit_script(s)
                                 && seen.insert(format!("script {s}"))
                             {
                                 warnings.push(format!("world '{w}': entity '{}' uses script '{s}', which does not exist", e.name));
