@@ -123,6 +123,43 @@ fn lighting(ui: &mut egui::Ui, st: &mut EditorState) {
         ui.add(egui::Slider::new(&mut l.glow, 0.0..=4.0).text("glow"))
             .on_hover_text("How bright glowing materials are"),
     );
+    ui.collapsing("Stylised look", |ui| {
+        if ui
+            .button("Apply stylised look")
+            .on_hover_text("Valley haze with sun glow, soft bloom and a warm grade (fields you changed are kept)")
+            .clicked()
+        {
+            *l = l.clone().stylised();
+            changed = true;
+            done = true;
+        }
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.fog_height, 0.0..=400.0).text("height fog m"))
+                .on_hover_text("Thick low fog that thins going up: fills valleys, leaves peaks clear. 0 = off"),
+        );
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.fog_base, -200.0..=2000.0).text("height fog base y"))
+                .on_hover_text("Height of the bottom of the height fog: the valley floor or water level"),
+        );
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.fog_sun, 0.0..=4.0).text("sun haze"))
+                .on_hover_text("Sunlight glowing through the fog and haze"),
+        );
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.bloom, 0.0..=2.0).text("bloom"))
+                .on_hover_text("Glow around the sun, bright sky and glowing materials"),
+        );
+        rs.push(ui.add(egui::Slider::new(&mut l.saturation, 0.0..=2.0).text("saturation")));
+        rs.push(ui.add(egui::Slider::new(&mut l.contrast, 0.5..=2.0).text("contrast")));
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.warmth, -1.0..=1.0).text("warmth"))
+                .on_hover_text("Negative cooler (blue), positive warmer (orange)"),
+        );
+        rs.push(
+            ui.add(egui::Slider::new(&mut l.vignette, 0.0..=1.0).text("vignette"))
+                .on_hover_text("Darker corners"),
+        );
+    });
     ui.collapsing("Colours", |ui| {
         for (label, tip, v, d) in [
             ("Sun", "Tint of sunlight", &mut l.sun_colour, "#fff2d8"),

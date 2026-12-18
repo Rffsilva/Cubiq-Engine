@@ -13,6 +13,7 @@ pub const SHADOW: &str = include_str!("../shaders/shadow.wgsl");
 pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
+pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
@@ -64,6 +65,7 @@ pub fn all() -> Vec<(&'static str, String)> {
         // Both history formats, whichever OPT_TEMPORAL_PACKED_HISTORY picks.
         ("present", with_common(&present_variant(false))),
         ("present packed", with_common(&present_variant(true))),
+        ("bloom", with_common(BLOOM)),
     ];
     for (name, body) in [("beam", BEAM), ("primary", PRIMARY), ("shadow", SHADOW), ("shade", SHADE)] {
         v.push((name, with_world(body)));

@@ -97,13 +97,17 @@ pub struct LightUniform {
     pub zenith: [f32; 3],
     pub glow: f32,
     pub horizon: [f32; 3],
-    pub _pad0: f32,
+    /// Height fog scale height, metres (0 = uniform fog).
+    pub fog_height: f32,
     pub ambient_sky: [f32; 3],
-    pub _pad1: f32,
+    /// World height where height fog has `fog_distance`.
+    pub fog_base: f32,
     pub ambient_ground: [f32; 3],
-    pub _pad2: f32,
+    /// Sunlight scattered in the fog (0 = none).
+    pub fog_sun: f32,
     pub sun_disc: [f32; 3],
-    pub _pad3: f32,
+    /// Camera height (world y, metres); the renderer sets it each frame.
+    pub camera_y: f32,
 }
 
 impl Default for LightUniform {
@@ -114,13 +118,13 @@ impl Default for LightUniform {
             zenith: [0.16, 0.32, 0.72],
             glow: 1.0,
             horizon: [0.62, 0.74, 0.88],
-            _pad0: 0.0,
+            fog_height: 0.0,
             ambient_sky: [0.34, 0.42, 0.56],
-            _pad1: 0.0,
+            fog_base: 0.0,
             ambient_ground: [0.10, 0.09, 0.07],
-            _pad2: 0.0,
+            fog_sun: 0.0,
             sun_disc: [1.0, 0.85, 0.6],
-            _pad3: 0.0,
+            camera_y: 0.0,
         }
     }
 }
