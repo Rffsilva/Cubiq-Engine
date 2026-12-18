@@ -63,7 +63,8 @@ scenes".
   so a later recolour still reads right.
 - Materials can shine (`roughness` under 0.5), be `metal` (gold, copper,
   steel), glow (`emission`, also lights up at night) and have per-voxel
-  `variation` (0 plastic, 0.2 stone, higher gravel). Always look with
+  `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
+  (swum in, never solid: see *Water*). Always look with
   `material_preview` (a ball and a block per material) before using one.
 - Light belongs to each world. `lighting_set {"time": 17.5}` gives a warm
   dusk with long shadows, `{"time": 0}` a moonlit night, `{}` the classic
@@ -299,10 +300,10 @@ scenes".
   `edge_material` is a strip along a road's edges, a wall's top course,
   a fence's posts or a river's bed. `closed: true` joins the last point
   to the first (a ring wall, a race track).
-- Rivers are filled with the project material named `water`; there is no
-  built-in one, so make it first with `material_define` (a blue, smooth
-  material), or the bed stays dry. The water is still voxels: it looks
-  right running level or downhill, so route rivers along low ground.
+- Rivers are filled with the built-in `water` (see *Water* below), a
+  little below their banks; characters swim in them. The water is still
+  voxels and does not flow: it looks right running level or downhill, so
+  route rivers along low ground.
 - `follow_ground: false` uses the points' own heights: bridges, ramps, a
   wall with a level top.
 - Look before building with `spline_preview` (same fields under
@@ -311,6 +312,67 @@ scenes".
   and the area changed. Trees and buildings under the curve count as
   ground, so clear the way or go round. One spline is at most 256 m long
   and 64 points; chain several for more, sharing end points.
+
+## Water
+
+- `water` is a built-in material, and the only kind of voxel that is
+  **liquid**: it is drawn, but nothing collides with it. Characters,
+  debris, shots, lines of sight and paths pass through it, and ground
+  queries see through it: `ground_height` gives the bed and adds `water`
+  (the surface height) where the ground is under water; `voxel_get`
+  says `"liquid": true, "solid": false`. `scatter` plants nothing under
+  water, `texture` never repaints it, and it never holds up or becomes
+  loose debris.
+- Pour it with the `edit` tool's `fill_water` op: `{"op": "fill_water",
+  "at": [10, -1, 10], "level": -0.25}`. It floods from `at` (any point
+  over the hollow) through air, sideways and down, up to `level`, and
+  stops at solid voxels, the way water settles. One op, one undo step.
+  Pillars and islands stay dry; caves joined to the hollow below the
+  level fill too.
+- The flood must stay inside a box: `size` [x, z] metres centred on `at`
+  (default 32 x 32, at most 64 x 64) and `depth` below the level (default
+  8, at most 32). If the water would run out of the box (a low bank, an
+  open side, a shaft) **nothing is placed** and the error says where and
+  what to change: lower `level`, raise the bank (a `fill` or `sculpt` op
+  earlier in the same batch works), or widen the box.
+- Always dry-run first: `water_preview {"fill": {...}}` (the same fields,
+  nothing changes) reports `fits`, the voxels and cubic metres of water,
+  the surface area, the deepest point and, for a leak, the point and
+  side. Typical order: `ground_height` at the hollow and on its banks,
+  pick `level` a little under the lowest bank, `water_preview`, then
+  `edit`.
+- No hollow yet? Make one first: a `carve` box or sphere, a `sculpt`
+  "lower" stroke, or a `spline` of kind `river` (which fills itself).
+  Lakes wider than 64 m: fill them in parts, each closed by a bank or a
+  thin underwater wall. The terrain generators have no sea level option.
+- Swimming: in water at least 0.7 m deep a character floats with its
+  head out, moves at 2.6 m/s (run: 3.6), and holding jump (Space) swims
+  up. Swimming into a bank up to about 0.2 m above the water climbs out;
+  holding jump as well manages banks up to about 0.9 m. Shallower water
+  is waded through, slower the deeper it is. There is no diving and no
+  drowning (a script can add air with `game.in_water`). Walking
+  characters (`game.walk_to`) keep out of water deeper than 0.7 m and
+  path round it.
+- Scripts: `game.in_water(id)`, and the events `"enter_water"` and
+  `"leave_water"` (who) for players, walking characters and debris.
+  Falling in makes a splash on its own. Debris sinks, except bark and
+  leaves, which float; `game.set_density(id, 0.5)` changes that.
+- Other liquids: `material_define` with `"liquid": true` (lava: add
+  `emission`; a swamp: a dark green), then `fill_water` with
+  `"material": "lava"`. They behave exactly like water; hurting the
+  player in lava is a script (`game.in_water` cannot tell liquids apart,
+  use `game.voxel(pos)`).
+- Limits to know: water is **opaque** (the renderer has no transparency:
+  you cannot see the bed through it, and under water the view is not
+  tinted), it has no waves, and it **does not flow**: dig a hole in a
+  bank and the water stays where it is, like a block of blue glass.
+  Refill after changing the land (`undo` the old fill or `fill_water`
+  again: it only adds what is missing). The `fill`, `paint` and
+  `replace` ops accept `water` too, for exact shapes such as a pool or a
+  fountain bowl; `carve` removes it.
+- Test it with bots: `play_step` with `jump` swims up, bot states show
+  `in_water`, and `play_expect` knows the events `enter_water` and
+  `leave_water`.
 
 ## Particles and effects
 
@@ -339,8 +401,9 @@ scenes".
   sight). In play sessions, `play_expect` can wait for the `"arrived"` or
   `"stuck"` events.
 - A path that does not reach usually means a gap, a ledge over 0.85 m, a
-  drop over 3 m, or a doorway narrower than about 0.6 m or lower than
-  1.8 m.
+  drop over 3 m, a doorway narrower than about 0.6 m or lower than
+  1.8 m, or water deeper than 0.7 m in the way (walkers do not swim:
+  give them a bridge or a ford).
 
 ## Cutscenes
 

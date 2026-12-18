@@ -463,11 +463,17 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     ui.selectable_value(&mut t.brush_mode, m, m.label());
                 }
             });
-            ui.add(
-                egui::Slider::new(&mut t.brush_radius, 0.1..=16.0)
-                    .logarithmic(true)
-                    .text("radius m  [ ]"),
-            );
+            if t.brush_mode == BrushMode::Water {
+                ui.add(egui::Slider::new(&mut t.water_depth, 0.25..=8.0).text("depth m"))
+                    .on_hover_text("How far above the point you click the water rises");
+                ui.weak("Click the lowest point of a hollow (or a water surface, to raise it): water floods it up to that depth and stops at the banks. If it would run out over a low bank, within 16 m of the click, nothing is filled and the message says where: raise the bank or use less depth. Water is opaque and does not flow; characters swim in it.");
+            } else {
+                ui.add(
+                    egui::Slider::new(&mut t.brush_radius, 0.1..=16.0)
+                        .logarithmic(true)
+                        .text("radius m  [ ]"),
+                );
+            }
             if t.brush_mode == BrushMode::Texture {
                 texture_options(ui, &st.materials, &mut t.texture);
             }
@@ -961,9 +967,15 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     if let Some(hit) = &st.tools.hover {
         match st.tools.tool {
             Tool::Brush => {
-                let r = st.tools.brush_radius;
-                let c = brush_center(st.tools.brush_mode, hit, r);
+                let water = st.tools.brush_mode == BrushMode::Water;
+                // Water: a ring at the level the water would reach.
+                let r = if water { 1.0 } else { st.tools.brush_radius };
+                let mut c = brush_center(st.tools.brush_mode, hit, r);
+                if water {
+                    c.y += st.tools.water_depth;
+                }
                 let col = match st.tools.brush_mode {
+                    BrushMode::Water => Color32::from_rgb(70, 150, 230),
                     BrushMode::Carve => Color32::from_rgb(255, 110, 90),
                     BrushMode::Fill => Color32::from_rgb(110, 220, 120),
                     BrushMode::Paint | BrushMode::Texture => material_color(&st.materials, st.tools.material),

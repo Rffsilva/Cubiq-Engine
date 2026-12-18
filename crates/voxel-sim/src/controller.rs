@@ -1,4 +1,4 @@
-//! Character controller: walk, run, jump, fall, climb voxel steps.
+//! Character controller: walk, run, jump, fall, climb voxel steps, swim.
 //!
 //! One call to [`step`] is one tick for one character with one input. The
 //! server runs it for every player; a client runs it for its own player to
@@ -98,6 +98,21 @@ pub struct CharacterParams {
     pub ground_accel: f64,
     pub air_accel: f64,
     pub max_fall_speed: f64,
+    /// Swimming speed, metres per second (run adds 40%).
+    pub swim_speed: f64,
+    /// Speed of rising while the jump button is held in water, m/s.
+    pub swim_up_speed: f64,
+    /// How fast the speed follows the controls in water, m/s per second.
+    pub water_accel: f64,
+    /// How strongly water slows movement, per second.
+    pub water_drag: f64,
+    /// Lift of a fully submerged character as a multiple of gravity:
+    /// above 1 it floats (at 1.4 with about 70% of the body under water),
+    /// below 1 it sinks.
+    pub buoyancy: f64,
+    /// Highest ledge above the feet a swimmer pulls itself onto, metres
+    /// (a floating body has its feet about 1.3 m under the surface).
+    pub water_exit: f64,
 }
 
 impl Default for CharacterParams {
@@ -114,6 +129,12 @@ impl Default for CharacterParams {
             ground_accel: 60.0,
             air_accel: 14.0,
             max_fall_speed: 50.0,
+            swim_speed: 2.6,
+            swim_up_speed: 3.0,
+            water_accel: 12.0,
+            water_drag: 4.0,
+            buoyancy: 1.4,
+            water_exit: 1.7,
         }
     }
 }
@@ -153,20 +174,66 @@ fn approach(v: DVec3, target: DVec3, max: f64) -> DVec3 {
     if l <= max || l == 0.0 { target } else { v + d * (max / l) }
 }
 
+/// At least this much of the body under water: swimming (slow strokes, no
+/// footing needed, the jump button swims up).
+pub const SWIM_DEPTH: f64 = 0.4;
+
+/// How much of a character standing at `feet` is in liquid, 0 (dry) to 1
+/// (fully under): the share of its height, measured up the middle of the
+/// body. Only compares and `+ - * /`, so every machine agrees.
+pub fn submerged(w: &mut dyn VoxelWorld, p: &CharacterParams, feet: DVec3) -> f64 {
+    let vs = w.voxel_size();
+    let (lo, hi) = (feet.y, feet.y + p.height);
+    if hi <= lo {
+        return 0.0;
+    }
+    let (vx, vz) = ((feet.x / vs).floor() as i32, (feet.z / vs).floor() as i32);
+    let mut wet = 0.0;
+    for y in (lo / vs).floor() as i32..(hi / vs).ceil() as i32 {
+        if w.liquid(glam::IVec3::new(vx, y, vz)) {
+            let (a, b) = (y as f64 * vs, (y + 1) as f64 * vs);
+            wet += b.min(hi) - a.max(lo);
+        }
+    }
+    (wet / (hi - lo)).clamp(0.0, 1.0)
+}
+
 /// One tick of movement.
 pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, input: &Input) -> CharacterState {
     let mut vel = DVec3::from_array(s.vel);
-    let speed = if input.run() { p.run_speed } else { p.walk_speed };
+    // How deep in water the body starts the tick decides how it moves.
+    let wet = submerged(w, p, s.pos());
+    let swimming = wet >= SWIM_DEPTH;
+    let speed = if swimming {
+        p.swim_speed * if input.run() { 1.4 } else { 1.0 }
+    } else {
+        // Wading slows down the deeper it gets.
+        (if input.run() { p.run_speed } else { p.walk_speed }) * (1.0 - wet)
+    };
     let target = input.wish() * speed;
-    let accel = if s.on_ground { p.ground_accel } else { p.air_accel };
+    let accel = if swimming {
+        p.water_accel
+    } else if s.on_ground {
+        p.ground_accel
+    } else {
+        p.air_accel
+    };
     let h = approach(DVec3::new(vel.x, 0.0, vel.z), target, accel * DT);
     vel.x = h.x;
     vel.z = h.z;
-    let jumped = input.jump() && s.on_ground;
+    let jumped = input.jump() && s.on_ground && !swimming;
     if jumped {
         vel.y = p.jump_speed;
     }
-    vel.y = (vel.y - p.gravity * DT).max(-p.max_fall_speed);
+    // Gravity, less the water's lift on the part of the body in it.
+    vel.y -= p.gravity * (1.0 - p.buoyancy * wet) * DT;
+    if wet > 0.0 {
+        vel.y -= vel.y * (p.water_drag * wet * DT).min(1.0);
+        if swimming && input.jump() && vel.y < p.swim_up_speed {
+            vel.y = (vel.y + p.water_accel * 2.0 * DT).min(p.swim_up_speed);
+        }
+    }
+    vel.y = vel.y.max(-p.max_fall_speed);
     let d = vel * DT;
 
     // Vertical.
@@ -181,8 +248,9 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
     // Horizontal, climbing a step if a low ledge blocks the way.
     let flat = DVec3::new(d.x, 0.0, d.z);
     let (mut b2, mut hit) = move_box(w, &b1, flat);
-    if (hit[0] || hit[2]) && (s.on_ground || on_ground) {
-        let (up, _) = sweep_axis(w, &b1, 1, p.step_up);
+    // From water a higher bank can be climbed (pulling oneself out).
+    if (hit[0] || hit[2]) && (s.on_ground || on_ground || swimming) {
+        let (up, _) = sweep_axis(w, &b1, 1, if swimming { p.water_exit.max(p.step_up) } else { p.step_up });
         let bu = b1.translate(DVec3::new(0.0, up, 0.0));
         let (bh, hit_h) = move_box(w, &bu, flat);
         let (down, landed) = sweep_axis(w, &bh, 1, -(up + 0.01));
@@ -205,7 +273,7 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
     }
 
     // Stay on the ground walking down steps and slopes.
-    if s.on_ground && !jumped && !on_ground && vel.y <= 0.0 {
+    if s.on_ground && !jumped && !on_ground && vel.y <= 0.0 && !swimming {
         let (m, h) = sweep_axis(w, &b2, 1, -p.step_up);
         if h {
             b2 = b2.translate(DVec3::new(0.0, m, 0.0));

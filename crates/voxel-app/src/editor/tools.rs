@@ -31,16 +31,25 @@ pub enum BrushMode {
     Paint,
     /// Paint a pattern of two materials (see `TextureState`).
     Texture,
+    /// Pour water into the hollow clicked (the `fill_water` op).
+    Water,
 }
 
 impl BrushMode {
-    pub const ALL: [BrushMode; 4] = [BrushMode::Carve, BrushMode::Fill, BrushMode::Paint, BrushMode::Texture];
+    pub const ALL: [BrushMode; 5] = [
+        BrushMode::Carve,
+        BrushMode::Fill,
+        BrushMode::Paint,
+        BrushMode::Texture,
+        BrushMode::Water,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             BrushMode::Carve => "Carve",
             BrushMode::Fill => "Fill",
             BrushMode::Paint => "Paint",
             BrushMode::Texture => "Pattern",
+            BrushMode::Water => "Water",
         }
     }
 }
@@ -69,6 +78,8 @@ pub struct ToolState {
     pub texture: TextureState,
     /// Prefabs per 100 square metres for Scatter on a selection.
     pub scatter_density: f64,
+    /// Water brush: how far above the clicked point the water rises, metres.
+    pub water_depth: f64,
 }
 
 /// Pattern painting: the tool material mixed with a second one.
@@ -187,6 +198,7 @@ impl Default for ToolState {
             stamp: StampState::default(),
             texture: TextureState::default(),
             scatter_density: 2.0,
+            water_depth: 1.0,
         }
     }
 }
@@ -199,13 +211,24 @@ pub fn brush_center(mode: BrushMode, hit: &RayHit, r: f64) -> DVec3 {
     match mode {
         BrushMode::Carve => p - n * (r * 0.3),
         BrushMode::Fill => p + n * (r * 0.8),
-        BrushMode::Paint | BrushMode::Texture => p,
+        BrushMode::Paint | BrushMode::Texture | BrushMode::Water => p,
     }
 }
 
 impl ToolState {
     /// The op a brush click makes.
     pub fn brush_op(&self, hit: &RayHit) -> (EditOp, String) {
+        if self.brush_mode == BrushMode::Water {
+            // Flood from just off the clicked surface, up to `water_depth`
+            // above it.
+            let at = DVec3::from_array(hit.point) + DVec3::from_array(hit.normal) * 0.03;
+            let op = EditOp::FillWater(voxel_api::water::FillWater {
+                at: at.to_array(),
+                level: Some(hit.point[1] + self.water_depth),
+                ..Default::default()
+            });
+            return (op, format!("water {:.2} m deep", self.water_depth));
+        }
         let c = brush_center(self.brush_mode, hit, self.brush_radius);
         let shape = ShapeSpec::Sphere {
             center: c.to_array(),
@@ -218,6 +241,7 @@ impl ToolState {
             BrushMode::Fill => EditOp::Fill { shape, material: m },
             BrushMode::Paint => EditOp::Paint { shape, material: m },
             BrushMode::Texture => self.texture.op(self.material, shape),
+            BrushMode::Water => unreachable!("handled above"),
         };
         (op, label)
     }

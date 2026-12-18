@@ -32,7 +32,7 @@ goes down there.)
 
 | Tool | Key | What it does |
 |---|---|---|
-| Brush | B | Click to carve, fill, paint or pattern-paint a sphere. `[` and `]` change the radius. |
+| Brush | B | Click to carve, fill, paint or pattern-paint a sphere, or pour water. `[` and `]` change the radius. |
 | Select | V | Click two corners to select a box; fill, carve, paint, replace, pattern-paint or scatter over it. Delete carves it. |
 | Sculpt | G | Drag across the ground to raise, lower, flatten, smooth or erode it. One drag is one undo step. |
 | Stamp | T | Click to place the prefab picked in the Library. R turns it 90 degrees. |
@@ -44,6 +44,23 @@ material with a second one: *Patches* (moss on stone), *Speckle*
 (gravel), *Layers* (rock strata), *Height* (bottom to top) or *Slope*
 (first material on flat ground, second on steep sides). *Skin* paints only
 the outer metres; 0 paints all the way through.
+
+**Water.** The brush's *Water* mode pours water into a hollow: set the
+*depth* and click the lowest point of a pit, a pond bed or a dry river.
+Water floods outwards from there up to that depth above the click and
+stops at the banks, like filling a bath. If it would spill over a low
+bank (the search covers 16 m each way from the click) nothing is filled
+and the message says where: raise the bank or use less depth. Click a
+water surface to raise it. One click is one undo step.
+
+Water is a built-in material that characters swim in: they float with
+their head out, Space swims up, and swimming into a low bank climbs out.
+Nothing collides with it, so debris sinks through it and shots pass. Two
+things it does not do: it is **not see-through** (the engine has no
+transparency, so a pond looks like calm blue glass), and it **does not
+flow** (dig through a bank and the water stays put; pour again after
+changing the land). Agents use the `fill_water` op of the `edit` tool
+and `water_preview` to count the water and check for leaks first.
 
 **Scatter.** Pick a prefab in the Library (a tree, a rock), select a box
 over the area and press *Scatter*: copies land on the ground at the
@@ -79,9 +96,11 @@ Sliders show their effect at once and save when you let go.
 materials can't change: opening one starts a copy (`my_rock`). Settings:
 colour, *roughness* (below 0.5 a material shines and reflects the sky),
 *metal* (highlights take its colour: gold, copper, steel), *glow* (lamps,
-lava, screens; shows at night) and *speckle* (per-voxel brightness
-differences: 0 looks like plastic, 0.2 like stone). Saving a material that
-is already used recolours it everywhere.
+lava, screens; shows at night), *speckle* (per-voxel brightness
+differences: 0 looks like plastic, 0.2 like stone) and *Liquid* (characters
+swim in it and nothing collides with it, like the built-in `water`: use it
+for lava or a swamp; it still looks solid). Saving a material that is
+already used recolours it everywhere.
 
 Agents use `lighting_get`, `lighting_set`, `lighting_preview` (one camera
 at several hours) and `material_define`, `material_preview`.
@@ -200,8 +219,9 @@ Pick a *Kind* and press *Build*:
   how far apart the posts are). Both stand on the ground and leave it
   alone.
 - **Trench** digs a ditch with sloped sides. **River** digs a wider bed
-  and fills it with the material named `water` if the project has one
-  (make a blue one in the *Look* tab); without it the bed stays dry.
+  and fills it with water a little below its banks; characters swim in
+  it. (Pick another material under *Water* for lava; make it *Liquid* in
+  the *Look* tab or it will be walked on.)
 
 *follow the ground* keeps the result on the land; turn it off and the
 curve runs between the heights of the points you picked, for bridges and
@@ -515,7 +535,7 @@ Open the **Play** menu:
   |---|---|
   | W A S D | walk |
   | Shift | run |
-  | Space | jump |
+  | Space | jump; in water, swim up |
   | right mouse, dragged | look around |
   | left click, or F | attack or use (the *primary action*): swing or fire the weapon the game gave you, aimed at the mouse pointer |
   | right click | the *secondary action*, for games that use it |

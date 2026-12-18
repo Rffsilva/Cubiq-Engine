@@ -85,6 +85,10 @@ pub enum EditOp {
     /// through points, following the ground. Example: {"op":"spline",
     /// "kind":"road","points":[[0,0,0],[20,0,5],[40,0,30]],"width":6}.
     Spline(crate::spline::SplineRun),
+    /// Fill a hollow with water: flood from a point up to a level, kept
+    /// inside a box; refused if it would leak out. Example:
+    /// {"op":"fill_water","at":[10,-1,10],"level":-0.25}.
+    FillWater(crate::water::FillWater),
     /// Place a copy of a prefab (see prefab_list) with its own materials.
     Stamp {
         prefab: String,
@@ -226,7 +230,7 @@ impl EditOp {
     pub fn is_baked(&self) -> bool {
         matches!(
             self,
-            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_)
+            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_) | EditOp::FillWater(_)
         )
     }
 
@@ -235,7 +239,7 @@ impl EditOp {
     pub fn resolve(&self, field: &str, models: &ModelStore, materials: &Materials) -> ApiResult<StoredOp> {
         let sf = format!("{field}.shape");
         Ok(match self {
-            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_) => {
+            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_) | EditOp::FillWater(_) => {
                 return Err(ApiError::internal("brushes are baked by the session, not resolved alone").with_field(field.to_string()));
             }
             EditOp::Stamp {

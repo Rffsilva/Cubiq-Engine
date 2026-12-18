@@ -909,9 +909,28 @@ impl ServerCore {
     }
 
     /// Sounds for what happened this tick: pieces breaking off, bodies
-    /// landing.
+    /// landing, things falling into water.
     fn event_sounds(&mut self, events: &[SimEvent]) {
         for ev in events {
+            if let SimEvent::EnterWater { entity } = ev {
+                let Some(e) = self.sim.entities.get(entity) else { continue };
+                let fx = EffectCue {
+                    name: "splash".into(),
+                    pos: e.pos,
+                    dir: None,
+                    material: Some("water".into()),
+                };
+                queue_effect(&mut self.clients, &self.sim, &fx, None);
+                let cue = SoundCue {
+                    name: "impact".into(),
+                    pos: Some(e.pos),
+                    volume: 0.6,
+                    material: Some("water".into()),
+                    by: None,
+                };
+                queue_sound(&mut self.clients, &self.sim, &cue, None);
+                continue;
+            }
             let (id, name, volume) = match ev {
                 SimEvent::BrokeOff { entity, voxels } => (*entity, "break", (*voxels as f32 / 2000.0).clamp(0.4, 1.0)),
                 SimEvent::Impact { entity, speed } => (*entity, "impact", ((*speed as f32 - 2.0) / 8.0).clamp(0.2, 1.0)),
@@ -1057,9 +1076,16 @@ impl ServerCore {
                 let solid: Vec<bool> = model.voxels().iter().map(|v| *v != 0).collect();
                 let material = model.voxels().iter().find(|v| **v != 0).map(|m| self.session.materials().label(*m));
                 let centre = glam::IVec3::from_array(p.origin).as_dvec3() * vs + size.as_dvec3() * vs * 0.5;
-                let Some(body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
+                let Some(mut body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
                     continue;
                 };
+                // Wood and leaves float in water; everything else sinks.
+                if material
+                    .as_deref()
+                    .is_some_and(|m| ["bark", "leaves", "leaves_dark", "undergrowth"].contains(&m) || m.contains("wood"))
+                {
+                    body.density = 600.0;
+                }
                 let mut e = voxel_sim::Entity::new("debris", centre.to_array());
                 e.model = Some(format!("#{}", p.model));
                 e.rot = Some([0.0, 0.0, 0.0, 1.0]);

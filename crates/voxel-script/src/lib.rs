@@ -45,6 +45,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "remove",
     "move",
     "impulse",
+    "in_water",
+    "set_density",
     "prop",
     "set_prop",
     "play",
@@ -96,10 +98,24 @@ pub const EVENTS: &[&str] = &[
     "action",
     "damage",
     "projectile_hit",
+    "enter_water",
+    "leave_water",
 ];
 
 /// Methods a behaviour table may have.
-pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "arrive", "stuck", "removed", "damaged", "interact"];
+pub const METHODS: &[&str] = &[
+    "init",
+    "tick",
+    "enter",
+    "exit",
+    "arrive",
+    "stuck",
+    "removed",
+    "damaged",
+    "interact",
+    "enter_water",
+    "leave_water",
+];
 
 /// Script folder inside a project.
 pub const DIR: &str = "scripts";

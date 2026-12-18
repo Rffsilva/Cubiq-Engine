@@ -70,7 +70,7 @@ async fn preview_then_build_a_road() {
     .await;
     assert!(steep["steepest_slope_percent"].as_f64().unwrap() > 30.0);
     assert_eq!(steep["warnings"].as_array().unwrap().len(), 2, "{steep}");
-    // A river with no water material says so.
+    // A river says that it holds water.
     let river = ok(
         &c,
         "spline_preview",

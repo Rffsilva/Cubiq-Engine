@@ -543,6 +543,7 @@ impl Session {
             });
         }
         let mut fine = Sampler::new(w.source.clone(), 0);
+        let liquids = self.liquids();
         for e in entities.iter().take(MAX_CHECKED) {
             cancel.check()?;
             let label = if e.name.is_empty() {
@@ -572,7 +573,7 @@ impl Session {
                 continue;
             }
             let p = DVec3::from_array(e.pos);
-            if fine.voxel_at(p + DVec3::Y * 0.25) != 0 && fine.voxel_at(p + DVec3::Y * 1.0) != 0 {
+            if liquids.solid(fine.voxel_at(p + DVec3::Y * 0.25)) && liquids.solid(fine.voxel_at(p + DVec3::Y * 1.0)) {
                 add(
                     "underground",
                     format!("{label} is inside solid ground: move it up (ground_height gives the surface there)"),

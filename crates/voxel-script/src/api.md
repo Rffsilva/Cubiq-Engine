@@ -15,7 +15,8 @@ Every script file runs once when the game starts. A script can:
   you store on it) and these methods are called when they apply:
   `init(self)`, `tick(self, dt)`, `enter(self, who)` and `exit(self, who)`
   (trigger entities: a character walked in or out), `arrive(self)` and
-  `stuck(self)` (walking characters), `removed(self)`,
+  `stuck(self)` (walking characters), `enter_water(self)` and
+  `leave_water(self)` (it went into or came out of water), `removed(self)`,
   `interact(self, player)` (a player pressed the interact key, E, within
   3 m of it: a lever, a shopkeeper) and `damaged(self, amount, source)`
   (something hit it, see `game.damage`).
@@ -78,6 +79,8 @@ end)
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
+| `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
+| `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
 | `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
@@ -260,6 +263,15 @@ end)
 - `game.impulse(id, push)`: shove a physics body (debris): `push` is a
   change of momentum in kg·m/s; returns the body's mass in kg (so
   `game.impulse(id, {x = 0, y = 5 * mass, z = 0})` adds 5 m/s upward).
+- `game.in_water(id)`: true if the entity is in water or another liquid.
+  Players, walking characters and debris: at least a quarter under (the
+  same test as the `"enter_water"` event). Anything else: there is liquid
+  at its `pos`. False for an id that does not exist.
+- `game.set_density(id, density)`: how a physics body (debris) behaves
+  in liquid, as a multiple of water: below 1 it floats (0.5 rides half
+  out of the water), above 1 it sinks. Debris starts at 2.4 (stone),
+  except pieces of bark or leaves, which start at 0.6 and float.
+  Characters always float.
 - `game.play(id, clip)`: play an animation clip of the entity's rig
   ("wave", "attack"); everyone sees it start at the same moment. Clips
   that do not loop hold their last pose. `game.play(id, nil)` goes back
@@ -377,10 +389,14 @@ end)
 ```
 
 ### Voxels
-- `game.voxel(pos)`: the material name at a point, or `nil` for air.
+- `game.voxel(pos)`: the material name at a point, or `nil` for air
+  (`"water"` in water).
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
+  Under water this is the bed, not the surface.
 - `game.raycast(from, dir, max)`: `{point, normal, distance, material}`
-  of the first solid voxel along a ray, or `nil`.
+  of the first voxel along a ray, or `nil`. This one stops at water too
+  (`material` is `"water"`); `game.hit_scan`, `game.can_see` and
+  projectiles pass through water.
 - `game.dig(pos, radius)`: remove a ball of voxels.
 - `game.fill(pos, radius, material)`: fill a ball with a material.
 - `game.box(min, max, material)`: fill a box; `material = nil` empties it.
@@ -389,6 +405,26 @@ Voxel changes made by scripts are sent to every player like any edit.
 When a dig (by a player or a script) leaves a piece of the world with
 nothing holding it up, the piece breaks off and falls as a `"debris"`
 entity, and the `"break"` event fires.
+
+### Water
+
+Water (and any project material made with `liquid = true`) is voxels
+that nothing collides with. Characters in it float and swim (Space swims
+up), debris sinks or floats by its density, and walking characters path
+round water deeper than 0.7 m. `game.in_water(id)`, `game.set_density`
+and the `"enter_water"` / `"leave_water"` events are described above.
+Water does not flow and is not transparent. A pool that hurts:
+
+```lua
+game.every(0.5, function()
+    for _, p in game.players() do
+        local e = game.entity(p)
+        if game.in_water(p) and game.voxel({x = e.pos.x, y = e.pos.y + 0.1, z = e.pos.z}) == "lava" then
+            game.damage(p, 10)
+        end
+    end
+end)
+```
 
 ## Game kit
 

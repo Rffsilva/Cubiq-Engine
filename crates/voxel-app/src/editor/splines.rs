@@ -164,7 +164,6 @@ fn material_combo(ui: &mut egui::Ui, salt: &str, none: &str, names: &[String], v
 
 pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
     let names: Vec<String> = st.materials.iter().map(|m| m.name.clone()).collect();
-    let has_water = names.iter().any(|n| n == "water");
     let s = &mut st.splines;
     let mut actions = Vec::new();
     ui.horizontal_wrapped(|ui| {
@@ -273,7 +272,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
             SplineKind::Wall => ("Wall", "concrete (usual)", Some("Top course")),
             SplineKind::Fence => ("Rails", "bark (usual)", Some("Posts")),
             SplineKind::Trench => ("Lining", "bare ground", None),
-            SplineKind::River => ("Water", if has_water { "water (usual)" } else { "none (dry bed)" }, Some("Bed")),
+            SplineKind::River => ("Water", "water (usual)", Some("Bed")),
         };
         ui.label(main);
         material_combo(ui, "spline material", usual, &names, &mut s.material);
@@ -283,9 +282,6 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
             material_combo(ui, "spline edge", none, &names, &mut s.edge_material);
         }
     });
-    if s.kind == SplineKind::River && !has_water && s.material.is_empty() {
-        ui.weak("This project has no material named \"water\": the river will be a dry bed. Make a blue material called water in the Look tab, or pick any material above.");
-    }
     if !s.status.is_empty() {
         ui.label(&s.status);
     }

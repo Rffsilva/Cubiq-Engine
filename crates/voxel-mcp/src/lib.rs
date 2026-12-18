@@ -34,6 +34,7 @@ mod sound_tools;
 mod spline_tools;
 mod test_tools;
 mod tools;
+mod water_tools;
 mod workshop_tools;
 
 pub use tools::{ServerOptions, VoxelServer};

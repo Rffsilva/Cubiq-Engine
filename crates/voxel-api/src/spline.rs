@@ -58,8 +58,8 @@ pub enum SplineKind {
     Fence,
     /// A ditch with sloped sides (default 2 m wide, 1.5 m deep).
     Trench,
-    /// A carved bed with sloped banks, filled with water when the project
-    /// has a material named "water" (or `material` names one).
+    /// A carved bed with sloped banks, filled with water (the built-in
+    /// `water` material, or the liquid `material` names).
     River,
 }
 
@@ -135,8 +135,7 @@ pub struct SplineRun {
     pub depth: Option<f64>,
     /// Road or path surface, wall, fence rails, trench lining, or a
     /// river's water. Defaults: road asphalt, path sand, wall concrete,
-    /// fence bark, trench bare ground, river the project material named
-    /// "water" if there is one.
+    /// fence bark, trench bare ground, river the built-in "water".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<MaterialRef>,
     /// Road or path: a strip along both edges (kerb). Wall: the top
@@ -446,6 +445,15 @@ impl Session {
         };
         let mats = self.materials();
         let mut material = run.material.as_ref().map(|m| mats.resolve(&f("material"), m)).transpose()?;
+        if kind == SplineKind::River
+            && let Some(m) = material
+            && !self.liquids().is(m)
+        {
+            notes.push(format!(
+                "'{}' is not a liquid, so characters will walk on this river instead of swimming; leave `material` out for water, or define the material with liquid = true",
+                mats.label(m)
+            ));
+        }
         let edge = run
             .edge_material
             .as_ref()
@@ -453,16 +461,9 @@ impl Session {
             .transpose()?;
         if material.is_none() {
             material = match kind {
-                SplineKind::River => {
-                    let found = mats.resolve("material", &MaterialRef::Name("water".into())).ok();
-                    if found.is_none() {
-                        notes.push(
-                            "this project has no material named \"water\", so the river bed is carved and left empty; make one with material_define (for example a blue, smooth, slightly glowing material) or give `material`"
-                                .into(),
-                        );
-                    }
-                    found
-                }
+                // The built-in water (or the project's own material of
+                // that name, from before water was built in).
+                SplineKind::River => Some(mats.resolve("material", &MaterialRef::Name("water".into())).unwrap_or(id::WATER)),
                 _ => kind
                     .default_material()
                     .map(|n| mats.resolve(&f("material"), &MaterialRef::Name(n.into())))
@@ -740,6 +741,7 @@ impl Session {
         let (_, source, _) = self.world_source()?;
         let mut sampler = Sampler::new(source, 0);
         let dirt = id::DIRT;
+        let liquids = self.liquids();
         // Ground taller than the space cleared above a road is read (and
         // cut) further up, 8 m at a time.
         let mut grown = 0;
@@ -776,7 +778,7 @@ impl Session {
                     for y in 0..sy {
                         col[y as usize] = block[idx(x, y, z)];
                     }
-                    let solid = |col: &[u16], y: i32| y >= 0 && y < sy && col[y as usize] != 0;
+                    let solid = |col: &[u16], y: i32| y >= 0 && y < sy && liquids.solid(col[y as usize]);
                     let put = |col: &mut [u16], y: i32, m: u16| {
                         if y >= 0 && y < sy {
                             col[y as usize] = m;
