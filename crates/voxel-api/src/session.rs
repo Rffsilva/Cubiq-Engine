@@ -1241,12 +1241,13 @@ impl Session {
         let mut s = Sampler::new(w.source.clone(), 0);
         let liquids = self.materials.liquids();
         let mut out = Vec::with_capacity(points.len());
+        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
         for (i, &[x, z]) in points.iter().enumerate() {
             crate::ops::finite3_pub(&format!("points[{i}]"), [x, 0.0, z])?;
             // Start above the generator's own estimate and above any edit.
             let mut top = w.source.ground_height(x, z) + 64.0;
-            if let Some((_, hi)) = w.edits.bounds_of_last(usize::MAX) {
-                top = top.max(hi.y + 1.0);
+            if let Some(t) = edits_top {
+                top = top.max(t);
             }
             let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| cancel.is_cancelled())?;
             cancel.check()?;
@@ -1275,6 +1276,38 @@ impl Session {
                 material_name: ground.map(|g| self.materials.label(g.1)),
                 water,
             });
+        }
+        Ok(out)
+    }
+
+    /// The heights [`Self::ground_height`] gives, for any number of points
+    /// and without the materials: what bakes that look at the ground over
+    /// an area use. The points are shared out between threads; each
+    /// height is the same whichever thread works it out.
+    pub(crate) fn ground_heights(&self, points: &[[f64; 2]]) -> ApiResult<Vec<Option<f64>>> {
+        let w = self.world()?;
+        if let Some(i) = points.iter().position(|p| !(p[0].is_finite() && p[1].is_finite())) {
+            crate::ops::finite3_pub(&format!("points[{}]", i % 256), [points[i][0], 0.0, points[i][1]])?;
+        }
+        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
+        let source = &w.source;
+        const PIECE: usize = 64;
+        let pieces = crate::par::map(points.len().div_ceil(PIECE), |k| {
+            let mut s = Sampler::new(source.clone(), 0);
+            let piece = &points[k * PIECE..((k + 1) * PIECE).min(points.len())];
+            let height = |&[x, z]: &[f64; 2]| {
+                let mut top = source.ground_height(x, z) + 64.0;
+                if let Some(t) = edits_top {
+                    top = top.max(t);
+                }
+                let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| false)?;
+                Ok(hit.map(|h| h.point[1]))
+            };
+            piece.iter().map(height).collect::<ApiResult<Vec<_>>>()
+        });
+        let mut out = Vec::with_capacity(points.len());
+        for piece in pieces {
+            out.extend(piece?);
         }
         Ok(out)
     }

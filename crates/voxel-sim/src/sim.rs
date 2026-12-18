@@ -41,6 +41,46 @@ impl VoxelWorld for WithBodies<'_, '_> {
     fn liquid(&mut self, v: glam::IVec3) -> bool {
         self.w.liquid(v)
     }
+
+    fn any_solid(&mut self, lo: glam::IVec3, hi: glam::IVec3) -> bool {
+        if self.w.any_solid(lo, hi) {
+            return true;
+        }
+        if (self.bodies.is_empty() && self.boxes.is_empty()) || lo.cmpge(hi).any() {
+            return false;
+        }
+        // Only platforms and bodies that reach the box of voxel centres
+        // (with a little room for rounding) can hold one of them; with a
+        // hundred bodies in a level that is nearly always none.
+        let vs = self.w.voxel_size();
+        let pad = 1e-6;
+        let a = (lo.as_dvec3() + DVec3::splat(0.5)) * vs - DVec3::splat(pad);
+        let b = (hi.as_dvec3() - DVec3::splat(0.5)) * vs + DVec3::splat(pad);
+        let boxes: Vec<&Aabb> = self.boxes.iter().filter(|x| x.min.cmple(b).all() && x.max.cmpge(a).all()).collect();
+        let bodies: Vec<&Body> = self
+            .bodies
+            .iter()
+            .map(|x| &*x.1)
+            .filter(|x| {
+                let reach = x.radius + x.voxel_size + pad;
+                (x.pos.clamp(a, b) - x.pos).length_squared() <= reach * reach
+            })
+            .collect();
+        if boxes.is_empty() && bodies.is_empty() {
+            return false;
+        }
+        for y in lo.y..hi.y {
+            for z in lo.z..hi.z {
+                for x in lo.x..hi.x {
+                    let c = (glam::IVec3::new(x, y, z).as_dvec3() + DVec3::splat(0.5)) * vs;
+                    if boxes.iter().any(|b| b.contains(c)) || bodies.iter().any(|b| b.contains(c)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 use crate::controller::{self, CharacterParams, CharacterState, Input};
 use crate::entity::{Entity, EntityId, LevelEntity, PLAYER_RIG, RUNTIME_IDS, kinds};

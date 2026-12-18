@@ -25,6 +25,55 @@ mod combat;
 
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
+/// The time budget is checked once in this many interrupts (Luau
+/// interrupts a script at every loop turn and function call).
+const CHECK_EVERY: u32 = 256;
+
+/// mlua's interrupt entry point, as `set_interrupt` installs it.
+static MLUA_INTERRUPT: std::sync::OnceLock<mlua::ffi::lua_InterruptFunction> = std::sync::OnceLock::new();
+/// Interrupts seen, all script states together (only ever used to pick
+/// one in `CHECK_EVERY`, so a lost count between threads does not matter).
+static INTERRUPTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What Luau calls at every loop turn and call. Going into mlua's handler
+/// (and from there to the clock) each time made a script loop several
+/// times slower than plain Luau; this passes on one call in `CHECK_EVERY`
+/// and returns at once for the rest. A runaway script is still stopped
+/// within a fraction of a millisecond of its budget.
+unsafe extern "C-unwind" fn sparse_interrupt(state: *mut mlua::ffi::lua_State, gc: std::ffi::c_int) {
+    if gc >= 0 {
+        // Garbage collector steps: mlua ignores them too.
+        return;
+    }
+    let n = INTERRUPTS.load(Ordering::Relaxed).wrapping_add(1);
+    INTERRUPTS.store(n, Ordering::Relaxed);
+    if n.is_multiple_of(CHECK_EVERY)
+        && let Some(mlua_interrupt) = MLUA_INTERRUPT.get()
+    {
+        // SAFETY: the function mlua itself registered with this Luau
+        // state, called with the arguments Luau gave. It may raise a Lua
+        // error through this frame, which holds nothing to drop.
+        unsafe { mlua_interrupt(state, gc) }
+    }
+}
+
+/// Put [`sparse_interrupt`] in front of the interrupt handler mlua
+/// installed in `lua`.
+fn thin_interrupt(lua: &Lua) -> mlua::Result<()> {
+    // SAFETY: the closure only reads and writes the state's callback
+    // table (plain C data), cannot raise a Lua error and does not unwind.
+    unsafe {
+        lua.exec_raw::<()>((), |state| {
+            let callbacks = mlua::ffi::lua_callbacks(state);
+            if let Some(installed) = (*callbacks).interrupt
+                && !std::ptr::fn_addr_eq(installed, sparse_interrupt as mlua::ffi::lua_InterruptFunction)
+            {
+                let _ = MLUA_INTERRUPT.set(installed);
+                (*callbacks).interrupt = Some(sparse_interrupt);
+            }
+        })
+    }
+}
 /// Memory all scripts together may use.
 pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 /// Voxel edits scripts may make per tick.
@@ -247,6 +296,7 @@ impl ScriptRules {
                 Ok(VmState::Continue)
             });
         }
+        thin_interrupt(&lua)?;
         let core = lua.create_table()?;
         let names = lua.create_sequence_from(GAME_FUNCTIONS.iter().copied().chain(["require"]))?;
         let (game, math, print, require): (Table, Table, Function, Function) =

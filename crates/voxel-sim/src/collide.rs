@@ -18,6 +18,22 @@ pub trait VoxelWorld {
     fn liquid(&mut self, _v: IVec3) -> bool {
         false
     }
+
+    /// True if any voxel of the box `lo..hi` (`hi` not included) is solid.
+    /// The same answer as asking [`Self::solid`] for each voxel; worlds
+    /// that can test many voxels at once (a brick of solid bits) do.
+    fn any_solid(&mut self, lo: IVec3, hi: IVec3) -> bool {
+        for y in lo.y..hi.y {
+            for z in lo.z..hi.z {
+                for x in lo.x..hi.x {
+                    if self.solid(IVec3::new(x, y, z)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Gap kept between a box and the surface it rests against, metres. Keeps
@@ -74,39 +90,16 @@ impl Aabb {
 /// True if any voxel inside the box is solid.
 pub fn overlaps_solid(w: &mut dyn VoxelWorld, b: &Aabb) -> bool {
     let (lo, hi) = b.voxels(w.voxel_size());
-    for y in lo.y..hi.y {
-        for z in lo.z..hi.z {
-            for x in lo.x..hi.x {
-                if w.solid(IVec3::new(x, y, z)) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    w.any_solid(lo, hi)
 }
 
 /// True if the one-voxel-thick layer `layer` across `axis` holds a solid
 /// voxel within the box's cross-section.
 fn layer_solid(w: &mut dyn VoxelWorld, b: &Aabb, axis: usize, layer: i32) -> bool {
-    let (lo, hi) = b.voxels(w.voxel_size());
-    let (a1, a2) = match axis {
-        0 => (1, 2),
-        1 => (0, 2),
-        _ => (0, 1),
-    };
-    for i in lo[a1]..hi[a1] {
-        for j in lo[a2]..hi[a2] {
-            let mut v = IVec3::ZERO;
-            v[axis] = layer;
-            v[a1] = i;
-            v[a2] = j;
-            if w.solid(v) {
-                return true;
-            }
-        }
-    }
-    false
+    let (mut lo, mut hi) = b.voxels(w.voxel_size());
+    lo[axis] = layer;
+    hi[axis] = layer + 1;
+    w.any_solid(lo, hi)
 }
 
 /// Move the box by `d` along one axis, stopping at the first solid layer.
