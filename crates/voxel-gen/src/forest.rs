@@ -36,8 +36,8 @@ const BIN: i32 = 32;
 const BINS: i32 = CHUNK_VOXELS / BIN;
 
 impl ForestCtx {
-    /// Features that may overlap a box (deduplicated).
-    fn near(&self, level: LevelIndex, b: VoxelBox) -> Vec<Feature> {
+    /// Features that may overlap a box (deduplicated, in feature order).
+    fn near(&self, level: LevelIndex, b: VoxelBox) -> impl Iterator<Item = &Feature> {
         let vs = voxel_size(level) as f32;
         let (lo, hi) = box_metres(level, b);
         let bx0 = ((b.min.x - self.origin.x) / BIN).clamp(0, BINS - 1);
@@ -50,12 +50,14 @@ impl ForestCtx {
                 idx.extend_from_slice(&self.bins[(bz * BINS + bx) as usize]);
             }
         }
-        idx.sort_unstable();
-        idx.dedup();
+        // Each bin's list is already ascending; only merging bins needs it.
+        if bx0 != bx1 || bz0 != bz1 {
+            idx.sort_unstable();
+            idx.dedup();
+        }
         idx.into_iter()
-            .map(|i| self.features[i as usize])
-            .filter(|f| f.overlaps(lo, hi, vs))
-            .collect()
+            .map(|i| &self.features[i as usize])
+            .filter(move |f| f.overlaps(lo, hi, vs))
     }
 }
 
@@ -213,7 +215,7 @@ impl Field for Forest {
         match ctx {
             Some(c) => {
                 let _ = (lo, hi, vs);
-                if !c.near(level, b).is_empty() {
+                if c.near(level, b).next().is_some() {
                     Region::Mixed
                 } else {
                     Region::Empty
@@ -238,8 +240,7 @@ impl Field for Forest {
 
     fn fill(&self, ctx: &ForestCtx, level: LevelIndex, min: IVec3, out: &mut [u16; 512]) {
         self.terrain.fill_terrain(&ctx.terrain, level, min, out);
-        let near = ctx.near(level, VoxelBox { min, size: 8 });
-        stamp(&near, level, min, out);
+        stamp(ctx.near(level, VoxelBox { min, size: 8 }), level, min, out);
     }
 
     fn ground_height(&self, x: f64, z: f64) -> f64 {

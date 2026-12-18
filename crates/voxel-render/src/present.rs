@@ -29,6 +29,8 @@ pub struct PresentPass {
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    /// Packed history source: loaded, so no sampler binding.
+    packed: bool,
     font: wgpu::Buffer,
     hud: wgpu::Buffer,
     binds: Vec<wgpu::BindGroup>,
@@ -38,7 +40,8 @@ pub struct PresentPass {
 impl PresentPass {
     pub fn new(ctx: &GpuContext, target_format: wgpu::TextureFormat) -> Self {
         let device = &ctx.device;
-        let module = shaders::module(device, "present", shaders::PRESENT);
+        let packed = shaders::packed_history();
+        let module = shaders::module(device, "present", &shaders::present());
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("present"),
             layout: None,
@@ -89,6 +92,7 @@ impl PresentPass {
             layout,
             uniform,
             sampler,
+            packed,
             font,
             hud,
             binds: Vec::new(),
@@ -103,31 +107,34 @@ impl PresentPass {
     }
 
     fn make_bind(&self, ctx: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: self.font.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: self.hud.as_entire_binding(),
+            },
+        ];
+        if !self.packed {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            });
+        }
         ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("present"),
             layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: self.font.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: self.hud.as_entire_binding(),
-                },
-            ],
+            entries: &entries,
         })
     }
 

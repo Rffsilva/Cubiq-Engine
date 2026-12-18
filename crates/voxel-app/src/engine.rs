@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
+use voxel_core::coords::{chunk_size, voxel_size};
 use voxel_core::{Settings, WorldPos};
 use voxel_gen::{ChunkSource, Edit, EditList, Scene, make_source};
 use voxel_render::renderer::camera_basis;
 use voxel_render::{FrameInput, GpuContext, Renderer, Toggles};
-use voxel_stream::gpu_layout::level_gpu;
+use voxel_stream::gpu_layout::{LevelGpu, box_relative_top, level_gpu};
 use voxel_stream::{ClipLayout, GpuSink, Streamer, StreamerConfig};
 
 use crate::camera::FlyCamera;
@@ -51,7 +52,7 @@ pub struct Engine {
     pending_edit: Option<EditMode>,
     last_pos: WorldPos,
     pub velocity: Vec3,
-    reset_history: bool,
+    pub reset_history: bool,
     pub edits_applied: usize,
 }
 
@@ -162,10 +163,8 @@ impl Engine {
     /// Switch scene: new streamer, fresh pools, camera at the spawn point.
     pub fn set_scene(&mut self, scene: Scene) {
         self.edits.clear();
-        {
-            let mut sink = self.renderer.world.sink(&self.renderer.ctx.queue);
-            self.streamer.reset(&mut sink);
-        }
+        // The old streamer is dropped (not reset): every clip entry is
+        // cleared below in one go, so evicting chunk by chunk is wasted work.
         self.streamer = make_streamer(&self.settings, &self.renderer, scene, &self.edits, self.workers);
         self.renderer.world.clear_clip();
         self.scene = scene;
@@ -246,8 +245,26 @@ impl Engine {
     pub fn frame_input(&mut self, time: f32, hud: bool) -> FrameInput {
         let cam_m = self.camera.pos.to_metres();
         let table = self.streamer.layout().table;
-        let levels = self.streamer.boxes().iter().map(|b| level_gpu(b, cam_m, table)).collect();
+        let tops = self.streamer.level_tops();
+        let levels = self
+            .streamer
+            .boxes()
+            .iter()
+            .zip(tops)
+            .map(|(b, top)| LevelGpu {
+                top: box_relative_top(b, top),
+                ..level_gpu(b, cam_m, table)
+            })
+            .collect();
         let reset = std::mem::take(&mut self.reset_history);
+        // Drained every frame we render; frames without a drawable leave the
+        // list in the streamer, so nothing is lost.
+        let changed = self.streamer.take_changed();
+        let changed = if reset {
+            None
+        } else {
+            changed.and_then(|c| changed_boxes(&c, cam_m))
+        };
         FrameInput {
             camera: self.camera.pos,
             yaw: self.camera.yaw,
@@ -263,7 +280,17 @@ impl Engine {
             toggles: self.toggles,
             levels,
             reset_history: reset,
+            changed,
         }
+    }
+
+    /// Upload pending world writes without rendering (no drawable this
+    /// frame), so they do not accumulate.
+    pub fn flush_world(&mut self) {
+        self.renderer.world.flush(&self.renderer.ctx.queue);
+        self.renderer.world.begin_frame();
+        self.renderer.ctx.queue.submit([]);
+        let _ = self.renderer.ctx.device.poll(wgpu::PollType::Poll);
     }
 
     /// Headless: stream (and render nothing) until every wanted chunk is
@@ -300,5 +327,132 @@ impl Engine {
         l.ambient_ground = p.ambient_ground;
         l.fog_distance = p.fog_m;
         l.glow = p.glow;
+    }
+}
+
+/// Most boxes handed to the renderer.
+const MAX_CHANGED_BOXES: usize = 64;
+
+/// Chunk-grid box (inclusive min, exclusive max) on one level.
+type CBox = (u32, IVec3, IVec3);
+
+/// Merge chunks into boxes: runs along x, then y, then z.
+fn coalesce(list: &[(u32, IVec3)]) -> Vec<CBox> {
+    let mut v: Vec<(u32, [i32; 3])> = list.iter().map(|&(l, c)| (l, [c.z, c.y, c.x])).collect();
+    v.sort_unstable();
+    v.dedup();
+    // x runs
+    let mut boxes: Vec<CBox> = Vec::new();
+    for (l, [z, y, x]) in v {
+        if let Some(b) = boxes.last_mut()
+            && b.0 == l
+            && b.1.z == z
+            && b.1.y == y
+            && b.2.x == x
+        {
+            b.2.x += 1;
+        } else {
+            boxes.push((l, IVec3::new(x, y, z), IVec3::new(x + 1, y + 1, z + 1)));
+        }
+    }
+    // Merge along y (same level, z, x range, adjacent y), then along z.
+    for axis in [1usize, 2] {
+        boxes.sort_unstable_by_key(|b| {
+            let (c, e) = (b.1.to_array(), b.2.to_array());
+            let (a0, a1) = if axis == 1 { (0, 2) } else { (0, 1) };
+            (b.0, [c[a0], e[a0], c[a1], e[a1]], c[axis])
+        });
+        let mut out: Vec<CBox> = Vec::new();
+        for b in boxes {
+            if let Some(m) = out.last_mut() {
+                let same = m.0 == b.0 && (0..3).all(|a| a == axis || (m.1[a] == b.1[a] && m.2[a] == b.2[a]));
+                if same && m.2[axis] == b.1[axis] {
+                    m.2[axis] = b.2[axis];
+                    continue;
+                }
+            }
+            out.push(b);
+        }
+        boxes = out;
+    }
+    boxes
+}
+
+/// Convert changed (level, chunk) pairs to camera-relative world boxes in
+/// metres, padded by one voxel of their level. None: too many to be useful.
+pub fn changed_boxes(list: &[(u32, IVec3)], cam: DVec3) -> Option<Vec<[Vec3; 2]>> {
+    if list.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut boxes = coalesce(list);
+    let volume = |b: &CBox| {
+        let d = b.2 - b.1;
+        d.x as i64 * d.y as i64 * d.z as i64
+    };
+    if boxes.len() > MAX_CHANGED_BOXES {
+        // One bounding box per level, if that does not blow the volume up.
+        let before: i64 = boxes.iter().map(volume).sum();
+        let mut per: Vec<CBox> = Vec::new();
+        for b in &boxes {
+            match per.iter_mut().find(|p| p.0 == b.0) {
+                Some(p) => {
+                    p.1 = p.1.min(b.1);
+                    p.2 = p.2.max(b.2);
+                }
+                None => per.push(*b),
+            }
+        }
+        let after: i64 = per.iter().map(volume).sum();
+        if per.len() > MAX_CHANGED_BOXES || after > before * 4 {
+            return None;
+        }
+        boxes = per;
+    }
+    Some(
+        boxes
+            .iter()
+            .map(|&(l, lo, hi)| {
+                let (size, pad) = (chunk_size(l as i8), voxel_size(l as i8));
+                let min = lo.as_dvec3() * size - DVec3::splat(pad) - cam;
+                let max = hi.as_dvec3() * size + DVec3::splat(pad) - cam;
+                [min.as_vec3(), max.as_vec3()]
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxes_cover_chunks_and_merge() {
+        let cam = DVec3::new(100.0, 5.0, -20.0);
+        let mut list = Vec::new();
+        for y in 0..4 {
+            for z in 0..4 {
+                list.push((0u32, IVec3::new(3, y, z)));
+            }
+        }
+        let b = changed_boxes(&list, cam).unwrap();
+        assert_eq!(b.len(), 1);
+        let s = chunk_size(0);
+        let p = voxel_size(0);
+        let want_min = Vec3::new((3.0 * s - p - cam.x) as f32, (-p - cam.y) as f32, (-p - cam.z) as f32);
+        assert!((b[0][0] - want_min).abs().max_element() < 1e-4);
+        assert!(changed_boxes(&[], cam).unwrap().is_empty());
+        // Scattered chunks beyond the cap: bounding box blows up, so None.
+        let sparse: Vec<_> = (0..200).map(|i| (0u32, IVec3::new(i * 5, 0, (i * 7) % 50))).collect();
+        assert!(changed_boxes(&sparse, cam).is_none());
+        // Every input chunk stays covered after merging.
+        let some: Vec<_> = (0..30).map(|i| (1u32, IVec3::new(i * 2, i % 3, 0))).collect();
+        let b = changed_boxes(&some, cam).unwrap();
+        for &(l, c) in &some {
+            let (lo, hi) = (
+                c.as_dvec3() * chunk_size(l as i8) - cam,
+                (c + IVec3::ONE).as_dvec3() * chunk_size(l as i8) - cam,
+            );
+            assert!(b.iter().any(|x| x[0].as_dvec3().cmple(lo).all() && x[1].as_dvec3().cmpge(hi).all()));
+        }
     }
 }

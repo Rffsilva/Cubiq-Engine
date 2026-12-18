@@ -42,6 +42,34 @@ fn sky(d: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
+// A shadow sample's lit value: x holds lit + 2 * age (shadow.wgsl).
+fn shadow_lit(x: f32) -> f32 {
+    return x - 2.0 * floor(x * 0.5);
+}
+
+// Half-resolution shadow, upsampled: average the 2x2 nearest shadow
+// samples that were traced from a surface at about this distance.
+fn shadow_at(c: vec2<i32>, t: f32) -> f32 {
+    let half = vec2<i32>((vec2<u32>(frame.width, frame.height) + vec2<u32>(1u)) / 2u);
+    let base = (c + vec2<i32>(1)) / 2 - vec2<i32>(1);
+    let h0 = clamp(c / 2, vec2<i32>(0), half - 1);
+    var sum = 0.0;
+    var wsum = 0.0;
+    for (var j = 0; j < 2; j++) {
+        for (var i = 0; i < 2; i++) {
+            let q = clamp(base + vec2<i32>(i, j), vec2<i32>(0), half - 1);
+            let s = textureLoad(shadow_in, q, 0).xy;
+            let w = select(0.0, 1.0, abs(s.y - t) <= 0.03 * t + 0.1);
+            sum += shadow_lit(s.x) * w;
+            wsum += w;
+        }
+    }
+    if (wsum > 0.0) {
+        return sum / wsum;
+    }
+    return shadow_lit(textureLoad(shadow_in, h0, 0).x);
+}
+
 fn heat(x: f32) -> vec3<f32> {
     let v = clamp(x, 0.0, 1.0);
     return clamp(vec3<f32>(v * 3.0, v * 3.0 - 1.0, v * 3.0 - 2.0), vec3<f32>(0.0), vec3<f32>(1.0)) + vec3<f32>(0.0, 0.0, 0.25 * (1.0 - v));
@@ -73,7 +101,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let steps_obj = textureLoad(steps_in, c, 0).x;
     let steps = steps_obj & 0xffffu;
     let obj = steps_obj >> 16u;
-    let lit = textureLoad(shadow_in, c, 0).x;
+    let lit = shadow_at(c, t);
     let face = id_face(id);
     let hit = face < 6u;
     var n = face_normal(face);
@@ -153,5 +181,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    textureStore(colour_out, c, vec4<f32>(col, 1.0));
+    // Alpha: hit distance for the temporal pass (OPT_TEMPORAL_PACKED_DEPTH;
+    // sky and anything past half float range saturate to 65504).
+    textureStore(colour_out, c, vec4<f32>(col, min(t, 65504.0)));
 }

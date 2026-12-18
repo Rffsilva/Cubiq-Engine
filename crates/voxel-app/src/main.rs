@@ -16,6 +16,7 @@ mod app;
 mod bench;
 mod camera;
 mod check_cli;
+mod cpuframes;
 mod dist;
 mod editor;
 mod engine;
@@ -68,7 +69,26 @@ pub struct Common {
     /// Run in a window instead of borderless fullscreen.
     #[arg(long, global = true)]
     pub windowed: bool,
-    /// Disable vsync (interactive viewer only; benchmarks keep the preset).
+    /// Dynamic internal resolution: hold 60 fps by scaling the traced
+    /// resolution (0.6x to 1.0x of the preset; 1.25x on m4) in steps of 8 px.
+    /// On by default in the viewer; off in bench, profile and selftest unless
+    /// given (a bench then reports the scale distribution).
+    #[arg(long, global = true)]
+    pub dynres: bool,
+    /// Turn dynamic resolution off (fixed preset resolution).
+    #[arg(long, global = true, conflicts_with = "dynres")]
+    pub no_dynres: bool,
+    /// GPU time the controller holds, ms (default 14.0 = 16.7 minus margin;
+    /// e.g. 7.0 to hold 120 fps).
+    #[arg(long, global = true)]
+    pub dynres_target: Option<f32>,
+    /// Smallest and largest scale relative to the preset's internal size.
+    #[arg(long, global = true)]
+    pub dynres_min: Option<f32>,
+    #[arg(long, global = true)]
+    pub dynres_max: Option<f32>,
+    /// Disable vsync. In a benchmark this gives real GPU times (no clock-down
+    /// while waiting for the display); the results file records it.
     #[arg(long, global = true)]
     pub no_vsync: bool,
 }
@@ -107,6 +127,10 @@ enum Command {
         /// Camera position x,y,z in metres (default: the scene's spawn).
         #[arg(long, value_delimiter = ',')]
         at: Option<Vec<f64>>,
+        /// Fixed upscale: render width/x by height/x internally and let the
+        /// temporal upscaler fill the output (0 = the preset's dynamic start).
+        #[arg(long, default_value_t = 0.0)]
+        upscale: f32,
     },
     /// Model Context Protocol server on stdin/stdout, so Claude and other
     /// agents can build and inspect game projects. Logs go to stderr.
@@ -152,6 +176,59 @@ enum Command {
     /// Check this machine (GPU, projects folder, scripting) and print the
     /// MCP settings.
     Doctor(dist::DoctorArgs),
+    /// CPU reference walk: where primary-ray steps go, by level and skip size.
+    Stepstats {
+        /// Camera height above the spawn point, metres.
+        #[arg(long, default_value_t = 0.0)]
+        rise: f64,
+        #[arg(long, default_value_t = 320)]
+        width: u32,
+        #[arg(long, default_value_t = 200)]
+        height: u32,
+        #[arg(long, default_value_t = 20.0)]
+        yaw: f32,
+        #[arg(long, default_value_t = -8.0)]
+        pitch: f32,
+    },
+    /// Main-thread CPU time per frame while walking, teleporting, editing
+    /// and switching scenes (no window, no render).
+    Cpuframes(CpuFramesArgs),
+    /// Headless per-pass GPU profile with features toggled off one by one.
+    /// No window; takes about a minute per scene.
+    Profile {
+        /// Scenes, comma separated (default: all four).
+        #[arg(long, value_delimiter = ',')]
+        scenes: Option<Vec<Scene>>,
+        /// Internal render size (the M1 target is 1280x800).
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 800)]
+        height: u32,
+        /// Frames per view and variant.
+        #[arg(long, default_value_t = 24)]
+        frames: u32,
+        /// Camera directions per scene, spread around the spawn.
+        #[arg(long, default_value_t = 4)]
+        views: u32,
+        /// Output size = internal size x this (the temporal upscaler runs
+        /// at output size; 2 matches an M1 Air's 2560x1600 panel).
+        #[arg(long, default_value_t = 2.0)]
+        upscale: f32,
+        /// Camera speed in m/s along the view (with a slow yaw), so reuse
+        /// of the previous frame is measured with real motion. 0 = static.
+        #[arg(long = "move", default_value_t = 6.0)]
+        move_speed: f32,
+    },
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct CpuFramesArgs {
+    /// Seconds per scenario.
+    #[arg(long, default_value_t = 12.0)]
+    pub seconds: f64,
+    /// Run one scenario only: walk6, walk20, walk60, teleport, edit, scene.
+    #[arg(long)]
+    pub only: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -221,6 +298,7 @@ fn main() {
         Command::Doctor(a) => dist::doctor(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
+        Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
         Command::Screenshot {
             path,
@@ -231,13 +309,33 @@ fn main() {
             yaw,
             pitch,
             at,
-        } => headless::screenshot(&cli.common, &path, (width, height), view, frames, (yaw, pitch), at),
+            upscale,
+        } => headless::screenshot(&cli.common, &path, (width, height, upscale), view, frames, (yaw, pitch), at),
         Command::Mcp {
             projects_root,
             author,
             open,
             no_render,
         } => mcp(&cli.common, projects_root, author, open, no_render),
+        Command::Stepstats {
+            rise,
+            width,
+            height,
+            yaw,
+            pitch,
+        } => headless::stepstats(&cli.common, (width, height), (yaw, pitch), rise),
+        Command::Profile {
+            scenes,
+            width,
+            height,
+            frames,
+            views,
+            upscale,
+            move_speed,
+        } => {
+            let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
+            headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale, move_speed)
+        }
     };
     std::process::exit(code);
 }
@@ -287,8 +385,35 @@ fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Op
 }
 
 impl Common {
+    /// Settings for tools that must stay comparable: dynamic resolution is
+    /// only on when asked for with `--dynres`.
     pub fn settings(&self) -> Settings {
-        Settings::preset(self.preset)
+        let mut s = Settings::preset(self.preset);
+        s.dynamic_res = self.dynres && !self.no_dynres;
+        self.apply_dynres_tuning(&mut s);
+        s
+    }
+
+    fn apply_dynres_tuning(&self, s: &mut Settings) {
+        if let Some(t) = self.dynres_target {
+            s.dynamic_target_ms = t.clamp(2.0, 250.0);
+        }
+        if let Some(v) = self.dynres_min {
+            s.dynamic_floor = v.clamp(0.1, 1.0);
+        }
+        if let Some(v) = self.dynres_max {
+            s.dynamic_ceil = v.clamp(1.0, 2.0);
+        }
+    }
+
+    /// Settings for the viewer: dynamic resolution on unless `--no-dynres`
+    /// (a bench run follows `settings()` instead).
+    pub fn viewer_settings(&self, bench: bool) -> Settings {
+        let mut s = self.settings();
+        if !bench {
+            s.dynamic_res = !self.no_dynres;
+        }
+        s
     }
 
     pub fn workers(&self, settings: &Settings) -> usize {

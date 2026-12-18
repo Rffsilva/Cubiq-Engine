@@ -132,7 +132,6 @@ fn nav(s: &Session, from: [f64; 2], to: [f64; 2]) -> (voxel_sim::NavPath, f64, f
     let again = voxel_sim::nav::find_path(&mut w, &p, a, b).unwrap();
     let warm = t.elapsed().as_secs_f64();
     assert_eq!(hash_json(&path), hash_json(&again));
-    eprintln!("NAVDBG complete {} length {:.2} points {}", path.complete, path.length, path.points.len());
     (path, cold, warm)
 }
 

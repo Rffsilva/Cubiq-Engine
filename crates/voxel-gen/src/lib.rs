@@ -61,6 +61,11 @@ pub trait ChunkSource: Send + Sync {
     fn spawn_point(&self) -> DVec3;
     /// Approximate ground height at (x, z) in metres (camera placement).
     fn ground_height(&self, x: f64, z: f64) -> f64;
+    /// Radius around the spawn that scripted camera paths should stay
+    /// within (finite scenes); None = unbounded.
+    fn play_radius(&self) -> Option<f64> {
+        None
+    }
     fn name(&self) -> &'static str;
     /// Materials of the 8^3 voxels at `min` (level voxel coordinates, a
     /// multiple of 8), edits included. For queries; not on the streaming path.
@@ -93,6 +98,10 @@ pub trait Field: Send + Sync {
     /// Approximate ground height at (x, z), metres.
     fn ground_height(&self, _x: f64, _z: f64) -> f64 {
         self.spawn_point().y - 1.8
+    }
+    /// See [`ChunkSource::play_radius`].
+    fn play_radius(&self) -> Option<f64> {
+        None
     }
 }
 
@@ -235,6 +244,10 @@ where
 
     fn ground_height(&self, x: f64, z: f64) -> f64 {
         self.field.ground_height(x, z)
+    }
+
+    fn play_radius(&self) -> Option<f64> {
+        self.field.play_radius()
     }
 
     fn name(&self) -> &'static str {

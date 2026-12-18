@@ -27,6 +27,14 @@ pub struct Toggles {
     pub crossfade: bool,
     pub cone_lod: bool,
     pub jitter: bool,
+    /// Off by default: on the M5 it saved nothing in normal scenes and cost
+    /// ~1 ms in lattice. Start primary rays from last frame's depth where that is provably
+    /// safe (FLAG_REUSE).
+    pub reuse: bool,
+    /// Sun shadows: tiles of shadow rays trace on alternate frames and
+    /// reproject last frame's result otherwise (FLAG_SHADOW_REUSE). Only
+    /// while the sun is still and the world change list is known.
+    pub shadow_reuse: bool,
 }
 
 impl Default for Toggles {
@@ -39,6 +47,8 @@ impl Default for Toggles {
             crossfade: true,
             cone_lod: true,
             jitter: true,
+            reuse: false,
+            shadow_reuse: false,
         }
     }
 }
@@ -53,6 +63,8 @@ impl Toggles {
             (self.shadows, FLAG_SHADOWS),
             (self.temporal, FLAG_TEMPORAL),
             (self.ao, FLAG_AO),
+            (self.reuse, FLAG_REUSE),
+            (self.shadow_reuse, FLAG_SHADOW_REUSE),
         ] {
             if on {
                 f |= bit;
@@ -82,6 +94,11 @@ pub struct FrameInput {
     pub levels: Vec<LevelGpu>,
     /// Drop temporal history (teleports, scene changes).
     pub reset_history: bool,
+    /// World-space boxes whose contents changed since the last frame
+    /// (streaming uploads and evictions, edits), as (min, max) in metres
+    /// relative to the camera. Rays through them may not reuse last
+    /// frame's depth. None = too many to list: no reuse this frame.
+    pub changed: Option<Vec<[Vec3; 2]>>,
 }
 
 /// Result of a centre-pixel pick (world editing).
@@ -101,6 +118,13 @@ struct PrevCam {
     up: Vec3,
     size: (u32, u32),
     output: (u32, u32),
+    sun: Vec3,
+    /// Whether the frame traced shadows: with them off its shadow image
+    /// holds `lit = 1` everywhere, which shadow reuse must not take.
+    shadows: bool,
+    /// Level 0's box (min chunk, size in chunks): depth reuse compares
+    /// level 0 between frames and needs it unchanged.
+    box0: Option<([i32; 3], i32)>,
 }
 
 const PICK_IDLE: u8 = 0;
@@ -121,13 +145,26 @@ pub struct Renderer {
     /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
     /// sun's direction comes with each [`FrameInput`].
     pub light: crate::frame::LightUniform,
-    /// Current dynamic resolution scale (of output, per axis) and bounds.
+    /// Internal size as a share of the output, per axis (start value, then
+    /// whatever the dynamic resolution controller last chose).
     pub scale: f32,
-    pub scale_bounds: (f32, f32),
+    /// Dynamic resolution controller (`settings.dynamic_res`). Textures are
+    /// allocated at its largest size; smaller frames render into the
+    /// top-left sub-rect and the upscaler reads them by UV.
+    pub dynres: Option<voxel_core::DynRes>,
     /// Fixed scale (bench A/B runs, tests): disables the controller.
     pub fixed_scale: Option<f32>,
+    in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     pub render_size: (u32, u32),
     pub last_parity: usize,
+    /// Which reach image the last frame wrote (the next one reads it). Kept
+    /// apart from the frame parity, which tests rewind.
+    reach_slot: usize,
+    /// Whether the last frame's primary rays could reuse depth (stats).
+    pub reuse_active: bool,
+    /// Primary was compiled with the reach reduction (OPT_REUSE_TILES):
+    /// without it depth reuse stays off whatever the toggle says.
+    reuse_tiles: bool,
     prev: Option<PrevCam>,
     pick_buf: wgpu::Buffer,
     pick_state: Arc<AtomicU8>,
@@ -157,20 +194,26 @@ pub fn pixel_dir(basis: (Vec3, Vec3, Vec3), px: (f32, f32), size: (u32, u32)) ->
     (basis.0 + basis.1 * ndc.0 + basis.2 * ndc.1).normalize()
 }
 
-/// Per-pixel cross-fade threshold, as `pixel_noise` in world.wgsl.
+/// Frames the CPU may queue ahead of the GPU.
+const MAX_FRAMES_IN_FLIGHT: usize = 2;
+
+/// Cross-fade threshold (one per 8x8 pixel tile), as `pixel_noise` in
+/// world.wgsl.
 pub fn pixel_noise(x: u32, y: u32, frame: u32) -> f32 {
-    (voxel_core::hash::hash2(x as i32, y as i32, frame) >> 8) as f32 / 16_777_216.0
+    (voxel_core::hash::hash2((x >> 3) as i32, (y >> 3) as i32, frame) >> 8) as f32 / 16_777_216.0
 }
 
-fn bounds_for(settings: &Settings, output: (u32, u32)) -> (f32, f32, f32) {
-    let internal = settings.internal_size(output);
-    if internal == output {
-        return (1.0, 1.0, 1.0);
+/// The dynamic resolution controller and the allocation size for `output`.
+fn dynres_for(settings: &Settings, output: (u32, u32)) -> (Option<voxel_core::DynRes>, (u32, u32), f32) {
+    let base = settings.internal_size(output);
+    let start = base.1 as f32 / output.1.max(1) as f32;
+    if settings.dynamic_res {
+        let ctl = voxel_core::DynRes::new(settings.dynres_config(), base, output);
+        let alloc = ctl.max_size();
+        (Some(ctl), alloc, start)
+    } else {
+        (None, base, start)
     }
-    let start = internal.1 as f32 / output.1 as f32;
-    let lo = settings.dynamic_scale_min.min(start);
-    let hi = settings.dynamic_scale_max.max(start).min(1.0);
-    (lo, hi, start)
 }
 
 fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
@@ -184,8 +227,7 @@ impl Renderer {
     /// `pool_scale` shrinks the world pools (software GPUs, CI).
     pub fn new(ctx: GpuContext, settings: Settings, pool_scale: f64, output_format: wgpu::TextureFormat, output: (u32, u32)) -> Self {
         let world = WorldGpu::new(&ctx, &settings, pool_scale);
-        let (lo, hi, start) = bounds_for(&settings, output);
-        let alloc = scaled(output, hi);
+        let (dynres, alloc, start) = dynres_for(&settings, output);
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
         let passes = WorldPasses::new(&ctx, &world, &objects, alloc, output);
@@ -210,10 +252,14 @@ impl Renderer {
             frame_index: 0,
             light: Default::default(),
             scale: start,
-            scale_bounds: (lo, hi),
+            dynres,
             fixed_scale: None,
+            in_flight: std::collections::VecDeque::new(),
             render_size: scaled(output, start),
             last_parity: 0,
+            reach_slot: 0,
+            reuse_active: false,
+            reuse_tiles: crate::shaders::world_const_bool("OPT_REUSE_TILES"),
             prev: None,
             pick_buf,
             pick_state: Arc::new(AtomicU8::new(PICK_IDLE)),
@@ -234,28 +280,33 @@ impl Renderer {
         if self.passes.images.output == output {
             return;
         }
-        let (lo, hi, start) = bounds_for(&self.settings, output);
-        self.scale_bounds = (lo, hi);
+        let (dynres, alloc, start) = dynres_for(&self.settings, output);
+        self.dynres = dynres;
         self.scale = start;
-        self.passes.resize(&self.ctx, scaled(output, hi), output);
+        self.passes.resize(&self.ctx, alloc, output);
         let h = &self.passes.images.history;
         self.present.set_sources(&self.ctx, &[&h[0].view, &h[1].view]);
         self.prev = None;
     }
 
-    /// Dynamic resolution controller: call with each frame's measured GPU
-    /// time. Steps down fast when over budget, up slowly when under.
+    /// Dynamic resolution: call with each finished frame's total GPU time
+    /// (the timestamps arrive a few frames late; the controller accounts for
+    /// that). No effect when off or while `fixed_scale` is set.
     pub fn update_scale(&mut self, gpu_ms: f64) {
         if self.fixed_scale.is_some() {
             return;
         }
-        let s = &self.settings;
-        let (lo, hi) = self.scale_bounds;
-        if gpu_ms > s.dynamic_lower_above_ms as f64 {
-            self.scale = (self.scale * 0.94).max(lo);
-        } else if gpu_ms < s.dynamic_raise_below_ms as f64 {
-            self.scale = (self.scale * 1.01).min(hi);
+        if let Some(ctl) = &mut self.dynres
+            && ctl.update(gpu_ms)
+        {
+            self.scale = ctl.size().1 as f32 / self.passes.images.output.1.max(1) as f32;
         }
+    }
+
+    /// Controller scale relative to the preset's internal size (1.0 = the
+    /// preset), `None` when dynamic resolution is off.
+    pub fn dynres_scale(&self) -> Option<f32> {
+        self.dynres.as_ref().map(|c| c.scale())
     }
 
     /// Ask for the centre pixel's surface next frame (world editing).
@@ -299,14 +350,21 @@ impl Renderer {
         self.ensure_output(output);
         self.world.flush(&self.ctx.queue);
         self.objects.prepare(&self.ctx.queue, input.camera.to_metres());
-        let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
         let alloc = self.passes.images.alloc;
-        let size = {
-            let s = scaled(output, scale);
-            (s.0.min(alloc.0), s.1.min(alloc.1))
+        let size = match (&self.dynres, self.fixed_scale) {
+            // Controller sizes are already multiples of 8 and inside alloc.
+            (Some(ctl), None) => ctl.size(),
+            _ => {
+                let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
+                let s = scaled(output, scale);
+                (s.0.min(alloc.0), s.1.min(alloc.1))
+            }
         };
         self.render_size = size;
         let parity = (self.frame_index % 2) as usize;
+        // Shadow reuse reads the other shadow image, which must hold the
+        // last frame's (tests rewind frame_index).
+        let shadow_prev_ok = self.last_parity != parity;
         self.last_parity = parity;
         let (forward, right, up) = scaled_basis(input.yaw, input.pitch, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
@@ -319,6 +377,22 @@ impl Renderer {
         for (dst, l) in levels.iter_mut().zip(&input.levels) {
             *dst = *l;
         }
+        // Depth reuse needs last frame's reach image to belong to the frame
+        // `prev` describes (true whenever `prev` is set: every frame writes
+        // one), an unchanged level 0 box and a change list.
+        let box0 = input.levels.first().map(|l| (l.box_min, l.box_chunks));
+        let reuse = input.toggles.reuse
+            && self.reuse_tiles
+            && history_valid
+            && input.changed.is_some()
+            && box0.is_some()
+            && prev.is_some_and(|p| p.box0 == box0);
+        self.reuse_active = reuse;
+        if reuse {
+            let mask = crate::reuse_mask::build_tile_mask(input.changed.as_deref(), forward, right, up, size.0, size.1);
+            self.passes.write_change_mask(&self.ctx.queue, size, &mask);
+        }
+        let reach_write = 1 - self.reach_slot;
         let jitter = if input.toggles.jitter {
             halton_jitter(self.frame_index)
         } else {
@@ -338,7 +412,18 @@ impl Renderer {
             cone0: 0.0,
             table: self.world.table as i32,
             max_steps: input.max_steps,
-            flags: input.toggles.flags(),
+            flags: {
+                let mut f = input.toggles.flags();
+                if !reuse {
+                    f &= !FLAG_REUSE;
+                }
+                // Last frame's shadows are only reusable from the same sun.
+                // Edits and streaming lag at most SHADOW_REUSE_MAX_AGE frames.
+                if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun && p.shadows)) {
+                    f &= !FLAG_SHADOW_REUSE;
+                }
+                f
+            },
             debug_view: input.debug_view,
             prev_forward: prev.map(|p| p.forward).unwrap_or(forward).into(),
             out_width: output.0,
@@ -382,7 +467,7 @@ impl Renderer {
             p.beam(&mut enc, size, self.timers.compute_writes(t));
         }
         let t = self.timers.pass("primary");
-        p.primary(&mut enc, parity, size, self.timers.compute_writes(t));
+        p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
         let t = self.timers.pass("shadow");
         p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
         let t = self.timers.pass("shade");
@@ -425,8 +510,19 @@ impl Renderer {
             self.pick_ray = (input.camera, pixel_dir((f, r, u), px, size));
         }
         self.timers.resolve(&mut enc);
-        self.ctx.queue.submit([enc.finish()]);
+        let index = self.ctx.queue.submit([enc.finish()]);
         self.timers.after_submit();
+        // At most MAX_FRAMES_IN_FLIGHT frames queued on the GPU: without
+        // vsync, presenting does not block on Metal, and the CPU would run
+        // ahead by seconds (stalls, unbounded memory).
+        self.in_flight.extend(index);
+        while self.in_flight.len() > MAX_FRAMES_IN_FLIGHT {
+            let oldest = self.in_flight.pop_front();
+            let _ = self.ctx.device.poll(wgpu::PollType::Wait {
+                submission_index: oldest,
+                timeout: None,
+            });
+        }
         if picking {
             self.pick_requested = false;
             self.pick_state.store(PICK_MAPPING, Ordering::Release);
@@ -444,7 +540,11 @@ impl Renderer {
             up: cu,
             size,
             output,
+            sun: input.sun,
+            shadows: input.toggles.shadows,
+            box0,
         });
+        self.reach_slot = reach_write;
         self.frame_index = self.frame_index.wrapping_add(1);
     }
 
@@ -501,6 +601,17 @@ impl Renderer {
             .collect()
     }
 
+    /// Last frame's half-resolution shadow image: per texel (lit + 2 * age,
+    /// distance of the traced pixel), see shadow.wgsl.
+    pub fn read_shadow(&self) -> Vec<[f32; 2]> {
+        let half = (self.render_size.0.div_ceil(2), self.render_size.1.div_ceil(2));
+        let t = &self.passes.images.shadow[self.last_parity].texture;
+        let w = read_texels(&self.ctx, t, half, 8);
+        (0..w.len() / 2)
+            .map(|i| [f32::from_bits(w[2 * i]), f32::from_bits(w[2 * i + 1])])
+            .collect()
+    }
+
     /// Last frame's packed surface ids, render size.
     pub fn read_ids(&self) -> Vec<u32> {
         read_texture_words(&self.ctx, &self.passes.images.id.texture, self.render_size)
@@ -517,7 +628,13 @@ impl Renderer {
 
 /// Read the top-left `size` texels of a 4-byte-per-texel texture.
 pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u32> {
-    let row = size.0 * 4;
+    read_texels(ctx, texture, size, 4)
+}
+
+/// Read the top-left `size` texels of a texture of `texel_bytes` (a
+/// multiple of 4) per texel, as u32 words, row-major.
+fn read_texels(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32), texel_bytes: u32) -> Vec<u32> {
+    let row = size.0 * texel_bytes;
     let padded = row.div_ceil(256) * 256;
     let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("image readback"),
@@ -552,7 +669,7 @@ pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32,
     let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
     let data = buffer.get_mapped_range(..).expect("mapped").to_vec();
     buffer.unmap();
-    let mut out = Vec::with_capacity((size.0 * size.1) as usize);
+    let mut out = Vec::with_capacity((size.0 * size.1 * texel_bytes / 4) as usize);
     for y in 0..size.1 as usize {
         let start = y * padded as usize;
         out.extend(bytemuck::pod_collect_to_vec::<u8, u32>(&data[start..start + row as usize]));

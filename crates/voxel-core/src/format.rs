@@ -6,8 +6,15 @@
 //!
 //! References (`u32`):
 //! - `0`: empty child.
-//! - top bit set: uniformly solid child, material id in the low 16 bits.
-//! - anything else: pool index plus one.
+//! - top two bits `10`: uniformly solid child, material id in the low 16
+//!   bits.
+//! - top two bits `11`: empty child with a box hint (hints.rs): a box of
+//!   empty space around it that a ray may cross in one step.
+//! - anything else: pool index plus one in the low 23 bits, and in bits
+//!   23..30 an 8-bit summary of the child's 512-bit mask: bit
+//!   `hx + 2hy + 4hz` is set when the 4x4x4 block `(hx, hy, hz)` has any
+//!   set bit. The ray walk skips empty 4^3 blocks from the reference alone,
+//!   without reading the child's mask.
 //!
 //! Clip table entries add a "not loaded" state, since a missing chunk must
 //! fall through to the next coarser level:
@@ -16,6 +23,50 @@
 
 pub const REF_EMPTY: u32 = 0;
 pub const REF_SOLID_BIT: u32 = 0x8000_0000;
+/// Both top bits: an empty child carrying a box hint (hints.rs).
+pub const REF_HINT_BITS: u32 = 0xC000_0000;
+/// Pool index plus one, in a non-solid reference.
+pub const REF_INDEX_MASK: u32 = (1 << 23) - 1;
+pub const REF_SUMMARY_SHIFT: u32 = 23;
+/// Largest pool (bricks or sectors) a reference can address.
+pub const MAX_REF_POOL: u32 = REF_INDEX_MASK - 1;
+
+/// Reference to a stored child: `index_plus_one` with the child mask's
+/// block summary.
+pub fn child_ref(index_plus_one: u32, summary: u8) -> u32 {
+    debug_assert!(index_plus_one != 0 && index_plus_one <= REF_INDEX_MASK);
+    index_plus_one | (summary as u32) << REF_SUMMARY_SHIFT
+}
+
+/// Pool index of a stored (non-empty, non-solid) child.
+pub fn ref_index(r: u32) -> u32 {
+    (r & REF_INDEX_MASK) - 1
+}
+
+pub fn ref_summary(r: u32) -> u8 {
+    ((r >> REF_SUMMARY_SHIFT) & 0xff) as u8
+}
+
+/// Replace the index of a stored child, keeping its summary.
+pub fn with_ref_index(r: u32, index: u32) -> u32 {
+    debug_assert!(index < REF_INDEX_MASK);
+    (r & !REF_INDEX_MASK) | (index + 1)
+}
+
+/// 8-bit summary of a 512-bit mask (bit `x + 8y + 64z`): bit
+/// `hx + 2hy + 4hz` set when the 4x4x4 block `(hx, hy, hz)` is not empty.
+pub fn mask_summary(mask: &[u32]) -> u8 {
+    let mut s = 0u8;
+    for h in 0..8u32 {
+        let (hx, hy, hz) = (h & 1, h >> 1 & 1, h >> 2);
+        let m = 0x0F0F_0F0Fu32 << (4 * hx);
+        let w = (hz * 8 + hy) as usize;
+        if (mask[w] | mask[w + 2] | mask[w + 4] | mask[w + 6]) & m != 0 {
+            s |= 1 << h;
+        }
+    }
+    s
+}
 
 pub const CLIP_NOT_LOADED: u32 = 0;
 pub const CLIP_EMPTY: u32 = 1;
@@ -101,7 +152,17 @@ pub fn solid_ref(material: u16) -> u32 {
 }
 
 pub fn is_solid_ref(r: u32) -> bool {
-    r & REF_SOLID_BIT != 0
+    r >> 30 == 2
+}
+
+/// Empty child, with or without a box hint.
+pub fn is_empty_ref(r: u32) -> bool {
+    r == REF_EMPTY || r >> 30 == 3
+}
+
+/// Child with a pool record (neither empty nor uniformly solid).
+pub fn is_stored_ref(r: u32) -> bool {
+    r != REF_EMPTY && r & REF_SOLID_BIT == 0
 }
 
 pub fn solid_material(r: u32) -> u16 {
@@ -200,6 +261,32 @@ pub struct ChunkPayload {
     pub brick_mats: Vec<u32>,
     /// Material blocks per kind (Bits2, Bits4, Raw16), concatenated.
     pub mat_blocks: [Vec<u32>; 3],
+}
+
+impl ChunkPayload {
+    /// One past the highest voxel row (0..=256, chunk-relative) that can
+    /// hold a solid voxel, at brick granularity.
+    pub fn top_voxel(&self) -> i32 {
+        let mut top = 0;
+        for si in 0..64usize {
+            let r = self.chunk[2 + si];
+            if is_empty_ref(r) {
+                continue;
+            }
+            let sy = ((si >> 2) & 3) as i32;
+            if is_solid_ref(r) {
+                top = top.max((sy + 1) * 64);
+                continue;
+            }
+            let base = ref_index(r) as usize * SECTOR_WORDS;
+            for bi in (0..512usize).rev() {
+                if self.sectors[base + (bi >> 5)] >> (bi & 31) & 1 != 0 {
+                    top = top.max(sy * 64 + (((bi >> 3) & 7) as i32 + 1) * 8);
+                }
+            }
+        }
+        top
+    }
 }
 
 /// What generating a chunk produced.
