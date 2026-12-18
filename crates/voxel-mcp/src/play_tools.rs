@@ -9,7 +9,7 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use voxel_api::render::{CameraPose, DebugView, ViewRequest};
+use voxel_api::render::{CameraPose, CameraSpec, DebugView, ViewRequest};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
 use crate::play::{
@@ -19,7 +19,7 @@ use crate::play::{
 use crate::render_tools::{Marker, draw_markers, image_result, rel, save, size};
 use crate::tools::{ToolError, VoxelServer};
 
-const PLAY_TIMEOUT: Duration = Duration::from_secs(180);
+pub(crate) const PLAY_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The server's play session, if one is running.
 pub type PlaySlot = Arc<Mutex<Option<PlaySession>>>;
@@ -88,13 +88,19 @@ pub struct ExpectReport {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlayViewArgs {
-    /// See through this bot's eyes.
-    pub bot: String,
+    /// See through this bot's eyes (its own figure is left out).
+    #[serde(default)]
+    pub bot: Option<String>,
+    /// Or look from this camera instead (every figure drawn).
+    #[serde(default)]
+    pub camera: Option<CameraSpec>,
     #[serde(default = "w640")]
     pub width: u32,
     #[serde(default = "h400")]
     pub height: u32,
-    /// Mark the other entities (players, triggers, props) with labels.
+    /// Label the other entities (players, triggers, props) over the
+    /// picture. Characters, props and debris are drawn as their 3D models
+    /// either way.
     #[serde(default = "yes")]
     pub mark_entities: bool,
 }
@@ -207,8 +213,18 @@ impl VoxelServer {
         ct: CancellationToken,
         f: impl FnOnce(&mut PlaySession, &Cancel) -> ApiResult<R> + Send + 'static,
     ) -> ApiResult<R> {
+        self.with_play_for(ct, PLAY_TIMEOUT, f).await
+    }
+
+    /// [`Self::with_play`] with its own time limit.
+    pub(crate) async fn with_play_for<R: Send + 'static>(
+        &self,
+        ct: CancellationToken,
+        timeout: Duration,
+        f: impl FnOnce(&mut PlaySession, &Cancel) -> ApiResult<R> + Send + 'static,
+    ) -> ApiResult<R> {
         let slot = self.play_slot().clone();
-        let cancel = Cancel::new(Some(PLAY_TIMEOUT));
+        let cancel = Cancel::new(Some(timeout));
         let c2 = cancel.clone();
         let watcher = tokio::spawn(async move {
             ct.cancelled().await;
@@ -378,29 +394,40 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A picture through a bot's eyes in the running game, with the other entities marked and labelled. Use it to see what a player sees: is the goal visible, is the path blocked.",
+        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models; other entities are also labelled unless mark_entities is false. Use it to see what a player sees: is the goal visible, is the path blocked.",
         annotations(read_only_hint = true),
         output_schema = rmcp::handler::server::tool::schema_for_output::<PlayView>()
     )]
     async fn play_view(&self, ct: CancellationToken, Parameters(a): Parameters<PlayViewArgs>) -> Result<CallToolResult, ToolError> {
         let go = async {
             let (w, h) = (size("width", a.width)?, size("height", a.height)?);
+            let fixed = match (&a.bot, &a.camera) {
+                (_, Some(c)) => Some(c.resolve("camera")?),
+                (Some(_), None) => None,
+                (None, None) => return Err(ApiError::invalid("bot", "give a bot to look through, or a camera")),
+            };
             let bot = a.bot.clone();
-            let (world, (eye, yaw, pitch), markers, tick) = self
+            let (world, camera, markers, tick) = self
                 .with_play(ct.clone(), move |p, _| {
-                    let eye = p.eye(&bot)?;
                     let st = p.state();
-                    let me = st.bots.iter().find(|b| b.name == bot).map(|b| b.entity);
+                    let (camera, me) = match (fixed, &bot) {
+                        (Some(c), _) => (c, None),
+                        (None, Some(bot)) => {
+                            let (eye, yaw, pitch) = p.eye(bot)?;
+                            let camera = CameraPose {
+                                position: eye.to_array(),
+                                yaw_deg: yaw as f32,
+                                pitch_deg: pitch as f32,
+                                fov_deg: 75.0,
+                            };
+                            (camera, p.bot_entity(bot))
+                        }
+                        (None, None) => unreachable!("checked above"),
+                    };
                     let markers = entity_markers(&st, me);
-                    Ok((p.world_ref()?, eye, markers, p.tick()))
+                    Ok((p.world_ref(me)?, camera, markers, p.tick()))
                 })
                 .await?;
-            let camera = CameraPose {
-                position: eye.to_array(),
-                yaw_deg: yaw as f32,
-                pitch_deg: pitch as f32,
-                fov_deg: 75.0,
-            };
             let req = ViewRequest {
                 camera,
                 width: w,
@@ -413,7 +440,7 @@ impl VoxelServer {
             if a.mark_entities {
                 draw_markers(&mut img, &camera, &markers, &mut notes);
             }
-            let path = save(&dir, &format!("play-{}", a.bot), &img)?;
+            let path = save(&dir, &format!("play-{}", a.bot.as_deref().unwrap_or("camera")), &img)?;
             Ok((
                 img,
                 PlayView {

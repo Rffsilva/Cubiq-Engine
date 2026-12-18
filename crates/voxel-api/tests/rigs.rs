@@ -66,3 +66,36 @@ fn rigs_save_check_pose_and_travel() {
     s.rig_delete("hero").unwrap();
     assert!(s.rig_get("hero").is_err());
 }
+
+/// Level entities reach pictures as objects: a rigged one as its parts,
+/// the same every time.
+#[test]
+fn level_entities_become_objects() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = voxel_api::Session::new(voxel_api::SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    s.world_create("lvl", "flat", &serde_json::json!({"height": 0}), 1, "", true)
+        .unwrap();
+    assert!(s.world_ref().unwrap().objects.is_empty());
+    let place: voxel_api::session::entities::EntityPlace =
+        serde_json::from_value(serde_json::json!({"kind": "guard", "pos": [3, 0, -2], "rig": "player", "yaw": 90})).unwrap();
+    s.entity_place(&place).unwrap();
+    let parts = voxel_anim::builtin_rig("player").unwrap().parts.len();
+    let a = s.world_ref().unwrap().objects;
+    assert_eq!(a.len(), parts);
+    let b = s.world_ref().unwrap().objects;
+    for (x, y) in a.iter().zip(b.iter()) {
+        assert_eq!((&x.key, x.position, x.rotation), (&y.key, y.position, y.rotation));
+    }
+    // Standing at its feet: every part is above the ground, near (3, -2).
+    for o in a.iter() {
+        assert!(
+            o.position.y > 0.0 && (o.position.x - 3.0).abs() < 1.0 && (o.position.z + 2.0).abs() < 1.0,
+            "{o:?}"
+        );
+    }
+    // Voxels only, on request.
+    assert!(s.world_terrain_ref().unwrap().objects.is_empty());
+}

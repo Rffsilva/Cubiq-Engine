@@ -25,7 +25,7 @@ use voxel_cutscene::Cutscene;
 use crate::image as im;
 use crate::play::{BotInput, EventLine, StepReport, StepSpec, Until};
 use crate::play_tools::entity_markers;
-use crate::render_tools::{Marker, draw_markers, image_result, rel, size};
+use crate::render_tools::{Marker, RENDER_TIMEOUT, draw_markers, image_result, rel, size};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 
 /// Most frames in one recording.
@@ -255,9 +255,9 @@ pub struct PlayRecordArgs {
     /// "distance": 20}.
     #[serde(default)]
     pub camera: Option<RecordCamera>,
-    /// Mark and label the game's entities (players, triggers, props) in
-    /// each frame (default true). Characters are not drawn by the renderer,
-    /// so this is how they show.
+    /// Label the game's entities (players, triggers, props) over each
+    /// frame (default true). Characters, props and debris are drawn as
+    /// their 3D models either way; the labels name them.
     #[serde(default = "yes")]
     pub mark_entities: bool,
     /// Draw each bot's path so far as a coloured line (default true).
@@ -480,6 +480,26 @@ struct Snap {
     tick: u64,
     camera: CameraPose,
     markers: Vec<Marker>,
+    img: Image,
+}
+
+/// Identifies what a picture shows: the camera, the world's voxels (by
+/// its edit list's version) and every object's model and placement.
+fn scene_key(world: &WorldRef, camera: &CameraPose) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    world.name.hash(&mut h);
+    (std::sync::Arc::as_ptr(&world.source) as *const () as usize).hash(&mut h);
+    world.edits.version().hash(&mut h);
+    camera.position.map(f64::to_bits).hash(&mut h);
+    [camera.yaw_deg, camera.pitch_deg, camera.fov_deg].map(f32::to_bits).hash(&mut h);
+    for o in world.objects.iter() {
+        o.key.hash(&mut h);
+        o.position.to_array().map(f64::to_bits).hash(&mut h);
+        o.rotation.to_array().map(f64::to_bits).hash(&mut h);
+        o.voxel_size.to_bits().hash(&mut h);
+    }
+    h.finish()
 }
 
 /// Bot paths: (tick, [(bot, feet)]) samples.
@@ -618,12 +638,16 @@ impl VoxelServer {
         }
         // Check the renderer before running the game: a recording without
         // pictures would waste the step.
-        self.renderer()?;
+        let renderer = self.renderer()?;
+        let info = renderer.info();
         let cam_spec = a.camera.clone();
         let ticks = step.ticks;
         let mark = a.mark_entities;
-        let (snaps, trails, report, world, bot_order) = self
-            .with_play(ct.clone(), move |p, cancel| {
+        let (out_w, out_h, view) = (tw, th, a.view);
+        // Frames are rendered while the game runs, so each shows the world
+        // (dug holes, built walls) and the figures as they were at its tick.
+        let (snaps, trails, report, bot_order) = self
+            .with_play_for(ct.clone(), crate::play_tools::PLAY_TIMEOUT + RENDER_TIMEOUT, move |p, cancel| {
                 let st = p.state();
                 let bot_order: Vec<String> = st.bots.iter().map(|b| b.name.clone()).collect();
                 let cam = cam_spec.unwrap_or_else(|| RecordCamera::Follow {
@@ -638,12 +662,14 @@ impl VoxelServer {
                 if let RecordCamera::Bot { bot } | RecordCamera::Follow { bot, .. } = &cam {
                     p.eye(bot).map_err(|e| e.with_field("camera.bot"))?;
                 }
-                let snap = |p: &crate::play::PlaySession, ran: u64| -> ApiResult<Snap> {
+                // The last picture and what it showed: a frame showing the
+                // same thing from the same camera is not rendered again.
+                let mut last: Option<(u64, Image)> = None;
+                let mut snap = |p: &crate::play::PlaySession, ran: u64, cancel: &Cancel| -> ApiResult<Snap> {
                     let st = p.state();
                     let (camera, skip) = match &cam {
                         RecordCamera::Bot { bot } => {
                             let (eye, yaw, pitch) = p.eye(bot)?;
-                            let me = st.bots.iter().find(|b| &b.name == bot).map(|b| b.entity);
                             (
                                 CameraPose {
                                     position: eye.to_array(),
@@ -651,7 +677,7 @@ impl VoxelServer {
                                     pitch_deg: pitch as f32,
                                     fov_deg: 75.0,
                                 },
-                                me,
+                                p.bot_entity(bot),
                             )
                         }
                         RecordCamera::Follow { bot, distance, height } => {
@@ -666,23 +692,40 @@ impl VoxelServer {
                         RecordCamera::Fixed { .. } => (fixed.expect("resolved above"), None),
                         RecordCamera::Orbit(o) => (o.pose(ran as f64 / ticks as f64), None),
                     };
+                    let world = p.world_ref(skip)?;
+                    let key = scene_key(&world, &camera);
+                    let img = match &last {
+                        Some((k, img)) if *k == key => img.clone(),
+                        _ => {
+                            let req = ViewRequest {
+                                camera,
+                                width: out_w,
+                                height: out_h,
+                                view,
+                            };
+                            let img = renderer.render(&world, &[req], cancel)?.remove(0);
+                            last = Some((key, img.clone()));
+                            img
+                        }
+                    };
                     Ok(Snap {
                         tick: p.tick(),
                         camera,
                         markers: if mark { entity_markers(&st, skip) } else { Vec::new() },
+                        img,
                     })
                 };
                 let feet = |p: &crate::play::PlaySession| -> Vec<(String, DVec3)> {
                     p.bot_states().into_iter().map(|b| (b.name, DVec3::from_array(b.pos))).collect()
                 };
-                let mut snaps = vec![snap(p, 0)?];
+                let mut snaps = vec![snap(p, 0, cancel)?];
                 let mut trails: Trails = vec![(p.tick(), feet(p))];
                 let report = p.step_observed(&step, cancel, &mut |p, ran| {
                     if ran.is_multiple_of(2) || ran.is_multiple_of(every) {
                         trails.push((p.tick(), feet(p)));
                     }
                     if ran.is_multiple_of(every) && snaps.len() < max {
-                        snaps.push(snap(p, ran)?);
+                        snaps.push(snap(p, ran, cancel)?);
                     }
                     Ok(())
                 })?;
@@ -692,18 +735,17 @@ impl VoxelServer {
                         snaps.pop();
                     }
                     trails.push((p.tick(), feet(p)));
-                    snaps.push(snap(p, report.ticks_run)?);
+                    snaps.push(snap(p, report.ticks_run, cancel)?);
                 }
-                Ok((snaps, trails, report, p.world_ref()?, bot_order))
+                Ok((snaps, trails, report, bot_order))
             })
             .await?;
-        let poses: Vec<CameraPose> = snaps.iter().map(|s| s.camera).collect();
-        let (imgs, info) = self.render_poses(ct, Some(world), &poses, (tw, th), a.view).await?;
         let start_tick = snaps[0].tick;
         let mut notes = Vec::new();
         let mut frames = Vec::new();
         let mut prev_tick = None;
-        for (i, (mut img, s)) in imgs.into_iter().zip(&snaps).enumerate() {
+        for (i, s) in snaps.iter().enumerate() {
+            let mut img = s.img.clone();
             if a.trails {
                 draw_trails(&mut img, &s.camera, &trails, s.tick, &bot_order);
             }
@@ -739,7 +781,8 @@ impl VoxelServer {
             notes.push(format!("the step ended early: {why}"));
         }
         notes.push(
-            "the renderer draws voxels only: characters, triggers and props show as labelled marks, bot paths as coloured lines".into(),
+            "characters are drawn as their posed figures, props and debris as their models; labels mark entities, coloured lines bot paths"
+                .into(),
         );
         let (root, dir) = self.captures_dir().await?;
         let title = format!(

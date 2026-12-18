@@ -51,10 +51,13 @@ names this server's edits in the journal (undo is per author),
 - Seeing: `render_view` (with labelled markers), `render_views` (turntable
   contact sheet), `render_map` (top-down with grid), `pixel_pick`,
   `image_compare`, camera bookmarks, and the editor's viewport when the
-  editor is connected.
+  editor is connected. Pictures show entities as a player sees them:
+  props and debris as their models, rigged characters posed by their
+  clip.
 - Playtesting: `play_start` (real game server plus bot players in
   memory), `play_step`, `play_state`, `play_events`, `play_expect`,
-  `play_view` (bot's eye), saved play tests (`play_test_save`,
+  `play_view` (bot's eye or any camera, figures posed at the current
+  tick, digging and building shown), `play_record`, saved play tests (`play_test_save`,
   `play_test_run`), `play_stop`.
 - Engine runs as background jobs: `selftest_run`, `bench_run`,
   `job_status` (waits up to a minute), `job_cancel`, `bench_results`,

@@ -264,6 +264,7 @@ impl VoxelServer {
                 edits,
                 palette,
                 light: voxel_api::lighting::LightParams::classic(),
+                objects: Default::default(),
             };
             let mut tiles = Vec::new();
             let mut views = Vec::new();
