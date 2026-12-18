@@ -367,11 +367,11 @@ pub fn synth(name: &str, surface: Surface, variant: u32) -> Option<Vec<f32>> {
             let n = len(0.5);
             let mut lp = Lp::new(300.0);
             let mut hp = Hp::new(150.0);
-            for i in 0..n {
+            for (i, v) in b.0.iter_mut().take(n).enumerate() {
                 let t = i as f32 / n as f32;
                 lp.a = 1.0 - (-2.0 * std::f32::consts::PI * (300.0 + 2500.0 * t) / RATE as f32).exp();
                 let env = (t * std::f32::consts::PI).sin().powi(2);
-                b.0[i] += hp.run(lp.run(rng.next())) * env;
+                *v += hp.run(lp.run(rng.next())) * env;
             }
             b.finish(0.6)
         }
