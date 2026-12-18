@@ -36,7 +36,12 @@ async fn library_icons_over_mcp() {
     let r = call(&c, "project_create", json!({"path": "g"})).await;
     assert_ne!(r.is_error, Some(true), "{r:?}");
 
-    let r = call(&c, "library_icon", json!({"names": ["chest", "knight", "bell", "fire"], "size": 64, "save": true})).await;
+    let r = call(
+        &c,
+        "library_icon",
+        json!({"names": ["chest", "knight", "bell", "fire"], "size": 64, "save": true}),
+    )
+    .await;
     assert_ne!(r.is_error, Some(true), "{r:?}");
     assert!(format!("{:?}", r.content).contains("image/png"));
     let data = r.structured_content.unwrap();
