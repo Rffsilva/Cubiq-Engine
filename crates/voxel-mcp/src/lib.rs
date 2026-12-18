@@ -30,6 +30,7 @@ mod play_tools;
 mod prefab_tools;
 mod record_tools;
 mod render_tools;
+mod report_tools;
 mod rig_tools;
 mod screen_tools;
 mod script_tools;

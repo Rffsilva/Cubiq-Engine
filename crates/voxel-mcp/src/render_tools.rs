@@ -622,7 +622,11 @@ impl VoxelServer {
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
-    async fn render_map(&self, ct: CancellationToken, Parameters(a): Parameters<RenderMapArgs>) -> Result<CallToolResult, ToolError> {
+    pub(crate) async fn render_map(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<RenderMapArgs>,
+    ) -> Result<CallToolResult, ToolError> {
         let go = async {
             voxel_api::ops::finite3_pub("center", [a.center[0], 0.0, a.center[1]])?;
             if !(a.size.is_finite() && (8.0..=2000.0).contains(&a.size)) {

@@ -17,6 +17,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
    `playtest`, `make_game`), also offered as MCP prompts.
 5. Build, then prove it (`world_check`, `test_save`, `play_test_save`),
    then tell the person (`note_add` with `capture: true`).
+6. End the session with `report_make`: one page that shows the person
+   what you did (see "Showing the person your work").
 
 ## Finding tools
 
@@ -482,6 +484,51 @@ looking through.
 
 Look at pictures often. Coordinates and checks tell you what is there;
 pictures tell you whether it looks right.
+
+## Showing the person your work
+
+The owner is not a programmer and mostly reads on a phone. Coordinates
+and JSON mean nothing to them; pictures, films and plain sentences do.
+**At the end of every session, make a report and give them the file.**
+
+- While you work, keep the pictures that show progress: `render_view`,
+  `render_map`, `edit_preview` (before and after), `play_record` and
+  `render_path` (GIF films). Their results give the saved file's path.
+  Note the world's journal number (`world_info`, or an edit's `seq`) when
+  you start.
+- `report_make {title, summary, sections, include}` writes ONE HTML file,
+  `.voxel/reports/<name>.html`, with every picture inside it: it opens
+  offline in any browser, reads well on a phone, and follows the phone's
+  light or dark mode. GIF films play right in the page.
+  - `summary`: two to five plain sentences: what you did, what changed for
+    the player, and what they should look at or decide.
+  - `sections`: `[{heading, text, images, table}]`. `text` is plain words
+    (a blank line starts a paragraph, "- " lines become bullets);
+    `images` are project paths from render and record results; `table`
+    is rows, the first one the header (true/false and "pass"/"fail" show
+    as ticks and crosses).
+  - `include`: sections the engine writes for you: `overview` (the
+    project), `world_describe` (what is in the open world),
+    `changes_since: <seq>` (every change since you started),
+    `pins: true` (their notes, open and done, with your replies),
+    `game_check: true` (bots play it; pass or fail per check) and
+    `map: true` (top-down picture; needs a GPU, skipped with a note
+    when headless).
+- Pictures are scaled to 1000 px wide, films over 4 MB are replaced by
+  their first frame, and the file stays under 15 MB (biggest pictures are
+  shrunk or left out first, with a note). Check `notes` in the result.
+- Then hand the file over: give its `full_path`, attach it, or send it
+  however your setup shares files. `report_list` lists earlier reports,
+  newest first.
+
+Example:
+
+```json
+{"title": "Castle: the drawbridge works",
+ "summary": "The drawbridge now opens when a player steps on the plate. I also fixed the gap players fell through.",
+ "sections": [{"heading": "The bridge opening", "text": "Recorded with two bot players.", "images": [".voxel/captures/1712-play.gif"]}],
+ "include": {"changes_since": 120, "pins": true, "game_check": true}}
+```
 
 ## Notes: pointing at things
 

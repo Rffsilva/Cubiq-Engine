@@ -160,7 +160,7 @@ fn table(rows: &[CheckRow]) -> String {
 impl VoxelServer {
     /// One check, start to end: play, judge, then optionally time
     /// rendering and save the run as a play test.
-    async fn game_check_inner(&self, ct: CancellationToken, a: GameCheckArgs) -> ApiResult<GameReport> {
+    pub(crate) async fn game_check_inner(&self, ct: CancellationToken, a: GameCheckArgs) -> ApiResult<GameReport> {
         let plan = plan_from(&a)?;
         let test_path = match &a.save_as {
             Some(n) => {
@@ -411,7 +411,7 @@ impl VoxelServer {
 
 impl VoxelServer {
     /// Open `world` again if a check switched away from it.
-    async fn reopen(&self, world: Option<String>) {
+    pub(crate) async fn reopen(&self, world: Option<String>) {
         if let Some(w) = world {
             let _ = self
                 .session_call(move |s| {

@@ -84,7 +84,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "render",
         "Pictures and capture",
-        "See the world: renders, maps, editor viewport, camera bookmarks, before/after, fly-through films.",
+        "See the world: renders, maps, editor viewport, camera bookmarks, before/after, fly-through films, and HTML reports that show the person your work.",
         &[
             "render_",
             "viewport_",
@@ -92,6 +92,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "image_compare",
             "edit_preview",
             "material_preview",
+            "report_",
         ],
     ),
     (
