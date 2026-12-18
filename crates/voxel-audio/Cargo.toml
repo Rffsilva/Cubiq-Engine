@@ -10,6 +10,7 @@ glam.workspace = true
 serde.workspace = true
 schemars.workspace = true
 hound.workspace = true
+lewton.workspace = true
 log.workspace = true
 
 # Sound output only on the Mac (the main platform); Linux builds are for

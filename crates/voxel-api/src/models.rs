@@ -321,91 +321,28 @@ pub fn crop(m: &VoxelModel, lo: IVec3, hi: IVec3) -> VoxelModel {
 
 // ------------------------------------------------------------ .vox import
 
-/// A MagicaVoxel model: size, voxels (x, y, z, palette index) and palette.
+/// A MagicaVoxel file: every model, how the scene places them, the
+/// palette and material settings. `size` and `voxels` are the first
+/// model's (kept for simple single-model use).
 pub struct VoxFile {
     pub size: [u32; 3],
     pub voxels: Vec<[u8; 4]>,
     pub palette: [[u8; 4]; 256],
     pub models: usize,
+    /// Every model: size and voxels (x, y, z, palette index).
+    pub shapes: Vec<([u32; 3], Vec<[u8; 4]>)>,
+    /// Models as the scene places them (empty when the file has no scene
+    /// graph: older files).
+    pub instances: Vec<crate::vox::Instance>,
+    /// Material settings by palette index (MATL chunks).
+    pub materials: HashMap<u8, crate::vox::VoxMaterial>,
+    /// The file had its own palette (otherwise MagicaVoxel's default).
+    pub own_palette: bool,
 }
 
-/// Parse a `.vox` file (first model; scene transforms are ignored).
+/// Parse a `.vox` file: models, scene graph, palette and materials.
 pub fn parse_vox(b: &[u8]) -> Result<VoxFile, String> {
-    if b.get(0..4) != Some(b"VOX ") {
-        return Err("not a MagicaVoxel .vox file".into());
-    }
-    let rd = |i: usize| -> Result<u32, String> {
-        b.get(i..i + 4)
-            .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
-            .ok_or_else(|| "truncated .vox file".to_string())
-    };
-    let mut size = None;
-    let mut voxels = None;
-    let mut palette = default_palette();
-    let mut models = 0;
-    // MAIN header at 8; its children follow its own 12-byte header.
-    if b.get(8..12) != Some(b"MAIN") {
-        return Err("missing MAIN chunk".into());
-    }
-    let mut i = 20 + rd(12)? as usize;
-    while i + 12 <= b.len() {
-        let id = &b[i..i + 4];
-        let n = rd(i + 4)? as usize;
-        let kids = rd(i + 8)? as usize;
-        let body = i + 12;
-        let end = body
-            .checked_add(n)
-            .filter(|&e| e <= b.len())
-            .ok_or("chunk runs past the end of the file")?;
-        match id {
-            b"SIZE" => {
-                models += 1;
-                if size.is_none() {
-                    size = Some([rd(body)?, rd(body + 4)?, rd(body + 8)?]);
-                }
-            }
-            b"XYZI" if voxels.is_none() => {
-                let count = rd(body)? as usize;
-                if body + 4 + count * 4 > end {
-                    return Err("XYZI chunk is shorter than its count".into());
-                }
-                voxels = Some(
-                    (0..count)
-                        .map(|k| {
-                            let o = body + 4 + k * 4;
-                            [b[o], b[o + 1], b[o + 2], b[o + 3]]
-                        })
-                        .collect::<Vec<_>>(),
-                );
-            }
-            b"RGBA" => {
-                if n < 1024 {
-                    return Err("RGBA chunk too short".into());
-                }
-                // Palette entry k describes colour index k + 1.
-                for k in 0..255 {
-                    let o = body + k * 4;
-                    palette[k + 1] = [b[o], b[o + 1], b[o + 2], b[o + 3]];
-                }
-            }
-            _ => {}
-        }
-        i = end + kids;
-    }
-    let size = size.ok_or("no SIZE chunk")?;
-    let voxels = voxels.ok_or("no XYZI chunk")?;
-    Ok(VoxFile {
-        size,
-        voxels,
-        palette,
-        models,
-    })
-}
-
-/// MagicaVoxel's default palette is not reproduced here; a file without
-/// an RGBA chunk maps every colour index to grey.
-fn default_palette() -> [[u8; 4]; 256] {
-    [[160, 160, 160, 255]; 256]
+    crate::vox::parse(b)
 }
 
 /// Convert to engine axes (MagicaVoxel is z-up; the engine is y-up) and

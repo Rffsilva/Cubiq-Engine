@@ -54,6 +54,44 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
     Ok(resample(&mono, spec.sample_rate, RATE))
 }
 
+/// An Ogg Vorbis file (the format most free sound packs use) as mono
+/// samples at [`RATE`].
+pub fn decode_ogg(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let mut r =
+        lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not an Ogg Vorbis file: {e}"))?;
+    let rate = r.ident_hdr.audio_sample_rate;
+    let ch = r.ident_hdr.audio_channels.max(1) as usize;
+    if !(4000..=192_000).contains(&rate) {
+        return Err(format!("sample rate {rate} is not supported"));
+    }
+    let limit = (MAX_SOUND_S * rate as f32) as usize;
+    let mut mono: Vec<f32> = Vec::new();
+    while let Some(packet) = r.read_dec_packet_itl().map_err(|e| format!("damaged Ogg Vorbis file: {e}"))? {
+        for frame in packet.chunks(ch) {
+            mono.push(frame.iter().map(|&v| v as f32 / 32768.0).sum::<f32>() / ch as f32);
+        }
+        if mono.len() > limit {
+            return Err(format!("sounds are at most {MAX_SOUND_S} seconds (this one is longer)"));
+        }
+    }
+    if mono.is_empty() {
+        return Err("the Ogg file holds no sound".into());
+    }
+    Ok(resample(&mono, rate, RATE))
+}
+
+/// A WAV or Ogg Vorbis file (told apart by its first bytes) as mono
+/// samples at [`RATE`].
+pub fn decode_audio(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    if bytes.starts_with(b"OggS") {
+        decode_ogg(bytes)
+    } else if bytes.starts_with(b"RIFF") || bytes.starts_with(b"RIFX") {
+        decode_wav(bytes)
+    } else {
+        Err("not a WAV or Ogg Vorbis file (MP3 and other formats are not supported: convert to WAV or OGG)".into())
+    }
+}
+
 /// Linear resampling (good enough for effects).
 pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || x.is_empty() {

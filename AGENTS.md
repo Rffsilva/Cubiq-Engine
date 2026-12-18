@@ -121,6 +121,7 @@ say nothing about real speed. No window needed at all for: `voxel mcp`
 | `voxel-fx` | Particle effects |
 | `voxel-cutscene` | Camera cutscenes |
 | `voxel-ui` | Game screens (HUD, menus) |
+| `voxel-library` | The starter library: props, characters, sounds and effects made from code (no outside art) |
 | `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
 
 Docs: `docs/editor.md` (the editor, for people), `docs/engine.md`

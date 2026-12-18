@@ -349,6 +349,8 @@ impl VoxelServer {
                 + Self::test_router()
                 + Self::perf_router()
                 + Self::prefab_router()
+                + Self::library_router()
+                + Self::pack_router()
                 + Self::import_router()
                 + Self::workshop_router()
                 + Self::entity_router()
