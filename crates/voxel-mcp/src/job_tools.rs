@@ -245,6 +245,15 @@ impl Drop for Jobs {
     }
 }
 
+impl Jobs {
+    /// How many benchmark results are saved, and the newest summarised.
+    pub(crate) fn newest_summary(&self) -> (usize, Option<BenchSummary>) {
+        let files = result_files(&self.results_dir);
+        let newest = files.first().and_then(|(p, _)| read_summary(p).ok());
+        (files.len(), newest)
+    }
+}
+
 fn no_job(id: u32) -> ApiError {
     ApiError::new(ErrorCode::NotFound, format!("no job {id}"))
         .with_field("id")
@@ -614,7 +623,10 @@ impl VoxelServer {
         Ok(Json(JobStatus { job: info, output, result }))
     }
 
-    #[tool(description = "This server's recent jobs, newest last.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "This server's recent background jobs (bench, selftest) with their state, newest last.",
+        annotations(read_only_hint = true)
+    )]
     async fn job_list(&self) -> Result<Json<JobList>, ToolError> {
         let jobs = self.jobs();
         let ids: Vec<u32> = jobs.jobs.lock().unwrap().keys().copied().collect();

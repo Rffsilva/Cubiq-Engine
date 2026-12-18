@@ -4,6 +4,32 @@ You are driving a voxel game engine. A **project** is a folder holding one
 game. A project has **worlds** (levels, maps). A world is a **generator**
 (flat ground, procedural terrain, nothing) plus a journal of **edits**.
 
+## Start here
+
+1. `project_overview {}`: the whole project in one call: worlds (size,
+   last change, entities, checkpoints), assets by kind, saved tests,
+   open notes, warnings and `next` calls. No project open? It lists them.
+2. `world_describe {}`: the open world in one call (see "Understanding a
+   world fast"), then `world_text_map` and `render_view`.
+3. `tool_help {"task": "what you want to do"}`: the few tools that matter
+   for a job, out of ~150, with the guide section that explains them.
+4. `recipe {}`: step-by-step workflows (`build_level`, `fix_notes`,
+   `playtest`, `make_game`), also offered as MCP prompts.
+5. Build, then prove it (`world_check`, `test_save`, `play_test_save`),
+   then tell the person (`note_add` with `capture: true`).
+
+## Finding tools
+
+- `tool_help {}` is the index: tool groups (start, inspect, author,
+  assets, render, test, play, script, nav, audio, effects, cutscenes,
+  lighting, notes, jobs), one line each with their tool names.
+- `tool_help {"group": "notes"}`: one line per tool in a group.
+- `tool_help {"task": "pin a comment"}`: plain words in, the most
+  relevant tools, guide sections and recipes out.
+- `tool_help {"tool": "edit"}`: the full description, every input
+  (type, required, meaning) and an example call to start from.
+- The index is built from the live tool list, so it is always current.
+
 ## Scale and coordinates
 
 - Metres, right-handed, **y is up**. Ground is usually near y = 0.
