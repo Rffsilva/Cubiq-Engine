@@ -477,10 +477,11 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
     if ok { 0 } else { 1 }
 }
 
+/// `size`: output width, height and a fixed upscale factor (0 = dynamic).
 pub fn screenshot(
     common: &Common,
     path: &Path,
-    size: (u32, u32),
+    (width, height, upscale): (u32, u32, f32),
     view: u32,
     frames: u32,
     (yaw, pitch): (f32, f32),
@@ -495,7 +496,11 @@ pub fn screenshot(
     };
     let settings = common.settings();
     let workers = common.workers(&settings);
+    let size = (width, height);
     let mut eng = Engine::new(ctx, settings, common.scene, common.pool_scale, FORMAT, size, workers);
+    if upscale >= 1.0 {
+        eng.renderer.fixed_scale = Some(1.0 / upscale);
+    }
     if let Some(a) = at.filter(|a| a.len() == 3) {
         eng.camera.pos = voxel_core::WorldPos::from_metres(DVec3::new(a[0], a[1], a[2]));
     }

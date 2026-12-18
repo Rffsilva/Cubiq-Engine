@@ -28,6 +28,15 @@ enum Slot {
     Sampler,
 }
 
+/// The temporal history's format (OPT_TEMPORAL_PACKED_HISTORY).
+pub fn history_format() -> wgpu::TextureFormat {
+    if shaders::packed_history() {
+        wgpu::TextureFormat::R32Uint
+    } else {
+        wgpu::TextureFormat::Rgba16Float
+    }
+}
+
 fn layout(device: &wgpu::Device, label: &str, slots: &[Slot]) -> wgpu::BindGroupLayout {
     let entries: Vec<wgpu::BindGroupLayoutEntry> = slots
         .iter()
@@ -169,8 +178,8 @@ impl Images {
             shadow: Image::new(device, "shadow", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
             colour: Image::new(device, "colour", alloc, F::Rgba16Float),
             history: [
-                Image::new(device, "history a", output, F::Rgba16Float),
-                Image::new(device, "history b", output, F::Rgba16Float),
+                Image::new(device, "history a", output, history_format()),
+                Image::new(device, "history b", output, history_format()),
             ],
             reach: [
                 Image::new(device, "reach a", reuse_tiles, F::Rg32Float),
@@ -202,6 +211,7 @@ pub struct WorldPasses {
     shadow: Pass,
     shade: Pass,
     temporal: Pass,
+    temporal_quad: bool,
     pub images: Images,
 }
 
@@ -275,6 +285,7 @@ impl WorldPasses {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let packed = shaders::packed_history();
         let float = T::Float { filterable: false };
         let float_f = T::Float { filterable: true };
         let mk = |name: &str, body: &str, slots: &[Slot]| {
@@ -317,14 +328,14 @@ impl WorldPasses {
         );
         let temporal = mk(
             "temporal",
-            shaders::TEMPORAL,
+            &shaders::temporal(),
             &[
                 Slot::Tex(float_f),
                 Slot::Tex(float),
                 Slot::Tex(float),
-                Slot::Tex(float_f),
+                if packed { Slot::Tex(T::Uint) } else { Slot::Tex(float_f) },
                 Slot::Sampler,
-                Slot::StoreTex(F::Rgba16Float),
+                Slot::StoreTex(history_format()),
             ],
         );
         let mut s = Self {
@@ -337,6 +348,7 @@ impl WorldPasses {
             shadow,
             shade,
             temporal,
+            temporal_quad: shaders::world_const_bool("OPT_TEMPORAL_QUAD"),
             images: Images::new(device, alloc, output),
         };
         s.rebind(ctx);
@@ -510,6 +522,8 @@ impl WorldPasses {
 
     pub fn temporal(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         let o = self.images.output;
-        self.run(enc, &self.temporal, parity, (o.0.div_ceil(8), o.1.div_ceil(8)), "temporal", tw);
+        // OPT_TEMPORAL_QUAD: one thread per 2x2 output pixels.
+        let px = if self.temporal_quad { 16 } else { 8 };
+        self.run(enc, &self.temporal, parity, (o.0.div_ceil(px), o.1.div_ceil(px)), "temporal", tw);
     }
 }
