@@ -76,9 +76,16 @@ pub struct McpConfig {
 
 /// Quote for a POSIX shell when the text needs it.
 fn sh_quote(s: &str) -> String {
-    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:=@%".contains(c));
+    // Windows shells (PowerShell, cmd) take backslash paths as they are
+    // and double quotes around spaces; POSIX shells need single quotes.
+    let extra = if cfg!(windows) { "\\?" } else { "" };
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:=@%".contains(c) || extra.contains(c));
     if plain {
         s.to_string()
+    } else if cfg!(windows) {
+        format!("\"{}\"", s.replace('"', "\\\""))
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
     }

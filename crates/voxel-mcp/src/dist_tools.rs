@@ -26,7 +26,7 @@ pub struct GamePackageArgs {
 #[tool_router(router = dist_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Make the open project into a folder players can run without the editor, Rust or an AI agent: the engine program, a copy of the project, a start script (play.command on macOS, play.sh on Linux) and a README.txt with the controls. The package runs on the operating system and processor type of this machine only. Run script_check and a play test first; packaging does not check the game. Packaging again to the same folder updates it. The owner can also play straight from the project with the command line `voxel play <project folder>`."
+        description = "Make the open project into a folder players can run without the editor, Rust or an AI agent: the engine program, a copy of the project, a start script (play.command on macOS, play.sh on Linux, play.bat on Windows) and a README.txt with the controls. The package runs on the operating system and processor type of this machine only. Run script_check and a play test first; packaging does not check the game. Packaging again to the same folder updates it. The owner can also play straight from the project with the command line `voxel play <project folder>`."
     )]
     async fn game_package(
         &self,
@@ -39,7 +39,8 @@ impl VoxelServer {
                     .with_hint("use the `voxel mcp` server, or run `voxel package <project> --out <folder>` in a terminal"),
             )
         })?;
-        let os = PackageOs::host().ok_or_else(|| ToolError(ApiError::precondition("packages can be made on macOS and Linux only")))?;
+        let os =
+            PackageOs::host().ok_or_else(|| ToolError(ApiError::precondition("packages can be made on macOS, Linux and Windows only")))?;
         // Copying a large project takes a while.
         let timeout = std::time::Duration::from_secs(600);
         self.run(ct, timeout, move |s, _, _| {
