@@ -117,6 +117,9 @@ const OPT_PAIR_SKIP: bool = true;
 // cell's box hint and leaves through the box's faces instead of the cell's:
 // 0 = never, 32 = empty bricks only, 128 = empty sectors too.
 const BOX_HINT_MAX: i32 = 128;
+// Smallest skip size that reads the hint: smaller empty cells (mostly next
+// to surfaces, where boxes are small) skip the extra memory read. 8 = all.
+const BOX_HINT_MIN: i32 = 8;
 // Box steps never move the point where a ray changes level: hits are those
 // of the walk without hints, bit for bit. false lets a box step overshoot
 // the level's reach (fewer steps; a few LOD-boundary pixels change).
@@ -455,12 +458,12 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 let si = cell64(sc);
                 if (group2_empty_mask(c_mask, sc >> vec3<u32>(1u))) {
                     size = 128;
-                    if (BOX_HINT_MAX >= 128) {
+                    if (BOX_HINT_MAX >= 128 && BOX_HINT_MIN <= 128) {
                         hint = chunks[cbase + 2u + si];
                     }
                 } else if (((c_mask[si >> 5u] >> (si & 31u)) & 1u) == 0u) {
                     size = 64;
-                    if (BOX_HINT_MAX >= 64) {
+                    if (BOX_HINT_MAX >= 64 && BOX_HINT_MIN <= 64) {
                         hint = chunks[cbase + 2u + si];
                     }
                 } else {
@@ -488,7 +491,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                         } else if (((sector_word(sbase + (bi >> 5u), &c_sw_key, &c_sw) >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
                         }
-                        if (size <= BOX_HINT_MAX) {
+                        if (size <= BOX_HINT_MAX && size >= BOX_HINT_MIN) {
                             hint = sectors[sbase + 16u + bi];
                         }
                         if (size == 256) {

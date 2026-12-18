@@ -33,6 +33,12 @@ pub fn box_hint_max() -> i32 {
     *V.get_or_init(|| wgsl_const("BOX_HINT_MAX").and_then(|v| v.parse().ok()).unwrap_or(128))
 }
 
+/// Smallest skip size that reads the hint. Mirrors BOX_HINT_MIN in world.wgsl.
+pub fn box_hint_min() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| wgsl_const("BOX_HINT_MIN").and_then(|v| v.parse().ok()).unwrap_or(8))
+}
+
 /// Box steps never move the point where a ray changes level, so hits are
 /// those of the walk without hints. Mirrors BOX_HINT_EXACT in world.wgsl.
 pub fn box_hint_exact() -> bool {
@@ -237,6 +243,7 @@ impl World<'_> {
         };
         let mut ip = (o + dd * t).floor().as_ivec3();
         let hint_max = box_hint_max();
+        let hint_min = box_hint_min();
         let hint_exact = box_hint_exact();
         loop {
             if *steps >= p.max_steps {
@@ -386,6 +393,7 @@ impl World<'_> {
             let mut hi = lo + IVec3::splat(size);
             let (mut te, mut ax) = exit(lo, hi);
             if size <= hint_max
+                && size >= hint_min
                 && let Some((blo, bhi)) = voxel_core::hints::hint_box(hint)
             {
                 // The box (chunk bricks) holds the aligned cell.
