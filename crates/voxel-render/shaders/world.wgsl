@@ -626,7 +626,9 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
         t = w.t;
         if (w.kind == WALK_NOT_LOADED) {
             fallback = true;
-            unknown_t = min(unknown_t, t);
+            if (OPT_REUSE_TILES) {
+                unknown_t = min(unknown_t, t);
+            }
         }
         if (t >= t_max || steps >= p.max_steps) {
             break;
