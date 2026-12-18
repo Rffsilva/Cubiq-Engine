@@ -40,7 +40,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
 
     // Current frame: sample position in internal pixels, undoing the jitter.
     let sp = uv * in_size - frame.jitter;
-    let cur = textureSampleLevel(colour_in, lin, sp / alloc, 0.0).rgb;
+    // Clamped to the rendered sub-rect: with dynamic resolution the texels
+    // past it hold an older, larger frame (identical result at full size).
+    let cur = textureSampleLevel(colour_in, lin, clamp(sp, vec2<f32>(0.5), in_size - 0.5) / alloc, 0.0).rgb;
     let ci = clamp(vec2<i32>(floor(sp)), vec2<i32>(0), vec2<i32>(in_size) - 1);
     var lo = vec3<f32>(1e9);
     var hi = vec3<f32>(-1e9);

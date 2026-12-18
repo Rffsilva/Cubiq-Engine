@@ -128,9 +128,13 @@ pub struct Renderer {
     pub timers: GpuTimers,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
-    /// Current dynamic resolution scale (of output, per axis) and bounds.
+    /// Internal size as a share of the output, per axis (start value, then
+    /// whatever the dynamic resolution controller last chose).
     pub scale: f32,
-    pub scale_bounds: (f32, f32),
+    /// Dynamic resolution controller (`settings.dynamic_res`). Textures are
+    /// allocated at its largest size; smaller frames render into the
+    /// top-left sub-rect and the upscaler reads them by UV.
+    pub dynres: Option<voxel_core::DynRes>,
     /// Fixed scale (bench A/B runs, tests): disables the controller.
     pub fixed_scale: Option<f32>,
     in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
@@ -179,15 +183,17 @@ pub fn pixel_noise(x: u32, y: u32, frame: u32) -> f32 {
     (voxel_core::hash::hash2((x >> 3) as i32, (y >> 3) as i32, frame) >> 8) as f32 / 16_777_216.0
 }
 
-fn bounds_for(settings: &Settings, output: (u32, u32)) -> (f32, f32, f32) {
-    let internal = settings.internal_size(output);
-    if internal == output {
-        return (1.0, 1.0, 1.0);
+/// The dynamic resolution controller and the allocation size for `output`.
+fn dynres_for(settings: &Settings, output: (u32, u32)) -> (Option<voxel_core::DynRes>, (u32, u32), f32) {
+    let base = settings.internal_size(output);
+    let start = base.1 as f32 / output.1.max(1) as f32;
+    if settings.dynamic_res {
+        let ctl = voxel_core::DynRes::new(settings.dynres_config(), base, output);
+        let alloc = ctl.max_size();
+        (Some(ctl), alloc, start)
+    } else {
+        (None, base, start)
     }
-    let start = internal.1 as f32 / output.1 as f32;
-    let lo = settings.dynamic_scale_min.min(start);
-    let hi = settings.dynamic_scale_max.max(start).min(1.0);
-    (lo, hi, start)
 }
 
 fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
@@ -201,8 +207,7 @@ impl Renderer {
     /// `pool_scale` shrinks the world pools (software GPUs, CI).
     pub fn new(ctx: GpuContext, settings: Settings, pool_scale: f64, output_format: wgpu::TextureFormat, output: (u32, u32)) -> Self {
         let world = WorldGpu::new(&ctx, &settings, pool_scale);
-        let (lo, hi, start) = bounds_for(&settings, output);
-        let alloc = scaled(output, hi);
+        let (dynres, alloc, start) = dynres_for(&settings, output);
         let passes = WorldPasses::new(&ctx, &world, alloc, output);
         let mut present = PresentPass::new(&ctx, output_format);
         present.set_sources(&ctx, &[&passes.images.history[0].view, &passes.images.history[1].view]);
@@ -223,7 +228,7 @@ impl Renderer {
             output_format,
             frame_index: 0,
             scale: start,
-            scale_bounds: (lo, hi),
+            dynres,
             fixed_scale: None,
             in_flight: std::collections::VecDeque::new(),
             render_size: scaled(output, start),
@@ -250,28 +255,33 @@ impl Renderer {
         if self.passes.images.output == output {
             return;
         }
-        let (lo, hi, start) = bounds_for(&self.settings, output);
-        self.scale_bounds = (lo, hi);
+        let (dynres, alloc, start) = dynres_for(&self.settings, output);
+        self.dynres = dynres;
         self.scale = start;
-        self.passes.resize(&self.ctx, scaled(output, hi), output);
+        self.passes.resize(&self.ctx, alloc, output);
         let h = &self.passes.images.history;
         self.present.set_sources(&self.ctx, &[&h[0].view, &h[1].view]);
         self.prev = None;
     }
 
-    /// Dynamic resolution controller: call with each frame's measured GPU
-    /// time. Steps down fast when over budget, up slowly when under.
+    /// Dynamic resolution: call with each finished frame's total GPU time
+    /// (the timestamps arrive a few frames late; the controller accounts for
+    /// that). No effect when off or while `fixed_scale` is set.
     pub fn update_scale(&mut self, gpu_ms: f64) {
         if self.fixed_scale.is_some() {
             return;
         }
-        let s = &self.settings;
-        let (lo, hi) = self.scale_bounds;
-        if gpu_ms > s.dynamic_lower_above_ms as f64 {
-            self.scale = (self.scale * 0.94).max(lo);
-        } else if gpu_ms < s.dynamic_raise_below_ms as f64 {
-            self.scale = (self.scale * 1.01).min(hi);
+        if let Some(ctl) = &mut self.dynres
+            && ctl.update(gpu_ms)
+        {
+            self.scale = ctl.size().1 as f32 / self.passes.images.output.1.max(1) as f32;
         }
+    }
+
+    /// Controller scale relative to the preset's internal size (1.0 = the
+    /// preset), `None` when dynamic resolution is off.
+    pub fn dynres_scale(&self) -> Option<f32> {
+        self.dynres.as_ref().map(|c| c.scale())
     }
 
     /// Ask for the centre pixel's surface next frame (world editing).
@@ -314,11 +324,15 @@ impl Renderer {
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
         self.world.flush(&self.ctx.queue);
-        let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
         let alloc = self.passes.images.alloc;
-        let size = {
-            let s = scaled(output, scale);
-            (s.0.min(alloc.0), s.1.min(alloc.1))
+        let size = match (&self.dynres, self.fixed_scale) {
+            // Controller sizes are already multiples of 8 and inside alloc.
+            (Some(ctl), None) => ctl.size(),
+            _ => {
+                let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
+                let s = scaled(output, scale);
+                (s.0.min(alloc.0), s.1.min(alloc.1))
+            }
         };
         self.render_size = size;
         let parity = (self.frame_index % 2) as usize;

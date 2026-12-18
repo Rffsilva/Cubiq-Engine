@@ -91,8 +91,54 @@ impl Kind {
     }
 }
 
+/// Dynamic resolution scale per frame (1.0 = the preset's internal size).
+#[derive(Debug, Serialize)]
+pub struct ScaleDist {
+    pub mean: f64,
+    pub min: f64,
+    pub p05: f64,
+    pub median: f64,
+    pub p95: f64,
+    pub max: f64,
+    /// Share of frames per 0.05 wide bucket: (bucket start, share).
+    pub histogram: Vec<(f64, f64)>,
+    /// How many times the size changed.
+    pub changes: usize,
+}
+
+impl ScaleDist {
+    pub fn of(scales: &[f64]) -> Option<Self> {
+        if scales.is_empty() {
+            return None;
+        }
+        let mut v = scales.to_vec();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
+        let mut hist: BTreeMap<i64, usize> = BTreeMap::new();
+        for &x in &v {
+            *hist.entry((x / 0.05 + 1e-6).floor() as i64).or_default() += 1;
+        }
+        Some(Self {
+            mean: v.iter().sum::<f64>() / v.len() as f64,
+            min: v[0],
+            p05: q(0.05),
+            median: q(0.5),
+            p95: q(0.95),
+            max: v[v.len() - 1],
+            histogram: hist
+                .into_iter()
+                .map(|(k, n)| (k as f64 * 0.05, n as f64 / v.len() as f64))
+                .collect(),
+            changes: scales.windows(2).filter(|w| w[0] != w[1]).count(),
+        })
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct SegmentResult {
+    /// Present when the run used `--dynres`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynres_scale: Option<ScaleDist>,
     pub kind: Option<Kind>,
     pub name: String,
     pub seconds: f64,
@@ -135,6 +181,7 @@ struct Rec {
     pool_full0: u64,
     queued_max: usize,
     mem: Vec<f64>,
+    scales: Vec<f64>,
     full_at: Option<f64>,
     idle_at: Option<f64>,
     pose_samples: Vec<f64>,
@@ -320,6 +367,7 @@ impl BenchRunner {
                 pool_full0: st.pool_full_events,
                 queued_max: 0,
                 mem: Vec::new(),
+                scales: Vec::new(),
                 full_at: None,
                 idle_at: None,
                 pose_samples: Vec::new(),
@@ -363,6 +411,9 @@ impl BenchRunner {
         // The first frames of a segment still show the last one's work.
         let measuring = r.frames > 3;
         if measuring {
+            if let Some(sc) = eng.renderer.dynres_scale() {
+                r.scales.push(sc as f64);
+            }
             r.cpu_ms.push(cpu_ms);
             if let Some(l) = gpu {
                 let total: f64 = l.iter().map(|p| p.ms).sum();
@@ -401,7 +452,9 @@ impl BenchRunner {
                 frames_over_16_6ms: r.cpu_ms.iter().filter(|&&x| x > 16.6).count(),
                 frames_over_25ms: r.cpu_ms.iter().filter(|&&x| x > 25.0).count(),
             };
+            let dynres_scale = ScaleDist::of(&r.scales);
             let seg = SegmentResult {
+                dynres_scale,
                 kind: Some(r.kind),
                 name: r.kind.name().into(),
                 seconds: r.t,
@@ -425,6 +478,12 @@ impl BenchRunner {
                 seg.level0_coverage_min.map(|c| format!("{:.0}%", c * 100.0)).unwrap_or("-".into()),
                 seg.time_to_idle_s.map(|t| format!("{t:.1} s")).unwrap_or("-".into()),
             );
+            if let Some(d) = &seg.dynres_scale {
+                println!(
+                    "                 dynres scale mean {:.2}  p05 {:.2}  median {:.2}  min {:.2}  max {:.2}  changes {}",
+                    d.mean, d.p05, d.median, d.min, d.max, d.changes
+                );
+            }
             if let Some(s) = self.results.last_mut() {
                 s.segments.push(seg);
             }

@@ -6,10 +6,12 @@
 pub mod alloc;
 pub mod bits;
 pub mod coords;
+pub mod dynres;
 pub mod format;
 pub mod hash;
 pub mod materials;
 pub mod settings;
 
 pub use coords::{ChunkCoord, LevelIndex, WorldPos};
+pub use dynres::{DynRes, DynResConfig};
 pub use settings::{Preset, Settings};

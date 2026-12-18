@@ -82,7 +82,7 @@ struct App {
 
 impl App {
     fn new(common: Common, bench: Option<BenchArgs>) -> Self {
-        let mut settings = Settings::preset(common.preset);
+        let mut settings = common.viewer_settings(bench.is_some());
         if common.no_vsync {
             settings.vsync = false;
         }
@@ -175,9 +175,11 @@ impl App {
             workers
         );
         if self.bench.is_some() {
-            // Fixed resolution: comparable numbers across runs and the
-            // M1/M4 estimates.
-            eng.renderer.fixed_scale = Some(eng.renderer.scale);
+            // Fixed resolution (unless --dynres): comparable numbers across
+            // runs and the M1/M4 estimates.
+            if !self.settings.dynamic_res {
+                eng.renderer.fixed_scale = Some(eng.renderer.scale);
+            }
             println!("benchmark running; hands off the keyboard and trackpad (Esc cancels)");
         }
         self.gfx = Some(Gfx {
@@ -405,8 +407,14 @@ impl App {
                 internal.1,
                 g.config.width,
                 g.config.height,
-                r.fixed_scale.unwrap_or(r.scale),
-                if r.fixed_scale.is_some() { " fixed" } else { " auto" },
+                r.dynres_scale().unwrap_or(r.fixed_scale.unwrap_or(r.scale)),
+                if r.fixed_scale.is_some() {
+                    " fixed"
+                } else if r.dynres.is_some() {
+                    " dyn"
+                } else {
+                    " static"
+                },
                 self.settings.vsync
             ),
             format!("cam   {:9.1} {:7.1} {:9.1} m   {} m/s", p.x, p.y, p.z, eng.camera.speed),
