@@ -1,0 +1,11 @@
+[package]
+name = "voxel-core"
+description = "Coordinates, level math, byte formats, bit operations and pool allocators"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+serde.workspace = true

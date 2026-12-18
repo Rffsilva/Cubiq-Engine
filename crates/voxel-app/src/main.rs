@@ -1,0 +1,308 @@
+//! Voxel engine prototype: interactive viewer, benchmark and self test.
+//!
+//!   voxel                         interactive viewer (fullscreen)
+//!   voxel bench --preset m1       benchmark, writes bench-results/*.json
+//!   voxel selftest                GPU results vs the CPU reference
+//!   voxel screenshot out.png      one headless frame
+
+mod app;
+mod bench;
+mod camera;
+mod cpuframes;
+mod engine;
+mod estimate;
+mod headless;
+mod machine;
+mod results;
+mod stats;
+
+use clap::{Args, Parser, Subcommand};
+use std::path::PathBuf;
+use voxel_core::{Preset, Settings};
+use voxel_gen::Scene;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "voxel",
+    version,
+    about = "Voxel engine performance prototype: ray-traced 6.25 cm voxels, clipmap streaming, editing"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct Common {
+    /// Settings preset: m1, m4 or reference.
+    #[arg(long, global = true, default_value = "m1")]
+    pub preset: Preset,
+    /// Scene: terrain, forest, city or lattice.
+    #[arg(long, global = true, default_value = "terrain")]
+    pub scene: Scene,
+    /// Edge of the calibration volume in voxels (power of two; 1024 = 128 MB).
+    #[arg(long, global = true, default_value_t = 1024)]
+    pub volume: i32,
+    /// Scale the world pools (software GPUs and CI need small ones). The
+    /// pools also shrink on their own to fit the device's limits.
+    #[arg(long, global = true, default_value_t = 1.0)]
+    pub pool_scale: f64,
+    /// Generation threads (0 = the preset's default: cores minus two).
+    #[arg(long, global = true, default_value_t = 0)]
+    pub workers: u32,
+    /// Run in a window instead of borderless fullscreen.
+    #[arg(long, global = true)]
+    pub windowed: bool,
+    /// Dynamic internal resolution: hold 60 fps by scaling the traced
+    /// resolution (0.6x to 1.0x of the preset; 1.25x on m4) in steps of 8 px.
+    /// On by default in the viewer; off in bench, profile and selftest unless
+    /// given (a bench then reports the scale distribution).
+    #[arg(long, global = true)]
+    pub dynres: bool,
+    /// Turn dynamic resolution off (fixed preset resolution).
+    #[arg(long, global = true, conflicts_with = "dynres")]
+    pub no_dynres: bool,
+    /// GPU time the controller holds, ms (default 14.0 = 16.7 minus margin;
+    /// e.g. 7.0 to hold 120 fps).
+    #[arg(long, global = true)]
+    pub dynres_target: Option<f32>,
+    /// Smallest and largest scale relative to the preset's internal size.
+    #[arg(long, global = true)]
+    pub dynres_min: Option<f32>,
+    #[arg(long, global = true)]
+    pub dynres_max: Option<f32>,
+    /// Disable vsync. In a benchmark this gives real GPU times (no clock-down
+    /// while waiting for the display); the results file records it.
+    #[arg(long, global = true)]
+    pub no_vsync: bool,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Interactive viewer (default).
+    Run,
+    /// Calibration plus a scripted frame-time run; writes a results file.
+    Bench(BenchArgs),
+    /// Compare GPU output with the CPU reference. Exit 0 pass, 1 fail, 2 no GPU.
+    Selftest {
+        /// Also save the rendered test image here.
+        #[arg(long)]
+        image: Option<PathBuf>,
+    },
+    /// Render one frame headless and save it as PNG.
+    Screenshot {
+        path: PathBuf,
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 800)]
+        height: u32,
+        /// Debug view: 0 shaded, 1 normals, 2 levels, 3 step heat map,
+        /// 4 fallback, 5 albedo, 6 AO, 7 shadow, 8 distance.
+        #[arg(long, default_value_t = 0)]
+        view: u32,
+        /// Frames to accumulate (temporal upscaler) before saving.
+        #[arg(long, default_value_t = 16)]
+        frames: u32,
+        /// Camera yaw and pitch in degrees.
+        #[arg(long, default_value_t = 20.0)]
+        yaw: f32,
+        #[arg(long, default_value_t = -8.0)]
+        pitch: f32,
+        /// Camera position x,y,z in metres (default: the scene's spawn).
+        #[arg(long, value_delimiter = ',')]
+        at: Option<Vec<f64>>,
+        /// Fixed upscale: render width/x by height/x internally and let the
+        /// temporal upscaler fill the output (0 = the preset's dynamic start).
+        #[arg(long, default_value_t = 0.0)]
+        upscale: f32,
+    },
+    /// CPU reference walk: where primary-ray steps go, by level and skip size.
+    Stepstats {
+        /// Camera height above the spawn point, metres.
+        #[arg(long, default_value_t = 0.0)]
+        rise: f64,
+        #[arg(long, default_value_t = 320)]
+        width: u32,
+        #[arg(long, default_value_t = 200)]
+        height: u32,
+        #[arg(long, default_value_t = 20.0)]
+        yaw: f32,
+        #[arg(long, default_value_t = -8.0)]
+        pitch: f32,
+    },
+    /// Main-thread CPU time per frame while walking, teleporting, editing
+    /// and switching scenes (no window, no render).
+    Cpuframes(CpuFramesArgs),
+    /// Headless per-pass GPU profile with features toggled off one by one.
+    /// No window; takes about a minute per scene.
+    Profile {
+        /// Scenes, comma separated (default: all four).
+        #[arg(long, value_delimiter = ',')]
+        scenes: Option<Vec<Scene>>,
+        /// Internal render size (the M1 target is 1280x800).
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        #[arg(long, default_value_t = 800)]
+        height: u32,
+        /// Frames per view and variant.
+        #[arg(long, default_value_t = 24)]
+        frames: u32,
+        /// Camera directions per scene, spread around the spawn.
+        #[arg(long, default_value_t = 4)]
+        views: u32,
+        /// Output size = internal size x this (the temporal upscaler runs
+        /// at output size; 2 matches an M1 Air's 2560x1600 panel).
+        #[arg(long, default_value_t = 2.0)]
+        upscale: f32,
+        /// Camera speed in m/s along the view (with a slow yaw), so reuse
+        /// of the previous frame is measured with real motion. 0 = static.
+        #[arg(long = "move", default_value_t = 6.0)]
+        move_speed: f32,
+    },
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct CpuFramesArgs {
+    /// Seconds per scenario.
+    #[arg(long, default_value_t = 12.0)]
+    pub seconds: f64,
+    /// Run one scenario only: walk6, walk20, walk60, teleport, edit, scene.
+    #[arg(long)]
+    pub only: Option<String>,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct BenchArgs {
+    /// Where results files go.
+    #[arg(long, default_value = "bench-results")]
+    pub out: PathBuf,
+    /// Seconds of scripted camera motion to measure.
+    #[arg(long, default_value_t = 20.0)]
+    pub seconds: f64,
+    /// No window: offscreen frames (CI, software GPUs). Frame pacing is not
+    /// measured in this mode.
+    #[arg(long)]
+    pub headless: bool,
+    /// Headless output size.
+    #[arg(long, default_value_t = 2560)]
+    pub width: u32,
+    #[arg(long, default_value_t = 1600)]
+    pub height: u32,
+    /// Calibration resolution (the plan's M1 internal resolution).
+    #[arg(long, default_value_t = 1280)]
+    pub calib_width: u32,
+    #[arg(long, default_value_t = 800)]
+    pub calib_height: u32,
+    /// Calibration repeats per step count.
+    #[arg(long, default_value_t = 7)]
+    pub repeats: usize,
+    /// Scenes to run, comma separated (default: all four).
+    #[arg(long, value_delimiter = ',')]
+    pub scenes: Option<Vec<Scene>>,
+    /// Short segments and few poses (CI smoke run).
+    #[arg(long)]
+    pub quick: bool,
+    /// Minutes of 20 m/s riding at the end of the first scene (memory soak).
+    #[arg(long, default_value_t = 0.0)]
+    pub soak_minutes: f64,
+    /// Skip the calibration kernel.
+    #[arg(long)]
+    pub no_calibration: bool,
+}
+
+impl BenchArgs {
+    pub fn plan(&self) -> bench::BenchPlan {
+        let scenes = self.scenes.clone().unwrap_or_else(|| Scene::ALL.to_vec());
+        if self.quick {
+            bench::BenchPlan::quick(scenes)
+        } else {
+            bench::BenchPlan::full(scenes, self.soak_minutes)
+        }
+    }
+}
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let cli = Cli::parse();
+    let code = match cli.command.unwrap_or(Command::Run) {
+        Command::Run => app::run(cli.common, None),
+        Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
+        Command::Bench(b) => app::run(cli.common, Some(b)),
+        Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
+        Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
+        Command::Screenshot {
+            path,
+            width,
+            height,
+            view,
+            frames,
+            yaw,
+            pitch,
+            at,
+            upscale,
+        } => headless::screenshot(&cli.common, &path, (width, height, upscale), view, frames, (yaw, pitch), at),
+        Command::Stepstats {
+            rise,
+            width,
+            height,
+            yaw,
+            pitch,
+        } => headless::stepstats(&cli.common, (width, height), (yaw, pitch), rise),
+        Command::Profile {
+            scenes,
+            width,
+            height,
+            frames,
+            views,
+            upscale,
+            move_speed,
+        } => {
+            let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
+            headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale, move_speed)
+        }
+    };
+    std::process::exit(code);
+}
+
+impl Common {
+    /// Settings for tools that must stay comparable: dynamic resolution is
+    /// only on when asked for with `--dynres`.
+    pub fn settings(&self) -> Settings {
+        let mut s = Settings::preset(self.preset);
+        s.dynamic_res = self.dynres && !self.no_dynres;
+        self.apply_dynres_tuning(&mut s);
+        s
+    }
+
+    fn apply_dynres_tuning(&self, s: &mut Settings) {
+        if let Some(t) = self.dynres_target {
+            s.dynamic_target_ms = t.clamp(2.0, 250.0);
+        }
+        if let Some(v) = self.dynres_min {
+            s.dynamic_floor = v.clamp(0.1, 1.0);
+        }
+        if let Some(v) = self.dynres_max {
+            s.dynamic_ceil = v.clamp(1.0, 2.0);
+        }
+    }
+
+    /// Settings for the viewer: dynamic resolution on unless `--no-dynres`
+    /// (a bench run follows `settings()` instead).
+    pub fn viewer_settings(&self, bench: bool) -> Settings {
+        let mut s = self.settings();
+        if !bench {
+            s.dynamic_res = !self.no_dynres;
+        }
+        s
+    }
+
+    pub fn workers(&self, settings: &Settings) -> usize {
+        if self.workers > 0 {
+            return self.workers as usize;
+        }
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        settings.resolved_workers(cores)
+    }
+}

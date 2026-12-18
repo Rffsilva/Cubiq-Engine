@@ -1,0 +1,13 @@
+[package]
+name = "voxel-stream"
+description = "Clipmap manager, job priorities, worker pool, upload scheduling, eviction"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+voxel-gen.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+serde.workspace = true

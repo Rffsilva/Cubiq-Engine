@@ -1,0 +1,669 @@
+//! Frame orchestration: beam, primary, shadow, shade, temporal upscale, then
+//! tonemap + HUD + present, each wrapped in GPU timers. Also dynamic
+//! resolution, the edit pick readback and image readbacks for tests.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use glam::{DVec3, Vec3};
+use voxel_core::{Settings, WorldPos};
+use voxel_stream::gpu_layout::{LevelGpu, MAX_LEVELS};
+
+use crate::frame::*;
+use crate::gpu::GpuContext;
+use crate::passes::WorldPasses;
+use crate::present::{self, HUD_COLS, HUD_ROWS, PresentPass, PresentUniform};
+use crate::timers::GpuTimers;
+use crate::world::WorldGpu;
+
+/// Feature switches (debug keys, benchmark A/B runs, the self test).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Toggles {
+    pub beam: bool,
+    pub shadows: bool,
+    pub temporal: bool,
+    pub ao: bool,
+    pub crossfade: bool,
+    pub cone_lod: bool,
+    pub jitter: bool,
+    /// Off by default: on the M5 it saved nothing in normal scenes and cost
+    /// ~1 ms in lattice. Start primary rays from last frame's depth where that is provably
+    /// safe (FLAG_REUSE).
+    pub reuse: bool,
+    /// Sun shadows: tiles of shadow rays trace on alternate frames and
+    /// reproject last frame's result otherwise (FLAG_SHADOW_REUSE). Only
+    /// while the sun is still and the world change list is known.
+    pub shadow_reuse: bool,
+}
+
+impl Default for Toggles {
+    fn default() -> Self {
+        Self {
+            beam: true,
+            shadows: true,
+            temporal: true,
+            ao: true,
+            crossfade: true,
+            cone_lod: true,
+            jitter: true,
+            reuse: false,
+            shadow_reuse: false,
+        }
+    }
+}
+
+impl Toggles {
+    fn flags(&self) -> u32 {
+        let mut f = 0;
+        for (on, bit) in [
+            (self.crossfade, FLAG_CROSSFADE),
+            (self.cone_lod, FLAG_CONE_LOD),
+            (self.beam, FLAG_BEAM),
+            (self.shadows, FLAG_SHADOWS),
+            (self.temporal, FLAG_TEMPORAL),
+            (self.ao, FLAG_AO),
+            (self.reuse, FLAG_REUSE),
+            (self.shadow_reuse, FLAG_SHADOW_REUSE),
+        ] {
+            if on {
+                f |= bit;
+            }
+        }
+        f
+    }
+}
+
+/// What the app hands the renderer each frame.
+#[derive(Clone, Debug)]
+pub struct FrameInput {
+    pub camera: WorldPos,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Horizontal field of view in radians.
+    pub hfov: f32,
+    pub sun: Vec3,
+    pub debug_view: u32,
+    pub max_steps: u32,
+    pub shadow_steps: u32,
+    pub time: f32,
+    pub hud_enabled: bool,
+    pub exposure: f32,
+    pub toggles: Toggles,
+    /// One entry per clipmap level, from the streamer's boxes.
+    pub levels: Vec<LevelGpu>,
+    /// Drop temporal history (teleports, scene changes).
+    pub reset_history: bool,
+    /// World-space boxes whose contents changed since the last frame
+    /// (streaming uploads and evictions, edits), as (min, max) in metres
+    /// relative to the camera. Rays through them may not reuse last
+    /// frame's depth. None = too many to list: no reuse this frame.
+    pub changed: Option<Vec<[Vec3; 2]>>,
+}
+
+/// Result of a centre-pixel pick (world editing).
+#[derive(Clone, Copy, Debug)]
+pub struct Pick {
+    /// Hit point in world metres, or None on sky.
+    pub point: Option<DVec3>,
+    /// Surface normal of the hit face.
+    pub normal: Vec3,
+    pub level: u32,
+}
+
+struct PrevCam {
+    pos: WorldPos,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    size: (u32, u32),
+    output: (u32, u32),
+    sun: Vec3,
+    /// Whether the frame traced shadows: with them off its shadow image
+    /// holds `lit = 1` everywhere, which shadow reuse must not take.
+    shadows: bool,
+    /// Level 0's box (min chunk, size in chunks): depth reuse compares
+    /// level 0 between frames and needs it unchanged.
+    box0: Option<([i32; 3], i32)>,
+}
+
+const PICK_IDLE: u8 = 0;
+const PICK_MAPPING: u8 = 1;
+const PICK_READY: u8 = 2;
+
+pub struct Renderer {
+    pub ctx: GpuContext,
+    pub settings: Settings,
+    pub world: WorldGpu,
+    pub passes: WorldPasses,
+    pub present: PresentPass,
+    pub timers: GpuTimers,
+    pub output_format: wgpu::TextureFormat,
+    pub frame_index: u32,
+    /// Internal size as a share of the output, per axis (start value, then
+    /// whatever the dynamic resolution controller last chose).
+    pub scale: f32,
+    /// Dynamic resolution controller (`settings.dynamic_res`). Textures are
+    /// allocated at its largest size; smaller frames render into the
+    /// top-left sub-rect and the upscaler reads them by UV.
+    pub dynres: Option<voxel_core::DynRes>,
+    /// Fixed scale (bench A/B runs, tests): disables the controller.
+    pub fixed_scale: Option<f32>,
+    in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
+    pub render_size: (u32, u32),
+    pub last_parity: usize,
+    /// Which reach image the last frame wrote (the next one reads it). Kept
+    /// apart from the frame parity, which tests rewind.
+    reach_slot: usize,
+    /// Whether the last frame's primary rays could reuse depth (stats).
+    pub reuse_active: bool,
+    /// Primary was compiled with the reach reduction (OPT_REUSE_TILES):
+    /// without it depth reuse stays off whatever the toggle says.
+    reuse_tiles: bool,
+    prev: Option<PrevCam>,
+    pick_buf: wgpu::Buffer,
+    pick_state: Arc<AtomicU8>,
+    pick_requested: bool,
+    pick_ray: (WorldPos, Vec3),
+}
+
+pub fn camera_basis(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
+    let forward = Vec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos()).normalize();
+    let right = forward.cross(Vec3::Y).normalize();
+    let up = right.cross(forward);
+    (forward, right, up)
+}
+
+/// Scaled basis as the shaders use it: `forward + right * ndc.x + up * ndc.y`.
+pub fn scaled_basis(yaw: f32, pitch: f32, hfov: f32, size: (u32, u32)) -> (Vec3, Vec3, Vec3) {
+    let (f, r, u) = camera_basis(yaw, pitch);
+    let half = (hfov * 0.5).tan();
+    let aspect = size.0 as f32 / size.1.max(1) as f32;
+    (f, r * half, u * half / aspect)
+}
+
+/// Ray direction for internal pixel coordinate `px` (pixel centre = i + 0.5),
+/// as `camera_dir` in world.wgsl computes it.
+pub fn pixel_dir(basis: (Vec3, Vec3, Vec3), px: (f32, f32), size: (u32, u32)) -> Vec3 {
+    let ndc = (px.0 / size.0 as f32 * 2.0 - 1.0, 1.0 - px.1 / size.1 as f32 * 2.0);
+    (basis.0 + basis.1 * ndc.0 + basis.2 * ndc.1).normalize()
+}
+
+/// Frames the CPU may queue ahead of the GPU.
+const MAX_FRAMES_IN_FLIGHT: usize = 2;
+
+/// Cross-fade threshold (one per 8x8 pixel tile), as `pixel_noise` in
+/// world.wgsl.
+pub fn pixel_noise(x: u32, y: u32, frame: u32) -> f32 {
+    (voxel_core::hash::hash2((x >> 3) as i32, (y >> 3) as i32, frame) >> 8) as f32 / 16_777_216.0
+}
+
+/// The dynamic resolution controller and the allocation size for `output`.
+fn dynres_for(settings: &Settings, output: (u32, u32)) -> (Option<voxel_core::DynRes>, (u32, u32), f32) {
+    let base = settings.internal_size(output);
+    let start = base.1 as f32 / output.1.max(1) as f32;
+    if settings.dynamic_res {
+        let ctl = voxel_core::DynRes::new(settings.dynres_config(), base, output);
+        let alloc = ctl.max_size();
+        (Some(ctl), alloc, start)
+    } else {
+        (None, base, start)
+    }
+}
+
+fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
+    (
+        ((output.0 as f32 * s).round() as u32).max(8),
+        ((output.1 as f32 * s).round() as u32).max(8),
+    )
+}
+
+impl Renderer {
+    /// `pool_scale` shrinks the world pools (software GPUs, CI).
+    pub fn new(ctx: GpuContext, settings: Settings, pool_scale: f64, output_format: wgpu::TextureFormat, output: (u32, u32)) -> Self {
+        let world = WorldGpu::new(&ctx, &settings, pool_scale);
+        let (dynres, alloc, start) = dynres_for(&settings, output);
+        let passes = WorldPasses::new(&ctx, &world, alloc, output);
+        let mut present = PresentPass::new(&ctx, output_format);
+        present.set_sources(&ctx, &[&passes.images.history[0].view, &passes.images.history[1].view]);
+        let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
+        let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pick readback"),
+            size: 512,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            ctx,
+            settings,
+            world,
+            passes,
+            present,
+            timers,
+            output_format,
+            frame_index: 0,
+            scale: start,
+            dynres,
+            fixed_scale: None,
+            in_flight: std::collections::VecDeque::new(),
+            render_size: scaled(output, start),
+            last_parity: 0,
+            reach_slot: 0,
+            reuse_active: false,
+            reuse_tiles: crate::shaders::world_const_bool("OPT_REUSE_TILES"),
+            prev: None,
+            pick_buf,
+            pick_state: Arc::new(AtomicU8::new(PICK_IDLE)),
+            pick_requested: false,
+            pick_ray: (WorldPos::default(), Vec3::Z),
+        }
+    }
+
+    pub fn internal_size(&self) -> (u32, u32) {
+        self.render_size
+    }
+
+    pub fn set_hud(&mut self, lines: &[String]) {
+        self.present.set_hud_text(&self.ctx, lines);
+    }
+
+    fn ensure_output(&mut self, output: (u32, u32)) {
+        if self.passes.images.output == output {
+            return;
+        }
+        let (dynres, alloc, start) = dynres_for(&self.settings, output);
+        self.dynres = dynres;
+        self.scale = start;
+        self.passes.resize(&self.ctx, alloc, output);
+        let h = &self.passes.images.history;
+        self.present.set_sources(&self.ctx, &[&h[0].view, &h[1].view]);
+        self.prev = None;
+    }
+
+    /// Dynamic resolution: call with each finished frame's total GPU time
+    /// (the timestamps arrive a few frames late; the controller accounts for
+    /// that). No effect when off or while `fixed_scale` is set.
+    pub fn update_scale(&mut self, gpu_ms: f64) {
+        if self.fixed_scale.is_some() {
+            return;
+        }
+        if let Some(ctl) = &mut self.dynres
+            && ctl.update(gpu_ms)
+        {
+            self.scale = ctl.size().1 as f32 / self.passes.images.output.1.max(1) as f32;
+        }
+    }
+
+    /// Controller scale relative to the preset's internal size (1.0 = the
+    /// preset), `None` when dynamic resolution is off.
+    pub fn dynres_scale(&self) -> Option<f32> {
+        self.dynres.as_ref().map(|c| c.scale())
+    }
+
+    /// Ask for the centre pixel's surface next frame (world editing).
+    pub fn request_pick(&mut self) {
+        if self.pick_state.load(Ordering::Acquire) == PICK_IDLE {
+            self.pick_requested = true;
+        }
+    }
+
+    /// The pick result, once the GPU has finished it.
+    pub fn take_pick(&mut self) -> Option<Pick> {
+        if self.pick_state.load(Ordering::Acquire) != PICK_READY {
+            return None;
+        }
+        let words: Vec<u32> = {
+            let data = self.pick_buf.get_mapped_range(..).expect("pick mapped");
+            bytemuck::cast_slice(&data).to_vec()
+        };
+        self.pick_buf.unmap();
+        self.pick_state.store(PICK_IDLE, Ordering::Release);
+        let t = f32::from_bits(words[0]);
+        let id = words[64];
+        let face = id & 7;
+        let (cam, dir) = self.pick_ray;
+        let normal = if face < 6 {
+            let mut n = Vec3::ZERO;
+            n[(face / 2) as usize] = if face & 1 == 1 { -1.0 } else { 1.0 };
+            n
+        } else {
+            Vec3::ZERO
+        };
+        Some(Pick {
+            point: (face < 6 && t < 1.0e8).then(|| cam.to_metres() + dir.as_dvec3() * t as f64),
+            normal,
+            level: (id >> 3) & 7,
+        })
+    }
+
+    /// Encode and submit one frame into `target`.
+    pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
+        self.ensure_output(output);
+        self.world.flush(&self.ctx.queue);
+        let alloc = self.passes.images.alloc;
+        let size = match (&self.dynres, self.fixed_scale) {
+            // Controller sizes are already multiples of 8 and inside alloc.
+            (Some(ctl), None) => ctl.size(),
+            _ => {
+                let scale = self.fixed_scale.unwrap_or(self.scale).clamp(0.05, 1.0);
+                let s = scaled(output, scale);
+                (s.0.min(alloc.0), s.1.min(alloc.1))
+            }
+        };
+        self.render_size = size;
+        let parity = (self.frame_index % 2) as usize;
+        // Shadow reuse reads the other shadow image, which must hold the
+        // last frame's (tests rewind frame_index).
+        let shadow_prev_ok = self.last_parity != parity;
+        self.last_parity = parity;
+        let (forward, right, up) = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+        let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
+        let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
+        let prev = self.prev.as_ref();
+        let prev_delta = prev
+            .map(|p| (p.pos.to_metres() - input.camera.to_metres()).as_vec3())
+            .unwrap_or(Vec3::ZERO);
+        let mut levels = [LevelGpu::default(); MAX_LEVELS];
+        for (dst, l) in levels.iter_mut().zip(&input.levels) {
+            *dst = *l;
+        }
+        // Depth reuse needs last frame's reach image to belong to the frame
+        // `prev` describes (true whenever `prev` is set: every frame writes
+        // one), an unchanged level 0 box and a change list.
+        let box0 = input.levels.first().map(|l| (l.box_min, l.box_chunks));
+        let reuse = input.toggles.reuse
+            && self.reuse_tiles
+            && history_valid
+            && input.changed.is_some()
+            && box0.is_some()
+            && prev.is_some_and(|p| p.box0 == box0);
+        self.reuse_active = reuse;
+        if reuse {
+            let mask = crate::reuse_mask::build_tile_mask(input.changed.as_deref(), forward, right, up, size.0, size.1);
+            self.passes.write_change_mask(&self.ctx.queue, size, &mask);
+        }
+        let reach_write = 1 - self.reach_slot;
+        let jitter = if input.toggles.jitter {
+            halton_jitter(self.frame_index)
+        } else {
+            [0.0, 0.0]
+        };
+        let fu = FrameUniform {
+            forward: forward.into(),
+            width: size.0,
+            right: right.into(),
+            height: size.1,
+            up: up.into(),
+            frame_index: self.frame_index,
+            sun: input.sun.normalize().into(),
+            num_levels: input.levels.len().min(MAX_LEVELS) as u32,
+            jitter,
+            cone_slope: pixel_angle,
+            cone0: 0.0,
+            table: self.world.table as i32,
+            max_steps: input.max_steps,
+            flags: {
+                let mut f = input.toggles.flags();
+                if !reuse {
+                    f &= !FLAG_REUSE;
+                }
+                // Last frame's shadows are only reusable from the same sun.
+                // Edits and streaming lag at most SHADOW_REUSE_MAX_AGE frames.
+                if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun && p.shadows)) {
+                    f &= !FLAG_SHADOW_REUSE;
+                }
+                f
+            },
+            debug_view: input.debug_view,
+            prev_forward: prev.map(|p| p.forward).unwrap_or(forward).into(),
+            out_width: output.0,
+            prev_right: prev.map(|p| p.right).unwrap_or(right).into(),
+            out_height: output.1,
+            prev_up: prev.map(|p| p.up).unwrap_or(up).into(),
+            time: input.time,
+            prev_delta: prev_delta.into(),
+            history_valid: history_valid as u32,
+            mat_base: self.world.mat_bases(),
+            shadow_steps: input.shadow_steps,
+            alloc_size: [alloc.0, alloc.1],
+            prev_size: prev.map(|p| [p.size.0, p.size.1]).unwrap_or([size.0, size.1]),
+            levels,
+        };
+        self.ctx.queue.write_buffer(&self.passes.frame_buffer, 0, bytemuck::bytes_of(&fu));
+        let scale_hud = present::hud_scale(output.1);
+        let present_params = PresentUniform {
+            uv_scale: [1.0, 1.0],
+            output_size: [output.0 as f32, output.1 as f32],
+            hud_origin: [12.0 * scale_hud, 12.0 * scale_hud],
+            hud_scale: scale_hud,
+            hud_enabled: input.hud_enabled as u32,
+            hud_cols: HUD_COLS,
+            hud_rows: HUD_ROWS,
+            exposure: input.exposure,
+            _pad: 0,
+        };
+
+        let mut enc = self
+            .ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        self.timers.begin_frame();
+        let p = &self.passes;
+        if input.toggles.beam {
+            let t = self.timers.pass("beam");
+            p.beam(&mut enc, size, self.timers.compute_writes(t));
+        }
+        let t = self.timers.pass("primary");
+        p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
+        let t = self.timers.pass("shadow");
+        p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        let t = self.timers.pass("shade");
+        p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        let t = self.timers.pass("temporal");
+        p.temporal(&mut enc, parity, self.timers.compute_writes(t));
+        // Not timed: render-pass timestamps on Apple's tile-based GPUs
+        // report nonsense (seen on an M5), which poisoned the GPU totals.
+        // The pass is a fullscreen blit plus HUD, well under 0.5 ms.
+        self.present.encode(&self.ctx, &mut enc, target, &present_params, parity, None);
+        let picking = self.pick_requested;
+        if picking {
+            let c = (size.0 / 2, size.1 / 2);
+            let im = &self.passes.images;
+            for (tex, offset) in [(&im.depth[parity].texture, 0u64), (&im.id.texture, 256)] {
+                enc.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: c.0, y: c.1, z: 0 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &self.pick_buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset,
+                            bytes_per_row: None,
+                            rows_per_image: None,
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            let (f, r, u) = (forward, right, up);
+            let px = (c.0 as f32 + 0.5 + jitter[0], c.1 as f32 + 0.5 + jitter[1]);
+            self.pick_ray = (input.camera, pixel_dir((f, r, u), px, size));
+        }
+        self.timers.resolve(&mut enc);
+        let index = self.ctx.queue.submit([enc.finish()]);
+        self.timers.after_submit();
+        // At most MAX_FRAMES_IN_FLIGHT frames queued on the GPU: without
+        // vsync, presenting does not block on Metal, and the CPU would run
+        // ahead by seconds (stalls, unbounded memory).
+        self.in_flight.extend(index);
+        while self.in_flight.len() > MAX_FRAMES_IN_FLIGHT {
+            let oldest = self.in_flight.pop_front();
+            let _ = self.ctx.device.poll(wgpu::PollType::Wait {
+                submission_index: oldest,
+                timeout: None,
+            });
+        }
+        if picking {
+            self.pick_requested = false;
+            self.pick_state.store(PICK_MAPPING, Ordering::Release);
+            let state = self.pick_state.clone();
+            self.pick_buf.map_async(wgpu::MapMode::Read, .., move |r| {
+                state.store(if r.is_ok() { PICK_READY } else { PICK_IDLE }, Ordering::Release);
+            });
+        }
+        self.world.begin_frame();
+        let (cf, cr, cu) = (forward, right, up);
+        self.prev = Some(PrevCam {
+            pos: input.camera,
+            forward: cf,
+            right: cr,
+            up: cu,
+            size,
+            output,
+            sun: input.sun,
+            shadows: input.toggles.shadows,
+            box0,
+        });
+        self.reach_slot = reach_write;
+        self.frame_index = self.frame_index.wrapping_add(1);
+    }
+
+    /// Poll for finished GPU work and timer results. Non-blocking.
+    pub fn poll(&mut self) -> bool {
+        let _ = self.ctx.device.poll(wgpu::PollType::Poll);
+        self.timers.collect()
+    }
+
+    /// Wait for all submitted work. True if new timer results arrived.
+    pub fn wait(&mut self) -> bool {
+        let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
+        self.timers.collect()
+    }
+
+    /// Render one frame into an offscreen RGBA8 sRGB image and read it back
+    /// (headless runs and screenshots). Requires `output_format` to be
+    /// `Rgba8UnormSrgb`.
+    pub fn render_to_image(&mut self, size: (u32, u32), input: &FrameInput) -> Vec<u8> {
+        let texture = self.offscreen_target(size);
+        let view = texture.create_view(&Default::default());
+        self.render(&view, size, input);
+        read_texture_words(&self.ctx, &texture, size)
+            .into_iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect()
+    }
+
+    pub fn offscreen_target(&self, size: (u32, u32)) -> wgpu::Texture {
+        assert_eq!(self.output_format, wgpu::TextureFormat::Rgba8UnormSrgb);
+        self.ctx.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen output"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    /// Last frame's hit distances (metres; >= 1e8 = sky), render size.
+    pub fn read_depth(&self) -> Vec<f32> {
+        let t = &self.passes.images.depth[self.last_parity].texture;
+        read_texture_words(&self.ctx, t, self.render_size)
+            .into_iter()
+            .map(f32::from_bits)
+            .collect()
+    }
+
+    /// Last frame's half-resolution shadow image: per texel (lit + 2 * age,
+    /// distance of the traced pixel), see shadow.wgsl.
+    pub fn read_shadow(&self) -> Vec<[f32; 2]> {
+        let half = (self.render_size.0.div_ceil(2), self.render_size.1.div_ceil(2));
+        let t = &self.passes.images.shadow[self.last_parity].texture;
+        let w = read_texels(&self.ctx, t, half, 8);
+        (0..w.len() / 2)
+            .map(|i| [f32::from_bits(w[2 * i]), f32::from_bits(w[2 * i + 1])])
+            .collect()
+    }
+
+    /// Last frame's packed surface ids, render size.
+    pub fn read_ids(&self) -> Vec<u32> {
+        read_texture_words(&self.ctx, &self.passes.images.id.texture, self.render_size)
+    }
+
+    /// Last frame's step counts, render size.
+    pub fn read_steps(&self) -> Vec<u32> {
+        read_texture_words(&self.ctx, &self.passes.images.steps.texture, self.render_size)
+    }
+}
+
+/// Read the top-left `size` texels of a 4-byte-per-texel texture.
+pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u32> {
+    read_texels(ctx, texture, size, 4)
+}
+
+/// Read the top-left `size` texels of a texture of `texel_bytes` (a
+/// multiple of 4) per texel, as u32 words, row-major.
+fn read_texels(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32), texel_bytes: u32) -> Vec<u32> {
+    let row = size.0 * texel_bytes;
+    let padded = row.div_ceil(256) * 256;
+    let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("image readback"),
+        size: (padded * size.1) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = ctx.device.create_command_encoder(&Default::default());
+    enc.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(size.1),
+            },
+        },
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+    );
+    ctx.queue.submit([enc.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |_| {});
+    let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
+    let data = buffer.get_mapped_range(..).expect("mapped").to_vec();
+    buffer.unmap();
+    let mut out = Vec::with_capacity((size.0 * size.1 * texel_bytes / 4) as usize);
+    for y in 0..size.1 as usize {
+        let start = y * padded as usize;
+        out.extend(bytemuck::pod_collect_to_vec::<u8, u32>(&data[start..start + row as usize]));
+    }
+    out
+}
+
+/// RGBA8 bytes of a texture (screenshots).
+pub fn read_texture_rgba8(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u8> {
+    read_texture_words(ctx, texture, size)
+        .into_iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect()
+}

@@ -1,0 +1,20 @@
+//! GPU side of the engine: device setup, world pools, shaders, passes and
+//! timers.
+
+pub mod calibration;
+pub mod font_data;
+pub mod frame;
+pub mod gpu;
+pub mod passes;
+pub mod present;
+pub mod renderer;
+pub mod reuse_mask;
+pub mod shaders;
+pub mod timers;
+pub mod volume;
+pub mod world;
+
+pub use gpu::{AdapterSummary, GpuContext};
+pub use renderer::{FrameInput, Pick, Renderer, Toggles};
+pub use timers::{GpuTimers, PassTiming};
+pub use world::WorldGpu;

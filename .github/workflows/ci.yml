@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux tests, shader checks, software-GPU self test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Install lavapipe (software Vulkan)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit tests and WGSL to Metal translation
+        run: cargo test --all
+      - name: GPU self test on lavapipe
+        env:
+          WGPU_BACKEND: vulkan
+        run: cargo run --release -p voxel-app -- selftest --image selftest.png
+      - name: Headless bench smoke run
+        env:
+          WGPU_BACKEND: vulkan
+        # Pool scale 0.5 fits lavapipe's 128 MB binding limit without the
+        # automatic shrink; numbers from a software GPU are not performance.
+        run: >
+          cargo run --release -p voxel-app -- bench --headless --quick
+          --scenes terrain,lattice --pool-scale 0.5
+          --width 320 --height 200 --calib-width 160 --calib-height 100 --repeats 2
+          --out bench-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-selftest
+          path: |
+            selftest.png
+            bench-ci/
+
+  macos:
+    name: macOS build and Metal smoke test
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --all-targets
+      - name: Tests
+        run: cargo test --release --all
+      - name: Metal self test
+        # Hosted macOS runners are virtual machines; whether they expose a
+        # Metal device to wgpu is what this step finds out (plan, P0).
+        # Exit code 2 means no GPU adapter: reported, not failed.
+        run: |
+          set +e
+          ./target/release/voxel selftest --image selftest-metal.png
+          code=$?
+          if [ $code -eq 2 ]; then
+            echo "::warning::No Metal adapter on this runner; Metal checks fall back to naga translation only."
+            exit 0
+          fi
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-selftest
+          path: selftest-metal.png
+          if-no-files-found: ignore

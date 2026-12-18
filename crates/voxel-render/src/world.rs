@@ -1,0 +1,189 @@
+//! GPU copies of the streaming pools and the clip table.
+//!
+//! The streamer writes through [`WorldSink`]. Pool writes go straight into
+//! the queue; clip entries go to a CPU mirror whose changed ranges are uploaded once per
+//! frame ([`WorldGpu::flush`]), after that frame's pool writes, so a chunk is
+//! never visible before its data.
+
+use voxel_core::Settings;
+use voxel_core::format::MatKind;
+use voxel_core::materials::{self, MaterialGpu};
+use voxel_stream::{GpuSink, PoolId, PoolLayout};
+
+use crate::gpu::GpuContext;
+
+pub struct WorldGpu {
+    pub layout: PoolLayout,
+    /// Pool scale actually used (1.0 unless the device's binding limit
+    /// forced smaller pools, or the caller asked for smaller).
+    pub scale: f64,
+    pub levels: u32,
+    pub table: u32,
+    pub clip: wgpu::Buffer,
+    pub chunks: wgpu::Buffer,
+    pub sectors: wgpu::Buffer,
+    pub bricks: wgpu::Buffer,
+    pub brick_mats: wgpu::Buffer,
+    pub materials: wgpu::Buffer,
+    pub mat_table: wgpu::Buffer,
+    clip_mirror: Vec<u32>,
+    /// Dirty word range of the mirror, per level (lo >= hi: clean).
+    clip_dirty: Vec<(usize, usize)>,
+    /// Bytes written this frame and in total.
+    pub frame_bytes: u64,
+    pub total_bytes: u64,
+}
+
+fn storage(device: &wgpu::Device, label: &str, words: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (words.max(4) * 4) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Largest single buffer the layout needs, in bytes.
+pub fn largest_buffer(l: &PoolLayout) -> u64 {
+    [
+        l.chunk_words(),
+        l.sector_words(),
+        l.brick_words(),
+        l.brick_mat_words(),
+        l.material_words(),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0) as u64
+        * 4
+}
+
+/// Pool layout for `settings` at `scale`, shrunk further if a buffer would
+/// exceed the device's storage binding or buffer size limit.
+pub fn fit_layout(settings: &Settings, scale: f64, limits: &wgpu::Limits) -> (PoolLayout, f64) {
+    let cap = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
+    let mut s = scale;
+    let mut l = PoolLayout::from_settings(settings, s);
+    for _ in 0..8 {
+        let big = largest_buffer(&l);
+        if big <= cap {
+            break;
+        }
+        s *= cap as f64 / big as f64 * 0.97;
+        l = PoolLayout::from_settings(settings, s);
+    }
+    (l, s)
+}
+
+impl WorldGpu {
+    pub fn new(ctx: &GpuContext, settings: &Settings, scale: f64) -> Self {
+        let (layout, scale) = fit_layout(settings, scale, &ctx.device.limits());
+        let device = &ctx.device;
+        let levels = settings.levels;
+        let table = settings.clip_table_chunks;
+        let clip_words = (levels * table * table * table) as usize;
+        let table_data = materials::table();
+        let mat_table = storage(device, "material table", table_data.len() * 4);
+        ctx.queue
+            .write_buffer(&mat_table, 0, bytemuck::cast_slice::<MaterialGpu, u8>(&table_data));
+        let clip = storage(device, "clip table", clip_words);
+        Self {
+            chunks: storage(device, "chunk pool", layout.chunk_words()),
+            sectors: storage(device, "sector pool", layout.sector_words()),
+            bricks: storage(device, "brick pool", layout.brick_words()),
+            brick_mats: storage(device, "brick material refs", layout.brick_mat_words()),
+            materials: storage(device, "material blocks", layout.material_words()),
+            mat_table,
+            clip,
+            layout,
+            scale,
+            levels,
+            table,
+            clip_mirror: vec![0; clip_words],
+            clip_dirty: vec![(0, table as usize * table as usize * table as usize); levels as usize],
+            frame_bytes: 0,
+            total_bytes: 0,
+        }
+    }
+
+    /// GPU memory held by the pools, in bytes.
+    pub fn bytes(&self) -> u64 {
+        (self.layout.chunk_words()
+            + self.layout.sector_words()
+            + self.layout.brick_words()
+            + self.layout.brick_mat_words()
+            + self.layout.material_words()
+            + self.clip_mirror.len()) as u64
+            * 4
+    }
+
+    /// Word offsets of the Bits2, Bits4, Raw16 regions.
+    pub fn mat_bases(&self) -> [u32; 3] {
+        MatKind::ALL.map(|k| self.layout.mat_region_base(k) as u32)
+    }
+
+    pub fn sink<'a>(&'a mut self, queue: &'a wgpu::Queue) -> WorldSink<'a> {
+        WorldSink { world: self, queue }
+    }
+
+    /// Upload the changed range of each level's clip table. Call once per frame after the
+    /// streamer's writes and before submitting the frame.
+    pub fn flush(&mut self, queue: &wgpu::Queue) {
+        let t3 = (self.table as usize).pow(3);
+        for (level, d) in self.clip_dirty.iter_mut().enumerate() {
+            if d.0 < d.1 {
+                let (lo, hi) = (level * t3 + d.0, level * t3 + d.1);
+                queue.write_buffer(&self.clip, lo as u64 * 4, bytemuck::cast_slice(&self.clip_mirror[lo..hi]));
+                self.frame_bytes += (hi - lo) as u64 * 4;
+                *d = (usize::MAX, 0);
+            }
+        }
+        self.total_bytes += self.frame_bytes;
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.frame_bytes = 0;
+    }
+
+    /// Mark every chunk not loaded (scene switch).
+    pub fn clear_clip(&mut self) {
+        self.clip_mirror.fill(0);
+        let t3 = (self.table as usize).pow(3);
+        self.clip_dirty.fill((0, t3));
+    }
+
+    pub fn clip_mirror(&self) -> &[u32] {
+        &self.clip_mirror
+    }
+}
+
+pub struct WorldSink<'a> {
+    world: &'a mut WorldGpu,
+    queue: &'a wgpu::Queue,
+}
+
+impl GpuSink for WorldSink<'_> {
+    fn write(&mut self, pool: PoolId, offset_words: u64, data: &[u32]) {
+        let w = &*self.world;
+        let buf = match pool {
+            PoolId::Chunk => &w.chunks,
+            PoolId::Sector => &w.sectors,
+            PoolId::Brick => &w.bricks,
+            PoolId::BrickMat => &w.brick_mats,
+            PoolId::Materials => &w.materials,
+        };
+        self.queue.write_buffer(buf, offset_words * 4, bytemuck::cast_slice(data));
+        self.world.frame_bytes += data.len() as u64 * 4;
+    }
+
+    fn write_clip(&mut self, level: u32, slot: u32, value: u32) {
+        let t3 = self.world.table.pow(3);
+        let i = (level * t3 + slot) as usize;
+        if self.world.clip_mirror[i] != value {
+            self.world.clip_mirror[i] = value;
+            let d = &mut self.world.clip_dirty[level as usize];
+            d.0 = d.0.min(slot as usize);
+            d.1 = d.1.max(slot as usize + 1);
+        }
+    }
+}

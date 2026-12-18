@@ -1,0 +1,18 @@
+[package]
+name = "voxel-render"
+description = "wgpu device, GPU pools, WGSL shaders, frame passes and GPU timers"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-core.workspace = true
+voxel-stream.workspace = true
+wgpu.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+log.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+naga.workspace = true

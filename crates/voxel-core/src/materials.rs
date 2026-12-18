@@ -1,0 +1,79 @@
+//! The global material table: 16 bytes per material id on the GPU.
+
+use bytemuck::{Pod, Zeroable};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct MaterialGpu {
+    /// Linear albedo.
+    pub albedo: [f32; 3],
+    /// Bits 0-7 roughness, 8-15 emission, 16+ flags.
+    pub packed: u32,
+}
+
+pub mod id {
+    pub const AIR: u16 = 0;
+    pub const GRASS: u16 = 1;
+    pub const DIRT: u16 = 2;
+    pub const ROCK: u16 = 3;
+    pub const SNOW: u16 = 4;
+    pub const SAND: u16 = 5;
+    pub const BARK: u16 = 6;
+    pub const LEAVES: u16 = 7;
+    pub const LEAVES_DARK: u16 = 8;
+    pub const UNDERGROWTH: u16 = 9;
+    pub const CONCRETE: u16 = 10;
+    pub const ASPHALT: u16 = 11;
+    pub const WINDOW: u16 = 12;
+    pub const BRICK_RED: u16 = 13;
+    pub const ROOF: u16 = 14;
+    pub const LATTICE_A: u16 = 15;
+    pub const LATTICE_B: u16 = 16;
+    pub const MOSS_ROCK: u16 = 17;
+    pub const PLACED: u16 = 18;
+    pub const COUNT: usize = 19;
+}
+
+fn srgb(c: u32) -> [f32; 3] {
+    let f = |v: u32| {
+        let x = v as f32 / 255.0;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    [f(c >> 16 & 255), f(c >> 8 & 255), f(c & 255)]
+}
+
+pub fn table() -> Vec<MaterialGpu> {
+    use id::*;
+    let mut t = vec![
+        MaterialGpu {
+            albedo: [1.0, 0.0, 1.0],
+            packed: 0
+        };
+        COUNT
+    ];
+    let mut set = |i: u16, rgb: u32, rough: u32, emit: u32| {
+        t[i as usize] = MaterialGpu {
+            albedo: srgb(rgb),
+            packed: rough | emit << 8,
+        };
+    };
+    set(GRASS, 0x5a8a3a, 220, 0);
+    set(DIRT, 0x7a5a3c, 240, 0);
+    set(ROCK, 0x7d7870, 200, 0);
+    set(SNOW, 0xeef2f6, 120, 0);
+    set(SAND, 0xcdb68a, 230, 0);
+    set(BARK, 0x5b4330, 240, 0);
+    set(LEAVES, 0x3f7a2c, 220, 0);
+    set(LEAVES_DARK, 0x2d5e22, 220, 0);
+    set(UNDERGROWTH, 0x6c8f36, 230, 0);
+    set(CONCRETE, 0xa9a59d, 200, 0);
+    set(ASPHALT, 0x3b3b3e, 230, 0);
+    set(WINDOW, 0x9fc4d8, 40, 40);
+    set(BRICK_RED, 0x9a4a36, 220, 0);
+    set(ROOF, 0x4a4f58, 180, 0);
+    set(LATTICE_A, 0xd08a3a, 160, 0);
+    set(LATTICE_B, 0x3a8ad0, 160, 0);
+    set(MOSS_ROCK, 0x5f6e4c, 220, 0);
+    set(PLACED, 0xd8c040, 150, 0);
+    t
+}
