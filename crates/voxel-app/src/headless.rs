@@ -466,6 +466,31 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
         ok &= !l.is_empty();
     }
 
+    // 5b. Shadow reuse must not take texels from a frame without shadows
+    //     (they all say lit).
+    {
+        let base = Toggles {
+            shadow_reuse: true,
+            ..Toggles::default()
+        };
+        let mut reused = [0usize; 2];
+        for (k, first) in [true, false].into_iter().enumerate() {
+            eng.reset_history = true;
+            for shadows in [first, true] {
+                eng.toggles = Toggles { shadows, ..base };
+                let input = eng.frame_input(0.0, false);
+                eng.renderer.render(&view, size, &input);
+                eng.renderer.wait();
+            }
+            reused[k] = eng.renderer.read_shadow().iter().filter(|s| s[0] >= 2.0).count();
+        }
+        println!(
+            "shadow reuse: {} texels reused after a frame with shadows, {} after one without (need > 0 and 0)",
+            reused[0], reused[1]
+        );
+        ok &= reused[0] > 0 && reused[1] == 0;
+    }
+
     // 6. Depth reuse on the city (flat floors crossed by box-hint steps)
     //    while the internal resolution changes every frame (dynamic
     //    resolution renders into a sub-rect).

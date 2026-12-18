@@ -117,6 +117,9 @@ struct PrevCam {
     size: (u32, u32),
     output: (u32, u32),
     sun: Vec3,
+    /// Whether the frame traced shadows: with them off its shadow image
+    /// holds `lit = 1` everywhere, which shadow reuse must not take.
+    shadows: bool,
     /// Level 0's box (min chunk, size in chunks): depth reuse compares
     /// level 0 between frames and needs it unchanged.
     box0: Option<([i32; 3], i32)>,
@@ -396,7 +399,7 @@ impl Renderer {
                 }
                 // Last frame's shadows are only reusable from the same sun.
                 // Edits and streaming lag at most SHADOW_REUSE_MAX_AGE frames.
-                if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun)) {
+                if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun && p.shadows)) {
                     f &= !FLAG_SHADOW_REUSE;
                 }
                 f
@@ -515,6 +518,7 @@ impl Renderer {
             size,
             output,
             sun: input.sun,
+            shadows: input.toggles.shadows,
             box0,
         });
         self.reach_slot = reach_write;
@@ -574,6 +578,17 @@ impl Renderer {
             .collect()
     }
 
+    /// Last frame's half-resolution shadow image: per texel (lit + 2 * age,
+    /// distance of the traced pixel), see shadow.wgsl.
+    pub fn read_shadow(&self) -> Vec<[f32; 2]> {
+        let half = (self.render_size.0.div_ceil(2), self.render_size.1.div_ceil(2));
+        let t = &self.passes.images.shadow[self.last_parity].texture;
+        read_texels(&self.ctx, t, half, 8)
+            .chunks_exact(2)
+            .map(|w| [f32::from_bits(w[0]), f32::from_bits(w[1])])
+            .collect()
+    }
+
     /// Last frame's packed surface ids, render size.
     pub fn read_ids(&self) -> Vec<u32> {
         read_texture_words(&self.ctx, &self.passes.images.id.texture, self.render_size)
@@ -587,7 +602,13 @@ impl Renderer {
 
 /// Read the top-left `size` texels of a 4-byte-per-texel texture.
 pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32)) -> Vec<u32> {
-    let row = size.0 * 4;
+    read_texels(ctx, texture, size, 4)
+}
+
+/// Read the top-left `size` texels of a texture of `texel_bytes` (a
+/// multiple of 4) per texel, as u32 words, row-major.
+fn read_texels(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32), texel_bytes: u32) -> Vec<u32> {
+    let row = size.0 * texel_bytes;
     let padded = row.div_ceil(256) * 256;
     let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("image readback"),
@@ -622,7 +643,7 @@ pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32,
     let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
     let data = buffer.get_mapped_range(..).expect("mapped").to_vec();
     buffer.unmap();
-    let mut out = Vec::with_capacity((size.0 * size.1) as usize);
+    let mut out = Vec::with_capacity((size.0 * size.1 * texel_bytes / 4) as usize);
     for y in 0..size.1 as usize {
         let start = y * padded as usize;
         out.extend(bytemuck::pod_collect_to_vec::<u8, u32>(&data[start..start + row as usize]));
