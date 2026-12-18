@@ -6,7 +6,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "voxel"
+name = "cubiq"
 path = "src/main.rs"
 
 [dependencies]

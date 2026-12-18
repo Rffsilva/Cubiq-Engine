@@ -1,6 +1,6 @@
 name: Bot farm
 
-# Every night bots play every starter template (fresh from `voxel new`) and
+# Every night bots play every starter template (fresh from `cubiq new`) and
 # every game in examples/games to the end, on Linux and on a Mac. A broken
 # game opens a GitHub issue (or comments on the open one) with the report.
 #
@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          scripts/bot-farm.sh target/release/voxel bot-farm
+          scripts/bot-farm.sh target/release/cubiq bot-farm
           echo "code=$?" >> "$GITHUB_OUTPUT"
           cat bot-farm/report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

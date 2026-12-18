@@ -1,4 +1,4 @@
-# Voxel engine
+# <img src="docs/images/cubiq-icon.png" width="44" align="top" alt=""> Cubiq
 
 A game engine for worlds made of small cubes (6.25 cm each, 16 times finer
 than Minecraft), built so that **an AI agent does the game making**. You
@@ -14,14 +14,14 @@ It runs on macOS (Apple Silicon), Windows and Linux.
 
 What is in the box:
 
-- **`voxel`**, one program that does everything: makes projects, runs the
+- **`cubiq`** (also answers to its old name `voxel`), one program that does everything: makes projects, runs the
   editor, plays games, serves AI agents, packages a game for friends.
-- **An MCP server** (`voxel mcp`): the connection Claude uses to build
+- **An MCP server** (`cubiq mcp`): the connection Claude uses to build
   worlds, place things, write game scripts, take pictures of the result and
   play-test with bots. More than 130 tools, with a guide written for agents.
 - **Game templates**: coin hunt, race, arena survival, parkour and an RPG
   village with quests, working games to start from and change.
-- **An editor** (`voxel edit`) for looking around, building by hand and
+- **An editor** (`cubiq edit`) for looking around, building by hand and
   leaving notes for the agent on the spot ("make this tower taller").
 
 ## Make a game with it
@@ -32,18 +32,18 @@ supported too.
 
 ```sh
 curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
-voxel new my-game && cd my-game && voxel play .
+cubiq new my-game && cd my-game && cubiq play .
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
 irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
-voxel new my-game; cd my-game; voxel play .
+cubiq new my-game; cd my-game; cubiq play .
 ```
 
 **New Claude project? Give it [START_HERE.md](START_HERE.md).** It covers
-installing, `voxel new`, connecting Claude through MCP, the build loop,
+installing, `cubiq new`, connecting Claude through MCP, the build loop,
 and shipping. Giving a finished game to players: [docs/shipping.md](docs/shipping.md).
 Making engine releases: [docs/releasing.md](docs/releasing.md).
 
@@ -57,28 +57,28 @@ also gives you `git`): open Terminal and run `xcode-select --install`.
 Then three commands:
 
 ```sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git voxel-engine
-cd voxel-engine
+git clone https://github.com/Rffsilva/Voxel-engine-.git cubiq
+cd cubiq
 ./scripts/install-from-source.sh
 ```
 
 The script checks for Rust (the language the engine is written in) and asks
 before installing it, builds the engine (several minutes the first time),
-puts the `voxel` command on your PATH and checks your machine. Nothing
+puts the `cubiq` command on your PATH and checks your machine. Nothing
 needs `sudo`. If it says a folder was added to your PATH, open a new
 Terminal window afterwards.
 
 Check any time with:
 
 ```sh
-voxel doctor
+cubiq doctor
 ```
 
 ## Make your first game
 
 ```sh
-voxel new ~/VoxelGames/my-game --template coin_hunt
-voxel play ~/VoxelGames/my-game
+cubiq new ~/VoxelGames/my-game --template coin_hunt
+cubiq play ~/VoxelGames/my-game
 ```
 
 That is a working game: find the coins before the time runs out.
@@ -102,7 +102,7 @@ world with no game in it. `--world-style terrain` (or `layered`, `forest`,
 Connect Claude to the engine once:
 
 ```sh
-voxel mcp-config
+cubiq mcp-config
 ```
 
 This prints two things to paste. For **Claude Code**, a `claude mcp add ...`
@@ -114,13 +114,13 @@ session and just ask:
 > dusk, and add a second level that is a race along the beach.
 
 Claude finds your games in `~/VoxelGames`. To watch it work, open the
-editor on the same project (`voxel edit ~/VoxelGames/my-game`); to tell it
+editor on the same project (`cubiq edit ~/VoxelGames/my-game`); to tell it
 what to change, point at the spot in the editor and leave a pin note.
 
 ## Give the game to someone
 
 ```sh
-voxel package ~/VoxelGames/my-game --out ~/Desktop/my-game-package
+cubiq package ~/VoxelGames/my-game --out ~/Desktop/my-game-package
 ```
 
 This makes one folder with the engine, the game, a start file
@@ -134,16 +134,16 @@ the game.
 
 | Command | Does |
 |---|---|
-| `voxel new <folder> [--template T] [--world-style S]` | Create a project, optionally from a game template |
-| `voxel play <project> [--world W]` | Play the game; no editor |
-| `voxel edit <project> [--mcp-port 7781]` | The editor; with the port, an agent can share its world |
-| `voxel mcp [--projects-root DIR] [--open P]` | MCP server for AI agents (Claude starts this itself) |
-| `voxel mcp-config [--project P]` | Print the MCP settings to paste into Claude |
-| `voxel package <project> --out <dir>` | A folder players can run |
-| `voxel serve <project>` | Dedicated multiplayer server |
-| `voxel check <project>` | Bots play every level to its win; PASS/FAIL table |
-| `voxel doctor` | Check GPU, folders, scripting; print MCP settings |
-| `voxel selftest`, `voxel bench`, `voxel screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
+| `cubiq new <folder> [--template T] [--world-style S]` | Create a project, optionally from a game template |
+| `cubiq play <project> [--world W]` | Play the game; no editor |
+| `cubiq edit <project> [--mcp-port 7781]` | The editor; with the port, an agent can share its world |
+| `cubiq mcp [--projects-root DIR] [--open P]` | MCP server for AI agents (Claude starts this itself) |
+| `cubiq mcp-config [--project P]` | Print the MCP settings to paste into Claude |
+| `cubiq package <project> --out <dir>` | A folder players can run |
+| `cubiq serve <project>` | Dedicated multiplayer server |
+| `cubiq check <project>` | Bots play every level to its win; PASS/FAIL table |
+| `cubiq doctor` | Check GPU, folders, scripting; print MCP settings |
+| `cubiq selftest`, `cubiq bench`, `cubiq screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
 
 Every command explains itself with `--help`.
 
@@ -156,28 +156,28 @@ make a game. Do exactly this.
 Tools; Linux: `build-essential`) and Rust 1.88 or newer.
 
 ```sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git voxel-engine
-cd voxel-engine
+git clone https://github.com/Rffsilva/Voxel-engine-.git cubiq
+cd cubiq
 ./scripts/install-from-source.sh --yes     # --yes also installs rustup if Rust is missing and
                                # may add a PATH line to the shell profile: ask the
                                # user first, or run without --yes and let them answer
-voxel doctor                   # must end with "Result: ready"
+cubiq doctor                   # must end with "Result: ready"
 ```
 
-If `voxel` is not found afterwards, use the path the script printed
-(`~/.local/bin/voxel`), or `target/release/voxel` in the repository.
+If `cubiq` is not found afterwards, use the path the script printed
+(`~/.local/bin/cubiq`), or `target/release/cubiq` in the repository.
 
 **2. Connect MCP.** The engine is driven through its MCP server, not by
 editing project files.
 
 ```sh
-voxel mcp-config               # prints the exact commands, with absolute paths
+cubiq mcp-config               # prints the exact commands, with absolute paths
 ```
 
 Run the `claude mcp add ...` line it prints (Claude Code), or put the JSON
 it prints into the Claude Desktop config file it names. MCP servers load
 when a session starts: **tell the user to start a new session**, and
-continue there. `voxel mcp-config --project <folder>` makes the server open
+continue there. `cubiq mcp-config --project <folder>` makes the server open
 one project at start; `--json` prints only the JSON.
 
 **3. Read the guide, then build.** In the new session read the MCP
@@ -189,12 +189,12 @@ calling tools. A first game is three calls: `project_create
 what you build with `render_view`. In an existing project call `pin_list`
 first: those are the owner's notes.
 
-**4. Hand over.** The owner plays with `voxel play <project folder>` and
-looks around with `voxel edit <project folder>`; you cannot open those
+**4. Hand over.** The owner plays with `cubiq play <project folder>` and
+looks around with `cubiq edit <project folder>`; you cannot open those
 windows for them, so give them the command. `game_package` makes the folder
 they can send to friends.
 
-No MCP yet in this session? `voxel new <folder> --template coin_hunt`
+No MCP yet in this session? `cubiq new <folder> --template coin_hunt`
 creates the same starting project from the shell.
 
 Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
@@ -215,17 +215,17 @@ Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
   the same `SDKROOT` for later `cargo` commands in this repository.
 - **`voxel: command not found`.** Open a new Terminal window. If it is
   still missing, run `./scripts/install-from-source.sh` again and say yes to the PATH
-  question, or use `~/.local/bin/voxel`.
-- **`voxel doctor` says FAIL at GPU.** Macs with Apple Silicon work as they
+  question, or use `~/.local/bin/cubiq`.
+- **`cubiq doctor` says FAIL at GPU.** Macs with Apple Silicon work as they
   are. On Linux install your graphics card's Vulkan drivers. On a machine
   with no graphics card (a server, a cloud sandbox) install the software
   renderer (`sudo apt-get install -y mesa-vulkan-drivers`) and set
   `WGPU_BACKEND=vulkan`: slow, but agents can build and take pictures.
-  `voxel mcp --no-render` works with no GPU at all, without pictures.
+  `cubiq mcp --no-render` works with no GPU at all, without pictures.
 - **A friend's Mac refuses to open `play.command`.** Right-click it, choose
   Open, then Open again. The package's `README.txt` explains this.
 - **Claude does not see the voxel tools.** Start a new session after adding
-  the server. In Claude Code, `claude mcp list` should show `voxel`.
+  the server. In Claude Code, `claude mcp list` should show `voxel` (the name of its MCP server).
 
 ## More to read
 

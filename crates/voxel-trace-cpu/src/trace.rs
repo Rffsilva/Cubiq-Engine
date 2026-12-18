@@ -10,7 +10,7 @@ use voxel_stream::{CpuSink, PoolLayout};
 
 thread_local! {
     /// Empty-cell steps of this thread's walks, by level and by skip size
-    /// (STEP_SIZES). Diagnostics only (`voxel stepstats`).
+    /// (STEP_SIZES). Diagnostics only (`cubiq stepstats`).
     pub static STEP_STATS: std::cell::RefCell<[[u64; 9]; 8]> = const { std::cell::RefCell::new([[0; 9]; 8]) };
 }
 

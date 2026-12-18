@@ -1,4 +1,4 @@
-//! The set-up and distribution commands of the `voxel` program: `new`,
+//! The set-up and distribution commands of the `cubiq` program: `new`,
 //! `mcp-config`, `doctor`, `check` and the help of `play` (`package` is
 //! tested in package.rs).
 
@@ -9,7 +9,7 @@ use serde_json::Value;
 use voxel_api::{Session, SessionConfig};
 
 fn voxel(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_voxel")).args(args).output().expect("run voxel")
+    Command::new(env!("CARGO_BIN_EXE_cubiq")).args(args).output().expect("run voxel")
 }
 
 fn ok(args: &[&str]) -> String {
@@ -59,7 +59,7 @@ fn new_makes_a_valid_project_from_every_template() {
     for template in ["coin_hunt", "race", "arena_survival", "parkour", "village", "empty"] {
         let dir = d.path().join(format!("game-{}", template.replace('_', "-")));
         let out = ok(&["new", s(&dir), "--template", template]);
-        assert!(out.contains("voxel play"), "{out}");
+        assert!(out.contains("cubiq play"), "{out}");
         assert!(dir.join(voxel_project::project::MANIFEST_FILE).is_file());
 
         let mut session = Session::new(SessionConfig { projects_root: None });
@@ -129,7 +129,7 @@ fn mcp_config_prints_settings_that_start_this_program() {
     let d = tempfile::tempdir().unwrap();
     let project = d.path().join("my-game");
     ok(&["new", s(&project)]);
-    let exe = Path::new(env!("CARGO_BIN_EXE_voxel")).canonicalize().unwrap();
+    let exe = Path::new(env!("CARGO_BIN_EXE_cubiq")).canonicalize().unwrap();
     let root = d.path().canonicalize().unwrap();
 
     // Claude Desktop JSON, alone.
@@ -142,10 +142,10 @@ fn mcp_config_prints_settings_that_start_this_program() {
         serde_json::json!(["mcp", "--projects-root", s(&root), "--open", "my-game"])
     );
 
-    // Those arguments are ones `voxel mcp` takes.
+    // Those arguments are ones `cubiq mcp` takes.
     let help = ok(&["mcp", "--help"]);
     for flag in ["--projects-root", "--open", "--author", "--no-render"] {
-        assert!(help.contains(flag), "voxel mcp has no {flag}");
+        assert!(help.contains(flag), "cubiq mcp has no {flag}");
     }
 
     // Both forms for people, with the same command.
@@ -197,7 +197,7 @@ fn doctor_reports_and_play_explains_itself() {
     let help = ok(&["play", "--help"]);
     assert!(help.contains("--world") && help.contains("Esc"), "{help}");
     let e = refused(&["play", s(&d.path().join("nothing"))]);
-    assert!(e.contains("voxel new"), "{e}");
+    assert!(e.contains("cubiq new"), "{e}");
 }
 
 #[test]

@@ -24,13 +24,13 @@ jobs:
         include:
           - os: macos-15
             platform: macos-arm64
-            bin: target/release/voxel
+            bin: target/release/cubiq
           - os: windows-2025
             platform: windows-x86_64
-            bin: target/release/voxel.exe
+            bin: target/release/cubiq.exe
           - os: ubuntu-24.04
             platform: linux-x86_64
-            bin: target/release/voxel
+            bin: target/release/cubiq
     defaults:
       run:
         shell: bash
@@ -54,16 +54,16 @@ jobs:
       - name: Strip
         # MSVC keeps debug info in a separate .pdb, so the .exe is already lean.
         if: runner.os != 'Windows'
-        run: strip target/release/voxel
+        run: strip target/release/cubiq
 
       - name: Version
-        run: ./target/release/voxel --version
+        run: ./target/release/cubiq --version
 
       - name: Self test (lavapipe)
         if: runner.os == 'Linux'
         env:
           WGPU_BACKEND: vulkan
-        run: ./target/release/voxel selftest
+        run: ./target/release/cubiq selftest
 
       - name: Self test (Direct3D 12)
         if: runner.os == 'Windows'
@@ -71,7 +71,7 @@ jobs:
         # Windows' software Direct3D 12. Exit 2 means no adapter: reported.
         run: |
           set +e
-          ./target/release/voxel.exe selftest
+          ./target/release/cubiq.exe selftest
           code=$?
           if [ $code -eq 2 ]; then
             echo "::warning::No Direct3D 12 adapter on this runner; self test skipped."
@@ -85,7 +85,7 @@ jobs:
         # GPU adapter and is reported, not failed.
         run: |
           set +e
-          ./target/release/voxel selftest
+          ./target/release/cubiq selftest
           code=$?
           if [ $code -eq 2 ]; then
             echo "::warning::No Metal adapter on this runner; self test skipped."
@@ -98,7 +98,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: voxel-${{ matrix.platform }}
+          name: cubiq-${{ matrix.platform }}
           path: |
             dist/*.tar.gz
             dist/*.zip
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: voxel-*
+          pattern: cubiq-*
           merge-multiple: true
       - name: Checksums
         run: |

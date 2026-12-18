@@ -108,7 +108,9 @@ impl App {
     }
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let mut attrs = Window::default_attributes().with_title("Voxel engine");
+        let mut attrs = Window::default_attributes()
+            .with_title("Cubiq")
+            .with_window_icon(crate::icon::window_icon());
         if self.common.windowed {
             attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(1440.0, 900.0));
         } else {

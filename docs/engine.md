@@ -4,7 +4,7 @@ This page is about the ray tracer underneath the game engine: how it
 works, the viewer and the benchmark. To install the engine and make games,
 start with the [README](../README.md).
 
-A GPU ray-traced voxel engine prototype in Rust + wgpu, aimed at open worlds
+Cubiq: a GPU ray-traced voxel engine in Rust + wgpu, aimed at open worlds
 at 16x Minecraft detail (6.25 cm voxels). The minimum spec is a base M1
 MacBook Air (8 GB); an M4 MacBook is the high-settings target.
 
@@ -121,7 +121,7 @@ resolution so GPU times scale cleanly. Results files label these numbers
   and for holes between levels.
 - Every WGSL module is parsed, validated and translated to Metal Shading
   Language by naga, the translator wgpu uses on macOS.
-- `voxel selftest` on lavapipe (software Vulkan): a streamed terrain is
+- `cubiq selftest` on lavapipe (software Vulkan): a streamed terrain is
   mirrored on the CPU and every GPU pixel matches the CPU reference tracer
   (100% of 36,000 pixels, with and without cross-fade), the beam prepass
   changes 0.03% of pixels while halving ray steps, and a carve through the

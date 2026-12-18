@@ -8,11 +8,12 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
-use voxel_api::ApiError;
 use voxel_api::render::DebugView;
 use voxel_api::session::library::{LibraryAdd, LibraryAdded, LibraryList, LibrarySearch};
+use voxel_api::{ApiError, ErrorCode};
 use voxel_library::Kind;
 
+use crate::image as im;
 use crate::render_tools::{Rendered, image_result, size};
 use crate::sound_tools::{Heard, keep};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -30,6 +31,58 @@ pub struct LibraryPreviewArgs {
     pub tile_height: u32,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LibraryIconArgs {
+    /// Library items to draw (1 to 48), any kinds.
+    pub names: Vec<String>,
+    /// Icon edge in pixels, 16 to 512 (default 128).
+    #[serde(default = "icon_size")]
+    pub size: u32,
+    /// Also save each icon as assets/icons/<name>.png in the game (for an
+    /// inventory, a shop screen or a menu).
+    #[serde(default)]
+    pub save: bool,
+}
+
+fn icon_size() -> u32 {
+    128
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct IconMade {
+    pub name: String,
+    pub kind: String,
+    /// Project-relative PNG, when saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct LibraryIcons {
+    pub icons: Vec<IconMade>,
+    pub notes: Vec<String>,
+}
+
+/// An icon on the sheet's background with its name below.
+fn icon_tile(icon: &voxel_api::library_icon::LibraryIcon) -> voxel_api::render::Image {
+    let n = icon.size;
+    let bg = [24u8, 24, 28];
+    let mut t = im::blank(n, n + 14, bg);
+    for (i, px) in icon.rgba.chunks_exact(4).enumerate() {
+        let a = px[3] as u32;
+        let o = i * 4;
+        for c in 0..3 {
+            t.rgba[o + c] = ((px[c] as u32 * a + bg[c] as u32 * (255 - a)) / 255) as u8;
+        }
+    }
+    let mut name = icon.name.clone();
+    while im::text_width(&name, 1) > n as i32 - 4 && name.len() > 3 {
+        name.pop();
+    }
+    im::text(&mut t, 2, n as i32 + 3, &name, 1, [230, 230, 230]);
+    t
+}
+
 fn tile_w() -> u32 {
     384
 }
@@ -39,6 +92,59 @@ fn tile_h() -> u32 {
 
 #[tool_router(router = library_router, vis = "pub(crate)")]
 impl VoxelServer {
+    #[tool(
+        description = "Icons of starter-library items, the same ones the editor's library shows: the item's own picture on a rounded tile with a kind badge in the corner (props amber with a cube, characters blue with a head, sounds purple with a speaker over the sound's waveform, effects red with a sparkle over a burst of the effect's colours). Returns one sheet of the icons with their names. save: true also writes each as assets/icons/<name>.png in the game, ready for an inventory or shop screen. Example: {\"names\": [\"chest\", \"knight\", \"bell\"], \"size\": 96}.",
+        output_schema = schema_for_output::<LibraryIcons>()
+    )]
+    async fn library_icon(&self, ct: CancellationToken, Parameters(a): Parameters<LibraryIconArgs>) -> Result<CallToolResult, ToolError> {
+        if a.names.is_empty() || a.names.len() > 48 {
+            return Err(ToolError(ApiError::invalid("names", "give 1 to 48 library item names")));
+        }
+        let Json((sheet, data)): Json<(voxel_api::render::Image, LibraryIcons)> = self
+            .run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+                let mut tiles = Vec::new();
+                let mut icons = Vec::new();
+                let mut notes = Vec::new();
+                let dir = if a.save {
+                    Some(s.project_root()?.join("assets").join("icons"))
+                } else {
+                    None
+                };
+                for name in &a.names {
+                    let icon = s.library_icon(name, a.size)?;
+                    let mut path = None;
+                    if let Some(dir) = &dir {
+                        std::fs::create_dir_all(dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+                        let img = voxel_api::render::Image {
+                            width: icon.size,
+                            height: icon.size,
+                            rgba: icon.rgba.clone(),
+                        };
+                        let file = dir.join(format!("{}.png", icon.name));
+                        std::fs::write(&file, im::encode_png(&img)?)
+                            .map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", file.display())))?;
+                        path = Some(format!("assets/icons/{}.png", icon.name));
+                    }
+                    tiles.push((icon_tile(&icon), String::new()));
+                    icons.push(IconMade {
+                        name: icon.name.clone(),
+                        kind: icon.kind.name().to_string(),
+                        path,
+                    });
+                }
+                if a.save {
+                    notes.push(format!(
+                        "saved {} icons in assets/icons/ (PNG with see-through corners)",
+                        icons.len()
+                    ));
+                }
+                let sheet = im::contact_sheet(&tiles, im::sheet_columns(tiles.len()));
+                Ok((sheet, LibraryIcons { icons, notes }))
+            })
+            .await?;
+        image_result(&sheet, &data)
+    }
+
     #[tool(
         description = "The engine's starter library: about 100 ready-made, free-to-use items for a fantasy village and the nature around it: props (crates, barrels, furniture, fences, lamp posts, a well, a cottage, a watchtower, trees, rocks, flowers, coins, gems, potions, swords), characters with walk/run clips (villagers, knight, guard, wizard, skeleton, wolf, dog, pig, sheep, cow, chicken, slime), sounds (doors, bells, UI, combat, magic, ambience loops, animals) and particle effects (fire, smoke, magic, rain, snow, fireflies). Filter by kind (prop, character, sound, effect), a tag, or words. Each item says whether the game already has it. Use library_add to copy items into the game.",
         annotations(read_only_hint = true)

@@ -392,7 +392,7 @@ impl BenchResults {
 
     pub fn print_summary(&self) {
         println!();
-        println!("== Voxel engine {} benchmark ==", self.phase);
+        println!("== Cubiq {} benchmark ==", self.phase);
         println!(
             "machine: {} ({} GPU cores), {} | adapter: {} ({})",
             if self.machine.chip.is_empty() {

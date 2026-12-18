@@ -643,7 +643,9 @@ fn page(title: &str, meta: &str, parts: &[Part], figures: &[String]) -> String {
         o.push_str(&p.after);
         o.push_str("</section>\n");
     }
-    o.push_str("<p class=\"note\">Made by the voxel engine's report_make. Everything is inside this one file: it works offline.</p></main></body></html>\n");
+    o.push_str(
+        "<p class=\"note\">Made by Cubiq's report_make. Everything is inside this one file: it works offline.</p></main></body></html>\n",
+    );
     o
 }
 

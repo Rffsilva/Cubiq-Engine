@@ -1,4 +1,4 @@
-//! `voxel edit`: the editor app.
+//! `cubiq edit`: the editor app.
 //!
 //! One window: the ray-traced world fills it, egui panels sit on top. The
 //! world belongs to a `voxel_api` session running on its own thread; the
@@ -100,7 +100,7 @@ pub struct EditArgs {
     /// The join key the host's log shows.
     #[arg(long)]
     pub key: Option<String>,
-    /// Player mode (`voxel play`, packaged games): the game only, no editor.
+    /// Player mode (`cubiq play`, packaged games): the game only, no editor.
     #[arg(skip)]
     pub player: bool,
 }
@@ -116,7 +116,7 @@ pub fn run(common: Common, mut args: EditArgs) -> i32 {
             let dir = match absolute(&args.project) {
                 Ok(d) => d,
                 Err(e) => {
-                    eprintln!("voxel edit: {e}");
+                    eprintln!("cubiq edit: {e}");
                     return 2;
                 }
             };
@@ -126,7 +126,7 @@ pub fn run(common: Common, mut args: EditArgs) -> i32 {
                     Some(j)
                 }
                 Err(e) => {
-                    eprintln!("voxel edit: cannot join {addr}: {e}");
+                    eprintln!("cubiq edit: cannot join {addr}: {e}");
                     return 2;
                 }
             }
@@ -193,7 +193,7 @@ fn open_session(args: &EditArgs) -> Result<Opened, String> {
     let project = if exists {
         h.call(move |s| s.project_open(&p))
     } else {
-        h.call(move |s| s.project_create(&p, None, "Created by voxel edit"))
+        h.call(move |s| s.project_create(&p, None, "Created by cubiq edit"))
     }
     .map_err(|e| e.to_string())?;
     let wanted = args
@@ -261,6 +261,8 @@ pub enum Action {
     },
     ImportMesh(voxel_api::mesh_import::MeshImport),
     PrefabDelete(String),
+    /// Copy a starter-library item into the game (`library_add`).
+    LibraryAdd(String),
     BookmarkSave(String),
     SetCamera(CameraPose),
     WorkshopOpen(voxel_api::session::workshop::WorkshopOpen),
@@ -344,7 +346,7 @@ impl Default for PlayForm {
     }
 }
 
-/// Player mode (`voxel play`, packaged games): the game without the editor.
+/// Player mode (`cubiq play`, packaged games): the game without the editor.
 #[derive(Debug, Default)]
 pub struct PlayerUi {
     /// Esc released the mouse; click to resume, Esc again to quit.
@@ -415,7 +417,7 @@ impl EditorState {
     pub fn log(&mut self, error: bool, text: impl Into<String>) {
         let text = text.into();
         if self.player.is_some() {
-            // No log panel in `voxel play`: the terminal is the log.
+            // No log panel in `cubiq play`: the terminal is the log.
             if error {
                 eprintln!("error: {text}");
             } else {
@@ -574,7 +576,7 @@ impl EditorApp {
         if !st.project.writable {
             st.log(
                 true,
-                "read-only: another program has this project open (close `voxel mcp` and reopen, or use --mcp-port to share one world)",
+                "read-only: another program has this project open (close `cubiq mcp` and reopen, or use --mcp-port to share one world)",
             );
         }
         let (log_tx, share_log) = share::log_channel();
@@ -584,7 +586,7 @@ impl EditorApp {
             match share::host(addr, handle.clone(), st.author.clone(), log_tx.clone()) {
                 Ok(h) => {
                     println!(
-                        "Sharing this world on {}. Others join with: voxel edit <folder> --join <this computer's address>:{} --key {} --author <name>",
+                        "Sharing this world on {}. Others join with: cubiq edit <folder> --join <this computer's address>:{} --key {} --author <name>",
                         h.addr,
                         h.addr.port(),
                         h.key
@@ -710,7 +712,8 @@ impl EditorApp {
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         let mut attrs = Window::default_attributes()
-            .with_title(format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name))
+            .with_title(format!("Cubiq editor: {} / {}", self.st.project.name, self.st.world.name))
+            .with_window_icon(crate::icon::window_icon())
             .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 1000.0));
         if self.st.player.is_some() {
             attrs = attrs.with_title(self.st.project.name.clone());
@@ -1011,6 +1014,33 @@ impl EditorApp {
                 Action::ImportMesh(req) => {
                     self.st.library.dirty = true;
                     self.handle.call(move |s| s.prefab_import_mesh(&req)).map(|r| self.imported(r))
+                }
+                Action::LibraryAdd(name) => {
+                    self.st.library.dirty = true;
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| {
+                        s.library_add(&voxel_api::session::library::LibraryAdd {
+                            names: vec![n],
+                            overwrite: false,
+                        })
+                    });
+                    r.map(|added| {
+                        self.sync_materials();
+                        // A prop is ready to stamp straight away.
+                        if let Some(a) = added.added.iter().find(|a| a.kind == "prop")
+                            && let Ok(p) = self.handle.call({
+                                let n = a.name.clone();
+                                move |s| s.prefab_info(&n)
+                            })
+                        {
+                            self.pick_prefab(&p);
+                        }
+                        match (added.added.first(), added.skipped.first()) {
+                            (Some(a), _) => format!("added {} ({}): {}", a.name, a.kind, a.how_to_use),
+                            (None, Some(k)) => format!("{}: {}", k.name, k.reason),
+                            _ => format!("{name}: nothing to add"),
+                        }
+                    })
                 }
                 Action::PrefabDelete(name) => {
                     self.st.library.dirty = true;
@@ -1496,7 +1526,7 @@ impl EditorApp {
                             Ok(t)
                         }
                         Err(e) if self.st.player.is_some() => {
-                            eprintln!("voxel play: the game did not start: {e}");
+                            eprintln!("cubiq play: the game did not start: {e}");
                             self.exit_code = 1;
                             self.quit = true;
                             continue;
@@ -1545,12 +1575,32 @@ impl EditorApp {
                 self.st.world = w;
             }
         }
-        if self
+        let library_open = self.st.show_left && self.st.left_tab == ui::LeftTab::Library;
+        if self.st.library.needs_reload(library_open) {
+            self.refresh_library();
+        }
+        if library_open && self.st.library.starter_open {
+            self.draw_library_icons();
+        }
+    }
+
+    /// Draw a few missing starter-library icons each frame (they are made
+    /// on the CPU, about a millisecond each), so the panel fills in quickly
+    /// without stalling a frame.
+    fn draw_library_icons(&mut self) {
+        let missing: Vec<String> = self
             .st
             .library
-            .needs_reload(self.st.show_left && self.st.left_tab == ui::LeftTab::Library)
-        {
-            self.refresh_library();
+            .starter
+            .iter()
+            .filter(|i| !self.st.library.icons.contains_key(&i.name))
+            .take(6)
+            .map(|i| i.name.clone())
+            .collect();
+        for name in missing {
+            let n = name.clone();
+            let icon = self.handle.call(move |s| s.library_icon(&n, library::ICON_PX)).ok();
+            self.st.library.icons.insert(name, library::IconSlot::Pixels(icon));
         }
     }
 
@@ -1929,7 +1979,7 @@ impl EditorApp {
             }
         }
         if lost && self.st.player.is_some() {
-            eprintln!("voxel play: the connection to the game was lost");
+            eprintln!("cubiq play: the connection to the game was lost");
             self.exit_code = 1;
             self.quit = true;
         } else if lost {
@@ -2091,6 +2141,9 @@ impl EditorApp {
             lib.prefabs = p;
         }
         lib.bookmarks = self.handle.call(|s| s.bookmark_list()).unwrap_or_default();
+        if let Ok(l) = self.handle.call(|s| s.library_list(&Default::default())) {
+            lib.starter = l.items;
+        }
         lib.files = library::scan_imports(std::path::Path::new(&self.st.project.root));
     }
 
@@ -2148,7 +2201,7 @@ impl EditorApp {
                 g.eng.camera.pos = WorldPos::from_metres(DVec3::from_array(self.st.world.spawn_point) + DVec3::Y * 4.0);
             }
             g.window
-                .set_title(&format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name));
+                .set_title(&format!("Cubiq editor: {} / {}", self.st.project.name, self.st.world.name));
         }
     }
 

@@ -1,7 +1,7 @@
 //! Shared editing: two or more editors on one world over the network.
 //!
-//! The host (`voxel edit <project> --share 0.0.0.0:7790`) owns the
-//! project and runs every command. A joiner (`voxel edit <folder> --join
+//! The host (`cubiq edit <project> --share 0.0.0.0:7790`) owns the
+//! project and runs every command. A joiner (`cubiq edit <folder> --join
 //! host:7790 --key KEY --author sam`) receives a copy of the project files,
 //! then every new journal entry, and keeps a read-only replica it renders
 //! locally. The joiner's tools send their commands to the host, which runs
