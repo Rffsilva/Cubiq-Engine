@@ -68,7 +68,7 @@ fn icon_tile(icon: &voxel_api::library_icon::LibraryIcon) -> voxel_api::render::
     let n = icon.size;
     let bg = [24u8, 24, 28];
     let mut t = im::blank(n, n + 14, bg);
-    for (i, px) in icon.rgba.chunks_exact(4).enumerate() {
+    for (i, px) in icon.rgba.as_chunks::<4>().0.iter().enumerate() {
         let a = px[3] as u32;
         let o = i * 4;
         for c in 0..3 {
