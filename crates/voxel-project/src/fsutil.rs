@@ -87,6 +87,50 @@ pub fn resolve_inside(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(root_real.join(out))
 }
 
+/// Files and bytes a [`copy_dir`] copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CopyStats {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// Copy the folder `src` into `dst` (created if missing), recursively.
+/// `skip` sees each entry's path relative to `src` and leaves out those it
+/// returns true for. Symbolic links are left out too: a copy never reaches
+/// outside the folder. Each copied file is flushed to disk.
+pub fn copy_dir(src: &Path, dst: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<CopyStats> {
+    let mut stats = CopyStats::default();
+    copy_dir_inner(src, dst, Path::new(""), skip, &mut stats)?;
+    sync_dir(dst);
+    Ok(stats)
+}
+
+fn copy_dir_inner(src: &Path, dst: &Path, rel: &Path, skip: &dyn Fn(&Path) -> bool, stats: &mut CopyStats) -> Result<()> {
+    create_dir_all(dst)?;
+    let rd = fs::read_dir(src).map_err(|e| ProjectError::io(src, e))?;
+    let mut ents: Vec<_> = rd.flatten().collect();
+    ents.sort_by_key(|e| e.file_name());
+    for ent in ents {
+        let name = ent.file_name();
+        let r = rel.join(&name);
+        if skip(&r) {
+            continue;
+        }
+        let from = ent.path();
+        let to = dst.join(&name);
+        let ft = ent.file_type().map_err(|e| ProjectError::io(&from, e))?;
+        if ft.is_dir() {
+            copy_dir_inner(&from, &to, &r, skip, stats)?;
+        } else if ft.is_file() {
+            let n = fs::copy(&from, &to).map_err(|e| ProjectError::io(&from, e))?;
+            File::open(&to).and_then(|f| f.sync_all()).map_err(|e| ProjectError::io(&to, e))?;
+            stats.files += 1;
+            stats.bytes += n;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +144,22 @@ mod tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "two");
         // No temporary files left behind.
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn copy_dir_skips_and_counts() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        fs::create_dir_all(src.join("a/b")).unwrap();
+        fs::create_dir_all(src.join("skip-me")).unwrap();
+        fs::write(src.join("top.txt"), "12345").unwrap();
+        fs::write(src.join("a/b/deep.txt"), "xy").unwrap();
+        fs::write(src.join("skip-me/x"), "no").unwrap();
+        let dst = d.path().join("dst");
+        let s = copy_dir(&src, &dst, &|p| p == Path::new("skip-me")).unwrap();
+        assert_eq!(s, CopyStats { files: 2, bytes: 7 });
+        assert_eq!(fs::read_to_string(dst.join("a/b/deep.txt")).unwrap(), "xy");
+        assert!(!dst.join("skip-me").exists());
     }
 
     #[test]

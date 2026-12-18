@@ -77,6 +77,17 @@ async fn tools_are_listed_with_schemas() {
         "note_update",
         "note_delete",
         "note_show",
+        "world_copy",
+        "world_rename",
+        "world_delete",
+        "world_restore",
+        "checkpoint_save",
+        "checkpoint_list",
+        "revert",
+        "world_diff",
+        "project_snapshot",
+        "project_snapshot_list",
+        "project_restore",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }
@@ -827,5 +838,79 @@ async fn game_check_reports_a_broken_script() {
     // Bad arguments are tool errors.
     assert_eq!(call(&c, "game_check", json!({"players": 0})).await.is_error, Some(true));
     assert_eq!(call(&c, "game_check", json!({"win": {"at_least": 3}})).await.is_error, Some(true));
+
+#[tokio::test(flavor = "multi_thread")]
+async fn experiment_safely_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "a", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    let cube = json!({"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "material": "rock"});
+    ok(&c, "edit", json!({"label": "cube", "ops": [cube]})).await;
+    let cp = ok(&c, "checkpoint_save", json!({"name": "cube", "note": "one rock cube"})).await;
+    assert_eq!(cp["note"], "one rock cube");
+    let wall = json!({"op": "fill", "shape": {"kind": "box", "min": [2, 0, 0], "max": [3, 1, 1]}, "material": "brick_red"});
+    ok(&c, "edit", json!({"label": "wall", "ops": [wall]})).await;
+
+    let list = ok(&c, "checkpoint_list", json!({})).await;
+    assert_eq!(list["checkpoints"][0]["edits_after"], 1);
+    let diff = ok(&c, "world_diff", json!({"from": "cube"})).await;
+    assert_eq!(diff["added"]["batches"], 1);
+    assert_eq!(diff["added"]["materials"], json!(["brick_red"]));
+    assert!(diff["voxels"]["solid_delta"].as_i64().unwrap() > 0, "{diff}");
+
+    // Revert, then take the revert back.
+    let rv = ok(&c, "revert", json!({"checkpoint": "cube"})).await;
+    assert_eq!(rv["entries_turned_off"], 1);
+    let probe = json!({"points": [[2.5, 0.5, 0.5]]});
+    assert_eq!(ok(&c, "voxel_get", probe.clone()).await["voxels"][0]["material_name"], "air");
+    let u = ok(&c, "undo", json!({})).await;
+    assert_eq!(u["target"], rv["seq"]);
+    assert_eq!(ok(&c, "voxel_get", probe.clone()).await["voxels"][0]["material_name"], "brick_red");
+
+    // Branch from the checkpoint, rename it, delete and restore it.
+    let cp = ok(&c, "world_copy", json!({"to": "a-try", "checkpoint": "cube", "open": true})).await;
+    assert_eq!(cp["opened"], true);
+    assert_eq!(ok(&c, "voxel_get", probe.clone()).await["voxels"][0]["material_name"], "air");
+    ok(&c, "world_rename", json!({"from": "a-try", "to": "b"})).await;
+    let del = ok(&c, "world_delete", json!({"name": "b"})).await;
+    assert_eq!(del["opened_instead"], "a");
+    let wl = ok(&c, "world_list", json!({})).await;
+    assert_eq!(wl["worlds"].as_array().unwrap().len(), 1);
+    assert_eq!(wl["trash"][0]["world"], "b");
+    assert_eq!(wl["trash"][0]["deleted_world"], true);
+    let id = wl["trash"][0]["id"].as_str().unwrap().to_string();
+    ok(&c, "world_restore", json!({"id": id})).await;
+    let wl = ok(&c, "world_list", json!({})).await;
+    assert_eq!(wl["worlds"].as_array().unwrap().len(), 2);
+    assert!(wl.get("trash").is_none(), "{wl}");
+
+    // Whole-project snapshot and restore.
+    ok(&c, "project_snapshot", json!({"name": "good"})).await;
+    ok(&c, "world_delete", json!({"name": "b"})).await;
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "carve", "shape": {"kind": "box", "min": [0, 0, 0], "max": [4, 1, 1]}}]}),
+    )
+    .await;
+    let r = ok(&c, "project_restore", json!({"name": "good"})).await;
+    assert_eq!(r["backup"], "before-restore-1");
+    assert_eq!(r["worlds"], json!(["a", "b"]));
+    assert_eq!(ok(&c, "voxel_get", probe).await["voxels"][0]["material_name"], "brick_red");
+    let snaps = ok(&c, "project_snapshot_list", json!({})).await;
+    assert_eq!(snaps["snapshots"].as_array().unwrap().len(), 2);
+
+    // Mistakes come back as readable errors.
+    let bad = call(&c, "world_restore", json!({"id": "nothing"})).await;
+    assert_eq!(bad.is_error, Some(true));
+    assert_eq!(bad.structured_content.unwrap()["code"], "not_found");
+    let bad = call(&c, "world_diff", json!({"from": "no-such-checkpoint"})).await;
+    assert_eq!(bad.is_error, Some(true));
     c.cancel().await.unwrap();
 }

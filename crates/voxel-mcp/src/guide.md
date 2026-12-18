@@ -24,8 +24,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
    is applied whole or not at all and undone as one step, so group the
    parts of one feature (a house, a bridge) into one batch with a `label`.
 4. Check the result with queries; `undo` and `redo` step through your own
-   edits. Before a risky change, `history_checkpoint`; `history_revert_to`
-   goes back to it.
+   edits. Before a risky change, `checkpoint_save`; `revert` goes back to
+   it (see "Experiment safely" below).
 
 ## Good practice
 
@@ -70,6 +70,42 @@ prefabs and box, plus a summary per author. When a person is editing in
 the editor at the same time, call it before each step and keep its
 `next_since`. Entities and scripts are files, not journal entries:
 `world_describe` shows their current state.
+
+## Experiment safely
+
+Nothing you do needs to lose work. Pick the smallest safety net that fits:
+
+- **One world, a few steps**: `undo` and `redo` (your own edits only).
+- **One world, an experiment**: `checkpoint_save {"name": "walls-done",
+  "note": "before trying a moat"}` first. Then build. If it is worse,
+  `revert {"checkpoint": "walls-done"}` turns off every edit after it (by
+  anyone). A revert deletes nothing and is itself undoable: your next
+  `undo` turns the edits back on, `redo` reverts again.
+  `checkpoint_list` shows each checkpoint with its note and how many edits
+  came after it.
+- **Compare**: `world_diff {"from": "walls-done"}` (to now) lists the edit
+  batches added and removed, op kinds, materials, the changed box and
+  solid voxel counts per material. `from` and `to` take a checkpoint name,
+  a journal entry number or `"now"`. Use it to tell the person what an
+  experiment changed.
+- **Try two versions side by side**: `world_copy {"to": "level-1-moat"}`
+  copies the open world (voxels, settings, entities, lighting, bookmarks);
+  add `"checkpoint"` or `"upto_seq"` to branch from an earlier state, and
+  `"open": true` to switch to the copy. Keep the one you like:
+  `world_rename` it, and `world_delete` the other.
+- **Deleting is never final**: `world_delete` moves a world to the
+  project trash; `world_list` shows it under `trash` with an id, and
+  `world_restore {"id": "...", "as": "new-name"}` brings it back.
+- **Project-wide changes** (materials, prefabs, scripts, many worlds):
+  `project_snapshot {"name": "before-rework", "note": "..."}` copies the
+  whole project (not the `.voxel` caches). `project_restore {"name":
+  "before-rework"}` puts it all back, after saving the current state as
+  `before-restore-<n>`, so a restore can be undone too.
+  `project_snapshot_list` lists them.
+
+Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
+on each checkpoint, and tell the person which checkpoint or snapshot to
+go back to if they do not like the result.
 
 ## Materials and colours
 

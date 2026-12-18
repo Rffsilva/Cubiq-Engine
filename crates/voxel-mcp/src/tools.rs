@@ -268,6 +268,9 @@ fn default_roughness() -> f32 {
 #[derive(Serialize, JsonSchema)]
 pub struct Worlds {
     pub worlds: Vec<WorldSummary>,
+    /// Deleted worlds (newest first): world_restore brings one back by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trash: Vec<voxel_api::session::worlds::TrashEntry>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -357,7 +360,8 @@ impl VoxelServer {
                 + Self::play_router()
                 + Self::describe_router()
                 + Self::record_router()
-                + Self::gamecheck_router(),
+                + Self::gamecheck_router()
+                + Self::world_router(),
         }
     }
 
@@ -555,10 +559,18 @@ impl VoxelServer {
         .await
     }
 
-    #[tool(description = "Worlds in the open project.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Worlds in the open project, and deleted worlds in the trash (`trash`, each with deleted_world: true and an id for world_restore).",
+        annotations(read_only_hint = true)
+    )]
     async fn world_list(&self, ct: CancellationToken) -> Result<Json<Worlds>, ToolError> {
-        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| s.world_list().map(|worlds| Worlds { worlds }))
-            .await
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
+            Ok(Worlds {
+                worlds: s.world_list()?,
+                trash: s.world_trash_list()?,
+            })
+        })
+        .await
     }
 
     #[tool(
@@ -604,7 +616,9 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.history(a.limit, a.offset)).await
     }
 
-    #[tool(description = "Name the current state of the open world so history_revert_to can return to it. Name: a-z, 0-9, '-', '_'.")]
+    #[tool(
+        description = "Name the current state of the open world so revert can return to it. Name: a-z, 0-9, '-', '_'. checkpoint_save does the same with a note."
+    )]
     async fn history_checkpoint(
         &self,
         ct: CancellationToken,
@@ -615,7 +629,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Go back to a checkpoint (or journal entry): every edit batch after it, by anyone, is turned off. Recorded in the journal; not undoable with undo.",
+        description = "Same as revert: go back to a checkpoint (or journal entry); every edit batch after it, by anyone, is turned off. Your next undo takes the revert back.",
         annotations(destructive_hint = true)
     )]
     async fn history_revert_to(

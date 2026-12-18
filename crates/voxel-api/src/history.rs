@@ -50,6 +50,18 @@ pub enum StepKind {
     },
 }
 
+/// A revert entry: which edit entries it turned off. Its author can undo
+/// it (the entries come back on) and redo it, like an edit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RevertGroup {
+    pub seq: u64,
+    pub author: String,
+    pub to: u64,
+    pub turned_off: Vec<u64>,
+    /// False once undone.
+    pub active: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct History {
     /// Edit entries in journal order.
@@ -59,6 +71,10 @@ pub struct History {
     pub steps: Vec<Step>,
     /// Checkpoint name -> the journal sequence number it was taken at.
     pub checkpoints: Vec<(String, u64)>,
+    /// Checkpoint entry -> the note saved with it.
+    pub checkpoint_notes: HashMap<u64, String>,
+    /// Revert entries in journal order.
+    pub reverts: Vec<RevertGroup>,
     redo: HashMap<String, Vec<u64>>,
     last_seq: u64,
 }
@@ -80,6 +96,32 @@ impl History {
         self.groups.binary_search_by_key(&seq, |g| g.seq).ok().map(|i| &mut self.groups[i])
     }
 
+    fn revert_index(&self, seq: u64) -> Option<usize> {
+        self.reverts.binary_search_by_key(&seq, |r| r.seq).ok()
+    }
+
+    /// The revert entry `seq`, if it is one.
+    pub fn revert(&self, seq: u64) -> Option<&RevertGroup> {
+        self.revert_index(seq).map(|i| &self.reverts[i])
+    }
+
+    /// Edit entries an undo or redo of `target` switches: the entry itself,
+    /// or for a revert entry the edits it turned off.
+    pub fn groups_switched_by(&self, target: u64) -> Vec<u64> {
+        match self.revert(target) {
+            Some(r) => r.turned_off.clone(),
+            None => vec![target],
+        }
+    }
+
+    fn set_active(&mut self, seqs: &[u64], on: bool) {
+        for s in seqs {
+            if let Some(g) = self.group_mut(*s) {
+                g.active = on;
+            }
+        }
+    }
+
     /// Fold one journal entry in. Errors mean the journal contradicts
     /// itself (an undo of something that is not active, for example).
     pub fn apply(&mut self, e: &Entry<Record>) -> ApiResult<()> {
@@ -95,6 +137,27 @@ impl History {
                     active: true,
                 });
                 self.redo.remove(&e.author);
+            }
+            Record::Undo { target } if self.revert_index(*target).is_some() => {
+                let i = self.revert_index(*target).expect("checked");
+                let r = &mut self.reverts[i];
+                if !r.active || r.author != e.author {
+                    return Err(bad(format!(
+                        "undo of revert {target}, which is not an active revert by {}",
+                        e.author
+                    )));
+                }
+                r.active = false;
+                // Edits a later revert still in effect covers stay off.
+                let covered = self.reverts[i + 1..].iter().filter(|r| r.active).map(|r| r.to).min();
+                let back: Vec<u64> = self.reverts[i]
+                    .turned_off
+                    .iter()
+                    .copied()
+                    .filter(|s| covered.is_none_or(|to| *s <= to))
+                    .collect();
+                self.set_active(&back, true);
+                self.redo.entry(e.author.clone()).or_default().push(*target);
             }
             Record::Undo { target } => {
                 let author = e.author.clone();
@@ -113,16 +176,36 @@ impl History {
                     return Err(bad(format!("redo of entry {target}, which is not next to redo")));
                 }
                 stack.pop();
-                let g = self
-                    .group_mut(*target)
-                    .ok_or_else(|| bad(format!("redo of unknown entry {target}")))?;
-                g.active = true;
-            }
-            Record::Checkpoint { name } => self.checkpoints.push((name.clone(), e.seq)),
-            Record::Revert { to } => {
-                for g in self.groups.iter_mut().filter(|g| g.seq > *to) {
-                    g.active = false;
+                if let Some(i) = self.revert_index(*target) {
+                    self.reverts[i].active = true;
+                    let off = self.reverts[i].turned_off.clone();
+                    self.set_active(&off, false);
+                } else {
+                    let g = self
+                        .group_mut(*target)
+                        .ok_or_else(|| bad(format!("redo of unknown entry {target}")))?;
+                    g.active = true;
                 }
+            }
+            Record::Checkpoint { name, note } => {
+                self.checkpoints.push((name.clone(), e.seq));
+                if let Some(n) = note {
+                    self.checkpoint_notes.insert(e.seq, n.clone());
+                }
+            }
+            Record::Revert { to } => {
+                let mut turned_off = Vec::new();
+                for g in self.groups.iter_mut().filter(|g| g.seq > *to && g.active) {
+                    g.active = false;
+                    turned_off.push(g.seq);
+                }
+                self.reverts.push(RevertGroup {
+                    seq: e.seq,
+                    author: e.author.clone(),
+                    to: *to,
+                    turned_off,
+                    active: true,
+                });
                 self.redo.clear();
             }
         }
@@ -130,7 +213,7 @@ impl History {
             Record::Edit { .. } => None,
             Record::Undo { target } => Some(StepKind::Undo { target: *target }),
             Record::Redo { target } => Some(StepKind::Redo { target: *target }),
-            Record::Checkpoint { name } => Some(StepKind::Checkpoint { name: name.clone() }),
+            Record::Checkpoint { name, .. } => Some(StepKind::Checkpoint { name: name.clone() }),
             Record::Revert { to } => Some(StepKind::Revert { to: *to }),
         };
         if let Some(kind) = kind {
@@ -145,9 +228,12 @@ impl History {
         Ok(())
     }
 
-    /// The entry an undo by `author` would turn off.
+    /// The entry an undo by `author` would turn off: their latest edit or
+    /// revert still in effect.
     pub fn undo_target(&self, author: &str) -> Option<u64> {
-        self.groups.iter().rev().find(|g| g.active && g.author == author).map(|g| g.seq)
+        let g = self.groups.iter().rev().find(|g| g.active && g.author == author).map(|g| g.seq);
+        let r = self.reverts.iter().rev().find(|r| r.active && r.author == author).map(|r| r.seq);
+        g.max(r)
     }
 
     pub fn redo_target(&self, author: &str) -> Option<u64> {
