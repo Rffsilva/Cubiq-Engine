@@ -11,7 +11,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use glam::DVec3;
 use voxel_api::render::{Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Event};
-use voxel_core::{Preset, Settings, WorldPos};
+use voxel_core::{Settings, WorldPos};
 use voxel_render::{GpuContext, ObjectInstance};
 
 use crate::engine::{Engine, streamer_for};
@@ -78,7 +78,7 @@ impl GpuRenderer {
     /// Starts the render thread and its GPU context. If no GPU is found the
     /// renderer still exists and answers every request with
     /// `gpu_unavailable`, so the rest of the server keeps working.
-    pub fn start(preset: Preset, pool_scale: f64, workers: usize) -> Arc<Self> {
+    pub fn start(settings: Settings, pool_scale: f64, workers: usize) -> Arc<Self> {
         let (tx, rx) = unbounded::<Msg>();
         let (events, events_rx) = unbounded::<Event>();
         let (itx, irx) = bounded(1);
@@ -114,7 +114,7 @@ impl GpuRenderer {
                     engine: None,
                     current: None,
                     palette: None,
-                    settings: Settings::preset(preset),
+                    settings,
                     pool_scale,
                     workers,
                     object_models: HashSet::new(),

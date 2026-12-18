@@ -62,6 +62,7 @@ and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
 | F1 | HUD (frame and per-pass GPU times, streaming, pools, memory) |
 | F2 | Debug view: shaded, normals, levels, step heat map, fallback, albedo, AO, shadow, distance |
 | F3 to F7 | Beam prepass, shadows, temporal upscaler, AO, level cross-fade on/off |
+| F9 | Bounced light (light cache) on/off |
 | F8 | Lock or unlock dynamic resolution |
 | Esc | Release the mouse, then quit |
 
@@ -91,10 +92,22 @@ and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
   outgrows the voxel size or the ray leaves a level's box; a dithered band
   hides the seam. Missing data falls back to the next coarser level. An 8x8
   beam prepass finds where each tile's rays can start (about half the steps).
-- **Frame.** Beam, primary hit, sun shadow ray, shade (sun, sky ambient times
-  voxel AO, fog), temporal upscale to output resolution (reprojection,
+- **Frame.** Beam, primary hit, sun shadow ray, light cache update, shade
+  (sun, bounced light times voxel AO, fog), temporal upscale to output resolution (reprojection,
   neighbourhood clamp, depth rejection), tonemap and HUD. Dynamic resolution
   holds the GPU budget; the M1 preset renders 800 lines and upscales.
+- **Bounced light.** A world-space light cache (the hashed radiance cache
+  idea of NVIDIA's SHaRC and AMD's GI-1.0): a hash table of cell faces,
+  50 cm cells near the camera growing to 32 m far away on the clipmap
+  grids. Each frame one pixel per 8x8 tile (4x4 on m4) traces a
+  cosine-weighted ray; its hit is lit by the sun (a shadow ray), its glow
+  and the cache itself, so light keeps bouncing over frames, and the
+  sample lands in the pixel's cell. Glowing voxels are sampled directly:
+  rays note them in a small emitter table and each update also aims one
+  shadow ray at an emitter from it. Shading reads the cell instead of a
+  constant ambient, with a jitter the temporal pass smooths out. About
+  9 MB; `--gi 0` turns it off, F9 toggles it in the viewer, debug view
+  9 shows it alone.
 - **Streaming.** Worker threads generate chunks nearest the predicted camera
   first, finest level first on ties. The main thread uploads within a
   per-frame budget and writes a chunk's table entry last, so the GPU never

@@ -37,6 +37,9 @@ pub enum DebugView {
     Shadow,
     /// Distance from the camera.
     Distance,
+    /// Light arriving from the sky and bounced off the world (the light
+    /// cache), without sunlight or material colour.
+    BouncedLight,
 }
 
 impl DebugView {

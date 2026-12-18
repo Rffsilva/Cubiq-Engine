@@ -16,7 +16,7 @@ use crate::camera::FlyCamera;
 
 pub const SEED: u32 = 1;
 
-pub const DEBUG_VIEWS: [&str; 9] = [
+pub const DEBUG_VIEWS: [&str; 10] = [
     "shaded",
     "normals",
     "levels",
@@ -26,6 +26,7 @@ pub const DEBUG_VIEWS: [&str; 9] = [
     "ambient occlusion",
     "shadow",
     "distance",
+    "bounced light",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

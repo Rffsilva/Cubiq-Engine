@@ -97,6 +97,11 @@ pub struct Common {
     /// while waiting for the display); the results file records it.
     #[arg(long, global = true)]
     pub no_vsync: bool,
+    /// Bounced light quality: 0 off (constant sky ambient), 1 one light
+    /// cache ray per 8x8 pixels (m1), 2 one per 4x4 (m4). Default: the
+    /// preset's.
+    #[arg(long, global = true)]
+    pub gi: Option<u32>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -119,7 +124,7 @@ enum Command {
         #[arg(long, default_value_t = 800)]
         height: u32,
         /// Debug view: 0 shaded, 1 normals, 2 levels, 3 step heat map,
-        /// 4 fallback, 5 albedo, 6 AO, 7 shadow, 8 distance.
+        /// 4 fallback, 5 albedo, 6 AO, 7 shadow, 8 distance, 9 bounced light. 9 bounced light.
         #[arg(long, default_value_t = 0)]
         view: u32,
         /// Frames to accumulate (temporal upscaler) before saving.
@@ -434,7 +439,7 @@ fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Op
     let renderer = (!no_render).then(|| {
         let settings = common.settings();
         let r: std::sync::Arc<dyn voxel_api::render::WorldRenderer> =
-            mcp_render::GpuRenderer::start(common.preset, common.pool_scale, common.workers(&settings));
+            mcp_render::GpuRenderer::start(settings.clone(), common.pool_scale, common.workers(&settings));
         r
     });
     let opts = voxel_mcp::ServerOptions {
@@ -468,6 +473,9 @@ impl Common {
         let mut s = Settings::preset(self.preset);
         s.dynamic_res = self.dynres && !self.no_dynres;
         self.apply_dynres_tuning(&mut s);
+        if let Some(q) = self.gi {
+            s.gi_quality = q.min(2);
+        }
         s
     }
 

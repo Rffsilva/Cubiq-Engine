@@ -1,4 +1,5 @@
-// Shading: sun with shadow, sky ambient times AO, distance fog, debug views.
+// Shading: sun with shadow, bounced light (or sky ambient) times AO,
+// distance fog, debug views.
 // Output is linear HDR at internal resolution.
 
 @group(1) @binding(0) var depth_in: texture_2d<f32>;
@@ -7,33 +8,8 @@
 @group(1) @binding(3) var shadow_in: texture_2d<f32>;
 @group(1) @binding(4) var colour_out: texture_storage_2d<rgba16float, write>;
 
-// The world's light (LightUniform in frame.rs); its default is the
-// classic fixed afternoon light.
-struct Light {
-    sun_colour: vec3<f32>,
-    fog_distance: f32,
-    zenith: vec3<f32>,
-    glow: f32,
-    horizon: vec3<f32>,
-    // Height fog scale height, metres (0 = the same fog at every height).
-    fog_height: f32,
-    ambient_sky: vec3<f32>,
-    // World height where height fog is as thick as fog_distance says.
-    fog_base: f32,
-    ambient_ground: vec3<f32>,
-    // Sunlight scattered in the fog (0 = none).
-    fog_sun: f32,
-    sun_disc: vec3<f32>,
-    camera_y: f32,
-    // Camera x, z wrapped to WATER_PERIOD (waves stay put in the world).
-    water_origin: vec2<f32>,
-    water_waves: f32,
-    _pad4: f32,
-}
 @group(1) @binding(5) var<uniform> light: Light;
 
-// Glow of emission 1 (the sun is about 2.7).
-const GLOW_SCALE: f32 = 1.5;
 const MAT_METAL: u32 = 0x10000u;
 const MAT_LIQUID: u32 = 0x20000u;
 // Water shading (Settings::water_quality >= 1; shaders::shade sets it).
@@ -280,6 +256,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         case 8u: {
             col = vec3<f32>(fract(log2(max(t, 0.01)) * 0.5));
         }
+        case 9u: {
+            var g = vec3<f32>(0.0);
+            if (hit) {
+                g = gi_ambient(n);
+// GI {
+                if ((frame.flags & FLAG_GI) != 0u) {
+                    let vs = frame.levels[id_level(id)].voxel_size;
+                    let l = gi_light_smooth(d * t - n * (0.5 * vs), n, t, gi_rand3(gid.x, gid.y, 53u));
+                    g = mix(g, l.xyz, l.w);
+                }
+// GI }
+            }
+            col = g * ao;
+        }
         default: {
             if (hit && liquid) {
                 let vs = frame.levels[id_level(id)].voxel_size;
@@ -305,7 +295,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     col += light.sun_colour * fres * (s * ndl * lit * shine);
                     col += sky(reflect(d, n)) * fres * (shine * ao * 0.6);
                 }
-                col += diffuse * (light.sun_colour * ndl * lit + sky_amb * ao);
+                var amb = sky_amb;
+// GI {
+                if ((frame.flags & FLAG_GI) != 0u) {
+                    // Bounced light from the light cache (gi.wgsl).
+                    let vs = frame.levels[id_level(id)].voxel_size;
+                    let g = gi_light_smooth(d * t - n * (0.5 * vs), n, t, gi_rand3(gid.x, gid.y, 53u));
+                    amb = mix(sky_amb, g.xyz, g.w);
+                }
+// GI }
+                col += diffuse * (light.sun_colour * ndl * lit + amb * ao);
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);

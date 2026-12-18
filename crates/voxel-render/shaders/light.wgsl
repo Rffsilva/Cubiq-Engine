@@ -1,0 +1,29 @@
+// The world's light, shared by shade and the light cache update (gi.wgsl).
+// Prepended by shaders.rs; each pass declares its own `light` binding.
+
+// LightUniform in frame.rs; its default is the classic fixed afternoon
+// light.
+struct Light {
+    sun_colour: vec3<f32>,
+    fog_distance: f32,
+    zenith: vec3<f32>,
+    glow: f32,
+    horizon: vec3<f32>,
+    // Height fog scale height, metres (0 = the same fog at every height).
+    fog_height: f32,
+    ambient_sky: vec3<f32>,
+    // World height where height fog is as thick as fog_distance says.
+    fog_base: f32,
+    ambient_ground: vec3<f32>,
+    // Sunlight scattered in the fog (0 = none).
+    fog_sun: f32,
+    sun_disc: vec3<f32>,
+    camera_y: f32,
+    // Camera x, z wrapped to WATER_PERIOD (waves stay put in the world).
+    water_origin: vec2<f32>,
+    water_waves: f32,
+    _pad4: f32,
+}
+
+// Glow of emission 1 (the sun is about 2.7).
+const GLOW_SCALE: f32 = 1.5;

@@ -14,6 +14,11 @@ pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
+const LIGHT: &str = include_str!("../shaders/light.wgsl");
+const GI: &str = include_str!("../shaders/gi.wgsl");
+const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
+const GI_RESOLVE: &str = include_str!("../shaders/gi_resolve.wgsl");
+const GI_EMITTERS: &str = include_str!("../shaders/gi_emitters.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
@@ -80,20 +85,87 @@ fn primary_variant(reuse: bool) -> String {
     swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
 }
 
-/// shade.wgsl for a water quality (Settings::water_quality): the traced
-/// reflection, and below 1 all water shading, is cut out of the text so
-/// it costs nothing when off.
-pub fn shade(water_quality: u32) -> String {
-    let s = SHADE.replace(
+/// Every `start`..`end` block replaced by `with`.
+fn swap_all(src: &str, start: &str, end: &str, with: &str) -> String {
+    let mut s = src.to_string();
+    while s.contains(start) {
+        s = swap_block(&s, start, end, with);
+    }
+    s
+}
+
+/// Slots in the light cache's hash table (a power of two). 2^18 slots
+/// hold the cells of about a quarter of a million surface patches: 9 MB.
+pub const GI_SLOTS: u32 = 1 << 18;
+
+/// The light cache library (gi.wgsl) with its table size.
+fn gi_lib() -> String {
+    GI.replace(
+        "const GI_SLOT_MASK: u32 = 262143u;",
+        &format!("const GI_SLOT_MASK: u32 = {}u;", GI_SLOTS - 1),
+    )
+}
+
+/// Light cache update tile edge in pixels for a GI quality
+/// (Settings::gi_quality): one ray per tile per frame.
+pub fn gi_tile(gi_quality: u32) -> u32 {
+    if gi_quality >= 2 { 4 } else { 8 }
+}
+
+/// shade.wgsl for a water quality (Settings::water_quality) and a GI
+/// quality (Settings::gi_quality): the traced reflection, below water
+/// quality 1 all water shading, and at GI quality 0 the light cache are
+/// cut out of the text so they cost nothing when off.
+pub fn shade(water_quality: u32, gi_quality: u32) -> String {
+    let mut s = SHADE.replace(
         "const WATER_ON: bool = true;",
         &format!("const WATER_ON: bool = {};", water_quality >= 1),
     );
-    if water_quality >= 2 {
-        s
-    } else {
-        swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "")
+    if water_quality < 2 {
+        s = swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "");
     }
+    let mut out = String::from(LIGHT);
+    if gi_quality == 0 {
+        s = swap_all(&s, "// GI {", "// GI }", "");
+        // gi_ambient is still used by the debug view.
+        out.push_str(&gi_lib_ambient_only());
+    } else {
+        out.push_str(&gi_lib());
+    }
+    out.push('\n');
+    out.push_str(&s);
+    out
 }
+
+/// Without the light cache: only its constant-ambient helper, and no
+/// bindings in group 2.
+fn gi_lib_ambient_only() -> String {
+    "fn gi_ambient(n: vec3<f32>) -> vec3<f32> {\n    return light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);\n}\n".to_string()
+}
+
+/// The light cache update pass (gi_update.wgsl) for a GI quality.
+pub fn gi_update(gi_quality: u32) -> String {
+    let body = GI_UPDATE.replace(
+        "const GI_TILE: u32 = 8u;",
+        &format!("const GI_TILE: u32 = {}u;", gi_tile(gi_quality)),
+    );
+    format!("{LIGHT}\n{}\n{body}", gi_lib())
+}
+
+/// The light cache resolve pass (gi_resolve.wgsl).
+pub fn gi_resolve() -> String {
+    format!("{LIGHT}\n{}\n{GI_RESOLVE}", gi_lib())
+}
+
+/// The emitter list pass (gi_emitters.wgsl).
+pub fn gi_emitters() -> String {
+    format!("{LIGHT}\n{}\n{GI_EMITTERS}", gi_lib())
+}
+
+/// Emitter table slots and list capacity (gi.wgsl GI_EMIT_SLOTS,
+/// GI_EMIT_LIST), for the buffer sizes.
+pub const GI_EMIT_SLOTS: u32 = 4096;
+pub const GI_EMIT_LIST: u32 = 1024;
 
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
@@ -114,9 +186,14 @@ pub fn all() -> Vec<(&'static str, String)> {
     for q in 0..3 {
         v.push((
             ["shade water 0", "shade water 1", "shade water 2"][q as usize],
-            with_world(&shade(q)),
+            with_world(&shade(q, 1)),
         ));
     }
+    v.push(("shade gi 0", with_world(&shade(1, 0))));
+    v.push(("shade gi 2", with_world(&shade(2, 2))));
+    v.push(("gi update", with_world(&gi_update(1))));
+    v.push(("gi resolve", with_world(&gi_resolve())));
+    v.push(("gi emitters", with_world(&gi_emitters())));
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));
     v

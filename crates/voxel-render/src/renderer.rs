@@ -21,6 +21,10 @@ use crate::world::WorldGpu;
 /// Water waves repeat every this many metres (shade.wgsl WATER_PERIOD).
 const WATER_PERIOD_M: f64 = 1024.0;
 
+/// Light cache rays per tile on a frame that starts from scratch
+/// (teleports, MCP pictures), so the first pictures are not grainy.
+const GI_WARMUP_RAYS: u32 = 48;
+
 /// Feature switches (debug keys, benchmark A/B runs, the self test).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Toggles {
@@ -39,6 +43,9 @@ pub struct Toggles {
     /// reproject last frame's result otherwise (FLAG_SHADOW_REUSE). Only
     /// while the sun is still and the world change list is known.
     pub shadow_reuse: bool,
+    /// Bounced light from the light cache (FLAG_GI); needs
+    /// Settings::gi_quality > 0.
+    pub gi: bool,
 }
 
 impl Default for Toggles {
@@ -53,6 +60,7 @@ impl Default for Toggles {
             jitter: true,
             reuse: false,
             shadow_reuse: false,
+            gi: true,
         }
     }
 }
@@ -69,6 +77,7 @@ impl Toggles {
             (self.ao, FLAG_AO),
             (self.reuse, FLAG_REUSE),
             (self.shadow_reuse, FLAG_SHADOW_REUSE),
+            (self.gi, FLAG_GI),
         ] {
             if on {
                 f |= bit;
@@ -237,7 +246,7 @@ impl Renderer {
         let (dynres, alloc, start) = dynres_for(&settings, output);
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
-        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality);
+        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality, settings.gi_quality);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
         {
@@ -438,6 +447,9 @@ impl Renderer {
                 if !reuse {
                     f &= !FLAG_REUSE;
                 }
+                if self.passes.gi.quality == 0 {
+                    f &= !FLAG_GI;
+                }
                 // Last frame's shadows are only reusable from the same sun.
                 // Edits and streaming lag at most SHADOW_REUSE_MAX_AGE frames.
                 if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun && p.shadows)) {
@@ -515,6 +527,20 @@ impl Renderer {
         p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
         let t = self.timers.pass("shadow");
         p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        let gi_on = input.toggles.gi && p.gi.quality > 0;
+        if gi_on {
+            // Pictures that start from scratch (teleports, MCP renders)
+            // must not depend on what was drawn before.
+            // Such a frame also warms the empty cache up with extra rays.
+            let layers = if history_valid { 1 } else { GI_WARMUP_RAYS };
+            if !history_valid {
+                p.gi.clear(&mut enc);
+            }
+            let t = self.timers.pass("gi");
+            p.gi_update(&mut enc, parity, size, layers, self.timers.compute_writes(t));
+            let t = self.timers.pass("gi resolve");
+            p.gi_resolve(&mut enc, self.timers.compute_writes(t));
+        }
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         let t = self.timers.pass("temporal");
