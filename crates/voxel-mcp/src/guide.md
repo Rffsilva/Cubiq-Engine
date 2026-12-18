@@ -4,6 +4,32 @@ You are driving a voxel game engine. A **project** is a folder holding one
 game. A project has **worlds** (levels, maps). A world is a **generator**
 (flat ground, procedural terrain, nothing) plus a journal of **edits**.
 
+## Start here
+
+1. `project_overview {}`: the whole project in one call: worlds (size,
+   last change, entities, checkpoints), assets by kind, saved tests,
+   open notes, warnings and `next` calls. No project open? It lists them.
+2. `world_describe {}`: the open world in one call (see "Understanding a
+   world fast"), then `world_text_map` and `render_view`.
+3. `tool_help {"task": "what you want to do"}`: the few tools that matter
+   for a job, out of ~150, with the guide section that explains them.
+4. `recipe {}`: step-by-step workflows (`build_level`, `fix_notes`,
+   `playtest`, `make_game`), also offered as MCP prompts.
+5. Build, then prove it (`world_check`, `test_save`, `play_test_save`),
+   then tell the person (`note_add` with `capture: true`).
+
+## Finding tools
+
+- `tool_help {}` is the index: tool groups (start, inspect, author,
+  assets, render, test, play, script, nav, audio, effects, cutscenes,
+  lighting, notes, jobs), one line each with their tool names.
+- `tool_help {"group": "notes"}`: one line per tool in a group.
+- `tool_help {"task": "pin a comment"}`: plain words in, the most
+  relevant tools, guide sections and recipes out.
+- `tool_help {"tool": "edit"}`: the full description, every input
+  (type, required, meaning) and an example call to start from.
+- The index is built from the live tool list, so it is always current.
+
 ## Scale and coordinates
 
 - Metres, right-handed, **y is up**. Ground is usually near y = 0.
@@ -24,8 +50,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
    is applied whole or not at all and undone as one step, so group the
    parts of one feature (a house, a bridge) into one batch with a `label`.
 4. Check the result with queries; `undo` and `redo` step through your own
-   edits. Before a risky change, `history_checkpoint`; `history_revert_to`
-   goes back to it.
+   edits. Before a risky change, `checkpoint_save`; `revert` goes back to
+   it (see "Experiment safely" below).
 
 ## Good practice
 
@@ -70,6 +96,42 @@ prefabs and box, plus a summary per author. When a person is editing in
 the editor at the same time, call it before each step and keep its
 `next_since`. Entities and scripts are files, not journal entries:
 `world_describe` shows their current state.
+
+## Experiment safely
+
+Nothing you do needs to lose work. Pick the smallest safety net that fits:
+
+- **One world, a few steps**: `undo` and `redo` (your own edits only).
+- **One world, an experiment**: `checkpoint_save {"name": "walls-done",
+  "note": "before trying a moat"}` first. Then build. If it is worse,
+  `revert {"checkpoint": "walls-done"}` turns off every edit after it (by
+  anyone). A revert deletes nothing and is itself undoable: your next
+  `undo` turns the edits back on, `redo` reverts again.
+  `checkpoint_list` shows each checkpoint with its note and how many edits
+  came after it.
+- **Compare**: `world_diff {"from": "walls-done"}` (to now) lists the edit
+  batches added and removed, op kinds, materials, the changed box and
+  solid voxel counts per material. `from` and `to` take a checkpoint name,
+  a journal entry number or `"now"`. Use it to tell the person what an
+  experiment changed.
+- **Try two versions side by side**: `world_copy {"to": "level-1-moat"}`
+  copies the open world (voxels, settings, entities, lighting, bookmarks);
+  add `"checkpoint"` or `"upto_seq"` to branch from an earlier state, and
+  `"open": true` to switch to the copy. Keep the one you like:
+  `world_rename` it, and `world_delete` the other.
+- **Deleting is never final**: `world_delete` moves a world to the
+  project trash; `world_list` shows it under `trash` with an id, and
+  `world_restore {"id": "...", "as": "new-name"}` brings it back.
+- **Project-wide changes** (materials, prefabs, scripts, many worlds):
+  `project_snapshot {"name": "before-rework", "note": "..."}` copies the
+  whole project (not the `.voxel` caches). `project_restore {"name":
+  "before-rework"}` puts it all back, after saving the current state as
+  `before-restore-<n>`, so a restore can be undone too.
+  `project_snapshot_list` lists them.
+
+Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
+on each checkpoint, and tell the person which checkpoint or snapshot to
+go back to if they do not like the result.
 
 ## Materials and colours
 
@@ -160,8 +222,16 @@ the editor at the same time, call it before each step and keep its
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
   object), or any kind of your own (`coin`, `door`) for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
-  first. `script_write` saves one and reports problems; repeat until
-  there are none, then `script_check` checks them all. A script that
+  first. `script_write` saves one and checks it; repeat until
+  there are none, then `script_check` checks them all. Problems come as
+  `lines` like `scripts/main.luau:2:8: error[unknown-function] game.hdu
+  does not exist; did you mean game.hud?` and as fields (line, col, stable
+  code, hint, the source line with a caret); names of entities, triggers,
+  cutscenes, effects, sounds and rigs in strings are checked against the
+  world and project. `script_check {"name", "source"}` tries a fix without
+  saving it. Runtime errors in play (`play_events` log, `play_expect
+  no_errors`) name the line, the event being handled with its arguments
+  and the game-script trace. A script that
   `return`s a table of methods is a behaviour: name it in an entity's
   `script` field and its `enter(self, who)` runs when a player walks into
   that trigger, `tick(self, dt)` every tick. Scripts without a return use
@@ -399,4 +469,44 @@ after every larger change.
   `play_test_save` and rerun them all with `play_test_run` after every
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
+
+## Is the game OK? game_check
+
+- `game_check` answers "does this game work?" with no human playing. It
+  plays the open world (or `world`) headlessly to the end with bot
+  players (default 2) and returns `passed`, a plain-English `summary`,
+  `checks` [{name, passed, level, detail}] (failures first), `goals`,
+  `win`, `perf`, `players`, `errors` and `suggestions`.
+- Goals: pass `goals` (trigger or entity names), or it finds them:
+  entities named or of a kind like goal, finish, exit, win, flag, coin,
+  star, gem, treasure, chest, trophy, portal, checkpoint; failing that,
+  every trigger that isn't a hazard (lava, kill, spike, ...). Per goal it
+  reports the path from every spawn (reachable, length, jumps, where a
+  blocked path ends), then really drives the bots there through the game
+  server, following the path, jumping and re-planning when stuck, and
+  says whether it was reached (tick, seconds) or where the closest player
+  got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
+  (`time_limit_s`).
+- Winning: `win` is what the scripts show when the game is won:
+  `{"hud_contains": "you win"}`, `{"message_contains": "level complete"}`
+  or `{"prop": "score", "at_least": 10}` (`equals` instead of
+  `at_least`; `entity` to read the prop off a named entity).
+- Also checked: nothing fell out of the world (fell_out events, players
+  40 m under the lowest spawn); script and server errors, grouped, with
+  script:line (`scripts/main.luau:3`); entity counts that run away
+  (over 5000, or growing fast) and piles of debris; server tick time p50 /
+  p95 / max against the 33 ms budget (warning over 8 ms at p95, measured
+  on this machine; a debug build is several times slower); bandwidth per
+  player (counted from the messages, the same everywhere); multiplayer
+  sync (prediction corrections). `render_perf: true` also times
+  rendering from the first spawn when a GPU renderer is attached.
+- Everything but the timings is the same on every run of the same world.
+  `save_as: "name"` saves the run as a play test (the bots' inputs, plus
+  checks that each trigger goal is entered, the win shows and there are
+  no errors), replays it in a fresh game and says whether it passed.
+- `game_check_all` runs game_check on every world (goals found
+  automatically) and every saved play test, as one PASS/FAIL table with
+  the first problem of each. Run it after changing scripts, materials or
+  prefabs that many levels share.
+- Fix the first suggestion, run game_check again, repeat until PASS.
 

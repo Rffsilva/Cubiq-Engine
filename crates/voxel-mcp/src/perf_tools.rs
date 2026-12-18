@@ -113,7 +113,7 @@ fn perf_dir(root: &std::path::Path) -> std::path::PathBuf {
 }
 
 impl VoxelServer {
-    async fn perf_inner(&self, ct: CancellationToken, a: PerfArgs) -> ApiResult<PerfResult> {
+    pub(crate) async fn perf_inner(&self, ct: CancellationToken, a: PerfArgs) -> ApiResult<PerfResult> {
         if !(10..=1000).contains(&a.frames) {
             return Err(ApiError::invalid("frames", "must be 10 to 1000"));
         }

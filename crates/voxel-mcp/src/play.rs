@@ -424,6 +424,11 @@ pub struct PlaySession {
     log: Vec<String>,
     errors: usize,
     now: f64,
+    /// Count the bytes of every message between bots and server (as the
+    /// wire would carry them), for bandwidth measurements.
+    count_bytes: bool,
+    bytes_down: u64,
+    bytes_up: u64,
 }
 
 impl Drop for PlaySession {
@@ -493,6 +498,9 @@ impl PlaySession {
             log: Vec::new(),
             errors: 0,
             now: 0.0,
+            count_bytes: false,
+            bytes_down: 0,
+            bytes_up: 0,
         };
         for (i, name) in bots.iter().enumerate() {
             let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);
@@ -526,6 +534,9 @@ impl PlaySession {
             for b in self.bots.iter_mut() {
                 for m in b.client.take_out() {
                     any = true;
+                    if self.count_bytes {
+                        self.bytes_up += 8 + serde_json::to_vec(&m).map_or(0, |v| v.len() as u64);
+                    }
                     match m {
                         ClientMsg::Hello { version, name, .. } => {
                             self.core
@@ -538,6 +549,9 @@ impl PlaySession {
             }
             for o in self.core.take_outgoing() {
                 any = true;
+                if self.count_bytes {
+                    self.bytes_down += 8 + serde_json::to_vec(&o.msg).map_or(0, |v| v.len() as u64) + o.blob.len() as u64;
+                }
                 if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {
                     b.client.receive(o.msg, o.blob, self.now).map_err(err)?;
                 }
@@ -675,6 +689,54 @@ impl PlaySession {
 
     pub fn tick(&self) -> u64 {
         self.core.sim.tick
+    }
+
+    /// Milliseconds the server's last tick took, measured on this machine.
+    pub(crate) fn server_tick_ms(&self) -> f64 {
+        self.core.tick_ms
+    }
+
+    /// The running simulation (entities, players), read-only.
+    pub(crate) fn sim(&self) -> &voxel_sim::Sim {
+        &self.core.sim
+    }
+
+    /// Start counting message bytes between bots and server from zero.
+    pub(crate) fn count_bytes(&mut self) {
+        self.count_bytes = true;
+        self.bytes_down = 0;
+        self.bytes_up = 0;
+    }
+
+    /// Bytes counted since [`Self::count_bytes`]: (server to bots, bots
+    /// to server).
+    pub(crate) fn bytes(&self) -> (u64, u64) {
+        (self.bytes_down, self.bytes_up)
+    }
+
+    /// Events recorded so far (index into the event log).
+    pub(crate) fn event_count(&self) -> usize {
+        self.events.lock().unwrap().len()
+    }
+
+    /// Events from index `from` of the event log, with names.
+    pub(crate) fn events_from(&self, from: usize) -> Vec<EventLine> {
+        self.event_lines(from)
+    }
+
+    /// Path a character would walk in the game's world as it is now
+    /// (scripts may have opened or closed ways).
+    pub(crate) fn nav_path(&self, from: DVec3, to: DVec3, max_nodes: usize) -> Result<voxel_sim::nav::NavPath, String> {
+        let mut w = self.core.session.sim_world().map_err(|e| e.message)?;
+        let mut p = self.core.sim.nav;
+        p.max_nodes = max_nodes;
+        voxel_sim::nav::find_path(&mut w, &p, from, to).map_err(|e| e.to_string())
+    }
+
+    /// Every log line kept (errors start "ERROR") and the number of errors
+    /// logged in all.
+    pub(crate) fn log_all(&self) -> (&[String], usize) {
+        (&self.log, self.errors)
     }
 
     /// Run a step: bots follow their inputs for up to `spec.ticks` ticks.

@@ -103,7 +103,10 @@ impl VoxelServer {
         .await
     }
 
-    #[tool(description = "One saved cutscene, to read or change.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "One saved cutscene (shots, captions, events), to read or change. Example: {\"name\": \"intro\"}.",
+        annotations(read_only_hint = true)
+    )]
     async fn cutscene_get(&self, ct: CancellationToken, Parameters(a): Parameters<CutsceneName>) -> Result<Json<CutsceneFile>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(CutsceneFile {
@@ -123,7 +126,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "Delete a saved cutscene.", annotations(destructive_hint = true))]
+    #[tool(
+        description = "Delete a saved cutscene file from the project. Example: {\"name\": \"intro\"}.",
+        annotations(destructive_hint = true)
+    )]
     async fn cutscene_delete(
         &self,
         ct: CancellationToken,

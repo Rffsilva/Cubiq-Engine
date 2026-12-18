@@ -77,6 +77,17 @@ async fn tools_are_listed_with_schemas() {
         "note_update",
         "note_delete",
         "note_show",
+        "world_copy",
+        "world_rename",
+        "world_delete",
+        "world_restore",
+        "checkpoint_save",
+        "checkpoint_list",
+        "revert",
+        "world_diff",
+        "project_snapshot",
+        "project_snapshot_list",
+        "project_restore",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }
@@ -680,5 +691,318 @@ async fn notes_over_mcp() {
     let r = call(&c, "note_get", json!({"id": 2})).await;
     assert_eq!(r.structured_content.unwrap()["code"], "not_found");
     assert_eq!(ok(&c, "note_add", json!({"text": "next"})).await["note"]["id"], 3);
+    c.cancel().await.unwrap();
+}
+
+/// A flat level with a spawn and a goal trigger whose script shows "you win".
+async fn goal_level(c: &RunningService<RoleClient, ()>, goal: [f64; 3]) {
+    ok(c, "project_create", json!({"path": "g"})).await;
+    ok(
+        c,
+        "world_create",
+        json!({"name": "lvl", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    ok(c, "entity_place", json!({"kind": "spawn", "pos": [1, 0, 0]})).await;
+    ok(
+        c,
+        "entity_place",
+        json!({"kind": "trigger", "name": "goal", "pos": goal, "size": [1.5, 2, 1.5]}),
+    )
+    .await;
+    ok(
+        c,
+        "script_write",
+        json!({"name": "main", "source": "game.on(\"enter\", function(t, who, name)\n  if name == \"goal\" then game.hud(who, \"you win\") end\nend)\n"}),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_passes_a_beatable_level() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [0.0, 0.0, 12.0]).await;
+    // A wall across the way with a 2 m gap off to the side.
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [
+            {"op": "fill", "shape": {"kind": "box", "min": [-14, 0, 5], "max": [14, 3, 6]}, "material": "rock"},
+            {"op": "carve", "shape": {"kind": "box", "min": [4, 0, 4.9], "max": [6, 2.5, 6.1]}}
+        ]}),
+    )
+    .await;
+    let r = ok(
+        &c,
+        "game_check",
+        json!({"win": {"hud_contains": "you win"}, "save_as": "beat-lvl", "time_limit_s": 60}),
+    )
+    .await;
+    assert_eq!(r["passed"], true, "{r:#}");
+    assert!(r["summary"].as_str().unwrap().starts_with("PASS"), "{r}");
+    let g = &r["goals"][0];
+    assert_eq!(g["name"], "goal", "{r}");
+    assert_eq!(g["reached"], true, "{r}");
+    assert!(g["auto"].as_bool().unwrap());
+    for p in g["paths"].as_array().unwrap() {
+        assert_eq!(p["reachable"], true, "{r}");
+        assert!(p["length"].as_f64().unwrap() > 12.0, "round the wall: {r}");
+    }
+    assert_eq!(r["win"]["met"], true, "{r}");
+    assert_eq!(r["players"].as_array().unwrap().len(), 2);
+    for name in [
+        "beatable",
+        "win",
+        "stays in the world",
+        "script errors",
+        "server tick time",
+        "multiplayer sync",
+    ] {
+        assert!(r["checks"].as_array().unwrap().iter().any(|c| c["name"] == name), "{name}: {r}");
+    }
+    assert!(r["perf"]["server_tick"]["ticks"].as_u64().unwrap() > 0, "{r}");
+    assert!(r["perf"]["down_kb_per_s_per_player"].as_f64().unwrap() > 0.0, "{r}");
+    assert!(r["perf"]["measured_on"].as_str().unwrap().contains("this machine"));
+    assert_eq!(r["saved_test"]["replay_passed"], true, "{r:#}");
+
+    // Deterministic: the same world plays out the same way.
+    let r2 = ok(&c, "game_check", json!({"win": {"hud_contains": "you win"}, "time_limit_s": 60})).await;
+    assert_eq!(r["goals"], r2["goals"], "same goals result");
+    assert_eq!(r["ticks"], r2["ticks"]);
+
+    let all = ok(&c, "game_check_all", json!({"time_limit_s": 60})).await;
+    assert_eq!(all["worlds_passed"], 1, "{all:#}");
+    assert_eq!(all["tests_passed"], 1, "{all:#}");
+    assert!(all["table"].as_str().unwrap().contains("beat-lvl"), "{all}");
+    // The open world is still open.
+    assert_eq!(ok(&c, "world_info", json!({})).await["name"], "lvl");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_fails_a_sealed_goal() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [8.0, 0.0, 0.0]).await;
+    // The goal is shut in a hollow rock box.
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [
+            {"op": "fill", "shape": {"kind": "box", "min": [6, 0, -2], "max": [10, 4, 2]}, "material": "rock"},
+            {"op": "carve", "shape": {"kind": "box", "min": [6.5, 0, -1.5], "max": [9.5, 3, 1.5]}}
+        ]}),
+    )
+    .await;
+    let r = ok(&c, "game_check", json!({"time_limit_s": 15, "players": 1})).await;
+    assert_eq!(r["passed"], false, "{r:#}");
+    assert!(r["summary"].as_str().unwrap().starts_with("FAIL"), "{r}");
+    let g = &r["goals"][0];
+    assert_eq!(g["reached"], false, "{r}");
+    let stuck = g["stuck_at"].as_array().unwrap_or_else(|| panic!("stuck position: {r:#}"));
+    assert!(stuck[0].as_f64().unwrap() < 6.5, "stopped outside the box: {r}");
+    assert_eq!(g["paths"][0]["reachable"], false, "{r}");
+    let beatable = r["checks"].as_array().unwrap().iter().find(|c| c["name"] == "beatable").unwrap();
+    assert_eq!(beatable["passed"], false);
+    assert!(!r["suggestions"].as_array().unwrap().is_empty(), "{r}");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_reports_a_broken_script() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [6.0, 0.0, 0.0]).await;
+    ok(
+        &c,
+        "script_write",
+        json!({"name": "main", "source": "local state = nil\ngame.on(\"tick\", function()\n  state.count = 1\nend)\n"}),
+    )
+    .await;
+    let r = ok(&c, "game_check", json!({"time_limit_s": 20})).await;
+    assert_eq!(r["passed"], false, "{r:#}");
+    assert_eq!(r["goals"][0]["reached"], true, "the level itself is fine: {r}");
+    let e = &r["errors"][0];
+    assert!(e["at"].as_str().unwrap_or_default().ends_with("main.luau:3"), "{r:#}");
+    let s = r["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "script errors")
+        .unwrap();
+    assert_eq!(s["passed"], false);
+    assert!(s["detail"].as_str().unwrap().contains("main.luau:3"), "{s}");
+    assert!(r["summary"].as_str().unwrap().contains("script errors"), "{r}");
+    // Bad arguments are tool errors.
+    assert_eq!(call(&c, "game_check", json!({"players": 0})).await.is_error, Some(true));
+    assert_eq!(call(&c, "game_check", json!({"win": {"at_least": 3}})).await.is_error, Some(true));
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn experiment_safely_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "a", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    let cube = json!({"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "material": "rock"});
+    ok(&c, "edit", json!({"label": "cube", "ops": [cube]})).await;
+    let cp = ok(&c, "checkpoint_save", json!({"name": "cube", "note": "one rock cube"})).await;
+    assert_eq!(cp["note"], "one rock cube");
+    let wall = json!({"op": "fill", "shape": {"kind": "box", "min": [2, 0, 0], "max": [3, 1, 1]}, "material": "brick_red"});
+    ok(&c, "edit", json!({"label": "wall", "ops": [wall]})).await;
+
+    let list = ok(&c, "checkpoint_list", json!({})).await;
+    assert_eq!(list["checkpoints"][0]["edits_after"], 1);
+    let diff = ok(&c, "world_diff", json!({"from": "cube"})).await;
+    assert_eq!(diff["added"]["batches"], 1);
+    assert_eq!(diff["added"]["materials"], json!(["brick_red"]));
+    assert!(diff["voxels"]["solid_delta"].as_i64().unwrap() > 0, "{diff}");
+
+    // Revert, then take the revert back.
+    let rv = ok(&c, "revert", json!({"checkpoint": "cube"})).await;
+    assert_eq!(rv["entries_turned_off"], 1);
+    let probe = json!({"points": [[2.5, 0.5, 0.5]]});
+    assert_eq!(ok(&c, "voxel_get", probe.clone()).await["voxels"][0]["material_name"], "air");
+    let u = ok(&c, "undo", json!({})).await;
+    assert_eq!(u["target"], rv["seq"]);
+    assert_eq!(ok(&c, "voxel_get", probe.clone()).await["voxels"][0]["material_name"], "brick_red");
+
+    // Branch from the checkpoint, rename it, delete and restore it.
+    let cp = ok(&c, "world_copy", json!({"to": "a-try", "checkpoint": "cube", "open": true})).await;
+    assert_eq!(cp["opened"], true);
+    assert_eq!(ok(&c, "voxel_get", probe.clone()).await["voxels"][0]["material_name"], "air");
+    ok(&c, "world_rename", json!({"from": "a-try", "to": "b"})).await;
+    let del = ok(&c, "world_delete", json!({"name": "b"})).await;
+    assert_eq!(del["opened_instead"], "a");
+    let wl = ok(&c, "world_list", json!({})).await;
+    assert_eq!(wl["worlds"].as_array().unwrap().len(), 1);
+    assert_eq!(wl["trash"][0]["world"], "b");
+    assert_eq!(wl["trash"][0]["deleted_world"], true);
+    let id = wl["trash"][0]["id"].as_str().unwrap().to_string();
+    ok(&c, "world_restore", json!({"id": id})).await;
+    let wl = ok(&c, "world_list", json!({})).await;
+    assert_eq!(wl["worlds"].as_array().unwrap().len(), 2);
+    assert!(wl.get("trash").is_none(), "{wl}");
+
+    // Whole-project snapshot and restore.
+    ok(&c, "project_snapshot", json!({"name": "good"})).await;
+    ok(&c, "world_delete", json!({"name": "b"})).await;
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "carve", "shape": {"kind": "box", "min": [0, 0, 0], "max": [4, 1, 1]}}]}),
+    )
+    .await;
+    let r = ok(&c, "project_restore", json!({"name": "good"})).await;
+    assert_eq!(r["backup"], "before-restore-1");
+    assert_eq!(r["worlds"], json!(["a", "b"]));
+    assert_eq!(ok(&c, "voxel_get", probe).await["voxels"][0]["material_name"], "brick_red");
+    let snaps = ok(&c, "project_snapshot_list", json!({})).await;
+    assert_eq!(snaps["snapshots"].as_array().unwrap().len(), 2);
+
+    // Mistakes come back as readable errors.
+    let bad = call(&c, "world_restore", json!({"id": "nothing"})).await;
+    assert_eq!(bad.is_error, Some(true));
+    assert_eq!(bad.structured_content.unwrap()["code"], "not_found");
+    let bad = call(&c, "world_diff", json!({"from": "no-such-checkpoint"})).await;
+    assert_eq!(bad.is_error, Some(true));
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn script_problems_are_precise_enough_to_fix_in_one_try() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "lvl", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(&c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    ok(
+        &c,
+        "entity_place",
+        json!({"kind": "trigger", "name": "goal", "pos": [6, 0, 0], "size": [2, 2, 2]}),
+    )
+    .await;
+
+    // A typo: script_write answers with the line, column and the real name.
+    let w = ok(
+        &c,
+        "script_write",
+        json!({"name": "main", "source": "game.on(\"join\", function(p)\n  game.hdu(p, \"hi\")\nend)\n"}),
+    )
+    .await;
+    assert_eq!(w["errors"], 1, "{w}");
+    assert_eq!(
+        w["lines"][0],
+        "scripts/main.luau:2:8: error[unknown-function] game.hdu does not exist; did you mean game.hud? (hint: the game functions are listed in the scripting reference (script_reference))",
+        "{w}"
+    );
+    let p = &w["problems"][0];
+    assert_eq!((p["line"].as_u64(), p["col"].as_u64()), (Some(2), Some(8)), "{p}");
+    assert_eq!(p["code"], "unknown-function");
+    assert_eq!(p["snippet"], "2 |   game.hdu(p, \"hi\")\n  |        ^^^");
+
+    // Try a fix before saving it; names are checked against the world.
+    let fixed = "game.on(\"enter\", function(t, who, name)\n  if name == \"gaol\" then game.hud(who, \"win\") end\nend)\n";
+    let chk = ok(&c, "script_check", json!({"name": "main", "source": fixed})).await;
+    assert_eq!((chk["errors"].as_u64(), chk["warnings"].as_u64()), (Some(0), Some(1)), "{chk}");
+    assert!(
+        chk["lines"][0].as_str().unwrap().starts_with(
+            "scripts/main.luau:2:14: warning[unknown-trigger] there is no trigger named 'gaol' in world 'lvl'; did you mean 'goal'?"
+        ),
+        "{chk}"
+    );
+    // Not saved: the whole project still has the typo.
+    let all = ok(&c, "script_check", json!({})).await;
+    assert_eq!(all["errors"], 1, "{all}");
+
+    // A runtime error in play: plain words, the event and its arguments, a
+    // trace of game-script lines; play_expect no_errors shows it.
+    let broken = "local function award(who)\n  local e = game.entity(999)\n  game.hud(who, e.name)\nend\ngame.on(\"enter\", function(t, who, name)\n  award(who)\nend)\n";
+    let w = ok(&c, "script_write", json!({"name": "main", "source": broken})).await;
+    assert_eq!(w["errors"], 0, "{w}");
+    ok(&c, "play_start", json!({"bots": ["ana"]})).await;
+    ok(
+        &c,
+        "play_step",
+        json!({"ticks": 600, "inputs": [{"bot": "ana", "toward": [6, 0, 0]}], "until": {"trigger_enter": "goal"}}),
+    )
+    .await;
+    ok(&c, "play_step", json!({"ticks": 2})).await;
+    let x = ok(&c, "play_expect", json!({"expect": [{"expect": "no_errors"}]})).await;
+    assert_eq!(x["passed"], false, "{x}");
+    let detail = x["results"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("ERROR scripts/main.luau:3: attempt to index nil with 'name'"),
+        "{detail}"
+    );
+    assert!(detail.contains("\n  while handling 'enter' for trigger 'goal' with ("), "{detail}");
+    assert!(detail.contains("(player 'ana'), \"goal\")"), "{detail}");
+    assert!(detail.contains("\n  line 3: game.hud(who, e.name)"), "{detail}");
+    assert!(
+        detail.contains("\n    scripts/main.luau:3 in function 'award'\n    scripts/main.luau:6 in a function"),
+        "{detail}"
+    );
+    let ev = ok(&c, "play_events", json!({})).await;
+    assert!(
+        ev["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l.as_str().unwrap().contains("while handling 'enter' for trigger 'goal'")),
+        "{ev}"
+    );
     c.cancel().await.unwrap();
 }

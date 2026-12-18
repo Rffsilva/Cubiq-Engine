@@ -240,3 +240,40 @@ Voxel changes made by scripts are sent to every player like any edit.
 When a dig (by a player or a script) leaves a piece of the world with
 nothing holding it up, the piece breaks off and falls as a `"debris"`
 entity, and the `"break"` event fires.
+
+## Errors
+
+Checking (`script_check`, and `script_write` for the script it saves)
+finds problems without running anything. Each has `script`, `line`,
+`col`, `severity`, a stable `code`, a plain `message`, a `hint` and a
+`snippet` (the line with a caret), and reads as one line:
+
+```text
+scripts/main.luau:2:8: error[unknown-function] game.hdu does not exist; did you mean game.hud?
+```
+
+| code | what |
+|---|---|
+| `syntax` | the script does not parse; a missing `end` points at the block that lacks it (by indentation) |
+| `unknown-function`, `colon-call` | a `game.*` function that does not exist (with did-you-mean), or `game:f()` |
+| `arg-count`, `arg-type`, `missing-field` | too few or too many arguments, a literal of the wrong type, `game.spawn` without `kind`/`pos` |
+| `unknown-event` | `game.on` with an event that does not exist |
+| `global-in-function` | a name assigned inside a function but never declared (did you mean `local`?) |
+| `unknown-entity`, `unknown-trigger` | `game.find("x")` or a trigger name compared in an `enter`/`exit` handler that nothing in the world (or spawned by a script) has |
+| `unknown-cutscene`, `unknown-effect`, `unknown-sound`, `unknown-rig`, `unknown-prefab`, `unknown-script` | a name the project does not have |
+| `missing-script` | an entity names a script that does not exist |
+
+Errors while the game runs go to the log with the script and line, the
+message in plain words, what was being handled with its arguments, the
+source line, a hint and the game-script lines that led there. The same
+error several times in a tick is one line with a count:
+
+```text
+scripts/main.luau:3: attempt to index nil with 'name' (2 times this tick)
+  while handling 'enter' for trigger 'goal' with (12 (trigger 'goal'), 1000000 (player 'ana'), "goal")
+  line 3: game.hud(who, e.name)
+  hint: something is nil where a table was expected (reading 'name'); ...
+  traceback (game scripts, innermost first):
+    scripts/main.luau:3 in function 'award'
+    scripts/main.luau:6 in a function
+```

@@ -19,6 +19,7 @@ use voxel_net::core::{CoreAccess, LogLine, Outgoing};
 use voxel_net::proto::ServerMsg;
 use voxel_sim::{DT, Entity, EntityId, SimEvent, TICK_HZ};
 
+use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 /// Script time allowed per tick, all scripts together.
@@ -84,6 +85,9 @@ struct Rt {
     instances: BTreeMap<u32, Instance>,
     rng: u64,
     errors: HashMap<String, u32>,
+    /// Errors reported this tick: log index, count, text (to count repeats
+    /// on one line instead of logging each).
+    tick_errors: HashMap<String, (usize, u32, String)>,
     edits: u32,
     paths: u32,
     /// Scripts that ran out of time; they no longer run.
@@ -103,6 +107,7 @@ pub struct ScriptRules {
     require: Function,
     deadline: Arc<AtomicU64>,
     epoch: Instant,
+    tracer: Tracer,
 }
 
 pub(crate) fn chunk_name(script: &str) -> String {
@@ -246,7 +251,6 @@ impl ScriptRules {
         let sources: HashMap<String, String> = scripts.iter().map(|s| (s.name.clone(), s.source.clone())).collect();
         let names = scripts.into_iter().map(|s| s.name).collect();
         Ok(Self {
-            lua,
             rt: RefCell::new(Rt {
                 rng: 0x9E37_79B9_7F4A_7C15,
                 ..Default::default()
@@ -260,6 +264,8 @@ impl ScriptRules {
             require,
             deadline,
             epoch,
+            tracer: Tracer::new(&lua)?,
+            lua,
         })
     }
 
@@ -268,24 +274,45 @@ impl ScriptRules {
         &self.names
     }
 
+    /// Log an error. Repeats within a tick count on the first line; across
+    /// ticks the same error shows a few times, then is hidden.
     fn report(&self, ac: &RefCell<&mut CoreAccess<'_>>, msg: String) {
+        let key = msg.lines().next().unwrap_or("").to_string();
+        let again = self.rt.borrow_mut().tick_errors.get_mut(&key).map(|e| {
+            e.1 += 1;
+            (e.0, e.1, e.2.clone())
+        });
+        if let Some((at, n, text)) = again {
+            if let Some(LogLine::Error(l)) = ac.borrow_mut().log.get_mut(at) {
+                *l = trace_count(&text, n);
+            }
+            return;
+        }
         let n = {
             let mut rt = self.rt.borrow_mut();
-            let n = rt.errors.entry(msg.clone()).or_insert(0);
+            let n = rt.errors.entry(key.clone()).or_insert(0);
             *n += 1;
             *n
         };
         let line = match n {
             n if n <= ERROR_REPEATS => msg,
-            n if n == ERROR_REPEATS + 1 => format!("{msg} (repeats; hiding it from now on)"),
-            _ => return,
+            n if n == ERROR_REPEATS + 1 => trace_suffix(&msg, "(repeats; hiding it from now on)"),
+            _ => {
+                self.rt.borrow_mut().tick_errors.insert(key, (usize::MAX, 1, String::new()));
+                return;
+            }
         };
         log::warn!("script: {line}");
-        ac.borrow_mut().log.push(LogLine::Error(line));
+        let mut a = ac.borrow_mut();
+        let at = a.log.len();
+        a.log.push(LogLine::Error(line.clone()));
+        self.rt.borrow_mut().tick_errors.insert(key, (at, 1, line));
     }
 
-    /// Call `f` as `script`, reporting errors. Stopped scripts are skipped.
-    fn call(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, f: &Function, args: impl mlua::IntoLuaMulti) {
+    /// Call `f` as `script`, reporting errors with `what` was being handled
+    /// ("'enter' for trigger 'goal'") and the arguments. Stopped scripts are
+    /// skipped.
+    fn call(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, f: &Function, args: impl mlua::IntoLuaMulti, what: &str) {
         {
             let mut rt = self.rt.borrow_mut();
             if rt.stopped.contains(script) {
@@ -293,14 +320,38 @@ impl ScriptRules {
             }
             rt.current = script.to_string();
         }
-        if let Err(e) = f.call::<()>(args) {
-            self.failed(ac, script, &e);
+        let args = match args.into_lua_multi(&self.lua) {
+            Ok(a) => a,
+            Err(e) => return self.failed(ac, script, &e),
+        };
+        let shown = args.clone();
+        if let Err(fail) = self.tracer.call(f, args) {
+            let entity = |id: u32| {
+                let a = ac.borrow();
+                let e = a.sim.entities.get(&EntityId(id))?;
+                Some(match (e.kind.as_str(), e.name.as_str()) {
+                    (k, "") => k.to_string(),
+                    (k, n) => format!("{k} '{n}'"),
+                })
+            };
+            let vals: Vec<String> = shown.iter().map(|v| trace::show_value(v, &entity)).collect();
+            let ctx = if vals.is_empty() {
+                what.to_string()
+            } else {
+                format!("{what} with ({})", vals.join(", "))
+            };
+            self.failed_in(ac, script, &fail.error, &fail.frames, Some(&ctx));
         }
     }
 
     /// Report an error of `script`. One that ran out of time is stopped, and
     /// the others get a fresh budget.
     fn failed(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, e: &mlua::Error) {
+        self.failed_in(ac, script, e, &[], None);
+    }
+
+    /// [`Self::failed`] with the traceback and what was being handled.
+    fn failed_in(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, e: &mlua::Error, frames: &[String], what: Option<&str>) {
         let msg = describe(e);
         if msg.contains(TIMEOUT) {
             self.rt.borrow_mut().stopped.insert(script.to_string());
@@ -308,20 +359,63 @@ impl ScriptRules {
                 self.epoch.elapsed().as_nanos() as u64 + TICK_BUDGET_MS * 1_000_000,
                 Ordering::Relaxed,
             );
-            self.report(
-                ac,
-                format!(
-                    "{} ran longer than {TICK_BUDGET_MS} ms in one tick (an endless loop?); it is stopped until the scripts reload",
-                    chunk_name(script)
-                ),
+            let mut m = format!(
+                "{} ran longer than {TICK_BUDGET_MS} ms in one tick (an endless loop?); it is stopped until the scripts reload",
+                chunk_name(script)
             );
+            if let Some(w) = what {
+                m += &format!("\n  while handling {w}");
+            }
+            if let Some(f) = frames.first() {
+                m += &format!("\n  it was at {f}");
+            }
+            self.report(ac, m);
             return;
         }
-        if msg.contains("scripts/") {
-            self.report(ac, msg);
+        let head = if msg.contains("scripts/") {
+            msg
         } else {
-            self.report(ac, format!("{}: {msg}", chunk_name(script)));
+            format!("{}: {msg}", chunk_name(script))
+        };
+        self.report(ac, self.render(&head, frames, what));
+    }
+
+    /// An error as several lines: `scripts/x.luau:3: message` in plain
+    /// words, then what was handled, the source line, a hint and the
+    /// game-script traceback.
+    fn render(&self, head: &str, frames: &[String], what: Option<&str>) -> String {
+        // "scripts/NAME.luau:LINE: body"
+        let at = head.strip_prefix("scripts/").and_then(|r| {
+            let (name, rest) = r.split_once(".luau:")?;
+            let (line, body) = rest.split_once(':')?;
+            Some((name, line.trim().parse::<usize>().ok()?, body.trim()))
+        });
+        let Some((name, line, body)) = at else {
+            let mut out = head.to_string();
+            if let Some(w) = what {
+                out += &format!("\n  while handling {w}");
+            }
+            return out;
+        };
+        let src = self.sources.get(name).and_then(|s| s.lines().nth(line.saturating_sub(1)));
+        let (plain, hint) = trace::explain(body, src);
+        let mut out = format!("scripts/{name}.luau:{line}: {plain}");
+        if let Some(w) = what {
+            out += &format!("\n  while handling {w}");
         }
+        if let Some(l) = src {
+            out += &format!("\n  line {line}: {}", l.trim());
+        }
+        if let Some(h) = hint {
+            out += &format!("\n  hint: {h}");
+        }
+        if !frames.is_empty() {
+            out += "\n  traceback (game scripts, innermost first):";
+            for f in frames.iter().take(trace::MAX_FRAMES) {
+                out += &format!("\n    {f}");
+            }
+        }
+        out
     }
 
     /// Run a script file once and keep what it returned.
@@ -387,7 +481,7 @@ impl ScriptRules {
                 continue;
             };
             if let Ok(Some(f)) = inst.methods.get::<Option<Function>>("removed") {
-                self.call(ac, &inst.script, &f, inst.me.clone());
+                self.call(ac, &inst.script, &f, inst.me.clone(), &format!("removed(self) of entity {id}"));
             }
         }
         for (id, script, name, kind) in wanted {
@@ -436,7 +530,7 @@ impl ScriptRules {
                 },
             );
             if let Ok(Some(f)) = methods.get::<Option<Function>>("init") {
-                self.call(ac, &script, &f, me);
+                self.call(ac, &script, &f, me, &format!("init(self) of entity {id} ({kind} '{name}')"));
             }
         }
     }
@@ -463,23 +557,29 @@ impl ScriptRules {
             match ev {
                 SimEvent::PlayerJoined { entity, name, .. } => {
                     for (s, f) in self.handlers("join") {
-                        self.call(ac, &s, &f, (entity.0, name.as_str()));
+                        self.call(ac, &s, &f, (entity.0, name.as_str()), &format!("'join' of player '{name}'"));
                     }
                 }
                 SimEvent::PlayerLeft { entity, name, .. } => {
                     for (s, f) in self.handlers("leave") {
-                        self.call(ac, &s, &f, (entity.0, name.as_str()));
+                        self.call(ac, &s, &f, (entity.0, name.as_str()), &format!("'leave' of player '{name}'"));
                     }
                 }
                 SimEvent::BrokeOff { entity, voxels } => {
                     for (s, f) in self.handlers("break") {
-                        self.call(ac, &s, &f, (entity.0, *voxels));
+                        self.call(ac, &s, &f, (entity.0, *voxels), "'break'");
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
                 SimEvent::UiClick { entity, screen, element } => {
                     for (s, f) in self.handlers("ui_click") {
-                        self.call(ac, &s, &f, (entity.0, element.as_str(), screen.as_str()));
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, element.as_str(), screen.as_str()),
+                            &format!("'ui_click' of button '{element}' on screen '{screen}'"),
+                        );
                     }
                 }
                 SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => {
@@ -489,10 +589,10 @@ impl ScriptRules {
                         "stuck"
                     };
                     if let Some((s, f, me)) = self.method(entity.0, event) {
-                        self.call(ac, &s, &f, me);
+                        self.call(ac, &s, &f, me, &format!("{event}(self) of entity {}", entity.0));
                     }
                     for (s, f) in self.handlers(event) {
-                        self.call(ac, &s, &f, entity.0);
+                        self.call(ac, &s, &f, entity.0, &format!("'{event}' of entity {}", entity.0));
                     }
                 }
                 SimEvent::TriggerEnter {
@@ -510,10 +610,12 @@ impl ScriptRules {
                         _ => ("exit", "exit"),
                     };
                     if let Some((s, f, me)) = self.method(trigger.0, method) {
-                        self.call(ac, &s, &f, (me, entity.0));
+                        let what = format!("{method}(self, who) of trigger '{trigger_name}'");
+                        self.call(ac, &s, &f, (me, entity.0), &what);
                     }
                     for (s, f) in self.handlers(event) {
-                        self.call(ac, &s, &f, (trigger.0, entity.0, trigger_name.as_str()));
+                        let what = format!("'{event}' for trigger '{trigger_name}'");
+                        self.call(ac, &s, &f, (trigger.0, entity.0, trigger_name.as_str()), &what);
                     }
                 }
             }
@@ -566,10 +668,10 @@ impl ScriptRules {
                 .collect()
         };
         for (s, f, me) in tickers {
-            self.call(ac, &s, &f, (me, DT));
+            self.call(ac, &s, &f, (me, DT), "tick(self, dt)");
         }
         for (s, f) in self.handlers("tick") {
-            self.call(ac, &s, &f, DT);
+            self.call(ac, &s, &f, DT, "'tick'");
         }
         // Timers due now, in id order.
         let now = ac.borrow().sim.tick;
@@ -586,7 +688,7 @@ impl ScriptRules {
                 }
                 sf
             };
-            self.call(ac, &s, &f, ());
+            self.call(ac, &s, &f, (), "a timer (game.after/game.every)");
         }
         self.sync_instances(ac);
     }
@@ -601,6 +703,7 @@ impl voxel_net::core::GameRules for ScriptRules {
             let mut rt = self.rt.borrow_mut();
             rt.edits = 0;
             rt.paths = 0;
+            rt.tick_errors.clear();
         }
         let ac = RefCell::new(core);
         let start = self.epoch.elapsed().as_nanos() as u64;
@@ -1400,4 +1503,17 @@ fn bind<'s, 'a: 's, 'b, 'c>(
 fn _assert_send() {
     fn is_send<T: Send>() {}
     is_send::<ScriptRules>();
+}
+
+/// `text` with " (N times this tick)" on its first line.
+fn trace_count(text: &str, n: u32) -> String {
+    trace_suffix(text, &format!("({n} times this tick)"))
+}
+
+/// `text` with `suffix` at the end of its first line.
+fn trace_suffix(text: &str, suffix: &str) -> String {
+    match text.split_once('\n') {
+        Some((first, rest)) => format!("{first} {suffix}\n{rest}"),
+        None => format!("{text} {suffix}"),
+    }
 }

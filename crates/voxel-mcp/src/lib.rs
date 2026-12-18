@@ -10,6 +10,8 @@ mod cutscene_tools;
 mod describe_tools;
 mod entity_tools;
 mod fx_tools;
+mod gamecheck;
+mod gamecheck_tools;
 mod graph_tools;
 pub mod image;
 mod import_tools;
@@ -17,6 +19,7 @@ mod job_tools;
 mod look_tools;
 mod nav_tools;
 mod note_tools;
+mod onboard_tools;
 mod perf_tools;
 mod physics_tools;
 pub mod play;
@@ -31,6 +34,7 @@ mod sound_tools;
 mod test_tools;
 mod tools;
 mod workshop_tools;
+mod world_tools;
 
 pub use tools::{ServerOptions, VoxelServer};
 
