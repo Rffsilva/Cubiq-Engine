@@ -528,7 +528,7 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
             "city walk, reuse on, changing resolution: worst frame {:.2}% agree ({reused} of 8 frames reused)",
             worst * 100.0
         );
-        ok &= worst >= 0.99 && reused >= 6;
+        ok &= worst >= 0.99 && (reused >= 6 || !voxel_render::shaders::world_const_bool("OPT_REUSE_TILES"));
     }
 
     println!("selftest: {}", if ok { "PASS" } else { "FAIL" });

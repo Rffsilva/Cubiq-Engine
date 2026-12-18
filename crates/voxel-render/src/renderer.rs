@@ -156,6 +156,9 @@ pub struct Renderer {
     reach_slot: usize,
     /// Whether the last frame's primary rays could reuse depth (stats).
     pub reuse_active: bool,
+    /// Primary was compiled with the reach reduction (OPT_REUSE_TILES):
+    /// without it depth reuse stays off whatever the toggle says.
+    reuse_tiles: bool,
     prev: Option<PrevCam>,
     pick_buf: wgpu::Buffer,
     pick_state: Arc<AtomicU8>,
@@ -246,6 +249,7 @@ impl Renderer {
             last_parity: 0,
             reach_slot: 0,
             reuse_active: false,
+            reuse_tiles: crate::shaders::world_const_bool("OPT_REUSE_TILES"),
             prev: None,
             pick_buf,
             pick_state: Arc::new(AtomicU8::new(PICK_IDLE)),
@@ -366,8 +370,12 @@ impl Renderer {
         // `prev` describes (true whenever `prev` is set: every frame writes
         // one), an unchanged level 0 box and a change list.
         let box0 = input.levels.first().map(|l| (l.box_min, l.box_chunks));
-        let reuse =
-            input.toggles.reuse && history_valid && input.changed.is_some() && box0.is_some() && prev.is_some_and(|p| p.box0 == box0);
+        let reuse = input.toggles.reuse
+            && self.reuse_tiles
+            && history_valid
+            && input.changed.is_some()
+            && box0.is_some()
+            && prev.is_some_and(|p| p.box0 == box0);
         self.reuse_active = reuse;
         if reuse {
             let mask = crate::reuse_mask::build_tile_mask(input.changed.as_deref(), forward, right, up, size.0, size.1);

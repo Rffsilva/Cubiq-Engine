@@ -282,6 +282,12 @@ fn corner_ao(s1: f32, s2: f32, c: f32) -> f32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    if (!OPT_REUSE_TILES) {
+        if (gid.x < frame.width && gid.y < frame.height) {
+            _ = shade_pixel(gid.xy);
+        }
+        return;
+    }
     if (gid.x < frame.width && gid.y < frame.height) {
         let r = shade_pixel(gid.xy);
         atomicMax(&tile_reach, ~bitcast<u32>(max(r.x, 0.0)));

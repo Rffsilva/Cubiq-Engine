@@ -137,6 +137,12 @@ const OPT_TEMPORAL_QUAD: bool = false;
 // an age code, common.wgsl) instead of rgba16float: halves the history
 // read, write and present read. Host code follows (shaders.rs, passes.rs).
 const OPT_TEMPORAL_PACKED_HISTORY: bool = false;
+// Depth reuse support in primary: per-8x8-tile reach reduction through
+// workgroup atomics and a barrier. The barrier is paid by every pixel even
+// with reuse off (it made terrain/forest primary ~10% slower on the M5), so
+// it is compiled out unless this is true; the renderer keeps FLAG_REUSE off
+// without it (shaders::world_const_bool).
+const OPT_REUSE_TILES: bool = false;
 // Depth reuse (primary.wgsl): only where a level 0 voxel covers at least
 // this many pixels in both frames, so that no voxel fits between the
 // previous frame's pixel rays. 1.5 is the proven bound (sqrt(2) plus slack);
