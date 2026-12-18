@@ -30,6 +30,11 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: cargo run --release -p voxel-app -- selftest --image selftest.png
+      - name: New game and package smoke test
+        run: |
+          ./target/release/voxel new "$RUNNER_TEMP/ci-game" --generator flat --no-git
+          ./target/release/voxel package "$RUNNER_TEMP/ci-game" --no-zip
+          test -f "$RUNNER_TEMP/ci-game/dist/Ci Game.app/Contents/Resources/game/voxel.project.toml"
       - name: MCP server renders on lavapipe
         env:
           WGPU_BACKEND: vulkan

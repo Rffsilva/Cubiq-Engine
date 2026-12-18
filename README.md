@@ -17,7 +17,22 @@ software GPU and says nothing about Metal speed.
 
 *Rendered headless on lavapipe (software Vulkan) in the cloud, M1 preset.*
 
-## Run it
+## Make a game with it
+
+Install the engine and start a game in two commands (Apple silicon Macs
+and Linux x86_64):
+
+```sh
+curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+voxel new my-game && cd my-game && voxel play .
+```
+
+**New Claude project? Give it [START_HERE.md](START_HERE.md).** It covers
+installing, `voxel new`, connecting Claude through MCP, the build loop,
+and shipping. Giving a finished game to players: [docs/shipping.md](docs/shipping.md).
+Making engine releases: [docs/releasing.md](docs/releasing.md).
+
+## Run it from source
 
 One-time setup on a Mac:
 

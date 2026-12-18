@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the voxel engine from a GitHub release.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Rffsilva/Voxel-engine-/main/scripts/install.sh | sh
+#   curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --version v0.1.0
 #
 # Each GitHub release also carries this script as an asset.
@@ -30,7 +30,7 @@ usage() {
     cat <<EOF
 Install the voxel engine from a GitHub release.
 
-  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sh
+  curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sh
   curl -fsSL .../install.sh | sh -s -- [options]
 
 Options:

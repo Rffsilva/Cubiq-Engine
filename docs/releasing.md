@@ -3,7 +3,7 @@
 People install the engine with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Rffsilva/Voxel-engine-/main/scripts/install.sh | sh
+curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
 ```
 
 That script downloads a prebuilt binary from this repo's GitHub releases.
@@ -58,7 +58,7 @@ reaches everyone who installs after it. To hold one back, tell people to
 pin a version:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Rffsilva/Voxel-engine-/main/scripts/install.sh | sh -s -- --version v0.1.0
+curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh -s -- --version v0.1.0
 ```
 
 ## Test the installer without publishing

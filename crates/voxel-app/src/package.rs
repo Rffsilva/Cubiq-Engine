@@ -157,7 +157,11 @@ fn options(a: &PackageArgs) -> Result<Options, String> {
         let t = std::fs::read_to_string(&p).map_err(|_| format!("{} is not a game project (no {})", project.display(), p.display()))?;
         toml::from_str(&t).map_err(|e| format!("{}: {e}", p.display()))?
     };
-    let name = a.name.clone().or(cfg.name).unwrap_or(manifest.name);
+    let name = a
+        .name
+        .clone()
+        .or(cfg.name)
+        .unwrap_or_else(|| crate::new_game::title_from(&manifest.name));
     let name = name.trim().to_string();
     if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
         return Err(format!("the name \"{name}\" cannot be an app name (no / \\ : or leading dot)"));
