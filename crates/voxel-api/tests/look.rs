@@ -48,6 +48,7 @@ fn lighting_and_materials() {
     assert!(st.fog_height > 0.0 && st.vignette > 0.0 && st.saturation != 1.0);
     let sp = st.params().unwrap();
     assert_eq!((sp.bloom, sp.fog_height as f64), (0.8, st.fog_height));
+    assert_eq!(sp.water_waves, 1.0);
     let c = voxel_api::lighting::LightParams::classic();
     assert_eq!((c.bloom, c.fog_height, c.saturation, c.vignette), (0.0, 0.0, 1.0, 0.0));
     let e = s

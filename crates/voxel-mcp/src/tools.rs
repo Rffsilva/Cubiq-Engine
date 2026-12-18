@@ -40,7 +40,7 @@ pub struct ServerOptions {
     pub renderer: Option<Arc<dyn WorldRenderer>>,
     /// The editor's viewport, when the server runs inside the editor.
     pub live_view: Option<Arc<dyn LiveView>>,
-    /// The engine program (`voxel`), for benchmark and self-test jobs.
+    /// The engine program (`cubiq`), for benchmark and self-test jobs.
     /// Usually `std::env::current_exe()`. None: those tools are refused.
     pub engine_exe: Option<PathBuf>,
 }
@@ -780,7 +780,7 @@ impl ServerHandler for VoxelServer {
                 .enable_prompts()
                 .build(),
         )
-        .with_server_info(Implementation::new("voxel-engine", env!("CARGO_PKG_VERSION")).with_title("Voxel engine"))
+        .with_server_info(Implementation::new("cubiq", env!("CARGO_PKG_VERSION")).with_title("Cubiq"))
         .with_instructions(INSTRUCTIONS)
     }
 

@@ -9,7 +9,7 @@ section of [README.md](README.md) and the agent guide
 
 A voxel game engine in Rust (edition 2024, wgpu 31, egui 0.38, Luau via
 mlua) whose owner has no game-dev experience and makes games entirely
-through AI agents over MCP. One program, `voxel` (crate `voxel-app`), is
+through AI agents over MCP. One program, `cubiq` (crate `voxel-app`; `voxel` is its old name and still works), is
 the editor, the game, the MCP server and the tools.
 
 ## The MCP-first rule
@@ -34,12 +34,12 @@ commands. For a new feature:
 ```sh
 export CARGO_INCREMENTAL=0                      # always: incremental data fills the disk
 cargo build -p voxel-app                        # debug build: target/debug/voxel
-cargo build --release -p voxel-app              # what users run: target/release/voxel
-./scripts/install-from-source.sh                            # release build + `voxel` on PATH (users)
+cargo build --release -p voxel-app              # what users run: target/release/cubiq
+./scripts/install-from-source.sh                            # release build + `cubiq` on PATH (users)
 ```
 
 - Rust 1.88 or newer. Build only the crates you need with `-p`; a full
-  debug `target/` is many GB and the debug `voxel` binary is about 900 MB.
+  debug `target/` is many GB and the debug `cubiq` binary is about 900 MB.
 - macOS: if linking fails with "tapi error ... unknown architecture
   arm64e.x1-macos" (the macOS 27 SDK), build with the 26.x SDK:
   `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
@@ -68,7 +68,7 @@ Useful single suites: `cargo test -p voxel-api`, `cargo test -p voxel-mcp`,
 `cargo test -p voxel-app --test dist_cli` (the `new`, `package`,
 `mcp-config` and `doctor` commands).
 
-Bots play the games: `voxel check <project>` plays every world of a
+Bots play the games: `cubiq check <project>` plays every world of a
 project to its win and every saved play test (exit 0 = all passed).
 `scripts/bot-farm.sh [voxel] [out]` makes a fresh game from every
 starter template (two seeds each) and checks it, plus every game in
@@ -79,7 +79,7 @@ changing the sim, scripting, kit behaviours, templates or `game_check`.
 (coin hunt, arena, quest village); keep them passing.
 
 New behaviour needs new tests. Prefer tests through the public surface: a
-`Session` call, an MCP tool call, or the `voxel` program.
+`Session` call, an MCP tool call, or the `cubiq` program.
 
 ## Running the editor and the game without a screen (Linux)
 
@@ -104,16 +104,16 @@ WGPU_BACKEND=vulkan xvfb-run -a -s "-screen 0 1600x1000x24" \
 
 Look at the PNG to see what the window showed. `--pool-scale 0.25` keeps
 the world pools inside lavapipe's limits; frame times on a software GPU
-say nothing about real speed. No window needed at all for: `voxel mcp`
-(its `render_view` tools draw offscreen), `voxel screenshot out.png`,
-`voxel selftest`, `voxel bench --headless --quick`, and
-`voxel doctor`, which says which GPU is in use.
+say nothing about real speed. No window needed at all for: `cubiq mcp`
+(its `render_view` tools draw offscreen), `cubiq screenshot out.png`,
+`cubiq selftest`, `cubiq bench --headless --quick`, and
+`cubiq doctor`, which says which GPU is in use.
 
 ## Crate map
 
 | Crate | Owns |
 |---|---|
-| `voxel-app` | The `voxel` program: CLI (`src/main.rs`), editor (`src/editor/`), viewer, benchmark, `new`/`play`/`package`/`mcp-config`/`doctor` (`src/dist.rs`), `serve`/`bots` (`src/game_cli.rs`) |
+| `voxel-app` | The `cubiq` program: CLI (`src/main.rs`), editor (`src/editor/`), viewer, benchmark, `new`/`play`/`package`/`mcp-config`/`doctor` (`src/dist.rs`), `serve`/`bots` (`src/game_cli.rs`) |
 | `voxel-mcp` | The MCP server: one `*_tools.rs` per area, the agent guide (`src/guide.md`) |
 | `voxel-api` | The command layer everything goes through: `Session`, validation, undo journal, templates (`src/templates.rs`), packaging (`src/dist.rs`) |
 | `voxel-project` | The project folder on disk: manifest (`voxel.project.toml`), worlds, journal, lock, atomic saves |

@@ -32,8 +32,8 @@ jobs:
         run: cargo run --release -p voxel-app -- selftest --image selftest.png
       - name: New game and package smoke test
         run: |
-          ./target/release/voxel new "$RUNNER_TEMP/ci-game" --generator flat --no-git
-          ./target/release/voxel package "$RUNNER_TEMP/ci-game" --no-zip
+          ./target/release/cubiq new "$RUNNER_TEMP/ci-game" --generator flat --no-git
+          ./target/release/cubiq package "$RUNNER_TEMP/ci-game" --no-zip
           test -f "$RUNNER_TEMP/ci-game/dist/Ci Game.app/Contents/Resources/game/voxel.project.toml"
       - name: MCP server renders on lavapipe
         env:
@@ -73,7 +73,7 @@ jobs:
         # Exit code 2 means no GPU adapter: reported, not failed.
         run: |
           set +e
-          ./target/release/voxel selftest --image selftest-metal.png
+          ./target/release/cubiq selftest --image selftest-metal.png
           code=$?
           if [ $code -eq 2 ]; then
             echo "::warning::No Metal adapter on this runner; Metal checks fall back to naga translation only."
@@ -107,7 +107,7 @@ jobs:
         # Windows' software Direct3D 12. Exit 2 means no adapter: reported.
         run: |
           set +e
-          ./target/release/voxel.exe selftest --image selftest-d3d12.png
+          ./target/release/cubiq.exe selftest --image selftest-d3d12.png
           code=$?
           if [ $code -eq 2 ]; then
             echo "::warning::No Direct3D 12 adapter on this runner; self test skipped."
@@ -116,8 +116,8 @@ jobs:
           exit $code
       - name: New game and Windows package smoke test
         run: |
-          ./target/release/voxel.exe new "$RUNNER_TEMP/ci-game" --generator flat --no-git
-          ./target/release/voxel.exe package "$RUNNER_TEMP/ci-game"
+          ./target/release/cubiq.exe new "$RUNNER_TEMP/ci-game" --generator flat --no-git
+          ./target/release/cubiq.exe package "$RUNNER_TEMP/ci-game"
           test -f "$RUNNER_TEMP/ci-game/dist/Ci Game/CiGame.exe"
           test -f "$RUNNER_TEMP/ci-game/dist/Ci Game/game/voxel.project.toml"
           test -f "$RUNNER_TEMP/ci-game/dist/Ci Game-0.1.0-windows.zip"

@@ -376,7 +376,7 @@ impl VoxelServer {
     pub(crate) fn renderer(&self) -> ApiResult<Arc<dyn WorldRenderer>> {
         self.renderer_opt().ok_or_else(|| {
             ApiError::new(ErrorCode::GpuUnavailable, "this server has no renderer")
-                .with_hint("start it with `voxel mcp` from the engine, or connect to the editor")
+                .with_hint("start it with `cubiq mcp` from the engine, or connect to the editor")
         })
     }
 

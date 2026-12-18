@@ -1,4 +1,4 @@
-//! `voxel mcp` end to end with the GPU renderer: a client builds a small
+//! `cubiq mcp` end to end with the GPU renderer: a client builds a small
 //! scene over stdio and checks the pictures. Needs a GPU (lavapipe is
 //! enough), so it only runs when asked:
 //! `WGPU_BACKEND=vulkan cargo test -p voxel-app --test mcp_render -- --ignored`
@@ -17,14 +17,14 @@ struct Client {
 
 impl Client {
     fn start(root: &std::path::Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_voxel"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cubiq"))
             .args(["--pool-scale", "0.25", "--workers", "2", "mcp", "--projects-root"])
             .arg(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .expect("start voxel mcp");
+            .expect("start cubiq mcp");
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let mut c = Self {

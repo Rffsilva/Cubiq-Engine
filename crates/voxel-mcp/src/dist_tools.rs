@@ -26,7 +26,7 @@ pub struct GamePackageArgs {
 #[tool_router(router = dist_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Make the open project into a folder players can run without the editor, Rust or an AI agent: the engine program, a copy of the project, a start script (play.command on macOS, play.sh on Linux, play.bat on Windows) and a README.txt with the controls. The package runs on the operating system and processor type of this machine only. Run script_check and a play test first; packaging does not check the game. Packaging again to the same folder updates it. The owner can also play straight from the project with the command line `voxel play <project folder>`."
+        description = "Make the open project into a folder players can run without the editor, Rust or an AI agent: the engine program, a copy of the project, a start script (play.command on macOS, play.sh on Linux, play.bat on Windows) and a README.txt with the controls. The package runs on the operating system and processor type of this machine only. Run script_check and a play test first; packaging does not check the game. Packaging again to the same folder updates it. The owner can also play straight from the project with the command line `cubiq play <project folder>`."
     )]
     async fn game_package(
         &self,
@@ -36,7 +36,7 @@ impl VoxelServer {
         let exe = self.jobs().engine_exe().ok_or_else(|| {
             ToolError(
                 ApiError::precondition("this server does not know where the engine program is")
-                    .with_hint("use the `voxel mcp` server, or run `voxel package <project> --out <folder>` in a terminal"),
+                    .with_hint("use the `cubiq mcp` server, or run `cubiq package <project> --out <folder>` in a terminal"),
             )
         })?;
         let os =

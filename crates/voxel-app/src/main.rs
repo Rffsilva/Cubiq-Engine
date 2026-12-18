@@ -1,16 +1,16 @@
-//! Voxel engine prototype: interactive viewer, benchmark and self test.
+//! Cubiq, the voxel engine: interactive viewer, benchmark and self test.
 //!
 //!   voxel                         interactive viewer (fullscreen)
-//!   voxel bench --preset m1       benchmark, writes bench-results/*.json
-//!   voxel selftest                GPU results vs the CPU reference
-//!   voxel screenshot out.png      one headless frame
-//!   voxel edit my-game            the editor (creates the project if needed)
-//!   voxel mcp                     MCP server on stdio, for AI agents
-//!   voxel new my-game             a new game project, ready for Claude
-//!   voxel play my-game            play a game the way players will
-//!   voxel package my-game         a Mac app players can download
-//!   voxel mcp-config              MCP settings to paste into Claude
-//!   voxel doctor                  is this machine ready?
+//!   cubiq bench --preset m1       benchmark, writes bench-results/*.json
+//!   cubiq selftest                GPU results vs the CPU reference
+//!   cubiq screenshot out.png      one headless frame
+//!   cubiq edit my-game            the editor (creates the project if needed)
+//!   cubiq mcp                     MCP server on stdio, for AI agents
+//!   cubiq new my-game             a new game project, ready for Claude
+//!   cubiq play my-game            play a game the way players will
+//!   cubiq package my-game         a Mac app players can download
+//!   cubiq mcp-config              MCP settings to paste into Claude
+//!   cubiq doctor                  is this machine ready?
 
 mod app;
 mod bench;
@@ -23,6 +23,7 @@ mod engine;
 mod estimate;
 mod game_cli;
 mod headless;
+mod icon;
 mod machine;
 mod mcp_render;
 mod new_game;
@@ -41,9 +42,9 @@ use voxel_gen::Scene;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "voxel",
+    name = "cubiq",
     version,
-    about = "Voxel engine performance prototype: ray-traced 6.25 cm voxels, clipmap streaming, editing"
+    about = "Cubiq voxel engine: ray-traced 6.25 cm voxels, clipmap streaming, editing"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -202,7 +203,7 @@ enum Command {
         #[arg(long)]
         open: Option<String>,
         /// Serve one game project folder (usually `.` inside a game made
-        /// with `voxel new`): sets the projects folder to its parent and
+        /// with `cubiq new`): sets the projects folder to its parent and
         /// opens it. Replaces --projects-root and --open.
         #[arg(long, conflicts_with_all = ["projects_root", "open"])]
         project: Option<PathBuf>,
@@ -301,7 +302,7 @@ impl BenchArgs {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    // A packaged game (`voxel package`) starts straight into the game.
+    // A packaged game (`cubiq package`) starts straight into the game.
     if std::env::args_os().len() <= 1
         && let Some(game) = player::bundled_game()
     {
@@ -383,7 +384,7 @@ fn main() {
                 Some(p) => match one_project(&p) {
                     Ok((root, name)) => (Some(root), Some(name)),
                     Err(e) => {
-                        eprintln!("voxel mcp: {e}");
+                        eprintln!("cubiq mcp: {e}");
                         std::process::exit(2);
                     }
                 },
@@ -401,7 +402,7 @@ fn one_project(p: &std::path::Path) -> Result<(PathBuf, String), String> {
     let full = p.canonicalize().map_err(|e| format!("--project {}: {e}", p.display()))?;
     if !full.join(voxel_project::project::MANIFEST_FILE).exists() {
         return Err(format!(
-            "{} is not a game project (no {}); make one with `voxel new <name>`",
+            "{} is not a game project (no {}); make one with `cubiq new <name>`",
             full.display(),
             voxel_project::project::MANIFEST_FILE
         ));
@@ -419,12 +420,12 @@ fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Op
     let root = match projects_root.or_else(|| platform::home_dir().map(|h| h.join("VoxelGames"))) {
         Some(r) => r,
         None => {
-            eprintln!("voxel mcp: no --projects-root given and no home folder is set (HOME, or USERPROFILE on Windows)");
+            eprintln!("cubiq mcp: no --projects-root given and no home folder is set (HOME, or USERPROFILE on Windows)");
             return 2;
         }
     };
     if let Err(e) = std::fs::create_dir_all(&root) {
-        eprintln!("voxel mcp: cannot create {}: {e}", root.display());
+        eprintln!("cubiq mcp: cannot create {}: {e}", root.display());
         return 2;
     }
     // Started before the server so the first render does not pay for the
@@ -446,14 +447,14 @@ fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Op
     let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("voxel mcp: {e}");
+            eprintln!("cubiq mcp: {e}");
             return 2;
         }
     };
     match rt.block_on(voxel_mcp::serve_stdio(opts)) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("voxel mcp: {e}");
+            eprintln!("cubiq mcp: {e}");
             1
         }
     }

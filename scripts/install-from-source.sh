@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Install the voxel engine on macOS or Linux: check for Rust (and offer to
-# install it), build the release program, and put `voxel` on your PATH.
+# Install Cubiq, the voxel engine, on macOS or Linux: check for Rust (and offer to
+# install it), build the release program, and put `cubiq` (and `voxel`) on your PATH.
 #
 #   ./scripts/install-from-source.sh            # asks before installing anything
 #   ./scripts/install-from-source.sh --yes      # no questions (for AI agents and CI)
 #
 # Options:
 #   --yes, -y        answer yes to every question
-#   --bin-dir DIR    where to put `voxel` (default: ~/.local/bin, or
+#   --bin-dir DIR    where to put `cubiq` (default: ~/.local/bin, or
 #                    ~/.cargo/bin when that is on your PATH and ~/.local/bin is not)
 #   --copy           copy the program instead of linking to the build
 #   --no-build       skip the build (use the program already in target/release)
 #   --help           this text
 #
 # Nothing is installed system-wide and nothing needs sudo. To remove it:
-# delete the `voxel` file from the bin folder, and this repository.
+# delete the `cubiq` and `voxel` files from the bin folder, and this repository.
 set -euo pipefail
 
 yes=0
@@ -142,7 +142,7 @@ echo "Rust $have ($(command -v cargo))"
 
 # ---------------------------------------------------------------- 3. build
 say "3/4 Building the engine (release; the first build takes several minutes)"
-bin="${CARGO_TARGET_DIR:-$repo/target}/release/voxel"
+bin="${CARGO_TARGET_DIR:-$repo/target}/release/cubiq"
 
 # The newest macOS 26.x SDK of the Command Line Tools or Xcode, if any.
 # (VOXEL_INSTALL_SDK_DIRS, colon separated, replaces the folders searched:
@@ -192,7 +192,7 @@ fi
 echo "Built $bin"
 
 # -------------------------------------------------------------- 4. install
-say "4/4 Putting 'voxel' on your PATH"
+say "4/4 Putting 'cubiq' (and its old name 'voxel') on your PATH"
 on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; *) return 1 ;; esac; }
 if [ -z "$bin_dir" ]; then
   if ! on_path "$HOME/.local/bin" && on_path "$HOME/.cargo/bin"; then
@@ -202,14 +202,16 @@ if [ -z "$bin_dir" ]; then
   fi
 fi
 mkdir -p "$bin_dir"
-rm -f "$bin_dir/voxel"
+rm -f "$bin_dir/cubiq" "$bin_dir/voxel"
 if [ "$copy" = 1 ]; then
-  cp "$bin" "$bin_dir/voxel"
-  echo "Copied to $bin_dir/voxel (run install-from-source.sh again after updating the engine)"
+  cp "$bin" "$bin_dir/cubiq"
+  echo "Copied to $bin_dir/cubiq (run install-from-source.sh again after updating the engine)"
 else
-  ln -s "$bin" "$bin_dir/voxel"
-  echo "Linked $bin_dir/voxel -> $bin (rebuilding updates it; keep this repository where it is)"
+  ln -s "$bin" "$bin_dir/cubiq"
+  echo "Linked $bin_dir/cubiq -> $bin (rebuilding updates it; keep this repository where it is)"
 fi
+# The old command name keeps working.
+ln -s cubiq "$bin_dir/voxel"
 
 if ! on_path "$bin_dir"; then
   case "${SHELL:-}" in
@@ -220,21 +222,21 @@ if ! on_path "$bin_dir"; then
   line="export PATH=\"$bin_dir:\$PATH\""
   echo "$bin_dir is not on your PATH."
   if confirm "Add it to $rc?"; then
-    printf '\n# voxel engine\n%s\n' "$line" >>"$rc"
+    printf '\n# Cubiq voxel engine\n%s\n' "$line" >>"$rc"
     echo "Added. Open a new terminal, or run:  $line"
   else
-    echo "Until you add it, use the full path: $bin_dir/voxel"
+    echo "Until you add it, use the full path: $bin_dir/cubiq"
     echo "To add it yourself, put this line in $rc:  $line"
   fi
 fi
 
 say "Done. Checking this machine"
-"$bin_dir/voxel" doctor || true
+"$bin_dir/cubiq" doctor || true
 
 cat <<TEXT
 
 Next steps:
-  voxel new ~/VoxelGames/my-game --template coin_hunt   # make a first game
-  voxel play ~/VoxelGames/my-game                       # play it
-  voxel mcp-config                                      # connect Claude (see README.md)
+  cubiq new ~/VoxelGames/my-game --template coin_hunt   # make a first game
+  cubiq play ~/VoxelGames/my-game                       # play it
+  cubiq mcp-config                                      # connect Claude (see README.md)
 TEXT

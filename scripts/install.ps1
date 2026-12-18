@@ -1,4 +1,4 @@
-# Install the voxel engine on Windows from a GitHub release.
+# Install Cubiq, the voxel engine, on Windows from a GitHub release.
 #
 #   irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
 #
@@ -11,7 +11,7 @@
 #
 # Options:
 #   -Version <tag>    install this release (default: newest, prereleases included)
-#   -NoModifyPath     do not add the voxel bin folder to your user PATH
+#   -NoModifyPath     do not add the Cubiq bin folder to your user PATH
 #   -Uninstall        remove the install folder and the PATH entry
 #
 # Environment:
@@ -35,7 +35,7 @@ $Platform = 'windows-x86_64'
 
 # throw, not exit: run through `iex`, exit would close the PowerShell window.
 function Fail([string]$msg) {
-    throw "voxel install: error: $msg"
+    throw "cubiq install: error: $msg"
 }
 
 $VoxelHome = if ($env:VOXEL_HOME) { $env:VOXEL_HOME } else { Join-Path $env:USERPROFILE '.voxel' }
@@ -51,11 +51,11 @@ function Split-PathList([string]$p) { if ($p) { $p.Split(';') | Where-Object { $
 
 if ($Uninstall) {
     if (Test-Path $VoxelHome) {
-        if ((Test-Path (Join-Path $VoxelHome 'VERSION')) -or (Test-Path (Join-Path $BinDir 'voxel.exe'))) {
+        if ((Test-Path (Join-Path $VoxelHome 'VERSION')) -or (Test-Path (Join-Path $BinDir 'cubiq.exe')) -or (Test-Path (Join-Path $BinDir 'voxel.exe'))) {
             Remove-Item -Recurse -Force $VoxelHome
             Write-Host "Removed $VoxelHome"
         } else {
-            Fail "$VoxelHome does not look like a voxel install (no VERSION or bin\voxel.exe); not removing it"
+            Fail "$VoxelHome does not look like a cubiq install (no VERSION or bin\cubiq.exe); not removing it"
         }
     } else {
         Write-Host "Nothing installed at $VoxelHome"
@@ -82,7 +82,7 @@ if ($arch -eq 'ARM64') {
 if (-not $Version) {
     $api = "https://api.github.com/repos/$Repo/releases?per_page=1"
     try {
-        $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'voxel-installer' }
+        $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'cubiq-installer' }
     } catch {
         Fail "could not ask GitHub for the newest release ($api). Pass -Version v0.2.0 to choose one."
     }
@@ -92,13 +92,13 @@ if (-not $Version) {
 if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
 
 $base = if ($env:VOXEL_RELEASE_BASE) { $env:VOXEL_RELEASE_BASE.TrimEnd('/') } else { "https://github.com/$Repo/releases/download" }
-$name = "voxel-$Version-$Platform"
+$name = "cubiq-$Version-$Platform"
 $archive = "$name.zip"
 
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("voxel-install-" + [Guid]::NewGuid().ToString('N'))
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("cubiq-install-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    Write-Host "Installing voxel $Version for $Platform into $VoxelHome"
+    Write-Host "Installing Cubiq $Version for $Platform into $VoxelHome"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri "$base/$Version/$archive" -OutFile (Join-Path $tmp $archive)
     } catch {
@@ -125,7 +125,7 @@ try {
     $x = Join-Path $tmp 'x'
     Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $x
     $src = Join-Path $x $name
-    if (-not (Test-Path (Join-Path $src 'bin\voxel.exe'))) { Fail "archive does not contain $name\bin\voxel.exe" }
+    if (-not (Test-Path (Join-Path $src 'bin\cubiq.exe'))) { Fail "archive does not contain $name\bin\cubiq.exe" }
     # Files from the internet are marked; the engine then trips SmartScreen.
     try { Get-ChildItem -Recurse -File $src | Unblock-File } catch { }
 
@@ -136,6 +136,14 @@ try {
         if (Test-Path $p) { Remove-Item -Recurse -Force $p }
     }
     Move-Item (Join-Path $src 'bin') (Join-Path $VoxelHome 'bin.new')
+    # The old command name keeps working: voxel.exe is a hard link to
+    # cubiq.exe (no extra space), or a copy where links are not allowed.
+    $newBin = Join-Path $VoxelHome 'bin.new'
+    try {
+        New-Item -ItemType HardLink -Path (Join-Path $newBin 'voxel.exe') -Target (Join-Path $newBin 'cubiq.exe') -ErrorAction Stop | Out-Null
+    } catch {
+        Copy-Item (Join-Path $newBin 'cubiq.exe') (Join-Path $newBin 'voxel.exe')
+    }
     if (Test-Path (Join-Path $src 'docs')) {
         Move-Item (Join-Path $src 'docs') (Join-Path $VoxelHome 'docs.new')
     } else {
@@ -147,7 +155,7 @@ try {
     foreach ($d in 'bin', 'docs') {
         $p = Join-Path $VoxelHome $d
         if (Test-Path $p) {
-            try { Remove-Item -Recurse -Force $p } catch { Fail "cannot replace $p (is voxel.exe still running? Close it and try again)" }
+            try { Remove-Item -Recurse -Force $p } catch { Fail "cannot replace $p (is cubiq.exe or voxel.exe still running? Close it and try again)" }
         }
         Move-Item (Join-Path $VoxelHome "$d.new") $p
     }
@@ -166,18 +174,18 @@ if (-not $NoModifyPath) {
 }
 
 Write-Host ''
-& (Join-Path $BinDir 'voxel.exe') --version
-if ($LASTEXITCODE -ne 0) { Fail "the installed binary did not run: $BinDir\voxel.exe --version" }
+& (Join-Path $BinDir 'cubiq.exe') --version
+if ($LASTEXITCODE -ne 0) { Fail "the installed binary did not run: $BinDir\cubiq.exe --version" }
 
 Write-Host ''
 Write-Host 'Done. Next steps:'
 if (-not (@(Split-PathList $env:Path) -contains $BinDir)) {
     Write-Host '  - Open a new terminal (PowerShell or Windows Terminal) so PATH is updated'
 }
-Write-Host '  - voxel new my-game'
+Write-Host '  - cubiq new my-game'
 Write-Host '  - cd my-game'
 Write-Host "  - Start Claude Code there (run: claude). It reads the .mcp.json that"
-Write-Host "    'voxel new' wrote, so it can build the game with the voxel tools."
+Write-Host "    'cubiq new' wrote, so it can build the game with the voxel tools."
 Write-Host "  Docs: $VoxelHome\docs (START_HERE.md, agent-guide.md, scripting.md)"
 if ($NoModifyPath) {
     Write-Host ''

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the voxel engine from a GitHub release.
+# Install Cubiq, the voxel engine, from a GitHub release.
 #
 #   curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --version v0.1.0
@@ -8,7 +8,7 @@
 #
 # Options:
 #   --version <tag>     install this release (default: newest, prereleases included)
-#   --no-modify-path    do not add the voxel bin folder to your shell startup files
+#   --no-modify-path    do not add the Cubiq bin folder to your shell startup files
 #   --uninstall         remove the install folder and the PATH lines this script added
 #   -h, --help          show this help
 #
@@ -24,18 +24,18 @@ REPO="Rffsilva/Voxel-engine-"
 MARKER="# added by the voxel installer"
 
 say() { printf '%s\n' "$*"; }
-err() { printf 'voxel install: error: %s\n' "$*" >&2; exit 1; }
+err() { printf 'cubiq install: error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     cat <<EOF
-Install the voxel engine from a GitHub release.
+Install Cubiq, the voxel engine, from a GitHub release.
 
   curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sh
   curl -fsSL .../install.sh | sh -s -- [options]
 
 Options:
   --version <tag>     install this release (default: newest, prereleases included)
-  --no-modify-path    do not add the voxel bin folder to your shell startup files
+  --no-modify-path    do not add the Cubiq bin folder to your shell startup files
   --uninstall         remove the install folder and the PATH lines this script added
   -h, --help          show this help
 
@@ -97,11 +97,11 @@ remove_path_lines() {
 
 if [ "$uninstall" = 1 ]; then
     if [ -d "$VOXEL_HOME" ]; then
-        if [ -f "$VOXEL_HOME/VERSION" ] || [ -f "$VOXEL_HOME/bin/voxel" ]; then
+        if [ -f "$VOXEL_HOME/VERSION" ] || [ -f "$VOXEL_HOME/bin/cubiq" ] || [ -f "$VOXEL_HOME/bin/voxel" ]; then
             rm -rf "$VOXEL_HOME"
             say "Removed $VOXEL_HOME"
         else
-            err "$VOXEL_HOME does not look like a voxel install (no VERSION or bin/voxel); not removing it"
+            err "$VOXEL_HOME does not look like a cubiq install (no VERSION or bin/cubiq); not removing it"
         fi
     else
         say "Nothing installed at $VOXEL_HOME"
@@ -120,7 +120,7 @@ esac
 case $os in
     MINGW*|MSYS*|CYGWIN*)
         cat >&2 <<EOF
-voxel install: on Windows, use the PowerShell installer instead:
+cubiq install: on Windows, use the PowerShell installer instead:
 
   irm https://github.com/$REPO/releases/latest/download/install.ps1 | iex
 EOF
@@ -128,7 +128,7 @@ EOF
 esac
 if [ -z "$platform" ]; then
     cat >&2 <<EOF
-voxel install: there is no prebuilt binary for $os $arch.
+cubiq install: there is no prebuilt binary for $os $arch.
 Prebuilt binaries exist for macOS on Apple Silicon (arm64), Windows x86_64
 (install.ps1) and Linux x86_64.
 Build from source instead (needs Rust 1.89 or newer, https://rustup.rs):
@@ -136,7 +136,8 @@ Build from source instead (needs Rust 1.89 or newer, https://rustup.rs):
   git clone https://github.com/$REPO.git
   cd Voxel-engine-
   cargo build --release -p voxel-app --locked
-  mkdir -p ~/.voxel/bin && cp target/release/voxel ~/.voxel/bin/
+  mkdir -p ~/.voxel/bin && cp target/release/cubiq ~/.voxel/bin/
+  ln -sf cubiq ~/.voxel/bin/voxel
   export PATH="\$HOME/.voxel/bin:\$PATH"
 
 On macOS, if linking fails with "unknown architecture arm64e.x1-macos",
@@ -178,15 +179,20 @@ esac
 
 base="${VOXEL_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
 base=${base%/}
-name="voxel-$version-$platform"
-archive="$name.tar.gz"
-
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-say "Installing voxel $version for $platform into $VOXEL_HOME"
-fetch "$base/$version/$archive" "$tmp/$archive" || err "download failed: $base/$version/$archive (does release $version exist?)"
-fetch "$base/$version/SHA256SUMS" "$tmp/SHA256SUMS" || err "download failed: $base/$version/SHA256SUMS"
+say "Installing Cubiq $version for $platform into $VOXEL_HOME"
+fetch "$base/$version/SHA256SUMS" "$tmp/SHA256SUMS" || err "download failed: $base/$version/SHA256SUMS (does release $version exist?)"
+# Releases before the rename (v0.1.0) were called voxel-<version>-<platform>.
+exe=cubiq
+name="cubiq-$version-$platform"
+if ! grep -q "$name.tar.gz" "$tmp/SHA256SUMS"; then
+    exe=voxel
+    name="voxel-$version-$platform"
+fi
+archive="$name.tar.gz"
+fetch "$base/$version/$archive" "$tmp/$archive" || err "download failed: $base/$version/$archive"
 
 expected=$(awk -v f="$archive" '{ n = $2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "$tmp/SHA256SUMS")
 [ -n "$expected" ] || err "SHA256SUMS has no line for $archive"
@@ -199,7 +205,9 @@ say "Checksum OK"
 mkdir -p "$tmp/x"
 tar -xzf "$tmp/$archive" -C "$tmp/x"
 src="$tmp/x/$name"
-[ -x "$src/bin/voxel" ] || err "archive does not contain $name/bin/voxel"
+[ -x "$src/bin/$exe" ] || err "archive does not contain $name/bin/$exe"
+# Both names work: cubiq, and voxel from before the rename.
+if [ "$exe" = cubiq ]; then ln -sf cubiq "$src/bin/voxel"; else ln -sf voxel "$src/bin/cubiq"; fi
 
 if [ "$os" = Darwin ] && command -v xattr >/dev/null 2>&1; then
     xattr -dr com.apple.quarantine "$src" 2>/dev/null || true
@@ -232,7 +240,7 @@ if [ "$modify_path" = 1 ]; then
 fi
 
 say ""
-"$bindir/voxel" --version || err "the installed binary did not run: $bindir/voxel --version"
+"$bindir/cubiq" --version || err "the installed binary did not run: $bindir/cubiq --version"
 
 say ""
 say "Done. Next steps:"
@@ -240,10 +248,10 @@ case ":${PATH:-}:" in
     *":$bindir:"*) ;;
     *) say "  - Open a new terminal, or run:  export PATH=\"$bindir:\$PATH\"" ;;
 esac
-say "  - voxel new my-game"
+say "  - cubiq new my-game"
 say "  - cd my-game"
 say "  - Start Claude Code there (run: claude). It reads the .mcp.json that"
-say "    'voxel new' wrote, so it can build the game with the voxel tools."
+say "    'cubiq new' wrote, so it can build the game with the voxel tools."
 say "  Docs: $VOXEL_HOME/docs (START_HERE.md, agent-guide.md, scripting.md)"
 if [ "$platform" = linux-x86_64 ]; then
     say ""

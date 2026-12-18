@@ -18,6 +18,9 @@ use crate::present::{self, Grade, HUD_COLS, HUD_ROWS, PresentExtra, PresentPass,
 use crate::timers::GpuTimers;
 use crate::world::WorldGpu;
 
+/// Water waves repeat every this many metres (shade.wgsl WATER_PERIOD).
+const WATER_PERIOD_M: f64 = 1024.0;
+
 /// Feature switches (debug keys, benchmark A/B runs, the self test).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Toggles {
@@ -234,7 +237,7 @@ impl Renderer {
         let (dynres, alloc, start) = dynres_for(&settings, output);
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
-        let passes = WorldPasses::new(&ctx, &world, &objects, alloc, output);
+        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
         {
@@ -459,7 +462,9 @@ impl Renderer {
         };
         self.ctx.queue.write_buffer(&self.passes.frame_buffer, 0, bytemuck::bytes_of(&fu));
         let mut light = self.light;
-        light.camera_y = input.camera.to_metres().y as f32;
+        let cam = input.camera.to_metres();
+        light.camera_y = cam.y as f32;
+        light.water_origin = [cam.x.rem_euclid(WATER_PERIOD_M) as f32, cam.z.rem_euclid(WATER_PERIOD_M) as f32];
         if !self.settings.height_fog {
             light.fog_height = 0.0;
         }
