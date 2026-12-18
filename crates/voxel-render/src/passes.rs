@@ -317,7 +317,7 @@ impl WorldPasses {
         let beam = mk("beam", shaders::BEAM, &[Slot::StoreTex(F::R32Float)]);
         let primary = mk(
             "primary",
-            shaders::PRIMARY,
+            &shaders::primary(),
             &[
                 Slot::StoreTex(F::R32Float),
                 Slot::StoreTex(F::R32Uint),
