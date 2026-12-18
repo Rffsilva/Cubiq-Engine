@@ -202,7 +202,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "One saved scene, to read or change.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "One saved scene (assets/scenes/<name>.json), to read or change.",
+        annotations(read_only_hint = true)
+    )]
     async fn scene_get(&self, ct: CancellationToken, Parameters(a): Parameters<SceneName>) -> Result<Json<SceneFile>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(SceneFile {

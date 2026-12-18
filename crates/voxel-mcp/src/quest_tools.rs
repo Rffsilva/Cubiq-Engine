@@ -61,7 +61,10 @@ impl VoxelServer {
             .await
     }
 
-    #[tool(description = "One saved quest, to read or change.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "One saved quest (assets/quests/<name>.toml), to read or change.",
+        annotations(read_only_hint = true)
+    )]
     async fn quest_get(&self, ct: CancellationToken, Parameters(a): Parameters<QuestName>) -> Result<Json<QuestFile>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(QuestFile {
