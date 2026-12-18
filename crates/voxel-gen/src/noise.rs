@@ -74,59 +74,6 @@ pub fn noise2(x: f32, z: f32, seed: u32) -> f32 {
     lerp(lerp(a, b, u), lerp(c, d, u), v) * 0.7
 }
 
-/// Corner hashes of the last lattice cell visited by [`noise2_cached`].
-#[derive(Clone, Copy)]
-pub struct Cell2 {
-    xi: i32,
-    zi: i32,
-    h: [u32; 4],
-}
-
-impl Cell2 {
-    pub fn new() -> Self {
-        Self {
-            xi: i32::MIN,
-            zi: i32::MIN,
-            h: [0; 4],
-        }
-    }
-}
-
-impl Default for Cell2 {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Same value as [`noise2`] (same float operations in the same order); the
-/// four corner hashes are reused while consecutive samples stay in one
-/// lattice cell, which is most of them for the long-wavelength terms.
-#[inline]
-pub fn noise2_cached(x: f32, z: f32, seed: u32, cache: &mut Cell2) -> f32 {
-    let xf = x.floor();
-    let zf = z.floor();
-    let (xi, zi) = (xf as i32, zf as i32);
-    let (fx, fz) = (x - xf, z - zf);
-    let (u, v) = (fade(fx), fade(fz));
-    if cache.xi != xi || cache.zi != zi {
-        *cache = Cell2 {
-            xi,
-            zi,
-            h: [
-                h2(xi, zi, seed),
-                h2(xi + 1, zi, seed),
-                h2(xi, zi + 1, seed),
-                h2(xi + 1, zi + 1, seed),
-            ],
-        };
-    }
-    let a = grad2(cache.h[0], fx, fz);
-    let b = grad2(cache.h[1], fx - 1.0, fz);
-    let c = grad2(cache.h[2], fx, fz - 1.0);
-    let d = grad2(cache.h[3], fx - 1.0, fz - 1.0);
-    lerp(lerp(a, b, u), lerp(c, d, u), v) * 0.7
-}
-
 /// [`noise2`] along a line of constant `z`: what depends on `z` is worked
 /// out once, and the four corner hashes once per lattice cell instead of
 /// once per sample. Height maps sample thousands of points a row, most of
@@ -234,16 +181,6 @@ mod tests {
         }
         assert!(max <= 1.0, "noise out of range: {max}");
         assert!(max_grad < GRAD_BOUND, "gradient {max_grad}");
-    }
-
-    #[test]
-    fn cached_matches_plain() {
-        let mut c = Cell2::new();
-        for i in 0..50_000 {
-            let x = (i % 250) as f32 * 0.043 - 5.0;
-            let z = (i / 250) as f32 * 0.071 - 7.0;
-            assert_eq!(noise2_cached(x, z, 5, &mut c).to_bits(), noise2(x, z, 5).to_bits());
-        }
     }
 
     #[test]

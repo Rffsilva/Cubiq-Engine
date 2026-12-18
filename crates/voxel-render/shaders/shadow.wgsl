@@ -59,24 +59,26 @@ fn view_dir(gid: vec2<u32>) -> vec3<f32> {
     return camera_dir(vec2<f32>(gid) + 0.5 + frame.jitter, size);
 }
 
-// Moving object at pixel `gid`: its index + 1, or 0 for the world.
-fn object_at(gid: vec2<u32>) -> u32 {
+// The moving object (index + 1) seen at pixel `gid`, or 0 for the world.
+fn obj_at(gid: vec2<u32>) -> u32 {
     return textureLoad(steps_in, vec2<i32>(gid), 0).x >> 16u;
 }
 
-// Surface normal at pixel `gid`, a moving object's own if there is one.
-fn surface_normal(gid: vec2<u32>, face: u32) -> vec3<f32> {
-    let obj = object_at(gid);
+// The surface normal at pixel `gid`: an object's turned face, or the
+// world's.
+fn normal_at(gid: vec2<u32>, id: u32) -> vec3<f32> {
+    let obj = obj_at(gid);
     if (obj > 0u) {
-        return obj_normal(obj - 1u, face);
+        return obj_normal(obj - 1u, id_face(id));
     }
-    return face_normal(face);
+    return face_normal(id_face(id));
 }
 
 // Trace the sun ray from pixel `gid` (surface at distance t, id): 1 = lit.
+// Moving objects cast shadows too.
 fn sun_ray(gid: vec2<u32>, t: f32, id: u32) -> f32 {
-    let obj = object_at(gid);
-    let n = surface_normal(gid, id_face(id));
+    let obj = obj_at(gid);
+    let n = normal_at(gid, id);
     let level = id_level(id);
     var vs = frame.levels[level].voxel_size;
     if (obj > 0u) {
@@ -122,11 +124,12 @@ fn main(@builtin(global_invocation_id) hid: vec3<u32>, @builtin(local_invocation
         var age = 0.0;
         let face = id_face(id);
         if (face < 6u && (frame.flags & FLAG_SHADOWS) != 0u) {
-            if (dot(surface_normal(pk.gid, face), frame.sun) <= 0.0) {
+            if (dot(normal_at(pk.gid, id), frame.sun) <= 0.0) {
                 lit = 0.0;
             } else {
                 need = true;
-                if (!pk.fresh) {
+                // Objects move, so their shadows are never reused.
+                if (!pk.fresh && obj_at(pk.gid) == 0u) {
                     let r = reuse_prev(view_dir(pk.gid) * t);
                     if (r.y >= 0.0) {
                         lit = r.x;
