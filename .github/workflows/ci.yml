@@ -100,7 +100,8 @@ jobs:
       - name: Build
         run: cargo build --release --all-targets
       - name: Tests
-        run: cargo test --release --all
+        # All failures at once: Windows-only bugs tend to come in groups.
+        run: cargo test --release --all --no-fail-fast
       - name: Direct3D 12 self test
         # Hosted Windows runners have no GPU; wgpu usually finds WARP,
         # Windows' software Direct3D 12. Exit 2 means no adapter: reported.

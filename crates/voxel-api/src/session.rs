@@ -882,9 +882,7 @@ impl Session {
         let io = |e: std::io::Error, what: &std::path::Path| ApiError::internal(format!("{}: {e}", what.display()));
         // Copy, not move: journal.jsonl must exist at every moment.
         std::fs::copy(&path, &backup).map_err(|e| io(e, &backup))?;
-        std::fs::File::open(&backup)
-            .and_then(|f| f.sync_all())
-            .map_err(|e| io(e, &backup))?;
+        voxel_project::fsutil::sync_file(&backup).map_err(|e| io(e, &backup))?;
         let tmp = dir.join("journal.jsonl.compact");
         let _ = std::fs::remove_file(&tmp);
         {
