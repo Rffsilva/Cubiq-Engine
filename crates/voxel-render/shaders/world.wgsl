@@ -386,13 +386,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
     let pos = dd > vec3<f32>(0.0);
     var t = t_enter / vs + 1e-4;
     let tl = t_limit / vs;
-    let a = abs(dd);
     var axis = 2u;
-    if (a.x >= a.y && a.x >= a.z) {
-        axis = 0u;
-    } else if (a.y >= a.z) {
-        axis = 1u;
-    }
     // Clip table addressing, hoisted out of the loop.
     let tb = frame.table;
     let slot_base = level * u32(tb * tb * tb);
@@ -412,6 +406,20 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
     var c_bw_key = 0xffffffffu;
     var c_bw = 0u;
     var ip = vec3<i32>(floor(o + dd * t));
+    // If the first cell is already solid (a walk that starts on a surface:
+    // a level switch at a grazing angle, a resumed trace), its face is the
+    // one the ray crossed last to get into that voxel, not the major axis
+    // (which showed as specks of side faces along a flat horizon).
+    {
+        let te = (select(vec3<f32>(ip) + 1.0, vec3<f32>(ip), pos) - o) * inv;
+        if (te.x >= te.y && te.x >= te.z) {
+            axis = 0u;
+        } else if (te.y >= te.z) {
+            axis = 1u;
+        } else {
+            axis = 2u;
+        }
+    }
     loop {
         if (*steps >= p.max_steps) {
             return walk_exit(WALK_EXIT, t * vs);

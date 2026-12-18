@@ -232,16 +232,20 @@ impl World<'_> {
         let pos = dd.cmpgt(Vec3::ZERO);
         let mut t = t_enter / vs + 1e-4;
         let tl = t_limit / vs;
-        // Major axis as the face if the very first cell is solid.
-        let a = dd.abs();
-        let mut axis = if a.x >= a.y && a.x >= a.z {
-            0
-        } else if a.y >= a.z {
-            1
-        } else {
-            2
-        };
         let mut ip = (o + dd * t).floor().as_ivec3();
+        // If the first cell is already solid, its face is the one the ray
+        // crossed last to get into it (mirrors world.wgsl).
+        let mut axis = {
+            let lo = ip.as_vec3();
+            let te = (Vec3::select(pos, lo, lo + 1.0) - o) * inv;
+            if te.x >= te.y && te.x >= te.z {
+                0
+            } else if te.y >= te.z {
+                1
+            } else {
+                2
+            }
+        };
         let hint_max = box_hint_max();
         let hint_min = box_hint_min();
         let hint_exact = box_hint_exact();
