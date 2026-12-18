@@ -308,8 +308,17 @@ pub struct RenderInfo {
     pub live_view: bool,
 }
 
+/// A path inside the project as the tools give it: relative, with `/`
+/// on every system (Windows takes `/` too); other paths as they are.
 pub(crate) fn rel(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root).unwrap_or(p).display().to_string()
+    match p.strip_prefix(root) {
+        Ok(r) => r
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => p.display().to_string(),
+    }
 }
 
 fn stamp() -> String {

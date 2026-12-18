@@ -374,9 +374,15 @@ mod tests {
     #[test]
     fn shell_quoting() {
         assert_eq!(sh_quote("/usr/local/bin/voxel"), "/usr/local/bin/voxel");
-        assert_eq!(sh_quote("/Users/me/My Games"), "'/Users/me/My Games'");
-        assert_eq!(sh_quote("it's"), r"'it'\''s'");
-        assert_eq!(sh_quote(""), "''");
+        if cfg!(windows) {
+            assert_eq!(sh_quote(r"\\?\C:\Program Files\voxel.exe"), r#""\\?\C:\Program Files\voxel.exe""#);
+            assert_eq!(sh_quote(r"C:\voxel\voxel.exe"), r"C:\voxel\voxel.exe");
+            assert_eq!(sh_quote(""), r#""""#);
+        } else {
+            assert_eq!(sh_quote("/Users/me/My Games"), "'/Users/me/My Games'");
+            assert_eq!(sh_quote("it's"), r"'it'\''s'");
+            assert_eq!(sh_quote(""), "''");
+        }
     }
 
     #[test]
@@ -386,9 +392,10 @@ mod tests {
             command: "/opt/voxel".into(),
             args: vec!["mcp".into(), "--projects-root".into(), "/home/me/My Games".into()],
         };
+        let q = if cfg!(windows) { '"' } else { '\'' };
         assert_eq!(
             c.claude_code(),
-            "claude mcp add -s user voxel -- /opt/voxel mcp --projects-root '/home/me/My Games'"
+            format!("claude mcp add -s user voxel -- /opt/voxel mcp --projects-root {q}/home/me/My Games{q}")
         );
         let d = c.claude_desktop();
         assert_eq!(d["mcpServers"]["voxel"]["command"], "/opt/voxel");
