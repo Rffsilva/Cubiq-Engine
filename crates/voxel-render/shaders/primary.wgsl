@@ -391,8 +391,6 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     }
     // Moving objects in front of the world. Their index rides in the high
     // half of the steps image so shadow and shade can find their normals.
-    // `reach` stays the world's: the beam and depth reuse only reason about
-    // world geometry, and an object's depth is never further than the world's.
     steps = min(steps, 0xffffu);
     let oh = trace_objects(vec3<f32>(0.0), d, t, false);
     if (oh.hit) {

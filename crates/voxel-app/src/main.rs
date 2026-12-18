@@ -131,6 +131,47 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         upscale: f32,
     },
+    /// Model Context Protocol server on stdin/stdout, so Claude and other
+    /// agents can build and inspect game projects. Logs go to stderr.
+    Mcp {
+        /// Folder that holds the game projects (created if missing).
+        /// Default: VoxelGames in your home folder.
+        #[arg(long)]
+        projects_root: Option<PathBuf>,
+        /// Name recorded in each world's journal for this server's edits.
+        #[arg(long, default_value = "claude")]
+        author: String,
+        /// Project to open at start, relative to the projects folder.
+        #[arg(long)]
+        open: Option<String>,
+        /// Serve without the GPU renderer (no render_* tools work; queries
+        /// and edits still do).
+        #[arg(long)]
+        no_render: bool,
+    },
+    /// The editor: build a project's world by hand, alongside AI agents.
+    Edit(editor::EditArgs),
+    /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
+    /// spinning objects in view.
+    BenchObjects(objects_bench::ObjectsBenchArgs),
+    /// Dedicated game server: players join from the editor (Play > Join).
+    Serve(game_cli::ServeArgs),
+    /// Headless players that walk around a server (network and load tests).
+    Bots(game_cli::BotsArgs),
+    /// Create a ready game project, optionally from a game template.
+    New(dist::NewArgs),
+    /// Play a project's game as a player: the game only, no editor.
+    /// WASD walk, Space jump, Shift run, hold the right mouse button to
+    /// look, Esc quits.
+    Play(dist::PlayArgs),
+    /// Make a folder players can run: the engine, the project, a start
+    /// script (play.command on macOS, play.sh on Linux) and a README.
+    Package(dist::PackageArgs),
+    /// Print ready-to-paste MCP settings for Claude Code and Claude Desktop.
+    McpConfig(dist::McpConfigArgs),
+    /// Check this machine (GPU, projects folder, scripting) and print the
+    /// MCP settings.
+    Doctor(dist::DoctorArgs),
     /// CPU reference walk: where primary-ray steps go, by level and skip size.
     Stepstats {
         /// Camera height above the spawn point, metres.
@@ -174,47 +215,6 @@ enum Command {
         #[arg(long = "move", default_value_t = 6.0)]
         move_speed: f32,
     },
-    /// Model Context Protocol server on stdin/stdout, so Claude and other
-    /// agents can build and inspect game projects. Logs go to stderr.
-    Mcp {
-        /// Folder that holds the game projects (created if missing).
-        /// Default: VoxelGames in your home folder.
-        #[arg(long)]
-        projects_root: Option<PathBuf>,
-        /// Name recorded in each world's journal for this server's edits.
-        #[arg(long, default_value = "claude")]
-        author: String,
-        /// Project to open at start, relative to the projects folder.
-        #[arg(long)]
-        open: Option<String>,
-        /// Serve without the GPU renderer (no render_* tools work; queries
-        /// and edits still do).
-        #[arg(long)]
-        no_render: bool,
-    },
-    /// The editor: build a project's world by hand, alongside AI agents.
-    Edit(editor::EditArgs),
-    /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
-    /// spinning objects in view.
-    BenchObjects(objects_bench::ObjectsBenchArgs),
-    /// Dedicated game server: players join from the editor (Play > Join).
-    Serve(game_cli::ServeArgs),
-    /// Headless players that walk around a server (network and load tests).
-    Bots(game_cli::BotsArgs),
-    /// Create a ready game project, optionally from a game template.
-    New(dist::NewArgs),
-    /// Play a project's game as a player: the game only, no editor.
-    /// WASD walk, Space jump, Shift run, hold the right mouse button to
-    /// look, Esc quits.
-    Play(dist::PlayArgs),
-    /// Make a folder players can run: the engine, the project, a start
-    /// script (play.command on macOS, play.sh on Linux) and a README.
-    Package(dist::PackageArgs),
-    /// Print ready-to-paste MCP settings for Claude Code and Claude Desktop.
-    McpConfig(dist::McpConfigArgs),
-    /// Check this machine (GPU, projects folder, scripting) and print the
-    /// MCP settings.
-    Doctor(dist::DoctorArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -306,6 +306,12 @@ fn main() {
             at,
             upscale,
         } => headless::screenshot(&cli.common, &path, (width, height, upscale), view, frames, (yaw, pitch), at),
+        Command::Mcp {
+            projects_root,
+            author,
+            open,
+            no_render,
+        } => mcp(&cli.common, projects_root, author, open, no_render),
         Command::Stepstats {
             rise,
             width,
@@ -325,12 +331,6 @@ fn main() {
             let scenes = scenes.unwrap_or_else(|| Scene::ALL.to_vec());
             headless::profile(&cli.common, &scenes, (width, height), frames, views, upscale, move_speed)
         }
-        Command::Mcp {
-            projects_root,
-            author,
-            open,
-            no_render,
-        } => mcp(&cli.common, projects_root, author, open, no_render),
     };
     std::process::exit(code);
 }

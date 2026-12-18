@@ -8,7 +8,7 @@ use voxel_core::format::cell512;
 use voxel_core::materials::id;
 use voxel_core::{ChunkCoord, LevelIndex};
 
-use crate::noise::{Cell2, GRAD_BOUND, Noise2Row, noise2, noise2_cached, noise3};
+use crate::noise::{GRAD_BOUND, Noise2Row, noise2, noise3};
 use crate::{BoundsCache, Field, Region, VoxelBox};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,9 +271,10 @@ impl Terrain {
         let mut heights = vec![0f32; n * n];
         let mut slopes = vec![0f32; n * n];
         let mut mat_noise = vec![0f32; n * n];
-        let mut mcell = Cell2::new();
         let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
         for z in 0..n {
+            let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
+            let mut mrow = Noise2Row::new(wz / 13.0, self.seed ^ 0x77);
             for x in 0..n {
                 let h = h1[z * m + x];
                 let dx = h1[z * m + x + 1] - h;
@@ -281,8 +282,7 @@ impl Terrain {
                 heights[z * n + x] = h;
                 slopes[z * n + x] = (dx * dx + dz * dz).sqrt() / vs;
                 let wx = (origin.x + x as i32) as f32 * vs + 0.5 * vs;
-                let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
-                mat_noise[z * n + x] = noise2_cached(wx / 13.0, wz / 13.0, self.seed ^ 0x77, &mut mcell);
+                mat_noise[z * n + x] = mrow.at(wx / 13.0);
                 hmin = hmin.min(h);
                 hmax = hmax.max(h);
             }
