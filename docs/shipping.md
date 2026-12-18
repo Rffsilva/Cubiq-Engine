@@ -86,32 +86,55 @@ Not yet on Windows: a custom `.exe` icon (`--icon` only changes the Mac
 app), and code signing. Unsigned, Windows SmartScreen says "Windows
 protected your PC" on first start; players click More info > Run anyway.
 Signing needs a code-signing certificate (from a certificate authority,
-or Microsoft's Trusted Signing service) and `signtool sign`; planned as
-`cubiq package --sign` too.
+or Microsoft's Trusted Signing service) and `signtool sign`; not done by
+`cubiq package` yet.
 
 ## The "unidentified developer" warning
 
 macOS checks apps downloaded from the internet. An app that is not
 signed with an Apple Developer ID and notarized by Apple opens only after
-the player does: right-click the app > Open > Open, or System Settings >
-Privacy & Security > Open Anyway. Fine for friends and testers; it puts
+the player tries once, then goes to System Settings > Privacy & Security >
+Open Anyway. Fine for friends and testers; it puts
 off strangers.
 
-To remove it, a one-time setup:
+`cubiq package` signs and notarizes the app by itself once this Mac is set
+up. You do this once:
 
-1. Join the Apple Developer Program (a yearly fee; check Apple's current
-   price) and create a "Developer ID Application" certificate in Xcode.
-2. Sign and notarize each build:
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/)
+   (a yearly fee; a free Apple developer account is not enough).
+2. In Keychain Access, choose Keychain Access > Certificate Assistant >
+   Request a Certificate From a Certificate Authority. Leave "CA Email"
+   empty and choose "Saved to disk".
+3. At [developer.apple.com](https://developer.apple.com/account/resources/certificates/add)
+   create a **Developer ID Application** certificate (G2 Sub-CA) from that
+   file, download it and double-click it.
+4. At [account.apple.com](https://account.apple.com), under Sign-In and
+   Security, make an app-specific password. Then save it in the keychain:
    ```sh
-   codesign --force --deep --options runtime --timestamp \
-     --sign "Developer ID Application: Your Name (TEAMID)" "dist/My Game.app"
-   ditto -c -k --keepParent "dist/My Game.app" upload.zip
-   xcrun notarytool submit upload.zip --apple-id you@example.com --team-id TEAMID --wait
-   xcrun stapler staple "dist/My Game.app"
-   ditto -c -k --keepParent "dist/My Game.app" "dist/My Game-0.1.0-mac.zip"
+   xcrun notarytool store-credentials voxel-notary
    ```
-   Planned: `cubiq package --sign "<identity>" --notarize <keychain profile>`
-   doing exactly this.
+   Press Return at the API key question, then give your Apple account's
+   email, that password and your Team ID.
+
+From then on `cubiq package .` signs the app, sends it to Apple (usually a
+few minutes), attaches Apple's approval to the app and zips it. Players
+double-click it and confirm once that they want to open a download. The
+certificate and the password stay in your keychain.
+
+| Flag | What it does |
+|---|---|
+| `--no-notarize` | Sign but do not send to Apple: quicker while trying things |
+| `--no-sign` | Neither |
+| `--sign "<name>"` | Use this certificate, when the keychain has several |
+| `--notarize <profile>` | Use credentials saved under another name, and stop if Apple refuses |
+
+If notarizing fails, the app is still made, and the notes say what Apple
+answered.
+
+Apple's first check for a new account can take hours or days. `cubiq
+package` waits 30 minutes, then prints the command that shows how the check
+is going and the one that attaches the approval later. Do not send the
+same game again meanwhile.
 
 ## Where to put it
 

@@ -19,8 +19,8 @@
 //! ```
 //!
 //! The engine binary notices it sits in such a layout (`player::bundled_game`)
-//! and starts straight into the game. On a Mac the app is also ad-hoc signed
-//! and zipped. A Windows package can be made on a Mac: the Windows engine
+//! and starts straight into the game. On a Mac the app is also signed (with
+//! the owner's Apple Developer ID when there is one, see `sign`) and zipped. A Windows package can be made on a Mac: the Windows engine
 //! of the same version is downloaded from the GitHub release once and kept
 //! in `~/.voxel/engines/`.
 
@@ -28,6 +28,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::sign::{self, Notarizing, Signing, Trust};
 
 /// The stamp `cubiq package` writes into the bundled game folder. Packaged
 /// games compare it to know when their per-user copy is out of date.
@@ -66,6 +68,21 @@ pub struct PackageArgs {
     /// Do not make the .zip files (the app folders are always made).
     #[arg(long)]
     pub no_zip: bool,
+    /// Sign the Mac app with this "Developer ID Application" certificate
+    /// (its name or SHA-1). Default: the one in this Mac's keychain, if any.
+    #[arg(long, conflicts_with = "no_sign")]
+    pub sign: Option<String>,
+    /// Have Apple check (notarize) the signed Mac app, with the credentials
+    /// saved by `xcrun notarytool store-credentials <PROFILE>`; stop if that
+    /// fails. Default: try the profile "voxel-notary" on a signed app.
+    #[arg(long, value_name = "PROFILE", conflicts_with_all = ["no_sign", "no_notarize"])]
+    pub notarize: Option<String>,
+    /// Do not send the Mac app to Apple (quicker, for trying it yourself).
+    #[arg(long)]
+    pub no_notarize: bool,
+    /// Do not sign with a Developer ID (other Macs then warn about the app).
+    #[arg(long)]
+    pub no_sign: bool,
 }
 
 /// The kinds of computer a game can be packaged for.
@@ -130,6 +147,8 @@ pub struct Options {
     pub platforms: Vec<Platform>,
     /// The Windows engine, if given (see `PackageArgs::windows_engine`).
     pub windows_exe: Option<PathBuf>,
+    pub signing: Signing,
+    pub notarizing: Notarizing,
 }
 
 /// One package `build` made.
@@ -139,6 +158,8 @@ pub struct Built {
     /// The `.app` (Mac) or the folder (Windows).
     pub app: PathBuf,
     pub zip: Option<PathBuf>,
+    /// How far signing got (Mac).
+    pub trust: Trust,
 }
 
 /// What `build` made.
@@ -193,11 +214,23 @@ fn print_mac_steps(b: &Built, name: &str) {
     }
     println!("  - Try it yourself first: double-click the app. It starts straight into the game");
     println!("    (Esc frees the mouse, Esc again quits).");
-    println!("  - On other Macs, players see a warning that the app is from an unidentified");
-    println!("    developer. That stays until the app is signed and notarized with an Apple");
-    println!("    Developer account. Until then, players open it anyway like this:");
-    println!("      right-click (or Control-click) the app > Open > Open, or");
-    println!("      System Settings > Privacy & Security > scroll down > Open Anyway.");
+    match b.trust {
+        Trust::Notarized => {
+            println!("  - It is signed and notarized: other Macs open it with a double-click, after the");
+            println!("    usual question about an app downloaded from the internet.");
+        }
+        t => {
+            println!("  - On other Macs, players see a warning that Apple could not check the app.");
+            if t == Trust::Signed {
+                println!("    It is signed with your Developer ID but not notarized (see the notes above).");
+            } else {
+                println!("    That stays until the app is signed and notarized with an Apple Developer");
+                println!("    account; docs/shipping.md has the one-time setup.");
+            }
+            println!("    Until then, players try to open it once, then go to");
+            println!("      System Settings > Privacy & Security > scroll down > Open Anyway.");
+        }
+    }
     println!("  - The app runs on macOS 13 or later, on Macs with the same kind of processor");
     println!("    (Apple silicon or Intel) as the Mac that packaged it.");
     println!();
@@ -290,6 +323,16 @@ fn options(a: &PackageArgs) -> Result<Options, String> {
         exe,
         platforms,
         windows_exe,
+        signing: match &a.sign {
+            _ if a.no_sign => Signing::AdHoc,
+            Some(i) => Signing::Identity(i.clone()),
+            None => Signing::Auto,
+        },
+        notarizing: match &a.notarize {
+            _ if a.no_notarize => Notarizing::Off,
+            Some(p) => Notarizing::Profile(p.clone()),
+            None => Notarizing::Auto,
+        },
     })
 }
 
@@ -574,11 +617,10 @@ fn build_mac(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(|e| io(&contents, e))?;
 
     let mut zip = None;
+    let mut trust = Trust::Local;
     if cfg!(target_os = "macos") {
-        match tool("codesign", &["--force", "--deep", "--sign", "-"], &app) {
-            Ok(()) => notes.push("signed ad hoc (fine on this Mac; other Macs still warn)".into()),
-            Err(e) => notes.push(format!("not signed: {e}")),
-        }
+        trust = sign::sign_app(&app, &o.signing, &o.notarizing, &o.out, notes)?;
+        // After signing: the zip carries the stapled ticket.
         if o.zip {
             let z = o.out.join(format!("{}-{}-mac.zip", o.name, o.version));
             match make_zip(&app, &z) {
@@ -597,6 +639,7 @@ fn build_mac(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
         platform: Platform::Mac,
         app,
         zip,
+        trust,
     })
 }
 
@@ -626,6 +669,7 @@ fn build_windows(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> 
         platform: Platform::Windows,
         app: dir,
         zip,
+        trust: Trust::Local,
     })
 }
 
@@ -754,20 +798,6 @@ fn download_windows_engine(version: &str, dest: &Path) -> Result<(), String> {
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Run a tool on `target`; Err with its output on failure.
-fn tool(cmd: &str, args: &[&str], target: &Path) -> Result<(), String> {
-    let out = std::process::Command::new(cmd)
-        .args(args)
-        .arg(target)
-        .output()
-        .map_err(|e| format!("cannot run {cmd}: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(format!("{cmd} failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
-    }
 }
 
 /// A PNG as an .icns file, with macOS's `sips` and `iconutil`.
@@ -939,6 +969,8 @@ mod tests {
             exe: exe.clone(),
             platforms: vec![Platform::Mac],
             windows_exe: None,
+            signing: Signing::AdHoc,
+            notarizing: Notarizing::Off,
         };
         let r = build(&o).unwrap();
         let app = project.join("dist/Tiny Game.app");

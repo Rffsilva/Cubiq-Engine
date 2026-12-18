@@ -288,7 +288,7 @@ impl Session {
         std::fs::write(&readme_path, &readme_text).map_err(|e| io(&readme_path, e))?;
         bytes += (text.len() + readme_text.len()) as u64;
 
-        let report = GamePackage {
+        let mut report = GamePackage {
             folder: out.display().to_string(),
             game: info.name.clone(),
             world,
@@ -311,6 +311,13 @@ impl Session {
                 "After changing the game, package again to the same folder to update it.".into(),
             ],
         };
+        if os == PackageOs::Macos {
+            // A script cannot carry a Developer ID signature; an app can.
+            report.next_steps.insert(
+                2,
+                "Other Macs warn about this folder's start script. For players, run `cubiq package <project folder>` in a terminal instead: it makes a .app, signed and notarized when the owner's Apple Developer ID is set up.".into(),
+            );
+        }
         let marker = out.join(MARKER_FILE);
         let json = serde_json::to_string_pretty(&report).map_err(|e| ApiError::internal(e.to_string()))?;
         std::fs::write(&marker, json).map_err(|e| io(&marker, e))?;

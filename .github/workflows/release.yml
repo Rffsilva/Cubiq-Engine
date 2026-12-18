@@ -56,6 +56,18 @@ jobs:
         if: runner.os != 'Windows'
         run: strip target/release/cubiq
 
+      - name: Sign and notarize (macOS)
+        # After strip, which breaks signatures; before the self test, which
+        # then runs the signed program. Does nothing without the secrets.
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: scripts/sign-macos.sh target/release/cubiq
+
       - name: Version
         run: ./target/release/cubiq --version
 

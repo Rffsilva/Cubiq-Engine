@@ -83,10 +83,10 @@ tools, which check and undo. Text files you write (scripts) are fine.
 mac,windows` also makes a Windows build (`dist/<Name>/` and a zip); on a
 Mac the first one downloads the matching Windows engine from the engine's
 GitHub release. Optional defaults go in `package.toml` here (`name`, `id`,
-`version`, `icon`, `platforms = ["mac", "windows"]`). Until the owner
-signs and notarizes it with an Apple Developer account, players see an
-"unidentified developer" warning and must right-click > Open the first
-time. The engine's `docs/shipping.md` explains the options.
+`version`, `icon`, `platforms = ["mac", "windows"]`). On a Mac set up with
+the owner's Apple Developer ID the app is signed and notarized by itself;
+otherwise players see a warning and must allow it in System Settings >
+Privacy & Security. The engine's `docs/shipping.md` has the one-time setup.
 
 ## Running in a cloud container
 
