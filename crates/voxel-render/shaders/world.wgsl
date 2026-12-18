@@ -75,12 +75,51 @@ fn ref_index(r: u32) -> u32 {
 fn summary_empty(r: u32, h: vec3<i32>) -> bool {
     return ((r >> (23u + u32(h.x + 2 * h.y + 4 * h.z))) & 1u) == 0u;
 }
+// Empty child with a box hint (voxel-core hints.rs): both top bits set, box
+// minimum and maximum (inclusive) in chunk bricks, 5 bits per axis.
+const HINT_BITS: u32 = 0xc0000000u;
+
+fn ref_is_empty(r: u32) -> bool {
+    return r == 0u || r >= HINT_BITS;
+}
+
+// Where a ray leaves the cell [lo, hi): distance (level voxels) and axis.
+struct CellExit {
+    t: f32,
+    axis: u32,
+}
+
+fn cell_exit(lo: vec3<i32>, hi: vec3<i32>, o: vec3<f32>, inv: vec3<f32>, pos: vec3<bool>) -> CellExit {
+    let tx = (select(vec3<f32>(lo), vec3<f32>(hi), pos) - o) * inv;
+    if (tx.x <= tx.y && tx.x <= tx.z) {
+        return CellExit(tx.x, 0u);
+    } else if (tx.y <= tx.z) {
+        return CellExit(tx.y, 1u);
+    }
+    return CellExit(tx.z, 2u);
+}
+
+// Replace an empty cell's bounds by its hint's box, which holds the cell.
+// c0: the chunk's first voxel. Bounds in level voxels, hi exclusive.
+fn hint_box(hint: u32, c0: vec3<i32>, lo: ptr<function, vec3<i32>>, hi: ptr<function, vec3<i32>>) {
+    let h = vec3<u32>(hint, hint >> 5u, hint >> 10u);
+    *lo = c0 + (vec3<i32>(h & vec3<u32>(31u)) << vec3<u32>(3u));
+    *hi = c0 + ((vec3<i32>((h >> vec3<u32>(15u)) & vec3<u32>(31u)) + vec3<i32>(1)) << vec3<u32>(3u));
+}
 const CROSSFADE: f32 = 0.12;
 const MISS_T: f32 = 1.0e9;
 // Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
 // None changes what a ray hits, only how it gets there.
 const OPT_WORD_CACHE: bool = false;
 const OPT_PAIR_SKIP: bool = true;
+// Largest aligned skip size (voxels) at which the walk reads the empty
+// cell's box hint and leaves through the box's faces instead of the cell's:
+// 0 = never, 32 = empty bricks only, 128 = empty sectors too.
+const BOX_HINT_MAX: i32 = 128;
+// Box steps never move the point where a ray changes level: hits are those
+// of the walk without hints, bit for bit. false lets a box step overshoot
+// the level's reach (fewer steps; a few LOD-boundary pixels change).
+const BOX_HINT_EXACT: bool = true;
 // Temporal pass reads its 3x3 neighbourhoods from workgroup memory.
 const OPT_TEMPORAL_TILE: bool = false;
 // Temporal clamp over the 5-pixel cross instead of the full 3x3.
@@ -196,7 +235,7 @@ fn solid_at(level: u32, ip: vec3<i32>) -> bool {
     let chunk = e - 2u;
     let si = cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3));
     let sr = chunks[chunk * CHUNK_WORDS + 2u + si];
-    if (sr == 0u) {
+    if (ref_is_empty(sr)) {
         return false;
     }
     if ((sr & SOLID_BIT) != 0u) {
@@ -204,7 +243,7 @@ fn solid_at(level: u32, ip: vec3<i32>) -> bool {
     }
     let bi = cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7));
     let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + bi];
-    if (br == 0u) {
+    if (ref_is_empty(br)) {
         return false;
     }
     if ((br & SOLID_BIT) != 0u) {
@@ -372,6 +411,8 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         var size = 256;
         var solid = false;
         var mat = 0u;
+        // The empty cell's own reference word (box hint), when read.
+        var hint = 0u;
         if (e == CLIP_NOT_LOADED) {
             return walk_exit(WALK_NOT_LOADED, t * vs);
         }
@@ -385,8 +426,14 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 let si = cell64(sc);
                 if (group2_empty_mask(c_mask, sc >> vec3<u32>(1u))) {
                     size = 128;
+                    if (BOX_HINT_MAX >= 128) {
+                        hint = chunks[cbase + 2u + si];
+                    }
                 } else if (((c_mask[si >> 5u] >> (si & 31u)) & 1u) == 0u) {
                     size = 64;
+                    if (BOX_HINT_MAX >= 64) {
+                        hint = chunks[cbase + 2u + si];
+                    }
                 } else {
                     if (p.beam && 256.0 <= cone) {
                         return walk_beam(t, vs, level, *steps);
@@ -411,7 +458,11 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                             size = 16;
                         } else if (((sector_word(sbase + (bi >> 5u), &c_sw_key, &c_sw) >> (bi & 31u)) & 1u) == 0u) {
                             size = 8;
-                        } else {
+                        }
+                        if (size <= BOX_HINT_MAX) {
+                            hint = sectors[sbase + 16u + bi];
+                        }
+                        if (size == 256) {
                             if (p.beam && 64.0 <= cone) {
                                 return walk_beam(t, vs, level, *steps);
                             }
@@ -457,25 +508,45 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
             return WalkResult(WALK_HIT, th, Hit(true, th, level, face, mat, ip, *steps, false, MISS_T));
         }
         // Leave the empty cell.
-        let lo = ip & vec3<i32>(~(size - 1));
-        let bound = select(vec3<f32>(lo), vec3<f32>(lo + vec3<i32>(size)), pos);
-        let tx = (bound - o) * inv;
-        var te = tx.z;
-        var ax = 2u;
-        if (tx.x <= tx.y && tx.x <= tx.z) {
-            te = tx.x;
-            ax = 0u;
-        } else if (tx.y <= tx.z) {
-            te = tx.y;
-            ax = 1u;
+        var lo = ip & vec3<i32>(~(size - 1));
+        var hi = lo + vec3<i32>(size);
+        var ex = cell_exit(lo, hi, o, inv, pos);
+        if (hint >= HINT_BITS) {
+            var blo = lo;
+            var bhi = hi;
+            hint_box(hint, lc << vec3<u32>(8u), &blo, &bhi);
+            let bx = cell_exit(blo, bhi, o, inv, pos);
+            // A box step is the same as the cell steps it replaces only if
+            // none of those would have left the level (loop head): true when
+            // the box's exit point is still within the level's reach.
+            let pe = o + dd * max(bx.t, t);
+            if (!BOX_HINT_EXACT || (bx.t <= tl && all(pe >= vec3<f32>(m)) && all(pe < vec3<f32>(bv - m)))) {
+                lo = blo;
+                hi = bhi;
+                ex = bx;
+            } else {
+                // Otherwise go to just short of the level's reach, inside
+                // the box, and leave by cell steps from there: the ray then
+                // changes level at the very point it does without hints.
+                let tm = (select(vec3<f32>(m), vec3<f32>(bv - m), pos) - o) * inv;
+                let tj = min(tl, min(tm.x, min(tm.y, tm.z))) - 0.05;
+                let pj = o + dd * tj;
+                if (tj > ex.t + f32(size) && all(pj >= vec3<f32>(m)) && all(pj < vec3<f32>(bv - m)) && !(dd.y > 0.0 && pj.y >= f32(l.top))) {
+                    t = tj;
+                    ip = clamp(vec3<i32>(floor(pj)), blo, bhi - vec3<i32>(1));
+                    continue;
+                }
+            }
         }
+        let te = ex.t;
+        let ax = ex.axis;
         t = max(te, t);
         axis = ax;
         let prev = ip;
         ip = vec3<i32>(floor(o + dd * t));
         ip = select(min(ip, prev), max(ip, prev), pos);
         if (pos[ax]) {
-            ip[ax] = lo[ax] + size;
+            ip[ax] = hi[ax];
         } else {
             ip[ax] = lo[ax] - 1;
         }

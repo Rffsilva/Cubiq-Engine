@@ -109,6 +109,7 @@ pub fn generate_chunk<F: Field>(field: &F, edits: &EditList, level: LevelIndex, 
         }
         p.chunk[2 + i] = r;
     }
+    p.add_box_hints();
     ChunkData::Mixed(Box::new(p))
 }
 
