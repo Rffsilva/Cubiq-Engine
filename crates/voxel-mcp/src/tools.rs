@@ -357,7 +357,6 @@ impl VoxelServer {
                 + Self::fx_router()
                 + Self::nav_router()
                 + Self::cutscene_router()
-                + Self::note_router()
                 + Self::job_router()
                 + Self::play_router()
                 + Self::describe_router()
@@ -385,7 +384,7 @@ impl VoxelServer {
         &self.jobs
     }
 
-    /// Name written on this server's edits, notes and replies.
+    /// Name written on this server's edits, pins and replies.
     pub(crate) fn author_name(&self) -> String {
         self.author.clone()
     }
@@ -714,12 +713,13 @@ impl VoxelServer {
 
 /// What a client shows the model when it connects: where to start.
 const INSTRUCTIONS: &str = "Builds, tests and plays voxel games. Start here:\n\
-1. project_overview {}: the whole project in one call (worlds, assets, tests, notes, warnings, next steps).\n\
+0. In a project that already exists, pin_list {} first: the owner's pins (notes stuck to places in the editor) say what to work on; pin_show {} draws them on one picture.\n\
+1. project_overview {}: the whole project in one call (worlds, assets, tests, open pins, warnings, next steps).\n\
 2. world_describe {}: the open world in one call; world_text_map for coordinates; render_view to look.\n\
 3. tool_help {\"task\": \"what you want to do\"}: the right tools out of ~150 (tool_help {} is the index; {\"tool\": name} gives inputs and an example).\n\
-4. recipe {} (also served as prompts): step-by-step workflows: build_level, fix_notes, playtest, make_game.\n\
+4. recipe {} (also served as prompts): step-by-step workflows: build_level, fix_pins, playtest, make_game.\n\
 5. Read the resource voxel://guide once before building.\n\
-6. Check work with world_check / test_save / play_test_save; leave the person notes with note_add (capture: true).\n\
+6. Check work with world_check / test_save / play_test_save; leave the person a pin with pin_add (capture: true), answer theirs with pin_resolve.\n\
 Units are metres, y is up, one voxel is 0.0625 m. Every change is saved at once and can be undone. \
 Errors carry a code, the field at fault and a hint: fix the call rather than retrying it unchanged.";
 

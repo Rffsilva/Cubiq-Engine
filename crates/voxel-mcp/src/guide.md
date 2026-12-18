@@ -8,22 +8,22 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 1. `project_overview {}`: the whole project in one call: worlds (size,
    last change, entities, checkpoints), assets by kind, saved tests,
-   open notes, warnings and `next` calls. No project open? It lists them.
+   open pins, warnings and `next` calls. No project open? It lists them.
 2. `world_describe {}`: the open world in one call (see "Understanding a
    world fast"), then `world_text_map` and `render_view`.
 3. `tool_help {"task": "what you want to do"}`: the few tools that matter
    for a job, out of ~150, with the guide section that explains them.
-4. `recipe {}`: step-by-step workflows (`build_level`, `fix_notes`,
+4. `recipe {}`: step-by-step workflows (`build_level`, `fix_pins`,
    `playtest`, `make_game`), also offered as MCP prompts.
 5. Build, then prove it (`world_check`, `test_save`, `play_test_save`),
-   then tell the person (`note_add` with `capture: true`).
+   then tell the person (`pin_add` with `capture: true`).
 
 ## Finding tools
 
 - `tool_help {}` is the index: tool groups (start, inspect, author,
   assets, render, test, play, script, nav, audio, effects, cutscenes,
-  lighting, notes, jobs), one line each with their tool names.
-- `tool_help {"group": "notes"}`: one line per tool in a group.
+  lighting, pins, jobs), one line each with their tool names.
+- `tool_help {"group": "pins"}`: one line per tool in a group.
 - `tool_help {"task": "pin a comment"}`: plain words in, the most
   relevant tools, guide sections and recipes out.
 - `tool_help {"tool": "edit"}`: the full description, every input
@@ -42,7 +42,7 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 ## Workflow
 
 0. In a project that already exists, call `pin_list` first: the owner's
-   notes say what to work on (see "Owner feedback pins").
+   pins say what to work on (see "Pins: pointing at things").
 1. `project_create` (or `project_open`), then `world_create` with the
    `flat` generator for hand-built levels or `terrain` for open landscapes.
 2. Look before you build: `world_describe` first (see below), then
@@ -435,33 +435,48 @@ go back to if they do not like the result.
   (`trigger` is the dialogue's name). Each `play_start` begins with empty
   player data.
 
-## Owner feedback pins
+## Pins: pointing at things
 
-The owner directs the work by pointing: in the editor they click a spot
-(or select a box, or click an entity) and type a note such as "make this
-wall taller". Each note is a numbered pin saved with the camera they were
-looking through.
+Pins are how the owner and you point at things for each other. A pin is a
+numbered note stuck to a place in a world (a point, optionally a selected
+box or a level entity), saved with the camera its author was looking
+through, a reply thread, tags and optionally a picture. They live in the
+world's folder (`worlds/<w>/pins.toml`, pictures `worlds/<w>/pins/<id>.png`),
+are not world edits (no undo, no journal) and every editor sees them: the
+owner places them with the Pin tool (key P) and reads them, with your
+replies, in the editor's **Pins** tab; clicking one flies the camera to it.
 
-- **Call `pin_list` at the start of every session**, and again whenever
-  the owner says they left notes. It lists the open pins with the exact
-  position, the material the pin sits on, materials and entities nearby,
-  the selection box or entity it is about, and `edits_since` (how much
-  the world changed after the note was written).
-- `pin_view {id}` returns two pictures: the owner's own view when they
-  placed the pin, and a close-up, with the pin marked. Look at it before
-  changing anything: "this" and "here" in the note mean what the pin
-  marks in that view.
-- Do the work, check it (render from the pin's `camera` again), then
-  `pin_resolve {id, reply}` with one or two plain sentences: what you
-  changed, or why you did not. The owner reads the reply in the editor.
-  The owner is not a game developer: no jargon, no coordinates unless
-  they help.
-- Not sure what the note means? `pin_resolve {id, reply, done: false}`
-  writes a question back and leaves the pin open. Do not guess at big
-  changes.
-- `pin_add {pos, text, camera}` leaves your own note for the owner at a
-  place: a question, or something they should look at. Give a `camera`
-  that frames it well; clicking the pin flies the owner there.
+When the owner says "I left notes", "look at my pins" or "fix what I
+marked" (and at the start of every session):
+
+1. `pin_list {}`: the open pins of the open world. `lines` has one line
+   each (`#id status [x y z] author: "text" (replies; picture; tags)`);
+   `pins` has each in full: exact position, the material it sits on,
+   materials and entities nearby, the box or entity it is about, the
+   thread, and `edits_since` (how much the world changed after the note).
+   Filters: `status` (open, done, all), `tag`, `near` + `radius`;
+   `brief: true` for lines only; `all_worlds: true` for every world.
+2. `pin_show {}`: one picture with every open pin drawn as `#id`
+   (selection boxes in yellow). `pin_view {"id": 4}` gives two pictures:
+   the author's own view when placing it and a close-up. Look before
+   changing anything: "this" and "here" mean what the pin marks in that
+   view. `render_view` with `show_pins: true` marks pins on any picture.
+3. Do the work, look again (`pin_view`, `render_view` from the pin's
+   `camera`).
+4. `pin_resolve {"id": 4, "reply": "what you did"}`: marks it done and adds
+   your reply to its thread. One or two plain sentences: the owner is not
+   a game developer, so no jargon and no coordinates unless they help.
+   Not sure what they meant? `pin_reply {"id": 4, "text": "your question"}`
+   adds to the thread and leaves it open. Do not guess at big changes.
+
+You can leave pins too: after a change worth reviewing, or to ask
+something, `pin_add {"text": "...", "pos": [x, y, z], "tags": ["question"],
+"capture": true}` pins it with a picture (the editor viewport when one is
+connected, else a render from the pin's camera; pass a `camera` that frames
+it well). `pin_update` changes text, tags, status (reopen), place or
+camera; `pin_get` reads one in full. `pin_show {"live": true}` moves the
+owner's editor camera to the pins. Prefer resolving over `pin_delete`: done
+pins are the record of what changed and why.
 
 ## Seeing what you built
 
@@ -482,37 +497,6 @@ looking through.
 
 Look at pictures often. Coordinates and checks tell you what is there;
 pictures tell you whether it looks right.
-
-## Notes: pointing at things
-
-Notes are pins with a comment, on a point (`pos`), a box (`area`), a level
-entity (`entity`) or nowhere in particular. They are how the person and you
-point at things for each other. They live in the project's `notes/` folder
-(one TOML file each, picture `notes/<id>.png`), are not world edits (no
-undo, no journal) and every editor sees them.
-
-When the person says "I left notes", "look at my pins" or "fix what I
-marked":
-
-1. `note_list` (open notes of the open world, one line each: id, place,
-   author, text, replies).
-2. `note_show` for a picture with every note drawn as `#id` (areas outlined
-   in yellow); `note_show {"ids": [4]}` uses the note's saved camera, the
-   view the person had when writing it. `note_get` gives the full note, its
-   camera and picture path. `render_view` with `show_notes: true` marks
-   notes on any picture.
-3. Fix it, look again (`render_view`, `note_show`).
-4. `note_resolve {"id": 4, "reply": "what you did"}`. The person reads the
-   reply in the notes panel. If unsure what they meant, `note_reply` with
-   a question and leave it open.
-
-You can leave notes too: after a change worth reviewing, or to ask
-something, `note_add {"text": "...", "pos": [x, y, z], "capture": true}`
-pins it with a picture (the editor viewport when connected, else a render
-looking at the place). Tag them (`"tags": ["question"]`) so they can be
-filtered with `note_list {"tag": "question"}`. `note_show {"live": true}`
-moves the person's editor camera to the notes. Prefer resolving over
-`note_delete`: done notes are the record of what changed and why.
 
 ## Seeing motion and change
 

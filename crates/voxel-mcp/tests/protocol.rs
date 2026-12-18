@@ -69,14 +69,15 @@ async fn tools_are_listed_with_schemas() {
         "selftest_run",
         "job_status",
         "bench_compare",
-        "note_add",
-        "note_list",
-        "note_get",
-        "note_reply",
-        "note_resolve",
-        "note_update",
-        "note_delete",
-        "note_show",
+        "pin_list",
+        "pin_view",
+        "pin_add",
+        "pin_get",
+        "pin_reply",
+        "pin_resolve",
+        "pin_update",
+        "pin_delete",
+        "pin_show",
         "world_copy",
         "world_rename",
         "world_delete",
@@ -617,7 +618,7 @@ async fn understand_a_world_in_three_calls() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn notes_over_mcp() {
+async fn pins_over_mcp() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
     ok(&c, "project_create", json!({"path": "g"})).await;
@@ -629,68 +630,93 @@ async fn notes_over_mcp() {
     .await;
     ok(&c, "entity_place", json!({"kind": "prop", "name": "door", "pos": [20, 0, 0]})).await;
 
-    let a = ok(&c, "note_add", json!({"text": "door too small", "entity": "door", "tags": ["bug"]})).await;
-    assert_eq!(a["note"]["id"], 1);
-    assert_eq!(a["note"]["author"], "claude");
-    assert_eq!(a["note"]["point"], json!([20.0, 0.0, 0.0]));
-    let b = ok(
+    let a = ok(
         &c,
-        "note_add",
-        json!({"text": "Is this wall right?\nIt looks thin.", "pos": [1, 2, 3],
-               "camera": {"position": [0, 10, -10], "look_at": [1, 2, 3]}}),
+        "pin_add",
+        json!({"text": "door too small", "pos": [20, 1, 0], "entity": 1, "tags": ["bug"]}),
     )
     .await;
-    assert_eq!(b["note"]["id"], 2);
-    assert!(b["note"]["camera"]["yaw_deg"].is_number());
+    assert_eq!((a["id"].as_u64(), a["author"].as_str()), (Some(1), Some("claude")), "{a}");
+    assert!(a.get("picture").is_none());
+    let b = ok(
+        &c,
+        "pin_add",
+        json!({"text": "Is this wall right?\nIt looks thin.", "pos": [1, 2, 3],
+               "camera": {"position": [0, 10, -10], "look_at": [1, 2, 3]}, "tags": ["question"]}),
+    )
+    .await;
+    assert_eq!(b["id"], 2);
+    assert!(b["camera"]["yaw_deg"].is_number());
 
-    let l = ok(&c, "note_list", json!({})).await;
-    assert_eq!(l["count"], 2);
-    assert_eq!(l["world"], "w");
+    let l = ok(&c, "pin_list", json!({})).await;
+    assert_eq!((l["open"].as_u64(), l["world"].as_str()), (Some(2), Some("w")), "{l}");
     let line = l["lines"][0].as_str().unwrap();
     assert!(
-        line.starts_with("#1 open [20.0 0.0 0.0] entity door claude: \"door too small\""),
+        line.starts_with("#1 open [20.0 1.0 0.0] entity 1 claude: \"door too small\""),
         "{line}"
     );
     assert!(line.contains("tags bug"), "{line}");
-    assert_eq!(ok(&c, "note_list", json!({"near": [0, 0, 0], "radius": 5})).await["count"], 1);
+    assert!(l["lines"][1].as_str().unwrap().contains("\"Is this wall right?...\""), "{l}");
+    assert_eq!(l["pins"].as_array().unwrap().len(), 2);
+    let near = ok(&c, "pin_list", json!({"near": [0, 0, 0], "radius": 5, "brief": true})).await;
+    assert_eq!(
+        (near["lines"].as_array().unwrap().len(), near["pins"].as_array().unwrap().len()),
+        (1, 0),
+        "{near}"
+    );
+    assert_eq!(
+        ok(&c, "pin_list", json!({"tag": "question"})).await["lines"][0].as_str().unwrap()[..2],
+        *"#2"
+    );
 
-    let r = ok(&c, "note_reply", json!({"id": 2, "text": "which side?"})).await;
-    assert_eq!(r["replies"][0]["author"], "claude");
-    assert_eq!(r["status"], "open");
-    let r = ok(&c, "note_resolve", json!({"id": 1, "reply": "made it 3 m wide"})).await;
+    let r = ok(&c, "pin_reply", json!({"id": 2, "text": "which side?"})).await;
+    assert_eq!(
+        (r["replies"][0]["author"].as_str(), r["status"].as_str()),
+        (Some("claude"), Some("open"))
+    );
+    let r = ok(&c, "pin_resolve", json!({"id": 1, "reply": "made it 3 m wide"})).await;
     assert_eq!(r["status"], "done");
-    assert_eq!(ok(&c, "note_list", json!({})).await["count"], 1);
-    assert_eq!(ok(&c, "note_list", json!({"status": "all"})).await["count"], 2);
-    let line = ok(&c, "note_list", json!({"status": "done"})).await["lines"][0]
+    assert_eq!(ok(&c, "pin_list", json!({})).await["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(&c, "pin_list", json!({"status": "all"})).await["lines"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let line = ok(&c, "pin_list", json!({"status": "done"})).await["lines"][0]
         .as_str()
         .unwrap()
         .to_string();
     assert!(line.contains("1 reply, last claude: \"made it 3 m wide\""), "{line}");
+    let all = ok(&c, "pin_list", json!({"all_worlds": true})).await;
+    assert!(all["lines"][0].as_str().unwrap().starts_with("#2 open world w "), "{all}");
 
     let u = ok(
         &c,
-        "note_update",
-        json!({"id": 1, "status": "open", "pos": [5, 0, 5], "clear_place": true}),
+        "pin_update",
+        json!({"id": 1, "status": "open", "pos": [5, 0, 5], "tags": ["bug", "door"]}),
     )
     .await;
-    assert_eq!(u["point"], json!([5.0, 0.0, 5.0]));
-    assert!(u.get("entity").is_none());
-    let g = ok(&c, "note_get", json!({"id": 2})).await;
+    assert_eq!((u["pos"].clone(), u["status"].clone()), (json!([5.0, 0.0, 5.0]), json!("open")));
+    assert_eq!(u["tags"], json!(["bug", "door"]));
+    let g = ok(&c, "pin_get", json!({"id": 2})).await;
     assert_eq!(g["text"], "Is this wall right?\nIt looks thin.");
+    assert_eq!(g["replies"][0]["text"], "which side?");
 
     // Pictures need a renderer: refused before anything is saved.
-    let r = call(&c, "note_add", json!({"text": "x", "pos": [0, 0, 0], "capture": true})).await;
+    let r = call(&c, "pin_add", json!({"text": "x", "pos": [0, 0, 0], "capture": true})).await;
     assert_eq!(r.is_error, Some(true));
     assert_eq!(r.structured_content.unwrap()["code"], "gpu_unavailable");
-    let r = call(&c, "note_show", json!({})).await;
+    let r = call(&c, "pin_show", json!({})).await;
     assert_eq!(r.is_error, Some(true));
-    let r = call(&c, "note_show", json!({"live": true})).await;
+    let r = call(&c, "pin_show", json!({"live": true})).await;
     assert_eq!(r.structured_content.unwrap()["code"], "failed_precondition");
 
-    ok(&c, "note_delete", json!({"id": 2})).await;
-    let r = call(&c, "note_get", json!({"id": 2})).await;
+    ok(&c, "pin_delete", json!({"id": 2})).await;
+    let r = call(&c, "pin_get", json!({"id": 2})).await;
     assert_eq!(r.structured_content.unwrap()["code"], "not_found");
-    assert_eq!(ok(&c, "note_add", json!({"text": "next"})).await["note"]["id"], 3);
+    assert_eq!(ok(&c, "pin_add", json!({"text": "next", "pos": [0, 0, 0]})).await["id"], 3);
     c.cancel().await.unwrap();
 }
 
@@ -1093,5 +1119,6 @@ async fn feedback_pins_over_mcp() {
     );
     let l = ok(&c, "pin_list", json!({"include_done": true})).await;
     assert_eq!(l["pins"][0]["reply"], "Raised the coin by half a metre.");
+    assert_eq!(l["pins"][0]["replies"].as_array().map(Vec::len), Some(2), "{l}");
     c.cancel().await.unwrap();
 }

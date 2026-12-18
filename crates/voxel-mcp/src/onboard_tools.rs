@@ -138,10 +138,10 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     ),
     ("lighting", "Lighting", "Time of day, sun, fog and exposure.", &["lighting_"]),
     (
-        "notes",
-        "Notes",
-        "Pins with comments between the person and agents: add, list, reply, resolve, show (note_* from agents, pin_* from the editor).",
-        &["note_", "pin_"],
+        "pins",
+        "Pins",
+        "Notes stuck to places, between the owner (editor Pins tab) and agents: list, see, add with a picture, reply, resolve, show all on one picture.",
+        &["pin_"],
     ),
     (
         "kit",
@@ -225,11 +225,13 @@ const WEAK: &[&str] = &[
 
 /// Everyday words -> words that appear in tool names and descriptions.
 const SYNONYMS: &[(&str, &[&str])] = &[
-    ("comment", &["note"]),
-    ("pin", &["note"]),
-    ("annotation", &["note"]),
-    ("feedback", &["note"]),
-    ("todo", &["note"]),
+    ("comment", &["pin"]),
+    ("note", &["pin"]),
+    ("notes", &["pin"]),
+    ("annotation", &["pin"]),
+    ("feedback", &["pin"]),
+    ("todo", &["pin"]),
+    ("marked", &["pin"]),
     ("door", &["entity", "trigger", "script"]),
     ("gate", &["entity", "trigger", "script"]),
     ("button", &["entity", "trigger", "script"]),
@@ -519,24 +521,24 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 1. `project_overview {}`: see what exists. No project open: `project_create {"path": "<short-name>"}`.
 2. `world_create {"name": "<level-name>", "generator": "flat"}` ("terrain" for landscapes; `generator_list` shows all), or `world_open` an existing world.
 3. `world_describe {}` then `world_text_map {"min": [x, z], "max": [x, z]}` to plan coordinates. Metres, y up, 1 voxel = 0.0625 m; a person is 1.8 m, a door 1 x 2.1 m. `ground_height` before placing anything.
-4. Tell the person the plan: `note_add {"text": "plan: ...", "pos": [x, y, z], "tags": ["plan"]}`.
+4. Tell the person the plan: `pin_add {"text": "plan: ...", "pos": [x, y, z], "tags": ["plan"]}`.
 5. Build in labelled batches with `edit` (one batch per feature: fill, then carve rooms, doors and windows, then paint paths). Repeated parts: build once, `prefab_from_region`, then `stamp` ops. Rules (forests, terraces): `graph_save` + a graph op.
 6. Make it playable: `entity_place` spawn(s) on the ground, triggers at goals, props. `lighting_set` for the mood.
 7. Look and fix: `render_views` around the main areas, `world_loose_pieces` for floating bits.
 8. Prove it: `world_check` the key facts (door openings empty, spawn standable), then `test_save` them.
-9. `history_checkpoint {"name": "<level-name>-v1"}`, then `note_add {"text": "Built: ...", "capture": true}` so the person sees the result."#,
+9. `history_checkpoint {"name": "<level-name>-v1"}`, then `pin_add {"text": "Built: ...", "pos": [x, y, z], "capture": true}` so the person sees the result."#,
     ),
     (
-        "fix_notes",
-        "Work through the person's open notes: see each one, fix it, reply and resolve.",
+        "fix_pins",
+        "The owner left pins in the editor: see each one, fix it, reply and resolve.",
         &[("world", "World to work on (default: the open world)", false)],
-        r#"Fix the open notes on {world}.
+        r#"Fix the open pins on {world}.
 
-1. `world_open {"name": "{world}"}` if it is not open, then `note_list {"status": "open"}` (add "all_worlds": true to see every world).
-2. `note_show {}`: one picture with every open note marked, to see them in place.
-3. For each note, oldest first: `note_get {"id": N}`; look with `render_view` from its `camera`; read the replies.
+1. `world_open {"name": "{world}"}` if it is not open, then `pin_list {}` (open pins with what is around each; `{"all_worlds": true}` lists every world's).
+2. `pin_show {}`: one picture with every open pin marked, to see them in place.
+3. For each pin, oldest first: `pin_view {"id": N}` (the owner's own view plus a close-up); read its reply thread.
 4. Make the change (`edit`, `entity_update`, `script_write`, `lighting_set`, ...). Check it: `world_check` or `edit_preview` for a before/after picture.
-5. `note_resolve {"id": N, "reply": "what you changed"}`. Not sure what the person meant? `note_reply {"id": N, "text": "your question"}` and leave it open.
+5. `pin_resolve {"id": N, "reply": "what you changed"}`. Not sure what the owner meant? `pin_reply {"id": N, "text": "your question"}` and leave it open.
 6. When done: `world_changes {}` to summarise what changed, and `test_run {}` so nothing broke."#,
     ),
     (
@@ -552,7 +554,7 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 5. Watch: `play_events {}` (triggers, script log, errors), `play_state {}`, `play_view {"bot": "ana"}`; film a moment with `play_record`.
 6. Check: `play_expect {"expect": [...]}` (events, positions, no script errors, HUD, messages).
 7. Works? Save the run: `play_test_save {...}`; `play_test_run {}` reruns every play test. Then `play_stop {}`.
-8. Broken? `note_add {"text": "what went wrong", "pos": [...], "capture": true}` where it happened, fix, play again."#,
+8. Broken? `pin_add {"text": "what went wrong", "pos": [...], "tags": ["bug"], "capture": true}` where it happened, fix, play again."#,
     ),
     (
         "make_game",
@@ -564,13 +566,13 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
         r#"Make a {genre} game: {idea}
 
 1. Orient: `project_overview {}`; new game: `project_create {"path": "<short-name>", "description": "{idea}"}`. Read the resource voxel://guide once, and `script_reference {}`.
-2. Design first, in a note the person can read: `note_add {"text": "Design: core loop, win and lose, controls, levels", "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
+2. Design first, in a pin the person can read: `pin_add {"text": "Design: core loop, win and lose, controls, levels", "pos": [0, 0, 0], "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
 3. Level: follow `recipe {"name": "build_level"}` (spawn, goal trigger, a few obstacles).
 4. Rules: `script_write` behaviours (a script that returns a table; name it in an entity's `script` field), `script_check {}` until clean. Score, timers, win/lose via game.* calls.
 5. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
 6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
 7. Test: follow `recipe {"name": "playtest"}`; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
-8. Show: `render_views`, `play_record`, and `note_add {"capture": true}` with what to try. Then add the next level or mechanic."#,
+8. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic."#,
     ),
 ];
 
@@ -635,7 +637,7 @@ pub struct ToolHelpArgs {
     /// A tool name: its full description, inputs and an example call.
     #[serde(default)]
     pub tool: Option<String>,
-    /// A group id from the index ("notes", "render", ...): its tools, one
+    /// A group id from the index ("pins", "render", ...): its tools, one
     /// line each.
     #[serde(default)]
     pub group: Option<String>,
@@ -1001,10 +1003,10 @@ fn overview_next(o: &ProjectOverview) -> Vec<String> {
         (None, Some(w)) => next.push(format!("world_open {{\"name\": \"{}\"}}", w.name)),
         (None, None) => next.push("world_create {\"name\": \"level-1\", \"generator\": \"flat\"}".into()),
     }
-    if p.notes.open > 0 {
+    if p.pins.open > 0 {
         next.push(format!(
-            "note_list {{\"status\": \"open\", \"all_worlds\": true}} ({} open)",
-            p.notes.open
+            "pin_list {{\"all_worlds\": true}} ({} open pins: the owner's notes say what to work on)",
+            p.pins.open
         ));
     }
     if !o.warnings.is_empty() {
@@ -1024,7 +1026,7 @@ fn overview_next(o: &ProjectOverview) -> Vec<String> {
 #[tool_router(router = onboard_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Start here: the whole project in one call (under 6 KB, deterministic). Worlds (generator, ops, content size in metres, entity count, journal entries, last change, checkpoints), asset counts by kind (prefabs, materials, scripts, cutscenes, effects, rigs, sounds, graphs), saved level tests and play tests, open notes (count and 5 newest), script health, the newest benchmark, warnings (script errors, references to missing scripts, prefabs, rigs or worlds, broken files) and `next` calls. With no project open it lists the projects. Then world_describe for one world. Example: {}.",
+        description = "Start here: the whole project in one call (under 6 KB, deterministic). Worlds (generator, ops, content size in metres, entity count, journal entries, last change, checkpoints), asset counts by kind (prefabs, materials, scripts, cutscenes, effects, rigs, sounds, graphs), saved level tests and play tests, open pins across worlds (count and 5 newest), script health, the newest benchmark, warnings (script errors, references to missing scripts, prefabs, rigs or worlds, broken files) and `next` calls. With no project open it lists the projects. Then world_describe for one world. Example: {}.",
         annotations(read_only_hint = true)
     )]
     async fn project_overview(&self, ct: CancellationToken) -> Result<Json<ProjectOverview>, ToolError> {
@@ -1149,7 +1151,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, notes, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
+        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
         annotations(read_only_hint = true)
     )]
     async fn tool_help(&self, Parameters(a): Parameters<ToolHelpArgs>) -> Result<Json<ToolHelp>, ToolError> {
@@ -1167,7 +1169,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Step-by-step workflows using the real tool names (the same text the server offers as MCP prompts). No name: the list of recipes (build_level, fix_notes, playtest, make_game) with their arguments. With name and args: the steps to follow. Example: {\"name\": \"build_level\", \"args\": {\"idea\": \"a harbour town with a lighthouse\"}}.",
+        description = "Step-by-step workflows using the real tool names (the same text the server offers as MCP prompts). No name: the list of recipes (build_level, fix_pins, playtest, make_game) with their arguments. With name and args: the steps to follow. Example: {\"name\": \"build_level\", \"args\": {\"idea\": \"a harbour town with a lighthouse\"}}.",
         annotations(read_only_hint = true)
     )]
     async fn recipe(&self, Parameters(a): Parameters<RecipeArgs>) -> Result<Json<Recipe>, ToolError> {
@@ -1237,7 +1239,7 @@ mod tests {
         let (_, t) = recipe_text("playtest", &m).unwrap();
         assert!(t.contains("\"arena\"") && !t.contains("{world}"));
         assert!(recipe_text("playtest", &Map::new()).is_err());
-        let (_, t) = recipe_text("fix_notes", &Map::new()).unwrap();
+        let (_, t) = recipe_text("fix_pins", &Map::new()).unwrap();
         assert!(!t.contains("{world}"));
         assert!(recipe_text("nope", &Map::new()).is_err());
     }

@@ -36,8 +36,6 @@ pub mod effects;
 pub mod entities;
 #[path = "lighting.rs"]
 pub mod lighting;
-#[path = "notes.rs"]
-pub mod notes;
 #[path = "overview.rs"]
 pub mod overview;
 #[path = "pins.rs"]
@@ -132,13 +130,8 @@ pub enum Event {
     LightingChanged {
         world: String,
     },
-    /// Notes (pins with comments, see `notes_list`) of this world were
-    /// added, changed or deleted. Not a world edit: nothing to redraw
-    /// except note markers and the notes panel.
-    NotesChanged {
-        world: String,
-    },
-    /// The world's feedback pins changed (see `pin_list`).
+    /// The world's pins changed (see `pin_list`). Not a world edit:
+    /// nothing to redraw except pin markers and the Pins tab.
     PinsChanged {
         world: String,
     },

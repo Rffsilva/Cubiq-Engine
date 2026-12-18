@@ -209,7 +209,7 @@ fn render_tools_see_edits() {
 
 #[test]
 #[ignore = "needs a GPU; run with --ignored"]
-fn notes_with_pictures() {
+fn pins_with_pictures() {
     let d = tempfile::tempdir().unwrap();
     let mut c = Client::start(d.path());
     c.ok("project_create", json!({"path": "g"}));
@@ -218,48 +218,54 @@ fn notes_with_pictures() {
         "edit",
         json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [-2, 0, -2], "max": [2, 6, 2]}, "material": "rock"}]}),
     );
-    // A note with a picture from an automatic camera looking at it.
+    // A pin with a picture from the automatic camera looking at it.
     let (a, img) = c.ok(
-        "note_add",
-        json!({"text": "tower too plain?", "pos": [0, 6, 0], "capture": true, "width": 256, "height": 160}),
+        "pin_add",
+        json!({"text": "tower too plain?", "pos": [0, 6, 0], "tags": ["question"], "capture": true, "width": 256, "height": 160}),
     );
     assert!(img, "{a}");
-    assert_eq!(a["note"]["image"], "notes/1.png");
-    assert!(a["note"]["camera"]["position"].is_array(), "the camera is kept: {a}");
-    let png = std::fs::read(d.path().join("g/notes/1.png")).unwrap();
+    assert_eq!(a["image"], "worlds/w/pins/1.png");
+    assert_eq!(a["picture"]["path"], "worlds/w/pins/1.png");
+    let png = std::fs::read(d.path().join("g/worlds/w/pins/1.png")).unwrap();
     assert!(png.starts_with(b"\x89PNG"));
 
-    // One with an area and its own camera, then every open note at once.
+    // One with a box and its own camera, then every open pin at once.
     c.ok(
-        "note_add",
-        json!({"text": "wall here", "area": {"min": [4, 0, -1], "max": [6, 3, 1]},
+        "pin_add",
+        json!({"text": "wall here", "pos": [5, 0, 0], "selection": [[4, 0, -1], [6, 3, 1]],
                "camera": {"position": [16, 8, 12], "look_at": [3, 2, 0]}, "capture": true, "width": 256, "height": 160}),
     );
-    let (s, img) = c.ok("note_show", json!({"width": 320, "height": 200}));
+    let (s, img) = c.ok("pin_show", json!({"width": 640, "height": 400}));
     assert!(img, "{s}");
     assert_eq!(s["pins"].as_array().unwrap().len(), 2, "{s}");
-    assert!(d.path().join("g").join(s["path"].as_str().unwrap()).exists());
+    let shown = d.path().join("g").join(s["path"].as_str().unwrap());
+    assert!(shown.exists());
+    if let Ok(out) = std::env::var("PIN_SHOW_OUT") {
+        std::fs::copy(&shown, out).unwrap();
+    }
     assert!(
         s["notes"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|n| !n.as_str().unwrap().contains("behind")),
+            .all(|n| !n.as_str().unwrap().contains("behind") && !n.as_str().unwrap().contains("outside")),
         "{s}"
     );
-    let (one, _) = c.ok("note_show", json!({"ids": [2], "width": 256, "height": 160}));
+    let (one, _) = c.ok("pin_show", json!({"ids": [2], "width": 256, "height": 160}));
     assert_eq!(
         one["cameras"][0]["position"],
         json!([16.0, 8.0, 12.0]),
-        "a single note uses its camera"
+        "a single pin uses its camera"
     );
 
-    // render_view marks open notes when asked.
+    // render_view marks open pins when asked.
     let (r, img) = c.ok(
         "render_view",
-        json!({"camera": {"position": [14, 6, 10], "look_at": [0, 2, 0]}, "width": 256, "height": 160, "show_notes": true}),
+        json!({"camera": {"position": [14, 6, 10], "look_at": [0, 2, 0]}, "width": 256, "height": 160, "show_pins": true}),
     );
     assert!(img, "{r}");
+    c.ok("pin_delete", json!({"id": 1}));
+    assert!(!d.path().join("g/worlds/w/pins/1.png").exists());
 }
 
 #[test]
