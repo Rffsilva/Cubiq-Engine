@@ -66,6 +66,11 @@ pub struct BotInput {
     /// Say this in chat once, at the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// Pick this answer (1 = the first shown) in the conversation the bot
+    /// is in, once, at the start of the step. play_state shows the
+    /// conversation and its answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choose: Option<u32>,
 }
 
 /// Stop a step early when this happens.
@@ -108,7 +113,11 @@ pub enum Expect {
         /// "broke_off" (a loose piece fell off as debris), "fell_out" (an
         /// entity fell out of the world), "impact" (a falling piece hit
         /// something hard), "arrived" (a walking character got where a
-        /// script sent it) or "stuck" (it could not get further).
+        /// script sent it), "stuck" (it could not get further) or
+        /// "ui_click" (a player clicked a screen button; `trigger` is the
+        /// button's id), "dialogue_choice" (a player picked an answer in a
+        /// conversation) or "dialogue_end" (their conversation ended); for
+        /// both, `trigger` is the dialogue's name.
         event: String,
         /// Trigger name, for trigger events.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,6 +225,19 @@ pub struct BotState {
     pub corrections: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hud: Option<String>,
+    /// The conversation the bot is in: who speaks, the text, and the
+    /// answers it can pick with `choose` (1 = the first).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<voxel_net::proto::DialogueView>,
+    /// The items the bot holds (name: count).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub items: BTreeMap<String, u32>,
+    /// The game screen the bot is shown (game.ui), if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// The values its screen shows (game.ui_set): score, health, message...
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub screen_values: BTreeMap<String, serde_json::Value>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -785,6 +807,24 @@ impl PlaySession {
             {
                 return Err(ApiError::invalid(format!("{f}.chat"), "1 to 200 characters"));
             }
+            if let Some(n) = inp.choose {
+                let shown = self.bots[b].client.dialogue.as_ref().map(|d| d.choices.len());
+                match shown {
+                    None => {
+                        return Err(
+                            ApiError::invalid(format!("{f}.choose"), format!("bot '{}' is not in a conversation", inp.bot))
+                                .with_hint("play_state shows each bot's dialogue; a script starts one with game.talk"),
+                        );
+                    }
+                    Some(c) if n == 0 || n as usize > c => {
+                        return Err(ApiError::invalid(
+                            format!("{f}.choose"),
+                            format!("the conversation offers answers 1 to {c}"),
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
             plan[b] = Some(inp.clone());
         }
         for b in self.bots.iter_mut() {
@@ -798,6 +838,9 @@ impl PlaySession {
                 }
                 if let Some(c) = &p.chat {
                     b.client.chat(c);
+                }
+                if let Some(n) = p.choose {
+                    b.client.dialogue_choose(n.saturating_sub(1));
                 }
             }
         }
@@ -912,7 +955,11 @@ impl PlaySession {
                     SimEvent::BrokeOff { entity, .. } | SimEvent::FellOut { entity } | SimEvent::Impact { entity, .. } => {
                         format!("#{}", entity.0)
                     }
-                    SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => self.entity_name(entity.0),
+                    SimEvent::Arrived { entity }
+                    | SimEvent::Stuck { entity }
+                    | SimEvent::UiClick { entity, .. }
+                    | SimEvent::DialogueChoice { entity, .. }
+                    | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
                 };
                 EventLine {
                     tick: *tick,
@@ -950,6 +997,10 @@ impl PlaySession {
                     predicted: b.client.predicted.pos,
                     corrections: b.client.stats.corrections,
                     hud: b.client.hud.clone(),
+                    dialogue: b.client.dialogue.clone(),
+                    items: b.client.items.clone(),
+                    screen: b.client.ui.screen.clone(),
+                    screen_values: b.client.ui.values.clone(),
                     arrived: b.arrived,
                     watching: b.client.cutscene.as_ref().map(|c| Watching {
                         name: c.name.clone(),
@@ -1036,6 +1087,9 @@ impl PlaySession {
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
             SimEvent::Stuck { entity } => ("stuck", None, *entity),
+            SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
+            SimEvent::DialogueChoice { dialogue, entity, .. } => ("dialogue_choice", Some(dialogue.as_str()), *entity),
+            SimEvent::DialogueEnd { dialogue, entity } => ("dialogue_end", Some(dialogue.as_str()), *entity),
         };
         kind == event && trigger.is_none_or(|t| tname == Some(t)) && bot.is_none_or(|b| ent.0 == b)
     }
@@ -1054,7 +1108,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 9] = [
+        const EVENTS: [&str; 12] = [
             "trigger_enter",
             "trigger_leave",
             "player_joined",
@@ -1064,6 +1118,9 @@ impl PlaySession {
             "impact",
             "arrived",
             "stuck",
+            "ui_click",
+            "dialogue_choice",
+            "dialogue_end",
         ];
         let states = self.bot_states();
         let bot = |name: &str| -> ApiResult<BotState> {

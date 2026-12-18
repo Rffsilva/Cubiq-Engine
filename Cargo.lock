@@ -4173,6 +4173,7 @@ dependencies = [
  "voxel-mesh",
  "voxel-project",
  "voxel-sim",
+ "voxel-ui",
 ]
 
 [[package]]
@@ -4210,6 +4211,7 @@ dependencies = [
  "voxel-sim",
  "voxel-stream",
  "voxel-trace-cpu",
+ "voxel-ui",
  "wgpu",
  "winit",
 ]
@@ -4305,6 +4307,7 @@ dependencies = [
  "voxel-project",
  "voxel-script",
  "voxel-sim",
+ "voxel-ui",
  "weezl",
 ]
 
@@ -4332,6 +4335,7 @@ dependencies = [
  "voxel-api",
  "voxel-project",
  "voxel-sim",
+ "voxel-ui",
 ]
 
 [[package]]
@@ -4375,6 +4379,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-net",
  "voxel-sim",
+ "voxel-ui",
 ]
 
 [[package]]
@@ -4407,6 +4412,16 @@ dependencies = [
  "voxel-core",
  "voxel-gen",
  "voxel-stream",
+]
+
+[[package]]
+name = "voxel-ui"
+version = "0.0.1"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

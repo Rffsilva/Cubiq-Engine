@@ -4,7 +4,7 @@
 //! tests and AI play-tests do it as fast as they like.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crossbeam_channel::Receiver;
@@ -15,9 +15,10 @@ use voxel_api::session::replica::check_author_name;
 use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
-use crate::files;
-use crate::proto::{Action, ClientMsg, CutsceneCue, EffectCue, EntityView, ServerMsg, SoundCue, State};
+use crate::players::{self, PlayerData};
+use crate::proto::{Action, ClientMsg, CutsceneCue, DialogueView, EffectCue, EntityView, ServerMsg, SoundCue, State, UiState};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
+use crate::{files, players::SAVE_EVERY};
 
 pub type ClientId = u64;
 
@@ -50,7 +51,131 @@ pub struct ClientSlot {
     effects: Vec<EffectCue>,
     /// The cutscene this player is watching.
     pub cutscene: Option<CutsceneCue>,
+    /// The game screen this player is shown.
+    pub ui: UiState,
+    /// The screen or its values changed since the last state.
+    ui_dirty: bool,
+    /// What the game remembers about this player between sessions.
+    /// Change it through [`CoreAccess`] so it is saved and sent.
+    pub data: PlayerData,
+    /// `data` changed since it was last written to its file.
+    unsaved: bool,
+    /// The items changed since the last state.
+    items_dirty: bool,
+    /// The conversation this player is in.
+    pub talk: Option<Talk>,
+    /// The conversation changed since the last state.
+    talk_dirty: bool,
 }
+
+/// A conversation a player is in: what they see, and which of the node's
+/// choices each shown answer is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Talk {
+    pub view: DialogueView,
+    /// For each answer shown, its place in the node's choice list. Empty:
+    /// the single answer is "Continue", which ends the conversation.
+    shown: Vec<usize>,
+}
+
+/// The answer shown when a node offers none.
+pub const CONTINUE: &str = "Continue";
+
+/// What picking an answer did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picked {
+    /// The node the answer belongs to.
+    pub node: String,
+    /// The choice as written in the dialogue, counted from 1; 0: the
+    /// "Continue" of a node without choices.
+    pub choice: u32,
+    /// Where the conversation is now; None: it ended.
+    pub next: Option<Talk>,
+    /// The player's data changed.
+    pub changed: bool,
+    /// Things that went wrong (the conversation ends when it cannot go on).
+    pub problems: Vec<String>,
+}
+
+impl Talk {
+    /// What a player sees at `node` of a dialogue: text filled in from
+    /// their data, and only the choices their data allows.
+    pub fn at(d: &voxel_api::session::dialogue::Dialogue, name: &str, node: &str, player: &str, data: &PlayerData) -> Option<Talk> {
+        let n = d.node(node)?;
+        let look = |k: &str| if k == "name" { Some(player.to_string()) } else { data.text_of(k) };
+        let fill = |t: &str| voxel_api::session::dialogue::fill(t, look);
+        let shown: Vec<usize> = n
+            .choices
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.r#if.as_deref().is_none_or(|k| data.allows(k)))
+            .map(|(i, _)| i)
+            .collect();
+        let choices = if shown.is_empty() {
+            vec![CONTINUE.to_string()]
+        } else {
+            shown.iter().map(|i| fill(&n.choices[*i].text)).collect()
+        };
+        Some(Talk {
+            view: DialogueView {
+                name: name.into(),
+                node: n.id.clone(),
+                speaker: fill(&n.speaker),
+                text: fill(&n.text),
+                choices,
+            },
+            shown,
+        })
+    }
+
+    /// Pick the answer `index` of those shown (from 0): save what the
+    /// choice sets into `data` and move on. None: there is no such answer.
+    /// `d` is None when the dialogue can no longer be read.
+    pub fn pick(
+        &self,
+        d: Option<&voxel_api::session::dialogue::Dialogue>,
+        index: usize,
+        player: &str,
+        data: &mut PlayerData,
+    ) -> Option<Picked> {
+        if index >= self.view.choices.len() {
+            return None;
+        }
+        let (name, at) = (&self.view.name, &self.view.node);
+        // The choice as written in the file (None: the lone "Continue").
+        let picked = self.shown.get(index).copied();
+        let choice = picked.and_then(|i| d?.node(at)?.choices.get(i));
+        let mut out = Picked {
+            node: at.clone(),
+            choice: picked.map_or(0, |i| i as u32 + 1),
+            next: None,
+            changed: false,
+            problems: Vec::new(),
+        };
+        if let Some(c) = choice {
+            for (k, v) in &c.set {
+                match data.set(k, Some(v.clone())) {
+                    Ok(changed) => out.changed |= changed,
+                    Err(e) => out.problems.push(format!("dialogue '{name}', node '{at}': could not set {k}: {e}")),
+                }
+            }
+            if c.goto != voxel_api::session::dialogue::END {
+                out.next = d.and_then(|d| Talk::at(d, name, &c.goto, player, data));
+                if out.next.is_none() {
+                    out.problems
+                        .push(format!("dialogue '{name}': node '{}' is missing, the conversation ended", c.goto));
+                }
+            }
+        } else if picked.is_some() {
+            out.problems
+                .push(format!("dialogue '{name}' changed while it was open, the conversation ended"));
+        }
+        Some(out)
+    }
+}
+
+/// Most characters of a screen value.
+pub const MAX_UI_TEXT: usize = 300;
 
 /// Most sounds sent in one state (the rest are dropped).
 pub const MAX_SOUNDS_PER_STATE: usize = 24;
@@ -125,6 +250,8 @@ pub struct CoreAccess<'a> {
     pub log: &'a mut Vec<LogLine>,
     /// The world as characters collide with it (for paths and sight).
     pub world: &'a mut SimWorld,
+    /// Events for the next tick's rules (conversations ending).
+    pub events: &'a mut Vec<SimEvent>,
 }
 
 impl CoreAccess<'_> {
@@ -170,6 +297,126 @@ impl CoreAccess<'_> {
         Ok(cue.seconds)
     }
 
+    /// Show a game screen to the player who owns `entity`, or everyone
+    /// (None hides it). Values stay.
+    pub fn ui_show(&mut self, entity: Option<EntityId>, screen: Option<&str>) -> Result<(), String> {
+        if let Some(n) = screen {
+            self.session.ui_get(n).map_err(|e| e.message)?;
+        }
+        for s in self.clients.values_mut() {
+            if entity.is_none_or(|e| s.entity == e) {
+                s.ui.screen = screen.map(str::to_string);
+                s.ui_dirty = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Set a value screens show (None removes it) for one player or all.
+    pub fn ui_set(&mut self, entity: Option<EntityId>, key: &str, value: Option<serde_json::Value>) -> Result<(), String> {
+        if key.is_empty() || key.len() > 64 {
+            return Err("value names are 1 to 64 characters".into());
+        }
+        if let Some(serde_json::Value::String(s)) = &value
+            && s.chars().count() > MAX_UI_TEXT
+        {
+            return Err(format!("text values are at most {MAX_UI_TEXT} characters"));
+        }
+        for s in self.clients.values_mut() {
+            if entity.is_none_or(|e| s.entity == e) {
+                match &value {
+                    None => {
+                        s.ui.values.remove(key);
+                    }
+                    Some(v) => {
+                        if !s.ui.values.contains_key(key) && s.ui.values.len() >= voxel_ui::MAX_VALUES {
+                            return Err(format!("at most {} values per player", voxel_ui::MAX_VALUES));
+                        }
+                        if s.ui.values.get(key) == Some(v) {
+                            continue;
+                        }
+                        s.ui.values.insert(key.to_string(), v.clone());
+                    }
+                }
+                s.ui_dirty = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn slot_of(&mut self, entity: EntityId) -> Result<&mut ClientSlot, String> {
+        self.clients
+            .values_mut()
+            .find(|c| c.entity == entity)
+            .ok_or_else(|| format!("{} is not a player in the game", entity.0))
+    }
+
+    /// The saved data of the player who owns `entity`.
+    pub fn player_data(&self, entity: EntityId) -> Option<&PlayerData> {
+        self.clients.values().find(|c| c.entity == entity).map(|c| &c.data)
+    }
+
+    /// Set a saved value of a player (None removes it).
+    pub fn data_set(&mut self, entity: EntityId, key: &str, value: Option<serde_json::Value>) -> Result<(), String> {
+        let s = self.slot_of(entity)?;
+        if s.data.set(key, value)? {
+            s.unsaved = true;
+        }
+        Ok(())
+    }
+
+    /// Give a player `count` of an item; returns how many they have now.
+    pub fn give(&mut self, entity: EntityId, item: &str, count: u32) -> Result<u32, String> {
+        let s = self.slot_of(entity)?;
+        let before = s.data.count(item);
+        let now = s.data.give(item, count)?;
+        if now != before {
+            s.unsaved = true;
+            s.items_dirty = true;
+        }
+        Ok(now)
+    }
+
+    /// Take `count` of an item from a player; false (and nothing taken)
+    /// when they have fewer.
+    pub fn take(&mut self, entity: EntityId, item: &str, count: u32) -> Result<bool, String> {
+        let s = self.slot_of(entity)?;
+        let ok = s.data.take(item, count);
+        if ok && count > 0 {
+            s.unsaved = true;
+            s.items_dirty = true;
+        }
+        Ok(ok)
+    }
+
+    /// Start a conversation for the player who owns `entity`, at its
+    /// start or at the node `start`. It replaces one they are in.
+    pub fn talk(&mut self, entity: EntityId, name: &str, start: Option<&str>) -> Result<(), String> {
+        let d = self.session.dialogue_get(name).map_err(|e| e.message)?;
+        if let Some((f, m)) = d.problems().into_iter().next() {
+            return Err(format!("dialogue '{name}' has a problem at {f}: {m}"));
+        }
+        let node = start.unwrap_or(d.start_id()).to_string();
+        let s = self.slot_of(entity)?;
+        let t = Talk::at(&d, name, &node, &s.name, &s.data).ok_or_else(|| format!("dialogue '{name}' has no node '{node}'"))?;
+        s.talk = Some(t);
+        s.talk_dirty = true;
+        Ok(())
+    }
+
+    /// End the conversation of the player who owns `entity`. Returns
+    /// whether they were in one.
+    pub fn end_talk(&mut self, entity: EntityId) -> bool {
+        let Ok(s) = self.slot_of(entity) else { return false };
+        let Some(t) = s.talk.take() else { return false };
+        s.talk_dirty = true;
+        self.events.push(SimEvent::DialogueEnd {
+            entity,
+            dialogue: t.view.name,
+        });
+        true
+    }
+
     /// Stop the cutscene of the player who owns `entity`, or everyone's.
     pub fn stop_cutscene(&mut self, entity: Option<EntityId>) {
         for s in self.clients.values_mut() {
@@ -200,6 +447,8 @@ pub struct ServerCore {
     /// Milliseconds the last tick took.
     pub tick_ms: f64,
     world: SimWorld,
+    /// The game folder (player files are kept under it).
+    dir: PathBuf,
     events: Receiver<Event>,
     /// Events from after the rules ran, for the next tick's rules.
     pending_events: Vec<SimEvent>,
@@ -236,6 +485,7 @@ impl ServerCore {
             log: Vec::new(),
             tick_ms: 0.0,
             world,
+            dir: dir.to_path_buf(),
             events,
             pending_events: Vec::new(),
             out: Vec::new(),
@@ -300,6 +550,11 @@ impl ServerCore {
         if self.clients.values().any(|c| c.name == name) || ["server", "agent", "(compacted)"].contains(&name) {
             return refuse(format!("the name '{name}' is taken"));
         }
+        let (data, problem) = players::load(&self.dir, name);
+        if let Some(p) = problem {
+            log::error!("{p}");
+            self.log.push(LogLine::Error(p));
+        }
         let (player, entity, events) = self.sim.join(name, &mut self.world);
         self.clients.insert(
             id,
@@ -314,6 +569,13 @@ impl ServerCore {
                 sounds: Vec::new(),
                 effects: Vec::new(),
                 cutscene: None,
+                ui: UiState::default(),
+                ui_dirty: false,
+                data,
+                unsaved: false,
+                items_dirty: true,
+                talk: None,
+                talk_dirty: false,
             },
         );
         self.out.push(msg(
@@ -338,6 +600,11 @@ impl ServerCore {
         let Some(c) = self.clients.remove(&id) else {
             return;
         };
+        if c.unsaved
+            && let Err(e) = players::save(&self.dir, &c.name, &c.data)
+        {
+            self.log.push(LogLine::Error(format!("saving {}: {e}", c.name)));
+        }
         let events = self.sim.leave(c.player);
         self.info(format!("{} left", c.name));
         self.broadcast("server", &format!("{} left", c.name));
@@ -377,9 +644,66 @@ impl ServerCore {
                     server_tick_ms: self.tick_ms,
                 },
             )),
+            ClientMsg::UiClick { element } => {
+                let Some(screen) = self.clients.get(&id).and_then(|c| c.ui.screen.clone()) else {
+                    return;
+                };
+                let ok = self
+                    .session
+                    .ui_get(&screen)
+                    .is_ok_and(|l| l.elements.iter().any(|e| e.id == element && e.kind == voxel_ui::Kind::Button));
+                if ok && self.pending_events.len() < 256 {
+                    self.pending_events.push(SimEvent::UiClick { entity, screen, element });
+                }
+            }
+            ClientMsg::DialogueChoose { node, index } => self.dialogue_choose(id, &node, index as usize),
             ClientMsg::Resync => {
                 if let Err(e) = self.send_snapshot(id) {
                     self.log.push(LogLine::Error(format!("snapshot for {name}: {e}")));
+                }
+            }
+        }
+    }
+
+    /// A player picked the answer `index` (of those shown) at `node`.
+    fn dialogue_choose(&mut self, id: ClientId, node: &str, index: usize) {
+        let Some(slot) = self.clients.get_mut(&id) else { return };
+        let Some(talk) = &slot.talk else { return };
+        if !node.is_empty() && node != talk.view.node {
+            return;
+        }
+        let name = talk.view.name.clone();
+        let dialogue = self.session.dialogue_get(&name).ok();
+        let Some(p) = talk.pick(dialogue.as_ref(), index, &slot.name, &mut slot.data) else {
+            return;
+        };
+        let entity = slot.entity;
+        let ended = p.next.is_none();
+        slot.unsaved |= p.changed;
+        slot.talk = p.next;
+        slot.talk_dirty = true;
+        self.log.extend(p.problems.into_iter().map(LogLine::Error));
+        if self.pending_events.len() < 256 {
+            self.pending_events.push(SimEvent::DialogueChoice {
+                entity,
+                dialogue: name.clone(),
+                node: p.node,
+                choice: p.choice,
+            });
+            if ended {
+                self.pending_events.push(SimEvent::DialogueEnd { entity, dialogue: name });
+            }
+        }
+    }
+
+    /// Write the data of every player whose data changed since it was
+    /// last written.
+    pub fn save_players(&mut self) {
+        for c in self.clients.values_mut() {
+            if c.unsaved {
+                match players::save(&self.dir, &c.name, &c.data) {
+                    Ok(()) => c.unsaved = false,
+                    Err(e) => self.log.push(LogLine::Error(format!("saving {}: {e}", c.name))),
                 }
             }
         }
@@ -490,6 +814,7 @@ impl ServerCore {
                 out: &mut self.out,
                 log: &mut self.log,
                 world: &mut self.world,
+                events: &mut self.pending_events,
             };
             r.on_tick(&mut acc, events);
             self.rules = Some(r);
@@ -552,6 +877,9 @@ impl ServerCore {
             for (lo, hi) in &boxes {
                 self.world.forget(*lo, *hi);
             }
+        }
+        if self.sim.tick.is_multiple_of(SAVE_EVERY) {
+            self.save_players();
         }
         let level = if entities_changed {
             self.session.entities_bytes().ok()
@@ -754,8 +1082,25 @@ impl ServerCore {
             effects,
             hud: slot.hud.clone(),
             cutscene: slot.cutscene.clone(),
+            ui: slot.ui_dirty.then(|| slot.ui.clone()),
+            dialogue: slot
+                .talk_dirty
+                .then(|| slot.talk.as_ref().map(|t| t.view.clone()).unwrap_or_default()),
+            items: slot.items_dirty.then(|| slot.data.items.clone()),
         };
+        if let Some(s) = self.clients.get_mut(&id) {
+            s.ui_dirty = false;
+            s.talk_dirty = false;
+            s.items_dirty = false;
+        }
         self.out.push(msg(id, ServerMsg::State(state)));
         Ok(())
+    }
+}
+
+impl Drop for ServerCore {
+    /// A server that stops keeps what its players earned.
+    fn drop(&mut self) {
+        self.save_players();
     }
 }

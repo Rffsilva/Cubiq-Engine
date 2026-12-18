@@ -80,6 +80,12 @@ pub struct ClientCore {
     pub hud: Option<String>,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
+    /// The game screen this player is shown, with its values.
+    pub ui: crate::proto::UiState,
+    /// The conversation the server has this player in.
+    pub dialogue: Option<crate::proto::DialogueView>,
+    /// The items this player holds (name: count).
+    pub items: std::collections::BTreeMap<String, u32>,
     /// Sounds the server asked for, oldest first (the game takes them).
     pub sounds: Vec<crate::proto::SoundCue>,
     /// Effects the server asked for, oldest first (the game takes them).
@@ -134,6 +140,9 @@ impl ClientCore {
             effects: Vec::new(),
             hud: None,
             cutscene: None,
+            ui: Default::default(),
+            dialogue: None,
+            items: Default::default(),
             messages: Vec::new(),
             stats: ClientStats::default(),
             out: Vec::new(),
@@ -156,6 +165,21 @@ impl ClientCore {
 
     pub fn act(&mut self, a: Action) {
         self.out.push(ClientMsg::Action(a));
+    }
+
+    /// Click a button of the game screen.
+    pub fn ui_click(&mut self, element: &str) {
+        self.out.push(ClientMsg::UiClick { element: element.into() });
+    }
+
+    /// Pick an answer (counted from 0) in the conversation being shown.
+    pub fn dialogue_choose(&mut self, index: u32) {
+        if let Some(d) = &self.dialogue {
+            self.out.push(ClientMsg::DialogueChoose {
+                node: d.node.clone(),
+                index,
+            });
+        }
     }
 
     pub fn chat(&mut self, text: &str) {
@@ -267,6 +291,15 @@ impl ClientCore {
         s.entities = all;
         self.hud = s.hud.clone();
         self.cutscene = s.cutscene.clone();
+        if let Some(u) = &s.ui {
+            self.ui = u.clone();
+        }
+        if let Some(d) = &s.dialogue {
+            self.dialogue = (!d.name.is_empty()).then(|| d.clone());
+        }
+        if let Some(i) = &s.items {
+            self.items = i.clone();
+        }
         if self.sounds.len() < 256 {
             self.sounds.extend(s.sounds.iter().cloned());
         }

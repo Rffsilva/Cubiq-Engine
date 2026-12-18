@@ -1006,3 +1006,92 @@ async fn script_problems_are_precise_enough_to_fix_in_one_try() {
     );
     c.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn feedback_pins_over_mcp() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    ok(&c, "project_create", json!({"path": "g"})).await;
+    ok(
+        &c,
+        "world_create",
+        json!({"name": "a", "generator": "flat", "params": {"height": 0, "top": "grass"}}),
+    )
+    .await;
+    let l = ok(&c, "pin_list", json!({})).await;
+    assert_eq!((l["open"].as_u64(), l["pins"].as_array().map(Vec::len)), (Some(0), Some(0)), "{l}");
+    assert!(l["notes"][0].as_str().unwrap().contains("Pin tool"), "{l}");
+
+    ok(&c, "entity_place", json!({"kind": "coin", "name": "first", "pos": [2, 0, 1]})).await;
+    let p = ok(
+        &c,
+        "pin_add",
+        json!({"pos": [1, 0, 1], "text": "Should the coin sit higher?", "camera": {"position": [5, 3, 1], "look_at": [1, 0, 1]}, "entity": 1}),
+    )
+    .await;
+    assert_eq!(
+        (p["id"].as_u64(), p["author"].as_str(), p["status"].as_str()),
+        (Some(1), Some("claude"), Some("open")),
+        "{p}"
+    );
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [{"op": "fill", "shape": {"kind": "box", "min": [8, 0, 8], "max": [9, 1, 9]}, "material": "rock"}]}),
+    )
+    .await;
+
+    let l = ok(&c, "pin_list", json!({})).await;
+    let e = &l["pins"][0];
+    assert_eq!(e["text"], "Should the coin sit higher?");
+    assert_eq!(e["on_material"], "grass", "{l}");
+    let near: Vec<&str> = e["materials_nearby"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(near[0].starts_with("dirt") && near.iter().any(|m| m.starts_with("grass")), "{l}");
+    assert_eq!(
+        (
+            e["entities_nearby"][0]["id"].as_u64(),
+            e["entities_nearby"][0]["attached"].as_bool()
+        ),
+        (Some(1), Some(true)),
+        "{l}"
+    );
+    assert_eq!(e["edits_since"], 1, "{l}");
+    assert_eq!(e["camera"]["position"], json!([5.0, 3.0, 1.0]));
+
+    // Without a GPU the picture is refused with a readable error.
+    let v = call(&c, "pin_view", json!({"id": 1})).await;
+    assert_eq!(v.is_error, Some(true));
+    assert_eq!(v.structured_content.unwrap()["code"], "gpu_unavailable");
+    let v = call(&c, "pin_view", json!({"id": 9})).await;
+    assert_eq!(v.structured_content.unwrap()["code"], "not_found");
+
+    // A question back keeps it open; resolving closes it.
+    let q = ok(
+        &c,
+        "pin_resolve",
+        json!({"id": 1, "reply": "Half a metre or a full one?", "done": false}),
+    )
+    .await;
+    assert_eq!(
+        (q["status"].as_str(), q["reply_author"].as_str()),
+        (Some("open"), Some("claude")),
+        "{q}"
+    );
+    let r = ok(&c, "pin_resolve", json!({"id": 1, "reply": "Raised the coin by half a metre."})).await;
+    assert_eq!(
+        (r["status"].as_str(), r["reply"].as_str()),
+        (Some("done"), Some("Raised the coin by half a metre.")),
+        "{r}"
+    );
+    let e = call(&c, "pin_resolve", json!({"id": 1, "reply": "  "})).await;
+    assert_eq!(e.structured_content.unwrap()["field"], "reply");
+    let l = ok(&c, "pin_list", json!({})).await;
+    assert_eq!(
+        (l["open"].as_u64(), l["done"].as_u64(), l["pins"].as_array().map(Vec::len)),
+        (Some(0), Some(1), Some(0)),
+        "{l}"
+    );
+    let l = ok(&c, "pin_list", json!({"include_done": true})).await;
+    assert_eq!(l["pins"][0]["reply"], "Raised the coin by half a metre.");
+    c.cancel().await.unwrap();
+}

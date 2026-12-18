@@ -124,6 +124,7 @@ fn check_project(s: &Session, name: Option<&str>, source: Option<String>) -> vox
         for e in entities {
             if let Some(sn) = e.script.filter(|n| !n.is_empty())
                 && !scripts.iter().any(|x| x.name == sn)
+                && !(sn.starts_with(voxel_script::kit::PREFIX) && voxel_script::kit::source(&sn).is_some())
             {
                 let sugg = voxel_script::suggest(&sn, scripts.iter().map(|x| x.name.as_str()));
                 let mut p = Problem::new(

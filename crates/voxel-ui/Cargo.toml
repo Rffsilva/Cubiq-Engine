@@ -1,0 +1,12 @@
+[package]
+name = "voxel-ui"
+description = "Game screens (HUD, menus): anchored text, bars, panels and buttons, filled in with values scripts set per player; laid out the same in the editor, in games and in agent previews"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+toml.workspace = true

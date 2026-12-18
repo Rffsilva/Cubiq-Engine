@@ -184,18 +184,23 @@ pub fn text_width(text: &str, scale: i32) -> i32 {
 }
 
 /// Draw text with a dark backing box so it reads on any picture.
-pub fn label(img: &mut Image, x: i32, y: i32, text: &str, scale: i32, rgb: [u8; 3]) {
+pub fn label(img: &mut Image, x: i32, y: i32, s: &str, scale: i32, rgb: [u8; 3]) {
     let pad = scale * 2;
     fill_rect(
         img,
         x - pad,
         y - pad,
-        text_width(text, scale) + pad * 2 - scale,
+        text_width(s, scale) + pad * 2 - scale,
         7 * scale + pad * 2,
         [0, 0, 0],
         0.6,
     );
-    for (i, c) in text.chars().enumerate() {
+    text(img, x, y, s, scale, rgb);
+}
+
+/// Draw text without a backing box.
+pub fn text(img: &mut Image, x: i32, y: i32, s: &str, scale: i32, rgb: [u8; 3]) {
+    for (i, c) in s.chars().enumerate() {
         let g = glyph(c);
         for (row, bits) in g.iter().enumerate() {
             for col in 0..5 {

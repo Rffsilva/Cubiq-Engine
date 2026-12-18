@@ -28,6 +28,19 @@ pub enum ClientMsg {
     },
     /// The client's world copy went wrong: send a fresh snapshot.
     Resync,
+    /// The player clicked a button of the screen they are shown.
+    UiClick {
+        element: String,
+    },
+    /// The player picked an answer in the conversation they are shown.
+    DialogueChoose {
+        /// The node the answer belongs to (a late click on an earlier
+        /// node is ignored).
+        #[serde(default)]
+        node: String,
+        /// Which of the choices shown, counted from 0.
+        index: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -40,6 +53,9 @@ pub enum Action {
 }
 
 /// Server to client.
+// `State` is the largest variant and by far the most frequent message, so
+// it stays inline instead of costing an allocation each time.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "msg", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -145,6 +161,45 @@ pub struct State {
     /// The cutscene this player is watching (sent while it plays).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutscene: Option<CutsceneCue>,
+    /// The game screen and its values, sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiState>,
+    /// The conversation this player is in, sent when it changes. An empty
+    /// `name` means it closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<DialogueView>,
+    /// The items this player holds (name: count), sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<std::collections::BTreeMap<String, u32>>,
+}
+
+/// What a player in a conversation sees: who speaks, what they say, and
+/// the answers on offer. Text arrives filled in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DialogueView {
+    /// assets/dialogue/<name>.toml; empty: the conversation closed.
+    pub name: String,
+    /// The node being shown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub speaker: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// The answers the player may pick, in order (keys 1 to 9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+}
+
+/// The game screen a player is shown (crate voxel-ui) and the values it
+/// fills in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UiState {
+    /// assets/ui/<name>.toml; None: no screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// A sound for clients to play.

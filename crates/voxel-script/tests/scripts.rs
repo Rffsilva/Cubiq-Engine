@@ -28,6 +28,10 @@ fn project(root: &Path) -> (String, Vec<(String, Vec<u8>)>) {
     intro.keys[1].t = 1.0;
     intro.captions.clear();
     s.cutscene_save("intro", &intro).unwrap();
+    let mut hud = voxel_ui::example();
+    let b = hud.add(voxel_ui::Kind::Button);
+    hud.elements[b].id = "ok".into();
+    s.ui_save("hud", &hud).unwrap();
     s.snapshot_files().unwrap()
 }
 
@@ -478,4 +482,56 @@ fn good_scripts_and_the_reference_examples_have_no_problems() {
         n += 1;
     }
     assert!(n >= 3);
+}
+
+#[test]
+fn screens_show_values_and_buttons_reach_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = r#"
+game.on("join", function(p)
+    game.ui(p, "hud")
+    game.ui_set(p, "score", 10)
+    game.ui_set(nil, "message", "Go!")
+    local ok, err = pcall(game.ui, p, "nope")
+    game.log("bad", tostring(err))
+end)
+game.on("ui_click", function(p, button, screen)
+    game.log("clicked", button, screen)
+    game.ui_set(p, "message", nil)
+end)
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    let mut uis = Vec::new();
+    let take = |core: &mut voxel_net::core::ServerCore, uis: &mut Vec<Option<voxel_net::proto::UiState>>| {
+        for o in core.take_outgoing() {
+            if let voxel_net::proto::ServerMsg::State(st) = o.msg {
+                uis.push(st.ui);
+            }
+        }
+    };
+    for _ in 0..4 {
+        core.tick();
+        take(&mut core, &mut uis);
+    }
+    let first = uis.iter().flatten().next().cloned().expect("a screen was sent");
+    assert_eq!(first.screen.as_deref(), Some("hud"));
+    assert_eq!(first.values["score"], serde_json::json!(10));
+    assert_eq!(first.values["message"], serde_json::json!("Go!"));
+    assert_eq!(uis.iter().flatten().count(), 1, "sent once, only when it changes");
+    core.handle(1, voxel_net::proto::ClientMsg::UiClick { element: "nope".into() });
+    core.handle(1, voxel_net::proto::ClientMsg::UiClick { element: "ok".into() });
+    for _ in 0..3 {
+        core.tick();
+        take(&mut core, &mut uis);
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l.contains("no screen 'nope'")), "{info:?}");
+    assert_eq!(
+        info.iter().filter(|l| l.starts_with("[s] clicked")).collect::<Vec<_>>(),
+        ["[s] clicked ok hud"]
+    );
+    let last = uis.iter().flatten().last().unwrap();
+    assert!(!last.values.contains_key("message"));
 }

@@ -353,6 +353,7 @@ impl VoxelServer {
                 + Self::sound_router()
                 + Self::look_router()
                 + Self::graph_router()
+                + Self::spline_router()
                 + Self::fx_router()
                 + Self::nav_router()
                 + Self::cutscene_router()
@@ -363,7 +364,11 @@ impl VoxelServer {
                 + Self::record_router()
                 + Self::gamecheck_router()
                 + Self::world_router()
-                + Self::onboard_router(),
+                + Self::onboard_router()
+                + Self::screen_router()
+                + Self::dialogue_router()
+                + Self::pin_router()
+                + Self::kit_router(),
         }
     }
 
@@ -597,7 +602,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Change the open world with a batch of ops, saved at once and undone as one step. Ops: fill, carve, paint (recolour solid only), replace (one material with another), stamp (place a prefab), sculpt (terrain stroke), texture (paint a pattern of several materials: patches, random, layers, height, slope), scatter (place many prefabs over the ground of an area: trees, rocks), graph (run a procedural graph saved with graph_save over an area). The schema lists every field. Shapes: box {min,max}, sphere {center,radius}, cylinder {base,height,radius} (upright), capsule {a,b,radius}. Materials by name (\"rock\") or id. Example: {\"label\":\"hut\",\"ops\":[{\"op\":\"fill\",\"shape\":{\"kind\":\"box\",\"min\":[0,0,0],\"max\":[4,3,4]},\"material\":\"bark\"},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[0.25,0,0.25],\"max\":[3.75,2.75,3.75]}},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[1.5,0,-0.1],\"max\":[2.5,2.1,0.5]}}]}",
+        description = "Change the open world with a batch of ops, saved at once and undone as one step. Ops: fill, carve, paint (recolour solid only), replace (one material with another), stamp (place a prefab), sculpt (terrain stroke), texture (paint a pattern of several materials: patches, random, layers, height, slope), scatter (place many prefabs over the ground of an area: trees, rocks), graph (run a procedural graph saved with graph_save over an area), spline (lay a road, path, wall, fence, trench or river along a smooth curve through points, following the ground: {\"op\":\"spline\",\"kind\":\"road\",\"points\":[[0,0,0],[20,0,5],[40,0,30]],\"width\":6}; optional height for walls and fences, depth for trenches and rivers, material, edge_material, closed for a loop, post_spacing, follow_ground false to use the points' own heights for bridges and ramps; up to 256 m long; check it first with spline_preview). The schema lists every field. Shapes: box {min,max}, sphere {center,radius}, cylinder {base,height,radius} (upright), capsule {a,b,radius}. Materials by name (\"rock\") or id. Example: {\"label\":\"hut\",\"ops\":[{\"op\":\"fill\",\"shape\":{\"kind\":\"box\",\"min\":[0,0,0],\"max\":[4,3,4]},\"material\":\"bark\"},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[0.25,0,0.25],\"max\":[3.75,2.75,3.75]}},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[1.5,0,-0.1],\"max\":[2.5,2.1,0.5]}}]}",
         annotations(destructive_hint = true, idempotent_hint = false)
     )]
     async fn edit(&self, ct: CancellationToken, Parameters(a): Parameters<EditArgs>) -> Result<Json<EditResult>, ToolError> {

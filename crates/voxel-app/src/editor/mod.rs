@@ -9,6 +9,7 @@
 
 mod animation;
 mod cutscenes;
+mod dialogue;
 mod effects;
 mod entities;
 mod figures;
@@ -17,11 +18,14 @@ mod library;
 mod live;
 mod look;
 mod paths;
+mod pins;
 pub mod play;
 mod profiler;
-pub mod scripts;
+pub mod screens;
+mod scripts;
 mod share;
 mod sound;
+mod splines;
 mod tools;
 mod ui;
 pub mod view;
@@ -283,6 +287,8 @@ pub enum Action {
     NavPick(paths::NavPoint),
     /// Find the path between the Paths tab's start and goal.
     NavFind,
+    /// Add a Splines tab point where the camera looks.
+    SplinePick,
     CutscenesRefresh,
     CutsceneOpen(String),
     /// A new cutscene from the camera.
@@ -291,6 +297,21 @@ pub enum Action {
     CutsceneAddKey,
     CutsceneSave(String, voxel_cutscene::Cutscene),
     CutsceneDelete(String),
+    DialoguesRefresh,
+    DialogueOpen(String),
+    DialogueSave(String, voxel_api::session::dialogue::Dialogue),
+    DialogueDelete(String),
+    /// Forget the saved player data of games played from the editor.
+    PlayForgetPlayers,
+    ScreensRefresh,
+    ScreenOpen(String),
+    ScreenSave(String, voxel_ui::Layout),
+    ScreenDelete(String),
+    /// Save a feedback pin written in the viewport.
+    PinAdd(voxel_api::session::pins::PinAdd),
+    /// Mark a pin done (true) or open again.
+    PinDone(u32, bool),
+    PinDelete(u32),
     GraphsRefresh,
     GraphOpen(String),
     GraphSave(String, voxel_api::graph::Graph),
@@ -350,9 +371,14 @@ pub struct EditorState {
     pub graphs: graphs::GraphsUi,
     pub effects: effects::EffectsUi,
     pub paths: paths::PathsUi,
+    pub splines: splines::SplinesUi,
     pub cutscenes: cutscenes::CutscenesUi,
     /// Bars and captions over the viewport while a cutscene plays.
     pub cutscene_view: Option<cutscenes::Overlay>,
+    pub screens: screens::ScreensUi,
+    pub dialogue: dialogue::DialogueUi,
+    /// Feedback pins: notes for the agent stuck to places in the world.
+    pub pins: pins::PinsUi,
     pub anim: animation::AnimUi,
     pub sound_volume: f32,
     pub sound_muted: bool,
@@ -443,6 +469,8 @@ struct EditorApp {
     cutscene_camera: Option<(WorldPos, f32, f32, f32)>,
     /// Cutscenes a game played, by name.
     cutscene_cache: std::collections::HashMap<String, Option<voxel_cutscene::Cutscene>>,
+    /// Game screens a game showed, by name.
+    screen_cache: std::collections::HashMap<String, Option<std::sync::Arc<voxel_ui::Layout>>>,
     quit: bool,
     exit_code: i32,
 }
@@ -482,8 +510,12 @@ impl EditorApp {
             graphs: Default::default(),
             effects: Default::default(),
             paths: Default::default(),
+            splines: Default::default(),
             cutscenes: Default::default(),
             cutscene_view: None,
+            screens: Default::default(),
+            dialogue: Default::default(),
+            pins: Default::default(),
             anim: Default::default(),
             sound_volume: 0.8,
             sound_muted: false,
@@ -559,6 +591,7 @@ impl EditorApp {
             editor_camera: None,
             cutscene_camera: None,
             cutscene_cache: Default::default(),
+            screen_cache: Default::default(),
             share_host,
             joined,
             share_log,
@@ -710,6 +743,7 @@ impl EditorApp {
         });
         self.sync_materials();
         self.sync_lighting();
+        self.refresh_pins(false);
         if let Some(port) = self.mcp_port {
             self.start_mcp(port);
         }
@@ -756,6 +790,7 @@ impl EditorApp {
                 Event::LightingChanged { .. } => self.sync_lighting(),
                 // Notes have no editor panel yet (see notes.rs).
                 Event::NotesChanged { .. } => {}
+                Event::PinsChanged { .. } => self.refresh_pins(true),
                 Event::ProjectOpened { .. } => self.sync_materials(),
                 Event::ProjectClosed => {}
             }
@@ -822,6 +857,13 @@ impl EditorApp {
                     | Action::EffectSave(..)
                     | Action::CutsceneSave(..)
                     | Action::CutsceneDelete(_)
+                    | Action::ScreenSave(..)
+                    | Action::ScreenDelete(_)
+                    | Action::DialogueSave(..)
+                    | Action::DialogueDelete(_)
+                    | Action::PinAdd(_)
+                    | Action::PinDone(..)
+                    | Action::PinDelete(_)
                     | Action::EffectDelete(_)
                     | Action::WorkshopMirror(_) => {
                         self.st.log(true, "only the host can do that while you are joined");
@@ -1009,6 +1051,22 @@ impl EditorApp {
                     self.st.actions.push(Action::EffectsRefresh);
                     r.map(|_| format!("deleted effect {name}"))
                 }
+                Action::SplinePick => {
+                    let Some(g) = &self.gfx else { continue };
+                    let cam = &g.eng.camera;
+                    let eye = cam.pos.to_metres();
+                    let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+                    let dir = look.as_dvec3().to_array();
+                    let hit = self
+                        .handle
+                        .call(move |s| s.raycast(eye.to_array(), dir, 600.0, &voxel_api::Cancel::new(None)));
+                    match hit {
+                        Ok(Some(h)) => self.st.splines.add(h.point),
+                        Ok(None) => self.st.splines.status = "Nothing there: point the middle of the view at the ground.".into(),
+                        Err(e) => self.st.splines.status = e.to_string(),
+                    }
+                    continue;
+                }
                 Action::NavPick(which) => {
                     let Some(g) = &self.gfx else { continue };
                     let cam = &g.eng.camera;
@@ -1105,6 +1163,26 @@ impl EditorApp {
                     }
                     continue;
                 }
+                Action::PinAdd(req) => self
+                    .handle
+                    .call(move |s| s.pin_add(&author, &req))
+                    .map(|p| format!("pin {} saved: your agent sees it with pin_list", p.id)),
+                Action::PinDone(id, done) => {
+                    let status = if done {
+                        voxel_api::session::pins::PinStatus::Done
+                    } else {
+                        voxel_api::session::pins::PinStatus::Open
+                    };
+                    let req = voxel_api::session::pins::PinUpdate {
+                        id,
+                        status: Some(status),
+                        ..Default::default()
+                    };
+                    self.handle
+                        .call(move |s| s.pin_update(&author, &req))
+                        .map(|p| format!("pin {} {}", p.id, if done { "marked done" } else { "reopened" }))
+                }
+                Action::PinDelete(id) => self.handle.call(move |s| s.pin_delete(id)).map(|_| format!("pin {id} deleted")),
                 Action::CutscenesRefresh => match self.handle.call(|s| s.cutscene_list()) {
                     Ok(l) => {
                         self.st.cutscenes.list = l;
@@ -1153,6 +1231,82 @@ impl EditorApp {
                     self.st.cutscenes.open = None;
                     self.st.actions.push(Action::CutscenesRefresh);
                     r.map(|_| format!("deleted cutscene {name}"))
+                }
+                Action::DialoguesRefresh => match self.handle.call(|s| s.dialogue_list()) {
+                    Ok(l) => {
+                        self.st.dialogue.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::DialogueOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.dialogue_get(&n)) {
+                        Ok(d) => {
+                            self.st.dialogue.opened(name, &d);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::DialogueSave(name, d) => {
+                    let r = self.handle.call(move |s| s.dialogue_save(&name, &d));
+                    self.st.actions.push(Action::DialoguesRefresh);
+                    r.map(|i| format!("saved dialogue {} ({} nodes)", i.name, i.nodes))
+                }
+                Action::DialogueDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.dialogue_delete(&n));
+                    self.st.dialogue.open = None;
+                    self.st.dialogue.trial = None;
+                    self.st.actions.push(Action::DialoguesRefresh);
+                    r.map(|_| format!("deleted dialogue {name}"))
+                }
+                Action::PlayForgetPlayers => {
+                    if self.game.is_some() {
+                        Err(voxel_api::ApiError::precondition("stop the game first, then forget its saves"))
+                    } else {
+                        let saves = play::saves_dir(&PathBuf::from(&self.st.project.root));
+                        match std::fs::remove_dir_all(&saves) {
+                            Ok(()) => Ok("forgot the play-test saves: the next play starts fresh".to_string()),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("there were no play-test saves".to_string()),
+                            Err(e) => Err(voxel_api::ApiError::new(
+                                voxel_api::ErrorCode::Io,
+                                format!("{}: {e}", saves.display()),
+                            )),
+                        }
+                    }
+                }
+                Action::ScreensRefresh => match self.handle.call(|s| s.ui_list()) {
+                    Ok(l) => {
+                        self.st.screens.list = l;
+                        continue;
+                    }
+                    Err(e) => Err(e),
+                },
+                Action::ScreenOpen(name) => {
+                    let n = name.clone();
+                    match self.handle.call(move |s| s.ui_get(&n)) {
+                        Ok(l) => {
+                            self.st.screens.opened(name, &l);
+                            continue;
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Action::ScreenSave(name, l) => {
+                    let r = self.handle.call(move |s| s.ui_save(&name, &l));
+                    self.screen_cache.clear();
+                    self.st.actions.push(Action::ScreensRefresh);
+                    r.map(|i| format!("saved screen {} ({} elements)", i.name, i.elements))
+                }
+                Action::ScreenDelete(name) => {
+                    let n = name.clone();
+                    let r = self.handle.call(move |s| s.ui_delete(&n));
+                    self.st.screens.open = None;
+                    self.screen_cache.clear();
+                    self.st.actions.push(Action::ScreensRefresh);
+                    r.map(|_| format!("deleted screen {name}"))
                 }
                 Action::GraphsRefresh => match self.handle.call(|s| s.graph_list()) {
                     Ok(l) => {
@@ -1525,7 +1679,8 @@ impl EditorApp {
                 .add(effects::PREVIEW, eye + look.as_dvec3() * 6.0, None, Some("dirt".into()), now);
             self.fx.preview_started = Some(now);
         }
-        let dots = self.st.paths.dots();
+        let mut dots = self.st.paths.dots();
+        dots.extend(self.st.splines.dots());
         if self.fx.emitters.list.is_empty() && dots.is_empty() {
             return Vec::new();
         }
@@ -1614,12 +1769,23 @@ impl EditorApp {
         let mut ui = self.st.play.take().unwrap_or_default();
         // Watching a cutscene: the character stands still.
         let watching = game.client.core.cutscene_time(game.now()).is_some();
-        if watching {
+        // Talking: the character stands still too.
+        if watching || game.client.core.dialogue.is_some() {
             ui.controls.dir_xz = [0.0, 0.0];
             ui.controls.jump = false;
             ui.controls.run = false;
         }
         let lines = game.update(dt, &mut ui);
+        // The player's game screen, loaded once per name.
+        let core = &game.client.core;
+        ui.screen = core.ui.screen.as_ref().and_then(|name| {
+            let l = self
+                .screen_cache
+                .entry(name.clone())
+                .or_insert_with(|| core.session.ui_get(name).ok().map(std::sync::Arc::new))
+                .clone()?;
+            Some((l, core.ui.values.clone()))
+        });
         let lost = game.client.lost();
         let mut show = None;
         if !game.shown && game.client.core.ready {
@@ -1770,6 +1936,8 @@ impl EditorApp {
         self.st.play = None;
         self.play_events = None;
         self.play_source = None;
+        self.screen_cache.clear();
+        self.cutscene_cache.clear();
         self.st.log(false, "game stopped");
         self.show_session_world(false);
         if let (Some((pos, yaw, pitch)), Some(g)) = (self.editor_camera.take(), &mut self.gfx) {
@@ -1788,6 +1956,25 @@ impl EditorApp {
         }
         t.props_for = None;
         self.objects_stale = true;
+    }
+
+    /// Reload the world's feedback pins. `announce`: log notes and answers
+    /// others wrote since the last load (not when the world changed).
+    fn refresh_pins(&mut self, announce: bool) {
+        let list = self.handle.call(|s| s.pin_list()).unwrap_or_default();
+        if announce {
+            let news = pins::news(&self.st.pins.list, &list, &self.st.author);
+            if !self.st.show_bottom || self.st.bottom_tab != ui::BottomTab::Pins {
+                self.st.pins.unseen += news.len();
+            }
+            for n in news {
+                self.st.log(false, n);
+            }
+        } else {
+            self.st.pins.draft = None;
+            self.st.pins.unseen = 0;
+        }
+        self.st.pins.set(list);
     }
 
     fn refresh_library(&mut self) {
@@ -1834,6 +2021,7 @@ impl EditorApp {
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
         self.refresh_entities();
+        self.refresh_pins(false);
         self.sync_lighting();
         let ws = &mut self.st.workshop;
         let was_workshop = ws.info.is_some();

@@ -90,6 +90,8 @@ struct Rt {
     tick_errors: HashMap<String, (usize, u32, String)>,
     edits: u32,
     paths: u32,
+    /// The project's scripts were run (on the first tick).
+    started: bool,
     /// Scripts that ran out of time; they no longer run.
     stopped: std::collections::HashSet<String>,
 }
@@ -425,10 +427,22 @@ impl ScriptRules {
             Some(Module::Loading) => return Err(rt_err(format!("require loop: '{name}' requires itself through others"))),
             None => {}
         }
-        let src = self
-            .sources
-            .get(name)
-            .ok_or_else(|| rt_err(format!("there is no script '{name}' (scripts/{name}.luau)")))?;
+        // The project's own script wins; kit behaviours are built in.
+        let src = match self.sources.get(name) {
+            Some(s) => s.as_str(),
+            None => crate::kit::source(name)
+                .filter(|_| name.starts_with(crate::kit::PREFIX))
+                .ok_or_else(|| {
+                    if name.starts_with(crate::kit::PREFIX) {
+                        rt_err(format!(
+                            "there is no kit script '{name}' (the kit has: {})",
+                            crate::kit::names().join(", ")
+                        ))
+                    } else {
+                        rt_err(format!("there is no script '{name}' (scripts/{name}.luau)"))
+                    }
+                })?,
+        };
         let env = self.lua.create_table()?;
         env.raw_set("game", self.game.clone())?;
         env.raw_set("math", self.math.clone())?;
@@ -439,7 +453,7 @@ impl ScriptRules {
         env.set_metatable(Some(mt))?;
         let f = self
             .lua
-            .load(src.as_str())
+            .load(src)
             .set_name(format!("={}", chunk_name(name)))
             .set_environment(env)
             .into_function()?;
@@ -571,6 +585,44 @@ impl ScriptRules {
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
+                SimEvent::UiClick { entity, screen, element } => {
+                    for (s, f) in self.handlers("ui_click") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, element.as_str(), screen.as_str()),
+                            &format!("'ui_click' on '{element}' of screen '{screen}'"),
+                        );
+                    }
+                }
+                SimEvent::DialogueChoice {
+                    entity,
+                    dialogue,
+                    node,
+                    choice,
+                } => {
+                    for (s, f) in self.handlers("choice") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, dialogue.as_str(), node.as_str(), *choice),
+                            &format!("'choice' {choice} at '{node}' of dialogue '{dialogue}'"),
+                        );
+                    }
+                }
+                SimEvent::DialogueEnd { entity, dialogue } => {
+                    for (s, f) in self.handlers("talk_end") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, dialogue.as_str()),
+                            &format!("'talk_end' of dialogue '{dialogue}'"),
+                        );
+                    }
+                }
                 SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => {
                     let event = if matches!(ev, SimEvent::Arrived { .. }) {
                         "arrive"
@@ -613,8 +665,9 @@ impl ScriptRules {
 
     fn run_tick(&self, ac: &RefCell<&mut CoreAccess<'_>>, events: &[SimEvent]) {
         let mut events = events.to_vec();
-        if self.rt.borrow().modules.is_empty() {
-            for name in &self.names {
+        if !std::mem::replace(&mut self.rt.borrow_mut().started, true) {
+            // Kit scripts load when something requires or uses them.
+            for name in self.names.iter().filter(|n| !n.starts_with(crate::kit::PREFIX)) {
                 if let Err(e) = self.load_module(name) {
                     self.failed(ac, name, &e);
                 }
@@ -685,7 +738,8 @@ impl ScriptRules {
 
 impl voxel_net::core::GameRules for ScriptRules {
     fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
-        if self.names.is_empty() {
+        // No project scripts: still run, for entities that use kit behaviours.
+        if self.names.is_empty() && !self.rt.borrow().started && !core.sim.entities.values().any(|e| e.script.is_some()) {
             return;
         }
         {
@@ -844,6 +898,111 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "ui",
+        scope.create_function(move |_, (player, screen): (Option<u32>, Option<String>)| {
+            ac.borrow_mut()
+                .ui_show(player.map(EntityId), screen.as_deref())
+                .map_err(|e| rt_err(format!("game.ui: {e}")))
+        })?,
+    )?;
+    set(
+        "ui_set",
+        scope.create_function(move |_, (player, key, value): (Option<u32>, String, Value)| {
+            let v = match value {
+                Value::Nil => None,
+                Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
+                Value::Integer(n) => Some(serde_json::json!(n)),
+                Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
+                Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
+                _ => return Err(rt_err("game.ui_set: values are numbers, text, true/false or nil")),
+            };
+            ac.borrow_mut()
+                .ui_set(player.map(EntityId), &key, v)
+                .map_err(|e| rt_err(format!("game.ui_set: {e}")))
+        })?,
+    )?;
+    set(
+        "talk",
+        scope.create_function(move |_, (player, name, start): (u32, String, Option<String>)| {
+            ac.borrow_mut()
+                .talk(EntityId(player), &name, start.as_deref())
+                .map_err(|e| rt_err(format!("game.talk: {e}")))
+        })?,
+    )?;
+    set(
+        "end_talk",
+        scope.create_function(move |_, player: u32| Ok(ac.borrow_mut().end_talk(EntityId(player))))?,
+    )?;
+    set(
+        "data",
+        scope.create_function(move |lua, (player, key): (u32, String)| {
+            let a = ac.borrow();
+            match a.player_data(EntityId(player)).and_then(|d| d.data.get(&key)) {
+                Some(v) => lua.to_value(v),
+                None => Ok(Value::Nil),
+            }
+        })?,
+    )?;
+    set(
+        "set_data",
+        scope.create_function(move |_, (player, key, value): (u32, String, Value)| {
+            let v = match value {
+                Value::Nil => None,
+                Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
+                Value::Integer(n) => Some(serde_json::json!(n)),
+                Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
+                Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
+                _ => return Err(rt_err("game.set_data: values are numbers, text, true/false or nil")),
+            };
+            ac.borrow_mut()
+                .data_set(EntityId(player), &key, v)
+                .map_err(|e| rt_err(format!("game.set_data: {e}")))
+        })?,
+    )?;
+    let item_count = |f: &str, n: Option<f64>| -> mlua::Result<u32> {
+        match n {
+            None => Ok(1),
+            Some(n) if n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= 1e9 => Ok(n as u32),
+            Some(_) => Err(rt_err(format!("game.{f}: count must be a whole number from 0 to 1000000000"))),
+        }
+    };
+    set(
+        "give",
+        scope.create_function(move |_, (player, item, count): (u32, String, Option<f64>)| {
+            let n = item_count("give", count)?;
+            ac.borrow_mut()
+                .give(EntityId(player), &item, n)
+                .map_err(|e| rt_err(format!("game.give: {e}")))
+        })?,
+    )?;
+    set(
+        "take",
+        scope.create_function(move |_, (player, item, count): (u32, String, Option<f64>)| {
+            let n = item_count("take", count)?;
+            ac.borrow_mut()
+                .take(EntityId(player), &item, n)
+                .map_err(|e| rt_err(format!("game.take: {e}")))
+        })?,
+    )?;
+    set(
+        "count",
+        scope.create_function(move |_, (player, item): (u32, String)| {
+            Ok(ac.borrow().player_data(EntityId(player)).map_or(0, |d| d.count(&item)))
+        })?,
+    )?;
+    set(
+        "items",
+        scope.create_function(move |lua, player: u32| {
+            let t = lua.create_table()?;
+            if let Some(d) = ac.borrow().player_data(EntityId(player)) {
+                for (k, n) in &d.items {
+                    t.raw_set(k.as_str(), *n)?;
+                }
+            }
+            Ok(t)
+        })?,
+    )?;
+    set(
         "stop_cutscene",
         scope.create_function(move |_, player: Option<u32>| {
             ac.borrow_mut().stop_cutscene(player.map(EntityId));
@@ -994,6 +1153,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             };
             let size = if kind == voxel_sim::entity::kinds::TRIGGER && size.is_none() {
                 Some([2.0; 3])
+            } else if kind == voxel_sim::entity::kinds::PLATFORM && size.is_none() {
+                Some([2.0, 0.5, 2.0])
             } else {
                 size
             };

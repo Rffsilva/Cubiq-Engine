@@ -117,13 +117,10 @@ async fn tool_help_index_task_and_detail() {
     );
 
     let g = ok(&c, "tool_help", json!({"group": "notes"})).await;
-    assert!(
-        g["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|x| x["name"].as_str().unwrap().starts_with("note_"))
-    );
+    assert!(g["tools"].as_array().unwrap().iter().all(|x| {
+        let n = x["name"].as_str().unwrap();
+        n.starts_with("note_") || n.starts_with("pin_")
+    }));
 
     let detail = ok(&c, "tool_help", json!({"tool": "note_add"})).await;
     let tool = &detail["tool"];

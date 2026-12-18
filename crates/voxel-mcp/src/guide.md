@@ -41,6 +41,8 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 ## Workflow
 
+0. In a project that already exists, call `pin_list` first: the owner's
+   notes say what to work on (see "Owner feedback pins").
 1. `project_create` (or `project_open`), then `world_create` with the
    `flat` generator for hand-built levels or `terrain` for open landscapes.
 2. Look before you build: `world_describe` first (see below), then
@@ -220,7 +222,9 @@ go back to if they do not like the result.
   `entity_place {"kind": "spawn", "pos": [x, ground_y, z]}` where players
   appear (place several for multiplayer), `"trigger"` boxes that notice
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
-  object), or any kind of your own (`coin`, `door`) for scripts.
+  object), `"platform"` (a solid box of `size` that players stand on and
+  ride when scripts move it), or any kind of your own (`coin`, `door`)
+  for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
   first. `script_write` saves one and checks it; repeat until
   there are none, then `script_check` checks them all. Problems come as
@@ -259,6 +263,51 @@ go back to if they do not like the result.
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
 
+## Game kit: ready-made behaviours and templates
+
+- Start a game from a template, then make it your own. `template_list`
+  shows them (coin hunt, race, arena survival, parkour); `template_apply
+  {"template": "coin_hunt", "world": "level-1"}` builds a whole working
+  game in one call: a world (or an existing one, at `options.center`),
+  spawn points, entities, a short game script, a game screen and an intro
+  cutscene, standing on the real ground. Then `play_start` and
+  `play_step` to see it run before you change anything.
+- Customise in this order, smallest change first: (1) entity props
+  (`entity_update`): the entity named after the template holds the game's
+  settings, and every coin, door or spawner has props of its own;
+  (2) add, move or remove entities; (3) the template's script
+  (`script_read`, `script_write`): the rules of the game, about a page of
+  Luau; (4) the world itself with the editing tools, the screen
+  (`screen_get`) and the cutscene.
+- The behaviours are built into the engine: `kit_list` documents each one
+  (what it does, its props, functions and events), `kit_get` shows its
+  source. Use one by setting an entity's `script` to its name, like
+  `"kit/pickup"`: a coin is `entity_place {"kind": "coin", "pos": [x, y +
+  0.5, z], "model": "kit_coin", "script": "kit/pickup", "props":
+  {"value": 5}}`. No script file is needed for that.
+- Behaviours: `kit/health` (hit points, death, respawn), `kit/pickup`
+  (coins, keys, hearts), `kit/door` (opens by trigger, key or coming
+  close), `kit/checkpoint`, `kit/killzone` (lava, or everything below a
+  height), `kit/platform` (moving platforms players ride; the entity's
+  kind must be `"platform"`, which makes it solid), `kit/spawner`,
+  `kit/enemy` (chases and hurts players; beaten by jumping on it),
+  `kit/race` (start, gates, finish, clock), `kit/score` (points, teams, a
+  winning score), `kit/round` (waiting, countdown, playing, ended).
+- Your own scripts work with the kit instead of replacing it:
+  `local kit = require("kit/core")` then `kit.on("pickup", function(player,
+  id, info) ... end)`, `kit.on("death", ...)`, `kit.on("round_start",
+  ...)`; `require("kit/score").add(player, 5)`; `kit.show(player, "keys",
+  2, "Keys")` puts a value on the HUD. Write a behaviour from scratch only
+  for something the kit does not have.
+- Entities with kit behaviours that have no model are invisible: give
+  coins, flags and platforms a `model` (templates add small prefabs named
+  `kit_coin`, `kit_heart`, `kit_flag`, `kit_platform`...; make better ones
+  in the model workshop and keep the names, or set another `model`).
+- Always finish with a playtest: `play_state` counts script errors
+  (`play_events` shows them) and gives each bot's `screen_values` (score,
+  health, time, message...) and each entity's props, so a bot walking
+  into a pickup or a kill zone shows the behaviour working.
+
 ## Procedural graphs: rules instead of hand placement
 
 - For anything that follows a rule (terraces on a hill, rock on every
@@ -269,6 +318,38 @@ go back to if they do not like the result.
   tool: `{"op": "graph", "graph": "name", "min": [x, z], "max": [x, z]}`.
   Areas up to 128 m a side (raise up to 64 m); tile bigger areas. One
   undo step. Another `seed` gives another layout.
+
+## Roads, walls and rivers (splines)
+
+- The `spline` op lays something along a smooth curve through the points
+  you give, in one undo step: `{"op": "spline", "kind": "road", "points":
+  [[0, 0, 0], [20, 0, 5], [40, 0, 30]], "width": 6}`. The curve passes
+  through every point; three or four points make a gentle bend. With
+  `follow_ground` (the default) the y of each point is ignored and the
+  result sits on the ground.
+- Kinds: `road` (6 m, asphalt) and `path` (2 m, sand) level the ground
+  across the curve and smooth it along: bumps are cut through, dips are
+  filled with dirt (gaps deeper than 2 m are bridged with a slab), and a
+  shoulder each side blends back into the land. `wall` (0.5 m thick, 3 m
+  high, concrete) and `fence` (posts every `post_spacing` m with two
+  rails, 1.2 m high, bark) stand on the ground. `trench` (2 m wide, 1.5 m
+  `depth`) and `river` (5 m wide) carve a bed with sloped sides.
+- `material` is the surface, wall, rails, trench lining or water;
+  `edge_material` is a strip along a road's edges, a wall's top course,
+  a fence's posts or a river's bed. `closed: true` joins the last point
+  to the first (a ring wall, a race track).
+- Rivers are filled with the project material named `water`; there is no
+  built-in one, so make it first with `material_define` (a blue, smooth
+  material), or the bed stays dry. The water is still voxels: it looks
+  right running level or downhill, so route rivers along low ground.
+- `follow_ground: false` uses the points' own heights: bridges, ramps, a
+  wall with a level top.
+- Look before building with `spline_preview` (same fields under
+  `"spline"`, nothing changes): a top-down map plus the length, the
+  steepest slope (roads over about 15% get a warning), the deepest cut
+  and the area changed. Trees and buildings under the curve count as
+  ground, so clear the way or go round. One spline is at most 256 m long
+  and 64 points; chain several for more, sharing end points.
 
 ## Particles and effects
 
@@ -309,6 +390,78 @@ go back to if they do not like the result.
   players see them), fix framing, save again.
 - A script plays it: `game.cutscene(player, name)` (nil = everyone).
   Players' characters stand still while they watch.
+
+## Game screens (HUD and menus)
+
+- A screen is a list of elements (text, panel, bar, button) pinned to an
+  anchor (top_left ... bottom_right, center), saved with `screen_save`.
+  Sizes are pixels of a 1920x1080 screen and scale with the height.
+  `screen_save`'s description has a full HUD + pause menu example.
+- Text shows values with `{name}`; bars fill from `value` / `max`;
+  `show_if` hides an element until a value is set (use it for menus that
+  come and go). List panels before what sits on them.
+- Put example values in `preview` and check with `screen_preview`: it
+  draws the screen over the world and warns about elements off the
+  screen, overlapping buttons, text too wide for its box and values
+  that are used but not given. Pass `aspects: [[1080,1080],[2560,1080]]`
+  to check square and very wide screens too.
+- Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
+  value)` sets values (nil removes), and `game.on("ui_click", function(p,
+  button, screen) ... end)` hears button clicks.
+
+## Dialogue and player data
+
+- A dialogue is a conversation: nodes (what someone says) joined by
+  choices (what the player answers), saved with `dialogue_save`. Its
+  description has a full example. Each choice has a `goto` (a node id or
+  "end"), and optionally `if` (offered only while a saved value is set or
+  an item is held; "!key" for the opposite) and `set` (values saved to
+  the player when picked).
+- Run `dialogue_check` after every change: it lists every problem
+  (gotos that point nowhere, unreachable nodes, empty text) and writes
+  every path out as a text tree. Read the tree as the player would.
+- A script starts it: `game.talk(player, name)`, usually from a trigger's
+  `enter`. The player's character stands still while they talk. The
+  `"choice"` and `"talk_end"` events tell scripts what was picked.
+- Player data is what the game remembers about each player: values
+  (`game.data` / `game.set_data`) and items (`game.give`, `game.take`,
+  `game.count`, `game.items`). It is saved by player name and is back
+  the next time they join, so use it for progress, quests and inventory.
+  Dialogue text shows it with `{key}`.
+- Test it with bots: `play_start`, walk a bot into the trigger, then
+  `play_state` shows the bot's `dialogue` (text and answers) and `items`;
+  `play_step` with `{"bot": "ana", "choose": 1}` picks an answer.
+  `play_expect` knows the events "dialogue_choice" and "dialogue_end"
+  (`trigger` is the dialogue's name). Each `play_start` begins with empty
+  player data.
+
+## Owner feedback pins
+
+The owner directs the work by pointing: in the editor they click a spot
+(or select a box, or click an entity) and type a note such as "make this
+wall taller". Each note is a numbered pin saved with the camera they were
+looking through.
+
+- **Call `pin_list` at the start of every session**, and again whenever
+  the owner says they left notes. It lists the open pins with the exact
+  position, the material the pin sits on, materials and entities nearby,
+  the selection box or entity it is about, and `edits_since` (how much
+  the world changed after the note was written).
+- `pin_view {id}` returns two pictures: the owner's own view when they
+  placed the pin, and a close-up, with the pin marked. Look at it before
+  changing anything: "this" and "here" in the note mean what the pin
+  marks in that view.
+- Do the work, check it (render from the pin's `camera` again), then
+  `pin_resolve {id, reply}` with one or two plain sentences: what you
+  changed, or why you did not. The owner reads the reply in the editor.
+  The owner is not a game developer: no jargon, no coordinates unless
+  they help.
+- Not sure what the note means? `pin_resolve {id, reply, done: false}`
+  writes a question back and leaves the pin open. Do not guess at big
+  changes.
+- `pin_add {pos, text, camera}` leaves your own note for the owner at a
+  place: a question, or something they should look at. Give a `camera`
+  that frames it well; clicking the pin flies the owner there.
 
 ## Seeing what you built
 
@@ -437,7 +590,8 @@ after every larger change.
   players (real clients, in memory). Nothing moves until `play_step`.
 - `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
   or `toward` a point (straight line; walls are not avoided), plus
-  `jump`, `run`, a one-time `action` (dig/build) or `chat`. End early
+  `jump`, `run`, a one-time `action` (dig/build), `chat` or `choose`
+  (an answer in a conversation). End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
   show what happened, including sounds bots heard, effects and

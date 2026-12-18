@@ -26,6 +26,8 @@ use crate::history::History;
 pub mod cutscenes;
 #[path = "destruction.rs"]
 pub mod destruction;
+#[path = "dialogue.rs"]
+pub mod dialogue;
 #[path = "digest.rs"]
 pub mod digest;
 #[path = "effects.rs"]
@@ -38,16 +40,22 @@ pub mod lighting;
 pub mod notes;
 #[path = "overview.rs"]
 pub mod overview;
+#[path = "pins.rs"]
+pub mod pins;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]
 pub mod rigs;
+#[path = "screens.rs"]
+pub mod screens;
 #[path = "scripts.rs"]
 pub mod scripts;
 #[path = "snapshots.rs"]
 pub mod snapshots;
 #[path = "sounds.rs"]
 pub mod sounds;
+#[path = "templates.rs"]
+pub mod templates;
 #[path = "workshop.rs"]
 pub mod workshop;
 #[path = "worlds.rs"]
@@ -128,6 +136,10 @@ pub enum Event {
     /// added, changed or deleted. Not a world edit: nothing to redraw
     /// except note markers and the notes panel.
     NotesChanged {
+        world: String,
+    },
+    /// The world's feedback pins changed (see `pin_list`).
+    PinsChanged {
         world: String,
     },
 }
@@ -985,6 +997,7 @@ impl Session {
                 EditOp::Texture(t) => self.texture_bake(&field, t).inspect(|v| pushed += v.len()),
                 EditOp::Scatter(t) => self.scatter_bake(&field, t).inspect(|v| pushed += v.len()),
                 EditOp::Graph(g) => self.graph_bake(&field, g).inspect(|v| pushed += v.len()),
+                EditOp::Spline(sp) => self.spline_bake(&field, sp).inspect(|v| pushed += v.len()),
                 _ => op.resolve(&field, &self.models, &self.materials).and_then(|o| {
                     if has_brush {
                         self.world_source()?.2.push(o.to_edit(&self.models)?);

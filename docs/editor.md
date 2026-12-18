@@ -30,6 +30,7 @@ speed. Keys 1 to 4 pick a speed (6, 20, 60, 250 m/s). F1 hides the panels.
 | Select | V | Click two corners to select a box; fill, carve, paint, replace, pattern-paint or scatter over it. Delete carves it. |
 | Sculpt | G | Drag across the ground to raise, lower, flatten, smooth or erode it. One drag is one undo step. |
 | Stamp | T | Click to place the prefab picked in the Library. R turns it 90 degrees. |
+| Pin | P | Click on anything and type what should change there, for your AI agent (see *Pins* below). |
 
 **Pattern painting.** Real ground is never one colour. The brush's
 *Pattern* mode (and the selection's *Pattern* button) mixes the tool
@@ -144,6 +145,162 @@ flying, `hold = true` stays on a key until the next one, and
 Scripts play it for players with `game.cutscene(player, name)`; agents
 use `cutscene_save` and `cutscene_preview`.
 
+## Screens: HUDs and menus
+
+![Editing a pause menu over the viewport](images/editor-screens.png)
+
+The *Screens* bottom tab makes what players see on top of the game: a
+HUD (health bar, score, timer, messages) or a menu (buttons). *New*
+starts with a health bar, a score and a message line. Tick *Preview on
+viewport* to see the screen over the world with its example values.
+Click an element there to pick it (yellow outline) and drag it to move
+it; the small fields above the text change the picked element's id,
+anchor (the corner, edge or centre it is pinned to), size, font, text,
+bar value and *show if*. *Add text*, *Add bar*, *Add panel* and *Add
+button* put a new element in the middle. *Save* stores it for the
+project.
+
+Sizes are pixels of a 1920 x 1080 screen. On other screens everything
+grows or shrinks with the height and stays pinned to its anchor, so a
+top-right score stays top right on a wide or a square window. Text can
+show values with `{name}`: `"Score: {score}"`. The text below is the
+file itself; its `[preview]` holds the example values.
+
+Scripts show a screen with `game.ui(player, "hud")`, change values with
+`game.ui_set(player, "score", 10)` and hear button clicks with the
+`"ui_click"` event. In *Play*, the player's screen is drawn over the
+game and clicking its buttons works. Agents use `screen_save` and
+`screen_preview`.
+
+## Splines: roads, walls, fences and rivers
+
+Long things that follow the land are laid along a smooth curve instead
+of built block by block. Open the *Splines* bottom tab, point the middle
+of the view at the ground where the road should start and press *Add
+point here*; move along the route and add more points (red posts mark
+them, the first is green). Yellow dots show the curve through them and
+blue dots its edges. *Undo last point* takes one back, *Clear* starts
+again.
+
+Pick a *Kind* and press *Build*:
+
+- **Road** and **Path** level the ground under them: bumps are cut
+  through, dips filled with dirt, and the edges blend back into the land.
+  *Edge strip* paints a kerb along both sides.
+- **Wall** is a solid band (set how thick and how high; *Top course* is
+  the material of its top), **Fence** is posts joined by two rails (set
+  how far apart the posts are). Both stand on the ground and leave it
+  alone.
+- **Trench** digs a ditch with sloped sides. **River** digs a wider bed
+  and fills it with the material named `water` if the project has one
+  (make a blue one in the *Look* tab); without it the bed stays dry.
+
+*follow the ground* keeps the result on the land; turn it off and the
+curve runs between the heights of the points you picked, for bridges and
+ramps. *loop* joins the last point back to the first (a wall round a
+yard). One Build is one undo step (`Ctrl+Z`), and the points stay, so you
+can change a setting and build again. One spline is up to 256 m long;
+build longer routes in parts.
+
+Agents use the `spline` op of the `edit` tool, and `spline_preview` to
+see a map, the length and the steepest slope before building.
+
+## Dialogue: conversations and saved player data
+
+The *Dialogue* bottom tab makes conversations: someone says something,
+the player picks an answer, and the answer leads somewhere. *New* starts
+with a short example. The text is the file itself
+(`assets/dialogue/<name>.toml`):
+
+```toml
+start = "halt"
+
+[[nodes]]
+id = "halt"
+speaker = "Guard"
+text = "Halt, {name}! The gate is closed."
+
+[[nodes.choices]]
+text = "I have a pass."
+goto = "pass"
+if = "pass"
+
+[[nodes.choices]]
+text = "Who are you?"
+goto = "who"
+if = "!met_guard"
+set = { met_guard = true }
+
+[[nodes.choices]]
+text = "Never mind."
+```
+
+Each `[[nodes]]` block is one thing someone says; the `[[nodes.choices]]`
+blocks under it are the answers (at most 9). `goto` names the node an
+answer leads to; leave it out, or write `"end"`, to finish. `if` offers
+an answer only while the player has that saved value or item (`"!name"`:
+only while they do not), and `set` saves values when the answer is
+picked. `{name}` in a text is the player's name, and `{coin}` shows a
+saved value or how many of that item they hold.
+
+*Check* lists everything that is wrong: an answer that leads to a node
+that does not exist, a node no answer leads to, empty text. *Try it*
+opens the conversation beside the text so you can click through it as a
+player, without saving or starting the game; *Have / not have* pretends
+the player has a value or item, to see which answers appear. *Save*
+stores the dialogue for the project.
+
+A script starts a conversation with `game.talk(player, "guard")`,
+usually when the player walks into a trigger. In *Play* it shows as a
+box at the bottom of the view: click an answer or press its number
+(1 to 9). The character stands still while talking.
+
+What `set` saves is the player's data: named values and items the game
+keeps for each player name, also after the game is closed and started
+again. Scripts read and change it with `game.data`, `game.set_data`,
+`game.give`, `game.take` and `game.count`; the items a player holds are
+listed at the top right while playing. Games played from the editor
+remember this between plays too; *Forget play-test saves* in the
+Dialogue tab starts the next play fresh. Agents use `dialogue_save` and
+`dialogue_check`, and answer for a bot with `choose` in `play_step`.
+
+## Pins: telling your AI agent what to change
+
+You do not have to describe a place in words. Point at it:
+
+1. Press **P** (or pick *Pin* in the Build tab).
+2. Click on the thing you mean: a wall, a patch of ground, an entity's
+   marker.
+3. Type what should change ("make this wall taller", "more trees
+   here") and press *Save pin* (Cmd/Ctrl+Enter). Esc cancels.
+
+The pin appears in the world as a numbered orange dot. It is saved with
+the exact spot and with the view you had when you clicked, so the agent
+sees what you saw.
+
+To point at a whole area, select a box first (Select tool, V, click two
+corners) and press **Pin selection**. The box is saved with the note.
+
+The **Pins** tab at the bottom lists the notes, newest first:
+
+- Click a pin's number to fly back to the view it was written from.
+- When the agent has dealt with a pin it marks it done and writes a
+  short answer, shown in the *answer* column. The tab's name shows how
+  many pins are open and how many answers are new.
+- *Done* closes a pin yourself, *Reopen* puts it back on the list ("not
+  right yet"), *Delete* removes it. *Show done* lists finished pins.
+- The agent can leave pins for you too, usually questions. Those are
+  blue; yours are orange; finished ones are green.
+
+Hold the mouse over a dot in the world to read its note. Pins are kept
+per world in `worlds/<world>/pins.toml`.
+
+Agents use `pin_list` (what is open, and what is around each pin),
+`pin_view` (pictures from your view and a close-up, with the pin
+marked), `pin_resolve` (answer and close) and `pin_add`. Tell your agent
+"check my pins" if it does not do so by itself. While you are joined to
+someone else's editor, only the host can add or change pins.
+
 ## Library tab
 
 - **Prefabs**: things to place many times (a house, a tree, a lamp post).
@@ -198,6 +355,10 @@ step of multiplayer: the same change log will later carry the game itself.
 - **History**: every change in the journal, with checkpoints.
 - **Scripts**: game scripts (see below).
 - **Animation**: rigs and their clips (see below).
+- **Screens**: HUDs and menus (see above).
+- **Splines**: roads, walls, fences and rivers along a curve (see above).
+- **Dialogue**: conversations with choices (see above).
+- **Pins**: your notes for the AI agent and its answers (see above).
 - **Log**: what happened, errors in red.
 
 ## Model workshop: building props and objects
@@ -288,6 +449,31 @@ for everyone. A script stuck in an endless loop is stopped after 50 ms
 and the game goes on; errors appear in the **Log** tab with the script
 and line. Saving a script while you play reloads all scripts at once,
 in the editor and in `voxel serve`.
+
+## Game kit: ready-made behaviours and whole games
+
+You rarely need to write a script from nothing. The engine has a kit of
+tested behaviours built in: health, pickups (coins, keys, hearts), doors,
+checkpoints, spawners, enemies, races with a clock, scores and teams,
+kill zones, moving platforms and rounds. To use one, select an entity
+with the Entity tool and type its name in the *script* field, for
+example `kit/pickup`; the entity's props (like `value` or `respawn`) tune
+it. Nothing is copied into the project. The scripting reference (Scripts
+tab, **Show reference**) lists them under *Game kit*, and the top of each
+behaviour's source documents its props.
+
+Entities of kind **platform** are solid boxes: players stand on them, and
+`kit/platform` moves them between points with the players on top.
+
+**Templates** go one step further: an AI agent connected to the editor
+can build a whole small game in one call with the MCP tool
+`template_apply`: *coin hunt*, *race*, *arena survival* (waves of
+enemies) or *parkour*. A template makes or opens a world and adds spawn
+points, entities, a short game script, a game screen and an intro
+cutscene, standing on the real ground. Press **Play** to try it, then
+change it like anything else: move the entities, edit their props, edit
+the script. The tools `kit_list`, `kit_get` and `template_list` show
+what is available.
 
 ## Playing and multiplayer
 

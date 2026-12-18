@@ -25,6 +25,7 @@ pub mod query;
 pub mod render;
 pub mod sculpt;
 pub mod session;
+pub mod spline;
 pub use session::{digest, lighting, overview};
 
 pub use error::{ApiError, ApiResult, ErrorCode};

@@ -75,6 +75,9 @@ end)
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
+| `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
+| `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
+| `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
 
 ## Functions
 
@@ -127,6 +130,110 @@ by themselves.
   seconds, so `game.after(game.cutscene(p, "intro"), start_round)` runs
   something when it ends.
 - `game.stop_cutscene(player)`: end it early (`nil`: everyone's).
+
+### Screens
+Game screens (HUDs and menus) are made in the editor's *Screens* tab or
+with `screen_save`, and saved as `assets/ui/<name>.toml`. Each player
+sees at most one screen at a time.
+- `game.ui(player, name)`: show screen `name` to one player, or everyone
+  with `player = nil`. `game.ui(player, nil)` hides it. The player's
+  values stay when the screen changes.
+- `game.ui_set(player, key, value)`: set a value the screen shows, for
+  one player or everyone (`nil`). Text shows it with `{key}` (`"Score:
+  {score}"`), bars fill from it, and elements with `show_if = "key"`
+  appear only while it is set and not `0`, `""` or `false`. Values are
+  numbers, text or true/false; `nil` removes one. Only changes are sent,
+  so setting the same value every tick costs nothing.
+- When a player clicks a button, the `"ui_click"` event runs with the
+  player, the button's id and the screen's name.
+
+```lua
+game.on("join", function(p)
+    game.ui(p, "hud")
+    game.ui_set(p, "health", 100)
+    game.ui_set(p, "paused", true)   -- shows the pause menu's buttons
+end)
+game.on("ui_click", function(p, button, screen)
+    if button == "resume" then game.ui_set(p, "paused", nil) end
+end)
+```
+
+### Dialogue
+Conversations are made in the editor's *Dialogue* tab or with
+`dialogue_save`, and saved as `assets/dialogue/<name>.toml`. A dialogue
+is a set of nodes (what someone says) joined by choices (what the player
+may answer). While a player is in one they see a box with the speaker,
+the text and the answers, and their character stands still.
+- `game.talk(player, name, start?)`: start dialogue `name` for a player,
+  at its start or at the node `start`. It replaces a conversation they
+  are already in. Fails when the dialogue does not exist or has problems
+  (`dialogue_check` lists them).
+- `game.end_talk(player)`: close the player's conversation. Returns
+  whether they were in one.
+- Choices do most of the work by themselves: `goto` leads to the next
+  node (or `"end"`), `set` writes the player's saved data (below), and
+  `if` offers a choice only while a saved value is set (or the player
+  holds that item); `if = "!key"` is the opposite. A node's text shows
+  saved values and item counts with `{key}`, and `{name}` is the
+  player's name.
+- `"choice"` runs after each answer and `"talk_end"` when the
+  conversation is over; use them for what a dialogue file cannot do
+  (give an item, open a door).
+
+```lua
+-- scripts/guard.luau, on a trigger around the guard
+local Guard = {}
+function Guard.enter(self, who)
+    if game.entity(who).is_player then game.talk(who, "guard") end
+end
+return Guard
+```
+```lua
+game.on("choice", function(p, dialogue, node, index)
+    if dialogue == "guard" and node == "bribe" and index == 1 then
+        if game.take(p, "coin", 5) then game.set_data(p, "gate_open", true) end
+    end
+end)
+game.on("talk_end", function(p, dialogue)
+    if dialogue == "guard" and game.data(p, "gate_open") then game.tell(p, "The gate opens.") end
+end)
+```
+
+### Player data and items
+What the game remembers about each player: named values (progress,
+choices they made) and items (an inventory of counts). Both are saved
+by player name in the server's game folder
+(`saves/players/<name>.json`), every 10 seconds and when the player
+leaves, and are back when a player with that name joins again, also
+after the server restarts. Entity props (`game.set_prop`) are not saved;
+use these for anything that must last.
+- `game.data(player, key)`: a saved value, or `nil` when it was never
+  set.
+- `game.set_data(player, key, value)`: save a number, text (at most 300
+  characters) or true/false; `nil` removes it. A player holds at most
+  256 values; keys are at most 64 characters.
+- `game.give(player, item, count?)`: give `count` (default 1) of an
+  item. Returns how many they have now. A player holds at most 64
+  different items.
+- `game.take(player, item, count?)`: take `count` (default 1). Returns
+  `false`, and takes nothing, when they have fewer.
+- `game.count(player, item)`: how many they have (0 when none).
+- `game.items(player)`: everything they hold, as `{item = count}`.
+- Dialogue choices read and write the same values (`set`, `if`), and
+  the player's client is told its items whenever they change.
+- Playing from the editor keeps this data between plays, like a real
+  game would; delete the `saves` folder of the play copy
+  (`.voxel/play/server/saves`) to start fresh. `play_start` (MCP) always
+  starts fresh.
+
+```lua
+game.on("join", function(p, name)
+    local visits = (game.data(p, "visits") or 0) + 1
+    game.set_data(p, "visits", visits)
+    if visits == 1 then game.give(p, "coin", 10) end
+    game.tell(p, "Visit " .. visits .. ", coins: " .. game.count(p, "coin"))
+end)
+```
 
 ### Entities
 - `game.players()`: list of player entity ids.
@@ -249,3 +356,62 @@ scripts/main.luau:3: attempt to index nil with 'name' (2 times this tick)
     scripts/main.luau:3 in function 'award'
     scripts/main.luau:6 in a function
 ```
+
+## Game kit
+
+Ready-made behaviours are built into the engine: use them before writing
+your own. Put one on an entity with `script = "kit/pickup"` and tune it
+with the entity's props, or use its functions from your script with
+`local pickup = require("kit/pickup")`. Nothing needs copying into the
+project. (A project file `scripts/kit/pickup.luau` replaces the built-in
+one, if you ever need to change how a behaviour works.)
+
+- `kit/core`: shared helpers: kit events, values on the HUD, players.
+- `kit/health`: hit points for players and entities: damage, healing,
+  death, and respawn at the last checkpoint.
+- `kit/score`: points for players and teams, a leader, a winning score.
+- `kit/pickup`: a coin, key or heart players collect by touching it:
+  points, an item, health; sound and effect; can come back after a while.
+- `kit/door`: blocks that open by a trigger, a key item, or coming close.
+- `kit/checkpoint`: where a player comes back after dying or falling.
+- `kit/killzone`: lava, spikes, or "everything below this height".
+- `kit/platform`: a solid platform that travels between points and
+  carries the players standing on it.
+- `kit/spawner`: makes entities every few seconds up to a limit.
+- `kit/enemy`: walks after players it can see, hurts them on touch, and
+  is beaten by jumping on its head.
+- `kit/race`: start line, gates and finish with a clock, laps, best times.
+- `kit/round`: waiting, countdown, playing, ended, and again.
+
+Each behaviour's props, functions and events are documented at the top of
+its source (the `kit_list` and `kit_get` tools show them). Behaviours
+report what happens as kit events, which any script can listen to:
+
+```lua
+local kit = require("kit/core")
+local score = require("kit/score")
+
+-- Coins are entities with script = "kit/pickup"; this adds a bonus.
+kit.on("pickup", function(player, id, info)
+    if info.name == "big_coin" then
+        score.add(player, 10)
+        kit.message(player, "Bonus!", 2)
+    end
+end)
+kit.on("death", function(who, by)
+    if kit.is_player(who) then game.broadcast(kit.name(who) .. " is out") end
+end)
+```
+
+Values the kit shows (`score`, `health`, `time`, `message`...) go to the
+player's game screen under those names when there is one
+(`kit.screen("hud")`); without a screen they show as a line of text.
+
+Entities of kind `"platform"` are solid boxes (their `size`): characters
+stand on them and are carried along when a script moves them with
+`game.move`. Everything else about an entity stays as it is: it does not
+block anything unless its kind is `"platform"`.
+
+Whole games built from these (coin hunt, race, arena survival, parkour)
+are stamped into a project with the `template_apply` tool; each writes a
+short script of its own that you can read and change.

@@ -81,6 +81,10 @@ pub enum EditOp {
     /// rules (noise, height, slope, distance to a path). Example:
     /// {"op":"graph","graph":"forest_edge","min":[0,0],"max":[60,60]}.
     Graph(crate::graph::GraphRun),
+    /// Lay a road, path, wall, fence, trench or river along a smooth curve
+    /// through points, following the ground. Example: {"op":"spline",
+    /// "kind":"road","points":[[0,0,0],[20,0,5],[40,0,30]],"width":6}.
+    Spline(crate::spline::SplineRun),
     /// Place a copy of a prefab (see prefab_list) with its own materials.
     Stamp {
         prefab: String,
@@ -220,7 +224,10 @@ impl ShapeSpec {
 impl EditOp {
     /// Ops that read the world and are baked when committed.
     pub fn is_baked(&self) -> bool {
-        matches!(self, EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_))
+        matches!(
+            self,
+            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_)
+        )
     }
 
     /// Check an op and turn it into its journal form. Prefab names are
@@ -228,7 +235,7 @@ impl EditOp {
     pub fn resolve(&self, field: &str, models: &ModelStore, materials: &Materials) -> ApiResult<StoredOp> {
         let sf = format!("{field}.shape");
         Ok(match self {
-            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) => {
+            EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_) => {
                 return Err(ApiError::internal("brushes are baked by the session, not resolved alone").with_field(field.to_string()));
             }
             EditOp::Stamp {

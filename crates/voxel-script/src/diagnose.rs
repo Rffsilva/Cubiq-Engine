@@ -1404,10 +1404,12 @@ fn check_require(cx: &mut Cx) {
         let Some(v) = toks.get(k).filter(|t| t.kind == Kind::Str) else {
             continue;
         };
-        if scripts.contains(&v.value) {
+        let built_in = v.value.starts_with(crate::kit::PREFIX) && crate::kit::source(&v.value).is_some();
+        if built_in || scripts.contains(&v.value) {
             continue;
         }
-        let sugg: Vec<String> = suggest(&v.value, scripts.iter().map(String::as_str))
+        let kit = crate::kit::names();
+        let sugg: Vec<String> = suggest(&v.value, scripts.iter().map(String::as_str).chain(kit.iter().map(String::as_str)))
             .into_iter()
             .map(|s| format!("'{s}'"))
             .collect();

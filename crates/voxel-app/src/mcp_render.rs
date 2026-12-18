@@ -361,6 +361,7 @@ impl State {
             | Event::MaterialsChanged
             | Event::LightingChanged { .. }
             | Event::EntitiesChanged { .. }
+            | Event::PinsChanged { .. }
             | Event::NotesChanged { .. } => {}
         }
     }

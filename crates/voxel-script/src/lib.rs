@@ -8,6 +8,7 @@
 //! [`GameRules`]: voxel_net::core::GameRules
 
 mod diagnose;
+pub mod kit;
 mod runtime;
 mod trace;
 
@@ -65,13 +66,25 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "can_see",
     "cutscene",
     "stop_cutscene",
+    "ui",
+    "ui_set",
+    "talk",
+    "end_talk",
+    "data",
+    "set_data",
+    "give",
+    "take",
+    "count",
+    "items",
 ];
 
 /// Events `game.on` accepts.
-pub const EVENTS: &[&str] = &["join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck"];
+pub const EVENTS: &[&str] = &[
+    "join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck", "ui_click", "choice", "talk_end",
+];
 
 /// Methods a behaviour table may have.
-pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "removed"];
+pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "arrive", "stuck", "removed"];
 
 /// Script folder inside a project.
 pub const DIR: &str = "scripts";
@@ -153,6 +166,27 @@ pub fn load_dir(project_root: &Path) -> Result<Vec<Script>, String> {
             return Err(format!("more than {MAX_SCRIPTS} scripts in {}", dir.display()));
         }
     }
+    // scripts/kit/<name>.luau replaces the built-in kit behaviour of that name.
+    if let Ok(rd) = std::fs::read_dir(dir.join("kit")) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".luau")) else {
+                continue;
+            };
+            if check_name(name).is_err() || !p.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if bytes.len() > MAX_SCRIPT_BYTES {
+                return Err(format!("{}: larger than {} KB", p.display(), MAX_SCRIPT_BYTES / 1024));
+            }
+            let source = String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", p.display()))?;
+            out.push(Script {
+                name: format!("{}{name}", kit::PREFIX),
+                source,
+            });
+        }
+    }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }
@@ -162,16 +196,18 @@ pub fn load_dir(project_root: &Path) -> Result<Vec<Script>, String> {
 pub fn dir_signature(project_root: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if let Ok(rd) = std::fs::read_dir(project_root.join(DIR)) {
-        let mut v: Vec<_> = rd
-            .flatten()
-            .filter_map(|e| {
-                let m = e.metadata().ok()?;
-                Some((e.file_name(), m.len(), m.modified().ok()))
-            })
-            .collect();
-        v.sort();
-        v.hash(&mut h);
+    for dir in [project_root.join(DIR), project_root.join(DIR).join("kit")] {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            let mut v: Vec<_> = rd
+                .flatten()
+                .filter_map(|e| {
+                    let m = e.metadata().ok()?;
+                    Some((e.file_name(), m.len(), m.modified().ok()))
+                })
+                .collect();
+            v.sort();
+            v.hash(&mut h);
+        }
     }
     h.finish()
 }
