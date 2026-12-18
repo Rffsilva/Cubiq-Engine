@@ -9,6 +9,10 @@ voxel edit ~/games/my-game --generator layered   # new project: hills, biomes, t
 voxel edit ~/games/my-game --mcp-port 7781       # also let an AI agent drive it
 ```
 
+To play a project as a player would, with no editor around it, use
+`voxel play ~/games/my-game` (Esc quits). `voxel new <folder> --template
+coin_hunt` makes a project that is a working game from the start.
+
 With `--mcp-port`, the editor serves the same MCP tools as `voxel mcp`
 over HTTP at `http://127.0.0.1:<port>/mcp`, on the same open project. What
 an agent changes shows up in the window at once, and `viewport_capture`

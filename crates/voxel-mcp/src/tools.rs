@@ -358,6 +358,7 @@ impl VoxelServer {
                 + Self::pin_router()
                 + Self::job_router()
                 + Self::kit_router()
+                + Self::dist_router()
                 + Self::play_router(),
         }
     }

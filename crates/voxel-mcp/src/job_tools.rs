@@ -80,6 +80,11 @@ impl Jobs {
         })
     }
 
+    /// The engine program this server was started from, if known.
+    pub fn engine_exe(&self) -> Option<PathBuf> {
+        self.exe.clone()
+    }
+
     fn start(self: &Arc<Self>, kind: JobKind, args: Vec<String>) -> ApiResult<JobInfo> {
         let exe = self.exe.clone().ok_or_else(|| {
             ApiError::new(ErrorCode::FailedPrecondition, "this server can't start engine runs")

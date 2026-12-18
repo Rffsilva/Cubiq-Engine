@@ -66,6 +66,20 @@ fn material_color(mats: &[MaterialInfo], id: u16) -> Color32 {
 }
 
 pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
+    if st.player_only {
+        // `voxel play`: the game fills the window; no menus, panels or
+        // editor shortcuts.
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if let Some(p) = &mut st.play {
+                // Network and server numbers are for the editor's play mode.
+                p.stats.clear();
+                viewport(ui, eng, st, sampler, size, dt);
+            } else {
+                ui.centered_and_justified(|ui| ui.heading("Starting the game..."));
+            }
+        });
+        return;
+    }
     shortcuts(ui.ctx(), eng, st);
     menu_bar(ui, eng, st);
     if st.show_left {

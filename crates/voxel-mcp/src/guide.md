@@ -432,3 +432,22 @@ after every larger change.
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
 
+
+## Giving the game to players
+
+- When the game plays well (`script_check` clean, a play test passing),
+  `game_package {}` makes a folder the owner can hand to anyone: the
+  engine program, a copy of the project, a start script (`play.command`
+  on macOS, double-clickable; `play.sh` on Linux) and a `README.txt` with
+  the controls. It goes to `packages/<project>` in the projects folder,
+  or to `out`; `world` picks where players start. Tell the owner the
+  folder and the start script from the answer.
+- A package runs on the operating system and processor type it was made
+  on, and it is a snapshot: after changing the game, call `game_package`
+  again (the same folder is updated).
+- The owner plays the project itself, without packaging, with the command
+  line `voxel play <project folder>`: the game only, no editor. You cannot
+  open that window for them; give them the command. Test with `play_start`.
+- Setting up on a new machine (`scripts/install.sh`, `voxel doctor`,
+  `voxel mcp-config`, `voxel new`) is described in the repository's
+  README.md and AGENTS.md.

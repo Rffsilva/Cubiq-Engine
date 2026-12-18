@@ -8,6 +8,7 @@
 
 mod cutscene_tools;
 mod dialogue_tools;
+mod dist_tools;
 mod entity_tools;
 mod fx_tools;
 mod graph_tools;
