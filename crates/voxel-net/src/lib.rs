@@ -25,7 +25,7 @@ pub mod server;
 pub mod wire;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.
@@ -34,6 +34,9 @@ pub const AREA_RADIUS: f64 = 160.0;
 pub const STATE_EVERY: u64 = 2;
 /// Most players in one server.
 pub const MAX_PLAYERS: usize = 64;
+/// Most presses of one action button (attack, use, interact) a player
+/// may send per second; faster ones are dropped.
+pub const ACTIONS_PER_SECOND: u64 = 10;
 /// How far a player can dig or build, metres from the eyes.
 pub const REACH: f64 = 8.0;
 

@@ -4,7 +4,11 @@
 --   "kit/health" on an entity that should have hit points. Players get
 --   health as soon as anything uses this module. A dead player comes back
 --   after a moment at their last checkpoint (kit/checkpoint), or where they
---   started. Other entities are removed when they die.
+--   started. Other entities are removed when they die. All damage in a
+--   game goes through game.damage(target, amount, source): this module
+--   listens to it, so weapons (kit/weapon), projectiles (game.shoot),
+--   enemies, kill zones and your own scripts all hurt in the same way.
+--   Only players and entities with an `hp` prop can be hurt.
 --
 -- Props:
 --   max_hp (number, default 100): full health of this entity.
@@ -18,7 +22,8 @@
 -- Functions:
 --   health.get(id), health.max(id): current and full health.
 --   health.damage(id, amount, by): take health away; `by` (optional) is the
---     entity that did it. Returns true if this killed it.
+--     entity that did it. Returns true if this killed it. The same as
+--     game.damage(id, amount, by).
 --   health.heal(id, amount): give health back, up to full.
 --   health.set_max(id, max): change full health (and fill it up).
 --   health.kill(id, by): kill at once.
@@ -132,9 +137,14 @@ local function die(id, by)
     end
 end
 
-function health.damage(id, amount, by)
+-- Every game.damage call ends up here.
+local function take(id, amount, by)
     amount = amount or 0
     if amount <= 0 or game.entity(id) == nil or health.is_dead(id) then
+        return false
+    end
+    if not kit.is_player(id) and type(game.prop(id, "hp")) ~= "number" then
+        -- Things without health (props, platforms, debris) shrug it off.
         return false
     end
     if (safe_until[id] or 0) > game.time() then
@@ -149,6 +159,15 @@ function health.damage(id, amount, by)
     store(id, hp)
     kit.emit("damage", id, amount, by, hp)
     return false
+end
+
+game.on("damage", take)
+
+function health.damage(id, amount, by)
+    if type(amount) ~= "number" or game.entity(id) == nil then
+        return false
+    end
+    return game.damage(id, amount, by)
 end
 
 function health.kill(id, by)

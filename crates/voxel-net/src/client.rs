@@ -167,6 +167,19 @@ impl ClientCore {
         self.out.push(ClientMsg::Action(a));
     }
 
+    /// Press an action button (attack or use, the other mouse button,
+    /// interact). `aim` is the direction aimed along; None: where the
+    /// player looks.
+    pub fn press(&mut self, which: voxel_sim::ActionKind, aim: Option<DVec3>) {
+        let a = aim.and_then(|a| a.try_normalize()).unwrap_or(DVec3::ZERO).as_vec3();
+        // Three decimals are plenty for a direction and keep it short.
+        let q = |v: f32| (v * 1000.0).round() / 1000.0;
+        self.out.push(ClientMsg::Act {
+            which,
+            aim: [q(a.x), q(a.y), q(a.z)],
+        });
+    }
+
     /// Click a button of the game screen.
     pub fn ui_click(&mut self, element: &str) {
         self.out.push(ClientMsg::UiClick { element: element.into() });
@@ -399,12 +412,20 @@ impl ClientCore {
             }
         }
         let own = self.entity;
+        // Projectiles are not sent as they move: they are drawn on the
+        // curve their launch gives.
+        let fly = |mut v: EntityView| {
+            if let Some(f) = &v.flight {
+                (v.pos, v.yaw, v.pitch) = f.at(v.pos, t);
+            }
+            v
+        };
         match pair {
             None => {
                 let newest = &self.snaps[n - 1].1;
                 let oldest = &self.snaps[0].1;
                 let s = if t < tick_t(oldest) { oldest } else { newest };
-                s.entities.iter().filter(|e| e.id != own).cloned().collect()
+                s.entities.iter().filter(|e| e.id != own).cloned().map(fly).collect()
             }
             Some((a, b)) => {
                 let span = tick_t(b) - tick_t(a);
@@ -413,7 +434,7 @@ impl ClientCore {
                     .iter()
                     .filter(|e| e.id != own)
                     .map(|eb| match a.entities.iter().find(|x| x.id == eb.id) {
-                        Some(ea) => {
+                        Some(ea) if eb.flight.is_none() => {
                             let mut v = eb.clone();
                             for k in 0..3 {
                                 v.pos[k] = ea.pos[k] + (eb.pos[k] - ea.pos[k]) * f;
@@ -423,7 +444,7 @@ impl ClientCore {
                             v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
                             v
                         }
-                        None => eb.clone(),
+                        _ => fly(eb.clone()),
                     })
                     .collect()
             }

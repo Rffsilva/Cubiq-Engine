@@ -73,15 +73,33 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "take",
     "count",
     "items",
+    "hit_scan",
+    "hit_sphere",
+    "damage",
+    "shoot",
+    "set_digging",
 ];
 
 /// Events `game.on` accepts.
 pub const EVENTS: &[&str] = &[
-    "join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck", "ui_click", "choice", "talk_end",
+    "join",
+    "leave",
+    "enter",
+    "exit",
+    "tick",
+    "break",
+    "arrive",
+    "stuck",
+    "ui_click",
+    "choice",
+    "talk_end",
+    "action",
+    "damage",
+    "projectile_hit",
 ];
 
 /// Methods a behaviour table may have.
-pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "arrive", "stuck", "removed"];
+pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "arrive", "stuck", "removed", "damaged", "interact"];
 
 /// Script folder inside a project.
 pub const DIR: &str = "scripts";

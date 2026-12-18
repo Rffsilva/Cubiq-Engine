@@ -173,7 +173,8 @@ scenes".
 ## Game kit: ready-made behaviours and templates
 
 - Start a game from a template, then make it your own. `template_list`
-  shows them (coin hunt, race, arena survival, parkour); `template_apply
+  shows them (coin hunt, race, arena survival with a blaster or sword,
+  parkour); `template_apply
   {"template": "coin_hunt", "world": "level-1"}` builds a whole working
   game in one call: a world (or an existing one, at `options.center`),
   spawn points, entities, a short game script, a game screen and an intro
@@ -197,7 +198,8 @@ scenes".
   close), `kit/checkpoint`, `kit/killzone` (lava, or everything below a
   height), `kit/platform` (moving platforms players ride; the entity's
   kind must be `"platform"`, which makes it solid), `kit/spawner`,
-  `kit/enemy` (chases and hurts players; beaten by jumping on it),
+  `kit/enemy` (chases and hurts players; beaten with a weapon or by
+  jumping on it), `kit/weapon` and `kit/npc` (see "Combat and NPCs"),
   `kit/race` (start, gates, finish, clock), `kit/score` (points, teams, a
   winning score), `kit/round` (waiting, countdown, playing, ended).
 - Your own scripts work with the kit instead of replacing it:
@@ -214,6 +216,58 @@ scenes".
   (`play_events` shows them) and gives each bot's `screen_values` (score,
   health, time, message...) and each entity's props, so a bot walking
   into a pickup or a kill zone shows the behaviour working.
+
+## Combat and NPCs
+
+- Players have three action buttons: **primary** (attack or use: left
+  mouse, or F in the editor), **secondary** (right mouse) and
+  **interact** (E). They do nothing by themselves: the game's scripts
+  decide. The quick way is the kit, with no script at all.
+- A weapon for everyone: `entity_place {"kind": "rules", "name":
+  "sword", "pos": [0, 0, 0], "script": "kit/weapon", "props": {"mode":
+  "melee", "damage": 15, "range": 2.4, "cooldown": 0.4}}`. A gun:
+  `"mode": "ranged"` with `speed` (of the projectile, m/s; 0 hits at
+  once), `gravity` (9.8 for arrows and grenades), `explode` (metres: it
+  blows a hole into the world and loose pieces fall), `model` (a prefab
+  drawn as the projectile), `effect` and `sound`. On an entity of any
+  other kind with a `model`, the weapon lies in the level until a player
+  walks up and takes it.
+- Things to fight: `kit/enemy` (a simple chaser, good in crowds from a
+  `kit/spawner`) and `kit/npc`, a character with states: it stands or
+  walks a `patrol` (a list of points), chases a player it sees (`sight`,
+  `needs_sight`), attacks from close or shoots (`attack`: "melee",
+  "ranged" or "none"; `damage`, `range`, `cooldown`), flees under
+  `flee_below` of its health, and returns home when it loses the player
+  or goes past its `leash`. `"hostile": false` makes a peaceful
+  villager that runs when hurt. Give both `"rig": "player"` (or your
+  own rig) so they are drawn. `kit_list` has every prop.
+- All damage goes through one place, `game.damage(target, amount,
+  source)`, and `kit/health` applies it: players and entities with an
+  `hp` prop lose health, everything else ignores it. So a kit weapon
+  hurts an npc you wrote yourself, and your own trap hurts kit enemies.
+- Writing it by hand (see `script_reference`, "Combat"):
+  `game.on("action", function(player, which, aim, eye) ... end)`, then
+  `game.hit_scan(eye, aim, range, player)` for an instant shot,
+  `game.hit_sphere(center, radius, player)` for a swing, or
+  `game.shoot{from = eye, dir = aim, speed = 40, owner = player, damage =
+  10}` for a projectile; `"projectile_hit"` tells what it hit. A
+  behaviour with an `interact(self, player)` method hears the E key when
+  the player is within 3 m: levers, chests, people to talk to.
+- Clicks also dig unless the game says otherwise: call
+  `game.set_digging(false)` in a game with weapons (the arena template
+  does).
+- Test a fight with bots: `play_step` with `{"bot": "ana", "act":
+  "primary", "aim_at": [x, y + 1, z]}` presses the button once, aiming
+  at that point (an enemy's `pos` from `play_state`, a metre up). A
+  weapon's cooldown is game time: run about 12 to 15 ticks per shot.
+  `play_aim` shows what the bot would hit before it fires (a wall in the
+  way, or too far for a swing). `play_state` shows each entity's `hp`,
+  an npc's `state`, a player's `weapon`; `play_expect` knows the events
+  "action" (`trigger`: the button) and "projectile_hit" (`bot`: who shot).
+- Up to 256 projectiles fly at once and each is sent to players once, so
+  fast-firing weapons are fine for 64 players; explosions are world
+  edits sent to everyone, so keep `explode` for rockets and grenades,
+  not for every bullet.
 
 ## Procedural graphs: rules instead of hand placement
 
@@ -558,8 +612,9 @@ after every larger change.
   players (real clients, in memory). Nothing moves until `play_step`.
 - `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
   or `toward` a point (straight line; walls are not avoided), plus
-  `jump`, `run`, a one-time `action` (dig/build), `chat` or `choose`
-  (an answer in a conversation). End early
+  `jump`, `run`, a one-time `action` (dig/build), `act` (press an
+  action button: attack, use, interact), `chat` or `choose` (an answer
+  in a conversation). End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
   show what happened; `play_expect` checks it.

@@ -360,6 +360,7 @@ impl VoxelServer {
                 + Self::kit_router()
                 + Self::scene_router()
                 + Self::dist_router()
+                + Self::combat_router()
                 + Self::play_router(),
         }
     }

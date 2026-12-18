@@ -15,7 +15,10 @@ Every script file runs once when the game starts. A script can:
   you store on it) and these methods are called when they apply:
   `init(self)`, `tick(self, dt)`, `enter(self, who)` and `exit(self, who)`
   (trigger entities: a character walked in or out), `arrive(self)` and
-  `stuck(self)` (walking characters), `removed(self)`.
+  `stuck(self)` (walking characters), `removed(self)`,
+  `interact(self, player)` (a player pressed the interact key, E, within
+  3 m of it: a lever, a shopkeeper) and `damaged(self, amount, source)`
+  (something hit it, see `game.damage`).
 
 ```lua
 -- scripts/coin.luau: put on trigger entities with kind "trigger"
@@ -78,6 +81,9 @@ end)
 | `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
+| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse) or `"interact"` (E); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
+| `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
+| `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
 
 ## Functions
 
@@ -306,6 +312,70 @@ function Guard.arrive(self) if self.chasing then game.broadcast("Caught!") end e
 return Guard
 ```
 
+### Combat: actions, hits, damage, projectiles
+Players press action buttons (the `"action"` event); scripts decide what
+they do. The usual chain: an action arrives, the script asks what the
+attack touches (`game.hit_scan` for a shot, `game.hit_sphere` for a
+swing) or launches a projectile (`game.shoot`), and what is hit takes
+`game.damage`. `kit/weapon` and `kit/npc` do all of this from entity
+props; write it yourself only for something they cannot do.
+- `game.hit_scan(from, dir, range, ignore)`: the first thing a straight
+  line from `from` in direction `dir` meets within `range` metres
+  (default 50, up to 300): `{id, point, normal, distance, material}` or
+  `nil`. `id` is the entity hit; for the voxels (a wall, the ground) `id`
+  is nil and `material` names what was hit. `ignore` (optional) is an
+  entity id or a list of ids the line passes through: give the attacker,
+  or the line stops in their own body.
+- `game.hit_sphere(center, radius, ignore, through_walls)`: the ids of
+  the entities within `radius` metres of `center` (up to 64), nearest
+  first. Ones behind a wall are left out unless `through_walls` is true.
+- What can be hit: characters (players, anything that walks or has a
+  rig), physics bodies, and entities with a `size` or a `model`. Spawn
+  points, triggers and projectiles are never hit.
+- `game.damage(target, amount, source)`: tell the game that `target`
+  takes `amount` damage from `source` (an entity id, optional). It runs
+  the target's own `damaged(self, amount, source)` method and every
+  `"damage"` handler, and returns `true` if one of them says the target
+  died. With `kit/health` loaded (any kit behaviour that hurts loads it)
+  players and entities with an `hp` prop lose health; nothing else
+  happens to entities without health. All damage in a game goes through
+  here: weapons, projectiles, enemies, kill zones.
+- `game.shoot{from = pos, dir = {x, y, z}, speed = 30, gravity = 0,
+  life = 3, owner = id, damage = 0, radius = 0.1, explode = 0,
+  effect = "sparks", sound = "impact", model = "prefab", name = ""}`:
+  launch a projectile; returns its entity id (kind `"projectile"`), or
+  `nil` when 256 are already flying. Only `from` and `dir` are required.
+  It flies at `speed` m/s (up to 300), drops by `gravity` m/s² (9.8 for
+  an arrow), and ends after `life` seconds (up to 30). It hits the
+  voxels and any entity that can be hit except its `owner`; `radius`
+  makes it fatter against entities. When it hits, the `"projectile_hit"`
+  event runs, `effect` and `sound` play there, and with `damage` above 0
+  what it hit takes `game.damage(target, damage, owner)`. With `explode`
+  (metres, up to 4) it also blows a hole of that radius into the world,
+  pieces left without support break off and fall like after any dig,
+  everything in the blast takes the damage, and it also goes off when its
+  life runs out (a grenade). Projectiles are cheap: players are sent a
+  projectile once, when it is launched, and draw its flight themselves.
+- `game.set_digging(on)`: may players dig and build with their clicks
+  (true when the game starts)? Games with weapons usually turn it off.
+
+A blaster for everyone, written by hand:
+
+```lua
+game.set_digging(false)
+game.on("action", function(player, which, aim, eye)
+    if which == "primary" then
+        game.shoot{from = eye, dir = aim, speed = 40, owner = player,
+                   damage = 10, effect = "sparks"}
+    end
+end)
+game.on("projectile_hit", function(hit)
+    if hit.target and game.entity(hit.target).kind == "target" then
+        game.broadcast("Bullseye!")
+    end
+end)
+```
+
 ### Voxels
 - `game.voxel(pos)`: the material name at a point, or `nil` for air.
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
@@ -342,7 +412,13 @@ one, if you ever need to change how a behaviour works.)
   carries the players standing on it.
 - `kit/spawner`: makes entities every few seconds up to a limit.
 - `kit/enemy`: walks after players it can see, hurts them on touch, and
-  is beaten by jumping on its head.
+  is beaten with a weapon or by jumping on its head.
+- `kit/weapon`: what players attack with on the attack button: a melee
+  swing, a shot, or an explosive; props set damage, range, cooldown,
+  projectile speed, effect and sound.
+- `kit/npc`: a character that stands guard or patrols between points,
+  chases and attacks (melee or ranged) players it sees, flees when badly
+  hurt and goes back home.
 - `kit/race`: start line, gates and finish with a clock, laps, best times.
 - `kit/round`: waiting, countdown, playing, ended, and again.
 

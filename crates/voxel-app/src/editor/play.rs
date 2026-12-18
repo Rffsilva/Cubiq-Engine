@@ -38,6 +38,9 @@ pub struct PlayUi {
     /// Left click: dig here. Shift+left: build here.
     pub dig: Option<RayHit>,
     pub build: Option<RayHit>,
+    /// Action buttons pressed this frame (left click or F: primary, right
+    /// click: secondary, E: interact), each with the direction aimed in.
+    pub press: Vec<(voxel_sim::ActionKind, [f64; 3])>,
     pub hud: Option<String>,
     /// The game screen the server shows this player, with its values.
     pub screen: Option<(
@@ -150,6 +153,9 @@ impl Play {
                 at: hit.voxel_center,
                 radius: 0.4,
             });
+        }
+        for (which, aim) in ui.press.drain(..) {
+            c.core.press(which, Some(DVec3::from_array(aim)));
         }
         if let Some(id) = ui.ui_click.take() {
             c.core.ui_click(&id);
@@ -288,8 +294,10 @@ impl Play {
             {
                 // Tumbling things (debris) carry a full rotation and their
                 // box centre; the rest stand upright on `pos`.
+                // Projectiles carry their centre too, and point the way they fly.
                 let (position, rotation) = match e.rot {
                     Some(q) => (feet, glam::DQuat::from_array(q).normalize()),
+                    None if e.flight.is_some() => (feet, rot * glam::DQuat::from_rotation_z(e.pitch.to_radians())),
                     None => (feet + DVec3::Y * (h * 0.5), rot),
                 };
                 out.push(ObjectInstance {

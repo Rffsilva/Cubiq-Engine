@@ -25,6 +25,9 @@ pub mod kinds {
     pub const PLATFORM: &str = "platform";
     /// A player's character (made by the game, never placed in a level).
     pub const PLAYER: &str = "player";
+    /// Something shot: an arrow, a bullet, a rocket (made by scripts with
+    /// `game.shoot`, never placed in a level).
+    pub const PROJECTILE: &str = "projectile";
 }
 
 /// The rig players get (built into the engine; a project's
@@ -127,6 +130,10 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub walk: Option<Box<crate::nav::Walk>>,
+    /// How it flies, for projectiles (server only; clients get the launch).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub projectile: Option<Box<crate::projectile::Projectile>>,
 }
 
 impl Entity {
@@ -150,6 +157,7 @@ impl Entity {
             anim: None,
             body: None,
             walk: None,
+            projectile: None,
         }
     }
 
@@ -172,6 +180,7 @@ impl Entity {
             anim: None,
             body: None,
             walk: None,
+            projectile: None,
         }
     }
 

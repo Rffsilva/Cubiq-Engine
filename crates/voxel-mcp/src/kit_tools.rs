@@ -62,7 +62,7 @@ const HOW: &str = "Put a behaviour on an entity with its script field (entity_pl
 #[tool_router(router = kit_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The game kit: ready-made, tested behaviours built into the engine (health, pickups, doors, checkpoints, spawners, enemies, races, scores and teams, kill zones, moving platforms, rounds). For each: what it does, how to use it, the entity props that configure it, its functions and the events it reports. Use these before writing game scripts from scratch.",
+        description = "The game kit: ready-made, tested behaviours built into the engine (health, pickups, doors, checkpoints, spawners, enemies, weapons, npcs that patrol and fight, races, scores and teams, kill zones, moving platforms, rounds). For each: what it does, how to use it, the entity props that configure it, its functions and the events it reports. Use these before writing game scripts from scratch.",
         annotations(read_only_hint = true)
     )]
     async fn kit_list(&self) -> Result<Json<KitList>, ToolError> {

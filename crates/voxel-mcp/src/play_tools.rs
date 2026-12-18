@@ -177,7 +177,7 @@ fn sorted(mut r: Vec<ExpectResult>) -> Vec<ExpectResult> {
 
 impl VoxelServer {
     /// Run `f` on the play session off the async runtime.
-    async fn with_play<R: Send + 'static>(
+    pub(crate) async fn with_play<R: Send + 'static>(
         &self,
         ct: CancellationToken,
         f: impl FnOnce(&mut PlaySession, &Cancel) -> ApiResult<R> + Send + 'static,
@@ -293,7 +293,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it). `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins), messages and log lines. Same inputs, same result. Example: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}."
+        description = "Run the game for some ticks (30 per second) with bots following inputs: `move` [x, z] direction, or `toward` a point (stops on arrival), plus yaw, pitch, jump, run, a one-time `action` (dig/build), `act` (press an action button once: \"primary\" attacks or uses, \"secondary\", \"interact\"; aim with `aim_at` a point or `aim` a direction, otherwise the bot aims where it looks), `chat` and `choose` (pick answer 1-9 of the conversation the bot is in; play_state shows it). `until` ends the step early (a trigger entered, all bots arrived, a message). Returns bot positions, events (trigger enter/leave, joins, actions, projectile hits), messages and log lines. Same inputs, same result. Examples: {\"ticks\": 300, \"inputs\": [{\"bot\": \"ana\", \"toward\": [12, 0, 4], \"run\": true}], \"until\": {\"arrived\": true}}; an attack: {\"ticks\": 15, \"inputs\": [{\"bot\": \"ana\", \"act\": \"primary\", \"aim_at\": [14, 1, 4]}]}."
     )]
     async fn play_step(&self, ct: CancellationToken, Parameters(a): Parameters<StepSpec>) -> Result<Json<StepReport>, ToolError> {
         self.with_play(ct, move |p, c| p.step(&a, c)).await.map(Json).map_err(ToolError)
@@ -329,7 +329,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Check expectations on the running game: an event happened (by a tick), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts, a prop a script set, a clip a script is playing. Returns pass/fail with what was found.",
+        description = "Check expectations on the running game: an event happened (by a tick; also \"action\" and \"projectile_hit\"), did not happen, a bot is near/far from a point, on the ground, above a height (didn't fall through), its HUD shows text, a message arrived, no script errors, clients in sync, entity counts, a prop a script set, a clip a script is playing. Returns pass/fail with what was found.",
         annotations(read_only_hint = true)
     )]
     async fn play_expect(&self, ct: CancellationToken, Parameters(a): Parameters<ExpectArgs>) -> Result<Json<ExpectReport>, ToolError> {
