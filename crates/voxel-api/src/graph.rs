@@ -900,12 +900,18 @@ impl Session {
                 }
                 let (_, source, _) = self.world_source()?;
                 let mut s = Sampler::new(source, 0);
+                let liquids = self.liquids();
                 let idx = |x: i32, y: i32, z: i32| (x + sx * (y + sy * z)) as usize;
                 let mut block = vec![0u16; (sx * sy * sz) as usize];
                 for z in 0..sz {
                     for y in 0..sy {
                         for x in 0..sx {
                             block[idx(x, y, z)] = s.voxel(IVec3::new(tx + x, y0 + y, tz + z));
+                            // Water is not ground: columns are shaped
+                            // from their bed.
+                            if liquids.is(block[idx(x, y, z)]) {
+                                block[idx(x, y, z)] = 0;
+                            }
                         }
                     }
                 }

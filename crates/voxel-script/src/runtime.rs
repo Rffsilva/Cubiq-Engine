@@ -540,11 +540,15 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, dialogue.as_str()));
                     }
                 }
-                SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => {
-                    let event = if matches!(ev, SimEvent::Arrived { .. }) {
-                        "arrive"
-                    } else {
-                        "stuck"
+                SimEvent::Arrived { entity }
+                | SimEvent::Stuck { entity }
+                | SimEvent::EnterWater { entity }
+                | SimEvent::LeaveWater { entity } => {
+                    let event = match ev {
+                        SimEvent::Arrived { .. } => "arrive",
+                        SimEvent::Stuck { .. } => "stuck",
+                        SimEvent::EnterWater { .. } => "enter_water",
+                        _ => "leave_water",
                     };
                     if let Some((s, f, me)) = self.method(entity.0, event) {
                         self.call(ac, &s, &f, me);
@@ -1190,6 +1194,50 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     Ok(b.mass())
                 }
                 None => Err(rt_err(format!("game.impulse: entity {id} has no physics body"))),
+            }
+        })?,
+    )?;
+    set(
+        "in_water",
+        scope.create_function(move |_, id: u32| {
+            let mut guard = ac.borrow_mut();
+            let a = &mut **guard;
+            let Some(e) = a.sim.entities.get(&EntityId(id)) else {
+                return Ok(false);
+            };
+            // Characters and bodies: what the simulation found last tick.
+            // Anything else: is there liquid where it is?
+            if e.character.is_some() || e.body.is_some() {
+                return Ok(a.sim.in_water(EntityId(id)));
+            }
+            let vs = voxel_sim::VoxelWorld::voxel_size(&*a.world);
+            let p = e.pos() + glam::DVec3::new(0.0, vs * 0.5, 0.0);
+            Ok(voxel_sim::VoxelWorld::liquid(&mut *a.world, (p / vs).floor().as_ivec3()))
+        })?,
+    )?;
+    set(
+        "set_density",
+        scope.create_function(move |_, (id, density): (u32, f64)| {
+            if !(density.is_finite() && (0.05..=20.0).contains(&density)) {
+                return Err(rt_err(
+                    "game.set_density: density must be 0.05 to 20 (water is 1: below 1 floats, above 1 sinks; wood 0.6, stone 2.4)",
+                ));
+            }
+            let mut a = ac.borrow_mut();
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.set_density: there is no entity {id}")))?;
+            match e.body.as_mut() {
+                Some(b) => {
+                    b.density = density * voxel_sim::body::WATER_DENSITY;
+                    b.wake();
+                    Ok(())
+                }
+                None => Err(rt_err(format!(
+                    "game.set_density: entity {id} has no physics body (only debris floats or sinks; characters always float)"
+                ))),
             }
         })?,
     )?;

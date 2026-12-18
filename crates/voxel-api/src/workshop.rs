@@ -260,7 +260,13 @@ pub fn mirror_op(op: &EditOp, axis: MirrorAxis, c: f64) -> Option<EditOp> {
             from: from.clone(),
             to: to.clone(),
         },
-        EditOp::Stamp { .. } | EditOp::Sculpt(_) | EditOp::Texture(_) | EditOp::Scatter(_) | EditOp::Graph(_) | EditOp::Spline(_) => {
+        EditOp::Stamp { .. }
+        | EditOp::Sculpt(_)
+        | EditOp::Texture(_)
+        | EditOp::Scatter(_)
+        | EditOp::Graph(_)
+        | EditOp::Spline(_)
+        | EditOp::FillWater(_) => {
             return None;
         }
     })

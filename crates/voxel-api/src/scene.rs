@@ -791,6 +791,13 @@ impl Session {
                         }
                     }
                 }
+                EditOp::FillWater(f) => {
+                    if let Some(m) = &f.material
+                        && let Err(e) = known.materials.resolve(&format!("{at}.material"), m)
+                    {
+                        fail(e);
+                    }
+                }
                 _ => {
                     if let Err(e) = op.resolve(&at, &self.models, &known.materials) {
                         fail(e);
@@ -1228,6 +1235,7 @@ impl Session {
                     emission: m.emission,
                     metal: m.metal,
                     variation: m.variation,
+                    liquid: m.liquid,
                     description: m.description.clone(),
                 };
                 steps.push(with_op("material", to_value(&spec)));

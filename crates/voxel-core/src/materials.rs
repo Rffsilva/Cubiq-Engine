@@ -42,7 +42,9 @@ pub mod id {
     pub const LATTICE_B: u16 = 16;
     pub const MOSS_ROCK: u16 = 17;
     pub const PLACED: u16 = 18;
-    pub const COUNT: usize = 19;
+    /// The built-in liquid: drawn as voxels, but nothing collides with it.
+    pub const WATER: u16 = 19;
+    pub const COUNT: usize = 20;
 }
 
 fn srgb(c: u32) -> [f32; 3] {
@@ -100,5 +102,47 @@ pub fn table() -> Vec<MaterialGpu> {
     set(LATTICE_B, 0x3a8ad0, 160, 0);
     set(MOSS_ROCK, 0x5f6e4c, 220, 0);
     set(PLACED, 0xd8c040, 150, 0);
+    // Water: smooth (sharp sky highlights) and almost free of speckle, so
+    // a pond reads as one calm surface. It is opaque: the renderer has no
+    // transparency.
+    t[WATER as usize] = MaterialGpu {
+        albedo: srgb(0x2b6f9e),
+        packed: pack(26, 0, false, 10),
+    };
     t
+}
+
+/// Which material ids are liquids: voxels that are drawn but that
+/// characters, bodies, rays and ground queries pass through. One bit per
+/// slot of the material table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Liquids([u64; TABLE_SIZE / 64]);
+
+impl Default for Liquids {
+    /// Just the built-in water.
+    fn default() -> Self {
+        let mut l = Self([0; TABLE_SIZE / 64]);
+        l.set(id::WATER);
+        l
+    }
+}
+
+impl Liquids {
+    pub fn set(&mut self, id: u16) {
+        if (id as usize) < TABLE_SIZE {
+            self.0[id as usize / 64] |= 1 << (id % 64);
+        }
+    }
+
+    /// True for a liquid material (never for air).
+    #[inline]
+    pub fn is(&self, id: u16) -> bool {
+        (id as usize) < TABLE_SIZE && self.0[id as usize / 64] & (1 << (id % 64)) != 0
+    }
+
+    /// True for anything that is neither air nor liquid.
+    #[inline]
+    pub fn solid(&self, id: u16) -> bool {
+        id != 0 && !self.is(id)
+    }
 }

@@ -259,6 +259,7 @@ impl Session {
         let n = size.x as usize * size.y as usize * size.z as usize;
         let (_, source, _) = self.world_source()?;
         let mut s = Sampler::new(source, 0);
+        let liquids = self.liquids();
         // Read the block with a margin of `depth` (and 2 for slopes).
         let m = depth.unwrap_or(0).max(if t.pattern == Pattern::Slope { 2 } else { 0 });
         let ra = a - IVec3::splat(m);
@@ -268,8 +269,11 @@ impl Session {
         for z in 0..rs.z {
             for y in 0..rs.y {
                 for x in 0..rs.x {
+                    // Liquids count as air: never repainted, and the
+                    // bed under them is skin.
                     let v = IVec3::new(x, y, z);
-                    block[idx(v)] = s.voxel(ra + v);
+                    let m = s.voxel(ra + v);
+                    block[idx(v)] = if liquids.is(m) { 0 } else { m };
                 }
             }
         }
@@ -498,6 +502,10 @@ impl Session {
             for (k, (x, z, h)) in chunk.iter().enumerate() {
                 let (c, gx, gz) = (&g[k * 3], &g[k * 3 + 1], &g[k * 3 + 2]);
                 let Some(y) = c.height else { continue };
+                // Nothing is planted under water.
+                if c.water.is_some() {
+                    continue;
+                }
                 if let Some([a, b]) = sc.heights
                     && !(y >= a.min(b) && y <= a.max(b))
                 {

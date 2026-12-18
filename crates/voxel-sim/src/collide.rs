@@ -11,8 +11,13 @@ use glam::{DVec3, IVec3};
 pub trait VoxelWorld {
     /// Edge of one voxel, metres.
     fn voxel_size(&self) -> f64;
-    /// True for solid voxels (anything but air).
+    /// True for solid voxels (anything but air and liquids).
     fn solid(&mut self, v: IVec3) -> bool;
+    /// True for liquid voxels (water): never solid, characters swim in
+    /// them and bodies float or sink.
+    fn liquid(&mut self, _v: IVec3) -> bool {
+        false
+    }
 }
 
 /// Gap kept between a box and the surface it rests against, metres. Keeps
@@ -162,6 +167,9 @@ pub struct TestWorld {
     pub solid: std::collections::HashSet<IVec3>,
     /// Everything below this voxel row is solid ground.
     pub ground_below: Option<i32>,
+    /// A box of water (voxels from the first corner up to, not
+    /// including, the second) wherever it is not solid.
+    pub water: Option<(IVec3, IVec3)>,
 }
 
 impl VoxelWorld for TestWorld {
@@ -171,6 +179,10 @@ impl VoxelWorld for TestWorld {
 
     fn solid(&mut self, v: IVec3) -> bool {
         self.ground_below.is_some_and(|g| v.y < g) || self.solid.contains(&v)
+    }
+
+    fn liquid(&mut self, v: IVec3) -> bool {
+        !self.solid(v) && self.water.is_some_and(|(lo, hi)| v.cmpge(lo).all() && v.cmplt(hi).all())
     }
 }
 

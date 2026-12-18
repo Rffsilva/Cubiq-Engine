@@ -129,7 +129,9 @@ pub enum Expect {
         /// "broke_off" (a loose piece fell off as debris), "fell_out" (an
         /// entity fell out of the world), "impact" (a falling piece hit
         /// something hard), "arrived" (a walking character got where a
-        /// script sent it), "stuck" (it could not get further) or
+        /// script sent it), "stuck" (it could not get further),
+        /// "enter_water" / "leave_water" (a character or loose piece went
+        /// into or came out of water) or
         /// "ui_click" (a player clicked a screen button; `trigger` is the
         /// button's id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
@@ -213,6 +215,9 @@ pub struct BotState {
     pub pos: [f64; 3],
     pub vel: [f64; 3],
     pub on_ground: bool,
+    /// In water (at least knee deep): it swims, and holding jump swims up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_water: bool,
     /// Where the bot's own client predicted it.
     pub predicted: [f64; 3],
     /// Times the server corrected the bot's prediction.
@@ -857,6 +862,8 @@ impl PlaySession {
                     }
                     SimEvent::Arrived { entity }
                     | SimEvent::Stuck { entity }
+                    | SimEvent::EnterWater { entity }
+                    | SimEvent::LeaveWater { entity }
                     | SimEvent::UiClick { entity, .. }
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
@@ -896,6 +903,7 @@ impl PlaySession {
                     pos: e.map(|e| e.pos).unwrap_or(ch.pos),
                     vel: ch.vel,
                     on_ground: ch.on_ground,
+                    in_water: self.core.sim.in_water(voxel_sim::EntityId(b.client.entity)),
                     predicted: b.client.predicted.pos,
                     corrections: b.client.stats.corrections,
                     hud: b.client.hud.clone(),
@@ -986,6 +994,8 @@ impl PlaySession {
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
             SimEvent::Stuck { entity } => ("stuck", None, *entity),
+            SimEvent::EnterWater { entity } => ("enter_water", None, *entity),
+            SimEvent::LeaveWater { entity } => ("leave_water", None, *entity),
             SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
             SimEvent::DialogueChoice { dialogue, entity, .. } => ("dialogue_choice", Some(dialogue.as_str()), *entity),
             SimEvent::DialogueEnd { dialogue, entity } => ("dialogue_end", Some(dialogue.as_str()), *entity),
@@ -1007,7 +1017,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 14] = [
+        const EVENTS: [&str; 16] = [
             "action",
             "projectile_hit",
             "trigger_enter",
@@ -1019,6 +1029,8 @@ impl PlaySession {
             "impact",
             "arrived",
             "stuck",
+            "enter_water",
+            "leave_water",
             "ui_click",
             "dialogue_choice",
             "dialogue_end",

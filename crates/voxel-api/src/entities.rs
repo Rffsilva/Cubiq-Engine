@@ -305,7 +305,7 @@ impl Session {
     /// Collision for the simulation against the open world (edits included).
     pub fn sim_world(&self) -> ApiResult<SimWorld> {
         let (_, source, _) = self.world_source()?;
-        Ok(SimWorld::from_sampler(Sampler::new(source, 0)))
+        Ok(SimWorld::from_sampler(Sampler::new(source, 0), self.liquids()))
     }
 }
 
@@ -313,17 +313,21 @@ impl Session {
 /// world changes: it caches bricks.
 pub struct SimWorld {
     sampler: Sampler,
-    /// Solid bits of recently used bricks (direct-mapped by brick), so the
-    /// many lookups of collision and path finding skip the sampler's map.
-    cache: Vec<(IVec3, [u64; 8])>,
+    liquids: voxel_core::materials::Liquids,
+    /// Solid and liquid bits of recently used bricks (direct-mapped by
+    /// brick), so the many lookups of collision and path finding skip the
+    /// sampler's map.
+    cache: Vec<(IVec3, [u64; 8], [u64; 8])>,
 }
 
-/// Bricks kept as solid bits (64 bytes each).
+/// Bricks kept as solid and liquid bits (128 bytes each).
 const SOLID_CACHE: usize = 1024;
 
 impl SimWorld {
+    /// Collision against a source where only the built-in water is
+    /// liquid; [`Session::sim_world`] knows the project's liquids too.
     pub fn new(source: std::sync::Arc<dyn voxel_gen::ChunkSource>) -> Self {
-        Self::from_sampler(Sampler::new(source, 0))
+        Self::from_sampler(Sampler::new(source, 0), Default::default())
     }
 
     /// Forget what was cached about a box (metres) that changed.
@@ -339,11 +343,38 @@ impl SimWorld {
         }
     }
 
-    fn from_sampler(sampler: Sampler) -> Self {
+    fn from_sampler(sampler: Sampler, liquids: voxel_core::materials::Liquids) -> Self {
         Self {
             sampler,
-            cache: vec![(IVec3::splat(i32::MIN), [0; 8]); SOLID_CACHE],
+            liquids,
+            cache: vec![(IVec3::splat(i32::MIN), [0; 8], [0; 8]); SOLID_CACHE],
         }
+    }
+
+    /// The cache slot holding the brick of voxel `v`, and the voxel's bit.
+    fn slot(&mut self, v: IVec3) -> (usize, usize, u64) {
+        let b = v.div_euclid(IVec3::splat(8));
+        let h = (b.x.wrapping_mul(73_856_093) ^ b.y.wrapping_mul(19_349_663) ^ b.z.wrapping_mul(83_492_791)) as u32 as usize % SOLID_CACHE;
+        if self.cache[h].0 != b {
+            let brick = self.sampler.brick(b);
+            let (mut solid, mut liquid) = ([0u64; 8], [0u64; 8]);
+            for z in 0..8u32 {
+                for y in 0..8u32 {
+                    for x in 0..8u32 {
+                        let m = brick[cell512(x, y, z) as usize];
+                        if m != 0 {
+                            let i = x + 8 * (y + 8 * z);
+                            let bits = if self.liquids.is(m) { &mut liquid } else { &mut solid };
+                            bits[(i / 64) as usize] |= 1 << (i % 64);
+                        }
+                    }
+                }
+            }
+            self.cache[h] = (b, solid, liquid);
+        }
+        let l = v - b * 8;
+        let i = (l.x + 8 * (l.y + 8 * l.z)) as u32;
+        (h, (i / 64) as usize, 1 << (i % 64))
     }
 }
 
@@ -353,25 +384,12 @@ impl voxel_sim::VoxelWorld for SimWorld {
     }
 
     fn solid(&mut self, v: IVec3) -> bool {
-        let b = v.div_euclid(IVec3::splat(8));
-        let h = (b.x.wrapping_mul(73_856_093) ^ b.y.wrapping_mul(19_349_663) ^ b.z.wrapping_mul(83_492_791)) as u32 as usize % SOLID_CACHE;
-        if self.cache[h].0 != b {
-            let brick = self.sampler.brick(b);
-            let mut bits = [0u64; 8];
-            for z in 0..8u32 {
-                for y in 0..8u32 {
-                    for x in 0..8u32 {
-                        if brick[cell512(x, y, z) as usize] != 0 {
-                            let i = x + 8 * (y + 8 * z);
-                            bits[(i / 64) as usize] |= 1 << (i % 64);
-                        }
-                    }
-                }
-            }
-            self.cache[h] = (b, bits);
-        }
-        let l = v - b * 8;
-        let i = (l.x + 8 * (l.y + 8 * l.z)) as u32;
-        self.cache[h].1[(i / 64) as usize] & (1 << (i % 64)) != 0
+        let (h, word, bit) = self.slot(v);
+        self.cache[h].1[word] & bit != 0
+    }
+
+    fn liquid(&mut self, v: IVec3) -> bool {
+        let (h, word, bit) = self.slot(v);
+        self.cache[h].2[word] & bit != 0
     }
 }

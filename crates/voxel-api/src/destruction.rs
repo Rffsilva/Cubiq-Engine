@@ -148,6 +148,8 @@ impl Session {
             return Err(ApiError::invalid("max", "the changed box is too large to check for loose pieces"));
         }
         let mut sampler = Sampler::new(w.source.clone(), 0);
+        // Liquids hold nothing up and never break off: they count as air.
+        let liquids = self.liquids();
         let index = |v: IVec3| -> Option<usize> {
             let l = v - lo;
             (l.cmpge(IVec3::ZERO).all() && l.cmplt(size).all()).then(|| (l.x + size.x * (l.y + size.y * l.z)) as usize)
@@ -167,7 +169,7 @@ impl Session {
                         continue;
                     }
                     let m = sampler.voxel(seed);
-                    if m == 0 {
+                    if !liquids.solid(m) {
                         state[si] = 4;
                         continue;
                     }
@@ -191,7 +193,7 @@ impl Session {
                                 _ => {}
                             }
                             let nm = sampler.voxel(n);
-                            if nm == 0 {
+                            if !liquids.solid(nm) {
                                 state[ni] = 4;
                                 continue;
                             }

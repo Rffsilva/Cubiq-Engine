@@ -20,6 +20,10 @@ pub const RESTITUTION: f64 = 0.15;
 pub const FRICTION: f64 = 0.7;
 /// Density of voxel debris, kg/m³ (stone).
 pub const DENSITY: f64 = 2400.0;
+/// Density of water, kg/m³: bodies lighter than this float.
+pub const WATER_DENSITY: f64 = 1000.0;
+/// How strongly liquid slows a body in it, per second.
+pub const WATER_DRAG: f64 = 3.0;
 /// Below these speeds for [`SLEEP_TICKS`] ticks a body sleeps.
 pub const SLEEP_SPEED: f64 = 0.08;
 pub const SLEEP_TICKS: u32 = 20;
@@ -47,6 +51,12 @@ pub struct Body {
     solid: Vec<bool>,
     pub sleeping: bool,
     still: u32,
+    /// What it weighs in liquid, kg/m³: below [`WATER_DENSITY`] it
+    /// floats, above it sinks (stone, the default, sinks). Does not
+    /// change its mass.
+    pub density: f64,
+    /// Share of the body in liquid after the last step, 0 to 1.
+    pub wet: f64,
 }
 
 /// The 26 directions whose farthest points approximate the hull.
@@ -148,6 +158,8 @@ impl Body {
             solid,
             sleeping: false,
             still: 0,
+            density: DENSITY,
+            wet: 0.0,
         })
     }
 
@@ -201,6 +213,19 @@ impl Body {
         let (pos0, rot0) = (self.pos, self.rot);
         for _ in 0..SUBSTEPS {
             self.vel.y -= BODY_GRAVITY * h;
+            // Liquid: lift by the share of the body in it, and drag.
+            let mut in_liquid = u32::from(w.liquid((self.pos / vs).floor().as_ivec3()));
+            for i in 0..self.points.len() {
+                let p = self.pos + self.rot * self.points[i];
+                in_liquid += u32::from(w.liquid((p / vs).floor().as_ivec3()));
+            }
+            self.wet = in_liquid as f64 / (self.points.len() + 1) as f64;
+            if in_liquid > 0 {
+                self.vel.y += BODY_GRAVITY * (WATER_DENSITY / self.density.max(1.0)) * self.wet * h;
+                let keep = 1.0 - (WATER_DRAG * self.wet * h).min(1.0);
+                self.vel *= keep;
+                self.ang *= keep;
+            }
             let speed = self.vel.length();
             if speed > MAX_SPEED {
                 self.vel *= MAX_SPEED / speed;

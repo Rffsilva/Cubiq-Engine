@@ -37,6 +37,10 @@ impl VoxelWorld for WithBodies<'_, '_> {
         let c = (v.as_dvec3() + DVec3::splat(0.5)) * self.w.voxel_size();
         self.boxes.iter().any(|b| b.contains(c)) || self.bodies.iter().any(|b| b.1.contains(c))
     }
+
+    fn liquid(&mut self, v: glam::IVec3) -> bool {
+        self.w.liquid(v)
+    }
 }
 use crate::controller::{self, CharacterParams, CharacterState, Input};
 use crate::entity::{Entity, EntityId, LevelEntity, PLAYER_RIG, RUNTIME_IDS, kinds};
@@ -152,7 +156,20 @@ pub enum SimEvent {
         effect: String,
         sound: String,
     },
+    /// A character or physics body went into liquid (at least a quarter
+    /// of it is under).
+    EnterWater {
+        entity: EntityId,
+    },
+    /// It came out again.
+    LeaveWater {
+        entity: EntityId,
+    },
 }
+
+/// At least this share of a character or body in liquid counts as "in
+/// water" for events and scripts (about knee deep for a person).
+pub const IN_WATER: f64 = 0.25;
 
 /// Speed change (m/s) that counts as a body hitting something.
 pub const IMPACT_SPEED: f64 = 3.0;
@@ -170,6 +187,8 @@ pub struct Sim {
     default_spawn: DVec3,
     /// Where each platform's box was last tick, to carry what stands on it.
     pub(crate) platform_prev: BTreeMap<EntityId, Aabb>,
+    /// Characters and bodies that were in liquid after the last tick.
+    wet: BTreeSet<EntityId>,
 }
 
 impl Sim {
@@ -192,7 +211,38 @@ impl Sim {
             spawn_turn: 0,
             default_spawn,
             platform_prev: BTreeMap::new(),
+            wet: BTreeSet::new(),
         }
+    }
+
+    /// True if the character or physics body was in liquid (at least
+    /// [`IN_WATER`] of it) after the last tick.
+    pub fn in_water(&self, id: EntityId) -> bool {
+        self.wet.contains(&id)
+    }
+
+    /// Tell who went into or out of liquid this tick.
+    fn water_events(&mut self, w: &mut dyn VoxelWorld, events: &mut Vec<SimEvent>) {
+        let mut now = BTreeSet::new();
+        for e in self.entities.values() {
+            let wet = match (&e.character, &e.body) {
+                (Some(c), _) => controller::submerged(w, &self.params, c.pos()),
+                (None, Some(b)) => b.wet,
+                _ => continue,
+            };
+            if wet >= IN_WATER {
+                now.insert(e.id);
+            }
+        }
+        for id in now.difference(&self.wet) {
+            events.push(SimEvent::EnterWater { entity: *id });
+        }
+        for id in self.wet.difference(&now) {
+            if self.entities.contains_key(id) {
+                events.push(SimEvent::LeaveWater { entity: *id });
+            }
+        }
+        self.wet = now;
     }
 
     /// Add an entity made while the game runs; returns its new id.
@@ -468,6 +518,7 @@ impl Sim {
             }
         }
         self.step_projectiles(w, &mut events);
+        self.water_events(w, &mut events);
         events
     }
 

@@ -55,6 +55,7 @@ fn lighting_and_materials() {
             roughness: 0.15,
             emission: 0.0,
             metal: true,
+            liquid: false,
             variation: 0.0,
             description: String::new(),
         })

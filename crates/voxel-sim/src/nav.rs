@@ -112,9 +112,18 @@ impl std::fmt::Display for NavError {
 /// not stop it standing (metres; at most half the step height).
 pub const KNEE: f64 = 0.25;
 
+/// Deepest water walkers wade through, metres.
+pub const WADE: f64 = 0.7;
+
 /// True if a character of these settings fits standing with its feet at
 /// `feet`: the box from knee height to the top of the head is free.
 pub fn fits(w: &mut dyn VoxelWorld, p: &NavParams, feet: DVec3) -> bool {
+    // Not where the water is deeper than wading: walkers keep out of
+    // ponds and rivers (their bed is a floor only where it is shallow).
+    let vs = w.voxel_size();
+    if w.liquid(((feet + DVec3::new(0.0, WADE, 0.0)) / vs).floor().as_ivec3()) {
+        return false;
+    }
     let knee = KNEE.min(p.step_up * 0.5);
     let b = Aabb::standing(feet + DVec3::new(0.0, knee + SKIN, 0.0), p.half_width, p.height - knee - 2.0 * SKIN);
     !overlaps_solid(w, &b)
