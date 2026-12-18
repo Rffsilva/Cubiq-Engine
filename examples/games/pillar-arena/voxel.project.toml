@@ -1,0 +1,6 @@
+format = 1
+name = "pillar-arena"
+description = "Survive waves of enemies in a stone arena with pillars for cover"
+engine = "0.0.1"
+default_world = "arena"
+created = "2026-12-18T12:00:41Z"

@@ -118,6 +118,7 @@ the game.
 | `voxel mcp-config [--project P]` | Print the MCP settings to paste into Claude |
 | `voxel package <project> --out <dir>` | A folder players can run |
 | `voxel serve <project>` | Dedicated multiplayer server |
+| `voxel check <project>` | Bots play every level to its win; PASS/FAIL table |
 | `voxel doctor` | Check GPU, folders, scripting; print MCP settings |
 | `voxel selftest`, `voxel bench`, `voxel screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
 

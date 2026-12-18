@@ -99,7 +99,7 @@ pub struct Deleted {
 #[tool_router(router = prefab_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Save the voxels in a box of the open world as a prefab: build something once (a house, a tree, a lamp post), then place copies with the edit tool's stamp op. Copies keep their materials. Max 64 m per side."
+        description = "Save the voxels in a box of the open world as a prefab: build something once (a house, a tree, a lamp post), then place copies with the edit tool's stamp op. Copies keep their materials. Max 64 m per side. Build it away from the level (x = 100), save it, then carve it away. Example: {\"name\": \"lamp\", \"min\": [99, 0, 99], \"max\": [101, 4, 101]}."
     )]
     async fn prefab_from_region(
         &self,

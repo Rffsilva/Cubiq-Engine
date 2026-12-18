@@ -1,0 +1,21 @@
+format = 1
+model = "b434b73c02afea1c496451c69c521150"
+size = [
+    38,
+    19,
+    38,
+]
+solid = 15344
+description = ""
+source = "copied from world 'arena', box [98.000, 0.000, 98.000] to [102.000, 2.000, 102.000]"
+created = "2026-12-18T12:00:59Z"
+materials = [
+    [
+    3,
+    13004,
+],
+    [
+    257,
+    2340,
+],
+]

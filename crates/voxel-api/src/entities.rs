@@ -67,7 +67,14 @@ pub struct EntityPlace {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EntityUpdate {
+    /// The entity's id. Leave it out (or 0) and give `entity` instead.
+    #[serde(default)]
     pub id: u32,
+    /// The entity's current name, instead of `id` (the names
+    /// `world_describe` and `game_check` use). To rename it, give the new
+    /// name in `name`.
+    #[serde(default)]
+    pub entity: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -90,6 +97,30 @@ pub struct EntityUpdate {
     /// Replaces all props when given.
     #[serde(default)]
     pub props: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+/// The id of the entity named by `id` or, when that is 0, by `name`.
+fn entity_id(list: &[LevelEntity], id: u32, name: Option<&str>) -> ApiResult<u32> {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    match (id, name) {
+        (0, None) => Err(ApiError::invalid("id", "say which entity: give its id or its name in `entity`")
+            .with_hint("entity_list or world_describe shows every entity with its id and name")),
+        (0, Some(n)) => list.iter().find(|e| e.name == n).map(|e| e.id).ok_or_else(|| {
+            let names: Vec<&str> = list.iter().map(|e| e.name.as_str()).filter(|n| !n.is_empty()).take(20).collect();
+            ApiError::new(ErrorCode::NotFound, format!("no entity is named '{n}'"))
+                .with_field("entity")
+                .with_hint(if names.is_empty() {
+                    "no entity in this world has a name; use its id from entity_list".to_string()
+                } else {
+                    format!("named entities: {}", names.join(", "))
+                })
+        }),
+        (id, _) => list
+            .iter()
+            .any(|e| e.id == id)
+            .then_some(id)
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no entity {id}")).with_field("id")),
+    }
 }
 
 fn check_word(field: &str, s: &str, max: usize) -> ApiResult<()> {
@@ -225,10 +256,8 @@ impl Session {
     pub fn entity_update(&mut self, req: &EntityUpdate) -> ApiResult<LevelEntity> {
         self.writable_project()?;
         let mut list = self.entity_list()?;
-        let i = list
-            .iter()
-            .position(|e| e.id == req.id)
-            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no entity {}", req.id)).with_field("id"))?;
+        let id = entity_id(&list, req.id, req.entity.as_deref())?;
+        let i = list.iter().position(|e| e.id == id).expect("entity_id found it");
         let mut e = list[i].clone();
         if let Some(v) = &req.kind {
             e.kind = v.clone();
@@ -264,6 +293,13 @@ impl Session {
         list[i] = e.clone();
         self.entities_write(list)?;
         Ok(e)
+    }
+
+    /// Delete an entity found by id or, with `id` 0, by its name.
+    pub fn entity_delete_by(&mut self, id: u32, name: Option<&str>) -> ApiResult<u32> {
+        let id = entity_id(&self.entity_list()?, id, name)?;
+        self.entity_delete(id)?;
+        Ok(id)
     }
 
     pub fn entity_delete(&mut self, id: u32) -> ApiResult<()> {

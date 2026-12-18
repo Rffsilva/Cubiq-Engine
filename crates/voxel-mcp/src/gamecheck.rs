@@ -20,6 +20,11 @@ use voxel_sim::{SimEvent, TICK_HZ};
 
 use crate::play::{BotInput, Expect, PlaySession, PlayTest, StepSpec};
 
+mod fight;
+mod quests;
+pub use fight::FightResult;
+pub use quests::QuestRun;
+
 /// Ticks per driving step: bots re-aim this often.
 const CHUNK: u64 = 5;
 /// Ticks between progress checks of a driven bot.
@@ -104,7 +109,8 @@ const HAZARD_WORDS: [&str; 11] = [
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WinCondition {
-    /// A player's HUD text contains this (case is ignored).
+    /// A player's HUD text, or a text value on its game screen (a kit
+    /// message such as "You survived!"), contains this (case is ignored).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hud_contains: Option<String>,
     /// A chat or script message containing this reached a player (case
@@ -315,6 +321,10 @@ pub struct Run {
     /// The bots' inputs, for a saved play test.
     pub steps: Vec<StepSpec>,
     pub real_ms: f64,
+    /// What the bots did when they fought the game's enemies.
+    pub fight: Option<FightResult>,
+    /// How a bot did with the project's quests.
+    pub quests: Option<QuestRun>,
 }
 
 // --------------------------------------------------------------- the check
@@ -330,6 +340,9 @@ struct Goal {
     reach: f64,
     auto: bool,
     missing: bool,
+    /// Part of a course that must be done in this order (kit/race start,
+    /// gates, finish): not re-ordered nearest first.
+    in_order: bool,
 }
 
 /// One driven bot.
@@ -405,6 +418,7 @@ fn find_goals(s: &PlaySession, plan: &CheckPlan, bot_ids: &BTreeSet<u32>) -> (Ve
             reach: if trigger { 0.0 } else { half + 0.7 },
             auto,
             missing: false,
+            in_order: false,
         }
     };
     if !plan.goals.is_empty() {
@@ -423,6 +437,7 @@ fn find_goals(s: &PlaySession, plan: &CheckPlan, bot_ids: &BTreeSet<u32>) -> (Ve
                         reach: 0.0,
                         auto: false,
                         missing: true,
+                        in_order: true,
                     },
                 },
             )
@@ -435,6 +450,35 @@ fn find_goals(s: &PlaySession, plan: &CheckPlan, bot_ids: &BTreeSet<u32>) -> (Ve
         .filter(|e| !bot_ids.contains(&e.id.0) && e.player.is_none() && e.kind != "spawn" && e.kind != "debris")
         .filter(|e| !has_word(&e.name, &HAZARD_WORDS) && !has_word(&e.kind, &HAZARD_WORDS))
         .collect();
+    // A race course (kit/race): the start, the gates in their order, then
+    // the finish, driven in that order (a gate skipped does not count).
+    let mut course: Vec<(u8, f64, &voxel_sim::Entity)> = candidates
+        .iter()
+        .filter(|e| e.script.as_deref() == Some("kit/race"))
+        .map(|e| {
+            let role = e.props.get("role").and_then(|v| v.as_str()).unwrap_or("start");
+            let rank = match role {
+                "start" => 0,
+                "gate" => 1,
+                _ => 2,
+            };
+            (rank, e.props.get("order").and_then(|v| v.as_f64()).unwrap_or(1.0), *e)
+        })
+        .collect();
+    if course.iter().any(|c| c.0 == 2) {
+        course.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+        let goals = course
+            .iter()
+            .map(|c| Goal {
+                in_order: true,
+                ..make(c.2, true)
+            })
+            .collect();
+        return (
+            goals,
+            Some("a race course (kit/race): start, every gate in order, then the finish".into()),
+        );
+    }
     let named: Vec<Goal> = candidates
         .iter()
         .filter(|e| has_word(&e.name, &GOAL_WORDS) || has_word(&e.kind, &GOAL_WORDS))
@@ -524,9 +568,9 @@ impl Watch {
         }
         let tick = s.tick();
         for b in s.bot_states() {
-            if let (Some(want), Some(h)) = (&w.hud_contains, &b.hud)
-                && h.to_lowercase().contains(&want.to_lowercase())
-            {
+            let Some(want) = &w.hud_contains else { break };
+            let want = want.to_lowercase();
+            if let Some(h) = b.screen_text().lines().find(|l| l.to_lowercase().contains(&want)) {
                 self.won = Some((tick, b.name.clone(), format!("{}'s HUD shows \"{h}\"", b.name)));
                 return;
             }
@@ -588,7 +632,20 @@ fn goal_met(s: &PlaySession, w: &Watch, g: &Goal) -> Option<(u64, String)> {
     }
     let id = g.id?;
     let states = s.bot_states();
-    let here = s.sim().entities.get(&voxel_sim::EntityId(id));
+    // Scripts may take an entity away and put a copy back with the same
+    // name, or unnamed in the same place (a new round's coins): follow the
+    // copy instead of counting the goal as collected.
+    let here = s.sim().entities.get(&voxel_sim::EntityId(id)).or_else(|| {
+        s.sim().entities.values().find(|e| {
+            e.kind == g.kind
+                && e.player.is_none()
+                && if e.name.is_empty() {
+                    (DVec3::from_array(e.pos) - g.at).length() < 0.5
+                } else {
+                    e.name == g.name
+                }
+        })
+    });
     let at = here.map(|e| DVec3::from_array(e.pos)).unwrap_or(g.at);
     let near = states
         .iter()
@@ -810,8 +867,8 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
     let (mut goals, goals_note) = find_goals(s, plan, &bot_ids);
     let mut goal_cut = None;
     // Nearest first from the first player, chained: the order a player
-    // would collect them in.
-    {
+    // would collect them in (a course keeps its own order).
+    if !goals.iter().any(|g| g.in_order) {
         let mut from = start_state.first().map(|b| DVec3::from_array(b.pos)).unwrap_or(DVec3::ZERO);
         let mut left = goals;
         let mut ordered = Vec::new();
@@ -912,9 +969,38 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
         }
         results.push(r);
     }
+    // Enemies to beat (an arena, waves): bots with weapons fight them
+    // until the win shows or the time is up.
+    // Quests (a role-playing game): a bot talks to the characters and
+    // does the steps.
+    let mut quested = None;
+    if w.won.is_none() && quests::wanted(s) && s.tick() < MAX_TOTAL_TICKS {
+        let limit = (plan.time_limit * 4).max(240 * TICK_HZ as u64).min(MAX_TOTAL_TICKS - s.tick());
+        quested = Some(quests::play(s, &mut w, plan, limit, cancel)?);
+    }
+    let mut fought = None;
+    if (goals.is_empty() && quested.is_none() || plan.win.is_some() && w.won.is_none()) && fight::wanted(s) && s.tick() < MAX_TOTAL_TICKS {
+        let limit = plan.time_limit.max(60 * TICK_HZ as u64).min(MAX_TOTAL_TICKS - s.tick());
+        fought = Some(fight::fight(s, &mut w, plan, limit, cancel)?);
+    }
+    // A win that comes with time (a round that ends, a timer): keep the
+    // game running until it shows or the time limit is up.
+    if let Some(win) = &plan.win {
+        let until = (s.tick() + plan.time_limit).min(MAX_TOTAL_TICKS);
+        while w.won.is_none() && s.tick() < until {
+            cancel.check()?;
+            let n = (CHUNK * 6).min(until - s.tick());
+            w.advance(s, Vec::new(), n, cancel)?;
+            w.check_win(s, win);
+        }
+    }
     // Let scripts react (a win screen a second after the goal), and give a
     // game with nothing to drive some time to show its errors.
-    let settle = if goals.is_empty() { 10 * TICK_HZ as u64 } else { TICK_HZ as u64 };
+    let settle = if goals.is_empty() && fought.is_none() && quested.is_none() {
+        10 * TICK_HZ as u64
+    } else {
+        TICK_HZ as u64
+    };
     let mut left = settle;
     while left > 0 {
         let n = left.min(CHUNK * 6);
@@ -1045,6 +1131,8 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
         steps: w.steps,
         real_ms: real_s * 1000.0,
         perf,
+        fight: fought,
+        quests: quested,
     })
 }
 
@@ -1089,6 +1177,13 @@ pub struct GameReport {
     pub game_time_s: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_test: Option<SavedCheckTest>,
+    /// When the game has enemies and the bots hold weapons: how the fight
+    /// went (the bots fight after reaching the goals, until the win shows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fight: Option<FightResult>,
+    /// When the project has quests: how a bot did playing them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quests: Option<QuestRun>,
     pub notes: Vec<String>,
     /// Real milliseconds the check took.
     pub real_ms: f64,
@@ -1127,6 +1222,8 @@ pub fn not_started(world: &str, e: &ApiError) -> GameReport {
         ticks: 0,
         game_time_s: 0.0,
         saved_test: None,
+        fight: None,
+        quests: None,
         notes: Vec::new(),
         real_ms: 0.0,
     }
@@ -1196,7 +1293,7 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
             let blocked: Vec<&SpawnPath> = g.paths.iter().filter(|p| !p.reachable).collect();
             if let Some(p) = blocked.first() {
                 sug.push(format!(
-                    "'{}' at {} can't be reached from the spawn at {}: the best path ends at {}. Open a way in (doorways at least 1 m wide and 2 m tall, ledges under 0.85 m); nav_map with from/to shows where it stops.",
+                    "'{}' at {} can't be reached from the spawn at {}: the best path ends at {}. Open a way in (doorways at least 1 m wide and 2 m tall, steps and ledges under 0.85 m); nav_map with from/to shows where it stops. If it sits inside the ground, world_describe's notes say so and give the height to move it to.",
                     g.name,
                     fmt_p(g.at),
                     fmt_p(p.spawn),
@@ -1211,10 +1308,37 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
             }
         }
     }
+    if let Some(q) = &run.quests {
+        let all = q.done == q.quests;
+        let detail = match &q.stuck {
+            Some(why) => format!("{}; stuck at {why}", q.detail),
+            None => q.detail.clone(),
+        };
+        checks.push(line("quests", all, "warning", detail));
+        if let Some(why) = q.stuck.as_ref().filter(|_| !all) {
+            sug.push(format!(
+                "The bot could not finish the quests: {why}. Check it with quest_check and dialogue_check, then play that part with play_start and play_step (a bot's `choose` answers, `act: \"interact\"` talks)."
+            ));
+        }
+    }
+    if let Some(f) = &run.fight {
+        checks.push(line("fight", true, "info", f.detail.clone()));
+    }
     if let Some(w) = &run.win {
         checks.push(line("win", w.met, "error", w.detail.clone()));
         if !w.met {
-            sug.push(if goals.iter().all(|g| g.reached) && !goals.is_empty() {
+            sug.push(if let Some(f) = run.fight.as_ref().filter(|_| goals.iter().all(|g| g.reached)) {
+                format!(
+                    "The bots fought ({}) but the win never showed ({}): check that enemies can reach the players and be hit (play_view, play_aim), and the script that should announce the win (script_read).",
+                    f.detail,
+                    w.condition.describe()
+                )
+            } else if goals.is_empty() && run.quests.is_none() {
+                format!(
+                    "Nobody won ({}) and there was nothing to go to or fight: name the goals (`goals`), give players a weapon (kit/weapon) if they must fight, or check the win condition's spelling.",
+                    w.condition.describe()
+                )
+            } else if !goals.is_empty() && goals.iter().all(|g| g.reached) {
                 format!(
                     "Every goal was reached but the win never showed ({}): check the script that should announce it (script_read), or the condition's spelling.",
                     w.condition.describe()
@@ -1391,6 +1515,8 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
         ticks: run.ticks,
         game_time_s: round2(run.ticks as f64 / TICK_HZ as f64),
         saved_test: None,
+        fight: run.fight,
+        quests: run.quests,
         notes,
         real_ms: round2(run.real_ms),
     }
@@ -1426,8 +1552,22 @@ fn summary(world: &str, passed: bool, checks: &[CheckLine], run: &Run, plan: &Ch
                 None => s.push_str(&format!("; '{}' was not: {}. ", g.name, g.detail)),
             }
         }
-    } else if run.win.is_none() {
+    } else if run.win.is_none() && run.fight.is_none() && run.quests.is_none() {
         s.push_str("It has no goal to play towards, so only errors, falls and speed were checked. ");
+    }
+    if let Some(q) = &run.quests {
+        let mut d = q.detail.clone();
+        if let Some(c) = d.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        s.push_str(&format!("{d}. "));
+    }
+    if let Some(f) = &run.fight {
+        let mut d = f.detail.clone();
+        if let Some(c) = d.get_mut(0..1) {
+            c.make_ascii_uppercase();
+        }
+        s.push_str(&format!("{d}. "));
     }
     if let Some(w) = &run.win {
         if w.met {

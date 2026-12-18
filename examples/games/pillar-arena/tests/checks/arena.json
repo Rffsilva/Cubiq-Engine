@@ -1,0 +1,7 @@
+{
+  "win": {
+    "hud_contains": "you win"
+  },
+  "time_limit_s": 180.0,
+  "run": false
+}

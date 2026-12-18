@@ -864,7 +864,7 @@ impl EditorApp {
                     Action::PrefabFromRegion { name, min, max, trim } => Some(share::Cmd::PrefabFromRegion { name, min, max, trim }),
                     Action::PrefabDelete(name) => Some(share::Cmd::PrefabDelete { name }),
                     Action::EntityPlace(e) => Some(share::Cmd::EntityPlace(e)),
-                    Action::EntityUpdate(e) => Some(share::Cmd::EntityUpdate(e)),
+                    Action::EntityUpdate(e) => Some(share::Cmd::EntityUpdate(Box::new(e))),
                     Action::EntityDelete(id) => Some(share::Cmd::EntityDelete { id }),
                     Action::OpenWorld(_)
                     | Action::CreateWorld { .. }

@@ -51,7 +51,7 @@ pub enum Cmd {
     PrefabFromRegion { name: String, min: Vec3m, max: Vec3m, trim: bool },
     PrefabDelete { name: String },
     EntityPlace(EntityPlace),
-    EntityUpdate(EntityUpdate),
+    EntityUpdate(Box<EntityUpdate>),
     EntityDelete { id: u32 },
 }
 

@@ -1,0 +1,15 @@
+format = 1
+model = "807f0e16bd61f7da1415be700678d833"
+size = [
+    10,
+    2,
+    10,
+]
+solid = 160
+description = "flat glowing gold coin"
+source = "copied from world 'hill', box [99.000, 1.000, 99.000] to [101.000, 1.500, 101.000]"
+created = "2026-12-18T11:44:31Z"
+materials = [[
+    256,
+    160,
+]]

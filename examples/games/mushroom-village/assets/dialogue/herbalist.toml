@@ -1,0 +1,38 @@
+start = "hello"
+
+[[nodes]]
+id = "hello"
+speaker = "Herbalist"
+text = "Hello, {name}. My shelves are empty."
+
+[[nodes.choices]]
+text = "Can I help?"
+goto = "ask"
+if = "!quest_mushrooms"
+
+[[nodes.choices]]
+text = "Here are your mushrooms."
+goto = "thanks"
+if = "quest_mushrooms_return"
+
+[nodes.choices.set]
+mushrooms_given = true
+
+[[nodes.choices]]
+text = "Goodbye."
+
+[[nodes]]
+id = "ask"
+speaker = "Herbalist"
+text = "Bring me three red mushrooms from the meadow to the west."
+
+[[nodes.choices]]
+text = "I will."
+
+[nodes.choices.set]
+quest_mushrooms = "active"
+
+[[nodes]]
+id = "thanks"
+speaker = "Herbalist"
+text = "Wonderful! Take these coins."

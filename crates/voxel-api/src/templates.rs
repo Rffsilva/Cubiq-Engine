@@ -57,6 +57,11 @@ pub struct TemplateApplied {
     pub entities: usize,
     /// The entity whose props are the game's settings (entity_update changes them).
     pub settings_entity: String,
+    /// How `game_check` knows this game is won, saved for the world as
+    /// tests/checks/<world>.json: game_check without a `win`,
+    /// game_check_all and `voxel check` use it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Value>,
     /// Scripts written (script_read shows them; they are yours to change).
     pub scripts: Vec<String>,
     pub screens: Vec<String>,
@@ -632,6 +637,7 @@ impl Session {
         }
         // Check every option before anything is made.
         let plan = Plan::read(name, &o)?;
+        let plan_check = PlanCheck::of(&plan);
 
         let exists = self.world_list()?.iter().any(|w| w.name == world_name);
         if exists {
@@ -687,6 +693,9 @@ impl Session {
         }
         b.s.script_write(name, source)?;
         b.out.scripts.push(name.into());
+        let check = check_settings(&plan_check);
+        b.s.write_check_settings(world_name, &check)?;
+        b.out.check = Some(check);
         let mut out = b.out;
         out.next_steps = vec![
             "play_start with a bot (or Play in the editor) to try it; play_state shows script errors".into(),
@@ -695,6 +704,56 @@ impl Session {
             "kit_list documents the behaviours the entities use and the props that tune them".into(),
         ];
         Ok(out)
+    }
+}
+
+/// What a check of a template's game needs to know: which one, and how
+/// long its rounds or waves last.
+enum PlanCheck {
+    CoinHunt { time: f64 },
+    Race,
+    Arena { waves: i64 },
+    Parkour,
+    Village,
+}
+
+impl PlanCheck {
+    fn of(p: &Plan) -> Self {
+        match p {
+            Plan::CoinHunt { time, .. } => PlanCheck::CoinHunt { time: *time },
+            Plan::Race { .. } => PlanCheck::Race,
+            Plan::Arena { waves, .. } => PlanCheck::Arena { waves: *waves },
+            Plan::Parkour { .. } => PlanCheck::Parkour,
+            Plan::Village { .. } => PlanCheck::Village,
+        }
+    }
+}
+
+/// The game_check settings for a template's game: the words its script
+/// shows when the game is won, and game time enough to get there.
+fn check_settings(p: &PlanCheck) -> Value {
+    match p {
+        // The round ends early when every coin is found, else at the time.
+        PlanCheck::CoinHunt { time } => json!({"win": {"hud_contains": "wins with"}, "time_limit_s": (time + 30.0).clamp(60.0, 600.0)}),
+        PlanCheck::Race => json!({"win": {"message_contains": "finished in"}}),
+        // Each wave lasts 25 s with 6 s of rest (the script's defaults).
+        PlanCheck::Arena { waves } => {
+            json!({"win": {"hud_contains": "you survived"}, "time_limit_s": (*waves as f64 * 31.0 + 30.0).clamp(60.0, 600.0)})
+        }
+        PlanCheck::Parkour => json!({"win": {"message_contains": "reached the top"}}),
+        PlanCheck::Village => json!({"win": {"message_contains": "drove off the wolves"}, "time_limit_s": 120.0}),
+    }
+}
+
+impl Session {
+    /// Save a world's check settings (tests/checks/<world>.json, read by
+    /// the MCP server's game_check).
+    pub fn write_check_settings(&self, world: &str, settings: &Value) -> ApiResult<()> {
+        let path = self.project_root()?.join("tests").join("checks").join(format!("{world}.json"));
+        let bytes = serde_json::to_vec_pretty(settings).map_err(|e| ApiError::internal(e.to_string()))?;
+        std::fs::create_dir_all(path.parent().expect("tests/checks"))
+            .and_then(|_| std::fs::write(&path, bytes))
+            .map_err(|e| ApiError::internal(format!("{}: {e}", path.display())))
     }
 }
 

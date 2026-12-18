@@ -1,0 +1,137 @@
+[[entity]]
+id = 1
+kind = "spawn"
+pos = [-1.0, 0.0, -6.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [0, 1, 14]
+
+[[entity]]
+id = 2
+kind = "spawn"
+pos = [1.0, 0.0, -6.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [0, 1, 14]
+
+[[entity]]
+id = 3
+kind = "coin"
+name = "coin1"
+pos = [0.0, 0.6, 14.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 4
+kind = "coin"
+name = "coin2"
+pos = [0.0, 0.6, 24.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 5
+kind = "coin"
+name = "coin3"
+pos = [0.0, 8.6, 24.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 6
+kind = "coin"
+name = "coin4"
+pos = [11.0, 2.1, -8.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 7
+kind = "coin"
+name = "coin5"
+pos = [14.0, 3.6, -8.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 8
+kind = "coin"
+name = "coin6"
+pos = [-12.0, 3.6, 0.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 9
+kind = "coin"
+name = "coin7"
+pos = [-8.0, 0.6, -8.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 10
+kind = "coin"
+name = "coin8"
+pos = [6.0, 0.6, -4.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 11
+kind = "coin"
+name = "coin9"
+pos = [-10.0, 3.6, 20.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1
+
+[[entity]]
+id = 12
+kind = "coin"
+name = "coin10"
+pos = [10.0, 4.2, 26.0]
+yaw = 0.0
+model = "gold_coin"
+script = "kit/pickup"
+
+[entity.props]
+value = 1

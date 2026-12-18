@@ -1,0 +1,29 @@
+format = 1
+model = "06900e1a12fa33959294ede7916f4042"
+size = [
+    110,
+    80,
+    110,
+]
+solid = 287104
+description = "6 x 6 m brick cottage, door facing -z"
+source = "copied from world 'village', box [199.000, 100.000, 199.000] to [207.000, 106.000, 207.000]"
+created = "2026-12-18T12:32:54Z"
+materials = [
+    [
+    14,
+    188352,
+],
+    [
+    13,
+    61248,
+],
+    [
+    6,
+    36864,
+],
+    [
+    12,
+    640,
+],
+]

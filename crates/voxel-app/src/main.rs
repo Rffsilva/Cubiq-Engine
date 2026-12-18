@@ -15,6 +15,7 @@
 mod app;
 mod bench;
 mod camera;
+mod check_cli;
 mod cpuframes;
 mod dist;
 mod editor;
@@ -158,6 +159,9 @@ enum Command {
     Serve(game_cli::ServeArgs),
     /// Headless players that walk around a server (network and load tests).
     Bots(game_cli::BotsArgs),
+    /// Bots play every world of a game to the end and every saved play
+    /// test: PASS/FAIL table, exit code 1 when something fails.
+    Check(check_cli::CheckArgs),
     /// Create a ready game project, optionally from a game template.
     New(dist::NewArgs),
     /// Play a project's game as a player: the game only, no editor.
@@ -286,6 +290,7 @@ fn main() {
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
+        Command::Check(a) => check_cli::check(&a),
         Command::New(a) => dist::new(&a),
         Command::Play(a) => dist::play(cli.common, a),
         Command::Package(a) => dist::package(&a),
