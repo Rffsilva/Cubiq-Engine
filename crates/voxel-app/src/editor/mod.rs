@@ -743,6 +743,9 @@ impl EditorApp {
         });
         self.sync_materials();
         self.sync_lighting();
+        // The world that is open at startup: its entities and pins (a
+        // world opened later goes through show_session_world).
+        self.refresh_entities();
         self.refresh_pins(false);
         if let Some(port) = self.mcp_port {
             self.start_mcp(port);
@@ -1677,8 +1680,13 @@ impl EditorApp {
                 .add(effects::PREVIEW, eye + look.as_dvec3() * 6.0, None, Some("dirt".into()), now);
             self.fx.preview_started = Some(now);
         }
-        let mut dots = self.st.paths.dots();
-        dots.extend(self.st.splines.dots());
+        // The AI paths and Splines tabs' markers are editing aids: not
+        // part of a game being played.
+        let mut dots = Vec::new();
+        if self.game.is_none() {
+            dots.extend(self.st.paths.dots());
+            dots.extend(self.st.splines.dots());
+        }
         if self.fx.emitters.list.is_empty() && dots.is_empty() {
             return Vec::new();
         }
@@ -2018,6 +2026,11 @@ impl EditorApp {
         }
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
+        if previous != self.st.world.name {
+            // Points picked in the other world mean nothing here.
+            self.st.splines.points.clear();
+            self.st.splines.status.clear();
+        }
         self.refresh_entities();
         self.refresh_pins(false);
         self.sync_lighting();

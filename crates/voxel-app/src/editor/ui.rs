@@ -259,15 +259,20 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
     } else {
         format!("{}   joining...", p.title)
     };
-    shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
-    for (i, line) in p.stats.lines().enumerate() {
-        shadowed(
-            top + egui::vec2(0.0, 18.0 + 15.0 * i as f32),
-            egui::Align2::LEFT_TOP,
-            line,
-            11.0,
-            Color32::from_rgb(150, 220, 255),
-        );
+    // A game with its own screen (HUD) keeps the top of the view: the
+    // help line and network numbers would sit on top of its texts.
+    let own_screen = p.screen.is_some();
+    if !own_screen || !p.ready {
+        shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
+        for (i, line) in p.stats.lines().enumerate() {
+            shadowed(
+                top + egui::vec2(0.0, 18.0 + 15.0 * i as f32),
+                egui::Align2::LEFT_TOP,
+                line,
+                11.0,
+                Color32::from_rgb(150, 220, 255),
+            );
+        }
     }
     if !p.items.is_empty() {
         let items: Vec<String> = p.items.iter().take(12).map(|(k, n)| format!("{k} {n}")).collect();
@@ -289,9 +294,11 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
         );
     }
     let n = p.messages.len();
+    // Above a bottom-left health bar of the game's screen.
+    let messages_up = if own_screen { 10.0 + rect.height() * 0.1 } else { 10.0 };
     for (i, m) in p.messages.iter().enumerate() {
         shadowed(
-            rect.left_bottom() + egui::vec2(10.0, -10.0 - 16.0 * (n - 1 - i) as f32),
+            rect.left_bottom() + egui::vec2(10.0, -messages_up - 16.0 * (n - 1 - i) as f32),
             egui::Align2::LEFT_BOTTOM,
             m,
             13.0,
@@ -610,7 +617,9 @@ fn inspector(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
 }
 
 fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
-    ui.horizontal(|ui| {
+    // Wrapped: a row wider than the panel would cut off the last tabs
+    // (Log) and make everything below lay itself out too wide.
+    ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Profiler, "Profiler");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::History, "History");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Scripts, "Scripts");
@@ -752,7 +761,12 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             MoveInput {
                 forward: ax(i.key_down(Key::W), i.key_down(Key::S)) * (!m.command) as i32 as f32,
                 right: ax(i.key_down(Key::D), i.key_down(Key::A)) * (!m.command) as i32 as f32,
-                up: ax(i.key_down(Key::E) || i.key_down(Key::Space), i.key_down(Key::Q) || m.ctrl),
+                // Ctrl goes down, except where Ctrl is the shortcut key
+                // (Ctrl+Z, Ctrl+Enter on Linux and Windows): there only Q.
+                up: ax(
+                    i.key_down(Key::E) || i.key_down(Key::Space),
+                    i.key_down(Key::Q) || (m.ctrl && !m.command),
+                ),
                 boost: m.shift,
             }
         });

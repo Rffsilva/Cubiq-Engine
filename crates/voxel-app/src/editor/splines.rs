@@ -77,7 +77,8 @@ impl SplinesUi {
         {
             len += (a[0] - b[0]).hypot(a[2] - b[2]);
         }
-        len
+        // An empty sum is -0.0, which would show as "-0 m".
+        len.max(0.0)
     }
 
     /// Add a point picked in the world.
@@ -290,4 +291,24 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
     }
     ui.weak("Red posts: your points (green: the first). Yellow dots: the curve. Blue dots: the edges. Roads and paths level the ground under them, cut through bumps and fill dips; one Build is one undo step.");
     st.actions.extend(actions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_of_no_points_is_plain_zero() {
+        let mut s = SplinesUi::default();
+        // Shown as "0 point(s), 0 m", never "-0 m".
+        assert_eq!(format!("{:.0}", s.length()), "0");
+        s.add([0.0, 40.0, 0.0]);
+        assert_eq!(format!("{:.0}", s.length()), "0");
+        s.add([10.0, 40.0, 0.0]);
+        assert!((s.length() - 10.0).abs() < 0.6, "{}", s.length());
+        // The same spot twice is refused with a message.
+        s.add([10.0, 41.0, 0.05]);
+        assert_eq!(s.points.len(), 2);
+        assert!(s.status.contains("same spot"));
+    }
 }

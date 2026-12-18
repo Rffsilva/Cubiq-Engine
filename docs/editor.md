@@ -21,6 +21,8 @@ a command an agent can run too, so there is nothing only a person can do.
 
 Right-drag to look, WASD to move, E or Space up, Q or Ctrl down, Shift for
 speed. Keys 1 to 4 pick a speed (6, 20, 60, 250 m/s). F1 hides the panels.
+(On Linux and Windows Ctrl is the shortcut key, as in Ctrl+Z, so only Q
+goes down there.)
 
 ## Build tab: tools
 
@@ -174,6 +176,8 @@ game and clicking its buttons works. Agents use `screen_save` and
 
 ## Splines: roads, walls, fences and rivers
 
+![A road and a fence built along the same curve](images/editor-splines.png)
+
 Long things that follow the land are laid along a smooth curve instead
 of built block by block. Open the *Splines* bottom tab, point the middle
 of the view at the ground where the road should start and press *Add
@@ -206,6 +210,8 @@ Agents use the `spline` op of the `edit` tool, and `spline_preview` to
 see a map, the length and the steepest slope before building.
 
 ## Dialogue: conversations and saved player data
+
+![A conversation in Play, with the Dialogue tab and Try it below](images/editor-dialogue.png)
 
 The *Dialogue* bottom tab makes conversations: someone says something,
 the player picks an answer, and the answer leads somewhere. *New* starts
@@ -265,6 +271,8 @@ Dialogue tab starts the next play fresh. Agents use `dialogue_save` and
 `dialogue_check`, and answer for a bot with `choose` in `play_step`.
 
 ## Pins: telling your AI agent what to change
+
+![Pins in the world and the Pins tab with an agent's answer](images/editor-pins.png)
 
 You do not have to describe a place in words. Point at it:
 
@@ -460,7 +468,11 @@ with the Entity tool and type its name in the *script* field, for
 example `kit/pickup`; the entity's props (like `value` or `respawn`) tune
 it. Nothing is copied into the project. The scripting reference (Scripts
 tab, **Show reference**) lists them under *Game kit*, and the top of each
-behaviour's source documents its props.
+behaviour's source documents its props. What you type in the *name* and
+*script* fields is saved when you leave the field (Tab, Enter or a click
+somewhere else).
+
+![The parkour template: a moving platform with kit/platform in its script field](images/editor-kit.png)
 
 Entities of kind **platform** are solid boxes: players stand on them, and
 `kit/platform` moves them between points with the players on top.
@@ -475,6 +487,8 @@ change it like anything else: move the entities, edit their props, edit
 the script. The tools `kit_list`, `kit_get` and `template_list` show
 what is available.
 
+![Playing the arena survival template: its own screen with the wave, score and health](images/editor-kit-play.png)
+
 ## Playing and multiplayer
 
 Open the **Play** menu:
@@ -482,7 +496,9 @@ Open the **Play** menu:
 - **Play here** runs the game on your computer. You walk with WASD,
   Space jumps, Shift runs, the mouse looks around. Click to dig, Shift+
   click to build. **Esc** stops and puts your camera back. Play runs on
-  a copy, so the level you are editing never changes.
+  a copy, so the level you are editing never changes. The help line and
+  the network numbers at the top left show only while the game has no
+  screen (HUD) of its own.
 - **Host** does the same and lets friends join on the given port. The
   menu shows the key they need.
 - **Join** connects to someone else's game with its address and key.
