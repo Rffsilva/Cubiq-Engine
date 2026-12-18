@@ -1236,7 +1236,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         let t = Instant::now();
         f();
         let spent = t.elapsed().as_nanos() as u64;
-        let _ = deadline.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |d| Some(d.saturating_add(spent)));
+        let mut d = deadline.load(Ordering::Relaxed);
+        while let Err(now) = deadline.compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed) {
+            d = now;
+        }
     };
     let path_budget = move |what: &str| -> mlua::Result<()> {
         let mut rt = rt.borrow_mut();

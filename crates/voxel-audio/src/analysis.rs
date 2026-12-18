@@ -32,7 +32,7 @@ pub fn analyse(stereo: &[f32], rate: u32) -> Stats {
     let frames = stereo.len() / 2;
     let mut peak = [0.0f32; 2];
     let mut sq = [0.0f64; 2];
-    for f in stereo.chunks_exact(2) {
+    for f in stereo.as_chunks::<2>().0 {
         for c in 0..2 {
             peak[c] = peak[c].max(f[c].abs());
             sq[c] += (f[c] * f[c]) as f64;
@@ -52,7 +52,7 @@ pub fn analyse(stereo: &[f32], rate: u32) -> Stats {
     let onset = env.iter().position(|e| *e > top * 0.1 && top > 1e-4).map(|i| i as f32 * 0.01);
     let loudest = env.iter().position(|e| *e == top).unwrap_or(0);
     let quiet = env[loudest..].iter().rposition(|e| *e > top * 0.01).unwrap_or(0);
-    let mono: Vec<f32> = stereo.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
+    let mono: Vec<f32> = stereo.as_chunks::<2>().0.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
     Stats {
         seconds: frames as f32 / rate as f32,
         peak,
@@ -69,7 +69,7 @@ pub fn analyse(stereo: &[f32], rate: u32) -> Stats {
 fn centroid(mono: &[f32], rate: u32) -> f32 {
     const N: usize = 512;
     let (mut num, mut den) = (0.0f64, 0.0f64);
-    for frame in mono.chunks_exact(N * 2).take(64) {
+    for frame in mono.as_chunks::<{ N * 2 }>().0.iter().take(64) {
         let spec = spectrum(frame, N);
         for (k, m) in spec.iter().enumerate() {
             let f = k as f64 * rate as f64 / (N * 2) as f64;
@@ -151,7 +151,7 @@ pub fn picture(stereo: &[f32], rate: u32, width: u32, height: u32) -> Vec<u8> {
     const N: usize = 256;
     let spec_top = wave_h + 2;
     let spec_h = h - spec_top;
-    let mono: Vec<f32> = stereo.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
+    let mono: Vec<f32> = stereo.as_chunks::<2>().0.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
     if mono.len() >= N * 2 {
         let cols = w.min(320);
         let specs: Vec<Vec<f32>> = (0..cols)
