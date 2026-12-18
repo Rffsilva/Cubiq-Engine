@@ -483,6 +483,9 @@ impl Materials {
                 m.metal,
                 (m.variation * 255.0).round() as u8,
             );
+            if m.liquid || m.name == "water" {
+                g.packed |= voxel_core::materials::FLAG_LIQUID;
+            }
             t[m.id as usize] = g;
         }
         t

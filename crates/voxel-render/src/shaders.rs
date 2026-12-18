@@ -80,6 +80,21 @@ fn primary_variant(reuse: bool) -> String {
     swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
 }
 
+/// shade.wgsl for a water quality (Settings::water_quality): the traced
+/// reflection, and below 1 all water shading, is cut out of the text so
+/// it costs nothing when off.
+pub fn shade(water_quality: u32) -> String {
+    let s = SHADE.replace(
+        "const WATER_ON: bool = true;",
+        &format!("const WATER_ON: bool = {};", water_quality >= 1),
+    );
+    if water_quality >= 2 {
+        s
+    } else {
+        swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "")
+    }
+}
+
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
 pub fn all() -> Vec<(&'static str, String)> {
@@ -91,11 +106,17 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("present packed", with_common(&present_variant(true))),
         ("bloom", with_common(BLOOM)),
     ];
-    for (name, body) in [("beam", BEAM), ("shadow", SHADOW), ("shade", SHADE)] {
+    for (name, body) in [("beam", BEAM), ("shadow", SHADOW)] {
         v.push((name, with_world(body)));
     }
     v.push(("primary", with_world(&primary_variant(false))));
     v.push(("primary reuse", with_world(&primary_variant(true))));
+    for q in 0..3 {
+        v.push((
+            ["shade water 0", "shade water 1", "shade water 2"][q as usize],
+            with_world(&shade(q)),
+        ));
+    }
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));
     v

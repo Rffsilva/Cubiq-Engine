@@ -330,6 +330,7 @@ impl Engine {
         l.fog_height = p.fog_height;
         l.fog_base = p.fog_base;
         l.fog_sun = p.fog_sun;
+        l.water_waves = p.water_waves;
         self.renderer.grade = voxel_render::present::Grade {
             bloom: p.bloom,
             saturation: p.saturation,

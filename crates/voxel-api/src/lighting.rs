@@ -96,6 +96,10 @@ pub struct Lighting {
     /// Darkens the corners of the picture: 0 = none, 0.3 subtle, 1 strong.
     #[serde(default)]
     pub vignette: f64,
+    /// Waves on water and other liquids: 0 = a calm mirror, 1 = a light
+    /// breeze, 3 = choppy.
+    #[serde(default = "one")]
+    pub water_waves: f64,
 }
 
 fn one() -> f64 {
@@ -132,6 +136,7 @@ impl Default for Lighting {
             contrast: 1.0,
             warmth: 0.0,
             vignette: 0.0,
+            water_waves: 1.0,
         }
     }
 }
@@ -185,6 +190,7 @@ pub struct LightParams {
     pub contrast: f32,
     pub warmth: f32,
     pub vignette: f32,
+    pub water_waves: f32,
 }
 
 impl LightParams {
@@ -209,6 +215,7 @@ impl LightParams {
         contrast: 1.0,
         warmth: 0.0,
         vignette: 0.0,
+        water_waves: 1.0,
     };
 
     /// The classic fixed afternoon light (previews, worlds without
@@ -285,6 +292,7 @@ impl Lighting {
         range("contrast", self.contrast, 0.25, 3.0)?;
         range("warmth", self.warmth, -1.0, 1.0)?;
         range("vignette", self.vignette, 0.0, 1.0)?;
+        range("water_waves", self.water_waves, 0.0, 5.0)?;
         for (f, c) in [
             ("sun_colour", &self.sun_colour),
             ("sky_colour", &self.sky_colour),
@@ -380,6 +388,7 @@ impl Lighting {
         p.contrast = self.contrast as f32;
         p.warmth = self.warmth as f32;
         p.vignette = self.vignette as f32;
+        p.water_waves = self.water_waves as f32;
         Ok(p)
     }
 

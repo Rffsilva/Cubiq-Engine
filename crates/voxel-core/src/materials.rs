@@ -7,7 +7,8 @@ use bytemuck::{Pod, Zeroable};
 pub struct MaterialGpu {
     /// Linear albedo.
     pub albedo: [f32; 3],
-    /// Bits 0-7 roughness, 8-15 emission, 16 metal, 24-31 variation
+    /// Bits 0-7 roughness, 8-15 emission, 16 metal, 17 liquid, 24-31
+    /// variation
     /// (per-voxel brightness speckle). See [`pack`].
     pub packed: u32,
 }
@@ -15,6 +16,8 @@ pub struct MaterialGpu {
 /// Default per-voxel brightness variation, 0..255 (0.2).
 pub const DEFAULT_VARIATION: u8 = 51;
 pub const FLAG_METAL: u32 = 1 << 16;
+/// Liquid surface: the renderer draws it as water (waves, reflections).
+pub const FLAG_LIQUID: u32 = 1 << 17;
 
 /// The `packed` word: roughness and emission 0..255, metal, variation
 /// 0..255.
@@ -107,7 +110,7 @@ pub fn table() -> Vec<MaterialGpu> {
     // transparency.
     t[WATER as usize] = MaterialGpu {
         albedo: srgb(0x2b6f9e),
-        packed: pack(26, 0, false, 10),
+        packed: pack(26, 0, false, 10) | FLAG_LIQUID,
     };
     t
 }

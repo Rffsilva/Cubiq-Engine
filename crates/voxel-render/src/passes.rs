@@ -247,7 +247,13 @@ fn pipeline(
 }
 
 impl WorldPasses {
-    pub fn new(ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, alloc: (u32, u32), output: (u32, u32)) -> Self {
+    pub fn new(
+        ctx: &GpuContext,
+        world: &WorldGpu,
+        objects: &ObjectsGpu,
+        (alloc, output): ((u32, u32), (u32, u32)),
+        water_quality: u32,
+    ) -> Self {
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
@@ -341,7 +347,7 @@ impl WorldPasses {
         );
         let shade = mk(
             "shade",
-            shaders::SHADE,
+            &shaders::shade(water_quality),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
