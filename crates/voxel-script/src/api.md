@@ -385,7 +385,8 @@ player's first active quest and its step) for a line on the HUD.
   that do not loop hold their last pose. `game.play(id, nil)` goes back
   to the automatic clips (characters: idle, walk, run, jump, fall).
 - `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
-  start with the built-in rig "player".
+  start with the built-in rig "player". Built in as well, so a crowd
+  does not look like one person: "person_green", "person_dark", "person_orange" and "person_blue" are the same body in other clothes, and "beast_grey" is a grey figure for animals and monsters.
 - `game.prop(id, key)`: read a custom property.
 - `game.set_prop(id, key, value)`: store a custom property (numbers,
   strings, booleans, tables).

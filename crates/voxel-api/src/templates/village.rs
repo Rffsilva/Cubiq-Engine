@@ -340,16 +340,17 @@ pub(super) fn village(b: &mut Build, rng: &mut Rng, c: [f64; 2], herbs: usize, w
     b.spawns([start.0, start_h, start.1], 4)?;
 
     // The villagers stand facing the well.
-    for (name, dialogue, title, dx, dz) in [
-        ("elder", "village_elder", "Elder Mara", 2.5, -2.5),
-        ("smith", "village_smith", "Smith Bram", 7.0, 7.5),
-        ("traveller", "village_traveller", "Traveller Pip", -3.0, -4.0),
+    // Each villager has their own clothes (a built-in look).
+    for (name, dialogue, title, rig, dx, dz) in [
+        ("elder", "village_elder", "Elder Mara", "person_green", 2.5, -2.5),
+        ("smith", "village_smith", "Smith Bram", "person_dark", 7.0, 7.5),
+        ("traveller", "village_traveller", "Traveller Pip", "person_orange", -3.0, -4.0),
     ] {
         let (x, z) = at(dx, dz);
         let h = b.ground(x, z)?.unwrap_or(y);
         let yaw = (-dz).atan2(-dx).to_degrees().round();
         b.place(json!({
-            "kind": "villager", "name": name, "pos": [x, h, z], "yaw": yaw, "rig": "player",
+            "kind": "villager", "name": name, "pos": [x, h, z], "yaw": yaw, "rig": rig,
             "script": "kit/talker",
             "props": {"dialogue": dialogue, "hint": format!("E: talk to {title}")},
         }))?;
@@ -383,7 +384,7 @@ pub(super) fn village(b: &mut Build, rng: &mut Rng, c: [f64; 2], herbs: usize, w
         let (x, z) = at(42.0 + (i / 2) as f64 * 4.0, if i % 2 == 0 { -5.0 } else { 5.0 });
         let h = b.ground(x, z)?.unwrap_or(y);
         b.place(json!({
-            "kind": "wolf", "pos": [x, h, z], "yaw": 180, "rig": "player", "script": "kit/npc",
+            "kind": "wolf", "pos": [x, h, z], "yaw": 180, "rig": "beast_grey", "script": "kit/npc",
             "props": {"hostile": true, "sight": 10, "leash": 24, "damage": 8, "max_hp": 30, "cooldown": 1.2,
                       "flee_below": 0, "points": 5},
         }))?;

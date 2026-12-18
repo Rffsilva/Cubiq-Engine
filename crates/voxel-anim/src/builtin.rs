@@ -28,48 +28,79 @@ const DARK: u16 = 6; // bark
 const PANTS: u16 = 10; // concrete
 const SHIRT: u16 = 13; // brick_red
 
+/// Built-in people: the same body and clips as "player", dressed
+/// differently, so a crowd is not all one person. Rig name, what they
+/// look like, then shirt, trousers, hair and skin materials.
+pub const LOOKS: &[(&str, &str, [u16; 4])] = &[
+    (PLAYER_RIG, "red shirt, grey trousers, brown hair", [SHIRT, PANTS, DARK, SKIN]),
+    ("person_green", "dark green coat, brown trousers, white hair", [8, 6, 4, SKIN]),
+    ("person_dark", "black work shirt, brown trousers, dark hair", [11, 6, 6, SKIN]),
+    ("person_orange", "orange coat, earth-brown trousers, green hat", [14, 2, 9, SKIN]),
+    ("person_blue", "blue-grey shirt, sand trousers, dark hair", [12, 5, 6, SKIN]),
+    ("beast_grey", "grey all over, for animals and monsters", [3, 3, 17, 3]),
+];
+
 /// Is this a built-in rig or model name?
 pub fn is_builtin(name: &str) -> bool {
-    name == PLAYER_RIG || name.starts_with('@')
+    name.starts_with('@') || LOOKS.iter().any(|l| l.0 == name)
+}
+
+/// Names of the built-in rigs.
+pub fn builtin_rig_names() -> impl Iterator<Item = &'static str> {
+    LOOKS.iter().map(|l| l.0)
 }
 
 /// A built-in rig by name.
 pub fn builtin_rig(name: &str) -> Option<Rig> {
-    (name == PLAYER_RIG).then(player)
+    let look = LOOKS.iter().find(|l| l.0 == name)?;
+    let mut rig = player();
+    if name != PLAYER_RIG {
+        for p in &mut rig.parts {
+            p.model = p.model.replacen("@player_", &format!("@{name}_"), 1);
+        }
+        rig.description = format!("A simple person, 1.75 m, facing +x ({}). Built into the engine.", look.1);
+    }
+    Some(rig)
 }
 
 /// All built-in part models: name, size in fine voxels, voxels (x
 /// fastest, then y, then z; 0 is air).
 pub fn builtin_models() -> Vec<(String, IVec3, Vec<u16>)> {
+    LOOKS.iter().flat_map(|(name, _, m)| person_models(name, *m)).collect()
+}
+
+/// The six part models of one built-in look.
+fn person_models(rig: &str, [shirt, pants, hair, skin]: [u16; 4]) -> Vec<(String, IVec3, Vec<u16>)> {
+    let n = |part: &str| format!("@{rig}_{part}");
+    let arm = move |_x: i32, y: i32, _z: i32, _s: IVec3| if y < 4 { skin } else { shirt };
+    let leg = move |x: i32, y: i32, _z: i32, s: IVec3| if y < 3 || (y < 5 && x == s.x - 1) { DARK } else { pants };
     // Sizes in voxels of BUILTIN_VOXEL_M (3.125 cm).
     vec![
-        model("@player_torso", IVec3::new(7, 19, 13), |x, y, _z, s| {
+        model(&n("torso"), IVec3::new(7, 19, 13), |x, y, _z, s| {
             if y < 2 {
                 DARK // belt
             } else if y >= s.y - 2 && x > 0 && x < s.x - 1 {
-                SKIN // neck line
+                skin // neck line
             } else {
-                SHIRT
+                shirt
             }
         }),
-        model("@player_head", IVec3::new(9, 9, 9), |x, y, z, s| {
+        model(&n("head"), IVec3::new(9, 9, 9), |x, y, z, s| {
             // Eyes on the front (+x) face, hair on top and at the back.
             let eye = x == s.x - 1 && y == 5 && (z == 2 || z == 6);
-            if eye || y >= s.y - 2 || (x == 0 && y >= 3) { DARK } else { SKIN }
+            if eye {
+                DARK
+            } else if y >= s.y - 2 || (x == 0 && y >= 3) {
+                hair
+            } else {
+                skin
+            }
         }),
-        model("@player_arm_l", IVec3::new(4, 19, 4), arm),
-        model("@player_arm_r", IVec3::new(4, 19, 4), arm),
-        model("@player_leg_l", IVec3::new(5, 26, 5), leg),
-        model("@player_leg_r", IVec3::new(5, 26, 5), leg),
+        model(&n("arm_l"), IVec3::new(4, 19, 4), arm),
+        model(&n("arm_r"), IVec3::new(4, 19, 4), arm),
+        model(&n("leg_l"), IVec3::new(5, 26, 5), leg),
+        model(&n("leg_r"), IVec3::new(5, 26, 5), leg),
     ]
-}
-
-fn arm(_x: i32, y: i32, _z: i32, _s: IVec3) -> u16 {
-    if y < 4 { SKIN } else { SHIRT }
-}
-
-fn leg(x: i32, y: i32, _z: i32, s: IVec3) -> u16 {
-    if y < 3 || (y < 5 && x == s.x - 1) { DARK } else { PANTS }
 }
 
 fn model(name: &str, size: IVec3, f: impl Fn(i32, i32, i32, IVec3) -> u16) -> (String, IVec3, Vec<u16>) {
@@ -257,5 +288,16 @@ mod tests {
             assert!(v.iter().all(|&m| m != 0));
         }
         assert!(is_builtin("@player_head") && is_builtin(PLAYER_RIG) && !is_builtin("knight"));
+        // Every look has all its parts, and they differ from the player's.
+        for name in builtin_rig_names() {
+            let rig = builtin_rig(name).unwrap();
+            for p in &rig.parts {
+                assert!(models.iter().any(|m| m.0 == p.model), "{name}: {}", p.model);
+            }
+            if name != PLAYER_RIG {
+                let torso = |r: &str| models.iter().find(|m| m.0 == format!("@{r}_torso")).unwrap().2.clone();
+                assert_ne!(torso(name), torso(PLAYER_RIG), "{name}");
+            }
+        }
     }
 }

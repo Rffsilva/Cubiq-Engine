@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod builtin;
-pub use builtin::{PLAYER_RIG, builtin_models, builtin_rig, is_builtin};
+pub use builtin::{LOOKS, PLAYER_RIG, builtin_models, builtin_rig, builtin_rig_names, is_builtin};
 
 /// A rig: parts and clips. Saved as `assets/rigs/<name>.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

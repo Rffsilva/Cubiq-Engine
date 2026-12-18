@@ -98,11 +98,12 @@ impl Session {
                 }
             }
         }
-        let name = voxel_anim::PLAYER_RIG;
-        if !out.iter().any(|r| r.name == name)
-            && let Some(rig) = voxel_anim::builtin_rig(name)
-        {
-            out.push(RigInfo::of(name, &rig, true));
+        for name in voxel_anim::builtin_rig_names() {
+            if !out.iter().any(|r| r.name == name)
+                && let Some(rig) = voxel_anim::builtin_rig(name)
+            {
+                out.push(RigInfo::of(name, &rig, true));
+            }
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(out)
