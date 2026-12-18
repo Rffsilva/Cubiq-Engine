@@ -584,9 +584,9 @@ impl Renderer {
     pub fn read_shadow(&self) -> Vec<[f32; 2]> {
         let half = (self.render_size.0.div_ceil(2), self.render_size.1.div_ceil(2));
         let t = &self.passes.images.shadow[self.last_parity].texture;
-        read_texels(&self.ctx, t, half, 8)
-            .chunks_exact(2)
-            .map(|w| [f32::from_bits(w[0]), f32::from_bits(w[1])])
+        let w = read_texels(&self.ctx, t, half, 8);
+        (0..w.len() / 2)
+            .map(|i| [f32::from_bits(w[2 * i]), f32::from_bits(w[2 * i + 1])])
             .collect()
     }
 
