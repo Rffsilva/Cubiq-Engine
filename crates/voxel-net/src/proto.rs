@@ -76,6 +76,10 @@ pub enum ServerMsg {
         tick_hz: u32,
         params: CharacterParams,
         server_name: String,
+        /// Which way the player faces at the start: the facing of the
+        /// spawn point they appear at, degrees (0 = +x, 90 = +z).
+        #[serde(default)]
+        yaw: f64,
     },
     Refused {
         reason: String,
@@ -192,6 +196,13 @@ pub struct State {
     /// Entities that left this player's area or the game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gone: Vec<u32>,
+    /// Platforms whose motion changed (started, stopped, turned, new to
+    /// this client): [id, x, y, z, step x, step y, step z], the exact
+    /// position after this tick and the move per tick. Until the next
+    /// one a platform is at `pos + step * ticks since`; clients predict
+    /// their player riding it from that (see [`crate::platforms`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<[f64; 7]>,
     /// Sounds to play since the last state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sounds: Vec<SoundCue>,

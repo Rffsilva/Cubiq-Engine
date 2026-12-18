@@ -2,7 +2,7 @@
 //! predicted at once, everyone else shown slightly in the past and
 //! interpolated between server updates.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::BufReader;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -14,9 +14,10 @@ use crossbeam_channel::Receiver;
 use glam::DVec3;
 use voxel_api::session::entities::SimWorld;
 use voxel_api::{Event, Session, SessionConfig};
-use voxel_sim::{CharacterParams, CharacterState, DT, Input, controller};
+use voxel_sim::{CharacterParams, CharacterState, DT, Input, VoxelWorld, controller, platform};
 
 use crate::files;
+use crate::platforms::Track;
 use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, State};
 use crate::{VERSION, wire};
 
@@ -77,6 +78,16 @@ pub struct ClientCore {
     /// Everything known about entities, from full updates.
     known: std::collections::HashMap<u32, EntityView>,
     clock: Option<f64>,
+    /// How each platform moves (see [`crate::platforms`]), by entity id.
+    tracks: BTreeMap<u32, Track>,
+    /// The newest state's tick and the input it had applied: input
+    /// `seq` is applied on server tick `base.0 + (seq - base.1)`.
+    base: (u64, u32),
+    /// The server tick the newest predicted input is applied on.
+    predicted_tick: u64,
+    /// Which way the server says the player faces at the start, degrees
+    /// (the spawn point's facing). The game takes it to aim its camera.
+    pub spawn_yaw: Option<f64>,
     pub hud: Option<String>,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
@@ -136,6 +147,10 @@ impl ClientCore {
             placed: false,
             known: Default::default(),
             clock: None,
+            tracks: BTreeMap::new(),
+            base: (0, 0),
+            predicted_tick: 0,
+            spawn_yaw: None,
             sounds: Vec::new(),
             effects: Vec::new(),
             hud: None,
@@ -212,8 +227,11 @@ impl ClientCore {
                 entity,
                 params,
                 server_name,
+                yaw,
                 ..
             } => {
+                self.spawn_yaw = Some(yaw);
+                self.look.0 = yaw;
                 self.player = player;
                 self.entity = entity;
                 self.params = params;
@@ -283,6 +301,11 @@ impl ClientCore {
         // Rebuild the full list: known entities, updated by what changed.
         for id in s.gone.drain(..) {
             self.known.remove(&id);
+            self.tracks.remove(&id);
+        }
+        for m in &s.platforms {
+            let (id, t) = Track::from_wire(m, s.tick);
+            self.tracks.insert(id, t);
         }
         for e in s.entities.drain(..) {
             self.known.insert(e.id, e);
@@ -331,10 +354,13 @@ impl ClientCore {
             self.pending.pop_front();
         }
         if let (Some(you), Some(w)) = (s.you, self.world.as_mut()) {
+            self.base = (s.tick, s.ack);
             let mut st = you;
-            for i in &self.pending {
-                st = controller::step(w, &self.params, &st, i);
+            for (k, i) in self.pending.iter().enumerate() {
+                let tick = s.tick + 1 + k as u64;
+                st = predict(w, &self.params, &self.known, &self.tracks, &st, i, tick);
             }
+            self.predicted_tick = s.tick + self.pending.len() as u64;
             let diff = self.predicted.pos() - st.pos();
             let d = diff.length();
             // The first state places the character: not a correction.
@@ -370,8 +396,19 @@ impl ClientCore {
             let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run);
             jump = false;
             self.next_seq += 1;
+            // The tick the server will apply it on, if inputs keep
+            // arriving one a tick.
+            self.predicted_tick = self.base.0 + input.seq.saturating_sub(self.base.1) as u64;
             if let Some(w) = self.world.as_mut() {
-                self.predicted = controller::step(w, &self.params, &self.predicted, &input);
+                self.predicted = predict(
+                    w,
+                    &self.params,
+                    &self.known,
+                    &self.tracks,
+                    &self.predicted,
+                    &input,
+                    self.predicted_tick,
+                );
             }
             self.pending.push_back(input);
             while self.pending.len() > 90 {
@@ -412,6 +449,15 @@ impl ClientCore {
             }
         }
         let own = self.entity;
+        // Platforms are drawn where the own player's prediction has
+        // them (ahead of the updates, not behind), so the player stands
+        // still on one that carries them.
+        let ride = |mut v: EntityView| {
+            if let Some(tr) = self.tracks.get(&v.id) {
+                v.pos = tr.at(self.predicted_tick as f64 - 1.0).to_array();
+            }
+            v
+        };
         // Projectiles are not sent as they move: they are drawn on the
         // curve their launch gives.
         let fly = |mut v: EntityView| {
@@ -425,7 +471,7 @@ impl ClientCore {
                 let newest = &self.snaps[n - 1].1;
                 let oldest = &self.snaps[0].1;
                 let s = if t < tick_t(oldest) { oldest } else { newest };
-                s.entities.iter().filter(|e| e.id != own).cloned().map(fly).collect()
+                s.entities.iter().filter(|e| e.id != own).cloned().map(fly).map(ride).collect()
             }
             Some((a, b)) => {
                 let span = tick_t(b) - tick_t(a);
@@ -446,6 +492,7 @@ impl ClientCore {
                         }
                         _ => fly(eb.clone()),
                     })
+                    .map(ride)
                     .collect()
             }
         }
@@ -460,6 +507,40 @@ impl ClientCore {
     pub fn look(&self) -> (f64, f64) {
         self.look
     }
+}
+
+/// One predicted step of the own character on server tick `tick`: as
+/// the server does it, platforms first carry the character, then the
+/// input moves it in a world where their boxes are solid.
+fn predict(
+    w: &mut SimWorld,
+    params: &CharacterParams,
+    known: &std::collections::HashMap<u32, EntityView>,
+    tracks: &BTreeMap<u32, Track>,
+    st: &CharacterState,
+    input: &Input,
+    tick: u64,
+) -> CharacterState {
+    if tracks.is_empty() {
+        return controller::step(w, params, st, input);
+    }
+    // The server steps with the boxes as they were after the tick
+    // before, and carries by their move during it.
+    let (mut moved, mut boxes) = (Vec::new(), Vec::new());
+    for (id, t) in tracks {
+        let Some(size) = known.get(id).and_then(|e| e.size) else {
+            continue;
+        };
+        let (old, new) = (t.zone(size, tick as f64 - 2.0), t.zone(size, tick as f64 - 1.0));
+        if let Some(d) = platform::carries(&old, &new) {
+            moved.push((old, new, d));
+        }
+        boxes.push(new);
+    }
+    let mut st = *st;
+    platform::carry(&mut st, params, w.voxel_size(), &moved);
+    let mut w = platform::WithBoxes { w, boxes: &boxes };
+    controller::step(&mut w, params, &st, input)
 }
 
 /// A client connected over TCP.

@@ -469,3 +469,53 @@ end)
     let last = uis.iter().flatten().last().unwrap();
     assert!(!last.values.contains_key("message"));
 }
+
+/// A script with a `-- world:` line starts only in the worlds it names;
+/// without the line it starts everywhere, as scripts always did. An
+/// entity that uses a script runs it whatever the line says.
+#[test]
+fn scripts_for_other_worlds_do_not_start_in_this_one() {
+    assert_eq!(
+        voxel_script::worlds("-- Coins.\n--\n-- world: arena, lobby\nlocal x = 1"),
+        Some(vec!["arena".into(), "lobby".into()])
+    );
+    assert_eq!(voxel_script::worlds("-- world: none\n"), Some(vec![]));
+    assert_eq!(voxel_script::worlds("-- just a script\ngame.log('hi')"), None);
+    // Only the comment lines at the top count, not text further down.
+    assert_eq!(voxel_script::worlds("local a = 1\n-- world: arena"), None);
+    assert!(voxel_script::starts_in("-- world: arena, lvl", "lvl"));
+    assert!(!voxel_script::starts_in("-- world: arena", "lvl"));
+    assert!(voxel_script::starts_in("game.log('hi')", "lvl"));
+
+    let dir = tempfile::tempdir().unwrap();
+    // The test world is called "lvl".
+    let mut core = server(
+        dir.path(),
+        &[
+            ("anywhere", "game.log('started')"),
+            ("here", "-- world: lvl\ngame.log('started')"),
+            (
+                "elsewhere",
+                "-- The arena's rules.\n-- world: arena\ngame.log('started')\ngame.on('tick', function() error('ran in the wrong world') end)",
+            ),
+            // Named by the goal trigger: it runs although its line says none.
+            (
+                "goal",
+                "-- world: none\ngame.log('started')\nreturn { init = function(self) game.log('goal ready') end }",
+            ),
+            ("unused", "-- world: none\ngame.log('started')"),
+        ],
+    );
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..3 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    let started: Vec<&str> = info.iter().filter_map(|l| l.strip_suffix(" started")).collect();
+    assert_eq!(started, ["[anywhere]", "[here]", "[goal]"], "{info:?}");
+    assert!(info.iter().any(|l| l == "[goal] goal ready"), "{info:?}");
+    // The log says what was left out, and why.
+    let note = info.iter().find(|l| l.starts_with("not started in world 'lvl'")).expect("a note");
+    assert!(note.ends_with(": elsewhere, unused"), "{note}");
+}

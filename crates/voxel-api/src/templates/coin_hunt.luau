@@ -1,9 +1,10 @@
 -- Coin hunt: collect more coins than anyone else before the time runs out.
 --
 -- Made by the "coin_hunt" game template. This file is yours: change it.
--- It is the script of the entity named "coin_hunt" (kind "rules") and does
--- nothing in worlds without that entity. The entity's props are the
--- settings:
+-- It is the script of the entity named "coin_hunt" (kind "rules"). The
+-- next line keeps it from starting in worlds without that entity:
+-- world: none
+-- The entity's props are the settings:
 --   time (seconds a round lasts, default 120)
 --   countdown (seconds before a round starts, default 3)
 --   intermission (seconds the result shows, default 8)

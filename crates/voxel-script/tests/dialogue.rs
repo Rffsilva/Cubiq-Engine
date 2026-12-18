@@ -10,6 +10,12 @@ use voxel_net::core::{LogLine, ServerCore};
 use voxel_net::proto::{ClientMsg, DialogueView, ServerMsg};
 use voxel_script::{Script, ScriptRules, check};
 
+/// Script time allowed per tick here. These tests are about what the
+/// scripts do; with the game's 50 ms (wall clock) a busy test machine
+/// now and then stopped an innocent script as "an endless loop". The
+/// limit itself is tested in scripts.rs.
+const PATIENT: std::time::Duration = std::time::Duration::from_secs(20);
+
 const GUARD: &str = r#"
 start = "halt"
 
@@ -70,7 +76,7 @@ fn server(dir: &Path, source: &str) -> ServerCore {
     }];
     assert_eq!(check(&scripts), Vec::new(), "the checker knows the new functions and events");
     let mut core = ServerCore::new(&dir.join("game"), &world, files, "test").unwrap();
-    core.rules = Some(Box::new(ScriptRules::new(scripts).unwrap()));
+    core.rules = Some(Box::new(ScriptRules::new(scripts).unwrap().with_tick_budget(PATIENT)));
     core
 }
 

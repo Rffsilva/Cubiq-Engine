@@ -10,6 +10,12 @@ use voxel_net::core::{LogLine, ServerCore};
 use voxel_script::ScriptRules;
 use voxel_sim::EntityId;
 
+/// Script time allowed per tick here. These tests are about what the
+/// scripts do; with the game's 50 ms (wall clock) a busy test machine
+/// now and then stopped an innocent script as "an endless loop". The
+/// limit itself is tested in scripts.rs.
+const PATIENT: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn project(dir: &Path) -> Session {
     let mut s = Session::new(SessionConfig {
         projects_root: Some(dir.join("src")),
@@ -27,7 +33,7 @@ fn serve(s: &Session, dir: &Path, game: &str) -> ServerCore {
     let root = s.project_root().unwrap();
     let problems = voxel_script::check(&voxel_script::load_dir(&root).unwrap());
     assert!(problems.is_empty(), "{problems:?}");
-    core.rules = Some(Box::new(ScriptRules::from_project(&root).unwrap()));
+    core.rules = Some(Box::new(ScriptRules::from_project(&root).unwrap().with_tick_budget(PATIENT)));
     core.connect(1, VERSION, "ann", true).unwrap();
     core
 }
@@ -310,4 +316,57 @@ fn parkour_courses_can_be_jumped_from_start_to_goal() {
         assert_eq!(value(&core, "falls"), json!(0), "seed {seed}");
         assert!(said.iter().any(|t| t.contains("reached the top")), "seed {seed}: {said:?}");
     }
+}
+
+/// Live QA saw "Wave 1 cleared" and 10 points 8 s after joining, with no
+/// fighting at all: the wave of a player who had left was still running
+/// (its timers were never stopped), and ended on the newcomer.
+#[test]
+fn arena_survival_starts_again_for_whoever_joins_an_empty_arena() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = project(dir.path());
+    // Harmless enemies: this is about the waves, not the fight.
+    s.template_apply("arena_survival", "lvl", &json!({"size": 20, "intro": false}))
+        .unwrap();
+    let rules = s.entity_list().unwrap().into_iter().find(|e| e.name == "arena_survival").unwrap();
+    let mut props = rules.props.clone();
+    props.insert("enemy_damage".into(), json!(0));
+    s.entity_update(&voxel_api::session::entities::EntityUpdate {
+        id: rules.id,
+        props: Some(props),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut core = serve(&s, dir.path(), "game");
+    // Ann's wave 1 starts after 3 s and would end at 28 s. She leaves at 18 s.
+    run(&mut core, 18 * 30);
+    assert_eq!(value(&core, "info"), json!("Wave 1 of 5"));
+    assert_eq!(core.sim.entities.values().filter(|e| e.kind == "enemy").count(), 3);
+    core.disconnect(1);
+    run(&mut core, 30);
+    assert_eq!(
+        core.sim.entities.values().filter(|e| e.kind == "enemy").count(),
+        0,
+        "an empty arena is put back"
+    );
+    // She is back at 20 s, and walks about for 12 s.
+    core.connect(1, VERSION, "ann", true).unwrap();
+    let said = run(&mut core, 2 * 30);
+    assert!(!said.iter().any(|m| m.contains("cleared")), "{said:?}");
+    assert_eq!(value(&core, "info"), json!("Get ready!"));
+    run(&mut core, 10 * 30);
+    // No wave was "cleared" for her, and there are no points for nothing.
+    assert_eq!(
+        value(&core, "info"),
+        json!("Wave 1 of 5"),
+        "her own wave 1, started 3 s after she came"
+    );
+    assert_ne!(value(&core, "message").as_str().map(|m| m.contains("cleared")), Some(true));
+    assert_eq!(prop(&core, "score").as_f64().unwrap_or(0.0), 0.0);
+    // Her wave lasts its 25 s: it ends 28 s after she joined, not before.
+    run(&mut core, 14 * 30);
+    assert_eq!(prop(&core, "score").as_f64().unwrap_or(0.0), 0.0, "26 s in: still wave 1");
+    run(&mut core, 3 * 30);
+    assert_eq!(value(&core, "message"), json!("Wave 1 cleared! Next wave in 6 seconds."));
+    assert_eq!(prop(&core, "score"), json!(10));
 }

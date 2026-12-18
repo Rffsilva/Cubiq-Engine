@@ -169,7 +169,7 @@ pub struct Sim {
     spawn_turn: usize,
     default_spawn: DVec3,
     /// Where each platform's box was last tick, to carry what stands on it.
-    platform_prev: BTreeMap<EntityId, Aabb>,
+    pub(crate) platform_prev: BTreeMap<EntityId, Aabb>,
 }
 
 impl Sim {
@@ -216,7 +216,7 @@ impl Sim {
         self.entities
             .values()
             .filter(|e| e.kind == kinds::SPAWN)
-            .map(|e| (e.pos(), e.yaw))
+            .map(|e| (e.pos(), spawn_facing(e)))
             .collect()
     }
 
@@ -350,31 +350,16 @@ impl Sim {
             .iter()
             .filter_map(|(id, b)| {
                 let old = self.platform_prev.get(id)?;
-                let d = b.min - old.min;
-                (d.length_squared() > 1e-12 && d.length() < 4.0).then_some((*old, *b, d))
+                Some((*old, *b, crate::platform::carries(old, b)?))
             })
             .collect();
         if !moved.is_empty() {
-            let (hw, h) = (self.params.half_width, self.params.height);
             for e in self.entities.values_mut() {
                 let Some(c) = e.character.as_mut() else {
                     continue;
                 };
-                let body = Aabb::standing(c.pos(), hw, h);
-                for (old, new, d) in &moved {
-                    let over = body.min.x < old.max.x && body.max.x > old.min.x && body.min.z < old.max.z && body.max.z > old.min.z;
-                    let riding = over && (body.min.y - old.max.y).abs() < 0.15;
-                    if riding || new.overlaps(&body) {
-                        let mut p = c.pos() + *d;
-                        if riding {
-                            // Collision is per voxel: stand on the top voxel
-                            // the box fills, not a little inside it.
-                            p.y = ((new.max.y / vs - 0.5).floor() + 1.0) * vs + 1e-4;
-                        }
-                        c.pos = p.to_array();
-                        e.pos = c.pos;
-                        break;
-                    }
+                if crate::platform::carry(c, &self.params, vs, &moved) {
+                    e.pos = c.pos;
                 }
             }
         }
@@ -648,10 +633,50 @@ impl Sim {
     }
 }
 
+/// The way a spawn point faces, degrees: toward its `look_at` prop (a
+/// position, [x, y, z]) if it has one, else its `yaw`.
+fn spawn_facing(e: &Entity) -> f64 {
+    let at = e
+        .props
+        .get("look_at")
+        .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok());
+    match at.map(|a| DVec3::from_array(a) - e.pos()) {
+        Some(d) if d.x.hypot(d.z) > 1e-6 => d.z.atan2(d.x).to_degrees(),
+        _ => e.yaw,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::collide::TestWorld;
+
+    #[test]
+    fn a_player_faces_the_way_their_spawn_point_does() {
+        let spawn = |id, yaw, props: serde_json::Value| LevelEntity {
+            id,
+            kind: kinds::SPAWN.into(),
+            name: String::new(),
+            pos: [0.0, 0.0, id as f64 * 2.0],
+            yaw,
+            model: None,
+            size: None,
+            script: None,
+            rig: None,
+            props: serde_json::from_value(props).unwrap(),
+        };
+        let level = [
+            spawn(1, 135.0, serde_json::json!({})),
+            // `look_at` wins over yaw: straight along -x from here.
+            spawn(2, 0.0, serde_json::json!({"look_at": [-5, 3, 4]})),
+        ];
+        let mut sim = Sim::new(&level, DVec3::ZERO);
+        let mut w = flat();
+        let (_, a, _) = sim.join("a", &mut w);
+        let (_, b, _) = sim.join("b", &mut w);
+        assert_eq!(sim.entities[&a].yaw, 135.0);
+        assert!((sim.entities[&b].yaw - 180.0).abs() < 1e-9, "{}", sim.entities[&b].yaw);
+    }
 
     fn flat() -> TestWorld {
         TestWorld {

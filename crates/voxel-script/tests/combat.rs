@@ -11,6 +11,12 @@ use voxel_net::proto::{ClientMsg, ServerMsg};
 use voxel_script::{Script, ScriptRules};
 use voxel_sim::{ActionKind, EntityId};
 
+/// Script time allowed per tick here. These tests are about what the
+/// scripts do; with the game's 50 ms (wall clock) a busy test machine
+/// now and then stopped an innocent script as "an endless loop". The
+/// limit itself is tested in scripts.rs.
+const PATIENT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// A flat level (ground top at y = 0) with a spawn at the origin facing
 /// +x, `ops` built into it and `entities`, running `scripts`.
 fn server(dir: &Path, ops: &[Value], entities: &[Value], scripts: &[(&str, &str)]) -> ServerCore {
@@ -40,7 +46,7 @@ fn server(dir: &Path, ops: &[Value], entities: &[Value], scripts: &[(&str, &str)
             source: s.to_string(),
         })
         .collect();
-    core.rules = Some(Box::new(ScriptRules::new(list).unwrap()));
+    core.rules = Some(Box::new(ScriptRules::new(list).unwrap().with_tick_budget(PATIENT)));
     core.connect(1, VERSION, "ann", true).unwrap();
     core
 }

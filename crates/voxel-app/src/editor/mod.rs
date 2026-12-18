@@ -1803,6 +1803,11 @@ impl EditorApp {
             ui.controls.run = false;
         }
         let lines = game.update(dt, &mut ui);
+        // The game starts looking the way the spawn point faces, not
+        // where the editor camera happened to look.
+        if let (Some(yaw), Some(g)) = (game.client.core.spawn_yaw.take(), &mut self.gfx) {
+            (g.eng.camera.yaw, g.eng.camera.pitch) = play::start_look(yaw);
+        }
         // The player's game screen, loaded once per name.
         let core = &game.client.core;
         ui.screen = core.ui.screen.as_ref().and_then(|name| {

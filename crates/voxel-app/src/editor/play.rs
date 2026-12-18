@@ -77,6 +77,13 @@ pub struct Play {
 }
 
 /// A script problem as one log line.
+/// The camera (yaw, pitch in radians) a game starts with: level, along
+/// the facing of the spawn point the player appeared at (`yaw_deg`,
+/// 0 = +x, 90 = +z, the same angles the camera uses).
+pub fn start_look(yaw_deg: f64) -> (f32, f32) {
+    ((yaw_deg.rem_euclid(360.0) as f32).to_radians(), 0.0)
+}
+
 pub fn problem_line(p: &voxel_script::Problem) -> String {
     match p.line {
         Some(l) => format!("scripts/{}.luau:{l}: {}", p.script, p.message),

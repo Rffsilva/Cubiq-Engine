@@ -1,9 +1,10 @@
 -- Race: run from the start line through every gate to the finish, as fast as you can.
 --
 -- Made by the "race" game template. This file is yours: change it.
--- It is the script of the entity named "race" (kind "rules") and does
--- nothing in worlds without that entity. The entity's props are the
--- settings:
+-- It is the script of the entity named "race" (kind "rules"). The
+-- next line keeps it from starting in worlds without that entity:
+-- world: none
+-- The entity's props are the settings:
 --   back_after (seconds after finishing until the player is put back at
 --     the start, default 4; 0 = stay at the finish)
 --   intro (true/false: play the cutscene "race_intro" to new players)

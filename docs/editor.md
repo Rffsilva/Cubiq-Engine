@@ -284,7 +284,9 @@ You do not have to describe a place in words. Point at it:
 2. Click on the thing you mean: a wall, a patch of ground, an entity's
    marker.
 3. Type what should change ("make this wall taller", "more trees
-   here") and press *Save pin* (Cmd/Ctrl+Enter). Esc cancels.
+   here") and press *Save pin* (Cmd/Ctrl+Enter). Esc cancels. The box
+   opens beside the dot you placed (left of it or above it near the
+   edges of the view), so you always see what you are pinning.
 
 The pin appears in the world as a numbered orange dot. It is saved with
 the exact spot and with the view you had when you clicked, so the agent
@@ -507,9 +509,11 @@ what is available.
 
 Open the **Play** menu:
 
-- **Play here** runs the game on your computer. **Esc** stops and puts
-  your camera back. Play runs on a copy, so the level you are editing
-  never changes. The keys while you play:
+- **Play here** runs the game on your computer. You start at a spawn
+  point, looking the way it faces (its *yaw* in the Entities tab; agents
+  can also give it a `look_at` prop), wherever the editor camera was
+  looking. **Esc** stops and puts your camera back. Play runs on a copy,
+  so the level you are editing never changes. The keys while you play:
 
   | key | what it does |
   |---|---|

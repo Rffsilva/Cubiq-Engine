@@ -109,6 +109,8 @@ pub struct ScriptRules {
     require: Function,
     deadline: Arc<AtomicU64>,
     epoch: Instant,
+    /// Script time allowed per tick, nanoseconds ([`TICK_BUDGET_MS`]).
+    budget: u64,
 }
 
 pub(crate) fn chunk_name(script: &str) -> String {
@@ -266,7 +268,20 @@ impl ScriptRules {
             require,
             deadline,
             epoch,
+            budget: TICK_BUDGET_MS * 1_000_000,
         })
+    }
+
+    /// For tests only: allow `budget` of script time per tick instead of
+    /// [`TICK_BUDGET_MS`]. The budget is measured on the wall clock, so
+    /// on a machine busy with other work (a test run on every core) an
+    /// innocent script can be paused past 50 ms and be stopped as if it
+    /// were an endless loop. Tests that are about what scripts do, not
+    /// how long they take, give themselves room with this. Games never
+    /// call it: they keep the 50 ms that protects the tick rate.
+    pub fn with_tick_budget(mut self, budget: std::time::Duration) -> Self {
+        self.budget = budget.as_nanos().min(u64::MAX as u128 / 2) as u64;
+        self
     }
 
     /// Script names, sorted.
@@ -310,15 +325,14 @@ impl ScriptRules {
         let msg = describe(e);
         if msg.contains(TIMEOUT) {
             self.rt.borrow_mut().stopped.insert(script.to_string());
-            self.deadline.store(
-                self.epoch.elapsed().as_nanos() as u64 + TICK_BUDGET_MS * 1_000_000,
-                Ordering::Relaxed,
-            );
+            self.deadline
+                .store(self.epoch.elapsed().as_nanos() as u64 + self.budget, Ordering::Relaxed);
             self.report(
                 ac,
                 format!(
-                    "{} ran longer than {TICK_BUDGET_MS} ms in one tick (an endless loop?); it is stopped until the scripts reload",
-                    chunk_name(script)
+                    "{} ran longer than {} ms in one tick (an endless loop?); it is stopped until the scripts reload",
+                    chunk_name(script),
+                    self.budget / 1_000_000
                 ),
             );
             return;
@@ -568,10 +582,28 @@ impl ScriptRules {
         let mut events = events.to_vec();
         if !std::mem::replace(&mut self.rt.borrow_mut().started, true) {
             // Kit scripts load when something requires or uses them.
+            // A script with a `-- world:` line starts only in the worlds
+            // it names; elsewhere it runs if an entity uses it.
+            let world = ac.borrow().session.world_name().ok();
+            let mut skipped = Vec::new();
             for name in self.names.iter().filter(|n| !n.starts_with(crate::kit::PREFIX)) {
+                if let (Some(w), Some(src)) = (&world, self.sources.get(name))
+                    && !crate::starts_in(src, w)
+                {
+                    skipped.push(name.as_str());
+                    continue;
+                }
                 if let Err(e) = self.load_module(name) {
                     self.failed(ac, name, &e);
                 }
+            }
+            // Say what was left out (not the ones entities here use).
+            skipped.retain(|n| !ac.borrow().sim.entities.values().any(|e| e.script.as_deref() == Some(*n)));
+            if let (Some(w), false) = (&world, skipped.is_empty()) {
+                ac.borrow_mut().log.push(LogLine::Info(format!(
+                    "not started in world '{w}' (their `-- world:` line names other worlds, and no entity here uses them): {}",
+                    skipped.join(", ")
+                )));
             }
             // Players already in the game join again for fresh scripts.
             let already: Vec<SimEvent> = {
@@ -650,7 +682,7 @@ impl voxel_net::core::GameRules for ScriptRules {
         }
         let ac = RefCell::new(core);
         let start = self.epoch.elapsed().as_nanos() as u64;
-        self.deadline.store(start + TICK_BUDGET_MS * 1_000_000, Ordering::Relaxed);
+        self.deadline.store(start + self.budget, Ordering::Relaxed);
         let this = &*self;
         let r = this.lua.scope(|scope| {
             bind(scope, this, &ac)?;

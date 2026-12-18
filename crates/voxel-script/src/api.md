@@ -65,6 +65,26 @@ end)
 - Saving a script while the game runs reloads all scripts (players and
   entities stay; script state starts fresh and `join` runs again for
   everyone already playing).
+- **Which scripts run in a world.** A project's scripts are shared by all
+  its worlds. When a game starts, every script in `scripts/` is run once
+  (that is how `scripts/main.luau` above gets its `game.on` handlers),
+  unless its first comment lines say which worlds it is for:
+
+  ```lua
+  -- The arena's rules.
+  -- world: arena
+  ```
+
+  `-- world: arena, lobby` names several; `-- world: none` means "never
+  by itself". A script with such a line does not start in other worlds,
+  so one world's rules do not run in another. Two things always work
+  whatever the line says: a script named in an entity's `script` field
+  runs for that entity, and `require("name")` loads it. Scripts without
+  the line start in every world. Rule of thumb: put `-- world: <name>` at
+  the top of every script that sets up one world's game, and
+  `-- world: none` on behaviours that only entities use. The game's log
+  lists the scripts it did not start; `script_check` warns about a line
+  naming a world that does not exist.
 
 ## Events: `game.on(event, fn)`
 

@@ -126,6 +126,38 @@ pub struct Problem {
     pub message: String,
 }
 
+/// The worlds a script is written for: the names on a `-- world: arena`
+/// line (several: `-- world: arena, lobby`) in the comment lines the
+/// file starts with. `Some(vec![])` for `-- world: none` (it runs only
+/// where an entity uses it); `None` without such a line (every world).
+pub fn worlds(source: &str) -> Option<Vec<String>> {
+    for line in source.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let comment = line.strip_prefix("--")?.trim();
+        let Some(list) = comment.strip_prefix("world:").or_else(|| comment.strip_prefix("worlds:")) else {
+            continue;
+        };
+        return Some(
+            list.split(',')
+                .map(|w| w.trim().to_string())
+                .filter(|w| !w.is_empty() && w != "none")
+                .collect(),
+        );
+    }
+    None
+}
+
+/// Does a script start by itself when a game of `world` starts? One
+/// without a `-- world:` line does in every world; one with the line
+/// only in the worlds it names. (Any script still runs wherever an
+/// entity's `script` names it or another script requires it.)
+pub fn starts_in(source: &str, world: &str) -> bool {
+    worlds(source).is_none_or(|w| w.iter().any(|n| n == world))
+}
+
 /// Is `name` a valid script name (letters, digits, `_` and `-`)?
 pub fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 {

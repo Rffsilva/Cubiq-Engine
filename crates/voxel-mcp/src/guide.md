@@ -134,11 +134,15 @@ scenes".
 ## Making it a game
 
 - Entities are the things in a level that are not voxels:
-  `entity_place {"kind": "spawn", "pos": [x, ground_y, z]}` where players
-  appear (place several for multiplayer), `"trigger"` boxes that notice
+  `entity_place {"kind": "spawn", "pos": [x, ground_y, z], "yaw": 90}`
+  where players appear (place several for multiplayer). A player starts
+  looking the way the spawn faces: `yaw` in degrees (0 = +x, 90 = +z), or
+  `"props": {"look_at": [x, y, z]}` to face a place (it wins over `yaw`).
+  Point spawns at the course or the action, not at a wall. `"trigger"` boxes that notice
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
   object), `"platform"` (a solid box of `size` that players stand on and
-  ride when scripts move it), or any kind of your own (`coin`, `door`)
+  ride when scripts move it; riding is smooth when it moves in straight
+  lines at a steady speed, as `kit/platform` does), or any kind of your own (`coin`, `door`)
   for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
   first. `script_write` saves one and reports problems; repeat until
@@ -146,7 +150,12 @@ scenes".
   `return`s a table of methods is a behaviour: name it in an entity's
   `script` field and its `enter(self, who)` runs when a player walks into
   that trigger, `tick(self, dt)` every tick. Scripts without a return use
-  `game.on("join", fn)` and timers. Scripts are deterministic (no clock;
+  `game.on("join", fn)` and timers. All worlds of a project share its
+  scripts, and every script starts in every world unless its first
+  comment lines say otherwise: begin a script that is one world's game
+  with `-- world: <world name>` (several: `-- world: a, b`) and a
+  behaviour only entities use with `-- world: none` (the templates'
+  scripts have that). Entities' own scripts and `require` always work. Scripts are deterministic (no clock;
   use `game.time()` and `game.random()`), so a multiplayer game runs the
   same for everyone.
 - Physics: when a dig leaves a piece of the world with nothing holding it

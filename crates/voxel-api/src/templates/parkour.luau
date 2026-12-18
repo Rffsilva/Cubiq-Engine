@@ -1,9 +1,10 @@
 -- Parkour: jump from platform to platform up to the golden one, against the clock.
 --
 -- Made by the "parkour" game template. This file is yours: change it.
--- It is the script of the entity named "parkour" (kind "rules") and does
--- nothing in worlds without that entity. The entity's props are the
--- settings:
+-- It is the script of the entity named "parkour" (kind "rules"). The
+-- next line keeps it from starting in worlds without that entity:
+-- world: none
+-- The entity's props are the settings:
 --   back_after (seconds after finishing until the player is put back at
 --     the start, default 5; 0 = stay)
 --   intro (true/false: play the cutscene "parkour_intro" to new players)

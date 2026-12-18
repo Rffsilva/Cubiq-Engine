@@ -13,6 +13,7 @@ pub mod controller;
 pub mod entity;
 pub mod hit;
 pub mod nav;
+pub mod platform;
 pub mod projectile;
 pub mod sim;
 

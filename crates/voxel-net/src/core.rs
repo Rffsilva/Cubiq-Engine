@@ -53,6 +53,8 @@ pub struct ClientSlot {
     pub hud: Option<String>,
     /// Entities this client knows: signature, last move, last turn.
     known: std::collections::HashMap<u32, Known>,
+    /// The motion of each platform as this client last heard it.
+    tracks: std::collections::HashMap<u32, crate::platforms::Track>,
     /// Sounds for the next state.
     sounds: Vec<SoundCue>,
     /// Effects for the next state.
@@ -584,6 +586,7 @@ impl ServerCore {
             self.log.push(LogLine::Error(p));
         }
         let (player, entity, events) = self.sim.join(name, &mut self.world);
+        let yaw = self.sim.entities.get(&entity).map_or(0.0, |e| e.yaw);
         self.clients.insert(
             id,
             ClientSlot {
@@ -594,6 +597,7 @@ impl ServerCore {
                 models: HashSet::new(),
                 hud: None,
                 known: Default::default(),
+                tracks: Default::default(),
                 sounds: Vec::new(),
                 effects: Vec::new(),
                 cutscene: None,
@@ -616,6 +620,7 @@ impl ServerCore {
                 tick_hz: TICK_HZ,
                 params: self.sim.params.clone(),
                 server_name: self.name.clone(),
+                yaw,
             },
         ));
         self.send_snapshot(id)?;
@@ -1145,9 +1150,23 @@ impl ServerCore {
         let mut moves = Vec::new();
         let mut turns = Vec::new();
         let mut seen = std::collections::HashMap::new();
+        let mut platforms = Vec::new();
         for e in self.sim.entities.values() {
             if e.id != slot.entity && e.pos().distance(me) > AREA_RADIUS {
                 continue;
+            }
+            if e.kind == voxel_sim::entity::kinds::PLATFORM && e.size.is_some() {
+                // Sent only when it stops going where the client thinks.
+                let (pos, step) = (e.pos(), self.sim.platform_step(e.id));
+                if !slot.tracks.get(&e.id.0).is_some_and(|t| t.predicts(pos, step, self.sim.tick)) {
+                    let t = crate::platforms::Track {
+                        pos,
+                        step,
+                        tick: self.sim.tick,
+                    };
+                    platforms.push(t.to_wire(e.id.0));
+                    slot.tracks.insert(e.id.0, t);
+                }
             }
             let v = EntityView::of(e).rounded();
             let now = Known {
@@ -1171,6 +1190,7 @@ impl ServerCore {
             seen.insert(v.id, now);
         }
         let gone: Vec<u32> = slot.known.keys().filter(|id| !seen.contains_key(id)).copied().collect();
+        slot.tracks.retain(|id, _| seen.contains_key(id));
         slot.known = seen;
         // Runtime models (debris) go before the state that shows them.
         let need: Vec<String> = entities
@@ -1212,6 +1232,7 @@ impl ServerCore {
             moves,
             turns,
             gone,
+            platforms,
             sounds,
             effects,
             hud: slot.hud.clone(),

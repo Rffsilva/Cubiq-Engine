@@ -1,9 +1,10 @@
 -- Arena survival: enemies come in waves, each wave bigger than the last. Stay alive.
 --
 -- Made by the "arena_survival" game template. This file is yours: change it.
--- It is the script of the entity named "arena_survival" (kind "rules") and
--- does nothing in worlds without that entity. The entity's props are the
--- settings:
+-- It is the script of the entity named "arena_survival" (kind "rules"). The
+-- next line keeps it from starting in worlds without that entity:
+-- world: none
+-- The entity's props are the settings:
 --   waves (default 5), wave_time (seconds a wave lasts, default 25),
 --   rest (seconds between waves, default 6),
 --   enemies (how many are alive at once in wave 1, default 3),
@@ -38,6 +39,16 @@ function Game.init(self)
     local wave = 0
     local running = false
     local start_wave
+    -- The timer that starts or ends the next wave (one at a time), so the
+    -- game can be stopped when everyone has left.
+    local pending = nil
+
+    local function later(seconds, fn)
+        pending = game.after(seconds, function()
+            pending = nil
+            fn()
+        end)
+    end
 
     -- Clicks attack here; they do not dig holes into the arena.
     game.set_digging(false)
@@ -66,10 +77,24 @@ function Game.init(self)
         end
     end
 
+    -- Everyone left: put the arena back, so whoever joins next starts at
+    -- wave 1 instead of walking into the end of somebody else's wave.
+    local function stop()
+        if pending then
+            game.cancel(pending)
+            pending = nil
+        end
+        running = false
+        wave = 0
+        set_spawners(0)
+        enemy.clear()
+        score.reset()
+        kit.show(nil, "info", "Get ready!", "")
+    end
+
     local function next_or_wait()
         if #game.players() == 0 then
-            running = false
-            wave = 0
+            stop()
             return
         end
         start_wave()
@@ -89,13 +114,13 @@ function Game.init(self)
             kit.sound("goal", nil)
             kit.show(nil, "info", "Starting again soon...", "")
             wave = 0
-            game.after(rest + 4, function()
+            later(rest + 4, function()
                 score.reset()
                 next_or_wait()
             end)
         else
             kit.message(nil, "Wave " .. wave .. " cleared! Next wave in " .. rest .. " seconds.", math.max(1, rest - 1))
-            game.after(rest, next_or_wait)
+            later(rest, next_or_wait)
         end
     end
 
@@ -105,7 +130,7 @@ function Game.init(self)
         kit.message(nil, "Wave " .. wave .. "!", 2)
         kit.sound("beep", nil)
         set_spawners(first + (wave - 1) * more)
-        game.after(wave_time, end_wave)
+        later(wave_time, end_wave)
     end
 
     kit.each_player(function(player)
@@ -127,8 +152,17 @@ function Game.init(self)
         end
         if not running then
             running = true
-            game.after(wait, next_or_wait)
+            later(wait, next_or_wait)
         end
+    end)
+
+    kit.on("leave", function(who)
+        for _, p in game.players() do
+            if p ~= who then
+                return
+            end
+        end
+        stop()
     end)
 
     kit.on("death", function(who)

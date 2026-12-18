@@ -86,6 +86,26 @@ pub(crate) fn script_problems(s: &voxel_api::Session) -> voxel_api::ApiResult<(u
             }
         }
     }
+    // A `-- world:` line naming a world the project does not have means
+    // the script never starts by itself.
+    if let Ok(worlds) = s.world_list() {
+        for sc in &scripts {
+            for w in voxel_script::worlds(&sc.source).unwrap_or_default() {
+                if !worlds.iter().any(|x| x.name == w) {
+                    let have: Vec<&str> = worlds.iter().map(|x| x.name.as_str()).collect();
+                    problems.push(Problem {
+                        script: sc.name.clone(),
+                        line: None,
+                        severity: "warning".into(),
+                        message: format!(
+                            "its `-- world: {w}` line names a world the project does not have (worlds: {}); fix the name, or remove the line to start the script in every world",
+                            have.join(", ")
+                        ),
+                    });
+                }
+            }
+        }
+    }
     Ok((scripts.len(), problems))
 }
 
@@ -122,7 +142,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create or replace a game script (scripts/<name>.luau) and check it. A script that returns a table of methods is a behaviour: entities use it by naming it in their script field (entity_update). Others register handlers with game.on. Returns problems found (syntax errors, unknown game.* functions or events); fix and write again until there are none. A running game reloads scripts when they change."
+        description = "Create or replace a game script (scripts/<name>.luau) and check it. A script that returns a table of methods is a behaviour: entities use it by naming it in their script field (entity_update). Others register handlers with game.on. Every script starts in every world of the project unless its first comment lines say `-- world: <world>` (several: `-- world: a, b`; `-- world: none`: only where an entity uses it or a script requires it): put that line on scripts written for one world. Returns problems found (syntax errors, unknown game.* functions or events); fix and write again until there are none. A running game reloads scripts when they change."
     )]
     async fn script_write(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptWrite>) -> Result<Json<ScriptWritten>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
@@ -146,7 +166,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Check every game script without running it: syntax errors, unknown game.* functions, unknown events. Also reports entities whose script field names a script that does not exist.",
+        description = "Check every game script without running it: syntax errors, unknown game.* functions, unknown events. Also reports entities whose script field names a script that does not exist, and scripts whose `-- world:` line names a world the project does not have.",
         annotations(read_only_hint = true)
     )]
     async fn script_check(&self, ct: CancellationToken) -> Result<Json<ScriptCheck>, ToolError> {
