@@ -361,7 +361,7 @@ impl SimWorld {
         if self.cache[h].0 != b {
             let brick = self.sampler.brick(b);
             let (mut solid, mut liquid) = ([0u64; 8], [0u64; 8]);
-            for ((s, l), slice) in solid.iter_mut().zip(liquid.iter_mut()).zip(brick.chunks_exact(64)) {
+            for ((s, l), slice) in solid.iter_mut().zip(liquid.iter_mut()).zip(brick.as_chunks::<64>().0) {
                 for (i, m) in slice.iter().enumerate() {
                     if *m != 0 {
                         if self.liquids.is(*m) {
