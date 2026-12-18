@@ -36,7 +36,6 @@ async fn ok(c: &RunningService<RoleClient, ()>, name: &'static str, args: Value)
     r.structured_content.unwrap_or(Value::Null)
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn tools_are_listed_with_schemas() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -109,7 +108,6 @@ async fn tools_are_listed_with_schemas() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn build_a_level_over_mcp() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -180,7 +178,6 @@ async fn build_a_level_over_mcp() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn errors_are_readable_tool_results() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -234,7 +231,6 @@ async fn errors_are_readable_tool_results() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_request_leaves_the_server_usable() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -261,7 +257,6 @@ async fn a_cancelled_request_leaves_the_server_usable() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn checks_and_saved_tests_over_mcp() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -316,7 +311,6 @@ async fn checks_and_saved_tests_over_mcp() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn camera_bookmarks_round_trip() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -344,7 +338,6 @@ async fn camera_bookmarks_round_trip() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn prefabs_over_mcp() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -375,7 +368,6 @@ async fn prefabs_over_mcp() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn playtest_with_bots() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -502,7 +494,6 @@ async fn playtest_with_bots() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn npc_walks_round_a_wall() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -554,7 +545,6 @@ async fn npc_walks_round_a_wall() {
     assert_eq!(x["passed"], true, "{x}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn understand_a_world_in_three_calls() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -616,7 +606,6 @@ async fn understand_a_world_in_three_calls() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn notes_over_mcp() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -694,7 +683,6 @@ async fn notes_over_mcp() {
     c.cancel().await.unwrap();
 }
 
-/// A flat level with a spawn and a goal trigger whose script shows "you win".
 async fn goal_level(c: &RunningService<RoleClient, ()>, goal: [f64; 3]) {
     ok(c, "project_create", json!({"path": "g"})).await;
     ok(
@@ -719,7 +707,6 @@ async fn goal_level(c: &RunningService<RoleClient, ()>, goal: [f64; 3]) {
     .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn game_check_passes_a_beatable_level() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -781,7 +768,6 @@ async fn game_check_passes_a_beatable_level() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn game_check_fails_a_sealed_goal() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -810,7 +796,6 @@ async fn game_check_fails_a_sealed_goal() {
     c.cancel().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
 async fn game_check_reports_a_broken_script() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
@@ -838,8 +823,9 @@ async fn game_check_reports_a_broken_script() {
     // Bad arguments are tool errors.
     assert_eq!(call(&c, "game_check", json!({"players": 0})).await.is_error, Some(true));
     assert_eq!(call(&c, "game_check", json!({"win": {"at_least": 3}})).await.is_error, Some(true));
+    c.cancel().await.unwrap();
+}
 
-#[tokio::test(flavor = "multi_thread")]
 async fn experiment_safely_over_mcp() {
     let d = tempfile::tempdir().unwrap();
     let c = connect(d.path()).await;
