@@ -413,3 +413,69 @@ end)
     assert_eq!(seen.first().cloned().flatten(), Some(("intro".to_string(), 1.0)));
     assert_eq!(seen.last().cloned().flatten(), None, "ended after a second");
 }
+
+#[test]
+fn runtime_errors_show_the_event_the_trace_and_count_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"local function award(who)
+  local e = game.entity(999)
+  return e.pos
+end
+game.on("join", function(p, name)
+  award(p)
+end)
+for i = 1, 3 do
+  game.on("tick", function(dt) game.hud(nil, "x") end)
+end
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("main", main)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    core.tick();
+    core.tick();
+    let (_, err) = logs(&mut core);
+    let p = player(&core, 1).0;
+    let join = err
+        .iter()
+        .find(|e| e.starts_with("scripts/main.luau:3: attempt to index nil with 'pos'"))
+        .unwrap_or_else(|| panic!("{err:#?}"));
+    assert!(
+        join.contains(&format!(
+            "\n  while handling 'join' of player 'ann' with ({p} (player 'ann'), \"ann\")"
+        )),
+        "{join}"
+    );
+    assert!(join.contains("\n  line 3: return e.pos"), "{join}");
+    assert!(join.contains("\n  hint: something is nil where a table was expected"), "{join}");
+    assert!(
+        join.contains(
+            "\n  traceback (game scripts, innermost first):\n    scripts/main.luau:3 in function 'award'\n    scripts/main.luau:6 in a function"
+        ),
+        "{join}"
+    );
+    // Three handlers fail the same way each tick: one line per tick.
+    let hud: Vec<&String> = err.iter().filter(|e| e.contains("game.hud")).collect();
+    assert!(!hud.is_empty() && hud.len() <= 3, "one line per tick: {err:#?}");
+    for h in hud {
+        assert!(
+            h.starts_with(
+                "scripts/main.luau:9: game.hud: argument 1 should be a number, but it is nil (3 times this tick)\n  while handling 'tick' with (0.033)\n  line 9: game.on(\"tick\", function(dt) game.hud(nil, \"x\") end)"
+            ),
+            "{h}"
+        );
+    }
+}
+
+#[test]
+fn good_scripts_and_the_reference_examples_have_no_problems() {
+    let p = check(&scripts(&[("goal", GOAL), ("main", MAIN), ("spinner", SPINNER)]));
+    assert!(p.is_empty(), "{p:#?}");
+    let blocks = voxel_script::API_DOC.split("```lua").skip(1);
+    let mut n = 0;
+    for b in blocks {
+        let src = b.split("```").next().unwrap();
+        let p = check(&scripts(&[("example", src)]));
+        assert!(p.is_empty(), "{src}\n{p:#?}");
+        n += 1;
+    }
+    assert!(n >= 3);
+}

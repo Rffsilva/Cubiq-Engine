@@ -7,13 +7,16 @@
 //!
 //! [`GameRules`]: voxel_net::core::GameRules
 
+mod diagnose;
 mod runtime;
+mod trace;
 
 use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::Serialize;
 
+pub use diagnose::{Known, check_with, suggest};
 pub use runtime::ScriptRules;
 
 /// The scripting reference: what scripts can do, with examples.
@@ -84,15 +87,28 @@ pub struct Script {
     pub source: String,
 }
 
-/// A problem found in a script.
+/// A problem found in a script, precise enough to fix in one try. See
+/// [`Problem::text`] for the one-line form.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Problem {
     pub script: String,
     /// 1-based line, when known.
     pub line: Option<u32>,
+    /// 1-based column (characters), when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub col: Option<u32>,
     /// "error" (the script will not load or will fail) or "warning".
     pub severity: String,
+    /// Stable id of the kind of problem ("syntax", "unknown-function",
+    /// "unknown-event", "arg-count", "arg-type", "unknown-entity", ...).
+    pub code: String,
     pub message: String,
+    /// How to fix it, when there is more to say than the message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// The source line with a caret under the problem.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
 }
 
 /// Is `name` a valid script name (letters, digits, `_` and `-`)?
@@ -161,28 +177,10 @@ pub fn dir_signature(project_root: &Path) -> u64 {
 }
 
 /// Find mistakes without running anything: syntax errors, unknown `game.`
-/// functions, unknown events.
+/// functions and events, wrong arguments, globals made by mistake. See
+/// [`check_with`] to also check names against the project and world.
 pub fn check(scripts: &[Script]) -> Vec<Problem> {
-    let lua = mlua::Lua::new();
-    let mut out = Vec::new();
-    for s in scripts {
-        if let Err(e) = lua
-            .load(&s.source)
-            .set_name(format!("={}", runtime::chunk_name(&s.name)))
-            .into_function()
-        {
-            let (line, message) = split_error(&runtime::chunk_name(&s.name), &e.to_string());
-            out.push(Problem {
-                script: s.name.clone(),
-                line,
-                severity: "error".into(),
-                message,
-            });
-            continue;
-        }
-        lint(s, &mut out);
-    }
-    out
+    check_with(scripts, &Known::default())
 }
 
 /// Pull "name:12: message" apart.
@@ -197,45 +195,6 @@ pub(crate) fn split_error(script: &str, e: &str) -> (Option<u32>, String) {
         return (Some(n), msg.trim().to_string());
     }
     (None, first.trim().to_string())
-}
-
-fn lint(s: &Script, out: &mut Vec<Problem>) {
-    for (i, line) in s.source.lines().enumerate() {
-        let code = line.split("--").next().unwrap_or("");
-        let mut rest = code;
-        while let Some(at) = rest.find("game.") {
-            let before = rest[..at].chars().last();
-            rest = &rest[at + 5..];
-            if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
-                continue;
-            }
-            let f: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-            if !f.is_empty() && !GAME_FUNCTIONS.contains(&f.as_str()) {
-                out.push(Problem {
-                    script: s.name.clone(),
-                    line: Some(i as u32 + 1),
-                    severity: "error".into(),
-                    message: format!("game.{f} does not exist (see the scripting reference)"),
-                });
-            }
-            if f == "on" {
-                let args = rest[2..].trim_start().trim_start_matches('(').trim_start();
-                if let Some(q) = args.chars().next().filter(|c| *c == '"' || *c == '\'')
-                    && let Some(end) = args[1..].find(q)
-                {
-                    let ev = &args[1..1 + end];
-                    if !EVENTS.contains(&ev) {
-                        out.push(Problem {
-                            script: s.name.clone(),
-                            line: Some(i as u32 + 1),
-                            severity: "error".into(),
-                            message: format!("unknown event '{ev}'; events are {}", EVENTS.join(", ")),
-                        });
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Notices edits to a project's scripts so a running game can reload them.
