@@ -1,0 +1,148 @@
+# AGENTS.md: working on this repository
+
+For AI coding agents (and people) changing the engine's own code. If you
+are here to **make a game** with the engine, you want the "For AI agents"
+section of [README.md](README.md) and the agent guide
+[crates/voxel-mcp/src/guide.md](crates/voxel-mcp/src/guide.md) instead.
+
+## What this is
+
+A voxel game engine in Rust (edition 2024, wgpu 31, egui 0.38, Luau via
+mlua) whose owner has no game-dev experience and makes games entirely
+through AI agents over MCP. One program, `voxel` (crate `voxel-app`), is
+the editor, the game, the MCP server and the tools.
+
+## The MCP-first rule
+
+Every feature must be fully usable by an agent through MCP tools; the
+editor's buttons and the command line come second and call the same
+commands. For a new feature:
+
+1. Put the logic in `voxel-api` as a `Session` command: typed arguments,
+   checked against limits, errors (`ApiError`) that name the `field` at
+   fault and give a `hint` saying how to fix it.
+2. Expose it in `crates/voxel-mcp`: a `*_tools.rs` file with its own
+   `#[tool_router(router = ..._router)]`, a `mod` line in `lib.rs`, and
+   the router added to the sum in `tools.rs`.
+3. Describe it in `crates/voxel-mcp/src/guide.md` (served to agents as
+   `voxel://guide`): what it is for and when to use it, not only its name.
+4. Test it over MCP (`crates/voxel-mcp/tests/`), then add the editor UI or
+   CLI on top if a person needs it.
+
+## Build
+
+```sh
+export CARGO_INCREMENTAL=0                      # always: incremental data fills the disk
+cargo build -p voxel-app                        # debug build: target/debug/voxel
+cargo build --release -p voxel-app              # what users run: target/release/voxel
+./scripts/install.sh                            # release build + `voxel` on PATH (users)
+```
+
+- Rust 1.88 or newer. Build only the crates you need with `-p`; a full
+  debug `target/` is many GB and the debug `voxel` binary is about 900 MB.
+- macOS: if linking fails with "tapi error ... unknown architecture
+  arm64e.x1-macos" (the macOS 27 SDK), build with the 26.x SDK:
+  `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
+  `scripts/install.sh` does this retry by itself.
+
+## Test and check
+
+Before a change is done, all of these pass:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy -p <crates you touched> --all-targets -- -D warnings
+cargo test -p <crates you touched>
+```
+
+CI (`.github/workflows/ci.yml`) runs the same on everything
+(`cargo clippy --all-targets -- -D warnings`, `cargo test --all`), plus on
+a software GPU:
+
+```sh
+WGPU_BACKEND=vulkan cargo run --release -p voxel-app -- selftest            # GPU output against the CPU reference
+WGPU_BACKEND=vulkan cargo test -p voxel-app --test mcp_render -- --ignored  # MCP render tools; needs a GPU
+```
+
+Useful single suites: `cargo test -p voxel-api`, `cargo test -p voxel-mcp`,
+`cargo test -p voxel-app --test dist_cli` (the `new`, `package`,
+`mcp-config` and `doctor` commands).
+
+New behaviour needs new tests. Prefer tests through the public surface: a
+`Session` call, an MCP tool call, or the `voxel` program.
+
+## Running the editor and the game without a screen (Linux)
+
+Cloud machines have no display and no GPU. Install a virtual display and
+the software Vulkan renderer (lavapipe) once:
+
+```sh
+sudo apt-get install -y xvfb mesa-vulkan-drivers
+```
+
+Then run the windowed commands under `xvfb-run`, small, and let them save
+a picture of the window and quit:
+
+```sh
+V=target/debug/voxel
+$V new /tmp/demo --template coin_hunt
+WGPU_BACKEND=vulkan xvfb-run -a -s "-screen 0 1600x1000x24" \
+  $V edit /tmp/demo --windowed --pool-scale 0.25 --capture /tmp/editor.png --capture-after 10
+WGPU_BACKEND=vulkan xvfb-run -a -s "-screen 0 1600x1000x24" \
+  $V play /tmp/demo --windowed --pool-scale 0.25 --capture /tmp/play.png --capture-after 25
+```
+
+Look at the PNG to see what the window showed. `--pool-scale 0.25` keeps
+the world pools inside lavapipe's limits; frame times on a software GPU
+say nothing about real speed. No window needed at all for: `voxel mcp`
+(its `render_view` tools draw offscreen), `voxel screenshot out.png`,
+`voxel selftest`, `voxel bench --headless --quick`, and
+`voxel doctor`, which says which GPU is in use.
+
+## Crate map
+
+| Crate | Owns |
+|---|---|
+| `voxel-app` | The `voxel` program: CLI (`src/main.rs`), editor (`src/editor/`), viewer, benchmark, `new`/`play`/`package`/`mcp-config`/`doctor` (`src/dist.rs`), `serve`/`bots` (`src/game_cli.rs`) |
+| `voxel-mcp` | The MCP server: one `*_tools.rs` per area, the agent guide (`src/guide.md`) |
+| `voxel-api` | The command layer everything goes through: `Session`, validation, undo journal, templates (`src/templates.rs`), packaging (`src/dist.rs`) |
+| `voxel-project` | The project folder on disk: manifest (`voxel.project.toml`), worlds, journal, lock, atomic saves |
+| `voxel-script` | Luau game scripts: sandbox, the `game.` API (`src/api.md`), the game kit behaviours |
+| `voxel-net` | Game server and predicting clients; the wire protocol (`src/proto.rs`, bump `VERSION` when it changes) |
+| `voxel-sim` | Game simulation: entities, fixed tick, character controller, voxel collision |
+| `voxel-core` | Coordinates, byte formats, materials, presets, pool allocators |
+| `voxel-gen` | World generators and the chunk builder |
+| `voxel-stream` | Clipmap streaming: workers, priorities, uploads, eviction |
+| `voxel-render` | wgpu device, GPU pools, WGSL shaders, frame passes |
+| `voxel-trace-cpu` | CPU reference tracer the GPU is tested against |
+| `voxel-mesh` | glTF/GLB/OBJ import and voxelizing |
+| `voxel-anim` | Rigs, clips and the character state machine |
+| `voxel-audio` | Sounds, 3D mixer with occlusion |
+| `voxel-fx` | Particle effects |
+| `voxel-cutscene` | Camera cutscenes |
+| `voxel-ui` | Game screens (HUD, menus) |
+| `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
+
+Docs: `docs/editor.md` (the editor, for people), `docs/engine.md`
+(renderer internals and the benchmark), `crates/voxel-mcp/README.md`.
+
+## Conventions
+
+- `CARGO_INCREMENTAL=0` for every cargo command.
+- Never force-push, never rewrite pushed history, never push to `main`
+  without being asked. Work on a branch; commit with a clear message.
+- Do not change GitHub settings or the repository's visibility.
+- Small additive changes to shared registration files (`mod` lines, router
+  sums, enum variants, match arms); new code in new files. Several agents
+  often work on the repository at once.
+- Formatting is `rustfmt.toml` (140 columns). No clippy warnings.
+- wgpu is pinned exactly (`Cargo.toml`); do not upgrade it in passing.
+- Errors are for the reader who has to fix them: say which argument, what
+  is wrong, and what to do instead. Plain words, no jargon; the owner is
+  not a game developer.
+- Scripts are deterministic (no clock, no files); game state changes go
+  through the journal so undo, replay and multiplayer keep working.
+- A game project's files are written by the engine. Change projects through
+  MCP tools or `Session` commands, not by editing their files by hand.
+- Document only what exists: when you add or change a command, run it and
+  update `README.md`, `guide.md` and this file in the same change.

@@ -30,6 +30,8 @@ pub mod describe;
 pub mod destruction;
 #[path = "dialogue.rs"]
 pub mod dialogue;
+#[path = "dist.rs"]
+pub mod dist;
 #[path = "effects.rs"]
 pub mod effects;
 #[path = "entities.rs"]
