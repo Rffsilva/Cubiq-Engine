@@ -188,13 +188,88 @@ go back to if they do not like the result.
   `sink` pushes them into the ground (m). Change `seed` for another layout.
   Check the result from above with `render_map`.
 
+## Starter library: ready-made assets
+
+Before building or importing anything, look in the starter library: about
+130 items made by the engine itself for a fantasy village and the nature
+around it, free to use, change and sell, with no credit needed.
+
+- `library_list {}` lists everything; narrow with `kind` (prop,
+  character, sound, effect), a `tag` ("tree", "container", "light",
+  "pickup", "farm", "weapon", "house", "magic"...) or `search` words.
+  Props show their size in metres; every item says if the game has it.
+- Props (71): crates, barrels, chests, furniture, fences and a gate, lamp
+  posts, a well, a market stall, a cart, a campfire, a cottage, a stone
+  wall, a watchtower, a footbridge; oaks, pines, birches, autumn and dead
+  trees, bushes, rocks, flowers, mushrooms, reeds, crystals; pickups and
+  held things at 3 cm detail (coin, gems, key, potions, heart, apple,
+  sword, shield, axe, pickaxe, lantern, book, scroll). Fronts face +x.
+- Characters (14): villagers (farmer, baker, merchant), knight, guard,
+  wizard, skeleton, wolf, dog, pig, sheep, cow, chicken, slime. Each is a
+  rig whose idle, walk and run play by themselves, plus an action clip a
+  script plays with `game.play(id, "wave" | "attack" | "cast" | "eat")`.
+- Sounds (28): doors, chest, bell, pickups, level-up and win/lose
+  jingles, UI clicks, sword swing and hit, bow, boom, splash, magic, heal,
+  animal calls, and 4-6 s loops (fire, wind, rain, birds).
+- Effects (15): fire, torch flame, chimney smoke, embers, explosion,
+  magic sparkle, heal aura, level up, poof, coin sparkle, fireflies,
+  falling leaves, rain, snow, hit. Steady ones run 10-20 s: a script
+  starts them again to keep them going.
+- `library_preview {"name": "cottage"}` shows a prop or character from
+  four sides (or a sound as a picture and a WAV) without changing the
+  game. Effects: add them, then `effect_preview`.
+- `library_add {"names": ["barrel", "tree_oak", "wolf", "bell", "fire"]}`
+  copies items into the game as its own files: props become prefabs (stamp
+  or scatter them), characters a rig plus part prefabs (give an entity
+  `rig: "wolf"`), sounds and effects project files. Their colours become
+  project materials named `lib_*`; recolour one with `material_define` and
+  every library item using it changes. Items already in the game are
+  skipped unless `overwrite: true`. Engine updates never change a game's
+  copies.
+- Change a library prop like any prefab: `workshop_open {"prefab":
+  "cottage"}`, edit, `workshop_save`.
+
+## Art and sound packs from the web
+
+Free packs (MagicaVoxel models, glTF/GLB/OBJ models, WAV/OGG sounds) fill
+gaps the library leaves. The rule: **CC0 and CC-BY packs only**, unless
+the person confirms another licence.
+
+1. Unzip the pack into the project, e.g. `assets/import/nature-kit/`.
+2. `pack_import {"path": "assets/import/nature-kit", "dry_run": true}`:
+   the licence found in its LICENSE/readme file, the author, and every
+   asset it would make (named `<prefix>_<file name>`; prefix defaults to
+   the folder name). One model shipped in several formats is taken once
+   (.vox, then .glb, .gltf, .obj); FBX, Blender and MP3 files are listed
+   as not supported.
+3. Run it again without `dry_run`. CC0 and CC-BY go ahead; the credit is
+   written to `assets/credits.toml` and `CREDITS.md` (which ships with
+   the game). CC-BY needs the author's name: found in the licence file or
+   passed as `author`. No licence file: read the pack's web page and pass
+   `licence: "CC0"` or `"CC-BY"`.
+4. Non-commercial, share-alike, no-derivatives or unknown licences stop
+   the import. Ask the person (non-commercial forbids selling the game);
+   only if they say yes, pass `confirmed_by_person: true`.
+5. Look at a few results with `prefab_preview`; 3D models without a size
+   come in at the file's own size read as metres (pass `size_m` for the
+   longest side otherwise).
+
+- `credits_list` shows the credits and the CREDITS.md text: put it on a
+  credits screen, because CC-BY requires players to see it.
+  `credits_add` records a credit for a single file imported on its own.
+- `prefab_import_vox` reads whole MagicaVoxel scenes (moved, turned and
+  grouped objects; hidden objects and layers left out), uses MagicaVoxel's
+  default palette when a file has none, and keeps metal, glass and glow
+  settings. `separate: true` makes one prefab per object.
+- `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then
   `prefab_from_region` with a box around it. Start the box at the ground
   surface (use `ground_height`) so the ground under it is not copied.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
-  project (for example `assets/import/`). One .vox voxel is one 6.25 cm
+  project (for example `assets/import/`), whole scenes included. One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
   become exact project materials named after the prefab (`tree_0`,
   `tree_1`, ...), reused when a colour already exists; pass
@@ -275,7 +350,7 @@ go back to if they do not like the result.
   stone, wood, metal, grass...; digging, building, pieces breaking off,
   landings), muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
-  `sound_import` adds WAV files. You cannot hear, so check with numbers
+  `sound_import` adds WAV and OGG files; the starter library has 28 more. You cannot hear, so check with numbers
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).

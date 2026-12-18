@@ -40,6 +40,8 @@ pub mod effects;
 pub mod entities;
 #[path = "figures.rs"]
 pub mod figures;
+#[path = "library.rs"]
+pub mod library;
 #[path = "lighting.rs"]
 pub mod lighting;
 #[path = "overview.rs"]

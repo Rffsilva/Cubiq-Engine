@@ -83,8 +83,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "assets",
         "Assets",
-        "Reusable project assets: prefabs (stamp them), materials, rigs and clips, procedural graphs.",
-        &["prefab_", "material_", "rig_", "clip_", "graph_"],
+        "Reusable project assets: the starter library (ready-made props, characters, sounds, effects), art pack import and credits, prefabs (stamp them), materials, rigs and clips, procedural graphs.",
+        &["prefab_", "material_", "rig_", "clip_", "graph_", "library_", "pack_", "credits_"],
     ),
     (
         "render",

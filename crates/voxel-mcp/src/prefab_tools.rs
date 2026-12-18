@@ -56,6 +56,10 @@ pub struct ImportArgs {
     /// false: colours snap to the nearest built-in material.
     #[serde(default = "yes")]
     pub exact_colours: bool,
+    /// One prefab per object of the MagicaVoxel scene instead of one for
+    /// the whole scene.
+    #[serde(default)]
+    pub separate: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -109,7 +113,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Import a MagicaVoxel .vox file as a prefab (first model in the file; z-up is converted to y-up; one .vox voxel becomes one 6.25 cm engine voxel). By default each colour becomes an exact project material (named after the prefab, reused when the colour already exists); with exact_colours=false colours snap to the nearest built-in material. The result lists the mapping."
+        description = "Import a MagicaVoxel .vox file as a prefab: the whole visible scene as laid out in MagicaVoxel (moved and turned objects, groups; hidden objects and layers left out), or with separate: true one prefab per object (named <name>_<object name>, listed in `more`). z-up becomes y-up; one .vox voxel becomes one 6.25 cm engine voxel. Files without a palette use MagicaVoxel's default palette. By default each colour becomes an exact project material (named after the prefab, reused when the colour already exists), keeping MagicaVoxel's metal, glass and glow settings; with exact_colours=false colours snap to the nearest built-in material. The result lists the mapping. For a whole downloaded pack use pack_import."
     )]
     async fn prefab_import_vox(
         &self,
@@ -117,7 +121,7 @@ impl VoxelServer {
         Parameters(a): Parameters<ImportArgs>,
     ) -> Result<Json<ImportReport>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            s.prefab_import_vox(&a.name, &a.path, &a.description, a.overwrite, a.exact_colours)
+            s.prefab_import_vox_with(&a.name, &a.path, &a.description, a.overwrite, a.exact_colours, a.separate)
         })
         .await
     }
@@ -164,86 +168,104 @@ impl VoxelServer {
             let (tw, th) = (size("tile_width", a.tile_width)?, size("tile_height", a.tile_height)?);
             let name = a.name.clone();
             let (model, palette) = self.session_call(move |s| Ok((s.prefab_model(&name)?, s.palette()))).await?;
-            let sz = model.size();
-            // Bottom centre at the origin, on a grass plane at y = 0.
-            let at = Placement {
-                origin: IVec3::new(-sz.x / 2, 0, -sz.z / 2),
-                turns: 0,
-                mirror: false,
-            };
-            let edits = Arc::new(EditList::default());
-            edits.push(Edit {
-                shape: Shape::Model { model: model.clone(), at },
-                mode: EditMode::Stamp { carve_air: false },
-                material: 0,
-            });
-            let ground = Generator::Flat(Flat {
-                height: 0.0,
-                top: voxel_core::materials::id::GRASS,
-                under: voxel_core::materials::id::DIRT,
-                top_depth: 0.25,
-            });
-            let world = WorldRef {
-                name: format!("prefab preview {}", a.name),
-                source: ground.source(1, edits.clone()),
-                edits,
-                palette,
-                light: voxel_api::lighting::LightParams::classic(),
-                objects: Default::default(),
-            };
-            let ext = sz.as_dvec3() * VOXEL;
-            let centre = DVec3::new(0.0, ext.y * 0.5, 0.0);
-            let dist = (ext.length() * 1.1).max(1.5);
-            let mut eyes = Vec::new();
-            for (i, label) in ["FROM +X", "FROM +Z", "FROM -X", "FROM -Z"].iter().enumerate() {
-                let ang = i as f64 * std::f64::consts::FRAC_PI_2 + 0.35;
-                eyes.push((
-                    centre + DVec3::new(ang.cos() * dist, dist * 0.45, ang.sin() * dist),
-                    label.to_string(),
-                ));
-            }
-            let views: Vec<ViewRequest> = eyes
-                .iter()
-                .map(|(p, _)| {
-                    let (yaw, pitch) = look_angles(centre - *p);
-                    ViewRequest {
-                        camera: CameraPose {
-                            position: p.to_array(),
-                            yaw_deg: yaw,
-                            pitch_deg: pitch,
-                            fov_deg: 60.0,
-                        },
-                        width: tw,
-                        height: th,
-                        view: a.view,
-                    }
-                })
-                .collect();
-            let cams: Vec<CameraPose> = views.iter().map(|v| v.camera).collect();
-            let (imgs, root, dir, info) = self.render_world_views(ct, Some(world), views).await?;
-            let tiles: Vec<(voxel_api::render::Image, String)> = imgs.into_iter().zip(eyes.into_iter().map(|e| e.1)).collect();
-            let sheet = im::contact_sheet(&tiles, 2);
-            let path = save(&dir, &format!("prefab-{}", a.name), &sheet)?;
-            let mut notes = vec![format!(
+            let ext = model.size().as_dvec3() * VOXEL;
+            let note = format!(
                 "{} is {:.2} x {:.2} x {:.2} m; shown with its bottom centre at the origin on grass",
                 a.name, ext.x, ext.y, ext.z
-            )];
-            if info.software {
-                notes.push("rendered on a software GPU: correct but slow".into());
-            }
-            Ok::<_, ApiError>((
-                sheet.clone(),
-                Rendered {
-                    path: rel(&root, &path),
-                    width: sheet.width,
-                    height: sheet.height,
-                    cameras: cams,
-                    renderer: info,
-                    notes,
-                },
-            ))
+            );
+            self.model_sheet(ct, model, palette, &format!("prefab-{}", a.name), a.view, (tw, th), vec![note])
+                .await
         };
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
+    }
+}
+
+impl VoxelServer {
+    /// A model from four sides on a grass plane (bottom centre at the
+    /// origin, one model voxel drawn as one world voxel), as a contact
+    /// sheet saved under the project's renders.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn model_sheet(
+        &self,
+        ct: CancellationToken,
+        model: Arc<voxel_gen::VoxelModel>,
+        palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+        label: &str,
+        view: DebugView,
+        (tw, th): (u32, u32),
+        mut notes: Vec<String>,
+    ) -> Result<(voxel_api::render::Image, Rendered), ApiError> {
+        let sz = model.size();
+        // Bottom centre at the origin, on a grass plane at y = 0.
+        let at = Placement {
+            origin: IVec3::new(-sz.x / 2, 0, -sz.z / 2),
+            turns: 0,
+            mirror: false,
+        };
+        let edits = Arc::new(EditList::default());
+        edits.push(Edit {
+            shape: Shape::Model { model: model.clone(), at },
+            mode: EditMode::Stamp { carve_air: false },
+            material: 0,
+        });
+        let ground = Generator::Flat(Flat {
+            height: 0.0,
+            top: voxel_core::materials::id::GRASS,
+            under: voxel_core::materials::id::DIRT,
+            top_depth: 0.25,
+        });
+        let world = WorldRef {
+            name: format!("preview {label}"),
+            source: ground.source(1, edits.clone()),
+            edits,
+            palette,
+            light: voxel_api::lighting::LightParams::classic(),
+            objects: Default::default(),
+        };
+        let ext = sz.as_dvec3() * VOXEL;
+        let centre = DVec3::new(0.0, ext.y * 0.5, 0.0);
+        let dist = (ext.length() * 1.1).max(1.5);
+        let mut eyes = Vec::new();
+        for (i, l) in ["FROM +X", "FROM +Z", "FROM -X", "FROM -Z"].iter().enumerate() {
+            let ang = i as f64 * std::f64::consts::FRAC_PI_2 + 0.35;
+            eyes.push((centre + DVec3::new(ang.cos() * dist, dist * 0.45, ang.sin() * dist), l.to_string()));
+        }
+        let views: Vec<ViewRequest> = eyes
+            .iter()
+            .map(|(p, _)| {
+                let (yaw, pitch) = look_angles(centre - *p);
+                ViewRequest {
+                    camera: CameraPose {
+                        position: p.to_array(),
+                        yaw_deg: yaw,
+                        pitch_deg: pitch,
+                        fov_deg: 60.0,
+                    },
+                    width: tw,
+                    height: th,
+                    view,
+                }
+            })
+            .collect();
+        let cams: Vec<CameraPose> = views.iter().map(|v| v.camera).collect();
+        let (imgs, root, dir, info) = self.render_world_views(ct, Some(world), views).await?;
+        let tiles: Vec<(voxel_api::render::Image, String)> = imgs.into_iter().zip(eyes.into_iter().map(|e| e.1)).collect();
+        let sheet = im::contact_sheet(&tiles, 2);
+        let path = save(&dir, label, &sheet)?;
+        if info.software {
+            notes.push("rendered on a software GPU: correct but slow".into());
+        }
+        Ok((
+            sheet.clone(),
+            Rendered {
+                path: rel(&root, &path),
+                width: sheet.width,
+                height: sheet.height,
+                cameras: cams,
+                renderer: info,
+                notes,
+            },
+        ))
     }
 }

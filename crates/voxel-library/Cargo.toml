@@ -1,0 +1,11 @@
+[package]
+name = "voxel-library"
+description = "The engine's starter library: props, characters, sounds and particle effects made from code (no outside art), free to use in any game"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+voxel-anim.workspace = true
+voxel-fx.workspace = true

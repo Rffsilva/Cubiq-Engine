@@ -198,7 +198,7 @@ impl Session {
             .iter()
             .map(|c| (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32)
             .collect();
-        let (palette, mut notes) = self.import_materials(&req.name, &req.path, rgb, req.exact_colours)?;
+        let (palette, mut notes) = self.import_materials(&req.name, &req.path, rgb, req.exact_colours, &HashMap::new())?;
         if req.exact_colours && hist.len() > reps.len() {
             notes.push(format!(
                 "{} colours were reduced to {} materials (max_colours)",
@@ -247,7 +247,12 @@ impl Session {
             format!("voxelized from {file_name} at {longest_m:.2} m"),
             req.overwrite,
         )?;
-        Ok(ImportReport { prefab, colours, notes })
+        Ok(ImportReport {
+            prefab,
+            more: Vec::new(),
+            colours,
+            notes,
+        })
     }
 }
 

@@ -48,6 +48,12 @@ names this server's edits in the journal (undo is per author),
   (MagicaVoxel), `prefab_preview`, list, info, delete; place copies with
   the `stamp` op (rotate, mirror), stored by content hash so placed copies
   never change.
+- Starter library: `library_list`, `library_preview`, `library_add`:
+  about 130 ready-made props, characters, sounds and effects (fantasy
+  village and nature), made by the engine and free to use.
+- Free packs: `pack_import` (a whole CC0 or CC-BY pack folder: .vox,
+  glTF/GLB/OBJ, WAV/OGG, licence checked), `credits_list`, `credits_add`
+  (CREDITS.md written for the game).
 - Seeing: `render_view` (with labelled markers), `render_views` (turntable
   contact sheet), `render_map` (top-down with grid), `pixel_pick`,
   `image_compare`, camera bookmarks, and the editor's viewport when the
