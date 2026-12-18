@@ -237,7 +237,7 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
         return r;
     }
     let sr = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3))];
-    if (sr == 0u) {
+    if (ref_is_empty(sr)) {
         r.state = 0u;
         return r;
     }
@@ -246,7 +246,7 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
         return r;
     }
     let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7))];
-    if (br == 0u) {
+    if (ref_is_empty(br)) {
         r.state = 0u;
     } else if ((br & SOLID_BIT) != 0u) {
         r.state = 1u;

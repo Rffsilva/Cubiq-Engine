@@ -6,7 +6,10 @@
 //!
 //! References (`u32`):
 //! - `0`: empty child.
-//! - top bit set: uniformly solid child, material id in the low 16 bits.
+//! - top two bits `10`: uniformly solid child, material id in the low 16
+//!   bits.
+//! - top two bits `11`: empty child with a box hint (hints.rs): a box of
+//!   empty space around it that a ray may cross in one step.
 //! - anything else: pool index plus one in the low 23 bits, and in bits
 //!   23..30 an 8-bit summary of the child's 512-bit mask: bit
 //!   `hx + 2hy + 4hz` is set when the 4x4x4 block `(hx, hy, hz)` has any
@@ -20,6 +23,8 @@
 
 pub const REF_EMPTY: u32 = 0;
 pub const REF_SOLID_BIT: u32 = 0x8000_0000;
+/// Both top bits: an empty child carrying a box hint (hints.rs).
+pub const REF_HINT_BITS: u32 = 0xC000_0000;
 /// Pool index plus one, in a non-solid reference.
 pub const REF_INDEX_MASK: u32 = (1 << 23) - 1;
 pub const REF_SUMMARY_SHIFT: u32 = 23;
@@ -147,7 +152,17 @@ pub fn solid_ref(material: u16) -> u32 {
 }
 
 pub fn is_solid_ref(r: u32) -> bool {
-    r & REF_SOLID_BIT != 0
+    r >> 30 == 2
+}
+
+/// Empty child, with or without a box hint.
+pub fn is_empty_ref(r: u32) -> bool {
+    r == REF_EMPTY || r >> 30 == 3
+}
+
+/// Child with a pool record (neither empty nor uniformly solid).
+pub fn is_stored_ref(r: u32) -> bool {
+    r != REF_EMPTY && r & REF_SOLID_BIT == 0
 }
 
 pub fn solid_material(r: u32) -> u16 {
@@ -255,7 +270,7 @@ impl ChunkPayload {
         let mut top = 0;
         for si in 0..64usize {
             let r = self.chunk[2 + si];
-            if r == REF_EMPTY {
+            if is_empty_ref(r) {
                 continue;
             }
             let sy = ((si >> 2) & 3) as i32;

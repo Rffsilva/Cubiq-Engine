@@ -14,6 +14,32 @@ thread_local! {
     pub static STEP_STATS: std::cell::RefCell<[[u64; 9]; 8]> = const { std::cell::RefCell::new([[0; 9]; 8]) };
 }
 
+/// Value of a world.wgsl const overridden through VOXEL_WGSL_CONSTS
+/// (voxel-render shaders.rs), so that this tracer follows the same switch.
+fn wgsl_const(name: &str) -> Option<String> {
+    let spec = std::env::var("VOXEL_WGSL_CONSTS").ok()?;
+    spec.split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| k.trim() == name)
+        .map(|(_, v)| v.trim().to_string())
+}
+
+/// Largest aligned skip size (voxels) at which the walk reads the empty
+/// cell's box hint (voxel_core::hints) and leaves through the box instead:
+/// 0 = never, 32 = empty bricks only, 128 = empty sectors too. Mirrors
+/// BOX_HINT_MAX in world.wgsl.
+pub fn box_hint_max() -> i32 {
+    static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *V.get_or_init(|| wgsl_const("BOX_HINT_MAX").and_then(|v| v.parse().ok()).unwrap_or(128))
+}
+
+/// Box steps never move the point where a ray changes level, so hits are
+/// those of the walk without hints. Mirrors BOX_HINT_EXACT in world.wgsl.
+pub fn box_hint_exact() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| wgsl_const("BOX_HINT_EXACT").is_none_or(|v| v != "false"))
+}
+
 /// Skip sizes in STEP_STATS column order.
 pub const STEP_SIZES: [i32; 9] = [256, 128, 64, 32, 16, 8, 4, 2, 1];
 
@@ -103,7 +129,7 @@ impl World<'_> {
         let s: IVec3 = (ip >> 6) & IVec3::splat(3);
         let si = cell64(s.x as u32, s.y as u32, s.z as u32) as usize;
         let sr = self.sink.chunk[chunk * CHUNK_WORDS + 2 + si];
-        if sr == REF_EMPTY {
+        if is_empty_ref(sr) {
             return false;
         }
         if is_solid_ref(sr) {
@@ -112,7 +138,7 @@ impl World<'_> {
         let b: IVec3 = (ip >> 3) & IVec3::splat(7);
         let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
         let br = self.sink.sector[ref_index(sr) as usize * SECTOR_WORDS + 16 + bi];
-        if br == REF_EMPTY {
+        if is_empty_ref(br) {
             return false;
         }
         if is_solid_ref(br) {
@@ -210,6 +236,8 @@ impl World<'_> {
             2
         };
         let mut ip = (o + dd * t).floor().as_ivec3();
+        let hint_max = box_hint_max();
+        let hint_exact = box_hint_exact();
         loop {
             if *steps >= p.max_steps {
                 return Walk::Exit(t * vs);
@@ -231,6 +259,8 @@ impl World<'_> {
             let mut size = 256;
             let mut solid: Option<u32> = None;
             let mut hit_brick: Option<(u32, u32)> = None;
+            // The empty cell's own reference word (box hint), when it has one.
+            let mut hint = REF_EMPTY;
             'desc: {
                 if e == CLIP_NOT_LOADED {
                     return Walk::NotLoaded(t * vs);
@@ -247,10 +277,12 @@ impl World<'_> {
                 let si = cell64(s.x as u32, s.y as u32, s.z as u32) as usize;
                 if group2_empty(&self.sink.chunk[chunk * CHUNK_WORDS..], s >> 1) {
                     size = 128;
+                    hint = self.sink.chunk[chunk * CHUNK_WORDS + 2 + si];
                     break 'desc;
                 }
                 if self.sink.chunk[chunk * CHUNK_WORDS + (si >> 5)] >> (si & 31) & 1 == 0 {
                     size = 64;
+                    hint = self.sink.chunk[chunk * CHUNK_WORDS + 2 + si];
                     break 'desc;
                 }
                 if p.beam && 256.0 <= cone {
@@ -264,6 +296,7 @@ impl World<'_> {
                 let sector = ref_index(sr) as usize;
                 let b: IVec3 = (ip >> 3) & IVec3::splat(7);
                 let bi = cell512(b.x as u32, b.y as u32, b.z as u32) as usize;
+                hint = self.sink.sector[sector * SECTOR_WORDS + 16 + bi];
                 if summary_empty(sr, b >> 2) {
                     size = 32;
                     break 'desc;
@@ -276,6 +309,7 @@ impl World<'_> {
                     size = 8;
                     break 'desc;
                 }
+                hint = REF_EMPTY;
                 if p.beam && 64.0 <= cone {
                     return Walk::Hit(self.beam_hit(t, vs, level, *steps));
                 }
@@ -337,16 +371,47 @@ impl World<'_> {
                 };
                 st.borrow_mut()[level.min(7)][class] += 1;
             });
-            let lo = ip & IVec3::splat(!(size - 1));
-            let bound = Vec3::select(pos, (lo + IVec3::splat(size)).as_vec3(), lo.as_vec3());
-            let tx = (bound - o) * inv;
-            let (te, ax) = if tx.x <= tx.y && tx.x <= tx.z {
-                (tx.x, 0)
-            } else if tx.y <= tx.z {
-                (tx.y, 1)
-            } else {
-                (tx.z, 2)
+            let exit = |lo: IVec3, hi: IVec3| {
+                let bound = Vec3::select(pos, hi.as_vec3(), lo.as_vec3());
+                let tx = (bound - o) * inv;
+                if tx.x <= tx.y && tx.x <= tx.z {
+                    (tx.x, 0)
+                } else if tx.y <= tx.z {
+                    (tx.y, 1)
+                } else {
+                    (tx.z, 2)
+                }
             };
+            let mut lo = ip & IVec3::splat(!(size - 1));
+            let mut hi = lo + IVec3::splat(size);
+            let (mut te, mut ax) = exit(lo, hi);
+            if size <= hint_max
+                && let Some((blo, bhi)) = voxel_core::hints::hint_box(hint)
+            {
+                // The box (chunk bricks) holds the aligned cell.
+                let c0 = lc << 8;
+                let blo = c0 + (IVec3::from_array(blo) << 3);
+                let bhi = c0 + ((IVec3::from_array(bhi) + 1) << 3);
+                let (tb, ab) = exit(blo, bhi);
+                // A box step is the same as the cell steps it replaces only
+                // if none of those would have left the level (loop head):
+                // true when the box's exit point is within the level's reach.
+                let inside = |q: Vec3| q.cmpge(Vec3::splat(m)).all() && q.cmplt(Vec3::splat(bv - m)).all();
+                if !hint_exact || (tb <= tl && inside(o + dd * tb.max(t))) {
+                    (lo, hi, te, ax) = (blo, bhi, tb, ab);
+                } else {
+                    // Otherwise go to just short of the level's reach,
+                    // inside the box, and leave by cell steps from there.
+                    let tm = (Vec3::select(pos, Vec3::splat(bv - m), Vec3::splat(m)) - o) * inv;
+                    let tj = tl.min(tm.min_element()) - 0.05;
+                    let pj = o + dd * tj;
+                    if tj > te + size as f32 && inside(pj) && !(dd.y > 0.0 && pj.y >= l.top as f32) {
+                        t = tj;
+                        ip = pj.floor().as_ivec3().clamp(blo, bhi - 1);
+                        continue;
+                    }
+                }
+            }
             t = te.max(t);
             axis = ax;
             let pf = o + dd * t;
@@ -355,7 +420,7 @@ impl World<'_> {
             let prev = ip;
             ip = pf.floor().as_ivec3();
             ip = IVec3::select(pos, ip.max(prev), ip.min(prev));
-            let next = if pos.test(ax) { lo[ax] + size } else { lo[ax] - 1 };
+            let next = if pos.test(ax) { hi[ax] } else { lo[ax] - 1 };
             ip[ax] = next;
         }
     }

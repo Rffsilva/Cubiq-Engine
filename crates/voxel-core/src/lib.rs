@@ -8,6 +8,7 @@ pub mod bits;
 pub mod coords;
 pub mod format;
 pub mod hash;
+pub mod hints;
 pub mod materials;
 pub mod settings;
 
