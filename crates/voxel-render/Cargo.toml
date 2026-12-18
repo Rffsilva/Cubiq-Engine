@@ -16,3 +16,11 @@ serde.workspace = true
 
 [dev-dependencies]
 naga.workspace = true
+
+# Direct3D 12 compiles shaders with DXC linked into the engine. The default
+# FXC compiler is too old for the ray-marching shaders ("array reference
+# cannot be used as an l-value", failed loop unrolling), and Windows does
+# not ship dxcompiler.dll, so a dynamic DXC would have to travel with every
+# game. wgpu's default compiler setting (Auto) picks the static one.
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["static-dxc"] }
