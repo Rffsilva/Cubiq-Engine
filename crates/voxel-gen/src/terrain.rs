@@ -8,7 +8,7 @@ use voxel_core::format::cell512;
 use voxel_core::materials::id;
 use voxel_core::{ChunkCoord, LevelIndex};
 
-use crate::noise::{GRAD_BOUND, noise2, noise3};
+use crate::noise::{Cell2, GRAD_BOUND, noise2, noise2_cached, noise3};
 use crate::{Field, Region, VoxelBox};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +28,19 @@ struct Term {
     ridged: bool,
 }
 
+impl Term {
+    /// Height added by this term for noise value `n`.
+    #[inline]
+    fn contribution(&self, n: f32) -> f32 {
+        if self.ridged {
+            let r = 1.0 - n.abs() * 1.4;
+            self.amp * (r.max(0.0).powi(2) - 0.35)
+        } else {
+            self.amp * n
+        }
+    }
+}
+
 pub struct Terrain {
     seed: u32,
     style: TerrainStyle,
@@ -44,15 +57,17 @@ pub struct TerrainCtx {
     pub origin: IVec3,
     pub heights: Vec<f32>,
     pub slopes: Vec<f32>,
+    /// `material_noise` per column.
+    pub mat_noise: Vec<f32>,
     pub hmin: f32,
     pub hmax: f32,
 }
 
 impl TerrainCtx {
     #[inline]
-    pub fn at(&self, x: i32, z: i32) -> (f32, f32) {
+    pub fn at(&self, x: i32, z: i32) -> (f32, f32, f32) {
         let i = (z - self.origin.z) as usize * CHUNK_VOXELS as usize + (x - self.origin.x) as usize;
-        (self.heights[i], self.slopes[i])
+        (self.heights[i], self.slopes[i], self.mat_noise[i])
     }
 
     /// Height range over a square footprint (voxel coordinates).
@@ -140,13 +155,7 @@ impl Terrain {
             if t.wavelength < cut {
                 break;
             }
-            let n = noise2(x / t.wavelength, z / t.wavelength, t.seed);
-            if t.ridged {
-                let r = 1.0 - n.abs() * 1.4;
-                h += t.amp * (r.max(0.0).powi(2) - 0.35);
-            } else {
-                h += t.amp * n;
-            }
+            h += t.contribution(noise2(x / t.wavelength, z / t.wavelength, t.seed));
         }
         h
     }
@@ -222,16 +231,28 @@ impl Terrain {
         let origin = chunk.as_ivec3() * CHUNK_VOXELS;
         // One extra row and column for the slope.
         let m = n + 1;
-        let mut h1 = vec![0f32; m * m];
-        for z in 0..m {
-            for x in 0..m {
-                let wx = (origin.x + x as i32) as f32 * vs + 0.5 * vs;
+        // Term-major so each term's lattice cell hashes are reused along a
+        // row; the per-sample sum keeps the order of `height`.
+        let mut h1 = vec![self.base; m * m];
+        let cut = Self::min_wavelength(level);
+        for t in &self.terms {
+            if t.wavelength < cut {
+                break;
+            }
+            let mut cell = Cell2::new();
+            for z in 0..m {
                 let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
-                h1[z * m + x] = self.height(wx, wz, level);
+                for x in 0..m {
+                    let wx = (origin.x + x as i32) as f32 * vs + 0.5 * vs;
+                    let nv = noise2_cached(wx / t.wavelength, wz / t.wavelength, t.seed, &mut cell);
+                    h1[z * m + x] += t.contribution(nv);
+                }
             }
         }
         let mut heights = vec![0f32; n * n];
         let mut slopes = vec![0f32; n * n];
+        let mut mat_noise = vec![0f32; n * n];
+        let mut mcell = Cell2::new();
         let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
         for z in 0..n {
             for x in 0..n {
@@ -240,6 +261,9 @@ impl Terrain {
                 let dz = h1[(z + 1) * m + x] - h;
                 heights[z * n + x] = h;
                 slopes[z * n + x] = (dx * dx + dz * dz).sqrt() / vs;
+                let wx = (origin.x + x as i32) as f32 * vs + 0.5 * vs;
+                let wz = (origin.z + z as i32) as f32 * vs + 0.5 * vs;
+                mat_noise[z * n + x] = noise2_cached(wx / 13.0, wz / 13.0, self.seed ^ 0x77, &mut mcell);
                 hmin = hmin.min(h);
                 hmax = hmax.max(h);
             }
@@ -248,6 +272,7 @@ impl Terrain {
             origin,
             heights,
             slopes,
+            mat_noise,
             hmin,
             hmax,
         }
@@ -278,14 +303,11 @@ impl Terrain {
         let mut corners: Option<[f32; 8]> = None;
         for z in 0..8 {
             for x in 0..8 {
-                let (h, slope) = ctx.at(min.x + x, min.z + z);
-                let wx = (min.x + x) as f32 * vs + 0.5 * vs;
-                let wz = (min.z + z) as f32 * vs + 0.5 * vs;
+                let (h, slope, n) = ctx.at(min.x + x, min.z + z);
                 let w = self.overhang_weight(slope, level) * self.overhang_amp;
                 if (min.y as f32) * vs > h + w + dil {
                     continue;
                 }
-                let n = self.material_noise(wx, wz);
                 let (fx, fz) = ((x as f32 + 0.5) / 8.0, (z as f32 + 0.5) / 8.0);
                 for y in 0..8 {
                     let wy = (min.y + y) as f32 * vs + 0.5 * vs;

@@ -68,7 +68,12 @@ impl Field for Lattice {
 
     fn classify(&self, _: Option<&()>, level: LevelIndex, b: VoxelBox) -> Region {
         let (lo, hi) = box_metres(level, b);
-        let pad = 0.5 + voxel_size(level) as f32;
+        let vs = voxel_size(level) as f32;
+        // No cube (at most 0.94 m across) reaches a quarter of a voxel here.
+        if 0.25 * vs * vs * vs > 0.84 {
+            return Region::Empty;
+        }
+        let pad = 0.5 + vs;
         if hi.y < Y0 - pad || lo.y > Y1 + pad || !meets_island((lo.x, lo.z), (hi.x, hi.z), pad) {
             return Region::Empty;
         }
@@ -103,9 +108,16 @@ impl Field for Lattice {
                     let Some((c, half, m)) = self.cube(IVec3::new(cx, cy, cz)) else {
                         continue;
                     };
-                    for z in 0..8 {
-                        for y in 0..8 {
-                            for x in 0..8 {
+                    // Only voxels touching the cube can pass the test.
+                    let r = |c: f32, m: i32| {
+                        let a = (((c - half) / vs).floor() as i64 - m as i64 - 1).clamp(0, 8) as i32;
+                        let b = (((c + half) / vs).ceil() as i64 - m as i64 + 1).clamp(0, 8) as i32;
+                        (a, b)
+                    };
+                    let ((x0, x1), (y0, y1), (z0, z1)) = (r(c.x, min.x), r(c.y, min.y), r(c.z, min.z));
+                    for z in z0..z1 {
+                        for y in y0..y1 {
+                            for x in x0..x1 {
                                 // Exact quarter-volume rule: overlap of the
                                 // cube with the voxel.
                                 let v0 = (min + IVec3::new(x, y, z)).as_vec3() * vs;
