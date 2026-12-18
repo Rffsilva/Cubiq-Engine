@@ -30,6 +30,7 @@ mod sound_tools;
 mod test_tools;
 mod tools;
 mod workshop_tools;
+mod world_tools;
 
 pub use tools::{ServerOptions, VoxelServer};
 

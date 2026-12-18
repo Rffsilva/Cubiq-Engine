@@ -201,7 +201,7 @@ impl Session {
             // Which groups the entry turns on or off, for the redraw.
             let touched: Vec<u64> = match &e.record {
                 Record::Edit { .. } => vec![e.seq],
-                Record::Undo { target } | Record::Redo { target } => vec![*target],
+                Record::Undo { target } | Record::Redo { target } => w.history.groups_switched_by(*target),
                 Record::Revert { to } => w.history.groups.iter().filter(|g| g.seq > *to && g.active).map(|g| g.seq).collect(),
                 Record::Checkpoint { .. } => Vec::new(),
             };
