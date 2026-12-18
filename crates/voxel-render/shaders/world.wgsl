@@ -55,6 +55,7 @@ const FLAG_SHADOWS: u32 = 8u;
 const FLAG_TEMPORAL: u32 = 16u;
 const FLAG_AO: u32 = 32u;
 const FLAG_REUSE: u32 = 64u;
+const FLAG_SHADOW_REUSE: u32 = 128u;
 
 const CHUNK_VOXELS: i32 = 256;
 const CHUNK_WORDS: u32 = 66u;
@@ -144,6 +145,16 @@ const REUSE_VOXEL_PX: f32 = 1.5;
 // Every tile traces in full once per this many frames (staggered), which
 // bounds how long any error can be carried from frame to frame. 0 = never.
 const REUSE_REFRESH: u32 = 16u;
+// Sun shadows (shadow.wgsl).
+// Exact: pack each workgroup's rays that need tracing into its first lanes,
+// so that SIMD groups are not held up by lanes with nothing to trace
+// (sky, faces turned away from the sun, reused results).
+const SHADOW_COMPACT: bool = true;
+// Shadow reuse (FLAG_SHADOW_REUSE, Toggles::shadow_reuse): 8x8 tiles of
+// shadow rays trace on alternate frames; the other tiles take last frame's
+// result at the reprojected point when it was traced from a surface at the
+// same distance and is less than this many frames old, else trace.
+const SHADOW_REUSE_MAX_AGE: f32 = 2.0;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
 const BEAM_TILE: u32 = 8u;
 

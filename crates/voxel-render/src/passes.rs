@@ -128,7 +128,8 @@ pub struct Images {
     pub depth: [Image; 2],
     pub id: Image,
     pub steps: Image,
-    pub shadow: Image,
+    /// Ping-pong by frame parity: each frame reads the other (reuse).
+    pub shadow: [Image; 2],
     pub colour: Image,
     pub history: [Image; 2],
     /// Per 8x8 pixel tile: the stretch its primary rays walked and found
@@ -175,7 +176,10 @@ impl Images {
             ],
             id: Image::new(device, "surface id", alloc, F::R32Uint),
             steps: Image::new(device, "steps", alloc, F::R32Uint),
-            shadow: Image::new(device, "shadow", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
+            shadow: [
+                Image::new(device, "shadow a", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
+                Image::new(device, "shadow b", (alloc.0.div_ceil(2), alloc.1.div_ceil(2)), F::Rg32Float),
+            ],
             colour: Image::new(device, "colour", alloc, F::Rgba16Float),
             history: [
                 Image::new(device, "history a", output, history_format()),
@@ -313,7 +317,13 @@ impl WorldPasses {
         let shadow = mk(
             "shadow",
             shaders::SHADOW,
-            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::StoreTex(F::Rg32Float)],
+            &[
+                Slot::Tex(float),
+                Slot::Tex(T::Uint),
+                Slot::StoreTex(F::Rg32Float),
+                Slot::Tex(T::Uint),
+                Slot::Tex(float),
+            ],
         );
         let shade = mk(
             "shade",
@@ -395,7 +405,13 @@ impl WorldPasses {
                     d,
                     "shadow",
                     &self.shadow.layout1,
-                    &[V(&im.depth[i].view), V(&im.id.view), V(&im.shadow.view)],
+                    &[
+                        V(&im.depth[i].view),
+                        V(&im.id.view),
+                        V(&im.shadow[i].view),
+                        V(&im.steps.view),
+                        V(&im.shadow[1 - i].view),
+                    ],
                 )
             })
             .collect();
@@ -409,7 +425,7 @@ impl WorldPasses {
                         V(&im.depth[i].view),
                         V(&im.id.view),
                         V(&im.steps.view),
-                        V(&im.shadow.view),
+                        V(&im.shadow[i].view),
                         V(&im.colour.view),
                     ],
                 )
@@ -513,7 +529,9 @@ impl WorldPasses {
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        self.run(enc, &self.shadow, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "shadow", tw);
+        // One thread per 2x2 pixel block.
+        let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+        self.run(enc, &self.shadow, parity, (half.0.div_ceil(8), half.1.div_ceil(8)), "shadow", tw);
     }
 
     pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {

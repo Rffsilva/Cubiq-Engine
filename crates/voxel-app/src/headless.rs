@@ -667,8 +667,9 @@ type Variant = (&'static str, fn(&mut Toggles), u32);
 /// Last field: SIMD efficiency (mean steps / per-8x4-group max steps).
 type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64, f64);
 
-const PROFILE_VARIANTS: [Variant; 8] = [
+const PROFILE_VARIANTS: [Variant; 9] = [
     ("default", |_| {}, 0),
+    ("shadow-reuse", |t| t.shadow_reuse = true, 0),
     ("no-ao", |t| t.ao = false, 0),
     ("no-beam", |t| t.beam = false, 0),
     ("no-shadows", |t| t.shadows = false, 0),
@@ -847,6 +848,8 @@ pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32), ri
     voxel_trace_cpu::trace::STEP_STATS.with(|s| *s.borrow_mut() = [[0; 9]; 8]);
     let mut total = 0u64;
     let mut hit_levels = [0u64; 8];
+    // Primary hits (t, face, level) for the shadow statistics below.
+    let mut prim: Vec<(f32, u32, u32)> = Vec::with_capacity((size.0 * size.1) as usize);
     for y in 0..size.1 {
         for x in 0..size.0 {
             let d = pixel_dir(basis, (x as f32 + 0.5, y as f32 + 0.5), size);
@@ -865,6 +868,7 @@ pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32), ri
             if h.hit {
                 hit_levels[(h.level as usize).min(7)] += 1;
             }
+            prim.push((h.t, if h.hit { h.face } else { 7 }, h.level));
         }
     }
     let px = (size.0 * size.1) as f64;
@@ -897,5 +901,118 @@ pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32), ri
             );
         }
     });
+    shadow_stats(&world, &prim, basis, size, eng.sun.normalize(), pixel_angle, input.shadow_steps);
     0
+}
+
+/// CPU mirror of shadow.wgsl for one frame: one sun ray per 2x2 pixel block
+/// (from its top-left pixel), without the per-frame jitter. Prints steps per
+/// ray, by level and skip size, and the SIMD view (8x4 rays per group).
+fn shadow_stats(world: &World, prim: &[(f32, u32, u32)], basis: (Vec3, Vec3, Vec3), size: (u32, u32), sun: Vec3, pixel_angle: f32, max_steps: u32) {
+    use voxel_trace_cpu::trace::{STEP_SIZES, STEP_STATS, face_normal};
+    STEP_STATS.with(|s| *s.borrow_mut() = [[0; 9]; 8]);
+    let half = (size.0.div_ceil(2), size.1.div_ceil(2));
+    let mut steps = vec![0u32; (half.0 * half.1) as usize];
+    let (mut traced, mut culled, mut sky, mut shadowed, mut capped) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    for hy in 0..half.1 {
+        for hx in 0..half.0 {
+            let (x, y) = ((hx * 2).min(size.0 - 1), (hy * 2).min(size.1 - 1));
+            let (t, face, level) = prim[(y * size.0 + x) as usize];
+            if face >= 6 {
+                sky += 1;
+                continue;
+            }
+            let n = face_normal(face);
+            if n.dot(sun) <= 0.0 {
+                culled += 1;
+                continue;
+            }
+            let d = pixel_dir(basis, (x as f32 + 0.5, y as f32 + 0.5), size);
+            let vs = world.levels[level as usize].voxel_size;
+            let o = d * t + n * (0.5 * vs);
+            let p = RayParams {
+                cone0: pixel_angle * t,
+                cone_slope: pixel_angle * 4.0,
+                noise: 0.0,
+                max_steps,
+                crossfade: false,
+                cone_lod: true,
+                beam: false,
+                bias: 1.5,
+            };
+            let h = world.trace(o, sun, 0.0, 4000.0, level as usize, &p);
+            traced += 1;
+            shadowed += h.hit as u64;
+            capped += (h.steps >= max_steps) as u64;
+            steps[(hy * half.0 + hx) as usize] = h.steps;
+        }
+    }
+    let rays = (half.0 * half.1) as f64;
+    // GPU-time proxy: sum over SIMD groups (32 lanes) of their slowest ray,
+    // per 8x8 workgroup, with rays in lane order or compacted (traced rays
+    // packed to the front of the workgroup).
+    let (mut simd_plain, mut simd_compact) = (0u64, 0u64);
+    for gy in (0..half.1).step_by(8) {
+        for gx in (0..half.0).step_by(8) {
+            let mut lanes = Vec::with_capacity(64);
+            for y in gy..gy + 8 {
+                for x in gx..gx + 8 {
+                    let v = if x < half.0 && y < half.1 { steps[(y * half.0 + x) as usize] } else { 0 };
+                    lanes.push(v);
+                }
+            }
+            simd_plain += lanes.chunks(32).map(|c| *c.iter().max().unwrap() as u64).sum::<u64>();
+            let packed: Vec<u32> = lanes.iter().copied().filter(|&v| v > 0).collect();
+            simd_compact += packed.chunks(32).map(|c| *c.iter().max().unwrap() as u64).sum::<u64>();
+        }
+    }
+    println!("  simd-group time proxy (sum of group max steps): plain {simd_plain}, compacted {simd_compact}");
+    let sum: u64 = steps.iter().map(|&s| s as u64).sum();
+    let mut group_max = 0u64;
+    for gy in (0..half.1).step_by(4) {
+        for gx in (0..half.0).step_by(8) {
+            let mut m = 0;
+            for y in gy..(gy + 4).min(half.1) {
+                for x in gx..(gx + 8).min(half.0) {
+                    m = m.max(steps[(y * half.0 + x) as usize]);
+                }
+            }
+            group_max += m as u64 * 32;
+        }
+    }
+    println!(
+        "\nshadow rays ({}x{}, sun {:.2},{:.2},{:.2}): {:.2} steps per traced ray, {:.1} per half-res pixel, simd {:.0}%",
+        half.0,
+        half.1,
+        sun.x,
+        sun.y,
+        sun.z,
+        sum as f64 / traced.max(1) as f64,
+        sum as f64 / rays,
+        sum as f64 / group_max.max(1) as f64 * 100.0
+    );
+    println!(
+        "  traced {:.1}%  back-facing (no ray) {:.1}%  sky {:.1}%  shadowed {:.1}% of traced  step cap {:.2}%",
+        traced as f64 / rays * 100.0,
+        culled as f64 / rays * 100.0,
+        sky as f64 / rays * 100.0,
+        shadowed as f64 / traced.max(1) as f64 * 100.0,
+        capped as f64 / traced.max(1) as f64 * 100.0
+    );
+    println!("shadow empty-cell steps per traced ray, by level and skip size:");
+    println!("level {}   total", STEP_SIZES.iter().map(|s| format!("{s:>7}")).collect::<String>());
+    STEP_STATS.with(|s| {
+        for (l, row) in s.borrow().iter().enumerate() {
+            let sum: u64 = row.iter().sum();
+            if sum == 0 {
+                continue;
+            }
+            let tr = traced.max(1) as f64;
+            println!(
+                "{l:>5} {} {:>7.2}",
+                row.iter().map(|&c| format!("{:>7.2}", c as f64 / tr)).collect::<String>(),
+                sum as f64 / tr
+            );
+        }
+    });
 }
