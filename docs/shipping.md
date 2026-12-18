@@ -131,6 +131,11 @@ certificate and the password stay in your keychain.
 If notarizing fails, the app is still made, and the notes say what Apple
 answered.
 
+Apple's first check for a new account can take hours or days. `voxel
+package` waits 30 minutes, then prints the command that shows how the check
+is going and the one that attaches the approval later. Do not send the
+same game again meanwhile.
+
 ## Where to put it
 
 | Where | Good for | Cost and effort |

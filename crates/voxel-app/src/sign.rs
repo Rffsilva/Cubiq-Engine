@@ -144,6 +144,13 @@ fn parse_submission(json: &str) -> Option<(String, String)> {
     Some((v.get("id")?.as_str()?.into(), v.get("status")?.as_str()?.into()))
 }
 
+/// The submission's id, when notarytool stopped waiting for it.
+fn timed_out(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+    let waiting = v.get("message")?.as_str()?.starts_with("Timeout") && v.get("status").is_none();
+    waiting.then(|| v.get("id")?.as_str().map(String::from)).flatten()
+}
+
 fn notarize(app: &Path, profile: &str, scratch: &Path) -> Result<(), String> {
     let upload = scratch.join(format!(".notarize-{}.zip", std::process::id()));
     let r = (|| {
@@ -162,11 +169,18 @@ fn notarize(app: &Path, profile: &str, scratch: &Path) -> Result<(), String> {
             ])
             .output()
             .map_err(|e| format!("cannot run xcrun notarytool: {e}"))?;
+        if let Some(id) = timed_out(&String::from_utf8_lossy(&out.stdout)) {
+            // Do not send it again: Apple goes on with this one.
+            return Err(format!(
+                "Apple has not finished checking the app (a first check for a new account can take days). Do not package it again; see how it goes with\n    xcrun notarytool info {id} --keychain-profile {profile}\n  and once that says Accepted, attach the approval and zip the app again:\n    xcrun stapler staple \"{}\"",
+                app.display()
+            ));
+        }
         // A rejected app can still exit 0, so the status decides.
         let Some((id, status)) = parse_submission(&String::from_utf8_lossy(&out.stdout)) else {
             let text = format!("{}{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
             return Err(format!(
-                "{}\n  If the credentials are missing, save them once with: xcrun notarytool store-credentials {profile}",
+                "{}\n  If the credentials are missing, save them once with: xcrun notarytool store-credentials {profile}\n  (They cannot be read while the Mac's screen is locked.)",
                 text.trim()
             ));
         };
@@ -207,6 +221,9 @@ mod tests {
     fn submissions() {
         let ok = r#"{"message":"Processing complete","id":"abc-1","status":"Accepted"}"#;
         assert_eq!(parse_submission(ok), Some(("abc-1".into(), "Accepted".into())));
+        assert_eq!(timed_out(ok), None);
+        let slow = r#"{"id":"abc-2","message":"Timeout of 1800 second(s) was reached before processing completed."}"#;
+        assert_eq!(timed_out(slow), Some("abc-2".into()));
         assert_eq!(parse_submission("Error: No Keychain password item found"), None);
     }
 }
