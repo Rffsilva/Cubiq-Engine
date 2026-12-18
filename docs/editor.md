@@ -9,6 +9,10 @@ voxel edit ~/games/my-game --generator layered   # new project: hills, biomes, t
 voxel edit ~/games/my-game --mcp-port 7781       # also let an AI agent drive it
 ```
 
+To play a project as a player would, with no editor around it, use
+`voxel play ~/games/my-game` (Esc quits). `voxel new <folder> --template
+coin_hunt` makes a project that is a working game from the start.
+
 With `--mcp-port`, the editor serves the same MCP tools as `voxel mcp`
 over HTTP at `http://127.0.0.1:<port>/mcp`, on the same open project. What
 an agent changes shows up in the window at once, and `viewport_capture`
@@ -21,12 +25,14 @@ a command an agent can run too, so there is nothing only a person can do.
 
 Right-drag to look, WASD to move, E or Space up, Q or Ctrl down, Shift for
 speed. Keys 1 to 4 pick a speed (6, 20, 60, 250 m/s). F1 hides the panels.
+(On Linux and Windows Ctrl is the shortcut key, as in Ctrl+Z, so only Q
+goes down there.)
 
 ## Build tab: tools
 
 | Tool | Key | What it does |
 |---|---|---|
-| Brush | B | Click to carve, fill, paint or pattern-paint a sphere. `[` and `]` change the radius. |
+| Brush | B | Click to carve, fill, paint or pattern-paint a sphere, or pour water. `[` and `]` change the radius. |
 | Select | V | Click two corners to select a box; fill, carve, paint, replace, pattern-paint or scatter over it. Delete carves it. |
 | Sculpt | G | Drag across the ground to raise, lower, flatten, smooth or erode it. One drag is one undo step. |
 | Stamp | T | Click to place the prefab picked in the Library. R turns it 90 degrees. |
@@ -38,6 +44,23 @@ material with a second one: *Patches* (moss on stone), *Speckle*
 (gravel), *Layers* (rock strata), *Height* (bottom to top) or *Slope*
 (first material on flat ground, second on steep sides). *Skin* paints only
 the outer metres; 0 paints all the way through.
+
+**Water.** The brush's *Water* mode pours water into a hollow: set the
+*depth* and click the lowest point of a pit, a pond bed or a dry river.
+Water floods outwards from there up to that depth above the click and
+stops at the banks, like filling a bath. If it would spill over a low
+bank (the search covers 16 m each way from the click) nothing is filled
+and the message says where: raise the bank or use less depth. Click a
+water surface to raise it. One click is one undo step.
+
+Water is a built-in material that characters swim in: they float with
+their head out, Space swims up, and swimming into a low bank climbs out.
+Nothing collides with it, so debris sinks through it and shots pass. Two
+things it does not do: it is **not see-through** (the engine has no
+transparency, so a pond looks like calm blue glass), and it **does not
+flow** (dig through a bank and the water stays put; pour again after
+changing the land). Agents use the `fill_water` op of the `edit` tool
+and `water_preview` to count the water and check for leaks first.
 
 **Scatter.** Pick a prefab in the Library (a tree, a rock), select a box
 over the area and press *Scatter*: copies land on the ground at the
@@ -73,9 +96,11 @@ Sliders show their effect at once and save when you let go.
 materials can't change: opening one starts a copy (`my_rock`). Settings:
 colour, *roughness* (below 0.5 a material shines and reflects the sky),
 *metal* (highlights take its colour: gold, copper, steel), *glow* (lamps,
-lava, screens; shows at night) and *speckle* (per-voxel brightness
-differences: 0 looks like plastic, 0.2 like stone). Saving a material that
-is already used recolours it everywhere.
+lava, screens; shows at night), *speckle* (per-voxel brightness
+differences: 0 looks like plastic, 0.2 like stone) and *Liquid* (characters
+swim in it and nothing collides with it, like the built-in `water`: use it
+for lava or a swamp; it still looks solid). Saving a material that is
+already used recolours it everywhere.
 
 Agents use `lighting_get`, `lighting_set`, `lighting_preview` (one camera
 at several hours) and `material_define`, `material_preview`.
@@ -174,6 +199,8 @@ game and clicking its buttons works. Agents use `screen_save` and
 
 ## Splines: roads, walls, fences and rivers
 
+![A road and a fence built along the same curve](images/editor-splines.png)
+
 Long things that follow the land are laid along a smooth curve instead
 of built block by block. Open the *Splines* bottom tab, point the middle
 of the view at the ground where the road should start and press *Add
@@ -192,8 +219,9 @@ Pick a *Kind* and press *Build*:
   how far apart the posts are). Both stand on the ground and leave it
   alone.
 - **Trench** digs a ditch with sloped sides. **River** digs a wider bed
-  and fills it with the material named `water` if the project has one
-  (make a blue one in the *Look* tab); without it the bed stays dry.
+  and fills it with water a little below its banks; characters swim in
+  it. (Pick another material under *Water* for lava; make it *Liquid* in
+  the *Look* tab or it will be walked on.)
 
 *follow the ground* keeps the result on the land; turn it off and the
 curve runs between the heights of the points you picked, for bridges and
@@ -206,6 +234,8 @@ Agents use the `spline` op of the `edit` tool, and `spline_preview` to
 see a map, the length and the steepest slope before building.
 
 ## Dialogue: conversations and saved player data
+
+![A conversation in Play, with the Dialogue tab and Try it below](images/editor-dialogue.png)
 
 The *Dialogue* bottom tab makes conversations: someone says something,
 the player picks an answer, and the answer leads somewhere. *New* starts
@@ -259,12 +289,35 @@ What `set` saves is the player's data: named values and items the game
 keeps for each player name, also after the game is closed and started
 again. Scripts read and change it with `game.data`, `game.set_data`,
 `game.give`, `game.take` and `game.count`; the items a player holds are
-listed at the top right while playing. Games played from the editor
+on the inventory screen (the I key while playing). Games played from the editor
 remember this between plays too; *Forget play-test saves* in the
 Dialogue tab starts the next play fresh. Agents use `dialogue_save` and
 `dialogue_check`, and answer for a bot with `choose` in `play_step`.
 
+## Quests and the inventory screen
+
+A quest is a task the game gives a player: a title, steps done in order
+(talk to someone, collect a number of items, reach a place, defeat a
+number of enemies, or anything a script decides) and rewards (items,
+points). Quests are files, `assets/quests/<name>.toml`; your AI agent
+writes them with the `quest_save` tool and checks them with
+`quest_check`. There is no editor tab for quests yet.
+
+Quests need no script. A dialogue choice starts one (its *set* writes
+`quest_<name> = "active"`), the game watches the steps, tells the player
+when one is done and hands out the rewards. Everything is saved with the
+player's name, like their items.
+
+While playing, press **I** to open the inventory and quest log: the
+items you hold on the left, your active quests with the current step on
+the right ("Find 3 herbs (1/3)"). Press I again to close it. The screen
+is built into the engine; a screen named `inventory` in the *Screens*
+tab replaces it with your own design (its values are listed in the
+scripting reference under "Quests and inventory").
+
 ## Pins: telling your AI agent what to change
+
+![Pins in the world and the Pins tab with an agent's answer](images/editor-pins.png)
 
 You do not have to describe a place in words. Point at it:
 
@@ -272,7 +325,9 @@ You do not have to describe a place in words. Point at it:
 2. Click on the thing you mean: a wall, a patch of ground, an entity's
    marker.
 3. Type what should change ("make this wall taller", "more trees
-   here") and press *Save pin* (Cmd/Ctrl+Enter). Esc cancels.
+   here") and press *Save pin* (Cmd/Ctrl+Enter). Esc cancels. The box
+   opens beside the dot you placed (left of it or above it near the
+   edges of the view), so you always see what you are pinning.
 
 The pin appears in the world as a numbered orange dot. It is saved with
 the exact spot and with the view you had when you clicked, so the agent
@@ -460,29 +515,68 @@ with the Entity tool and type its name in the *script* field, for
 example `kit/pickup`; the entity's props (like `value` or `respawn`) tune
 it. Nothing is copied into the project. The scripting reference (Scripts
 tab, **Show reference**) lists them under *Game kit*, and the top of each
-behaviour's source documents its props.
+behaviour's source documents its props. What you type in the *name* and
+*script* fields is saved when you leave the field (Tab, Enter or a click
+somewhere else).
+
+![The parkour template: a moving platform with kit/platform in its script field](images/editor-kit.png)
 
 Entities of kind **platform** are solid boxes: players stand on them, and
 `kit/platform` moves them between points with the players on top.
 
+**Fighting.** `kit/weapon` gives players something to attack with on the
+left mouse button (or F): a sword that hits what is right in front, or a
+gun whose shots fly, drop, and can blow holes into the world. Put it on
+an entity of kind *rules* and every player starts with it; put it on
+anything else and it lies there until a player picks it up. `kit/enemy`
+is a simple chaser; `kit/npc` is a character that stands guard or walks
+a patrol, comes after players it sees, strikes or shoots, runs away when
+badly hurt and walks back home afterwards. All of them share one health
+system (`kit/health`), so any weapon hurts any of them.
+
 **Templates** go one step further: an AI agent connected to the editor
 can build a whole small game in one call with the MCP tool
 `template_apply`: *coin hunt*, *race*, *arena survival* (waves of
-enemies) or *parkour*. A template makes or opens a world and adds spawn
+enemies you shoot with a blaster), *parkour* or *village* (a small
+role-playing game: villagers to talk to, a quest to fetch herbs, a sword
+from the smith and wolves to drive off). A template makes or opens a world and adds spawn
 points, entities, a short game script, a game screen and an intro
 cutscene, standing on the real ground. Press **Play** to try it, then
 change it like anything else: move the entities, edit their props, edit
 the script. The tools `kit_list`, `kit_get` and `template_list` show
 what is available.
 
+![Playing the arena survival template: its own screen with the wave, score and health](images/editor-kit-play.png)
+
 ## Playing and multiplayer
 
 Open the **Play** menu:
 
-- **Play here** runs the game on your computer. You walk with WASD,
-  Space jumps, Shift runs, the mouse looks around. Click to dig, Shift+
-  click to build. **Esc** stops and puts your camera back. Play runs on
-  a copy, so the level you are editing never changes.
+- **Play here** runs the game on your computer. You start at a spawn
+  point, looking the way it faces (its *yaw* in the Entities tab; agents
+  can also give it a `look_at` prop), wherever the editor camera was
+  looking. **Esc** stops and puts your camera back. Play runs on a copy,
+  so the level you are editing never changes. The keys while you play:
+
+  | key | what it does |
+  |---|---|
+  | W A S D | walk |
+  | Shift | run |
+  | Space | jump; in water, swim up |
+  | right mouse, dragged | look around |
+  | left click, or F | attack or use (the *primary action*): swing or fire the weapon the game gave you, aimed at the mouse pointer |
+  | right click | the *secondary action*, for games that use it |
+  | E | interact with what is next to you (within 3 m) |
+  | I | open or close your items and quests (the inventory screen) |
+  | Shift + left click | build a block |
+  | 1 to 9 | pick an answer in a conversation |
+
+  A left click also digs where you point, in games that allow digging.
+  Games with weapons usually switch digging off (the arena template
+  does), so a click only attacks there.
+
+  The help line and the network numbers at the top left show only while
+  the game has no screen (HUD) of its own.
 - **Host** does the same and lets friends join on the given port. The
   menu shows the key they need.
 - **Join** connects to someone else's game with its address and key.

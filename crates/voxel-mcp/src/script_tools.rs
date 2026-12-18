@@ -141,6 +141,7 @@ fn check_project(s: &Session, name: Option<&str>, source: Option<String>) -> vox
             }
         }
     }
+    problems.extend(world_line_problems(s, &scripts));
     let count = match &only {
         Some(n) => {
             problems.retain(|p| &p.script == n);
@@ -160,6 +161,41 @@ pub struct ScriptReference {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScriptDeleted {
     pub deleted: String,
+}
+
+/// Check every script of the open project, and that every entity of the
+/// open world names a script that exists. Returns the number of scripts
+/// and the problems (shared by script_check and world_summary).
+pub(crate) fn script_problems(s: &voxel_api::Session) -> voxel_api::ApiResult<(usize, Vec<Problem>)> {
+    let c = check_project(s, None, None)?;
+    Ok((c.scripts, c.problems))
+}
+
+/// Scripts whose `-- world:` line names a world the project does not have:
+/// they never start by themselves.
+fn world_line_problems(s: &Session, scripts: &[Script]) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    if let Ok(worlds) = s.world_list() {
+        for sc in scripts {
+            for w in voxel_script::worlds(&sc.source).unwrap_or_default() {
+                if !worlds.iter().any(|x| x.name == w) {
+                    let have: Vec<&str> = worlds.iter().map(|x| x.name.as_str()).collect();
+                    let mut p = Problem::new(
+                        &sc.name,
+                        "warning",
+                        "unknown-world",
+                        format!(
+                            "its `-- world: {w}` line names a world the project does not have (worlds: {})",
+                            have.join(", ")
+                        ),
+                    );
+                    p.hint = Some("fix the name, or remove the line to start the script in every world".into());
+                    problems.push(p);
+                }
+            }
+        }
+    }
+    problems
 }
 
 #[tool_router(router = script_router, vis = "pub(crate)")]
@@ -198,7 +234,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create or replace a game script (scripts/<name>.luau) and check it. A script that returns a table of methods is a behaviour: entities use it by naming it in their script field (entity_update). Others register handlers with game.on. Returns the check of this script, as script_check gives it (lines, and problems with line, column, code, did-you-mean, hint and the source line with a caret); fix and write again until there are none. A running game reloads scripts when they change."
+        description = "Create or replace a game script (scripts/<name>.luau) and check it. A script that returns a table of methods is a behaviour: entities use it by naming it in their script field (entity_update). Others register handlers with game.on. Every script starts in every world of the project unless its first comment lines say `-- world: <world>` (several: `-- world: a, b`; `-- world: none`: only where an entity uses it or a script requires it): put that line on scripts written for one world. Returns the check of this script, as script_check gives it (lines, and problems with line, column, code, did-you-mean, hint and the source line with a caret); fix and write again until there are none. A running game reloads scripts when they change."
     )]
     async fn script_write(&self, ct: CancellationToken, Parameters(a): Parameters<ScriptWrite>) -> Result<Json<ScriptWritten>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {

@@ -218,6 +218,107 @@ fn marker(painter: &egui::Painter, at: egui::Pos2, label: &str, fill: Color32, r
     );
 }
 
+/// How big the "New pin" popup is before it has been laid out once.
+const POPUP_SIZE: egui::Vec2 = egui::vec2(316.0, 170.0);
+/// Space kept between a pin's marker and its popup, points.
+const POPUP_GAP: f32 = MARKER_R + 9.0;
+
+/// Where the popup of a pin being written goes (its top left corner): a
+/// box of `size` beside the marker at `at`, inside `view`, never over the
+/// marker. Right of it and a little below when there is room; left of it
+/// near the right edge; above or below it in a narrow view.
+fn popup_pos(view: egui::Rect, at: egui::Pos2, size: egui::Vec2) -> egui::Pos2 {
+    let view = view.shrink(4.0);
+    let clamp = |v: f32, lo: f32, hi: f32| v.min(hi).max(lo);
+    let (max_x, max_y) = (view.max.x - size.x, view.max.y - size.y);
+    let beside = [at.x + POPUP_GAP, at.x - POPUP_GAP - size.x]
+        .into_iter()
+        .find(|x| *x >= view.min.x && *x <= max_x);
+    if let Some(x) = beside {
+        return egui::pos2(x, clamp(at.y + 14.0, view.min.y, max_y));
+    }
+    let x = clamp(at.x - size.x / 2.0, view.min.x, max_x);
+    let over = [at.y + POPUP_GAP, at.y - POPUP_GAP - size.y]
+        .into_iter()
+        .find(|y| *y >= view.min.y && *y <= max_y);
+    match over {
+        Some(y) => egui::pos2(x, y),
+        // A view smaller than the popup: nothing fits, stay inside.
+        None => egui::pos2(clamp(at.x + POPUP_GAP, view.min.x, max_x), clamp(at.y + 14.0, view.min.y, max_y)),
+    }
+}
+
+/// Where the popup was drawn last frame is kept under this id.
+fn popup_id() -> egui::Id {
+    egui::Id::unique("new_pin_popup_rect")
+}
+
+/// The popup of a pin being written, beside its marker at `at` (None:
+/// the spot is out of view). Returns (save, cancel).
+fn draft_window(ctx: &egui::Context, rect: egui::Rect, at: Option<egui::Pos2>, d: &mut Draft) -> (bool, bool) {
+    let (mut save, mut cancel) = (false, false);
+    // Its real size is known from the frame before.
+    let size = ctx.data(|m| m.get_temp::<egui::Rect>(popup_id())).map_or(POPUP_SIZE, |r| r.size());
+    let pos = match at {
+        Some(at) => popup_pos(rect, at, size),
+        None => rect.center() - size / 2.0,
+    };
+    let shown = egui::Window::new("New pin")
+        .collapsible(false)
+        .resizable(false)
+        .movable(false)
+        .current_pos(pos)
+        .constrain_to(rect)
+        .show(ctx, |ui| {
+            ui.set_width(300.0);
+            let about = match (&d.entity, d.selection) {
+                (Some((id, name)), _) => format!("About entity {id} ({name})"),
+                (None, Some([lo, hi])) => format!(
+                    "About the selected box, {:.1} x {:.1} x {:.1} m",
+                    hi[0] - lo[0],
+                    hi[1] - lo[1],
+                    hi[2] - lo[2]
+                ),
+                (None, None) => format!("At {:.1}, {:.1}, {:.1} m", d.pos[0], d.pos[1], d.pos[2]),
+            };
+            ui.weak(about);
+            let r = ui.add(
+                egui::TextEdit::multiline(&mut d.text)
+                    .hint_text("What should change here?")
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            if std::mem::take(&mut d.focus) {
+                r.request_focus();
+            }
+            let (enter, esc) = ui.input(|i| {
+                (
+                    i.modifiers.command && i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            ui.horizontal(|ui| {
+                let ready = !d.text.trim().is_empty();
+                if ui
+                    .add_enabled(ready, egui::Button::new("Save pin"))
+                    .on_hover_text("Cmd/Ctrl+Enter")
+                    .clicked()
+                    || (ready && enter)
+                {
+                    save = true;
+                }
+                if ui.button("Cancel").clicked() || esc {
+                    cancel = true;
+                }
+            });
+            ui.weak("Saved with the view you have now, so your agent sees what you see.");
+        });
+    if let Some(r) = shown {
+        ctx.data_mut(|m| m.insert_temp(popup_id(), r.response.rect));
+    }
+    (save, cancel)
+}
+
 /// Markers, the selected pin's box, the note under the mouse, and the
 /// popup for a pin being written. Called from the viewport every frame.
 pub fn viewport(
@@ -293,57 +394,7 @@ pub fn viewport(
     if let Some(at) = at {
         marker(&painter, at, "+", Color32::from_rgb(255, 140, 30), Some(Color32::WHITE));
     }
-    let (mut save, mut cancel) = (false, false);
-    egui::Window::new("New pin")
-        .collapsible(false)
-        .resizable(false)
-        .movable(false)
-        .current_pos(at.unwrap_or(rect.center()) + egui::vec2(18.0, 14.0))
-        .constrain_to(rect)
-        .show(ui.ctx(), |ui| {
-            ui.set_width(300.0);
-            let about = match (&d.entity, d.selection) {
-                (Some((id, name)), _) => format!("About entity {id} ({name})"),
-                (None, Some([lo, hi])) => format!(
-                    "About the selected box, {:.1} x {:.1} x {:.1} m",
-                    hi[0] - lo[0],
-                    hi[1] - lo[1],
-                    hi[2] - lo[2]
-                ),
-                (None, None) => format!("At {:.1}, {:.1}, {:.1} m", d.pos[0], d.pos[1], d.pos[2]),
-            };
-            ui.weak(about);
-            let r = ui.add(
-                egui::TextEdit::multiline(&mut d.text)
-                    .hint_text("What should change here?")
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            );
-            if std::mem::take(&mut d.focus) {
-                r.request_focus();
-            }
-            let (enter, esc) = ui.input(|i| {
-                (
-                    i.modifiers.command && i.key_pressed(egui::Key::Enter),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            ui.horizontal(|ui| {
-                let ready = !d.text.trim().is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new("Save pin"))
-                    .on_hover_text("Cmd/Ctrl+Enter")
-                    .clicked()
-                    || (ready && enter)
-                {
-                    save = true;
-                }
-                if ui.button("Cancel").clicked() || esc {
-                    cancel = true;
-                }
-            });
-            ui.weak("Saved with the view you have now, so your agent sees what you see.");
-        });
+    let (save, cancel) = draft_window(ui.ctx(), rect, at, d);
     if save && let Some(d) = st.pins.draft.take() {
         st.actions.push(Action::PinAdd(PinAdd {
             pos: d.pos,
@@ -514,6 +565,75 @@ mod tests {
                 fov_deg: 70.0,
             },
         }
+    }
+
+    /// The popup as the app shows it, for a marker at `at`: its rect
+    /// after two frames (the second knows the real size).
+    fn popup_rect(ctx: &egui::Context, view: egui::Rect, at: egui::Pos2) -> egui::Rect {
+        let mut d = Draft {
+            pos: [0.0; 3],
+            normal: [0.0, 1.0, 0.0],
+            camera: pin(1, "me").camera,
+            selection: None,
+            entity: None,
+            text: String::new(),
+            focus: true,
+        };
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            let mut full = ctx.run_ui(input(), |ui| {
+                draft_window(ui.ctx(), view, Some(at), &mut d);
+            });
+            // No GPU here to take the font texture.
+            full.textures_delta.clear();
+        }
+        ctx.data(|m| m.get_temp::<egui::Rect>(popup_id())).expect("the popup is shown")
+    }
+
+    #[test]
+    fn the_new_pin_popup_stays_in_view_and_off_its_marker() {
+        // The viewport: right of a side panel, above the bottom tabs.
+        let view = egui::Rect::from_min_max(egui::pos2(260.0, 40.0), egui::pos2(1280.0, 620.0));
+        let spots = [
+            ("middle", egui::pos2(700.0, 300.0)),
+            ("bottom right corner", egui::pos2(1270.0, 612.0)),
+            ("right edge", egui::pos2(1275.0, 300.0)),
+            ("bottom edge", egui::pos2(700.0, 615.0)),
+            ("top left corner", egui::pos2(265.0, 45.0)),
+            ("bottom left corner", egui::pos2(264.0, 616.0)),
+            ("top right corner", egui::pos2(1276.0, 44.0)),
+        ];
+        for (name, at) in spots {
+            let ctx = egui::Context::default();
+            let r = popup_rect(&ctx, view, at);
+            assert!(view.contains_rect(r), "{name}: popup {r:?} leaves the view {view:?}");
+            let marker = egui::Rect::from_center_size(at, egui::Vec2::splat(MARKER_R * 2.0));
+            assert!(!r.intersects(marker), "{name}: popup {r:?} covers the marker at {at:?}");
+            // And it stays next to it, not somewhere else on screen.
+            assert!(r.distance_to_pos(at) < 40.0, "{name}: popup {r:?} is far from {at:?}");
+        }
+        // Where there is room it opens right of the marker and below, as before.
+        let r = popup_rect(&egui::Context::default(), view, egui::pos2(700.0, 300.0));
+        assert!(r.min.x > 700.0 && r.min.y > 300.0, "{r:?}");
+    }
+
+    #[test]
+    fn popup_placement_in_views_too_narrow_to_stand_beside_the_marker() {
+        let size = egui::vec2(316.0, 170.0);
+        // 400 wide: no room left or right of a marker in the middle.
+        let view = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 600.0));
+        for at in [egui::pos2(200.0, 100.0), egui::pos2(200.0, 590.0)] {
+            let r = egui::Rect::from_min_size(popup_pos(view, at, size), size);
+            assert!(view.contains_rect(r), "{r:?}");
+            assert!(!r.expand(MARKER_R).contains(at), "{r:?} covers {at:?}");
+        }
+        // Smaller than the popup: it still stays at the view's top left.
+        let tiny = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 100.0));
+        let p = popup_pos(tiny, egui::pos2(100.0, 50.0), size);
+        assert_eq!(p, egui::pos2(4.0, 4.0));
     }
 
     #[test]

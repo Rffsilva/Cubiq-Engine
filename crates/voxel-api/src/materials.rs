@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use voxel_core::materials::{MaterialGpu, PROJECT_BASE, TABLE_SIZE, from_srgb, id, table};
+use voxel_core::materials::{Liquids, MaterialGpu, PROJECT_BASE, TABLE_SIZE, from_srgb, id, table};
 
 use crate::error::{ApiError, ApiResult};
 
@@ -23,7 +23,7 @@ impl From<&str> for MaterialRef {
     }
 }
 
-const BUILTIN: [(u16, &str, &str); 18] = [
+const BUILTIN: [(u16, &str, &str); 19] = [
     (id::GRASS, "grass", "grass turf"),
     (id::DIRT, "dirt", "soil under grass"),
     (id::ROCK, "rock", "grey stone"),
@@ -42,6 +42,7 @@ const BUILTIN: [(u16, &str, &str); 18] = [
     (id::LATTICE_B, "lattice_b", "blue test material"),
     (id::MOSS_ROCK, "moss_rock", "mossy stone"),
     (id::PLACED, "placed", "bright yellow, the viewer's place tool"),
+    (id::WATER, "water", "liquid: characters swim in it, nothing collides with it"),
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -63,6 +64,9 @@ pub struct MaterialInfo {
     /// Per-voxel brightness speckle, 0 (flat) to 1 (strong).
     #[serde(default)]
     pub variation: f32,
+    /// Liquid: characters swim in it and nothing collides with it.
+    #[serde(default)]
+    pub liquid: bool,
     /// True for the project's own materials, false for built-ins.
     #[serde(default)]
     pub project: bool,
@@ -98,6 +102,7 @@ pub fn list() -> Vec<MaterialInfo> {
                 emission: (m.packed >> 8 & 255) as f32 / 255.0,
                 metal: m.packed & voxel_core::materials::FLAG_METAL != 0,
                 variation: (m.packed >> 24) as f32 / 255.0,
+                liquid: i == id::WATER,
                 project: false,
             }
         })
@@ -162,6 +167,10 @@ pub struct ProjectMaterial {
     /// Per-voxel brightness speckle, 0 (flat) to 1 (strong).
     #[serde(default = "default_variation")]
     pub variation: f32,
+    /// A liquid (lava, swamp, acid): characters swim in it, and collision,
+    /// path finding, rays and ground queries pass through it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub liquid: bool,
 }
 
 pub fn default_variation() -> f32 {
@@ -189,6 +198,10 @@ pub struct MaterialSpec {
     /// Default 0.2.
     #[serde(default = "default_variation")]
     pub variation: f32,
+    /// A liquid (lava, swamp, acid): characters swim in it and nothing
+    /// collides with it. It still looks solid: there is no transparency.
+    #[serde(default)]
+    pub liquid: bool,
     #[serde(default)]
     pub description: String,
 }
@@ -248,8 +261,10 @@ impl Materials {
             if m.id < PROJECT_BASE || m.id as usize >= TABLE_SIZE || !ids.insert(m.id) {
                 return Err(format!("material '{}' has a bad or repeated id {}", m.name, m.id));
             }
-            if voxel_project::validate_name("material", &m.name).is_err() || BUILTIN.iter().any(|b| b.1 == m.name) || !names.insert(&m.name)
-            {
+            // A project's own "water" from before water was built in
+            // keeps working (and wins over the built-in by name).
+            let builtin = BUILTIN.iter().any(|b| b.1 == m.name) && m.name != "water";
+            if voxel_project::validate_name("material", &m.name).is_err() || builtin || !names.insert(&m.name) {
                 return Err(format!("bad or repeated material name '{}'", m.name));
             }
             parse_color("color", &m.color).map_err(|e| e.message)?;
@@ -278,7 +293,7 @@ impl Materials {
     }
 
     /// Create a material, or change the one with that name. Returns its id.
-    /// A changed material keeps its metal and variation settings.
+    /// A changed material keeps its metal, variation and liquid settings.
     pub fn define(&mut self, name: &str, color: &str, roughness: f32, emission: f32, description: &str) -> ApiResult<u16> {
         let old = self.project.iter().find(|m| m.name == name);
         let spec = MaterialSpec {
@@ -288,6 +303,7 @@ impl Materials {
             emission,
             metal: old.is_some_and(|m| m.metal),
             variation: old.map_or_else(default_variation, |m| m.variation),
+            liquid: old.is_some_and(|m| m.liquid),
             description: description.into(),
         };
         self.define_full(&spec)
@@ -302,16 +318,23 @@ impl Materials {
             emission,
             metal,
             variation,
+            liquid,
             description,
         } = spec;
-        let (name, color, roughness, emission, metal, variation) =
-            (name.as_str(), color.as_str(), *roughness, *emission, *metal, *variation);
+        let (name, color, roughness, emission, metal, variation, liquid) =
+            (name.as_str(), color.as_str(), *roughness, *emission, *metal, *variation, *liquid);
         if !(variation.is_finite() && (0.0..=1.0).contains(&variation)) {
             return Err(ApiError::invalid("variation", "must be 0 to 1"));
         }
         voxel_project::validate_name("material", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        if BUILTIN.iter().any(|b| b.1 == name) || name == "air" {
-            return Err(ApiError::invalid("name", format!("'{name}' is a built-in material")).with_hint("pick another name"));
+        let own_water = name == "water" && self.project.iter().any(|m| m.name == name);
+        if (BUILTIN.iter().any(|b| b.1 == name) || name == "air") && !own_water {
+            let hint = if name == "water" {
+                "water is built in; for a different liquid define another name with liquid = true (for example \"lava\" or \"swamp_water\")"
+            } else {
+                "pick another name"
+            };
+            return Err(ApiError::invalid("name", format!("'{name}' is a built-in material")).with_hint(hint));
         }
         parse_color("color", color)?;
         if !(roughness.is_finite() && (0.0..=1.0).contains(&roughness)) {
@@ -330,6 +353,7 @@ impl Materials {
             m.emission = emission;
             m.metal = metal;
             m.variation = variation;
+            m.liquid = liquid;
             m.description = description.as_str().into();
             return Ok(m.id);
         }
@@ -355,6 +379,7 @@ impl Materials {
             emission,
             metal,
             variation,
+            liquid,
         });
         Ok(id)
     }
@@ -416,9 +441,24 @@ impl Materials {
             emission: m.emission,
             metal: m.metal,
             variation: m.variation,
+            liquid: m.liquid || m.name == "water",
             project: true,
         }));
         v
+    }
+
+    /// The liquid materials: built-in water and the project's own.
+    pub fn liquids(&self) -> Liquids {
+        let mut l = Liquids::default();
+        for m in self.project.iter().filter(|m| m.liquid || m.name == "water") {
+            l.set(m.id);
+        }
+        l
+    }
+
+    /// True if the material is a liquid.
+    pub fn is_liquid(&self, id: u16) -> bool {
+        id == id::WATER || self.project.iter().any(|m| m.id == id && (m.liquid || m.name == "water"))
     }
 
     /// The GPU table: built-ins, then project materials at their ids.
@@ -462,7 +502,7 @@ mod tests {
         let e = resolve("ops[0].material", &"lava".into()).unwrap_err();
         assert_eq!(e.field.as_deref(), Some("ops[0].material"));
         assert!(e.hint.unwrap().contains("grass"));
-        assert_eq!(list().len(), 18);
+        assert_eq!(list().len(), 19);
         assert_eq!(list()[0].color, "#5a8a3a");
     }
 
@@ -485,6 +525,6 @@ mod tests {
         assert_eq!(m.gpu_table().len(), b as usize + 1);
         m.save(d.path()).unwrap();
         assert_eq!(Materials::load(d.path()).unwrap(), m);
-        assert_eq!(m.list().len(), 20);
+        assert_eq!(m.list().len(), 21);
     }
 }

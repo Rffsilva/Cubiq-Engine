@@ -33,6 +33,12 @@ pub struct EntityTool {
     /// Edit buffer for the selected entity's props (JSON text).
     pub props_text: String,
     pub props_for: Option<u32>,
+    /// Edit buffers for the selected entity's name and script: what is
+    /// typed stays here until the field is left.
+    pub name_text: String,
+    pub script_text: String,
+    /// Why the props text was not taken.
+    pub props_problem: Option<String>,
 }
 
 impl Default for EntityTool {
@@ -47,6 +53,9 @@ impl Default for EntityTool {
             moving: false,
             props_text: "{}".into(),
             props_for: None,
+            name_text: String::new(),
+            script_text: String::new(),
+            props_problem: None,
         }
     }
 }
@@ -167,6 +176,18 @@ pub fn draw(st: &EditorState, seg: &dyn Fn(DVec3, DVec3, Stroke), label: &dyn Fn
     }
 }
 
+/// A one-line text field over an edit buffer that outlives the frame.
+/// Returns the trimmed text when the field is left (Tab, Enter, a click
+/// elsewhere) holding something other than `current`.
+fn commit_field(ui: &mut egui::Ui, buf: &mut String, current: &str, hint: &str, tip: &str) -> Option<String> {
+    let mut r = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0).hint_text(hint));
+    if !tip.is_empty() {
+        r = r.on_hover_text(tip);
+    }
+    let text = buf.trim();
+    (r.lost_focus() && text != current).then(|| text.to_string())
+}
+
 /// The tool panel: what to place, the list, and the selected entity.
 pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
     let mut actions = Vec::new();
@@ -232,6 +253,9 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
     if t.props_for != Some(e.id) {
         t.props_for = Some(e.id);
         t.props_text = serde_json::to_string(&e.props).unwrap_or_else(|_| "{}".into());
+        t.name_text = e.name.clone();
+        t.script_text = e.script.clone().unwrap_or_default();
+        t.props_problem = None;
     }
     ui.separator();
     ui.label(format!("Selected: {} #{}", e.kind, e.id));
@@ -241,11 +265,10 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
         ..Default::default()
     };
     let mut changed = false;
-    let mut name = e.name.clone();
     ui.horizontal(|ui| {
         ui.label("Name");
-        if ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0)).lost_focus() && name != e.name {
-            upd.name = Some(name.trim().to_string());
+        if let Some(name) = commit_field(ui, &mut t.name_text, &e.name, "optional", "") {
+            upd.name = Some(name);
             changed = true;
         }
     });
@@ -277,19 +300,18 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
             }
         });
     }
-    let mut script = e.script.clone().unwrap_or_default();
     ui.horizontal(|ui| {
         ui.label("Script");
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut script)
-                    .desired_width(120.0)
-                    .hint_text("a script, or kit/pickup..."),
-            )
-            .lost_focus()
-            && Some(&script) != e.script.as_ref()
-        {
-            upd.script = Some(script.trim().to_string());
+        let tip =
+            "A script of this project (Scripts tab), or a built-in kit behaviour: kit/pickup, kit/door, kit/checkpoint... Empty: none.";
+        if let Some(script) = commit_field(
+            ui,
+            &mut t.script_text,
+            e.script.as_deref().unwrap_or(""),
+            "name, or kit/pickup",
+            tip,
+        ) {
+            upd.script = Some(script);
             changed = true;
         }
     });
@@ -322,15 +344,18 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
         .lost_focus()
     {
         match serde_json::from_str(&t.props_text) {
-            Ok(p) if p != e.props => {
-                upd.props = Some(p);
-                changed = true;
+            Ok(p) => {
+                t.props_problem = None;
+                if p != e.props {
+                    upd.props = Some(p);
+                    changed = true;
+                }
             }
-            Ok(_) => {}
-            Err(err) => {
-                ui.colored_label(Color32::from_rgb(255, 120, 100), format!("not valid JSON: {err}"));
-            }
+            Err(err) => t.props_problem = Some(format!("not valid JSON, not saved: {err}")),
         }
+    }
+    if let Some(p) = &t.props_problem {
+        ui.colored_label(Color32::from_rgb(255, 120, 100), p);
     }
     if changed {
         actions.push(Action::EntityUpdate(upd));
@@ -352,4 +377,63 @@ pub fn panel(ui: &mut egui::Ui, st: &mut EditorState) {
         }
     });
     st.actions.extend(actions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One egui frame showing a `commit_field` over `buf`; `focus` puts
+    /// the cursor in it first. Returns what the field committed.
+    fn frame(ctx: &egui::Context, buf: &mut String, current: &str, events: Vec<egui::Event>, focus: bool) -> Option<String> {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = None;
+        let mut full = ctx.run_ui(raw, |ui| {
+            if focus {
+                // The field is the first widget: the id it is about to get.
+                let id = ui.next_auto_id();
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            out = commit_field(ui, buf, current, "hint", "");
+        });
+        // No GPU here to take the font texture.
+        full.textures_delta.clear();
+        out
+    }
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }
+    }
+
+    #[test]
+    fn typed_text_survives_frames_and_commits_when_the_field_is_left() {
+        let ctx = egui::Context::default();
+        // The buffer starts as the entity's script (none).
+        let mut buf = String::new();
+        assert_eq!(frame(&ctx, &mut buf, "", vec![], true), None);
+        // Each key arrives in its own frame; nothing is saved while typing.
+        for part in ["kit/", "pick", "up "] {
+            assert_eq!(frame(&ctx, &mut buf, "", vec![egui::Event::Text(part.into())], false), None);
+        }
+        assert_eq!(buf, "kit/pickup ");
+        // Enter leaves the field: the trimmed text is the new script.
+        assert_eq!(
+            frame(&ctx, &mut buf, "", vec![key(egui::Key::Enter)], false).as_deref(),
+            Some("kit/pickup")
+        );
+        // Leaving a field that still holds the current value changes nothing.
+        let mut same = "kit/pickup".to_string();
+        assert_eq!(frame(&ctx, &mut same, "kit/pickup", vec![], true), None);
+        assert_eq!(frame(&ctx, &mut same, "kit/pickup", vec![key(egui::Key::Enter)], false), None);
+    }
 }

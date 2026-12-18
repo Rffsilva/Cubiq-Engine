@@ -76,7 +76,8 @@ fn level_entities_become_objects() {
         projects_root: Some(d.path().to_path_buf()),
     });
     s.project_create("g", None, "").unwrap();
-    s.world_create("lvl", "flat", &serde_json::json!({"height": 0}), 1, "", true).unwrap();
+    s.world_create("lvl", "flat", &serde_json::json!({"height": 0}), 1, "", true)
+        .unwrap();
     assert!(s.world_ref().unwrap().objects.is_empty());
     let place: voxel_api::session::entities::EntityPlace =
         serde_json::from_value(serde_json::json!({"kind": "guard", "pos": [3, 0, -2], "rig": "player", "yaw": 90})).unwrap();
@@ -90,7 +91,10 @@ fn level_entities_become_objects() {
     }
     // Standing at its feet: every part is above the ground, near (3, -2).
     for o in a.iter() {
-        assert!(o.position.y > 0.0 && (o.position.x - 3.0).abs() < 1.0 && (o.position.z + 2.0).abs() < 1.0, "{o:?}");
+        assert!(
+            o.position.y > 0.0 && (o.position.x - 3.0).abs() < 1.0 && (o.position.z + 2.0).abs() < 1.0,
+            "{o:?}"
+        );
     }
     // Voxels only, on request.
     assert!(s.world_terrain_ref().unwrap().objects.is_empty());

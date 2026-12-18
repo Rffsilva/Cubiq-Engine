@@ -77,7 +77,8 @@ impl SplinesUi {
         {
             len += (a[0] - b[0]).hypot(a[2] - b[2]);
         }
-        len
+        // An empty sum is -0.0, which would show as "-0 m".
+        len.max(0.0)
     }
 
     /// Add a point picked in the world.
@@ -163,7 +164,6 @@ fn material_combo(ui: &mut egui::Ui, salt: &str, none: &str, names: &[String], v
 
 pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
     let names: Vec<String> = st.materials.iter().map(|m| m.name.clone()).collect();
-    let has_water = names.iter().any(|n| n == "water");
     let s = &mut st.splines;
     let mut actions = Vec::new();
     ui.horizontal_wrapped(|ui| {
@@ -272,7 +272,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
             SplineKind::Wall => ("Wall", "concrete (usual)", Some("Top course")),
             SplineKind::Fence => ("Rails", "bark (usual)", Some("Posts")),
             SplineKind::Trench => ("Lining", "bare ground", None),
-            SplineKind::River => ("Water", if has_water { "water (usual)" } else { "none (dry bed)" }, Some("Bed")),
+            SplineKind::River => ("Water", "water (usual)", Some("Bed")),
         };
         ui.label(main);
         material_combo(ui, "spline material", usual, &names, &mut s.material);
@@ -282,12 +282,29 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
             material_combo(ui, "spline edge", none, &names, &mut s.edge_material);
         }
     });
-    if s.kind == SplineKind::River && !has_water && s.material.is_empty() {
-        ui.weak("This project has no material named \"water\": the river will be a dry bed. Make a blue material called water in the Look tab, or pick any material above.");
-    }
     if !s.status.is_empty() {
         ui.label(&s.status);
     }
     ui.weak("Red posts: your points (green: the first). Yellow dots: the curve. Blue dots: the edges. Roads and paths level the ground under them, cut through bumps and fill dips; one Build is one undo step.");
     st.actions.extend(actions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_of_no_points_is_plain_zero() {
+        let mut s = SplinesUi::default();
+        // Shown as "0 point(s), 0 m", never "-0 m".
+        assert_eq!(format!("{:.0}", s.length()), "0");
+        s.add([0.0, 40.0, 0.0]);
+        assert_eq!(format!("{:.0}", s.length()), "0");
+        s.add([10.0, 40.0, 0.0]);
+        assert!((s.length() - 10.0).abs() < 0.6, "{}", s.length());
+        // The same spot twice is refused with a message.
+        s.add([10.0, 41.0, 0.05]);
+        assert_eq!(s.points.len(), 2);
+        assert!(s.status.contains("same spot"));
+    }
 }

@@ -43,6 +43,11 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 ## Workflow
 
+Orient first: in a world you did not just build, start with
+`world_describe` (see "Understanding a world"). `world_summary` gives the
+same world as a grid of cells with placed prefabs and problems, and goes
+with scenes (see "Describe a world and write whole levels as scenes").
+
 0. In a project that already exists, call `pin_list` first: the owner's
    pins say what to work on (see "Pins: pointing at things").
 1. `project_create` (or `project_open`), then `world_create` with the
@@ -150,7 +155,8 @@ go back to if they do not like the result.
   so a later recolour still reads right.
 - Materials can shine (`roughness` under 0.5), be `metal` (gold, copper,
   steel), glow (`emission`, also lights up at night) and have per-voxel
-  `variation` (0 plastic, 0.2 stone, higher gravel). Always look with
+  `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
+  (swum in, never solid: see *Water*). Always look with
   `material_preview` (a ball and a block per material) before using one.
 - Light belongs to each world. `lighting_set {"time": 17.5}` gives a warm
   dusk with long shadows, `{"time": 0}` a moonlit night, `{}` the classic
@@ -221,11 +227,15 @@ go back to if they do not like the result.
 ## Making it a game
 
 - Entities are the things in a level that are not voxels:
-  `entity_place {"kind": "spawn", "pos": [x, ground_y, z]}` where players
-  appear (place several for multiplayer), `"trigger"` boxes that notice
+  `entity_place {"kind": "spawn", "pos": [x, ground_y, z], "yaw": 90}`
+  where players appear (place several for multiplayer). A player starts
+  looking the way the spawn faces: `yaw` in degrees (0 = +x, 90 = +z), or
+  `"props": {"look_at": [x, y, z]}` to face a place (it wins over `yaw`).
+  Point spawns at the course or the action, not at a wall. `"trigger"` boxes that notice
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
   object), `"platform"` (a solid box of `size` that players stand on and
-  ride when scripts move it), or any kind of your own (`coin`, `door`)
+  ride when scripts move it; riding is smooth when it moves in straight
+  lines at a steady speed, as `kit/platform` does), or any kind of your own (`coin`, `door`)
   for scripts.
 - Game rules are Luau scripts in `scripts/`. Read `script_reference`
   first. `script_write` saves one and checks it; repeat until
@@ -241,7 +251,12 @@ go back to if they do not like the result.
   `return`s a table of methods is a behaviour: name it in an entity's
   `script` field and its `enter(self, who)` runs when a player walks into
   that trigger, `tick(self, dt)` every tick. Scripts without a return use
-  `game.on("join", fn)` and timers. Scripts are deterministic (no clock;
+  `game.on("join", fn)` and timers. All worlds of a project share its
+  scripts, and every script starts in every world unless its first
+  comment lines say otherwise: begin a script that is one world's game
+  with `-- world: <world name>` (several: `-- world: a, b`) and a
+  behaviour only entities use with `-- world: none` (the templates'
+  scripts have that). Entities' own scripts and `require` always work. Scripts are deterministic (no clock;
   use `game.time()` and `game.random()`), so a multiplayer game runs the
   same for everyone.
 - Physics: when a dig leaves a piece of the world with nothing holding it
@@ -268,7 +283,8 @@ go back to if they do not like the result.
 ## Game kit: ready-made behaviours and templates
 
 - Start a game from a template, then make it your own. `template_list`
-  shows them (coin hunt, race, arena survival, parkour); `template_apply
+  shows them (coin hunt, race, arena survival with a blaster or sword,
+  parkour, an RPG village with quests); `template_apply
   {"template": "coin_hunt", "world": "level-1"}` builds a whole working
   game in one call: a world (or an existing one, at `options.center`),
   spawn points, entities, a short game script, a game screen and an intro
@@ -292,7 +308,9 @@ go back to if they do not like the result.
   close), `kit/checkpoint`, `kit/killzone` (lava, or everything below a
   height), `kit/platform` (moving platforms players ride; the entity's
   kind must be `"platform"`, which makes it solid), `kit/spawner`,
-  `kit/enemy` (chases and hurts players; beaten by jumping on it),
+  `kit/enemy` (chases and hurts players; beaten with a weapon or by
+  jumping on it), `kit/weapon` and `kit/npc` (see "Combat and NPCs"),
+  `kit/talker` and `kit/quests` (see "Quests and inventory"),
   `kit/race` (start, gates, finish, clock), `kit/score` (points, teams, a
   winning score), `kit/round` (waiting, countdown, playing, ended).
 - Your own scripts work with the kit instead of replacing it:
@@ -309,6 +327,58 @@ go back to if they do not like the result.
   (`play_events` shows them) and gives each bot's `screen_values` (score,
   health, time, message...) and each entity's props, so a bot walking
   into a pickup or a kill zone shows the behaviour working.
+
+## Combat and NPCs
+
+- Players have three action buttons: **primary** (attack or use: left
+  mouse, or F in the editor), **secondary** (right mouse) and
+  **interact** (E). They do nothing by themselves: the game's scripts
+  decide. The quick way is the kit, with no script at all.
+- A weapon for everyone: `entity_place {"kind": "rules", "name":
+  "sword", "pos": [0, 0, 0], "script": "kit/weapon", "props": {"mode":
+  "melee", "damage": 15, "range": 2.4, "cooldown": 0.4}}`. A gun:
+  `"mode": "ranged"` with `speed` (of the projectile, m/s; 0 hits at
+  once), `gravity` (9.8 for arrows and grenades), `explode` (metres: it
+  blows a hole into the world and loose pieces fall), `model` (a prefab
+  drawn as the projectile), `effect` and `sound`. On an entity of any
+  other kind with a `model`, the weapon lies in the level until a player
+  walks up and takes it.
+- Things to fight: `kit/enemy` (a simple chaser, good in crowds from a
+  `kit/spawner`) and `kit/npc`, a character with states: it stands or
+  walks a `patrol` (a list of points), chases a player it sees (`sight`,
+  `needs_sight`), attacks from close or shoots (`attack`: "melee",
+  "ranged" or "none"; `damage`, `range`, `cooldown`), flees under
+  `flee_below` of its health, and returns home when it loses the player
+  or goes past its `leash`. `"hostile": false` makes a peaceful
+  villager that runs when hurt. Give both `"rig": "player"` (or your
+  own rig) so they are drawn. `kit_list` has every prop.
+- All damage goes through one place, `game.damage(target, amount,
+  source)`, and `kit/health` applies it: players and entities with an
+  `hp` prop lose health, everything else ignores it. So a kit weapon
+  hurts an npc you wrote yourself, and your own trap hurts kit enemies.
+- Writing it by hand (see `script_reference`, "Combat"):
+  `game.on("action", function(player, which, aim, eye) ... end)`, then
+  `game.hit_scan(eye, aim, range, player)` for an instant shot,
+  `game.hit_sphere(center, radius, player)` for a swing, or
+  `game.shoot{from = eye, dir = aim, speed = 40, owner = player, damage =
+  10}` for a projectile; `"projectile_hit"` tells what it hit. A
+  behaviour with an `interact(self, player)` method hears the E key when
+  the player is within 3 m: levers, chests, people to talk to.
+- Clicks also dig unless the game says otherwise: call
+  `game.set_digging(false)` in a game with weapons (the arena template
+  does).
+- Test a fight with bots: `play_step` with `{"bot": "ana", "act":
+  "primary", "aim_at": [x, y + 1, z]}` presses the button once, aiming
+  at that point (an enemy's `pos` from `play_state`, a metre up). A
+  weapon's cooldown is game time: run about 12 to 15 ticks per shot.
+  `play_aim` shows what the bot would hit before it fires (a wall in the
+  way, or too far for a swing). `play_state` shows each entity's `hp`,
+  an npc's `state`, a player's `weapon`; `play_expect` knows the events
+  "action" (`trigger`: the button) and "projectile_hit" (`bot`: who shot).
+- Up to 256 projectiles fly at once and each is sent to players once, so
+  fast-firing weapons are fine for 64 players; explosions are world
+  edits sent to everyone, so keep `explode` for rockets and grenades,
+  not for every bullet.
 
 ## Procedural graphs: rules instead of hand placement
 
@@ -340,10 +410,10 @@ go back to if they do not like the result.
   `edge_material` is a strip along a road's edges, a wall's top course,
   a fence's posts or a river's bed. `closed: true` joins the last point
   to the first (a ring wall, a race track).
-- Rivers are filled with the project material named `water`; there is no
-  built-in one, so make it first with `material_define` (a blue, smooth
-  material), or the bed stays dry. The water is still voxels: it looks
-  right running level or downhill, so route rivers along low ground.
+- Rivers are filled with the built-in `water` (see *Water* below), a
+  little below their banks; characters swim in them. The water is still
+  voxels and does not flow: it looks right running level or downhill, so
+  route rivers along low ground.
 - `follow_ground: false` uses the points' own heights: bridges, ramps, a
   wall with a level top.
 - Look before building with `spline_preview` (same fields under
@@ -352,6 +422,67 @@ go back to if they do not like the result.
   and the area changed. Trees and buildings under the curve count as
   ground, so clear the way or go round. One spline is at most 256 m long
   and 64 points; chain several for more, sharing end points.
+
+## Water
+
+- `water` is a built-in material, and the only kind of voxel that is
+  **liquid**: it is drawn, but nothing collides with it. Characters,
+  debris, shots, lines of sight and paths pass through it, and ground
+  queries see through it: `ground_height` gives the bed and adds `water`
+  (the surface height) where the ground is under water; `voxel_get`
+  says `"liquid": true, "solid": false`. `scatter` plants nothing under
+  water, `texture` never repaints it, and it never holds up or becomes
+  loose debris.
+- Pour it with the `edit` tool's `fill_water` op: `{"op": "fill_water",
+  "at": [10, -1, 10], "level": -0.25}`. It floods from `at` (any point
+  over the hollow) through air, sideways and down, up to `level`, and
+  stops at solid voxels, the way water settles. One op, one undo step.
+  Pillars and islands stay dry; caves joined to the hollow below the
+  level fill too.
+- The flood must stay inside a box: `size` [x, z] metres centred on `at`
+  (default 32 x 32, at most 64 x 64) and `depth` below the level (default
+  8, at most 32). If the water would run out of the box (a low bank, an
+  open side, a shaft) **nothing is placed** and the error says where and
+  what to change: lower `level`, raise the bank (a `fill` or `sculpt` op
+  earlier in the same batch works), or widen the box.
+- Always dry-run first: `water_preview {"fill": {...}}` (the same fields,
+  nothing changes) reports `fits`, the voxels and cubic metres of water,
+  the surface area, the deepest point and, for a leak, the point and
+  side. Typical order: `ground_height` at the hollow and on its banks,
+  pick `level` a little under the lowest bank, `water_preview`, then
+  `edit`.
+- No hollow yet? Make one first: a `carve` box or sphere, a `sculpt`
+  "lower" stroke, or a `spline` of kind `river` (which fills itself).
+  Lakes wider than 64 m: fill them in parts, each closed by a bank or a
+  thin underwater wall. The terrain generators have no sea level option.
+- Swimming: in water at least 0.7 m deep a character floats with its
+  head out, moves at 2.6 m/s (run: 3.6), and holding jump (Space) swims
+  up. Swimming into a bank up to about 0.2 m above the water climbs out;
+  holding jump as well manages banks up to about 0.9 m. Shallower water
+  is waded through, slower the deeper it is. There is no diving and no
+  drowning (a script can add air with `game.in_water`). Walking
+  characters (`game.walk_to`) keep out of water deeper than 0.7 m and
+  path round it.
+- Scripts: `game.in_water(id)`, and the events `"enter_water"` and
+  `"leave_water"` (who) for players, walking characters and debris.
+  Falling in makes a splash on its own. Debris sinks, except bark and
+  leaves, which float; `game.set_density(id, 0.5)` changes that.
+- Other liquids: `material_define` with `"liquid": true` (lava: add
+  `emission`; a swamp: a dark green), then `fill_water` with
+  `"material": "lava"`. They behave exactly like water; hurting the
+  player in lava is a script (`game.in_water` cannot tell liquids apart,
+  use `game.voxel(pos)`).
+- Limits to know: water is **opaque** (the renderer has no transparency:
+  you cannot see the bed through it, and under water the view is not
+  tinted), it has no waves, and it **does not flow**: dig a hole in a
+  bank and the water stays where it is, like a block of blue glass.
+  Refill after changing the land (`undo` the old fill or `fill_water`
+  again: it only adds what is missing). The `fill`, `paint` and
+  `replace` ops accept `water` too, for exact shapes such as a pool or a
+  fountain bowl; `carve` removes it.
+- Test it with bots: `play_step` with `jump` swims up, bot states show
+  `in_water`, and `play_expect` knows the events `enter_water` and
+  `leave_water`.
 
 ## Particles and effects
 
@@ -380,8 +511,9 @@ go back to if they do not like the result.
   sight). In play sessions, `play_expect` can wait for the `"arrived"` or
   `"stuck"` events.
 - A path that does not reach usually means a gap, a ledge over 0.85 m, a
-  drop over 3 m, or a doorway narrower than about 0.6 m or lower than
-  1.8 m.
+  drop over 3 m, a doorway narrower than about 0.6 m or lower than
+  1.8 m, or water deeper than 0.7 m in the way (walkers do not swim:
+  give them a bridge or a ford).
 
 ## Cutscenes
 
@@ -428,7 +560,8 @@ go back to if they do not like the result.
 - Player data is what the game remembers about each player: values
   (`game.data` / `game.set_data`) and items (`game.give`, `game.take`,
   `game.count`, `game.items`). It is saved by player name and is back
-  the next time they join, so use it for progress, quests and inventory.
+  the next time they join, so use it for progress and inventory (quests
+  keep their state there too, see "Quests and inventory").
   Dialogue text shows it with `{key}`.
 - Test it with bots: `play_start`, walk a bot into the trigger, then
   `play_state` shows the bot's `dialogue` (text and answers) and `items`;
@@ -436,6 +569,187 @@ go back to if they do not like the result.
   `play_expect` knows the events "dialogue_choice" and "dialogue_end"
   (`trigger` is the dialogue's name). Each `play_start` begins with empty
   player data.
+
+## Quests and inventory
+
+- A quest is a task for players: a title, steps done in order and
+  rewards, saved with `quest_save` (its description has a full example)
+  as `assets/quests/<name>.toml`. Each step has one goal: `talk_to` (a
+  dialogue), `collect` (hold N of an item), `reach` (come near a named
+  entity or trigger, or a point), `defeat` (beat N entities of a kind or
+  name) or `flag` (a saved value is set, or a script calls
+  `game.quest_progress`). Rewards are items, saved values and score.
+- No script is needed. The engine runs quests in every game that has
+  quest files (`kit/quests`): it watches the goals, tells the player
+  when a step is done and gives the rewards. Progress is saved player
+  data, so it survives leaving and server restarts.
+- Start a quest from a dialogue choice: `"set": {"quest_<name>":
+  "active"}`. Dialogue `if` reads quest state from the same saved data:
+  `"!quest_<name>"` (never started: offer the quest), `"quest_<name>_<step
+  id>"` (the step with that `id` is the current one: "I have the herbs"),
+  `"quest_<name>_done"` (finished). Also there: `quest_<name>` ("active"
+  or "done"), `quest_<name>_step` (the step number) and
+  `quest_<name>_count`. `quest_check` lists every key of a quest. From a
+  script: `game.quest_start(player, name)`, `game.quest_state`,
+  `game.quest_progress`, and the events `"quest_start"`, `"quest_step"`,
+  `"quest_done"`.
+- The pieces around a quest are entities, no scripts: someone to talk to
+  is an entity with `script: "kit/talker"` and `props: {"dialogue":
+  "healer"}` (give it `rig: "player"`; players press E near it); an item
+  to find is `script: "kit/pickup"` with `props: {"item": "herb",
+  "value": 0}` and a `model`; something to defeat is `kit/npc` or
+  `kit/enemy` with a `kind` like `"wolf"`; a place to reach is any named
+  entity or a `"trigger"`.
+- Run `quest_check` after every change: problems name their field
+  (`steps[1].target`), and warnings say what does not fit the project (a
+  dialogue that does not exist, a target no entity has, an item nothing
+  gives). Have the world open so it can look at the entities.
+- Players press I for the inventory screen: their items and active
+  quests with the current step ("Find 3 herbs (1/3)"). It is the built-in
+  game screen `inventory`; `screen_save` with the name `inventory`
+  replaces it with your own layout. Its values: `items`, `quests` (text,
+  one entry per line), `item_1`... `item_12`, `quest_1`... `quest_6`,
+  `item_count`, `quest_count`, `quests_done`, `no_items`, `no_quests`,
+  plus everything the game set with `game.ui_set`. For a quest line on
+  the HUD use the value `quest` (`"{quest}"` with `show_if: "quest"`).
+- Test with bots: `play_state` gives each bot's `items` and `quests`
+  (name, title, step, steps, text, have, need, done), the same data the
+  inventory screen shows. Walk a bot to the quest giver, `play_step` with
+  `"act": "interact"`, answer with `"choose"`, do the steps, and check
+  `quests[0].done` and the reward in `items`.
+- The `village` template is a complete example: three villagers with
+  dialogues, a fetch quest, a sword and a wolf quest. `template_apply
+  {"template": "village", "world": "home"}`, then read its quests
+  (`quest_get`), dialogues (`dialogue_get`) and script.
+
+## Describe a world and write whole levels as scenes
+
+Two tools let you read and write a level as a document instead of one
+call at a time.
+
+**Read: `world_summary`.** One call, one bounded JSON answer:
+
+- `terrain` (the natural ground in words), `edited` (the box around
+  everything built), `ground` (lowest and highest ground in the area).
+- `grid`: the area as cells of 32 m (16 m at `detail: 2`), each with
+  `ground` [min, max], the most common `surface` material, and how many
+  `edits`, `prefabs` and `entities` are in it. Busy cells are where the
+  level is. Cells grow (64 m, 128 m...) when the area is large; pass
+  `box: {"min": [x, z], "max": [x, z]}` to look closer at one part.
+- `prefabs_placed` (name, count, first positions), `entities` by kind
+  (spawns and triggers first) with name, pos, model, script and props.
+- `assets`: scripts, screens, dialogues, cutscenes, effects, scenes,
+  prefabs, graphs and materials of the project, by name.
+- `lighting`, `pins` (open owner notes), `journal` (size, can undo).
+- `problems`: script errors (the same as `script_check`), entities
+  inside the ground or hanging in the air, spawns players would drop
+  from, models that no longer exist, a world with no spawn. Fix these
+  first.
+- Lists are capped and say how many they left out (`more`); `detail: 0`
+  gives totals only. Roads, rivers, sculpting and textures are plain
+  voxels once applied: they show in the grid and in pictures, not as
+  objects. Ground probes are a few per cell, so thin walls can be missed:
+  use `render_map`, `region_stats` and `ground_height` for exact answers.
+
+**Write: scenes.** A scene is a level as one JSON document: optional
+`world` settings and a list of `steps` applied in order. A step is a flat
+object with an `op`, that op's fields, and an optional `id`.
+
+- Voxel steps are exactly the `edit` tool's ops, with the same fields:
+  `fill`, `carve`, `paint`, `replace`, `texture`, `scatter`, `sculpt`,
+  `graph`, `spline`, `stamp`. Anything you can put in an `edit` batch
+  you can put in a scene, unchanged.
+- Scene steps: `entity` (the fields of `entity_place`), `spawn` and
+  `trigger` (an entity of that kind), `lighting` (the fields of
+  `lighting_set`), `material` (the fields of `material_define`; put it
+  before the steps that use the material), and `require` (lists of
+  `scripts`, `screens`, `dialogues`, `cutscenes`, `effects`, `prefabs`,
+  `graphs`, `materials` the level needs: checked before anything is
+  built, so a missing asset is an error up front, not a broken game).
+- Units are metres, y up, the same as everywhere. Defaults are each op's
+  own: rotation 0, yaw 0 (facing +x), trigger size [2, 2, 2], world
+  `flat` at height 0 with seed 1.
+- `"on_ground": true` on `stamp`, `entity`, `spawn` and `trigger` makes
+  the y of `at` / `pos` a height above the ground found there when the
+  step runs: 0 stands on it, 0.5 hovers half a metre. Use it on hills,
+  and after steps that change the ground. `scatter` and `spline` follow
+  the ground by themselves.
+- Give steps an `id` (`hut-walls`, `start`): errors and results name it,
+  and `scene_apply` can run a few steps with `only: ["hut-walls", 4]`.
+
+A complete small scene:
+
+```json
+{
+  "description": "A plastered hut at the end of a path, a spawn, a goal and two coins",
+  "world": {"generator": "flat", "params": {"height": 0}},
+  "steps": [
+    {"id": "plaster", "op": "material", "name": "plaster", "color": "#e8dcc0", "roughness": 0.9},
+    {"id": "hut-walls", "op": "fill", "shape": {"kind": "box", "min": [-3, 0, 8], "max": [3, 3, 14]}, "material": "plaster"},
+    {"id": "hut-room", "op": "carve", "shape": {"kind": "box", "min": [-2.5, 0, 8.5], "max": [2.5, 2.5, 13.5]}},
+    {"id": "hut-door", "op": "carve", "shape": {"kind": "box", "min": [-0.5, 0, 7.9], "max": [0.5, 2.1, 8.6]}},
+    {"id": "hut-window", "op": "fill", "shape": {"kind": "box", "min": [2.5, 1, 10], "max": [3, 2, 12]}, "material": "window"},
+    {"id": "hut-roof", "op": "fill", "shape": {"kind": "box", "min": [-3.5, 3, 7.5], "max": [3.5, 3.4, 14.5]}, "material": "roof"},
+    {"id": "path", "op": "spline", "kind": "path", "points": [[0, 0, -12], [2, 0, -2], [0, 0, 7]]},
+    {"id": "lawn", "op": "texture", "shape": {"kind": "box", "min": [-16, -1, -16], "max": [16, 0.1, 16]},
+     "materials": [{"material": "grass", "weight": 3}, {"material": "undergrowth"}], "pattern": "patches", "scale": 3,
+     "depth": 0.3, "only": ["grass"]},
+    {"id": "evening", "op": "lighting", "time": 18, "fog_m": 400},
+    {"id": "start", "op": "spawn", "pos": [0, 0, -12], "yaw": 90, "on_ground": true},
+    {"id": "home", "op": "trigger", "name": "home", "pos": [0, 0, 11], "size": [5, 2.5, 5]},
+    {"id": "coin-1", "op": "entity", "kind": "coin", "name": "coin_1", "pos": [2, 0.5, -2], "on_ground": true,
+     "script": "kit/pickup", "props": {"value": 1}},
+    {"id": "coin-2", "op": "entity", "kind": "coin", "name": "coin_2", "pos": [0, 0.5, 11], "on_ground": true,
+     "script": "kit/pickup", "props": {"value": 5}}
+  ]
+}
+```
+
+(Give the coins a `model` once the project has a prefab for them; without
+one they work but cannot be seen.)
+
+The loop:
+
+1. `scene_check {"scene": {...}}` (or `{"name": "garden"}` for a saved
+   one) changes nothing and lists every problem at once, each with the
+   step's index and id, the field (`steps[3].shape.radius`) and a hint.
+   Fix them all, check again.
+2. `scene_apply {"scene": {...}, "world": "garden"}` builds it. `world`
+   is created from the scene's `world` settings when it does not exist,
+   opened when it does; leave it out to build in the open world. The
+   answer says what each step made: the journal entry of voxel steps,
+   the id and final position of entities.
+3. Look (`render_views`, `render_map`), then `world_summary` to see the
+   result as data and catch `problems`.
+4. `scene_save {"name": "garden", "scene": {...}}` keeps it in the
+   project as `assets/scenes/garden.json` (`scene_list`, `scene_get`,
+   `scene_delete`). A `.toml` file with the same fields, written by
+   hand, is read too.
+
+Good to know:
+
+- Voxel steps go through `edit`: consecutive ones are one batch and one
+  journal entry labelled `scene <name>`, so `undo` takes them back (once
+  per entry in the answer's `journal_entries`). Entities and light are
+  not in the journal, as always: `entity_delete` the `entity_ids`.
+- A scene with errors changes nothing. If a step still fails while
+  running (an `on_ground` step over a hole), the steps before it are
+  undone and the error names the step. Materials a scene defined and a
+  world it created stay.
+- Applying a scene twice repeats its voxel edits and is refused when its
+  named entities already exist. To change part of a level, undo and
+  apply again, or apply only the changed steps with `only`.
+- `scene_export` writes the open world as a scene: generator settings,
+  materials, every fill, carve, paint and replace, every placed prefab
+  (scattered ones too), lighting and entities. Applying it to a new
+  world name rebuilds the level, so you can copy a level, or read one
+  as JSON, change numbers and build it again. Sculpted, textured, graph
+  and spline ground is stored as raw voxels and is left out
+  (`skipped_ops` and `notes` say how much): keep the scene you built
+  from if you want those steps again.
+- A scene holds at most 5000 steps. For bigger levels use several scenes
+  (ground, buildings, gameplay) applied one after another to the same
+  world.
 
 ## Pins: pointing at things
 
@@ -621,8 +935,9 @@ after every larger change.
   players (real clients, in memory). Nothing moves until `play_step`.
 - `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
   or `toward` a point (straight line; walls are not avoided), plus
-  `jump`, `run`, a one-time `action` (dig/build), `chat` or `choose`
-  (an answer in a conversation). End early
+  `jump`, `run`, a one-time `action` (dig/build), `act` (press an
+  action button: attack, use, interact), `chat` or `choose` (an answer
+  in a conversation). End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
   show what happened, including sounds bots heard, effects and
@@ -636,6 +951,26 @@ after every larger change.
   `play_test_save` and rerun them all with `play_test_run` after every
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
+
+
+## Giving the game to players
+
+- When the game plays well (`script_check` clean, a play test passing),
+  `game_package {}` makes a folder the owner can hand to anyone: the
+  engine program, a copy of the project, a start script (`play.command`
+  on macOS, double-clickable; `play.sh` on Linux) and a `README.txt` with
+  the controls. It goes to `packages/<project>` in the projects folder,
+  or to `out`; `world` picks where players start. Tell the owner the
+  folder and the start script from the answer.
+- A package runs on the operating system and processor type it was made
+  on, and it is a snapshot: after changing the game, call `game_package`
+  again (the same folder is updated).
+- The owner plays the project itself, without packaging, with the command
+  line `voxel play <project folder>`: the game only, no editor. You cannot
+  open that window for them; give them the command. Test with `play_start`.
+- Setting up on a new machine (`scripts/install.sh`, `voxel doctor`,
+  `voxel mcp-config`, `voxel new`) is described in the repository's
+  README.md and AGENTS.md.
 
 ## Is the game OK? game_check
 

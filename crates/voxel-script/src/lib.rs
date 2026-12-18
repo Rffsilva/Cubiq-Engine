@@ -48,6 +48,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "remove",
     "move",
     "impulse",
+    "in_water",
+    "set_density",
     "prop",
     "set_prop",
     "play",
@@ -76,15 +78,59 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "take",
     "count",
     "items",
+    "quest_info",
+    "quest_list",
+    "quest_start",
+    "quest_progress",
+    "quest_state",
+    "hit_scan",
+    "hit_sphere",
+    "damage",
+    "shoot",
+    "set_digging",
 ];
 
 /// Events `game.on` accepts.
 pub const EVENTS: &[&str] = &[
-    "join", "leave", "enter", "exit", "tick", "break", "arrive", "stuck", "ui_click", "choice", "talk_end",
+    "join",
+    "leave",
+    "enter",
+    "exit",
+    "tick",
+    "break",
+    "arrive",
+    "stuck",
+    "ui_click",
+    "choice",
+    "talk_end",
+    "action",
+    "damage",
+    "projectile_hit",
+    "enter_water",
+    "leave_water",
+    "quest_start",
+    "quest_step",
+    "quest_done",
 ];
 
+/// Events of [`EVENTS`] that `kit/quests` reports: `game.on` hands them to
+/// the kit's own events.
+pub const QUEST_EVENTS: &[&str] = &["quest_start", "quest_step", "quest_done"];
+
 /// Methods a behaviour table may have.
-pub const METHODS: &[&str] = &["init", "tick", "enter", "exit", "arrive", "stuck", "removed"];
+pub const METHODS: &[&str] = &[
+    "init",
+    "tick",
+    "enter",
+    "exit",
+    "arrive",
+    "stuck",
+    "removed",
+    "damaged",
+    "interact",
+    "enter_water",
+    "leave_water",
+];
 
 /// Script folder inside a project.
 pub const DIR: &str = "scripts";
@@ -122,6 +168,38 @@ pub struct Problem {
     /// The source line with a caret under the problem.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
+}
+
+/// The worlds a script is written for: the names on a `-- world: arena`
+/// line (several: `-- world: arena, lobby`) in the comment lines the
+/// file starts with. `Some(vec![])` for `-- world: none` (it runs only
+/// where an entity uses it); `None` without such a line (every world).
+pub fn worlds(source: &str) -> Option<Vec<String>> {
+    for line in source.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let comment = line.strip_prefix("--")?.trim();
+        let Some(list) = comment.strip_prefix("world:").or_else(|| comment.strip_prefix("worlds:")) else {
+            continue;
+        };
+        return Some(
+            list.split(',')
+                .map(|w| w.trim().to_string())
+                .filter(|w| !w.is_empty() && w != "none")
+                .collect(),
+        );
+    }
+    None
+}
+
+/// Does a script start by itself when a game of `world` starts? One
+/// without a `-- world:` line does in every world; one with the line
+/// only in the worlds it names. (Any script still runs wherever an
+/// entity's `script` names it or another script requires it.)
+pub fn starts_in(source: &str, world: &str) -> bool {
+    worlds(source).is_none_or(|w| w.iter().any(|n| n == world))
 }
 
 /// Is `name` a valid script name (letters, digits, `_` and `-`)?

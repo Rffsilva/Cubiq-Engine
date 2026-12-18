@@ -100,6 +100,10 @@ pub struct EditArgs {
     /// The join key the host's log shows.
     #[arg(long)]
     pub key: Option<String>,
+    /// Set by `voxel play`: start the game at once, show no editor panels
+    /// and quit when the game stops.
+    #[arg(skip)]
+    pub player: bool,
 }
 
 pub fn run(common: Common, mut args: EditArgs) -> i32 {
@@ -338,6 +342,8 @@ impl Default for PlayForm {
 
 /// Editor state the UI reads and writes, apart from the engine.
 pub struct EditorState {
+    /// `voxel play`: the game only, no editor (see `EditArgs::player`).
+    pub player_only: bool,
     pub author: String,
     pub project: ProjectInfo,
     pub world: WorldInfo,
@@ -389,7 +395,14 @@ pub struct EditorState {
 impl EditorState {
     pub fn log(&mut self, error: bool, text: impl Into<String>) {
         let text = text.into();
-        if error {
+        if self.player_only {
+            // No log panel in `voxel play`: the terminal is the log.
+            if error {
+                eprintln!("error: {text}");
+            } else {
+                println!("{text}");
+            }
+        } else if error {
             log::warn!("{text}");
         }
         self.log.push(LogLine {
@@ -460,6 +473,8 @@ struct EditorApp {
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
+    /// `voxel play`: the game has started (when it stops, the program quits).
+    player_ran: bool,
     /// World changes of the game client's copy, for the renderer.
     play_events: Option<Receiver<Event>>,
     play_source: Option<Arc<dyn ChunkSource>>,
@@ -480,6 +495,7 @@ impl EditorApp {
         let settings = Settings::preset(common.preset);
         let handle = o.thread.handle.clone();
         let mut st = EditorState {
+            player_only: args.player,
             author: args.author.clone(),
             project: o.project,
             world: o.world,
@@ -586,6 +602,7 @@ impl EditorApp {
             sound: Default::default(),
             started: std::time::Instant::now(),
             game: None,
+            player_ran: false,
             play_events: None,
             play_source: None,
             editor_camera: None,
@@ -670,7 +687,11 @@ impl EditorApp {
 
     fn init(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
         let attrs = Window::default_attributes()
-            .with_title(format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name))
+            .with_title(if self.st.player_only {
+                self.st.project.name.clone()
+            } else {
+                format!("Voxel editor: {} / {}", self.st.project.name, self.st.world.name)
+            })
             .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 1000.0));
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         let instance = GpuContext::instance();
@@ -743,6 +764,9 @@ impl EditorApp {
         });
         self.sync_materials();
         self.sync_lighting();
+        // The world that is open at startup: its entities and pins (a
+        // world opened later goes through show_session_world).
+        self.refresh_entities();
         self.refresh_pins(false);
         if let Some(port) = self.mcp_port {
             self.start_mcp(port);
@@ -1676,8 +1700,13 @@ impl EditorApp {
                 .add(effects::PREVIEW, eye + look.as_dvec3() * 6.0, None, Some("dirt".into()), now);
             self.fx.preview_started = Some(now);
         }
-        let mut dots = self.st.paths.dots();
-        dots.extend(self.st.splines.dots());
+        // The AI paths and Splines tabs' markers are editing aids: not
+        // part of a game being played.
+        let mut dots = Vec::new();
+        if self.game.is_none() {
+            dots.extend(self.st.paths.dots());
+            dots.extend(self.st.splines.dots());
+        }
         if self.fx.emitters.list.is_empty() && dots.is_empty() {
             return Vec::new();
         }
@@ -1773,6 +1802,11 @@ impl EditorApp {
             ui.controls.run = false;
         }
         let lines = game.update(dt, &mut ui);
+        // The game starts looking the way the spawn point faces, not
+        // where the editor camera happened to look.
+        if let (Some(yaw), Some(g)) = (game.client.core.spawn_yaw.take(), &mut self.gfx) {
+            (g.eng.camera.yaw, g.eng.camera.pitch) = play::start_look(yaw);
+        }
         // The player's game screen, loaded once per name.
         let core = &game.client.core;
         ui.screen = core.ui.screen.as_ref().and_then(|name| {
@@ -1783,6 +1817,17 @@ impl EditorApp {
                 .clone()?;
             Some((l, core.ui.values.clone()))
         });
+        // The inventory and quest log: the project's screen "inventory",
+        // or the built-in one.
+        ui.inventory = if ui.inventory_open {
+            self.screen_cache
+                .entry(voxel_ui::INVENTORY.to_string())
+                .or_insert_with(|| Some(std::sync::Arc::new(core.inventory_layout())))
+                .clone()
+                .map(|l| (l, core.inventory_values()))
+        } else {
+            None
+        };
         let lost = game.client.lost();
         let mut show = None;
         if !game.shown && game.client.core.ready {
@@ -1927,6 +1972,28 @@ impl EditorApp {
         }
     }
 
+    /// `voxel play`: start the game on the first frame, and quit when it
+    /// stops (Esc, or the game could not start).
+    fn update_player_only(&mut self) {
+        if !self.st.player_only || self.quit {
+            return;
+        }
+        if self.game.is_some() {
+            self.player_ran = true;
+        } else if !self.player_ran && self.st.actions.is_empty() {
+            self.player_ran = true;
+            self.st.actions.push(Action::PlayStart(play::Start::Single));
+            self.apply_actions();
+            if self.game.is_none() {
+                // The reason is in the log, which player mode prints.
+                self.exit_code = 1;
+                self.quit = true;
+            }
+        } else if self.player_ran {
+            self.quit = true;
+        }
+    }
+
     fn stop_play(&mut self) {
         let Some(mut game) = self.game.take() else { return };
         game.stop();
@@ -2017,6 +2084,11 @@ impl EditorApp {
         }
         self.st.worlds_ui.previewing = false;
         self.st.history_dirty = true;
+        if previous != self.st.world.name {
+            // Points picked in the other world mean nothing here.
+            self.st.splines.points.clear();
+            self.st.splines.status.clear();
+        }
         self.refresh_entities();
         self.refresh_pins(false);
         self.sync_lighting();
@@ -2194,6 +2266,7 @@ impl EditorApp {
         self.st.profiler.record(dt * 1e3, cpu_ms, eng);
 
         self.apply_actions();
+        self.update_player_only();
     }
 }
 

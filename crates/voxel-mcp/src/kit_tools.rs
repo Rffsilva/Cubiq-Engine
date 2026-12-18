@@ -46,7 +46,7 @@ pub struct TemplateList {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TemplateApply {
     /// A template from template_list: "coin_hunt", "race",
-    /// "arena_survival" or "parkour".
+    /// "arena_survival", "parkour" or "village".
     pub template: String,
     /// World to build it in. A new world is made if the project has none
     /// of this name; otherwise the game is added to that world.
@@ -62,7 +62,7 @@ const HOW: &str = "Put a behaviour on an entity with its script field (entity_pl
 #[tool_router(router = kit_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The game kit: ready-made, tested behaviours built into the engine (health, pickups, doors, checkpoints, spawners, enemies, races, scores and teams, kill zones, moving platforms, rounds). For each: what it does, how to use it, the entity props that configure it, its functions and the events it reports. Use these before writing game scripts from scratch.",
+        description = "The game kit: ready-made, tested behaviours built into the engine (health, pickups, doors, checkpoints, spawners, enemies, weapons, npcs that patrol and fight, races, scores and teams, kill zones, moving platforms, rounds). For each: what it does, how to use it, the entity props that configure it, its functions and the events it reports. Use these before writing game scripts from scratch.",
         annotations(read_only_hint = true)
     )]
     async fn kit_list(&self) -> Result<Json<KitList>, ToolError> {
@@ -100,7 +100,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Game templates: whole small games that template_apply builds in one call (coin hunt, race, arena survival with waves of enemies, parkour). For each: how it plays, what it adds, and its options with defaults.",
+        description = "Game templates: whole small games that template_apply builds in one call (coin hunt, race, arena survival with waves of enemies, parkour, an RPG village with villagers to talk to, quests and wolves). For each: how it plays, what it adds, and its options with defaults.",
         annotations(read_only_hint = true)
     )]
     async fn template_list(&self) -> Result<Json<TemplateList>, ToolError> {
@@ -110,7 +110,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Build a whole working game from a template into a world of the open project: spawn points, entities using kit behaviours, the game's script, a game screen, an intro cutscene and small prefabs, all standing on the real ground. Makes the world if the project has none of that name (flat by default; options.generator picks another), otherwise adds the game to it at options.center. Example: {\"template\":\"coin_hunt\",\"world\":\"level-1\",\"options\":{\"coins\":30}}. The result lists what was made and what to do next; play it with play_start, then change entities, props and the script to make it your own game."
+        description = "Build a whole working game from a template into a world of the open project: spawn points, entities using kit behaviours, the game's script, a game screen, an intro cutscene and small prefabs (the village also dialogues, quests and houses), all standing on the real ground. Makes the world if the project has none of that name (flat by default; options.generator picks another), otherwise adds the game to it at options.center. Example: {\"template\":\"coin_hunt\",\"world\":\"level-1\",\"options\":{\"coins\":30}}. The result lists what was made and what to do next; play it with play_start, then change entities, props and the script to make it your own game."
     )]
     async fn template_apply(
         &self,

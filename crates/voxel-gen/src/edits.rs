@@ -12,12 +12,12 @@
 //! order: a later edit wins over an earlier one where they overlap.
 
 use glam::{DVec2, DVec3, IVec3};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use voxel_core::LevelIndex;
 use voxel_core::coords::voxel_size;
 use voxel_core::format::cell512;
+use voxel_core::hash::IntMap;
 
 use crate::VoxelBox;
 
@@ -287,7 +287,7 @@ const MAX_QUERY_CELLS: i64 = 512;
 struct Inner {
     edits: Vec<Edit>,
     bounds: Vec<(DVec3, DVec3)>,
-    grid: HashMap<IVec3, Vec<u32>>,
+    grid: IntMap<IVec3, Vec<u32>>,
     large: Vec<u32>,
 }
 
@@ -472,17 +472,37 @@ impl EditList {
 /// voxel under its centre, so coarse levels show the model sampled.
 fn stamp(model: &VoxelModel, at: Placement, carve_air: bool, min: IVec3, vs: f64, mats: &mut [u16; 512]) {
     let vs0 = voxel_size(0);
+    let size = model.size();
+    let mut put = |x: i32, y: i32, z: i32, w: IVec3| match model.get(at.to_model(size, w)) {
+        Some(MODEL_KEEP) => {}
+        Some(0) if carve_air => mats[cell512(x as u32, y as u32, z as u32) as usize] = 0,
+        Some(m) if m != 0 => mats[cell512(x as u32, y as u32, z as u32) as usize] = m,
+        _ => {}
+    };
+    // A brick voxel shows the model voxel under its centre. Levels double
+    // the voxel, so for brick voxel `v` that is model-grid voxel
+    // `v * k + k / 2` (`k` level-0 voxels per voxel), and only the part of
+    // the brick whose centres fall inside the placed model needs a look.
+    let k = (vs / vs0) as i32;
+    if k >= 1 && k as f64 * vs0 == vs && k.count_ones() == 1 && min.abs().max_element() < i32::MAX / (2 * k) {
+        let half = k / 2;
+        let first = |edge: IVec3| (edge - IVec3::splat(half) + IVec3::splat(k - 1)).div_euclid(IVec3::splat(k));
+        let lo = (first(at.origin) - min).max(IVec3::ZERO);
+        let hi = (first(at.origin + at.placed_size(size)) - min).min(IVec3::splat(8));
+        for z in lo.z..hi.z {
+            for y in lo.y..hi.y {
+                for x in lo.x..hi.x {
+                    put(x, y, z, (min + IVec3::new(x, y, z)) * k + IVec3::splat(half));
+                }
+            }
+        }
+        return;
+    }
     for z in 0..8 {
         for y in 0..8 {
             for x in 0..8 {
                 let p = (min + IVec3::new(x, y, z)).as_dvec3() * vs + DVec3::splat(0.5 * vs);
-                let w = (p / vs0).floor().as_ivec3();
-                match model.get(at.to_model(model.size(), w)) {
-                    Some(MODEL_KEEP) => {}
-                    Some(0) if carve_air => mats[cell512(x as u32, y as u32, z as u32) as usize] = 0,
-                    Some(m) if m != 0 => mats[cell512(x as u32, y as u32, z as u32) as usize] = m,
-                    _ => {}
-                }
+                put(x, y, z, (p / vs0).floor().as_ivec3());
             }
         }
     }
@@ -539,6 +559,63 @@ mod tests {
         let a = at.to_world(size, IVec3::new(0, 0, 0));
         let b = at.to_world(size, IVec3::new(1, 0, 0));
         assert_eq!(b - a, IVec3::new(0, 0, 1));
+    }
+
+    /// The stamp loop as it was first written: every brick voxel, its
+    /// centre worked out in metres.
+    fn stamp_plain(model: &VoxelModel, at: Placement, carve_air: bool, min: IVec3, vs: f64, mats: &mut [u16; 512]) {
+        let vs0 = voxel_size(0);
+        for z in 0..8 {
+            for y in 0..8 {
+                for x in 0..8 {
+                    let p = (min + IVec3::new(x, y, z)).as_dvec3() * vs + DVec3::splat(0.5 * vs);
+                    let w = (p / vs0).floor().as_ivec3();
+                    match model.get(at.to_model(model.size(), w)) {
+                        Some(MODEL_KEEP) => {}
+                        Some(0) if carve_air => mats[cell512(x as u32, y as u32, z as u32) as usize] = 0,
+                        Some(m) if m != 0 => mats[cell512(x as u32, y as u32, z as u32) as usize] = m,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stamp_matches_the_plain_loop_at_every_level() {
+        // A model with air, materials and kept voxels, placed every way.
+        let size = IVec3::new(13, 9, 21);
+        let voxels: Vec<u16> = (0..size.x * size.y * size.z)
+            .map(|i| match voxel_core::hash::hash_u32(i as u32) % 5 {
+                0 => 0,
+                1 => MODEL_KEEP,
+                m => m as u16,
+            })
+            .collect();
+        let model = VoxelModel::new(size, voxels).unwrap();
+        for level in 0..5i8 {
+            let vs = voxel_size(level);
+            for (origin, turns, mirror) in [
+                (IVec3::new(-7, 3, 5), 0u8, false),
+                (IVec3::new(30, -20, -41), 1, true),
+                (IVec3::new(1, 0, -1), 3, false),
+            ] {
+                let at = Placement { origin, turns, mirror };
+                for carve_air in [false, true] {
+                    for bz in -8..8 {
+                        for by in -6..6 {
+                            for bx in -8..8 {
+                                let min = IVec3::new(bx, by, bz) * 8;
+                                let (mut a, mut b) = ([7u16; 512], [7u16; 512]);
+                                stamp(&model, at, carve_air, min, vs, &mut a);
+                                stamp_plain(&model, at, carve_air, min, vs, &mut b);
+                                assert_eq!(a, b, "level {level} brick {min} at {origin} turns {turns}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

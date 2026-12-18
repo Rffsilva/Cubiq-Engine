@@ -6,10 +6,16 @@
 //!   voxel screenshot out.png      one headless frame
 //!   voxel edit my-game            the editor (creates the project if needed)
 //!   voxel mcp                     MCP server on stdio, for AI agents
+//!   voxel new my-game             a ready project (see `dist.rs`)
+//!   voxel play my-game            the game only, as a player
+//!   voxel package my-game --out d a folder players can run
+//!   voxel mcp-config              MCP settings to paste into Claude
+//!   voxel doctor                  is this machine ready?
 
 mod app;
 mod bench;
 mod camera;
+mod dist;
 mod editor;
 mod engine;
 mod estimate;
@@ -128,6 +134,20 @@ enum Command {
     Serve(game_cli::ServeArgs),
     /// Headless players that walk around a server (network and load tests).
     Bots(game_cli::BotsArgs),
+    /// Create a ready game project, optionally from a game template.
+    New(dist::NewArgs),
+    /// Play a project's game as a player: the game only, no editor.
+    /// WASD walk, Space jump, Shift run, hold the right mouse button to
+    /// look, Esc quits.
+    Play(dist::PlayArgs),
+    /// Make a folder players can run: the engine, the project, a start
+    /// script (play.command on macOS, play.sh on Linux) and a README.
+    Package(dist::PackageArgs),
+    /// Print ready-to-paste MCP settings for Claude Code and Claude Desktop.
+    McpConfig(dist::McpConfigArgs),
+    /// Check this machine (GPU, projects folder, scripting) and print the
+    /// MCP settings.
+    Doctor(dist::DoctorArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -189,6 +209,11 @@ fn main() {
         Command::BenchObjects(a) => objects_bench::run(&cli.common, &a),
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
+        Command::New(a) => dist::new(&a),
+        Command::Play(a) => dist::play(cli.common, a),
+        Command::Package(a) => dist::package(&a),
+        Command::McpConfig(a) => dist::mcp_config(&a),
+        Command::Doctor(a) => dist::doctor(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),

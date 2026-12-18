@@ -258,6 +258,11 @@ pub struct MaterialDefineArgs {
     /// Left out: unchanged (0.2 for a new material).
     #[serde(default)]
     pub variation: Option<f32>,
+    /// A liquid (lava, swamp, acid): characters swim in it and collision,
+    /// paths, shots and ground queries pass through it. It still looks
+    /// solid. Left out: unchanged (false for a new material).
+    #[serde(default)]
+    pub liquid: Option<bool>,
     #[serde(default)]
     pub description: String,
 }
@@ -354,6 +359,7 @@ impl VoxelServer {
                 + Self::look_router()
                 + Self::graph_router()
                 + Self::spline_router()
+                + Self::water_router()
                 + Self::fx_router()
                 + Self::nav_router()
                 + Self::cutscene_router()
@@ -366,8 +372,12 @@ impl VoxelServer {
                 + Self::onboard_router()
                 + Self::screen_router()
                 + Self::dialogue_router()
+                + Self::quest_router()
                 + Self::pin_router()
                 + Self::kit_router()
+                + Self::scene_router()
+                + Self::dist_router()
+                + Self::combat_router()
                 + Self::report_router(),
         }
     }
@@ -532,7 +542,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle. Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. Check the look with material_preview.",
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. Check the look with material_preview.",
         annotations(idempotent_hint = true)
     )]
     async fn material_define(
@@ -541,7 +551,7 @@ impl VoxelServer {
         Parameters(a): Parameters<MaterialDefineArgs>,
     ) -> Result<Json<MaterialInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            if a.metal.is_none() && a.variation.is_none() {
+            if a.metal.is_none() && a.variation.is_none() && a.liquid.is_none() {
                 return s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description);
             }
             let old = s.materials().project().iter().find(|m| m.name == a.name).cloned();
@@ -554,6 +564,7 @@ impl VoxelServer {
                 variation: a
                     .variation
                     .unwrap_or_else(|| old.as_ref().map_or_else(voxel_api::materials::default_variation, |m| m.variation)),
+                liquid: a.liquid.unwrap_or(old.as_ref().is_some_and(|m| m.liquid)),
                 description: a.description,
             })
         })
@@ -602,7 +613,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Change the open world with a batch of ops, saved at once and undone as one step. Ops: fill, carve, paint (recolour solid only), replace (one material with another), stamp (place a prefab), sculpt (terrain stroke), texture (paint a pattern of several materials: patches, random, layers, height, slope), scatter (place many prefabs over the ground of an area: trees, rocks), graph (run a procedural graph saved with graph_save over an area), spline (lay a road, path, wall, fence, trench or river along a smooth curve through points, following the ground: {\"op\":\"spline\",\"kind\":\"road\",\"points\":[[0,0,0],[20,0,5],[40,0,30]],\"width\":6}; optional height for walls and fences, depth for trenches and rivers, material, edge_material, closed for a loop, post_spacing, follow_ground false to use the points' own heights for bridges and ramps; up to 256 m long; check it first with spline_preview). The schema lists every field. Shapes: box {min,max}, sphere {center,radius}, cylinder {base,height,radius} (upright), capsule {a,b,radius}. Materials by name (\"rock\") or id. Example: {\"label\":\"hut\",\"ops\":[{\"op\":\"fill\",\"shape\":{\"kind\":\"box\",\"min\":[0,0,0],\"max\":[4,3,4]},\"material\":\"bark\"},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[0.25,0,0.25],\"max\":[3.75,2.75,3.75]}},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[1.5,0,-0.1],\"max\":[2.5,2.1,0.5]}}]}",
+        description = "Change the open world with a batch of ops, saved at once and undone as one step. Ops: fill, carve, paint (recolour solid only), replace (one material with another), stamp (place a prefab), sculpt (terrain stroke), texture (paint a pattern of several materials: patches, random, layers, height, slope), scatter (place many prefabs over the ground of an area: trees, rocks), graph (run a procedural graph saved with graph_save over an area), spline (lay a road, path, wall, fence, trench or river along a smooth curve through points, following the ground: {\"op\":\"spline\",\"kind\":\"road\",\"points\":[[0,0,0],[20,0,5],[40,0,30]],\"width\":6}; optional height for walls and fences, depth for trenches and rivers, material, edge_material, closed for a loop, post_spacing, follow_ground false to use the points' own heights for bridges and ramps; up to 256 m long; check it first with spline_preview), fill_water (pour water into a hollow: floods from a point over it up to a level and stops at solid ground, {\"op\":\"fill_water\",\"at\":[10,-1,10],\"level\":-0.25}; refused if the water would run out of its box, default 32 x 32 m around `at` and 8 m deep; check it first with water_preview). The schema lists every field. Shapes: box {min,max}, sphere {center,radius}, cylinder {base,height,radius} (upright), capsule {a,b,radius}. Materials by name (\"rock\") or id. Example: {\"label\":\"hut\",\"ops\":[{\"op\":\"fill\",\"shape\":{\"kind\":\"box\",\"min\":[0,0,0],\"max\":[4,3,4]},\"material\":\"bark\"},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[0.25,0,0.25],\"max\":[3.75,2.75,3.75]}},{\"op\":\"carve\",\"shape\":{\"kind\":\"box\",\"min\":[1.5,0,-0.1],\"max\":[2.5,2.1,0.5]}}]}",
         annotations(destructive_hint = true, idempotent_hint = false)
     )]
     async fn edit(&self, ct: CancellationToken, Parameters(a): Parameters<EditArgs>) -> Result<Json<EditResult>, ToolError> {

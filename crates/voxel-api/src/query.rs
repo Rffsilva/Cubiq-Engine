@@ -9,19 +9,43 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use voxel_core::coords::voxel_size;
 use voxel_core::format::cell512;
-use voxel_gen::ChunkSource;
+use voxel_core::hash::IntMap;
+use voxel_gen::{ChunkSource, Region, VoxelBox};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::materials::name_of;
 
 /// Brick cache for one query. Sampling a brick of terrain costs a height
 /// map the first time per chunk; neighbouring rays reuse it.
+///
+/// Two things keep it cheap. Reads mostly stay in one brick for several
+/// voxels in a row (a ray, a column, a block copied row by row), so the
+/// brick used last is kept at hand and only a change of brick pays for a
+/// table lookup. And the source is asked about whole sectors (64 voxels a
+/// side): where one is all air, its bricks are never sampled or stored,
+/// so a ray falling through the sky costs next to nothing.
 pub struct Sampler {
     source: Arc<dyn ChunkSource>,
     level: i8,
     vs: f64,
-    bricks: HashMap<IVec3, Box<[u16; 512]>>,
+    /// Brick coordinate to its slot in `bricks`.
+    index: IntMap<IVec3, u32>,
+    /// Slot 0 is the brick of air every empty sector shares.
+    bricks: Vec<[u16; 512]>,
+    /// Slots of `bricks` that `forget` emptied.
+    free: Vec<u32>,
+    /// The brick read last and its slot.
+    last: Option<(IVec3, u32)>,
+    /// Sectors asked about: true when all air.
+    sectors: IntMap<IVec3, bool>,
+    /// The all-air sector met last.
+    air: Option<IVec3>,
 }
+
+/// Bricks one sampler keeps (1 KB each) before it starts over.
+const MAX_BRICKS: usize = 65_536;
+/// The shared brick of air.
+const AIR: u32 = 0;
 
 impl Sampler {
     pub fn new(source: Arc<dyn ChunkSource>, level: i8) -> Self {
@@ -29,7 +53,12 @@ impl Sampler {
             source,
             level,
             vs: voxel_size(level),
-            bricks: HashMap::new(),
+            index: IntMap::default(),
+            bricks: vec![[0u16; 512]],
+            free: Vec::new(),
+            last: None,
+            sectors: IntMap::default(),
+            air: None,
         }
     }
 
@@ -37,20 +66,70 @@ impl Sampler {
         self.vs
     }
 
-    /// Material of the voxel at integer coordinates (this level's grid).
-    pub fn voxel(&mut self, v: IVec3) -> u16 {
-        let b = v.div_euclid(IVec3::splat(8));
-        if self.bricks.len() > 65_536 {
-            self.bricks.clear();
+    /// Slot of brick `b`, sampling it on first use.
+    #[inline]
+    fn slot(&mut self, b: IVec3) -> u32 {
+        if let Some((lb, slot)) = self.last
+            && lb == b
+        {
+            return slot;
+        }
+        let sector = IVec3::new(b.x >> 3, b.y >> 3, b.z >> 3);
+        if self.air == Some(sector) {
+            return AIR;
+        }
+        let slot = match self.index.get(&b) {
+            Some(&slot) => slot,
+            None => self.load(b, sector),
+        };
+        if slot != AIR {
+            self.last = Some((b, slot));
+        }
+        slot
+    }
+
+    #[cold]
+    fn load(&mut self, b: IVec3, sector: IVec3) -> u32 {
+        if self.index.len() > MAX_BRICKS || self.sectors.len() > MAX_BRICKS {
+            self.index.clear();
+            self.bricks.truncate(1);
+            self.free.clear();
+            self.sectors.clear();
+            self.last = None;
         }
         let (source, level) = (&self.source, self.level);
-        let brick = self.bricks.entry(b).or_insert_with(|| {
-            let mut m = Box::new([0u16; 512]);
-            source.sample_brick(level, b * 8, &mut m);
-            m
+        let air = *self.sectors.entry(sector).or_insert_with(|| {
+            let cube = VoxelBox {
+                min: sector * 64,
+                size: 64,
+            };
+            source.classify_box(level, cube) == Region::Empty
         });
-        let l = v - b * 8;
-        brick[cell512(l.x as u32, l.y as u32, l.z as u32) as usize]
+        if air {
+            self.air = Some(sector);
+            return AIR;
+        }
+        let slot = match self.free.pop() {
+            Some(slot) => slot,
+            None => {
+                self.bricks.push([0u16; 512]);
+                self.bricks.len() as u32 - 1
+            }
+        };
+        let m = &mut self.bricks[slot as usize];
+        m.fill(0);
+        self.source.sample_brick(self.level, b * 8, m);
+        self.index.insert(b, slot);
+        slot
+    }
+
+    /// Material of the voxel at integer coordinates (this level's grid).
+    #[inline]
+    pub fn voxel(&mut self, v: IVec3) -> u16 {
+        let b = IVec3::new(v.x >> 3, v.y >> 3, v.z >> 3);
+        let slot = self.slot(b);
+        let i = (v.x & 7) | (v.y & 7) << 3 | (v.z & 7) << 6;
+        self.bricks[slot as usize][i as usize]
     }
 
     /// Drop cached bricks touching the box (metres) after the world changed
@@ -58,7 +137,17 @@ impl Sampler {
     pub fn forget(&mut self, lo: DVec3, hi: DVec3) {
         let b0 = (lo / self.vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) - IVec3::ONE;
         let b1 = (hi / self.vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) + IVec3::ONE;
-        self.bricks.retain(|b, _| b.cmplt(b0).any() || b.cmpgt(b1).any());
+        let free = &mut self.free;
+        self.index.retain(|b, slot| {
+            let keep = b.cmplt(b0).any() || b.cmpgt(b1).any();
+            if !keep {
+                free.push(*slot);
+            }
+            keep
+        });
+        self.last = None;
+        self.sectors.clear();
+        self.air = None;
     }
 
     pub fn voxel_at(&mut self, p: DVec3) -> u16 {
@@ -66,12 +155,40 @@ impl Sampler {
     }
 
     pub fn brick(&mut self, b: IVec3) -> &[u16; 512] {
-        let (source, level) = (&self.source, self.level);
-        self.bricks.entry(b).or_insert_with(|| {
-            let mut m = Box::new([0u16; 512]);
-            source.sample_brick(level, b * 8, &mut m);
-            m
-        })
+        let slot = self.slot(b);
+        &self.bricks[slot as usize]
+    }
+
+    /// Copy the box of voxels at `min` (this level's grid) into `out`, x
+    /// fastest, then y, then z: the same values as [`Self::voxel`] gives
+    /// one by one, copied a brick row at a time.
+    pub fn read_box(&mut self, min: IVec3, size: IVec3, out: &mut [u16]) {
+        assert_eq!(out.len(), size.x.max(0) as usize * size.y.max(0) as usize * size.z.max(0) as usize);
+        let mut at = 0usize;
+        for z in min.z..min.z + size.z {
+            for y in min.y..min.y + size.y {
+                let row = ((y & 7) << 3 | (z & 7) << 6) as usize;
+                let mut x = min.x;
+                let end = min.x + size.x;
+                while x < end {
+                    // The part of this row inside one brick.
+                    let n = (8 - (x & 7)).min(end - x) as usize;
+                    let slot = self.slot(IVec3::new(x >> 3, y >> 3, z >> 3));
+                    let from = row + (x & 7) as usize;
+                    out[at..at + n].copy_from_slice(&self.bricks[slot as usize][from..from + n]);
+                    at += n;
+                    x += n as i32;
+                }
+            }
+        }
+    }
+
+    /// Brick `b` straight from the source, not kept (for walks over a
+    /// whole region, which never come back to a brick).
+    pub fn brick_uncached(&self, b: IVec3) -> [u16; 512] {
+        let mut m = [0u16; 512];
+        self.source.sample_brick(self.level, b * 8, &mut m);
+        m
     }
 }
 
@@ -215,7 +332,7 @@ pub fn region_stats_within(
             );
         }
     }
-    let mut s = Sampler::new(source, level);
+    let s = Sampler::new(source, level);
     let vs = s.voxel_size();
     let v0 = (lo / vs).floor().as_ivec3();
     let v1 = (hi / vs).ceil().as_ivec3() - IVec3::ONE;
@@ -233,8 +350,7 @@ pub fn region_stats_within(
                 let b = IVec3::new(bx, by, bz);
                 let lo_v = (b * 8).max(v0);
                 let hi_v = (b * 8 + IVec3::splat(7)).min(v1);
-                let brick = *s.brick(b);
-                s.bricks.remove(&b);
+                let brick = s.brick_uncached(b);
                 for z in lo_v.z..=hi_v.z {
                     for y in lo_v.y..=hi_v.y {
                         for x in lo_v.x..=hi_v.x {

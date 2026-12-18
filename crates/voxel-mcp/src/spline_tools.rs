@@ -185,6 +185,9 @@ impl VoxelServer {
                 ));
             }
             let mut notes = plan.notes.clone();
+            if plan.kind == SplineKind::River && notes.is_empty() {
+                notes.push("the bed is filled with water up to 0.25 m below the banks: characters swim in it, and it does not flow".into());
+            }
             notes.push(format!(
                 "map x {x0:.0}..{x1:.0} grows to the right, z {z0:.0}..{z1:.0} downwards; {px:.1} pixels per metre"
             ));

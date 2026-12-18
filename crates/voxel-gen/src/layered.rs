@@ -523,6 +523,8 @@ pub struct Layered {
     cells: Vec<f32>,
     /// Biome indices each scatter rule may use (empty: all).
     rule_biomes: Vec<Vec<usize>>,
+    /// Height bounds asked for without a chunk context (world queries).
+    bounds: crate::BoundsCache,
 }
 
 /// Ground under one column.
@@ -654,6 +656,7 @@ impl Layered {
             reach,
             cells,
             rule_biomes,
+            bounds: Default::default(),
         }
     }
 
@@ -897,6 +900,12 @@ impl Field for Layered {
         }
     }
 
+    /// Heights, biomes and scatter are the same for every chunk of a
+    /// column.
+    fn context_key(&self, chunk: ChunkCoord) -> [i32; 3] {
+        [chunk.0[0], 0, chunk.0[2]]
+    }
+
     fn classify(&self, ctx: Option<&LayeredCtx>, level: LevelIndex, b: VoxelBox) -> Region {
         let vs = voxel_size(level) as f32;
         let y0 = b.min.y as f32 * vs;
@@ -904,7 +913,9 @@ impl Field for Layered {
         let (lo, hi) = match ctx {
             Some(c) if b.size < CHUNK_VOXELS => c.range(b.min.x, b.min.z, b.size),
             Some(c) => (c.hmin, c.hmax),
-            None => self.height_bounds(b.min.x as f32 * vs, b.min.z as f32 * vs, b.size as f32 * vs, level),
+            None => self.bounds.get(level, b, || {
+                self.height_bounds(b.min.x as f32 * vs, b.min.z as f32 * vs, b.size as f32 * vs, level)
+            }),
         };
         let above = if self.spec.scatter.is_empty() { 0.0 } else { self.reach.1 + 2.0 };
         if y0 > hi + above + 0.25 * vs + vs {

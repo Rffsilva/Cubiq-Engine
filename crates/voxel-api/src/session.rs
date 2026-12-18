@@ -24,12 +24,16 @@ use crate::history::History;
 
 #[path = "cutscenes.rs"]
 pub mod cutscenes;
+#[path = "describe.rs"]
+pub mod describe;
 #[path = "destruction.rs"]
 pub mod destruction;
 #[path = "dialogue.rs"]
 pub mod dialogue;
 #[path = "digest.rs"]
 pub mod digest;
+#[path = "dist.rs"]
+pub mod dist;
 #[path = "effects.rs"]
 pub mod effects;
 #[path = "entities.rs"]
@@ -42,10 +46,14 @@ pub mod lighting;
 pub mod overview;
 #[path = "pins.rs"]
 pub mod pins;
+#[path = "quests.rs"]
+pub mod quests;
 #[path = "replica.rs"]
 pub mod replica;
 #[path = "rigs.rs"]
 pub mod rigs;
+#[path = "scene.rs"]
+pub mod scene;
 #[path = "screens.rs"]
 pub mod screens;
 #[path = "scripts.rs"]
@@ -318,7 +326,10 @@ pub struct VoxelSample {
     pub point: Vec3m,
     pub material: u16,
     pub material_name: String,
+    /// False for air and for liquids (water).
     pub solid: bool,
+    /// True for a liquid: drawn, but nothing collides with it.
+    pub liquid: bool,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -329,6 +340,10 @@ pub struct GroundSample {
     /// within 1 km below the start height.
     pub height: Option<f64>,
     pub material_name: Option<String>,
+    /// Height of the water surface when the ground here is under water
+    /// (or another liquid): the ground height is the bed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub water: Option<f64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -773,6 +788,11 @@ impl Session {
         &self.materials
     }
 
+    /// Which materials are liquids (built-in water and the project's).
+    pub fn liquids(&self) -> voxel_core::materials::Liquids {
+        self.materials.liquids()
+    }
+
     fn set_materials(&mut self, m: crate::materials::Materials) {
         self.palette = Arc::new(m.gpu_table());
         self.materials = m;
@@ -1003,6 +1023,7 @@ impl Session {
                 EditOp::Scatter(t) => self.scatter_bake(&field, t).inspect(|v| pushed += v.len()),
                 EditOp::Graph(g) => self.graph_bake(&field, g).inspect(|v| pushed += v.len()),
                 EditOp::Spline(sp) => self.spline_bake(&field, sp).inspect(|v| pushed += v.len()),
+                EditOp::FillWater(f) => self.water_bake(&field, f).inspect(|v| pushed += v.len()),
                 _ => op.resolve(&field, &self.models, &self.materials).and_then(|o| {
                     if has_brush {
                         self.world_source()?.2.push(o.to_edit(&self.models)?);
@@ -1229,6 +1250,7 @@ impl Session {
             return Err(ApiError::invalid("points", "give 1 to 1000 points"));
         }
         let mut s = Sampler::new(w.source.clone(), 0);
+        let liquids = self.materials.liquids();
         points
             .iter()
             .enumerate()
@@ -1239,7 +1261,8 @@ impl Session {
                     point: *p,
                     material: m,
                     material_name: self.materials.label(m),
-                    solid: m != 0,
+                    solid: liquids.solid(m),
+                    liquid: liquids.is(m),
                 })
             })
             .collect()
@@ -1264,29 +1287,84 @@ impl Session {
         Ok(r)
     }
 
-    /// Exact ground height (edits included) at each (x, z).
+    /// Exact ground height (edits included) at each (x, z). Liquids are
+    /// not ground: under water the height is the bed, and `water` the
+    /// surface.
     pub fn ground_height(&self, points: &[[f64; 2]], cancel: &Cancel) -> ApiResult<Vec<GroundSample>> {
         let w = self.world()?;
         if points.is_empty() || points.len() > 256 {
             return Err(ApiError::invalid("points", "give 1 to 256 [x, z] pairs"));
         }
         let mut s = Sampler::new(w.source.clone(), 0);
+        let liquids = self.materials.liquids();
         let mut out = Vec::with_capacity(points.len());
+        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
         for (i, &[x, z]) in points.iter().enumerate() {
             crate::ops::finite3_pub(&format!("points[{i}]"), [x, 0.0, z])?;
             // Start above the generator's own estimate and above any edit.
             let mut top = w.source.ground_height(x, z) + 64.0;
-            if let Some((_, hi)) = w.edits.bounds_of_last(usize::MAX) {
-                top = top.max(hi.y + 1.0);
+            if let Some(t) = edits_top {
+                top = top.max(t);
             }
             let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| cancel.is_cancelled())?;
             cancel.check()?;
+            let mut ground = hit.as_ref().map(|h| (h.point[1], h.material));
+            let mut water = None;
+            // Through liquid (and air pockets under it) down to the bed.
+            if let Some(h) = hit.as_ref().filter(|h| liquids.is(h.material)) {
+                water = Some(h.point[1]);
+                let mut v = (DVec3::from_array(h.voxel_center) / VOXEL).floor().as_ivec3();
+                let lowest = v.y - (1000.0 / VOXEL) as i32;
+                ground = None;
+                while v.y > lowest {
+                    v.y -= 1;
+                    let m = s.voxel(v);
+                    if liquids.solid(m) {
+                        ground = Some(((v.y + 1) as f64 * VOXEL, m));
+                        break;
+                    }
+                }
+                cancel.check()?;
+            }
             out.push(GroundSample {
                 x,
                 z,
-                height: hit.as_ref().map(|h| h.point[1]),
-                material_name: hit.map(|h| self.materials.label(h.material)),
+                height: ground.map(|g| g.0),
+                material_name: ground.map(|g| self.materials.label(g.1)),
+                water,
             });
+        }
+        Ok(out)
+    }
+
+    /// The heights [`Self::ground_height`] gives, for any number of points
+    /// and without the materials: what bakes that look at the ground over
+    /// an area use. The points are shared out between threads; each
+    /// height is the same whichever thread works it out.
+    pub(crate) fn ground_heights(&self, points: &[[f64; 2]]) -> ApiResult<Vec<Option<f64>>> {
+        let w = self.world()?;
+        if let Some(i) = points.iter().position(|p| !(p[0].is_finite() && p[1].is_finite())) {
+            crate::ops::finite3_pub(&format!("points[{}]", i % 256), [points[i][0], 0.0, points[i][1]])?;
+        }
+        let edits_top = w.edits.bounds_of_last(usize::MAX).map(|(_, hi)| hi.y + 1.0);
+        let source = &w.source;
+        const PIECE: usize = 64;
+        let pieces = crate::par::map(points.len().div_ceil(PIECE), |k| {
+            let mut s = Sampler::new(source.clone(), 0);
+            let piece = &points[k * PIECE..((k + 1) * PIECE).min(points.len())];
+            let height = |&[x, z]: &[f64; 2]| {
+                let mut top = source.ground_height(x, z) + 64.0;
+                if let Some(t) = edits_top {
+                    top = top.max(t);
+                }
+                let hit = crate::query::raycast(&mut s, DVec3::new(x, top, z), DVec3::NEG_Y, 1000.0, &|| false)?;
+                Ok(hit.map(|h| h.point[1]))
+            };
+            piece.iter().map(height).collect::<ApiResult<Vec<_>>>()
+        });
+        let mut out = Vec::with_capacity(points.len());
+        for piece in pieces {
+            out.extend(piece?);
         }
         Ok(out)
     }

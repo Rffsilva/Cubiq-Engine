@@ -23,7 +23,7 @@ use crate::limits::VOXEL;
 use crate::materials::MaterialRef;
 use crate::ops::StoredOp;
 use crate::query::Sampler;
-use crate::session::{Cancel, Session};
+use crate::session::Session;
 
 /// Most control points in one spline.
 pub const MAX_SPLINE_POINTS: usize = 64;
@@ -58,8 +58,8 @@ pub enum SplineKind {
     Fence,
     /// A ditch with sloped sides (default 2 m wide, 1.5 m deep).
     Trench,
-    /// A carved bed with sloped banks, filled with water when the project
-    /// has a material named "water" (or `material` names one).
+    /// A carved bed with sloped banks, filled with water (the built-in
+    /// `water` material, or the liquid `material` names).
     River,
 }
 
@@ -135,8 +135,7 @@ pub struct SplineRun {
     pub depth: Option<f64>,
     /// Road or path surface, wall, fence rails, trench lining, or a
     /// river's water. Defaults: road asphalt, path sand, wall concrete,
-    /// fence bark, trench bare ground, river the project material named
-    /// "water" if there is one.
+    /// fence bark, trench bare ground, river the built-in "water".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<MaterialRef>,
     /// Road or path: a strip along both edges (kerb). Wall: the top
@@ -446,6 +445,15 @@ impl Session {
         };
         let mats = self.materials();
         let mut material = run.material.as_ref().map(|m| mats.resolve(&f("material"), m)).transpose()?;
+        if kind == SplineKind::River
+            && let Some(m) = material
+            && !self.liquids().is(m)
+        {
+            notes.push(format!(
+                "'{}' is not a liquid, so characters will walk on this river instead of swimming; leave `material` out for water, or define the material with liquid = true",
+                mats.label(m)
+            ));
+        }
         let edge = run
             .edge_material
             .as_ref()
@@ -453,16 +461,9 @@ impl Session {
             .transpose()?;
         if material.is_none() {
             material = match kind {
-                SplineKind::River => {
-                    let found = mats.resolve("material", &MaterialRef::Name("water".into())).ok();
-                    if found.is_none() {
-                        notes.push(
-                            "this project has no material named \"water\", so the river bed is carved and left empty; make one with material_define (for example a blue, smooth, slightly glowing material) or give `material`"
-                                .into(),
-                        );
-                    }
-                    found
-                }
+                // The built-in water (or the project's own material of
+                // that name, from before water was built in).
+                SplineKind::River => Some(mats.resolve("material", &MaterialRef::Name("water".into())).unwrap_or(id::WATER)),
                 _ => kind
                     .default_material()
                     .map(|n| mats.resolve(&f("material"), &MaterialRef::Name(n.into())))
@@ -570,12 +571,8 @@ impl Session {
         if *idx.last().unwrap() != count - 1 {
             idx.push(count - 1);
         }
-        let cancel = Cancel::default();
-        let mut hs: Vec<Option<f64>> = Vec::with_capacity(idx.len());
-        for c in idx.chunks(256) {
-            let pts: Vec<[f64; 2]> = c.iter().map(|&i| [curve[i][0], curve[i][2]]).collect();
-            hs.extend(self.ground_height(&pts, &cancel)?.into_iter().map(|g| g.height));
-        }
+        let pts: Vec<[f64; 2]> = idx.iter().map(|&i| [curve[i][0], curve[i][2]]).collect();
+        let hs: Vec<Option<f64>> = self.ground_heights(&pts)?;
         let given: Vec<f64> = curve.iter().map(|p| p[1]).collect();
         let (ground, surface) = match hs.iter().flatten().next().copied() {
             Some(first) => {
@@ -629,39 +626,61 @@ impl Session {
         let mut band = Band::default();
         let segs = if run.closed { count } else { count - 1 };
         let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
-        for i in 0..segs {
+        // The pieces of the curve that reach each tile, in order; then
+        // every tile on its own (tiles side by side): a column keeps the
+        // nearest piece, the earliest on a tie, as when the pieces are
+        // gone through once for the whole band.
+        let mut reach_tiles: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+        let ends = |i: usize| {
             let j = (i + 1) % count;
-            let a = DVec2::new(samples[i][0], samples[i][2]);
-            let b = DVec2::new(samples[j][0], samples[j][2]);
+            (DVec2::new(samples[i][0], samples[i][2]), DVec2::new(samples[j][0], samples[j][2]))
+        };
+        let columns = |a: DVec2, b: DVec2| {
+            (
+                ((a.min(b) - reach) / VOXEL).floor().as_ivec2(),
+                ((a.max(b) + reach) / VOXEL).floor().as_ivec2(),
+            )
+        };
+        for i in 0..segs {
+            let (a, b) = ends(i);
             lo = lo.min(a.min(b) - reach);
             hi = hi.max(a.max(b) + reach);
-            let ab = b - a;
-            let len2 = ab.length_squared();
-            let c0 = ((a.min(b) - reach) / VOXEL).floor().as_ivec2();
-            let c1 = ((a.max(b) + reach) / VOXEL).floor().as_ivec2();
+            let (c0, c1) = columns(a, b);
             for tz in c0.y.div_euclid(TILE)..=c1.y.div_euclid(TILE) {
                 for tx in c0.x.div_euclid(TILE)..=c1.x.div_euclid(TILE) {
-                    let tile = band
-                        .tiles
-                        .entry((tx, tz))
-                        .or_insert_with(|| vec![[f32::MAX, 0.0]; (TILE * TILE) as usize]);
-                    for z in c0.y.max(tz * TILE)..=c1.y.min(tz * TILE + TILE - 1) {
-                        for x in c0.x.max(tx * TILE)..=c1.x.min(tx * TILE + TILE - 1) {
-                            let c = DVec2::new((x as f64 + 0.5) * VOXEL, (z as f64 + 0.5) * VOXEL);
-                            let u = if len2 > 1e-12 {
-                                ((c - a).dot(ab) / len2).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            let d = (c - (a + ab * u)).length();
-                            let cell = &mut tile[((x - tx * TILE) + TILE * (z - tz * TILE)) as usize];
-                            if d <= reach && (d as f32) < cell[0] {
-                                *cell = [d as f32, i as f32 + u as f32];
-                            }
+                    reach_tiles.entry((tx, tz)).or_default().push(i);
+                }
+            }
+        }
+        let keys: Vec<(&(i32, i32), &Vec<usize>)> = reach_tiles.iter().collect();
+        let tiles = crate::par::map(keys.len(), |k| {
+            let (&(tx, tz), pieces) = keys[k];
+            let mut tile = vec![[f32::MAX, 0.0]; (TILE * TILE) as usize];
+            for &i in pieces {
+                let (a, b) = ends(i);
+                let ab = b - a;
+                let len2 = ab.length_squared();
+                let (c0, c1) = columns(a, b);
+                for z in c0.y.max(tz * TILE)..=c1.y.min(tz * TILE + TILE - 1) {
+                    for x in c0.x.max(tx * TILE)..=c1.x.min(tx * TILE + TILE - 1) {
+                        let c = DVec2::new((x as f64 + 0.5) * VOXEL, (z as f64 + 0.5) * VOXEL);
+                        let u = if len2 > 1e-12 {
+                            ((c - a).dot(ab) / len2).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let d = (c - (a + ab * u)).length();
+                        let cell = &mut tile[((x - tx * TILE) + TILE * (z - tz * TILE)) as usize];
+                        if d <= reach && (d as f32) < cell[0] {
+                            *cell = [d as f32, i as f32 + u as f32];
                         }
                     }
                 }
             }
+            tile
+        });
+        for ((key, _), tile) in keys.iter().zip(tiles) {
+            band.tiles.insert(**key, tile);
         }
         band.tiles.retain(|_, t| t.iter().any(|c| c[0] != f32::MAX));
         Ok(SplinePlan {
@@ -684,19 +703,47 @@ impl Session {
     /// Bake a spline op into stamps, one per 8 m square of its band.
     pub(crate) fn spline_bake(&self, field: &str, run: &SplineRun) -> ApiResult<Vec<StoredOp>> {
         let plan = self.spline_plan(field, run)?;
+        let (_, source, edits) = self.world_source()?;
+        // A tile reads and changes only its own columns, so tiles are
+        // worked out side by side, a few at a time, and stored in order.
+        let tiles: Vec<_> = plan.band.tiles.iter().collect();
         let mut ops = Vec::new();
-        for (&tile, cells) in &plan.band.tiles {
-            if let Some(op) = self.spline_tile(field, &plan, tile, cells)? {
+        let threads = crate::par::threads();
+        let liquids = self.liquids();
+        for batch in tiles.chunks(threads * 2) {
+            let baked = crate::par::map_on(threads, batch.len(), |i| {
+                spline_tile(&source, field, &plan, liquids, *batch[i].0, batch[i].1)
+            });
+            for stamp in baked {
+                let Some((model, origin)) = stamp? else { continue };
+                let (hash, _) = self.models.put_prepared(model)?;
+                let op = StoredOp::Stamp {
+                    model: hash,
+                    origin,
+                    turns: 0,
+                    mirror: false,
+                    carve_air: true,
+                };
                 // Later ops in the batch see what was built.
-                self.world_source()?.2.push(op.to_edit(&self.models)?);
+                edits.push(op.to_edit(&self.models)?);
                 ops.push(op);
             }
         }
         Ok(ops)
     }
+}
 
-    /// One 8 m square of a spline: the stamp of the voxels it changes.
-    fn spline_tile(&self, field: &str, plan: &SplinePlan, (tx, tz): (i32, i32), cells: &[[f32; 2]]) -> ApiResult<Option<StoredOp>> {
+/// One 8 m square of a spline: the stamp of the voxels it changes and
+/// where it goes.
+fn spline_tile(
+    source: &std::sync::Arc<dyn voxel_gen::ChunkSource>,
+    field: &str,
+    plan: &SplinePlan,
+    liquids: voxel_core::materials::Liquids,
+    (tx, tz): (i32, i32),
+    cells: &[[f32; 2]],
+) -> ApiResult<Option<(crate::models::Prepared, [i32; 3])>> {
+    {
         let spec = &plan.spec;
         let cell = |x: i32, z: i32| cells[(x + TILE * z) as usize];
         // The part of the tile the band covers, and its surface heights.
@@ -737,8 +784,7 @@ impl Session {
             .with_hint("use gentler heights, or split the spline at the steep part"));
         }
         let origin = IVec3::new(tx * TILE + x0, y0, tz * TILE + z0);
-        let (_, source, _) = self.world_source()?;
-        let mut sampler = Sampler::new(source, 0);
+        let mut sampler = Sampler::new(source.clone(), 0);
         let dirt = id::DIRT;
         // Ground taller than the space cleared above a road is read (and
         // cut) further up, 8 m at a time.
@@ -776,7 +822,7 @@ impl Session {
                     for y in 0..sy {
                         col[y as usize] = block[idx(x, y, z)];
                     }
-                    let solid = |col: &[u16], y: i32| y >= 0 && y < sy && col[y as usize] != 0;
+                    let solid = |col: &[u16], y: i32| y >= 0 && y < sy && liquids.solid(col[y as usize]);
                     let put = |col: &mut [u16], y: i32, m: u16| {
                         if y >= 0 && y < sy {
                             col[y as usize] = m;
@@ -939,14 +985,7 @@ impl Session {
             }
             let model =
                 VoxelModel::new(IVec3::new(sx, ny, sz), trimmed).ok_or_else(|| ApiError::internal("spline block out of model limits"))?;
-            let (hash, _) = self.models.put(model)?;
-            return Ok(Some(StoredOp::Stamp {
-                model: hash,
-                origin: [origin.x, y0 + c_lo, origin.z],
-                turns: 0,
-                mirror: false,
-                carve_air: true,
-            }));
+            return Ok(Some((crate::models::Prepared::new(model), [origin.x, y0 + c_lo, origin.z])));
         }
     }
 }

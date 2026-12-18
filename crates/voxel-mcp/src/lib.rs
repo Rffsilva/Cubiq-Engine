@@ -6,9 +6,11 @@
 //! uses. Commands run on the session thread, off the protocol's async
 //! runtime; each has a time limit and stops early when the client cancels.
 
+mod combat_tools;
 mod cutscene_tools;
 mod describe_tools;
 mod dialogue_tools;
+mod dist_tools;
 mod entity_tools;
 mod fx_tools;
 mod gamecheck;
@@ -27,16 +29,19 @@ mod pin_tools;
 pub mod play;
 mod play_tools;
 mod prefab_tools;
+mod quest_tools;
 mod record_tools;
 mod render_tools;
 mod report_tools;
 mod rig_tools;
+mod scene_tools;
 mod screen_tools;
 mod script_tools;
 mod sound_tools;
 mod spline_tools;
 mod test_tools;
 mod tools;
+mod water_tools;
 mod workshop_tools;
 mod world_tools;
 

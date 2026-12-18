@@ -9,6 +9,12 @@ use voxel_net::core::{LogLine, ServerCore};
 use voxel_script::{Script, ScriptRules, kit};
 use voxel_sim::EntityId;
 
+/// Script time allowed per tick here. These tests are about what the
+/// scripts do; with the game's 50 ms (wall clock) a busy test machine
+/// now and then stopped an innocent script as "an endless loop". The
+/// limit itself is tested in scripts.rs.
+const PATIENT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// A flat level (ground top at y = 0) with a spawn at the origin and
 /// `entities`, running `scripts` (kit scripts come from the engine).
 fn server(dir: &Path, entities: &[Value], scripts: &[(&str, &str)]) -> ServerCore {
@@ -34,7 +40,7 @@ fn server(dir: &Path, entities: &[Value], scripts: &[(&str, &str)]) -> ServerCor
             source: s.to_string(),
         })
         .collect();
-    core.rules = Some(Box::new(ScriptRules::new(list).unwrap()));
+    core.rules = Some(Box::new(ScriptRules::new(list).unwrap().with_tick_budget(PATIENT)));
     core.connect(1, VERSION, "ann", true).unwrap();
     core
 }
@@ -334,7 +340,8 @@ kit.on("enemy_down", function(e, p) game.log("down", p == game.players()[1]) end
                 source: main.into(),
             },
         ])
-        .unwrap(),
+        .unwrap()
+        .with_tick_budget(PATIENT),
     ));
     let info = run(&mut core, 30);
     assert!(info.contains(&"down true".to_string()), "{info:?}");
@@ -432,7 +439,7 @@ fn a_project_file_replaces_a_built_in_behaviour() {
     let sig = voxel_script::dir_signature(&root);
     let scripts = voxel_script::load_dir(&root).unwrap();
     assert_eq!(scripts.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["kit/pickup"]);
-    core.rules = Some(Box::new(ScriptRules::new(scripts).unwrap()));
+    core.rules = Some(Box::new(ScriptRules::new(scripts).unwrap().with_tick_budget(PATIENT)));
     let info = run(&mut core, 5);
     assert_eq!(info, ["my own pickup coin"]);
     let p = player(&core);

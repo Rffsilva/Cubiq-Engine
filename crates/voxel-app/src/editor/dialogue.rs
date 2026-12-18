@@ -200,7 +200,9 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
         });
         ui.separator();
         let Some(name) = c.open.clone() else {
-            ui.weak("Pick a dialogue or make a new one. A dialogue is a conversation: nodes (what someone says) joined by choices (what the player answers). Scripts start it for a player with game.talk(player, name).");
+ui.vertical(|ui| {
+                ui.weak("Pick a dialogue or make a new one. A dialogue is a conversation: nodes (what someone says) joined by choices (what the player answers). Scripts start it for a player with game.talk(player, name).");
+            });
             return;
         };
         ui.vertical(|ui| {
@@ -231,7 +233,8 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                 }
             });
             for p in &c.problems {
-                ui.colored_label(egui::Color32::from_rgb(240, 120, 100), p);
+                // Monospace: a TOML error points at its column with a caret.
+                ui.label(egui::RichText::new(p).monospace().color(egui::Color32::from_rgb(240, 120, 100)));
             }
             ui.weak("start = first node's id. [[nodes]]: id, speaker, text ({name} and {saved value} are filled in). [[nodes.choices]]: text, goto = a node id or \"end\", if = \"value\" (only offered while the player has it; \"!value\" for the opposite), set = { value = true } (saved when picked).");
             egui::ScrollArea::vertical().id_salt("dlg text").show(ui, |ui| {

@@ -26,6 +26,14 @@ pub type ClientId = u64;
 /// removed beyond this.
 pub const MAX_BODIES: usize = 200;
 
+/// Ticks between two presses of one action button by one player.
+pub const ACTION_TICKS: u64 = (TICK_HZ as u64).div_ceil(crate::ACTIONS_PER_SECOND);
+/// Most holes explosive projectiles blow into the world in one tick (the
+/// rest still hit, without a hole).
+pub const MAX_EXPLOSIONS_PER_TICK: usize = 8;
+/// The author explosions' voxel edits are recorded under.
+pub const EXPLOSION_AUTHOR: &str = "script";
+
 /// A message for one client.
 pub struct Outgoing {
     pub to: ClientId,
@@ -45,6 +53,8 @@ pub struct ClientSlot {
     pub hud: Option<String>,
     /// Entities this client knows: signature, last move, last turn.
     known: std::collections::HashMap<u32, Known>,
+    /// The motion of each platform as this client last heard it.
+    tracks: std::collections::HashMap<u32, crate::platforms::Track>,
     /// Sounds for the next state.
     sounds: Vec<SoundCue>,
     /// Effects for the next state.
@@ -62,10 +72,16 @@ pub struct ClientSlot {
     unsaved: bool,
     /// The items changed since the last state.
     items_dirty: bool,
+    /// Saved data changed since the quest log was last worked out.
+    quests_dirty: bool,
+    /// The quest log this client has.
+    quests_sent: Vec<crate::proto::QuestView>,
     /// The conversation this player is in.
     pub talk: Option<Talk>,
     /// The conversation changed since the last state.
     talk_dirty: bool,
+    /// The tick each action button was last pressed on (0: never).
+    acted: [u64; 3],
 }
 
 /// A conversation a player is in: what they see, and which of the node's
@@ -252,6 +268,8 @@ pub struct CoreAccess<'a> {
     pub world: &'a mut SimWorld,
     /// Events for the next tick's rules (conversations ending).
     pub events: &'a mut Vec<SimEvent>,
+    /// May players dig and build (see [`ServerCore::digging`])?
+    pub digging: &'a mut bool,
 }
 
 impl CoreAccess<'_> {
@@ -361,8 +379,15 @@ impl CoreAccess<'_> {
         let s = self.slot_of(entity)?;
         if s.data.set(key, value)? {
             s.unsaved = true;
+            s.quests_dirty = true;
         }
         Ok(())
+    }
+
+    /// A quest of the game (assets/quests/<name>.toml), or None when
+    /// there is none or it has problems.
+    pub fn quest(&self, name: &str) -> Option<voxel_api::session::quests::Quest> {
+        self.session.quest_get(name).ok().filter(|q| q.problems().is_empty())
     }
 
     /// Give a player `count` of an item; returns how many they have now.
@@ -446,6 +471,9 @@ pub struct ServerCore {
     pub log: Vec<LogLine>,
     /// Milliseconds the last tick took.
     pub tick_ms: f64,
+    /// Players may dig and build with their clicks. Games with weapons
+    /// usually turn it off (scripts: `game.set_digging(false)`).
+    pub digging: bool,
     world: SimWorld,
     /// The game folder (player files are kept under it).
     dir: PathBuf,
@@ -453,6 +481,8 @@ pub struct ServerCore {
     /// Events from after the rules ran, for the next tick's rules.
     pending_events: Vec<SimEvent>,
     out: Vec<Outgoing>,
+    /// Quest files read so far (the game's copy does not change).
+    quest_defs: crate::quests::QuestCache,
 }
 
 fn msg(to: ClientId, msg: ServerMsg) -> Outgoing {
@@ -484,12 +514,26 @@ impl ServerCore {
             rules: None,
             log: Vec::new(),
             tick_ms: 0.0,
+            digging: true,
             world,
             dir: dir.to_path_buf(),
             events,
             pending_events: Vec::new(),
             out: Vec::new(),
+            quest_defs: Default::default(),
         })
+    }
+
+    /// The first thing a line from `from` along `dir` meets (see
+    /// [`Sim::hit_scan`]); for tools.
+    pub fn hit_scan(&mut self, from: DVec3, dir: DVec3, range: f64, ignore: &[EntityId]) -> Option<voxel_sim::Hit> {
+        self.sim.hit_scan(&mut self.world, from, dir, range, ignore)
+    }
+
+    /// The entities an attack reaching `radius` metres around `center`
+    /// touches, nearest first, walls considered (see [`Sim::hit_sphere`]).
+    pub fn hit_sphere(&mut self, center: DVec3, radius: f64, ignore: &[EntityId]) -> Vec<(EntityId, f64)> {
+        self.sim.hit_sphere(Some(&mut self.world), center, radius, ignore)
     }
 
     /// Messages to deliver, oldest first.
@@ -556,6 +600,7 @@ impl ServerCore {
             self.log.push(LogLine::Error(p));
         }
         let (player, entity, events) = self.sim.join(name, &mut self.world);
+        let yaw = self.sim.entities.get(&entity).map_or(0.0, |e| e.yaw);
         self.clients.insert(
             id,
             ClientSlot {
@@ -566,6 +611,7 @@ impl ServerCore {
                 models: HashSet::new(),
                 hud: None,
                 known: Default::default(),
+                tracks: Default::default(),
                 sounds: Vec::new(),
                 effects: Vec::new(),
                 cutscene: None,
@@ -574,8 +620,11 @@ impl ServerCore {
                 data,
                 unsaved: false,
                 items_dirty: true,
+                quests_dirty: true,
+                quests_sent: Vec::new(),
                 talk: None,
                 talk_dirty: false,
+                acted: [0; 3],
             },
         );
         self.out.push(msg(
@@ -587,6 +636,7 @@ impl ServerCore {
                 tick_hz: TICK_HZ,
                 params: self.sim.params.clone(),
                 server_name: self.name.clone(),
+                yaw,
             },
         ));
         self.send_snapshot(id)?;
@@ -620,6 +670,8 @@ impl ServerCore {
         match m {
             ClientMsg::Hello { .. } => {}
             ClientMsg::Input(i) => self.sim.push_input(player, i),
+            ClientMsg::Action(_) if !self.digging => {}
+            ClientMsg::Act { which, aim } => self.act(id, which, aim),
             ClientMsg::Action(a) => {
                 if let Err(e) = self.action(entity, &name, &a) {
                     self.out.push(msg(
@@ -665,6 +717,107 @@ impl ServerCore {
         }
     }
 
+    /// A player pressed an action button. Presses that come too fast are
+    /// dropped; the rest reach the rules as an event next tick.
+    fn act(&mut self, id: ClientId, which: voxel_sim::ActionKind, aim: [f32; 3]) {
+        let tick = self.sim.tick;
+        let Some(slot) = self.clients.get_mut(&id) else { return };
+        let last = &mut slot.acted[which.index()];
+        if *last != 0 && tick < *last + ACTION_TICKS {
+            return;
+        }
+        *last = tick.max(1);
+        let entity = slot.entity;
+        let Some(e) = self.sim.entities.get(&entity) else { return };
+        // No aim given (or nonsense): where the character looks.
+        let aim = DVec3::new(aim[0] as f64, aim[1] as f64, aim[2] as f64);
+        let aim = aim.is_finite().then(|| aim.try_normalize()).flatten().unwrap_or_else(|| {
+            let (yaw, pitch) = (e.yaw.to_radians(), e.pitch.to_radians());
+            DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos())
+        });
+        if self.pending_events.len() < 256 {
+            self.pending_events.push(SimEvent::Action {
+                entity,
+                which,
+                aim: aim.to_array(),
+            });
+        }
+    }
+
+    /// What projectiles that hit something this tick do to the world:
+    /// their effect and sound, and the hole explosive ones leave (the
+    /// pieces that lose their support then fall, like after any dig).
+    fn projectile_hits(&mut self, events: &[SimEvent]) {
+        let mut holes = 0;
+        for ev in events {
+            let SimEvent::ProjectileHit {
+                pos,
+                normal,
+                explode,
+                effect,
+                sound,
+                ..
+            } = ev
+            else {
+                continue;
+            };
+            let mut material = None;
+            if *explode > 0.0 {
+                let at = DVec3::from_array(*pos);
+                // What it blew up, for the dust: just under the surface.
+                let inside = at - DVec3::from_array(*normal) * (voxel_sim::VoxelWorld::voxel_size(&self.world) * 0.5);
+                material = self
+                    .session
+                    .voxel_get(&[inside.to_array()])
+                    .ok()
+                    .and_then(|v| v.into_iter().next())
+                    .filter(|v| v.solid)
+                    .map(|v| v.material_name);
+                if holes < MAX_EXPLOSIONS_PER_TICK {
+                    holes += 1;
+                    let op = EditOp::Carve {
+                        shape: voxel_api::ShapeSpec::Sphere {
+                            center: *pos,
+                            radius: explode.max(0.05),
+                        },
+                    };
+                    if let Err(e) = self.session.edit(EXPLOSION_AUTHOR, &[op], Some("explosion")) {
+                        self.log.push(LogLine::Error(format!("explosion: {}", e.message)));
+                    }
+                    // The rules run next and must see the hole.
+                    let r = DVec3::splat(*explode + 0.5);
+                    self.world.forget(at - r, at + r);
+                }
+                let fx = EffectCue {
+                    name: "debris".into(),
+                    pos: *pos,
+                    dir: Some(*normal),
+                    material: material.clone(),
+                };
+                queue_effect(&mut self.clients, &self.sim, &fx, None);
+            }
+            if !effect.is_empty() {
+                let fx = EffectCue {
+                    name: effect.clone(),
+                    pos: *pos,
+                    dir: Some(*normal),
+                    material: material.clone(),
+                };
+                queue_effect(&mut self.clients, &self.sim, &fx, None);
+            }
+            if !sound.is_empty() {
+                let cue = SoundCue {
+                    name: sound.clone(),
+                    pos: Some(*pos),
+                    volume: 1.0,
+                    material,
+                    by: None,
+                };
+                queue_sound(&mut self.clients, &self.sim, &cue, None);
+            }
+        }
+    }
+
     /// A player picked the answer `index` (of those shown) at `node`.
     fn dialogue_choose(&mut self, id: ClientId, node: &str, index: usize) {
         let Some(slot) = self.clients.get_mut(&id) else { return };
@@ -680,6 +833,7 @@ impl ServerCore {
         let entity = slot.entity;
         let ended = p.next.is_none();
         slot.unsaved |= p.changed;
+        slot.quests_dirty |= p.changed;
         slot.talk = p.next;
         slot.talk_dirty = true;
         self.log.extend(p.problems.into_iter().map(LogLine::Error));
@@ -777,9 +931,28 @@ impl ServerCore {
     }
 
     /// Sounds for what happened this tick: pieces breaking off, bodies
-    /// landing.
+    /// landing, things falling into water.
     fn event_sounds(&mut self, events: &[SimEvent]) {
         for ev in events {
+            if let SimEvent::EnterWater { entity } = ev {
+                let Some(e) = self.sim.entities.get(entity) else { continue };
+                let fx = EffectCue {
+                    name: "splash".into(),
+                    pos: e.pos,
+                    dir: None,
+                    material: Some("water".into()),
+                };
+                queue_effect(&mut self.clients, &self.sim, &fx, None);
+                let cue = SoundCue {
+                    name: "impact".into(),
+                    pos: Some(e.pos),
+                    volume: 0.6,
+                    material: Some("water".into()),
+                    by: None,
+                };
+                queue_sound(&mut self.clients, &self.sim, &cue, None);
+                continue;
+            }
             let (id, name, volume) = match ev {
                 SimEvent::BrokeOff { entity, voxels } => (*entity, "break", (*voxels as f32 / 2000.0).clamp(0.4, 1.0)),
                 SimEvent::Impact { entity, speed } => (*entity, "impact", ((*speed as f32 - 2.0) / 8.0).clamp(0.2, 1.0)),
@@ -815,6 +988,7 @@ impl ServerCore {
                 log: &mut self.log,
                 world: &mut self.world,
                 events: &mut self.pending_events,
+                digging: &mut self.digging,
             };
             r.on_tick(&mut acc, events);
             self.rules = Some(r);
@@ -852,6 +1026,7 @@ impl ServerCore {
         }
         events.extend(self.sim.step(&mut self.world));
         self.event_sounds(&events);
+        self.projectile_hits(&events);
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
         let boxes: Vec<(DVec3, DVec3)> = self
@@ -923,9 +1098,16 @@ impl ServerCore {
                 let solid: Vec<bool> = model.voxels().iter().map(|v| *v != 0).collect();
                 let material = model.voxels().iter().find(|v| **v != 0).map(|m| self.session.materials().label(*m));
                 let centre = glam::IVec3::from_array(p.origin).as_dvec3() * vs + size.as_dvec3() * vs * 0.5;
-                let Some(body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
+                let Some(mut body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
                     continue;
                 };
+                // Wood and leaves float in water; everything else sinks.
+                if material
+                    .as_deref()
+                    .is_some_and(|m| ["bark", "leaves", "leaves_dark", "undergrowth"].contains(&m) || m.contains("wood"))
+                {
+                    body.density = 600.0;
+                }
                 let mut e = voxel_sim::Entity::new("debris", centre.to_array());
                 e.model = Some(format!("#{}", p.model));
                 e.rot = Some([0.0, 0.0, 0.0, 1.0]);
@@ -1011,9 +1193,23 @@ impl ServerCore {
         let mut moves = Vec::new();
         let mut turns = Vec::new();
         let mut seen = std::collections::HashMap::new();
+        let mut platforms = Vec::new();
         for e in self.sim.entities.values() {
             if e.id != slot.entity && e.pos().distance(me) > AREA_RADIUS {
                 continue;
+            }
+            if e.kind == voxel_sim::entity::kinds::PLATFORM && e.size.is_some() {
+                // Sent only when it stops going where the client thinks.
+                let (pos, step) = (e.pos(), self.sim.platform_step(e.id));
+                if !slot.tracks.get(&e.id.0).is_some_and(|t| t.predicts(pos, step, self.sim.tick)) {
+                    let t = crate::platforms::Track {
+                        pos,
+                        step,
+                        tick: self.sim.tick,
+                    };
+                    platforms.push(t.to_wire(e.id.0));
+                    slot.tracks.insert(e.id.0, t);
+                }
             }
             let v = EntityView::of(e).rounded();
             let now = Known {
@@ -1037,6 +1233,7 @@ impl ServerCore {
             seen.insert(v.id, now);
         }
         let gone: Vec<u32> = slot.known.keys().filter(|id| !seen.contains_key(id)).copied().collect();
+        slot.tracks.retain(|id, _| seen.contains_key(id));
         slot.known = seen;
         // Runtime models (debris) go before the state that shows them.
         let need: Vec<String> = entities
@@ -1065,6 +1262,17 @@ impl ServerCore {
         {
             slot.cutscene = None;
         }
+        // The quest log, when the player's saved data changed it.
+        let mut quests = None;
+        if let Some(slot) = self.clients.get_mut(&id)
+            && std::mem::take(&mut slot.quests_dirty)
+        {
+            let log = crate::quests::log(&self.session, &slot.data, &mut self.quest_defs);
+            if log != slot.quests_sent {
+                slot.quests_sent = log.clone();
+                quests = Some(log);
+            }
+        }
         let slot = self.clients.get(&id).ok_or("gone")?;
         let (ack, you) = match self.sim.player_state(slot.player) {
             Some((a, s)) => (a, Some(s)),
@@ -1078,6 +1286,7 @@ impl ServerCore {
             moves,
             turns,
             gone,
+            platforms,
             sounds,
             effects,
             hud: slot.hud.clone(),
@@ -1087,6 +1296,7 @@ impl ServerCore {
                 .talk_dirty
                 .then(|| slot.talk.as_ref().map(|t| t.view.clone()).unwrap_or_default()),
             items: slot.items_dirty.then(|| slot.data.items.clone()),
+            quests,
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;

@@ -163,11 +163,16 @@ function door.tick(self)
                 do_open(self, p.id)
                 return
             end
+            -- A key is a player prop (kit/pickup) and a saved item (game.give).
             local held = game.prop(p.id, self.key)
-            local n = if type(held) == "number" then held elseif held then 1 else 0
+            local as_prop = if type(held) == "number" then held elseif held then 1 else 0
+            local n = math.max(as_prop, game.count(p.id, self.key))
             if n > 0 then
                 if self.use_key then
-                    game.set_prop(p.id, self.key, if n > 1 then n - 1 else nil)
+                    if as_prop > 0 then
+                        game.set_prop(p.id, self.key, if as_prop > 1 then as_prop - 1 else nil)
+                    end
+                    game.take(p.id, self.key, 1)
                 end
                 do_open(self, p.id)
                 return

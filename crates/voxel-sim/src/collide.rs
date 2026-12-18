@@ -11,8 +11,29 @@ use glam::{DVec3, IVec3};
 pub trait VoxelWorld {
     /// Edge of one voxel, metres.
     fn voxel_size(&self) -> f64;
-    /// True for solid voxels (anything but air).
+    /// True for solid voxels (anything but air and liquids).
     fn solid(&mut self, v: IVec3) -> bool;
+    /// True for liquid voxels (water): never solid, characters swim in
+    /// them and bodies float or sink.
+    fn liquid(&mut self, _v: IVec3) -> bool {
+        false
+    }
+
+    /// True if any voxel of the box `lo..hi` (`hi` not included) is solid.
+    /// The same answer as asking [`Self::solid`] for each voxel; worlds
+    /// that can test many voxels at once (a brick of solid bits) do.
+    fn any_solid(&mut self, lo: IVec3, hi: IVec3) -> bool {
+        for y in lo.y..hi.y {
+            for z in lo.z..hi.z {
+                for x in lo.x..hi.x {
+                    if self.solid(IVec3::new(x, y, z)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Gap kept between a box and the surface it rests against, metres. Keeps
@@ -69,39 +90,16 @@ impl Aabb {
 /// True if any voxel inside the box is solid.
 pub fn overlaps_solid(w: &mut dyn VoxelWorld, b: &Aabb) -> bool {
     let (lo, hi) = b.voxels(w.voxel_size());
-    for y in lo.y..hi.y {
-        for z in lo.z..hi.z {
-            for x in lo.x..hi.x {
-                if w.solid(IVec3::new(x, y, z)) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    w.any_solid(lo, hi)
 }
 
 /// True if the one-voxel-thick layer `layer` across `axis` holds a solid
 /// voxel within the box's cross-section.
 fn layer_solid(w: &mut dyn VoxelWorld, b: &Aabb, axis: usize, layer: i32) -> bool {
-    let (lo, hi) = b.voxels(w.voxel_size());
-    let (a1, a2) = match axis {
-        0 => (1, 2),
-        1 => (0, 2),
-        _ => (0, 1),
-    };
-    for i in lo[a1]..hi[a1] {
-        for j in lo[a2]..hi[a2] {
-            let mut v = IVec3::ZERO;
-            v[axis] = layer;
-            v[a1] = i;
-            v[a2] = j;
-            if w.solid(v) {
-                return true;
-            }
-        }
-    }
-    false
+    let (mut lo, mut hi) = b.voxels(w.voxel_size());
+    lo[axis] = layer;
+    hi[axis] = layer + 1;
+    w.any_solid(lo, hi)
 }
 
 /// Move the box by `d` along one axis, stopping at the first solid layer.
@@ -162,6 +160,9 @@ pub struct TestWorld {
     pub solid: std::collections::HashSet<IVec3>,
     /// Everything below this voxel row is solid ground.
     pub ground_below: Option<i32>,
+    /// A box of water (voxels from the first corner up to, not
+    /// including, the second) wherever it is not solid.
+    pub water: Option<(IVec3, IVec3)>,
 }
 
 impl VoxelWorld for TestWorld {
@@ -171,6 +172,10 @@ impl VoxelWorld for TestWorld {
 
     fn solid(&mut self, v: IVec3) -> bool {
         self.ground_below.is_some_and(|g| v.y < g) || self.solid.contains(&v)
+    }
+
+    fn liquid(&mut self, v: IVec3) -> bool {
+        !self.solid(v) && self.water.is_some_and(|(lo, hi)| v.cmpge(lo).all() && v.cmplt(hi).all())
     }
 }
 

@@ -22,8 +22,59 @@ use voxel_sim::{DT, Entity, EntityId, SimEvent, TICK_HZ};
 use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
+mod combat;
+
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
+/// The time budget is checked once in this many interrupts (Luau
+/// interrupts a script at every loop turn and function call).
+const CHECK_EVERY: u32 = 256;
+
+/// mlua's interrupt entry point, as `set_interrupt` installs it.
+static MLUA_INTERRUPT: std::sync::OnceLock<mlua::ffi::lua_InterruptFunction> = std::sync::OnceLock::new();
+/// Interrupts seen, all script states together (only ever used to pick
+/// one in `CHECK_EVERY`, so a lost count between threads does not matter).
+static INTERRUPTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What Luau calls at every loop turn and call. Going into mlua's handler
+/// (and from there to the clock) each time made a script loop several
+/// times slower than plain Luau; this passes on one call in `CHECK_EVERY`
+/// and returns at once for the rest. A runaway script is still stopped
+/// within a fraction of a millisecond of its budget.
+unsafe extern "C-unwind" fn sparse_interrupt(state: *mut mlua::ffi::lua_State, gc: std::ffi::c_int) {
+    if gc >= 0 {
+        // Garbage collector steps: mlua ignores them too.
+        return;
+    }
+    let n = INTERRUPTS.load(Ordering::Relaxed).wrapping_add(1);
+    INTERRUPTS.store(n, Ordering::Relaxed);
+    if n.is_multiple_of(CHECK_EVERY)
+        && let Some(mlua_interrupt) = MLUA_INTERRUPT.get()
+    {
+        // SAFETY: the function mlua itself registered with this Luau
+        // state, called with the arguments Luau gave. It may raise a Lua
+        // error through this frame, which holds nothing to drop.
+        unsafe { mlua_interrupt(state, gc) }
+    }
+}
+
+/// Put [`sparse_interrupt`] in front of the interrupt handler mlua
+/// installed in `lua`.
+fn thin_interrupt(lua: &Lua) -> mlua::Result<()> {
+    // SAFETY: the closure only reads and writes the state's callback
+    // table (plain C data), cannot raise a Lua error and does not unwind.
+    unsafe {
+        lua.exec_raw::<()>((), |state| {
+            let callbacks = mlua::ffi::lua_callbacks(state);
+            if let Some(installed) = (*callbacks).interrupt
+                && !std::ptr::fn_addr_eq(installed, sparse_interrupt as mlua::ffi::lua_InterruptFunction)
+            {
+                let _ = MLUA_INTERRUPT.set(installed);
+                (*callbacks).interrupt = Some(sparse_interrupt);
+            }
+        })
+    }
+}
 /// Memory all scripts together may use.
 pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 /// Voxel edits scripts may make per tick.
@@ -46,6 +97,18 @@ local core, names = ...
 local game = {}
 for _, n in ipairs(names) do
     game[n] = function(...) return core[n](...) end
+end
+-- Quests live in the kit: these load it on first use.
+for _, n in ipairs({"start", "progress", "state"}) do
+    game["quest_" .. n] = function(...) return core.require("kit/quests")[n](...) end
+end
+local quest_events = {quest_start = true, quest_step = true, quest_done = true}
+game.on = function(event, fn)
+    if quest_events[event] and type(fn) == "function" then
+        core.require("kit/quests")
+        return core.require("kit/core").on(event, fn)
+    end
+    return core.on(event, fn)
 end
 table.freeze(game)
 local m = table.clone(math)
@@ -94,6 +157,8 @@ struct Rt {
     started: bool,
     /// Scripts that ran out of time; they no longer run.
     stopped: std::collections::HashSet<String>,
+    /// How deep inside "damage" handlers `game.damage` is being called.
+    damage_depth: u32,
 }
 
 /// Runs a project's scripts as the game server's rules.
@@ -109,6 +174,10 @@ pub struct ScriptRules {
     require: Function,
     deadline: Arc<AtomicU64>,
     epoch: Instant,
+    /// Script time allowed per tick, nanoseconds ([`TICK_BUDGET_MS`]).
+    budget: u64,
+    /// The game has quest files (looked up once).
+    has_quests: std::cell::OnceCell<bool>,
     tracer: Tracer,
 }
 
@@ -246,6 +315,7 @@ impl ScriptRules {
                 Ok(VmState::Continue)
             });
         }
+        thin_interrupt(&lua)?;
         let core = lua.create_table()?;
         let names = lua.create_sequence_from(GAME_FUNCTIONS.iter().copied().chain(["require"]))?;
         let (game, math, print, require): (Table, Table, Function, Function) =
@@ -266,9 +336,23 @@ impl ScriptRules {
             require,
             deadline,
             epoch,
+            budget: TICK_BUDGET_MS * 1_000_000,
+            has_quests: Default::default(),
             tracer: Tracer::new(&lua)?,
             lua,
         })
+    }
+
+    /// For tests only: allow `budget` of script time per tick instead of
+    /// [`TICK_BUDGET_MS`]. The budget is measured on the wall clock, so
+    /// on a machine busy with other work (a test run on every core) an
+    /// innocent script can be paused past 50 ms and be stopped as if it
+    /// were an endless loop. Tests that are about what scripts do, not
+    /// how long they take, give themselves room with this. Games never
+    /// call it: they keep the 50 ms that protects the tick rate.
+    pub fn with_tick_budget(mut self, budget: std::time::Duration) -> Self {
+        self.budget = budget.as_nanos().min(u64::MAX as u128 / 2) as u64;
+        self
     }
 
     /// Script names, sorted.
@@ -357,13 +441,12 @@ impl ScriptRules {
         let msg = describe(e);
         if msg.contains(TIMEOUT) {
             self.rt.borrow_mut().stopped.insert(script.to_string());
-            self.deadline.store(
-                self.epoch.elapsed().as_nanos() as u64 + TICK_BUDGET_MS * 1_000_000,
-                Ordering::Relaxed,
-            );
+            self.deadline
+                .store(self.epoch.elapsed().as_nanos() as u64 + self.budget, Ordering::Relaxed);
             let mut m = format!(
-                "{} ran longer than {TICK_BUDGET_MS} ms in one tick (an endless loop?); it is stopped until the scripts reload",
-                chunk_name(script)
+                "{} ran longer than {} ms in one tick (an endless loop?); it is stopped until the scripts reload",
+                chunk_name(script),
+                self.budget / 1_000_000
             );
             if let Some(w) = what {
                 m += &format!("\n  while handling {w}");
@@ -585,6 +668,17 @@ impl ScriptRules {
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
+                SimEvent::Action { entity, which, aim } => self.on_action(ac, *entity, *which, *aim),
+                SimEvent::ProjectileHit {
+                    projectile,
+                    owner,
+                    target,
+                    pos,
+                    normal,
+                    damage,
+                    explode,
+                    ..
+                } => self.on_projectile_hit(ac, *projectile, *owner, *target, *pos, *normal, *damage, *explode),
                 SimEvent::UiClick { entity, screen, element } => {
                     for (s, f) in self.handlers("ui_click") {
                         self.call(
@@ -623,11 +717,15 @@ impl ScriptRules {
                         );
                     }
                 }
-                SimEvent::Arrived { entity } | SimEvent::Stuck { entity } => {
-                    let event = if matches!(ev, SimEvent::Arrived { .. }) {
-                        "arrive"
-                    } else {
-                        "stuck"
+                SimEvent::Arrived { entity }
+                | SimEvent::Stuck { entity }
+                | SimEvent::EnterWater { entity }
+                | SimEvent::LeaveWater { entity } => {
+                    let event = match ev {
+                        SimEvent::Arrived { .. } => "arrive",
+                        SimEvent::Stuck { .. } => "stuck",
+                        SimEvent::EnterWater { .. } => "enter_water",
+                        _ => "leave_water",
                     };
                     if let Some((s, f, me)) = self.method(entity.0, event) {
                         self.call(ac, &s, &f, me, &format!("{event}(self) of entity {}", entity.0));
@@ -667,10 +765,33 @@ impl ScriptRules {
         let mut events = events.to_vec();
         if !std::mem::replace(&mut self.rt.borrow_mut().started, true) {
             // Kit scripts load when something requires or uses them.
+            // A script with a `-- world:` line starts only in the worlds
+            // it names; elsewhere it runs if an entity uses it.
+            let world = ac.borrow().session.world_name().ok();
+            let mut skipped = Vec::new();
             for name in self.names.iter().filter(|n| !n.starts_with(crate::kit::PREFIX)) {
+                if let (Some(w), Some(src)) = (&world, self.sources.get(name))
+                    && !crate::starts_in(src, w)
+                {
+                    skipped.push(name.as_str());
+                    continue;
+                }
                 if let Err(e) = self.load_module(name) {
                     self.failed(ac, name, &e);
                 }
+            }
+            // Say what was left out (not the ones entities here use).
+            skipped.retain(|n| !ac.borrow().sim.entities.values().any(|e| e.script.as_deref() == Some(*n)));
+            if let (Some(w), false) = (&world, skipped.is_empty()) {
+                ac.borrow_mut().log.push(LogLine::Info(format!(
+                    "not started in world '{w}' (their `-- world:` line names other worlds, and no entity here uses them): {}",
+                    skipped.join(", ")
+                )));
+            }
+            // A game with quest files gets the quest behaviour by itself.
+            let has_quests = ac.borrow().session.quest_list().is_ok_and(|l| !l.is_empty());
+            if has_quests && let Err(e) = self.load_module("kit/quests") {
+                self.failed(ac, "kit/quests", &e);
             }
             // Players already in the game join again for fresh scripts.
             let already: Vec<SimEvent> = {
@@ -739,7 +860,13 @@ impl ScriptRules {
 impl voxel_net::core::GameRules for ScriptRules {
     fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
         // No project scripts: still run, for entities that use kit behaviours.
-        if self.names.is_empty() && !self.rt.borrow().started && !core.sim.entities.values().any(|e| e.script.is_some()) {
+        if self.names.is_empty()
+            && !self.rt.borrow().started
+            && !core.sim.entities.values().any(|e| e.script.is_some())
+            && !*self
+                .has_quests
+                .get_or_init(|| core.session.quest_list().is_ok_and(|l| !l.is_empty()))
+        {
             return;
         }
         {
@@ -750,7 +877,7 @@ impl voxel_net::core::GameRules for ScriptRules {
         }
         let ac = RefCell::new(core);
         let start = self.epoch.elapsed().as_nanos() as u64;
-        self.deadline.store(start + TICK_BUDGET_MS * 1_000_000, Ordering::Relaxed);
+        self.deadline.store(start + self.budget, Ordering::Relaxed);
         let this = &*self;
         let r = this.lua.scope(|scope| {
             bind(scope, this, &ac)?;
@@ -927,6 +1054,35 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             ac.borrow_mut()
                 .talk(EntityId(player), &name, start.as_deref())
                 .map_err(|e| rt_err(format!("game.talk: {e}")))
+        })?,
+    )?;
+    set(
+        "quest_info",
+        scope.create_function(move |lua, name: String| {
+            let Some(q) = ac.borrow().quest(&name) else {
+                return Ok(Value::Nil);
+            };
+            let mut v = serde_json::to_value(&q).map_err(|e| rt_err(e.to_string()))?;
+            // What scripts need of each step without knowing the defaults.
+            if let Some(steps) = v.get_mut("steps").and_then(|s| s.as_array_mut()) {
+                for (s, step) in steps.iter_mut().zip(&q.steps) {
+                    s["line"] = step.line().into();
+                    s["need"] = step.need().into();
+                }
+            }
+            lua.to_value(&v)
+        })?,
+    )?;
+    set(
+        "quest_list",
+        scope.create_function(move |lua, ()| {
+            let names: Vec<String> = ac
+                .borrow()
+                .session
+                .quest_list()
+                .map(|l| l.into_iter().map(|q| q.name).collect())
+                .unwrap_or_default();
+            lua.create_sequence_from(names)
         })?,
     )?;
     set(
@@ -1140,6 +1296,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             if kind == voxel_sim::entity::kinds::PLAYER {
                 return Err(rt_err("game.spawn: players appear by joining, not by spawning"));
             }
+            if kind == voxel_sim::entity::kinds::PROJECTILE {
+                return Err(rt_err(
+                    "game.spawn: projectiles are launched with game.shoot{from = ..., dir = ...}",
+                ));
+            }
             let pos = vec3(&def.get::<Value>("pos")?, "game.spawn: pos")?;
             let size = match def.get::<Value>("size")? {
                 Value::Nil => None,
@@ -1200,6 +1361,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 anim: None,
                 body: None,
                 walk: None,
+                projectile: None,
             });
             Ok(id.0)
         })?,
@@ -1252,6 +1414,50 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     Ok(b.mass())
                 }
                 None => Err(rt_err(format!("game.impulse: entity {id} has no physics body"))),
+            }
+        })?,
+    )?;
+    set(
+        "in_water",
+        scope.create_function(move |_, id: u32| {
+            let mut guard = ac.borrow_mut();
+            let a = &mut **guard;
+            let Some(e) = a.sim.entities.get(&EntityId(id)) else {
+                return Ok(false);
+            };
+            // Characters and bodies: what the simulation found last tick.
+            // Anything else: is there liquid where it is?
+            if e.character.is_some() || e.body.is_some() {
+                return Ok(a.sim.in_water(EntityId(id)));
+            }
+            let vs = voxel_sim::VoxelWorld::voxel_size(&*a.world);
+            let p = e.pos() + glam::DVec3::new(0.0, vs * 0.5, 0.0);
+            Ok(voxel_sim::VoxelWorld::liquid(&mut *a.world, (p / vs).floor().as_ivec3()))
+        })?,
+    )?;
+    set(
+        "set_density",
+        scope.create_function(move |_, (id, density): (u32, f64)| {
+            if !(density.is_finite() && (0.05..=20.0).contains(&density)) {
+                return Err(rt_err(
+                    "game.set_density: density must be 0.05 to 20 (water is 1: below 1 floats, above 1 sinks; wood 0.6, stone 2.4)",
+                ));
+            }
+            let mut a = ac.borrow_mut();
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.set_density: there is no entity {id}")))?;
+            match e.body.as_mut() {
+                Some(b) => {
+                    b.density = density * voxel_sim::body::WATER_DENSITY;
+                    b.wake();
+                    Ok(())
+                }
+                None => Err(rt_err(format!(
+                    "game.set_density: entity {id} has no physics body (only debris floats or sinks; characters always float)"
+                ))),
             }
         })?,
     )?;
@@ -1618,6 +1824,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             Ok(seen)
         })?,
     )?;
+    combat::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,

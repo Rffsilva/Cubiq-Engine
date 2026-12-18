@@ -2,7 +2,9 @@
 --
 -- Use: script = "kit/enemy" on an entity with rig = "player" (or your own
 --   rig), or let a kit/spawner make them. Players lose health (kit/health).
---   Players beat an enemy by jumping on its head.
+--   Players beat an enemy with a weapon (kit/weapon; any game.damage
+--   hurts it) or by jumping on its head. An enemy that is hit goes after
+--   whoever hit it. For enemies that patrol, shoot or flee use kit/npc.
 --
 -- Props:
 --   damage (number, default 10): health a touch takes from a player.
@@ -12,7 +14,8 @@
 --   needs_sight (true/false, default true): only chase players it can
 --     really see (not through walls).
 --   run (true/false, default false): it runs instead of walking.
---   max_hp (number, default 30): its health.
+--   max_hp (number, default 30): its health (a weapon's damage takes from it).
+--   hurt_effect (text, default "sparks"): effect shown on it when it is hit.
 --   stomp (true/false, default true): a player landing on it hurts it.
 --   stomp_damage (number, default 1000): health a stomp takes from it.
 --   points (number, default 1): score for the player who beats it (kit/score).
@@ -67,6 +70,24 @@ kit.on("death", function(id, by)
     kit.emit("enemy_down", id, killer)
 end)
 
+-- Hit by a player: show it, and go after them even without seeing them.
+kit.on("damage", function(id, _, by, left)
+    local self = all[id]
+    if not self or left <= 0 then
+        return
+    end
+    local e = game.entity(id)
+    if e then
+        kit.effect(self.hurt_effect, { x = e.pos.x, y = e.pos.y + 1, z = e.pos.z })
+    end
+    if by and by ~= self.target and kit.is_player(by) and not game.prop(by, "dead") then
+        local ok, found = pcall(game.follow, id, by, 0.8, { run = self.run })
+        if ok and found then
+            self.target = by
+        end
+    end
+end)
+
 local function drop_target(self)
     if self.target then
         self.target = nil
@@ -116,6 +137,7 @@ function enemy.init(self)
     self.stomp = kit.prop(id, "stomp", true)
     self.stomp_damage = kit.prop(id, "stomp_damage", 1000)
     self.points = kit.prop(id, "points", 1)
+    self.hurt_effect = kit.prop(id, "hurt_effect", "sparks")
     if type(game.prop(id, "max_hp")) ~= "number" then
         game.set_prop(id, "max_hp", 30)
     end

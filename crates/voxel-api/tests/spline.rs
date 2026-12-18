@@ -182,20 +182,21 @@ fn trenches_and_rivers() {
     assert!(side < -0.2 && side > -0.9, "the side slopes: {side}");
     assert!((ground(&s, 5.0, 4.0)).abs() < 1e-9);
 
-    // Without a water material a river is a dry bed, and the plan says so.
+    // A river given a solid material says that nobody will swim in it.
     let river = SplineRun {
         points: vec![[0.0, 0.0, 20.0], [10.0, 0.0, 22.0], [20.0, 0.0, 20.0]],
         kind: voxel_api::spline::SplineKind::River,
         ..Default::default()
     };
-    let plan = s.spline_plan("spline", &river).unwrap();
-    assert!(plan.notes.iter().any(|n| n.contains("water")));
-    s.edit("me", &[EditOp::Spline(river.clone())], None).unwrap();
-    assert_eq!(mat(&s, [10.0, -1.0, 22.0]), "air");
-    s.undo("me").unwrap();
+    let icy = SplineRun {
+        material: Some("snow".into()),
+        ..river.clone()
+    };
+    let plan = s.spline_plan("spline", &icy).unwrap();
+    assert!(plan.notes.iter().any(|n| n.contains("not a liquid")), "{:?}", plan.notes);
 
-    // With one, the bed holds water a little below the banks.
-    s.material_define("water", "#2a6fb0", 0.1, 0.0, "river water").unwrap();
+    // Left alone it is filled with the built-in water, a little below
+    // the banks.
     let plan = s.spline_plan("spline", &river).unwrap();
     assert!(plan.notes.is_empty());
     s.edit("me", &[EditOp::Spline(river)], None).unwrap();

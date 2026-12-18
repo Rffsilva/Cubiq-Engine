@@ -86,6 +86,22 @@ pub fn hash(m: &VoxelModel) -> String {
     blake3::hash(&encode(m)).to_hex()[..32].to_string()
 }
 
+/// A model with its file bytes and content hash: everything
+/// [`ModelStore::put_prepared`] needs, made without touching the store.
+pub struct Prepared {
+    model: VoxelModel,
+    hash: String,
+    bytes: Vec<u8>,
+}
+
+impl Prepared {
+    pub fn new(model: VoxelModel) -> Self {
+        let bytes = encode(&model);
+        let hash = blake3::hash(&bytes).to_hex()[..32].to_string();
+        Self { model, hash, bytes }
+    }
+}
+
 fn valid_hash(h: &str) -> bool {
     h.len() == 32 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
@@ -139,11 +155,17 @@ impl ModelStore {
 
     /// Store a model (once per content) and return its hash.
     pub fn put(&self, m: VoxelModel) -> ApiResult<(String, Arc<VoxelModel>)> {
-        let h = hash(&m);
+        self.put_prepared(Prepared::new(m))
+    }
+
+    /// Store a model whose file bytes and hash were worked out already
+    /// (bakes do that part on several threads).
+    pub fn put_prepared(&self, p: Prepared) -> ApiResult<(String, Arc<VoxelModel>)> {
+        let Prepared { model: m, hash: h, bytes } = p;
         let p = self.blob(&h)?;
         if !p.exists() {
             fsutil::create_dir_all(p.parent().unwrap())?;
-            fsutil::atomic_write(&p, &encode(&m))?;
+            fsutil::atomic_write(&p, &bytes)?;
         }
         let m = Arc::new(m);
         self.cache.lock().unwrap().insert(h.clone(), m.clone());

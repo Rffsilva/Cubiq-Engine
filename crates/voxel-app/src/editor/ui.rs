@@ -66,6 +66,20 @@ fn material_color(mats: &[MaterialInfo], id: u16) -> Color32 {
 }
 
 pub fn draw(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
+    if st.player_only {
+        // `voxel play`: the game fills the window; no menus, panels or
+        // editor shortcuts.
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if let Some(p) = &mut st.play {
+                // Network and server numbers are for the editor's play mode.
+                p.stats.clear();
+                viewport(ui, eng, st, sampler, size, dt);
+            } else {
+                ui.centered_and_justified(|ui| ui.heading("Starting the game..."));
+            }
+        });
+        return;
+    }
     shortcuts(ui.ctx(), eng, st);
     menu_bar(ui, eng, st);
     if st.show_left {
@@ -253,23 +267,30 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
     let top = rect.left_top() + egui::vec2(10.0, 8.0);
     let title = if p.ready {
         format!(
-            "{}   WASD walk, Shift run, Space jump, right drag look, click dig, Shift+click build, Esc stop",
+            "{}   WASD walk, Shift run, Space jump, right drag look, click or F attack/use (and dig), right click second action, E interact, I items and quests, Shift+click build, Esc stop",
             p.title
         )
     } else {
         format!("{}   joining...", p.title)
     };
-    shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
-    for (i, line) in p.stats.lines().enumerate() {
-        shadowed(
-            top + egui::vec2(0.0, 18.0 + 15.0 * i as f32),
-            egui::Align2::LEFT_TOP,
-            line,
-            11.0,
-            Color32::from_rgb(150, 220, 255),
-        );
+    // A game with its own screen (HUD) keeps the top of the view: the
+    // help line and network numbers would sit on top of its texts.
+    let own_screen = p.screen.is_some();
+    if !own_screen || !p.ready {
+        shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
+        for (i, line) in p.stats.lines().enumerate() {
+            shadowed(
+                top + egui::vec2(0.0, 18.0 + 15.0 * i as f32),
+                egui::Align2::LEFT_TOP,
+                line,
+                11.0,
+                Color32::from_rgb(150, 220, 255),
+            );
+        }
     }
-    if !p.items.is_empty() {
+    // The items line; games with their own screen show items on the
+    // inventory screen (I) instead.
+    if !p.items.is_empty() && !own_screen {
         let items: Vec<String> = p.items.iter().take(12).map(|(k, n)| format!("{k} {n}")).collect();
         shadowed(
             rect.right_top() + egui::vec2(-10.0, 8.0),
@@ -289,9 +310,11 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi) {
         );
     }
     let n = p.messages.len();
+    // Above a bottom-left health bar of the game's screen.
+    let messages_up = if own_screen { 10.0 + rect.height() * 0.1 } else { 10.0 };
     for (i, m) in p.messages.iter().enumerate() {
         shadowed(
-            rect.left_bottom() + egui::vec2(10.0, -10.0 - 16.0 * (n - 1 - i) as f32),
+            rect.left_bottom() + egui::vec2(10.0, -messages_up - 16.0 * (n - 1 - i) as f32),
             egui::Align2::LEFT_BOTTOM,
             m,
             13.0,
@@ -442,11 +465,17 @@ fn tools_panel(ui: &mut egui::Ui, st: &mut EditorState) {
                     ui.selectable_value(&mut t.brush_mode, m, m.label());
                 }
             });
-            ui.add(
-                egui::Slider::new(&mut t.brush_radius, 0.1..=16.0)
-                    .logarithmic(true)
-                    .text("radius m  [ ]"),
-            );
+            if t.brush_mode == BrushMode::Water {
+                ui.add(egui::Slider::new(&mut t.water_depth, 0.25..=8.0).text("depth m"))
+                    .on_hover_text("How far above the point you click the water rises");
+                ui.weak("Click the lowest point of a hollow (or a water surface, to raise it): water floods it up to that depth and stops at the banks. If it would run out over a low bank, within 16 m of the click, nothing is filled and the message says where: raise the bank or use less depth. Water is opaque and does not flow; characters swim in it.");
+            } else {
+                ui.add(
+                    egui::Slider::new(&mut t.brush_radius, 0.1..=16.0)
+                        .logarithmic(true)
+                        .text("radius m  [ ]"),
+                );
+            }
             if t.brush_mode == BrushMode::Texture {
                 texture_options(ui, &st.materials, &mut t.texture);
             }
@@ -610,7 +639,9 @@ fn inspector(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
 }
 
 fn bottom_panel(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState) {
-    ui.horizontal(|ui| {
+    // Wrapped: a row wider than the panel would cut off the last tabs
+    // (Log) and make everything below lay itself out too wide.
+    ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Profiler, "Profiler");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::History, "History");
         ui.selectable_value(&mut st.bottom_tab, BottomTab::Scripts, "Scripts");
@@ -752,7 +783,12 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             MoveInput {
                 forward: ax(i.key_down(Key::W), i.key_down(Key::S)) * (!m.command) as i32 as f32,
                 right: ax(i.key_down(Key::D), i.key_down(Key::A)) * (!m.command) as i32 as f32,
-                up: ax(i.key_down(Key::E) || i.key_down(Key::Space), i.key_down(Key::Q) || m.ctrl),
+                // Ctrl goes down, except where Ctrl is the shortcut key
+                // (Ctrl+Z, Ctrl+Enter on Linux and Windows): there only Q.
+                up: ax(
+                    i.key_down(Key::E) || i.key_down(Key::Space),
+                    i.key_down(Key::Q) || (m.ctrl && !m.command),
+                ),
                 boost: m.shift,
             }
         });
@@ -792,6 +828,14 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if let Some((l, v)) = &p.screen {
             super::screens::draw(ui, rect, l, v, None, hover);
         }
+        // I opens and closes the inventory and quest log, drawn over the
+        // game's own screen.
+        if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| i.key_pressed(Key::I)) {
+            p.inventory_open = !p.inventory_open;
+        }
+        if let Some((l, v)) = &p.inventory {
+            super::screens::draw(ui, rect, l, v, None, hover);
+        }
         // A conversation takes the clicks (and keys 1 to 9) while it is open.
         let talking = p.dialogue.is_some();
         if let Some(d) = &p.dialogue {
@@ -800,19 +844,41 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 p.dialogue_choose = Some(i);
             }
         }
-        if talking {
+        // Action buttons aim through the mouse pointer (the crosshair when
+        // the pointer is not over the view).
+        let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
+        let shift = ui.ctx().input(|i| i.modifiers.shift);
+        let (key_attack, key_interact) = if talking || ui.ctx().egui_wants_keyboard_input() {
+            (false, false)
+        } else {
+            ui.ctx().input(|i| (i.key_pressed(Key::F), i.key_pressed(Key::E)))
+        };
+        if key_attack {
+            p.press.push((voxel_sim::ActionKind::Primary, aim));
+        }
+        if key_interact {
+            p.press.push((voxel_sim::ActionKind::Interact, aim));
+        }
+        if talking || p.inventory.is_some() {
         } else if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(id) = button
         {
             p.ui_click = Some(id);
-        } else if resp.clicked_by(egui::PointerButton::Primary)
-            && let Some(hit) = st.tools.hover.clone()
-        {
-            if ui.ctx().input(|i| i.modifiers.shift) {
-                p.build = Some(hit);
-            } else {
-                p.dig = Some(hit);
+        } else if resp.clicked_by(egui::PointerButton::Primary) {
+            // A click attacks (or uses), and digs too in games that let
+            // players dig; Shift+click builds instead.
+            if !shift {
+                p.press.push((voxel_sim::ActionKind::Primary, aim));
             }
+            if let Some(hit) = st.tools.hover.clone() {
+                if shift {
+                    p.build = Some(hit);
+                } else {
+                    p.dig = Some(hit);
+                }
+            }
+        } else if resp.clicked_by(egui::PointerButton::Secondary) {
+            p.press.push((voxel_sim::ActionKind::Secondary, aim));
         }
         play_hud(ui, rect, p);
         return;
@@ -911,9 +977,15 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     if let Some(hit) = &st.tools.hover {
         match st.tools.tool {
             Tool::Brush => {
-                let r = st.tools.brush_radius;
-                let c = brush_center(st.tools.brush_mode, hit, r);
+                let water = st.tools.brush_mode == BrushMode::Water;
+                // Water: a ring at the level the water would reach.
+                let r = if water { 1.0 } else { st.tools.brush_radius };
+                let mut c = brush_center(st.tools.brush_mode, hit, r);
+                if water {
+                    c.y += st.tools.water_depth;
+                }
                 let col = match st.tools.brush_mode {
+                    BrushMode::Water => Color32::from_rgb(70, 150, 230),
                     BrushMode::Carve => Color32::from_rgb(255, 110, 90),
                     BrushMode::Fill => Color32::from_rgb(110, 220, 120),
                     BrushMode::Paint | BrushMode::Texture => material_color(&st.materials, st.tools.material),

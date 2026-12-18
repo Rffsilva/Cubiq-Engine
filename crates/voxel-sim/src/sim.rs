@@ -37,6 +37,50 @@ impl VoxelWorld for WithBodies<'_, '_> {
         let c = (v.as_dvec3() + DVec3::splat(0.5)) * self.w.voxel_size();
         self.boxes.iter().any(|b| b.contains(c)) || self.bodies.iter().any(|b| b.1.contains(c))
     }
+
+    fn liquid(&mut self, v: glam::IVec3) -> bool {
+        self.w.liquid(v)
+    }
+
+    fn any_solid(&mut self, lo: glam::IVec3, hi: glam::IVec3) -> bool {
+        if self.w.any_solid(lo, hi) {
+            return true;
+        }
+        if (self.bodies.is_empty() && self.boxes.is_empty()) || lo.cmpge(hi).any() {
+            return false;
+        }
+        // Only platforms and bodies that reach the box of voxel centres
+        // (with a little room for rounding) can hold one of them; with a
+        // hundred bodies in a level that is nearly always none.
+        let vs = self.w.voxel_size();
+        let pad = 1e-6;
+        let a = (lo.as_dvec3() + DVec3::splat(0.5)) * vs - DVec3::splat(pad);
+        let b = (hi.as_dvec3() - DVec3::splat(0.5)) * vs + DVec3::splat(pad);
+        let boxes: Vec<&Aabb> = self.boxes.iter().filter(|x| x.min.cmple(b).all() && x.max.cmpge(a).all()).collect();
+        let bodies: Vec<&Body> = self
+            .bodies
+            .iter()
+            .map(|x| &*x.1)
+            .filter(|x| {
+                let reach = x.radius + x.voxel_size + pad;
+                (x.pos.clamp(a, b) - x.pos).length_squared() <= reach * reach
+            })
+            .collect();
+        if boxes.is_empty() && bodies.is_empty() {
+            return false;
+        }
+        for y in lo.y..hi.y {
+            for z in lo.z..hi.z {
+                for x in lo.x..hi.x {
+                    let c = (glam::IVec3::new(x, y, z).as_dvec3() + DVec3::splat(0.5)) * vs;
+                    if boxes.iter().any(|b| b.contains(c)) || bodies.iter().any(|b| b.contains(c)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 use crate::controller::{self, CharacterParams, CharacterState, Input};
 use crate::entity::{Entity, EntityId, LevelEntity, PLAYER_RIG, RUNTIME_IDS, kinds};
@@ -128,7 +172,44 @@ pub enum SimEvent {
         entity: EntityId,
         dialogue: String,
     },
+    /// A player pressed an action button (attack, use, interact).
+    Action {
+        entity: EntityId,
+        which: crate::hit::ActionKind,
+        /// Where they aim: a direction of length 1.
+        aim: [f64; 3],
+    },
+    /// A projectile hit the voxels or an entity (or, for explosive ones,
+    /// ran out of time) and is gone.
+    ProjectileHit {
+        projectile: EntityId,
+        /// Who shot it.
+        owner: Option<EntityId>,
+        /// The entity it hit; None: the voxels.
+        target: Option<EntityId>,
+        pos: [f64; 3],
+        /// Pointing away from the surface it hit.
+        normal: [f64; 3],
+        damage: f64,
+        /// Radius of the hole it leaves, metres (0: none).
+        explode: f64,
+        effect: String,
+        sound: String,
+    },
+    /// A character or physics body went into liquid (at least a quarter
+    /// of it is under).
+    EnterWater {
+        entity: EntityId,
+    },
+    /// It came out again.
+    LeaveWater {
+        entity: EntityId,
+    },
 }
+
+/// At least this share of a character or body in liquid counts as "in
+/// water" for events and scripts (about knee deep for a person).
+pub const IN_WATER: f64 = 0.25;
 
 /// Speed change (m/s) that counts as a body hitting something.
 pub const IMPACT_SPEED: f64 = 3.0;
@@ -145,7 +226,9 @@ pub struct Sim {
     spawn_turn: usize,
     default_spawn: DVec3,
     /// Where each platform's box was last tick, to carry what stands on it.
-    platform_prev: BTreeMap<EntityId, Aabb>,
+    pub(crate) platform_prev: BTreeMap<EntityId, Aabb>,
+    /// Characters and bodies that were in liquid after the last tick.
+    wet: BTreeSet<EntityId>,
 }
 
 impl Sim {
@@ -168,7 +251,38 @@ impl Sim {
             spawn_turn: 0,
             default_spawn,
             platform_prev: BTreeMap::new(),
+            wet: BTreeSet::new(),
         }
+    }
+
+    /// True if the character or physics body was in liquid (at least
+    /// [`IN_WATER`] of it) after the last tick.
+    pub fn in_water(&self, id: EntityId) -> bool {
+        self.wet.contains(&id)
+    }
+
+    /// Tell who went into or out of liquid this tick.
+    fn water_events(&mut self, w: &mut dyn VoxelWorld, events: &mut Vec<SimEvent>) {
+        let mut now = BTreeSet::new();
+        for e in self.entities.values() {
+            let wet = match (&e.character, &e.body) {
+                (Some(c), _) => controller::submerged(w, &self.params, c.pos()),
+                (None, Some(b)) => b.wet,
+                _ => continue,
+            };
+            if wet >= IN_WATER {
+                now.insert(e.id);
+            }
+        }
+        for id in now.difference(&self.wet) {
+            events.push(SimEvent::EnterWater { entity: *id });
+        }
+        for id in self.wet.difference(&now) {
+            if self.entities.contains_key(id) {
+                events.push(SimEvent::LeaveWater { entity: *id });
+            }
+        }
+        self.wet = now;
     }
 
     /// Add an entity made while the game runs; returns its new id.
@@ -192,7 +306,7 @@ impl Sim {
         self.entities
             .values()
             .filter(|e| e.kind == kinds::SPAWN)
-            .map(|e| (e.pos(), e.yaw))
+            .map(|e| (e.pos(), spawn_facing(e)))
             .collect()
     }
 
@@ -241,6 +355,7 @@ impl Sim {
             anim: None,
             body: None,
             walk: None,
+            projectile: None,
         });
         self.players.insert(
             pid,
@@ -325,31 +440,16 @@ impl Sim {
             .iter()
             .filter_map(|(id, b)| {
                 let old = self.platform_prev.get(id)?;
-                let d = b.min - old.min;
-                (d.length_squared() > 1e-12 && d.length() < 4.0).then_some((*old, *b, d))
+                Some((*old, *b, crate::platform::carries(old, b)?))
             })
             .collect();
         if !moved.is_empty() {
-            let (hw, h) = (self.params.half_width, self.params.height);
             for e in self.entities.values_mut() {
                 let Some(c) = e.character.as_mut() else {
                     continue;
                 };
-                let body = Aabb::standing(c.pos(), hw, h);
-                for (old, new, d) in &moved {
-                    let over = body.min.x < old.max.x && body.max.x > old.min.x && body.min.z < old.max.z && body.max.z > old.min.z;
-                    let riding = over && (body.min.y - old.max.y).abs() < 0.15;
-                    if riding || new.overlaps(&body) {
-                        let mut p = c.pos() + *d;
-                        if riding {
-                            // Collision is per voxel: stand on the top voxel
-                            // the box fills, not a little inside it.
-                            p.y = ((new.max.y / vs - 0.5).floor() + 1.0) * vs + 1e-4;
-                        }
-                        c.pos = p.to_array();
-                        e.pos = c.pos;
-                        break;
-                    }
+                if crate::platform::carry(c, &self.params, vs, &moved) {
+                    e.pos = c.pos;
                 }
             }
         }
@@ -457,6 +557,8 @@ impl Sim {
                 e.body = Some(b);
             }
         }
+        self.step_projectiles(w, &mut events);
+        self.water_events(w, &mut events);
         events
     }
 
@@ -622,10 +724,50 @@ impl Sim {
     }
 }
 
+/// The way a spawn point faces, degrees: toward its `look_at` prop (a
+/// position, [x, y, z]) if it has one, else its `yaw`.
+fn spawn_facing(e: &Entity) -> f64 {
+    let at = e
+        .props
+        .get("look_at")
+        .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok());
+    match at.map(|a| DVec3::from_array(a) - e.pos()) {
+        Some(d) if d.x.hypot(d.z) > 1e-6 => d.z.atan2(d.x).to_degrees(),
+        _ => e.yaw,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::collide::TestWorld;
+
+    #[test]
+    fn a_player_faces_the_way_their_spawn_point_does() {
+        let spawn = |id, yaw, props: serde_json::Value| LevelEntity {
+            id,
+            kind: kinds::SPAWN.into(),
+            name: String::new(),
+            pos: [0.0, 0.0, id as f64 * 2.0],
+            yaw,
+            model: None,
+            size: None,
+            script: None,
+            rig: None,
+            props: serde_json::from_value(props).unwrap(),
+        };
+        let level = [
+            spawn(1, 135.0, serde_json::json!({})),
+            // `look_at` wins over yaw: straight along -x from here.
+            spawn(2, 0.0, serde_json::json!({"look_at": [-5, 3, 4]})),
+        ];
+        let mut sim = Sim::new(&level, DVec3::ZERO);
+        let mut w = flat();
+        let (_, a, _) = sim.join("a", &mut w);
+        let (_, b, _) = sim.join("b", &mut w);
+        assert_eq!(sim.entities[&a].yaw, 135.0);
+        assert!((sim.entities[&b].yaw - 180.0).abs() < 1e-9, "{}", sim.entities[&b].yaw);
+    }
 
     fn flat() -> TestWorld {
         TestWorld {

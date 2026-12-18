@@ -5,28 +5,34 @@ build worlds, look at them and test them. It is a thin layer over
 `voxel-api`: every tool is a typed command with an undo journal, limits
 and readable errors.
 
-## Set up on your Mac
+## Set up
+
+From the repository's root (macOS or Linux):
+
+```sh
+./scripts/install.sh      # builds the engine and puts `voxel` on your PATH
+voxel mcp-config          # prints the settings to paste, with absolute paths
+```
+
+`voxel mcp-config` prints a `claude mcp add ...` command for Claude Code
+and the `mcpServers` JSON for Claude Desktop's `claude_desktop_config.json`.
+Then start a new Claude session. By hand it is:
 
 ```sh
 cargo build --release -p voxel-app
 claude mcp add -s user voxel -- "$PWD/target/release/voxel" mcp
 ```
 
-Then start a new Claude Code session. Rust 1.89 or newer is needed
-(`brew install rust`). If linking fails with "tapi error ... unknown
+Rust 1.88 or newer is needed. If linking fails with "tapi error ... unknown
 architecture arm64e.x1-macos" (the macOS 27.0 SDK), build with the 26.5
-SDK: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`.
-
-For Claude Desktop, add to `claude_desktop_config.json`:
-
-```json
-{ "mcpServers": { "voxel": { "command": "/path/to/target/release/voxel", "args": ["mcp"] } } }
-```
+SDK: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`
+(`scripts/install.sh` retries with it by itself).
 
 Projects go in `~/VoxelGames` unless you pass `--projects-root <folder>`.
 Useful flags: `--open <project>` opens a project at start, `--author <name>`
 names this server's edits in the journal (undo is per author),
 `--preset m1|m4`, `--no-render` to serve without the GPU renderer.
+`voxel mcp-config --project <folder>` writes the first two for you.
 
 ## What Claude can do with it
 
@@ -57,6 +63,8 @@ names this server's edits in the journal (undo is per author),
   `job_status` (waits up to a minute), `job_cancel`, `bench_results`,
   `bench_compare` (flags regressions). Results go to
   `<projects folder>/bench-results/`.
+- Giving the game away: `game_package` makes a folder with the engine,
+  the project and a start script that players run.
 - Testing: `world_check`, saved tests with `test_save` / `test_run`,
   `golden_check` image regression, `perf_probe` frame budgets with
   baselines.

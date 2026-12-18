@@ -37,6 +37,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "engine_info",
             "project_",
             "generator_list",
+            "game_package",
         ],
     ),
     (
@@ -45,6 +46,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "Understand a world without pictures: digest, text map, recent changes, queries.",
         &[
             "world_describe",
+            "world_summary",
             "world_text_map",
             "world_changes",
             "world_info",
@@ -73,6 +75,9 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "snapshot_",
             "entity_",
             "workshop_",
+            "scene_",
+            "spline_",
+            "water_",
         ],
     ),
     (
@@ -135,7 +140,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "cutscenes",
         "Cutscenes",
         "Camera moves with captions and events: define and preview.",
-        &["cutscene_", "spline_"],
+        &["cutscene_"],
     ),
     ("lighting", "Lighting", "Time of day, sun, fog and exposure.", &["lighting_"]),
     (
@@ -152,9 +157,9 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     ),
     (
         "ui",
-        "Screens and dialogue",
-        "Game UI (HUD, menus, buttons) and branching conversations with characters.",
-        &["screen_", "dialogue_"],
+        "Screens, dialogue and quests",
+        "Game UI (HUD, menus, buttons), branching conversations with characters, and quests.",
+        &["screen_", "dialogue_", "quest_"],
     ),
     (
         "jobs",
