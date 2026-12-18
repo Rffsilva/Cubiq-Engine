@@ -70,7 +70,7 @@ and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
 | `voxel-stream` | Clipmap levels, worker threads, priorities, upload budget, eviction, pool accounting |
 | `voxel-trace-cpu` | CPU reference for every GPU kernel, used by tests and the self test |
 | `voxel-render` | GPU pools, WGSL passes, temporal upscaler, dynamic resolution, GPU timers |
-| `voxel-app` | Window, camera, HUD, editing, `bench`, `selftest`, `screenshot` |
+| `voxel-app` | Window, camera, HUD, editing, `bench`, `selftest`, `screenshot`, `cpuframes` (main-thread ms per frame while streaming) |
 
 - **World format.** A chunk is 256^3 voxels (16 m at level 0): a 64-bit mask
   of 64^3 sectors, a sector is a 512-bit mask of 8^3 bricks, a brick is a

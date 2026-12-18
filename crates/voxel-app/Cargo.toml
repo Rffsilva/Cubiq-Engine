@@ -26,5 +26,5 @@ log.workspace = true
 env_logger.workspace = true
 png.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"

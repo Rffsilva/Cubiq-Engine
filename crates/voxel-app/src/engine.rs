@@ -111,10 +111,8 @@ impl Engine {
     /// Switch scene: new streamer, fresh pools, camera at the spawn point.
     pub fn set_scene(&mut self, scene: Scene) {
         self.edits.clear();
-        {
-            let mut sink = self.renderer.world.sink(&self.renderer.ctx.queue);
-            self.streamer.reset(&mut sink);
-        }
+        // The old streamer is dropped (not reset): every clip entry is
+        // cleared below in one go, so evicting chunk by chunk is wasted work.
         self.streamer = make_streamer(&self.settings, &self.renderer, scene, &self.edits, self.workers);
         self.renderer.world.clear_clip();
         self.scene = scene;
@@ -214,7 +212,11 @@ impl Engine {
         // Drained every frame we render; frames without a drawable leave the
         // list in the streamer, so nothing is lost.
         let changed = self.streamer.take_changed();
-        let changed = if reset { None } else { changed.and_then(|c| changed_boxes(&c, cam_m)) };
+        let changed = if reset {
+            None
+        } else {
+            changed.and_then(|c| changed_boxes(&c, cam_m))
+        };
         FrameInput {
             camera: self.camera.pos,
             yaw: self.camera.yaw,
@@ -292,8 +294,8 @@ fn coalesce(list: &[(u32, IVec3)]) -> Vec<CBox> {
     for axis in [1usize, 2] {
         boxes.sort_unstable_by_key(|b| {
             let (c, e) = (b.1.to_array(), b.2.to_array());
-            let others: Vec<i32> = (0..3).filter(|&a| a != axis).flat_map(|a| [c[a], e[a]]).collect();
-            (b.0, others, c[axis])
+            let (a0, a1) = if axis == 1 { (0, 2) } else { (0, 1) };
+            (b.0, [c[a0], e[a0], c[a1], e[a1]], c[axis])
         });
         let mut out: Vec<CBox> = Vec::new();
         for b in boxes {
@@ -381,7 +383,10 @@ mod tests {
         let some: Vec<_> = (0..30).map(|i| (1u32, IVec3::new(i * 2, i % 3, 0))).collect();
         let b = changed_boxes(&some, cam).unwrap();
         for &(l, c) in &some {
-            let (lo, hi) = (c.as_dvec3() * chunk_size(l as i8) - cam, (c + IVec3::ONE).as_dvec3() * chunk_size(l as i8) - cam);
+            let (lo, hi) = (
+                c.as_dvec3() * chunk_size(l as i8) - cam,
+                (c + IVec3::ONE).as_dvec3() * chunk_size(l as i8) - cam,
+            );
             assert!(b.iter().any(|x| x[0].as_dvec3().cmple(lo).all() && x[1].as_dvec3().cmpge(hi).all()));
         }
     }

@@ -8,6 +8,7 @@
 mod app;
 mod bench;
 mod camera;
+mod cpuframes;
 mod engine;
 mod estimate;
 mod headless;
@@ -109,6 +110,9 @@ enum Command {
         #[arg(long, default_value_t = -8.0)]
         pitch: f32,
     },
+    /// Main-thread CPU time per frame while walking, teleporting, editing
+    /// and switching scenes (no window, no render).
+    Cpuframes(CpuFramesArgs),
     /// Headless per-pass GPU profile with features toggled off one by one.
     /// No window; takes about a minute per scene.
     Profile {
@@ -135,6 +139,16 @@ enum Command {
         #[arg(long = "move", default_value_t = 6.0)]
         move_speed: f32,
     },
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct CpuFramesArgs {
+    /// Seconds per scenario.
+    #[arg(long, default_value_t = 12.0)]
+    pub seconds: f64,
+    /// Run one scenario only: walk6, walk20, walk60, teleport, edit, scene.
+    #[arg(long)]
+    pub only: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -194,6 +208,7 @@ fn main() {
         Command::Run => app::run(cli.common, None),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
+        Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
         Command::Screenshot {
             path,
