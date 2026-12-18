@@ -455,6 +455,11 @@ impl EditList {
         }
     }
 
+    /// World-space box (metres) of every edit, in order.
+    pub fn bounds(&self) -> Vec<(DVec3, DVec3)> {
+        self.inner.read().unwrap().bounds.clone()
+    }
+
     /// World-space box (metres) of the most recent `n` edits combined.
     pub fn bounds_of_last(&self, n: usize) -> Option<(DVec3, DVec3)> {
         let inner = self.inner.read().unwrap();

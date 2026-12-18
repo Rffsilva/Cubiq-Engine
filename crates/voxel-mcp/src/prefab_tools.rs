@@ -189,6 +189,7 @@ impl VoxelServer {
                 edits,
                 palette,
                 light: voxel_api::lighting::LightParams::classic(),
+                objects: Default::default(),
             };
             let ext = sz.as_dvec3() * VOXEL;
             let centre = DVec3::new(0.0, ext.y * 0.5, 0.0);

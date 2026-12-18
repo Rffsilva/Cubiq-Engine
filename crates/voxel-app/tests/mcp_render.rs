@@ -345,3 +345,130 @@ fn record_tools_film_motion_and_change() {
     let e = c.request("tools/call", json!({"name": "viewport_record", "arguments": {}}));
     assert_eq!(e["isError"], true, "{e}");
 }
+
+/// Pixel (x, y) of a picture a tool saved, as [r, g, b].
+fn pixel(root: &std::path::Path, r: &Value, x: u32, y: u32) -> [u32; 3] {
+    let img = picture(root, r);
+    let i = ((y * img.width + x) * 4) as usize;
+    [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]].map(u32::from)
+}
+
+fn picture(root: &std::path::Path, r: &Value) -> voxel_api::render::Image {
+    let bytes = std::fs::read(root.join(r["path"].as_str().unwrap())).unwrap();
+    voxel_mcp::image::decode_png(&bytes).unwrap()
+}
+
+/// Share of pixels inside the box (x0..x1, y0..y1) that differ by more
+/// than a little between two pictures.
+fn changed_in(a: &voxel_api::render::Image, b: &voxel_api::render::Image, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> f64 {
+    let mut n = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * a.width + x) * 4) as usize;
+            let d: i32 = (0..3).map(|k| (a.rgba[i + k] as i32 - b.rgba[i + k] as i32).abs()).sum();
+            if d > 30 {
+                n += 1;
+            }
+        }
+    }
+    n as f64 / ((x1 - x0) * (y1 - y0)) as f64
+}
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn figures_and_digging_in_pictures() {
+    let t0 = std::time::Instant::now();
+    // VOXEL_KEEP_PICTURES=1 keeps the project, to look at the pictures.
+    let keep = std::env::var_os("VOXEL_KEEP_PICTURES").is_some();
+    let d = tempfile::Builder::new().disable_cleanup(keep).tempdir().unwrap();
+    if keep {
+        eprintln!("pictures kept in {}", d.path().display());
+    }
+    let mut c = Client::start(d.path());
+    let (info, _) = c.ok("render_info", json!({}));
+    assert!(info["headless"]["kind"] == "headless GPU", "no GPU: {info}");
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    let root = d.path().join("g");
+
+    // A magenta crate as a prefab, made far away and removed again.
+    c.ok("material_define", json!({"name": "signal", "color": "#ff00ff", "roughness": 1.0}));
+    let far = json!({"kind": "box", "min": [40, 0, 40], "max": [41.5, 1.5, 41.5]});
+    c.ok("edit", json!({"ops": [{"op": "fill", "shape": far, "material": "signal"}]}));
+    c.ok(
+        "prefab_from_region",
+        json!({"name": "crate", "min": [40, 0, 40], "max": [41.5, 1.5, 41.5]}),
+    );
+    c.ok("edit", json!({"ops": [{"op": "carve", "shape": far}]}));
+
+    // (a) A prop shows as its model in render_view.
+    let view = json!({"camera": {"position": [5, 1.5, 0], "look_at": [0, 0.7, 0]}, "width": 96, "height": 64});
+    let (before, _) = c.ok("render_view", view.clone());
+    let [r, g, b] = pixel(&root, &before, 48, 32);
+    assert!(!(r > 2 * g.max(8) && b > 2 * g.max(8)), "no crate yet, got {r},{g},{b}");
+    c.ok("entity_place", json!({"kind": "prop", "pos": [0, 0, 0], "model": "crate"}));
+    let (after, _) = c.ok("render_view", view.clone());
+    let [r, g, b] = pixel(&root, &after, 48, 32);
+    assert!(
+        r > 2 * g.max(8) && b > 2 * g.max(8),
+        "the crate must show in magenta, got {r},{g},{b}"
+    );
+    println!("prop: {:?}  {}", t0.elapsed(), after["path"]);
+
+    // (b) A bot in a running game is drawn as its figure.
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [-6, 0, 6]}));
+    c.ok("play_start", json!({"bots": ["ana"]}));
+    c.ok("play_step", json!({"ticks": 10, "inputs": [{"bot": "ana", "yaw": 0}]}));
+    let side = json!({"camera": {"position": [-2, 1.0, 6], "look_at": [-6, 1.0, 6]}, "width": 96, "height": 64, "mark_entities": false});
+    let (seen, _) = c.ok("play_view", side.clone());
+    let (empty, _) = c.ok(
+        "render_view",
+        json!({"camera": side["camera"], "width": 96, "height": 64, "annotate": false}),
+    );
+    let (fig, bare) = (picture(&root, &seen), picture(&root, &empty));
+    // The bot faces the camera 4 m away: about 9 x 31 pixels.
+    let f = changed_in(&fig, &bare, (44, 18, 52, 46));
+    assert!(f > 0.6, "the bot's figure must stand in the middle: {f} of the box changed");
+    // Away from the bot, the game and the level look the same.
+    let edge = changed_in(&fig, &bare, (0, 0, 16, 64));
+    assert!(edge < 0.02, "only the figure differs: {edge}");
+    // The same game state gives the same picture.
+    let (again, _) = c.ok("play_view", side.clone());
+    assert_eq!(picture(&root, &again).rgba, fig.rgba, "play_view must be deterministic");
+    // Labels are drawn over the figure when asked for.
+    let mut marked = side.clone();
+    marked["mark_entities"] = json!(true);
+    let (_, img) = c.ok("play_view", marked);
+    assert!(img);
+    // Through the bot's own eyes its figure is left out.
+    let (eyes, img) = c.ok("play_view", json!({"bot": "ana", "width": 96, "height": 64}));
+    assert!(img, "{eyes}");
+    println!("figure: {:?}  {}", t0.elapsed(), seen["path"]);
+
+    // (c) The bot digs a hole in front of it; the picture shows it.
+    let above = json!({"camera": {"position": [-4.5, 5, 8.5], "look_at": [-4.5, 0, 6]}, "width": 96, "height": 64, "mark_entities": false});
+    let (pre, _) = c.ok("play_view", above.clone());
+    let (step, _) = c.ok(
+        "play_step",
+        json!({"ticks": 2, "inputs": [{"bot": "ana", "action": {"kind": "dig", "at": [-4.5, 0, 6], "radius": 1.0}}]}),
+    );
+    let (post, _) = c.ok("play_view", above.clone());
+    let hole = changed_in(&picture(&root, &pre), &picture(&root, &post), (38, 22, 58, 42));
+    assert!(hole > 0.3, "the hole must show: {hole} changed; step {step}");
+    println!("dig: {:?}  {}", t0.elapsed(), post["path"]);
+
+    // Filmed: the first frame has no hole, the last has.
+    let (rec, img) = c.ok(
+        "play_record",
+        json!({"ticks": 6, "max_frames": 2, "inputs": [{"bot": "ana", "action": {"kind": "dig", "at": [-4.5, 0, 4.8], "radius": 1.0}}],
+               "camera": {"mode": "fixed", "camera": above["camera"]}, "tile_width": 96, "tile_height": 64, "trails": false, "mark_entities": false}),
+    );
+    assert!(img);
+    let frames = rec["frames"].as_array().unwrap();
+    assert!(
+        frames[1]["changed"].as_f64().unwrap() > 0.01,
+        "the second hole must show in the last frame: {rec}"
+    );
+    c.ok("play_stop", json!({}));
+    println!("total: {:?}", t0.elapsed());
+}

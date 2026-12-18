@@ -1524,11 +1524,9 @@ impl EditorApp {
             }
             return None;
         };
-        let id = u64::from_str_radix(&hash[..16.min(hash.len())], 16).unwrap_or(1);
-        let objects = &mut g.eng.renderer.objects;
-        if !objects.has_model(id)
-            && let Err(e) = objects.set_model(&g.eng.renderer.ctx.queue, id, model.size(), model.voxels())
-        {
+        let id = crate::object_models::model_id(&hash);
+        let r = &mut g.eng.renderer;
+        if let Err(e) = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, model.size(), model.voxels()) {
             self.st.log(true, format!("object {name}: {e}"));
             return None;
         }

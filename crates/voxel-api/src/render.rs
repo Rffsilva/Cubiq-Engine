@@ -207,6 +207,23 @@ pub struct WorldRef {
     pub palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
     /// The world's light (see `Session::lighting`).
     pub light: crate::lighting::LightParams,
+    /// Moving voxel objects drawn over the world: props, debris and
+    /// characters' parts (see `Session::scene_objects`).
+    pub objects: Arc<Vec<SceneObject>>,
+}
+
+/// A voxel model drawn as a separate object, placed anywhere and turned
+/// any way (not stamped into the world's voxels).
+#[derive(Clone, Debug)]
+pub struct SceneObject {
+    /// The model's content hash: the same key always means the same voxels.
+    pub key: String,
+    pub model: Arc<voxel_gen::VoxelModel>,
+    /// Centre of the model's box, metres.
+    pub position: DVec3,
+    pub rotation: glam::DQuat,
+    /// Edge of one model voxel, metres.
+    pub voxel_size: f64,
 }
 
 /// An RGBA8 image, rows top to bottom.
