@@ -382,3 +382,43 @@ after every larger change.
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
 
+## Is the game OK? game_check
+
+- `game_check` answers "does this game work?" with no human playing. It
+  plays the open world (or `world`) headlessly to the end with bot
+  players (default 2) and returns `passed`, a plain-English `summary`,
+  `checks` [{name, passed, level, detail}] (failures first), `goals`,
+  `win`, `perf`, `players`, `errors` and `suggestions`.
+- Goals: pass `goals` (trigger or entity names), or it finds them:
+  entities named or of a kind like goal, finish, exit, win, flag, coin,
+  star, gem, treasure, chest, trophy, portal, checkpoint; failing that,
+  every trigger that isn't a hazard (lava, kill, spike, ...). Per goal it
+  reports the path from every spawn (reachable, length, jumps, where a
+  blocked path ends), then really drives the bots there through the game
+  server, following the path, jumping and re-planning when stuck, and
+  says whether it was reached (tick, seconds) or where the closest player
+  got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
+  (`time_limit_s`).
+- Winning: `win` is what the scripts show when the game is won:
+  `{"hud_contains": "you win"}`, `{"message_contains": "level complete"}`
+  or `{"prop": "score", "at_least": 10}` (`equals` instead of
+  `at_least`; `entity` to read the prop off a named entity).
+- Also checked: nothing fell out of the world (fell_out events, players
+  40 m under the lowest spawn); script and server errors, grouped, with
+  script:line (`scripts/main.luau:3`); entity counts that run away
+  (over 5000, or growing fast) and piles of debris; server tick time p50 /
+  p95 / max against the 33 ms budget (warning over 8 ms at p95, measured
+  on this machine; a debug build is several times slower); bandwidth per
+  player (counted from the messages, the same everywhere); multiplayer
+  sync (prediction corrections). `render_perf: true` also times
+  rendering from the first spawn when a GPU renderer is attached.
+- Everything but the timings is the same on every run of the same world.
+  `save_as: "name"` saves the run as a play test (the bots' inputs, plus
+  checks that each trigger goal is entered, the win shows and there are
+  no errors), replays it in a fresh game and says whether it passed.
+- `game_check_all` runs game_check on every world (goals found
+  automatically) and every saved play test, as one PASS/FAIL table with
+  the first problem of each. Run it after changing scripts, materials or
+  prefabs that many levels share.
+- Fix the first suggestion, run game_check again, repeat until PASS.
+

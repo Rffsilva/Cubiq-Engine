@@ -682,3 +682,150 @@ async fn notes_over_mcp() {
     assert_eq!(ok(&c, "note_add", json!({"text": "next"})).await["note"]["id"], 3);
     c.cancel().await.unwrap();
 }
+
+/// A flat level with a spawn and a goal trigger whose script shows "you win".
+async fn goal_level(c: &RunningService<RoleClient, ()>, goal: [f64; 3]) {
+    ok(c, "project_create", json!({"path": "g"})).await;
+    ok(
+        c,
+        "world_create",
+        json!({"name": "lvl", "generator": "flat", "params": {"height": 0}}),
+    )
+    .await;
+    ok(c, "entity_place", json!({"kind": "spawn", "pos": [0, 0, 0]})).await;
+    ok(c, "entity_place", json!({"kind": "spawn", "pos": [1, 0, 0]})).await;
+    ok(
+        c,
+        "entity_place",
+        json!({"kind": "trigger", "name": "goal", "pos": goal, "size": [1.5, 2, 1.5]}),
+    )
+    .await;
+    ok(
+        c,
+        "script_write",
+        json!({"name": "main", "source": "game.on(\"enter\", function(t, who, name)\n  if name == \"goal\" then game.hud(who, \"you win\") end\nend)\n"}),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_passes_a_beatable_level() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [0.0, 0.0, 12.0]).await;
+    // A wall across the way with a 2 m gap off to the side.
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [
+            {"op": "fill", "shape": {"kind": "box", "min": [-14, 0, 5], "max": [14, 3, 6]}, "material": "rock"},
+            {"op": "carve", "shape": {"kind": "box", "min": [4, 0, 4.9], "max": [6, 2.5, 6.1]}}
+        ]}),
+    )
+    .await;
+    let r = ok(
+        &c,
+        "game_check",
+        json!({"win": {"hud_contains": "you win"}, "save_as": "beat-lvl", "time_limit_s": 60}),
+    )
+    .await;
+    assert_eq!(r["passed"], true, "{r:#}");
+    assert!(r["summary"].as_str().unwrap().starts_with("PASS"), "{r}");
+    let g = &r["goals"][0];
+    assert_eq!(g["name"], "goal", "{r}");
+    assert_eq!(g["reached"], true, "{r}");
+    assert!(g["auto"].as_bool().unwrap());
+    for p in g["paths"].as_array().unwrap() {
+        assert_eq!(p["reachable"], true, "{r}");
+        assert!(p["length"].as_f64().unwrap() > 12.0, "round the wall: {r}");
+    }
+    assert_eq!(r["win"]["met"], true, "{r}");
+    assert_eq!(r["players"].as_array().unwrap().len(), 2);
+    for name in [
+        "beatable",
+        "win",
+        "stays in the world",
+        "script errors",
+        "server tick time",
+        "multiplayer sync",
+    ] {
+        assert!(r["checks"].as_array().unwrap().iter().any(|c| c["name"] == name), "{name}: {r}");
+    }
+    assert!(r["perf"]["server_tick"]["ticks"].as_u64().unwrap() > 0, "{r}");
+    assert!(r["perf"]["down_kb_per_s_per_player"].as_f64().unwrap() > 0.0, "{r}");
+    assert!(r["perf"]["measured_on"].as_str().unwrap().contains("this machine"));
+    assert_eq!(r["saved_test"]["replay_passed"], true, "{r:#}");
+
+    // Deterministic: the same world plays out the same way.
+    let r2 = ok(&c, "game_check", json!({"win": {"hud_contains": "you win"}, "time_limit_s": 60})).await;
+    assert_eq!(r["goals"], r2["goals"], "same goals result");
+    assert_eq!(r["ticks"], r2["ticks"]);
+
+    let all = ok(&c, "game_check_all", json!({"time_limit_s": 60})).await;
+    assert_eq!(all["worlds_passed"], 1, "{all:#}");
+    assert_eq!(all["tests_passed"], 1, "{all:#}");
+    assert!(all["table"].as_str().unwrap().contains("beat-lvl"), "{all}");
+    // The open world is still open.
+    assert_eq!(ok(&c, "world_info", json!({})).await["name"], "lvl");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_fails_a_sealed_goal() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [8.0, 0.0, 0.0]).await;
+    // The goal is shut in a hollow rock box.
+    ok(
+        &c,
+        "edit",
+        json!({"ops": [
+            {"op": "fill", "shape": {"kind": "box", "min": [6, 0, -2], "max": [10, 4, 2]}, "material": "rock"},
+            {"op": "carve", "shape": {"kind": "box", "min": [6.5, 0, -1.5], "max": [9.5, 3, 1.5]}}
+        ]}),
+    )
+    .await;
+    let r = ok(&c, "game_check", json!({"time_limit_s": 15, "players": 1})).await;
+    assert_eq!(r["passed"], false, "{r:#}");
+    assert!(r["summary"].as_str().unwrap().starts_with("FAIL"), "{r}");
+    let g = &r["goals"][0];
+    assert_eq!(g["reached"], false, "{r}");
+    let stuck = g["stuck_at"].as_array().unwrap_or_else(|| panic!("stuck position: {r:#}"));
+    assert!(stuck[0].as_f64().unwrap() < 6.5, "stopped outside the box: {r}");
+    assert_eq!(g["paths"][0]["reachable"], false, "{r}");
+    let beatable = r["checks"].as_array().unwrap().iter().find(|c| c["name"] == "beatable").unwrap();
+    assert_eq!(beatable["passed"], false);
+    assert!(!r["suggestions"].as_array().unwrap().is_empty(), "{r}");
+    c.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_reports_a_broken_script() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [6.0, 0.0, 0.0]).await;
+    ok(
+        &c,
+        "script_write",
+        json!({"name": "main", "source": "local state = nil\ngame.on(\"tick\", function()\n  state.count = 1\nend)\n"}),
+    )
+    .await;
+    let r = ok(&c, "game_check", json!({"time_limit_s": 20})).await;
+    assert_eq!(r["passed"], false, "{r:#}");
+    assert_eq!(r["goals"][0]["reached"], true, "the level itself is fine: {r}");
+    let e = &r["errors"][0];
+    assert!(e["at"].as_str().unwrap_or_default().ends_with("main.luau:3"), "{r:#}");
+    let s = r["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "script errors")
+        .unwrap();
+    assert_eq!(s["passed"], false);
+    assert!(s["detail"].as_str().unwrap().contains("main.luau:3"), "{s}");
+    assert!(r["summary"].as_str().unwrap().contains("script errors"), "{r}");
+    // Bad arguments are tool errors.
+    assert_eq!(call(&c, "game_check", json!({"players": 0})).await.is_error, Some(true));
+    assert_eq!(call(&c, "game_check", json!({"win": {"at_least": 3}})).await.is_error, Some(true));
+    c.cancel().await.unwrap();
+}

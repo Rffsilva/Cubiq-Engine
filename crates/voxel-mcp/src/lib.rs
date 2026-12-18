@@ -10,6 +10,8 @@ mod cutscene_tools;
 mod describe_tools;
 mod entity_tools;
 mod fx_tools;
+mod gamecheck;
+mod gamecheck_tools;
 mod graph_tools;
 pub mod image;
 mod import_tools;

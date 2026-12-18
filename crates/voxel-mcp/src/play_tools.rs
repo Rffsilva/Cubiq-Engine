@@ -225,7 +225,7 @@ impl VoxelServer {
     }
 
     /// Start a session from the open project (copy of its files).
-    async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
+    pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
         let (world_name, files, dir, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
@@ -244,7 +244,7 @@ impl VoxelServer {
             .map_err(|e| ApiError::internal(e.to_string()))?
     }
 
-    async fn run_play_test(&self, name: String, t: PlayTest, ct: CancellationToken) -> PlayTestOutcome {
+    pub(crate) async fn run_play_test(&self, name: String, t: PlayTest, ct: CancellationToken) -> PlayTestOutcome {
         let t0 = std::time::Instant::now();
         let mut out = PlayTestOutcome {
             name,
