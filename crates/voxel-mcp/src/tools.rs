@@ -362,7 +362,7 @@ impl VoxelServer {
                 + Self::describe_router()
                 + Self::record_router()
                 + Self::gamecheck_router()
-                + Self::world_router(),
+                + Self::world_router()
                 + Self::onboard_router(),
         }
     }
@@ -567,8 +567,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Worlds in the open project, and deleted worlds in the trash (`trash`, each with deleted_world: true and an id for world_restore).",
-        description = "Worlds in the open project, with which one is open and the default. project_overview gives per-world stats.",
+        description = "Worlds in the open project, with which one is open and the default, and deleted worlds in the trash (`trash`, each with deleted_world: true and an id for world_restore). project_overview gives per-world stats.",
         annotations(read_only_hint = true)
     )]
     async fn world_list(&self, ct: CancellationToken) -> Result<Json<Worlds>, ToolError> {

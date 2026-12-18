@@ -917,7 +917,6 @@ async fn experiment_safely_over_mcp() {
     c.cancel().await.unwrap();
 }
 
-
 #[tokio::test(flavor = "multi_thread")]
 async fn script_problems_are_precise_enough_to_fix_in_one_try() {
     let d = tempfile::tempdir().unwrap();
