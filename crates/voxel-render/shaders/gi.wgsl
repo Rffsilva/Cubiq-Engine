@@ -28,6 +28,28 @@
 // (low 8 bits, capped) | last frame sampled << 8. y == 0: no light yet.
 @group(2) @binding(2) var<storage, read_write> gi_vals: array<vec2<u32>>;
 
+// Glowing voxels the cache has seen (emitters), for sampling them
+// directly: a small hash table of emitter cells (GI_EMIT_SLOTS) and, built
+// from it at the end of each frame, a dense list the next frame samples.
+// emit_keys: check word per slot. emit_data: x, y, z = absolute cell
+// (bitcast i32), w = glow (pack_history). emit_meta: level | last frame
+// seen << 8. emit_list[0] = count, then slot indices.
+@group(2) @binding(3) var<storage, read_write> emit_keys: array<atomic<u32>>;
+@group(2) @binding(4) var<storage, read_write> emit_data: array<vec4<u32>>;
+@group(2) @binding(5) var<storage, read_write> emit_meta: array<u32>;
+@group(2) @binding(6) var<storage, read_write> emit_list: array<u32>;
+
+const GI_EMIT_SLOTS: u32 = 4096u;
+// Most emitter cells sampled from (the list's capacity).
+const GI_EMIT_LIST: u32 = 1024u;
+// Emitter cell edge in voxels of the level they were seen on (4: 25 cm
+// on level 0).
+const GI_EMIT_SHIFT: u32 = 2u;
+// Emitters farther than this (metres) are not sampled directly; their
+// light still arrives through the cache rays.
+const GI_EMIT_RANGE: f32 = 48.0;
+const GI_EMIT_EVICT_FRAMES: u32 = 300u;
+
 const GI_SLOT_MASK: u32 = 262143u;
 // Slots tried after the hashed one before giving up.
 const GI_PROBES: u32 = 8u;
@@ -176,4 +198,57 @@ fn gi_rand3(a: u32, b: u32, seed: u32) -> vec3<f32> {
     let h0 = hash3(i32(a), i32(b), i32(frame.frame_index), seed);
     let h1 = hash_u32(h0 ^ 0x68e31da4u);
     return vec3<f32>(f32(h0 & 0xffffu), f32(h0 >> 16u), f32(h1 & 0xffffu)) / 65536.0;
+}
+
+// Remember a glowing voxel: `ip` box-relative on `level`, glow = its
+// emitted light.
+fn gi_emit_note(level: u32, ip: vec3<i32>, glow: vec3<f32>) {
+    let l = frame.levels[level];
+    let c = (ip + l.box_min * CHUNK_VOXELS) >> vec3<u32>(GI_EMIT_SHIFT);
+    let h = hash3(c.x, c.y, c.z, 0x2545f491u + level);
+    let check = hash3(c.x, c.y, c.z, 0x9e3779b1u ^ level) | 1u;
+    for (var i = 0u; i < 8u; i++) {
+        let s = (h + i) & (GI_EMIT_SLOTS - 1u);
+        let r = atomicCompareExchangeWeak(&emit_keys[s], 0u, check);
+        if (r.exchanged || r.old_value == check) {
+            // Racing writers store the same cell; any glow of it will do.
+            emit_data[s] = vec4<u32>(bitcast<vec3<u32>>(c), pack_history(glow, 0u, 0.5));
+            emit_meta[s] = level | ((frame.frame_index & 0xffffffu) << 8u);
+            return;
+        }
+    }
+}
+
+struct Emitter {
+    // Centre, metres from the camera.
+    pos: vec3<f32>,
+    radius: f32,
+    glow: vec3<f32>,
+    // 1 / probability of having picked it; 0 = none.
+    weight: f32,
+}
+
+// One emitter cell from last frame's list, picked uniformly by `u`.
+fn gi_emit_pick(u: f32) -> Emitter {
+    var e: Emitter;
+    e.weight = 0.0;
+    let n = min(emit_list[0], GI_EMIT_LIST);
+    if (n == 0u) {
+        return e;
+    }
+    let s = emit_list[1u + min(u32(u * f32(n)), n - 1u)];
+    let level = emit_meta[s] & 255u;
+    if (level >= frame.num_levels) {
+        return e;
+    }
+    let l = frame.levels[level];
+    let d = emit_data[s];
+    let cell = f32(1u << GI_EMIT_SHIFT);
+    let rel = (bitcast<vec3<i32>>(d.xyz) << vec3<u32>(GI_EMIT_SHIFT)) - l.box_min * CHUNK_VOXELS;
+    let centre = vec3<f32>(rel) + 0.5 * cell;
+    e.pos = (centre - l.cam_local) * l.voxel_size;
+    e.radius = 0.5 * cell * l.voxel_size;
+    e.glow = unpack_history_rgb(d.w);
+    e.weight = f32(n);
+    return e;
 }

@@ -18,6 +18,7 @@ const LIGHT: &str = include_str!("../shaders/light.wgsl");
 const GI: &str = include_str!("../shaders/gi.wgsl");
 const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
 const GI_RESOLVE: &str = include_str!("../shaders/gi_resolve.wgsl");
+const GI_EMITTERS: &str = include_str!("../shaders/gi_emitters.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
@@ -156,6 +157,16 @@ pub fn gi_resolve() -> String {
     format!("{LIGHT}\n{}\n{GI_RESOLVE}", gi_lib())
 }
 
+/// The emitter list pass (gi_emitters.wgsl).
+pub fn gi_emitters() -> String {
+    format!("{LIGHT}\n{}\n{GI_EMITTERS}", gi_lib())
+}
+
+/// Emitter table slots and list capacity (gi.wgsl GI_EMIT_SLOTS,
+/// GI_EMIT_LIST), for the buffer sizes.
+pub const GI_EMIT_SLOTS: u32 = 4096;
+pub const GI_EMIT_LIST: u32 = 1024;
+
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
 pub fn all() -> Vec<(&'static str, String)> {
@@ -182,6 +193,7 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("shade gi 2", with_world(&shade(2, 2))));
     v.push(("gi update", with_world(&gi_update(1))));
     v.push(("gi resolve", with_world(&gi_resolve())));
+    v.push(("gi emitters", with_world(&gi_emitters())));
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));
     v

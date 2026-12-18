@@ -221,6 +221,8 @@ pub struct GiCache {
     keys: wgpu::Buffer,
     accum: wgpu::Buffer,
     vals: wgpu::Buffer,
+    /// Emitter table and list (gi.wgsl emit_*).
+    emit: [wgpu::Buffer; 4],
     layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     /// Settings::gi_quality: 0 = off (no passes, tiny buffers).
@@ -241,17 +243,33 @@ impl GiCache {
         let keys = buf("gi keys", slots * 4);
         let accum = buf("gi accum", slots * 16);
         let vals = buf("gi values", slots * 8);
-        let layout = layout(device, "gi", &[Slot::StorageRw, Slot::StorageRw, Slot::StorageRw]);
+        let es = shaders::GI_EMIT_SLOTS as u64;
+        let emit = [
+            buf("gi emitter keys", es * 4),
+            buf("gi emitter data", es * 16),
+            buf("gi emitter meta", es * 4),
+            buf("gi emitter list", (shaders::GI_EMIT_LIST as u64 + 1) * 4),
+        ];
+        let layout = layout(device, "gi", &[Slot::StorageRw; 7]);
         let bind = bind(
             device,
             "gi",
             &layout,
-            &[keys.as_entire_binding(), accum.as_entire_binding(), vals.as_entire_binding()],
+            &[
+                keys.as_entire_binding(),
+                accum.as_entire_binding(),
+                vals.as_entire_binding(),
+                emit[0].as_entire_binding(),
+                emit[1].as_entire_binding(),
+                emit[2].as_entire_binding(),
+                emit[3].as_entire_binding(),
+            ],
         );
         Self {
             keys,
             accum,
             vals,
+            emit,
             layout,
             bind,
             quality,
@@ -261,7 +279,7 @@ impl GiCache {
     /// Forget everything (new world, teleport, a picture that must not
     /// depend on earlier ones). Buffers start zeroed too.
     pub fn clear(&self, enc: &mut wgpu::CommandEncoder) {
-        for b in [&self.keys, &self.accum, &self.vals] {
+        for b in [&self.keys, &self.accum, &self.vals].into_iter().chain(&self.emit) {
             enc.clear_buffer(b, 0, None);
         }
     }
@@ -280,6 +298,7 @@ pub struct WorldPasses {
     shade: Pass,
     gi_update: Pass,
     gi_resolve: Pass,
+    gi_emitters: Pass,
     pub gi: GiCache,
     temporal: Pass,
     temporal_quad: bool,
@@ -436,6 +455,7 @@ impl WorldPasses {
             true,
         );
         let gi_resolve = mk_gi("gi resolve", &shaders::gi_resolve(), &[Slot::Uniform], true);
+        let gi_emitters = mk_gi("gi emitters", &shaders::gi_emitters(), &[Slot::Uniform], true);
         let temporal = mk(
             "temporal",
             &shaders::temporal(),
@@ -460,6 +480,7 @@ impl WorldPasses {
             shade,
             gi_update,
             gi_resolve,
+            gi_emitters,
             gi,
             temporal,
             temporal_quad: shaders::world_const_bool("OPT_TEMPORAL_QUAD"),
@@ -557,6 +578,12 @@ impl WorldPasses {
             &self.gi_resolve.layout1,
             &[self.light_buffer.as_entire_binding()],
         )];
+        self.gi_emitters.binds = vec![bind(
+            d,
+            "gi emitters",
+            &self.gi_emitters.layout1,
+            &[self.light_buffer.as_entire_binding()],
+        )];
         self.temporal.binds = (0..2)
             .map(|i| {
                 bind(
@@ -633,9 +660,11 @@ impl WorldPasses {
         );
     }
 
-    /// Fold the update's samples into the cache (one thread per slot).
+    /// Fold the update's samples into the cache (one thread per slot),
+    /// then rebuild the emitter list for the next frame.
     pub fn gi_resolve(&self, enc: &mut wgpu::CommandEncoder, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         self.run(enc, &self.gi_resolve, 0, (shaders::GI_SLOTS.div_ceil(64), 1), "gi resolve", tw);
+        self.run(enc, &self.gi_emitters, 0, (1, 1), "gi emitters", None);
     }
 
     pub fn beam(&self, enc: &mut wgpu::CommandEncoder, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {

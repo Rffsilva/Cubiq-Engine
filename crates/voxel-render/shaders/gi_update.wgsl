@@ -1,8 +1,11 @@
 // Light cache update (gi.wgsl): one ray per GI_TILE x GI_TILE pixel tile,
 // from a pixel of the tile that changes every frame, in a cosine-weighted
 // direction around the surface normal. What it meets (sunlight through a
-// shadow ray, glow, and the cache's own light there) is added to the
-// pixel's cell; gi_resolve.wgsl averages it in. The dispatch's z layers
+// shadow ray and the cache's own light there) is added to the pixel's
+// cell; gi_resolve.wgsl averages it in. Glowing voxels are sampled
+// directly instead: rays that meet one only note it in the emitter table,
+// and each update also aims a shadow ray at one emitter from last frame's
+// list (small lamps would otherwise be found too rarely: grain). The dispatch's z layers
 // are independent samples: one normally, more to warm an empty cache up.
 
 @group(1) @binding(0) var depth_in: texture_2d<f32>;
@@ -49,6 +52,45 @@ fn sun_visible(o: vec3<f32>, level: u32, cone0: f32) -> f32 {
     return select(1.0, 0.0, h.hit);
 }
 
+// Light from one emitter of last frame's list arriving at o (normal n),
+// over its probability: in the cache's units (average radiance over the
+// hemisphere, so shading multiplies by albedo).
+fn emitter_light(o: vec3<f32>, n: vec3<f32>, level: u32, cone0: f32, r: vec3<f32>) -> vec3<f32> {
+    let e = gi_emit_pick(r.x);
+    if (e.weight <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    // A random point in the emitter cell, so its shadow is soft.
+    let aim = e.pos + (r - 0.5) * e.radius;
+    let to = aim - o;
+    let dist = length(to);
+    let dir = to / max(dist, 1e-4);
+    let cosn = dot(n, dir);
+    if (cosn <= 0.0 || dist > GI_EMIT_RANGE) {
+        return vec3<f32>(0.0);
+    }
+    var rp: RayParams;
+    rp.cone0 = cone0;
+    rp.cone_slope = frame.cone_slope;
+    rp.noise = 0.0;
+    rp.max_steps = GI_STEPS;
+    rp.crossfade = false;
+    rp.cone_lod = true;
+    rp.beam = false;
+    rp.bias = 1.5;
+    let h = trace(o, dir, 0.0, dist, level, rp);
+    // The ray ends inside the emitter cell: anything hit well before it
+    // is in the way.
+    if (h.hit && h.t < dist - 1.5 * e.radius) {
+        return vec3<f32>(0.0);
+    }
+    // A glowing cube of half-size `radius` seen from `dist` shows about
+    // 4.8 r^2 of area: solid angle 4.8 r^2 / d^2 (capped near it), and the
+    // cache holds E / pi.
+    let d2 = max(dist * dist, 4.0 * e.radius * e.radius);
+    return e.glow * (1.5 * e.radius * e.radius / d2 * cosn * e.weight);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let size = vec2<u32>(frame.width, frame.height);
@@ -74,7 +116,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let d = camera_dir(vec2<f32>(px) + 0.5 + frame.jitter, vec2<f32>(size));
     let p = d * t;
     let r = gi_rand3(px.x, px.y, 43u + salt);
-    let s = gi_insert(gi_key(p - n * (0.5 * vs), face, gi_level(t, r.z)));
+    let p_in = p - n * (0.5 * vs);
+    // A glowing surface seen on screen is an emitter too.
+    let m0 = mat_table[id_material(id)];
+    let glow0 = f32((bitcast<u32>(m0.w) >> 8u) & 255u) / 255.0;
+    if (glow0 > 0.0) {
+        let l = frame.levels[level];
+        gi_emit_note(level, vec3<i32>(floor(l.cam_local + p_in / vs)), m0.xyz * (glow0 * GLOW_SCALE * light.glow));
+    }
+    let s = gi_insert(gi_key(p_in, face, gi_level(t, r.z)));
     if (s < 0) {
         return;
     }
@@ -107,8 +157,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let r2 = gi_rand3(px.x, px.y, 47u + salt);
         let bounce = gi_light_or_ambient(q - nq * (0.5 * vq), nq, length(q), r2);
-        radiance = m.xyz * (light.sun_colour * sun + bounce + emission * GLOW_SCALE * light.glow);
+        radiance = m.xyz * (light.sun_colour * sun + bounce);
+        if (emission > 0.0) {
+            // Counted by the direct emitter samples below, not here.
+            gi_emit_note(h.level, h.voxel, m.xyz * (emission * GLOW_SCALE * light.glow));
+        }
     }
+    radiance += emitter_light(o, n, level, rp.cone0, gi_rand3(px.x, px.y, 59u + salt));
     radiance = min(radiance, vec3<f32>(GI_MAX_RADIANCE));
     let dither = f32(r0 >> 24u) / 256.0;
     let q = vec3<u32>(radiance * GI_FIXED + dither);

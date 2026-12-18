@@ -102,7 +102,9 @@ and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
   grids. Each frame one pixel per 8x8 tile (4x4 on m4) traces a
   cosine-weighted ray; its hit is lit by the sun (a shadow ray), its glow
   and the cache itself, so light keeps bouncing over frames, and the
-  sample lands in the pixel's cell. Shading reads the cell instead of a
+  sample lands in the pixel's cell. Glowing voxels are sampled directly:
+  rays note them in a small emitter table and each update also aims one
+  shadow ray at an emitter from it. Shading reads the cell instead of a
   constant ambient, with a jitter the temporal pass smooths out. About
   9 MB; `--gi 0` turns it off, F9 toggles it in the viewer, debug view
   9 shows it alone.
