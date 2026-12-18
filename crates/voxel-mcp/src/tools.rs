@@ -309,7 +309,14 @@ impl VoxelServer {
     /// agent and the person edit one world in one process. Uses `author`,
     /// `renderer` and `live_view` from `opts`.
     pub fn with_handle(session: SessionHandle, opts: &ServerOptions) -> Self {
-        if let Some(r) = &opts.renderer {
+        if let Some(sink) = opts.renderer.as_ref().and_then(|r| r.event_sink()) {
+            // Session events (edits) straight to the renderer, in order and
+            // ahead of any render the agent asks for next.
+            let _ = session.call(move |s| {
+                s.subscribe(sink);
+                Ok(())
+            });
+        } else if let Some(r) = &opts.renderer {
             // Forward session events (edits) to the renderer, in order.
             let (tx, rx) = crossbeam_channel::unbounded();
             let _ = session.call(move |s| {
