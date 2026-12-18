@@ -104,3 +104,11 @@ install: curl does not mark downloads with the quarantine flag, and the
 installer also clears it. A `.tar.gz` downloaded with a browser is
 quarantined, and macOS will refuse to open `voxel` from it. In that case
 run `xattr -dr com.apple.quarantine <folder>`, or use the installer.
+
+## Release from GitHub's website instead
+
+No terminal needed: on the repo's Releases page choose "Draft a new release",
+type a new tag such as `v0.1.0`, pick the branch to release, and publish. That
+creates the tag, which starts the same workflow; it adds the downloads to the
+release you made (about 20 minutes). Bump the version in `Cargo.toml` first so
+`voxel --version` matches.

@@ -100,10 +100,17 @@ jobs:
         run: |
           prerelease=""
           case "$TAG" in *-*) prerelease="--prerelease" ;; esac
-          # shellcheck disable=SC2086
-          gh release create "$TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG" \
-            --generate-notes \
-            $prerelease \
-            dist/*.tar.gz dist/SHA256SUMS scripts/install.sh
+          # A release made on GitHub's website (which also makes the tag)
+          # gets the files added; otherwise the release is created here.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              dist/*.tar.gz dist/SHA256SUMS scripts/install.sh
+          else
+            # shellcheck disable=SC2086
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --generate-notes \
+              $prerelease \
+              dist/*.tar.gz dist/SHA256SUMS scripts/install.sh
+          fi
