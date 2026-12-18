@@ -466,6 +466,46 @@ pub fn selftest(common: &Common, image: Option<&Path>) -> i32 {
         ok &= !l.is_empty();
     }
 
+    // 6. Depth reuse on the city (flat floors crossed by box-hint steps)
+    //    while the internal resolution changes every frame (dynamic
+    //    resolution renders into a sub-rect).
+    {
+        eng.set_scene(Scene::City);
+        mirror = CpuSink::new(&eng.renderer.world.layout, eng.renderer.world.levels, eng.renderer.world.table);
+        ok &= settle_mirrored(&mut eng, &mut mirror, 240.0);
+        eng.camera.yaw = 0.6;
+        eng.camera.pitch = -0.15;
+        eng.reset_history = true;
+        let mut worst = 1.0f64;
+        let mut reused = 0;
+        for (i, scale) in [1.0f32, 0.75, 0.9, 0.6, 1.0, 0.85, 1.0, 1.0].into_iter().enumerate() {
+            eng.renderer.fixed_scale = Some(scale);
+            advance_camera(&mut eng, 0.3, if i % 2 == 0 { 0.1 } else { -0.1 }, 1.5f32.to_radians());
+            eng.toggles = Toggles { reuse: true, ..exact };
+            eng.update_with(1.0 / 60.0, Some(&mut mirror));
+            let frame = eng.renderer.frame_index;
+            let input = eng.frame_input(1.0 / 60.0, false);
+            eng.renderer.render(&view, size, &input);
+            eng.renderer.wait();
+            reused += eng.renderer.reuse_active as u32;
+            let rs = eng.renderer.render_size;
+            let toggles = eng.toggles;
+            let c = compare_with_cpu(&mut eng, &mirror, rs, frame, toggles);
+            let rate = c.agree as f64 / c.total as f64;
+            if rate < worst {
+                worst = rate;
+                for w in &c.worst {
+                    println!("  frame {i} {rs:?}: {w}");
+                }
+            }
+        }
+        println!(
+            "city walk, reuse on, changing resolution: worst frame {:.2}% agree ({reused} of 8 frames reused)",
+            worst * 100.0
+        );
+        ok &= worst >= 0.99 && reused >= 6;
+    }
+
     println!("selftest: {}", if ok { "PASS" } else { "FAIL" });
     if ok { 0 } else { 1 }
 }
