@@ -48,12 +48,16 @@ pub struct Settings {
     /// Internal (ray traced) height in pixels; width follows the output
     /// aspect. `None` traces at output resolution.
     pub internal_height: Option<u32>,
-    /// Dynamic resolution bounds, as a scale of output resolution per axis.
-    pub dynamic_scale_min: f32,
-    pub dynamic_scale_max: f32,
-    /// GPU frame time thresholds (ms) for the dynamic resolution controller.
-    pub dynamic_lower_above_ms: f32,
-    pub dynamic_raise_below_ms: f32,
+    /// Dynamic internal resolution (see `dynres`). Off in the presets so
+    /// benchmarks stay comparable; the windowed app turns it on.
+    pub dynamic_res: bool,
+    /// Bounds relative to the preset's internal size, per axis. The ceiling
+    /// above 1.0 lets fast GPUs render sharper (never past native).
+    pub dynamic_floor: f32,
+    pub dynamic_ceil: f32,
+    /// GPU time (ms) the controller holds: 60 fps minus a margin for the
+    /// untimed present pass and the display.
+    pub dynamic_target_ms: f32,
     pub vsync: bool,
 
     // Clipmap
@@ -92,10 +96,10 @@ impl Settings {
         let m1 = Self {
             preset,
             internal_height: Some(800),
-            dynamic_scale_min: 0.45,
-            dynamic_scale_max: 0.60,
-            dynamic_lower_above_ms: 14.5,
-            dynamic_raise_below_ms: 11.5,
+            dynamic_res: false,
+            dynamic_floor: 0.6,
+            dynamic_ceil: 1.0,
+            dynamic_target_ms: 14.0,
             vsync: true,
             levels: 7,
             level_box_chunks: 6,
@@ -116,8 +120,7 @@ impl Settings {
             Preset::M1 => m1,
             Preset::M4 => Self {
                 internal_height: Some(1080),
-                dynamic_scale_min: 0.50,
-                dynamic_scale_max: 0.70,
+                dynamic_ceil: 1.25,
                 level_box_chunks: 12,
                 clip_table_chunks: 16,
                 brick_pool: 6_400_000,
@@ -130,8 +133,8 @@ impl Settings {
             },
             Preset::Reference => Self {
                 internal_height: None,
-                dynamic_scale_min: 1.0,
-                dynamic_scale_max: 1.0,
+                dynamic_floor: 1.0,
+                dynamic_ceil: 1.0,
                 ..m1
             },
         }
@@ -146,6 +149,15 @@ impl Settings {
                 (((w as f64 * scale).round() as u32).max(1), ih)
             }
             _ => (w, h),
+        }
+    }
+
+    pub fn dynres_config(&self) -> crate::DynResConfig {
+        crate::DynResConfig {
+            target_ms: self.dynamic_target_ms,
+            floor: self.dynamic_floor,
+            ceil: self.dynamic_ceil,
+            ..Default::default()
         }
     }
 

@@ -564,7 +564,9 @@ pub fn bench(common: &Common, args: &BenchArgs) -> i32 {
     let workers = common.workers(&settings);
     let first = args.plan().scenes.first().copied().unwrap_or(common.scene);
     let mut eng = Engine::new(ctx, settings.clone(), first, common.pool_scale, FORMAT, size, workers);
-    eng.renderer.fixed_scale = Some(eng.renderer.scale);
+    if !settings.dynamic_res {
+        eng.renderer.fixed_scale = Some(eng.renderer.scale);
+    }
     let target = eng.renderer.offscreen_target(size);
     let view = target.create_view(&Default::default());
     let mut runner = BenchRunner::new(args.plan());
@@ -593,6 +595,9 @@ pub fn bench(common: &Common, args: &BenchArgs) -> i32 {
         if !eng.renderer.ctx.timestamps {
             latest = wall.to_vec();
             got = true;
+        }
+        if got {
+            eng.renderer.update_scale(latest.iter().map(|p| p.ms).sum());
         }
         runner.after_frame(&eng, cpu_ms, got.then_some(&latest[..]), || {
             let m = machine::footprint_mb();

@@ -56,7 +56,11 @@ fn tent(d: f32) -> f32 {
 // Current frame's bilinear colour at internal position sp (OPT off: a
 // hardware sample; on: filtered by the caller from its loaded taps).
 fn sample_cur(sp: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(colour_in, lin, sp / vec2<f32>(frame.alloc_size), 0.0).rgb;
+    // Clamped to the rendered sub-rect: with dynamic resolution the texels
+    // past it hold an older, larger frame (identical result at full size).
+    let in_size = vec2<f32>(f32(frame.width), f32(frame.height));
+    let c = clamp(sp, vec2<f32>(0.5), in_size - 0.5);
+    return textureSampleLevel(colour_in, lin, c / vec2<f32>(frame.alloc_size), 0.0).rgb;
 }
 
 // Blend the reprojected history into `cur` for output pixel `p`.

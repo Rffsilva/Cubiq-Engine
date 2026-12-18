@@ -55,6 +55,24 @@ pub struct Common {
     /// Run in a window instead of borderless fullscreen.
     #[arg(long, global = true)]
     pub windowed: bool,
+    /// Dynamic internal resolution: hold 60 fps by scaling the traced
+    /// resolution (0.6x to 1.0x of the preset; 1.25x on m4) in steps of 8 px.
+    /// On by default in the viewer; off in bench, profile and selftest unless
+    /// given (a bench then reports the scale distribution).
+    #[arg(long, global = true)]
+    pub dynres: bool,
+    /// Turn dynamic resolution off (fixed preset resolution).
+    #[arg(long, global = true, conflicts_with = "dynres")]
+    pub no_dynres: bool,
+    /// GPU time the controller holds, ms (default 14.0 = 16.7 minus margin;
+    /// e.g. 7.0 to hold 120 fps).
+    #[arg(long, global = true)]
+    pub dynres_target: Option<f32>,
+    /// Smallest and largest scale relative to the preset's internal size.
+    #[arg(long, global = true)]
+    pub dynres_min: Option<f32>,
+    #[arg(long, global = true)]
+    pub dynres_max: Option<f32>,
     /// Disable vsync. In a benchmark this gives real GPU times (no clock-down
     /// while waiting for the display); the results file records it.
     #[arg(long, global = true)]
@@ -249,8 +267,35 @@ fn main() {
 }
 
 impl Common {
+    /// Settings for tools that must stay comparable: dynamic resolution is
+    /// only on when asked for with `--dynres`.
     pub fn settings(&self) -> Settings {
-        Settings::preset(self.preset)
+        let mut s = Settings::preset(self.preset);
+        s.dynamic_res = self.dynres && !self.no_dynres;
+        self.apply_dynres_tuning(&mut s);
+        s
+    }
+
+    fn apply_dynres_tuning(&self, s: &mut Settings) {
+        if let Some(t) = self.dynres_target {
+            s.dynamic_target_ms = t.clamp(2.0, 250.0);
+        }
+        if let Some(v) = self.dynres_min {
+            s.dynamic_floor = v.clamp(0.1, 1.0);
+        }
+        if let Some(v) = self.dynres_max {
+            s.dynamic_ceil = v.clamp(1.0, 2.0);
+        }
+    }
+
+    /// Settings for the viewer: dynamic resolution on unless `--no-dynres`
+    /// (a bench run follows `settings()` instead).
+    pub fn viewer_settings(&self, bench: bool) -> Settings {
+        let mut s = self.settings();
+        if !bench {
+            s.dynamic_res = !self.no_dynres;
+        }
+        s
     }
 
     pub fn workers(&self, settings: &Settings) -> usize {
