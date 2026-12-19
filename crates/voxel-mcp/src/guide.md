@@ -1309,12 +1309,35 @@ companion, or to let another AI play it.
   or `#id`, or a point `[x, y, z]`.
 - Watch for `TURN ENDED`: the reason a turn stopped early ("arrived", a
   trigger, a message).
+- Play by intent to spend fewer calls: `play_intent {"bot": "ana",
+  "intent": {"do": "pick_up", "target": "B"}}` does the whole job and
+  answers once, with `outcome` (`done`, `failed` with why, `interrupted`
+  when the bot is hurt, someone talks to it or a cutscene starts, or
+  `out_of_time`; call again to go on) and the observation. Intents:
+  `go_to`, `pick_up` (walks into it, presses interact, until it is gone
+  or items change), `talk_to` (until a conversation opens), `use`
+  (interact once: a lever, a door), `attack` (until beaten; `ranged:
+  true` shoots from where it stands, `act` picks the key), `flee`
+  {`from`, `distance`}, `follow` {`target`, `distance`}, `explore`
+  {`toward`?} (walks to ground not walked yet) and `wait` {`until`?}.
+  `seconds` is the budget (default 20 game seconds); `stop_if_hurt:
+  false` keeps going when hit. Mix intents and turns freely: intents for
+  errands, play_turn for fine control (jumps, aiming, answers).
+- The player remembers the game: `play_memory {"bot": "ana"}` lists
+  every thing it has seen with where and how long ago it last saw it
+  (also out of view, and `GONE` once picked up or beaten), how much
+  ground it has walked and which directions nearby it has not, its notes
+  and how its last intents went. Observations add `REMEMBER` lines for
+  the nearest remembered things out of view and `NOTE` lines.
+  `play_memory {"bot": "ana", "note": {"plan": "key first, then the
+  door"}}` writes a note (null deletes one): keep your plan, codes and
+  clues there instead of in your own context.
 - Programs that do not speak MCP: `cubiq ai-play <project>` runs the
   game in a terminal as a stream. It writes the observation (ending in
   a line `---`, or one JSON object per line with `--format json`), then
   reads one line per turn: a play_turn as JSON without `bot`
-  (`{"go_to": "B", "ticks": 120}`), an empty line to wait, `quit` to
-  stop. A bad line answers `ERROR <field>: <message>` and runs nothing.
+  (`{"go_to": "B", "ticks": 120}`), a play_intent (`{"intent": {"do":
+  "explore"}}`), an empty line to wait, `quit` to stop. A bad line answers `ERROR <field>: <message>` and runs nothing.
   `--bots ana,ben` adds players (the stream is the first one's); no
   window or GPU is needed.
 - What makes a game easy for an AI to play is the same as for a person:
