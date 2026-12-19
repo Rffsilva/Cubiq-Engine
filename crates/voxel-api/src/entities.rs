@@ -161,6 +161,7 @@ impl Session {
 
     fn entities_write(&mut self, list: Vec<LevelEntity>) -> ApiResult<()> {
         self.writable_project()?;
+        self.check_entity_claims(&list)?;
         let path = self.entities_path()?;
         let text = toml::to_string(&EntitiesFile { entity: list }).map_err(|e| ApiError::internal(e.to_string()))?;
         let tmp = path.with_extension("toml.tmp");
@@ -169,6 +170,32 @@ impl Session {
             .map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display())))?;
         let world = self.world()?.name.clone();
         self.emit(Event::EntitiesChanged { world });
+        Ok(())
+    }
+
+    /// Entities added, moved, changed or removed must not sit in another
+    /// agent's claimed region (team.rs).
+    fn check_entity_claims(&self, new: &[LevelEntity]) -> ApiResult<()> {
+        let who = self.actor().to_string();
+        if who.is_empty() {
+            return Ok(());
+        }
+        let old = self.entity_list()?;
+        let world = self.world()?.name.clone();
+        let same = |a: &LevelEntity, b: &LevelEntity| serde_json::to_value(a).ok() == serde_json::to_value(b).ok();
+        let touched = old
+            .iter()
+            .filter(|o| !new.iter().any(|n| n.id == o.id && same(n, o)))
+            .chain(new.iter().filter(|n| !old.iter().any(|o| o.id == n.id && same(n, o))));
+        for e in touched {
+            self.check_claims_box(&who, &world, e.pos, e.pos).map_err(|err| {
+                err.with_field(if e.name.is_empty() {
+                    format!("entity {}", e.id)
+                } else {
+                    format!("entity '{}'", e.name)
+                })
+            })?;
+        }
         Ok(())
     }
 

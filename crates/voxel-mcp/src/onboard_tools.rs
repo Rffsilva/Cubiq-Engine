@@ -170,6 +170,12 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         &["pin_"],
     ),
     (
+        "team",
+        "Several agents on one game",
+        "Agents sharing one server: join with a name, a shared task board, region and script claims that keep agents out of each other's work, messages.",
+        &["team_", "task_", "region_claim", "region_release"],
+    ),
+    (
         "kit",
         "Game kit and templates",
         "Ready-made behaviours (health, pickups, doors, rounds...) and whole starter games to build from.",
@@ -1250,7 +1256,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
+        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, team, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
         annotations(read_only_hint = true)
     )]
     async fn tool_help(&self, Parameters(a): Parameters<ToolHelpArgs>) -> Result<Json<ToolHelp>, ToolError> {

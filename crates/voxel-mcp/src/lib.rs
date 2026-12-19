@@ -50,6 +50,7 @@ mod screen_tools;
 mod script_tools;
 mod sound_tools;
 mod spline_tools;
+mod team_tools;
 mod telemetry_tools;
 mod test_tools;
 mod timetravel_tools;
@@ -126,7 +127,7 @@ pub async fn serve_http(
     let mut config = StreamableHttpServerConfig::default();
     config.cancellation_token = stop.child_token();
     let service = StreamableHttpService::new(
-        move || Ok(server.clone()),
+        move || Ok(server.for_connection()),
         std::sync::Arc::new(LocalSessionManager::default()),
         config,
     );

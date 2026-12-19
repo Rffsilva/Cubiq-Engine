@@ -57,17 +57,33 @@ pub struct InProcess {
     lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
     next_id: u64,
     serving: tokio::task::JoinHandle<()>,
-    _thread: Box<dyn std::any::Any + Send>,
+    server: VoxelServer,
+    /// The session thread, kept alive while any client of it is.
+    _thread: std::sync::Arc<std::sync::Mutex<Box<dyn std::any::Any + Send>>>,
 }
 
 impl InProcess {
     /// Start a server with `opts` and say hello the way an MCP client does.
     pub async fn start(opts: ServerOptions) -> Result<Self, String> {
-        use rmcp::ServiceExt;
         let (server, thread) = VoxelServer::new(opts);
+        let thread: std::sync::Arc<std::sync::Mutex<Box<dyn std::any::Any + Send>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Box::new(thread)));
+        Self::connect(server, thread).await
+    }
+
+    /// One more client on the same server, the way a second agent connects
+    /// to a shared HTTP server: same project, its own author name and play
+    /// session.
+    pub async fn another(&self) -> Result<Self, String> {
+        Self::connect(self.server.for_connection(), self._thread.clone()).await
+    }
+
+    async fn connect(server: VoxelServer, thread: std::sync::Arc<std::sync::Mutex<Box<dyn std::any::Any + Send>>>) -> Result<Self, String> {
+        use rmcp::ServiceExt;
         let (ours, theirs) = tokio::io::duplex(1 << 22);
+        let serving_server = server.clone();
         let serving = tokio::spawn(async move {
-            if let Ok(s) = server.serve(tokio::io::split(theirs)).await {
+            if let Ok(s) = serving_server.serve(tokio::io::split(theirs)).await {
                 let _ = s.waiting().await;
             }
         });
@@ -77,7 +93,8 @@ impl InProcess {
             lines: BufReader::new(read).lines(),
             next_id: 1,
             serving,
-            _thread: Box::new(thread),
+            server,
+            _thread: thread,
         };
         me.request(
             "initialize",

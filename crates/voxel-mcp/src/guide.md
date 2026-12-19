@@ -33,7 +33,7 @@ over between calls, so use a saved play test (`play_test_run`) or
 
 - `tool_help {}` is the index: tool groups (start, inspect, author,
   assets, render, test, play, script, nav, audio, effects, cutscenes,
-  lighting, pins, jobs), one line each with their tool names.
+  lighting, pins, team, jobs), one line each with their tool names.
 - `tool_help {"group": "pins"}`: one line per tool in a group.
 - `tool_help {"task": "pin a comment"}`: plain words in, the most
   relevant tools, guide sections and recipes out.
@@ -1221,6 +1221,39 @@ salt stays on the server. `--no-telemetry` turns it off.
   "all"}` puts players and bots side by side per step. Players much
   slower than bots at a step means the game is harder than its tests
   think: fix that step, then `playtest_report` again.
+
+## Several agents on one game: team board and claims
+
+Several agents can build one game at the same time. Start one shared
+server, `cubiq mcp --project <folder> --http 127.0.0.1:7878`, and point
+every agent at `http://127.0.0.1:7878/mcp` (the editor's MCP address
+works the same way). Each connection has its own name and its own play
+session; the project, worlds and journal are shared. The board is kept in
+the project at `team/board.json`, so it outlives the agents.
+
+- `team_join {"name": "builder-1", "role": "builder"}` first: the name goes
+  on your edits (undo only reverses your own), tasks, claims and messages.
+  Use a name no other agent uses.
+- A lead splits the game with `task_add`: one area (`min`/`max`) or set of
+  scripts (`files`) per task, `depends_on` for order ("door script" after
+  "castle"). Tasks that do not overlap can run at the same time.
+- Workers loop: `team_board` (tasks, who does what, live claims, messages
+  to you, and `next`), `task_claim {}` (takes the next ready task and
+  claims its area and scripts, default 60 minutes; claim it again to
+  extend), do the work, `task_update {"id": 3, "status": "done", "note":
+  "..."}` (ends its claims), repeat. `blocked` with a note when stuck;
+  `open` gives a task back.
+- While a claim lasts, other agents' edits, entity changes and script
+  writes inside it are refused with error code `conflict`, naming the
+  owner, the purpose and the minutes left. Work elsewhere, ask with
+  `team_post {"text": "...", "to": "builder-1"}`, or wait. Claims end on
+  their own, so a stopped agent never locks a place for good;
+  `region_release {"id": 4, "force": true}` clears one sooner.
+- `region_claim` claims a box or scripts without a task (a quick fix, a
+  test area); `region_release` ends your own claim early.
+- Testers: `play_start` on your own connection does not disturb the
+  others' games; post bugs to the owner of the task (`team_post`) or add a
+  task for them.
 
 ## Giving the game to players
 
