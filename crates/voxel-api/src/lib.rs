@@ -19,6 +19,7 @@ pub mod library_icon;
 pub mod limits;
 pub mod materials;
 pub mod mesh_import;
+pub mod modelgen;
 pub mod models;
 pub mod ops;
 pub mod packs;

@@ -8,11 +8,13 @@
 
 pub mod agentbench;
 mod agentbench_tools;
+mod assetgen_tools;
 pub mod calllog;
 pub mod client;
 mod combat_tools;
 mod cutscene_tools;
 mod describe_tools;
+mod design_tools;
 mod dialogue_tools;
 mod dist_tools;
 mod entity_tools;
@@ -20,6 +22,8 @@ mod fx_tools;
 mod gamecheck;
 mod gamecheck_tools;
 mod graph_tools;
+pub mod gym;
+mod gym_tools;
 pub mod image;
 mod import_tools;
 mod job_tools;
@@ -27,12 +31,14 @@ mod kit_tools;
 mod library_tools;
 mod look_tools;
 mod nav_tools;
+mod npc_tools;
 mod onboard_tools;
 mod perf_tools;
 mod physics_tools;
 mod pin_tools;
 pub mod play;
 mod play_tools;
+mod playtest_tools;
 mod prefab_tools;
 mod quest_tools;
 mod record_tools;
@@ -44,7 +50,10 @@ mod screen_tools;
 mod script_tools;
 mod sound_tools;
 mod spline_tools;
+mod team_tools;
+mod telemetry_tools;
 mod test_tools;
+mod timetravel_tools;
 mod tools;
 mod water_tools;
 mod workshop_tools;
@@ -118,7 +127,7 @@ pub async fn serve_http(
     let mut config = StreamableHttpServerConfig::default();
     config.cancellation_token = stop.child_token();
     let service = StreamableHttpService::new(
-        move || Ok(server.clone()),
+        move || Ok(server.for_connection()),
         std::sync::Arc::new(LocalSessionManager::default()),
         config,
     );

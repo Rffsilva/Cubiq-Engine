@@ -25,11 +25,13 @@ mod editor;
 mod engine;
 mod estimate;
 mod game_cli;
+mod gym_cli;
 mod headless;
 mod icon;
 mod machine;
 mod mcp_render;
 mod new_game;
+mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;
@@ -220,6 +222,12 @@ enum Command {
         /// and edits still do).
         #[arg(long)]
         no_render: bool,
+        /// Serve over Streamable HTTP at http://<addr>/mcp instead of stdin
+        /// and stdout, so several agents can work on one project at once
+        /// (each connection joins with its own name: team_join). Loopback
+        /// only, e.g. 127.0.0.1:7878.
+        #[arg(long)]
+        http: Option<std::net::SocketAddr>,
     },
     /// Call one MCP tool from a shell, without an MCP client: prints the
     /// tool's answer as JSON (exit code 1 when the tool reports an error).
@@ -281,6 +289,10 @@ enum Command {
     /// The agent benchmark: game-making tasks with automatic scores
     /// (list, prompt, setup, score, replay).
     AgentBench(agent_bench_cli::AgentBenchArgs),
+    /// A project's games as training environments (reset, step,
+    /// observation, reward) over JSON lines, several at once, as fast as
+    /// the machine runs.
+    Gym(gym_cli::GymArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -366,6 +378,7 @@ fn main() {
         Command::McpConfig(a) => dist::mcp_config(&a),
         Command::Doctor(a) => dist::doctor(&a),
         Command::AgentBench(a) => agent_bench_cli::run(&a),
+        Command::Gym(a) => gym_cli::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
@@ -432,6 +445,7 @@ fn main() {
             open,
             project,
             no_render,
+            http,
         } => {
             let (projects_root, open) = match project {
                 Some(p) => match one_project(&p) {
@@ -443,7 +457,7 @@ fn main() {
                 },
                 None => (projects_root, open),
             };
-            mcp(&cli.common, projects_root, author, open, no_render)
+            mcp(&cli.common, projects_root, author, open, no_render, http)
         }
     };
     std::process::exit(code);
@@ -609,7 +623,14 @@ fn tool_output(result: &serde_json::Value) -> String {
     out.join("\n")
 }
 
-fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Option<String>, no_render: bool) -> i32 {
+fn mcp(
+    common: &Common,
+    projects_root: Option<PathBuf>,
+    author: String,
+    open: Option<String>,
+    no_render: bool,
+    http: Option<std::net::SocketAddr>,
+) -> i32 {
     let root = match projects_root.or_else(|| platform::home_dir().map(|h| h.join("VoxelGames"))) {
         Some(r) => r,
         None => {
@@ -644,6 +665,26 @@ fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Op
             return 2;
         }
     };
+    if let Some(addr) = http {
+        return rt.block_on(async move {
+            let (server, _thread) = voxel_mcp::VoxelServer::new(opts);
+            let stop = tokio_util::sync::CancellationToken::new();
+            match voxel_mcp::serve_http(server, addr, stop.clone()).await {
+                Ok((bound, task)) => {
+                    // stdout carries nothing else here: say where to connect.
+                    println!("cubiq mcp: serving http://{bound}/mcp (Ctrl+C stops)");
+                    let _ = tokio::signal::ctrl_c().await;
+                    stop.cancel();
+                    let _ = task.await;
+                    0
+                }
+                Err(e) => {
+                    eprintln!("cubiq mcp: cannot listen on {addr}: {e}");
+                    2
+                }
+            }
+        });
+    }
     match rt.block_on(voxel_mcp::serve_stdio(opts)) {
         Ok(()) => 0,
         Err(e) => {

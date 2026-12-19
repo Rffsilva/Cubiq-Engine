@@ -7,6 +7,7 @@
 //!
 //! [`GameRules`]: voxel_net::core::GameRules
 
+pub mod brain;
 mod diagnose;
 pub mod kit;
 mod runtime;
@@ -38,6 +39,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "hud",
     "sound",
     "sound_to",
+    "ask",
+    "track",
     "effect",
     "players",
     "entity",
@@ -104,6 +107,7 @@ pub const EVENTS: &[&str] = &[
     "arrive",
     "stuck",
     "ui_click",
+    "chat",
     "choice",
     "talk_end",
     "action",
@@ -344,7 +348,7 @@ impl Watcher {
         self.signature = sig;
         Some(load_dir(&self.root).and_then(|s| {
             let problems = check(&s);
-            Ok((ScriptRules::new(s)?, problems))
+            Ok((ScriptRules::new(s)?.with_project_root(&self.root), problems))
         }))
     }
 }

@@ -127,6 +127,7 @@ impl Session {
     pub fn script_write(&self, name: &str, source: &str) -> ApiResult<ScriptInfo> {
         self.writable_root()?;
         check_script_name(name)?;
+        self.check_claims_file(self.actor(), name)?;
         if source.len() > MAX_SCRIPT_BYTES {
             return Err(ApiError::new(
                 ErrorCode::LimitExceeded,
@@ -154,6 +155,7 @@ impl Session {
     pub fn script_delete(&self, name: &str) -> ApiResult<()> {
         self.writable_root()?;
         check_script_name(name)?;
+        self.check_claims_file(self.actor(), name)?;
         let p = self.scripts_dir()?.join(format!("{name}.luau"));
         std::fs::remove_file(&p).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("there is no script '{name}'")),

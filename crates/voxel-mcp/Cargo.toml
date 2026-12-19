@@ -8,6 +8,7 @@ rust-version = "1.89"
 [dependencies]
 voxel-api.workspace = true
 voxel-script.workspace = true
+voxel-brain.workspace = true
 voxel-anim.workspace = true
 voxel-fx.workspace = true
 voxel-library.workspace = true

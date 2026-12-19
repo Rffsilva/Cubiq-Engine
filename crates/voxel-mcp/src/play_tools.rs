@@ -34,6 +34,10 @@ pub struct PlayStartArgs {
     /// exist: every edit is already saved.
     #[serde(default)]
     pub world: Option<String>,
+    /// Record telemetry for this game, as a real server does (source
+    /// "bots"), so telemetry_report can compare bots with real players.
+    #[serde(default)]
+    pub telemetry: bool,
 }
 
 fn one_bot() -> Vec<String> {
@@ -279,6 +283,14 @@ impl VoxelServer {
 
     /// Start a session from the open project (copy of its files).
     pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
+        // A folder per game, so games started side by side (a check while
+        // another game runs, parallel playtests) never share one.
+        static GAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let play_dir = format!(
+            "{}-g{}",
+            self.play_dir_name(),
+            GAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
         let (world_name, files, dir, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
@@ -288,7 +300,7 @@ impl VoxelServer {
                 }
                 let (name, files) = s.snapshot_files()?;
                 let root = s.project_root()?;
-                let dir = root.join(".voxel").join("play").join(std::process::id().to_string());
+                let dir = root.join(".voxel").join("play").join(play_dir);
                 Ok((name, files, dir, root))
             })
             .await?;
@@ -356,7 +368,11 @@ impl VoxelServer {
             tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;
-            let s = self.start_play(a.world, a.bots).await?;
+            let mut s = self.start_play(a.world, a.bots).await?;
+            if a.telemetry {
+                let root = self.session_call(|s| s.project_root()).await?;
+                s.record_telemetry(&root)?;
+            }
             let started = PlayStarted {
                 world: s.world.clone(),
                 tick: s.tick(),

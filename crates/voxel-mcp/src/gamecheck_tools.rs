@@ -59,6 +59,11 @@ pub struct GameCheckArgs {
     /// renderer; skipped with a note when headless).
     #[serde(default)]
     pub render_perf: bool,
+    /// How well the bots play: "expert" (default: the best line, exact
+    /// jumps), "casual" (walks) or "novice" (walks, stops to look around,
+    /// misjudges some gap jumps). playtest_report plays all three.
+    #[serde(default)]
+    pub skill: Option<gamecheck::Skill>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -163,7 +168,8 @@ fn plan_from(a: &GameCheckArgs) -> ApiResult<CheckPlan> {
         goals,
         win: a.win.clone(),
         time_limit: (limit * voxel_sim::TICK_HZ as f64).round() as u64,
-        run: a.run,
+        run: a.run && !matches!(a.skill, Some(gamecheck::Skill::Casual | gamecheck::Skill::Novice)),
+        skill: a.skill.unwrap_or_default(),
     })
 }
 

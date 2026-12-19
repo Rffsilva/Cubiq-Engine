@@ -33,7 +33,7 @@ over between calls, so use a saved play test (`play_test_run`) or
 
 - `tool_help {}` is the index: tool groups (start, inspect, author,
   assets, render, test, play, script, nav, audio, effects, cutscenes,
-  lighting, pins, jobs), one line each with their tool names.
+  lighting, pins, team, jobs), one line each with their tool names.
 - `tool_help {"group": "pins"}`: one line per tool in a group.
 - `tool_help {"task": "pin a comment"}`: plain words in, the most
   relevant tools, guide sections and recipes out.
@@ -312,6 +312,38 @@ the person confirms another licence.
   settings. `separate: true` makes one prefab per object.
 - `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
 
+## Assets from words: sound effects, music and models
+
+When nothing in the library fits and there is no pack, make the asset
+from a few words. Each tool saves into the project, and answers with the
+exact settings it used and a description in numbers and text, because you
+cannot hear and may not see. Same words and seed give the same asset;
+another `seed` gives a variation. `model_kinds` lists what each knows.
+
+- `sound_design {"name": "pickup", "words": "short high retro coin"}`:
+  a sound effect (coin, powerup, jump, land, hit, explosion, laser, blip,
+  door, magic, alarm, step, splash, win, lose; changed by high, low,
+  short, long, soft, loud, bright, dark, metallic, wobbly, echo, rising,
+  falling, retro, smooth). To change one thing, pass the returned
+  `params` back with that field changed (`"overwrite": true`). Scripts
+  play it with `game.sound("pickup", pos)`.
+- `music_compose {"name": "theme", "words": "calm village"}`: a looping
+  tune up to 20 s (moods happy, calm, heroic, sad, tense, spooky, action,
+  mystery; fast, slow, soft, loud, retro, smooth, no drums, drums only,
+  short, long, "in D"). The answer lists the key, tempo, chords per bar
+  and melody notes, and `play_it` is the Luau that loops it for every
+  player. Different places can have different tunes: one per mood.
+- `model_design {"name": "pine1", "words": "big snowy pine"}`: a prefab
+  (tree, pine, palm, bush, cactus, mushroom, rock, crystal, house, tower,
+  well, crate, barrel, chest, lamp, fence, creature, coin; tiny, small,
+  big, huge; tall, squat; snowy, golden, stone, mossy, brick, wooden,
+  red, blue, orange, dark, sandy, glowing; "red roof" colours that part).
+  `spec.materials` sets any part to any material, including the
+  project's own (`material_define`). The answer has the shapes: change
+  one and build it with `prefab_from_shapes`. Look with `prefab_preview`
+  before placing it; make a few seeds for a forest that is not all one
+  tree.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then
@@ -409,7 +441,8 @@ the person confirms another licence.
   stone, wood, metal, grass...; digging, building, pieces breaking off,
   landings), muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
-  `sound_import` adds WAV and OGG files; the starter library has 28 more. You cannot hear, so check with numbers
+  `sound_import` adds WAV and OGG files; the starter library has 28 more;
+  `sound_design` and `music_compose` make new ones from words. You cannot hear, so check with numbers
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
@@ -709,6 +742,35 @@ the person confirms another licence.
   `play_expect` knows the events "dialogue_choice" and "dialogue_end"
   (`trigger` is the dialogue's name). Each `play_start` begins with empty
   player data.
+
+## Characters that answer in their own words (on a budget)
+
+Dialogue trees are exact; for open talk, a character can answer what a
+player types with a language model, within a budget the game sets.
+
+1. `npc_ai_get` shows an example `npc_ai.toml`; change it and
+   `npc_ai_save` it. Each persona has `who` (who they are, how they
+   talk), `facts` (what they know about the game), `rules` (word ->
+   line, free and instant), `fallback` lines and `memory` (exchanges
+   remembered per player). The budget: `calls_per_minute`,
+   `calls_per_player_per_minute`, `max_calls` per game,
+   `max_output_tokens`, `max_reply_chars`. `provider = "rules"` never
+   calls a model; `"claude"` asks Claude (`model`, default
+   claude-opus-5-5 at effort low) on the game server with the server's
+   ANTHROPIC_API_KEY, which players never see.
+2. In a script: `game.on("chat", function(player, text) ... end)` and
+   `game.ask(persona, player, text, function(reply, info) game.tell(player,
+   reply) end)`. The answer is a rule, else the model while the budget
+   allows, else a fallback line: the callback always runs; `info.source`
+   says which ("rules", "ai", "fallback") and `info.reason` why.
+3. `npc_ai_test {"persona": "baker", "text": "where are the coins?"}`
+   shows the rule or fallback answer and the system prompt;
+   `"live": true` spends one real call to hear the voice (needs
+   credentials where the MCP server runs).
+
+Play sessions, `game_check`, playtests and the gym never call the
+model: there characters answer with rules and fallback lines, so tests
+are free and repeatable. Write rules for anything a test depends on.
 
 ## Quests and inventory
 
@@ -1092,6 +1154,106 @@ after every larger change.
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
 
+## Time travel: rewind a game and find when something happened
+
+Every running game records its steps (the bots' inputs and the ticks
+they ran), and the game logic is deterministic, so the engine can play
+any game again, tick for tick.
+
+- `play_history {}`: the steps so far, with the tick each started.
+- `play_rewind {"tick": 300}`: back to tick 300; the game goes on from
+  there with play_step, so you can try something else at the same moment.
+  What came after is dropped.
+- `play_find {"expect": [...]}`: the first tick where every expectation
+  passes (play_expect's kinds, plus `{"expect": "gone", "entity":
+  "coin3"}` or `"#12"` by id for something that disappeared), and what
+  happened in that tick: `changes` (entities that appeared, went, or
+  changed props or script, with their scripts), `events`, script `log`
+  lines (errors come with a traceback) and `messages`. `stay: true` leaves
+  the game at that tick so play_state and play_view show the moment.
+  Debug like this: "the door never opened" -> play_find {"expect":
+  [{"expect": "prop", "entity": "door", "prop": "open", "equals": true}]};
+  not found -> the condition never held; found -> read the changes.
+- Replays use the scripts on disk now. Changed a script? play_rewind to
+  just before the bug and step again: the same moment with the fix.
+
+## Games as training environments: cubiq gym
+
+Other AIs (reinforcement learners, search, evolution) learn by playing a
+game thousands of times. `cubiq gym <project>` runs a project's worlds as
+environments over JSON lines on stdin and stdout: `make` (world, bots,
+reward), `reset`, `step` (play_step's inputs), `step_all` (several
+environments at once, one thread each), `close`. Games run as fast as
+the machine allows (hundreds of times real time on one core).
+
+- Observation: the tick, each bot (position, velocity, on ground, HUD,
+  screen values, items, score) and the 24 nearest entities to the first
+  bot within 60 m.
+- Reward (`gym_info` shows the defaults): `win` (game_check's win
+  condition) and `win_reward` 10, `trigger_reward` 1 (first entry per
+  trigger and bot), `score_prop` "score" with `score_reward` 1 per point,
+  `death_reward` -1, `tick_reward` 0, `max_ticks` 9000. `done` at the win,
+  `truncated` at max_ticks.
+- `gym_episode {"reward": {...}, "steps": [...]}` plays one whole episode
+  from a list of steps in a fresh game and returns the reward per step:
+  a quick way to see what a scripted run earns, or to check that a
+  reward is reachable before handing the game to a learner.
+- `examples/gym/cubiq_gym.py` is a Python client (no packages needed).
+- playtest_report plays its three skills side by side the same way.
+## What real players do: telemetry
+
+`cubiq serve` records what players do to `telemetry/` in the project:
+joins and leaves, a position every 2 s, respawns, triggers entered,
+dialogue answers, chat lines (counted, never their text) and the game's
+`game.track` milestones. Players are salted hashes of their names; the
+salt stays on the server. `--no-telemetry` turns it off.
+
+- Mark the milestones that matter: `game.track("coin", player)`,
+  `game.track("boss_down", player)`, `game.track("win", player)`. The
+  kit already tracks pickup, checkpoint, death, killzone, race_start,
+  race_finish, quest_start, quest_done and win.
+- `telemetry_report {}`: plays and how long they last, the funnel of
+  milestones (share of plays reaching each, median time, how many go on
+  from the step before), where players quit, die and stand idle, a heat
+  map (8 m cells, top-down) and findings with fixes, worst first.
+- Compare with bots: `play_start {"telemetry": true, ...}` records a
+  bot game the same way (source "bots"); `telemetry_report {"source":
+  "all"}` puts players and bots side by side per step. Players much
+  slower than bots at a step means the game is harder than its tests
+  think: fix that step, then `playtest_report` again.
+
+## Several agents on one game: team board and claims
+
+Several agents can build one game at the same time. Start one shared
+server, `cubiq mcp --project <folder> --http 127.0.0.1:7878`, and point
+every agent at `http://127.0.0.1:7878/mcp` (the editor's MCP address
+works the same way). Each connection has its own name and its own play
+session; the project, worlds and journal are shared. The board is kept in
+the project at `team/board.json`, so it outlives the agents.
+
+- `team_join {"name": "builder-1", "role": "builder"}` first: the name goes
+  on your edits (undo only reverses your own), tasks, claims and messages.
+  Use a name no other agent uses.
+- A lead splits the game with `task_add`: one area (`min`/`max`) or set of
+  scripts (`files`) per task, `depends_on` for order ("door script" after
+  "castle"). Tasks that do not overlap can run at the same time.
+- Workers loop: `team_board` (tasks, who does what, live claims, messages
+  to you, and `next`), `task_claim {}` (takes the next ready task and
+  claims its area and scripts, default 60 minutes; claim it again to
+  extend), do the work, `task_update {"id": 3, "status": "done", "note":
+  "..."}` (ends its claims), repeat. `blocked` with a note when stuck;
+  `open` gives a task back.
+- While a claim lasts, other agents' edits, entity changes and script
+  writes inside it are refused with error code `conflict`, naming the
+  owner, the purpose and the minutes left. Work elsewhere, ask with
+  `team_post {"text": "...", "to": "builder-1"}`, or wait. Claims end on
+  their own, so a stopped agent never locks a place for good;
+  `region_release {"id": 4, "force": true}` clears one sooner.
+- `region_claim` claims a box or scripts without a task (a quick fix, a
+  test area); `region_release` ends your own claim early.
+- Testers: `play_start` on your own connection does not disturb the
+  others' games; post bugs to the owner of the task (`team_post`) or add a
+  task for them.
 
 ## Playing a game as an AI (no graphics)
 
@@ -1251,7 +1413,68 @@ companion, or to let another AI play it.
   prints the table; exit code 0 = all passed, 1 = something failed.
   `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.
+- `skill`: "expert" (default), "casual" or "novice" bots; see
+  `playtest_report` below for what each does.
 
+
+## The design file: know when the game is done
+
+Write what the game must be before building it, as data the engine can
+check: `design.toml` in the project folder.
+
+- `design_get {}`: the design, or (no design yet, `exists: false`) an
+  example to start from.
+- `design_save {"design": {...}}`: title, pitch, genre, core_loop, win,
+  lose, win_condition (what bots look for, like {"hud_contains":
+  "wins"}), players [min, max], and one `level` per world:
+  - `world`, `about`, `generator` ("flat", "terrain"...),
+  - `has`: counts the world must hold, each one of `kind` (entity kind),
+    `script` (entities with that script) or `prefab` (stamps of it),
+    with `min` and/or `max` and a `why`,
+  - `time_of_day` [from, to] hours, `playable` (default true: bots must
+    win it),
+  - `pacing`: win_min_s / win_max_s (a casual player's time to win),
+    first_goal_max_s, longest_wait_max_s, novices_win, overall_min
+    (playtest_report's overall score).
+  Plus `assets` (scripts, screens, cutscenes, dialogues, quests, sounds,
+  effects, prefabs that must exist by name) and raw `check`s (the agent
+  benchmark's format: a tool call and what its answer must say).
+- `design_check {}`: every line against the project: done/total, each
+  line with what was found and `how` to fix it, and `next`, the first
+  thing to do. `{"play": false}` skips game_check and playtest_report for
+  a quick look (a second or two). It reads the saved project with a
+  second, read-only server, so it never disturbs a running game.
+- The loop: design_save, build, design_check, fix `next`, repeat until
+  `complete: true`. Change the design when the person changes their mind,
+  not to make a check pass.
+
+## Is it fun? playtest_report
+
+game_check says whether a game works; `playtest_report` says whether it
+plays well. Run it once game_check passes.
+
+- It plays the world three times with one bot each: `expert` (runs, the
+  best line, exact jumps), `casual` (walks) and `novice` (walks, stops to
+  look around every few seconds, misjudges the speed of some gap jumps).
+  `skills` picks fewer. `game_check {"skill": "novice"}` plays one.
+- Per skill: seconds to win, seconds to the first goal, the longest
+  stretch with nothing reached, deaths (fight deaths, falls caught by a
+  kill zone or checkpoint, falling out), where it got stuck.
+- `difficulty_curve`: per goal, novice time over expert time. Rising
+  means the game gets harder as it goes (usually good); `curve_shape`
+  says rising, flat, falling or spiky.
+- `scores` out of 100: completable (share of skills that win), pacing
+  (a quick first goal, no long waits, not too short or long), challenge
+  (novices clearly slower or dying a little, but still winning) and
+  overall.
+- `problems`, most important first, each with a `fix`: nothing_to_do,
+  unwinnable, too_hard_for_novices, slow_start (first goal over 20 s),
+  dull_stretch (over 30 s with nothing reached), too_short (under 30 s),
+  too_long (over 15 min), no_challenge, deaths, win_unclear,
+  script_errors, quests_unfinished. `pin: true` pins each one that has a
+  place (tag "playtest") so the person sees them in the editor.
+- Aim for an overall score of 80 or more. Bots fight the same at every
+  skill, so in fighting games the curve says less: look at deaths.
 
 ## The agent benchmark: how good is an AI at making games here?
 

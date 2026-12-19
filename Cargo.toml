@@ -21,12 +21,13 @@ members = [
     "crates/voxel-cutscene",
     "crates/voxel-ui",
     "crates/voxel-library",
+    "crates/voxel-brain",
 ]
 
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
-rust-version = "1.88"
+rust-version = "1.94"
 
 [workspace.dependencies]
 # wgpu ships a breaking major release about every quarter: pinned, upgraded
@@ -38,7 +39,10 @@ glam = { version = "0.34", features = ["bytemuck", "serde"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# The Anthropic SDK (voxel-brain) turns these on, and features are shared by
+# every crate in a build: on for all, so every build (with or without
+# voxel-brain) orders JSON maps and parses floats the same way.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 pollster = "1"
 log = "0.4"
 env_logger = "0.11"
@@ -75,6 +79,7 @@ voxel-anim = { path = "crates/voxel-anim" }
 voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
 voxel-library = { path = "crates/voxel-library" }
+voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
 

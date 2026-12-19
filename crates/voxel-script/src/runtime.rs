@@ -133,6 +133,43 @@ struct Timer {
     f: Function,
 }
 
+/// A `game.ask` waiting for its answer.
+struct PendingAsk {
+    script: String,
+    f: Function,
+    persona: String,
+    player: Option<u32>,
+    text: String,
+    at: u64,
+    /// The live brain was asked (else the answer is in `ready`).
+    live: bool,
+}
+
+/// An answer to deliver.
+struct Answer {
+    text: String,
+    source: &'static str,
+    reason: String,
+    tokens_in: u64,
+    tokens_out: u64,
+}
+
+#[derive(Default)]
+struct Asks {
+    pending: BTreeMap<u64, PendingAsk>,
+    ready: Vec<(u64, Answer)>,
+    seq: u64,
+    budget: crate::brain::Budget,
+    /// npc_ai.toml, loaded on the first ask.
+    ai: Option<Arc<crate::brain::NpcAi>>,
+    memory: HashMap<(String, u32), std::collections::VecDeque<(String, String)>>,
+    fallback_turn: HashMap<String, usize>,
+}
+
+/// Ids of asks: unique per rules instance (a script reload makes new
+/// rules while the live brain may still answer the old ones).
+static ASK_BASE: AtomicU64 = AtomicU64::new(1);
+
 struct Instance {
     script: String,
     me: Table,
@@ -167,6 +204,7 @@ struct Rt {
     /// game kit set (shown under it).
     hud_game: HashMap<u32, String>,
     hud_kit: HashMap<u32, String>,
+    asks: Asks,
 }
 
 /// Runs a project's scripts as the game server's rules.
@@ -187,6 +225,7 @@ pub struct ScriptRules {
     /// The game has quest files (looked up once).
     has_quests: std::cell::OnceCell<bool>,
     tracer: Tracer,
+    project_root: Option<std::path::PathBuf>,
 }
 
 pub(crate) fn chunk_name(script: &str) -> String {
@@ -292,7 +331,14 @@ impl ScriptRules {
 
     /// Rules running the scripts of the project at `root`.
     pub fn from_project(root: &std::path::Path) -> Result<Self, String> {
-        Self::new(crate::load_dir(root)?)
+        Ok(Self::new(crate::load_dir(root)?)?.with_project_root(root))
+    }
+
+    /// The project folder for files only the server reads (`npc_ai.toml`);
+    /// without it they are looked for in the game's own copy.
+    pub fn with_project_root(mut self, root: &std::path::Path) -> Self {
+        self.project_root = Some(root.to_path_buf());
+        self
     }
 
     fn build(scripts: Vec<Script>) -> mlua::Result<Self> {
@@ -333,6 +379,10 @@ impl ScriptRules {
         Ok(Self {
             rt: RefCell::new(Rt {
                 rng: 0x9E37_79B9_7F4A_7C15,
+                asks: Asks {
+                    seq: ASK_BASE.fetch_add(1, Ordering::Relaxed) << 32,
+                    ..Default::default()
+                },
                 ..Default::default()
             }),
             sources,
@@ -347,6 +397,7 @@ impl ScriptRules {
             budget: TICK_BUDGET_MS * 1_000_000,
             has_quests: Default::default(),
             tracer: Tracer::new(&lua)?,
+            project_root: None,
             lua,
         })
     }
@@ -697,6 +748,12 @@ impl ScriptRules {
                     explode,
                     ..
                 } => self.on_projectile_hit(ac, *projectile, *owner, *target, *pos, *normal, *damage, *explode),
+                SimEvent::Track { .. } => {}
+                SimEvent::Chat { entity, text } => {
+                    for (s, f) in self.handlers("chat") {
+                        self.call(ac, &s, &f, (entity.0, text.as_str()), "'chat'");
+                    }
+                }
                 SimEvent::UiClick { entity, screen, element } => {
                     for (s, f) in self.handlers("ui_click") {
                         self.call(
@@ -856,6 +913,7 @@ impl ScriptRules {
             self.call(ac, &s, &f, DT, "'tick'");
             self.settle(ac);
         }
+        self.deliver_asks(ac);
         // Timers due now, in id order.
         let now = ac.borrow().sim.tick;
         let due: Vec<u64> = self.rt.borrow().timers.iter().filter(|t| t.1.due <= now).map(|t| *t.0).collect();
@@ -1236,6 +1294,36 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Ok(())
             },
         )?,
+    )?;
+    set(
+        "track",
+        scope.create_function(move |_, (name, player, value): (String, Option<u32>, Option<f64>)| {
+            let ok = !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !ok {
+                return Err(rt_err(
+                    "game.track: the name is 1 to 40 letters, digits, '_' or '-' (like \"coin\" or \"boss_down\")",
+                ));
+            }
+            let value = value.unwrap_or(1.0);
+            if !value.is_finite() {
+                return Err(rt_err("game.track: the value must be a finite number"));
+            }
+            let mut a = ac.borrow_mut();
+            if a.events.len() < 1024 {
+                a.events.push(SimEvent::Track {
+                    entity: player.map(EntityId),
+                    name,
+                    value,
+                });
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "ask",
+        scope.create_function(move |_, (persona, player, text, f): (String, Option<u32>, String, Function)| {
+            ask(this, ac, persona, player, text, f)
+        })?,
     )?;
     set(
         "sound_to",
@@ -1902,5 +1990,252 @@ fn trace_suffix(text: &str, suffix: &str) -> String {
     match text.split_once('\n') {
         Some((first, rest)) => format!("{first} {suffix}\n{rest}"),
         None => format!("{text} {suffix}"),
+    }
+}
+
+/// `game.ask(persona, player, text, fn(reply, info))`.
+fn ask(
+    this: &ScriptRules,
+    ac: &RefCell<&mut CoreAccess<'_>>,
+    persona: String,
+    player: Option<u32>,
+    text: String,
+    f: Function,
+) -> mlua::Result<()> {
+    use crate::brain::{AskRequest, NpcAi, Provider, live_brain};
+    let now = ac.borrow().sim.tick;
+    let ai = {
+        let loaded = this.rt.borrow().asks.ai.clone();
+        match loaded {
+            Some(a) => a,
+            None => {
+                let root = match &this.project_root {
+                    Some(r) => r.clone(),
+                    None => ac
+                        .borrow()
+                        .session
+                        .project_root()
+                        .map_err(|_| rt_err("game.ask: no project is open (npc_ai.toml lives in the project)"))?,
+                };
+                let a = NpcAi::load(&root)
+                    .map_err(|e| rt_err(format!("game.ask: {e}")))?
+                    .ok_or_else(|| rt_err("game.ask: the project has no npc_ai.toml; write one with the npc_ai_save tool"))?;
+                let a = Arc::new(a);
+                this.rt.borrow_mut().asks.ai = Some(a.clone());
+                a
+            }
+        }
+    };
+    let Some(p) = ai.persona.get(&persona) else {
+        return Err(rt_err(format!(
+            "game.ask: no persona '{persona}' in npc_ai.toml; personas: {}",
+            ai.persona.keys().cloned().collect::<Vec<_>>().join(", ")
+        )));
+    };
+    let text: String = text.chars().filter(|c| !c.is_control()).take(ai.max_input_chars as usize).collect();
+    let script = this.rt.borrow().current.clone();
+    let mut rt = this.rt.borrow_mut();
+    let asks = &mut rt.asks;
+    asks.seq += 1;
+    let id = asks.seq;
+    if asks.pending.len() >= 256 {
+        return Err(rt_err("game.ask: 256 questions are already waiting for answers"));
+    }
+    let mut pending = PendingAsk {
+        script,
+        f,
+        persona: persona.clone(),
+        player,
+        text: text.clone(),
+        at: now,
+        live: false,
+    };
+    let answer = |text: String, source: &'static str, reason: String| Answer {
+        text,
+        source,
+        reason,
+        tokens_in: 0,
+        tokens_out: 0,
+    };
+    if let Some(r) = p.rule_reply(&text) {
+        asks.ready.push((id, answer(r.to_string(), "rules", "a rule matched".into())));
+    } else {
+        let why = match (ai.provider, live_brain()) {
+            (Provider::Rules, _) => Err("provider is rules".to_string()),
+            (Provider::Claude, None) => Err("no live AI here (tools, tests and bots use rules and fallback lines)".to_string()),
+            (Provider::Claude, Some(b)) => match asks.budget.try_spend(&ai, now, player, TICK_HZ as u64) {
+                Ok(()) => {
+                    let history = player
+                        .and_then(|pl| asks.memory.get(&(persona.clone(), pl)))
+                        .map(|m| m.iter().cloned().collect())
+                        .unwrap_or_default();
+                    b.send(AskRequest {
+                        id,
+                        model: ai.model.clone(),
+                        effort: ai.effort.clone(),
+                        max_output_tokens: ai.max_output_tokens,
+                        system: ai.system(p),
+                        history,
+                        text: text.clone(),
+                    });
+                    pending.live = true;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+        };
+        if let Err(reason) = why {
+            let line = fallback_line(asks, &persona, p);
+            asks.ready.push((id, answer(line, "fallback", reason)));
+        }
+    }
+    asks.pending.insert(id, pending);
+    Ok(())
+}
+
+fn fallback_line(asks: &mut Asks, persona: &str, p: &crate::brain::Persona) -> String {
+    if p.fallback.is_empty() {
+        return "...".into();
+    }
+    let n = asks.fallback_turn.entry(persona.to_string()).or_insert(0);
+    let line = p.fallback[*n % p.fallback.len()].clone();
+    *n += 1;
+    line
+}
+
+impl ScriptRules {
+    /// Hand finished `game.ask` answers to their callbacks: rule and
+    /// fallback answers on the tick after the ask, live ones when they
+    /// arrive (or a fallback line after the timeout).
+    fn deliver_asks(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
+        let now = ac.borrow().sim.tick;
+        let mut out: Vec<(u64, Answer)> = Vec::new();
+        {
+            let mut rt = self.rt.borrow_mut();
+            let asks = &mut rt.asks;
+            if asks.pending.is_empty() {
+                return;
+            }
+            let ready = std::mem::take(&mut asks.ready);
+            for (id, a) in ready {
+                if asks.pending.get(&id).is_some_and(|p| p.at < now) {
+                    out.push((id, a));
+                } else {
+                    asks.ready.push((id, a));
+                }
+            }
+            if asks.pending.values().any(|p| p.live)
+                && let Some(b) = crate::brain::live_brain()
+            {
+                for r in b.take() {
+                    if !asks.pending.contains_key(&r.id) {
+                        continue;
+                    }
+                    let ai = asks.ai.clone().expect("asked");
+                    let a = match r.text {
+                        Some(t) if !t.trim().is_empty() => Answer {
+                            text: t.trim().chars().take(ai.max_reply_chars as usize).collect(),
+                            source: "ai",
+                            reason: String::new(),
+                            tokens_in: r.input_tokens,
+                            tokens_out: r.output_tokens,
+                        },
+                        _ => {
+                            let pa = &asks.pending[&r.id];
+                            let persona = pa.persona.clone();
+                            let line = fallback_line(asks, &persona, &ai.persona[&persona]);
+                            Answer {
+                                text: line,
+                                source: "fallback",
+                                reason: r.error.unwrap_or_else(|| "empty reply".into()),
+                                tokens_in: r.input_tokens,
+                                tokens_out: r.output_tokens,
+                            }
+                        }
+                    };
+                    out.push((r.id, a));
+                }
+            }
+            if let Some(ai) = asks.ai.clone() {
+                let limit = (ai.timeout_s * TICK_HZ as f32) as u64;
+                let late: Vec<u64> = asks
+                    .pending
+                    .iter()
+                    .filter(|(id, p)| p.live && now.saturating_sub(p.at) > limit && !out.iter().any(|o| o.0 == **id))
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in late {
+                    let persona = asks.pending[&id].persona.clone();
+                    let line = fallback_line(asks, &persona, &ai.persona[&persona]);
+                    out.push((
+                        id,
+                        Answer {
+                            text: line,
+                            source: "fallback",
+                            reason: format!("no answer in {} s", ai.timeout_s),
+                            tokens_in: 0,
+                            tokens_out: 0,
+                        },
+                    ));
+                }
+            }
+        }
+        out.sort_by_key(|o| o.0);
+        for (id, a) in out {
+            let Some(p) = self.rt.borrow_mut().asks.pending.remove(&id) else {
+                continue;
+            };
+            if a.source != "fallback"
+                && let Some(pl) = p.player
+            {
+                let mut rt = self.rt.borrow_mut();
+                let keep = rt.asks.ai.as_ref().map_or(0, |ai| ai.persona[&p.persona].memory) as usize;
+                if keep > 0 {
+                    let m = rt.asks.memory.entry((p.persona.clone(), pl)).or_default();
+                    m.push_back((p.text.clone(), a.text.clone()));
+                    while m.len() > keep {
+                        m.pop_front();
+                    }
+                }
+            }
+            let wait = now.saturating_sub(p.at) as f64 * DT;
+            ac.borrow_mut().log.push(LogLine::Info(format!(
+                "[npc {}] {:?} -> {:?} ({}{}{})",
+                p.persona,
+                p.text,
+                a.text,
+                a.source,
+                if a.reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", a.reason)
+                },
+                if a.tokens_in + a.tokens_out > 0 {
+                    format!(", {} + {} tokens", a.tokens_in, a.tokens_out)
+                } else {
+                    String::new()
+                }
+            )));
+            let info = (|| -> mlua::Result<Table> {
+                let t = self.lua.create_table()?;
+                t.raw_set("source", a.source)?;
+                t.raw_set("reason", a.reason.as_str())?;
+                t.raw_set("tokens_in", a.tokens_in)?;
+                t.raw_set("tokens_out", a.tokens_out)?;
+                t.raw_set("wait_s", wait)?;
+                t.raw_set("persona", p.persona.as_str())?;
+                if let Some(pl) = p.player {
+                    t.raw_set("player", pl)?;
+                }
+                Ok(t)
+            })();
+            match info {
+                Ok(info) => {
+                    self.call(ac, &p.script, &p.f, (a.text, info), "the answer to game.ask");
+                    self.settle(ac);
+                }
+                Err(e) => self.failed(ac, &p.script, &e),
+            }
+        }
     }
 }

@@ -64,6 +64,8 @@ pub mod scripts;
 pub mod snapshots;
 #[path = "sounds.rs"]
 pub mod sounds;
+#[path = "team.rs"]
+pub mod team;
 #[path = "templates.rs"]
 pub mod templates;
 #[path = "workshop.rs"]
@@ -179,6 +181,9 @@ pub struct Session {
     /// Set on a joined editor: the host it mirrors. Local changes are
     /// refused; they go through the host (see replica.rs).
     replica: Option<String>,
+    /// Who the current command acts for (set per call by the MCP server):
+    /// entity and script changes are checked against team claims with it.
+    actor: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -411,6 +416,7 @@ impl Session {
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::table()),
             replica: None,
+            actor: String::new(),
         }
     }
 
@@ -1091,6 +1097,10 @@ impl Session {
             ));
         }
         let bounds = op_bounds(&stored, &self.models)?;
+        if let Some((lo, hi)) = bounds {
+            let world = self.world()?.name.clone();
+            self.check_claims_box(author, &world, lo.to_array(), hi.to_array())?;
+        }
         let mut new_edits = Vec::with_capacity(stored.len());
         for op in &stored {
             new_edits.push(op.to_edit(&self.models)?);

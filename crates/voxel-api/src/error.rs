@@ -17,6 +17,9 @@ pub enum ErrorCode {
     FailedPrecondition,
     /// The project is open read-only (another process is writing it).
     ReadOnly,
+    /// Another agent holds it (a region or file claim, or a task). Work
+    /// elsewhere, ask them with team_post, or wait for the claim to end.
+    Conflict,
     /// A size or count limit; split the work into smaller calls.
     LimitExceeded,
     /// Files written by a newer engine.

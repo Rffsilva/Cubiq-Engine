@@ -24,6 +24,7 @@ pub mod players;
 pub mod proto;
 pub mod quests;
 pub mod server;
+pub mod telemetry;
 pub mod wire;
 
 /// Network protocol version; both sides must match.

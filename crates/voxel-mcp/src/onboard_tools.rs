@@ -33,6 +33,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         &[
             "project_overview",
             "tool_help",
+            "design_",
             "recipe",
             "engine_info",
             "project_",
@@ -83,8 +84,18 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "assets",
         "Assets",
-        "Reusable project assets: the starter library (ready-made props, characters, sounds, effects), art pack import and credits, prefabs (stamp them), materials, rigs and clips, procedural graphs.",
-        &["prefab_", "material_", "rig_", "clip_", "graph_", "library_", "pack_", "credits_"],
+        "Reusable project assets: the starter library (ready-made props, characters, sounds, effects), art pack import and credits, prefabs (stamp them; model_design makes one from words), materials, rigs and clips, procedural graphs.",
+        &[
+            "prefab_",
+            "model_",
+            "material_",
+            "rig_",
+            "clip_",
+            "graph_",
+            "library_",
+            "pack_",
+            "credits_",
+        ],
     ),
     (
         "render",
@@ -103,20 +114,29 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "test",
         "Tests and checks",
-        "Prove a level works and keeps working: fact checks, saved tests, golden images, saved play tests.",
-        &["world_check", "test_", "golden_check", "play_test_", "game_check", "game_"],
+        "Prove a level works and keeps working: fact checks, saved tests, golden images, saved play tests, playtest reports, and what real players did (telemetry).",
+        &[
+            "world_check",
+            "test_",
+            "golden_check",
+            "play_test_",
+            "game_check",
+            "game_",
+            "playtest_",
+            "telemetry_",
+        ],
     ),
     (
         "play",
         "Play the game",
         "Run the real game with bot players, step it, watch, check expectations, film it.",
-        &["play_"],
+        &["play_", "gym_"],
     ),
     (
         "script",
         "Game scripts",
-        "Luau game rules: reference, read, write, check.",
-        &["script_"],
+        "Luau game rules: reference, read, write, check; talking characters that answer in their own words on a budget (npc_ai_).",
+        &["script_", "npc_"],
     ),
     (
         "nav",
@@ -127,8 +147,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "audio",
         "Sound",
-        "Sounds and how places sound: list, import, preview, probe, mix a scene.",
-        &["sound_", "audio_"],
+        "Sounds and how places sound: make sound effects and looping music from words, list, import, preview, probe, mix a scene.",
+        &["sound_", "audio_", "music_"],
     ),
     (
         "effects",
@@ -148,6 +168,12 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "Pins",
         "Notes stuck to places, between the owner (editor Pins tab) and agents: list, see, add with a picture, reply, resolve, show all on one picture.",
         &["pin_"],
+    ),
+    (
+        "team",
+        "Several agents on one game",
+        "Agents sharing one server: join with a name, a shared task board, region and script claims that keep agents out of each other's work, messages.",
+        &["team_", "task_", "region_claim", "region_release"],
     ),
     (
         "kit",
@@ -581,7 +607,7 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 2. `world_create {"name": "<level-name>", "generator": "flat"}` ("terrain" for landscapes; `generator_list` shows all), or `world_open` an existing world.
 3. `world_describe {}` then `world_text_map {"min": [x, z], "max": [x, z]}` to plan coordinates. Metres, y up, 1 voxel = 0.0625 m; a person is 1.8 m, a door 1 x 2.1 m. `ground_height` before placing anything.
 4. Tell the person the plan: `pin_add {"text": "plan: ...", "pos": [x, y, z], "tags": ["plan"]}`.
-5. Build in labelled batches with `edit` (one batch per feature: fill, then carve rooms, doors and windows, then paint paths). Repeated parts: build once, `prefab_from_region`, then `stamp` ops. Rules (forests, terraces): `graph_save` + a graph op.
+5. Build in labelled batches with `edit` (one batch per feature: fill, then carve rooms, doors and windows, then paint paths). Repeated parts: build once, `prefab_from_region` (or `model_design` from words: trees, rocks, houses), then `stamp` ops. Rules (forests, terraces): `graph_save` + a graph op.
 6. Make it playable: `entity_place` spawn(s) on the ground, triggers at goals, props. `lighting_set` for the mood.
 7. Look and fix: `render_views` around the main areas, `world_loose_pieces` for floating bits.
 8. Prove it: `world_check` the key facts (door openings empty, spawn standable), then `test_save` them.
@@ -625,13 +651,14 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
         r#"Make a {genre} game: {idea}
 
 1. Orient: `project_overview {}`; new game: `project_create {"path": "<short-name>", "description": "{idea}"}`. Read the resource voxel://guide once, and `script_reference {}`.
-2. Design first, in a pin the person can read: `pin_add {"text": "Design: core loop, win and lose, controls, levels", "pos": [0, 0, 0], "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
+2. Design first, as data: `design_get {}` for an example, then `design_save {"design": {...}}` with the core loop, win and lose, each level's contents and pacing targets. Tell the person in a pin: `pin_add {"text": "Design: ...", "pos": [0, 0, 0], "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
 3. Level: follow `recipe {"name": "build_level"}` (spawn, goal trigger, a few obstacles).
 4. Rules: `script_write` behaviours (a script that returns a table; name it in an entity's `script` field), `script_check {}` until clean. Score, timers, win/lose via game.* calls.
 5. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
-6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
-7. Test: follow `recipe {"name": "playtest"}`; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
-8. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic."#,
+6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`; make missing ones with `sound_design`), music (`music_compose`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
+7. Test: `game_check {"remember": true, ...}` until it passes, then `playtest_report {"pin": true}` and fix its problems (slow start, dull stretches, too hard for novices) until the overall score is 80 or more; follow `recipe {"name": "playtest"}` for hands-on play; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
+8. Done when `design_check {}` says complete: fix its `next` line until then.
+9. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic (design_save it first)."#,
     ),
 ];
 
@@ -1229,7 +1256,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
+        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, team, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
         annotations(read_only_hint = true)
     )]
     async fn tool_help(&self, Parameters(a): Parameters<ToolHelpArgs>) -> Result<Json<ToolHelp>, ToolError> {

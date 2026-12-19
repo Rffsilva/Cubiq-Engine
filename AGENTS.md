@@ -50,7 +50,7 @@ cargo build --release -p voxel-app              # what users run: target/release
 ./scripts/install-from-source.sh                            # release build + `cubiq` on PATH (users)
 ```
 
-- Rust 1.88 or newer. Build only the crates you need with `-p`; a full
+- Rust 1.94 or newer. Build only the crates you need with `-p`; a full
   debug `target/` is many GB and the debug `cubiq` binary is about 900 MB.
 - macOS: if linking fails with "tapi error ... unknown architecture
   arm64e.x1-macos" (the macOS 27 SDK), build with the 26.x SDK:

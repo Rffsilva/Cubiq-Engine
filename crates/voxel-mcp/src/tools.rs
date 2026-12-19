@@ -61,14 +61,24 @@ impl Default for ServerOptions {
 #[derive(Clone)]
 pub struct VoxelServer {
     session: SessionHandle,
-    author: String,
+    /// Name on this connection's edits; `team_join` changes it. Each HTTP
+    /// connection gets its own (see `for_connection`).
+    author: Arc<std::sync::RwLock<String>>,
     renderer: Option<Arc<dyn WorldRenderer>>,
     live_view: Option<Arc<dyn LiveView>>,
     jobs: Arc<crate::job_tools::Jobs>,
     play: crate::play_tools::PlaySlot,
     call_log: Option<Arc<crate::calllog::CallLog>>,
+    /// Numbers the servers of this process (0 for the first), so each
+    /// has its own play folder.
+    instance: u64,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
+}
+
+fn next_instance() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A failed command, returned as a tool result the agent can read
@@ -334,7 +344,7 @@ impl VoxelServer {
         }
         Self {
             session,
-            author: opts.author.clone(),
+            author: Arc::new(std::sync::RwLock::new(opts.author.clone())),
             renderer: opts.renderer.clone(),
             live_view: opts.live_view.clone(),
             jobs: crate::job_tools::Jobs::new(
@@ -346,6 +356,7 @@ impl VoxelServer {
             ),
             play: crate::play_tools::PlaySlot::default(),
             call_log: crate::calllog::CallLog::from_env().map(Arc::new),
+            instance: next_instance(),
             tool_router: Self::tool_router()
                 + Self::render_router()
                 + Self::test_router()
@@ -383,8 +394,34 @@ impl VoxelServer {
                 + Self::dist_router()
                 + Self::combat_router()
                 + Self::report_router()
-                + Self::agentbench_router(),
+                + Self::agentbench_router()
+                + Self::playtest_router()
+                + Self::design_router()
+                + Self::timetravel_router()
+                + Self::gym_router()
+                + Self::assetgen_router()
+                + Self::npc_router()
+                + Self::telemetry_router()
+                + Self::team_router(),
         }
+    }
+
+    /// A copy of this server for one more client connection: the same
+    /// project, but its own author name (set with `team_join`) and its own
+    /// play session, so several agents can share one server.
+    pub fn for_connection(&self) -> Self {
+        let mut s = self.clone();
+        s.author = Arc::new(std::sync::RwLock::new(self.author_name()));
+        s.play = crate::play_tools::PlaySlot::default();
+        s.instance = next_instance();
+        s
+    }
+
+    /// Change this connection's author name (`team_join`).
+    pub(crate) fn set_author(&self, name: &str) {
+        let mut a = self.author.write().unwrap_or_else(|e| e.into_inner());
+        a.clear();
+        a.push_str(name);
     }
 
     /// Every tool this server offers, as clients see them.
@@ -400,9 +437,17 @@ impl VoxelServer {
         &self.jobs
     }
 
+    /// This server's own folder name under `.voxel/play`.
+    pub(crate) fn play_dir_name(&self) -> String {
+        match self.instance {
+            0 => std::process::id().to_string(),
+            n => format!("{}-{n}", std::process::id()),
+        }
+    }
+
     /// Name written on this server's edits, pins and replies.
     pub(crate) fn author_name(&self) -> String {
-        self.author.clone()
+        self.author.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn renderer_opt(&self) -> Option<Arc<dyn WorldRenderer>> {
@@ -424,7 +469,13 @@ impl VoxelServer {
         &self,
         f: impl FnOnce(&mut Session) -> ApiResult<R> + Send + 'static,
     ) -> ApiResult<R> {
-        let ticket = self.session.submit(f);
+        let author = self.author_name();
+        let ticket = self.session.submit(move |s| {
+            s.set_actor(&author);
+            let r = f(s);
+            s.set_actor("");
+            r
+        });
         tokio::task::spawn_blocking(move || ticket.wait())
             .await
             .map_err(|e| ApiError::internal(e.to_string()))?
@@ -443,9 +494,16 @@ impl VoxelServer {
             ct.cancelled().await;
             c2.cancel();
         });
-        let author = self.author.clone();
+        let author = self.author_name();
         // Queued before the first await, so requests keep arrival order.
-        let ticket = self.session.submit(move |s| f(s, &cancel, &author));
+        // The actor is set for the call only, so entity and script changes
+        // are checked against other agents' claims (voxel_api team.rs).
+        let ticket = self.session.submit(move |s| {
+            s.set_actor(&author);
+            let r = f(s, &cancel, &author);
+            s.set_actor("");
+            r
+        });
         let r = tokio::task::spawn_blocking(move || ticket.wait()).await;
         watcher.abort();
         match r {
