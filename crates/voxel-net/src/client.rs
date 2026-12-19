@@ -36,6 +36,10 @@ pub struct Controls {
     pub pitch_deg: f64,
     pub jump: bool,
     pub run: bool,
+    /// The primary action button (left mouse) is held down.
+    pub primary: bool,
+    /// The secondary action button (right mouse) is held down.
+    pub secondary: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -367,6 +371,9 @@ impl ClientCore {
         if let Some(d) = s.digging {
             self.digging = d;
         }
+        if let Some(p) = &s.params {
+            self.params = p.clone();
+        }
         self.cutscene = s.cutscene.clone();
         if let Some(u) = &s.ui {
             self.ui = u.clone();
@@ -437,7 +444,7 @@ impl ClientCore {
         // A small slack so frames of exactly one tick never round down to none.
         while self.acc >= DT - 1e-9 {
             self.acc = (self.acc - DT).max(0.0);
-            let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run);
+            let input = Input::new(self.next_seq, c.dir_xz, c.yaw_deg, c.pitch_deg, jump, c.run).holding(c.primary, c.secondary);
             jump = false;
             self.next_seq += 1;
             // The tick the server will apply it on, if inputs keep

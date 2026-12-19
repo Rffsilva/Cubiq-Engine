@@ -24,6 +24,7 @@ use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod combat;
 mod light;
+mod movement;
 
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
@@ -2094,6 +2095,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     combat::bind(scope, this, ac)?;
     light::bind(scope, this, ac)?;
+    movement::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,

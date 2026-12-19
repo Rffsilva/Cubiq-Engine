@@ -285,6 +285,7 @@ pub fn draw(
     values: &BTreeMap<String, serde_json::Value>,
     edit: Option<Option<usize>>,
     hover: Option<egui::Pos2>,
+    icon: &dyn Fn(&str) -> Option<egui::TextureId>,
 ) {
     let painter = ui.painter_at(rect);
     let placed = layout.place(rect.width() as f64, rect.height() as f64, values);
@@ -325,8 +326,24 @@ pub fn draw(
                     painter.rect_filled(r, round(0.1), col(bg));
                 }
             }
+            Kind::Icon => {
+                if let Some(bg) = p.background {
+                    painter.rect_filled(r, round(0.1), col(bg));
+                }
+                if let Some(t) = icon(&p.text) {
+                    let side = r.width().min(r.height());
+                    let sq = egui::Rect::from_center_size(r.center(), egui::vec2(side, side));
+                    painter.image(
+                        t,
+                        sq,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+            }
         }
-        if !p.text.is_empty() && p.kind != Kind::Panel {
+        // An icon shows its name only while the screen is being edited.
+        if !p.text.is_empty() && p.kind != Kind::Panel && (p.kind != Kind::Icon || edit.is_some()) {
             let font = egui::FontId::proportional((p.font as f32).max(1.0));
             let shadow = (p.font as f32 * 0.06).max(1.0);
             painter.text(
@@ -405,7 +422,7 @@ pub fn viewport(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, c: &mut 
         }
     }
     let layout = c.layout().cloned().unwrap_or(layout);
-    draw(ui, rect, &layout, &values, Some(c.selected), None);
+    draw(ui, rect, &layout, &values, Some(c.selected), None, &|_| None);
     busy || c.drag.is_some()
 }
 

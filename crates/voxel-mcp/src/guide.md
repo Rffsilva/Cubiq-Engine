@@ -11,8 +11,10 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
    open pins, warnings and `next` calls. No project open? It lists them.
 2. `world_describe {}`: the open world in one call (see "Understanding a
    world fast"), then `world_text_map` and `render_view`.
-3. `tool_help {"task": "what you want to do"}`: the few tools that matter
-   for a job, out of ~150, with the guide section that explains them.
+3. `tool_help {"game": "platformer"}` (also arena, rpg, sandbox,
+   collect): the dozen tools that kind of game needs, out of ~220, and
+   the guide sections to read. `tool_help {"task": "what you want to
+   do"}`: the few tools that matter for one job.
 4. `recipe {}`: step-by-step workflows (`build_level`, `fix_pins`,
    `playtest`, `make_game`), also offered as MCP prompts.
 5. Build, then prove it (`world_check`, `test_save`, `play_test_save`),
@@ -34,6 +36,9 @@ over between calls, so use a saved play test (`play_test_run`) or
 - `tool_help {}` is the index: tool groups (start, inspect, author,
   assets, render, test, play, script, nav, audio, effects, cutscenes,
   lighting, pins, team, jobs), one line each with their tool names.
+- `tool_help {"game": "sandbox"}`: where to start for a kind of game
+  (platformer, arena, rpg, sandbox, collect; words like "minecraft",
+  "mining", "shooter" or "quest" pick the nearest).
 - `tool_help {"group": "pins"}`: one line per tool in a group.
 - `tool_help {"task": "pin a comment"}`: plain words in, the most
   relevant tools, guide sections and recipes out.
@@ -717,7 +722,20 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   to check square and very wide screens too.
 - Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
   value)` sets values (nil removes), and `game.on("ui_click", function(p,
-  button, screen) ... end)` hears button clicks.
+  button, screen) ... end)` hears button clicks. Up to 256 values per
+  player.
+- Icons: an element of kind `icon` draws an item's picture (a prefab or
+  library prop by name) in its box: `"text": "pickaxe"`, or
+  `"text": "{slot1}"` for a hotbar slot a script fills with
+  `game.ui_set(p, "slot1", "torch")`. `screen_preview` draws them and
+  warns about names that are not items.
+- Colours can follow values: `"color": "{health_colour}"` (and
+  `background`) takes a "#RRGGBB(AA)" a script sets, so a bar turns red
+  when health is low or a selected slot lights up.
+- Test menus with bots: `play_state` lists each bot's `buttons` (the
+  ones shown now, with their text) and `play_step` `{"bot": "ana",
+  "click": "resume"}` clicks one, so scripts get "ui_click" exactly as
+  from a mouse.
 
 ## Dialogue and player data
 
@@ -1142,7 +1160,10 @@ after every larger change.
   or `toward` a point (straight line; walls are not avoided), plus
   `jump`, `run`, a one-time `action` (dig/build), `act` (press an
   action button: attack, use, interact), `chat` or `choose` (an answer
-  in a conversation). End early
+  in a conversation), `click` (a screen button), `hold_primary` /
+  `hold_secondary` (keep a mouse button down for the whole step, as when
+  mining), and `aim` / `aim_at` without `act` to only look somewhere.
+  End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes)
   show what happened, including sounds bots heard, effects and
@@ -1155,6 +1176,15 @@ after every larger change.
 - Same inputs give the same result, so save scripts as play tests with
   `play_test_save` and rerun them all with `play_test_run` after every
   change to a level or its scripts.
+- Test shortcuts, for test games only: `{"bot": "ana", "cheat":
+  {"give": {"pickaxe": 1}, "take": {"dirt": 5}, "teleport": [x, y, z],
+  "data": {"level": 3}, "props": {"health": 10}, "time_of_day": 20}}`
+  sets a bot up in one step instead of playing there. No game script is
+  needed; saved play tests repeat them.
+- `sound_report {}` checks every sound's loudness, harshness (hiss,
+  screech), clipping and clicks, and ones much louder than the rest;
+  run it during a playtest and it also counts how often each sound
+  played, so a sound that plays many times a minute shows up.
 - Playing never changes the project; `play_stop` ends the game.
 - `play_restart` closes the game and opens it again with the same bots,
   as a player quitting and coming back: what the game saves (players'
@@ -1179,7 +1209,13 @@ Games where players dig, build and shape the world need three things:
    box or ball changes in one call (1000 blocks: a few milliseconds);
    single `game.box` calls are fine for a few blocks a tick. No need to
    queue changes over many ticks.
-3. **Stay inside the time.** A script step that takes over 50 ms is
+3. **Let scripts shape the player.** `game.set_movement{jump = 2.5,
+   walk = 6, run = 9, gravity = 20, step = 0.6}` (metres, m/s; only the
+   ones given change) and `game.movement()`; players' own prediction
+   learns it too. `game.held(player, "primary")` is true while a player
+   holds the left mouse button ("secondary", "jump", "run" too): mine a
+   block after holding it for a while.
+4. **Stay inside the time.** A script step that takes over 50 ms is
    cut short with a warning and the game goes on; three in 10 seconds
    stop the script. In long loops, check `game.time_left()` and finish
    next tick.

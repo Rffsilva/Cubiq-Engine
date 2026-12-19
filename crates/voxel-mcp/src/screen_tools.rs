@@ -168,9 +168,49 @@ fn rgb(c: [u8; 4]) -> ([u8; 3], f32) {
     ([c[0], c[1], c[2]], c[3] as f32 / 255.0)
 }
 
-/// Draw placed elements onto a picture of the same size.
-pub fn draw(img: &mut Image, placed: &[Placed]) {
+/// Edge of the pictures icons are drawn from, pixels.
+pub const ICON_PX: u32 = 128;
+
+/// The pictures the icons of `placed` show (missing names are left out;
+/// [`warnings`]-style problems are the caller's).
+pub fn icon_names(placed: &[Placed]) -> Vec<String> {
+    let mut v: Vec<String> = placed
+        .iter()
+        .filter(|p| p.kind == Kind::Icon && !p.text.is_empty())
+        .map(|p| p.text.clone())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// [`draw`], with the pictures of icons (`ICON_PX` square RGBA by name).
+pub fn draw_with(img: &mut Image, placed: &[Placed], icons: &BTreeMap<String, Vec<u8>>) {
     for p in placed {
+        if p.kind == Kind::Icon {
+            let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
+            if let Some(bg) = p.background {
+                let (c, a) = rgb(bg);
+                im::fill_rect(img, x, y, w, h, c, a);
+            }
+            if let Some(pic) = icons.get(&p.text) {
+                // The picture fills the element's square, centred.
+                let side = w.min(h).max(1);
+                let (ox, oy) = (x + (w - side) / 2, y + (h - side) / 2);
+                for j in 0..side {
+                    for i in 0..side {
+                        let sx = (i as u32 * ICON_PX / side as u32).min(ICON_PX - 1);
+                        let sy = (j as u32 * ICON_PX / side as u32).min(ICON_PX - 1);
+                        let k = ((sy * ICON_PX + sx) * 4) as usize;
+                        let a = pic[k + 3] as f32 / 255.0;
+                        if a > 0.0 {
+                            im::fill_rect(img, ox + i, oy + j, 1, 1, [pic[k], pic[k + 1], pic[k + 2]], a);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
         if let Some(bg) = p.background {
             let (c, a) = rgb(bg);
@@ -340,7 +380,23 @@ impl VoxelServer {
             let mut img = imgs.remove(0);
             let placed = layout.place(w as f64, h as f64, &values);
             let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values);
-            draw(&mut img, &placed);
+            let names = icon_names(&placed);
+            let icons: BTreeMap<String, Vec<u8>> = self
+                .session_call(move |s| {
+                    Ok(names
+                        .into_iter()
+                        .filter_map(|n| Some((n.clone(), s.item_icon(&n, ICON_PX).ok()?)))
+                        .collect())
+                })
+                .await?;
+            for n in icon_names(&placed) {
+                if !icons.contains_key(&n) {
+                    warns.push(format!(
+                        "an icon shows '{n}', but there is no prefab or library prop or character of that name"
+                    ));
+                }
+            }
+            draw_with(&mut img, &placed, &icons);
             let mut pictures = vec![img];
             for [aw, ah] in &a.aspects {
                 let p = layout.place(*aw as f64, *ah as f64, &values);
@@ -353,7 +409,7 @@ impl VoxelServer {
                 let sh = h;
                 let sw = ((*aw as f64 / *ah as f64) * sh as f64).round().max(16.0) as u32;
                 let mut other = im::blank(sw, sh, [70, 90, 110]);
-                draw(&mut other, &layout.place(sw as f64, sh as f64, &values));
+                draw_with(&mut other, &layout.place(sw as f64, sh as f64, &values), &icons);
                 im::label(&mut other, 8, 8, &format!("{aw}x{ah}"), 2, [255, 255, 255]);
                 pictures.push(other);
             }
@@ -420,7 +476,11 @@ mod tests {
         assert!(w.iter().any(|s| s.contains("not given: name")), "{w:?}");
 
         let mut img = im::blank(320, 180, [0, 0, 0]);
-        draw(&mut img, &voxel_ui::example().place(320.0, 180.0, &voxel_ui::example().preview));
+        draw_with(
+            &mut img,
+            &voxel_ui::example().place(320.0, 180.0, &voxel_ui::example().preview),
+            &BTreeMap::new(),
+        );
         assert!(img.rgba.chunks(4).any(|px| px[0] > 150 && px[1] < 100));
     }
 }

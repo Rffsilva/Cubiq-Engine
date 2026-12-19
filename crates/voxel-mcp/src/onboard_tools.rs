@@ -727,7 +727,148 @@ pub struct ToolHelpArgs {
     /// line each.
     #[serde(default)]
     pub group: Option<String>,
+    /// A kind of game ("platformer", "arena", "rpg", "sandbox",
+    /// "collect"): the dozen or so tools to start with for it, in the
+    /// order you will need them, and the guide sections to read.
+    #[serde(default)]
+    pub game: Option<String>,
 }
+
+/// Start-here sets: a kind of game, other words for it, what it is, its
+/// tools in the order they are needed, and the guide sections to read.
+pub type StarterSet = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+pub const STARTER_SETS: &[StarterSet] = &[
+    (
+        "platformer",
+        &["parkour", "obstacle", "jump", "course", "race"],
+        "Jump and run to a goal: platforms, gaps, moving platforms, a finish line.",
+        &[
+            "template_list",
+            "template_apply",
+            "world_describe",
+            "edit",
+            "entity_place",
+            "kit_list",
+            "script_write",
+            "script_check",
+            "play_start",
+            "play_step",
+            "play_observe",
+            "game_check",
+            "playtest_report",
+        ],
+        &[
+            "Game kit: ready-made behaviours and templates",
+            "Making it a game",
+            "Is the game OK? game_check",
+        ],
+    ),
+    (
+        "arena",
+        &["shooter", "combat", "fight", "waves", "enemies"],
+        "Fight enemies or waves with weapons: health, damage, projectiles, a win when all are beaten.",
+        &[
+            "template_apply",
+            "kit_list",
+            "kit_get",
+            "entity_place",
+            "script_write",
+            "script_check",
+            "nav_map",
+            "play_start",
+            "play_step",
+            "play_aim",
+            "play_intent",
+            "game_check",
+            "playtest_report",
+        ],
+        &[
+            "Combat and NPCs",
+            "Game kit: ready-made behaviours and templates",
+            "Playing a game as an AI (no graphics)",
+        ],
+    ),
+    (
+        "rpg",
+        &["quest", "story", "adventure", "village", "npc", "dialogue"],
+        "Talk to characters and do quests: dialogue, quests, items, saved progress.",
+        &[
+            "template_apply",
+            "entity_place",
+            "dialogue_save",
+            "dialogue_check",
+            "quest_save",
+            "quest_check",
+            "npc_ai_save",
+            "screen_save",
+            "script_write",
+            "play_start",
+            "play_step",
+            "play_restart",
+            "game_check",
+        ],
+        &[
+            "Dialogue and player data",
+            "Quests and inventory",
+            "Characters that answer in their own words (on a budget)",
+        ],
+    ),
+    (
+        "sandbox",
+        &["mining", "building", "survival", "craft", "dig", "minecraft", "voxel"],
+        "Players dig, build and change the world, and the world is kept between sessions.",
+        &[
+            "world_create",
+            "world_settings",
+            "material_list",
+            "prefab_list",
+            "script_reference",
+            "script_write",
+            "script_check",
+            "screen_save",
+            "screen_preview",
+            "play_start",
+            "play_step",
+            "play_restart",
+            "play_observe",
+            "game_check",
+        ],
+        &[
+            "Games that change their world (mining, building)",
+            "Game screens (HUD and menus)",
+            "Playtesting with bots",
+        ],
+    ),
+    (
+        "collect",
+        &["coins", "hunt", "pickup", "treasure", "explore"],
+        "Find and pick up things around a level against the clock.",
+        &[
+            "template_apply",
+            "world_describe",
+            "world_text_map",
+            "entity_place",
+            "kit_list",
+            "script_write",
+            "play_start",
+            "play_intent",
+            "game_check",
+            "playtest_report",
+        ],
+        &[
+            "Game kit: ready-made behaviours and templates",
+            "Making it a game",
+            "Is it fun? playtest_report",
+        ],
+    ),
+];
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct RecipeArgs {
@@ -911,9 +1052,66 @@ impl VoxelServer {
                 "tool_help {\"task\": \"what you want to do\"}".into(),
                 "tool_help {\"tool\": \"<name>\"} for inputs and an example".into(),
                 "tool_help {\"group\": \"<id>\"} for one line per tool".into(),
+                format!(
+                    "tool_help {{\"game\": \"<kind>\"}}: the tools to start with for a kind of game ({})",
+                    STARTER_SETS.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")
+                ),
                 "recipe {} for step-by-step workflows".into(),
             ],
         }
+    }
+
+    /// The start-here set of a kind of game (or of a word for it).
+    fn help_game(&self, tools: &[Tool], g: &str) -> Result<ToolHelp, ApiError> {
+        let low = g.to_lowercase();
+        let set = STARTER_SETS
+            .iter()
+            .find(|s| s.0 == low)
+            .or_else(|| {
+                STARTER_SETS
+                    .iter()
+                    .find(|s| s.1.iter().any(|w| low.split(|c: char| !c.is_alphanumeric()).any(|x| x == *w)))
+            })
+            .ok_or_else(|| {
+                ApiError::invalid("game", format!("no start-here set for '{g}'")).with_hint(format!(
+                    "kinds: {}; or tool_help {{\"task\": \"...\"}} in your own words",
+                    STARTER_SETS.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")
+                ))
+            })?;
+        let lines = set
+            .3
+            .iter()
+            .filter_map(|n| tools.iter().find(|t| t.name == *n))
+            .map(|t| ToolLine {
+                name: t.name.to_string(),
+                group: group_of(&t.name).into(),
+                about: first_sentence(t.description.as_deref().unwrap_or(""), 160),
+            })
+            .collect();
+        let secs = guide_sections();
+        let guide = set
+            .4
+            .iter()
+            .filter_map(|title| secs.iter().find(|(t, _)| t == title))
+            .map(|(t, b)| GuideSection {
+                title: t.to_string(),
+                text: cut_lines(b, 1400),
+            })
+            .collect();
+        Ok(ToolHelp {
+            mode: "game".into(),
+            total_tools: None,
+            groups: vec![],
+            tools: lines,
+            tool: None,
+            guide,
+            recipes: vec!["make_game".into()],
+            next: vec![
+                format!("{}: {}", set.0, set.2),
+                "recipe {\"name\": \"make_game\", \"args\": {...}} for the steps".into(),
+                "tool_help {\"tool\": \"<name>\"} for inputs and an example".into(),
+            ],
+        })
     }
 
     fn help_group(&self, tools: &[Tool], g: &str) -> Result<ToolHelp, ApiError> {
@@ -1256,7 +1454,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, team, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
+        description = "Find the right tool. No arguments: the index of tool groups (start, inspect, author, assets, render, test, play, script, nav, audio, effects, cutscenes, lighting, pins, team, jobs), one line each with their tool names. `task`: plain words for what you want (\"make a door that opens\", \"pin a comment\") -> the most relevant tools, guide sections and recipes. `tool`: one tool's full description, inputs (type, required, meaning) and an example call. `group`: one line per tool in that group. `game`: a kind of game (platformer, arena, rpg, sandbox, collect) -> the dozen tools to start with, in order, and the guide sections to read. Built from the live tool list, so it is always current. Example: {\"task\": \"film a bot walking through the level\"}.",
         annotations(read_only_hint = true)
     )]
     async fn tool_help(&self, Parameters(a): Parameters<ToolHelpArgs>) -> Result<Json<ToolHelp>, ToolError> {
@@ -1267,6 +1465,8 @@ impl VoxelServer {
             self.help_task(&tools, task)
         } else if let Some(g) = a.group.as_deref().filter(|s| !s.trim().is_empty()) {
             self.help_group(&tools, g.trim())
+        } else if let Some(g) = a.game.as_deref().filter(|s| !s.trim().is_empty()) {
+            self.help_game(&tools, g.trim())
         } else {
             Ok(self.help_index(&tools))
         };

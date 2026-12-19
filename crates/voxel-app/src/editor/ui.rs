@@ -832,6 +832,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             c.dir_xz = [f[0] * fw + r[0] * rt, f[1] * fw + r[1] * rt];
             c.jump = !typing && i.key_down(Key::Space);
             c.run = !typing && i.modifiers.shift;
+            c.primary = i.pointer.primary_down();
+            c.secondary = i.pointer.secondary_down();
             stop = !typing && i.key_pressed(Key::Escape);
         });
         c.yaw_deg = yaw.to_degrees();
@@ -898,8 +900,16 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 v,
             )
         });
+        for (name, pic) in &p.icons {
+            if let (Some(pic), false) = (pic, p.icon_textures.0.contains_key(name)) {
+                let n = super::play::ICON_PX as usize;
+                let img = egui::ColorImage::from_rgba_unmultiplied([n, n], pic);
+                let t = ui.ctx().load_texture(format!("icon:{name}"), img, egui::TextureOptions::LINEAR);
+                p.icon_textures.0.insert(name.clone(), t);
+            }
+        }
         if let Some((l, v)) = &p.screen {
-            super::screens::draw(ui, rect, l, v, None, hover);
+            super::screens::draw(ui, rect, l, v, None, hover, &|n| p.icon_textures.0.get(n).map(|t| t.id()));
         }
         // I opens and closes the inventory and quest log, drawn over the
         // game's own screen.
@@ -907,7 +917,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             p.inventory_open = !p.inventory_open;
         }
         if let Some((l, v)) = &p.inventory {
-            super::screens::draw(ui, rect, l, v, None, hover);
+            super::screens::draw(ui, rect, l, v, None, hover, &|n| p.icon_textures.0.get(n).map(|t| t.id()));
         }
         // Player mode: the mouse points (instead of looking) while the game
         // screen has buttons, a conversation is open or the inventory shows.

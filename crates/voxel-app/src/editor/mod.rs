@@ -1918,6 +1918,15 @@ impl EditorApp {
         } else {
             None
         };
+        // Pictures for the screens' icons, made once per name.
+        for (l, v) in ui.screen.iter().chain(ui.inventory.iter()) {
+            for p in l.place(1920.0, 1080.0, v) {
+                if p.kind == voxel_ui::Kind::Icon && !p.text.is_empty() && !ui.icons.contains_key(&p.text) {
+                    let pic = core.session.item_icon(&p.text, play::ICON_PX).ok().map(std::sync::Arc::new);
+                    ui.icons.insert(p.text, pic);
+                }
+            }
+        }
         let lost = game.client.lost();
         let mut show = None;
         if !game.shown && game.client.core.ready {

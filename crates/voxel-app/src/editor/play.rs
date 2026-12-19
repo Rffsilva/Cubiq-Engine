@@ -69,7 +69,24 @@ pub struct PlayUi {
     pub messages: Vec<String>,
     pub stats: String,
     pub ready: bool,
+    /// Pictures the screens' icons show (by name; None: no such item),
+    /// RGBA [`ICON_PX`] square, and the textures made from them.
+    pub icons: std::collections::BTreeMap<String, Option<std::sync::Arc<Vec<u8>>>>,
+    pub icon_textures: IconTextures,
 }
+
+/// Textures made from the icon pictures, by name.
+#[derive(Default, Clone)]
+pub struct IconTextures(pub std::collections::BTreeMap<String, voxel_egui::egui::TextureHandle>);
+
+impl std::fmt::Debug for IconTextures {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
+/// Edge of the pictures game screens' icons are drawn from, pixels.
+pub const ICON_PX: u32 = 64;
 
 pub struct Play {
     pub server: Option<GameServer>,

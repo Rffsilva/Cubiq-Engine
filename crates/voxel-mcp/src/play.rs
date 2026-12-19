@@ -64,6 +64,15 @@ pub struct BotInput {
     /// Hold run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run: bool,
+    /// Hold the primary action button (left mouse) down for the whole
+    /// step, as a player mining by holding the button; scripts see it with
+    /// game.held(player, "primary"). Combine with `act: "primary"` for the
+    /// press that starts it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold_primary: bool,
+    /// Hold the secondary action button (right mouse) down for the step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold_secondary: bool,
     /// Dig or build once, at the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Action>,
@@ -76,12 +85,14 @@ pub struct BotInput {
     /// accepts at most 10 presses of a button per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<voxel_sim::ActionKind>,
-    /// With `act`: the direction to aim in, [x, y, z] (any length).
+    /// The direction to aim or look in, [x, y, z] (any length). Without
+    /// `act` the bot only turns to look that way (nothing is pressed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aim: Option<[f64; 3]>,
-    /// With `act`: a point to aim at, metres (an enemy's `pos` from
+    /// A point to aim or look at, metres (an enemy's `pos` from
     /// play_state plus about 1 m of height aims at its chest). The bot
-    /// turns to face it.
+    /// turns to face it; without `act` it only looks (to check what it
+    /// sees with play_observe or play_aim, or to look around).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aim_at: Option<[f64; 3]>,
     /// Say this in chat once, at the start of the step.
@@ -92,6 +103,52 @@ pub struct BotInput {
     /// conversation and its answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choose: Option<u32>,
+    /// Click this button of the game screen the bot is shown, once, at
+    /// the start of the step (its id; play_state lists each bot's
+    /// `buttons`). The game's scripts get the "ui_click" event, as when a
+    /// player clicks it with the mouse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
+    /// Test shortcuts, done once at the start of the step, for test games
+    /// only (players never can): give or take items, move the bot, set
+    /// its saved data or props, set the time of day. Saved play tests and
+    /// play_rewind repeat them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cheat: Option<Cheat>,
+}
+
+/// Test shortcuts for a bot (see [`BotInput::cheat`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Cheat {
+    /// Items to give: name -> count. Example: {"pickaxe": 1, "torch": 16}.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub give: BTreeMap<String, u32>,
+    /// Items to take away: name -> count (all of it when it has fewer).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub take: BTreeMap<String, u32>,
+    /// Move the bot's feet here, metres, standing still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub teleport: Option<[f64; 3]>,
+    /// Saved values of the bot's player (as game.set_data): key -> value,
+    /// null removes it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, serde_json::Value>,
+    /// Props of the bot's character (as game.set_prop), such as "health".
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, serde_json::Value>,
+    /// The time of day, hours 0 to 24 (6 sunrise, 12 noon, 18 sunset), for
+    /// everyone; a running day-night cycle keeps going from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_of_day: Option<f64>,
+}
+
+/// A button on a bot's game screen that it can click (`click`).
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct ButtonView {
+    pub id: String,
+    /// Its text, values filled in.
+    pub text: String,
 }
 
 /// Stop a step early when this happens.
@@ -295,6 +352,10 @@ pub struct BotState {
     /// The values its screen shows (game.ui_set): score, health, message...
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub screen_values: BTreeMap<String, serde_json::Value>,
+    /// The buttons its screen shows now (hidden ones left out): click one
+    /// with play_step's `click`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<ButtonView>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -1013,11 +1074,6 @@ impl PlaySession {
                     return Err(ApiError::invalid(format!("{f}.{name}"), "must be finite numbers"));
                 }
             }
-            if inp.act.is_none() && (inp.aim.is_some() || inp.aim_at.is_some()) {
-                let which = if inp.aim.is_some() { "aim" } else { "aim_at" };
-                return Err(ApiError::invalid(format!("{f}.{which}"), "aiming needs a button to press")
-                    .with_hint("add \"act\": \"primary\" (attack or use), \"secondary\" or \"interact\""));
-            }
             let aim = self.aim_dir(b, inp.aim, inp.aim_at, &f)?;
             if let Some(c) = &inp.chat
                 && (c.is_empty() || c.chars().count() > 200)
@@ -1042,9 +1098,37 @@ impl PlaySession {
                     Some(_) => {}
                 }
             }
+            if let Some(c) = &inp.cheat {
+                if let Some(t) = c.teleport
+                    && t.iter().any(|x| !x.is_finite() || x.abs() > 1e6)
+                {
+                    return Err(ApiError::invalid(format!("{f}.cheat.teleport"), "must be finite numbers"));
+                }
+                if let Some(h) = c.time_of_day
+                    && !(h.is_finite() && (0.0..=24.0).contains(&h))
+                {
+                    return Err(ApiError::invalid(format!("{f}.cheat.time_of_day"), "hours 0 to 24"));
+                }
+            }
+            if let Some(id) = &inp.click {
+                let shown = self.buttons(&self.bots[b].client);
+                if !shown.iter().any(|x| &x.id == id) {
+                    let what = match (&self.bots[b].client.ui.screen, shown.is_empty()) {
+                        (None, _) => format!("bot '{}' is shown no game screen", inp.bot),
+                        (Some(sc), true) => format!("screen '{sc}' shows no buttons now"),
+                        (Some(sc), false) => format!(
+                            "screen '{sc}' shows no button '{id}'; it shows {}",
+                            shown.iter().map(|x| format!("'{}'", x.id)).collect::<Vec<_>>().join(", ")
+                        ),
+                    };
+                    return Err(ApiError::invalid(format!("{f}.click"), what)
+                        .with_hint("play_state lists each bot's screen and buttons; a script shows a screen with game.ui"));
+                }
+            }
             let mut inp = inp.clone();
-            // Aiming somewhere turns the bot to face it, unless told otherwise.
-            if let (Some(_), Some(d)) = (inp.act, aim) {
+            // Aiming somewhere turns the bot to face it, unless told
+            // otherwise; without `act` it only looks there.
+            if let Some(d) = aim {
                 inp.aim = Some(d.to_array());
                 inp.yaw.get_or_insert(d.z.atan2(d.x).to_degrees());
                 inp.pitch.get_or_insert(d.y.clamp(-1.0, 1.0).asin().to_degrees());
@@ -1054,7 +1138,16 @@ impl PlaySession {
         for b in self.bots.iter_mut() {
             b.arrived = false;
         }
-        // One-shot actions and chat first.
+        // Test shortcuts first, then one-shot actions and chat.
+        for (i, p) in plan.iter().enumerate() {
+            if let Some(c) = p.as_ref().and_then(|p| p.cheat.as_ref()) {
+                let entity = voxel_sim::EntityId(self.bots[i].client.entity);
+                let problems = self.cheat(entity, c);
+                if !problems.is_empty() {
+                    return Err(ApiError::invalid(format!("inputs[{i}].cheat"), problems.join("; ")));
+                }
+            }
+        }
         for (b, p) in self.bots.iter_mut().zip(&plan) {
             if let Some(p) = p {
                 if let Some(a) = &p.action {
@@ -1073,6 +1166,9 @@ impl PlaySession {
                 }
                 if let Some(n) = p.choose {
                     b.client.dialogue_choose(n.saturating_sub(1));
+                }
+                if let Some(id) = &p.click {
+                    b.client.ui_click(id);
                 }
             }
         }
@@ -1321,6 +1417,77 @@ impl PlaySession {
         self.messages.iter().filter(|m| m.tick >= tick).cloned().collect()
     }
 
+    /// Do a bot's test shortcuts; returns what could not be done.
+    fn cheat(&mut self, entity: voxel_sim::EntityId, c: &Cheat) -> Vec<String> {
+        let mut problems = Vec::new();
+        self.core.access(|a| {
+            for (item, n) in &c.give {
+                if let Err(e) = a.give(entity, item, *n) {
+                    problems.push(format!("give {item}: {e}"));
+                }
+            }
+            for (item, n) in &c.take {
+                let have = a.player_data(entity).map_or(0, |d| d.count(item));
+                if let Err(e) = a.take(entity, item, (*n).min(have)) {
+                    problems.push(format!("take {item}: {e}"));
+                }
+            }
+            for (k, v) in &c.data {
+                let v = (!v.is_null()).then(|| v.clone());
+                if let Err(e) = a.data_set(entity, k, v) {
+                    problems.push(format!("data {k}: {e}"));
+                }
+            }
+            if let Some(e) = a.sim.entities.get_mut(&entity) {
+                for (k, v) in &c.props {
+                    e.props.insert(k.clone(), v.clone());
+                }
+                if let Some(t) = c.teleport {
+                    e.pos = t;
+                    if let Some(ch) = e.character.as_mut() {
+                        ch.pos = t;
+                        ch.vel = [0.0; 3];
+                    }
+                }
+            }
+            if let Some(h) = c.time_of_day {
+                let now = a.sim.tick as f64 * voxel_sim::DT;
+                let (mut l, day_secs) = match &a.light.cue {
+                    Some(cue) => (cue.at(now), cue.day_secs),
+                    None => match a.session.lighting() {
+                        Ok(l) => (l, 0.0),
+                        Err(e) => {
+                            problems.push(format!("time_of_day: {}", e.message));
+                            return;
+                        }
+                    },
+                };
+                l.time = Some(h % 24.0);
+                let tick = a.sim.tick;
+                a.light.set(voxel_net::proto::LightCue {
+                    lighting: l,
+                    tick,
+                    day_secs,
+                });
+            }
+        });
+        problems
+    }
+
+    /// The buttons a client's game screen shows now.
+    fn buttons(&self, client: &voxel_net::client::ClientCore) -> Vec<ButtonView> {
+        let Some(screen) = &client.ui.screen else { return Vec::new() };
+        let Ok(layout) = self.core.session.ui_get(screen) else {
+            return Vec::new();
+        };
+        layout
+            .place(1920.0, 1080.0, &client.ui.values)
+            .into_iter()
+            .filter(|p| p.kind == voxel_ui::Kind::Button)
+            .map(|p| ButtonView { id: p.id, text: p.text })
+            .collect()
+    }
+
     pub fn log_tail(&self, n: usize) -> Vec<String> {
         self.log[self.log.len().saturating_sub(n)..].to_vec()
     }
@@ -1346,6 +1513,7 @@ impl PlaySession {
                     quests: b.client.quests.clone(),
                     screen: b.client.ui.screen.clone(),
                     screen_values: b.client.ui.values.clone(),
+                    buttons: self.buttons(&b.client),
                     arrived: b.arrived,
                     watching: b.client.cutscene.as_ref().map(|c| Watching {
                         name: c.name.clone(),
@@ -1795,6 +1963,8 @@ fn controls(c: &ClientCore, p: Option<&BotInput>, arrived: &mut bool) -> Control
         pitch_deg: p.pitch.unwrap_or(0.0),
         jump: p.jump,
         run: p.run,
+        primary: p.hold_primary,
+        secondary: p.hold_secondary,
     }
 }
 

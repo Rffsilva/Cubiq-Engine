@@ -116,14 +116,15 @@ async fn a_bot_shoots_kit_enemies_in_a_play_session() {
     );
 
     ok(&c, "play_start", json!({"bots": ["ana"]})).await;
-    // Bad inputs say which field and how to fix it.
     let r = call(
         &c,
         "play_step",
         json!({"ticks": 1, "inputs": [{"bot": "ana", "aim_at": [5, 1, 0]}]}),
     )
     .await;
-    assert!(r.is_error == Some(true) && format!("{r:?}").contains("inputs[0].aim_at"), "{r:?}");
+    // Aiming without a button only looks: nothing is pressed.
+    assert!(r.is_error != Some(true) && !format!("{r:?}").contains("\\\"action\\\""), "{r:?}");
+    // Bad inputs say which field and how to fix it.
     let r = call(
         &c,
         "play_step",

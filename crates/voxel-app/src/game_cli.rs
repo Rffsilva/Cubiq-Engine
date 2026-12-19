@@ -185,6 +185,7 @@ impl Walk {
             pitch_deg: 0.0,
             jump: self.next() < 0.01,
             run: false,
+            ..Default::default()
         }
     }
 }

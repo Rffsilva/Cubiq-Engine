@@ -19,7 +19,7 @@ pub const DESIGN_WIDTH: f64 = 1920.0;
 pub const MAX_ELEMENTS: usize = 200;
 pub const MAX_TEXT: usize = 300;
 /// Most values a script may set for one player.
-pub const MAX_VALUES: usize = 64;
+pub const MAX_VALUES: usize = 256;
 
 /// Where an element is pinned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -79,6 +79,10 @@ pub enum Kind {
     /// Text in a box that players can click; scripts get the
     /// `"ui_click"` event with the element's id.
     Button,
+    /// The picture of a prefab or starter-library item named by `text`
+    /// (`{name}` fills in a value, so a hotbar slot can show what the
+    /// player holds); nothing shows while the name is empty.
+    Icon,
 }
 
 fn white() -> String {
@@ -114,10 +118,13 @@ pub struct Element {
     /// Text size, units (default 32).
     #[serde(default = "font")]
     pub font: f64,
-    /// Text colour, or the bar's fill, "#RRGGBB" or "#RRGGBBAA".
+    /// Text colour, or the bar's fill, "#RRGGBB" or "#RRGGBBAA", or
+    /// "{name}": the colour a value holds (scripts change it with
+    /// game.ui_set, as "#RRGGBB"; white while it has none).
     #[serde(default = "white")]
     pub color: String,
-    /// Box colour behind it (panels, buttons, bars' empty part).
+    /// Box colour behind it (panels, buttons, bars' empty part); "{name}"
+    /// takes it from a value too (none while it has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     /// Bars: the value name (or a number) that sets how full it is...
@@ -160,6 +167,21 @@ pub struct Placed {
     pub background: Option<[u8; 4]>,
     /// Bars: how full, 0..1.
     pub fill: f64,
+}
+
+/// The value name of "{name}" (a colour or picture taken from a value).
+pub fn value_ref(s: &str) -> Option<&str> {
+    let n = s.strip_prefix('{')?.strip_suffix('}')?;
+    (!n.is_empty() && !n.contains(['{', '}'])).then_some(n)
+}
+
+/// A colour: "#RRGGBB", "#RRGGBBAA", or "{name}" for the colour the value
+/// `name` holds.
+pub fn colour_with(s: &str, values: &BTreeMap<String, serde_json::Value>) -> Option<[u8; 4]> {
+    match value_ref(s) {
+        Some(n) => colour(values.get(n)?.as_str()?),
+        None => colour(s),
+    }
 }
 
 /// "#RRGGBB" or "#RRGGBBAA".
@@ -270,8 +292,8 @@ impl Layout {
                 rect: e.rect(width, height),
                 text: fill(&e.text, values),
                 font: e.font * s,
-                color: colour(&e.color).unwrap_or([255; 4]),
-                background: e.background.as_deref().and_then(colour),
+                color: colour_with(&e.color, values).unwrap_or([255; 4]),
+                background: e.background.as_deref().and_then(|b| colour_with(b, values)),
                 fill: fill_frac,
             });
         }
@@ -313,11 +335,14 @@ impl Layout {
             if e.text.chars().count() > MAX_TEXT {
                 out.push((f("text"), format!("at most {MAX_TEXT} characters")));
             }
-            if colour(&e.color).is_none() {
-                out.push((f("color"), "\"#RRGGBB\" or \"#RRGGBBAA\"".into()));
+            if colour(&e.color).is_none() && value_ref(&e.color).is_none() {
+                out.push((f("color"), "\"#RRGGBB\", \"#RRGGBBAA\" or \"{value name}\"".into()));
             }
-            if e.background.as_deref().is_some_and(|b| colour(b).is_none()) {
-                out.push((f("background"), "\"#RRGGBB\" or \"#RRGGBBAA\"".into()));
+            if e.background
+                .as_deref()
+                .is_some_and(|b| colour(b).is_none() && value_ref(b).is_none())
+            {
+                out.push((f("background"), "\"#RRGGBB\", \"#RRGGBBAA\" or \"{value name}\"".into()));
             }
             if e.kind == Kind::Bar && e.value.is_empty() {
                 out.push((f("value"), "a bar needs a value name (or number) to fill from".into()));
@@ -336,6 +361,11 @@ impl Layout {
                 v.insert(rest[i + 1..i + j].to_string());
                 rest = &rest[i + j + 1..];
             }
+            for c in std::iter::once(&e.color).chain(e.background.as_ref()) {
+                if let Some(n) = value_ref(c) {
+                    v.insert(n.to_string());
+                }
+            }
             for n in [&e.value, &e.max, &e.show_if] {
                 if !n.trim().is_empty() && n.trim().parse::<f64>().is_err() {
                     v.insert(n.trim().to_string());
@@ -352,6 +382,7 @@ impl Layout {
             Kind::Panel => "panel",
             Kind::Bar => "bar",
             Kind::Button => "button",
+            Kind::Icon => "icon",
         };
         let mut n = 1;
         while self.elements.iter().any(|e| e.id == format!("{base}{n}")) {
@@ -362,6 +393,7 @@ impl Layout {
             Kind::Panel => ([500.0, 300.0], "", Some("#00000099"), ""),
             Kind::Bar => ([400.0, 36.0], "{health}", Some("#00000099"), "health"),
             Kind::Button => ([300.0, 80.0], "Play", Some("#2B5D8CE6"), ""),
+            Kind::Icon => ([96.0, 96.0], "{held}", Some("#00000066"), ""),
         };
         self.elements.push(Element {
             id: format!("{base}{n}"),
@@ -523,5 +555,28 @@ mod tests {
         );
         assert_eq!(colour("#10203040"), Some([16, 32, 48, 64]));
         assert_eq!(example().value_names(), ["health", "message", "score"]);
+    }
+
+    #[test]
+    fn colours_and_icons_from_values() {
+        let mut l = Layout::default();
+        let i = l.add(Kind::Icon);
+        l.elements[i].text = "{slot1}".into();
+        l.elements[i].background = Some("{slot1_bg}".into());
+        assert!(l.problems().is_empty(), "{:?}", l.problems());
+        assert_eq!(l.value_names(), ["slot1", "slot1_bg"]);
+        let v = BTreeMap::from([
+            ("slot1".to_string(), serde_json::json!("pickaxe")),
+            ("slot1_bg".to_string(), serde_json::json!("#FFCC00")),
+        ]);
+        let p = &l.place(1920.0, 1080.0, &v)[0];
+        assert_eq!(
+            (p.kind, p.text.as_str(), p.background),
+            (Kind::Icon, "pickaxe", Some([255, 204, 0, 255]))
+        );
+        let p = &l.place(1920.0, 1080.0, &BTreeMap::new())[0];
+        assert_eq!((p.text.as_str(), p.background), ("", None), "no value: no picture, no box");
+        l.elements[i].color = "{".into();
+        assert_eq!(l.problems()[0].0, "elements[0].color");
     }
 }

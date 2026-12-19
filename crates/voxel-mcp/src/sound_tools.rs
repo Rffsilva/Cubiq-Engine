@@ -139,12 +139,12 @@ fn two() -> f64 {
     2.0
 }
 
-fn surface(s: Option<&str>) -> Surface {
+pub(crate) fn surface(s: Option<&str>) -> Surface {
     s.map(|m| Surface::parse(m).unwrap_or_else(|| Surface::of_material(m)))
         .unwrap_or_default()
 }
 
-fn samples(s: &Session, name: &str, surf: Surface, variant: u32) -> ApiResult<Arc<[f32]>> {
+pub(crate) fn samples(s: &Session, name: &str, surf: Surface, variant: u32) -> ApiResult<Arc<[f32]>> {
     if let Some(v) = voxel_audio::synth(name, surf, variant) {
         return Ok(v.into());
     }
