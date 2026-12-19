@@ -1,0 +1,3 @@
+{"tool": "world_create", "args": {"name": "main", "generator": "terrain", "make_default": true}}
+{"tool": "template_apply", "args": {"template": "coin_hunt", "world": "main", "options": {"coins": 30, "time": 180}}}
+{"tool": "game_check_all", "args": {}}

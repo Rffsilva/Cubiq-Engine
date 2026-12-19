@@ -39,6 +39,8 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: cargo test --release -p voxel-app --test mcp_render -- --ignored
+      - name: Agent benchmark tasks (reference solutions score full marks)
+        run: ./target/release/cubiq agent-bench replay
       - name: Headless bench smoke run
         env:
           WGPU_BACKEND: vulkan

@@ -1,0 +1,3 @@
+{"tool": "world_create", "args": {"name": "arena", "generator": "flat", "make_default": true}}
+{"tool": "template_apply", "args": {"template": "arena_survival", "world": "arena", "options": {"waves": 5, "spawners": 4, "weapon": "sword"}}}
+{"tool": "game_check_all", "args": {}}

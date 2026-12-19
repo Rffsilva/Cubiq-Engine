@@ -1,0 +1,48 @@
+id = "arena-waves"
+title = "Sword arena with five waves"
+level = 3
+minutes = 15
+brief = """
+I want a survival arena: enemies come in 5 waves from at least 4 nests,
+the player fights with a sword, and there are hearts to heal. Check that
+it runs well with two players.
+"""
+
+[[check]]
+name = "At least 4 enemy nests"
+points = 15
+tool = "entity_list"
+path = "/entities"
+count_where = ["kind", "spawner"]
+gte = 4
+
+[[check]]
+name = "5 waves"
+points = 15
+tool = "entity_list"
+path = "/entities"
+count_where = ["/props/waves", 5]
+gte = 1
+
+[[check]]
+name = "The weapon is a sword"
+points = 15
+tool = "entity_list"
+path = "/entities"
+count_where = ["name", "sword"]
+gte = 1
+
+[[check]]
+name = "Hearts to heal"
+points = 5
+tool = "entity_list"
+path = "/entities"
+count_where = ["kind", "heart"]
+gte = 1
+
+[[check]]
+name = "Bots can play it"
+points = 50
+tool = "game_check_all"
+path = "/passed"
+eq = true

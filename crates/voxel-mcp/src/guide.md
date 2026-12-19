@@ -1183,3 +1183,41 @@ after every larger change.
   `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.
 
+
+## The agent benchmark: how good is an AI at making games here?
+
+A fixed set of game-making tasks with automatic scores, so the engine's
+makers (and you) can see whether a change to the tools or this guide
+helps agents or hurts them.
+
+- `agent_bench_list {}`: the tasks, easiest first. Each has a brief (what
+  a person asks for, word for word), a starting project (empty, or a
+  template with something broken on purpose) and checks worth points
+  ("bots can play it to the win" 50, "at least 30 coins" 20, ...). Read
+  them to see what "done" means for a typical request: the checks are
+  the things people care about.
+- `agent_bench_score {"task": "coin-hunt"}` scores the open project
+  against a task: points per check, with what each check found, and
+  `passed` when every check passes. Changes nothing. When the server
+  keeps a call log it adds the effort: calls, failed calls, bytes sent
+  and read (about four bytes per model token) and minutes.
+- The call log: start the server with the environment variable
+  `CUBIQ_CALL_LOG=<file>` and every tool call adds one JSON line (tool,
+  arguments, ok, error, bytes, milliseconds).
+- From a terminal: `cubiq agent-bench list`, `cubiq agent-bench setup
+  <task> <folder>` (the starting project), `cubiq agent-bench score <task>
+  <folder> --log calls.jsonl`, `cubiq agent-bench prompt <task>` (the
+  exact prompt a live agent gets).
+- `cubiq agent-bench replay` replays every task's reference solution in a
+  fresh project and fails unless each scores full marks (and unless the
+  starting project scores less). CI runs it on every change.
+  `scripts/agent-bench.sh` gives every brief to a live agent (Claude
+  Code), scores the games and writes `report.md`; the "Agent benchmark"
+  workflow runs it weekly when the repository has an `ANTHROPIC_API_KEY`
+  secret.
+- A new task is a folder in `crates/voxel-mcp/agent-bench/<id>/` with
+  `task.toml` (brief, start, checks) and `solution.jsonl` (one
+  `{"tool": ..., "args": ...}` per line), listed in `agentbench.rs`. A
+  check is a tool call plus a JSON pointer into its answer and a test:
+  `eq`, `gte`, `lte`, `contains`, `ok = false`; `count_where = ["kind",
+  "coin"]` counts matching items of a list, `sum = "count"` adds a field.

@@ -1,0 +1,7 @@
+{"tool": "world_describe", "args": {}}
+{"tool": "entity_update", "args": {"id": 11, "props": {"cooldown": 1.2, "damage": 8, "flee_below": 0, "hostile": true, "leash": 24, "max_hp": 60, "points": 5, "sight": 10}}}
+{"tool": "entity_update", "args": {"id": 12, "props": {"cooldown": 1.2, "damage": 8, "flee_below": 0, "hostile": true, "leash": 24, "max_hp": 60, "points": 5, "sight": 10}}}
+{"tool": "entity_update", "args": {"id": 13, "props": {"cooldown": 1.2, "damage": 8, "flee_below": 0, "hostile": true, "leash": 24, "max_hp": 60, "points": 5, "sight": 10}}}
+{"tool": "entity_place", "args": {"kind": "wolf", "pos": [46, 0, 5], "script": "kit/npc", "rig": "beast_grey", "yaw": 180, "props": {"cooldown": 1.2, "damage": 8, "flee_below": 0, "hostile": true, "leash": 24, "max_hp": 60, "points": 5, "sight": 10}}}
+{"tool": "entity_place", "args": {"kind": "wolf", "pos": [44, 0, 0], "script": "kit/npc", "rig": "beast_grey", "yaw": 180, "props": {"cooldown": 1.2, "damage": 8, "flee_below": 0, "hostile": true, "leash": 24, "max_hp": 60, "points": 5, "sight": 10}}}
+{"tool": "game_check_all", "args": {}}
