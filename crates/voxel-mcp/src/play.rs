@@ -190,6 +190,9 @@ pub enum Expect {
     },
     /// Entities of this kind exist in the running game: exactly `count`.
     EntityCount { kind: String, count: usize },
+    /// No entity has this name (or, as "#12", this id) any more: it was
+    /// removed, collected or destroyed. With play_find: when it went.
+    Gone { entity: String },
     /// An entity (by name) or a bot has this prop value, set by scripts.
     Prop {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -529,6 +532,22 @@ pub struct PlaySession {
     count_bytes: bool,
     bytes_down: u64,
     bytes_up: u64,
+    /// How this game started, to play it again from the start.
+    start: StartInfo,
+    /// Every step run so far (with the ticks it really ran and no
+    /// `until`), so the game can be replayed tick for tick.
+    history: Vec<StepSpec>,
+    /// Log lines ever collected (the log itself keeps the last few).
+    log_total: u64,
+}
+
+/// What a game was started from.
+#[derive(Clone)]
+pub(crate) struct StartInfo {
+    pub world: String,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub bots: Vec<String>,
+    pub project_root: Option<PathBuf>,
 }
 
 impl Drop for PlaySession {
@@ -569,6 +588,12 @@ impl PlaySession {
         }
         let _ = std::fs::remove_dir_all(dir);
         std::fs::create_dir_all(dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+        let start = StartInfo {
+            world: world.into(),
+            files: files.clone(),
+            bots: bots.to_vec(),
+            project_root: project_root.map(Path::to_path_buf),
+        };
         let mut core = ServerCore::new(&dir.join("server"), world, files, "play").map_err(|e| {
             let _ = std::fs::remove_dir_all(dir);
             ApiError::new(ErrorCode::FailedPrecondition, format!("could not start the game: {e}"))
@@ -601,6 +626,9 @@ impl PlaySession {
             count_bytes: false,
             bytes_down: 0,
             bytes_up: 0,
+            start,
+            history: Vec::new(),
+            log_total: 0,
         };
         for (i, name) in bots.iter().enumerate() {
             let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);
@@ -674,6 +702,7 @@ impl PlaySession {
                 }
             });
         }
+        self.log_total += out.len() as u64;
         self.log.extend(out.iter().cloned());
         let n = self.log.len();
         if n > KEEP_LOG {
@@ -997,6 +1026,13 @@ impl PlaySession {
         let mut log = Vec::new();
         let mut stopped = None;
         let mut ran = 0;
+        // Kept up to date tick by tick, so a step stopped part way (an
+        // error, a cancel) is still recorded as far as it ran.
+        self.history.push(StepSpec {
+            ticks: 0,
+            inputs: spec.inputs.clone(),
+            until: None,
+        });
         while ran < spec.ticks {
             cancel.check()?;
             self.now += DT;
@@ -1008,6 +1044,9 @@ impl PlaySession {
             self.core.tick();
             self.pump()?;
             ran += 1;
+            if let Some(h) = self.history.last_mut() {
+                h.ticks = ran;
+            }
             log.extend(self.collect_log());
             self.collect_messages();
             self.collect_sounds();
@@ -1624,6 +1663,19 @@ impl PlaySession {
                 let n = self.core.sim.entities.values().filter(|e| &e.kind == kind).count();
                 (n == *count, format!("{n} entities of kind '{kind}'"))
             }
+            Expect::Gone { entity } => {
+                let id = entity.strip_prefix('#').and_then(|n| n.parse::<u32>().ok());
+                let found = self
+                    .core
+                    .sim
+                    .entities
+                    .values()
+                    .find(|e| e.name == *entity || id.is_some_and(|i| e.id.0 == i));
+                match found {
+                    Some(e) => (false, format!("{entity} is still there (id {}, kind {})", e.id.0, e.kind)),
+                    None => (true, format!("no entity {entity}")),
+                }
+            }
         })
     }
 }
@@ -1739,4 +1791,177 @@ pub fn play_test_names(root: &Path) -> Vec<String> {
         .unwrap_or_default();
     v.sort();
     v
+}
+
+// ------------------------------------------------------------ time travel
+
+/// One entity as play_find compares it from tick to tick.
+#[derive(Clone, PartialEq)]
+struct Seen {
+    kind: String,
+    name: String,
+    script: Option<String>,
+    props: String,
+    pos: [f64; 3],
+}
+
+/// Something that changed about an entity in one tick.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EntityChange {
+    pub id: u32,
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// "appeared", "gone", "props" or "script".
+    pub change: String,
+    /// The entity's script (who usually made the change, or reacted to it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    pub detail: String,
+}
+
+/// The entities of a running game, for [`changes`].
+pub(crate) struct Snapshot(BTreeMap<u32, Seen>);
+
+/// What changed between two snapshots (moves are left out: things move
+/// all the time).
+pub(crate) fn changes(before: &Snapshot, after: &Snapshot) -> Vec<EntityChange> {
+    let mut out = Vec::new();
+    for (id, b) in &before.0 {
+        match after.0.get(id) {
+            None => out.push(EntityChange {
+                id: *id,
+                kind: b.kind.clone(),
+                name: b.name.clone(),
+                change: "gone".into(),
+                script: b.script.clone(),
+                detail: format!("removed at [{:.1}, {:.1}, {:.1}]", b.pos[0], b.pos[1], b.pos[2]),
+            }),
+            Some(a) if a.props != b.props => out.push(EntityChange {
+                id: *id,
+                kind: a.kind.clone(),
+                name: a.name.clone(),
+                change: "props".into(),
+                script: a.script.clone(),
+                detail: format!("props {} -> {}", b.props, a.props),
+            }),
+            Some(a) if a.script != b.script => out.push(EntityChange {
+                id: *id,
+                kind: a.kind.clone(),
+                name: a.name.clone(),
+                change: "script".into(),
+                script: a.script.clone(),
+                detail: format!("script {:?} -> {:?}", b.script, a.script),
+            }),
+            _ => {}
+        }
+    }
+    for (id, a) in &after.0 {
+        if !before.0.contains_key(id) {
+            out.push(EntityChange {
+                id: *id,
+                kind: a.kind.clone(),
+                name: a.name.clone(),
+                change: "appeared".into(),
+                script: a.script.clone(),
+                detail: format!("at [{:.1}, {:.1}, {:.1}]", a.pos[0], a.pos[1], a.pos[2]),
+            });
+        }
+    }
+    out
+}
+
+const FOUND: &str = "\u{0}play-find: found";
+
+impl PlaySession {
+    /// Every step run so far, as it really ran.
+    pub(crate) fn history(&self) -> &[StepSpec] {
+        &self.history
+    }
+
+    pub(crate) fn start_info(&self) -> &StartInfo {
+        &self.start
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Log lines ever collected; the newest `n` of them.
+    pub(crate) fn log_total(&self) -> u64 {
+        self.log_total
+    }
+
+    pub(crate) fn log_newest(&self, n: usize) -> Vec<String> {
+        self.log[self.log.len().saturating_sub(n)..].to_vec()
+    }
+
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        Snapshot(
+            self.core
+                .sim
+                .entities
+                .values()
+                .filter(|e| e.character.is_none() && e.kind != "debris")
+                .map(|e| {
+                    (
+                        e.id.0,
+                        Seen {
+                            kind: e.kind.clone(),
+                            name: e.name.clone(),
+                            script: e.script.clone(),
+                            props: serde_json::to_string(&e.props).unwrap_or_default(),
+                            pos: e.pos,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// Play a game again from `start` in `dir`: the same world and bots,
+    /// then `history`'s steps, up to absolute tick `to_tick` (all of them
+    /// when None). `stop` is asked after every tick; when it says yes the
+    /// replay stops there and the second value is true. The game logic is
+    /// deterministic, so the replay matches the original tick for tick as
+    /// long as the scripts on disk did not change in between.
+    pub(crate) fn replay(
+        start: &StartInfo,
+        dir: &Path,
+        history: &[StepSpec],
+        to_tick: Option<u64>,
+        cancel: &Cancel,
+        stop: &mut dyn FnMut(&PlaySession) -> bool,
+    ) -> ApiResult<(PlaySession, bool)> {
+        let mut s = PlaySession::start(dir, &start.world, start.files.clone(), &start.bots, start.project_root.as_deref())?;
+        if stop(&s) {
+            return Ok((s, true));
+        }
+        for h in history {
+            if h.ticks == 0 {
+                continue;
+            }
+            let mut spec = h.clone();
+            if let Some(t) = to_tick {
+                let left = t.saturating_sub(s.tick());
+                if left == 0 {
+                    break;
+                }
+                spec.ticks = spec.ticks.min(left);
+            }
+            let r = s.step_observed(&spec, cancel, &mut |p, _| {
+                if stop(p) {
+                    Err(ApiError::new(ErrorCode::Cancelled, FOUND))
+                } else {
+                    Ok(())
+                }
+            });
+            match r {
+                Ok(_) => {}
+                Err(e) if e.message == FOUND => return Ok((s, true)),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok((s, false))
+    }
 }
