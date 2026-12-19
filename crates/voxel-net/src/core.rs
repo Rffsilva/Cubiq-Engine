@@ -276,6 +276,9 @@ pub struct CoreAccess<'a> {
     pub digging: &'a mut bool,
     /// The light scripts set (see [`ServerCore::light`]).
     pub light: &'a mut Light,
+    /// The biggest piece that falls when cut loose (see
+    /// [`ServerCore::fall_limit`]).
+    pub fall_limit: &'a mut usize,
 }
 
 /// The light scripts set, and a count of its changes (clients are sent
@@ -498,6 +501,13 @@ pub struct ServerCore {
     /// The time of day and lighting scripts set (`game.set_time_of_day`,
     /// `game.set_lighting`); none: the world's own lighting.
     pub light: Light,
+    /// The biggest piece of the world, voxels, that falls when a dig cuts
+    /// it loose; bigger ones stay where they are (and the log says so).
+    /// Scripts: `game.set_fall_limit`.
+    pub fall_limit: usize,
+    /// Set when the world's `save_world` setting is on: the changes made
+    /// since the game started are kept in the game folder.
+    world_save: Option<WorldSave>,
     world: SimWorld,
     /// The game folder (player files are kept under it).
     dir: PathBuf,
@@ -507,6 +517,16 @@ pub struct ServerCore {
     out: Vec<Outgoing>,
     /// Quest files read so far (the game's copy does not change).
     quest_defs: crate::quests::QuestCache,
+}
+
+/// What a game that saves its world keeps track of.
+struct WorldSave {
+    world: String,
+    /// The world's journal entry the game started from: everything after
+    /// it was done while playing (or put back from the save).
+    base: u64,
+    /// The journal entry last written to the save file.
+    saved: u64,
 }
 
 fn msg(to: ClientId, msg: ServerMsg) -> Outgoing {
@@ -525,6 +545,31 @@ impl ServerCore {
         });
         session.project_open(&dir.to_string_lossy()).map_err(|e| e.to_string())?;
         session.world_open(world).map_err(|e| e.to_string())?;
+        // The copy is thrown away at the next start: no need to wait for
+        // the disk on every change (what must last is in saves/).
+        session.set_durable(false);
+        let mut log = Vec::new();
+        let world_save = if session.saves_world() {
+            let base = session.last_seq().map_err(|e| e.to_string())?;
+            match crate::worldsave::load(dir, world) {
+                Ok(Some(saved)) => match session.restore_edits(saved) {
+                    Ok(n) => log.push(LogLine::Info(format!(
+                        "the saved world: put back {n} changes made in earlier games"
+                    ))),
+                    Err(e) => log.push(LogLine::Error(format!("the saved world could not be put back: {}", e.message))),
+                },
+                Ok(None) => {}
+                Err(e) => log.push(LogLine::Error(e)),
+            }
+            let saved = session.last_seq().map_err(|e| e.to_string())?;
+            Some(WorldSave {
+                world: world.to_string(),
+                base,
+                saved,
+            })
+        } else {
+            None
+        };
         let level = session.entity_list().map_err(|e| e.to_string())?;
         let spawn = DVec3::from_array(session.world_info("").map_err(|e| e.to_string())?.spawn_point);
         let (tx, events) = crossbeam_channel::unbounded();
@@ -536,10 +581,12 @@ impl ServerCore {
             clients: BTreeMap::new(),
             name: name.into(),
             rules: None,
-            log: Vec::new(),
+            log,
             tick_ms: 0.0,
             digging: true,
             light: Light::default(),
+            fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
+            world_save,
             world,
             dir: dir.to_path_buf(),
             events,
@@ -880,6 +927,41 @@ impl ServerCore {
         }
     }
 
+    /// Write everything the game keeps between sessions that changed:
+    /// players' data and, when the world saves, its changes.
+    pub fn save_all(&mut self) {
+        self.save_players();
+        self.save_world();
+    }
+
+    /// Whether the game keeps changes to its world between sessions.
+    pub fn saves_world(&self) -> bool {
+        self.world_save.is_some()
+    }
+
+    /// Write the world's changes since the game started, when the world
+    /// saves and something changed since the last write.
+    pub fn save_world(&mut self) {
+        let Some(ws) = &self.world_save else { return };
+        let Ok(last) = self.session.last_seq() else { return };
+        if last == ws.saved {
+            return;
+        }
+        let r = self
+            .session
+            .edits_after(ws.base)
+            .map_err(|e| e.message)
+            .and_then(|edits| crate::worldsave::save(&self.dir, &ws.world, &edits));
+        match r {
+            Ok(()) => {
+                if let Some(ws) = self.world_save.as_mut() {
+                    ws.saved = last;
+                }
+            }
+            Err(e) => self.log.push(LogLine::Error(format!("saving the world: {e}"))),
+        }
+    }
+
     /// Write the data of every player whose data changed since it was
     /// last written.
     pub fn save_players(&mut self) {
@@ -1020,6 +1102,7 @@ impl ServerCore {
                 events: &mut self.pending_events,
                 digging: &mut self.digging,
                 light: &mut self.light,
+                fall_limit: &mut self.fall_limit,
             };
             r.on_tick(&mut acc, events);
             self.rules = Some(r);
@@ -1034,7 +1117,7 @@ impl ServerCore {
         let mut boxes = Vec::new();
         for e in self.events.try_iter() {
             match e {
-                Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max))),
+                Event::WorldChanged { min, max, adds_only, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max), adds_only)),
                 Event::EntitiesChanged { .. } => entities_changed = true,
                 _ => {}
             }
@@ -1046,12 +1129,12 @@ impl ServerCore {
             // outside the changed boxes: forget those places too.
             for e in self.events.try_iter() {
                 match e {
-                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max))),
+                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max), true)),
                     Event::EntitiesChanged { .. } => entities_changed = true,
                     _ => {}
                 }
             }
-            for (lo, hi) in &boxes {
+            for (lo, hi, _) in &boxes {
                 self.world.forget(*lo, *hi);
             }
         }
@@ -1060,11 +1143,11 @@ impl ServerCore {
         self.projectile_hits(&events);
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
-        let boxes: Vec<(DVec3, DVec3)> = self
+        let boxes: Vec<(DVec3, DVec3, bool)> = self
             .events
             .try_iter()
             .filter_map(|e| match e {
-                Event::WorldChanged { min, max, .. } => Some((DVec3::from_array(min), DVec3::from_array(max))),
+                Event::WorldChanged { min, max, adds_only, .. } => Some((DVec3::from_array(min), DVec3::from_array(max), adds_only)),
                 _ => None,
             })
             .collect();
@@ -1075,17 +1158,17 @@ impl ServerCore {
             let mut boxes = boxes;
             for e in self.events.try_iter() {
                 match e {
-                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max))),
+                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max), true)),
                     Event::EntitiesChanged { .. } => entities_changed = true,
                     _ => {}
                 }
             }
-            for (lo, hi) in &boxes {
+            for (lo, hi, _) in &boxes {
                 self.world.forget(*lo, *hi);
             }
         }
         if self.sim.tick.is_multiple_of(SAVE_EVERY) {
-            self.save_players();
+            self.save_all();
         }
         let level = if entities_changed {
             self.session.entities_bytes().ok()
@@ -1104,24 +1187,41 @@ impl ServerCore {
     /// After voxels changed: wake bodies there, and drop pieces that lost
     /// their support as falling debris. The lift-out edits are drained
     /// here so they do not trigger another search.
-    fn break_loose(&mut self, boxes: &[(DVec3, DVec3)]) -> Vec<SimEvent> {
+    /// Pieces cut loose by the changes in `boxes` (min, max, only added
+    /// material) break off and fall.
+    fn break_loose(&mut self, boxes: &[(DVec3, DVec3, bool)]) -> Vec<SimEvent> {
         let mut out = Vec::new();
-        for (lo, hi) in boxes {
+        for (lo, hi, adds_only) in boxes {
             self.sim.wake_bodies(*lo - DVec3::ONE, *hi + DVec3::ONE);
+            // Adding material never cuts anything loose: building is cheap.
+            // A fall limit of 0: nothing falls.
+            if *adds_only || self.fall_limit == 0 {
+                continue;
+            }
             let q = voxel_api::session::destruction::PieceSearch {
                 min: lo.to_array(),
                 max: hi.to_array(),
                 margin_m: None,
-                max_piece_voxels: None,
+                max_piece_voxels: Some(self.fall_limit),
             };
-            let pieces = match self.session.detach_pieces(&q) {
+            let found = match self.session.detach_pieces_report(&q) {
                 Ok(p) => p,
                 Err(e) => {
                     self.log.push(LogLine::Error(format!("destruction check: {}", e.message)));
                     continue;
                 }
             };
-            for p in pieces {
+            for t in &found.too_big {
+                let c = (DVec3::from_array(t.min) + DVec3::from_array(t.max)) * 0.5;
+                self.log.push(LogLine::Info(format!(
+                    "warning: a piece near ({:.1}, {:.1}, {:.1}) may be hanging in the air, but it is bigger than {:.0} cubic metres, so it does not fall; scripts can raise the limit with game.set_fall_limit(cubic_metres)",
+                    c.x,
+                    c.y,
+                    c.z,
+                    t.limit_voxels as f64 / voxel_api::session::destruction::VOXELS_PER_M3
+                )));
+            }
+            for p in found.pieces {
                 let Ok((_, model, vs)) = self.session.prefab_object(&format!("#{}", p.model)) else {
                     continue;
                 };
@@ -1346,6 +1446,6 @@ impl ServerCore {
 impl Drop for ServerCore {
     /// A server that stops keeps what its players earned.
     fn drop(&mut self) {
-        self.save_players();
+        self.save_all();
     }
 }

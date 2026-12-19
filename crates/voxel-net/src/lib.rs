@@ -26,6 +26,7 @@ pub mod quests;
 pub mod server;
 pub mod telemetry;
 pub mod wire;
+pub mod worldsave;
 
 /// Network protocol version; both sides must match.
 pub const VERSION: u32 = 12;

@@ -37,6 +37,8 @@ pub struct Journal<T> {
     path: PathBuf,
     file: Option<File>,
     last_seq: u64,
+    /// Sync each entry to disk before `append` returns (the default).
+    durable: bool,
     _t: PhantomData<fn() -> T>,
 }
 
@@ -97,6 +99,7 @@ impl<T: Serialize + DeserializeOwned> Journal<T> {
                 path: path.to_path_buf(),
                 file,
                 last_seq,
+                durable: true,
                 _t: PhantomData,
             },
             entries,
@@ -116,6 +119,14 @@ impl<T: Serialize + DeserializeOwned> Journal<T> {
         self.file.is_some()
     }
 
+    /// Whether each entry is synced to disk before `append` returns. A
+    /// game's throwaway copy of a world turns this off: a sync takes
+    /// milliseconds, and a game that changes the world many times a
+    /// second keeps what must last in its save files instead.
+    pub fn set_durable(&mut self, durable: bool) {
+        self.durable = durable;
+    }
+
     /// Append one entry and make it durable. Returns it as written.
     pub fn append(&mut self, author: &str, record: T) -> Result<Entry<T>> {
         let Some(file) = self.file.as_mut() else {
@@ -132,7 +143,9 @@ impl<T: Serialize + DeserializeOwned> Journal<T> {
         use std::io::Seek;
         file.seek(std::io::SeekFrom::End(0)).map_err(|e| ProjectError::io(&self.path, e))?;
         file.write_all(&line).map_err(|e| ProjectError::io(&self.path, e))?;
-        file.sync_data().map_err(|e| ProjectError::io(&self.path, e))?;
+        if self.durable {
+            file.sync_data().map_err(|e| ProjectError::io(&self.path, e))?;
+        }
         self.last_seq = entry.seq;
         Ok(entry)
     }

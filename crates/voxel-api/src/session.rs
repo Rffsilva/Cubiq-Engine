@@ -48,6 +48,8 @@ pub mod lighting;
 pub mod overview;
 #[path = "pins.rs"]
 pub mod pins;
+#[path = "playsave.rs"]
+pub mod playsave;
 #[path = "quests.rs"]
 pub mod quests;
 #[path = "replica.rs"]
@@ -132,6 +134,10 @@ pub enum Event {
         seq: u64,
         min: Vec3m,
         max: Vec3m,
+        /// The change only added or recoloured material (nothing was
+        /// removed), so it cannot have cut a piece loose.
+        #[serde(default)]
+        adds_only: bool,
     },
     /// The project's material table changed: colours, not voxels. Upload
     /// [`crate::render::WorldRef::palette`] (or `Session::palette`) again.
@@ -266,6 +272,9 @@ pub struct WorldInfo {
     pub can_undo: bool,
     pub can_redo: bool,
     pub writable: bool,
+    /// Games keep the changes players and scripts make to this world
+    /// between sessions (set with world_settings).
+    pub save_world: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
 }
@@ -691,6 +700,7 @@ impl Session {
             seed,
             params: table,
             description: description.into(),
+            save_world: false,
         };
         p.create_world(name, &cfg).map_err(|e| ApiError::from(e).with_field("name"))?;
         let first = p.manifest().default_world.is_none();
@@ -788,6 +798,7 @@ impl Session {
             can_undo,
             can_redo,
             writable: w.journal.is_writable(),
+            save_world: w.config.save_world,
             notes: if w.journal.last_seq() >= 2000 || w.history.active_op_count() >= 5000 {
                 vec![
                     "this world has a long edit history: world_compact makes it faster to load and stream (undo history is dropped)".into(),
@@ -999,7 +1010,7 @@ impl Session {
         Ok(())
     }
 
-    fn changed(&mut self, seq: u64, b: Option<(DVec3, DVec3)>) {
+    fn changed(&mut self, seq: u64, b: Option<(DVec3, DVec3)>, adds_only: bool) {
         if let (Some((lo, hi)), Some(w)) = (b, self.world.as_ref()) {
             let world = w.name.clone();
             self.emit(Event::WorldChanged {
@@ -1007,6 +1018,7 @@ impl Session {
                 seq,
                 min: lo.to_array(),
                 max: hi.to_array(),
+                adds_only,
             });
         }
     }
@@ -1101,6 +1113,7 @@ impl Session {
             let world = self.world()?.name.clone();
             self.check_claims_box(author, &world, lo.to_array(), hi.to_array())?;
         }
+        let adds_only = stored.iter().all(StoredOp::adds_only);
         let mut new_edits = Vec::with_capacity(stored.len());
         for op in &stored {
             new_edits.push(op.to_edit(&self.models)?);
@@ -1117,7 +1130,7 @@ impl Session {
             w.edits.push(e);
         }
         let active = w.history.active_op_count();
-        self.changed(entry.seq, bounds);
+        self.changed(entry.seq, bounds, adds_only);
         let (lo, hi) = bounds.unwrap_or_default();
         Ok(EditResult {
             seq: entry.seq,
@@ -1161,7 +1174,7 @@ impl Session {
         let bounds = union_bounds(parts.into_iter().flatten());
         let revert_label = w.history.revert(target).map(|r| format!("revert to entry {}", r.to));
         let (can_undo, can_redo) = (w.history.undo_target(author).is_some(), w.history.redo_target(author).is_some());
-        self.changed(entry.seq, bounds);
+        self.changed(entry.seq, bounds, false);
         Ok(UndoResult {
             seq: entry.seq,
             target,
@@ -1261,7 +1274,7 @@ impl Session {
         );
         let entry = self.append(author, Record::Revert { to })?;
         self.sync_edits()?;
-        self.changed(entry.seq, bounds);
+        self.changed(entry.seq, bounds, false);
         Ok(RevertResult {
             seq: entry.seq,
             reverted_to: to,

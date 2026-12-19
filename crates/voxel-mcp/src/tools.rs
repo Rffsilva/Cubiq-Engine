@@ -402,7 +402,8 @@ impl VoxelServer {
                 + Self::assetgen_router()
                 + Self::npc_router()
                 + Self::telemetry_router()
-                + Self::team_router(),
+                + Self::team_router()
+                + Self::worldsave_router(),
         }
     }
 

@@ -21,8 +21,13 @@ use crate::query::Sampler;
 
 /// Default distance around the edit that is searched, metres.
 pub const DEFAULT_MARGIN_M: f64 = 3.0;
-/// Default largest piece that can come loose, voxels (2 cubic metres).
+/// Default largest piece that can come loose, voxels: 524288 voxels of
+/// 6.25 cm, which is 128 cubic metres (a 5 m cube).
 pub const DEFAULT_MAX_PIECE: usize = 8192 * 64;
+/// Largest piece size a game may allow, voxels (1024 cubic metres).
+pub const MAX_PIECE_LIMIT: usize = 1 << 22;
+/// Voxels in one cubic metre.
+pub const VOXELS_PER_M3: f64 = 4096.0;
 /// Most voxels a search region may hold.
 pub const MAX_REGION_VOXELS: i64 = 8_000_000;
 /// Most pieces lifted out by one check.
@@ -35,11 +40,13 @@ pub struct PieceSearch {
     /// The changed box, metres (an edit's bounds).
     pub min: [f64; 3],
     pub max: [f64; 3],
-    /// How far around the box to look, metres (default 3).
+    /// How far around the box to look, metres (default 3, or the edge of
+    /// a cube of `max_piece_voxels` when that is larger). A piece that
+    /// reaches the edge of the searched area counts as held up.
     #[serde(default)]
     pub margin_m: Option<f64>,
-    /// Biggest piece that can come loose, voxels (default 524288, about
-    /// 2 cubic metres). Bigger ones count as held up.
+    /// Biggest piece that can come loose, voxels (default 524288, which is
+    /// 128 cubic metres; at most 4194304). Bigger ones count as held up.
     #[serde(default)]
     pub max_piece_voxels: Option<usize>,
 }
@@ -75,16 +82,40 @@ struct Found {
     hi: IVec3,
 }
 
+/// A piece that may be hanging in the air but is bigger than the size
+/// limit, so it was left in place.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct TooBig {
+    /// Where the search stopped, metres: part of the piece.
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    /// The limit it went over, voxels.
+    pub limit_voxels: usize,
+}
+
+/// What [`Session::detach_pieces_report`] found.
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
+pub struct Detached {
+    pub pieces: Vec<DetachedPiece>,
+    pub too_big: Vec<TooBig>,
+}
+
 impl Session {
     /// Pieces near a change that nothing holds up (a query: changes nothing).
     pub fn find_pieces(&self, q: &PieceSearch) -> ApiResult<Vec<Piece>> {
-        Ok(self.search(q)?.iter().map(piece_of).collect())
+        Ok(self.search(q)?.0.iter().map(piece_of).collect())
     }
 
     /// Lift loose pieces near a change out of the world (one journal entry
     /// by "physics" each) and return them as models.
     pub fn detach_pieces(&mut self, q: &PieceSearch) -> ApiResult<Vec<DetachedPiece>> {
-        let found = self.search(q)?;
+        Ok(self.detach_pieces_report(q)?.pieces)
+    }
+
+    /// [`Self::detach_pieces`], also naming pieces that may hang in the
+    /// air but are over the size limit, so stay where they are.
+    pub fn detach_pieces_report(&mut self, q: &PieceSearch) -> ApiResult<Detached> {
+        let (found, too_big) = self.search(q)?;
         let mut out = Vec::new();
         for f in found {
             let size = f.hi - f.lo + IVec3::ONE;
@@ -120,17 +151,31 @@ impl Session {
                 size: size.to_array(),
             });
         }
-        Ok(out)
+        let too_big = too_big
+            .into_iter()
+            .map(|(lo, hi)| TooBig {
+                min: (lo.as_dvec3() * VOXEL).to_array(),
+                max: ((hi + IVec3::ONE).as_dvec3() * VOXEL).to_array(),
+                limit_voxels: piece_cap(q),
+            })
+            .collect();
+        Ok(Detached { pieces: out, too_big })
     }
 
-    fn search(&self, q: &PieceSearch) -> ApiResult<Vec<Found>> {
+    /// Loose pieces near a change, and the places where a piece went over
+    /// the size limit (its box so far).
+    #[allow(clippy::type_complexity)]
+    fn search(&self, q: &PieceSearch) -> ApiResult<(Vec<Found>, Vec<(IVec3, IVec3)>)> {
         let w = self.world()?;
         let (min, max) = (DVec3::from_array(q.min), DVec3::from_array(q.max));
         if !min.is_finite() || !max.is_finite() || min.cmpgt(max).any() {
             return Err(ApiError::invalid("min", "min and max must be finite with min <= max"));
         }
-        let cap = q.max_piece_voxels.unwrap_or(DEFAULT_MAX_PIECE).clamp(1, 1 << 22);
-        let mut margin = q.margin_m.unwrap_or(DEFAULT_MARGIN_M).clamp(0.25, 16.0);
+        let cap = piece_cap(q);
+        // By default the search reaches as far as a cube of the size limit,
+        // so a piece up to the limit fits in it.
+        let fits = (cap as f64 / VOXELS_PER_M3).cbrt();
+        let mut margin = q.margin_m.unwrap_or(DEFAULT_MARGIN_M.max(fits)).clamp(0.25, 16.0);
         let edit_lo = (min / VOXEL).floor().as_ivec3() - IVec3::ONE;
         let edit_hi = (max / VOXEL).ceil().as_ivec3() + IVec3::ONE;
         // Shrink the margin until the region fits.
@@ -158,6 +203,7 @@ impl Session {
         // 4 air.
         let mut state = vec![0u8; (size.x * size.y * size.z) as usize];
         let mut out = Vec::new();
+        let mut too_big = Vec::new();
         // Down first: ground is usually below, so held-up searches end fast.
         const DIRS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         for z in edit_lo.z..=edit_hi.z {
@@ -177,6 +223,7 @@ impl Session {
                     let mut comp: Vec<(IVec3, u16)> = vec![(seed, m)];
                     state[si] = 3;
                     let mut held = false;
+                    let mut over = false;
                     while let Some(v) = stack.pop() {
                         for d in DIRS {
                             let n = v + d;
@@ -201,10 +248,22 @@ impl Session {
                             comp.push((n, nm));
                             stack.push(n);
                         }
-                        if held || comp.len() > cap {
-                            held = true;
+                        if held {
                             break;
                         }
+                        if comp.len() > cap {
+                            held = true;
+                            over = true;
+                            break;
+                        }
+                    }
+                    if over && too_big.len() < MAX_PIECES {
+                        let (mut a, mut b) = (comp[0].0, comp[0].0);
+                        for (v, _) in &comp {
+                            a = a.min(*v);
+                            b = b.max(*v);
+                        }
+                        too_big.push((a, b));
                     }
                     let mark = if held { 1 } else { 2 };
                     for (v, _) in &comp {
@@ -222,14 +281,18 @@ impl Session {
                             hi: b,
                         });
                         if out.len() >= MAX_PIECES {
-                            return Ok(out);
+                            return Ok((out, too_big));
                         }
                     }
                 }
             }
         }
-        Ok(out)
+        Ok((out, too_big))
     }
+}
+
+fn piece_cap(q: &PieceSearch) -> usize {
+    q.max_piece_voxels.unwrap_or(DEFAULT_MAX_PIECE).clamp(1, MAX_PIECE_LIMIT)
 }
 
 fn piece_of(f: &Found) -> Piece {

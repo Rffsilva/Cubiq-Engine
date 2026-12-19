@@ -309,6 +309,24 @@ impl EditOp {
 }
 
 impl StoredOp {
+    /// Only adds or recolours material: nothing becomes air, so nothing
+    /// can be cut loose by it.
+    pub fn adds_only(&self) -> bool {
+        match self {
+            StoredOp::Fill { .. } | StoredOp::Paint { .. } => true,
+            StoredOp::Stamp { carve_air, .. } => !carve_air,
+            StoredOp::Carve { .. } | StoredOp::Replace { .. } => false,
+        }
+    }
+
+    /// The model this op places, if any.
+    pub fn model(&self) -> Option<&str> {
+        match self {
+            StoredOp::Stamp { model, .. } => Some(model),
+            _ => None,
+        }
+    }
+
     pub fn shape(&self) -> Option<&ShapeSpec> {
         match self {
             StoredOp::Carve { shape } | StoredOp::Fill { shape, .. } | StoredOp::Paint { shape, .. } | StoredOp::Replace { shape, .. } => {

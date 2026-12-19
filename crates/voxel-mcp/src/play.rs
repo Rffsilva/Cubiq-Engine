@@ -552,6 +552,8 @@ pub struct PlaySession {
     log_total: u64,
     /// Telemetry being written for this game (play_start telemetry: true).
     telemetry: Option<voxel_net::telemetry::Recorder>,
+    /// Keep the game folder when the session ends (it is being reopened).
+    keep_dir: bool,
 }
 
 /// What a game was started from.
@@ -568,7 +570,9 @@ impl Drop for PlaySession {
         if let Some(t) = &self.telemetry {
             t.flush();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if !self.keep_dir {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -593,6 +597,30 @@ impl PlaySession {
     /// `project_root` is where the game's scripts are read from (Luau, in
     /// scripts/); a script that fails to load is logged as an error.
     pub fn start(dir: &Path, world: &str, files: Vec<(String, Vec<u8>)>, bots: &[String], project_root: Option<&Path>) -> ApiResult<Self> {
+        Self::open(dir, world, files, bots, project_root, true)
+    }
+
+    /// Close the game as a player closing it would (everything the game
+    /// saves is written) and open it again in the same folder, with the
+    /// same bots joining: saved player data and, for a world with
+    /// `save_world` on, the world's changes are kept; everything else
+    /// starts over.
+    pub fn reopen(mut self) -> ApiResult<Self> {
+        let start = self.start.clone();
+        let dir = self.dir.clone();
+        self.keep_dir = true;
+        drop(self);
+        Self::open(&dir, &start.world, start.files, &start.bots, start.project_root.as_deref(), false)
+    }
+
+    fn open(
+        dir: &Path,
+        world: &str,
+        files: Vec<(String, Vec<u8>)>,
+        bots: &[String],
+        project_root: Option<&Path>,
+        fresh: bool,
+    ) -> ApiResult<Self> {
         if bots.is_empty() || bots.len() > MAX_BOTS {
             return Err(ApiError::invalid("bots", format!("1 to {MAX_BOTS} bots")));
         }
@@ -602,7 +630,9 @@ impl PlaySession {
                 return Err(ApiError::invalid("bots", format!("bot name '{b}' appears twice")));
             }
         }
-        let _ = std::fs::remove_dir_all(dir);
+        if fresh {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         std::fs::create_dir_all(dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
         let start = StartInfo {
             world: world.into(),
@@ -611,7 +641,9 @@ impl PlaySession {
             project_root: project_root.map(Path::to_path_buf),
         };
         let mut core = ServerCore::new(&dir.join("server"), world, files, "play").map_err(|e| {
-            let _ = std::fs::remove_dir_all(dir);
+            if fresh {
+                let _ = std::fs::remove_dir_all(dir);
+            }
             ApiError::new(ErrorCode::FailedPrecondition, format!("could not start the game: {e}"))
         })?;
         if let Some(root) = project_root {
@@ -648,6 +680,7 @@ impl PlaySession {
             history: Vec::new(),
             log_total: 0,
             telemetry: None,
+            keep_dir: false,
         };
         for (i, name) in bots.iter().enumerate() {
             let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);
@@ -840,6 +873,11 @@ impl PlaySession {
     }
 
     /// Milliseconds the server's last tick took, measured on this machine.
+    /// Whether the game keeps its world's changes between sessions.
+    pub fn saves_world(&self) -> bool {
+        self.core.saves_world()
+    }
+
     pub(crate) fn server_tick_ms(&self) -> f64 {
         self.core.tick_ms
     }

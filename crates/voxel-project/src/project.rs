@@ -43,6 +43,11 @@ pub struct WorldConfig {
     pub params: toml::Table,
     #[serde(default)]
     pub description: String,
+    /// Games keep the changes players and scripts make to this world
+    /// (digging, building) between sessions, in the game's save folder
+    /// (`saves/worlds/`), not in the world itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub save_world: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -406,6 +411,7 @@ mod tests {
             seed: 7,
             params: toml::Table::new(),
             description: String::new(),
+            save_world: false,
         }
     }
 

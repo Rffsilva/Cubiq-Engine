@@ -428,7 +428,10 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
 - Physics: when a dig leaves a piece of the world with nothing holding it
   up, the piece breaks off and falls as a `debris` entity (scripts get a
   `break` event; `game.impulse` shoves debris). Check a build with
-  `world_loose_pieces` around it: floating parts show up there.
+  `world_loose_pieces` around it: floating parts show up there. Pieces
+  over 128 cubic metres stay put and the game log says so;
+  `game.set_fall_limit(m3)` changes that. See "Games that change their
+  world" for mining and building games.
 - Animation: characters are rigs, rigid voxel parts (each a prefab) on
   pivots, with keyframed clips. Every player uses the built-in "player"
   rig, which plays idle, walk, run, jump and fall by itself. Start a new
@@ -1153,6 +1156,39 @@ after every larger change.
   `play_test_save` and rerun them all with `play_test_run` after every
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
+- `play_restart` closes the game and opens it again with the same bots,
+  as a player quitting and coming back: what the game saves (players'
+  data, and the world's changes when `save_world` is on) is kept, the
+  rest starts over. Its `log` says how many saved changes came back.
+
+## Games that change their world (mining, building)
+
+Games where players dig, build and shape the world need three things:
+
+1. **Keep the changes.** `world_settings {"save_world": true}` makes
+   the game save every change to the world (players' digging and
+   building, scripts' `game.edits`, pieces that broke off) when it closes
+   and put them back when it opens; `world_info` shows `save_world`. The
+   changes are kept with the game (its `saves/worlds/` folder), not in a
+   player's data, and the world as you built it does not change:
+   improve the level later and the saved changes go on top. Do not pack
+   world changes into `game.set_data`. `world_settings
+   {"clear_saved": true}` forgets the changes saved by games played from
+   the editor and `cubiq serve`.
+2. **Change many blocks at once.** `game.edits{...}` makes up to 1000
+   box or ball changes in one call (1000 blocks: a few milliseconds);
+   single `game.box` calls are fine for a few blocks a tick. No need to
+   queue changes over many ticks.
+3. **Stay inside the time.** A script step that takes over 50 ms is
+   cut short with a warning and the game goes on; three in 10 seconds
+   stop the script. In long loops, check `game.time_left()` and finish
+   next tick.
+
+Test it the way a player would: `play_start`, make the changes with
+`play_step` (a bot digging with `action`, or pressing a key your script
+answers), then `play_restart` and check they are still there
+(`play_observe`, `play_expect`, or a `join` handler that logs
+`game.voxel(pos)`).
 
 ## Time travel: rewind a game and find when something happened
 
