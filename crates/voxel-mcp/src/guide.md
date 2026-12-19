@@ -1255,6 +1255,75 @@ the project at `team/board.json`, so it outlives the agents.
   others' games; post bugs to the owner of the task (`team_post`) or add a
   task for them.
 
+## Playing a game as an AI (no graphics)
+
+Cubiq is made for AI first: any game made with it can be played by an AI
+from text alone. Use this to play the game yourself (is it fun, is it
+fair, can a newcomer find the goal?), to drive an AI opponent or
+companion, or to let another AI play it.
+
+- `play_start {"bots": ["ana"]}`, then `play_observe {"bot": "ana"}`:
+  what that player perceives, written for reading. One observation:
+  - `YOU`: position, the compass direction faced, standing on what
+    material, speed, health, zones it is inside.
+  - `SCREEN`, `TALK` (who speaks and the numbered answers), `ITEMS`,
+    `QUEST` lines: what a player reads on the screen.
+  - `SINCE`: what changed since this player last looked: items got or
+    lost, health lost, screen values that changed, quest steps, things
+    that are gone or appeared, zones entered, shots that hit, messages,
+    sounds heard (with their direction) and effects seen. "nothing new"
+    when nothing happened.
+  - `NEAR`: the nearest things, each with a letter (`A`, `B`...) that
+    stays the same from look to look, distance, direction as a clock
+    face from where the player faces (12 ahead, 3 right, 6 behind, 9
+    left) and as a compass (N is -z, E is +x), height above the
+    player's feet, `hidden` when a wall is in between, `IN REACH`
+    (within 2.5 m: talk, melee, pick up), hp, how it moves ("coming
+    closer 2.1 m/s") and, for the nearest few, a path: its length,
+    jumps and gaps on it and the first point to head for.
+  - `FARTHER`: everything else counted by kind, with the nearest's
+    direction.
+  - `YOU CAN`: what can be done right now (answer, touch, walk to).
+  - `MAP`: the ground around the player in characters, north up, the
+    player `@` in the middle: `.` floor at its level, `+` a step up it
+    walks, `^` a ledge to jump up, `#` a wall or too high, `-` lower
+    ground it can walk down to, `v` a drop over 3 m or no floor, `~`
+    water, `x` deadly (kill zones), `=` a platform, letters the things
+    listed in NEAR. Only the characters that appear are explained.
+  `format: "json"` gives the same as data (`"both"`: both); `map`,
+  `cell`, `radius`, `things` and `paths` set how much is shown.
+- `play_turn`: act, then observe, in one call: the loop of an AI player.
+  `{"bot": "ana", "go_to": "B", "ticks": 120, "do": {"run": true}}`
+  walks a path to thing B around walls, jumping where the path needs
+  it, and ends the turn on arrival. `do` takes everything a play_step
+  input takes (`move`, `toward`, `jump`, `act`, `chat`, `choose`...);
+  `act_on: "C"` aims `do.act` (default "primary") at C's middle:
+  `{"bot": "ana", "act_on": "C", "do": {"act": "interact"}}` talks to
+  C, `{"bot": "ana", "do": {"choose": 2}}` answers. `ticks` defaults to
+  15 (half a second); the game waits between turns, so take your time.
+  `others` steers other bots in the same turn, `until` ends it early.
+- Letters are kept per player: a thing keeps its letter while it is
+  listed, and something that comes back in the same place (a coin
+  respawned at the start of a round) keeps the old letter without a
+  "gone" and "appeared". A letter can also be given as a thing's name
+  or `#id`, or a point `[x, y, z]`.
+- Watch for `TURN ENDED`: the reason a turn stopped early ("arrived", a
+  trigger, a message).
+- Programs that do not speak MCP: `cubiq ai-play <project>` runs the
+  game in a terminal as a stream. It writes the observation (ending in
+  a line `---`, or one JSON object per line with `--format json`), then
+  reads one line per turn: a play_turn as JSON without `bot`
+  (`{"go_to": "B", "ticks": 120}`), an empty line to wait, `quit` to
+  stop. A bad line answers `ERROR <field>: <message>` and runs nothing.
+  `--bots ana,ben` adds players (the stream is the first one's); no
+  window or GPU is needed.
+- What makes a game easy for an AI to play is the same as for a person:
+  give things kinds and names that say what they are ("key_red",
+  "exit_door"), put goals on the screen (`game.hud`, screen values), say
+  what happened in messages, and keep quests' step texts short and
+  concrete. Try your game with `play_turn` from the player's side before
+  handing it over.
+
 ## Giving the game to players
 
 - When the game plays well (`script_check` clean, a play test passing),

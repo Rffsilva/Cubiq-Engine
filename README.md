@@ -19,6 +19,11 @@ What is in the box:
 - **An MCP server** (`cubiq mcp`): the connection Claude uses to build
   worlds, place things, write game scripts, take pictures of the result and
   play-test with bots. More than 130 tools, with a guide written for agents.
+- **AI players**: every game can be played by an AI from text alone,
+  with no graphics: what the player sees, hears and holds, what changed,
+  the things around it and a map of the ground, in words
+  (`play_observe` and `play_turn` over MCP, `cubiq ai-play` as a plain
+  text stream for any program).
 - **Game templates**: coin hunt, race, arena survival, parkour and an RPG
   village with quests, working games to start from and change.
 - **An editor** (`cubiq edit`) for looking around, building by hand and

@@ -14,6 +14,7 @@
 //!   cubiq doctor                  is this machine ready?
 
 mod agent_bench_cli;
+mod ai_play_cli;
 mod app;
 mod bench;
 mod camera;
@@ -267,6 +268,10 @@ enum Command {
     /// Bots play every world of a game to the end and every saved play
     /// test: PASS/FAIL table, exit code 1 when something fails.
     Check(check_cli::CheckArgs),
+    /// Play a game as a text stream, for AI players without MCP: writes
+    /// what the player perceives, reads one turn per line (JSON, like
+    /// {"go_to": "B"}), writes again. No window or GPU needed.
+    AiPlay(ai_play_cli::AiPlayArgs),
     /// Start a new game project: world, starter script, CLAUDE.md and the
     /// MCP settings Claude Code needs.
     New(new_game::NewArgs),
@@ -366,6 +371,7 @@ fn main() {
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
+        Command::AiPlay(a) => ai_play_cli::run(&a),
         Command::New(a) => new_game::run(&a),
         Command::Play(a) => player::run(cli.common, &a),
         Command::Package(a) => package::run(&a),

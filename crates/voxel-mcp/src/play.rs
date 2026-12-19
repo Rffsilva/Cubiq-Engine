@@ -22,6 +22,8 @@ use voxel_net::core::{CoreAccess, GameRules, LogLine, ServerCore};
 use voxel_net::proto::{Action, ClientMsg};
 use voxel_sim::{DT, SimEvent, TICK_HZ};
 
+pub mod observe;
+
 /// Most bots in one play session.
 pub const MAX_BOTS: usize = 64;
 /// Most ticks one step may run (5 minutes of game time).
@@ -40,6 +42,7 @@ pub const ARRIVE_M: f64 = 0.35;
 #[serde(deny_unknown_fields)]
 pub struct BotInput {
     /// The bot's name.
+    #[serde(default)]
     pub bot: String,
     /// Walk in this world direction [x, z] (length up to 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -534,6 +537,8 @@ pub struct PlaySession {
     count_bytes: bool,
     bytes_down: u64,
     bytes_up: u64,
+    /// What each bot saw when it last observed (play_observe), by name.
+    observed: BTreeMap<String, observe::Memory>,
     /// How this game started, to play it again from the start.
     start: StartInfo,
     /// Every step run so far (with the ticks it really ran and no
@@ -633,6 +638,7 @@ impl PlaySession {
             count_bytes: false,
             bytes_down: 0,
             bytes_up: 0,
+            observed: BTreeMap::new(),
             start,
             history: Vec::new(),
             log_total: 0,

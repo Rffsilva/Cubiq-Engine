@@ -407,6 +407,12 @@ impl SimWorld {
         }
     }
 
+    /// The material of voxel `v` (0 = air), for words about the world
+    /// (what a player stands on), not for collision.
+    pub fn material(&mut self, v: IVec3) -> u16 {
+        self.sampler.voxel(v)
+    }
+
     fn from_sampler(sampler: Sampler, liquids: voxel_core::materials::Liquids) -> Self {
         Self {
             sampler,
