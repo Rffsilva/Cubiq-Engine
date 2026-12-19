@@ -25,6 +25,19 @@ const WATER_PERIOD_M: f64 = 1024.0;
 /// (teleports, MCP pictures), so the first pictures are not grainy.
 const GI_WARMUP_RAYS: u32 = 48;
 
+/// Detail distance: every level switches to coarser voxels at 1/x of its
+/// usual distance (A/B runs: VOXEL_LOD_SCALE, default 1).
+fn lod_scale() -> f32 {
+    static S: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *S.get_or_init(|| {
+        std::env::var("VOXEL_LOD_SCALE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| *v >= 0.25 && *v <= 8.0)
+            .unwrap_or(1.0)
+    })
+}
+
 /// Feature switches (debug keys, benchmark A/B runs, the self test).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Toggles {
@@ -438,7 +451,7 @@ impl Renderer {
             sun: input.sun.normalize().into(),
             num_levels: input.levels.len().min(MAX_LEVELS) as u32,
             jitter,
-            cone_slope: pixel_angle,
+            cone_slope: pixel_angle * lod_scale(),
             cone0: 0.0,
             table: self.world.table as i32,
             max_steps: input.max_steps,
