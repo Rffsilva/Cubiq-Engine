@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use voxel_api::render::{CameraPose, CameraSpec, DebugView, ViewRequest};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
+use crate::play::observe::{Observation, ObserveFormat, ObserveOptions, TurnSpec};
 use crate::play::{
     CutsceneLine, EffectLine, EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, SoundLine, StepReport,
     StepSpec, play_test_names, play_test_path,
@@ -174,6 +175,42 @@ pub struct PlayTestSaved {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PlayTestList {
     pub tests: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ObserveArgs {
+    /// The bot that looks.
+    pub bot: String,
+    #[serde(flatten)]
+    pub look: ObserveOptions,
+}
+
+/// An observation as a tool's structured answer.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ObserveOut {
+    /// The observation as text (formats "text" and "both").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The observation as data (formats "json" and "both").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Observation>,
+}
+
+/// An observation as the tool's answer: the text (or the JSON) as the
+/// content an agent reads, and [`ObserveOut`] as structured content.
+pub(crate) fn observation_result(obs: &Observation, format: ObserveFormat) -> Result<CallToolResult, ToolError> {
+    use rmcp::model::ContentBlock;
+    let text = matches!(format, ObserveFormat::Text | ObserveFormat::Both).then(|| obs.text());
+    let data = matches!(format, ObserveFormat::Json | ObserveFormat::Both).then(|| obs.clone());
+    let out = ObserveOut { text, data };
+    let json = serde_json::to_value(&out).map_err(|e| ToolError(ApiError::internal(e.to_string())))?;
+    let shown = match &out.text {
+        Some(t) => t.clone(),
+        None => json["data"].to_string(),
+    };
+    let mut r = CallToolResult::success(vec![ContentBlock::text(shown)]);
+    r.structured_content = Some(json);
+    Ok(r)
 }
 
 /// A marker on each entity of the game (up to 32), except `skip`: the
@@ -453,6 +490,30 @@ impl VoxelServer {
         };
         let (img, v) = go.await.map_err(ToolError)?;
         image_result(&img, &v)
+    }
+
+    #[tool(
+        description = "What a bot perceives, in words: the stream an AI player reads instead of pictures. Gives where the bot is and faces, its health, screen text, conversation, items and quests; what changed since this bot last looked (items got or lost, health, new screen text, quest steps, things that appeared or are gone, zones entered, shots, messages, sounds heard with their direction); the nearest things, each with a letter that stays the same between looks, distance, clock direction from where the bot faces (12 ahead, 3 right), compass (north is -z, east +x), height, whether a wall hides it, whether it is in reach, hp, how it moves and the first step of a path to it; and a small map of the ground in characters (. level floor, + step, ^ ledge to jump, # wall, - lower, v drop, ~ water, x deadly, letters = things). format \"text\" (default, fewest tokens), \"json\" or \"both\". Use it to play a game without graphics; play_turn acts and observes in one call. Example: {\"bot\": \"ana\"}.",
+        annotations(read_only_hint = true),
+        output_schema = rmcp::handler::server::tool::schema_for_output::<ObserveOut>()
+    )]
+    async fn play_observe(&self, ct: CancellationToken, Parameters(a): Parameters<ObserveArgs>) -> Result<CallToolResult, ToolError> {
+        let format = a.look.format;
+        let obs = self
+            .with_play(ct, move |p, _| p.observe(&a.bot, &a.look))
+            .await
+            .map_err(ToolError)?;
+        observation_result(&obs, format)
+    }
+
+    #[tool(
+        description = "One turn of an AI player: its bot acts for `ticks` (default 15 = half a second), then the turn returns what it perceives (as play_observe). `do` is the bot's input as in play_step (move, toward, yaw, jump, run, act, aim_at, chat, choose; `bot` may be left out). `go_to` walks a path around walls to a thing (its letter from the last observation, its name, \"#id\") or a point, jumping where needed; the turn ends on arrival. `act_on` aims `do.act` (default \"primary\") at a thing's middle. `others` steers other bots; `until` ends the turn early. Same inputs, same result. Examples: {\"bot\": \"ana\", \"go_to\": \"B\", \"ticks\": 120, \"do\": {\"run\": true}}; {\"bot\": \"ana\", \"act_on\": \"C\", \"do\": {\"act\": \"interact\"}}; {\"bot\": \"ana\", \"do\": {\"choose\": 1}}.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<ObserveOut>()
+    )]
+    async fn play_turn(&self, ct: CancellationToken, Parameters(a): Parameters<TurnSpec>) -> Result<CallToolResult, ToolError> {
+        let format = a.look.format;
+        let (_, obs) = self.with_play(ct, move |p, c| p.turn(&a, c)).await.map_err(ToolError)?;
+        observation_result(&obs, format)
     }
 
     #[tool(description = "Stop the running game and delete its scratch copy. The project is not changed by playing.")]

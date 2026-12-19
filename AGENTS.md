@@ -12,6 +12,18 @@ mlua) whose owner has no game-dev experience and makes games entirely
 through AI agents over MCP. One program, `cubiq` (crate `voxel-app`; `voxel` is its old name and still works), is
 the editor, the game, the MCP server and the tools.
 
+## AI first
+
+Cubiq's goal is to be the best game engine for AI: AI agents make the
+games, and AI can play them. Agents are the users the engine is built
+for; support for people (the editor, windows, buttons) is optional and
+comes after. When choosing between designs, pick the one an agent can
+use and check best: typed commands with clear errors, text and numbers
+an agent can read (not only pictures), deterministic results, and
+everything a player can perceive also available as words (see
+`play_observe` and `play_turn`, and `cubiq ai-play` for AI players
+without MCP).
+
 ## The MCP-first rule
 
 Every feature must be fully usable by an agent through MCP tools; the

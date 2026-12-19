@@ -172,3 +172,100 @@ pub async fn serve_http(
     });
     Ok((bound, task))
 }
+
+/// `cubiq ai-play`: a game as a stream for an AI player that does not
+/// speak MCP. Starts the open project's game (`world`, or the open world)
+/// with `bots`, writes the first bot's observation, then for each line of
+/// `input` plays one turn and writes the observation again, until the
+/// input ends or a line says `quit`.
+///
+/// A line is a play_turn as JSON (`{"go_to": "B", "ticks": 120}`; `bot`
+/// defaults to the first bot), or empty to wait one turn. The output is
+/// text observations, each followed by a line `---` (or one JSON object
+/// per line with the json format). A line that cannot be played answers
+/// `ERROR <field>: <message>` (or `{"error": ...}`) and nothing runs.
+pub fn ai_play(
+    opts: ServerOptions,
+    world: Option<String>,
+    bots: Vec<String>,
+    look: play::observe::ObserveOptions,
+    input: &mut dyn std::io::BufRead,
+    out: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    use play::observe::{ObserveFormat, TurnSpec};
+    look.validate().map_err(|e| e.to_string())?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let (server, thread) = VoxelServer::new(opts);
+    let bots = if bots.is_empty() { vec!["ai".to_string()] } else { bots };
+    let first = bots[0].clone();
+    let mut game = rt.block_on(server.start_play(world, bots)).map_err(|e| e.to_string())?;
+    let json = look.format == ObserveFormat::Json;
+    let write = |out: &mut dyn std::io::Write, obs: &play::observe::Observation| -> Result<(), String> {
+        let r = if json {
+            writeln!(out, "{}", serde_json::to_string(obs).unwrap_or_default())
+        } else {
+            writeln!(out, "{}---", obs.text())
+        };
+        r.and_then(|_| out.flush()).map_err(|e| e.to_string())
+    };
+    let obs = game.observe(&first, &look).map_err(|e| e.to_string())?;
+    write(out, &obs)?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        let l = line.trim();
+        if l == "quit" || l == "exit" {
+            break;
+        }
+        let v: serde_json::Value = if l.is_empty() {
+            serde_json::json!({})
+        } else {
+            match serde_json::from_str(l) {
+                Ok(v @ serde_json::Value::Object(_)) => v,
+                _ => serde_json::Value::Null,
+            }
+        };
+        let turn = match v {
+            serde_json::Value::Object(mut m) => {
+                m.entry("bot").or_insert(serde_json::Value::String(first.clone()));
+                // The stream's look settings, unless the line changes them.
+                if let Ok(serde_json::Value::Object(d)) = serde_json::to_value(&look) {
+                    for (k, v) in d {
+                        m.entry(k).or_insert(v);
+                    }
+                }
+                serde_json::from_value::<TurnSpec>(serde_json::Value::Object(m)).map_err(|e| ("turn".to_string(), e.to_string()))
+            }
+            _ => Err((
+                "turn".to_string(),
+                "a line is a JSON object, like {\"go_to\": \"B\"}, or empty to wait".to_string(),
+            )),
+        };
+        let r = turn.and_then(|t| {
+            game.turn(&t, &voxel_api::Cancel::new(Some(play_tools::PLAY_TIMEOUT)))
+                .map_err(|e| (e.field.clone().unwrap_or_default(), e.to_string()))
+        });
+        match r {
+            Ok((_, obs)) => write(out, &obs)?,
+            Err((field, msg)) => {
+                let r = if json {
+                    writeln!(out, "{}", serde_json::json!({"error": msg, "field": field}))
+                } else {
+                    writeln!(out, "ERROR {field}: {msg}\n---")
+                };
+                r.and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    drop(game);
+    drop(server);
+    drop(thread);
+    Ok(())
+}
