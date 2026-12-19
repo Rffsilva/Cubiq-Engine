@@ -332,6 +332,35 @@ pub fn run(session: &Session, checks: &[CheckSpec], cancel: &Cancel) -> ApiResul
     })
 }
 
+/// The nearest place to `at` (x, z) where a person (1.8 m tall, 0.6 m
+/// wide) can stand on the ground with room above, out from `at` in rings
+/// 1 m apart up to `radius` metres: [x, ground y, z]. None when there is
+/// no such place. Used to put a new world's spawn point somewhere good.
+pub fn standable_near(s: &Session, at: [f64; 2], radius: f64, cancel: &Cancel) -> ApiResult<Option<[f64; 3]>> {
+    for ring in 0..=(radius.max(0.0) as usize) {
+        let n = if ring == 0 { 1 } else { 8 * ring };
+        for k in 0..n {
+            cancel.check()?;
+            let a = std::f64::consts::TAU * k as f64 / n as f64;
+            let p = [at[0] + ring as f64 * a.cos(), at[1] + ring as f64 * a.sin()];
+            let Some(g) = s.ground_height(&[p], cancel)?.remove(0).height else {
+                continue;
+            };
+            let c = Check::Standable {
+                at: p,
+                ground: None,
+                height: 1.8,
+                width: 0.6,
+                below: Some(g + 0.5),
+            };
+            if run_one(s, &c, cancel)?.1 {
+                return Ok(Some([p[0], g, p[1]]));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn run_one(s: &Session, c: &Check, cancel: &Cancel) -> ApiResult<(&'static str, bool, String)> {
     let materials = s.materials();
     let mat_name = |m: u16| materials.label(m);

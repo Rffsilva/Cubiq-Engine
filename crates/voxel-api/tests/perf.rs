@@ -290,7 +290,7 @@ fn same_results_other_generators() {
     for (generator, params, want) in [
         ("layered", Value::Null, "0261564a909e1551"),
         ("flat", json!({"height": 2}), "2b9f069ef08812b6"),
-        ("forest", Value::Null, "be61e013cf85056f"),
+        ("forest", Value::Null, "a7c9b38656c3712e"),
     ] {
         let d = tempfile::tempdir().unwrap();
         let mut s = Session::new(SessionConfig {
@@ -321,6 +321,8 @@ fn same_results_other_generators() {
             .world_summary(&DescribeArgs { detail: 2, area: None }, &Cancel::default())
             .unwrap();
         // A path, or why there is none (the forest may put a tree there).
+        // Ground under trees is the ground, not the leaves (forest
+        // fingerprint changed for that, 2026-12-19).
         let ends = [[-8.0, -8.0], [12.0, 6.0]].map(|[x, z]| DVec3::new(x, ground(&s, x, z), z));
         let found = voxel_sim::nav::find_path(&mut s.sim_world().unwrap(), &voxel_sim::NavParams::default(), ends[0], ends[1]);
         let path = found.map_err(|e| format!("{e:?}"));

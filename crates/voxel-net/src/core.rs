@@ -81,7 +81,11 @@ pub struct ClientSlot {
     /// The conversation changed since the last state.
     talk_dirty: bool,
     /// The tick each action button was last pressed on (0: never).
-    acted: [u64; 3],
+    acted: [u64; voxel_sim::ActionKind::ALL.len()],
+    /// The light change (see [`ServerCore::light`]) this client has.
+    light_seen: u64,
+    /// The digging switch this client has.
+    digging_sent: Option<bool>,
 }
 
 /// A conversation a player is in: what they see, and which of the node's
@@ -270,6 +274,23 @@ pub struct CoreAccess<'a> {
     pub events: &'a mut Vec<SimEvent>,
     /// May players dig and build (see [`ServerCore::digging`])?
     pub digging: &'a mut bool,
+    /// The light scripts set (see [`ServerCore::light`]).
+    pub light: &'a mut Light,
+}
+
+/// The light scripts set, and a count of its changes (clients are sent
+/// the change they have not seen).
+#[derive(Clone, Debug, Default)]
+pub struct Light {
+    pub cue: Option<crate::proto::LightCue>,
+    pub changes: u64,
+}
+
+impl Light {
+    pub fn set(&mut self, cue: crate::proto::LightCue) {
+        self.cue = Some(cue);
+        self.changes += 1;
+    }
 }
 
 impl CoreAccess<'_> {
@@ -474,6 +495,9 @@ pub struct ServerCore {
     /// Players may dig and build with their clicks. Games with weapons
     /// usually turn it off (scripts: `game.set_digging(false)`).
     pub digging: bool,
+    /// The time of day and lighting scripts set (`game.set_time_of_day`,
+    /// `game.set_lighting`); none: the world's own lighting.
+    pub light: Light,
     world: SimWorld,
     /// The game folder (player files are kept under it).
     dir: PathBuf,
@@ -515,6 +539,7 @@ impl ServerCore {
             log: Vec::new(),
             tick_ms: 0.0,
             digging: true,
+            light: Light::default(),
             world,
             dir: dir.to_path_buf(),
             events,
@@ -624,7 +649,9 @@ impl ServerCore {
                 quests_sent: Vec::new(),
                 talk: None,
                 talk_dirty: false,
-                acted: [0; 3],
+                acted: [0; voxel_sim::ActionKind::ALL.len()],
+                light_seen: 0,
+                digging_sent: None,
             },
         );
         self.out.push(msg(
@@ -989,6 +1016,7 @@ impl ServerCore {
                 world: &mut self.world,
                 events: &mut self.pending_events,
                 digging: &mut self.digging,
+                light: &mut self.light,
             };
             r.on_tick(&mut acc, events);
             self.rules = Some(r);
@@ -1297,11 +1325,15 @@ impl ServerCore {
                 .then(|| slot.talk.as_ref().map(|t| t.view.clone()).unwrap_or_default()),
             items: slot.items_dirty.then(|| slot.data.items.clone()),
             quests,
+            light: (slot.light_seen != self.light.changes).then(|| self.light.cue.clone()).flatten(),
+            digging: (slot.digging_sent != Some(self.digging)).then_some(self.digging),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
             s.talk_dirty = false;
             s.items_dirty = false;
+            s.light_seen = self.light.changes;
+            s.digging_sent = Some(self.digging);
         }
         self.out.push(msg(id, ServerMsg::State(state)));
         Ok(())

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install Cubiq, the voxel engine, from a GitHub release.
 #
-#   curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --version v0.1.0
 #
 # Each GitHub release also carries this script as an asset.
@@ -20,7 +20,7 @@
 # PATH line only once.
 set -eu
 
-REPO="Rffsilva/Voxel-engine-"
+REPO="Rffsilva/Cubiq-Engine"
 MARKER="# added by the voxel installer"
 
 say() { printf '%s\n' "$*"; }
@@ -134,7 +134,7 @@ Prebuilt binaries exist for macOS on Apple Silicon (arm64), Windows x86_64
 Build from source instead (needs Rust 1.89 or newer, https://rustup.rs):
 
   git clone https://github.com/$REPO.git
-  cd Voxel-engine-
+  cd Cubiq-Engine
   cargo build --release -p voxel-app --locked
   mkdir -p ~/.voxel/bin && cp target/release/cubiq ~/.voxel/bin/
   ln -sf cubiq ~/.voxel/bin/voxel

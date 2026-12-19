@@ -1,6 +1,6 @@
 # {{title}}
 
-A game made with [Cubiq](https://github.com/Rffsilva/Voxel-engine-), the voxel engine.
+A game made with [Cubiq](https://github.com/Rffsilva/Cubiq-Engine), the voxel engine.
 
 | Do this | Command |
 |---|---|
@@ -14,5 +14,5 @@ A game made with [Cubiq](https://github.com/Rffsilva/Voxel-engine-), the voxel e
 Install or update the engine:
 
 ```sh
-curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh
 ```

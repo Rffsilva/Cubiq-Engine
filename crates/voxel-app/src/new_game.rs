@@ -186,18 +186,29 @@ fn create(a: &NewArgs) -> Result<String, String> {
         };
         s.world_create(&a.world, &world_style, &params, a.seed, "The first level", true)
             .map_err(|e| e.to_string())?;
-        // A spawn point on the ground at the origin, so the game is
+        // A spawn point on the ground near the origin, where a player can
+        // stand (not in a tree, a rock or a steep bank), so the game is
         // playable at once.
-        let ground = s
-            .ground_height(&[[0.0, 0.0]], &Cancel::default())
+        let cancel = Cancel::default();
+        let pos = voxel_api::checks::standable_near(&s, [0.0, 0.0], 24.0, &cancel)
             .ok()
-            .and_then(|g| g.first().and_then(|p| p.height))
-            .unwrap_or(0.0);
-        let spawn: EntityPlace = serde_json::from_value(serde_json::json!({"kind": "spawn", "name": "start", "pos": [0.0, ground, 0.0]}))
-            .map_err(|e| e.to_string())?;
+            .flatten()
+            .unwrap_or_else(|| {
+                let g = s
+                    .ground_height(&[[0.0, 0.0]], &cancel)
+                    .ok()
+                    .and_then(|g| g.first().and_then(|p| p.height))
+                    .unwrap_or(0.0);
+                [0.0, g, 0.0]
+            });
+        let spawn: EntityPlace =
+            serde_json::from_value(serde_json::json!({"kind": "spawn", "name": "start", "pos": pos})).map_err(|e| e.to_string())?;
         s.entity_place(&spawn).map_err(|e| e.to_string())?;
         s.script_write("main", &fill(MAIN_LUAU, &title, &name)).map_err(|e| e.to_string())?;
-        made.push(format!("world \"{}\" ({} landscape) with a spawn point", a.world, world_style));
+        made.push(format!(
+            "world \"{}\" ({} landscape) with a spawn point at [{:.1}, {:.1}, {:.1}] (the ground there is {:.0} m up)",
+            a.world, world_style, pos[0], pos[1], pos[2], pos[1]
+        ));
         made.push("scripts/main.luau, a starter script".to_string());
     } else {
         let options = serde_json::json!({"generator": world_style, "seed": a.seed});
@@ -332,5 +343,35 @@ mod tests {
         assert!(voxel_script::check(&scripts).is_empty());
         // A second run refuses the now non-empty folder.
         assert!(create(&a).is_err());
+    }
+
+    /// A layered landscape (hills, trees) gets a spawn point a person can
+    /// stand on: the engine's own check passes.
+    #[test]
+    fn layered_spawn_is_standable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("hills");
+        let a = NewArgs {
+            path: path.clone(),
+            template: EMPTY.into(),
+            world_style: Some("layered".into()),
+            world: "main".into(),
+            seed: 1,
+            description: "test".into(),
+            title: None,
+            no_git: true,
+        };
+        create(&a).unwrap();
+        let mut s = Session::new(SessionConfig::default());
+        s.project_open(&path.to_string_lossy()).unwrap();
+        s.world_open("main").unwrap();
+        let spawn = s.entity_list().unwrap().into_iter().find(|e| e.kind == "spawn").unwrap();
+        let p = spawn.pos;
+        let spec: voxel_api::checks::CheckSpec = serde_json::from_value(serde_json::json!({
+            "check": "standable", "at": [p[0], p[2]], "below": p[1] + 0.5, "ground": {"min": p[1] - 0.5, "max": p[1] + 0.5}
+        }))
+        .unwrap();
+        let rep = voxel_api::checks::run(&s, &[spec], &Cancel::default()).unwrap();
+        assert!(rep.passed, "{:?}", rep.results);
     }
 }

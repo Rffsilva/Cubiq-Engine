@@ -25,7 +25,7 @@ On a Mac with Apple silicon (M1 or newer), the main platform, or on Linux
 x86_64:
 
 ```sh
-curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh
 ```
 
 It downloads the newest release, checks its checksum, installs to
@@ -46,7 +46,7 @@ for a specific release (`... | sh -s -- --version v0.1.0`),
 On Windows 10 or 11 (64-bit), in PowerShell:
 
 ```powershell
-irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
+irm https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.ps1 | iex
 ```
 
 It installs to `%USERPROFILE%\.voxel` (`bin\cubiq.exe` plus `docs\`) and
@@ -88,6 +88,10 @@ Other ways, if that does not apply:
 
 Check with the `engine_info` and `project_info` tools.
 
+No session restart possible right now? Every MCP tool also runs from a
+shell inside the game folder: `cubiq tool engine_info`,
+`cubiq tool world_info '{}'`, `cubiq tool --list`, `cubiq tool guide`.
+
 ## 4. Build the game
 
 Read the game's `CLAUDE.md` and follow it. In short: read the MCP
@@ -117,8 +121,8 @@ notarizing and stores.
 ```sh
 xcode-select --install                                   # Mac only
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git
-cd Voxel-engine-
+git clone https://github.com/Rffsilva/Cubiq-Engine.git
+cd Cubiq-Engine
 cargo build --release -p voxel-app                        # about 10 minutes
 mkdir -p ~/.voxel/bin && cp target/release/cubiq ~/.voxel/bin/
 ```

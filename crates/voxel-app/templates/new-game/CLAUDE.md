@@ -9,14 +9,17 @@ options with one recommended, never an open question.
 ## Check the setup first
 
 1. `cubiq --version` works. If not, install the engine:
-   `curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh`
+   `curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh`
    then open a new shell (or `export PATH="$HOME/.voxel/bin:$PATH"`).
 2. The `voxel` MCP server is connected (its tools are named
    `mcp__voxel__*`). It comes from `.mcp.json` in this folder and serves
    this project. If the tools are missing, the person must restart Claude
    Code in this folder and approve the server. Without Claude Code's
    project config, add it by hand:
-   `claude mcp add voxel -- cubiq mcp --project "$PWD"`.
+   `claude mcp add voxel -- cubiq mcp --project "$PWD"`. Until then,
+   every tool works from the shell in this folder:
+   `cubiq tool <name> '<json arguments>'` (`cubiq tool --list` lists
+   them, `cubiq tool guide` prints the guide).
 3. Call `engine_info` and `project_info`. If `engine_info` says rendering
    is unavailable and you are on Linux, install a software GPU
    (`sudo apt-get install -y mesa-vulkan-drivers`) and restart the server.

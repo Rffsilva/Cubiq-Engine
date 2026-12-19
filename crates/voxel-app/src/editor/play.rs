@@ -41,6 +41,10 @@ pub struct PlayUi {
     /// Action buttons pressed this frame (left click or F: primary, right
     /// click: secondary, E: interact), each with the direction aimed in.
     pub press: Vec<(voxel_sim::ActionKind, [f64; 3])>,
+    /// Mouse wheel turned but not yet a whole step (in steps).
+    pub wheel: f32,
+    /// The game lets players dig and build with their clicks.
+    pub digging: bool,
     pub hud: Option<String>,
     /// The game screen the server shows this player, with its values.
     pub screen: Option<(

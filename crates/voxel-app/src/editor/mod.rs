@@ -1888,8 +1888,17 @@ impl EditorApp {
         if let (Some(yaw), Some(g)) = (game.client.core.spawn_yaw.take(), &mut self.gfx) {
             (g.eng.camera.yaw, g.eng.camera.pitch) = play::start_look(yaw);
         }
+        // The time of day and lighting the game's scripts set; a
+        // day-night cycle moves on every frame.
+        if let (Some(l), Some(g)) = (game.client.core.light_at(game.now()), &mut self.gfx) {
+            match l.params() {
+                Ok(p) => g.eng.set_light(&p),
+                Err(e) => log::warn!("game lighting: {e}"),
+            }
+        }
         // The player's game screen, loaded once per name.
         let core = &game.client.core;
+        ui.digging = core.digging;
         ui.screen = core.ui.screen.as_ref().and_then(|name| {
             let l = self
                 .screen_cache

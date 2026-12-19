@@ -913,6 +913,9 @@ fn signature(f: &str) -> Option<&'static [Param]> {
             ("opts", Tab, true),
         ],
         "can_see" => &[("a", Any, false), ("b", Any, false)],
+        "set_time_of_day" => &[("hour", Num, false), ("day_minutes", Num, true)],
+        "time_of_day" => &[],
+        "set_lighting" => &[("settings", Tab, true)],
         _ => return None,
     })
 }
@@ -1346,6 +1349,10 @@ fn check_spawn_table(cx: &mut Cx, r: std::ops::Range<usize>, at: &Token) {
             continue;
         };
         if list.contains(&v.value) {
+            continue;
+        }
+        // Built-in kit behaviours (`script = "kit/enemy"`) are scripts too.
+        if field == "script" && v.value.starts_with(crate::kit::PREFIX) && crate::kit::source(&v.value).is_some() {
             continue;
         }
         let sugg: Vec<String> = suggest(&v.value, list.iter().map(String::as_str))

@@ -31,14 +31,14 @@ silicon) is the main platform; Windows 10/11 x86_64 and Linux x86_64 are
 supported too.
 
 ```sh
-curl -fsSL https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh
 cubiq new my-game && cd my-game && cubiq play .
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
+irm https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.ps1 | iex
 cubiq new my-game; cd my-game; cubiq play .
 ```
 
@@ -57,7 +57,7 @@ also gives you `git`): open Terminal and run `xcode-select --install`.
 Then three commands:
 
 ```sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git cubiq
+git clone https://github.com/Rffsilva/Cubiq-Engine.git cubiq
 cd cubiq
 ./scripts/install-from-source.sh
 ```
@@ -139,6 +139,7 @@ the game.
 | `cubiq edit <project> [--mcp-port 7781]` | The editor; with the port, an agent can share its world |
 | `cubiq mcp [--projects-root DIR] [--open P]` | MCP server for AI agents (Claude starts this itself) |
 | `cubiq mcp-config [--project P]` | Print the MCP settings to paste into Claude |
+| `cubiq tool <name> '<json>'` | Call one MCP tool from a shell, no MCP client needed (`--list` lists them) |
 | `cubiq package <project> --out <dir>` | A folder players can run |
 | `cubiq serve <project>` | Dedicated multiplayer server |
 | `cubiq check <project>` | Bots play every level to its win; PASS/FAIL table |
@@ -156,7 +157,7 @@ make a game. Do exactly this.
 Tools; Linux: `build-essential`) and Rust 1.88 or newer.
 
 ```sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git cubiq
+git clone https://github.com/Rffsilva/Cubiq-Engine.git cubiq
 cd cubiq
 ./scripts/install-from-source.sh --yes     # --yes also installs rustup if Rust is missing and
                                # may add a PATH line to the shell profile: ask the
@@ -195,7 +196,10 @@ windows for them, so give them the command. `game_package` makes the folder
 they can send to friends.
 
 No MCP yet in this session? `cubiq new <folder> --template coin_hunt`
-creates the same starting project from the shell.
+creates the same starting project from the shell, and inside a game
+folder `cubiq tool <name> '<json>'` calls any MCP tool from the shell
+(`cubiq tool --list`, `cubiq tool guide`), so you can keep working
+without restarting the session.
 
 Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
 

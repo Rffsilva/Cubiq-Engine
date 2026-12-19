@@ -24,21 +24,97 @@ pub enum ActionKind {
     Secondary,
     /// The interact key (E).
     Interact,
+    /// Number keys 1 to 9 and 0 (hotbar slots, abilities).
+    Key1,
+    Key2,
+    Key3,
+    Key4,
+    Key5,
+    Key6,
+    Key7,
+    Key8,
+    Key9,
+    Key0,
+    /// The mouse wheel turned one step away from the player.
+    ScrollUp,
+    /// The mouse wheel turned one step towards the player.
+    ScrollDown,
 }
 
 impl ActionKind {
-    pub const ALL: [ActionKind; 3] = [ActionKind::Primary, ActionKind::Secondary, ActionKind::Interact];
+    pub const ALL: [ActionKind; 15] = [
+        ActionKind::Primary,
+        ActionKind::Secondary,
+        ActionKind::Interact,
+        ActionKind::Key1,
+        ActionKind::Key2,
+        ActionKind::Key3,
+        ActionKind::Key4,
+        ActionKind::Key5,
+        ActionKind::Key6,
+        ActionKind::Key7,
+        ActionKind::Key8,
+        ActionKind::Key9,
+        ActionKind::Key0,
+        ActionKind::ScrollUp,
+        ActionKind::ScrollDown,
+    ];
+
+    /// Number keys in keyboard order: 1 to 9, then 0.
+    pub const NUMBER_KEYS: [ActionKind; 10] = [
+        ActionKind::Key1,
+        ActionKind::Key2,
+        ActionKind::Key3,
+        ActionKind::Key4,
+        ActionKind::Key5,
+        ActionKind::Key6,
+        ActionKind::Key7,
+        ActionKind::Key8,
+        ActionKind::Key9,
+        ActionKind::Key0,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             ActionKind::Primary => "primary",
             ActionKind::Secondary => "secondary",
             ActionKind::Interact => "interact",
+            ActionKind::Key1 => "key1",
+            ActionKind::Key2 => "key2",
+            ActionKind::Key3 => "key3",
+            ActionKind::Key4 => "key4",
+            ActionKind::Key5 => "key5",
+            ActionKind::Key6 => "key6",
+            ActionKind::Key7 => "key7",
+            ActionKind::Key8 => "key8",
+            ActionKind::Key9 => "key9",
+            ActionKind::Key0 => "key0",
+            ActionKind::ScrollUp => "scroll_up",
+            ActionKind::ScrollDown => "scroll_down",
         }
+    }
+
+    /// The button called `name` ([`Self::name`]).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
     }
 
     pub fn index(self) -> usize {
         self as usize
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::ActionKind;
+
+    #[test]
+    fn names_match_serde_and_index() {
+        for (i, k) in ActionKind::ALL.into_iter().enumerate() {
+            assert_eq!(k.index(), i);
+            assert_eq!(serde_json::to_value(k).unwrap(), serde_json::json!(k.name()));
+            assert_eq!(ActionKind::from_name(k.name()), Some(k));
+        }
     }
 }
 
