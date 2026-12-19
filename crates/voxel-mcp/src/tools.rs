@@ -393,7 +393,8 @@ impl VoxelServer {
                 + Self::agentbench_router()
                 + Self::playtest_router()
                 + Self::design_router()
-                + Self::timetravel_router(),
+                + Self::timetravel_router()
+                + Self::gym_router(),
         }
     }
 

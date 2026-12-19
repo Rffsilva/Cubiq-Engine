@@ -500,11 +500,11 @@ impl VoxelServer {
             Some(w) => w.clone(),
             None => self.session_call(|s| s.world_name()).await?,
         };
-        let mut reports = Vec::new();
-        for k in skills {
-            if ct.is_cancelled() {
-                return Err(ApiError::new(voxel_api::ErrorCode::Cancelled, "cancelled"));
-            }
+        // The skills play side by side, each its own game on its own thread.
+        let mut set = tokio::task::JoinSet::new();
+        for (i, k) in skills.into_iter().enumerate() {
+            let me = self.clone();
+            let ct = ct.clone();
             let args = GameCheckArgs {
                 world: Some(world.clone()),
                 players: Some(1),
@@ -513,9 +513,18 @@ impl VoxelServer {
                 run: k == Skill::Expert,
                 ..Default::default()
             };
-            let r = self.game_check_inner(ct.clone(), args).await?;
-            reports.push((k, r));
+            set.spawn(async move { (i, k, me.game_check_inner(ct, args).await) });
         }
+        let mut done = Vec::new();
+        while let Some(r) = set.join_next().await {
+            let (i, k, r) = r.map_err(|e| ApiError::internal(e.to_string()))?;
+            done.push((i, k, r?));
+        }
+        if ct.is_cancelled() {
+            return Err(ApiError::new(voxel_api::ErrorCode::Cancelled, "cancelled"));
+        }
+        done.sort_by_key(|(i, _, _)| *i);
+        let reports: Vec<(Skill, GameReport)> = done.into_iter().map(|(_, k, r)| (k, r)).collect();
         let mut report = analyse(&world, &reports);
         if a.pin {
             for p in report.problems.iter_mut() {

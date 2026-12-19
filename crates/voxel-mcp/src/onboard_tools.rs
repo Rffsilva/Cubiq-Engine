@@ -119,7 +119,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "play",
         "Play the game",
         "Run the real game with bot players, step it, watch, check expectations, film it.",
-        &["play_"],
+        &["play_", "gym_"],
     ),
     (
         "script",

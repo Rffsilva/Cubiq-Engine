@@ -1114,6 +1114,30 @@ any game again, tick for tick.
   not found -> the condition never held; found -> read the changes.
 - Replays use the scripts on disk now. Changed a script? play_rewind to
   just before the bug and step again: the same moment with the fix.
+
+## Games as training environments: cubiq gym
+
+Other AIs (reinforcement learners, search, evolution) learn by playing a
+game thousands of times. `cubiq gym <project>` runs a project's worlds as
+environments over JSON lines on stdin and stdout: `make` (world, bots,
+reward), `reset`, `step` (play_step's inputs), `step_all` (several
+environments at once, one thread each), `close`. Games run as fast as
+the machine allows (hundreds of times real time on one core).
+
+- Observation: the tick, each bot (position, velocity, on ground, HUD,
+  screen values, items, score) and the 24 nearest entities to the first
+  bot within 60 m.
+- Reward (`gym_info` shows the defaults): `win` (game_check's win
+  condition) and `win_reward` 10, `trigger_reward` 1 (first entry per
+  trigger and bot), `score_prop` "score" with `score_reward` 1 per point,
+  `death_reward` -1, `tick_reward` 0, `max_ticks` 9000. `done` at the win,
+  `truncated` at max_ticks.
+- `gym_episode {"reward": {...}, "steps": [...]}` plays one whole episode
+  from a list of steps in a fresh game and returns the reward per step:
+  a quick way to see what a scripted run earns, or to check that a
+  reward is reachable before handing the game to a learner.
+- `examples/gym/cubiq_gym.py` is a Python client (no packages needed).
+- playtest_report plays its three skills side by side the same way.
 ## Giving the game to players
 
 - When the game plays well (`script_check` clean, a play test passing),
