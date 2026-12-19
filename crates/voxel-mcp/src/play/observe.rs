@@ -1233,18 +1233,17 @@ impl PlaySession {
                     ..Default::default()
                 }
             };
-            let leg;
-            if wp.leap {
+            let leg = if wp.leap {
                 let d = glam::DVec2::new(target.x - pos.x, target.z - pos.z).normalize_or_zero();
                 step_input.r#move = Some([d.x, d.y]);
                 step_input.run = true;
                 step_input.jump = on_ground && next > 0 && flat(DVec3::from_array(path[next - 1].pos), pos) < 0.5;
-                leg = 2;
+                2
             } else {
                 step_input.toward = Some(target.to_array());
                 step_input.jump = wp.jump && on_ground && flat(target, pos) < 1.5 && target.y > pos.y + 0.3;
-                leg = if path.get(next + 1).is_some_and(|w| w.leap) { 2 } else { 6 };
-            }
+                if path.get(next + 1).is_some_and(|w| w.leap) { 2 } else { 6 }
+            };
             let mut legs = vec![step_input];
             if first {
                 legs.extend(t.others.iter().cloned());
