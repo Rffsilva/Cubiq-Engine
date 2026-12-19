@@ -6,6 +6,7 @@
 //!   cubiq screenshot out.png      one headless frame
 //!   cubiq edit my-game            the editor (creates the project if needed)
 //!   cubiq mcp                     MCP server on stdio, for AI agents
+//!   cubiq tool world_info '{}'    call one MCP tool from a shell
 //!   cubiq new my-game             a new game project, ready for Claude
 //!   cubiq play my-game            play a game the way players will
 //!   cubiq package my-game         a Mac app players can download
@@ -218,6 +219,33 @@ enum Command {
         #[arg(long)]
         no_render: bool,
     },
+    /// Call one MCP tool from a shell, without an MCP client: prints the
+    /// tool's answer as JSON (exit code 1 when the tool reports an error).
+    /// `cubiq tool --list` lists the tools; `cubiq tool guide` prints the
+    /// agent guide.
+    Tool {
+        /// The tool's name (`world_info`, `edit`, `play_start`...), or
+        /// `guide` for the agent guide (voxel://guide).
+        #[arg(required_unless_present = "list")]
+        name: Option<String>,
+        /// The tool's arguments as JSON (default `{}`); `-` reads them
+        /// from stdin.
+        #[arg(default_value = "{}")]
+        args: String,
+        /// List the tools with one line each.
+        #[arg(long)]
+        list: bool,
+        /// The game project folder (default: the current folder, when it
+        /// is one).
+        #[arg(long)]
+        project: Option<PathBuf>,
+        /// Name recorded in each world's journal for this call's edits.
+        #[arg(long, default_value = "claude")]
+        author: String,
+        /// Without the GPU renderer (render_* tools then refuse).
+        #[arg(long)]
+        no_render: bool,
+    },
     /// The editor: build a project's world by hand, alongside AI agents.
     Edit(editor::EditArgs),
     /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
@@ -379,6 +407,14 @@ fn main() {
                 lighting.as_deref(),
             )
         }
+        Command::Tool {
+            name,
+            args,
+            list,
+            project,
+            author,
+            no_render,
+        } => tool(&cli.common, name, &args, list, project, author, no_render),
         Command::Mcp {
             projects_root,
             author,
@@ -420,6 +456,146 @@ fn one_project(p: &std::path::Path) -> Result<(PathBuf, String), String> {
         .to_string_lossy()
         .to_string();
     Ok((parent, name))
+}
+
+/// `cubiq tool`: one MCP request in this process (see
+/// [`voxel_mcp::request`]).
+fn tool(common: &Common, name: Option<String>, args: &str, list: bool, project: Option<PathBuf>, author: String, no_render: bool) -> i32 {
+    let project = project.or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .filter(|d| d.join(voxel_project::project::MANIFEST_FILE).exists())
+    });
+    let (root, open) = match &project {
+        Some(p) => match one_project(p) {
+            Ok((root, name)) => (Some(root), Some(name)),
+            Err(e) => {
+                eprintln!("cubiq tool: {e}");
+                return 2;
+            }
+        },
+        None => (platform::home_dir().map(|h| h.join("VoxelGames")), None),
+    };
+    let (method, params) = if list {
+        ("tools/list", serde_json::json!({}))
+    } else if name.as_deref() == Some("guide") {
+        ("resources/read", serde_json::json!({"uri": "voxel://guide"}))
+    } else {
+        let text = if args == "-" {
+            let mut t = String::new();
+            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut t) {
+                eprintln!("cubiq tool: reading the arguments from stdin: {e}");
+                return 2;
+            }
+            t
+        } else {
+            args.to_string()
+        };
+        let arguments: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v @ serde_json::Value::Object(_)) => v,
+            Ok(_) => {
+                eprintln!("cubiq tool: the arguments must be a JSON object, like '{{\"name\": \"main\"}}'");
+                return 2;
+            }
+            Err(e) => {
+                eprintln!("cubiq tool: the arguments are not JSON: {e}");
+                return 2;
+            }
+        };
+        (
+            "tools/call",
+            serde_json::json!({"name": name.unwrap_or_default(), "arguments": arguments}),
+        )
+    };
+    // Lists and the guide need no GPU.
+    let renderer = (!no_render && method == "tools/call").then(|| {
+        let settings = common.settings();
+        let r: std::sync::Arc<dyn voxel_api::render::WorldRenderer> =
+            mcp_render::GpuRenderer::start(settings.clone(), common.pool_scale, common.workers(&settings));
+        r
+    });
+    let opts = voxel_mcp::ServerOptions {
+        projects_root: root,
+        author,
+        open,
+        renderer,
+        live_view: None,
+        engine_exe: std::env::current_exe().ok(),
+    };
+    let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("cubiq tool: {e}");
+            return 2;
+        }
+    };
+    let result = match rt.block_on(voxel_mcp::request(opts, method, params)) {
+        Ok(r) => r,
+        Err(e) if e.contains("tool not found") => {
+            eprintln!("cubiq tool: there is no tool with that name; `cubiq tool --list` lists them");
+            return 2;
+        }
+        Err(e) => {
+            eprintln!("cubiq tool: {e}");
+            return 2;
+        }
+    };
+    // `cubiq tool ... | head` closes the pipe early: that is fine.
+    let print = |text: &str| {
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), "{text}");
+    };
+    match method {
+        "tools/list" => {
+            for t in result["tools"].as_array().into_iter().flatten() {
+                let desc = t["description"].as_str().unwrap_or("");
+                let first = desc.split(". ").next().unwrap_or(desc).trim_end_matches('.');
+                print(&format!("{:<24} {first}", t["name"].as_str().unwrap_or("?")));
+            }
+            0
+        }
+        "resources/read" => {
+            for c in result["contents"].as_array().into_iter().flatten() {
+                print(c["text"].as_str().unwrap_or(""));
+            }
+            0
+        }
+        _ => {
+            let failed = result["isError"].as_bool().unwrap_or(false);
+            print(&tool_output(&result));
+            i32::from(failed)
+        }
+    }
+}
+
+/// What `cubiq tool` prints for a tool's answer: its structured result
+/// when it has one, else its text; pictures as a note (tools that draw
+/// also save the picture and give its path).
+fn tool_output(result: &serde_json::Value) -> String {
+    if let Some(s) = result.get("structuredContent").filter(|v| !v.is_null()) {
+        return serde_json::to_string_pretty(s).unwrap_or_default();
+    }
+    let mut out = Vec::new();
+    for c in result["content"].as_array().into_iter().flatten() {
+        match c["type"].as_str() {
+            Some("text") => {
+                let t = c["text"].as_str().unwrap_or("");
+                // JSON text is printed pretty.
+                out.push(match serde_json::from_str::<serde_json::Value>(t) {
+                    Ok(v) if v.is_object() || v.is_array() => serde_json::to_string_pretty(&v).unwrap_or_else(|_| t.to_string()),
+                    _ => t.to_string(),
+                });
+            }
+            Some("image") => out.push(format!(
+                "(a {} picture, {} bytes as base64)",
+                c["mimeType"].as_str().unwrap_or("image"),
+                c["data"].as_str().map_or(0, str::len)
+            )),
+            Some(other) => out.push(format!("({other} content)")),
+            None => {}
+        }
+    }
+    out.join("\n")
 }
 
 fn mcp(common: &Common, projects_root: Option<PathBuf>, author: String, open: Option<String>, no_render: bool) -> i32 {

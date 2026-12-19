@@ -73,6 +73,62 @@ pub async fn check_project(
     })
 }
 
+/// One MCP request from the shell (`cubiq tool`): starts a server in this
+/// process, says hello the way an MCP client does, sends `method` with
+/// `params` (`tools/call` with a tool's name and arguments, `tools/list`,
+/// `resources/read`...) and returns the JSON-RPC result. A JSON-RPC
+/// error comes back as `Err` with its message. No client and no session
+/// restart are needed, so an agent whose MCP tools are not connected
+/// (yet) can still use every tool.
+pub async fn request(opts: ServerOptions, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (server, thread) = VoxelServer::new(opts);
+    let (ours, theirs) = tokio::io::duplex(1 << 20);
+    let serving = tokio::spawn(async move {
+        if let Ok(s) = server.serve(tokio::io::split(theirs)).await {
+            let _ = s.waiting().await;
+        }
+    });
+    let (read, mut write) = tokio::io::split(ours);
+    let mut lines = BufReader::new(read).lines();
+    let mut send = async |v: serde_json::Value| -> Result<(), String> {
+        let mut line = v.to_string();
+        line.push('\n');
+        write.write_all(line.as_bytes()).await.map_err(|e| e.to_string())
+    };
+    send(serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "cubiq-tool", "version": env!("CARGO_PKG_VERSION")}
+        }
+    }))
+    .await?;
+    let mut answer = async |id: u64| -> Result<serde_json::Value, String> {
+        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if v.get("id").and_then(serde_json::Value::as_u64) != Some(id) {
+                continue;
+            }
+            if let Some(e) = v.get("error") {
+                return Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("error").to_string());
+            }
+            return Ok(v.get("result").cloned().unwrap_or(serde_json::Value::Null));
+        }
+        Err("the MCP server stopped without answering".into())
+    };
+    answer(1).await?;
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
+    send(serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params})).await?;
+    let r = answer(2).await;
+    serving.abort();
+    drop(thread);
+    r
+}
+
 /// Serve MCP over stdin and stdout until the client disconnects.
 /// Nothing else may write to stdout: logs go to stderr.
 pub async fn serve_stdio(opts: ServerOptions) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

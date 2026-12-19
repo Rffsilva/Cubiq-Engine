@@ -65,8 +65,9 @@ pub struct BotInput {
     pub action: Option<Action>,
     /// Press an action button once, at the start of the step: "primary"
     /// (attack or use: what the left mouse button or F does), "secondary"
-    /// (right mouse) or "interact" (E). The game's scripts decide what it
-    /// does (kit/weapon attacks on "primary"). The bot aims where it
+    /// (right mouse), "interact" (E), a number key "key1" to "key9" or
+    /// "key0", or the mouse wheel "scroll_up" / "scroll_down". The game's
+    /// scripts decide what it does (kit/weapon attacks on "primary"). The bot aims where it
     /// looks (`yaw`, `pitch`) unless `aim` or `aim_at` is given; a game
     /// accepts at most 10 presses of a button per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,8 +137,8 @@ pub enum Expect {
         /// button's id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
         /// both, `trigger` is the dialogue's name. "action" (a player
-        /// pressed an action button; `trigger` is "primary", "secondary" or
-        /// "interact") or "projectile_hit" (a projectile hit something;
+        /// pressed an action button; `trigger` is "primary", "secondary",
+        /// "interact", "key1" to "key0", "scroll_up" or "scroll_down") or "projectile_hit" (a projectile hit something;
         /// `bot` is who shot it, and `trigger` the name of the entity it
         /// hit).
         event: String,
@@ -435,6 +436,10 @@ pub struct PlayState {
     /// Milliseconds the server's last tick took.
     pub server_tick_ms: f64,
     pub errors_logged: usize,
+    /// The hour of the day (0 to 24) when the game's scripts set one
+    /// (`game.set_time_of_day`) or the world's lighting has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_of_day: Option<f64>,
 }
 
 /// What an attack from a bot's eyes would meet.
@@ -1280,6 +1285,10 @@ impl PlaySession {
                 .collect(),
             server_tick_ms: self.core.tick_ms,
             errors_logged: self.errors,
+            time_of_day: match &self.core.light.cue {
+                Some(c) => c.hour_at(self.core.sim.tick as f64 * voxel_sim::DT),
+                None => self.core.session.lighting().ok().and_then(|l| l.time),
+            },
         }
     }
 
@@ -1290,6 +1299,10 @@ impl PlaySession {
     pub fn world_ref(&self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
         let mut w = self.core.session.world_terrain_ref()?;
         w.objects = std::sync::Arc::new(self.objects(skip));
+        // The time of day and lighting the game's scripts set.
+        if let Some(c) = &self.core.light.cue {
+            w.light = c.at(self.core.sim.tick as f64 * voxel_sim::DT).params()?;
+        }
         Ok(w)
     }
 

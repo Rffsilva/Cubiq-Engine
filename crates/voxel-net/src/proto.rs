@@ -229,6 +229,47 @@ pub struct State {
     /// they change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quests: Option<Vec<QuestView>>,
+    /// The light a script set (time of day, lighting), sent when it
+    /// changes. Until one comes the world's own lighting shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<LightCue>,
+    /// May this player dig and build with their clicks
+    /// (`game.set_digging`), sent when it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digging: Option<bool>,
+}
+
+/// The light scripts set: the world's lighting with their changes, and a
+/// clock that moves the time of day on by itself (a day-night cycle).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LightCue {
+    /// The lighting at server tick `tick`.
+    pub lighting: voxel_api::lighting::Lighting,
+    pub tick: u64,
+    /// Real seconds a whole day of 24 hours takes; 0: the time of day
+    /// stands still.
+    #[serde(default)]
+    pub day_secs: f64,
+}
+
+impl LightCue {
+    /// The hour of the day at server time `time` (seconds), when the
+    /// lighting has a time of day.
+    pub fn hour_at(&self, time: f64) -> Option<f64> {
+        let h = self.lighting.time?;
+        if self.day_secs <= 0.0 {
+            return Some(h);
+        }
+        let since = (time - self.tick as f64 * voxel_sim::DT).max(0.0);
+        Some((h + since / self.day_secs * 24.0).rem_euclid(24.0))
+    }
+
+    /// The lighting at server time `time` (seconds).
+    pub fn at(&self, time: f64) -> voxel_api::lighting::Lighting {
+        let mut l = self.lighting.clone();
+        l.time = self.hour_at(time);
+        l
+    }
 }
 
 /// One quest in a player's quest log.

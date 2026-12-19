@@ -89,6 +89,10 @@ pub struct ClientCore {
     /// (the spawn point's facing). The game takes it to aim its camera.
     pub spawn_yaw: Option<f64>,
     pub hud: Option<String>,
+    /// The time of day and lighting a script set (none: the world's own).
+    pub light: Option<crate::proto::LightCue>,
+    /// May this player dig and build with their clicks?
+    pub digging: bool,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
     /// The game screen this player is shown, with its values.
@@ -119,6 +123,14 @@ impl ClientCore {
         let server_now = now + self.clock?;
         let t = server_now - c.start as f64 * DT;
         (t <= c.seconds + 0.5).then_some((c.name.as_str(), t.max(0.0)))
+    }
+
+    /// The lighting a script set, as it is at local time `now` by the
+    /// server's clock (a day-night cycle moves on by itself); none: the
+    /// world's own lighting.
+    pub fn light_at(&self, now: f64) -> Option<voxel_api::lighting::Lighting> {
+        let c = self.light.as_ref()?;
+        Some(c.at(now + self.clock.unwrap_or(c.tick as f64 * DT)))
     }
 
     pub fn new(dir: &Path, name: &str) -> Self {
@@ -156,6 +168,8 @@ impl ClientCore {
             sounds: Vec::new(),
             effects: Vec::new(),
             hud: None,
+            light: None,
+            digging: true,
             cutscene: None,
             ui: Default::default(),
             dialogue: None,
@@ -347,6 +361,12 @@ impl ClientCore {
         all.sort_by_key(|e| e.id);
         s.entities = all;
         self.hud = s.hud.clone();
+        if let Some(l) = &s.light {
+            self.light = Some(l.clone());
+        }
+        if let Some(d) = s.digging {
+            self.digging = d;
+        }
         self.cutscene = s.cutscene.clone();
         if let Some(u) = &s.ui {
             self.ui = u.clone();

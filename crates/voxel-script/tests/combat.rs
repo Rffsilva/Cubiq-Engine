@@ -493,3 +493,87 @@ fn digging_can_be_switched_off() {
     run(&mut core, 2);
     assert!(!solid(&core, [1.0, -0.2, 0.0]));
 }
+
+/// Number keys and the mouse wheel reach "action" handlers by name, and
+/// clients hear whether they may dig.
+#[test]
+fn number_keys_and_wheel_reach_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.set_digging(false)
+game.on("action", function(p, which) game.log("pressed " .. which) end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    run(&mut core, 2);
+    press(&mut core, ActionKind::Key3, [1.0, 0.0, 0.0]);
+    press(&mut core, ActionKind::Key0, [1.0, 0.0, 0.0]);
+    press(&mut core, ActionKind::ScrollUp, [1.0, 0.0, 0.0]);
+    press(&mut core, ActionKind::ScrollDown, [1.0, 0.0, 0.0]);
+    let info = run(&mut core, 2);
+    assert_eq!(info, ["pressed key3", "pressed key0", "pressed scroll_up", "pressed scroll_down"]);
+    // The digging switch went to the client once, with the state.
+    let mut digging = Vec::new();
+    core.take_outgoing();
+    core.connect(2, VERSION, "bob", true).unwrap();
+    run(&mut core, 4);
+    for o in core.take_outgoing() {
+        if let ServerMsg::State(s) = o.msg
+            && o.to == 2
+            && let Some(d) = s.digging
+        {
+            digging.push(d);
+        }
+    }
+    assert_eq!(digging, [false]);
+}
+
+/// Scripts set the time of day (with a day-night cycle) and lighting;
+/// clients get the change once and move the clock on themselves.
+#[test]
+fn scripts_set_time_of_day_and_lighting() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r##"
+game.log("before " .. tostring(game.time_of_day()))
+game.set_time_of_day(6, 1)
+game.after(15, function() game.log(string.format("half a minute later %.1f", game.time_of_day())) end)
+game.after(1, function() game.set_lighting{fog_m = 60, sky_colour = "#5a6070"} end)
+game.after(2, function()
+  local ok, e = pcall(game.set_lighting, {fog = 3})
+  game.log(ok and "accepted" or ("refused: " .. tostring(e)))
+  ok, e = pcall(game.set_time_of_day, 25)
+  game.log(ok and "accepted" or ("refused: " .. tostring(e)))
+end)
+"##;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    core.take_outgoing();
+    let mut info = run(&mut core, 1);
+    let mut cues = Vec::new();
+    for _ in 0..(16 * voxel_sim::TICK_HZ) {
+        info.extend(run(&mut core, 1));
+        for o in core.take_outgoing() {
+            if let ServerMsg::State(s) = o.msg
+                && let Some(l) = s.light
+            {
+                cues.push(l);
+            }
+        }
+    }
+    assert_eq!(info[0], "before nil");
+    // A whole day per minute: 15 s is 6 hours.
+    assert!(info.contains(&"half a minute later 12.0".to_string()), "{info:?}");
+    let refused: Vec<&String> = info.iter().filter(|l| l.starts_with("refused")).collect();
+    assert_eq!(refused.len(), 2, "{info:?}");
+    assert!(refused[0].contains("unknown field `fog`"), "{refused:?}");
+    assert!(refused[1].contains("hour must be 0 to 24"), "{refused:?}");
+    // Two changes reached the client: the hour, then the fog (the cycle
+    // going on from where it was).
+    assert_eq!(cues.len(), 2, "{cues:?}");
+    assert_eq!(cues[0].day_secs, 60.0);
+    assert_eq!(cues[1].lighting.fog_m, 60.0);
+    assert_eq!(cues[1].day_secs, 60.0);
+    let t = 5.0;
+    let h0 = cues[0].hour_at(t).unwrap();
+    let h1 = cues[1].hour_at(t).unwrap();
+    assert!((h0 - h1).abs() < 0.01, "the same clock: {h0} {h1}");
+    assert!((h0 - 8.0).abs() < 0.05, "6 o'clock plus 5 s of a 60 s day: {h0}");
+}

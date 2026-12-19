@@ -212,6 +212,8 @@ end)
 local npc = game.spawn{kind = "npc", name = "bob", pos = {0, 0, 0}, rig = "ninja", model = "tre", script = "guard"}
 local b = game.find("bob")
 local u = require("utl")
+game.spawn{kind = "npc", pos = {0, 0, 0}, script = "kit/enemy"}
+game.spawn{kind = "npc", pos = {0, 0, 0}, script = "kit/npc"}
 "#;
     let p = with_world(src);
     let msgs: Vec<String> = p.iter().map(|p| format!("{} {}", p.code, p.message)).collect();

@@ -28,13 +28,13 @@ One-time setup on a Mac:
 ```sh
 xcode-select --install
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/Rffsilva/Voxel-engine-.git
+git clone https://github.com/Rffsilva/Cubiq-Engine.git
 ```
 
 Then:
 
 ```sh
-cd Voxel-engine-
+cd Cubiq-Engine
 ./scripts/bench.sh           # self test, then the benchmark with the m1 preset
 ./scripts/bench.sh all       # m1 and m4 presets
 cargo run --release          # interactive viewer, fullscreen, terrain

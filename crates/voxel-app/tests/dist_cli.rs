@@ -214,3 +214,22 @@ fn check_lets_bots_play_a_new_game() {
     let o = voxel(&["check", s(&d.path().join("nothing"))]);
     assert_eq!(o.status.code(), Some(2));
 }
+
+/// `cubiq tool` calls one MCP tool from a shell, no MCP client needed.
+#[test]
+fn tool_calls_one_mcp_tool_from_the_shell() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("shell-game");
+    ok(&["new", s(&dir), "--world-style", "flat", "--no-git"]);
+    let list = ok(&["tool", "--list", "--project", s(&dir)]);
+    assert!(list.lines().any(|l| l.starts_with("world_info ")), "{list}");
+    let info: Value = serde_json::from_str(&ok(&["tool", "world_info", "{}", "--project", s(&dir), "--no-render"])).unwrap();
+    assert_eq!(info["name"], "main", "{info}");
+    let guide = ok(&["tool", "guide", "--project", s(&dir)]);
+    assert!(guide.contains("## Start here"));
+    // A tool's own error: exit code 1, the error in the output.
+    let o = voxel(&["tool", "world_open", "{\"name\": \"nope\"}", "--project", s(&dir), "--no-render"]);
+    assert_eq!(o.status.code(), Some(1), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(refused(&["tool", "no_such_tool", "--project", s(&dir), "--no-render"]).contains("--list"));
+    assert!(refused(&["tool", "world_info", "[1]", "--project", s(&dir)]).contains("JSON object"));
+}

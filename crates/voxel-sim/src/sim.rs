@@ -310,9 +310,32 @@ impl Sim {
             .collect()
     }
 
-    /// A free spot at or above `p` for a character to stand in.
+    /// A free spot at or above `p` for a character to stand in. A spot
+    /// close by at about the same height comes first (a spawn point under
+    /// a tree or by a wall moves aside a little); only when there is none
+    /// within 3 m does the character go straight up until it is free (on
+    /// top of whatever buries the point).
     fn free_spot(&self, w: &mut dyn VoxelWorld, p: DVec3) -> DVec3 {
         let vs = w.voxel_size();
+        let free = |w: &mut dyn VoxelWorld, at: DVec3| !overlaps_solid(w, &Aabb::standing(at, self.params.half_width, self.params.height));
+        // Up to a knee-high step up, a voxel at a time, as walking would.
+        let rises: Vec<f64> = (0..=((0.5 / vs) as i32)).map(|i| i as f64 * vs).collect();
+        for ring in 0..=6 {
+            let r = ring as f64 * 0.5;
+            let n = if ring == 0 { 1 } else { 8 * ring };
+            for k in 0..n {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                let base = p + DVec3::new(r * a.cos(), 0.0, r * a.sin());
+                for &dy in &rises {
+                    let at = base + DVec3::Y * dy;
+                    // Stand on something: a spot over a drop is not "near".
+                    let floor = Aabb::standing(at - DVec3::Y * 0.6, self.params.half_width, 0.6);
+                    if free(w, at) && (ring == 0 || overlaps_solid(w, &floor)) {
+                        return at;
+                    }
+                }
+            }
+        }
         let mut at = p;
         for _ in 0..(64.0 / vs) as i32 {
             let b = Aabb::standing(at, self.params.half_width, self.params.height);
@@ -741,6 +764,7 @@ fn spawn_facing(e: &Entity) -> f64 {
 mod tests {
     use super::*;
     use crate::collide::TestWorld;
+    use glam::IVec3;
 
     #[test]
     fn a_player_faces_the_way_their_spawn_point_does() {
@@ -767,6 +791,39 @@ mod tests {
         let (_, b, _) = sim.join("b", &mut w);
         assert_eq!(sim.entities[&a].yaw, 135.0);
         assert!((sim.entities[&b].yaw - 180.0).abs() < 1e-9, "{}", sim.entities[&b].yaw);
+    }
+
+    /// A spawn point inside a tree trunk (a pillar 8 m tall) puts the
+    /// player on the ground beside it, not on top.
+    #[test]
+    fn a_blocked_spawn_moves_aside_before_up() {
+        let mut w = flat();
+        // A 0.75 m wide trunk, 8 m tall, round the spawn at the origin.
+        for x in -6..6 {
+            for z in -6..6 {
+                for y in 0..128 {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+        let level = [LevelEntity {
+            id: 1,
+            kind: kinds::SPAWN.into(),
+            name: String::new(),
+            pos: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            model: None,
+            size: None,
+            script: None,
+            rig: None,
+            props: Default::default(),
+        }];
+        let mut sim = Sim::new(&level, DVec3::ZERO);
+        let (_, e, _) = sim.join("ana", &mut w);
+        let p = sim.entities[&e].pos();
+        assert!(p.y < 0.6, "on the ground, not on the trunk: {p}");
+        let d = (p.x * p.x + p.z * p.z).sqrt();
+        assert!(d > 0.5 && d < 3.1, "beside it: {p}");
     }
 
     fn flat() -> TestWorld {
@@ -872,9 +929,10 @@ mod tests {
 
     #[test]
     fn spawning_inside_a_wall_moves_up() {
+        // 8 m wide, so there is no free ground within 3 m: up on top.
         let mut w = flat();
-        for x in -8..8 {
-            for z in -8..8 {
+        for x in -64..64 {
+            for z in -64..64 {
                 for y in 0..16 {
                     w.solid.insert(glam::IVec3::new(x, y, z));
                 }

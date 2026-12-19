@@ -66,12 +66,16 @@ fn half() -> f64 {
     0.5
 }
 
-/// Most voxels one stroke may read and write.
-pub const MAX_STROKE_VOXELS: i64 = 12 * 1024 * 1024;
-/// Largest brush radius, metres: a 6 m stroke at one point just fits the
-/// voxel limit.
+/// Most voxels one part of a stroke may read and write (long strokes are
+/// baked in parts; see [`Session::sculpt_bake`]).
+pub const MAX_STROKE_VOXELS: i64 = 16 * 1024 * 1024;
+/// Largest brush radius, metres: a part of a stroke at this radius with
+/// one [`PART_STEP`] segment still fits the voxel limit.
 pub const MAX_SCULPT_RADIUS: f64 = 6.0;
 const MAX_PATH: usize = 256;
+/// Longest segment of a baked part, metres: longer segments are cut into
+/// pieces this long first, so any path fits at any radius.
+const PART_STEP: f64 = 2.0;
 
 /// The ground under a stroke as a dense block of voxels.
 pub struct Block {
@@ -186,8 +190,11 @@ impl SculptStroke {
             return Err(ApiError::new(
                 ErrorCode::LimitExceeded,
                 format!(
-                    "the stroke covers {} x {} x {} voxels; the limit is 12M voxels and 1024 per side",
-                    n.x, n.y, n.z
+                    "the stroke covers {} x {} x {} voxels; the limit is {}M voxels and 1024 per side",
+                    n.x,
+                    n.y,
+                    n.z,
+                    MAX_STROKE_VOXELS >> 20
                 ),
             )
             .with_field(field.to_string())
@@ -351,6 +358,24 @@ fn blur(h: &[f64], sx: i32, sz: i32, k: i32) -> Vec<f64> {
     out
 }
 
+/// The same path with extra points on it so no segment is longer than
+/// `step` metres. Points on a segment change no distance to the path, so
+/// the stroke is the same; only the parts it is baked in get smaller.
+fn densify(path: &[Vec3m], step: f64) -> Vec<Vec3m> {
+    let mut out = Vec::with_capacity(path.len());
+    for (i, p) in path.iter().enumerate() {
+        if i > 0 {
+            let (a, b) = (DVec3::from_array(path[i - 1]), DVec3::from_array(*p));
+            let n = ((b - a).length() / step).ceil().min(10_000.0) as usize;
+            for k in 1..n {
+                out.push(a.lerp(b, k as f64 / n as f64).to_array());
+            }
+        }
+        out.push(*p);
+    }
+    out
+}
+
 impl Session {
     /// Bake a stroke against the open world into a stamp of the changed
     /// voxels. `None` when the brush changes nothing.
@@ -366,7 +391,7 @@ impl Session {
         // part reads the world, so parts build on each other.
         let mut out = Vec::new();
         let mut start = 0;
-        let pts = &stroke.path;
+        let pts = &densify(&stroke.path, PART_STEP);
         while start < pts.len() {
             let mut end = start + 1;
             let part = |a: usize, b: usize| {
@@ -540,5 +565,22 @@ mod tests {
         assert!(s.plan("ops[0]").is_ok(), "the largest radius fits at one point");
         s.path = (0..200).map(|i| [i as f64 * 10.0, 0.0, 0.0]).collect();
         assert!(s.plan("ops[0]").is_err());
+        // Baked parts: one segment of PART_STEP at the largest radius,
+        // even on a steep path, fits.
+        s.path = vec![[0.0, 0.0, 0.0], [PART_STEP / 2f64.sqrt(), PART_STEP / 2f64.sqrt(), 0.0]];
+        assert!(s.plan("ops[0]").is_ok(), "{:?}", s.plan("ops[0]"));
+    }
+
+    #[test]
+    fn densify_keeps_points_and_cuts_segments() {
+        let d = densify(&[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 0.0, 1.0]], 2.0);
+        assert_eq!(d.len(), 5);
+        assert_eq!(d[0], [0.0, 0.0, 0.0]);
+        assert_eq!(d[3], [5.0, 0.0, 0.0]);
+        assert_eq!(d[4], [5.0, 0.0, 1.0]);
+        assert!(
+            d.windows(2)
+                .all(|w| DVec3::from_array(w[0]).distance(DVec3::from_array(w[1])) <= 2.0)
+        );
     }
 }

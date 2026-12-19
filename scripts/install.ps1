@@ -1,10 +1,10 @@
 # Install Cubiq, the voxel engine, on Windows from a GitHub release.
 #
-#   irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.ps1 | iex
 #
 # With options, download it first:
 #
-#   irm https://github.com/Rffsilva/Voxel-engine-/releases/latest/download/install.ps1 -OutFile install.ps1
+#   irm https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.ps1 -OutFile install.ps1
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Version v0.2.0
 #
 # Each GitHub release also carries this script as an asset.
@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is slow with the progress bar
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'Rffsilva/Voxel-engine-'
+$Repo = 'Rffsilva/Cubiq-Engine'
 $Platform = 'windows-x86_64'
 
 # throw, not exit: run through `iex`, exit would close the PowerShell window.

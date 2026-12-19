@@ -88,6 +88,9 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "damage",
     "shoot",
     "set_digging",
+    "set_time_of_day",
+    "time_of_day",
+    "set_lighting",
 ];
 
 /// Events `game.on` accepts.

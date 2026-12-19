@@ -101,7 +101,7 @@ impl Platform {
 }
 
 /// Where the GitHub releases are, for downloading the Windows engine.
-pub const RELEASES: &str = "https://github.com/Rffsilva/Voxel-engine-/releases/download";
+pub const RELEASES: &str = "https://github.com/Rffsilva/Cubiq-Engine/releases/download";
 
 /// `<project>/package.toml`: defaults for the flags.
 #[derive(Clone, Debug, Default, Deserialize)]

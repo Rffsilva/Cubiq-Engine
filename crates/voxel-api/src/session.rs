@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use glam::DVec3;
+use glam::{DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_gen::{ChunkSource, EditList, Generator, union_bounds};
@@ -339,13 +339,31 @@ pub struct GroundSample {
     pub x: f64,
     pub z: f64,
     /// Top of the highest solid voxel under the probe, or null if none
-    /// within 1 km below the start height.
+    /// within 1 km below the start height. Tree tops are not ground: where
+    /// the probe meets leaves first, this is the ground under the tree
+    /// (down through the leaves and the trunk under them).
     pub height: Option<f64>,
     pub material_name: Option<String>,
     /// Height of the water surface when the ground here is under water
     /// (or another liquid): the ground height is the bed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub water: Option<f64>,
+    /// Top of the tree over this point (its leaves or trunk), when the
+    /// ground here is under a tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canopy: Option<f64>,
+}
+
+/// Leaves: a probe for the ground that meets them first goes on down
+/// through the tree ([`Session::ground_height`]).
+pub fn is_leaves(m: u16) -> bool {
+    use voxel_core::materials::id;
+    matches!(m, id::LEAVES | id::LEAVES_DARK)
+}
+
+/// Leaves and bark: what a tree is made of.
+fn is_tree_material(m: u16) -> bool {
+    is_leaves(m) || m == voxel_core::materials::id::BARK
 }
 
 // ---------------------------------------------------------------------------
@@ -1310,6 +1328,41 @@ impl Session {
             cancel.check()?;
             let mut ground = hit.as_ref().map(|h| (h.point[1], h.material));
             let mut water = None;
+            let mut canopy = None;
+            let mut hit = hit;
+            // Down through a tree (leaves, the air under them, its trunk)
+            // to what it stands on. Bark met first is a roof or a wall
+            // made of it, and stays ground.
+            if let Some(h) = hit.as_mut().filter(|h| is_leaves(h.material)) {
+                canopy = Some(h.point[1]);
+                let mut v = (DVec3::from_array(h.voxel_center) / VOXEL).floor().as_ivec3();
+                let lowest = v.y - (1000.0 / VOXEL) as i32;
+                ground = None;
+                while v.y > lowest {
+                    v.y -= 1;
+                    let mut m = s.voxel(v);
+                    // A trunk goes on into the ground: it ends where the
+                    // ground around it starts.
+                    if m == voxel_core::materials::id::BARK {
+                        let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+                            .map(|d| s.voxel(v + d * 10))
+                            .into_iter()
+                            .filter(|&n| n != 0 && !is_tree_material(n))
+                            .collect::<Vec<_>>();
+                        if around.len() >= 2 {
+                            m = around[0];
+                        }
+                    }
+                    if m != 0 && !is_tree_material(m) {
+                        h.material = m;
+                        h.point[1] = (v.y + 1) as f64 * VOXEL;
+                        h.voxel_center[1] = (v.y as f64 + 0.5) * VOXEL;
+                        ground = Some((h.point[1], m));
+                        break;
+                    }
+                }
+                cancel.check()?;
+            }
             // Through liquid (and air pockets under it) down to the bed.
             if let Some(h) = hit.as_ref().filter(|h| liquids.is(h.material)) {
                 water = Some(h.point[1]);
@@ -1332,6 +1385,7 @@ impl Session {
                 height: ground.map(|g| g.0),
                 material_name: ground.map(|g| self.materials.label(g.1)),
                 water,
+                canopy,
             });
         }
         Ok(out)

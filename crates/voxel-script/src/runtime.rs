@@ -23,6 +23,7 @@ use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod combat;
+mod light;
 
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
@@ -1591,15 +1592,29 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             Ok(())
         })?,
     )?;
+    // World queries (voxels, ground, rays) and path searches: the time
+    // they take does not count against the script time budget. The first
+    // look at a part of the world that is not loaded yet generates it,
+    // which can take far longer than the budget, through no fault of the
+    // script (a game spawning animals on the ground as it starts).
+    let deadline = &this.deadline;
+    let untimed = move |f: &mut dyn FnMut()| {
+        let t = Instant::now();
+        f();
+        let spent = t.elapsed().as_nanos() as u64;
+        let mut d = deadline.load(Ordering::Relaxed);
+        while let Err(now) = deadline.compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed) {
+            d = now;
+        }
+    };
     set(
         "voxel",
         scope.create_function(move |_, pos: Value| {
             let p = vec3(&pos, "game.voxel: pos")?;
             let a = ac.borrow();
-            let s = a
-                .session
-                .voxel_get(&[p.to_array()])
-                .map_err(|e| rt_err(format!("game.voxel: {}", e.message)))?;
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.voxel_get(&[p.to_array()]));
+            let s = r.map_err(|e| rt_err(format!("game.voxel: {}", e.message)))?;
             Ok(s.into_iter().next().filter(|s| s.solid).map(|s| s.material_name))
         })?,
     )?;
@@ -1607,10 +1622,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "ground",
         scope.create_function(move |_, (x, z): (f64, f64)| {
             let a = ac.borrow();
-            let s = a
-                .session
-                .ground_height(&[[x, z]], &Cancel::new(None))
-                .map_err(|e| rt_err(format!("game.ground: {}", e.message)))?;
+            let mut r = Err(voxel_api::ApiError::internal("not run"));
+            untimed(&mut || r = a.session.ground_height(&[[x, z]], &Cancel::new(None)));
+            let s = r.map_err(|e| rt_err(format!("game.ground: {}", e.message)))?;
             Ok(s.first().and_then(|s| s.height))
         })?,
     )?;
@@ -1620,10 +1634,13 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let o = vec3(&from, "game.raycast: from")?;
             let d = vec3(&dir, "game.raycast: dir")?;
             let a = ac.borrow();
-            let hit = a
-                .session
-                .raycast(o.to_array(), d.to_array(), max.unwrap_or(100.0), &Cancel::new(None))
-                .map_err(|e| rt_err(format!("game.raycast: {}", e.message)))?;
+            let mut r = Ok(None);
+            untimed(&mut || {
+                r = a
+                    .session
+                    .raycast(o.to_array(), d.to_array(), max.unwrap_or(100.0), &Cancel::new(None))
+            });
+            let hit = r.map_err(|e| rt_err(format!("game.raycast: {}", e.message)))?;
             match hit {
                 None => Ok(Value::Nil),
                 Some(h) => {
@@ -1710,17 +1727,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     // Navigation. Path searches are capped per tick and by size, and the
-    // time they take does not count against the script time budget.
-    let deadline = &this.deadline;
-    let untimed = move |f: &mut dyn FnMut()| {
-        let t = Instant::now();
-        f();
-        let spent = t.elapsed().as_nanos() as u64;
-        let mut d = deadline.load(Ordering::Relaxed);
-        while let Err(now) = deadline.compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed) {
-            d = now;
-        }
-    };
+    // time they take does not count against the script time budget
+    // (`untimed`, above).
     let path_budget = move |what: &str| -> mlua::Result<()> {
         let mut rt = rt.borrow_mut();
         if rt.paths >= MAX_PATHS_PER_TICK {
@@ -1870,6 +1878,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     combat::bind(scope, this, ac)?;
+    light::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,

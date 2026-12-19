@@ -20,6 +20,15 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 6. End the session with `report_make`: one page that shows the person
    what you did (see "Showing the person your work").
 
+MCP tools not connected (a new session has not picked up `.mcp.json`
+yet, or the client lost them)? Every tool also works from a shell
+inside the game folder: `cubiq tool <name> '<json arguments>'` prints
+the tool's answer as JSON (exit code 1 when the tool reports an error);
+`cubiq tool --list` lists the tools and `cubiq tool guide` prints this
+guide. Each call starts fresh: running games (`play_start`) do not carry
+over between calls, so use a saved play test (`play_test_run`) or
+`game_check` for play testing that way.
+
 ## Finding tools
 
 - `tool_help {}` is the index: tool groups (start, inspect, author,
@@ -34,7 +43,12 @@ game. A project has **worlds** (levels, maps). A world is a **generator**
 
 ## Scale and coordinates
 
-- Metres, right-handed, **y is up**. Ground is usually near y = 0.
+- Metres, right-handed, **y is up**. Flat worlds have their ground at
+  y = 0 (or the `height` given); generated landscapes (`terrain`,
+  `layered`) can lie tens to a couple of hundred metres up, so always
+  ask `ground_height` (or look at the spawn point) before placing
+  things. `ground_height` gives the ground under trees, not their
+  leaves (`canopy` is the treetop there).
 - One voxel is **0.0625 m** (6.25 cm, 16 voxels per metre). A person is
   about 1.8 m tall: 29 voxels. A door is about 1 m by 2.1 m.
 - Shapes smaller than half a voxel are refused; a feature thinner than one
@@ -173,6 +187,12 @@ go back to if they do not like the result.
   `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
   (swum in, never solid: see *Water*). Always look with
   `material_preview` (a ball and a block per material) before using one.
+- Day and night in a game: scripts set the hour with
+  `game.set_time_of_day(6, 20)` (dawn, then a whole day every 20 real
+  minutes) and change fog, sky and the rest with `game.set_lighting{...}`
+  while the game runs (`script_reference`, "Time of day and lighting").
+  `play_view` shows the light of that moment and `play_state` its
+  `time_of_day`.
 - Light belongs to each world. `lighting_set {"time": 17.5}` gives a warm
   dusk with long shadows, `{"time": 0}` a moonlit night, `{}` the classic
   afternoon. Also: `fog_m` (small = thick fog), `ambient` (sky light,
@@ -342,7 +362,10 @@ the person confirms another licence.
   where players appear (place several for multiplayer). A player starts
   looking the way the spawn faces: `yaw` in degrees (0 = +x, 90 = +z), or
   `"props": {"look_at": [x, y, z]}` to face a place (it wins over `yaw`).
-  Point spawns at the course or the action, not at a wall. `"trigger"` boxes that notice
+  Point spawns at the course or the action, not at a wall. A spawn
+  point that is blocked (in a tree trunk, against a rock) puts the
+  player on free ground next to it, within 3 m, before lifting them on
+  top of whatever buries it. `"trigger"` boxes that notice
   players walking in, `"prop"` with a `model` (a prefab drawn as its own
   object), `"platform"` (a solid box of `size` that players stand on and
   ride when scripts move it; riding is smooth when it moves in straight
@@ -443,8 +466,14 @@ the person confirms another licence.
 
 - Players have three action buttons: **primary** (attack or use: left
   mouse, or F in the editor), **secondary** (right mouse) and
-  **interact** (E). They do nothing by themselves: the game's scripts
-  decide. The quick way is the kit, with no script at all.
+  **interact** (E), plus the **number keys** (`"key1"` to `"key9"`,
+  `"key0"`: hotbar slots, abilities) and the **mouse wheel**
+  (`"scroll_up"`, `"scroll_down"`), all reaching scripts as the
+  `"action"` event. They do nothing by themselves: the game's scripts
+  decide. The quick way is the kit, with no script at all. Bots press
+  any of them with `play_step` `"act"`. Games that turn digging off
+  (`game.set_digging(false)`) also drop "Shift+click build" from the
+  controls line players see when the game starts.
 - A weapon for everyone: `entity_place {"kind": "rules", "name":
   "sword", "pos": [0, 0, 0], "script": "kit/weapon", "props": {"mode":
   "melee", "damage": 15, "range": 2.4, "cooldown": 0.4}}`. A gun:

@@ -63,6 +63,11 @@ end)
 - Limits: 50 ms of script time per game tick in total and 64 MB of
   memory. An endless loop stops with an error instead of freezing the
   game. Errors name the script and line and do not stop other scripts.
+  Time spent inside world lookups (`game.voxel`, `game.ground`,
+  `game.raycast`) and path searches does not count: the first look at
+  a part of the world that has not loaded yet can take far longer
+  while the engine generates it, so spawning things on the ground as
+  a game starts is fine.
 - Saving a script while the game runs reloads all scripts (players and
   entities stay; script state starts fresh and `join` runs again for
   everyone already playing).
@@ -104,7 +109,7 @@ end)
 | `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
-| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse) or `"interact"` (E); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
+| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
 | `"quest_start"` | player, quest | a player started a quest (a script, a dialogue choice or `kit/quests` started it) |
@@ -508,7 +513,9 @@ end)
 - `game.voxel(pos)`: the material name at a point, or `nil` for air
   (`"water"` in water).
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
-  Under water this is the bed, not the surface.
+  Under water this is the bed, not the surface. Under a tree it is the
+  ground the tree stands on, not its leaves (to spawn animals on the
+  ground, not in the treetops).
 - `game.raycast(from, dir, max)`: `{point, normal, distance, material}`
   of the first voxel along a ray, or `nil`. This one stops at water too
   (`material` is `"water"`); `game.hit_scan`, `game.can_see` and
@@ -521,6 +528,36 @@ Voxel changes made by scripts are sent to every player like any edit.
 When a dig (by a player or a script) leaves a piece of the world with
 nothing holding it up, the piece breaks off and falls as a `"debris"`
 entity, and the `"break"` event fires.
+
+### Time of day and lighting
+- `game.set_time_of_day(hour, day_minutes)`: set the hour, 0 to 24 (6
+  sunrise, 12 noon, 18 sunset, 0 midnight with moonlight), for every
+  player. With `day_minutes` the hour then moves on by itself: a whole
+  day of 24 hours takes that many real minutes (a day-night cycle);
+  `nil` or 0 stops the clock. Call it once, not every tick.
+- `game.time_of_day()`: the hour now (0 to 24), or `nil` while the
+  world has the classic fixed light and no script set an hour.
+- `game.set_lighting(settings)`: change any of the world's lighting
+  settings for everyone while the game runs, with the same names as
+  the lighting_set tool: `sun_strength`, `sun_colour`, `sky_colour`,
+  `horizon_colour`, `ambient`, `fog_m`, `fog_height`, `exposure`,
+  `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`...
+  Settings left out stay as they are (a running day-night cycle goes
+  on). `game.set_lighting(nil)` goes back to the world's own lighting.
+  The world's lighting file is not changed.
+
+```lua
+-- A day lasts 20 minutes; the game starts at dawn.
+game.set_time_of_day(6, 20)
+-- A storm: thick fog and a grey sky; later, clear again.
+game.set_lighting{fog_m = 60, sky_colour = "#5a6070", sun_strength = 0.4}
+game.after(60, function() game.set_lighting{fog_m = 600, sky_colour = "#6fa8e8", sun_strength = 1} end)
+-- Night falls: enemies come out.
+game.every(5, function()
+  local h = game.time_of_day()
+  if h and (h > 20 or h < 5) then --[[ spawn night enemies ]] end
+end)
+```
 
 ### Water
 

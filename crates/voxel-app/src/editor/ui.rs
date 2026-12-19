@@ -162,8 +162,9 @@ fn shortcuts(ctx: &egui::Context, eng: &mut Engine, st: &mut EditorState) {
         {
             st.actions.push(Action::Edit(vec![op], label));
         }
+        // Playing: number keys belong to the game.
         for (k, speed) in [(Key::Num1, 6.0), (Key::Num2, 20.0), (Key::Num3, 60.0), (Key::Num4, 250.0)] {
-            if i.key_pressed(k) {
+            if st.play.is_none() && i.key_pressed(k) {
                 eng.camera.speed = speed;
             }
         }
@@ -243,6 +244,17 @@ const HINT_SECS: f64 = 10.0;
 /// Crosshair, script HUD text, chat and network numbers while playing.
 /// In player mode (`player` with the seconds since start) the network
 /// numbers give way to a short controls hint and the pause notice.
+/// The controls line shown when a game starts: only what this game does
+/// (digging and building only where the game allows them).
+fn controls_hint(digging: bool, look: &str, esc: &str) -> String {
+    let click = if digging {
+        "click or F attack/use (and dig), Shift+click build"
+    } else {
+        "click or F attack/use"
+    };
+    format!("WASD walk, Shift run, Space jump, {look}, {click}, right click second action, E interact, I items and quests, {esc}")
+}
+
 fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Option<(&super::PlayerUi, f64)>) {
     let painter = ui.painter_at(rect);
     let c = rect.center();
@@ -261,32 +273,36 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
         painter.text(pos, align, text, font, col);
     };
     let top = rect.left_top() + egui::vec2(10.0, 8.0);
+    // A game with its own screen (HUD) keeps the top of the view: the
+    // help line and network numbers would sit on top of its texts.
+    let own_screen = p.screen.is_some();
     if let Some((pl, now)) = player {
         if !p.ready {
             shadowed(top, egui::Align2::LEFT_TOP, "Loading...", 15.0, white);
         } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS) && !pl.paused {
-            shadowed(
-                top,
-                egui::Align2::LEFT_TOP,
-                "WASD walk, Shift run, Space jump, mouse look, click or F attack/use (and dig), right click second action, E interact, I items and quests, Shift+click build, Esc pause",
-                15.0,
-                white,
-            );
+            let hint = controls_hint(p.digging, "mouse look", "Esc pause");
+            if own_screen {
+                // Above the bottom of the view, clear of a top HUD and of
+                // a bottom-left health bar.
+                shadowed(
+                    rect.center_bottom() + egui::vec2(0.0, -12.0 - rect.height() * 0.12),
+                    egui::Align2::CENTER_BOTTOM,
+                    &hint,
+                    14.0,
+                    white,
+                );
+            } else {
+                shadowed(top, egui::Align2::LEFT_TOP, &hint, 15.0, white);
+            }
         }
     }
     let title = if player.is_some() {
         String::new()
     } else if p.ready {
-        format!(
-            "{}   WASD walk, Shift run, Space jump, right drag look, click or F attack/use (and dig), right click second action, E interact, I items and quests, Shift+click build, Esc stop",
-            p.title
-        )
+        format!("{}   {}", p.title, controls_hint(p.digging, "right drag look", "Esc stop"))
     } else {
         format!("{}   joining...", p.title)
     };
-    // A game with its own screen (HUD) keeps the top of the view: the
-    // help line and network numbers would sit on top of its texts.
-    let own_screen = p.screen.is_some();
     if !own_screen || !p.ready {
         shadowed(top, egui::Align2::LEFT_TOP, &title, 13.0, white);
         // Network and server numbers are for the editor's play mode.
@@ -956,6 +972,54 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if key_interact {
             p.press.push((voxel_sim::ActionKind::Interact, aim));
         }
+        // Number keys and the mouse wheel reach the game's scripts too
+        // (hotbars, abilities); a conversation takes the number keys.
+        if !talking && p.inventory.is_none() && !ui.ctx().egui_wants_keyboard_input() {
+            const NUMBERS: [Key; 10] = [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
+                Key::Num0,
+            ];
+            let (keys, wheel) = ui.ctx().input(|i| {
+                let keys: Vec<usize> = (0..NUMBERS.len()).filter(|&k| i.key_pressed(NUMBERS[k])).collect();
+                let mut wheel = 0.0;
+                for e in &i.events {
+                    if let egui::Event::MouseWheel { unit, delta, .. } = e {
+                        wheel += match unit {
+                            egui::MouseWheelUnit::Line => delta.y,
+                            egui::MouseWheelUnit::Page => delta.y * 3.0,
+                            egui::MouseWheelUnit::Point => delta.y / 40.0,
+                        };
+                    }
+                }
+                (keys, wheel)
+            });
+            for k in keys {
+                p.press.push((voxel_sim::ActionKind::NUMBER_KEYS[k], aim));
+            }
+            if hover_px.is_some() || st.player.is_some() {
+                p.wheel += wheel;
+            }
+            // One press per whole step of the wheel (trackpads send many
+            // small ones).
+            while p.wheel.abs() >= 1.0 {
+                let up = p.wheel > 0.0;
+                p.wheel -= p.wheel.signum();
+                let which = if up {
+                    voxel_sim::ActionKind::ScrollUp
+                } else {
+                    voxel_sim::ActionKind::ScrollDown
+                };
+                p.press.push((which, aim));
+            }
+        }
         if talking || p.inventory.is_some() {
         } else if click
             && !grabbed
@@ -964,11 +1028,14 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             p.ui_click = Some(id);
         } else if click {
             // A click attacks (or uses), and digs too in games that let
-            // players dig; Shift+click builds instead.
-            if !shift {
+            // players dig; Shift+click builds instead (where the game
+            // allows neither, Shift+click attacks like a click).
+            if !shift || !p.digging {
                 p.press.push((voxel_sim::ActionKind::Primary, aim));
             }
-            if let Some(hit) = st.tools.hover.clone() {
+            if p.digging
+                && let Some(hit) = st.tools.hover.clone()
+            {
                 if shift {
                     p.build = Some(hit);
                 } else {
