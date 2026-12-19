@@ -1448,8 +1448,9 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 16] = [
+        const EVENTS: [&str; 17] = [
             "action",
+            "chat",
             "projectile_hit",
             "trigger_enter",
             "trigger_leave",
