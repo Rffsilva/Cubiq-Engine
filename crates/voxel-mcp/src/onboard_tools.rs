@@ -33,6 +33,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         &[
             "project_overview",
             "tool_help",
+            "design_",
             "recipe",
             "engine_info",
             "project_",
@@ -633,13 +634,14 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
         r#"Make a {genre} game: {idea}
 
 1. Orient: `project_overview {}`; new game: `project_create {"path": "<short-name>", "description": "{idea}"}`. Read the resource voxel://guide once, and `script_reference {}`.
-2. Design first, in a pin the person can read: `pin_add {"text": "Design: core loop, win and lose, controls, levels", "pos": [0, 0, 0], "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
+2. Design first, as data: `design_get {}` for an example, then `design_save {"design": {...}}` with the core loop, win and lose, each level's contents and pacing targets. Tell the person in a pin: `pin_add {"text": "Design: ...", "pos": [0, 0, 0], "tags": ["design"]}`. Keep the first version tiny: one level, one goal.
 3. Level: follow `recipe {"name": "build_level"}` (spawn, goal trigger, a few obstacles).
 4. Rules: `script_write` behaviours (a script that returns a table; name it in an entity's `script` field), `script_check {}` until clean. Score, timers, win/lose via game.* calls.
 5. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
 6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
 7. Test: `game_check {"remember": true, ...}` until it passes, then `playtest_report {"pin": true}` and fix its problems (slow start, dull stretches, too hard for novices) until the overall score is 80 or more; follow `recipe {"name": "playtest"}` for hands-on play; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
-8. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic."#,
+8. Done when `design_check {}` says complete: fix its `next` line until then.
+9. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic (design_save it first)."#,
     ),
 ];
 

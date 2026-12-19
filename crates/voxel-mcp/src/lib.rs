@@ -13,6 +13,7 @@ pub mod client;
 mod combat_tools;
 mod cutscene_tools;
 mod describe_tools;
+mod design_tools;
 mod dialogue_tools;
 mod dist_tools;
 mod entity_tools;
