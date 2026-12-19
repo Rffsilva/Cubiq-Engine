@@ -8,6 +8,7 @@
 
 pub mod agentbench;
 mod agentbench_tools;
+mod assetgen_tools;
 pub mod calllog;
 pub mod client;
 mod combat_tools;

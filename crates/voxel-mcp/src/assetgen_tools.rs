@@ -1,0 +1,305 @@
+//! Assets from words: sound effects, music and models made by the engine
+//! from a few plain words (or exact settings), saved into the project, and
+//! described back in numbers and text, because the agent asking cannot
+//! hear or (always) see.
+//!
+//! - `sound_design`: "short high coin" -> assets/sounds/<name>.wav.
+//! - `music_compose`: "tense stealth music in D" -> a looping tune.
+//! - `model_design`: "big snowy pine" -> a prefab built from shapes.
+//! - `model_kinds`: what each knows.
+
+use std::collections::BTreeMap;
+
+use rmcp::handler::server::common::schema_for_output;
+use rmcp::handler::server::wrapper::{Json, Parameters};
+use rmcp::model::CallToolResult;
+use rmcp::{tool, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use voxel_api::ApiError;
+use voxel_api::modelgen::{self, KindInfo, Model, ModelSpec};
+use voxel_api::prefabs::PrefabInfo;
+use voxel_api::session::sounds::SoundInfo;
+use voxel_audio::music::{self, Composition, Mood, MusicSpec};
+use voxel_audio::sfx::{self, SfxParams};
+
+use crate::sound_tools::{Heard, keep};
+use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SoundDesignArgs {
+    /// Sound name (a-z, 0-9, '-', '_'); scripts play it with game.sound(name, pos).
+    pub name: String,
+    /// Plain words: a kind (coin, powerup, jump, land, hit, explosion,
+    /// laser, blip, door, magic, alarm, step, splash, win, lose, or close
+    /// words like pickup, shoot, boom) and changes (high, low, short, long,
+    /// soft, loud, bright, dark, metallic, wobbly, echo, rising, falling,
+    /// retro, smooth). Example: "short high retro coin".
+    #[serde(default)]
+    pub words: Option<String>,
+    /// Or a kind by name, exactly (see model_kinds for the list).
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// Or exact settings (every field optional; start from the `params`
+    /// a previous call returned and change one thing).
+    #[serde(default)]
+    pub params: Option<SfxParams>,
+    /// Another seed gives another sound of the same kind.
+    #[serde(default)]
+    pub seed: u32,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SoundDesigned {
+    pub sound: SoundInfo,
+    /// The exact settings used: pass them back as `params` to tweak.
+    pub params: SfxParams,
+    /// What the words changed.
+    pub used: Vec<String>,
+    pub heard: Heard,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MusicArgs {
+    /// Sound name for the tune (a-z, 0-9, '-', '_').
+    pub name: String,
+    /// Plain words: a mood (happy, calm, heroic, sad, tense, spooky,
+    /// action, mystery, or close words like boss, cave, village, menu,
+    /// puzzle) and changes (fast, slow, soft, loud, retro, smooth, bright,
+    /// no drums, drums only, no melody, short, long, "in D", "key F#").
+    /// Example: "fast boss fight music in E".
+    #[serde(default)]
+    pub words: Option<String>,
+    /// Or exact settings (every field optional; start from the `spec` a
+    /// previous call returned).
+    #[serde(default)]
+    pub spec: Option<MusicSpec>,
+    /// Another seed gives another tune with the same settings.
+    #[serde(default)]
+    pub seed: u32,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Composed {
+    pub sound: SoundInfo,
+    pub spec: MusicSpec,
+    pub used: Vec<String>,
+    /// What was written: chords per bar, melody notes, parts, tempo.
+    pub tune: Composition,
+    /// Luau that loops the tune for every player.
+    pub play_it: String,
+    pub heard: Heard,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ModelArgs {
+    /// Prefab name (a-z, 0-9, '-', '_').
+    pub name: String,
+    /// Plain words: a kind (tree, pine, palm, bush, cactus, mushroom, rock,
+    /// crystal, house, tower, well, crate, barrel, chest, lamp, fence,
+    /// creature, coin), a size (tiny, small, big, huge), a shape (tall,
+    /// squat) and materials (snowy, golden, stone, mossy, brick, wooden,
+    /// red, blue, orange, dark, sandy, glowing; "red roof" names the part).
+    /// Example: "big snowy pine".
+    #[serde(default)]
+    pub words: Option<String>,
+    /// Or exact settings; given with `words`, they win over the words.
+    #[serde(default)]
+    pub spec: Option<ModelSpec>,
+    /// Another seed gives another model of the same kind.
+    #[serde(default)]
+    pub seed: u32,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ModelMade {
+    pub prefab: PrefabInfo,
+    /// The settings used: pass them back as `spec` to tweak.
+    pub spec: ModelSpec,
+    pub used: Vec<String>,
+    /// The shapes, for prefab_from_shapes if you want to change one.
+    pub model: Model,
+    pub next: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AssetKinds {
+    pub models: Vec<KindInfo>,
+    /// Sound kinds for sound_design and what each is for.
+    pub sounds: BTreeMap<String, String>,
+    /// Moods for music_compose and what each is for.
+    pub moods: BTreeMap<String, String>,
+}
+
+fn bad(field: &str, msg: String) -> ApiError {
+    ApiError::invalid(field, msg)
+}
+
+#[tool_router(router = assetgen_router, vis = "pub(crate)")]
+impl VoxelServer {
+    #[tool(
+        description = "What sound_design, music_compose and model_design can make: model kinds with their parts and default materials, sound kinds and music moods, each with what it is for.",
+        annotations(read_only_hint = true)
+    )]
+    async fn model_kinds(&self) -> Result<Json<AssetKinds>, ToolError> {
+        Ok(Json(AssetKinds {
+            models: modelgen::kinds(),
+            sounds: sfx::PRESETS.iter().map(|(k, a)| (k.to_string(), a.to_string())).collect(),
+            moods: Mood::ALL.iter().map(|m| (m.name().to_string(), m.about().to_string())).collect(),
+        }))
+    }
+
+    #[tool(
+        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
+        annotations(destructive_hint = true, idempotent_hint = true),
+        output_schema = schema_for_output::<SoundDesigned>()
+    )]
+    async fn sound_design(&self, ct: CancellationToken, Parameters(a): Parameters<SoundDesignArgs>) -> Result<CallToolResult, ToolError> {
+        let Json((img, data)) = self
+            .run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+                let (params, used) = match (&a.params, &a.preset, &a.words) {
+                    (Some(p), _, _) => (p.clone(), vec!["exact settings".to_string()]),
+                    (None, Some(k), _) => {
+                        let p = sfx::preset(k, a.seed).ok_or_else(|| {
+                            bad(
+                                "preset",
+                                format!(
+                                    "no sound kind '{k}'; kinds: {}",
+                                    sfx::PRESETS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+                                ),
+                            )
+                        })?;
+                        (p, vec![format!("kind: {k}")])
+                    }
+                    (None, None, Some(w)) => sfx::from_words(w, a.seed),
+                    (None, None, None) => {
+                        return Err(bad("words", "give words, a preset or params".into())
+                            .with_hint("for example {\"name\": \"pickup\", \"words\": \"short high coin\"}"));
+                    }
+                };
+                params.validate().map_err(|(f, m)| bad(&format!("params.{f}"), m))?;
+                let mono = params.render(a.seed);
+                let sound = s.sound_save_samples(&a.name, &mono, a.overwrite)?;
+                let stereo: Vec<f32> = mono.iter().flat_map(|x| [*x, *x]).collect();
+                let (img, heard) = keep(s, &format!("sfx-{}", a.name), &stereo, used.clone())?;
+                Ok((
+                    img,
+                    SoundDesigned {
+                        sound,
+                        params,
+                        used,
+                        heard,
+                    },
+                ))
+            })
+            .await?;
+        crate::render_tools::image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Compose a short looping piece of game music from words (\"calm village\", \"fast boss fight in E\", \"spooky cave, no drums\") or exact settings: chords, melody, bass, pad and drums, up to 20 s, the end running into the start. Saved as a project sound; the answer says what was written (key, tempo, chords per bar, melody notes) because you cannot hear it, plus a picture, a WAV for a person and the Luau that loops it for every player.",
+        annotations(destructive_hint = true, idempotent_hint = true),
+        output_schema = schema_for_output::<Composed>()
+    )]
+    async fn music_compose(&self, ct: CancellationToken, Parameters(a): Parameters<MusicArgs>) -> Result<CallToolResult, ToolError> {
+        let Json((img, data)) = self
+            .run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+                let (spec, used) = match (&a.spec, &a.words) {
+                    (Some(sp), _) => (sp.clone(), vec!["exact settings".to_string()]),
+                    (None, Some(w)) => music::from_words(w),
+                    (None, None) => (MusicSpec::default(), vec!["defaults (happy, C)".to_string()]),
+                };
+                let tune = music::compose(&spec, a.seed).map_err(|(f, m)| bad(&format!("spec.{f}"), m))?;
+                let sound = s.sound_save_samples(&a.name, &tune.samples, a.overwrite)?;
+                let stereo: Vec<f32> = tune.samples.iter().flat_map(|x| [*x, *x]).collect();
+                let mut notes = used.clone();
+                notes.push(format!(
+                    "{} bars of {} in {} {} at {} bpm: {}",
+                    tune.bars,
+                    tune.mood.name(),
+                    tune.key,
+                    tune.scale,
+                    tune.tempo,
+                    tune.chords.join(" ")
+                ));
+                let (img, heard) = keep(s, &format!("music-{}", a.name), &stereo, notes)?;
+                let play_it = format!(
+                    "-- in scripts/main.luau: loop the tune for every player\nlocal function music()\n  for _, p in game.players() do game.sound_to(p, \"{n}\", 0.5) end\nend\nmusic()\ngame.every({len:.3}, music)",
+                    n = a.name,
+                    len = tune.seconds
+                );
+                Ok((
+                    img,
+                    Composed {
+                        sound,
+                        spec,
+                        used,
+                        tune,
+                        play_it,
+                        heard,
+                    },
+                ))
+            })
+            .await?;
+        crate::render_tools::image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "Make a prefab from words (\"big snowy pine\", \"small wooden house with a red roof\", \"glowing blue crystal\", \"treasure chest\") or exact settings: the engine lays out shapes for the kind and builds them like prefab_from_shapes. Returns the prefab, the settings (pass back as spec to tweak) and the shapes (change one and use prefab_from_shapes). Another seed gives another one of the same kind. Look at it with prefab_preview; place it with a stamp op or as an entity's model. model_kinds lists the kinds and their parts.",
+        annotations(destructive_hint = true, idempotent_hint = true)
+    )]
+    async fn model_design(&self, ct: CancellationToken, Parameters(a): Parameters<ModelArgs>) -> Result<Json<ModelMade>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
+            let (spec, used) = match (&a.spec, &a.words) {
+                (Some(sp), Some(w)) => {
+                    // The words fill in; the exact settings win.
+                    let (mut base, mut used) = modelgen::spec_from_words(w);
+                    if sp.kind != ModelSpec::default().kind {
+                        base.kind = sp.kind.clone();
+                    }
+                    if sp.size > 0.0 {
+                        base.size = sp.size;
+                    }
+                    if sp.tall != 1.0 {
+                        base.tall = sp.tall;
+                    }
+                    base.materials.extend(sp.materials.clone());
+                    used.push("exact settings over the words".into());
+                    (base, used)
+                }
+                (Some(sp), None) => (sp.clone(), vec!["exact settings".to_string()]),
+                (None, Some(w)) => modelgen::spec_from_words(w),
+                (None, None) => {
+                    return Err(bad("words", "give words or a spec".into())
+                        .with_hint("for example {\"name\": \"pine1\", \"words\": \"big snowy pine\"}"));
+                }
+            };
+            let mut model = modelgen::build(&spec, a.seed).map_err(|(f, m)| bad(&format!("spec.{f}"), m))?;
+            model.used = used.clone();
+            let description = if a.description.is_empty() {
+                a.words.clone().unwrap_or_else(|| format!("a {}", model.kind))
+            } else {
+                a.description.clone()
+            };
+            let description: String = description.chars().take(200).collect();
+            let prefab = s.prefab_from_shapes(&a.name, &description, &model.parts, a.overwrite, c)?;
+            Ok(ModelMade {
+                next: format!("look at it: prefab_preview {{\"name\": \"{}\"}}", a.name),
+                prefab,
+                spec,
+                used,
+                model,
+            })
+        })
+        .await
+    }
+}
