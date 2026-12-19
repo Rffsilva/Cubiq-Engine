@@ -1186,6 +1186,37 @@ after every larger change.
   `playtest_report` below for what each does.
 
 
+## The design file: know when the game is done
+
+Write what the game must be before building it, as data the engine can
+check: `design.toml` in the project folder.
+
+- `design_get {}`: the design, or (no design yet, `exists: false`) an
+  example to start from.
+- `design_save {"design": {...}}`: title, pitch, genre, core_loop, win,
+  lose, win_condition (what bots look for, like {"hud_contains":
+  "wins"}), players [min, max], and one `level` per world:
+  - `world`, `about`, `generator` ("flat", "terrain"...),
+  - `has`: counts the world must hold, each one of `kind` (entity kind),
+    `script` (entities with that script) or `prefab` (stamps of it),
+    with `min` and/or `max` and a `why`,
+  - `time_of_day` [from, to] hours, `playable` (default true: bots must
+    win it),
+  - `pacing`: win_min_s / win_max_s (a casual player's time to win),
+    first_goal_max_s, longest_wait_max_s, novices_win, overall_min
+    (playtest_report's overall score).
+  Plus `assets` (scripts, screens, cutscenes, dialogues, quests, sounds,
+  effects, prefabs that must exist by name) and raw `check`s (the agent
+  benchmark's format: a tool call and what its answer must say).
+- `design_check {}`: every line against the project: done/total, each
+  line with what was found and `how` to fix it, and `next`, the first
+  thing to do. `{"play": false}` skips game_check and playtest_report for
+  a quick look (a second or two). It reads the saved project with a
+  second, read-only server, so it never disturbs a running game.
+- The loop: design_save, build, design_check, fix `next`, repeat until
+  `complete: true`. Change the design when the person changes their mind,
+  not to make a check pass.
+
 ## Is it fun? playtest_report
 
 game_check says whether a game works; `playtest_report` says whether it

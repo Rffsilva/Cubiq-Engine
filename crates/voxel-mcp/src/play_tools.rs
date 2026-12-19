@@ -242,6 +242,7 @@ impl VoxelServer {
 
     /// Start a session from the open project (copy of its files).
     pub(crate) async fn start_play(&self, world: Option<String>, bots: Vec<String>) -> ApiResult<PlaySession> {
+        let play_dir = self.play_dir_name();
         let (world_name, files, dir, root) = self
             .session_call(move |s| {
                 if let Some(w) = &world
@@ -251,7 +252,7 @@ impl VoxelServer {
                 }
                 let (name, files) = s.snapshot_files()?;
                 let root = s.project_root()?;
-                let dir = root.join(".voxel").join("play").join(std::process::id().to_string());
+                let dir = root.join(".voxel").join("play").join(play_dir);
                 Ok((name, files, dir, root))
             })
             .await?;

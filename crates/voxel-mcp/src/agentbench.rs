@@ -90,15 +90,21 @@ pub struct Start {
     pub calls: Vec<Call>,
 }
 
+fn one_point() -> u32 {
+    1
+}
+
 fn main_world() -> String {
     "main".into()
 }
 
 /// One scored check: a tool call and what its answer must say.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Check {
     /// What it checks, in words ("bots win every world").
     pub name: String,
+    /// Points it is worth (benchmark tasks; designs ignore it).
+    #[serde(default = "one_point")]
     pub points: u32,
     pub tool: String,
     #[serde(default)]

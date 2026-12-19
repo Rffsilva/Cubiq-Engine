@@ -67,6 +67,9 @@ pub struct VoxelServer {
     jobs: Arc<crate::job_tools::Jobs>,
     play: crate::play_tools::PlaySlot,
     call_log: Option<Arc<crate::calllog::CallLog>>,
+    /// Numbers the servers of this process (0 for the first), so each
+    /// has its own play folder.
+    instance: u64,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
 }
@@ -346,6 +349,10 @@ impl VoxelServer {
             ),
             play: crate::play_tools::PlaySlot::default(),
             call_log: crate::calllog::CallLog::from_env().map(Arc::new),
+            instance: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             tool_router: Self::tool_router()
                 + Self::render_router()
                 + Self::test_router()
@@ -384,7 +391,8 @@ impl VoxelServer {
                 + Self::combat_router()
                 + Self::report_router()
                 + Self::agentbench_router()
-                + Self::playtest_router(),
+                + Self::playtest_router()
+                + Self::design_router(),
         }
     }
 
@@ -399,6 +407,14 @@ impl VoxelServer {
 
     pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {
         &self.jobs
+    }
+
+    /// This server's own folder name under `.voxel/play`.
+    pub(crate) fn play_dir_name(&self) -> String {
+        match self.instance {
+            0 => std::process::id().to_string(),
+            n => format!("{}-{n}", std::process::id()),
+        }
     }
 
     /// Name written on this server's edits, pins and replies.
