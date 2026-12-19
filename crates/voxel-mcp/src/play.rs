@@ -133,7 +133,8 @@ pub enum Expect {
         /// script sent it), "stuck" (it could not get further),
         /// "enter_water" / "leave_water" (a character or loose piece went
         /// into or came out of water) or
-        /// "chat" (a player typed a chat line),
+        /// "chat" (a player typed a chat line), "track" (a script called
+        /// game.track; `trigger` is the name it gave),
         /// "ui_click" (a player clicked a screen button; `trigger` is the
         /// button's id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
@@ -540,6 +541,8 @@ pub struct PlaySession {
     history: Vec<StepSpec>,
     /// Log lines ever collected (the log itself keeps the last few).
     log_total: u64,
+    /// Telemetry being written for this game (play_start telemetry: true).
+    telemetry: Option<voxel_net::telemetry::Recorder>,
 }
 
 /// What a game was started from.
@@ -553,6 +556,9 @@ pub struct StartInfo {
 
 impl Drop for PlaySession {
     fn drop(&mut self) {
+        if let Some(t) = &self.telemetry {
+            t.flush();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -630,6 +636,7 @@ impl PlaySession {
             start,
             history: Vec::new(),
             log_total: 0,
+            telemetry: None,
         };
         for (i, name) in bots.iter().enumerate() {
             let mut client = ClientCore::new(&dir.join(format!("bot-{name}")), name);
@@ -1216,6 +1223,15 @@ impl PlaySession {
             .unwrap_or_default()
     }
 
+    /// Write telemetry for this game to `<project>/telemetry/` (source
+    /// "bots"), as a real server does for players.
+    pub fn record_telemetry(&mut self, project_root: &Path) -> ApiResult<()> {
+        let r = voxel_net::telemetry::Recorder::start(project_root, &self.world, "bots").map_err(|e| ApiError::new(ErrorCode::Io, e))?;
+        self.core.rules = Some(r.wrap(self.core.rules.take()));
+        self.telemetry = Some(r);
+        Ok(())
+    }
+
     fn event_lines(&self, from: usize) -> Vec<EventLine> {
         let ev = self.events.lock().unwrap();
         ev[from.min(ev.len())..]
@@ -1237,6 +1253,7 @@ impl PlaySession {
                     | SimEvent::Action { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
                     SimEvent::ProjectileHit { owner, .. } => owner.map(|o| self.entity_name(o.0)).unwrap_or_default(),
+                    SimEvent::Track { entity, .. } => entity.map(|o| self.entity_name(o.0)).unwrap_or_default(),
                 };
                 EventLine {
                     tick: *tick,
@@ -1428,6 +1445,7 @@ impl PlaySession {
             SimEvent::LeaveWater { entity } => ("leave_water", None, *entity),
             SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
             SimEvent::Chat { entity, .. } => ("chat", None, *entity),
+            SimEvent::Track { entity, name, .. } => ("track", Some(name.as_str()), entity.unwrap_or(voxel_sim::EntityId(0))),
             SimEvent::DialogueChoice { dialogue, entity, .. } => ("dialogue_choice", Some(dialogue.as_str()), *entity),
             SimEvent::DialogueEnd { dialogue, entity } => ("dialogue_end", Some(dialogue.as_str()), *entity),
         };
@@ -1448,9 +1466,10 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 17] = [
+        const EVENTS: [&str; 18] = [
             "action",
             "chat",
+            "track",
             "projectile_hit",
             "trigger_enter",
             "trigger_leave",

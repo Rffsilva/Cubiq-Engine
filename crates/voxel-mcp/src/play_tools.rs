@@ -33,6 +33,10 @@ pub struct PlayStartArgs {
     /// exist: every edit is already saved.
     #[serde(default)]
     pub world: Option<String>,
+    /// Record telemetry for this game, as a real server does (source
+    /// "bots"), so telemetry_report can compare bots with real players.
+    #[serde(default)]
+    pub telemetry: bool,
 }
 
 fn one_bot() -> Vec<String> {
@@ -327,7 +331,11 @@ impl VoxelServer {
             tokio::task::spawn_blocking(move || slot.lock().unwrap().take())
                 .await
                 .map_err(|e| ApiError::internal(e.to_string()))?;
-            let s = self.start_play(a.world, a.bots).await?;
+            let mut s = self.start_play(a.world, a.bots).await?;
+            if a.telemetry {
+                let root = self.session_call(|s| s.project_root()).await?;
+                s.record_telemetry(&root)?;
+            }
             let started = PlayStarted {
                 world: s.world.clone(),
                 tick: s.tick(),

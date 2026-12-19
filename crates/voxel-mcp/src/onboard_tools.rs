@@ -114,7 +114,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "test",
         "Tests and checks",
-        "Prove a level works and keeps working: fact checks, saved tests, golden images, saved play tests.",
+        "Prove a level works and keeps working: fact checks, saved tests, golden images, saved play tests, playtest reports, and what real players did (telemetry).",
         &[
             "world_check",
             "test_",
@@ -123,6 +123,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "game_check",
             "game_",
             "playtest_",
+            "telemetry_",
         ],
     ),
     (

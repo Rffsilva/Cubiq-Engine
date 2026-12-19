@@ -239,6 +239,15 @@ game.on("talk_end", function(p, dialogue)
 end)
 ```
 
+### Telemetry: `game.track`
+- `game.track(name, player, value)`: mark a milestone ("coin",
+  "boss_down", "win") for telemetry and tests; `player` (may be nil) is
+  who it is about, `value` defaults to 1. Real servers record it (with
+  joins, leaves, positions, respawns and triggers) for the
+  telemetry_report tool, and play sessions show it as a "track" event.
+  The game kit already tracks pickup, checkpoint, death, killzone,
+  race_start, race_finish, quest_start, quest_done and win.
+
 ### Characters that answer in their own words: `game.ask`
 - `game.ask(persona, player, text, fn(reply, info))`: ask a talking
   character from `npc_ai.toml` (personas: who they are, what they know,
