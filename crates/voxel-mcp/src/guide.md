@@ -1092,7 +1092,28 @@ after every larger change.
   change to a level or its scripts.
 - Playing never changes the project; `play_stop` ends the game.
 
+## Time travel: rewind a game and find when something happened
 
+Every running game records its steps (the bots' inputs and the ticks
+they ran), and the game logic is deterministic, so the engine can play
+any game again, tick for tick.
+
+- `play_history {}`: the steps so far, with the tick each started.
+- `play_rewind {"tick": 300}`: back to tick 300; the game goes on from
+  there with play_step, so you can try something else at the same moment.
+  What came after is dropped.
+- `play_find {"expect": [...]}`: the first tick where every expectation
+  passes (play_expect's kinds, plus `{"expect": "gone", "entity":
+  "coin3"}` or `"#12"` by id for something that disappeared), and what
+  happened in that tick: `changes` (entities that appeared, went, or
+  changed props or script, with their scripts), `events`, script `log`
+  lines (errors come with a traceback) and `messages`. `stay: true` leaves
+  the game at that tick so play_state and play_view show the moment.
+  Debug like this: "the door never opened" -> play_find {"expect":
+  [{"expect": "prop", "entity": "door", "prop": "open", "equals": true}]};
+  not found -> the condition never held; found -> read the changes.
+- Replays use the scripts on disk now. Changed a script? play_rewind to
+  just before the bug and step again: the same moment with the fix.
 ## Giving the game to players
 
 - When the game plays well (`script_check` clean, a play test passing),
