@@ -70,7 +70,7 @@ impl VoxelServer {
                 let root = s.project_root()?;
                 for d in game_dirs(&root) {
                     if voxel_net::worldsave::clear(&d, Some(&world.name)).map_err(ApiError::internal)? {
-                        cleared.push(d.strip_prefix(&root).unwrap_or(&d).display().to_string());
+                        cleared.push(d.strip_prefix(&root).unwrap_or(&d).display().to_string().replace('\\', "/"));
                     }
                 }
             }
