@@ -714,6 +714,9 @@ impl ServerCore {
                 let text: String = text.chars().filter(|c| !c.is_control()).take(300).collect();
                 if !text.is_empty() {
                     self.broadcast(&name, &text);
+                    if self.pending_events.len() < 256 {
+                        self.pending_events.push(SimEvent::Chat { entity, text });
+                    }
                 }
             }
             ClientMsg::Ping { t } => self.out.push(msg(

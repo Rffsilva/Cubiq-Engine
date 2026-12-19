@@ -21,12 +21,13 @@ members = [
     "crates/voxel-cutscene",
     "crates/voxel-ui",
     "crates/voxel-library",
+    "crates/voxel-brain",
 ]
 
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
-rust-version = "1.88"
+rust-version = "1.94"
 
 [workspace.dependencies]
 # wgpu ships a breaking major release about every quarter: pinned, upgraded
@@ -75,6 +76,7 @@ voxel-anim = { path = "crates/voxel-anim" }
 voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
 voxel-library = { path = "crates/voxel-library" }
+voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
 

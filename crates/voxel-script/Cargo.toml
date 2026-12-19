@@ -12,6 +12,7 @@ voxel-net.workspace = true
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 schemars.workspace = true
 log.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "vendored", "send", "serde"] }

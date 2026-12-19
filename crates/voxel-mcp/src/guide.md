@@ -743,6 +743,35 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   (`trigger` is the dialogue's name). Each `play_start` begins with empty
   player data.
 
+## Characters that answer in their own words (on a budget)
+
+Dialogue trees are exact; for open talk, a character can answer what a
+player types with a language model, within a budget the game sets.
+
+1. `npc_ai_get` shows an example `npc_ai.toml`; change it and
+   `npc_ai_save` it. Each persona has `who` (who they are, how they
+   talk), `facts` (what they know about the game), `rules` (word ->
+   line, free and instant), `fallback` lines and `memory` (exchanges
+   remembered per player). The budget: `calls_per_minute`,
+   `calls_per_player_per_minute`, `max_calls` per game,
+   `max_output_tokens`, `max_reply_chars`. `provider = "rules"` never
+   calls a model; `"claude"` asks Claude (`model`, default
+   claude-opus-5-5 at effort low) on the game server with the server's
+   ANTHROPIC_API_KEY, which players never see.
+2. In a script: `game.on("chat", function(player, text) ... end)` and
+   `game.ask(persona, player, text, function(reply, info) game.tell(player,
+   reply) end)`. The answer is a rule, else the model while the budget
+   allows, else a fallback line: the callback always runs; `info.source`
+   says which ("rules", "ai", "fallback") and `info.reason` why.
+3. `npc_ai_test {"persona": "baker", "text": "where are the coins?"}`
+   shows the rule or fallback answer and the system prompt;
+   `"live": true` spends one real call to hear the voice (needs
+   credentials where the MCP server runs).
+
+Play sessions, `game_check`, playtests and the gym never call the
+model: there characters answer with rules and fallback lines, so tests
+are free and repeatable. Write rules for anything a test depends on.
+
 ## Quests and inventory
 
 - A quest is a task for players: a title, steps done in order and

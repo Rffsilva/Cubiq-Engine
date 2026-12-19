@@ -133,6 +133,7 @@ pub enum Expect {
         /// script sent it), "stuck" (it could not get further),
         /// "enter_water" / "leave_water" (a character or loose piece went
         /// into or came out of water) or
+        /// "chat" (a player typed a chat line),
         /// "ui_click" (a player clicked a screen button; `trigger` is the
         /// button's id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
@@ -1231,6 +1232,7 @@ impl PlaySession {
                     | SimEvent::EnterWater { entity }
                     | SimEvent::LeaveWater { entity }
                     | SimEvent::UiClick { entity, .. }
+                    | SimEvent::Chat { entity, .. }
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
@@ -1425,6 +1427,7 @@ impl PlaySession {
             SimEvent::EnterWater { entity } => ("enter_water", None, *entity),
             SimEvent::LeaveWater { entity } => ("leave_water", None, *entity),
             SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
+            SimEvent::Chat { entity, .. } => ("chat", None, *entity),
             SimEvent::DialogueChoice { dialogue, entity, .. } => ("dialogue_choice", Some(dialogue.as_str()), *entity),
             SimEvent::DialogueEnd { dialogue, entity } => ("dialogue_end", Some(dialogue.as_str()), *entity),
         };

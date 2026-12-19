@@ -134,8 +134,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "script",
         "Game scripts",
-        "Luau game rules: reference, read, write, check.",
-        &["script_"],
+        "Luau game rules: reference, read, write, check; talking characters that answer in their own words on a budget (npc_ai_).",
+        &["script_", "npc_"],
     ),
     (
         "nav",

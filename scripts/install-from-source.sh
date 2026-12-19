@@ -97,7 +97,7 @@ if [ -f "$HOME/.cargo/env" ]; then
   . "$HOME/.cargo/env"
 fi
 need="$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-need="${need:-1.88}"
+need="${need:-1.94}"
 
 # Is version $1 at least version $2 (major.minor)?
 at_least() {
