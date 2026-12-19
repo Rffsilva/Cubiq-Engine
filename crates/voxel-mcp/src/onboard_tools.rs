@@ -104,7 +104,15 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "test",
         "Tests and checks",
         "Prove a level works and keeps working: fact checks, saved tests, golden images, saved play tests.",
-        &["world_check", "test_", "golden_check", "play_test_", "game_check", "game_"],
+        &[
+            "world_check",
+            "test_",
+            "golden_check",
+            "play_test_",
+            "game_check",
+            "game_",
+            "playtest_",
+        ],
     ),
     (
         "play",
@@ -630,7 +638,7 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 4. Rules: `script_write` behaviours (a script that returns a table; name it in an entity's `script` field), `script_check {}` until clean. Score, timers, win/lose via game.* calls.
 5. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
 6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
-7. Test: follow `recipe {"name": "playtest"}`; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
+7. Test: `game_check {"remember": true, ...}` until it passes, then `playtest_report {"pin": true}` and fix its problems (slow start, dull stretches, too hard for novices) until the overall score is 80 or more; follow `recipe {"name": "playtest"}` for hands-on play; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
 8. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic."#,
     ),
 ];

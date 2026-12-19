@@ -1182,7 +1182,37 @@ after every larger change.
   prints the table; exit code 0 = all passed, 1 = something failed.
   `--json FILE` writes the full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.
+- `skill`: "expert" (default), "casual" or "novice" bots; see
+  `playtest_report` below for what each does.
 
+
+## Is it fun? playtest_report
+
+game_check says whether a game works; `playtest_report` says whether it
+plays well. Run it once game_check passes.
+
+- It plays the world three times with one bot each: `expert` (runs, the
+  best line, exact jumps), `casual` (walks) and `novice` (walks, stops to
+  look around every few seconds, misjudges the speed of some gap jumps).
+  `skills` picks fewer. `game_check {"skill": "novice"}` plays one.
+- Per skill: seconds to win, seconds to the first goal, the longest
+  stretch with nothing reached, deaths (fight deaths, falls caught by a
+  kill zone or checkpoint, falling out), where it got stuck.
+- `difficulty_curve`: per goal, novice time over expert time. Rising
+  means the game gets harder as it goes (usually good); `curve_shape`
+  says rising, flat, falling or spiky.
+- `scores` out of 100: completable (share of skills that win), pacing
+  (a quick first goal, no long waits, not too short or long), challenge
+  (novices clearly slower or dying a little, but still winning) and
+  overall.
+- `problems`, most important first, each with a `fix`: nothing_to_do,
+  unwinnable, too_hard_for_novices, slow_start (first goal over 20 s),
+  dull_stretch (over 30 s with nothing reached), too_short (under 30 s),
+  too_long (over 15 min), no_challenge, deaths, win_unclear,
+  script_errors, quests_unfinished. `pin: true` pins each one that has a
+  place (tag "playtest") so the person sees them in the editor.
+- Aim for an overall score of 80 or more. Bots fight the same at every
+  skill, so in fighting games the curve says less: look at deaths.
 
 ## The agent benchmark: how good is an AI at making games here?
 

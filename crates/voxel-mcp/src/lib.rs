@@ -33,6 +33,7 @@ mod physics_tools;
 mod pin_tools;
 pub mod play;
 mod play_tools;
+mod playtest_tools;
 mod prefab_tools;
 mod quest_tools;
 mod record_tools;
