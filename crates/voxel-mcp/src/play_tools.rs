@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use voxel_api::render::{CameraPose, CameraSpec, DebugView, ViewRequest};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
+use crate::play::intent::{IntentSpec, MemoryView, Outcome};
 use crate::play::observe::{Observation, ObserveFormat, ObserveOptions, TurnSpec};
 use crate::play::{
     CutsceneLine, EffectLine, EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, SoundLine, StepReport,
@@ -215,6 +216,27 @@ pub(crate) fn observation_result(obs: &Observation, format: ObserveFormat) -> Re
     let mut r = CallToolResult::success(vec![ContentBlock::text(shown)]);
     r.structured_content = Some(json);
     Ok(r)
+}
+
+/// What an intent did, then what the bot perceives.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct IntentOut {
+    pub outcome: Outcome,
+    pub why: String,
+    pub seconds: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Observation>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MemoryArgs {
+    pub bot: String,
+    /// Notes to write: {"plan": "get the key, then the door"}; null deletes
+    /// one ({"plan": null}).
+    #[serde(default)]
+    pub note: std::collections::BTreeMap<String, Option<String>>,
 }
 
 /// A marker on each entity of the game (up to 32), except `skip`: the
@@ -530,6 +552,48 @@ impl VoxelServer {
         let format = a.look.format;
         let (_, obs) = self.with_play(ct, move |p, c| p.turn(&a, c)).await.map_err(ToolError)?;
         observation_result(&obs, format)
+    }
+
+    #[tool(
+        description = "Play by intent: say what the bot should do and it does it for up to `seconds` (default 20 game seconds), finding paths, getting in reach, aiming and pressing the right key, then answers how it went (outcome done, failed, interrupted or out_of_time, with why) and what the bot perceives now (as play_observe). Intents: {\"do\": \"go_to\", \"target\": \"B\"}, \"pick_up\" (walks into it and presses interact until it is gone or items change), \"talk_to\" (until a conversation opens), \"use\" (interact once: lever, door, chest), \"attack\" (until beaten; ranged: true stays put; act picks the key), \"flee\" {from, distance}, \"follow\" {target, distance}, \"explore\" {toward?: \"NE\"} (walks to ground it has not walked yet), \"wait\" {until}. Targets are letters from the last observation, names, \"#id\" or points. It stops early when the bot is hurt, someone talks to it or a cutscene starts (stop_if_hurt: false to go on). Example: {\"bot\": \"ana\", \"intent\": {\"do\": \"pick_up\", \"target\": \"B\"}}.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<IntentOut>()
+    )]
+    async fn play_intent(&self, ct: CancellationToken, Parameters(a): Parameters<IntentSpec>) -> Result<CallToolResult, ToolError> {
+        use rmcp::model::ContentBlock;
+        let format = a.look.format;
+        let r = self.with_play(ct, move |p, c| p.intent(&a, c)).await.map_err(ToolError)?;
+        let text = matches!(format, ObserveFormat::Text | ObserveFormat::Both).then(|| r.observation.text());
+        let data = matches!(format, ObserveFormat::Json | ObserveFormat::Both).then(|| r.observation.clone());
+        let out = IntentOut {
+            outcome: r.outcome,
+            why: r.why,
+            seconds: r.seconds,
+            text,
+            data,
+        };
+        let json = serde_json::to_value(&out).map_err(|e| ToolError(ApiError::internal(e.to_string())))?;
+        let shown = match &out.text {
+            Some(t) => t.clone(),
+            None => json.to_string(),
+        };
+        let mut res = CallToolResult::success(vec![ContentBlock::text(shown)]);
+        res.structured_content = Some(json);
+        Ok(res)
+    }
+
+    #[tool(
+        description = "What a bot's player remembers in this game, and its notes: every thing it has seen with where and how long ago it last saw it (also out of view, and whether it is gone), how much ground it has walked and which directions nearby it has not, its own notes, and how its last intents went. `note` writes notes ({\"plan\": \"key first, then the door\"}; null deletes one); observations show the notes and the nearest remembered things. Example: {\"bot\": \"ana\"} or {\"bot\": \"ana\", \"note\": {\"key\": \"under the bridge\"}}."
+    )]
+    async fn play_memory(&self, ct: CancellationToken, Parameters(a): Parameters<MemoryArgs>) -> Result<Json<MemoryView>, ToolError> {
+        self.with_play(ct, move |p, _| {
+            for (k, v) in &a.note {
+                p.note(&a.bot, k, v.as_deref())?;
+            }
+            p.memory(&a.bot)
+        })
+        .await
+        .map(Json)
+        .map_err(ToolError)
     }
 
     #[tool(description = "Stop the running game and delete its scratch copy. The project is not changed by playing.")]

@@ -22,6 +22,7 @@ use voxel_net::core::{CoreAccess, GameRules, LogLine, ServerCore};
 use voxel_net::proto::{Action, ClientMsg};
 use voxel_sim::{DT, SimEvent, TICK_HZ};
 
+pub mod intent;
 pub mod observe;
 
 /// Most bots in one play session.
@@ -539,6 +540,9 @@ pub struct PlaySession {
     bytes_up: u64,
     /// What each bot saw when it last observed (play_observe), by name.
     observed: BTreeMap<String, observe::Memory>,
+    /// What each bot's player remembers for the whole game: things seen,
+    /// ground walked, its own notes, how its intents went (intent.rs).
+    minds: BTreeMap<String, intent::Mind>,
     /// How this game started, to play it again from the start.
     start: StartInfo,
     /// Every step run so far (with the ticks it really ran and no
@@ -639,6 +643,7 @@ impl PlaySession {
             bytes_down: 0,
             bytes_up: 0,
             observed: BTreeMap::new(),
+            minds: BTreeMap::new(),
             start,
             history: Vec::new(),
             log_total: 0,
@@ -821,7 +826,7 @@ impl PlaySession {
         self.sounds.iter().filter(|x| x.tick >= tick).cloned().collect()
     }
 
-    fn bot_index(&self, name: &str, field: &str) -> ApiResult<usize> {
+    pub(crate) fn bot_index(&self, name: &str, field: &str) -> ApiResult<usize> {
         self.bots.iter().position(|b| b.name == name).ok_or_else(|| {
             ApiError::invalid(field, format!("no bot named '{name}'")).with_hint(format!(
                 "bots: {}",
@@ -1152,7 +1157,7 @@ impl PlaySession {
     }
 
     /// Where a bot's eyes are, as the server sees it.
-    fn eye_of(&self, bot: usize) -> DVec3 {
+    pub(crate) fn eye_of(&self, bot: usize) -> DVec3 {
         let id = voxel_sim::EntityId(self.bots[bot].client.entity);
         let feet = self
             .core

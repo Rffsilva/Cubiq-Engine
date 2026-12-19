@@ -288,6 +288,13 @@ pub struct Observation {
     /// Why the last turn ended early, if it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_because: Option<String>,
+    /// Things this bot saw before that are out of the list now: where it
+    /// last saw them and how long ago (play_memory has them all).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remembered: Vec<String>,
+    /// The player's own notes (play_memory `note`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<String, String>,
 }
 
 /// What a bot remembers from its last observation, for the changes.
@@ -315,20 +322,20 @@ pub(crate) struct Memory {
 const COMPASS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
 /// Degrees clockwise from north (-z) of a flat direction.
-fn bearing(d: DVec3) -> f64 {
+pub(super) fn bearing(d: DVec3) -> f64 {
     d.x.atan2(-d.z).to_degrees().rem_euclid(360.0)
 }
 
-fn compass(deg: f64) -> String {
+pub(super) fn compass(deg: f64) -> String {
     COMPASS[((deg / 45.0).round() as usize) % 8].to_string()
 }
 
 /// Bearing of a yaw (0 = +x = east, 90 = +z = south).
-fn yaw_bearing(yaw: f64) -> f64 {
+pub(super) fn yaw_bearing(yaw: f64) -> f64 {
     (yaw + 90.0).rem_euclid(360.0)
 }
 
-fn clock(target_bearing: f64, facing_bearing: f64) -> u8 {
+pub(super) fn clock(target_bearing: f64, facing_bearing: f64) -> u8 {
     let rel = (target_bearing - facing_bearing).rem_euclid(360.0);
     match (rel / 30.0).round() as u8 % 12 {
         0 => 12,
@@ -336,23 +343,23 @@ fn clock(target_bearing: f64, facing_bearing: f64) -> u8 {
     }
 }
 
-fn r1(x: f64) -> f64 {
+pub(super) fn r1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
-fn r2(x: f64) -> f64 {
+pub(super) fn r2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
-fn p1(p: DVec3) -> [f64; 3] {
+pub(super) fn p1(p: DVec3) -> [f64; 3] {
     [r1(p.x), r1(p.y), r1(p.z)]
 }
 
-fn fmt_p(p: [f64; 3]) -> String {
+pub(super) fn fmt_p(p: [f64; 3]) -> String {
     format!("({}, {}, {})", p[0], p[1], p[2])
 }
 
-fn num(v: &serde_json::Value) -> Option<f64> {
+pub(super) fn num(v: &serde_json::Value) -> Option<f64> {
     v.as_f64()
 }
 
@@ -383,14 +390,14 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
 
 /// Entities a player would not see or care about: level markers and
 /// invisible script holders.
-fn hidden(e: &voxel_sim::Entity) -> bool {
+pub(super) fn hidden(e: &voxel_sim::Entity) -> bool {
     matches!(e.kind.as_str(), "spawn" | "rules")
         || (e.model.is_none() && e.size.is_none() && e.rig.is_none() && e.character.is_none() && e.kind != "debris")
         || e.props.get("hidden").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// How high the middle of an entity is above its `pos`.
-fn middle_height(e: &voxel_sim::Entity) -> f64 {
+pub(super) fn middle_height(e: &voxel_sim::Entity) -> f64 {
     if e.rot.is_some() {
         0.0
     } else if let Some(s) = e.size {
@@ -403,7 +410,7 @@ fn middle_height(e: &voxel_sim::Entity) -> f64 {
 }
 
 /// A thing in words: its kind, and its name if it has one.
-fn what(kind: &str, name: &str) -> String {
+pub(super) fn what(kind: &str, name: &str) -> String {
     if name.is_empty() {
         kind.to_string()
     } else {
@@ -1083,6 +1090,8 @@ impl PlaySession {
             legend,
             can,
             stopped_because: None,
+            remembered: Vec::new(),
+            notes: BTreeMap::new(),
         };
 
         let memory = Memory {
@@ -1108,6 +1117,10 @@ impl PlaySession {
             cutscenes: self.cutscenes.len(),
         };
         self.observed.insert(bot.to_string(), memory);
+        let mut obs = obs;
+        self.remember(bot, &obs);
+        obs.remembered = self.recall_lines(bot, feet, facing, &obs, 6);
+        obs.notes = self.minds.get(bot).map(|m| m.notes.clone()).unwrap_or_default();
         Ok(obs)
     }
 
@@ -1142,6 +1155,16 @@ impl PlaySession {
     /// `go_to` is given) for up to `ticks`, then observes.
     pub fn turn(&mut self, t: &TurnSpec, cancel: &Cancel) -> ApiResult<(StepReport, Observation)> {
         t.look.validate()?;
+        let rep = self.act(t, cancel)?;
+        let mut obs = self.observe(&t.bot, &t.look)?;
+        obs.stopped_because = rep.stopped_because.clone();
+        Ok((rep, obs))
+    }
+
+    /// The acting half of a turn, without looking: the bot's memory of
+    /// what changed stays where it was, so a later observation reports
+    /// everything since the last look. Marks the ground walked as visited.
+    pub(crate) fn act(&mut self, t: &TurnSpec, cancel: &Cancel) -> ApiResult<StepReport> {
         let b = self.bot_index(&t.bot, "bot")?;
         let mut input = t.input.clone().unwrap_or_default();
         if input.bot.is_empty() {
@@ -1173,9 +1196,8 @@ impl PlaySession {
                 until: t.until.clone(),
             };
             let rep = self.step(&spec, cancel)?;
-            let mut obs = self.observe(&t.bot, &t.look)?;
-            obs.stopped_because = rep.stopped_because.clone();
-            return Ok((rep, obs));
+            self.mark_visited(&t.bot);
+            return Ok(rep);
         };
         if t.ticks == 0 || t.ticks > super::MAX_STEP_TICKS {
             return Err(ApiError::invalid(
@@ -1254,6 +1276,7 @@ impl PlaySession {
                 until: t.until.clone(),
             };
             let rep = self.step(&spec, cancel)?;
+            self.mark_visited(&t.bot);
             ran += rep.ticks_run;
             first = false;
             let why = rep.stopped_because.clone();
@@ -1297,10 +1320,8 @@ impl PlaySession {
                 real_ms: 0.0,
             },
         };
-        rep.stopped_because = stopped.clone();
-        let mut obs = self.observe(&t.bot, &t.look)?;
-        obs.stopped_because = stopped;
-        Ok((rep, obs))
+        rep.stopped_because = stopped;
+        Ok(rep)
     }
 }
 
@@ -1423,6 +1444,12 @@ impl Observation {
         }
         for f in &self.farther {
             let _ = writeln!(s, "FARTHER: {f}");
+        }
+        for r in &self.remembered {
+            let _ = writeln!(s, "REMEMBER: {r}");
+        }
+        for (k, v) in &self.notes {
+            let _ = writeln!(s, "NOTE {k}: {v}");
         }
         if !self.can.is_empty() {
             let _ = writeln!(s, "YOU CAN: {}", self.can.join("; "));

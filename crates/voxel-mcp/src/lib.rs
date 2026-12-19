@@ -149,7 +149,8 @@ pub async fn serve_http(
 /// input ends or a line says `quit`.
 ///
 /// A line is a play_turn as JSON (`{"go_to": "B", "ticks": 120}`; `bot`
-/// defaults to the first bot), or empty to wait one turn. The output is
+/// defaults to the first bot), a play_intent (`{"intent": {"do":
+/// "pick_up", "target": "B"}}`), or empty to wait one turn. The output is
 /// text observations, each followed by a line `---` (or one JSON object
 /// per line with the json format). A line that cannot be played answers
 /// `ERROR <field>: <message>` (or `{"error": ...}`) and nothing runs.
@@ -201,6 +202,36 @@ pub fn ai_play(
                 _ => serde_json::Value::Null,
             }
         };
+        // A line with an `intent` plays it ({"intent": {"do": "pick_up", "target": "B"}}).
+        if let serde_json::Value::Object(m) = &v
+            && m.contains_key("intent")
+        {
+            let mut m = m.clone();
+            m.entry("bot").or_insert(serde_json::Value::String(first.clone()));
+            if let Ok(serde_json::Value::Object(d)) = serde_json::to_value(&look) {
+                for (k, v) in d {
+                    m.entry(k).or_insert(v);
+                }
+            }
+            let r = serde_json::from_value::<play::intent::IntentSpec>(serde_json::Value::Object(m))
+                .map_err(|e| ("intent".to_string(), e.to_string()))
+                .and_then(|spec| {
+                    game.intent(&spec, &voxel_api::Cancel::new(Some(play_tools::PLAY_TIMEOUT)))
+                        .map_err(|e| (e.field.clone().unwrap_or_default(), e.to_string()))
+                });
+            match r {
+                Ok(rep) => write(out, &rep.observation)?,
+                Err((field, msg)) => {
+                    let r = if json {
+                        writeln!(out, "{}", serde_json::json!({"error": msg, "field": field}))
+                    } else {
+                        writeln!(out, "ERROR {field}: {msg}\n---")
+                    };
+                    r.and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+                }
+            }
+            continue;
+        }
         let turn = match v {
             serde_json::Value::Object(mut m) => {
                 m.entry("bot").or_insert(serde_json::Value::String(first.clone()));
