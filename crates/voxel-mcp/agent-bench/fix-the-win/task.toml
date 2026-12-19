@@ -1,0 +1,46 @@
+id = "fix-the-win"
+title = "Fix a coin hunt that never ends"
+level = 2
+minutes = 10
+brief = """
+My coin hunt is broken: players walk over the coins and nothing happens,
+so nobody can ever win. Find out why and fix it without rebuilding the
+game. Keep all the coins where they are.
+"""
+
+[start]
+template = "coin_hunt"
+options = { coins = 8 }
+calls = [
+  { tool = "entity_update", args = { id = 5, script = "" } },
+  { tool = "entity_update", args = { id = 6, script = "" } },
+  { tool = "entity_update", args = { id = 7, script = "" } },
+  { tool = "entity_update", args = { id = 8, script = "" } },
+  { tool = "entity_update", args = { id = 9, script = "" } },
+  { tool = "entity_update", args = { id = 10, script = "" } },
+  { tool = "entity_update", args = { id = 11, script = "" } },
+  { tool = "entity_update", args = { id = 12, script = "" } },
+]
+
+[[check]]
+name = "All 8 coins are still there"
+points = 10
+tool = "entity_list"
+path = "/entities"
+count_where = ["kind", "coin"]
+eq = 8
+
+[[check]]
+name = "Every coin can be picked up"
+points = 30
+tool = "entity_list"
+path = "/entities"
+count_where = ["script", "kit/pickup"]
+eq = 8
+
+[[check]]
+name = "Bots can play it to the win"
+points = 60
+tool = "game_check_all"
+path = "/passed"
+eq = true

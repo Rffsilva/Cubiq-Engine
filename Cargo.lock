@@ -4336,6 +4336,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "toml",
  "voxel-anim",
  "voxel-api",
  "voxel-audio",

@@ -1,0 +1,5 @@
+{"tool": "world_create", "args": {"name": "town", "generator": "flat", "make_default": true}}
+{"tool": "library_add", "args": {"names": ["cottage", "lamp_post"]}}
+{"tool": "edit", "args": {"ops": [{"op": "spline", "kind": "road", "points": [[-40, 0, 0], [0, 0, 0], [40, 0, 0]]}, {"op": "stamp", "prefab": "cottage", "at": [-30, 0, -10]}, {"op": "stamp", "prefab": "cottage", "at": [-15, 0, -10]}, {"op": "stamp", "prefab": "cottage", "at": [0, 0, -10]}, {"op": "stamp", "prefab": "cottage", "at": [15, 0, -10]}, {"op": "stamp", "prefab": "cottage", "at": [30, 0, -10]}, {"op": "stamp", "prefab": "cottage", "at": [-22, 0, 10], "rotation": 180}, {"op": "stamp", "prefab": "cottage", "at": [8, 0, 10], "rotation": 180}, {"op": "stamp", "prefab": "lamp_post", "at": [-36, 0, 4]}, {"op": "stamp", "prefab": "lamp_post", "at": [-12, 0, 4]}, {"op": "stamp", "prefab": "lamp_post", "at": [12, 0, 4]}, {"op": "stamp", "prefab": "lamp_post", "at": [36, 0, 4]}]}}
+{"tool": "lighting_set", "args": {"time": 18.5}}
+{"tool": "world_describe", "args": {}}

@@ -13,6 +13,7 @@
 //!   cubiq mcp-config              MCP settings to paste into Claude
 //!   cubiq doctor                  is this machine ready?
 
+mod agent_bench_cli;
 mod ai_play_cli;
 mod app;
 mod bench;
@@ -277,6 +278,9 @@ enum Command {
     /// Check this machine (GPU, projects folder, scripting) and print the
     /// MCP settings.
     Doctor(dist::DoctorArgs),
+    /// The agent benchmark: game-making tasks with automatic scores
+    /// (list, prompt, setup, score, replay).
+    AgentBench(agent_bench_cli::AgentBenchArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -361,6 +365,7 @@ fn main() {
         Command::Package(a) => package::run(&a),
         Command::McpConfig(a) => dist::mcp_config(&a),
         Command::Doctor(a) => dist::doctor(&a),
+        Command::AgentBench(a) => agent_bench_cli::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),

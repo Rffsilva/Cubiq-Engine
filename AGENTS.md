@@ -87,6 +87,12 @@ starter template (two seeds each) and checks it, plus every game in
 `examples/games`; `.github/workflows/bot-farm.yml` runs it nightly on
 Linux and macOS and opens an issue when a game breaks. Run the farm after
 changing the sim, scripting, kit behaviours, templates or `game_check`.
+The agent benchmark scores how well an AI makes games with the engine:
+`cubiq agent-bench replay` replays each task's reference solution
+(`crates/voxel-mcp/agent-bench/`) and must score full marks (CI runs it);
+`scripts/agent-bench.sh` runs a live agent on every task. When you change
+a tool's answer, a template or the guide, run the replay; when you add a
+feature an agent should use, consider a task for it.
 `examples/games` holds three small games built only through MCP tools
 (coin hunt, arena, quest village); keep them passing.
 

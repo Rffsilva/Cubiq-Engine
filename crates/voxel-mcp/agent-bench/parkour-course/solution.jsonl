@@ -1,0 +1,3 @@
+{"tool": "world_create", "args": {"name": "course", "generator": "flat", "make_default": true}}
+{"tool": "template_apply", "args": {"template": "parkour", "world": "course", "options": {"moving": 4, "checkpoint_every": 3}}}
+{"tool": "game_check_all", "args": {}}

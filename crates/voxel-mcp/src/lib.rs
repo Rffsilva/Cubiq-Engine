@@ -6,6 +6,10 @@
 //! uses. Commands run on the session thread, off the protocol's async
 //! runtime; each has a time limit and stops early when the client cancels.
 
+pub mod agentbench;
+mod agentbench_tools;
+pub mod calllog;
+pub mod client;
 mod combat_tools;
 mod cutscene_tools;
 mod describe_tools;
@@ -81,52 +85,8 @@ pub async fn check_project(
 /// restart are needed, so an agent whose MCP tools are not connected
 /// (yet) can still use every tool.
 pub async fn request(opts: ServerOptions, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let (server, thread) = VoxelServer::new(opts);
-    let (ours, theirs) = tokio::io::duplex(1 << 20);
-    let serving = tokio::spawn(async move {
-        if let Ok(s) = server.serve(tokio::io::split(theirs)).await {
-            let _ = s.waiting().await;
-        }
-    });
-    let (read, mut write) = tokio::io::split(ours);
-    let mut lines = BufReader::new(read).lines();
-    let mut send = async |v: serde_json::Value| -> Result<(), String> {
-        let mut line = v.to_string();
-        line.push('\n');
-        write.write_all(line.as_bytes()).await.map_err(|e| e.to_string())
-    };
-    send(serde_json::json!({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "cubiq-tool", "version": env!("CARGO_PKG_VERSION")}
-        }
-    }))
-    .await?;
-    let mut answer = async |id: u64| -> Result<serde_json::Value, String> {
-        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
-                continue;
-            };
-            if v.get("id").and_then(serde_json::Value::as_u64) != Some(id) {
-                continue;
-            }
-            if let Some(e) = v.get("error") {
-                return Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("error").to_string());
-            }
-            return Ok(v.get("result").cloned().unwrap_or(serde_json::Value::Null));
-        }
-        Err("the MCP server stopped without answering".into())
-    };
-    answer(1).await?;
-    send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
-    send(serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params})).await?;
-    let r = answer(2).await;
-    serving.abort();
-    drop(thread);
-    r
+    let mut c = client::InProcess::start(opts).await?;
+    c.request(method, params).await
 }
 
 /// Serve MCP over stdin and stdout until the client disconnects.

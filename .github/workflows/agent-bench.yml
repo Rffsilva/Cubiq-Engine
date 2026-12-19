@@ -1,0 +1,64 @@
+name: Agent benchmark
+
+# A real agent (Claude Code) makes every benchmark game through the cubiq
+# MCP tools and each result is scored (scripts/agent-bench.sh). Runs every
+# Monday and by hand ("Run workflow" on the Actions tab, with a model).
+# Needs the repository secret ANTHROPIC_API_KEY; without it the run only
+# replays the reference solutions. CI replays them on every change.
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model for the agent (empty: Claude Code's default)"
+        required: false
+        default: ""
+      tasks:
+        description: "Task ids separated by spaces (empty: all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  bench:
+    name: Agent makes every benchmark game
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release -p voxel-app
+      - name: Reference solutions still score full marks
+        run: ./target/release/cubiq agent-bench replay
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Live agent run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AGENT_MODEL: ${{ inputs.model }}
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "No ANTHROPIC_API_KEY secret: skipping the live run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npm install -g @anthropic-ai/claude-code
+          scripts/agent-bench.sh target/release/cubiq agent-bench-results $TASKS
+          cat agent-bench-results/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-bench-results
+          path: agent-bench-results/
+          if-no-files-found: ignore
