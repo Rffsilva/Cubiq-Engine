@@ -312,6 +312,38 @@ the person confirms another licence.
   settings. `separate: true` makes one prefab per object.
 - `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
 
+## Assets from words: sound effects, music and models
+
+When nothing in the library fits and there is no pack, make the asset
+from a few words. Each tool saves into the project, and answers with the
+exact settings it used and a description in numbers and text, because you
+cannot hear and may not see. Same words and seed give the same asset;
+another `seed` gives a variation. `model_kinds` lists what each knows.
+
+- `sound_design {"name": "pickup", "words": "short high retro coin"}`:
+  a sound effect (coin, powerup, jump, land, hit, explosion, laser, blip,
+  door, magic, alarm, step, splash, win, lose; changed by high, low,
+  short, long, soft, loud, bright, dark, metallic, wobbly, echo, rising,
+  falling, retro, smooth). To change one thing, pass the returned
+  `params` back with that field changed (`"overwrite": true`). Scripts
+  play it with `game.sound("pickup", pos)`.
+- `music_compose {"name": "theme", "words": "calm village"}`: a looping
+  tune up to 20 s (moods happy, calm, heroic, sad, tense, spooky, action,
+  mystery; fast, slow, soft, loud, retro, smooth, no drums, drums only,
+  short, long, "in D"). The answer lists the key, tempo, chords per bar
+  and melody notes, and `play_it` is the Luau that loops it for every
+  player. Different places can have different tunes: one per mood.
+- `model_design {"name": "pine1", "words": "big snowy pine"}`: a prefab
+  (tree, pine, palm, bush, cactus, mushroom, rock, crystal, house, tower,
+  well, crate, barrel, chest, lamp, fence, creature, coin; tiny, small,
+  big, huge; tall, squat; snowy, golden, stone, mossy, brick, wooden,
+  red, blue, orange, dark, sandy, glowing; "red roof" colours that part).
+  `spec.materials` sets any part to any material, including the
+  project's own (`material_define`). The answer has the shapes: change
+  one and build it with `prefab_from_shapes`. Look with `prefab_preview`
+  before placing it; make a few seeds for a forest that is not all one
+  tree.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then
@@ -409,7 +441,8 @@ the person confirms another licence.
   stone, wood, metal, grass...; digging, building, pieces breaking off,
   landings), muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
-  `sound_import` adds WAV and OGG files; the starter library has 28 more. You cannot hear, so check with numbers
+  `sound_import` adds WAV and OGG files; the starter library has 28 more;
+  `sound_design` and `music_compose` make new ones from words. You cannot hear, so check with numbers
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).

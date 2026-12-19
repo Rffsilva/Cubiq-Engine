@@ -84,8 +84,18 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "assets",
         "Assets",
-        "Reusable project assets: the starter library (ready-made props, characters, sounds, effects), art pack import and credits, prefabs (stamp them), materials, rigs and clips, procedural graphs.",
-        &["prefab_", "material_", "rig_", "clip_", "graph_", "library_", "pack_", "credits_"],
+        "Reusable project assets: the starter library (ready-made props, characters, sounds, effects), art pack import and credits, prefabs (stamp them; model_design makes one from words), materials, rigs and clips, procedural graphs.",
+        &[
+            "prefab_",
+            "model_",
+            "material_",
+            "rig_",
+            "clip_",
+            "graph_",
+            "library_",
+            "pack_",
+            "credits_",
+        ],
     ),
     (
         "render",
@@ -136,8 +146,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "audio",
         "Sound",
-        "Sounds and how places sound: list, import, preview, probe, mix a scene.",
-        &["sound_", "audio_"],
+        "Sounds and how places sound: make sound effects and looping music from words, list, import, preview, probe, mix a scene.",
+        &["sound_", "audio_", "music_"],
     ),
     (
         "effects",
@@ -590,7 +600,7 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 2. `world_create {"name": "<level-name>", "generator": "flat"}` ("terrain" for landscapes; `generator_list` shows all), or `world_open` an existing world.
 3. `world_describe {}` then `world_text_map {"min": [x, z], "max": [x, z]}` to plan coordinates. Metres, y up, 1 voxel = 0.0625 m; a person is 1.8 m, a door 1 x 2.1 m. `ground_height` before placing anything.
 4. Tell the person the plan: `pin_add {"text": "plan: ...", "pos": [x, y, z], "tags": ["plan"]}`.
-5. Build in labelled batches with `edit` (one batch per feature: fill, then carve rooms, doors and windows, then paint paths). Repeated parts: build once, `prefab_from_region`, then `stamp` ops. Rules (forests, terraces): `graph_save` + a graph op.
+5. Build in labelled batches with `edit` (one batch per feature: fill, then carve rooms, doors and windows, then paint paths). Repeated parts: build once, `prefab_from_region` (or `model_design` from words: trees, rocks, houses), then `stamp` ops. Rules (forests, terraces): `graph_save` + a graph op.
 6. Make it playable: `entity_place` spawn(s) on the ground, triggers at goals, props. `lighting_set` for the mood.
 7. Look and fix: `render_views` around the main areas, `world_loose_pieces` for floating bits.
 8. Prove it: `world_check` the key facts (door openings empty, spawn standable), then `test_save` them.
@@ -638,7 +648,7 @@ pub(crate) const RECIPES: &[(&str, &str, &[RecipeArg], &str)] = &[
 3. Level: follow `recipe {"name": "build_level"}` (spawn, goal trigger, a few obstacles).
 4. Rules: `script_write` behaviours (a script that returns a table; name it in an entity's `script` field), `script_check {}` until clean. Score, timers, win/lose via game.* calls.
 5. Characters: `rig_get {"name": "player"}` as a start, `rig_save`, `clip_save`; enemies walk with nav (`nav_path`, `nav_map`) and scripts.
-6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
+6. Juice: `effect_save` (sparks, smoke), sounds (`sound_list`, `game.sound`; make missing ones with `sound_design`), music (`music_compose`), `lighting_set`, a `cutscene_save` intro. Preview each (`effect_preview`, `cutscene_preview`, `sound_preview`).
 7. Test: `game_check {"remember": true, ...}` until it passes, then `playtest_report {"pin": true}` and fix its problems (slow start, dull stretches, too hard for novices) until the overall score is 80 or more; follow `recipe {"name": "playtest"}` for hands-on play; keep `test_save` and `play_test_save` tests and run `test_run` + `play_test_run` after each change.
 8. Done when `design_check {}` says complete: fix its `next` line until then.
 9. Show: `render_views`, `play_record`, and `pin_add {"capture": true, ...}` with what to try. Then add the next level or mechanic (design_save it first)."#,

@@ -13,6 +13,8 @@
 pub mod acoustics;
 pub mod analysis;
 pub mod mixer;
+pub mod music;
+pub mod sfx;
 pub mod synth;
 
 use std::sync::{Arc, Mutex};
