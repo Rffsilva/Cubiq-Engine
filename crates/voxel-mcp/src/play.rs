@@ -543,7 +543,7 @@ pub struct PlaySession {
 
 /// What a game was started from.
 #[derive(Clone)]
-pub(crate) struct StartInfo {
+pub struct StartInfo {
     pub world: String,
     pub files: Vec<(String, Vec<u8>)>,
     pub bots: Vec<String>,

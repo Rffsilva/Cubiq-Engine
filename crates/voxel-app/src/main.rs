@@ -24,6 +24,7 @@ mod editor;
 mod engine;
 mod estimate;
 mod game_cli;
+mod gym_cli;
 mod headless;
 mod icon;
 mod machine;
@@ -276,6 +277,10 @@ enum Command {
     /// The agent benchmark: game-making tasks with automatic scores
     /// (list, prompt, setup, score, replay).
     AgentBench(agent_bench_cli::AgentBenchArgs),
+    /// A project's games as training environments (reset, step,
+    /// observation, reward) over JSON lines, several at once, as fast as
+    /// the machine runs.
+    Gym(gym_cli::GymArgs),
 }
 
 #[derive(Args, Debug, Clone)]
@@ -360,6 +365,7 @@ fn main() {
         Command::McpConfig(a) => dist::mcp_config(&a),
         Command::Doctor(a) => dist::doctor(&a),
         Command::AgentBench(a) => agent_bench_cli::run(&a),
+        Command::Gym(a) => gym_cli::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),

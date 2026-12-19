@@ -21,6 +21,8 @@ mod fx_tools;
 mod gamecheck;
 mod gamecheck_tools;
 mod graph_tools;
+pub mod gym;
+mod gym_tools;
 pub mod image;
 mod import_tools;
 mod job_tools;
