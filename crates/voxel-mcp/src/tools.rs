@@ -383,7 +383,8 @@ impl VoxelServer {
                 + Self::dist_router()
                 + Self::combat_router()
                 + Self::report_router()
-                + Self::agentbench_router(),
+                + Self::agentbench_router()
+                + Self::playtest_router(),
         }
     }
 

@@ -193,6 +193,24 @@ pub struct PinAddArgs {
     pub height: u32,
 }
 
+impl PinAddArgs {
+    /// A plain note at a point, without a picture.
+    pub(crate) fn note(pos: [f64; 3], text: String, tags: Vec<String>) -> Self {
+        Self {
+            pos,
+            text,
+            normal: None,
+            camera: None,
+            selection: None,
+            entity: None,
+            tags,
+            capture: false,
+            width: pic_w(),
+            height: pic_h(),
+        }
+    }
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct PinAdded {
     #[serde(flatten)]
@@ -667,7 +685,7 @@ impl VoxelServer {
         Ok((img, cam, info, remarks))
     }
 
-    async fn pin_add_inner(&self, ct: CancellationToken, a: PinAddArgs) -> ApiResult<(Option<Image>, PinAdded)> {
+    pub(crate) async fn pin_add_inner(&self, ct: CancellationToken, a: PinAddArgs) -> ApiResult<(Option<Image>, PinAdded)> {
         let camera = a.camera.as_ref().map(|c| c.resolve("camera")).transpose()?;
         let wh = if a.capture {
             Some((size("width", a.width)?, size("height", a.height)?))

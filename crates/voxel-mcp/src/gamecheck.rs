@@ -166,6 +166,36 @@ impl WinCondition {
     }
 }
 
+/// How well the bots play. Expert bots (the default) take the best line
+/// at an exact speed; casual ones walk; novices also stop to look around
+/// now and then and judge gap jumps less exactly, so a jump that needs a
+/// perfect run-up can make them fall. Playing one game at several skills
+/// shows how hard it is and where it gets hard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Skill {
+    #[default]
+    Expert,
+    Casual,
+    Novice,
+}
+
+impl Skill {
+    pub fn name(self) -> &'static str {
+        match self {
+            Skill::Expert => "expert",
+            Skill::Casual => "casual",
+            Skill::Novice => "novice",
+        }
+    }
+}
+
+/// Novices misjudge the speed of their n-th gap jump by this factor.
+const NOVICE_LEAP_ERROR: [f64; 5] = [0.86, 1.0, 1.12, 0.93, 1.07];
+/// Novices stop for this long out of every `NOVICE_LOOK_EVERY` ticks.
+const NOVICE_LOOK_TICKS: u64 = 20;
+const NOVICE_LOOK_EVERY: u64 = 150;
+
 /// How to run one check.
 #[derive(Clone, Debug)]
 pub struct CheckPlan {
@@ -176,6 +206,7 @@ pub struct CheckPlan {
     /// Per goal, ticks.
     pub time_limit: u64,
     pub run: bool,
+    pub skill: Skill,
 }
 
 // ----------------------------------------------------------------- outputs
@@ -230,7 +261,15 @@ pub struct GoalResult {
     /// When not reached: how far from the goal that was, metres.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closest_m: Option<f64>,
+    /// Times a player was put back somewhere else on the way (a fall
+    /// caught by a kill zone, a respawn at a checkpoint, a teleport).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub respawns: u32,
     pub detail: String,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -364,6 +403,8 @@ struct Driver {
     leaping: bool,
     /// The speed (share of running) of that jump, set when it started.
     leap_share: f64,
+    /// Gap jumps started (for a novice's misjudged speeds).
+    leaps: usize,
     /// Where it was at the last decision (a big jump since is a teleport:
     /// a respawn at a checkpoint).
     prev_pos: DVec3,
@@ -751,6 +792,7 @@ fn drive(
         paths: Vec::new(),
         stuck_at: None,
         closest_m: None,
+        respawns: 0,
         detail: String::new(),
     };
     if let Some((t, who)) = goal_met(s, w, g) {
@@ -773,6 +815,7 @@ fn drive(
                 rides: 0,
                 leaping: false,
                 leap_share: 1.0,
+                leaps: 0,
                 prev_pos: pos,
                 last_check_tick: start_tick,
                 last_check_pos: pos,
@@ -816,6 +859,9 @@ fn drive(
             // player): the old path starts somewhere else now.
             let teleported = (pos - d.prev_pos).length() > 4.0;
             d.prev_pos = pos;
+            if teleported {
+                out.respawns += 1;
+            }
             if teleported && d.ride.as_ref().is_none_or(|r| r.stage == ride::Stage::ToBoard) {
                 let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
                 let (path, ride) = route(s, pos, g.at, walk);
@@ -826,6 +872,22 @@ fn drive(
                 d.stuck = 0;
                 d.last_check_tick = now;
                 d.last_check_pos = pos;
+            }
+            // A novice stops now and then to look around (never mid-jump
+            // or on a moving platform); the pause is not being stuck.
+            if plan.skill == Skill::Novice
+                && !d.leaping
+                && d.ride.is_none()
+                && b.on_ground
+                && (now - start_tick) % NOVICE_LOOK_EVERY < NOVICE_LOOK_TICKS
+            {
+                d.last_check_tick = now;
+                d.last_check_pos = pos;
+                inputs.push(BotInput {
+                    bot: b.name.clone(),
+                    ..Default::default()
+                });
+                continue;
             }
             if let Some(r) = d.ride.as_mut() {
                 match r.steer(s, pos, b.on_ground, now, d.next >= d.path.len()) {
@@ -939,6 +1001,10 @@ fn drive(
             if leap_now {
                 d.leaping = true;
                 d.leap_share = leap_speed(s, pos, target);
+                if plan.skill == Skill::Novice {
+                    d.leap_share = (d.leap_share * NOVICE_LEAP_ERROR[d.leaps % NOVICE_LEAP_ERROR.len()]).min(1.0);
+                }
+                d.leaps += 1;
             }
             let to_edge = d.path.get(d.next + 1).is_some_and(|w| w.leap);
             // Near a gap, steer with an exact speed: the one that carries
@@ -1114,6 +1180,7 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
                 paths: Vec::new(),
                 stuck_at: None,
                 closest_m: None,
+                respawns: 0,
                 detail: format!("no trigger or entity named '{}' in this world", g.name),
             }
         } else if s.tick() >= MAX_TOTAL_TICKS {
@@ -1129,6 +1196,7 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
                 paths: Vec::new(),
                 stuck_at: None,
                 closest_m: None,
+                respawns: 0,
                 detail: "not tried: the check used its 20 minutes of game time".into(),
             }
         } else {
