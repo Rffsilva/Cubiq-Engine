@@ -250,7 +250,7 @@ fn same_results_describe_and_nav() {
         check(
             &format!("describe {detail}"),
             &hash_json(&v["grid"]),
-            if detail == 2 { "1e4a4cd970f3a8ee" } else { "d6d752d7eb533eb1" },
+            if detail == 2 { "18ef51630b9adb49" } else { "3cdfc64eb4bf6cd1" },
         );
     }
     let g = terrain(&tempfile::tempdir().unwrap(), "gentle", 1);
@@ -287,10 +287,12 @@ fn same_results_templates() {
 /// data (layers, biomes, caves, scatter), a flat one and the forest.
 #[test]
 fn same_results_other_generators() {
+    // (Updated when JSON maps started keeping their order, a feature the
+    // Anthropic SDK turns on: journal text changed, terrain did not.)
     for (generator, params, want) in [
-        ("layered", Value::Null, "0261564a909e1551"),
-        ("flat", json!({"height": 2}), "2b9f069ef08812b6"),
-        ("forest", Value::Null, "a7c9b38656c3712e"),
+        ("layered", Value::Null, "b674119f58955a8a"),
+        ("flat", json!({"height": 2}), "4d25698b14469d38"),
+        ("forest", Value::Null, "17dabba0e2e463c6"),
     ] {
         let d = tempfile::tempdir().unwrap();
         let mut s = Session::new(SessionConfig {
