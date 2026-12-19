@@ -1,0 +1,46 @@
+id = "coin-hunt"
+title = "Coin hunt on hills"
+level = 1
+minutes = 10
+brief = """
+Make me a coin hunt game on hilly land. There should be at least 30 coins
+to find, rounds should last 3 minutes, and the score has to show on
+screen. Make sure it can actually be won.
+"""
+
+[[check]]
+name = "The world is hilly (terrain generator)"
+points = 10
+tool = "world_info"
+path = "/generator"
+eq = "terrain"
+
+[[check]]
+name = "At least 30 coins"
+points = 20
+tool = "entity_list"
+path = "/entities"
+count_where = ["kind", "coin"]
+gte = 30
+
+[[check]]
+name = "Rounds last 3 minutes"
+points = 10
+tool = "entity_list"
+path = "/entities"
+count_where = ["/props/time", 180]
+gte = 1
+
+[[check]]
+name = "A screen shows the score"
+points = 10
+tool = "screen_list"
+path = "/screens"
+gte = 1
+
+[[check]]
+name = "Bots can play it to the win"
+points = 50
+tool = "game_check_all"
+path = "/passed"
+eq = true

@@ -1,0 +1,42 @@
+id = "tougher-wolves"
+title = "Make the village wolves tougher"
+level = 2
+minutes = 10
+brief = """
+The wolves in my village game are too easy. Give every wolf double the
+health it has now and add two more wolves near the others. Nothing else
+in the game should break.
+"""
+
+[start]
+template = "village"
+
+[[check]]
+name = "Five wolves"
+points = 20
+tool = "entity_list"
+path = "/entities"
+count_where = ["kind", "wolf"]
+eq = 5
+
+[[check]]
+name = "Every wolf has double health (60)"
+points = 30
+tool = "entity_list"
+path = "/entities"
+count_where = ["/props/max_hp", 60]
+eq = 5
+
+[[check]]
+name = "The quests are still fine"
+points = 10
+tool = "quest_list"
+path = "/quests"
+gte = 2
+
+[[check]]
+name = "Bots can still play it"
+points = 40
+tool = "game_check_all"
+path = "/passed"
+eq = true

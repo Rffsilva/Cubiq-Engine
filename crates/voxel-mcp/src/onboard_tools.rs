@@ -164,8 +164,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "jobs",
         "Benchmarks and jobs",
-        "Engine benchmark and self test (background jobs), frame-time probes.",
-        &["bench_", "selftest_", "job_", "perf_"],
+        "Engine benchmark and self test (background jobs), frame-time probes, the agent benchmark (scored game-making tasks).",
+        &["bench_", "selftest_", "job_", "perf_", "agent_bench_"],
     ),
 ];
 

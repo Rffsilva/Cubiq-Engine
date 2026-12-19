@@ -1,0 +1,43 @@
+id = "dusk-town"
+title = "A small town at dusk"
+level = 2
+minutes = 15
+brief = """
+Build me a small town on flat land to walk around in: at least 6 cottages
+from the starter library along a road, at least 4 lamp posts, and make it
+evening, around sunset.
+"""
+
+[[check]]
+name = "At least 6 cottages"
+points = 30
+tool = "world_describe"
+path = "/stamps"
+count_where = ["prefab", "cottage"]
+sum = "count"
+gte = 6
+
+[[check]]
+name = "At least 4 lamp posts"
+points = 20
+tool = "world_describe"
+path = "/stamps"
+count_where = ["prefab", "lamp_post"]
+sum = "count"
+gte = 4
+
+[[check]]
+name = "A road"
+points = 20
+tool = "world_describe"
+path = "/materials"
+count_where = ["name", "asphalt"]
+gte = 1
+
+[[check]]
+name = "Evening light (17:00 to 20:00)"
+points = 30
+tool = "lighting_get"
+path = "/lighting/time"
+gte = 17
+lte = 20

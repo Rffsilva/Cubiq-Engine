@@ -1,0 +1,10 @@
+{"tool": "world_describe", "args": {}}
+{"tool": "entity_update", "args": {"id": 5, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 6, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 7, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 8, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 9, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 10, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 11, "script": "kit/pickup"}}
+{"tool": "entity_update", "args": {"id": 12, "script": "kit/pickup"}}
+{"tool": "game_check_all", "args": {}}

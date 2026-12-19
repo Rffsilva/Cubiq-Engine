@@ -1,0 +1,41 @@
+id = "parkour-course"
+title = "Parkour course with moving platforms"
+level = 2
+minutes = 15
+brief = """
+Make a parkour game: a jumping course from a start to a finish with at
+least 4 moving platforms and checkpoints along the way, so falling sends
+you back to the last checkpoint and not to the start. It has to be
+beatable.
+"""
+
+[[check]]
+name = "At least 4 moving platforms"
+points = 20
+tool = "entity_list"
+path = "/entities"
+count_where = ["script", "kit/platform"]
+gte = 4
+
+[[check]]
+name = "At least 2 checkpoints"
+points = 20
+tool = "entity_list"
+path = "/entities"
+count_where = ["script", "kit/checkpoint"]
+gte = 2
+
+[[check]]
+name = "Falling is handled (a kill zone)"
+points = 10
+tool = "entity_list"
+path = "/entities"
+count_where = ["script", "kit/killzone"]
+gte = 1
+
+[[check]]
+name = "Bots can play it to the finish"
+points = 50
+tool = "game_check_all"
+path = "/passed"
+eq = true

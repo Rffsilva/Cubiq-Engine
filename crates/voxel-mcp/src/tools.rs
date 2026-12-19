@@ -66,6 +66,7 @@ pub struct VoxelServer {
     live_view: Option<Arc<dyn LiveView>>,
     jobs: Arc<crate::job_tools::Jobs>,
     play: crate::play_tools::PlaySlot,
+    call_log: Option<Arc<crate::calllog::CallLog>>,
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
 }
@@ -344,6 +345,7 @@ impl VoxelServer {
                     .join("bench-results"),
             ),
             play: crate::play_tools::PlaySlot::default(),
+            call_log: crate::calllog::CallLog::from_env().map(Arc::new),
             tool_router: Self::tool_router()
                 + Self::render_router()
                 + Self::test_router()
@@ -380,7 +382,8 @@ impl VoxelServer {
                 + Self::scene_router()
                 + Self::dist_router()
                 + Self::combat_router()
-                + Self::report_router(),
+                + Self::report_router()
+                + Self::agentbench_router(),
         }
     }
 
@@ -756,6 +759,10 @@ impl ServerHandler for VoxelServer {
         context: rmcp::service::RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
         let name = request.name.to_string();
+        let timing = self
+            .call_log
+            .as_ref()
+            .map(|_| crate::calllog::start(&name, request.arguments.as_ref()));
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let mut r = self.tool_router.call(tcc).await?;
         // Arguments that do not fit the tool: say so in plain words, with
@@ -768,6 +775,9 @@ impl ServerHandler for VoxelServer {
         {
             let text = self.bad_arguments_text(&name, &t.text);
             res.content = vec![rmcp::model::ContentBlock::text(text)];
+        }
+        if let (Some(log), Some(t)) = (&self.call_log, timing) {
+            log.write(&t.finish(&r));
         }
         Ok(r)
     }
