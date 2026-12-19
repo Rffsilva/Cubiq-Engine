@@ -73,7 +73,8 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
         eprintln!("error: {}", crate::editor::play::problem_line(&p));
     }
     println!("{} scripts loaded", scripts.len());
-    core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?));
+    core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?.with_project_root(&project)));
+    crate::npc_brain::install(&project);
     let mut watcher = voxel_script::Watcher::new(&project);
     let key = a.key.clone().unwrap_or_else(voxel_net::new_key);
     let srv = GameServer::start(

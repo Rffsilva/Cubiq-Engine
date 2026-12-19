@@ -151,6 +151,11 @@ pub enum SimEvent {
     Stuck {
         entity: EntityId,
     },
+    /// A player typed a chat line (also shown to everyone).
+    Chat {
+        entity: EntityId,
+        text: String,
+    },
     /// A player clicked a button of the screen they are shown.
     UiClick {
         entity: EntityId,

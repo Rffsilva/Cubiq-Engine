@@ -126,7 +126,8 @@ impl Play {
                 if !scripts.is_empty() {
                     core.log.push(LogLine::Info(format!("{} scripts loaded", scripts.len())));
                 }
-                core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?));
+                core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?.with_project_root(project_root)));
+                crate::npc_brain::install(project_root);
                 let (bind, key) = match how {
                     Start::Host { port } => (format!("0.0.0.0:{port}"), Some(voxel_net::new_key())),
                     _ => ("127.0.0.1:0".to_string(), None),

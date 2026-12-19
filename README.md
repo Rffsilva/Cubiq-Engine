@@ -154,7 +154,7 @@ You were given this repository's link and asked to set the engine up or
 make a game. Do exactly this.
 
 **1. Install.** Needs `git`, a C/C++ compiler (macOS: Xcode Command Line
-Tools; Linux: `build-essential`) and Rust 1.88 or newer.
+Tools; Linux: `build-essential`) and Rust 1.94 or newer.
 
 ```sh
 git clone https://github.com/Rffsilva/Cubiq-Engine.git cubiq

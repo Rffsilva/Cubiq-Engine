@@ -1,0 +1,16 @@
+[package]
+name = "voxel-brain"
+description = "Claude for talking game characters: the live brain behind game.ask, on the game server"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+voxel-script.workspace = true
+anthropic = "0.3"
+tokio.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+anthropic = { version = "0.3", features = ["test-util"] }
+serde_json.workspace = true

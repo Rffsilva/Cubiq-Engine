@@ -31,6 +31,7 @@ mod kit_tools;
 mod library_tools;
 mod look_tools;
 mod nav_tools;
+mod npc_tools;
 mod onboard_tools;
 mod perf_tools;
 mod physics_tools;

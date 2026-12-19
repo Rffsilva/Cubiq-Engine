@@ -106,6 +106,7 @@ end)
 | `"stuck"` | who | a walking character could not get further and stopped |
 | `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
 | `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
+| `"chat"` | player, text | a player typed a chat line (everyone sees it too); with `game.ask` characters can answer |
 | `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
@@ -235,6 +236,25 @@ game.on("choice", function(p, dialogue, node, index)
 end)
 game.on("talk_end", function(p, dialogue)
     if dialogue == "guard" and game.data(p, "gate_open") then game.tell(p, "The gate opens.") end
+end)
+```
+
+### Characters that answer in their own words: `game.ask`
+- `game.ask(persona, player, text, fn(reply, info))`: ask a talking
+  character from `npc_ai.toml` (personas: who they are, what they know,
+  rule replies, fallback lines; and a budget). `player` may be nil. The
+  answer comes on a later tick: a matching rule first (free), else the
+  language model on the game server while the budget allows, else a
+  fallback line, so `fn` always runs. `info.source` is "rules", "ai" or
+  "fallback" (`info.reason` says why), with `tokens_in`, `tokens_out`,
+  `wait_s`. Tests, playtests and bots never call the model.
+
+```lua
+game.on("chat", function(player, text)
+  if text:sub(1, 1) ~= "@" then return end
+  game.ask("baker", player, text:sub(2), function(reply)
+    game.tell(player, "Mira: " .. reply)
+  end)
 end)
 ```
 

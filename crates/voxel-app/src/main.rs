@@ -30,6 +30,7 @@ mod icon;
 mod machine;
 mod mcp_render;
 mod new_game;
+mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;

@@ -35,6 +35,7 @@ voxel-cutscene.workspace = true
 voxel-ui.workspace = true
 voxel-net.workspace = true
 voxel-script.workspace = true
+voxel-brain.workspace = true
 crossbeam-channel.workspace = true
 tokio.workspace = true
 voxel-egui.workspace = true
