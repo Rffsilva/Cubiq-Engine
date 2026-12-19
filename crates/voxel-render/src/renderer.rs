@@ -525,6 +525,10 @@ impl Renderer {
         }
         let t = self.timers.pass("primary");
         p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
+        if p.split() {
+            let t = self.timers.pass("resume");
+            p.primary_resume(&mut enc, parity, reach_write, self.timers.compute_writes(t));
+        }
         let t = self.timers.pass("shadow");
         p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
         let gi_on = input.toggles.gi && p.gi.quality > 0;

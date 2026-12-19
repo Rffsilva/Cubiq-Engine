@@ -147,6 +147,11 @@ pub struct Images {
     /// Per 8x8 pixel tile: non-zero where the world may have changed since
     /// the last frame (R8Uint, written from the CPU).
     pub change_mask: Image,
+    /// PRIMARY_SPLIT_STEPS: rays the resume pass continues (8 bytes per
+    /// internal pixel) and [count, dispatch x, y, z] for it.
+    pub resume_queue: wgpu::Buffer,
+    pub resume_count: wgpu::Buffer,
+    pub resume_args: wgpu::Buffer,
 }
 
 /// Edge of the tiles of `Images::reach` and `Images::change_mask`, pixels
@@ -202,6 +207,24 @@ impl Images {
                 view: mask_view,
                 size: reuse_tiles,
             },
+            resume_queue: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("primary resume queue"),
+                size: (alloc.0.max(1) as u64 * alloc.1.max(1) as u64 * 8).max(16),
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }),
+            resume_count: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("primary resume count"),
+                size: 16,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            resume_args: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("primary resume args"),
+                size: 16,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+                mapped_at_creation: false,
+            }),
         }
     }
 }
@@ -294,6 +317,11 @@ pub struct WorldPasses {
     sampler: wgpu::Sampler,
     beam: Pass,
     primary: Pass,
+    primary_resume: wgpu::ComputePipeline,
+    primary_args: Pass,
+    /// PRIMARY_SPLIT_STEPS > 0: rays left after that many steps continue in
+    /// a packed second dispatch.
+    split: bool,
     shadow: Pass,
     shade: Pass,
     gi_update: Pass,
@@ -313,6 +341,18 @@ fn pipeline(
     layout1: &wgpu::BindGroupLayout,
     gi: Option<&wgpu::BindGroupLayout>,
 ) -> wgpu::ComputePipeline {
+    pipeline_entry(ctx, name, body, world, layout1, gi, "main")
+}
+
+fn pipeline_entry(
+    ctx: &GpuContext,
+    name: &str,
+    body: &str,
+    world: &wgpu::BindGroupLayout,
+    layout1: &wgpu::BindGroupLayout,
+    gi: Option<&wgpu::BindGroupLayout>,
+    entry: &str,
+) -> wgpu::ComputePipeline {
     let device = &ctx.device;
     let module = shaders::world_module(device, name, body);
     let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -324,7 +364,7 @@ fn pipeline(
         label: Some(name),
         layout: Some(&pl),
         module: &module,
-        entry_point: Some("main"),
+        entry_point: Some(entry),
         compilation_options: Default::default(),
         cache: None,
     })
@@ -420,8 +460,20 @@ impl WorldPasses {
                 Slot::StoreTex(F::Rg32Float),
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
+                Slot::StorageRw,
+                Slot::StorageRw,
             ],
         );
+        let primary_resume = pipeline_entry(
+            ctx,
+            "primary resume",
+            &shaders::primary(),
+            &world_layout,
+            &primary.layout1,
+            None,
+            "resume",
+        );
+        let primary_args = mk("primary resume args", shaders::RESUME_ARGS, &[Slot::StorageRw, Slot::StorageRw]);
         let shadow = mk(
             "shadow",
             shaders::SHADOW,
@@ -476,6 +528,9 @@ impl WorldPasses {
             sampler,
             beam,
             primary,
+            primary_resume,
+            primary_args,
+            split: shaders::world_const_u32("PRIMARY_SPLIT_STEPS") > 0,
             shadow,
             shade,
             gi_update,
@@ -520,10 +575,18 @@ impl WorldPasses {
                         V(&im.reach[reach].view),
                         V(&im.reach[1 - reach].view),
                         V(&im.change_mask.view),
+                        im.resume_queue.as_entire_binding(),
+                        im.resume_count.as_entire_binding(),
                     ],
                 )
             })
             .collect();
+        self.primary_args.binds = vec![bind(
+            d,
+            "primary resume args",
+            &self.primary_args.layout1,
+            &[im.resume_count.as_entire_binding(), im.resume_args.as_entire_binding()],
+        )];
         self.shadow.binds = (0..2)
             .map(|i| {
                 bind(
@@ -682,6 +745,9 @@ impl WorldPasses {
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
+        if self.split {
+            enc.clear_buffer(&self.images.resume_count, 0, None);
+        }
         self.run(
             enc,
             &self.primary,
@@ -690,6 +756,31 @@ impl WorldPasses {
             "primary",
             tw,
         );
+    }
+
+    pub fn split(&self) -> bool {
+        self.split
+    }
+
+    /// PRIMARY_SPLIT_STEPS: continue the rays `primary` queued, packed.
+    pub fn primary_resume(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        parity: usize,
+        reach: usize,
+        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("primary resume"),
+            timestamp_writes: tw,
+        });
+        cp.set_bind_group(0, &self.world_bind, &[]);
+        cp.set_pipeline(&self.primary_args.pipeline);
+        cp.set_bind_group(1, &self.primary_args.binds[0], &[]);
+        cp.dispatch_workgroups(1, 1, 1);
+        cp.set_pipeline(&self.primary_resume);
+        cp.set_bind_group(1, &self.primary.binds[parity + 2 * reach], &[]);
+        cp.dispatch_workgroups_indirect(&self.images.resume_args, 0);
     }
 
     /// Upload the change mask for a frame of `size` pixels: one byte per

@@ -7,6 +7,10 @@
 @group(1) @binding(1) var id_out: texture_storage_2d<r32uint, write>;
 @group(1) @binding(2) var steps_out: texture_storage_2d<r32uint, write>;
 @group(1) @binding(3) var beam_in: texture_2d<f32>;
+// PRIMARY_SPLIT_STEPS: rays to continue (packed pixel, t) and their count
+// (shaders::RESUME_ARGS turns it into the resume pass's dispatch size).
+@group(1) @binding(7) var<storage, read_write> resume_queue: array<vec2<u32>>;
+@group(1) @binding(8) var<storage, read_write> resume_count: array<atomic<u32>, 4>;
 // REUSE {
 // Everything up to "REUSE }" is left out of the shader when OPT_REUSE_TILES
 // is off (shaders::primary): with workgroup memory and the barrier merely
@@ -308,11 +312,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
 }
 // MAIN }
 
-// Traces one pixel, writes its outputs and returns (reach, start).
-fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
+fn pixel_dir(px_i: vec2<u32>) -> vec3<f32> {
     let size = vec2<f32>(f32(frame.width), f32(frame.height));
-    let px = vec2<f32>(px_i) + 0.5 + frame.jitter;
-    let d = camera_dir(px, size);
+    return camera_dir(vec2<f32>(px_i) + 0.5 + frame.jitter, size);
+}
+
+fn pixel_params(px_i: vec2<u32>) -> RayParams {
     var p: RayParams;
     p.cone0 = frame.cone0;
     p.cone_slope = frame.cone_slope;
@@ -322,6 +327,36 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     p.cone_lod = (frame.flags & FLAG_CONE_LOD) != 0u;
     p.beam = false;
     p.bias = 0.0;
+    return p;
+}
+
+fn split_on() -> bool {
+    return PRIMARY_SPLIT_STEPS > 0u && frame.max_steps > PRIMARY_SPLIT_STEPS;
+}
+
+// Rays queued by `main` (PRIMARY_SPLIT_STEPS), packed: each lane continues
+// one from where it stopped.
+@compute @workgroup_size(64, 1, 1)
+fn resume(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= atomicLoad(&resume_count[0])) {
+        return;
+    }
+    let e = resume_queue[gid.x];
+    let px_i = vec2<u32>(e.x & 0x7fffu, (e.x >> 15u) & 0x7fffu);
+    let d = pixel_dir(px_i);
+    var p = pixel_params(px_i);
+    p.max_steps = frame.max_steps - PRIMARY_SPLIT_STEPS;
+    var h = trace(vec3<f32>(0.0), d, bitcast<f32>(e.y), MISS_T, 0u, p);
+    h.fallback = h.fallback || ((e.x >> 30u) & 1u) != 0u;
+    h.steps += PRIMARY_SPLIT_STEPS;
+    _ = finish_pixel(px_i, d, h, h.steps, frame.max_steps);
+}
+
+
+// Traces one pixel, writes its outputs and returns (reach, start).
+fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
+    let d = pixel_dir(px_i);
+    var p = pixel_params(px_i);
     var t0 = 0.0;
     if ((frame.flags & FLAG_BEAM) != 0u) {
         // Most conservative of this tile and its neighbours, minus a cone.
@@ -359,8 +394,18 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     if (!OPT_REUSE_TILES) {
         // Reuse compiled out: one plain trace (the loop below and its
         // variable bounds cost 4-7% of this pass on the M5).
+        if (split_on()) {
+            p.max_steps = PRIMARY_SPLIT_STEPS;
+        }
         h = trace(vec3<f32>(0.0), d, t0, MISS_T, 0u, p);
         steps = h.steps;
+        if (split_on() && !h.hit && h.steps >= p.max_steps && h.t < MISS_T) {
+            // Still walking: the resume pass finishes this pixel.
+            let i = atomicAdd(&resume_count[0], 1u);
+            let f = select(0u, 1u << 30u, h.fallback);
+            resume_queue[i] = vec2<u32>(px_i.x | (px_i.y << 15u) | f, bitcast<u32>(h.t));
+            return vec2<f32>(0.0, t0);
+        }
     }
     for (var phase = 0; phase < select(0, 2, OPT_REUSE_TILES); phase++) {
         h = trace(vec3<f32>(0.0), d, start, limit, 0u, p);
@@ -385,6 +430,13 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
         limit = MISS_T;
         resume = -1.0;
     }
+    return vec2<f32>(min(finish_pixel(px_i, d, h, steps, p.max_steps), h.unknown_t), t0);
+}
+
+// Writes a traced pixel's depth, id and steps (and any moving object in
+// front); returns its reach.
+fn finish_pixel(px_i: vec2<u32>, d: vec3<f32>, h: Hit, steps_in: u32, max_steps: u32) -> f32 {
+    var steps = steps_in;
     var id = pack_id(7u, 7u, 0u, 15u, 0u, h.fallback);
     var t = MISS_T;
     var reach = MISS_T;
@@ -400,7 +452,7 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
         let abs_voxel = h.voxel + l.box_min * CHUNK_VOXELS;
         let variation = hash3(abs_voxel.x, abs_voxel.y, abs_voxel.z, 17u) & 15u;
         id = pack_id(h.face, h.level, h.material, u32(round(ao * 15.0)), variation, h.fallback);
-    } else if (h.steps >= p.max_steps) {
+    } else if (h.steps >= max_steps) {
         // Out of steps: clear only as far as the ray got.
         reach = h.t;
     }
@@ -417,5 +469,5 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     textureStore(depth_out, vec2<i32>(px_i), vec4<f32>(t, 0.0, 0.0, 1.0));
     textureStore(id_out, vec2<i32>(px_i), vec4<u32>(id, 0u, 0u, 0u));
     textureStore(steps_out, vec2<i32>(px_i), vec4<u32>(steps, 0u, 0u, 0u));
-    return vec2<f32>(min(reach, h.unknown_t), t0);
+    return reach;
 }

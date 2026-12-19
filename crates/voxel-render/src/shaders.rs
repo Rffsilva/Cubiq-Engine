@@ -204,6 +204,7 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("gi update", with_world(&gi_update(1))));
     v.push(("gi resolve", with_world(&gi_resolve())));
     v.push(("gi emitters", with_world(&gi_emitters())));
+    v.push(("resume args", with_world(RESUME_ARGS)));
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));
     v
@@ -251,6 +252,31 @@ pub fn world_const_bool(name: &str) -> bool {
         .find(|l| l.starts_with(&prefix))
         .and_then(|l| l.split_once('='))
         .is_some_and(|(_, v)| v.trim().trim_end_matches(';').trim() == "true")
+}
+
+/// The primary resume pass's indirect dispatch size from the queue length
+/// (a separate buffer: one dispatch cannot use a buffer as both storage and
+/// indirect arguments).
+pub const RESUME_ARGS: &str = "
+@group(1) @binding(0) var<storage, read_write> resume_count: array<u32, 4>;
+@group(1) @binding(1) var<storage, read_write> resume_args: array<u32, 4>;
+@compute @workgroup_size(1, 1, 1)
+fn main() {
+    resume_args[0] = (resume_count[0] + 63u) / 64u;
+    resume_args[1] = 1u;
+    resume_args[2] = 1u;
+}
+";
+
+/// Value of a top-level `const NAME: u32` in world.wgsl as built.
+pub fn world_const_u32(name: &str) -> u32 {
+    let prefix = format!("const {name}:");
+    world_source()
+        .lines()
+        .find(|l| l.starts_with(&prefix))
+        .and_then(|l| l.split_once('='))
+        .and_then(|(_, v)| v.trim().trim_end_matches(';').trim().trim_end_matches('u').parse().ok())
+        .unwrap_or(0)
 }
 
 pub fn with_world(body: &str) -> String {

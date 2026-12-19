@@ -147,6 +147,11 @@ const OPT_TEMPORAL_PACKED_HISTORY: bool = false;
 // it is compiled out unless this is true; the renderer keeps FLAG_REUSE off
 // without it (shaders::world_const_bool).
 const OPT_REUSE_TILES: bool = false;
+// Primary rays still walking after this many steps stop and are queued; a
+// second dispatch continues them packed 64 to a workgroup (0 = one pass).
+// Scenes like the lattice have a long tail of slow rays that otherwise
+// idles most lanes of their SIMD groups.
+const PRIMARY_SPLIT_STEPS: u32 = 48u;
 // Depth reuse (primary.wgsl): only where a level 0 voxel covers at least
 // this many pixels in both frames, so that no voxel fits between the
 // previous frame's pixel rays. 1.5 is the proven bound (sqrt(2) plus slack);
