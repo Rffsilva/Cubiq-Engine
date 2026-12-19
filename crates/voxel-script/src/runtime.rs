@@ -748,6 +748,7 @@ impl ScriptRules {
                     explode,
                     ..
                 } => self.on_projectile_hit(ac, *projectile, *owner, *target, *pos, *normal, *damage, *explode),
+                SimEvent::Track { .. } => {}
                 SimEvent::Chat { entity, text } => {
                     for (s, f) in self.handlers("chat") {
                         self.call(ac, &s, &f, (entity.0, text.as_str()), "'chat'");
@@ -1293,6 +1294,30 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Ok(())
             },
         )?,
+    )?;
+    set(
+        "track",
+        scope.create_function(move |_, (name, player, value): (String, Option<u32>, Option<f64>)| {
+            let ok = !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !ok {
+                return Err(rt_err(
+                    "game.track: the name is 1 to 40 letters, digits, '_' or '-' (like \"coin\" or \"boss_down\")",
+                ));
+            }
+            let value = value.unwrap_or(1.0);
+            if !value.is_finite() {
+                return Err(rt_err("game.track: the value must be a finite number"));
+            }
+            let mut a = ac.borrow_mut();
+            if a.events.len() < 1024 {
+                a.events.push(SimEvent::Track {
+                    entity: player.map(EntityId),
+                    name,
+                    value,
+                });
+            }
+            Ok(())
+        })?,
     )?;
     set(
         "ask",

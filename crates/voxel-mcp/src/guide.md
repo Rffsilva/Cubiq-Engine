@@ -1200,6 +1200,28 @@ the machine allows (hundreds of times real time on one core).
   reward is reachable before handing the game to a learner.
 - `examples/gym/cubiq_gym.py` is a Python client (no packages needed).
 - playtest_report plays its three skills side by side the same way.
+## What real players do: telemetry
+
+`cubiq serve` records what players do to `telemetry/` in the project:
+joins and leaves, a position every 2 s, respawns, triggers entered,
+dialogue answers, chat lines (counted, never their text) and the game's
+`game.track` milestones. Players are salted hashes of their names; the
+salt stays on the server. `--no-telemetry` turns it off.
+
+- Mark the milestones that matter: `game.track("coin", player)`,
+  `game.track("boss_down", player)`, `game.track("win", player)`. The
+  kit already tracks pickup, checkpoint, death, killzone, race_start,
+  race_finish, quest_start, quest_done and win.
+- `telemetry_report {}`: plays and how long they last, the funnel of
+  milestones (share of plays reaching each, median time, how many go on
+  from the step before), where players quit, die and stand idle, a heat
+  map (8 m cells, top-down) and findings with fixes, worst first.
+- Compare with bots: `play_start {"telemetry": true, ...}` records a
+  bot game the same way (source "bots"); `telemetry_report {"source":
+  "all"}` puts players and bots side by side per step. Players much
+  slower than bots at a step means the game is harder than its tests
+  think: fix that step, then `playtest_report` again.
+
 ## Giving the game to players
 
 - When the game plays well (`script_check` clean, a play test passing),

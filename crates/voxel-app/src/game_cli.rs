@@ -25,6 +25,11 @@ pub struct ServeArgs {
     /// Stop after this many seconds (default: run until stopped).
     #[arg(long)]
     pub seconds: Option<f64>,
+    /// Do not record telemetry. By default the server writes what players
+    /// do (anonymous: player names are salted hashes, chat text is never
+    /// kept) to <project>/telemetry/ for the telemetry_report tool.
+    #[arg(long)]
+    pub no_telemetry: bool,
 }
 
 #[derive(clap::Args, Debug, Clone)]
@@ -75,6 +80,24 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
     println!("{} scripts loaded", scripts.len());
     core.rules = Some(Box::new(voxel_script::ScriptRules::new(scripts)?.with_project_root(&project)));
     crate::npc_brain::install(&project);
+    let telemetry = if a.no_telemetry {
+        None
+    } else {
+        match voxel_net::telemetry::Recorder::start(&project, &world, "players") {
+            Ok(r) => {
+                println!(
+                    "telemetry: recording anonymous play to {}/ (--no-telemetry to turn off)",
+                    voxel_net::telemetry::DIR
+                );
+                core.rules = Some(r.wrap(core.rules.take()));
+                Some(r)
+            }
+            Err(e) => {
+                eprintln!("telemetry off: {e}");
+                None
+            }
+        }
+    };
     let mut watcher = voxel_script::Watcher::new(&project);
     let key = a.key.clone().unwrap_or_else(voxel_net::new_key);
     let srv = GameServer::start(
@@ -98,7 +121,11 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
                     eprintln!("error: {}", crate::editor::play::problem_line(p));
                 }
                 println!("scripts reloaded ({})", rules.scripts().len());
-                srv.with_core(move |core| core.rules = Some(Box::new(rules)));
+                let rules: Box<dyn voxel_net::core::GameRules> = match &telemetry {
+                    Some(t) => t.wrap(Some(Box::new(rules))),
+                    None => Box::new(rules),
+                };
+                srv.with_core(move |core| core.rules = Some(rules));
             }
             Some(Err(e)) => eprintln!("error: scripts not reloaded: {e}"),
             None => {}
@@ -122,6 +149,9 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
             );
         }
         if a.seconds.is_some_and(|s| t0.elapsed().as_secs_f64() > s) {
+            if let Some(t) = &telemetry {
+                t.flush();
+            }
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));

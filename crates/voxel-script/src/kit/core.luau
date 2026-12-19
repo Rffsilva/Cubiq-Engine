@@ -57,7 +57,33 @@ function kit.on(event, fn)
     table.insert(list, fn)
 end
 
+-- Milestones every game shares, recorded for telemetry (game.track) with
+-- the player they are about: who comes first in these events' arguments.
+local MILESTONES = {
+    pickup = true, checkpoint = true, death = true, killzone = true,
+    race_start = true, race_finish = true, quest_start = true,
+    quest_done = true, win = true,
+}
+
+local function player_arg(id)
+    if type(id) ~= "number" then
+        return nil
+    end
+    for _, p in game.players() do
+        if p == id then
+            return id
+        end
+    end
+    return nil
+end
+
 function kit.emit(event, ...)
+    if MILESTONES[event] then
+        local who = player_arg((...))
+        if event ~= "death" or who then
+            game.track(event, who)
+        end
+    end
     local list = listeners[event]
     if not list then
         return

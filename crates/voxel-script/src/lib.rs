@@ -40,6 +40,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "sound",
     "sound_to",
     "ask",
+    "track",
     "effect",
     "players",
     "entity",

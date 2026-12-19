@@ -879,6 +879,7 @@ fn signature(f: &str) -> Option<&'static [Param]> {
             ("material", Str, true),
         ],
         "sound_to" => &[("player", Ent, false), ("name", Str, false), ("volume", Num, true)],
+        "track" => &[("name", Str, false), ("player", Ent, true), ("value", Num, true)],
         "ask" => &[
             ("persona", Str, false),
             ("player", Ent, true),

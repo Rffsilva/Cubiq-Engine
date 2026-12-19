@@ -396,7 +396,8 @@ impl VoxelServer {
                 + Self::timetravel_router()
                 + Self::gym_router()
                 + Self::assetgen_router()
-                + Self::npc_router(),
+                + Self::npc_router()
+                + Self::telemetry_router(),
         }
     }
 

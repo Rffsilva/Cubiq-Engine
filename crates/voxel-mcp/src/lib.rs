@@ -50,6 +50,7 @@ mod screen_tools;
 mod script_tools;
 mod sound_tools;
 mod spline_tools;
+mod telemetry_tools;
 mod test_tools;
 mod timetravel_tools;
 mod tools;

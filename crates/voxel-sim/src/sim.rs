@@ -151,6 +151,14 @@ pub enum SimEvent {
     Stuck {
         entity: EntityId,
     },
+    /// A game script marked a milestone with `game.track` (telemetry,
+    /// tests): `entity` is the player it is about, if any.
+    Track {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entity: Option<EntityId>,
+        name: String,
+        value: f64,
+    },
     /// A player typed a chat line (also shown to everyone).
     Chat {
         entity: EntityId,
