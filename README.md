@@ -138,6 +138,7 @@ the game.
 | `cubiq play <project> [--world W]` | Play the game; no editor |
 | `cubiq edit <project> [--mcp-port 7781]` | The editor; with the port, an agent can share its world |
 | `cubiq mcp [--projects-root DIR] [--open P]` | MCP server for AI agents (Claude starts this itself) |
+| `cubiq mcp --project P --http 127.0.0.1:7878` | One MCP server shared by several agents (team board, region claims) |
 | `cubiq mcp-config [--project P]` | Print the MCP settings to paste into Claude |
 | `cubiq tool <name> '<json>'` | Call one MCP tool from a shell, no MCP client needed (`--list` lists them) |
 | `cubiq package <project> --out <dir>` | A folder players can run |

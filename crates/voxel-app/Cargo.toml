@@ -37,7 +37,7 @@ voxel-net.workspace = true
 voxel-script.workspace = true
 voxel-brain.workspace = true
 crossbeam-channel.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 voxel-egui.workspace = true
 tokio-util = "0.7"
 getrandom = "0.4"
