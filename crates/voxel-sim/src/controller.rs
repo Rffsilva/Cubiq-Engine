@@ -25,13 +25,30 @@ pub struct Input {
     /// -9000..9000); for others to see, not used by movement.
     pub yaw: u16,
     pub pitch: i16,
-    /// [`Input::JUMP`], [`Input::RUN`].
+    /// [`Input::JUMP`], [`Input::RUN`], and the action buttons held down
+    /// ([`Input::PRIMARY`], [`Input::SECONDARY`]) for scripts that ask.
     pub buttons: u8,
 }
 
 impl Input {
     pub const JUMP: u8 = 1;
     pub const RUN: u8 = 2;
+    /// The primary action button (left mouse) is held down.
+    pub const PRIMARY: u8 = 4;
+    /// The secondary action button (right mouse) is held down.
+    pub const SECONDARY: u8 = 8;
+
+    /// The same input with the action buttons held down marked.
+    pub fn holding(mut self, primary: bool, secondary: bool) -> Self {
+        self.buttons &= !(Self::PRIMARY | Self::SECONDARY);
+        if primary {
+            self.buttons |= Self::PRIMARY;
+        }
+        if secondary {
+            self.buttons |= Self::SECONDARY;
+        }
+        self
+    }
 
     /// Build an input from a direction in the world's xz plane.
     pub fn new(seq: u32, dir_xz: [f64; 2], yaw_deg: f64, pitch_deg: f64, jump: bool, run: bool) -> Self {

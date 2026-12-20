@@ -189,7 +189,13 @@ sees at most one screen at a time.
   {score}"`), bars fill from it, and elements with `show_if = "key"`
   appear only while it is set and not `0`, `""` or `false`. Values are
   numbers, text or true/false; `nil` removes one. Only changes are sent,
-  so setting the same value every tick costs nothing.
+  so setting the same value every tick costs nothing. Up to 256 values
+  per player.
+- An `icon` element draws an item's picture (a prefab or library prop):
+  its `text` is the item's name, or `"{slot1}"` to show whatever item a
+  script sets with `game.ui_set(p, "slot1", "torch")` (nil: empty).
+- `color` and `background` can be `"{key}"` too: a script sets
+  `game.ui_set(p, "hp_colour", "#D83A3A")` and the bar changes colour.
 - When a player clicks a button, the `"ui_click"` event runs with the
   player, the button's id and the screen's name.
 
@@ -393,6 +399,18 @@ lines), `item_count`, `quest_count`, `quests_done`, `no_items` and
 `no_quests`. Items come from `game.give` (and `kit/pickup` with an
 `item` prop). `kit/quests` also sets the screen value `quest` (the
 player's first active quest and its step) for a line on the HUD.
+
+### Movement and held buttons
+- `game.set_movement{jump = 2.5, walk = 6, run = 9, gravity = 20, step =
+  0.6}`: how every player moves: jump height (metres, 0 to 20), walk
+  and run speed (m/s), gravity (m/s², 1 to 100) and the highest step
+  they walk up (metres, 0 to 2). Only the fields given change; players' own
+  movement prediction is told, so there is no stutter.
+- `game.movement()`: those values now, as a table.
+- `game.held(player, button)`: true while the player holds `"primary"`
+  (left mouse), `"secondary"` (right mouse), `"jump"` or `"run"` down.
+  For mining: count ticks in a `"tick"` handler while it is held, then
+  break the block. The `"action"` event still fires once per press.
 
 ### Entities
 - `game.players()`: list of player entity ids.

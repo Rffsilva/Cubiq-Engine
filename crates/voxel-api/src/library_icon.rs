@@ -84,6 +84,34 @@ impl Session {
     }
 }
 
+impl Session {
+    /// A picture of a project prefab or a starter-library prop or
+    /// character, `size` pixels square on a clear background (for game
+    /// screens' icons). Prefabs come first.
+    pub fn item_icon(&self, name: &str, size: u32) -> ApiResult<Vec<u8>> {
+        if !(MIN_ICON..=MAX_ICON).contains(&size) {
+            return Err(ApiError::invalid(
+                "size",
+                format!("size must be {MIN_ICON} to {MAX_ICON} pixels, not {size}"),
+            ));
+        }
+        let mut c = Canvas::new(size * 2);
+        if let Ok(p) = self.models.prefab(name) {
+            let m = self.models.get(&p.model)?;
+            c.voxels(&m, &self.palette());
+        } else if voxel_library::find(name).is_some_and(|e| matches!(e.kind, Kind::Prop | Kind::Character)) {
+            let pic = self.library_picture(name)?;
+            c.voxels(&pic.model, &pic.palette);
+        } else {
+            return Err(
+                ApiError::invalid("name", format!("no prefab or library prop or character is called '{name}'"))
+                    .with_hint("prefab_list and library_list show the names"),
+            );
+        }
+        Ok(c.half())
+    }
+}
+
 fn rgb(c: u32) -> [u8; 3] {
     [(c >> 16) as u8, (c >> 8) as u8, c as u8]
 }
@@ -433,5 +461,17 @@ mod tests {
         assert!(s.library_icon(name, 8).is_err());
         assert!(s.library_icon(name, 4096).is_err());
         assert!(s.library_icon("no_such_thing", 64).is_err());
+    }
+
+    #[test]
+    fn item_icons_draw_library_props_on_a_clear_background() {
+        let (_d, s) = session();
+        let prop = voxel_library::catalog().iter().find(|e| e.kind == Kind::Prop).unwrap().name;
+        let px = s.item_icon(prop, 64).unwrap();
+        assert_eq!(px.len(), 64 * 64 * 4);
+        assert_eq!(px[3], 0, "the corner is see-through");
+        assert!(px.chunks(4).any(|p| p[3] == 255), "the prop is drawn");
+        let e = s.item_icon("no_such_thing", 64).unwrap_err();
+        assert!(e.message.contains("no prefab or library"), "{}", e.message);
     }
 }

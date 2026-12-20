@@ -749,6 +749,12 @@ impl Sim {
         self.entities.values().filter(|e| e.body.is_some()).count()
     }
 
+    /// The buttons ([`Input::buttons`]) held in the newest input applied
+    /// for the player whose character is `entity`.
+    pub fn buttons_of(&self, entity: EntityId) -> Option<u8> {
+        self.players.values().find(|p| p.entity == entity).map(|p| p.last.buttons)
+    }
+
     pub fn player(&self, pid: PlayerId) -> Option<&Player> {
         self.players.get(&pid)
     }

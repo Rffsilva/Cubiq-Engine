@@ -282,3 +282,30 @@ async fn recipes_and_prompts() {
     assert_eq!(r.is_error, Some(true));
     c.cancel().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_here_sets_for_each_kind_of_game() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    let names: Vec<String> = c.list_all_tools().await.unwrap().iter().map(|t| t.name.to_string()).collect();
+    for (kind, _, _, tools, guide) in voxel_mcp::STARTER_SETS {
+        for t in *tools {
+            assert!(names.iter().any(|n| n == t), "{kind}: no tool {t}");
+        }
+        let r = ok(&c, "tool_help", json!({"game": kind})).await;
+        assert_eq!(r["mode"], "game");
+        assert_eq!(r["tools"].as_array().unwrap().len(), tools.len(), "{kind}: {r}");
+        assert_eq!(
+            r["guide"].as_array().unwrap().len(),
+            guide.len(),
+            "{kind}: every guide section exists: {r}"
+        );
+    }
+    // Other words find the set too.
+    let r = ok(&c, "tool_help", json!({"game": "a mining game"})).await;
+    assert!(r["tools"].to_string().contains("world_settings"), "{r}");
+    let e = call(&c, "tool_help", json!({"game": "chess"})).await;
+    assert_eq!(e.is_error, Some(true));
+    assert!(format!("{e:?}").contains("kinds: platformer"), "{e:?}");
+    c.cancel().await.unwrap();
+}

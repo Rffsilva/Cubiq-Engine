@@ -49,6 +49,7 @@ mod scene_tools;
 mod screen_tools;
 mod script_tools;
 mod sound_tools;
+mod soundcheck_tools;
 mod spline_tools;
 mod team_tools;
 mod telemetry_tools;
@@ -61,6 +62,7 @@ mod world_tools;
 mod worldsave_tools;
 
 pub use gamecheck_tools::{CheckRow, GameCheckAll};
+pub use onboard_tools::STARTER_SETS;
 pub use tools::{ServerOptions, VoxelServer};
 
 use rmcp::ServiceExt;

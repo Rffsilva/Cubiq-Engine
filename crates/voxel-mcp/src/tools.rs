@@ -403,7 +403,8 @@ impl VoxelServer {
                 + Self::npc_router()
                 + Self::telemetry_router()
                 + Self::team_router()
-                + Self::worldsave_router(),
+                + Self::worldsave_router()
+                + Self::soundcheck_router(),
         }
     }
 

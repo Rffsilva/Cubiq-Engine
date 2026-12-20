@@ -82,7 +82,7 @@ fn centroid(mono: &[f32], rate: u32) -> f32 {
 
 /// Magnitudes of `bins` frequency bands of a frame of 2 * bins samples
 /// (a plain DFT with a Hann window; frames are short).
-fn spectrum(frame: &[f32], bins: usize) -> Vec<f32> {
+pub(crate) fn spectrum(frame: &[f32], bins: usize) -> Vec<f32> {
     let n = frame.len();
     let w: Vec<f32> = frame
         .iter()

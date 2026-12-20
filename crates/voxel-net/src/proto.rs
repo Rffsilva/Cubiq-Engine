@@ -237,6 +237,10 @@ pub struct State {
     /// (`game.set_digging`), sent when it changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digging: Option<bool>,
+    /// How characters move (jump height, speeds), sent when a script
+    /// changes it (`game.set_movement`): the client predicts with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<CharacterParams>,
 }
 
 /// The light scripts set: the world's lighting with their changes, and a

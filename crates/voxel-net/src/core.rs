@@ -86,6 +86,8 @@ pub struct ClientSlot {
     light_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
+    /// The movement settings this client has.
+    params_sent: Option<voxel_sim::CharacterParams>,
 }
 
 /// A conversation a player is in: what they see, and which of the node's
@@ -699,6 +701,7 @@ impl ServerCore {
                 acted: [0; voxel_sim::ActionKind::ALL.len()],
                 light_seen: 0,
                 digging_sent: None,
+                params_sent: Some(self.sim.params.clone()),
             },
         );
         self.out.push(msg(
@@ -1092,21 +1095,27 @@ impl ServerCore {
 
     fn run_rules(&mut self, events: &[SimEvent]) {
         if let Some(mut r) = self.rules.take() {
-            let mut acc = CoreAccess {
-                sim: &mut self.sim,
-                session: &mut self.session,
-                clients: &mut self.clients,
-                out: &mut self.out,
-                log: &mut self.log,
-                world: &mut self.world,
-                events: &mut self.pending_events,
-                digging: &mut self.digging,
-                light: &mut self.light,
-                fall_limit: &mut self.fall_limit,
-            };
-            r.on_tick(&mut acc, events);
+            self.access(|acc| r.on_tick(acc, events));
             self.rules = Some(r);
         }
+    }
+
+    /// Change the game the way its rules do (give items, set saved data,
+    /// light): for tools and tests.
+    pub fn access<R>(&mut self, f: impl FnOnce(&mut CoreAccess<'_>) -> R) -> R {
+        let mut acc = CoreAccess {
+            sim: &mut self.sim,
+            session: &mut self.session,
+            clients: &mut self.clients,
+            out: &mut self.out,
+            log: &mut self.log,
+            world: &mut self.world,
+            events: &mut self.pending_events,
+            digging: &mut self.digging,
+            light: &mut self.light,
+            fall_limit: &mut self.fall_limit,
+        };
+        f(&mut acc)
     }
 
     /// One fixed step: world changes, simulation, rules, then each
@@ -1430,6 +1439,7 @@ impl ServerCore {
             quests,
             light: (slot.light_seen != self.light.changes).then(|| self.light.cue.clone()).flatten(),
             digging: (slot.digging_sent != Some(self.digging)).then_some(self.digging),
+            params: (slot.params_sent.as_ref() != Some(&self.sim.params)).then(|| self.sim.params.clone()),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
@@ -1437,6 +1447,9 @@ impl ServerCore {
             s.items_dirty = false;
             s.light_seen = self.light.changes;
             s.digging_sent = Some(self.digging);
+            if s.params_sent.as_ref() != Some(&self.sim.params) {
+                s.params_sent = Some(self.sim.params.clone());
+            }
         }
         self.out.push(msg(id, ServerMsg::State(state)));
         Ok(())
