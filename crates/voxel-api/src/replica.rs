@@ -216,7 +216,7 @@ impl Session {
                 .collect();
             self.sync_edits()?;
             let b = op_bounds(&ops, &self.models)?;
-            self.changed(e.seq, b);
+            self.changed(e.seq, b, false);
         }
         Ok(())
     }

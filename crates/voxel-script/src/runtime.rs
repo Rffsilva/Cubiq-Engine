@@ -27,6 +27,12 @@ mod light;
 
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
+/// A script that runs out of time this many times within
+/// [`OVERRUN_WINDOW`] ticks is stopped (an endless loop); fewer times, only
+/// the call that ran long is cut short.
+pub const OVERRUN_STOP: usize = 3;
+/// Ticks over which running out of time is counted (10 seconds).
+pub const OVERRUN_WINDOW: u64 = 10 * TICK_HZ as u64;
 /// The time budget is checked once in this many interrupts (Luau
 /// interrupts a script at every loop turn and function call).
 const CHECK_EVERY: u32 = 256;
@@ -193,8 +199,10 @@ struct Rt {
     paths: u32,
     /// The project's scripts were run (on the first tick).
     started: bool,
-    /// Scripts that ran out of time; they no longer run.
+    /// Scripts that ran out of time too often; they no longer run.
     stopped: std::collections::HashSet<String>,
+    /// Ticks on which each script recently ran out of time.
+    overruns: HashMap<String, Vec<u64>>,
     /// How deep inside "damage" handlers `game.damage` is being called.
     damage_depth: u32,
     /// `game.spawn` made an entity with a script since the last instance
@@ -489,8 +497,9 @@ impl ScriptRules {
         }
     }
 
-    /// Report an error of `script`. One that ran out of time is stopped, and
-    /// the others get a fresh budget.
+    /// Report an error of `script`. A call that ran out of time was cut
+    /// short; a script that does so [`OVERRUN_STOP`] times within
+    /// [`OVERRUN_WINDOW`] ticks is stopped. The others get a fresh budget.
     fn failed(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, e: &mlua::Error) {
         self.failed_in(ac, script, e, &[], None);
     }
@@ -499,21 +508,45 @@ impl ScriptRules {
     fn failed_in(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, e: &mlua::Error, frames: &[String], what: Option<&str>) {
         let msg = describe(e);
         if msg.contains(TIMEOUT) {
-            self.rt.borrow_mut().stopped.insert(script.to_string());
+            let tick = ac.borrow().sim.tick;
+            let stop = {
+                let mut rt = self.rt.borrow_mut();
+                let list = rt.overruns.entry(script.to_string()).or_default();
+                list.retain(|t| tick.saturating_sub(*t) < OVERRUN_WINDOW);
+                list.push(tick);
+                let stop = list.len() >= OVERRUN_STOP;
+                if stop {
+                    rt.stopped.insert(script.to_string());
+                }
+                stop
+            };
             self.deadline
                 .store(self.epoch.elapsed().as_nanos() as u64 + self.budget, Ordering::Relaxed);
-            let mut m = format!(
-                "{} ran longer than {} ms in one tick (an endless loop?); it is stopped until the scripts reload",
-                chunk_name(script),
-                self.budget / 1_000_000
-            );
+            let ms = self.budget / 1_000_000;
+            let secs = OVERRUN_WINDOW / TICK_HZ as u64;
+            let mut m = if stop {
+                format!(
+                    "{} ran longer than {ms} ms in one tick {OVERRUN_STOP} times within {secs} seconds (an endless loop?); it is stopped until the scripts reload",
+                    chunk_name(script),
+                )
+            } else {
+                format!(
+                    "warning: {} ran longer than {ms} ms in one tick, so this call was cut short (what it changed before that stays) and the game goes on; spread long work over several ticks (check game.time_left()). A script that does this {OVERRUN_STOP} times within {secs} seconds is stopped",
+                    chunk_name(script),
+                )
+            };
             if let Some(w) = what {
                 m += &format!("\n  while handling {w}");
             }
             if let Some(f) = frames.first() {
                 m += &format!("\n  it was at {f}");
             }
-            self.report(ac, m);
+            if stop {
+                self.report(ac, m);
+            } else {
+                log::warn!("script: {m}");
+                ac.borrow_mut().log.push(LogLine::Info(m));
+            }
             return;
         }
         let head = if msg.contains("scripts/") {
@@ -1742,21 +1775,37 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             }
         })?,
     )?;
-    let edit = move |what: &str, op: EditOp| -> mlua::Result<()> {
+    let edits = move |what: &str, ops: &[EditOp]| -> mlua::Result<()> {
         {
             let mut rt = rt.borrow_mut();
             if rt.edits >= MAX_EDITS_PER_TICK {
-                return Err(rt_err(format!("game.{what}: at most {MAX_EDITS_PER_TICK} voxel edits per tick")));
+                return Err(rt_err(format!(
+                    "game.{what}: at most {MAX_EDITS_PER_TICK} voxel edit calls per tick; put many changes in one game.edits{{...}} call"
+                )));
             }
             rt.edits += 1;
         }
         let label = format!("script {}", rt.borrow().current);
         ac.borrow_mut()
             .session
-            .edit(AUTHOR, &[op], Some(&label))
+            .edit(AUTHOR, ops, Some(&label))
             .map(|_| ())
-            .map_err(|e| rt_err(format!("game.{what}: {}", e.message)))
+            .map_err(|mut e| {
+                if let Some(h) = &e.hint {
+                    e.message = format!("{} ({h})", e.message);
+                }
+                let at = e
+                    .field
+                    .as_deref()
+                    .and_then(|f| f.strip_prefix("ops["))
+                    .and_then(|f| f.split(']').next());
+                match (what, at.and_then(|i| i.parse::<usize>().ok())) {
+                    ("edits", Some(i)) => rt_err(format!("game.edits: change {} of {}: {}", i + 1, ops.len(), e.message)),
+                    _ => rt_err(format!("game.{what}: {}", e.message)),
+                }
+            })
     };
+    let edit = move |what: &str, op: EditOp| -> mlua::Result<()> { edits(what, &[op]) };
     let radius = |what: &str, r: f64| -> mlua::Result<f64> {
         if !(r.is_finite() && (0.05..=8.0).contains(&r)) {
             return Err(rt_err(format!("game.{what}: radius must be 0.05 to 8 m")));
@@ -1812,6 +1861,84 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     },
                 ),
             }
+        })?,
+    )?;
+    set(
+        "edits",
+        scope.create_function(move |_, list: Table| {
+            let n = list.raw_len();
+            if n == 0 {
+                return Ok(0);
+            }
+            if n > voxel_api::limits::MAX_OPS_PER_BATCH {
+                return Err(rt_err(format!(
+                    "game.edits: {n} changes in one call; at most {} (call it again next tick for the rest)",
+                    voxel_api::limits::MAX_OPS_PER_BATCH
+                )));
+            }
+            let mut ops = Vec::with_capacity(n);
+            for i in 1..=n {
+                let item: Value = list.raw_get(i)?;
+                let bad = |m: &str| rt_err(format!("game.edits: change {i} of {n}: {m}"));
+                let Value::Table(t) = item else {
+                    return Err(bad(
+                        "each change is a table: {min = {x, y, z}, max = {x, y, z}, material = \"stone\"} for a box, or {pos = {x, y, z}, radius = 0.5, material = \"stone\"} for a ball; leave material out to empty it",
+                    ));
+                };
+                let m: Value = t.raw_get("material")?;
+                let shape = if t.contains_key("min")? || t.contains_key("max")? {
+                    let lo = vec3(&t.raw_get("min")?, "min").map_err(|e| bad(&e.to_string()))?;
+                    let hi = vec3(&t.raw_get("max")?, "max").map_err(|e| bad(&e.to_string()))?;
+                    if (hi - lo).abs().max_element() > 64.0 {
+                        return Err(bad("boxes are at most 64 m on a side"));
+                    }
+                    ShapeSpec::Box {
+                        min: lo.to_array(),
+                        max: hi.to_array(),
+                    }
+                } else if t.contains_key("pos")? {
+                    let center = vec3(&t.raw_get("pos")?, "pos").map_err(|e| bad(&e.to_string()))?.to_array();
+                    let r: f64 = t.raw_get::<Option<f64>>("radius")?.ok_or_else(|| bad("a ball needs a radius (0.05 to 8 m)"))?;
+                    if !(r.is_finite() && (0.05..=8.0).contains(&r)) {
+                        return Err(bad("radius must be 0.05 to 8 m"));
+                    }
+                    ShapeSpec::Sphere { center, radius: r }
+                } else {
+                    return Err(bad("give min and max (a box) or pos and radius (a ball)"));
+                };
+                ops.push(match m {
+                    Value::Nil => EditOp::Carve { shape },
+                    m => EditOp::Fill {
+                        shape,
+                        material: material(&m).map_err(|e| bad(&e.to_string()))?,
+                    },
+                });
+            }
+            edits("edits", &ops)?;
+            Ok(n)
+        })?,
+    )?;
+    set(
+        "set_fall_limit",
+        scope.create_function(move |_, m3: f64| {
+            let max = voxel_api::session::destruction::MAX_PIECE_LIMIT as f64 / voxel_api::session::destruction::VOXELS_PER_M3;
+            if !(m3.is_finite() && (0.0..=max).contains(&m3)) {
+                return Err(rt_err(format!(
+                    "game.set_fall_limit: cubic metres must be 0 to {max:.0} (0: nothing falls; the default is 128)"
+                )));
+            }
+            *ac.borrow_mut().fall_limit = (m3 * voxel_api::session::destruction::VOXELS_PER_M3).round() as usize;
+            Ok(())
+        })?,
+    )?;
+    set(
+        "time_left",
+        scope.create_function(move |_, ()| {
+            let left = this
+                .deadline
+                .load(Ordering::Relaxed)
+                .saturating_sub(this.epoch.elapsed().as_nanos() as u64);
+            Ok(left as f64 / 1e6)
         })?,
     )?;
     // Navigation. Path searches are capped per tick and by size, and the

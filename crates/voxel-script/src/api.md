@@ -61,8 +61,14 @@ end)
 - Each script has its own globals. Share code with `require("name")`,
   which returns what `scripts/name.luau` returned.
 - Limits: 50 ms of script time per game tick in total and 64 MB of
-  memory. An endless loop stops with an error instead of freezing the
-  game. Errors name the script and line and do not stop other scripts.
+  memory. A call that runs longer is cut short (what it changed before
+  stays), a warning names the script and the line it was at, and the
+  game goes on: the script still runs next tick. A script that runs out
+  of time 3 times within 10 seconds (an endless loop) is stopped until
+  the scripts reload. `game.time_left()` says how many milliseconds of
+  this tick's script time are left: check it in long loops and finish
+  the work next tick (`game.after(0, fn)`). Errors name the script and
+  line and do not stop other scripts.
   Time spent inside world lookups (`game.voxel`, `game.ground`,
   `game.raycast`) and path searches does not count: the first look at
   a part of the world that has not loaded yet can take far longer
@@ -552,11 +558,29 @@ end)
 - `game.dig(pos, radius)`: remove a ball of voxels.
 - `game.fill(pos, radius, material)`: fill a ball with a material.
 - `game.box(min, max, material)`: fill a box; `material = nil` empties it.
+- `game.edits(list)`: up to 1000 changes in one call, applied together
+  (one undo step, one message to players): each is a box
+  `{min = {x, y, z}, max = {x, y, z}, material = "rock"}` or a ball
+  `{pos = {x, y, z}, radius = 0.5, material = "rock"}`; leave `material`
+  out to empty it. All are checked first: if one is wrong, the error
+  names it (`change 5 of 40`) and nothing changes. Returns how many were
+  made. Use it whenever a game changes more than a few blocks at once
+  (a building placed, an explosion, a world loading its saved state):
+  1000 blocks take a few milliseconds.
 
-Voxel changes made by scripts are sent to every player like any edit.
-When a dig (by a player or a script) leaves a piece of the world with
-nothing holding it up, the piece breaks off and falls as a `"debris"`
-entity, and the `"break"` event fires.
+Scripts may make 64 voxel edit calls per tick (`game.edits` counts as
+one). Voxel changes made by scripts are sent to every player like any
+edit. When a dig (by a player or a script) leaves a piece of the world
+with nothing holding it up, the piece breaks off and falls as a
+`"debris"` entity, and the `"break"` event fires. Pieces bigger than
+128 cubic metres stay where they are, and the game log says so ("may be
+hanging in the air"); `game.set_fall_limit(cubic_metres)` changes the
+limit (0 to 1024; 0: nothing falls).
+
+When the world's `save_world` setting is on (the `world_settings` tool),
+the game keeps every change to the world, by players and scripts, when
+it closes and puts them back when it opens again: the game does not
+have to keep them itself.
 
 ### Time of day and lighting
 - `game.set_time_of_day(hour, day_minutes)`: set the hour, 0 to 24 (6

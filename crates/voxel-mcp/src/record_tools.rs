@@ -993,6 +993,7 @@ impl VoxelServer {
                 seq,
                 min,
                 max,
+                adds_only: false,
             });
         }
     }

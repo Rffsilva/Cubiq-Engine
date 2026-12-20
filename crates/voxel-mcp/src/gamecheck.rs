@@ -1488,8 +1488,24 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
     if let Some(n) = &run.goals_note {
         notes.push(n.clone());
     }
-    // Goals.
-    if goals.is_empty() && run.win.is_none() {
+    // Goals. Quests and fights are goals too.
+    if goals.is_empty()
+        && let Some(q) = &run.quests
+    {
+        checks.push(line(
+            "goals",
+            true,
+            "info",
+            format!("no place to walk to; the quests are the goal ({})", q.detail),
+        ));
+    } else if goals.is_empty() && run.fight.is_some() && run.win.is_none() {
+        checks.push(line(
+            "goals",
+            true,
+            "info",
+            "no place to walk to; beating the enemies is the goal".into(),
+        ));
+    } else if goals.is_empty() && run.win.is_none() {
         checks.push(line(
             "goals",
             false,

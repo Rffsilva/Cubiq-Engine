@@ -176,9 +176,15 @@ fn errors_name_the_script_and_line_and_loops_stop() {
         core.tick();
     }
     assert!(t0.elapsed().as_secs_f64() < 2.0, "the endless loop was stopped");
-    let (_, err) = logs(&mut core);
+    let (info, err) = logs(&mut core);
     assert!(err.iter().any(|e| e.starts_with("scripts/bad.luau:3:")), "{err:?}");
-    assert_eq!(err.iter().filter(|e| e.contains("loop.luau ran longer than")).count(), 1, "{err:?}");
+    assert_eq!(
+        info.iter()
+            .filter(|e| e.contains("loop.luau ran longer than") && e.contains("cut short"))
+            .count(),
+        1,
+        "one slow call is cut short with a warning, not an error: {info:?}"
+    );
     assert!(
         err.iter()
             .any(|e| e.contains("scripts/spawn.luau:1") && e.contains("kind is required")),
