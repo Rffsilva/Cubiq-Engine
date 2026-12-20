@@ -169,6 +169,12 @@ pub enum SimEvent {
         entity: EntityId,
         screen: String,
         element: String,
+        /// "left" or "right" mouse button.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        button: String,
+        /// Shift was down.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shift: bool,
     },
     /// A player picked an answer in a conversation.
     DialogueChoice {
@@ -382,6 +388,8 @@ impl Sim {
             pitch: 0.0,
             model: None,
             size: Some([self.params.half_width * 2.0, self.params.height, self.params.half_width * 2.0]),
+            scale: None,
+            hover: false,
             character: Some(CharacterState::at(at)),
             player: Some(pid),
             script: None,
@@ -392,6 +400,7 @@ impl Sim {
             body: None,
             walk: None,
             projectile: None,
+            moves: None,
         });
         self.players.insert(
             pid,
@@ -439,6 +448,12 @@ impl Sim {
         while p.queue.len() > MAX_QUEUED_INPUTS {
             p.queue.pop_front();
         }
+    }
+
+    /// The newest input of the player who owns `entity` (which buttons
+    /// they hold down, where they look).
+    pub fn input_of(&self, entity: EntityId) -> Option<Input> {
+        self.players.values().find(|p| p.entity == entity).map(|p| p.last)
     }
 
     /// The input a player's character uses this tick: the next queued one,
@@ -521,7 +536,8 @@ impl Sim {
             let Some(c) = e.character else {
                 continue;
             };
-            let c = controller::step(&mut bw, &self.params, &c, &input);
+            let own = e.moves.map(|m| m.apply(&self.params));
+            let c = controller::step(&mut bw, own.as_ref().unwrap_or(&self.params), &c, &input);
             e.character = Some(c);
             e.pos = c.pos;
             e.yaw = input.yaw_deg();
@@ -692,8 +708,15 @@ impl Sim {
                                     events.push(SimEvent::Arrived { entity: id });
                                 }
                             } else if (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS)
+                                && tick >= walk.search_after
                                 && (walk.arrived || (tp - walk.goal).length() > 1.0 || walk.stuck_checks() >= 2)
-                                && let Ok(path) = nav::find_path(w, &self.nav, c.pos(), tp)
+                                && let Ok(path) = {
+                                    let mut nav = self.nav;
+                                    if walk.no_way {
+                                        nav.max_nodes = nav.max_nodes.min(nav::RETRY_NODES);
+                                    }
+                                    nav::find_path(w, &nav, c.pos(), tp)
+                                }
                             {
                                 let mut nw = Walk::new(path, tp, walk.run, tick, c.pos());
                                 nw.follow = walk.follow;
@@ -725,11 +748,37 @@ impl Sim {
             if !moving {
                 continue;
             }
-            let c = controller::step(w, &self.params, &c, &input);
+            let own = e.moves.map(|m| m.apply(&self.params));
+            let c = controller::step(w, own.as_ref().unwrap_or(&self.params), &c, &input);
             e.character = Some(c);
             e.pos = c.pos;
             e.yaw = input.yaw_deg();
         }
+    }
+
+    /// How `id` moves: everyone's settings with its own changes.
+    pub fn params_of(&self, id: EntityId) -> CharacterParams {
+        match self.entities.get(&id).and_then(|e| e.moves) {
+            Some(m) => m.apply(&self.params),
+            None => self.params.clone(),
+        }
+    }
+
+    /// Throw a player or anything that could walk with a velocity, m/s: it
+    /// flies, slowed only by steering in the air, until it lands. False if
+    /// `id` is gone, a projectile, a trigger or a physics body.
+    pub fn launch(&mut self, id: EntityId, vel: DVec3) -> bool {
+        let Some(e) = self.entities.get_mut(&id) else {
+            return false;
+        };
+        if e.body.is_some() || e.projectile.is_some() || matches!(e.kind.as_str(), kinds::TRIGGER | kinds::SPAWN) {
+            return false;
+        }
+        // One that never walked is no character yet.
+        let c = e.character.get_or_insert_with(|| CharacterState::at(DVec3::from_array(e.pos)));
+        c.vel = vel.to_array();
+        c.on_ground = false;
+        true
     }
 
     /// Wake bodies near a changed box (their support may be gone).
@@ -960,6 +1009,38 @@ mod tests {
         let mut sim = Sim::new(&[], DVec3::ZERO);
         let (_, e, _) = sim.join("ana", &mut w);
         assert!((sim.entities[&e].pos[1] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_follower_with_no_way_searches_rarely() {
+        let mut w = flat();
+        // The player stands on a pillar no one can climb.
+        for y in 0..80 {
+            for z in -8..8 {
+                for x in 64..80 {
+                    w.solid.insert(glam::IVec3::new(x, y, z));
+                }
+            }
+        }
+        let mut sim = Sim::new(&[], DVec3::new(4.5, 5.0, 0.0));
+        let (_, me, _) = sim.join("ana", &mut w);
+        let foe = sim.spawn(Entity::new("foe", [0.0, 0.0, 0.0]));
+        let first = sim.follow(&mut w, foe, me, 1.0, false).unwrap();
+        assert!(!first.complete);
+        let mut searches = 0;
+        let mut last = sim.entities[&foe].walk.as_ref().unwrap().search_after;
+        for _ in 0..600 {
+            sim.step(&mut w);
+            let now = sim.entities[&foe].walk.as_ref().unwrap().search_after;
+            searches += usize::from(now != last);
+            last = now;
+        }
+        // Once a second or less, not twice a second.
+        assert!((1..=20).contains(&searches), "{searches} searches in 20 s");
+        // It stays by the pillar and gets there once the player is down.
+        sim.entities.get_mut(&me).unwrap().character = Some(crate::CharacterState::at(DVec3::new(0.0, 0.0, 6.0)));
+        let came = (0..600).any(|_| sim.step(&mut w).contains(&SimEvent::Arrived { entity: foe }));
+        assert!(came);
     }
 
     #[test]

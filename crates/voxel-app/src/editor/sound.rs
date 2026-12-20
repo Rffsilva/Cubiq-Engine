@@ -16,11 +16,15 @@ use super::play::Play;
 const STRIDE_WALK: f64 = 0.8;
 const STRIDE_RUN: f64 = 1.3;
 
+/// Whose turn it is, and the recordings.
+type Takes = (usize, Vec<Arc<[f32]>>);
+
 pub struct GameSound {
     out: Option<voxel_audio::Output>,
     tried: bool,
     bank: HashMap<(String, Surface, u32), Arc<[f32]>>,
-    project: HashMap<String, Option<Arc<[f32]>>>,
+    /// The project's takes of a sound on a surface, and whose turn it is.
+    project: HashMap<(String, Surface), Takes>,
     variant: u32,
     probe_at: f64,
     occlusion_at: f64,
@@ -74,21 +78,28 @@ impl GameSound {
         }
     }
 
-    fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<Arc<[f32]>> {
-        if voxel_audio::synth::is_builtin(name) {
-            self.variant = self.variant.wrapping_add(1);
-            let key = (name.to_string(), surface, self.variant % 4);
-            if let Some(s) = self.bank.get(&key) {
-                return Some(s.clone());
-            }
-            let s: Arc<[f32]> = voxel_audio::synth(name, surface, key.2)?.into();
-            self.bank.insert(key, s.clone());
-            return Some(s);
+    /// What to play and how fast: the project's own recording, or else the
+    /// built-in synthesized sound.
+    fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<(Arc<[f32]>, f32)> {
+        let (turn, takes) = self
+            .project
+            .entry((name.to_string(), surface))
+            .or_insert_with(|| (0, game.client.core.session.sound_takes(name, surface.name())));
+        self.variant = self.variant.wrapping_add(1);
+        if !takes.is_empty() {
+            let s = takes[*turn % takes.len()].clone();
+            *turn += 1;
+            // The same recording never sounds quite the same twice.
+            let pitch = [1.0, 0.96, 1.04, 0.98, 1.02][self.variant as usize % 5];
+            return Some((s, pitch));
         }
-        self.project
-            .entry(name.to_string())
-            .or_insert_with(|| game.client.core.session.sound_samples(name).ok())
-            .clone()
+        let key = (name.to_string(), surface, self.variant % 4);
+        if let Some(s) = self.bank.get(&key) {
+            return Some((s.clone(), 1.0));
+        }
+        let s: Arc<[f32]> = voxel_audio::synth(name, surface, key.2)?.into();
+        self.bank.insert(key, s.clone());
+        Some((s, 1.0))
     }
 
     /// One frame: start the sounds that happened, move the ears.
@@ -106,12 +117,13 @@ impl GameSound {
         };
         for c in cues {
             let surface = c.material.as_deref().map(Surface::of_material).unwrap_or_default();
-            if let Some(s) = self.samples(game, &c.name, surface) {
+            if let Some((samples, pitch)) = self.samples(game, &c.name, surface) {
                 plays.push(Sound {
-                    samples: s,
+                    samples,
                     pos: c.pos.map(DVec3::from_array),
                     volume: c.volume,
-                    pitch: 1.0,
+                    // Interface sounds and tunes stay in tune.
+                    pitch: if c.pos.is_some() { pitch } else { 1.0 },
                 });
             }
         }
@@ -120,9 +132,12 @@ impl GameSound {
                 continue;
             }
             if let Some(surface) = surface_under(sampler, game, feet)
-                && let Some(s) = self.samples(game, "step", surface)
+                && let Some((s, pitch)) = self.samples(game, "step", surface)
             {
-                plays.push(voxel_audio::at(s, feet, 0.6));
+                plays.push(Sound {
+                    pitch,
+                    ..voxel_audio::at(s, feet, 0.6)
+                });
             }
         }
         // Your own character.
@@ -150,8 +165,11 @@ impl GameSound {
         self.last_vy = v.y;
         for (name, vol) in own {
             let surface = surface_under(sampler, game, feet).unwrap_or_default();
-            if let Some(s) = self.samples(game, name, surface) {
-                plays.push(voxel_audio::at(s, feet + DVec3::Y * 0.05, vol));
+            if let Some((s, pitch)) = self.samples(game, name, surface) {
+                plays.push(Sound {
+                    pitch,
+                    ..voxel_audio::at(s, feet + DVec3::Y * 0.05, vol)
+                });
             }
         }
         let env = (now >= self.probe_at).then(|| {

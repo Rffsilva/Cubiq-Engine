@@ -156,6 +156,40 @@ impl Default for CharacterParams {
     }
 }
 
+/// Changes to how characters move: only the fields given differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moves {
+    /// Jump height, metres (kept when only gravity changes).
+    pub jump: Option<f64>,
+    /// Speeds, m/s.
+    pub walk: Option<f64>,
+    pub run: Option<f64>,
+    /// m/s².
+    pub gravity: Option<f64>,
+    /// Highest step walked up, metres.
+    pub step: Option<f64>,
+}
+
+impl Moves {
+    /// `p` with these changes.
+    pub fn apply(&self, p: &CharacterParams) -> CharacterParams {
+        let mut p = p.clone();
+        let height = self.jump.unwrap_or(p.jump_speed * p.jump_speed / (2.0 * p.gravity));
+        p.gravity = self.gravity.unwrap_or(p.gravity);
+        if self.jump.is_some() || self.gravity.is_some() {
+            p.jump_speed = (2.0 * p.gravity * height).sqrt();
+        }
+        // Swimming slows down and speeds up with walking.
+        if let Some(w) = self.walk {
+            p.swim_speed *= if p.walk_speed > 0.0 { (w / p.walk_speed).min(2.0) } else { 1.0 };
+            p.walk_speed = w;
+        }
+        p.run_speed = self.run.unwrap_or(p.run_speed);
+        p.step_up = self.step.unwrap_or(p.step_up);
+        p
+    }
+}
+
 /// A character's movement state: all a client needs to predict from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CharacterState {

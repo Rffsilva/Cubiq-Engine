@@ -3,11 +3,12 @@
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use voxel_gen::Generator;
+use voxel_gen::blocks::BlocksSpec;
 use voxel_gen::flat::Flat;
 use voxel_gen::layered::LayeredSpec;
 
 use crate::error::{ApiError, ApiResult};
-use crate::materials::{MaterialRef, resolve};
+use crate::materials::{MaterialRef, Materials};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -103,6 +104,11 @@ pub fn list() -> Vec<GeneratorInfo> {
             schema_for!(LayeredSpec<MaterialRef>),
         ),
         info(
+            "blocks",
+            "A world of whole 1 m blocks, for mining and building games: `land` gives heights, biomes and caves as in `layered`, then every block is one material, with block trees, a sea, veins of ore (`ores`) and a floor. Blocks sit on whole metres, so scripts dig and place with game.box({x,y,z}, {x+1,y+1,z+1}). Small and quick to draw. Omit params for a ready-made example.",
+            schema_for!(BlocksSpec<MaterialRef>),
+        ),
+        info(
             "lattice",
             "Floating cubes with no ground: a renderer stress test, rarely useful for games.",
             schema_for!(NoParams),
@@ -118,7 +124,8 @@ fn parse<T: for<'de> Deserialize<'de>>(params: &serde_json::Value) -> ApiResult<
 
 /// Check the settings and build the engine generator. Returns the settings
 /// with defaults filled in, which is what gets saved in world.toml.
-pub fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serde_json::Value)> {
+/// Materials may be the project's own.
+pub fn build(id: &str, params: &serde_json::Value, materials: &Materials) -> ApiResult<(Generator, serde_json::Value)> {
     let g = match id {
         "flat" => {
             let p: FlatParams = parse(params)?;
@@ -133,8 +140,8 @@ pub fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serd
             }
             let f = Flat {
                 height: p.height,
-                top: resolve("params.top", &p.top)?,
-                under: resolve("params.under", &p.under)?,
+                top: materials.resolve("params.top", &p.top)?,
+                under: materials.resolve("params.under", &p.under)?,
                 top_depth: p.top_depth,
             };
             return Ok((Generator::Flat(f), serde_json::to_value(p).unwrap()));
@@ -159,10 +166,24 @@ pub fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serd
                 parse(params)?
             };
             let saved = serde_json::to_value(&named).map_err(|e| ApiError::internal(e.to_string()))?;
-            let spec = named.map_materials(|field, m| resolve(&format!("params.{field}"), &m))?;
+            let spec = named.map_materials(|field, m| materials.resolve(&format!("params.{field}"), &m))?;
             spec.check()
                 .map_err(|(field, msg)| ApiError::invalid(format!("params.{field}"), msg))?;
             return Ok((Generator::Layered(Box::new(spec)), saved));
+        }
+        "blocks" => {
+            let named: BlocksSpec<MaterialRef> = if params.is_null() || params.as_object().is_some_and(|o| o.is_empty()) {
+                voxel_gen::blocks::example().map_materials(|_, m| {
+                    Ok::<_, ApiError>(MaterialRef::Name(crate::materials::name_of(m).unwrap_or("rock").to_string()))
+                })?
+            } else {
+                parse(params)?
+            };
+            let saved = serde_json::to_value(&named).map_err(|e| ApiError::internal(e.to_string()))?;
+            let spec = named.map_materials(|field, m| materials.resolve(&format!("params.{field}"), &m))?;
+            spec.check()
+                .map_err(|(field, msg)| ApiError::invalid(format!("params.{field}"), msg))?;
+            return Ok((Generator::Blocks(Box::new(spec)), saved));
         }
         "forest" | "city" | "lattice" => {
             parse::<NoParams>(params)?;
@@ -183,6 +204,10 @@ pub fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn build(id: &str, params: &serde_json::Value) -> ApiResult<(Generator, serde_json::Value)> {
+        super::build(id, params, &Materials::default())
+    }
 
     #[test]
     fn flat_defaults_and_errors() {

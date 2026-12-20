@@ -30,6 +30,14 @@ pub enum Start {
     Join { addr: String, key: String },
 }
 
+/// A click on a button or slot of the game screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiClick {
+    pub id: String,
+    pub right: bool,
+    pub shift: bool,
+}
+
 /// What the UI shows and collects while playing.
 #[derive(Clone, Debug, Default)]
 pub struct PlayUi {
@@ -59,7 +67,12 @@ pub struct PlayUi {
         std::collections::BTreeMap<String, serde_json::Value>,
     )>,
     /// A button of the game screen was clicked (its id).
-    pub ui_click: Option<String>,
+    pub ui_click: Option<UiClick>,
+    /// Pictures of the items screens show.
+    pub icons: super::screens::Icons,
+    /// The arm, held thing and block outline scripts gave the player.
+    pub first_person: voxel_net::proto::FirstPerson,
+    pub hand: std::rc::Rc<std::cell::RefCell<super::hands::HandState>>,
     /// The conversation the player is in.
     pub dialogue: Option<voxel_net::proto::DialogueView>,
     /// An answer of the conversation was picked (from 0).
@@ -69,24 +82,7 @@ pub struct PlayUi {
     pub messages: Vec<String>,
     pub stats: String,
     pub ready: bool,
-    /// Pictures the screens' icons show (by name; None: no such item),
-    /// RGBA [`ICON_PX`] square, and the textures made from them.
-    pub icons: std::collections::BTreeMap<String, Option<std::sync::Arc<Vec<u8>>>>,
-    pub icon_textures: IconTextures,
 }
-
-/// Textures made from the icon pictures, by name.
-#[derive(Default, Clone)]
-pub struct IconTextures(pub std::collections::BTreeMap<String, voxel_egui::egui::TextureHandle>);
-
-impl std::fmt::Debug for IconTextures {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.0.keys()).finish()
-    }
-}
-
-/// Edge of the pictures game screens' icons are drawn from, pixels.
-pub const ICON_PX: u32 = 64;
 
 pub struct Play {
     pub server: Option<GameServer>,
@@ -193,8 +189,8 @@ impl Play {
         for (which, aim) in ui.press.drain(..) {
             c.core.press(which, Some(DVec3::from_array(aim)));
         }
-        if let Some(id) = ui.ui_click.take() {
-            c.core.ui_click(&id);
+        if let Some(k) = ui.ui_click.take() {
+            c.core.ui_click(&k.id, k.right, k.shift);
         }
         if let Some(i) = ui.dialogue_choose.take() {
             c.core.dialogue_choose(i);
@@ -259,6 +255,10 @@ impl Play {
         }
         ui.stats = stats;
         ui.hud = c.core.hud.clone();
+        ui.first_person = c.core.first_person.clone();
+        let v = c.core.predicted.vel;
+        let speed = if c.core.predicted.on_ground { v[0].hypot(v[2]) } else { 0.0 };
+        ui.hand.borrow_mut().update(&ui.first_person, ui.controls.primary, speed, now);
         ui.dialogue = c.core.dialogue.clone();
         ui.items = c.core.items.clone();
         ui.messages = c
@@ -331,16 +331,25 @@ impl Play {
                 // Tumbling things (debris) carry a full rotation and their
                 // box centre; the rest stand upright on `pos`.
                 // Projectiles carry their centre too, and point the way they fly.
+                let scale = e.scale.unwrap_or(1.0);
                 let (position, rotation) = match e.rot {
                     Some(q) => (feet, glam::DQuat::from_array(q).normalize()),
                     None if e.flight.is_some() => (feet, rot * glam::DQuat::from_rotation_z(e.pitch.to_radians())),
-                    None => (feet + DVec3::Y * (h * 0.5), rot),
+                    // Things to pick up bob and turn, each at its own moment.
+                    None if e.hover => {
+                        let t = t + e.id as f64 * 0.37;
+                        (
+                            feet + DVec3::Y * (h * scale * 0.5 + 0.08 + 0.06 * (t * 2.6).sin()),
+                            glam::DQuat::from_rotation_y(t * 1.4),
+                        )
+                    }
+                    None => (feet + DVec3::Y * (h * scale * 0.5), rot),
                 };
                 out.push(ObjectInstance {
                     model: id,
                     position,
                     rotation,
-                    voxel_size: vs,
+                    voxel_size: vs * scale,
                 });
             }
         }

@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use glam::DVec3;
 use mlua::{Function, Lua, Table, Value};
 use voxel_net::core::CoreAccess;
+use voxel_net::proto::{BlockCursor, Hand};
 use voxel_sim::projectile::{MAX_EXPLODE, MAX_LIFE, MAX_PROJECTILES, MAX_SPEED, Shot};
 use voxel_sim::{ActionKind, EntityId, VoxelWorld};
 
@@ -356,6 +357,78 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         "set_digging",
         scope.create_function(move |_, on: bool| {
             *ac.borrow_mut().digging = on;
+            Ok(())
+        })?,
+    )?;
+    set(
+        "set_inventory",
+        scope.create_function(move |_, (player, on): (Option<u32>, bool)| {
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.own_inventory = !on);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "aim",
+        scope.create_function(move |lua, player: u32| {
+            let a = ac.borrow();
+            let id = EntityId(player);
+            let (Some(e), Some(i)) = (a.sim.entities.get(&id), a.sim.input_of(id)) else {
+                return Ok((Value::Nil, Value::Nil));
+            };
+            let (yaw, pitch) = ((i.yaw as f64 / 100.0).to_radians(), (i.pitch as f64 / 100.0).to_radians());
+            let dir = [yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos()];
+            let eye = e.pos() + DVec3::Y * a.sim.params.eye_height;
+            Ok((Value::Table(pos_table(lua, dir)?), Value::Table(pos_table(lua, eye.to_array())?)))
+        })?,
+    )?;
+    set(
+        "hold",
+        scope.create_function(move |_, (player, model, arm): (Option<u32>, Option<String>, Option<String>)| {
+            let mut a = ac.borrow_mut();
+            for m in [&model, &arm].into_iter().flatten().filter(|m| !m.is_empty()) {
+                a.session
+                    .prefab_object(m)
+                    .map_err(|e| rt_err(format!("game.hold: {}", e.message)))?;
+            }
+            let hand = model.map(|m| Hand {
+                model: (!m.is_empty()).then_some(m),
+                arm: arm.filter(|a| !a.is_empty()),
+            });
+            a.first_person(player.map(EntityId), |f| f.hand = hand.clone());
+            Ok(())
+        })?,
+    )?;
+    set(
+        "swing",
+        scope.create_function(move |_, player: Option<u32>| {
+            ac.borrow_mut()
+                .first_person(player.map(EntityId), |f| f.swings = f.swings.wrapping_add(1));
+            Ok(())
+        })?,
+    )?;
+    set(
+        "block_cursor",
+        scope.create_function(move |_, (player, size, reach): (Option<u32>, Option<f64>, Option<f64>)| {
+            let cursor = match size {
+                None => None,
+                Some(size) => {
+                    let reach = reach.unwrap_or(5.0);
+                    if !(0.0625..=16.0).contains(&size) || !(0.5..=100.0).contains(&reach) {
+                        return Err(rt_err("game.block_cursor: size 0.0625 to 16 m, reach 0.5 to 100 m"));
+                    }
+                    Some(BlockCursor { size, reach })
+                }
+            };
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.cursor = cursor);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "block_progress",
+        scope.create_function(move |_, (player, done): (Option<u32>, Option<f64>)| {
+            // Ten steps: what the cracks show, and no more messages than that.
+            let done = (done.unwrap_or(0.0).clamp(0.0, 1.0) * 10.0).round() as f32 / 10.0;
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.progress = done);
             Ok(())
         })?,
     )?;

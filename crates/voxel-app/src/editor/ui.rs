@@ -3,7 +3,7 @@
 
 use glam::{DVec3, Vec3};
 use voxel_api::materials::MaterialInfo;
-use voxel_api::query::{Sampler, raycast};
+use voxel_api::query::{Sampler, raycast_past};
 use voxel_core::coords::voxel_size;
 use voxel_egui::egui::{self, Color32, Key, Stroke};
 
@@ -259,8 +259,11 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
     let painter = ui.painter_at(rect);
     let c = rect.center();
     let white = Color32::from_rgba_unmultiplied(255, 255, 255, 220);
-    painter.line_segment([c - egui::vec2(8.0, 0.0), c + egui::vec2(8.0, 0.0)], Stroke::new(1.5, white));
-    painter.line_segment([c - egui::vec2(0.0, 8.0), c + egui::vec2(0.0, 8.0)], Stroke::new(1.5, white));
+    // No crosshair while the mouse points at a menu.
+    if player.is_none_or(|(pl, _)| !pl.pointer) {
+        painter.line_segment([c - egui::vec2(8.0, 0.0), c + egui::vec2(8.0, 0.0)], Stroke::new(1.5, white));
+        painter.line_segment([c - egui::vec2(0.0, 8.0), c + egui::vec2(0.0, 8.0)], Stroke::new(1.5, white));
+    }
     let shadowed = |pos: egui::Pos2, align: egui::Align2, text: &str, size: f32, col: Color32| {
         let font = egui::FontId::proportional(size);
         painter.text(
@@ -279,7 +282,8 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
     if let Some((pl, now)) = player {
         if !p.ready {
             shadowed(top, egui::Align2::LEFT_TOP, "Loading...", 15.0, white);
-        } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS) && !pl.paused {
+        } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS) && !pl.paused && !p.first_person.own_inventory {
+            // (A game with its own inventory key explains its own keys.)
             let hint = controls_hint(p.digging, "mouse look", "Esc pause");
             if own_screen {
                 // Above the bottom of the view, clear of a top HUD and of
@@ -832,12 +836,34 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             c.dir_xz = [f[0] * fw + r[0] * rt, f[1] * fw + r[1] * rt];
             c.jump = !typing && i.key_down(Key::Space);
             c.run = !typing && i.modifiers.shift;
-            c.primary = i.pointer.primary_down();
-            c.secondary = i.pointer.secondary_down();
+            // Buttons held down (mining), not while the mouse points.
+            if st.player.as_ref().is_none_or(|pl| pl.grabbed) {
+                c.primary = i.pointer.primary_down() || (!typing && i.key_down(Key::F));
+                c.secondary = i.pointer.secondary_down() && st.player.is_some();
+            }
             stop = !typing && i.key_pressed(Key::Escape);
         });
         c.yaw_deg = yaw.to_degrees();
         c.pitch_deg = pitch.to_degrees();
+        // A game menu with its own "close" button closes with Esc, and the
+        // character stands still while one is open.
+        let menu = st.player.as_ref().is_some_and(|pl| pl.pointer && !pl.paused);
+        if menu {
+            (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
+            let closes = p.screen.as_ref().is_some_and(|(l, v)| {
+                l.place(1920.0, 1080.0, v)
+                    .iter()
+                    .any(|e| e.id == "close" && e.kind == voxel_ui::Kind::Button)
+            });
+            if stop && closes {
+                stop = false;
+                p.ui_click = Some(super::play::UiClick {
+                    id: "close".into(),
+                    right: false,
+                    shift: false,
+                });
+            }
+        }
         p.controls = c;
         match &mut st.player {
             // Player mode: Esc frees the mouse, Esc again quits.
@@ -878,9 +904,13 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     // Every frame: the camera and the world move under a still mouse.
     {
         st.tools.hover_px = hover_px;
+        let liquids: Vec<u16> = st.materials.iter().filter(|m| m.liquid).map(|m| m.id).collect();
         st.tools.hover = hover_px.and_then(|px| {
             let d = cam.ray(px);
-            raycast(sampler, cam.pos, d, PICK_RANGE, &|| false).ok().flatten()
+            // Pointing at blocks goes through water, like the game's hits.
+            let blocks = st.play.as_ref().is_some_and(|p| p.first_person.cursor.is_some());
+            let water = |m: u16| blocks && liquids.contains(&m);
+            raycast_past(sampler, cam.pos, d, PICK_RANGE, &water, &|| false).ok().flatten()
         });
     }
 
@@ -900,35 +930,40 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 v,
             )
         });
-        for (name, pic) in &p.icons {
-            if let (Some(pic), false) = (pic, p.icon_textures.0.contains_key(name)) {
-                let n = super::play::ICON_PX as usize;
-                let img = egui::ColorImage::from_rgba_unmultiplied([n, n], pic);
-                let t = ui.ctx().load_texture(format!("icon:{name}"), img, egui::TextureOptions::LINEAR);
-                p.icon_textures.0.insert(name.clone(), t);
-            }
+        p.icons.upload(ui.ctx());
+        let pointer = st.player.as_ref().is_none_or(|pl| !pl.grabbed);
+        if let Some(c) = &p.first_person.cursor
+            && let Some(hit) = &st.tools.hover
+            && hit.distance <= c.reach
+            && !(pointer && st.player.is_some())
+        {
+            let b = super::hands::cursor_box(c, DVec3::from_array(hit.voxel_center));
+            super::hands::draw_cursor(&ui.painter_at(rect), &cam, ppp, b, p.first_person.progress);
         }
         if let Some((l, v)) = &p.screen {
-            super::screens::draw(ui, rect, l, v, None, hover, &|n| p.icon_textures.0.get(n).map(|t| t.id()));
+            super::screens::draw(ui, rect, l, v, None, hover.filter(|_| pointer), &p.icons);
         }
         // I opens and closes the inventory and quest log, drawn over the
         // game's own screen.
         if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| i.key_pressed(Key::I)) {
-            p.inventory_open = !p.inventory_open;
+            if p.first_person.own_inventory {
+                let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
+                p.press.push((voxel_sim::ActionKind::Inventory, aim));
+            } else {
+                p.inventory_open = !p.inventory_open;
+            }
         }
         if let Some((l, v)) = &p.inventory {
-            super::screens::draw(ui, rect, l, v, None, hover, &|n| p.icon_textures.0.get(n).map(|t| t.id()));
+            super::screens::draw(ui, rect, l, v, None, hover, &p.icons);
         }
         // Player mode: the mouse points (instead of looking) while the game
         // screen has buttons, a conversation is open or the inventory shows.
         if let Some(pl) = &mut st.player {
             pl.pointer = p.dialogue.is_some()
                 || p.inventory.is_some()
-                || p.screen.as_ref().is_some_and(|(l, v)| {
-                    l.place(rect.width() as f64, rect.height() as f64, v)
-                        .iter()
-                        .any(|e| e.kind == voxel_ui::Kind::Button)
-                });
+                || p.screen
+                    .as_ref()
+                    .is_some_and(|(l, v)| l.place(rect.width() as f64, rect.height() as f64, v).iter().any(|e| e.click));
         }
         // With the mouse captured the cursor is hidden and still, so a
         // press acts at the crosshair; otherwise a click on the view does.
@@ -982,6 +1017,9 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if key_interact {
             p.press.push((voxel_sim::ActionKind::Interact, aim));
         }
+        if st.player.is_some() && !talking && !ui.ctx().egui_wants_keyboard_input() && ui.ctx().input(|i| i.key_pressed(Key::Q)) {
+            p.press.push((voxel_sim::ActionKind::Drop, aim));
+        }
         // Number keys and the mouse wheel reach the game's scripts too
         // (hotbars, abilities); a conversation takes the number keys.
         if !talking && p.inventory.is_none() && !ui.ctx().egui_wants_keyboard_input() {
@@ -1031,12 +1069,15 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             }
         }
         if talking || p.inventory.is_some() {
-        } else if click
+        } else if (click || click2)
             && !grabbed
             && let Some(id) = button
         {
-            p.ui_click = Some(id);
+            p.ui_click = Some(super::play::UiClick { id, right: !click, shift });
+        } else if st.player.as_ref().is_some_and(|pl| pl.pointer) {
+            // Beside the buttons of a menu: nothing in the world is hit.
         } else if click {
+            p.hand.borrow_mut().click();
             // A click attacks (or uses), and digs too in games that let
             // players dig; Shift+click builds instead (where the game
             // allows neither, Shift+click attacks like a click).
@@ -1053,6 +1094,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 }
             }
         } else if click2 {
+            p.hand.borrow_mut().click();
             p.press.push((voxel_sim::ActionKind::Secondary, aim));
         }
         if let Some(pl) = &st.player {

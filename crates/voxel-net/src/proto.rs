@@ -28,9 +28,15 @@ pub enum ClientMsg {
     },
     /// The client's world copy went wrong: send a fresh snapshot.
     Resync,
-    /// The player clicked a button of the screen they are shown.
+    /// The player clicked a button or slot of the screen they are shown.
     UiClick {
         element: String,
+        /// With the right mouse button.
+        #[serde(default)]
+        right: bool,
+        /// With Shift down.
+        #[serde(default)]
+        shift: bool,
     },
     /// The player pressed an action button: attack or use, the other
     /// mouse button, or interact. Scripts decide what it does; the server
@@ -128,6 +134,12 @@ pub struct EntityView {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<[f64; 3]>,
+    /// Drawn this many times its model's size. None: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Drawn bobbing and turning (things to pick up).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hover: bool,
     /// The player controlling it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<u32>,
@@ -237,10 +249,56 @@ pub struct State {
     /// (`game.set_digging`), sent when it changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digging: Option<bool>,
-    /// How characters move (jump height, speeds), sent when a script
-    /// changes it (`game.set_movement`): the client predicts with it.
+    /// What this player sees of themselves and points at (`game.hold`,
+    /// `game.block_cursor`), sent when it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_person: Option<FirstPerson>,
+    /// How characters move, sent when a script changes it
+    /// (`game.set_movement`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<CharacterParams>,
+}
+
+/// The first-person view scripts give a player: the arm and the thing it
+/// holds, and the block outline at the crosshair.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FirstPerson {
+    /// None: no hand is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand: Option<Hand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<BlockCursor>,
+    /// How far the block at the crosshair is broken, 0 to 1 (cracks).
+    #[serde(default)]
+    pub progress: f32,
+    /// Counts the swings scripts asked for (`game.swing`); the arm also
+    /// swings by itself when the player clicks.
+    #[serde(default)]
+    pub swings: u32,
+    /// The game shows its own inventory: the I key is an action
+    /// (`"inventory"`) instead of opening the engine's screen.
+    #[serde(default)]
+    pub own_inventory: bool,
+}
+
+/// The player's own arm and what it holds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Hand {
+    /// Prefab held; None: the bare arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Prefab of the arm, its long side along z; None: a plain one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arm: Option<String>,
+}
+
+/// An outline round the block at the crosshair.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BlockCursor {
+    /// Edge of a block, metres; blocks sit on whole multiples of it.
+    pub size: f64,
+    /// How far from the eyes it shows, metres.
+    pub reach: f64,
 }
 
 /// The light scripts set: the world's lighting with their changes, and a
@@ -378,8 +436,8 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
-            self.kind, self.name, self.model, self.size, self.player, self.rig, self.anim, self.flight
+            "{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}",
+            self.kind, self.name, self.model, self.size, self.scale, self.hover, self.player, self.rig, self.anim, self.flight
         )
     }
 
@@ -430,6 +488,8 @@ impl EntityView {
             pitch: e.pitch,
             model: e.model.clone(),
             size: e.size,
+            scale: e.scale,
+            hover: e.hover,
             player: e.player.map(|p| p.0),
             rot: e.rot,
             rig: e.rig.clone(),

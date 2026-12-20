@@ -25,6 +25,12 @@ pub struct PlayArgs {
     /// Seconds to wait before --capture.
     #[arg(long, default_value_t = 12.0)]
     pub capture_after: f64,
+    /// Play a timed list of controls into the game window and quit at its
+    /// end: a JSON list of steps, such as
+    /// `[{"t":0,"walk":[1,0]},{"t":2,"look_at":[4,1,0],"press":["primary"]}]`.
+    /// For demos and window tests with no one at the keyboard.
+    #[arg(long)]
+    pub replay: Option<PathBuf>,
 }
 
 /// The game inside a packaged app, if this binary is one.
@@ -136,6 +142,7 @@ pub fn run_bundled(game: &Path) -> i32 {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(12.0),
+        replay: None,
     };
     run(common, &a)
 }
@@ -157,6 +164,7 @@ pub fn run(common: Common, a: &PlayArgs) -> i32 {
         mcp_port: None,
         capture: a.capture.clone(),
         capture_after: a.capture_after,
+        replay: a.replay.clone(),
         preview: None,
         share: None,
         join: None,

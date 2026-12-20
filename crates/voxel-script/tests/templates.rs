@@ -130,6 +130,8 @@ fn coin_hunt_counts_coins_and_starts_a_new_round() {
         1,
         voxel_net::proto::ClientMsg::UiClick {
             element: "kit_restart".into(),
+            right: false,
+            shift: false,
         },
     );
     run(&mut core, 5);

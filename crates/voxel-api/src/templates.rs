@@ -430,6 +430,8 @@ impl Build<'_> {
             value: String::new(),
             max: "100".into(),
             show_if: String::new(),
+            click: false,
+            follow: false,
         };
         let mut l = Layout {
             description: description.into(),

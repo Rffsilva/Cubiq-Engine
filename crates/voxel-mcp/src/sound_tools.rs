@@ -145,6 +145,10 @@ pub(crate) fn surface(s: Option<&str>) -> Surface {
 }
 
 pub(crate) fn samples(s: &Session, name: &str, surf: Surface, variant: u32) -> ApiResult<Arc<[f32]>> {
+    let takes = s.sound_takes(name, surf.name());
+    if !takes.is_empty() {
+        return Ok(takes[variant as usize % takes.len()].clone());
+    }
     if let Some(v) = voxel_audio::synth(name, surf, variant) {
         return Ok(v.into());
     }

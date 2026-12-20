@@ -304,3 +304,24 @@ end)
     assert!(!info.iter().any(|l| l.contains("may be hanging")), "{info:?}");
     assert!(debris && !stays, "the slab broke off");
 }
+
+/// Building a level as the scripts start may take longer than a tick's
+/// script time.
+#[test]
+fn the_tick_that_starts_the_scripts_has_more_time() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    let files = project(&dir.path().join("src"), false);
+    let src = r#"
+local before, n = game.time_left(), 0
+while before - game.time_left() < 120 do n += 1 end
+game.log("built")
+"#;
+    let mut core = start(&dir.path().join("game"), &files, &[("level", src)]);
+    for _ in 0..3 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l == "[level] built"), "{info:?}");
+}

@@ -46,6 +46,24 @@ over between calls, so use a saved play test (`play_test_run`) or
   (type, required, meaning) and an example call to start from.
 - The index is built from the live tool list, so it is always current.
 
+## Worlds of whole blocks
+
+- `world_create` with the generator `blocks` makes a landscape of whole
+  1 m blocks on whole metres (block x, y, z fills x to x + 1 and so on),
+  with lakes, caves, ores and trees of blocks. `land` takes the same
+  settings as `layered`; `trees`, `ores`, `sea_level_m` and `floor_m` are
+  its own. Project materials work in it. Its surfaces are sealed cubes,
+  so it also streams many times faster than a smooth landscape.
+- In scripts: `game.set_fall_limit(0)` (blocks stay where they are),
+  `game.set_movement{jump = 1.28}` (jump one block),
+  `game.block_cursor`, `game.held` + `game.aim` (hold to mine),
+  `game.block_progress` (cracks), `game.box` and `game.stamp` (one edit
+  per block, seen within a frame or two), `game.hold` (the arm and what
+  it holds). `script_reference` has a whole mining script.
+- Bots mine with `play_step` `{"bot": "ana", "hold_primary": true,
+  "aim_at": [x, y, z]}` and click menus with `"click": "<element id>"`
+  (`"right": true`, `"shift": true`).
+
 ## Scale and coordinates
 
 - Metres, right-handed, **y is up**. Flat worlds have their ground at
@@ -454,6 +472,14 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
+  A project sound with a built-in's name replaces it everywhere, also
+  the footsteps, jumps and landings players hear by themselves: `step`
+  for every surface, `step_grass` for one (stone, dirt, grass, sand,
+  snow, wood, metal, glass, water). More takes, `step_grass_1` to
+  `step_grass_9`, play in turn; any project sound can have them. A
+  silent WAV switches a sound off.
+  The built-in sounds and `sound_design` are synthetic: for a natural
+  world, import recordings (CC0) over them.
 
 ## Game kit: ready-made behaviours and templates
 
@@ -509,7 +535,7 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   mouse, or F in the editor), **secondary** (right mouse) and
   **interact** (E), plus the **number keys** (`"key1"` to `"key9"`,
   `"key0"`: hotbar slots, abilities) and the **mouse wheel**
-  (`"scroll_up"`, `"scroll_down"`), all reaching scripts as the
+  (`"scroll_up"`, `"scroll_down"`) and `"drop"` (Q), all reaching scripts as the
   `"action"` event. They do nothing by themselves: the game's scripts
   decide. The quick way is the kit, with no script at all. Bots press
   any of them with `play_step` `"act"`. Games that turn digging off
@@ -708,13 +734,18 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
 
 ## Game screens (HUD and menus)
 
-- A screen is a list of elements (text, panel, bar, button) pinned to an
+- A screen is a list of elements (text, panel, bar, button, slot) pinned to an
   anchor (top_left ... bottom_right, center), saved with `screen_save`.
   Sizes are pixels of a 1920x1080 screen and scale with the height.
   `screen_save`'s description has a full HUD + pause menu example.
 - Text shows values with `{name}`; bars fill from `value` / `max`;
   `show_if` hides an element until a value is set (use it for menus that
   come and go). List panels before what sits on them.
+- A **slot** shows an item: the picture of a prefab with a count, a wear
+  bar and a tooltip. Hotbars, inventories, chests and crafting are slots
+  with `click: true` and a script (`script_reference`, "Item slots"). A
+  16 x 16 x 1 voxel prefab (`prefab_import_vox`) is a pixel-art icon and
+  the thing held in the hand at once.
 - Put example values in `preview` and check with `screen_preview`: it
   draws the screen over the world and warns about elements off the
   screen, overlapping buttons, text too wide for its box and values
@@ -1215,6 +1246,9 @@ Games where players dig, build and shape the world need three things:
    learns it too. `game.held(player, "primary")` is true while a player
    holds the left mouse button ("secondary", "jump", "run" too): mine a
    block after holding it for a while.
+   A second argument changes one player or walking character only
+   (speed spells, slowed or rooted enemies), and `game.launch(id,
+   velocity)` throws one (charges, leaps, knock backs).
 4. **Stay inside the time.** A script step that takes over 50 ms is
    cut short with a warning and the game goes on; three in 10 seconds
    stop the script. In long loops, check `game.time_left()` and finish

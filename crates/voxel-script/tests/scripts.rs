@@ -525,8 +525,22 @@ end)
     assert_eq!(first.values["score"], serde_json::json!(10));
     assert_eq!(first.values["message"], serde_json::json!("Go!"));
     assert_eq!(uis.iter().flatten().count(), 1, "sent once, only when it changes");
-    core.handle(1, voxel_net::proto::ClientMsg::UiClick { element: "nope".into() });
-    core.handle(1, voxel_net::proto::ClientMsg::UiClick { element: "ok".into() });
+    core.handle(
+        1,
+        voxel_net::proto::ClientMsg::UiClick {
+            element: "nope".into(),
+            right: false,
+            shift: false,
+        },
+    );
+    core.handle(
+        1,
+        voxel_net::proto::ClientMsg::UiClick {
+            element: "ok".into(),
+            right: false,
+            shift: false,
+        },
+    );
     for _ in 0..3 {
         core.tick();
         take(&mut core, &mut uis);

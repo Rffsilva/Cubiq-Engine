@@ -28,6 +28,22 @@ mod movement;
 
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
+/// The tick that starts the scripts has this many times the budget.
+const FIRST_TICK: u64 = 20;
+/// Processor time this thread has used, ns. Where it cannot be read, a
+/// huge number: then only the wall clock counts.
+fn thread_cpu_ns() -> u64 {
+    #[cfg(unix)]
+    {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: the pointer is valid for the call, which only writes to it.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0 {
+            return t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64;
+        }
+    }
+    u64::MAX
+}
+
 /// A script that runs out of time this many times within
 /// [`OVERRUN_WINDOW`] ticks is stopped (an endless loop); fewer times, only
 /// the call that ran long is cut short.
@@ -228,6 +244,8 @@ pub struct ScriptRules {
     print: Function,
     require: Function,
     deadline: Arc<AtomicU64>,
+    /// The same limit on the thread's own processor time.
+    cpu_end: Arc<AtomicU64>,
     epoch: Instant,
     /// Script time allowed per tick, nanoseconds ([`TICK_BUDGET_MS`]).
     budget: u64,
@@ -369,11 +387,20 @@ impl ScriptRules {
         lua.sandbox(true)?;
         let deadline = Arc::new(AtomicU64::new(u64::MAX));
         let epoch = Instant::now();
+        let cpu_end = Arc::new(AtomicU64::new(0));
         {
-            let deadline = deadline.clone();
+            let (deadline, cpu_end) = (deadline.clone(), cpu_end.clone());
             lua.set_interrupt(move |_| {
-                if epoch.elapsed().as_nanos() as u64 > deadline.load(Ordering::Relaxed) {
-                    return Err(rt_err(TIMEOUT));
+                let now = epoch.elapsed().as_nanos() as u64;
+                if now > deadline.load(Ordering::Relaxed) {
+                    // The machine may have paused this thread (a game that is
+                    // just opening its window, a busy computer): that is not
+                    // the script's time.
+                    let left = cpu_end.load(Ordering::Relaxed).saturating_sub(thread_cpu_ns());
+                    if left == 0 {
+                        return Err(rt_err(TIMEOUT));
+                    }
+                    deadline.store(now + left, Ordering::Relaxed);
                 }
                 Ok(VmState::Continue)
             });
@@ -402,6 +429,7 @@ impl ScriptRules {
             print,
             require,
             deadline,
+            cpu_end,
             epoch,
             budget: TICK_BUDGET_MS * 1_000_000,
             has_quests: Default::default(),
@@ -421,6 +449,13 @@ impl ScriptRules {
     pub fn with_tick_budget(mut self, budget: std::time::Duration) -> Self {
         self.budget = budget.as_nanos().min(u64::MAX as u128 / 2) as u64;
         self
+    }
+
+    /// Give the scripts `budget` ns from now.
+    fn start_clock(&self, budget: u64) {
+        let now = self.epoch.elapsed().as_nanos() as u64;
+        self.deadline.store(now + budget, Ordering::Relaxed);
+        self.cpu_end.store(thread_cpu_ns().saturating_add(budget), Ordering::Relaxed);
     }
 
     /// Script names, sorted.
@@ -521,8 +556,7 @@ impl ScriptRules {
                 }
                 stop
             };
-            self.deadline
-                .store(self.epoch.elapsed().as_nanos() as u64 + self.budget, Ordering::Relaxed);
+            self.start_clock(self.budget);
             let ms = self.budget / 1_000_000;
             let secs = OVERRUN_WINDOW / TICK_HZ as u64;
             let mut m = if stop {
@@ -788,13 +822,19 @@ impl ScriptRules {
                         self.call(ac, &s, &f, (entity.0, text.as_str()), "'chat'");
                     }
                 }
-                SimEvent::UiClick { entity, screen, element } => {
+                SimEvent::UiClick {
+                    entity,
+                    screen,
+                    element,
+                    button,
+                    shift,
+                } => {
                     for (s, f) in self.handlers("ui_click") {
                         self.call(
                             ac,
                             &s,
                             &f,
-                            (entity.0, element.as_str(), screen.as_str()),
+                            (entity.0, element.as_str(), screen.as_str(), button.as_str(), *shift),
                             &format!("'ui_click' on '{element}' of screen '{screen}'"),
                         );
                     }
@@ -989,8 +1029,9 @@ impl voxel_net::core::GameRules for ScriptRules {
             rt.tick_errors.clear();
         }
         let ac = RefCell::new(core);
-        let start = self.epoch.elapsed().as_nanos() as u64;
-        self.deadline.store(start + self.budget, Ordering::Relaxed);
+        // Loading the scripts and building the level happens once.
+        let first = !self.rt.borrow().started;
+        self.start_clock(if first { self.budget * FIRST_TICK } else { self.budget });
         let this = &*self;
         let r = this.lua.scope(|scope| {
             bind(scope, this, &ac)?;
@@ -1169,14 +1210,21 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "ui_set",
-        scope.create_function(move |_, (player, key, value): (Option<u32>, String, Value)| {
+        scope.create_function(move |lua, (player, key, value): (Option<u32>, String, Value)| {
             let v = match value {
                 Value::Nil => None,
                 Value::Boolean(b) => Some(serde_json::Value::Bool(b)),
                 Value::Integer(n) => Some(serde_json::json!(n)),
                 Value::Number(n) if n.is_finite() => Some(serde_json::json!(n)),
                 Value::String(s) => Some(serde_json::Value::String(s.to_str()?.to_string())),
-                _ => return Err(rt_err("game.ui_set: values are numbers, text, true/false or nil")),
+                // What a slot shows: {icon, count, left, tip, on, dim}.
+                t @ Value::Table(_) => {
+                    let item: voxel_ui::SlotItem = lua
+                        .from_value(t)
+                        .map_err(|e| rt_err(format!("game.ui_set: a slot's table is {{icon, count, left, tip, on, dim}}: {e}")))?;
+                    Some(serde_json::to_value(item).map_err(|e| rt_err(e.to_string()))?)
+                }
+                _ => return Err(rt_err("game.ui_set: values are numbers, text, true/false, a slot's table or nil")),
             };
             ac.borrow_mut()
                 .ui_set(player.map(EntityId), &key, v)
@@ -1520,6 +1568,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 pitch: 0.0,
                 model,
                 size,
+                scale: match def.get::<Option<f64>>("scale")? {
+                    Some(s) if !(0.01..=16.0).contains(&s) => return Err(rt_err("game.spawn: scale must be 0.01 to 16")),
+                    s => s,
+                },
+                hover: def.get::<Option<bool>>("hover")?.unwrap_or(false),
                 character: None,
                 player: None,
                 script,
@@ -1530,6 +1583,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 body: None,
                 walk: None,
                 projectile: None,
+                moves: None,
             });
             Ok(id.0)
         })?,
@@ -1719,10 +1773,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     // look at a part of the world that is not loaded yet generates it,
     // which can take far longer than the budget, through no fault of the
     // script (a game spawning animals on the ground as it starts).
-    let deadline = &this.deadline;
+    let (deadline, cpu_end) = (&this.deadline, &this.cpu_end);
     let untimed = move |f: &mut dyn FnMut()| {
-        let t = Instant::now();
+        let (t, cpu) = (Instant::now(), thread_cpu_ns());
         f();
+        cpu_end.fetch_add(thread_cpu_ns().saturating_sub(cpu), Ordering::Relaxed);
         let spent = t.elapsed().as_nanos() as u64;
         let mut d = deadline.load(Ordering::Relaxed);
         while let Err(now) = deadline.compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed) {
@@ -1862,6 +1917,27 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     },
                 ),
             }
+        })?,
+    )?;
+    set(
+        "stamp",
+        scope.create_function(move |_, (prefab, pos, turn): (String, Value, Option<f64>)| {
+            let at = vec3(&pos, "game.stamp: pos")?;
+            let turn = turn.unwrap_or(0.0).rem_euclid(360.0);
+            if turn % 90.0 != 0.0 {
+                return Err(rt_err("game.stamp: turn must be 0, 90, 180 or 270 degrees"));
+            }
+            edit(
+                "stamp",
+                EditOp::Stamp {
+                    prefab,
+                    at: at.to_array(),
+                    rotation: turn as u16,
+                    mirror: false,
+                    carve_air: false,
+                    anchor: Default::default(),
+                },
+            )
         })?,
     )?;
     set(

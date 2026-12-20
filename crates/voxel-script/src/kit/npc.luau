@@ -45,6 +45,12 @@
 --   points (number, default 2): score for the player who beats it (kit/score).
 --   home (position, default where it was placed): where it returns to.
 --
+-- Any script can take an npc over for a while (stunned, frozen, scared,
+-- in a cutscene): game.set_prop(id, "busy_until", game.time() + 3) and it
+-- neither looks, walks nor hits by itself until then (game.stop(id) first,
+-- or send it somewhere with game.walk_to). A player whose `hidden` prop is
+-- true is not noticed or chased.
+--
 -- Functions:
 --   npc.state(name_or_id): its state, or nil if there is no such npc.
 --   npc.target(name_or_id): the player it is after, or nil.
@@ -111,8 +117,8 @@ local function set_state(self, state)
 end
 
 -- Start walking to a position. False when there is no way at all.
-local function go(self, pos, run)
-    local ok, found = pcall(game.walk_to, self.id, pos, { run = run })
+local function go(self, pos, run, max_nodes)
+    local ok, found = pcall(game.walk_to, self.id, pos, { run = run, max_nodes = max_nodes })
     return ok and found ~= nil
 end
 
@@ -142,7 +148,7 @@ local function look(self, e)
     local best, best_d = nil, self.sight
     for _, p in kit.players() do
         local d = kit.dist(p.pos, e.pos)
-        if d <= best_d and not game.prop(p.id, "dead") and (not self.needs_sight or game.can_see(self.id, p.id)) then
+        if d <= best_d and not game.prop(p.id, "dead") and not game.prop(p.id, "hidden") and (not self.needs_sight or game.can_see(self.id, p.id)) then
             best, best_d = p.id, d
         end
     end
@@ -207,7 +213,7 @@ end
 
 local function think(self)
     local e = game.entity(self.id)
-    if e == nil then
+    if e == nil or (e.props.busy_until or 0) > game.time() then
         return
     end
     local now = game.time()
@@ -244,7 +250,7 @@ local function think(self)
                 self.rest_until = now + self.wait
             elseif now >= self.rest_until then
                 self.at = self.at % #self.patrol + 1
-                if go(self, self.patrol[self.at], false) then
+                if go(self, self.patrol[self.at], false, 2500) then
                     self.rest_until = nil
                 else
                     self.rest_until = now + 1
@@ -270,7 +276,7 @@ local function think(self)
     elseif state == "chase" or state == "attack" then
         local t = self.prey
         local te = t and game.entity(t)
-        if te == nil or te.props.dead then
+        if te == nil or te.props.dead or te.props.hidden then
             go_home(self)
             return
         end
@@ -308,6 +314,9 @@ kit.on("damage", function(id, _, by, left)
         return
     end
     local state = self.st
+    if (game.prop(id, "busy_until") or 0) > game.time() then
+        return
+    end
     if self.hostile and (state == "idle" or state == "patrol" or state == "return") then
         chase(self, by)
     elseif not self.hostile and state ~= "flee" then

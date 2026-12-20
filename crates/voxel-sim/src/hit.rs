@@ -39,10 +39,14 @@ pub enum ActionKind {
     ScrollUp,
     /// The mouse wheel turned one step towards the player.
     ScrollDown,
+    /// The inventory key (I), in games that show their own inventory.
+    Inventory,
+    /// The drop key (Q).
+    Drop,
 }
 
 impl ActionKind {
-    pub const ALL: [ActionKind; 15] = [
+    pub const ALL: [ActionKind; 17] = [
         ActionKind::Primary,
         ActionKind::Secondary,
         ActionKind::Interact,
@@ -58,6 +62,8 @@ impl ActionKind {
         ActionKind::Key0,
         ActionKind::ScrollUp,
         ActionKind::ScrollDown,
+        ActionKind::Inventory,
+        ActionKind::Drop,
     ];
 
     /// Number keys in keyboard order: 1 to 9, then 0.
@@ -91,6 +97,8 @@ impl ActionKind {
             ActionKind::Key0 => "key0",
             ActionKind::ScrollUp => "scroll_up",
             ActionKind::ScrollDown => "scroll_down",
+            ActionKind::Inventory => "inventory",
+            ActionKind::Drop => "drop",
         }
     }
 

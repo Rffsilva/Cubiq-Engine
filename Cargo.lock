@@ -4651,6 +4651,7 @@ dependencies = [
  "voxel-mesh",
  "voxel-project",
  "voxel-sim",
+ "voxel-stream",
  "voxel-ui",
 ]
 
@@ -4875,6 +4876,7 @@ name = "voxel-script"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "libc",
  "log",
  "mlua",
  "schemars",

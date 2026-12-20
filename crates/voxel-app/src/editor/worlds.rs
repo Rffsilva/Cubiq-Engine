@@ -49,7 +49,7 @@ impl Default for WorldsState {
 impl WorldsState {
     /// The generator's defaults, as world_create would save them.
     pub fn reset_params(&mut self) {
-        self.params = match voxel_api::generators::build(&self.generator, &serde_json::Value::Null) {
+        self.params = match voxel_api::generators::build(&self.generator, &serde_json::Value::Null, &Default::default()) {
             Ok((_, saved)) => serde_json::to_string_pretty(&saved).unwrap_or_default(),
             Err(e) => {
                 self.error = Some(e.to_string());

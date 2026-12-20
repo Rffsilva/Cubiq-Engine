@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// Height of the design screen, units.
 pub const DESIGN_HEIGHT: f64 = 1080.0;
 pub const DESIGN_WIDTH: f64 = 1920.0;
-pub const MAX_ELEMENTS: usize = 200;
+pub const MAX_ELEMENTS: usize = 400;
 pub const MAX_TEXT: usize = 300;
 /// Most values a script may set for one player.
 pub const MAX_VALUES: usize = 256;
@@ -79,10 +79,60 @@ pub enum Kind {
     /// Text in a box that players can click; scripts get the
     /// `"ui_click"` event with the element's id.
     Button,
+    /// A place for an item: a picture of a prefab with a count, a wear
+    /// bar and a tooltip, from the value named by `value` (see
+    /// [`SlotItem`]). With `click`, players can click it.
+    Slot,
     /// The picture of a prefab or starter-library item named by `text`
     /// (`{name}` fills in a value, so a hotbar slot can show what the
     /// player holds); nothing shows while the name is empty.
     Icon,
+}
+
+/// What a slot shows. The value is the name of a prefab (its picture), or
+/// a table of these.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SlotItem {
+    /// Prefab whose picture is shown; empty: nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// Shown in the corner when above 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<f64>,
+    /// How much use is left, 0 to 1: a small bar (hidden when full).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<f64>,
+    /// Shown beside the mouse pointer while it is over the slot; the first
+    /// line is the title.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tip: String,
+    /// Picked out with a bright frame (the hotbar's chosen slot).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    /// Greyed out (something the player cannot make yet).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dim: bool,
+}
+
+impl SlotItem {
+    pub fn read(v: Option<&serde_json::Value>) -> Self {
+        match v {
+            Some(serde_json::Value::String(s)) => Self {
+                icon: s.clone(),
+                ..Default::default()
+            },
+            Some(v @ serde_json::Value::Object(_)) => serde_json::from_value(v.clone()).unwrap_or_default(),
+            _ => Self::default(),
+        }
+    }
+
+    /// The count as shown, "" for one or none.
+    pub fn count_text(&self) -> String {
+        match self.count {
+            Some(n) if n > 1.0 => format!("{}", n as i64),
+            _ => String::new(),
+        }
+    }
 }
 
 fn white() -> String {
@@ -127,6 +177,7 @@ pub struct Element {
     /// takes it from a value too (none while it has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// Slots: the value name of the item shown ([`SlotItem`]).
     /// Bars: the value name (or a number) that sets how full it is...
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub value: String,
@@ -136,6 +187,13 @@ pub struct Element {
     /// Show only while this value is set and not 0, "" or "false".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub show_if: String,
+    /// Slots: players can click it (`"ui_click"`), and the mouse points
+    /// instead of looking while it shows. Buttons always can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub click: bool,
+    /// Slots: drawn at the mouse pointer (the stack a player carries).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
 }
 
 /// A screen layout.
@@ -167,6 +225,13 @@ pub struct Placed {
     pub background: Option<[u8; 4]>,
     /// Bars: how full, 0..1.
     pub fill: f64,
+    /// Slots: what is in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<SlotItem>,
+    /// Players can click it.
+    pub click: bool,
+    /// Drawn at the mouse pointer.
+    pub follow: bool,
 }
 
 /// The value name of "{name}" (a colour or picture taken from a value).
@@ -249,6 +314,11 @@ fn truthy(v: Option<&serde_json::Value>) -> bool {
 }
 
 impl Element {
+    /// Can players click it?
+    pub fn clickable(&self) -> bool {
+        self.kind == Kind::Button || (self.kind == Kind::Slot && self.click)
+    }
+
     /// Its rectangle on a screen (left, top, width, height), pixels.
     pub fn rect(&self, width: f64, height: f64) -> [f64; 4] {
         let s = height / DESIGN_HEIGHT;
@@ -295,17 +365,20 @@ impl Layout {
                 color: colour_with(&e.color, values).unwrap_or([255; 4]),
                 background: e.background.as_deref().and_then(|b| colour_with(b, values)),
                 fill: fill_frac,
+                item: (e.kind == Kind::Slot).then(|| SlotItem::read(values.get(&e.value))),
+                click: e.clickable(),
+                follow: e.kind == Kind::Slot && e.follow,
             });
         }
         out
     }
 
-    /// The button under a point (pixels), topmost first.
+    /// The button or clickable slot under a point (pixels), topmost first.
     pub fn button_at(&self, x: f64, y: f64, width: f64, height: f64, values: &BTreeMap<String, serde_json::Value>) -> Option<String> {
         self.place(width, height, values)
             .into_iter()
             .rev()
-            .find(|p| p.kind == Kind::Button && x >= p.rect[0] && y >= p.rect[1] && x < p.rect[0] + p.rect[2] && y < p.rect[1] + p.rect[3])
+            .find(|p| p.click && !p.follow && x >= p.rect[0] && y >= p.rect[1] && x < p.rect[0] + p.rect[2] && y < p.rect[1] + p.rect[3])
             .map(|p| p.id)
     }
 
@@ -347,6 +420,9 @@ impl Layout {
             if e.kind == Kind::Bar && e.value.is_empty() {
                 out.push((f("value"), "a bar needs a value name (or number) to fill from".into()));
             }
+            if e.kind == Kind::Slot && e.value.is_empty() {
+                out.push((f("value"), "a slot needs the name of the value that holds its item".into()));
+            }
         }
         out
     }
@@ -382,6 +458,7 @@ impl Layout {
             Kind::Panel => "panel",
             Kind::Bar => "bar",
             Kind::Button => "button",
+            Kind::Slot => "slot",
             Kind::Icon => "icon",
         };
         let mut n = 1;
@@ -393,6 +470,7 @@ impl Layout {
             Kind::Panel => ([500.0, 300.0], "", Some("#00000099"), ""),
             Kind::Bar => ([400.0, 36.0], "{health}", Some("#00000099"), "health"),
             Kind::Button => ([300.0, 80.0], "Play", Some("#2B5D8CE6"), ""),
+            Kind::Slot => ([72.0, 72.0], "", Some("#00000080"), "item"),
             Kind::Icon => ([96.0, 96.0], "{held}", Some("#00000066"), ""),
         };
         self.elements.push(Element {
@@ -408,6 +486,8 @@ impl Layout {
             value: value.into(),
             max: hundred(),
             show_if: String::new(),
+            click: false,
+            follow: false,
         });
         self.elements.len() - 1
     }
@@ -448,6 +528,8 @@ pub fn example() -> Layout {
         value: String::new(),
         max: hundred(),
         show_if: String::new(),
+        click: false,
+        follow: false,
     };
     let mut health = el(
         "health",
@@ -528,6 +610,30 @@ mod tests {
         assert_eq!(l.button_at(10.0, 10.0, 1920.0, 1080.0, &v), None);
         assert_eq!(l.add(Kind::Button), 1);
         assert_eq!(l.elements[1].id, "button2");
+    }
+
+    #[test]
+    fn slots_show_items_and_take_clicks_when_asked() {
+        let mut l = Layout::default();
+        let i = l.add(Kind::Slot);
+        assert!(l.problems().is_empty());
+        let mut v = BTreeMap::from([("item".to_string(), serde_json::json!("pick"))]);
+        let at = |l: &Layout, v: &BTreeMap<_, _>| l.place(1920.0, 1080.0, v).remove(0);
+        assert_eq!(at(&l, &v).item.unwrap().icon, "pick");
+        v.insert("item".into(), serde_json::json!({"icon": "dirt", "count": 12, "on": true}));
+        let it = at(&l, &v).item.unwrap();
+        assert_eq!((it.count_text().as_str(), it.on, it.left), ("12", true, None));
+        // A hotbar shows items without taking the mouse.
+        assert_eq!(l.button_at(960.0, 540.0, 1920.0, 1080.0, &v), None);
+        l.elements[i].click = true;
+        assert_eq!(l.button_at(960.0, 540.0, 1920.0, 1080.0, &v).as_deref(), Some("slot1"));
+        // The carried stack never blocks what is under it.
+        l.elements[i].follow = true;
+        assert_eq!(l.button_at(960.0, 540.0, 1920.0, 1080.0, &v), None);
+        v.remove("item");
+        assert_eq!(at(&l, &v).item, Some(SlotItem::default()));
+        l.elements[i].value.clear();
+        assert_eq!(l.problems()[0].0, "elements[0].value");
     }
 
     #[test]

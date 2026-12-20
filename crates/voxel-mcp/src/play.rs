@@ -103,12 +103,16 @@ pub struct BotInput {
     /// conversation and its answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choose: Option<u32>,
-    /// Click this button of the game screen the bot is shown, once, at
-    /// the start of the step (its id; play_state lists each bot's
-    /// `buttons`). The game's scripts get the "ui_click" event, as when a
-    /// player clicks it with the mouse.
+    /// Click this button or slot of the game screen (its id), once, at
+    /// the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
+    /// With `click`: use the right mouse button.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub right: bool,
+    /// With `click`: hold Shift.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shift: bool,
     /// Test shortcuts, done once at the start of the step, for test games
     /// only (players never can): give or take items, move the bot, set
     /// its saved data or props, set the time of day. Saved play tests and
@@ -828,7 +832,9 @@ impl PlaySession {
         let tick = self.core.sim.tick;
         let mut out = Vec::new();
         for b in self.bots.iter_mut() {
-            for (from, text) in &b.client.messages[b.seen_messages..] {
+            // The client keeps only the latest messages.
+            let fresh = (b.client.messages_got - b.seen_messages).min(b.client.messages.len());
+            for (from, text) in &b.client.messages[b.client.messages.len() - fresh..] {
                 out.push(MessageLine {
                     tick,
                     to: b.name.clone(),
@@ -836,7 +842,7 @@ impl PlaySession {
                     text: text.clone(),
                 });
             }
-            b.seen_messages = b.client.messages.len();
+            b.seen_messages = b.client.messages_got;
         }
         self.messages.extend(out.iter().cloned());
         let n = self.messages.len();
@@ -1168,7 +1174,7 @@ impl PlaySession {
                     b.client.dialogue_choose(n.saturating_sub(1));
                 }
                 if let Some(id) = &p.click {
-                    b.client.ui_click(id);
+                    b.client.ui_click(id, p.right, p.shift);
                 }
             }
         }
@@ -1474,7 +1480,8 @@ impl PlaySession {
         problems
     }
 
-    /// The buttons a client's game screen shows now.
+    /// The buttons and clickable slots a client's game screen shows now (a
+    /// slot by the first line of its tip, "" when empty).
     fn buttons(&self, client: &voxel_net::client::ClientCore) -> Vec<ButtonView> {
         let Some(screen) = &client.ui.screen else { return Vec::new() };
         let Ok(layout) = self.core.session.ui_get(screen) else {
@@ -1483,8 +1490,11 @@ impl PlaySession {
         layout
             .place(1920.0, 1080.0, &client.ui.values)
             .into_iter()
-            .filter(|p| p.kind == voxel_ui::Kind::Button)
-            .map(|p| ButtonView { id: p.id, text: p.text })
+            .filter(|p| p.click)
+            .map(|p| ButtonView {
+                id: p.id,
+                text: p.item.map_or(p.text, |i| i.tip.lines().next().unwrap_or(&i.icon).into()),
+            })
             .collect()
     }
 
@@ -1605,6 +1615,7 @@ impl PlaySession {
                     _ => STILL,
                 };
                 Figure {
+                    scale: e.scale.unwrap_or(1.0),
                     pos: DVec3::from_array(e.pos),
                     yaw: e.yaw,
                     rot: e.rot,

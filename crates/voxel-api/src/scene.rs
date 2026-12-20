@@ -659,7 +659,7 @@ impl Session {
         }
         if check_world
             && let Some(w) = &scene.world
-            && let Err(e) = crate::generators::build(&w.generator, &w.params)
+            && let Err(e) = crate::generators::build(&w.generator, &w.params, self.materials())
         {
             let e = e.in_field("world");
             problems.push(SceneProblem {

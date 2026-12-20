@@ -12,6 +12,7 @@
 //! version of "solid when at least a quarter of its volume would be solid",
 //! which also keeps thin walls and trunks from vanishing.
 
+pub mod blocks;
 pub mod builder;
 pub mod city;
 pub mod edits;
@@ -57,6 +58,13 @@ pub trait ChunkSource: Send + Sync {
     fn classify(&self, level: LevelIndex, chunk: ChunkCoord) -> Region;
     /// Fill one chunk. Deterministic. Runs on worker threads.
     fn generate(&self, level: LevelIndex, chunk: ChunkCoord) -> ChunkData;
+    /// As `generate` (same result), for chunks being edited: keeps the
+    /// chunk, so after the next edit only the bricks it reached are worked
+    /// out. Costs memory, so it is for chunks near the player. Runs on
+    /// worker threads.
+    fn regenerate(&self, level: LevelIndex, chunk: ChunkCoord) -> ChunkData {
+        self.generate(level, chunk)
+    }
     /// A reasonable camera start, in metres.
     fn spawn_point(&self) -> DVec3;
     /// Approximate ground height at (x, z) in metres (camera placement).
@@ -187,12 +195,30 @@ impl BoundsCache {
 
 type CtxKey = (LevelIndex, [i32; 3]);
 
+/// A chunk kept for quick rebuilding after edits.
+struct Kept<C> {
+    ctx: Arc<C>,
+    data: ChunkData,
+    /// `data` holds at least every edit before this.
+    mark: edits::EditMark,
+}
+
+type KeptKey = (LevelIndex, ChunkCoord);
+type KeptEntry<C> = (KeptKey, Arc<Kept<C>>);
+
+/// Chunks kept (about 1 MB each): those around the player at every level.
+const KEPT_CHUNKS: usize = 64;
+/// More edits than this at once are patched as one box around them all.
+const PATCH_BOXES: usize = 64;
+
 /// A field plus the edit list, as a [`ChunkSource`].
 pub struct Source<F: Field> {
     pub field: F,
     pub edits: Arc<EditList>,
     pub name: &'static str,
     ctx_cache: Mutex<VecDeque<(CtxKey, Arc<F::Ctx>)>>,
+    /// Least recently used first.
+    kept: Mutex<VecDeque<KeptEntry<F::Ctx>>>,
 }
 
 impl<F: Field> Source<F> {
@@ -202,6 +228,7 @@ impl<F: Field> Source<F> {
             edits,
             name,
             ctx_cache: Mutex::new(VecDeque::new()),
+            kept: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -218,6 +245,33 @@ impl<F: Field> Source<F> {
         }
         cache.push_back((key, c.clone()));
         c
+    }
+
+    fn kept(&self, key: KeptKey) -> Option<Arc<Kept<F::Ctx>>> {
+        let mut kept = self.kept.lock().unwrap();
+        let i = kept.iter().position(|(k, _)| *k == key)?;
+        let e = kept.remove(i)?;
+        let out = e.1.clone();
+        kept.push_back(e);
+        Some(out)
+    }
+
+    /// A context of the same column that a kept chunk already holds.
+    fn kept_context(&self, level: LevelIndex, chunk: ChunkCoord) -> Option<Arc<F::Ctx>> {
+        let want = self.field.context_key(chunk);
+        let kept = self.kept.lock().unwrap();
+        let found = kept.iter().find(|((l, c), _)| *l == level && self.field.context_key(*c) == want);
+        found.map(|(_, k)| k.ctx.clone())
+    }
+
+    fn keep(&self, key: KeptKey, k: Kept<F::Ctx>) {
+        let mut kept = self.kept.lock().unwrap();
+        if let Some(i) = kept.iter().position(|(o, _)| *o == key) {
+            kept.remove(i);
+        } else if kept.len() >= KEPT_CHUNKS {
+            kept.pop_front();
+        }
+        kept.push_back((key, Arc::new(k)));
     }
 }
 
@@ -236,6 +290,55 @@ where
 
     fn generate(&self, level: LevelIndex, chunk: ChunkCoord) -> ChunkData {
         generate_chunk(&self.field, &self.edits, level, chunk)
+    }
+
+    fn regenerate(&self, level: LevelIndex, chunk: ChunkCoord) -> ChunkData {
+        let key = (level, chunk);
+        // Taken first: an edit that arrives meanwhile may already be in the
+        // result, and is worked out again next time.
+        let mark = self.edits.mark();
+        let old = self.kept(key);
+        let since = old.as_ref().and_then(|o| self.edits.since(o.mark));
+        let (ctx, data) = match (old, since) {
+            (Some(old), Some(edits)) => {
+                let vs = voxel_core::coords::voxel_size(level);
+                let mut boxes: Vec<(DVec3, DVec3)> = edits;
+                if boxes.len() > PATCH_BOXES {
+                    boxes = union_bounds(boxes).into_iter().collect();
+                }
+                let cb = builder::chunk_box(chunk);
+                let (c0, c1) = (cb.min, cb.min + IVec3::splat(cb.size - 1));
+                let changed: Vec<(IVec3, IVec3)> = boxes
+                    .iter()
+                    .map(|(lo, hi)| {
+                        (
+                            (*lo / vs).floor().as_ivec3() - IVec3::ONE,
+                            (*hi / vs).floor().as_ivec3() + IVec3::ONE,
+                        )
+                    })
+                    .filter(|(lo, hi)| lo.cmple(c1).all() && hi.cmpge(c0).all())
+                    .collect();
+                if changed.is_empty() {
+                    return old.data.clone();
+                }
+                let patch = builder::Patch {
+                    old: &old.data,
+                    changed: &changed,
+                };
+                let data = builder::build_chunk(&self.field, &self.edits, &old.ctx, level, chunk, Some(&patch));
+                (old.ctx.clone(), data)
+            }
+            _ => {
+                let ctx = self
+                    .kept_context(level, chunk)
+                    .unwrap_or_else(|| Arc::new(self.field.context(level, chunk)));
+                let data = builder::build_chunk(&self.field, &self.edits, &ctx, level, chunk, None);
+                (ctx, data)
+            }
+        };
+        let out = data.clone();
+        self.keep(key, Kept { ctx, data, mark });
+        out
     }
 
     fn spawn_point(&self) -> DVec3 {
@@ -291,6 +394,8 @@ pub enum Generator {
     Empty,
     /// A world described by data: height layers, biomes, caves, scatter.
     Layered(Box<layered::LayeredSpec<u16>>),
+    /// A world of whole 1 m blocks, described by data.
+    Blocks(Box<blocks::BlocksSpec<u16>>),
 }
 
 impl Generator {
@@ -307,6 +412,7 @@ impl Generator {
             Generator::Flat(f) => Arc::new(Source::new(*f, edits, "flat")),
             Generator::Empty => Arc::new(Source::new(flat::Void, edits, "empty")),
             Generator::Layered(spec) => Arc::new(Source::new(layered::Layered::new((**spec).clone(), seed), edits, "layered")),
+            Generator::Blocks(spec) => Arc::new(Source::new(blocks::Blocks::new((**spec).clone(), seed), edits, "blocks")),
         }
     }
 }

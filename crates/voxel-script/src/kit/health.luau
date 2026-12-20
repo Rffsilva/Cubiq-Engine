@@ -29,6 +29,9 @@
 --   health.kill(id, by): kill at once.
 --   health.respawn(player): bring a player back now, at full health.
 --   health.is_dead(id): true while a player waits to respawn.
+--   health.filter(fn): fn(id, amount, by) runs before damage is taken and
+--     returns the amount that gets through: armour, shields, immunity
+--     (0: nothing). Several run in the order they were added.
 --   health.settings: player_max, respawn_time, safe_time, regen (the same
 --     as the "rules" props).
 --
@@ -137,6 +140,12 @@ local function die(id, by)
     end
 end
 
+local filters = {}
+
+function health.filter(fn)
+    table.insert(filters, fn)
+end
+
 -- Every game.damage call ends up here.
 local function take(id, amount, by)
     amount = amount or 0
@@ -149,6 +158,12 @@ local function take(id, amount, by)
     end
     if (safe_until[id] or 0) > game.time() then
         return false
+    end
+    for _, fn in filters do
+        amount = fn(id, amount, by) or amount
+        if amount <= 0 then
+            return false
+        end
     end
     local hp = health.get(id) - amount
     if hp <= 0 then

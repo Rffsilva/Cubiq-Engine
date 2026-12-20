@@ -100,6 +100,12 @@ pub struct Entity {
     pub model: Option<String>,
     #[serde(default)]
     pub size: Option<[f64; 3]>,
+    /// Drawn this many times its model's size. None: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Drawn bobbing and turning (things to pick up).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hover: bool,
     /// Present on characters (players).
     #[serde(default)]
     pub character: Option<CharacterState>,
@@ -130,6 +136,11 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub walk: Option<Box<crate::nav::Walk>>,
+    /// How this one moves where it differs from everyone else (server
+    /// only; a player is told their own settings).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub moves: Option<crate::controller::Moves>,
     /// How it flies, for projectiles (server only; clients get the launch).
     #[serde(skip)]
     #[schemars(skip)]
@@ -148,6 +159,8 @@ impl Entity {
             pitch: 0.0,
             model: None,
             size: None,
+            scale: None,
+            hover: false,
             character: None,
             player: None,
             script: None,
@@ -158,6 +171,7 @@ impl Entity {
             body: None,
             walk: None,
             projectile: None,
+            moves: None,
         }
     }
 
@@ -171,6 +185,8 @@ impl Entity {
             pitch: 0.0,
             model: e.model.clone(),
             size: e.size,
+            scale: None,
+            hover: false,
             character: None,
             player: None,
             script: e.script.clone(),
@@ -181,6 +197,7 @@ impl Entity {
             body: None,
             walk: None,
             projectile: None,
+            moves: None,
         }
     }
 

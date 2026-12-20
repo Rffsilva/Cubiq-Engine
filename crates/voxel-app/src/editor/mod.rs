@@ -14,6 +14,7 @@ mod effects;
 mod entities;
 mod figures;
 mod graphs;
+mod hands;
 mod library;
 mod live;
 mod look;
@@ -21,6 +22,7 @@ mod paths;
 mod pins;
 pub mod play;
 mod profiler;
+pub mod replay;
 pub mod screens;
 mod scripts;
 mod share;
@@ -84,6 +86,10 @@ pub struct EditArgs {
     /// Seconds to wait before --capture, so the world can stream in.
     #[arg(long, default_value_t = 8.0)]
     pub capture_after: f64,
+    /// Play a timed list of controls (JSON, see editor/replay.rs) into the
+    /// game window and quit at its end. Only with `cubiq play`.
+    #[arg(skip)]
+    pub replay: Option<PathBuf>,
     /// Start on the Worlds tab previewing this generator (with its
     /// defaults), for screenshots and tests.
     #[arg(long)]
@@ -475,6 +481,7 @@ struct EditorApp {
     mcp: Option<(tokio::runtime::Runtime, tokio_util::sync::CancellationToken)>,
     mcp_port: Option<u16>,
     capture: Option<(PathBuf, f64)>,
+    replay: Option<replay::Replay>,
     share_host: Option<share::Host>,
     joined: Option<share::Joined>,
     share_log: Receiver<(bool, String)>,
@@ -651,6 +658,12 @@ impl EditorApp {
             mcp: None,
             mcp_port: args.mcp_port,
             capture: args.capture.clone().map(|p| (p, args.capture_after)),
+            replay: args.replay.as_ref().and_then(|p| {
+                let r = std::fs::read_to_string(p)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| replay::Replay::parse(&t));
+                r.map_err(|e| eprintln!("--replay {}: {e}", p.display())).ok()
+            }),
             quit: false,
             exit_code: 0,
         }
@@ -1677,6 +1690,7 @@ impl EditorApp {
                 }
             }
             let mut inst = self.game.as_mut().unwrap().objects(|n| found.get(n).copied());
+            inst.extend(self.hand_objects());
             inst.extend(self.particle_objects());
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
@@ -1753,6 +1767,39 @@ impl EditorApp {
         if let Some(g) = &mut self.gfx {
             g.eng.renderer.objects.set_instances(inst);
         }
+    }
+
+    /// The player's own arm, or what it holds, in front of the camera.
+    fn hand_objects(&mut self) -> Vec<voxel_render::ObjectInstance> {
+        let (Some(game), Some(ui), Some(g)) = (&self.game, &self.st.play, &self.gfx) else {
+            return Vec::new();
+        };
+        // Nobody holds anything in front of a cutscene's camera.
+        if !game.shown || self.st.cutscene_view.is_some() {
+            return Vec::new();
+        }
+        let now = game.now();
+        let hand = ui.hand.clone();
+        let cam = &g.eng.camera;
+        let (f, r, u) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
+        let eye = cam.pos.to_metres();
+        let mut models = std::collections::HashMap::new();
+        for n in hand.borrow().models() {
+            let Some(m) = self.object_model(&n) else { continue };
+            let size = match &self.game {
+                Some(g) => g.client.core.session.prefab_object(&n).map(|(_, v, vs)| v.size().as_dvec3() * vs),
+                None => continue,
+            };
+            if let Ok(size) = size {
+                models.insert(n, (m.id, m.voxel_size, size));
+            }
+        }
+        let (arm, _) = hands::arm_model();
+        let hand = hand.borrow();
+        hand.objects(eye, (f.as_dvec3(), r.as_dvec3(), u.as_dvec3()), now, |n| match n {
+            None => Some((hands::ARM_MODEL, play::PLAYER_VOXEL, arm.as_dvec3() * play::PLAYER_VOXEL)),
+            Some(n) => models.get(n).copied(),
+        })
     }
 
     /// Particles of running effects (a game's, and the Effects tab's
@@ -1874,6 +1921,12 @@ impl EditorApp {
     fn update_play(&mut self, dt: f64) {
         let Some(game) = &mut self.game else { return };
         let mut ui = self.st.play.take().unwrap_or_default();
+        if ui.ready
+            && let (Some(r), Some(g)) = (&mut self.replay, &mut self.gfx)
+        {
+            let cam = &mut g.eng.camera;
+            self.quit |= r.drive(dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch));
+        }
         // Watching a cutscene: the character stands still.
         let watching = game.client.core.cutscene_time(game.now()).is_some();
         // Talking: the character stands still too.
@@ -1883,6 +1936,10 @@ impl EditorApp {
             ui.controls.run = false;
         }
         let lines = game.update(dt, &mut ui);
+        if self.replay.is_some() {
+            // Its own chat lines are stage cues, not part of the show.
+            ui.messages.clear();
+        }
         // The game starts looking the way the spawn point faces, not
         // where the editor camera happened to look.
         if let (Some(yaw), Some(g)) = (game.client.core.spawn_yaw.take(), &mut self.gfx) {
@@ -1907,6 +1964,9 @@ impl EditorApp {
                 .clone()?;
             Some((l, core.ui.values.clone()))
         });
+        if let Some((l, v)) = &ui.screen {
+            ui.icons.fetch(l, v, |name| core.session.item_icon(name, screens::Icons::PX).ok());
+        }
         // The inventory and quest log: the project's screen "inventory",
         // or the built-in one.
         ui.inventory = if ui.inventory_open {
@@ -1918,14 +1978,8 @@ impl EditorApp {
         } else {
             None
         };
-        // Pictures for the screens' icons, made once per name.
-        for (l, v) in ui.screen.iter().chain(ui.inventory.iter()) {
-            for p in l.place(1920.0, 1080.0, v) {
-                if p.kind == voxel_ui::Kind::Icon && !p.text.is_empty() && !ui.icons.contains_key(&p.text) {
-                    let pic = core.session.item_icon(&p.text, play::ICON_PX).ok().map(std::sync::Arc::new);
-                    ui.icons.insert(p.text, pic);
-                }
-            }
+        if let Some((l, v)) = &ui.inventory {
+            ui.icons.fetch(l, v, |name| core.session.item_icon(name, screens::Icons::PX).ok());
         }
         let lost = game.client.lost();
         let mut show = None;
@@ -1961,6 +2015,11 @@ impl EditorApp {
                 .set_model(&g.eng.renderer.ctx.queue, play::PLAYER_MODEL, size, &voxels)
             {
                 self.st.log(true, format!("player figure: {e}"));
+            }
+            let (size, voxels) = hands::arm_model();
+            let r = &mut g.eng.renderer;
+            if let Err(e) = r.objects.set_model(&r.ctx.queue, hands::ARM_MODEL, size, &voxels) {
+                self.st.log(true, format!("player arm: {e}"));
             }
         }
         if let Some(rx) = &self.play_events
@@ -2234,7 +2293,8 @@ impl EditorApp {
                 return;
             }
         };
-        match voxel_api::generators::build(&w.generator, &params) {
+        let materials = self.handle.call(|s| Ok(s.materials().clone())).unwrap_or_default();
+        match voxel_api::generators::build(&w.generator, &params, &materials) {
             Ok((generator, _)) => {
                 w.error = None;
                 let first = !w.previewing;
@@ -2403,7 +2463,7 @@ impl ApplicationHandler for EditorApp {
             // window systems report no focus before the first).
             WindowEvent::Focused(f) => {
                 if let Some(p) = &mut self.st.player {
-                    p.paused |= !f && p.had_focus;
+                    p.paused |= !f && p.had_focus && self.replay.is_none();
                     p.had_focus |= f;
                 }
             }

@@ -28,6 +28,8 @@ pub struct Figure<'a> {
     pub yaw: f64,
     /// Full orientation (x, y, z, w) of a tumbling thing (debris).
     pub rot: Option<[f64; 4]>,
+    /// Drawn this many times its model's size.
+    pub scale: f64,
     /// Prefab (or `#<hash>` model) drawn when there is no rig.
     pub model: Option<&'a str>,
     /// Rig drawn from its parts.
@@ -86,7 +88,7 @@ impl Session {
                 let (position, rotation) = match f.rot {
                     Some(q) => (f.pos, DQuat::from_array(q).normalize()),
                     None => (
-                        f.pos + DVec3::Y * (m.size().y as f64 * vs * 0.5),
+                        f.pos + DVec3::Y * (m.size().y as f64 * vs * f.scale * 0.5),
                         // Positive angles turn +x towards +z.
                         DQuat::from_rotation_y(-f.yaw.to_radians()),
                     ),
@@ -96,7 +98,7 @@ impl Session {
                     model: m,
                     position,
                     rotation,
-                    voxel_size: vs,
+                    voxel_size: vs * f.scale,
                 });
             }
         }
@@ -113,6 +115,7 @@ impl Session {
             .iter()
             .filter(|e| e.rig.is_some() || e.model.is_some())
             .map(|e| Figure {
+                scale: 1.0,
                 pos: DVec3::from_array(e.pos),
                 yaw: e.yaw,
                 rot: None,

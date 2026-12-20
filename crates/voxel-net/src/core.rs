@@ -16,7 +16,7 @@ use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
 use crate::players::{self, PlayerData};
-use crate::proto::{Action, ClientMsg, CutsceneCue, DialogueView, EffectCue, EntityView, ServerMsg, SoundCue, State, UiState};
+use crate::proto::{Action, ClientMsg, CutsceneCue, DialogueView, EffectCue, EntityView, FirstPerson, ServerMsg, SoundCue, State, UiState};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
 use crate::{files, players::SAVE_EVERY};
 
@@ -86,6 +86,9 @@ pub struct ClientSlot {
     light_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
+    /// The arm, held thing and block outline of this player.
+    pub first_person: FirstPerson,
+    first_person_dirty: bool,
     /// The movement settings this client has.
     params_sent: Option<voxel_sim::CharacterParams>,
 }
@@ -477,6 +480,18 @@ impl CoreAccess<'_> {
         }
     }
 
+    /// Change what the player who owns `entity` sees of themselves and
+    /// points at (None: every player).
+    pub fn first_person(&mut self, entity: Option<EntityId>, change: impl Fn(&mut FirstPerson)) {
+        for c in self.clients.values_mut() {
+            if entity.is_none_or(|e| c.entity == e) {
+                let before = c.first_person.clone();
+                change(&mut c.first_person);
+                c.first_person_dirty |= before != c.first_person;
+            }
+        }
+    }
+
     /// Set the HUD text of the player who owns `entity`.
     pub fn set_hud(&mut self, entity: EntityId, text: Option<String>) {
         for c in self.clients.values_mut() {
@@ -545,11 +560,11 @@ impl ServerCore {
         let mut session = Session::new(SessionConfig {
             projects_root: Some(parent.to_path_buf()),
         });
-        session.project_open(&dir.to_string_lossy()).map_err(|e| e.to_string())?;
-        session.world_open(world).map_err(|e| e.to_string())?;
         // The copy is thrown away at the next start: no need to wait for
         // the disk on every change (what must last is in saves/).
         session.set_durable(false);
+        session.project_open(&dir.to_string_lossy()).map_err(|e| e.to_string())?;
+        session.world_open(world).map_err(|e| e.to_string())?;
         let mut log = Vec::new();
         let world_save = if session.saves_world() {
             let base = session.last_seq().map_err(|e| e.to_string())?;
@@ -701,6 +716,8 @@ impl ServerCore {
                 acted: [0; voxel_sim::ActionKind::ALL.len()],
                 light_seen: 0,
                 digging_sent: None,
+                first_person: Default::default(),
+                first_person_dirty: false,
                 params_sent: Some(self.sim.params.clone()),
             },
         );
@@ -776,16 +793,22 @@ impl ServerCore {
                     server_tick_ms: self.tick_ms,
                 },
             )),
-            ClientMsg::UiClick { element } => {
+            ClientMsg::UiClick { element, right, shift } => {
                 let Some(screen) = self.clients.get(&id).and_then(|c| c.ui.screen.clone()) else {
                     return;
                 };
                 let ok = self
                     .session
                     .ui_get(&screen)
-                    .is_ok_and(|l| l.elements.iter().any(|e| e.id == element && e.kind == voxel_ui::Kind::Button));
+                    .is_ok_and(|l| l.elements.iter().any(|e| e.id == element && e.clickable()));
                 if ok && self.pending_events.len() < 256 {
-                    self.pending_events.push(SimEvent::UiClick { entity, screen, element });
+                    self.pending_events.push(SimEvent::UiClick {
+                        entity,
+                        screen,
+                        element,
+                        button: if right { "right" } else { "left" }.into(),
+                        shift,
+                    });
                 }
             }
             ClientMsg::DialogueChoose { node, index } => self.dialogue_choose(id, &node, index as usize),
@@ -1391,6 +1414,7 @@ impl ServerCore {
             });
             self.clients.get_mut(&id).ok_or("gone")?.models.insert(h);
         }
+        let params = self.sim.params_of(self.clients.get(&id).ok_or("gone")?.entity);
         let slot = self.clients.get_mut(&id).ok_or("gone")?;
         let sounds = std::mem::take(&mut slot.sounds);
         let effects = std::mem::take(&mut slot.effects);
@@ -1439,7 +1463,8 @@ impl ServerCore {
             quests,
             light: (slot.light_seen != self.light.changes).then(|| self.light.cue.clone()).flatten(),
             digging: (slot.digging_sent != Some(self.digging)).then_some(self.digging),
-            params: (slot.params_sent.as_ref() != Some(&self.sim.params)).then(|| self.sim.params.clone()),
+            first_person: slot.first_person_dirty.then(|| slot.first_person.clone()),
+            params: (slot.params_sent.as_ref() != Some(&params)).then(|| params.clone()),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
@@ -1447,9 +1472,8 @@ impl ServerCore {
             s.items_dirty = false;
             s.light_seen = self.light.changes;
             s.digging_sent = Some(self.digging);
-            if s.params_sent.as_ref() != Some(&self.sim.params) {
-                s.params_sent = Some(self.sim.params.clone());
-            }
+            s.first_person_dirty = false;
+            s.params_sent = Some(params);
         }
         self.out.push(msg(id, ServerMsg::State(state)));
         Ok(())

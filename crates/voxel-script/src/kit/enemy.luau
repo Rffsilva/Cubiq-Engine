@@ -20,6 +20,12 @@
 --   stomp_damage (number, default 1000): health a stomp takes from it.
 --   points (number, default 1): score for the player who beats it (kit/score).
 --
+-- Any script can take an enemy over for a while (stunned, frozen, scared,
+-- in a cutscene): game.set_prop(id, "busy_until", game.time() + 3) and it
+-- neither looks, walks nor hits by itself until then (game.stop(id) first,
+-- or send it somewhere with game.walk_to). A player whose `hidden` prop is
+-- true is not noticed or chased.
+--
 -- Functions:
 --   enemy.count(): enemies alive now.
 --   enemy.clear(): remove them all.
@@ -36,6 +42,15 @@ local score = require("kit/score")
 local enemy = {}
 
 local all = {}
+
+local function busy(id)
+    return (game.prop(id, "busy_until") or 0) > game.time()
+end
+
+-- Players it leaves alone.
+local function unseen(id)
+    return game.prop(id, "dead") or game.prop(id, "hidden")
+end
 
 function enemy.count()
     local n = 0
@@ -80,7 +95,7 @@ kit.on("damage", function(id, _, by, left)
     if e then
         kit.effect(self.hurt_effect, { x = e.pos.x, y = e.pos.y + 1, z = e.pos.z })
     end
-    if by and by ~= self.target and kit.is_player(by) and not game.prop(by, "dead") then
+    if by and by ~= self.target and kit.is_player(by) and not unseen(by) and not busy(id) then
         local ok, found = pcall(game.follow, id, by, 0.8, { run = self.run })
         if ok and found then
             self.target = by
@@ -97,13 +112,13 @@ end
 
 local function think(self)
     local e = game.entity(self.id)
-    if e == nil then
+    if e == nil or busy(self.id) then
         return
     end
     local t = self.target
     if t then
         local te = game.entity(t)
-        if te == nil or te.props.dead or kit.dist(te.pos, e.pos) > self.sight * 1.5 then
+        if te == nil or te.props.dead or te.props.hidden or kit.dist(te.pos, e.pos) > self.sight * 1.5 then
             drop_target(self)
         elseif not game.walking(self.id) then
             -- Lost the path (it got stuck or was stopped): look again.
@@ -114,7 +129,7 @@ local function think(self)
         return
     end
     for _, p in kit.players() do
-        if kit.dist(p.pos, e.pos) <= self.sight and not game.prop(p.id, "dead") then
+        if kit.dist(p.pos, e.pos) <= self.sight and not unseen(p.id) then
             if not self.needs_sight or game.can_see(self.id, p.id) then
                 local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run })
                 if ok and found then
@@ -164,7 +179,7 @@ end
 
 function enemy.tick(self)
     local e = game.entity(self.id)
-    if e == nil then
+    if e == nil or busy(self.id) then
         return
     end
     local pos = e.pos
@@ -176,7 +191,7 @@ function enemy.tick(self)
         local above = q.y - pos.y
         local before = self.last_y[p.id]
         self.last_y[p.id] = q.y
-        if flat < 9 and not game.prop(p.id, "dead") then
+        if flat < 9 and not unseen(p.id) then
             if self.stomp and flat < 0.7 * 0.7 and above > 0.7 and above < 2.2 and before and q.y < before - 0.01 then
                 health.damage(self.id, self.stomp_damage, p.id)
                 return
