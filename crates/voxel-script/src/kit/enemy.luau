@@ -131,7 +131,7 @@ kit.on("damage", function(id, _, by, left)
         kit.effect(self.hurt_effect, { x = e.pos.x, y = e.pos.y + 1, z = e.pos.z })
     end
     if by and by ~= self.target and is_target(self, by) and not unseen(by) and not busy(id) then
-        local ok, found = pcall(game.follow, id, by, 0.8, { run = self.run })
+        local ok, found = pcall(game.follow, id, by, 0.8, { run = self.run, later = true })
         if ok and found then
             self.target = by
         end
@@ -166,7 +166,7 @@ local function think(self)
     for _, p in candidates(self) do
         if kit.dist(p.pos, e.pos) <= self.sight and not unseen(p.id) then
             if not self.needs_sight or game.can_see(self.id, p.id) then
-                local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run })
+                local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run, later = true })
                 if ok and found then
                     self.target = p.id
                 end

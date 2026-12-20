@@ -62,6 +62,23 @@ impl Default for NavParams {
 }
 
 impl NavParams {
+    /// These settings (grid, drops, node limit, kill zone) for a body of
+    /// another size and moves: its width, height, step, jump and run.
+    pub fn with_body(&self, c: &CharacterParams) -> Self {
+        let b = Self::for_character(c);
+        Self {
+            half_width: b.half_width,
+            height: b.height,
+            step_up: b.step_up,
+            // A game (or call) that turned jumping off keeps it off.
+            jump_up: if self.jump_up > 0.0 { b.jump_up } else { 0.0 },
+            leap_speed: if self.leap_speed > 0.0 { b.leap_speed } else { 0.0 },
+            jump_speed: b.jump_speed,
+            gravity: b.gravity,
+            ..*self
+        }
+    }
+
     /// Settings that match a character's size and moves.
     pub fn for_character(c: &CharacterParams) -> Self {
         // Highest jump: v^2 / 2g, less a margin.
@@ -326,7 +343,7 @@ impl std::hash::Hasher for SquareHasher {
 
 type SquareMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<SquareHasher>>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Open {
     f: f64,
     g: f64,
@@ -538,177 +555,257 @@ impl Grid<'_> {
 /// Find a path for a character from `from` to `to` (both feet positions,
 /// roughly: each is moved to the nearest floor within a few metres).
 pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<NavPath, NavError> {
-    let vs = w.voxel_size();
-    let start = floor_near(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
-    let goal = floor_near(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
-    let mut g = Grid {
-        w,
-        p: *p,
-        vs,
-        reach: SquareMap::default(),
-        cols: SquareMap::default(),
-        fit: SquareMap::default(),
-    };
-    let cell = |x: f64| (x / p.cell).floor() as i32;
-    let sk: Key = (cell(start.x), cell(start.z), (start.y / vs).round() as i32);
-    let gk: Key = (cell(goal.x), cell(goal.z), (goal.y / vs).round() as i32);
+    let mut s = Search::new(w, p, from, to)?;
+    loop {
+        if let Some(path) = s.run(w, usize::MAX) {
+            return Ok(path);
+        }
+    }
+}
+
+const DIRS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+
+/// A path search that can stop after some squares and go on later (on
+/// the next tick), so long searches never freeze a game. The world may
+/// change in between; the path is checked as it is walked.
+#[derive(Clone)]
+pub struct Search {
+    p: NavParams,
+    vs: f64,
+    start: DVec3,
+    goal: DVec3,
+    gk: Key,
+    keys: Vec<Key>,
+    parent: Vec<usize>,
+    cost: Vec<f64>,
+    closed: Vec<bool>,
+    /// The way into each node was a jump across a gap.
+    leapt: Vec<bool>,
+    index: SquareMap<Key, usize>,
+    open: BinaryHeap<Open>,
+    best: (f64, usize),
+    reached: Option<usize>,
+    explored: usize,
+    reach: SquareMap<Key, Option<i32>>,
+    cols: SquareMap<(i32, i32), (i32, i32, Vec<i32>)>,
+    fit: SquareMap<Key, bool>,
+}
+
+impl Search {
+    /// Start a search: find floors near both ends (cheap).
+    pub fn new(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<Self, NavError> {
+        let vs = w.voxel_size();
+        let start = floor_near(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
+        let goal = floor_near(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
+        let cell = |x: f64| (x / p.cell).floor() as i32;
+        let sk: Key = (cell(start.x), cell(start.z), (start.y / vs).round() as i32);
+        let gk: Key = (cell(goal.x), cell(goal.z), (goal.y / vs).round() as i32);
+        let mut s = Self {
+            p: *p,
+            vs,
+            start,
+            goal,
+            gk,
+            keys: vec![sk],
+            parent: vec![usize::MAX],
+            cost: vec![0.0],
+            closed: vec![false],
+            leapt: vec![false],
+            index: SquareMap::from_iter([(sk, 0)]),
+            open: BinaryHeap::new(),
+            best: (0.0, 0),
+            reached: None,
+            explored: 0,
+            reach: SquareMap::default(),
+            cols: SquareMap::default(),
+            fit: SquareMap::default(),
+        };
+        let h0 = s.h(sk);
+        s.open.push(Open { f: h0, g: 0.0, node: 0 });
+        s.best = (h0, 0);
+        Ok(s)
+    }
+
+    /// Squares looked at so far.
+    pub fn explored(&self) -> usize {
+        self.explored
+    }
+
+    /// Where the search ends up going (the goal's floor).
+    pub fn goal(&self) -> DVec3 {
+        self.goal
+    }
+
     // Octile distance over the grid (exact for its eight directions on
     // flat ground), weighted a little: a slightly longer path found much
     // faster. Smoothing straightens it afterwards.
-    let h = |k: Key, g: &Grid| {
-        let d = g.feet(k) - goal;
-        let (a, b) = (d.x.abs(), d.z.abs());
-        let octile = a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b);
-        HEURISTIC_WEIGHT * octile
-    };
+    fn h(&self, k: Key) -> f64 {
+        let (x, z) = ((k.0 as f64 + 0.5) * self.p.cell, (k.1 as f64 + 0.5) * self.p.cell);
+        let (a, b) = ((x - self.goal.x).abs(), (z - self.goal.z).abs());
+        HEURISTIC_WEIGHT * (a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b))
+    }
 
-    let mut keys: Vec<Key> = vec![sk];
-    let mut parent: Vec<usize> = vec![usize::MAX];
-    let mut cost: Vec<f64> = vec![0.0];
-    let mut closed: Vec<bool> = vec![false];
-    // The way into each node was a jump across a gap.
-    let mut leapt: Vec<bool> = vec![false];
-    let mut index: SquareMap<Key, usize> = SquareMap::from_iter([(sk, 0)]);
-    let mut open = BinaryHeap::from([Open {
-        f: h(sk, &g),
-        g: 0.0,
-        node: 0,
-    }]);
-    let mut best = (h(sk, &g), 0usize);
-    let mut reached = None;
-    let mut explored = 0;
-    const DIRS: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
-    while let Some(o) = open.pop() {
-        if closed[o.node] || o.g > cost[o.node] {
-            continue;
-        }
-        closed[o.node] = true;
-        explored += 1;
-        let k = keys[o.node];
-        let hk = h(k, &g);
-        if hk < best.0 {
-            best = (hk, o.node);
-        }
-        if (k.0, k.1) == (gk.0, gk.1) && ((k.2 - gk.2) as f64 * vs).abs() <= p.step_up + 1e-9 {
-            reached = Some(o.node);
-            break;
-        }
-        if explored >= p.max_nodes {
-            break;
-        }
-        let here = g.feet(k);
-        let mut moves: Vec<(Key, bool)> = Vec::with_capacity(16);
-        for (dx, dz) in DIRS {
-            if let Some(f) = g.floor(k.0 + dx, k.1 + dz, k.2) {
-                let mut ok = true;
-                if dx != 0 && dz != 0 {
-                    // No cutting corners: both side squares must be open too.
-                    let a = g.floor(k.0 + dx, k.1, k.2);
-                    let b = g.floor(k.0, k.1 + dz, k.2);
-                    let near = |x: Option<i32>| x.is_some_and(|x| ((x - k.2) as f64 * vs).abs() <= p.step_up.max(p.jump_up));
-                    ok = near(a) && near(b) && !g.needs_jump(k.2, f);
-                }
-                // Never walk onto a square with only the edge of the box
-                // over ground (corners of platforms, the rim of a cliff):
-                // the character slides off. Going straight up a step or a
-                // ledge passes over its rim, and the goal's own square may
-                // be one.
-                let nk = (k.0 + dx, k.1 + dz, f);
-                let up_straight = f > k.2 && (dx == 0 || dz == 0);
-                let rims = g.on_edge(nk) || g.on_edge(k);
-                // Between two rims there may be a gap: walk only if there is
-                // ground under the middle of the way.
-                let ok = ok && (!rims || g.ground_between(k, nk));
-                if ok && ((nk.0, nk.1) == (gk.0, gk.1) || up_straight || !g.on_edge(nk)) {
-                    moves.push((nk, false));
-                }
+    /// Look at up to `budget` more squares. The path when the search is
+    /// over (reached the goal, ran out of squares, or hit `max_nodes`);
+    /// None: call again (on a later tick) to go on.
+    pub fn run(&mut self, w: &mut dyn VoxelWorld, budget: usize) -> Option<NavPath> {
+        let mut g = Grid {
+            w,
+            p: self.p,
+            vs: self.vs,
+            reach: std::mem::take(&mut self.reach),
+            cols: std::mem::take(&mut self.cols),
+            fit: std::mem::take(&mut self.fit),
+        };
+        let done = self.expand(&mut g, budget);
+        let out = done.then(|| self.finish(&mut g));
+        self.reach = std::mem::take(&mut g.reach);
+        self.cols = std::mem::take(&mut g.cols);
+        self.fit = std::mem::take(&mut g.fit);
+        out
+    }
+
+    /// True when the search is over.
+    fn expand(&mut self, g: &mut Grid, budget: usize) -> bool {
+        let (p, vs, gk) = (self.p, self.vs, self.gk);
+        let mut spent = 0usize;
+        loop {
+            if spent >= budget {
+                return false;
             }
-            if let Some(nk) = g.leap(k, dx, dz) {
-                moves.push((nk, true));
+            let Some(o) = self.open.pop() else { return true };
+            if self.closed[o.node] || o.g > self.cost[o.node] {
+                continue;
             }
-        }
-        for (nk, leap) in moves {
-            let jump = leap || g.needs_jump(k.2, nk.2);
-            let step = (g.feet(nk) - here).length()
-                + if leap {
-                    3.0
-                } else if jump {
-                    2.0
-                } else {
-                    0.0
-                };
-            let ng = o.g + step;
-            let i = match index.get(&nk) {
-                Some(&i) => {
-                    if closed[i] || ng >= cost[i] {
-                        continue;
+            self.closed[o.node] = true;
+            self.explored += 1;
+            spent += 1;
+            let k = self.keys[o.node];
+            let hk = self.h(k);
+            if hk < self.best.0 {
+                self.best = (hk, o.node);
+            }
+            if (k.0, k.1) == (gk.0, gk.1) && ((k.2 - gk.2) as f64 * vs).abs() <= p.step_up + 1e-9 {
+                self.reached = Some(o.node);
+                return true;
+            }
+            if self.explored >= p.max_nodes {
+                return true;
+            }
+            let here = g.feet(k);
+            let mut moves: Vec<(Key, bool)> = Vec::with_capacity(16);
+            for (dx, dz) in DIRS {
+                if let Some(f) = g.floor(k.0 + dx, k.1 + dz, k.2) {
+                    let mut ok = true;
+                    if dx != 0 && dz != 0 {
+                        // No cutting corners: both side squares must be open too.
+                        let a = g.floor(k.0 + dx, k.1, k.2);
+                        let b = g.floor(k.0, k.1 + dz, k.2);
+                        let near = |x: Option<i32>| x.is_some_and(|x| ((x - k.2) as f64 * vs).abs() <= p.step_up.max(p.jump_up));
+                        ok = near(a) && near(b) && !g.needs_jump(k.2, f);
                     }
-                    cost[i] = ng;
-                    parent[i] = o.node;
-                    leapt[i] = leap;
-                    i
+                    // Never walk onto a square with only the edge of the box
+                    // over ground (corners of platforms, the rim of a cliff):
+                    // the character slides off. Going straight up a step or a
+                    // ledge passes over its rim, and the goal's own square may
+                    // be one.
+                    let nk = (k.0 + dx, k.1 + dz, f);
+                    let up_straight = f > k.2 && (dx == 0 || dz == 0);
+                    let rims = g.on_edge(nk) || g.on_edge(k);
+                    // Between two rims there may be a gap: walk only if there is
+                    // ground under the middle of the way.
+                    let ok = ok && (!rims || g.ground_between(k, nk));
+                    if ok && ((nk.0, nk.1) == (gk.0, gk.1) || up_straight || !g.on_edge(nk)) {
+                        moves.push((nk, false));
+                    }
                 }
-                None => {
-                    let i = keys.len();
-                    keys.push(nk);
-                    parent.push(o.node);
-                    cost.push(ng);
-                    closed.push(false);
-                    leapt.push(leap);
-                    index.insert(nk, i);
-                    i
+                if let Some(nk) = g.leap(k, dx, dz) {
+                    moves.push((nk, true));
                 }
-            };
-            open.push(Open {
-                f: ng + h(nk, &g),
-                g: ng,
-                node: i,
-            });
+            }
+            for (nk, leap) in moves {
+                let jump = leap || g.needs_jump(k.2, nk.2);
+                let step = (g.feet(nk) - here).length()
+                    + if leap {
+                        3.0
+                    } else if jump {
+                        2.0
+                    } else {
+                        0.0
+                    };
+                let ng = o.g + step;
+                let i = match self.index.get(&nk) {
+                    Some(&i) => {
+                        if self.closed[i] || ng >= self.cost[i] {
+                            continue;
+                        }
+                        self.cost[i] = ng;
+                        self.parent[i] = o.node;
+                        self.leapt[i] = leap;
+                        i
+                    }
+                    None => {
+                        let i = self.keys.len();
+                        self.keys.push(nk);
+                        self.parent.push(o.node);
+                        self.cost.push(ng);
+                        self.closed.push(false);
+                        self.leapt.push(leap);
+                        self.index.insert(nk, i);
+                        i
+                    }
+                };
+                let f = ng + self.h(nk);
+                self.open.push(Open { f, g: ng, node: i });
+            }
         }
     }
-    let complete = reached.is_some();
-    let end = reached.unwrap_or(best.1);
-    let mut chain = Vec::new();
-    let mut i = end;
-    while i != usize::MAX {
-        chain.push((keys[i], leapt[i]));
-        i = parent[i];
-    }
-    chain.reverse();
-    // Squares to points: the real start and goal at the ends.
-    let mut pts: Vec<Waypoint> = Vec::with_capacity(chain.len() + 1);
-    for (n, (k, leap)) in chain.iter().enumerate() {
-        let jump = n > 0 && (*leap || g.needs_jump(chain[n - 1].0.2, k.2));
-        pts.push(Waypoint {
-            pos: g.feet(*k).to_array(),
-            jump,
-            leap: *leap,
-        });
-    }
-    pts[0].pos = start.to_array();
-    if complete {
-        let last = pts.len() - 1;
-        if last == 0 || !pts[last].jump {
-            pts[last].pos = goal.to_array();
-        } else {
+
+    fn finish(&self, g: &mut Grid) -> NavPath {
+        let complete = self.reached.is_some();
+        let end = self.reached.unwrap_or(self.best.1);
+        let mut chain = Vec::new();
+        let mut i = end;
+        while i != usize::MAX {
+            chain.push((self.keys[i], self.leapt[i]));
+            i = self.parent[i];
+        }
+        chain.reverse();
+        // Squares to points: the real start and goal at the ends.
+        let mut pts: Vec<Waypoint> = Vec::with_capacity(chain.len() + 1);
+        for (n, (k, leap)) in chain.iter().enumerate() {
+            let jump = n > 0 && (*leap || g.needs_jump(chain[n - 1].0.2, k.2));
             pts.push(Waypoint {
-                pos: goal.to_array(),
-                jump: false,
-                leap: false,
+                pos: g.feet(*k).to_array(),
+                jump,
+                leap: *leap,
             });
         }
+        pts[0].pos = self.start.to_array();
+        if complete {
+            let last = pts.len() - 1;
+            if last == 0 || !pts[last].jump {
+                pts[last].pos = self.goal.to_array();
+            } else {
+                pts.push(Waypoint {
+                    pos: self.goal.to_array(),
+                    jump: false,
+                    leap: false,
+                });
+            }
+        }
+        let points = smooth(g, pts);
+        let length = points
+            .windows(2)
+            .map(|w| (DVec3::from_array(w[1].pos) - DVec3::from_array(w[0].pos)).length())
+            .sum();
+        NavPath {
+            points,
+            length,
+            complete,
+            explored: self.explored,
+        }
     }
-    let points = smooth(&mut g, pts);
-    let length = points
-        .windows(2)
-        .map(|w| (DVec3::from_array(w[1].pos) - DVec3::from_array(w[0].pos)).length())
-        .sum();
-    Ok(NavPath {
-        points,
-        length,
-        complete,
-        explored,
-    })
 }
 
 /// Drop corners that a straight walk can skip.

@@ -259,7 +259,7 @@ impl GameRules for Shooter {
     fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]) {
         for e in events {
             match e {
-                SimEvent::Action { entity, which, aim } => {
+                SimEvent::Action { entity, which, aim, .. } => {
                     self.actions.push((which.name().to_string(), *aim));
                     if *which != voxel_sim::ActionKind::Primary {
                         continue;

@@ -2041,6 +2041,9 @@ impl EditorApp {
             show = game.client.core.session.world_source().ok();
         }
         let eye = (game.shown && !watching).then(|| game.client.core.camera_pos());
+        // A camera the game points (a strategy view from above): the
+        // mouse does not turn it.
+        let fixed_look = eye.and_then(|_| game.client.core.camera_look());
         let view = game.client.core.first_person.camera.clone();
         if let Some(p) = &mut self.st.player
             && game.shown
@@ -2088,6 +2091,10 @@ impl EditorApp {
         }
         if let (Some(eye), Some(g)) = (eye, &mut self.gfx) {
             g.eng.camera.pos = WorldPos::from_metres(eye);
+            if let Some((yaw, pitch)) = fixed_look {
+                g.eng.camera.yaw = (yaw as f32).to_radians();
+                g.eng.camera.pitch = (pitch as f32).to_radians().clamp(-1.5607, 1.5607);
+            }
             // The game's field of view and tilt; the player's own field of
             // view comes back when the game lets go of it.
             let cam = &mut g.eng.camera;

@@ -14,8 +14,8 @@ Every script file runs once when the game starts. A script can:
   its own `self` table (`self.id`, `self.name`, `self.kind`, plus anything
   you store on it) and these methods are called when they apply:
   `init(self)`, `tick(self, dt)`, `enter(self, who)` and `exit(self, who)`
-  (trigger entities: a character walked in or out), `arrive(self)` and
-  `stuck(self)` (walking characters), `enter_water(self)` and
+  (trigger entities: a character walked in or out), `arrive(self)`,
+  `stuck(self)` and `no_way(self)` (walking characters), `enter_water(self)` and
   `leave_water(self)` (it went into or came out of water), `removed(self)`,
   `interact(self, player)` (a player pressed the interact key, E, within
   3 m of it: a lever, a shopkeeper) and `damaged(self, amount, source)`
@@ -68,7 +68,11 @@ end)
   of time 3 times within 10 seconds (an endless loop) is stopped until
   the scripts reload. `game.time_left()` says how many milliseconds of
   this tick's script time are left: check it in long loops and finish
-  the work next tick (`game.after(0, fn)`). Errors name the script and
+  the work next tick (`game.after(0, fn)`). `game.clock()` is a
+  stopwatch in milliseconds (wall time, fractions included): take it
+  before and after some work to see what the work costs. It differs from
+  run to run, so measure with it but never let the game depend on it
+  (use `game.time()` for that). Errors name the script and
   line and do not stop other scripts.
   Time spent inside world lookups (`game.voxel`, `game.ground`,
   `game.raycast`) and path searches does not count: the first look at
@@ -111,6 +115,7 @@ end)
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
+| `"no_way"` | who | no way leads all the way to where a character was sent (`walk_to`, `follow`): it walks as close as it can, or stays put with `whole = true` |
 | `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
 | `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
 | `"chat"` | player, text | a player typed a chat line (everyone sees it too); with `game.ask` characters can answer |
@@ -118,7 +123,7 @@ end)
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
 | `"control"` | player, name, down | a control the game made with `game.set_keys{controls = {reload = "R"}}` went down (`down` true) or up (false) |
-| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"menu"` (Esc, only with `game.set_keys{own_menu = true}`), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
+| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"menu"` (Esc, only with `game.set_keys{own_menu = true}`), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` where the aim starts: their eyes, or the camera for a click through a free pointer (`game.set_pointer`). At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
 | `"quest_start"` | player, quest | a player started a quest (a script, a dialogue choice or `kit/quests` started it) |
@@ -228,8 +233,12 @@ sees at most one screen at a time.
   {score}"`), bars fill from it, and elements with `show_if = "key"`
   appear only while it is set and not `0`, `""` or `false`. Values are
   numbers, text or true/false; `nil` removes one. Only changes are sent,
-  so setting the same value every tick costs nothing. Up to 256 values
-  per player.
+  so setting the same value every tick costs nothing. Up to 1024 values
+  per player by default (`game.set_limits{screen_values = n}`).
+- Clicks with a free pointer (`game.set_pointer{world_clicks = true}`):
+  panels, buttons, slots, bars and icons keep clicks on the screen; text
+  only on a background. An element's `catch_clicks = false` lets them
+  through to the world (a see-through frame), `true` keeps them.
 - An `icon` element draws an item's picture (a prefab or library prop):
   its `text` is the item's name, or `"{slot1}"` to show whatever item a
   script sets with `game.ui_set(p, "slot1", "torch")` (nil: empty).
@@ -345,7 +354,11 @@ use these for anything that must last.
   set.
 - `game.set_data(player, key, value)`: save a number, text (at most 300
   characters) or true/false; `nil` removes it. A player holds at most
-  256 values; keys are at most 64 characters.
+  4096 values by default (`game.set_limits`); keys are at most 64
+  characters.
+- `game.set_limits{saved_values = n, screen_values = n}`: how many saved
+  values (up to 65536) and screen values (`game.ui_set`, up to 16384)
+  each player may hold; `game.limits()` reads them.
 - `game.give(player, item, count?)`: give `count` (default 1) of an
   item. Returns how many they have now. A player holds at most 64
   different items.
@@ -552,30 +565,47 @@ player's first active quest and its step) for a line on the HUD.
 
 ### AI: walking characters
 Any entity that is not a player can walk the world like a player does
-(gravity, steps, jumps onto ledges up to about 0.85 m, falls up to 3 m),
-along a path the server finds round walls and over hills. Give it
-`rig = "player"` (or your own rig) and it animates as it walks.
+(gravity, steps, jumps onto ledges up to about 0.85 m by default, falls
+up to 3 m), along a path the server finds round walls and over hills.
+Path searches use each character's own body: its width, height, step
+and jump as set with `game.set_movement(settings, id)` (give it
+`jump = 1.5` and its paths go up 1 m blocks). Give it `rig = "player"`
+(or your own rig) and it animates as it walks.
 - `game.walk_to(id, pos, opts)`: send it walking to `pos`. Returns `true`
-  if the path reaches there, `false` if it will get as close as it can,
-  `nil` if there is nowhere to stand near it. `opts` (optional):
-  `{run = true, jump = false, max_drop = 1, max_nodes = 20000}`. When it
-  arrives, `arrive(self)` and the `"arrive"` event run; if it is blocked
-  for about 3 seconds it stops and `"stuck"` runs.
+  if the way goes all the way there, `false` if there is no way all the
+  way (it walks to the nearest place it can reach and `"no_way"` runs),
+  `nil` if there is nowhere to stand near `pos`. `opts` (optional):
+  `{run = true, jump = false, max_drop = 1, max_nodes = 20000,
+  later = true, whole = true}`. `later = true` finds the way in the
+  background over the next ticks, so the tick is never slow however long
+  the search: it returns `true` at once (or `nil`), `game.walking(id)` is
+  true while it searches, it sets off once the way is found, and
+  `"no_way"` runs if the way does not go all the way. `whole = true`: go
+  only if the way goes all the way; otherwise stay put (`"no_way"` still
+  runs). When it arrives, `arrive(self)` and the `"arrive"` event run;
+  if it is blocked for about 3 seconds it stops and `"stuck"` runs.
 - `game.follow(id, target, distance, opts)`: keep walking after another
   entity (a player), stopping `distance` metres from it (default 2). The
   path is found again as the target moves. `"arrive"` runs each time it
-  catches up.
-- `game.stop(id)`: stop walking or following.
-- `game.walking(id)`: true while it is walking or following.
+  catches up. Same `opts` as `walk_to` (`later = true` for the first
+  search; later ones run as it walks).
+- `game.stop(id)`: stop walking, following or searching.
+- `game.walking(id)`: true while it is walking, following or searching.
 - `game.path(from, to, opts)`: the path without walking it:
   `{points = {{x, y, z, jump}...}, length, complete}`, or `nil`.
+  `opts.body = id` searches as that character would walk (its size,
+  step and jump); otherwise as the game's default body.
+- `game.set_path_budget(squares)`: how many squares all background
+  searches (`later = true`) together may look at in one tick (default
+  2000; share it out among them). `game.path_budget()` reads it.
 - `game.can_see(a, b)`: true if nothing solid is between them. `a` and
   `b` are entity ids (their eyes) or positions.
 
-At most 8 path searches (`walk_to`, `follow`, `path`) per tick; a search
-looks at up to 6000 squares of 0.5 m by default (`max_nodes` up to
-40000). Long paths cost more: send characters in short hops, or start
-searches on different ticks. A guard that chases players it can see:
+At most 8 searches that run at once (`walk_to`, `follow`, `path` without
+`later`) per tick; background ones have no such limit. A search looks at
+up to 6000 squares of 0.5 m by default (`max_nodes` up to 40000). Long
+searches that run at once make the tick slow: use `later = true` for
+many characters (kit/npc and kit/enemy do). A guard that chases players it can see:
 
 ```lua
 local Guard = {}
@@ -692,11 +722,57 @@ play`), and everything a block game needs:
   for over the shoulder); `view = "first"` (default) at the eyes.
   `fov` (degrees across the screen, 10 to 170; nil: the player's own)
   and `tilt` (degrees round the view direction: leaning, a hit, a
-  drunk sway). Each call replaces the last; `game.set_camera(nil, p)`
+  drunk sway). `pitch` (-90 to 90, negative looks down) and `yaw`
+  (degrees, 0 = +x, 90 = +z) fix which way the camera looks: the mouse
+  no longer turns it (a strategy or town view). `at = {x, y, z}` keeps
+  the camera at that place instead of with the character; `look_at =
+  {x, y, z}` points it at a place. A view from above that moves with the
+  player: `{view = "third", distance = 20, pitch = -60, yaw = 90}`
+  (walking keys move along the ground, relative to the camera; with
+  `game.set_motion{mode = "fly"}` the character can be the invisible
+  camera rig). Each call replaces the last; `game.set_camera(nil, p)`
   gives back the usual camera.
 - `game.camera(player)`: those settings now.
+- `game.set_pointer(settings, player?)`: what the mouse pointer does.
+  `free = true`: it stays free (shown) instead of turning the view, as
+  in a strategy game. `events = true`: the game hears it, in the
+  `"pointer"` event (below). `world_clicks = true`: clicks on the world
+  reach the game as actions (`"action"`, aimed through the pointer, its
+  `eye` the camera) even while a screen with buttons is open; clicks on
+  the screen's panels, buttons and slots stay on the screen (an
+  element's `catch_clicks` changes that). `nil` gives back the default.
+- `game.pointer(player)`: what the pointer last did (as the event's
+  table), or `nil`.
+- `"pointer"` event (player, at), only with `events = true`: `at.phase`
+  is `"move"`, `"press"`, `"drag"` (moved with a button held) or
+  `"release"`; `at.button` `"left"`, `"right"` or `"middle"`; `at.x`,
+  `at.y` where on the screen (0 to 1 from the left and from the top);
+  `at.start` where a drag started (`{x, y}`, for box select); `at.from`
+  and `at.dir` the ray through the pointer; `at.point`, `at.normal`,
+  `at.distance`, `at.material` what it points at in the world (none
+  over the sky); `at.buttons` the buttons held (`at.buttons.left`);
+  `at.shift`, `at.ctrl`, `at.alt`; `at.held` the game's own controls
+  held (`at.held.rotate`); `at.over` the id of the screen element under
+  it and `at.on_screen` true when that element catches clicks. Moves and
+  drags come at most once a tick.
 - `game.quit(player?)`: close the game window of a player (in the
   editor: stop the test).
+
+A town game seen from above, with a free pointer, a building preview
+under it and box select:
+```lua
+game.on("join", function(p)
+  game.set_camera({view = "third", distance = 25, pitch = -65, yaw = 90}, p)
+  game.set_pointer({free = true, events = true, world_clicks = true}, p)
+  game.set_lighting({ambient = 0.5}, p)   -- readable at night, for them
+end)
+game.on("pointer", function(p, at)
+  if at.point then game.ring(at.point, 1.5, {player = p, seconds = 0.2}) end
+  if at.phase == "release" and at.start and at.button == "left" then
+    -- box select between at.start and {x = at.x, y = at.y} (screen 0..1)
+  end
+end)
+```
 
 Give `player = nil` for everyone; set these in a `"join"` handler. Hold
 to mine, for a world of whole blocks (the `blocks` generator):
@@ -804,6 +880,11 @@ have to keep them itself.
   Settings left out stay as they are (a running day-night cycle goes
   on). `game.set_lighting(nil)` goes back to the world's own lighting.
   The world's lighting file is not changed.
+- One player only: give a player id last, `game.set_lighting(settings,
+  player)`, `game.set_time_of_day(hour, day_minutes, player)` and
+  `game.time_of_day(player)`. That player sees their own lighting over
+  the game's (a bright view from above at night, a dark cave for one
+  player); `game.set_lighting(nil, player)` gives them the game's again.
 
 ```lua
 -- A day lasts 20 minutes; the game starts at dawn.
@@ -811,6 +892,8 @@ game.set_time_of_day(6, 20)
 -- A storm: thick fog and a grey sky; later, clear again.
 game.set_lighting{fog_m = 60, sky_colour = "#5a6070", sun_strength = 0.4}
 game.after(60, function() game.set_lighting{fog_m = 600, sky_colour = "#6fa8e8", sun_strength = 1} end)
+-- The town seen from above stays readable at night for this player.
+game.on("join", function(p) game.set_lighting({ambient = 0.6, exposure = 1.3}, p) end)
 -- Night falls: enemies come out.
 game.every(5, function()
   local h = game.time_of_day()

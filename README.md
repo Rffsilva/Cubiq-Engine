@@ -212,17 +212,20 @@ Working on the engine itself (Rust): read [AGENTS.md](AGENTS.md).
 ## Troubleshooting
 
 - **The build fails at "linking" on a Mac with "tapi error ... unknown
-  architecture arm64e.x1-macos".** This is the macOS 27 SDK.
-  `scripts/install-from-source.sh` notices and builds again with the newest macOS 26
-  SDK it finds. By hand:
+  architecture arm64e.x1-macos".** This is the macOS 27 SDK on macOS 26.
+  Builds in this repository link through `scripts/macos-linker.sh`
+  (set in `.cargo/config.toml`), which picks an SDK made for the Mac's
+  own macOS when the newest one is for a newer macOS, so plain `cargo
+  build` works. If it says no such SDK was found, install the Command
+  Line Tools for your macOS, or set one by hand:
 
   ```sh
   export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
   cargo build --release -p voxel-app
   ```
 
-  (`ls /Library/Developer/CommandLineTools/SDKs` shows which you have.) Set
-  the same `SDKROOT` for later `cargo` commands in this repository.
+  (`ls /Library/Developer/CommandLineTools/SDKs` shows which you have.) A
+  `SDKROOT` you set always wins.
 - **`voxel: command not found`.** Open a new Terminal window. If it is
   still missing, run `./scripts/install-from-source.sh` again and say yes to the PATH
   question, or use `~/.local/bin/cubiq`.

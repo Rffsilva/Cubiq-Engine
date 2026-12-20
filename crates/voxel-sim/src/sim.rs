@@ -151,6 +151,12 @@ pub enum SimEvent {
     Stuck {
         entity: EntityId,
     },
+    /// No way leads all the way to where a character was sent: it walks
+    /// to the nearest place it can reach (or stays, if asked to go only
+    /// all the way).
+    NoWay {
+        entity: EntityId,
+    },
     /// A game script marked a milestone with `game.track` (telemetry,
     /// tests): `entity` is the player it is about, if any.
     Track {
@@ -197,6 +203,15 @@ pub enum SimEvent {
         which: crate::hit::ActionKind,
         /// Where they aim: a direction of length 1.
         aim: [f64; 3],
+        /// Where the aim starts when it is not the character's eyes: the
+        /// camera, for a click through a free mouse pointer.
+        from: Option<[f64; 3]>,
+    },
+    /// A player's free mouse pointer moved, was pressed, dragged or let
+    /// go (games that ask, `game.set_pointer{events = true}`).
+    Pointer {
+        entity: EntityId,
+        pointer: Box<crate::hit::Pointer>,
     },
     /// A player pressed or let go of a control the game made.
     Control {
@@ -254,7 +269,26 @@ pub struct Sim {
     pub(crate) platform_prev: BTreeMap<EntityId, Aabb>,
     /// Characters and bodies that were in liquid after the last tick.
     wet: BTreeSet<EntityId>,
+    /// Path searches going on over several ticks (`walk_to_later`).
+    searches: BTreeMap<EntityId, Pending>,
+    /// Events for the next tick's list (from calls between ticks).
+    later_events: Vec<SimEvent>,
+    /// Squares all background searches together may look at in one tick.
+    pub nav_budget: usize,
 }
+
+/// A walk waiting for its path search to finish.
+struct Pending {
+    search: Box<nav::Search>,
+    to: DVec3,
+    run: bool,
+    follow: Option<(EntityId, f64)>,
+    /// Walk only if the way goes all the way.
+    whole: bool,
+}
+
+/// Squares background path searches may look at per tick, by default.
+pub const NAV_BUDGET: usize = 2000;
 
 impl Sim {
     /// A simulation of a level: its entities, and where players appear if
@@ -277,7 +311,21 @@ impl Sim {
             default_spawn,
             platform_prev: BTreeMap::new(),
             wet: BTreeSet::new(),
+            searches: BTreeMap::new(),
+            later_events: Vec::new(),
+            nav_budget: NAV_BUDGET,
         }
+    }
+
+    /// How `id` searches for paths: the game's settings with its own
+    /// body size, step and jump.
+    pub fn nav_of(&self, id: EntityId) -> NavParams {
+        self.nav.with_body(&self.params_of(id))
+    }
+
+    /// True while a background path search for `id` is going on.
+    pub fn searching(&self, id: EntityId) -> bool {
+        self.searches.contains_key(&id)
     }
 
     /// True if the character or physics body was in liquid (at least
@@ -571,6 +619,8 @@ impl Sim {
                 }
             }
         }
+        events.append(&mut self.later_events);
+        self.run_searches(&mut bw);
         self.step_walkers(&mut bw, &mut events);
         let w = bw.w;
         // Awake bodies wake the sleeping ones they touch.
@@ -625,11 +675,95 @@ impl Sim {
     /// Send a non-player entity walking to `to` (feet position). It gets
     /// a character body if it has none. Returns the path it took on.
     pub fn walk_to(&mut self, w: &mut dyn VoxelWorld, id: EntityId, to: DVec3, run: bool) -> Result<NavPath, String> {
+        self.walk_to_with(w, id, to, run, false)
+    }
+
+    /// [`Self::walk_to`]; with `whole`, only a way all the way counts: when
+    /// there is none the character stays where it is. A way that does not
+    /// reach the goal also gives a [`SimEvent::NoWay`] (next tick).
+    pub fn walk_to_with(&mut self, w: &mut dyn VoxelWorld, id: EntityId, to: DVec3, run: bool, whole: bool) -> Result<NavPath, String> {
         let from = self.walker(id)?;
-        let path = nav::find_path(w, &self.nav, from, to).map_err(|e| e.to_string())?;
-        let e = self.entities.get_mut(&id).expect("checked");
-        e.walk = Some(Box::new(Walk::new(path.clone(), to, run, self.tick, from)));
+        self.searches.remove(&id);
+        let nav = self.nav_of(id);
+        let path = nav::find_path(w, &nav, from, to).map_err(|e| e.to_string())?;
+        self.start_walk(id, path.clone(), to, run, None, whole, from);
         Ok(path)
+    }
+
+    /// Like [`Self::walk_to_with`], but the search goes on over the next
+    /// ticks (sharing [`Self::nav_budget`] squares a tick with the others),
+    /// so it never makes a tick slow. The character walks once it is
+    /// found; until then [`Self::searching`] is true. Errors at once only
+    /// when there is nowhere to stand at either end.
+    pub fn walk_to_later(
+        &mut self,
+        w: &mut dyn VoxelWorld,
+        id: EntityId,
+        to: DVec3,
+        run: bool,
+        follow: Option<(EntityId, f64)>,
+        whole: bool,
+    ) -> Result<(), String> {
+        let from = self.walker(id)?;
+        let nav = self.nav_of(id);
+        let search = nav::Search::new(w, &nav, from, to).map_err(|e| e.to_string())?;
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.walk = None;
+        }
+        self.searches.insert(
+            id,
+            Pending {
+                search: Box::new(search),
+                to,
+                run,
+                follow,
+                whole,
+            },
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_walk(&mut self, id: EntityId, path: NavPath, to: DVec3, run: bool, follow: Option<(EntityId, f64)>, whole: bool, from: DVec3) {
+        if !path.complete {
+            self.later_events.push(SimEvent::NoWay { entity: id });
+        }
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        if whole && !path.complete {
+            e.walk = None;
+            return;
+        }
+        let mut walk = Walk::new(path, to, run, self.tick, from);
+        walk.follow = follow;
+        e.walk = Some(Box::new(walk));
+    }
+
+    /// Go on with the background path searches, a share of the budget
+    /// each (starting with a different one every tick, so all get on).
+    fn run_searches(&mut self, w: &mut dyn VoxelWorld) {
+        self.searches.retain(|id, _| self.entities.contains_key(id));
+        if self.searches.is_empty() {
+            return;
+        }
+        let ids: Vec<EntityId> = self.searches.keys().copied().collect();
+        let first = (self.tick as usize) % ids.len();
+        let mut left = self.nav_budget.max(1);
+        for n in 0..ids.len() {
+            if left == 0 {
+                break;
+            }
+            let id = ids[(first + n) % ids.len()];
+            let Some(p) = self.searches.get_mut(&id) else { continue };
+            let before = p.search.explored();
+            let share = (left / (ids.len() - n)).max(64).min(left);
+            let done = p.search.run(w, share);
+            left = left.saturating_sub(p.search.explored() - before);
+            if let Some(path) = done {
+                let p = self.searches.remove(&id).expect("listed");
+                let from = self.entities.get(&id).map_or(p.to, |e| e.pos());
+                self.start_walk(id, path, p.to, p.run, p.follow, p.whole, from);
+            }
+        }
     }
 
     /// Make a non-player entity follow another, stopping `distance`
@@ -651,9 +785,23 @@ impl Sim {
         Ok(path)
     }
 
+    /// [`Self::follow`] with the first search going on over the next ticks.
+    pub fn follow_later(&mut self, w: &mut dyn VoxelWorld, id: EntityId, target: EntityId, distance: f64, run: bool) -> Result<(), String> {
+        if id == target {
+            return Err("an entity cannot follow itself".into());
+        }
+        let to = self
+            .entities
+            .get(&target)
+            .ok_or_else(|| format!("there is no entity {}", target.0))?
+            .pos();
+        self.walk_to_later(w, id, to, run, Some((target, distance.max(0.5))), false)
+    }
+
     /// Stop walking or following. Returns whether it was.
     pub fn stop_walking(&mut self, id: EntityId) -> bool {
-        self.entities.get_mut(&id).is_some_and(|e| e.walk.take().is_some())
+        let searching = self.searches.remove(&id).is_some();
+        self.entities.get_mut(&id).is_some_and(|e| e.walk.take().is_some()) || searching
     }
 
     /// The feet position of an entity that may walk, giving it a
@@ -697,6 +845,7 @@ impl Sim {
         for id in ids {
             let e = self.entities.get_mut(&id).expect("listed");
             let c = e.character.expect("listed");
+            let body = e.moves.map_or_else(|| self.params.clone(), |m| m.apply(&self.params));
             let mut input = Input::new(0, [0.0, 0.0], e.yaw, 0.0, false, false);
             let mut moving = !c.on_ground || c.vel != [0.0; 3] || (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS);
             let mut done = false;
@@ -719,7 +868,7 @@ impl Sim {
                                 && tick >= walk.search_after
                                 && (walk.arrived || (tp - walk.goal).length() > 1.0 || walk.stuck_checks() >= 2)
                                 && let Ok(path) = {
-                                    let mut nav = self.nav;
+                                    let mut nav = self.nav.with_body(&body);
                                     if walk.no_way {
                                         nav.max_nodes = nav.max_nodes.min(nav::RETRY_NODES);
                                     }
@@ -735,7 +884,7 @@ impl Sim {
                 }
                 if !done {
                     let following = walk.follow.is_some();
-                    let (i, news) = walk.steer(&c, &self.params, tick, e.yaw);
+                    let (i, news) = walk.steer(&c, &body, tick, e.yaw);
                     input = i;
                     match news {
                         Some(WalkNews::Arrived) if !following => {
@@ -1119,5 +1268,51 @@ mod tests {
         assert!((sim.entities[&guard].pos() - sim.entities[&me].pos()).length() <= 1.6);
         assert!(sim.entities[&guard].walk.is_some(), "still following");
         assert!(sim.stop_walking(guard));
+    }
+
+    /// A 1 m block from x = 2 m on: too high for the default jump.
+    fn ledge() -> TestWorld {
+        let mut w = flat();
+        for y in 0..16 {
+            for z in -64..64 {
+                for x in 32..96 {
+                    w.solid.insert(glam::IVec3::new(x, y, z));
+                }
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn searches_use_the_walkers_own_jump_and_say_when_there_is_no_way() {
+        let mut w = ledge();
+        let mut sim = Sim::new(&[], DVec3::new(-3.0, 0.0, 0.0));
+        let low = sim.spawn(Entity::new("low", [0.0, 0.0, 0.0]));
+        let high = sim.spawn(Entity::new("high", [0.0, 0.0, 2.0]));
+        sim.entities.get_mut(&high).unwrap().moves = Some(crate::controller::Moves {
+            jump: Some(1.5),
+            ..Default::default()
+        });
+        let top = DVec3::new(4.0, 1.0, 0.0);
+        // Only all the way: the low jumper stays and hears there is no way.
+        assert!(!sim.walk_to_with(&mut w, low, top, false, true).unwrap().complete);
+        assert!(sim.entities[&low].walk.is_none());
+        let ev = sim.step(&mut w);
+        assert!(ev.contains(&SimEvent::NoWay { entity: low }), "{ev:?}");
+        // The high jumper's search goes on in the background and climbs.
+        sim.nav_budget = 10;
+        sim.walk_to_later(&mut w, high, top + DVec3::new(0.0, 0.0, 2.0), false, None, true)
+            .unwrap();
+        assert!(sim.searching(high));
+        let mut ticks = 0;
+        while sim.searching(high) {
+            sim.step(&mut w);
+            ticks += 1;
+            assert!(ticks < 200, "the search ends");
+        }
+        assert!(ticks > 1, "spread over {ticks} ticks");
+        let came = (0..600).any(|_| sim.step(&mut w).contains(&SimEvent::Arrived { entity: high }));
+        assert!(came);
+        assert!(sim.entities[&high].pos().y > 0.9, "on the block: {}", sim.entities[&high].pos());
     }
 }

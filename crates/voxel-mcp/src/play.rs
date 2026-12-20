@@ -126,6 +126,43 @@ pub struct BotInput {
     /// game.held(player, name). Example: {"reload": true}.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub controls: BTreeMap<String, bool>,
+    /// The bot's free mouse pointer, once at the start of the step, for
+    /// games that hear it (game.set_pointer{events = true}: the "pointer"
+    /// event and game.pointer). It points from the bot's camera at `at`.
+    /// With `act`, the press is aimed through the pointer too (from the
+    /// camera at `at`), as a click on the world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<BotPointer>,
+}
+
+/// A bot's mouse pointer (see [`BotInput::pointer`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BotPointer {
+    /// "move" (default), "press", "drag" or "release".
+    #[serde(default)]
+    pub phase: voxel_sim::PointerPhase,
+    /// "left", "right" or "middle" (press, drag, release).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<voxel_sim::PointerButton>,
+    /// The point in the world it is on, metres.
+    pub at: [f64; 3],
+    /// Where on the screen, 0 to 1 from the left and the top (default
+    /// the middle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<[f64; 2]>,
+    /// Where a drag started on the screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shift: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ctrl: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alt: bool,
+    /// The id of the screen element it is over, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
 }
 
 /// Test shortcuts for a bot (see [`BotInput::cheat`]).
@@ -1138,6 +1175,15 @@ impl PlaySession {
                     return Err(ApiError::invalid(format!("{f}.cheat.time_of_day"), "hours 0 to 24"));
                 }
             }
+            if let Some(bp) = &inp.pointer
+                && (!bp.at.iter().all(|x| x.is_finite() && x.abs() < 1e6)
+                    || !bp.screen.into_iter().chain(bp.start).flatten().all(|x| x.is_finite()))
+            {
+                return Err(ApiError::invalid(
+                    format!("{f}.pointer"),
+                    "at, screen and start must be finite numbers",
+                ));
+            }
             if let Some(id) = &inp.click {
                 let shown = self.buttons(&self.bots[b].client);
                 if !shown.iter().any(|x| &x.id == id) {
@@ -1181,13 +1227,46 @@ impl PlaySession {
                 if let Some(a) = &p.action {
                     b.client.act(a.clone());
                 }
-                if let Some(which) = p.act {
-                    // No aim given: where the bot looks during this step.
-                    let d = p.aim.map(DVec3::from_array).unwrap_or_else(|| {
-                        let (yaw, pitch) = b.client.look();
-                        look_dir(p.yaw.unwrap_or(yaw), p.pitch.unwrap_or(pitch))
+                if let Some(bp) = &p.pointer {
+                    let from = b.client.camera_pos();
+                    let dir = (DVec3::from_array(bp.at) - from).try_normalize().unwrap_or(DVec3::NEG_Y);
+                    let buttons = match bp.phase {
+                        voxel_sim::PointerPhase::Press | voxel_sim::PointerPhase::Drag => bp.button.into_iter().collect(),
+                        _ => Vec::new(),
+                    };
+                    b.client.pointer(voxel_sim::Pointer {
+                        phase: bp.phase,
+                        button: bp.button,
+                        screen: bp.screen.unwrap_or([0.5, 0.5]),
+                        start: bp.start,
+                        from: from.to_array(),
+                        dir: dir.to_array(),
+                        buttons,
+                        shift: bp.shift,
+                        ctrl: bp.ctrl,
+                        alt: bp.alt,
+                        held: Vec::new(),
+                        over: bp.over.clone(),
+                        on_screen: false,
                     });
-                    b.client.press(which, Some(d));
+                }
+                if let Some(which) = p.act {
+                    match &p.pointer {
+                        // A click on the world through the pointer: from
+                        // the camera.
+                        Some(bp) => {
+                            let from = b.client.camera_pos();
+                            b.client.press_from(which, Some(DVec3::from_array(bp.at) - from), Some(from));
+                        }
+                        None => {
+                            // No aim given: where the bot looks during this step.
+                            let d = p.aim.map(DVec3::from_array).unwrap_or_else(|| {
+                                let (yaw, pitch) = b.client.look();
+                                look_dir(p.yaw.unwrap_or(yaw), p.pitch.unwrap_or(pitch))
+                            });
+                            b.client.press(which, Some(d));
+                        }
+                    }
                 }
                 if let Some(c) = &p.chat {
                     b.client.chat(c);
@@ -1421,6 +1500,7 @@ impl PlaySession {
                     }
                     SimEvent::Arrived { entity }
                     | SimEvent::Stuck { entity }
+                    | SimEvent::NoWay { entity }
                     | SimEvent::EnterWater { entity }
                     | SimEvent::LeaveWater { entity }
                     | SimEvent::UiClick { entity, .. }
@@ -1428,6 +1508,7 @@ impl PlaySession {
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
                     | SimEvent::Control { entity, .. }
+                    | SimEvent::Pointer { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
                     SimEvent::ProjectileHit { owner, .. } => owner.map(|o| self.entity_name(o.0)).unwrap_or_default(),
                     SimEvent::Track { entity, .. } => entity.map(|o| self.entity_name(o.0)).unwrap_or_default(),
@@ -1721,6 +1802,22 @@ impl PlaySession {
         Ok((b.client.eye(), yaw, pitch))
     }
 
+    /// A bot's view: where its camera is (its eyes, unless the game moved
+    /// the camera with game.set_camera) and which way it looks.
+    pub fn view(&mut self, bot: &str) -> ApiResult<(DVec3, f64, f64)> {
+        let i = self.bot_index(bot, "bot")?;
+        let c = &mut self.bots[i].client;
+        let pos = c.camera_pos();
+        let (yaw, pitch) = c.camera_look().unwrap_or(c.look());
+        Ok((pos, yaw, pitch))
+    }
+
+    /// The field of view the game gives a bot's camera, degrees, if any.
+    pub fn fov(&self, bot: &str) -> Option<f64> {
+        let i = self.bot_index(bot, "bot").ok()?;
+        self.bots[i].client.first_person.camera.fov
+    }
+
     /// Check expectations against everything so far.
     pub fn check(&self, expects: &[Expect]) -> ApiResult<Vec<ExpectResult>> {
         let mut out = Vec::new();
@@ -1742,6 +1839,7 @@ impl PlaySession {
         let (kind, tname, ent) = match e {
             SimEvent::Action { entity, which, .. } => ("action", Some(which.name()), *entity),
             SimEvent::Control { entity, name, .. } => ("control", Some(name.as_str()), *entity),
+            SimEvent::Pointer { entity, pointer } => ("pointer", Some(pointer.phase.name()), *entity),
             SimEvent::ProjectileHit { owner, target, .. } => {
                 hit_name = target.map(|t| self.entity_name(t.0)).unwrap_or_default();
                 ("projectile_hit", Some(hit_name.as_str()), owner.unwrap_or(voxel_sim::EntityId(0)))
@@ -1755,6 +1853,7 @@ impl PlaySession {
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
             SimEvent::Stuck { entity } => ("stuck", None, *entity),
+            SimEvent::NoWay { entity } => ("no_way", None, *entity),
             SimEvent::EnterWater { entity } => ("enter_water", None, *entity),
             SimEvent::LeaveWater { entity } => ("leave_water", None, *entity),
             SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),

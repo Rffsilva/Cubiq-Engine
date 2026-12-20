@@ -272,7 +272,7 @@ local later = 0
         [
             "7:3 `score` is assigned inside a function but never declared, so it becomes a global of this script; did you mean `local score`?",
             "13:12 `function helper` inside a function makes a global of this script; did you mean `local function helper`?",
-            "17:3 `later` is assigned inside a function but never declared, so it becomes a global of this script; did you mean `local later`?",
+            "17:3 `later` is declared with `local` further down (line 19), after this function, so here it is still a global of this script, not that local",
         ],
         "{p:#?}"
     );

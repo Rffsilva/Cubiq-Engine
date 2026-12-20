@@ -391,6 +391,7 @@ fn village_wolves_fall_to_the_smiths_sword_and_the_quest_pays() {
             ClientMsg::Act {
                 which: voxel_sim::ActionKind::Interact,
                 aim: [1.0, 0.0, 0.0],
+                from: None,
             },
         );
         run(core, 3);
@@ -431,6 +432,7 @@ fn village_wolves_fall_to_the_smiths_sword_and_the_quest_pays() {
             ClientMsg::Act {
                 which: voxel_sim::ActionKind::Primary,
                 aim: [1.0, 0.0, 0.0],
+                from: None,
             },
         );
         run(&mut core, 14);

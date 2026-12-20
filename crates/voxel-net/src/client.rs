@@ -103,6 +103,9 @@ pub struct ClientCore {
     pub first_person: crate::proto::FirstPerson,
     /// Game-made controls last told to the server as held.
     held_sent: std::collections::BTreeSet<String>,
+    /// The pointer last sent, and a move waiting for the next tick.
+    pointer_last: Option<voxel_sim::Pointer>,
+    pointer_wait: Option<voxel_sim::Pointer>,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
     /// The game screen this player is shown, with its values.
@@ -186,6 +189,8 @@ impl ClientCore {
             digging: true,
             first_person: Default::default(),
             held_sent: Default::default(),
+            pointer_last: None,
+            pointer_wait: None,
             cutscene: None,
             ui: Default::default(),
             dialogue: None,
@@ -220,13 +225,47 @@ impl ClientCore {
     /// interact). `aim` is the direction aimed along; None: where the
     /// player looks.
     pub fn press(&mut self, which: voxel_sim::ActionKind, aim: Option<DVec3>) {
+        self.press_from(which, aim, None);
+    }
+
+    /// [`Self::press`] aimed from `from` (the camera, for a click through
+    /// a free mouse pointer) instead of the character's eyes.
+    pub fn press_from(&mut self, which: voxel_sim::ActionKind, aim: Option<DVec3>, from: Option<DVec3>) {
         let a = aim.and_then(|a| a.try_normalize()).unwrap_or(DVec3::ZERO).as_vec3();
         // Three decimals are plenty for a direction and keep it short.
         let q = |v: f32| (v * 1000.0).round() / 1000.0;
+        let mm = |v: f64| (v * 1000.0).round() / 1000.0;
         self.out.push(ClientMsg::Act {
             which,
             aim: [q(a.x), q(a.y), q(a.z)],
+            from: from.map(|f| [mm(f.x), mm(f.y), mm(f.z)]),
         });
+    }
+
+    /// Tell the game what the free mouse pointer did, if it asked
+    /// (`game.set_pointer{events = true}`). Moves and drags go at most
+    /// once a tick (the newest), presses and releases at once.
+    pub fn pointer(&mut self, mut p: voxel_sim::Pointer) {
+        if !self.first_person.pointer.events {
+            return;
+        }
+        p.held = self.held_sent.iter().cloned().collect();
+        match p.phase {
+            voxel_sim::PointerPhase::Move | voxel_sim::PointerPhase::Drag => {
+                if self.pointer_last.as_ref() != Some(&p) {
+                    self.pointer_wait = Some(p);
+                } else {
+                    self.pointer_wait = None;
+                }
+            }
+            _ => {
+                if let Some(w) = self.pointer_wait.take() {
+                    self.out.push(ClientMsg::Pointer(w));
+                }
+                self.pointer_last = Some(p.clone());
+                self.out.push(ClientMsg::Pointer(p));
+            }
+        }
     }
 
     /// The layout of the inventory and quest log screen (opened with I):
@@ -490,6 +529,10 @@ impl ClientCore {
                 self.pending.pop_front();
             }
             self.out.push(ClientMsg::Input(input));
+            if let Some(p) = self.pointer_wait.take() {
+                self.pointer_last = Some(p.clone());
+                self.out.push(ClientMsg::Pointer(p));
+            }
         }
     }
 
@@ -505,16 +548,28 @@ impl ClientCore {
     /// Where the camera is: the eyes, or behind them in third person
     /// (`game.set_camera`), pulled in before a wall comes between.
     pub fn camera_pos(&mut self) -> DVec3 {
-        let eye = self.eye();
         let cam = &self.first_person.camera;
+        if let Some(at) = cam.at {
+            return DVec3::from_array(at);
+        }
+        let eye = self.eye();
         if !cam.third_person {
             return eye;
         }
-        let (yaw, pitch) = (self.look.0.to_radians(), self.look.1.to_radians());
+        let (yaw, pitch) = cam.fixed_look(self.look, eye).unwrap_or(self.look);
+        let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
         let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
         let want = cam.wanted(eye, fwd);
         let Some(w) = self.world.as_mut() else { return want };
         camera_clear(w, eye, want)
+    }
+
+    /// Which way the camera looks when the game fixes it (`game.set_camera`
+    /// pitch, yaw or look_at), degrees (yaw, pitch); None: where the
+    /// player looks.
+    pub fn camera_look(&mut self) -> Option<(f64, f64)> {
+        let pos = self.camera_pos();
+        self.first_person.camera.fixed_look(self.look, pos)
     }
 
     /// Changes to the game-made controls held: each control that went

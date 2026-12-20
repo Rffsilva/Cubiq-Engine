@@ -108,6 +108,16 @@ pub const MAX_EDITS_PER_TICK: u32 = 64;
 pub const MAX_PATHS_PER_TICK: u32 = 8;
 /// Most squares one script path search may look at.
 pub const MAX_PATH_NODES: usize = 40_000;
+/// A navigation call's options (`game.path`, `walk_to`, `follow`).
+#[derive(Default)]
+struct NavCall {
+    p: voxel_sim::NavParams,
+    run: bool,
+    /// Search over the next ticks instead of now.
+    later: bool,
+    /// Walk only if the way goes all the way.
+    whole: bool,
+}
 /// Entities a game may have in total.
 pub const MAX_ENTITIES: usize = 20_000;
 /// The author scripts' voxel edits are recorded under.
@@ -835,7 +845,8 @@ impl ScriptRules {
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
-                SimEvent::Action { entity, which, aim } => self.on_action(ac, *entity, *which, *aim),
+                SimEvent::Action { entity, which, aim, from } => self.on_action(ac, *entity, *which, *aim, *from),
+                SimEvent::Pointer { entity, pointer } => self.on_pointer(ac, *entity, pointer),
                 SimEvent::Control { entity, name, down } => {
                     for (s, f) in self.handlers("control") {
                         self.call(ac, &s, &f, (entity.0, name.as_str(), *down), &format!("'control' {name}"));
@@ -903,11 +914,13 @@ impl ScriptRules {
                 }
                 SimEvent::Arrived { entity }
                 | SimEvent::Stuck { entity }
+                | SimEvent::NoWay { entity }
                 | SimEvent::EnterWater { entity }
                 | SimEvent::LeaveWater { entity } => {
                     let event = match ev {
                         SimEvent::Arrived { .. } => "arrive",
                         SimEvent::Stuck { .. } => "stuck",
+                        SimEvent::NoWay { .. } => "no_way",
                         SimEvent::EnterWater { .. } => "enter_water",
                         _ => "leave_water",
                     };
@@ -2083,6 +2096,46 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "set_limits",
+        scope.create_function(move |_, t: Table| {
+            const W: &str = "game.set_limits";
+            let mut guard = ac.borrow_mut();
+            let a = &mut **guard;
+            let mut l = *a.limits;
+            for pair in t.pairs::<String, f64>() {
+                let (k, v) = pair.map_err(|_| rt_err(format!("{W}: give numbers, like {{saved_values = 8000}}")))?;
+                let (field, max) = match k.as_str() {
+                    "saved_values" => (&mut l.saved_values, voxel_net::players::MAX_KEYS_CEILING),
+                    "screen_values" => (&mut l.screen_values, voxel_net::core::MAX_SCREEN_VALUES_CEILING),
+                    _ => {
+                        return Err(rt_err(format!(
+                            "{W}: unknown setting '{k}'; settings are saved_values and screen_values"
+                        )));
+                    }
+                };
+                if !(v.is_finite() && (1.0..=max as f64).contains(&v)) {
+                    return Err(rt_err(format!("{W}: {k} must be 1 to {max}")));
+                }
+                *field = v as usize;
+            }
+            *a.limits = l;
+            for c in a.clients.values_mut() {
+                c.data.max_values = l.saved_values;
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "limits",
+        scope.create_function(move |lua, ()| {
+            let l = *ac.borrow().limits;
+            let t = lua.create_table()?;
+            t.raw_set("saved_values", l.saved_values)?;
+            t.raw_set("screen_values", l.screen_values)?;
+            Ok(t)
+        })?,
+    )?;
+    set(
         "time_left",
         scope.create_function(move |_, ()| {
             let left = this
@@ -2091,6 +2144,13 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .saturating_sub(this.epoch.elapsed().as_nanos() as u64);
             Ok(left as f64 / 1e6)
         })?,
+    )?;
+    // Wall-clock milliseconds, for scripts to measure their own cost. Not
+    // the game's time (that is `game.time`): it differs run to run, so
+    // nothing the game does should depend on it.
+    set(
+        "clock",
+        scope.create_function(move |_, ()| Ok(this.epoch.elapsed().as_secs_f64() * 1e3))?,
     )?;
     // Navigation. Path searches are capped per tick and by size, and the
     // time they take does not count against the script time budget
@@ -2105,22 +2165,27 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         rt.paths += 1;
         Ok(())
     };
-    let nav_opts = move |opts: &Option<Table>| -> mlua::Result<(voxel_sim::NavParams, bool)> {
-        let mut p = ac.borrow().sim.nav;
-        let mut run = false;
+    let nav_opts = move |opts: &Option<Table>| -> mlua::Result<NavCall> {
+        let mut c = NavCall {
+            p: ac.borrow().sim.nav,
+            ..NavCall::default()
+        };
         if let Some(o) = opts {
             if let Some(n) = o.get::<Option<f64>>("max_nodes")? {
-                p.max_nodes = (n.max(1.0) as usize).min(MAX_PATH_NODES);
+                c.p.max_nodes = (n.max(1.0) as usize).min(MAX_PATH_NODES);
             }
             if o.get::<Option<bool>>("jump")? == Some(false) {
-                p.jump_up = 0.0;
+                c.p.jump_up = 0.0;
+                c.p.leap_speed = 0.0;
             }
             if let Some(d) = o.get::<Option<f64>>("max_drop")? {
-                p.max_drop = d.clamp(0.0, 20.0);
+                c.p.max_drop = d.clamp(0.0, 20.0);
             }
-            run = o.get::<Option<bool>>("run")?.unwrap_or(false);
+            c.run = o.get::<Option<bool>>("run")?.unwrap_or(false);
+            c.later = o.get::<Option<bool>>("later")?.unwrap_or(false);
+            c.whole = o.get::<Option<bool>>("whole")?.unwrap_or(false);
         }
-        Ok((p, run))
+        Ok(c)
     };
     let path_table = |lua: &Lua, path: &voxel_sim::NavPath| -> mlua::Result<Table> {
         let t = lua.create_table()?;
@@ -2143,10 +2208,21 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let a = vec3(&from, "game.path: from")?;
             let b = vec3(&to, "game.path: to")?;
             path_budget("path")?;
-            let (p, _) = nav_opts(&opts)?;
+            let mut c = nav_opts(&opts)?;
+            // `body = id`: search as that character would walk (its size,
+            // step and jump).
+            if let Some(o) = &opts
+                && let Some(id) = o.get::<Option<u32>>("body")?
+            {
+                let a = ac.borrow();
+                if !a.sim.entities.contains_key(&EntityId(id)) {
+                    return Err(rt_err(format!("game.path: there is no entity {id}")));
+                }
+                c.p = c.p.with_body(&a.sim.params_of(EntityId(id)));
+            }
             let mut acc = ac.borrow_mut();
             let mut r = Err(voxel_sim::nav::NavError::NoStart);
-            untimed(&mut || r = voxel_sim::nav::find_path(&mut *acc.world, &p, a, b));
+            untimed(&mut || r = voxel_sim::nav::find_path(&mut *acc.world, &c.p, a, b));
             match r {
                 Ok(path) => Ok(Value::Table(path_table(lua, &path)?)),
                 Err(_) => Ok(Value::Nil),
@@ -2157,16 +2233,25 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "walk_to",
         scope.create_function(move |_, (id, to, opts): (u32, Value, Option<Table>)| {
             let b = vec3(&to, "game.walk_to: pos")?;
-            path_budget("walk_to")?;
-            let (p, run) = nav_opts(&opts)?;
+            let c = nav_opts(&opts)?;
+            if !c.later {
+                path_budget("walk_to")?;
+            }
             let mut guard = ac.borrow_mut();
             let acc = &mut **guard;
-            let keep = std::mem::replace(&mut acc.sim.nav, p);
-            let mut r = Err(String::new());
-            untimed(&mut || r = acc.sim.walk_to(&mut *acc.world, EntityId(id), b, run));
+            let keep = std::mem::replace(&mut acc.sim.nav, c.p);
+            let r = if c.later {
+                acc.sim
+                    .walk_to_later(&mut *acc.world, EntityId(id), b, c.run, None, c.whole)
+                    .map(|()| true)
+            } else {
+                let mut r = Err(String::new());
+                untimed(&mut || r = acc.sim.walk_to_with(&mut *acc.world, EntityId(id), b, c.run, c.whole));
+                r.map(|path| path.complete)
+            };
             acc.sim.nav = keep;
             match r {
-                Ok(path) => Ok(Value::Boolean(path.complete)),
+                Ok(all_the_way) => Ok(Value::Boolean(all_the_way)),
                 Err(e) if e.starts_with("there is nowhere") => Ok(Value::Nil),
                 Err(e) => Err(rt_err(format!("game.walk_to: {e}"))),
             }
@@ -2175,22 +2260,45 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     set(
         "follow",
         scope.create_function(move |_, (id, target, distance, opts): (u32, u32, Option<f64>, Option<Table>)| {
-            path_budget("follow")?;
-            let (p, run) = nav_opts(&opts)?;
+            let c = nav_opts(&opts)?;
+            if !c.later {
+                path_budget("follow")?;
+            }
             let mut guard = ac.borrow_mut();
             let acc = &mut **guard;
             let d = distance.filter(|d| d.is_finite()).unwrap_or(2.0);
-            let mut r = Err(String::new());
-            let keep = std::mem::replace(&mut acc.sim.nav, p);
-            untimed(&mut || r = acc.sim.follow(&mut *acc.world, EntityId(id), EntityId(target), d, run));
+            let keep = std::mem::replace(&mut acc.sim.nav, c.p);
+            let r = if c.later {
+                acc.sim.follow_later(&mut *acc.world, EntityId(id), EntityId(target), d, c.run)
+            } else {
+                let mut r = Err(String::new());
+                untimed(&mut || {
+                    r = acc
+                        .sim
+                        .follow(&mut *acc.world, EntityId(id), EntityId(target), d, c.run)
+                        .map(|_| ())
+                });
+                r
+            };
             acc.sim.nav = keep;
             match r {
-                Ok(_) => Ok(true),
+                Ok(()) => Ok(true),
                 Err(e) if e.starts_with("there is nowhere") => Ok(false),
                 Err(e) => Err(rt_err(format!("game.follow: {e}"))),
             }
         })?,
     )?;
+    set(
+        "set_path_budget",
+        scope.create_function(move |_, nodes: f64| {
+            if !nodes.is_finite() || nodes < 1.0 {
+                return Err(rt_err("game.set_path_budget: give a number of squares, 1 or more"));
+            }
+            ac.borrow_mut().sim.nav_budget = (nodes as usize).min(MAX_PATH_NODES * 4);
+            Ok(())
+        })?,
+    )?;
+    set("path_budget", scope.create_function(move |_, ()| Ok(ac.borrow().sim.nav_budget))?)?;
     set(
         "stop",
         scope.create_function(move |_, id: u32| Ok(ac.borrow_mut().sim.stop_walking(EntityId(id))))?,
@@ -2204,7 +2312,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .entities
                 .get(&EntityId(id))
                 .and_then(|e| e.walk.as_ref())
-                .is_some_and(|w| !w.arrived || w.follow.is_some()))
+                .is_some_and(|w| !w.arrived || w.follow.is_some())
+                || ac.borrow().sim.searching(EntityId(id)))
         })?,
     )?;
     let eye = move |v: &Value, what: &str| -> mlua::Result<DVec3> {

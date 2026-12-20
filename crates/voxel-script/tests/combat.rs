@@ -87,7 +87,7 @@ fn solid(core: &ServerCore, p: [f64; 3]) -> bool {
 }
 
 fn press(core: &mut ServerCore, which: ActionKind, aim: [f32; 3]) {
-    core.handle(1, ClientMsg::Act { which, aim });
+    core.handle(1, ClientMsg::Act { which, aim, from: None });
 }
 
 #[test]
@@ -930,4 +930,107 @@ fn many_npcs_think_cheaply() {
     // Times are not checked here (debug builds and busy machines vary): in
     // a release build the worst search here takes about 7 ms, and the
     // limits keep a tick's searches to about two of them.
+}
+
+/// A town run from above: a fixed camera that looks down, a free pointer
+/// the game hears, clicks on the world aimed from the camera, and
+/// lighting for this player only.
+#[test]
+fn town_view_from_above_hears_the_pointer_and_clicks_from_the_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+local joined = 0
+game.on("join", function(p)
+    joined += 1
+    if joined > 1 then return end
+    game.set_camera({at = {x = 0, y = 30, z = 0}, pitch = -60, yaw = 90}, p)
+    local c = game.camera(p)
+    game.log("camera", c.at.y, c.pitch, c.yaw)
+    game.log(pcall(game.set_camera, {pitch = -120}, p))
+    game.set_pointer({free = true, events = true, world_clicks = true}, p)
+    game.log(pcall(game.set_pointer, {box = true}, p))
+    game.set_lighting({exposure = 1.7}, p)
+    game.log("pointer", tostring(game.pointer(p)))
+end)
+game.on("pointer", function(p, at)
+    game.log("pointer", at.phase, tostring(at.button), at.x, tostring(at.shift), tostring(at.held.dash),
+        tostring(at.over), at.point and math.floor(at.point.y + 0.5) or "none")
+end)
+game.on("action", function(p, which, aim, from)
+    game.log("action", which, from.y)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    core.connect(2, VERSION, "bob", true).unwrap();
+    let info = run(&mut core, 2);
+    assert_eq!(info[0], "camera 30 -60 90", "{info:?}");
+    assert!(info[1].starts_with("false") && info[1].contains("pitch"), "{info:?}");
+    assert!(info[2].starts_with("false") && info[2].contains("world_clicks"), "{info:?}");
+    assert_eq!(info[3], "pointer nil", "{info:?}");
+    // Only ann's view changed: bob keeps the game's lighting.
+    let mut lit = std::collections::BTreeMap::new();
+    for o in core.take_outgoing() {
+        if let ServerMsg::State(s) = o.msg
+            && let Some(l) = s.light
+        {
+            lit.insert(o.to, l.lighting.exposure);
+        }
+    }
+    assert_eq!(lit.get(&1), Some(&1.7), "{lit:?}");
+    assert!(!lit.contains_key(&2), "{lit:?}");
+    // The pointer: a press with Shift on the ground below the camera,
+    // then two drags in one tick (only the newest is heard).
+    let down = voxel_sim::Pointer {
+        phase: voxel_sim::PointerPhase::Press,
+        button: Some(voxel_sim::PointerButton::Left),
+        screen: [0.25, 0.5],
+        from: [0.0, 30.0, 0.0],
+        dir: [0.0, -1.0, 0.0],
+        shift: true,
+        held: vec!["dash".into()],
+        over: Some("map".into()),
+        ..Default::default()
+    };
+    core.handle(1, ClientMsg::Pointer(down.clone()));
+    for x in [0.3, 0.4] {
+        core.handle(
+            1,
+            ClientMsg::Pointer(voxel_sim::Pointer {
+                phase: voxel_sim::PointerPhase::Drag,
+                screen: [x, 0.5],
+                start: Some([0.25, 0.5]),
+                shift: false,
+                ..down.clone()
+            }),
+        );
+    }
+    // A world click aimed from the camera.
+    core.handle(
+        1,
+        ClientMsg::Act {
+            which: voxel_sim::ActionKind::Primary,
+            aim: [0.0, -1.0, 0.0],
+            from: Some([0.0, 30.0, 0.0]),
+        },
+    );
+    // Bob has no pointer settings: his are dropped, and his clicks aim from his eyes.
+    core.handle(2, ClientMsg::Pointer(down.clone()));
+    core.handle(
+        2,
+        ClientMsg::Act {
+            which: voxel_sim::ActionKind::Secondary,
+            aim: [1.0, 0.0, 0.0],
+            from: Some([0.0, 30.0, 0.0]),
+        },
+    );
+    let info = run(&mut core, 1);
+    assert_eq!(
+        info,
+        [
+            "pointer press left 0.25 true true map 0",
+            "pointer drag left 0.4 false true map 0",
+            "action primary 30",
+            "action secondary 1.62",
+        ]
+    );
 }

@@ -19,7 +19,7 @@ pub const DESIGN_WIDTH: f64 = 1920.0;
 pub const MAX_ELEMENTS: usize = 400;
 pub const MAX_TEXT: usize = 300;
 /// Most values a script may set for one player.
-pub const MAX_VALUES: usize = 256;
+pub const MAX_VALUES: usize = 1024;
 
 /// Where an element is pinned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -220,6 +220,13 @@ pub struct Element {
     /// Slots: drawn at the mouse pointer (the stack a player carries).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follow: bool,
+    /// Clicks on it stay on the screen instead of reaching the world
+    /// behind it (games that take world clicks with a screen open,
+    /// `game.set_pointer{world_clicks = true}`). Unset: panels, buttons,
+    /// slots, bars and icons catch clicks; text catches them only on a
+    /// background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catch_clicks: Option<bool>,
 }
 
 /// A screen layout.
@@ -258,6 +265,8 @@ pub struct Placed {
     pub click: bool,
     /// Drawn at the mouse pointer.
     pub follow: bool,
+    /// Clicks on it do not reach the world behind ([`Element::catch_clicks`]).
+    pub catches: bool,
 }
 
 /// The value name of "{name}" (a colour or picture taken from a value).
@@ -340,6 +349,14 @@ fn truthy(v: Option<&serde_json::Value>) -> bool {
 }
 
 impl Element {
+    /// Do clicks on it stay on the screen? ([`Self::catch_clicks`])
+    pub fn catches_clicks(&self) -> bool {
+        self.catch_clicks.unwrap_or(match self.kind {
+            Kind::Text => self.background.is_some(),
+            _ => true,
+        })
+    }
+
     /// Can players click it?
     pub fn clickable(&self) -> bool {
         self.kind == Kind::Button || (self.kind == Kind::Slot && self.click)
@@ -394,6 +411,7 @@ impl Layout {
                 item: (e.kind == Kind::Slot).then(|| SlotItem::read(values.get(&e.value))),
                 click: e.clickable(),
                 follow: e.kind == Kind::Slot && e.follow,
+                catches: e.catches_clicks(),
             });
         }
         out
@@ -406,6 +424,24 @@ impl Layout {
             .rev()
             .find(|p| p.click && !p.follow && x >= p.rect[0] && y >= p.rect[1] && x < p.rect[0] + p.rect[2] && y < p.rect[1] + p.rect[3])
             .map(|p| p.id)
+    }
+
+    /// What is under a point (pixels): the topmost element there (not one
+    /// that follows the pointer), and whether any element there catches
+    /// clicks, so they do not reach the world behind.
+    pub fn under(&self, x: f64, y: f64, width: f64, height: f64, values: &BTreeMap<String, serde_json::Value>) -> (Option<String>, bool) {
+        let mut top = None;
+        let mut catches = false;
+        for p in self.place(width, height, values).into_iter().rev() {
+            if p.follow || x < p.rect[0] || y < p.rect[1] || x >= p.rect[0] + p.rect[2] || y >= p.rect[1] + p.rect[3] {
+                continue;
+            }
+            if top.is_none() {
+                top = Some(p.id.clone());
+            }
+            catches |= p.catches;
+        }
+        (top, catches)
     }
 
     /// Problems, each with the field it is about.
@@ -514,6 +550,7 @@ impl Layout {
             show_if: String::new(),
             click: false,
             follow: false,
+            catch_clicks: None,
         });
         self.elements.len() - 1
     }
@@ -556,6 +593,7 @@ pub fn example() -> Layout {
         show_if: String::new(),
         click: false,
         follow: false,
+        catch_clicks: None,
     };
     let mut health = el(
         "health",
@@ -636,6 +674,21 @@ mod tests {
         assert_eq!(l.button_at(10.0, 10.0, 1920.0, 1080.0, &v), None);
         assert_eq!(l.add(Kind::Button), 1);
         assert_eq!(l.elements[1].id, "button2");
+    }
+
+    #[test]
+    fn panels_catch_clicks_and_bare_text_lets_them_through() {
+        let mut l = Layout::default();
+        let p = l.add(Kind::Panel);
+        let t = l.add(Kind::Text);
+        let v = BTreeMap::new();
+        // Both are centred: the text lies over the panel.
+        assert_eq!(l.under(960.0, 540.0, 1920.0, 1080.0, &v), (Some(l.elements[t].id.clone()), true));
+        assert_eq!(l.under(5.0, 5.0, 1920.0, 1080.0, &v), (None, false));
+        l.elements[p].catch_clicks = Some(false);
+        assert!(!l.under(960.0, 540.0, 1920.0, 1080.0, &v).1);
+        l.elements[t].background = Some("#000000".into());
+        assert!(l.under(960.0, 540.0, 1920.0, 1080.0, &v).1);
     }
 
     #[test]

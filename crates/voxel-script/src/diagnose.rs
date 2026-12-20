@@ -867,7 +867,9 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "on" => &[("event", Str, false), ("fn", Fun, false)],
         "after" | "every" => &[("seconds", Num, false), ("fn", Fun, false)],
         "cancel" => &[("id", Num, false)],
-        "time" | "tick" | "players" => &[],
+        "time" | "tick" | "players" | "clock" | "path_budget" | "limits" => &[],
+        "set_limits" => &[("settings", Tab, false)],
+        "set_path_budget" => &[("squares", Num, false)],
         "random" => &[("a", Num, true), ("b", Num, true)],
         "broadcast" => &[("text", Str, false)],
         "tell" => &[("player", Ent, false), ("text", Str, false)],
@@ -925,6 +927,8 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "motion" => &[("id", Ent, false)],
         "set_camera" => &[("settings", Tab, true), ("player", Ent, true)],
         "camera" => &[("player", Ent, false)],
+        "set_pointer" => &[("settings", Tab, true), ("player", Ent, true)],
+        "pointer" => &[("player", Ent, false)],
         "set_inventory" => &[("player", Ent, true), ("on", Any, false)],
         "set_keys" => &[("settings", Tab, true), ("player", Ent, true)],
         "label" => &[("id", Ent, false), ("text", Str, true), ("opts", Tab, true)],
@@ -945,9 +949,9 @@ fn signature(f: &str) -> Option<&'static [Param]> {
             ("opts", Tab, true),
         ],
         "can_see" => &[("a", Any, false), ("b", Any, false)],
-        "set_time_of_day" => &[("hour", Num, false), ("day_minutes", Num, true)],
-        "time_of_day" => &[],
-        "set_lighting" => &[("settings", Tab, true)],
+        "set_time_of_day" => &[("hour", Num, false), ("day_minutes", Num, true), ("player", Ent, true)],
+        "time_of_day" => &[("player", Ent, true)],
+        "set_lighting" => &[("settings", Tab, true), ("player", Ent, true)],
         _ => return None,
     })
 }
@@ -1586,6 +1590,8 @@ fn check_globals(cx: &mut Cx) {
     let mut pending: Vec<String> = Vec::new();
     // (token index, name, inside a function, declared)
     let mut sets: Vec<(usize, String, bool, bool)> = Vec::new();
+    // Top-level locals and where they are declared (token index).
+    let mut top_locals: HashMap<String, usize> = HashMap::new();
     let declared = |frames: &[Frame], n: &str| frames.iter().any(|f| f.locals.iter().any(|l| l == n));
     let mut i = 0;
     while i < toks.len() {
@@ -1603,6 +1609,9 @@ fn check_globals(cx: &mut Cx) {
                 }
                 let mut j = i + 1;
                 while let Some(n) = toks.get(j).filter(|t| t.kind == Kind::Name) {
+                    if frames.len() == 1 {
+                        top_locals.entry(n.text.clone()).or_insert(j);
+                    }
                     frames.last_mut().unwrap().locals.push(n.text.clone());
                     j += 1;
                     // `local x: number`: skip the type.
@@ -1725,6 +1734,19 @@ fn check_globals(cx: &mut Cx) {
             (
                 format!("`function {name}` inside a function makes a global of this script; did you mean `local function {name}`?"),
                 format!("write `local function {name}(...)`, or define it at the top level of the script"),
+            )
+        } else if let Some(&d) = top_locals.get(name.as_str()).filter(|&&d| d > *k) {
+            // Declared, but further down: Luau's `local` only counts from
+            // its line on, so this function sets a global of that name.
+            (
+                format!(
+                    "`{name}` is declared with `local` further down (line {}), after this function, so here it is still a global of this script, not that local",
+                    toks[d].line
+                ),
+                format!(
+                    "move `local {name} = ...` (line {}) above this function; a `local` only counts from its own line down",
+                    toks[d].line
+                ),
             )
         } else {
             (
