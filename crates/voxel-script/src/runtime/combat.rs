@@ -91,7 +91,7 @@ impl ScriptRules {
         let eye = {
             let a = ac.borrow();
             let Some(e) = a.sim.entities.get(&entity) else { return };
-            e.pos() + DVec3::Y * a.sim.params.eye_height
+            e.pos() + DVec3::Y * a.sim.eye_height_of(entity)
         };
         if which == ActionKind::Interact {
             let nearest = {
@@ -371,6 +371,28 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                         keys.own_menu = matches!(v, Value::Boolean(true));
                         continue;
                     }
+                    if control == "controls" {
+                        let Value::Table(own) = v else {
+                            return Err(rt_err(
+                                "game.set_keys: controls must be a table like {reload = \"R\", dash = {\"Q\", \"MouseMiddle\"}}",
+                            ));
+                        };
+                        for pair in own.pairs::<String, Value>() {
+                            let (name, v) = pair?;
+                            let list: Vec<String> = match v {
+                                Value::String(s) => vec![s.to_str()?.to_string()],
+                                Value::Boolean(false) => Vec::new(),
+                                Value::Table(l) => l.sequence_values::<String>().collect::<mlua::Result<_>>()?,
+                                _ => {
+                                    return Err(rt_err(format!(
+                                        "game.set_keys: control '{name}' takes a key name, a list of them or false"
+                                    )));
+                                }
+                            };
+                            keys.set_own(&name, &list).map_err(|e| rt_err(format!("game.set_keys: {e}")))?;
+                        }
+                        continue;
+                    }
                     let list: Vec<String> = match v {
                         Value::String(s) => vec![s.to_str()?.to_string()],
                         Value::Boolean(false) | Value::Nil => Vec::new(),
@@ -401,6 +423,68 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 t.set(control, lua.create_sequence_from(k)?)?;
             }
             t.set("own_menu", keys.own_menu)?;
+            let own = lua.create_table()?;
+            for (name, k) in &keys.own {
+                own.set(name.as_str(), lua.create_sequence_from(k.clone())?)?;
+            }
+            t.set("controls", own)?;
+            Ok(t)
+        })?,
+    )?;
+    set(
+        "set_camera",
+        scope.create_function(move |_, (settings, player): (Option<Table>, Option<u32>)| {
+            const W: &str = "game.set_camera";
+            let mut cam = voxel_net::proto::CameraView::default();
+            if let Some(t) = settings {
+                for pair in t.clone().pairs::<String, Value>() {
+                    let (k, _) = pair?;
+                    if !["view", "distance", "height", "side", "fov", "tilt"].contains(&k.as_str()) {
+                        return Err(rt_err(format!(
+                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side (metres), fov and tilt (degrees)"
+                        )));
+                    }
+                }
+                let num = |k: &str, lo: f64, hi: f64| -> mlua::Result<Option<f64>> {
+                    match t.raw_get::<Value>(k)? {
+                        Value::Nil => Ok(None),
+                        Value::Integer(n) if (lo..=hi).contains(&(n as f64)) => Ok(Some(n as f64)),
+                        Value::Number(n) if n.is_finite() && (lo..=hi).contains(&n) => Ok(Some(n)),
+                        _ => Err(rt_err(format!("{W}: {k} must be a number from {lo} to {hi}"))),
+                    }
+                };
+                cam.third_person = match t.raw_get::<Option<String>>("view")?.as_deref() {
+                    None | Some("first") => false,
+                    Some("third") => true,
+                    Some(o) => return Err(rt_err(format!("{W}: view '{o}' is not known; use \"first\" or \"third\""))),
+                };
+                cam.distance = num("distance", 0.0, 64.0)?;
+                cam.height = num("height", -16.0, 16.0)?;
+                cam.side = num("side", -16.0, 16.0)?;
+                cam.fov = num("fov", 10.0, 170.0)?;
+                cam.tilt = num("tilt", -180.0, 180.0)?.unwrap_or(0.0);
+            }
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.camera = cam.clone());
+            Ok(())
+        })?,
+    )?;
+    set(
+        "camera",
+        scope.create_function(move |lua, player: u32| {
+            let a = ac.borrow();
+            let cam = a
+                .clients
+                .values()
+                .find(|c| c.entity == EntityId(player))
+                .map(|c| c.first_person.camera.clone())
+                .unwrap_or_default();
+            let t = lua.create_table()?;
+            t.set("view", if cam.third_person { "third" } else { "first" })?;
+            t.set("distance", cam.distance.unwrap_or(4.0))?;
+            t.set("height", cam.height.unwrap_or(0.4))?;
+            t.set("side", cam.side.unwrap_or(0.0))?;
+            t.set("fov", cam.fov)?;
+            t.set("tilt", cam.tilt)?;
             Ok(t)
         })?,
     )?;
@@ -428,7 +512,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             };
             let (yaw, pitch) = ((i.yaw as f64 / 100.0).to_radians(), (i.pitch as f64 / 100.0).to_radians());
             let dir = [yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos()];
-            let eye = e.pos() + DVec3::Y * a.sim.params.eye_height;
+            let eye = e.pos() + DVec3::Y * a.sim.eye_height_of(id);
             Ok((Value::Table(pos_table(lua, dir)?), Value::Table(pos_table(lua, eye.to_array())?)))
         })?,
     )?;

@@ -1322,7 +1322,7 @@ impl PlaySession {
             .get(&id)
             .map(|e| e.pos())
             .unwrap_or_else(|| self.bots[bot].client.feet());
-        feet + DVec3::Y * self.core.sim.params.eye_height
+        feet + DVec3::Y * self.core.sim.eye_height_of(id)
     }
 
     /// What a bot would hit if it attacked now: the first entity or voxel
@@ -1418,6 +1418,7 @@ impl PlaySession {
                     | SimEvent::Chat { entity, .. }
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
+                    | SimEvent::Control { entity, .. }
                     | SimEvent::DialogueEnd { entity, .. } => self.entity_name(entity.0),
                     SimEvent::ProjectileHit { owner, .. } => owner.map(|o| self.entity_name(o.0)).unwrap_or_default(),
                     SimEvent::Track { entity, .. } => entity.map(|o| self.entity_name(o.0)).unwrap_or_default(),
@@ -1683,6 +1684,7 @@ impl PlaySession {
         let hit_name;
         let (kind, tname, ent) = match e {
             SimEvent::Action { entity, which, .. } => ("action", Some(which.name()), *entity),
+            SimEvent::Control { entity, name, .. } => ("control", Some(name.as_str()), *entity),
             SimEvent::ProjectileHit { owner, target, .. } => {
                 hit_name = target.map(|t| self.entity_name(t.0)).unwrap_or_default();
                 ("projectile_hit", Some(hit_name.as_str()), owner.unwrap_or(voxel_sim::EntityId(0)))

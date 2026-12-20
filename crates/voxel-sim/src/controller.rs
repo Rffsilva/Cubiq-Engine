@@ -130,7 +130,73 @@ pub struct CharacterParams {
     /// Highest ledge above the feet a swimmer pulls itself onto, metres
     /// (a floating body has its feet about 1.3 m under the surface).
     pub water_exit: f64,
+    /// How strongly the air slows a body off the ground, per second
+    /// (0: no slowing, so long leaps keep their speed).
+    pub air_drag: f64,
+    /// A steady push, flying, gliding or a rope, when a game set one.
+    pub motion: Motion,
 }
+
+/// How a body moves besides walking, set by a game (`game.set_motion`).
+/// The player's own machine runs it too, so the view stays smooth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Motion {
+    pub mode: MotionMode,
+    /// Carried along at this velocity on top of its own movement (wind,
+    /// a current, a conveyor), m/s.
+    pub velocity: [f64; 3],
+    /// A steady push that builds up speed (a jetpack, a magnet), m/s².
+    pub accel: [f64; 3],
+    /// Times the usual gravity; None: 1 (fly mode: 0).
+    pub gravity: Option<f64>,
+    /// How strongly the body is slowed, on the ground and off it, per second.
+    pub drag: f64,
+    /// Glide mode: fastest fall, m/s; None: 2.
+    pub sink: Option<f64>,
+    /// Fly and glide modes: speed, m/s; None: the run speed when running,
+    /// else the walk speed.
+    pub speed: Option<f64>,
+    /// A rope from this point: the chest stays at most `length` metres
+    /// from it, so the body swings.
+    pub tether: Option<Tether>,
+    /// Ends on this tick (the server takes it away then).
+    pub until: Option<u64>,
+}
+
+/// A rope or chain holding a body near a point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Tether {
+    pub point: [f64; 3],
+    pub length: f64,
+}
+
+/// How the controls move a body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionMode {
+    /// Walk, run and jump, with gravity.
+    #[default]
+    Walk,
+    /// No gravity; moves where it looks, jump rises.
+    Fly,
+    /// Falls slowly and steers through the air.
+    Glide,
+}
+
+impl Motion {
+    /// Nothing changes how the body moves.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn gravity_scale(&self) -> f64 {
+        self.gravity.unwrap_or(if self.mode == MotionMode::Fly { 0.0 } else { 1.0 })
+    }
+}
+
+/// The chest, which a tether holds: this share of the height above the feet.
+pub const TETHER_AT: f64 = 0.8;
 
 impl Default for CharacterParams {
     fn default() -> Self {
@@ -152,6 +218,8 @@ impl Default for CharacterParams {
             water_drag: 4.0,
             buoyancy: 1.4,
             water_exit: 1.7,
+            air_drag: 0.0,
+            motion: Motion::default(),
         }
     }
 }
@@ -168,6 +236,19 @@ pub struct Moves {
     pub gravity: Option<f64>,
     /// Highest step walked up, metres.
     pub step: Option<f64>,
+    /// Body size, metres: height, width (both sides) and eye height
+    /// (kept at the same share of the height when only the height changes).
+    pub height: Option<f64>,
+    pub width: Option<f64>,
+    pub eye: Option<f64>,
+    /// Steering off the ground, m/s per second.
+    pub air_accel: Option<f64>,
+    /// Slowing off the ground, per second.
+    pub air_drag: Option<f64>,
+    /// Fastest fall, m/s.
+    pub max_fall: Option<f64>,
+    /// A steady push, flying, gliding or a rope.
+    pub motion: Option<Motion>,
 }
 
 impl Moves {
@@ -186,7 +267,43 @@ impl Moves {
         }
         p.run_speed = self.run.unwrap_or(p.run_speed);
         p.step_up = self.step.unwrap_or(p.step_up);
+        if let Some(h) = self.height {
+            let share = if p.height > 0.0 { p.eye_height / p.height } else { 0.9 };
+            p.height = h;
+            p.eye_height = h * share;
+        }
+        p.half_width = self.width.map_or(p.half_width, |w| w * 0.5);
+        p.eye_height = self.eye.unwrap_or(p.eye_height).min(p.height);
+        p.air_accel = self.air_accel.unwrap_or(p.air_accel);
+        p.air_drag = self.air_drag.unwrap_or(p.air_drag);
+        p.max_fall_speed = self.max_fall.unwrap_or(p.max_fall_speed);
+        if let Some(m) = self.motion {
+            p.motion = m;
+        }
         p
+    }
+
+    /// Changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// These changes with `other`'s on top (fields it gives win).
+    pub fn and(&self, other: &Moves) -> Moves {
+        Moves {
+            jump: other.jump.or(self.jump),
+            walk: other.walk.or(self.walk),
+            run: other.run.or(self.run),
+            gravity: other.gravity.or(self.gravity),
+            step: other.step.or(self.step),
+            height: other.height.or(self.height),
+            width: other.width.or(self.width),
+            eye: other.eye.or(self.eye),
+            air_accel: other.air_accel.or(self.air_accel),
+            air_drag: other.air_drag.or(self.air_drag),
+            max_fall: other.max_fall.or(self.max_fall),
+            motion: other.motion.or(self.motion),
+        }
     }
 }
 
@@ -198,6 +315,9 @@ pub struct CharacterState {
     /// Metres per second.
     pub vel: [f64; 3],
     pub on_ground: bool,
+    /// Pressed against a wall last tick (moving into it sideways).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wall: bool,
 }
 
 impl CharacterState {
@@ -206,6 +326,7 @@ impl CharacterState {
             pos: pos.to_array(),
             vel: [0.0; 3],
             on_ground: false,
+            wall: false,
         }
     }
 
@@ -251,41 +372,94 @@ pub fn submerged(w: &mut dyn VoxelWorld, p: &CharacterParams, feet: DVec3) -> f6
 
 /// One tick of movement.
 pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, input: &Input) -> CharacterState {
+    let m = &p.motion;
     let mut vel = DVec3::from_array(s.vel);
     // How deep in water the body starts the tick decides how it moves.
     let wet = submerged(w, p, s.pos());
     let swimming = wet >= SWIM_DEPTH;
-    let speed = if swimming {
+    let flying = m.mode == MotionMode::Fly;
+    let gliding = m.mode == MotionMode::Glide && !s.on_ground && !swimming;
+    let own_speed = |walk: f64, run: f64| m.speed.unwrap_or(if input.run() { run } else { walk });
+    let speed = if flying || gliding {
+        own_speed(p.walk_speed, p.run_speed)
+    } else if swimming {
         p.swim_speed * if input.run() { 1.4 } else { 1.0 }
     } else {
         // Wading slows down the deeper it gets.
         (if input.run() { p.run_speed } else { p.walk_speed }) * (1.0 - wet)
     };
-    let target = input.wish() * speed;
-    let accel = if swimming {
-        p.water_accel
-    } else if s.on_ground {
-        p.ground_accel
+    let wish = input.wish();
+    if flying {
+        // Where it looks, up and down too; jump rises.
+        let (yaw, pitch) = (input.yaw_deg().to_radians(), input.pitch_deg().to_radians());
+        let fwd = DVec3::new(yaw.cos(), 0.0, yaw.sin());
+        let along = wish.dot(fwd);
+        let side = wish - fwd * along;
+        let mut target = side + DVec3::new(fwd.x * pitch.cos(), pitch.sin(), fwd.z * pitch.cos()) * along;
+        if input.jump() {
+            target.y += 1.0;
+        }
+        let l = target.length();
+        if l > 1.0 {
+            target /= l;
+        }
+        vel = approach(vel, target * speed, p.ground_accel * DT);
     } else {
-        p.air_accel
-    };
-    let h = approach(DVec3::new(vel.x, 0.0, vel.z), target, accel * DT);
-    vel.x = h.x;
-    vel.z = h.z;
-    let jumped = input.jump() && s.on_ground && !swimming;
+        let target = wish * speed;
+        let accel = if swimming {
+            p.water_accel
+        } else if s.on_ground {
+            p.ground_accel
+        } else {
+            p.air_accel
+        };
+        let h = approach(DVec3::new(vel.x, 0.0, vel.z), target, accel * DT);
+        vel.x = h.x;
+        vel.z = h.z;
+    }
+    let jumped = input.jump() && s.on_ground && !swimming && !flying;
     if jumped {
         vel.y = p.jump_speed;
     }
     // Gravity, less the water's lift on the part of the body in it.
-    vel.y -= p.gravity * (1.0 - p.buoyancy * wet) * DT;
+    vel.y -= p.gravity * m.gravity_scale() * (1.0 - p.buoyancy * wet) * DT;
     if wet > 0.0 {
         vel.y -= vel.y * (p.water_drag * wet * DT).min(1.0);
         if swimming && input.jump() && vel.y < p.swim_up_speed {
             vel.y = (vel.y + p.water_accel * 2.0 * DT).min(p.swim_up_speed);
         }
     }
-    vel.y = vel.y.max(-p.max_fall_speed);
-    let d = vel * DT;
+    // The game's steady push and slowing.
+    vel += DVec3::from_array(m.accel) * DT;
+    let drag = m.drag + if s.on_ground { 0.0 } else { p.air_drag };
+    if drag > 0.0 {
+        vel -= vel * (drag * DT).min(1.0);
+    }
+    let fastest_fall = if gliding {
+        m.sink.unwrap_or(2.0).min(p.max_fall_speed)
+    } else {
+        p.max_fall_speed
+    };
+    vel.y = vel.y.max(-fastest_fall);
+    let mut d = (vel + DVec3::from_array(m.velocity)) * DT;
+    // A rope: the chest stays within its length of the point, and the
+    // speed away from it is lost (so the body swings).
+    if let Some(t) = m.tether
+        && t.length >= 0.0
+    {
+        let chest = s.pos() + DVec3::Y * (p.height * TETHER_AT);
+        let point = DVec3::from_array(t.point);
+        let next = chest + d - point;
+        let l = next.length();
+        if l > t.length && l > 1e-9 {
+            let dir = next / l;
+            d = point + dir * t.length - chest;
+            let out = vel.dot(dir);
+            if out > 0.0 {
+                vel -= dir * out;
+            }
+        }
+    }
 
     // Vertical.
     let b0 = s.aabb(p);
@@ -316,6 +490,7 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
             on_ground = true;
         }
     }
+    let wall = hit[0] || hit[2];
     if hit[0] {
         vel.x = 0.0;
     }
@@ -324,7 +499,7 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
     }
 
     // Stay on the ground walking down steps and slopes.
-    if s.on_ground && !jumped && !on_ground && vel.y <= 0.0 && !swimming {
+    if s.on_ground && !jumped && !on_ground && vel.y <= 0.0 && !swimming && !flying {
         let (m, h) = sweep_axis(w, &b2, 1, -p.step_up);
         if h {
             b2 = b2.translate(DVec3::new(0.0, m, 0.0));
@@ -338,6 +513,7 @@ pub fn step(w: &mut dyn VoxelWorld, p: &CharacterParams, s: &CharacterState, inp
         pos: pos.to_array(),
         vel: vel.to_array(),
         on_ground,
+        wall,
     }
 }
 

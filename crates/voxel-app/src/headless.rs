@@ -6,7 +6,7 @@ use std::time::Instant;
 use glam::{DVec3, Vec3};
 use voxel_gen::Scene;
 use voxel_render::calibration::{CalibResult, CalibUniform, CalibrationPass, read_buffer_u32};
-use voxel_render::renderer::{camera_basis, pixel_dir, pixel_noise, scaled_basis};
+use voxel_render::renderer::{camera_basis, pixel_dir, pixel_noise, scaled_basis_rolled};
 use voxel_render::volume::CalibVolume;
 use voxel_render::{GpuContext, Toggles};
 use voxel_stream::CpuSink;
@@ -193,7 +193,7 @@ fn compare_with_cpu(eng: &mut Engine, mirror: &CpuSink, size: (u32, u32), frame:
     let input = eng.frame_input(0.0, false);
     let depth = eng.renderer.read_depth();
     let ids = eng.renderer.read_ids();
-    let basis = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+    let basis = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
     let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
     let layout = eng.renderer.world.layout.clone();
     let world = World {
@@ -948,7 +948,7 @@ pub fn stepstats(common: &Common, size: (u32, u32), (yaw, pitch): (f32, f32), ri
         return 1;
     }
     let input = eng.frame_input(0.0, false);
-    let basis = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+    let basis = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
     let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
     let layout = eng.renderer.world.layout.clone();
     let world = World {

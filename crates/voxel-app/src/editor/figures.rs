@@ -19,6 +19,7 @@ pub fn figure(
     local: &LocalPose,
     feet: DVec3,
     yaw_deg: f64,
+    scale: f64,
     mut model: impl FnMut(&str) -> Option<ModelRef>,
 ) -> Vec<ObjectInstance> {
     let mut out = Vec::with_capacity(rig.parts.len());
@@ -26,11 +27,12 @@ pub fn figure(
         let Some((id, vs, _)) = model(&rig.parts[i].model) else {
             continue;
         };
+        // A bigger or smaller figure grows from its feet.
         out.push(ObjectInstance {
             model: id,
-            position,
+            position: feet + (position - feet) * scale,
             rotation,
-            voxel_size: vs,
+            voxel_size: vs * scale,
         });
     }
     out

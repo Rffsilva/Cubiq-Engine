@@ -836,6 +836,11 @@ impl ScriptRules {
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
                 SimEvent::Action { entity, which, aim } => self.on_action(ac, *entity, *which, *aim),
+                SimEvent::Control { entity, name, down } => {
+                    for (s, f) in self.handlers("control") {
+                        self.call(ac, &s, &f, (entity.0, name.as_str(), *down), &format!("'control' {name}"));
+                    }
+                }
                 SimEvent::ProjectileHit {
                     projectile,
                     owner,
@@ -2215,7 +2220,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     .get(&EntityId(id))
                     .ok_or_else(|| rt_err(format!("{what}: there is no entity {id}")))?;
                 let up = if e.character.is_some() {
-                    a.sim.params.eye_height
+                    a.sim.eye_height_of(EntityId(id))
                 } else {
                     e.size.map_or(0.5, |s| s[1] * 0.8)
                 };

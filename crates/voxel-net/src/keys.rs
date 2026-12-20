@@ -125,6 +125,44 @@ pub struct Keys {
     /// `"menu"` action, for the game's own pause screen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_menu: bool,
+    /// Controls the game made itself (`controls = {reload = "R"}`): name
+    /// -> keys. Pressing and letting go reach scripts as the `"control"`
+    /// event, and `game.held(player, name)` tells if one is held.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: BTreeMap<String, Vec<String>>,
+}
+
+/// Most controls a game may make.
+pub const MAX_OWN_CONTROLS: usize = 64;
+
+/// Is `name` fit for a game-made control: 1 to 32 lowercase letters,
+/// digits and `_`, and not one of the engine's controls?
+pub fn own_control_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        return Err(format!(
+            "'{name}' is not a good control name: use 1 to 32 lowercase letters, digits and _"
+        ));
+    }
+    if CONTROLS.iter().any(|c| c.0 == name) {
+        return Err(format!("'{name}' is one of the engine's controls; set its keys directly"));
+    }
+    Ok(())
+}
+
+fn key_list(keys: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for k in keys {
+        let n = key_name(k).ok_or_else(|| {
+            format!(
+                "'{k}' is not a key the engine knows (letters, digits, F1 to F12, {})",
+                NAMED.join(", ")
+            )
+        })?;
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    Ok(out)
 }
 
 impl Keys {
@@ -134,6 +172,9 @@ impl Keys {
 
     /// The keys of a control now.
     pub fn keys(&self, control: &str) -> Vec<String> {
+        if let Some(k) = self.own.get(control) {
+            return k.clone();
+        }
         match self.bind.get(control) {
             Some(k) => k.clone(),
             None => CONTROLS
@@ -152,23 +193,27 @@ impl Keys {
                 CONTROLS.iter().map(|c| c.0).collect::<Vec<_>>().join(", ")
             ));
         };
-        let mut out = Vec::new();
-        for k in keys {
-            let n = key_name(k).ok_or_else(|| {
-                format!(
-                    "'{k}' is not a key the engine knows (letters, digits, F1 to F12, {})",
-                    NAMED.join(", ")
-                )
-            })?;
-            if !out.contains(&n) {
-                out.push(n);
-            }
-        }
+        let out = key_list(keys)?;
         if out.iter().map(String::as_str).eq(c.1.iter().copied()) {
             self.bind.remove(control);
         } else {
             self.bind.insert(control.to_string(), out);
         }
+        Ok(())
+    }
+
+    /// Make a control of the game's own (or change its keys). An empty
+    /// list takes it away.
+    pub fn set_own(&mut self, name: &str, keys: &[String]) -> Result<(), String> {
+        own_control_name(name)?;
+        if keys.is_empty() {
+            self.own.remove(name);
+            return Ok(());
+        }
+        if !self.own.contains_key(name) && self.own.len() >= MAX_OWN_CONTROLS {
+            return Err(format!("a game may make at most {MAX_OWN_CONTROLS} controls"));
+        }
+        self.own.insert(name.to_string(), key_list(keys)?);
         Ok(())
     }
 

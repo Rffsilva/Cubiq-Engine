@@ -9,14 +9,100 @@ use std::cell::RefCell;
 
 use mlua::{Function, Table, Value};
 use voxel_net::core::CoreAccess;
+use voxel_sim::controller::{Motion, MotionMode, Tether};
 use voxel_sim::{EntityId, Input, Moves};
 
-use super::{ScriptRules, rt_err, vec3};
+use super::{ScriptRules, pos_table, rt_err, vec3};
 
 /// Highest jump scripts may set, metres.
 pub const MAX_JUMP_M: f64 = 20.0;
 /// Fastest walking or running speed scripts may set, m/s.
 pub const MAX_SPEED: f64 = 60.0;
+/// Settings `game.set_movement` takes.
+const MOVEMENT_KEYS: [&str; 12] = [
+    "jump",
+    "walk",
+    "run",
+    "gravity",
+    "step",
+    "height",
+    "width",
+    "eye_height",
+    "air_accel",
+    "drag",
+    "max_fall",
+    "scale",
+];
+/// Settings `game.set_motion` takes.
+const MOTION_KEYS: [&str; 9] = ["mode", "velocity", "accel", "gravity", "drag", "seconds", "sink", "speed", "tether"];
+/// Longest rope, metres.
+pub const MAX_TETHER_M: f64 = 256.0;
+
+fn number(t: &Table, k: &str, lo: f64, hi: f64, what: &str) -> mlua::Result<Option<f64>> {
+    match t.raw_get::<Value>(k)? {
+        Value::Nil => Ok(None),
+        Value::Integer(n) if (lo..=hi).contains(&(n as f64)) => Ok(Some(n as f64)),
+        Value::Number(n) if n.is_finite() && (lo..=hi).contains(&n) => Ok(Some(n)),
+        _ => Err(rt_err(format!("{what}: {k} must be a number from {lo} to {hi}"))),
+    }
+}
+
+/// A `game.set_motion` table as a [`Motion`] (without its end tick).
+fn motion_from(t: &Table) -> mlua::Result<(Motion, Option<f64>)> {
+    const W: &str = "game.set_motion";
+    for pair in t.clone().pairs::<String, Value>() {
+        let (k, _) = pair?;
+        if !MOTION_KEYS.contains(&k.as_str()) {
+            return Err(rt_err(format!(
+                "{W}: unknown setting '{k}'; settings are {}",
+                MOTION_KEYS.join(", ")
+            )));
+        }
+    }
+    let vector = |k: &str, max: f64| -> mlua::Result<[f64; 3]> {
+        match t.raw_get::<Value>(k)? {
+            Value::Nil => Ok([0.0; 3]),
+            v => {
+                let v = vec3(&v, &format!("{W}: {k}"))?;
+                if v.length() > max {
+                    return Err(rt_err(format!("{W}: {k} must be at most {max} long")));
+                }
+                Ok(v.to_array())
+            }
+        }
+    };
+    let mode = match t.raw_get::<Option<String>>("mode")?.as_deref() {
+        None | Some("walk") => MotionMode::Walk,
+        Some("fly") => MotionMode::Fly,
+        Some("glide") => MotionMode::Glide,
+        Some(o) => return Err(rt_err(format!("{W}: mode '{o}' is not known; use \"walk\", \"fly\" or \"glide\""))),
+    };
+    let tether = match t.raw_get::<Value>("tether")? {
+        Value::Nil => None,
+        Value::Table(r) => {
+            let point = vec3(&r.raw_get::<Value>("point")?, &format!("{W}: tether.point"))?;
+            let length = number(&r, "length", 0.0, MAX_TETHER_M, &format!("{W}: tether"))?
+                .ok_or_else(|| rt_err(format!("{W}: tether needs a length (metres)")))?;
+            Some(Tether {
+                point: point.to_array(),
+                length,
+            })
+        }
+        _ => return Err(rt_err(format!("{W}: tether must be {{point = {{x, y, z}}, length = metres}}"))),
+    };
+    let m = Motion {
+        mode,
+        velocity: vector("velocity", MAX_SPEED)?,
+        accel: vector("accel", 200.0)?,
+        gravity: number(t, "gravity", -10.0, 10.0, W)?,
+        drag: number(t, "drag", 0.0, 60.0, W)?.unwrap_or(0.0),
+        sink: number(t, "sink", 0.0, 100.0, W)?,
+        speed: number(t, "speed", 0.0, MAX_SPEED, W)?,
+        tether,
+        until: None,
+    };
+    Ok((m, number(t, "seconds", 0.0, 86400.0, W)?))
+}
 
 pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     scope: &'s mlua::Scope<'s, '_>,
@@ -35,30 +121,41 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 }
                 return Ok(());
             };
-            let num = |k: &str, lo: f64, hi: f64| -> mlua::Result<Option<f64>> {
-                match t.raw_get::<Value>(k)? {
-                    Value::Nil => Ok(None),
-                    Value::Integer(n) if (lo..=hi).contains(&(n as f64)) => Ok(Some(n as f64)),
-                    Value::Number(n) if n.is_finite() && (lo..=hi).contains(&n) => Ok(Some(n)),
-                    _ => Err(rt_err(format!("game.set_movement: {k} must be a number from {lo} to {hi}"))),
-                }
-            };
+            const W: &str = "game.set_movement";
             for pair in t.clone().pairs::<String, Value>() {
                 let (k, _) = pair?;
-                if !["jump", "walk", "run", "gravity", "step"].contains(&k.as_str()) {
+                if !MOVEMENT_KEYS.contains(&k.as_str()) {
                     return Err(rt_err(format!(
-                        "game.set_movement: unknown setting '{k}'; settings are jump (metres), walk and run (m/s), gravity (m/s²) and step (metres)"
+                        "{W}: unknown setting '{k}'; settings are jump (metres), walk and run (m/s), gravity (m/s²), step, height, width and eye_height (metres), scale (times the usual size, one entity), air_accel (m/s²), drag (per second) and max_fall (m/s)"
                     )));
                 }
             }
-            let m = Moves {
+            let num = |k: &str, lo: f64, hi: f64| number(&t, k, lo, hi, W);
+            let scale = num("scale", 0.05, 16.0)?;
+            let base = a.sim.params.clone();
+            let mut m = Moves {
                 jump: num("jump", 0.0, MAX_JUMP_M)?,
                 walk: num("walk", 0.0, MAX_SPEED)?,
                 run: num("run", 0.0, MAX_SPEED)?,
                 gravity: num("gravity", 1.0, 100.0)?,
                 step: num("step", 0.0, 2.0)?,
+                height: num("height", 0.1, 32.0)?,
+                width: num("width", 0.05, 16.0)?,
+                eye: num("eye_height", 0.0, 32.0)?,
+                air_accel: num("air_accel", 0.0, 500.0)?,
+                air_drag: num("drag", 0.0, 60.0)?,
+                max_fall: num("max_fall", 0.1, 200.0)?,
+                motion: None,
             };
+            // A bigger or smaller body: its box and eyes grow with it
+            // (unless given), and it is drawn that size.
+            if let Some(sc) = scale {
+                m.height = m.height.or(Some(base.height * sc));
+                m.width = m.width.or(Some(base.half_width * 2.0 * sc));
+                m.eye = m.eye.or(Some(base.eye_height * sc));
+            }
             match id {
+                None if scale.is_some() => return Err(rt_err(format!("{W}: scale is for one entity: give its id"))),
                 None => a.sim.params = m.apply(&a.sim.params),
                 Some(id) => {
                     let e = a
@@ -66,7 +163,12 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                         .entities
                         .get_mut(&EntityId(id))
                         .ok_or_else(|| rt_err(format!("game.set_movement: there is no entity {id}")))?;
-                    e.moves = Some(m);
+                    // A motion the game set stays.
+                    let motion = e.moves.and_then(|o| o.motion);
+                    e.moves = Some(Moves { motion, ..m });
+                    if let Some(sc) = scale {
+                        e.scale = (sc != 1.0).then_some(sc);
+                    }
                 }
             }
             Ok(())
@@ -93,7 +195,87 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.raw_set("run", p.run_speed)?;
             t.raw_set("gravity", p.gravity)?;
             t.raw_set("step", p.step_up)?;
+            t.raw_set("height", p.height)?;
+            t.raw_set("width", p.half_width * 2.0)?;
+            t.raw_set("eye_height", p.eye_height)?;
+            t.raw_set("air_accel", p.air_accel)?;
+            t.raw_set("drag", p.air_drag)?;
+            t.raw_set("max_fall", p.max_fall_speed)?;
+            if let Some(id) = id {
+                t.raw_set("scale", a.sim.entities.get(&EntityId(id)).and_then(|e| e.scale).unwrap_or(1.0))?;
+            }
             Ok(t)
+        })?,
+    )?;
+    set(
+        "set_motion",
+        scope.create_function(move |_, (id, t): (u32, Option<Table>)| {
+            let mut a = ac.borrow_mut();
+            let tick = a.sim.tick;
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.set_motion: there is no entity {id}")))?;
+            if e.character.is_none() {
+                return Err(rt_err(format!(
+                    "game.set_motion: entity {id} does not walk (only players and walking characters move this way)"
+                )));
+            }
+            let motion = match t {
+                None => None,
+                Some(t) => {
+                    let (mut m, seconds) = motion_from(&t)?;
+                    m.until = seconds.map(|s| tick + (s * voxel_sim::TICK_HZ as f64).round().max(1.0) as u64);
+                    (!m.is_none()).then_some(m)
+                }
+            };
+            let mut moves = e.moves.unwrap_or_default();
+            moves.motion = motion;
+            e.moves = (!moves.is_empty()).then_some(moves);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "motion",
+        scope.create_function(move |lua, id: u32| {
+            let mut a = ac.borrow_mut();
+            let Some(e) = a.sim.entities.get(&EntityId(id)) else {
+                return Ok(Value::Nil);
+            };
+            let t = lua.create_table()?;
+            let c = e.character.unwrap_or_else(|| voxel_sim::CharacterState::at(e.pos()));
+            let v = glam::DVec3::from_array(c.vel);
+            t.raw_set("velocity", pos_table(lua, c.vel)?)?;
+            t.raw_set("speed", v.length())?;
+            t.raw_set("ground_speed", glam::DVec3::new(v.x, 0.0, v.z).length())?;
+            t.raw_set("on_ground", c.on_ground)?;
+            t.raw_set("touching_wall", c.wall)?;
+            let p = a.sim.params_of(EntityId(id));
+            let feet = c.pos();
+            t.raw_set("in_water", voxel_sim::controller::submerged(&mut *a.world, &p, feet) > 0.0)?;
+            if let Some(i) = a.sim.input_of(EntityId(id)) {
+                let w = i.wish();
+                t.raw_set("walking", pos_table(lua, [w.x, 0.0, w.z])?)?;
+                t.raw_set("running", i.run())?;
+                t.raw_set("jumping", i.jump())?;
+            }
+            let m = p.motion;
+            t.raw_set(
+                "mode",
+                match m.mode {
+                    MotionMode::Walk => "walk",
+                    MotionMode::Fly => "fly",
+                    MotionMode::Glide => "glide",
+                },
+            )?;
+            if let Some(r) = m.tether {
+                t.raw_set("tether", pos_table(lua, r.point)?)?;
+            }
+            if let Some(u) = m.until {
+                t.raw_set("seconds_left", u.saturating_sub(a.sim.tick) as f64 * voxel_sim::DT)?;
+            }
+            Ok(Value::Table(t))
         })?,
     )?;
     set(
@@ -105,9 +287,16 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 "jump" => Input::JUMP,
                 "run" => Input::RUN,
                 _ => {
-                    return Err(rt_err(format!(
-                        "game.held: '{which}' is not a button that can be held; use \"primary\" (left mouse), \"secondary\" (right mouse), \"jump\" or \"run\""
-                    )));
+                    let a = ac.borrow();
+                    let Some(slot) = a.clients.values().find(|c| c.entity == EntityId(player)) else {
+                        return Ok(false);
+                    };
+                    if !slot.first_person.keys.own.contains_key(&which) {
+                        return Err(rt_err(format!(
+                            "game.held: '{which}' is not a button that can be held; use \"primary\" (left mouse), \"secondary\" (right mouse), \"jump\", \"run\" or a control the game made with game.set_keys{{controls = ...}}"
+                        )));
+                    }
+                    return Ok(slot.held.contains(&which));
                 }
             };
             let a = ac.borrow();

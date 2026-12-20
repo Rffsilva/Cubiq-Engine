@@ -82,6 +82,8 @@ pub struct ClientSlot {
     talk_dirty: bool,
     /// The tick each action button was last pressed on (0: never).
     acted: [u64; voxel_sim::ActionKind::ALL.len()],
+    /// The game-made controls this player holds down.
+    pub held: std::collections::BTreeSet<String>,
     /// The light change (see [`ServerCore::light`]) this client has.
     light_seen: u64,
     /// The marks change (see [`ServerCore::marks`]) this client has.
@@ -761,6 +763,7 @@ impl ServerCore {
                 talk: None,
                 talk_dirty: false,
                 acted: [0; voxel_sim::ActionKind::ALL.len()],
+                held: Default::default(),
                 light_seen: 0,
                 marks_seen: 0,
                 digging_sent: None,
@@ -814,6 +817,7 @@ impl ServerCore {
             ClientMsg::Input(i) => self.sim.push_input(player, i),
             ClientMsg::Action(_) if !self.digging => {}
             ClientMsg::Act { which, aim } => self.act(id, which, aim),
+            ClientMsg::Control { name, down } => self.control(id, name, down),
             ClientMsg::Action(a) => {
                 if let Err(e) = self.action(entity, &name, &a) {
                     self.out.push(msg(
@@ -870,6 +874,27 @@ impl ServerCore {
 
     /// A player pressed an action button. Presses that come too fast are
     /// dropped; the rest reach the rules as an event next tick.
+    /// A game-made control went down or up: only ones the game made for
+    /// this player count, and only changes.
+    pub fn control(&mut self, id: ClientId, name: String, down: bool) {
+        let Some(slot) = self.clients.get_mut(&id) else { return };
+        if !slot.first_person.keys.own.contains_key(&name) {
+            return;
+        }
+        let changed = if down {
+            slot.held.insert(name.clone())
+        } else {
+            slot.held.remove(&name)
+        };
+        if changed && self.pending_events.len() < 256 {
+            self.pending_events.push(SimEvent::Control {
+                entity: slot.entity,
+                name,
+                down,
+            });
+        }
+    }
+
     fn act(&mut self, id: ClientId, which: voxel_sim::ActionKind, aim: [f32; 3]) {
         let tick = self.sim.tick;
         let Some(slot) = self.clients.get_mut(&id) else { return };
@@ -1051,7 +1076,7 @@ impl ServerCore {
 
     fn action(&mut self, entity: EntityId, name: &str, a: &Action) -> Result<(), String> {
         let e = self.sim.entities.get(&entity).ok_or("you have no character")?;
-        let eye = e.pos() + DVec3::Y * self.sim.params.eye_height;
+        let eye = e.pos() + DVec3::Y * self.sim.eye_height_of(entity);
         let (at, radius) = match a {
             Action::Dig { at, radius } | Action::Build { at, radius, .. } => (DVec3::from_array(*at), *radius),
         };
@@ -1074,7 +1099,7 @@ impl ServerCore {
                     .sim
                     .entities
                     .values()
-                    .any(|o| o.character.is_some_and(|c| c.aabb(&self.sim.params).overlaps(&body)));
+                    .any(|o| voxel_sim::hit::hit_box(o, &self.sim.params).is_some_and(|b| o.character.is_some() && b.overlaps(&body)));
                 if blocked {
                     return Err("someone is standing there".into());
                 }

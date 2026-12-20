@@ -271,6 +271,7 @@ impl Engine {
             yaw: self.camera.yaw,
             pitch: self.camera.pitch,
             hfov: self.camera.hfov,
+            roll: self.camera.roll,
             sun: self.sun,
             debug_view: self.debug_view,
             max_steps: self.settings.max_ray_steps,

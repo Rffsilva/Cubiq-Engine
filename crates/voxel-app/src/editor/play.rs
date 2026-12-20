@@ -49,6 +49,8 @@ pub struct PlayUi {
     /// Action buttons pressed this frame (left click or F: primary, right
     /// click: secondary, E: interact), each with the direction aimed in.
     pub press: Vec<(voxel_sim::ActionKind, [f64; 3])>,
+    /// Game-made controls (`game.set_keys{controls = ...}`) held down now.
+    pub held_controls: std::collections::BTreeSet<String>,
     /// Mouse wheel turned but not yet a whole step (in steps).
     pub wheel: f32,
     /// The game lets players dig and build with their clicks.
@@ -191,6 +193,7 @@ impl Play {
         for (which, aim) in ui.press.drain(..) {
             c.core.press(which, Some(DVec3::from_array(aim)));
         }
+        c.core.hold_controls(&ui.held_controls);
         if let Some(k) = ui.ui_click.take() {
             c.core.ui_click(&k.id, k.right, k.shift);
         }
@@ -310,7 +313,14 @@ impl Play {
         let t = self.client.core.view_time(now).unwrap_or(now);
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for e in self.client.core.view(now) {
+        let mut views = self.client.core.view(now);
+        // In third person the player sees their own figure.
+        if self.client.core.first_person.camera.third_person
+            && let Some(me) = self.client.core.own_view()
+        {
+            views.push(me);
+        }
+        for e in views {
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
             let feet = DVec3::from_array(e.pos);
             if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
@@ -320,13 +330,14 @@ impl Play {
                 for ev in events {
                     self.clip_events.push((feet, ev));
                 }
-                out.extend(figure(&rig, &local, feet, e.yaw, &mut model));
+                out.extend(figure(&rig, &local, feet, e.yaw, e.scale.unwrap_or(1.0), &mut model));
             } else if e.player.is_some() {
+                let scale = e.scale.unwrap_or(1.0);
                 out.push(ObjectInstance {
                     model: PLAYER_MODEL,
-                    position: feet + DVec3::Y * (PLAYER_SIZE.y as f64 * PLAYER_VOXEL * 0.5),
+                    position: feet + DVec3::Y * (PLAYER_SIZE.y as f64 * PLAYER_VOXEL * 0.5 * scale),
                     rotation: rot,
-                    voxel_size: PLAYER_VOXEL,
+                    voxel_size: PLAYER_VOXEL * scale,
                 });
             } else if let Some(name) = &e.model
                 && let Some((id, vs, h)) = model(name)
