@@ -116,6 +116,15 @@ pub struct EditArgs {
 }
 
 pub fn run(common: Common, mut args: EditArgs) -> i32 {
+    // A replay that cannot be read stops the run before a window opens.
+    if let Some(p) = &args.replay
+        && let Err(e) = std::fs::read_to_string(p)
+            .map_err(|e| e.to_string())
+            .and_then(|t| replay::Replay::parse(&t))
+    {
+        eprintln!("--replay {}: {e}", p.display());
+        return 2;
+    }
     // Joining: fetch the host's world into the project folder first, then
     // open that copy like any project.
     let joining = match &args.join {
@@ -516,6 +525,8 @@ struct EditorApp {
     editor_camera: Option<(WorldPos, f32, f32)>,
     /// The camera from before a cutscene took it over.
     cutscene_camera: Option<(WorldPos, f32, f32, f32)>,
+    /// The player's own field of view while a game sets its own.
+    own_fov: Option<f32>,
     /// Cutscenes a game played, by name.
     cutscene_cache: std::collections::HashMap<String, Option<voxel_cutscene::Cutscene>>,
     /// Game screens a game showed, by name.
@@ -647,6 +658,7 @@ impl EditorApp {
             play_source: None,
             editor_camera: None,
             cutscene_camera: None,
+            own_fov: None,
             cutscene_cache: Default::default(),
             screen_cache: Default::default(),
             share_host,
@@ -1764,7 +1776,7 @@ impl EditorApp {
                         models.insert(p.model.clone(), (m.id, m.voxel_size, m.height));
                     }
                 }
-                inst.extend(figures::figure(&rig, &local, at, yaw, |n| models.get(n).copied()));
+                inst.extend(figures::figure(&rig, &local, at, yaw, 1.0, |n| models.get(n).copied()));
             }
             let props: Vec<(String, DVec3, f64)> = self
                 .st
@@ -1798,8 +1810,9 @@ impl EditorApp {
         let (Some(game), Some(ui), Some(g)) = (&self.game, &self.st.play, &self.gfx) else {
             return Vec::new();
         };
-        // Nobody holds anything in front of a cutscene's camera.
-        if !game.shown || self.st.cutscene_view.is_some() {
+        // Nobody holds anything in front of a cutscene's camera, and in
+        // third person the figure is seen instead.
+        if !game.shown || self.st.cutscene_view.is_some() || ui.first_person.camera.third_person {
             return Vec::new();
         }
         let now = game.now();
@@ -1949,7 +1962,11 @@ impl EditorApp {
             && let (Some(r), Some(g)) = (&mut self.replay, &mut self.gfx)
         {
             let cam = &mut g.eng.camera;
-            self.quit |= r.drive(dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch));
+            // The game quits when the list ends, once every picture asked
+            // for is taken.
+            if r.drive(dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch)) && self.shots_taken >= self.test.shots.len() {
+                self.quit = true;
+            }
         }
         // Watching a cutscene: the character stands still.
         let watching = game.client.core.cutscene_time(game.now()).is_some();
@@ -2023,7 +2040,8 @@ impl EditorApp {
             self.play_events = Some(rx);
             show = game.client.core.session.world_source().ok();
         }
-        let eye = (game.shown && !watching).then(|| game.client.core.eye());
+        let eye = (game.shown && !watching).then(|| game.client.core.camera_pos());
+        let view = game.client.core.first_person.camera.clone();
         if let Some(p) = &mut self.st.player
             && game.shown
             && p.ready_at.is_none()
@@ -2070,6 +2088,22 @@ impl EditorApp {
         }
         if let (Some(eye), Some(g)) = (eye, &mut self.gfx) {
             g.eng.camera.pos = WorldPos::from_metres(eye);
+            // The game's field of view and tilt; the player's own field of
+            // view comes back when the game lets go of it.
+            let cam = &mut g.eng.camera;
+            match (view.fov, self.own_fov) {
+                (Some(f), None) => {
+                    self.own_fov = Some(cam.hfov);
+                    cam.hfov = (f as f32).to_radians();
+                }
+                (Some(f), Some(_)) => cam.hfov = (f as f32).to_radians(),
+                (None, Some(own)) => {
+                    cam.hfov = own;
+                    self.own_fov = None;
+                }
+                (None, None) => {}
+            }
+            cam.roll = (view.tilt as f32).to_radians();
         }
         if let (Some(game), Some(g)) = (&mut self.game, &mut self.gfx)
             && game.shown
@@ -2205,6 +2239,12 @@ impl EditorApp {
         self.cutscene_cache.clear();
         self.st.log(false, "game stopped");
         self.show_session_world(false);
+        if let Some(g) = &mut self.gfx {
+            if let Some(f) = self.own_fov.take() {
+                g.eng.camera.hfov = f;
+            }
+            g.eng.camera.roll = 0.0;
+        }
         if let (Some((pos, yaw, pitch)), Some(g)) = (self.editor_camera.take(), &mut self.gfx) {
             g.eng.camera.pos = pos;
             g.eng.camera.yaw = yaw;
@@ -2545,6 +2585,14 @@ impl ApplicationHandler for EditorApp {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.quit || self.st.player.as_ref().is_some_and(|p| p.quit) {
+            let missed = self.test.shots.len().saturating_sub(self.shots_taken);
+            if missed > 0 {
+                eprintln!(
+                    "--shots: {missed} of {} pictures were not taken (the game closed first)",
+                    self.test.shots.len()
+                );
+                self.exit_code = 1;
+            }
             if let Some(rec) = self.recorder.take() {
                 let sound = self.sound.take_recording();
                 match rec.finish(sound) {

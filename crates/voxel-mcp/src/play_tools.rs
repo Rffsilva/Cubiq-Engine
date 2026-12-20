@@ -18,7 +18,7 @@ use crate::play::{
     CutsceneLine, EffectLine, EventLine, Expect, ExpectResult, MessageLine, PlaySession, PlayState, PlayTest, SoundLine, StepReport,
     StepSpec, play_test_names, play_test_path,
 };
-use crate::render_tools::{Marker, draw_markers, image_result, rel, save, size};
+use crate::render_tools::{Marker, draw_markers, draw_overlay, image_result, rel, save, size};
 use crate::tools::{ToolError, VoxelServer};
 
 pub(crate) const PLAY_TIMEOUT: Duration = Duration::from_secs(180);
@@ -500,9 +500,11 @@ impl VoxelServer {
                         (None, None) => unreachable!("checked above"),
                     };
                     let markers = entity_markers(&st, me);
-                    Ok((p.world_ref(me)?, camera, markers, p.tick()))
+                    let overlay = p.overlay(me);
+                    Ok((p.world_ref(me)?, camera, (markers, overlay), p.tick()))
                 })
                 .await?;
+            let (markers, (overlay, holding)) = markers;
             let req = ViewRequest {
                 camera,
                 width: w,
@@ -512,6 +514,10 @@ impl VoxelServer {
             let (mut imgs, root, dir, _) = self.render_world_views(ct, Some(world), vec![req]).await?;
             let mut img = imgs.remove(0);
             let mut notes = Vec::new();
+            draw_overlay(&mut img, &camera, &overlay, holding.as_deref());
+            if !overlay.is_empty() {
+                notes.push(format!("{} marks drawn (beams, rings, labels, text)", overlay.len()));
+            }
             if a.mark_entities {
                 draw_markers(&mut img, &camera, &markers, &mut notes);
             }

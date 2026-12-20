@@ -836,6 +836,11 @@ impl ScriptRules {
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
                 SimEvent::Action { entity, which, aim } => self.on_action(ac, *entity, *which, *aim),
+                SimEvent::Control { entity, name, down } => {
+                    for (s, f) in self.handlers("control") {
+                        self.call(ac, &s, &f, (entity.0, name.as_str(), *down), &format!("'control' {name}"));
+                    }
+                }
                 SimEvent::ProjectileHit {
                     projectile,
                     owner,
@@ -2171,12 +2176,14 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "follow",
         scope.create_function(move |_, (id, target, distance, opts): (u32, u32, Option<f64>, Option<Table>)| {
             path_budget("follow")?;
-            let (_, run) = nav_opts(&opts)?;
+            let (p, run) = nav_opts(&opts)?;
             let mut guard = ac.borrow_mut();
             let acc = &mut **guard;
             let d = distance.filter(|d| d.is_finite()).unwrap_or(2.0);
             let mut r = Err(String::new());
+            let keep = std::mem::replace(&mut acc.sim.nav, p);
             untimed(&mut || r = acc.sim.follow(&mut *acc.world, EntityId(id), EntityId(target), d, run));
+            acc.sim.nav = keep;
             match r {
                 Ok(_) => Ok(true),
                 Err(e) if e.starts_with("there is nowhere") => Ok(false),
@@ -2215,7 +2222,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     .get(&EntityId(id))
                     .ok_or_else(|| rt_err(format!("{what}: there is no entity {id}")))?;
                 let up = if e.character.is_some() {
-                    a.sim.params.eye_height
+                    a.sim.eye_height_of(EntityId(id))
                 } else {
                     e.size.map_or(0.5, |s| s[1] * 0.8)
                 };

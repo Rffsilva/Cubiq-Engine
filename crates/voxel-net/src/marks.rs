@@ -24,6 +24,10 @@ pub struct Anchor {
     pub entity: Option<u32>,
     /// The place, or the offset from the entity.
     pub pos: [f64; 3],
+    /// On an entity: more offset that turns with it, metres to its right,
+    /// up and ahead of where it faces (a hand, a gun barrel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing: Option<[f64; 3]>,
 }
 
 impl Anchor {
@@ -31,6 +35,7 @@ impl Anchor {
         Self {
             entity: None,
             pos: pos.to_array(),
+            facing: None,
         }
     }
 
@@ -38,14 +43,22 @@ impl Anchor {
         Self {
             entity: Some(id),
             pos: offset.to_array(),
+            facing: None,
         }
     }
 
-    /// The place now, given where entities are (None: the entity is gone).
-    pub fn resolve(&self, entity_pos: impl Fn(u32) -> Option<DVec3>) -> Option<DVec3> {
+    /// The place now, given where entities are and which way they face
+    /// (feet, yaw in degrees; None: the entity is gone).
+    pub fn resolve(&self, entity: impl Fn(u32) -> Option<(DVec3, f64)>) -> Option<DVec3> {
         let p = DVec3::from_array(self.pos);
         match self.entity {
-            Some(id) => entity_pos(id).map(|e| e + p),
+            Some(id) => entity(id).map(|(e, yaw)| {
+                let turned = self.facing.map_or(DVec3::ZERO, |[r, u, f]| {
+                    let (s, c) = yaw.to_radians().sin_cos();
+                    DVec3::new(-s, 0.0, c) * r + DVec3::Y * u + DVec3::new(c, 0.0, s) * f
+                });
+                e + p + turned
+            }),
             None => Some(p),
         }
     }

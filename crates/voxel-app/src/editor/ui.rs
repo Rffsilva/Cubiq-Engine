@@ -848,6 +848,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 c.secondary = !typing && control_down(i, &keys, "secondary") && st.player.is_some();
             }
             stop = !typing && control_pressed(i, &keys, "menu");
+            p.held_controls = if typing {
+                Default::default()
+            } else {
+                keys.own.keys().filter(|n| control_down(i, &keys, n)).cloned().collect()
+            };
             // A game with its own menu gets the key as an action; in the
             // editor Shift+Esc still stops the test (the editor's key, not
             // the game's).
@@ -863,6 +868,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         let menu = st.player.as_ref().is_some_and(|pl| pl.pointer && !pl.paused);
         if menu {
             (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
+            p.held_controls.clear();
             let closes = p.screen.as_ref().is_some_and(|(l, v)| {
                 l.place(1920.0, 1080.0, v)
                     .iter()
@@ -910,7 +916,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         eng.camera.update(input, dt.min(0.1) as f32);
     }
 
-    let cam = ViewCam::new(eng.camera.pos.to_metres(), eng.camera.yaw, eng.camera.pitch, eng.camera.hfov, size);
+    let cam = ViewCam::new(eng.camera.pos.to_metres(), eng.camera.yaw, eng.camera.pitch, eng.camera.hfov, size).rolled(eng.camera.roll);
 
     // Hover pick on the CPU from the same source the renderer streams, so
     // it is exact at full detail and works for far-away terrain too.

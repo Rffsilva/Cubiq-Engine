@@ -11,6 +11,8 @@ pub struct FlyCamera {
     pub speed: f32,
     /// Horizontal field of view, radians.
     pub hfov: f32,
+    /// Tilt round the view direction, radians (games set it).
+    pub roll: f32,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -29,6 +31,7 @@ impl FlyCamera {
             pitch: -0.12,
             speed: 6.0,
             hfov: 90f32.to_radians(),
+            roll: 0.0,
         }
     }
 

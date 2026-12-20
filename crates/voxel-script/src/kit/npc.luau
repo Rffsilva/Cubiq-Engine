@@ -53,7 +53,15 @@
 -- or send it somewhere with game.walk_to). A player whose `hidden` prop is
 -- true is not noticed or chased.
 --
+-- Path searches are kept cheap so many npcs and animals fit in a tick:
+-- each search looks at most `path_nodes` places (1000, about 30 m of
+-- open ground round it), all npcs together search at most
+-- `nodes_per_tick` places in one tick (2000; the rest wait for their next
+-- think), and a failed way home is tried again a second later. Change
+-- them with npc.configure{path_nodes = 3000, nodes_per_tick = 6000}.
+--
 -- Functions:
+--   npc.configure(settings): path_nodes and nodes_per_tick, above.
 --   npc.state(name_or_id): its state, or nil if there is no such npc.
 --   npc.target(name_or_id): the player it is after, or nil.
 --   npc.alert(name_or_id, player): send it after a player now.
@@ -76,6 +84,36 @@ local npc = {}
 local all = {}
 
 local THINK = 0.2
+
+local limits = { path_nodes = 1000, nodes_per_tick = 2000 }
+local search_time, searched = -1, 0
+
+function npc.configure(t)
+    for k, v in t do
+        if limits[k] == nil then
+            error("npc.configure: unknown setting '" .. tostring(k) .. "'; settings are path_nodes and nodes_per_tick", 2)
+        end
+        if type(v) ~= "number" or v < 1 then
+            error("npc.configure: " .. k .. " must be a number of at least 1", 2)
+        end
+        limits[k] = v
+    end
+end
+
+-- May another path search of `nodes` places run this tick? (The first
+-- one of a tick always may.)
+local function may_search(nodes)
+    nodes = nodes or limits.path_nodes
+    local t = game.time()
+    if t ~= search_time then
+        search_time, searched = t, 0
+    end
+    if searched > 0 and searched + nodes > limits.nodes_per_tick then
+        return false
+    end
+    searched += nodes
+    return true
+end
 
 local function find(x)
     if type(x) == "string" then
@@ -118,8 +156,13 @@ local function set_state(self, state)
     kit.emit("npc_state", self.id, state, before)
 end
 
--- Start walking to a position. False when there is no way at all.
+-- Start walking to a position. False when there is no way at all, nil
+-- when too many searches ran this tick (try again at the next think).
 local function go(self, pos, run, max_nodes)
+    max_nodes = max_nodes or limits.path_nodes
+    if not may_search(max_nodes) then
+        return nil
+    end
     local ok, found = pcall(game.walk_to, self.id, pos, { run = run, max_nodes = max_nodes })
     return ok and found ~= nil
 end
@@ -135,6 +178,7 @@ local function go_home(self)
     game.stop(self.id)
     set_state(self, "return")
     self.home_tries = 0
+    self.home_retry = 0
     go(self, self.home, false)
 end
 
@@ -142,7 +186,9 @@ local function chase(self, player)
     self.prey = player
     self.seen_at = game.time()
     set_state(self, "chase")
-    pcall(game.follow, self.id, player, self.stop_at, { run = self.run })
+    if may_search() then
+        pcall(game.follow, self.id, player, self.stop_at, { run = self.run, max_nodes = limits.path_nodes })
+    end
 end
 
 -- The nearest living player it notices from where it stands.
@@ -191,7 +237,9 @@ local function flee(self, e, threat)
         local c, s = math.cos(turn), math.sin(turn)
         local x = e.pos.x + (dx * c - dz * s) * 10
         local z = e.pos.z + (dx * s + dz * c) * 10
-        if go(self, { x = x, y = game.ground(x, z) or e.pos.y, z = z }, self.run) then
+        -- A short way only: fleeing ten metres needs no long search.
+        local found = go(self, { x = x, y = game.ground(x, z) or e.pos.y, z = z }, self.run, math.min(800, limits.path_nodes))
+        if found ~= false then
             return
         end
     end
@@ -266,7 +314,7 @@ local function think(self)
                 self.rest_until = now + self.wait
             elseif now >= self.rest_until then
                 self.at = self.at % #self.patrol + 1
-                if go(self, self.patrol[self.at], false, 2500) then
+                if go(self, self.patrol[self.at], false) then
                     self.rest_until = nil
                 else
                     self.rest_until = now + 1
@@ -274,12 +322,13 @@ local function think(self)
             end
         end
     elseif state == "return" then
-        if not game.walking(self.id) then
+        if not game.walking(self.id) and now >= (self.home_retry or 0) then
             self.home_tries += 1
             if kit.dist(e.pos, self.home) < 1.2 or self.home_tries > 15 then
                 rest(self)
-            else
-                go(self, self.home, false)
+            elseif go(self, self.home, false) == false then
+                -- No way home from here: look again in a second.
+                self.home_retry = now + 1
             end
         end
     elseif state == "flee" then
@@ -316,8 +365,8 @@ local function think(self)
             end
         else
             set_state(self, "chase")
-            if not game.walking(self.id) then
-                pcall(game.follow, self.id, t, self.stop_at, { run = self.run })
+            if not game.walking(self.id) and may_search() then
+                pcall(game.follow, self.id, t, self.stop_at, { run = self.run, max_nodes = limits.path_nodes })
             end
         end
     end

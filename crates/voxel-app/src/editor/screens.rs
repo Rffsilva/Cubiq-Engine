@@ -570,14 +570,19 @@ pub fn draw(
         if !p.text.is_empty() && words {
             let font = egui::FontId::proportional((p.font as f32).max(1.0));
             let shadow = (p.font as f32 * 0.06).max(1.0);
-            painter.text(
-                r.center() + egui::vec2(shadow, shadow),
-                egui::Align2::CENTER_CENTER,
-                &p.text,
-                font.clone(),
-                Color32::from_black_alpha(170),
-            );
-            painter.text(r.center(), egui::Align2::CENTER_CENTER, &p.text, font, text_col);
+            // Lines break at "\n" (also written as the two characters \ n)
+            // and wrap to the element's width, each line centred.
+            let text = p.text.replace("\\n", "\n");
+            let width = (r.width() - 4.0).max(8.0);
+            let lay = |c: Color32| {
+                let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), c, width);
+                job.halign = egui::Align::Center;
+                painter.layout_job(job)
+            };
+            let g = lay(text_col);
+            let at = egui::pos2(r.center().x, r.center().y - g.size().y * 0.5);
+            painter.galley(at + egui::vec2(shadow, shadow), lay(Color32::from_black_alpha(170)), Color32::BLACK);
+            painter.galley(at, g, text_col);
         }
     }
     // What the mouse is over, unless the player carries something.

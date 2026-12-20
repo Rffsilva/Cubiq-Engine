@@ -393,7 +393,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   `material`, or `carve: true` to cut a hole; later shapes win. No world
   needed. A tree: a bark cylinder 0.25 m wide and 2 m tall, then a
   leaves sphere of radius 1.2 m centred at y 2.5. Up to 64 shapes and
-  16 m a side.
+  16 m a side. `detail: 2` (3.125 cm voxels, up to 4 m) or `4` (1.5625 cm,
+  up to 2 m) makes finer rig parts, held things and props, as fine as
+  the built-in people; stamping into the world still uses 6.25 cm.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
   project (for example `assets/import/`), whole scenes included. One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
@@ -1215,7 +1217,9 @@ after every larger change.
   mining), and `aim` / `aim_at` without `act` to only look somewhere.
   End early
   with `until` (a trigger entered, everyone arrived, a message).
-- `play_state`, `play_events` and `play_view` (through a bot's eyes)
+- `play_state`, `play_events` and `play_view` (through a bot's eyes;
+  beams, rings, labels and rising text are drawn on it, and what the bot
+  holds is written in the lower right)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,
@@ -1261,8 +1265,18 @@ Games where players dig, build and shape the world need three things:
    queue changes over many ticks.
 3. **Let scripts shape the player.** `game.set_movement{jump = 2.5,
    walk = 6, run = 9, gravity = 20, step = 0.6}` (metres, m/s; only the
-   ones given change) and `game.movement()`; players' own prediction
-   learns it too. `game.held(player, "primary")` is true while a player
+   ones given change; also `height`, `width`, `eye_height`, `scale` for
+   giants and tiny players, `air_accel`, `drag`, `max_fall` for leaps)
+   and `game.movement()`; players' own prediction learns it too.
+   Flying, gliding, wind, jetpacks and ropes are `game.set_motion(p,
+   {mode = "fly"})`, `{mode = "glide"}`, `{velocity = {x = 3}}`, `{accel =
+   {y = 30}}` and `{tether = {point = pos, length = 8}}`: a steady force
+   both sides run, so the view is never corrected (no `game.launch`
+   every tick). `game.motion(p)` reads speed, velocity, `on_ground`,
+   `touching_wall` and the walking direction. Keys of the game's own:
+   `game.set_keys{controls = {reload = "R"}}` and the `"control"`
+   event (player, name, down). `game.set_camera{view = "third"}` shows
+   players their own figure; `fov` and `tilt` change the view. `game.held(player, "primary")` is true while a player
    holds the left mouse button ("secondary", "jump", "run" too): mine a
    block after holding it for a while.
    A second argument changes one player or walking character only
@@ -1491,10 +1505,15 @@ companion, or to let another AI play it.
   owner's machine runs these as commands): `cubiq play <folder> --replay
   steps.json` plays a timed list of controls (`[{"t": 0, "walk": [1,
   0]}, {"t": 2, "look_at": [4, 1, 0], "press": ["primary"]}]`; also
-  `run`, `jump`, `hold`, `look`, `track` (a kind), `say`) and quits at its
-  end. `--shots 2,5,8` saves pictures at those seconds after the game is
-  ready (to `--capture`'s name with -1, -2...; default shot-1.png) and
-  quits; `--mute` keeps the speakers off; `--background` opens the window
+  `run`, `jump` (a tap), `hold_jump`, `hold` (left button) and
+  `hold_secondary` (right button), which last until a later step changes
+  them, `controls` ({"reload": true} holds a game-made control), `look`,
+  `track` (a kind), `say`) and quits at its end, once every `--shots`
+  picture is taken. A replay file that cannot be read stops with an
+  error (exit code 2) before the window opens. `--shots 2,5,8` saves
+  pictures at those seconds after the game is ready (to `--capture`'s
+  name with -1, -2...; default shot-1.png) and quits; if the game closes
+  before a picture is taken it says how many are missing and exits 1; `--mute` keeps the speakers off; `--background` opens the window
   without taking the focus; `--record DIR` keeps PNG frames
   (`--record-fps`, 15), `sound.wav` and, with ffmpeg installed,
   `video.mp4`. Together: `cubiq play game --replay demo.json --mute

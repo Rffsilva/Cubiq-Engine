@@ -48,6 +48,12 @@ pub enum ClientMsg {
         #[serde(default)]
         aim: [f32; 3],
     },
+    /// A control the game made (`game.set_keys{controls = ...}`) went
+    /// down or up.
+    Control {
+        name: String,
+        down: bool,
+    },
     /// The player picked an answer in the conversation they are shown.
     DialogueChoose {
         /// The node the answer belongs to (a late click on an earlier
@@ -290,6 +296,54 @@ pub struct FirstPerson {
     /// (`game.quit`).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub quits: u32,
+    /// Where the player's camera is (`game.set_camera`): only what the
+    /// game changed.
+    #[serde(default, skip_serializing_if = "CameraView::is_default")]
+    pub camera: CameraView,
+}
+
+/// How a player's camera looks at the world.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct CameraView {
+    /// Behind the character (it sees its own figure) instead of its eyes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub third_person: bool,
+    /// Third person: metres behind the eyes (pulled in before walls); None: 4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f64>,
+    /// Third person: metres above the eyes; None: 0.4.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// Third person: metres to the right (over the shoulder); None: 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<f64>,
+    /// Field of view across the screen, degrees; None: the player's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fov: Option<f64>,
+    /// Tilt round the view direction, degrees (positive leans right).
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub tilt: f64,
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl CameraView {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Where the camera wants to be for eyes at `eye` looking along `fwd`
+    /// (length 1), before walls pull it in.
+    pub fn wanted(&self, eye: glam::DVec3, fwd: glam::DVec3) -> glam::DVec3 {
+        if !self.third_person {
+            return eye;
+        }
+        let right = fwd.cross(glam::DVec3::Y).try_normalize().unwrap_or(glam::DVec3::X);
+        eye + glam::DVec3::Y * self.height.unwrap_or(0.4) + right * self.side.unwrap_or(0.0) - fwd * self.distance.unwrap_or(4.0)
+    }
 }
 
 fn is_zero_u32(n: &u32) -> bool {

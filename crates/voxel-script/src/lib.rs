@@ -118,6 +118,10 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "movement",
     "launch",
     "held",
+    "set_motion",
+    "motion",
+    "set_camera",
+    "camera",
 ];
 
 /// Events `game.on` accepts.
@@ -135,6 +139,7 @@ pub const EVENTS: &[&str] = &[
     "choice",
     "talk_end",
     "action",
+    "control",
     "damage",
     "projectile_hit",
     "enter_water",

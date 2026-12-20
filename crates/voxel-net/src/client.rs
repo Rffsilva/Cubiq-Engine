@@ -101,6 +101,8 @@ pub struct ClientCore {
     pub digging: bool,
     /// The arm, held thing and block outline scripts gave this player.
     pub first_person: crate::proto::FirstPerson,
+    /// Game-made controls last told to the server as held.
+    held_sent: std::collections::BTreeSet<String>,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
     /// The game screen this player is shown, with its values.
@@ -183,6 +185,7 @@ impl ClientCore {
             marks: Vec::new(),
             digging: true,
             first_person: Default::default(),
+            held_sent: Default::default(),
             cutscene: None,
             ui: Default::default(),
             dialogue: None,
@@ -499,6 +502,60 @@ impl ClientCore {
         self.feet() + DVec3::Y * self.params.eye_height
     }
 
+    /// Where the camera is: the eyes, or behind them in third person
+    /// (`game.set_camera`), pulled in before a wall comes between.
+    pub fn camera_pos(&mut self) -> DVec3 {
+        let eye = self.eye();
+        let cam = &self.first_person.camera;
+        if !cam.third_person {
+            return eye;
+        }
+        let (yaw, pitch) = (self.look.0.to_radians(), self.look.1.to_radians());
+        let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
+        let want = cam.wanted(eye, fwd);
+        let Some(w) = self.world.as_mut() else { return want };
+        camera_clear(w, eye, want)
+    }
+
+    /// Changes to the game-made controls held: each control that went
+    /// down or up is sent once.
+    pub fn hold_controls(&mut self, held: &std::collections::BTreeSet<String>) {
+        for n in held.difference(&self.held_sent) {
+            self.out.push(ClientMsg::Control {
+                name: n.clone(),
+                down: true,
+            });
+        }
+        for n in self.held_sent.difference(held) {
+            self.out.push(ClientMsg::Control {
+                name: n.clone(),
+                down: false,
+            });
+        }
+        self.held_sent = held.clone();
+    }
+
+    /// Press (true) or let go of (false) one game-made control.
+    pub fn control(&mut self, name: &str, down: bool) {
+        let mut held = self.held_sent.clone();
+        if down {
+            held.insert(name.to_string());
+        } else {
+            held.remove(name);
+        }
+        self.hold_controls(&held);
+    }
+
+    /// The own player as others see it, where the prediction has it (for
+    /// drawing it in third person).
+    pub fn own_view(&self) -> Option<crate::proto::EntityView> {
+        let mut v = self.snaps.back()?.1.entities.iter().find(|e| e.id == self.entity)?.clone();
+        v.pos = self.feet().to_array();
+        v.yaw = self.look.0;
+        v.pitch = self.look.1;
+        Some(v)
+    }
+
     /// Everyone else, interpolated at `now - INTERP_DELAY` on the server's
     /// clock. Own player excluded.
     pub fn view(&self, now: f64) -> Vec<EntityView> {
@@ -723,4 +780,26 @@ impl Drop for GameClient {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// The furthest point from `eye` towards `want` a small camera box gets
+/// before a solid voxel (a little short of it).
+pub fn camera_clear(w: &mut dyn VoxelWorld, eye: DVec3, want: DVec3) -> DVec3 {
+    let d = want - eye;
+    let len = d.length();
+    if len < 1e-6 {
+        return eye;
+    }
+    let dir = d / len;
+    let r = 0.15;
+    let steps = (len / 0.05).ceil() as usize;
+    let mut last = eye;
+    for i in 1..=steps {
+        let p = eye + dir * (len * i as f64 / steps as f64);
+        if voxel_sim::collide::overlaps_solid(w, &voxel_sim::collide::Aabb::new(p - DVec3::splat(r), p + DVec3::splat(r))) {
+            return last;
+        }
+        last = p;
+    }
+    want
 }

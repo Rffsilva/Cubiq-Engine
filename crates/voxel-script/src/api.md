@@ -117,6 +117,7 @@ end)
 | `"ui_click"` | player, id, screen, button, shift | a player clicked a button or clickable slot of the game screen they are shown (`id` is the element's id); `button` is `"left"` or `"right"`, `shift` is true with Shift held |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
+| `"control"` | player, name, down | a control the game made with `game.set_keys{controls = {reload = "R"}}` went down (`down` true) or up (false) |
 | `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"menu"` (Esc, only with `game.set_keys{own_menu = true}`), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
@@ -180,7 +181,11 @@ head), `player` (only this player sees it). Each returns an id for
   kit/health shows damage numbers by itself with the "rules" prop
   `damage_numbers = true`.
 - `game.beam(from, to, opts?)`: a glowing line (lightning, a tether, a
-  laser), default 0.3 s; between entities it follows both.
+  laser), default 0.3 s; between entities it follows both. From an
+  entity it starts at its middle; `from_hand = true` starts it at the
+  hand (lower right of a player's view, ahead of the body) and `side =
+  metres` moves the start to the right (negative: left) of where the
+  entity faces; both turn with it.
 - `game.ring(at, radius, opts?)`: a circle on the ground (an area
   attack, a pick-up zone, a warning); `to_radius` makes it grow or shrink
   over its `seconds` (default 1).
@@ -459,7 +464,34 @@ player's first active quest and its step) for a line on the HUD.
   character only: a speed potion, a slowed or rooted enemy (`walk = 0,
   run = 0, jump = 0`), light gravity to glide. Each call replaces that
   one's earlier changes; `game.set_movement(nil, id)` ends them.
+- More settings, for everyone or one: `height`, `width` and
+  `eye_height` (metres: a giant sees from higher up and a tiny player
+  fits small gaps; with only `height` the eyes keep their share),
+  `scale` (one entity only: its box and eyes grow with it and it is
+  drawn that size; `{scale = 2}` is a giant), `air_accel` (how fast
+  steering changes the speed off the ground, m/s², default 14; 0 keeps a
+  leap's speed), `drag` (slowing off the ground, per second, default 0)
+  and `max_fall` (fastest fall, m/s, default 50).
 - `game.movement(id?)`: those values now (of one character), as a table.
+- `game.set_motion(id, settings)`: a steady push or another way to move
+  that lasts, instead of `game.launch` every tick. The player's own
+  machine runs it too, so the view stays smooth. Settings: `velocity`
+  ({x, y, z} m/s: carried along on top of its own walking, like wind, a
+  current or a conveyor), `accel` ({x, y, z} m/s²: a push that builds up
+  speed, a jetpack), `gravity` (times the usual: 0 floats, 0.3 drifts
+  down), `drag` (slowing, per second), `seconds` (then it ends by itself),
+  and `mode`: `"walk"` (default), `"fly"` (no gravity, moves where it
+  looks, jump rises; `speed` m/s, default the walk or run speed) or
+  `"glide"` (falls at most `sink` m/s, default 2, and steers). `tether =
+  {point = {x, y, z}, length = 6}` holds the chest within `length` of a
+  point: a rope or grappling hook that swings. Each call replaces the
+  last; `game.set_motion(id, nil)` ends it. Example, a grapple:
+  `game.set_motion(p, {tether = {point = hit, length = 8}, drag = 0.1})`.
+- `game.motion(id)`: how it moves now: `velocity` ({x, y, z} m/s),
+  `speed`, `ground_speed`, `on_ground`, `touching_wall` (moving into a
+  wall last tick), `in_water`, `walking` ({x, z}: the direction a
+  player's controls ask for, length up to 1), `running`, `jumping`,
+  `mode`, `tether` (its point) and `seconds_left`. nil if it is gone.
 - `game.launch(id, velocity)`: throw a player or walking character with
   a velocity in m/s (up to 60): a charge, a leap, a knock back. It flies
   until it lands, so give `y` at least 3 to clear the ground. Smooth
@@ -467,7 +499,8 @@ player's first active quest and its step) for a line on the HUD.
   anything that could walk, also before it ever did; false for physics
   bodies, triggers and ids that are gone.
 - `game.held(player, button)`: true while the player holds `"primary"`
-  (left mouse), `"secondary"` (right mouse), `"jump"` or `"run"` down.
+  (left mouse), `"secondary"` (right mouse), `"jump"`, `"run"` or a
+  control the game made (`game.set_keys{controls = ...}`) down.
   For mining: count ticks in a `"tick"` handler while it is held, then
   break the block. The `"action"` event still fires once per press.
 
@@ -644,9 +677,24 @@ play`), and everything a block game needs:
   Ctrl, Alt (these three only held), MouseLeft, MouseRight, MouseMiddle.
   `own_menu = true`: the menu key no longer pauses or quits; it is the
   `"menu"` action, for your own pause screen (close the game with
-  `game.quit(p)`). Each call replaces that player's earlier keys;
-  `game.set_keys(nil, p)` gives back the defaults. Set it in `"join"`.
-- `game.keys(player)`: the keys now, a table control -> list of names.
+  `game.quit(p)`). `controls = {reload = "R", dash = {"Q", "MouseMiddle"}}`
+  makes controls of the game's own (names of lowercase letters, digits
+  and `_`, up to 64): pressing and letting go reach the `"control"`
+  event, and `game.held(p, "reload")` is true while one is held. Each
+  call replaces that player's earlier keys; `game.set_keys(nil, p)`
+  gives back the defaults. Set it in `"join"`.
+- `game.keys(player)`: the keys now, a table control -> list of names
+  (the game's own under `controls`).
+- `game.set_camera(settings, player?)`: where the player's camera is.
+  `view = "third"` puts it behind the character so the player sees
+  their own figure (`distance` metres behind, default 4, pulled in
+  before walls; `height` above the eyes, 0.4; `side` to the right, 0,
+  for over the shoulder); `view = "first"` (default) at the eyes.
+  `fov` (degrees across the screen, 10 to 170; nil: the player's own)
+  and `tilt` (degrees round the view direction: leaning, a hit, a
+  drunk sway). Each call replaces the last; `game.set_camera(nil, p)`
+  gives back the usual camera.
+- `game.camera(player)`: those settings now.
 - `game.quit(player?)`: close the game window of a player (in the
   editor: stop the test).
 

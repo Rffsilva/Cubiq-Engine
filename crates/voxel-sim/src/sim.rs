@@ -198,6 +198,12 @@ pub enum SimEvent {
         /// Where they aim: a direction of length 1.
         aim: [f64; 3],
     },
+    /// A player pressed or let go of a control the game made.
+    Control {
+        entity: EntityId,
+        name: String,
+        down: bool,
+    },
     /// A projectile hit the voxels or an entity (or, for explosive ones,
     /// ran out of time) and is gone.
     ProjectileHit {
@@ -536,13 +542,15 @@ impl Sim {
             let Some(c) = e.character else {
                 continue;
             };
+            expire_motion(e, self.tick);
             let own = e.moves.map(|m| m.apply(&self.params));
-            let c = controller::step(&mut bw, own.as_ref().unwrap_or(&self.params), &c, &input);
+            let params = own.as_ref().unwrap_or(&self.params);
+            let c = controller::step(&mut bw, params, &c, &input);
             e.character = Some(c);
             e.pos = c.pos;
             e.yaw = input.yaw_deg();
             e.pitch = input.pitch_deg();
-            let body = c.aabb(&self.params);
+            let body = c.aabb(params);
             for (tid, tname, zone) in &triggers {
                 let now = zone.overlaps(&body);
                 let was = p.inside.contains(tid);
@@ -745,6 +753,10 @@ impl Sim {
             if done {
                 e.walk = None;
             }
+            expire_motion(e, tick);
+            if e.moves.is_some_and(|m| m.motion.is_some()) {
+                moving = true;
+            }
             if !moving {
                 continue;
             }
@@ -753,6 +765,14 @@ impl Sim {
             e.character = Some(c);
             e.pos = c.pos;
             e.yaw = input.yaw_deg();
+        }
+    }
+
+    /// Height of `id`'s eyes above its feet.
+    pub fn eye_height_of(&self, id: EntityId) -> f64 {
+        match self.entities.get(&id).and_then(|e| e.moves) {
+            Some(m) if m.height.is_some() || m.eye.is_some() => m.apply(&self.params).eye_height,
+            _ => self.params.eye_height,
         }
     }
 
@@ -825,6 +845,18 @@ fn spawn_facing(e: &Entity) -> f64 {
     match at.map(|a| DVec3::from_array(a) - e.pos()) {
         Some(d) if d.x.hypot(d.z) > 1e-6 => d.z.atan2(d.x).to_degrees(),
         _ => e.yaw,
+    }
+}
+
+/// Take away a game's steady motion once its time is up.
+fn expire_motion(e: &mut Entity, tick: u64) {
+    if let Some(m) = e.moves.as_mut()
+        && m.motion.is_some_and(|mo| mo.until.is_some_and(|u| tick >= u))
+    {
+        m.motion = None;
+        if m.is_empty() {
+            e.moves = None;
+        }
     }
 }
 

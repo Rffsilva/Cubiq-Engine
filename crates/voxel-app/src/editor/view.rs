@@ -18,6 +18,12 @@ pub struct ViewCam {
 }
 
 impl ViewCam {
+    /// The same camera tilted round its view direction (radians).
+    pub fn rolled(mut self, roll: f32) -> Self {
+        (self.forward, self.right, self.up) = voxel_render::renderer::rolled_basis_of(self.forward, self.right, self.up, roll);
+        self
+    }
+
     pub fn new(pos: DVec3, yaw: f32, pitch: f32, hfov: f32, size: (u32, u32)) -> Self {
         let (forward, right, up) = camera_basis(yaw, pitch);
         Self {

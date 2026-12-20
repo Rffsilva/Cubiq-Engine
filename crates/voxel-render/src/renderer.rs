@@ -95,6 +95,8 @@ pub struct FrameInput {
     pub pitch: f32,
     /// Horizontal field of view in radians.
     pub hfov: f32,
+    /// Camera tilt round the view direction, radians (positive leans right).
+    pub roll: f32,
     pub sun: Vec3,
     pub debug_view: u32,
     pub max_steps: u32,
@@ -197,7 +199,28 @@ pub fn camera_basis(yaw: f32, pitch: f32) -> (Vec3, Vec3, Vec3) {
 
 /// Scaled basis as the shaders use it: `forward + right * ndc.x + up * ndc.y`.
 pub fn scaled_basis(yaw: f32, pitch: f32, hfov: f32, size: (u32, u32)) -> (Vec3, Vec3, Vec3) {
+    scaled_basis_rolled(yaw, pitch, 0.0, hfov, size)
+}
+
+/// [`camera_basis`] tilted round the view direction by `roll` radians
+/// (positive leans right).
+pub fn rolled_basis(yaw: f32, pitch: f32, roll: f32) -> (Vec3, Vec3, Vec3) {
     let (f, r, u) = camera_basis(yaw, pitch);
+    rolled_basis_of(f, r, u, roll)
+}
+
+/// A basis tilted round its forward direction by `roll` radians.
+pub fn rolled_basis_of(f: Vec3, r: Vec3, u: Vec3, roll: f32) -> (Vec3, Vec3, Vec3) {
+    if roll == 0.0 {
+        return (f, r, u);
+    }
+    let (s, c) = roll.sin_cos();
+    (f, r * c - u * s, u * c + r * s)
+}
+
+/// [`scaled_basis`] with a camera tilt.
+pub fn scaled_basis_rolled(yaw: f32, pitch: f32, roll: f32, hfov: f32, size: (u32, u32)) -> (Vec3, Vec3, Vec3) {
+    let (f, r, u) = rolled_basis(yaw, pitch, roll);
     let half = (hfov * 0.5).tan();
     let aspect = size.0 as f32 / size.1.max(1) as f32;
     (f, r * half, u * half / aspect)
@@ -396,7 +419,7 @@ impl Renderer {
         // last frame's (tests rewind frame_index).
         let shadow_prev_ok = self.last_parity != parity;
         self.last_parity = parity;
-        let (forward, right, up) = scaled_basis(input.yaw, input.pitch, input.hfov, size);
+        let (forward, right, up) = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
         let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
         let prev = self.prev.as_ref();

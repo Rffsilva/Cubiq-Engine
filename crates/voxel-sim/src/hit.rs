@@ -235,7 +235,10 @@ pub fn hit_box(e: &Entity, params: &CharacterParams) -> Option<Aabb> {
         return None;
     }
     if let Some(c) = e.character {
-        return Some(c.aabb(params));
+        return Some(match e.moves {
+            Some(m) if m.height.is_some() || m.width.is_some() => c.aabb(&m.apply(params)),
+            _ => c.aabb(params),
+        });
     }
     if e.rot.is_some() {
         // Tumbling things: `pos` is the centre of their box.
