@@ -1,7 +1,8 @@
 //! Voxel-aware sound.
 //!
-//! - [`synth`]: built-in sounds made from the surface they come from
-//!   (footsteps on stone, wood, grass...), no recordings needed.
+//! - [`builtin`]: the built-in sounds: real recordings ([`recorded`], CC0)
+//!   per surface and in several takes, and for the rest sounds made from
+//!   numbers ([`synth`]).
 //! - [`mixer`]: plays sounds at places in the world for a listener, with
 //!   distance, left/right, muffling behind walls and echo.
 //! - [`acoustics`]: what the voxels do to sound, from rays through the
@@ -15,6 +16,7 @@ pub mod analysis;
 pub mod check;
 pub mod mixer;
 pub mod music;
+pub mod recorded;
 pub mod sfx;
 pub mod synth;
 
@@ -25,6 +27,13 @@ use glam::DVec3;
 pub use acoustics::Env;
 pub use mixer::{Listener, Mixer, Play, VoiceId};
 pub use synth::{SOUNDS, Surface, synth};
+
+/// A built-in sound on a surface: one of its recorded takes (`variant`
+/// picks it), or the synthesized sound where there is no recording.
+/// None: no built-in sound has this name.
+pub fn builtin(name: &str, surface: Surface, variant: u32) -> Option<Arc<[f32]>> {
+    recorded::recorded(name, surface, variant).or_else(|| synth(name, surface, variant).map(Into::into))
+}
 
 /// Samples per second of all sounds.
 pub const RATE: u32 = 48000;

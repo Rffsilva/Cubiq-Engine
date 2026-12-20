@@ -49,7 +49,7 @@ use voxel_gen::Scene;
 #[derive(Parser, Debug)]
 #[command(
     name = "cubiq",
-    version,
+    version = env!("VOXEL_LONG_VERSION"),
     about = "Cubiq voxel engine: ray-traced 6.25 cm voxels, clipmap streaming, editing"
 )]
 struct Cli {

@@ -196,6 +196,9 @@ pub struct Credit {
     /// Where the licence was read: a file in the project, or "given".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub licence_from: String,
+    /// The licence's version, such as "3.0", when the licence names one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub licence_version: String,
     /// A person confirmed use of a licence other than CC0 or CC-BY.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirmed: bool,
@@ -241,6 +244,37 @@ pub struct CreditAdd {
     pub confirmed_by_person: bool,
 }
 
+/// The version a Creative Commons licence text names ("CC BY 3.0",
+/// "licenses/by/2.5/", "Attribution 3.0 Unported"), if any.
+pub fn licence_version(text: &str) -> Option<&'static str> {
+    let t = text.to_ascii_lowercase();
+    // The licence's own link is the surest sign.
+    for v in ["1.0", "2.0", "2.5", "3.0", "4.0"] {
+        if t.contains(&format!("licenses/by/{v}")) {
+            return Some(v);
+        }
+    }
+    for v in ["4.0", "3.0", "2.5", "2.0", "1.0"] {
+        let near = |w: &str| {
+            t.match_indices(w)
+                .any(|(i, _)| t[i + w.len()..].trim_start_matches([' ', '-', ':']).starts_with(v))
+        };
+        if near("cc by") || near("cc-by") || near("ccby") || near("attribution") || near("by") {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// "CC-BY 3.0, <its link>"; with no version known, the licence list.
+fn cc_by_text(version: &str) -> String {
+    if version.is_empty() {
+        "CC-BY (version not given), https://creativecommons.org/licenses/".into()
+    } else {
+        format!("CC-BY {version}, https://creativecommons.org/licenses/by/{version}/")
+    }
+}
+
 fn credits_text(c: &CreditsFile) -> String {
     let mut s = String::from("# Credits\n\nThis game uses these art and sound assets:\n\n");
     if c.credits.is_empty() {
@@ -259,7 +293,7 @@ fn credits_text(c: &CreditsFile) -> String {
         };
         let lic = match &k.licence {
             Licence::Cc0 => "CC0 (public domain, credited with thanks)".to_string(),
-            Licence::CcBy => "CC-BY, https://creativecommons.org/licenses/by/4.0/".to_string(),
+            Licence::CcBy => cc_by_text(&k.licence_version),
             Licence::Other(o) => o.clone(),
         };
         s.push_str(&format!("- **{}**{by}{src}. Licence: {lic}.\n", k.pack));
@@ -516,6 +550,7 @@ impl Session {
             author: req.author.trim().into(),
             source: req.source.trim().into(),
             licence_from: "given".into(),
+            licence_version: licence_version(&req.licence).unwrap_or_default().into(),
             confirmed: req.confirmed_by_person,
             items: req.items.clone(),
             added: voxel_project::project::now_rfc3339(),
@@ -558,6 +593,7 @@ impl Session {
         let mut texts = String::new();
         let mut licence_from = String::new();
         let mut licence = None;
+        let mut version = None;
         for f in licence_files(&dir) {
             let Ok(bytes) = std::fs::read(&f) else { continue };
             let t = String::from_utf8_lossy(&bytes[..bytes.len().min(64 << 10)]).into_owned();
@@ -566,6 +602,7 @@ impl Session {
             {
                 licence = Some(l);
                 licence_from = rel_of(&f);
+                version = licence_version(&t);
             }
             texts.push_str(&t);
             texts.push('\n');
@@ -573,6 +610,7 @@ impl Session {
         if let Some(given) = &req.licence {
             licence = Some(detect_licence(given).unwrap_or_else(|| Licence::Other(given.trim().to_string())));
             licence_from = "given".into();
+            version = licence_version(given);
         }
         let Some(licence) = licence else {
             return Err(ApiError::precondition(format!("no licence was found in '{}'", req.path))
@@ -753,6 +791,7 @@ impl Session {
                 author: author.clone(),
                 source: source.clone(),
                 licence_from: licence_from.clone(),
+                licence_version: version.unwrap_or_default().into(),
                 confirmed: req.confirmed_by_person && matches!(licence, Licence::Other(_)),
                 items: imported.iter().map(|f| format!("{} {}", f.kind, f.name)).collect(),
                 added: voxel_project::project::now_rfc3339(),
@@ -823,6 +862,12 @@ mod tests {
         assert_eq!(detect_licence("hello"), None);
         assert_eq!(clean_name("Tree Oak (Large)-01.glb"), "tree_oak_large_01_glb");
         assert!(check_licence(&Licence::CcBy, false, "").is_err());
+        assert_eq!(licence_version("CC-BY 3.0"), Some("3.0"));
+        assert_eq!(licence_version("Creative Commons Attribution 3.0 Unported"), Some("3.0"));
+        assert_eq!(licence_version("https://creativecommons.org/licenses/by/2.5/"), Some("2.5"));
+        assert_eq!(licence_version("CC BY 4.0"), Some("4.0"));
+        assert_eq!(licence_version("CC-BY"), None);
+        assert_eq!(cc_by_text("3.0"), "CC-BY 3.0, https://creativecommons.org/licenses/by/3.0/");
         assert!(check_licence(&Licence::Other("x".into()), false, "a").is_err());
         assert!(check_licence(&Licence::Other("x".into()), true, "").is_ok());
     }

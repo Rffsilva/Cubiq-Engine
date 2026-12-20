@@ -1,5 +1,5 @@
-//! Sounds: the engine's built-in sounds (made from surfaces, crate
-//! voxel-audio) and the project's own, `assets/sounds/<name>.wav`
+//! Sounds: the engine's built-in sounds (recordings per surface, or made
+//! from numbers, crate voxel-audio) and the project's own, `assets/sounds/<name>.wav`
 //! (stored mono, 48 kHz, 16-bit). Games play them by name. A project sound
 //! with a built-in's name (`step`, or `step_grass` for one surface) plays
 //! instead of it, and `step_1`, `step_2`... are more takes, played in turn.
@@ -93,7 +93,7 @@ impl Session {
 
     /// The project's takes of a sound: `<name>_<surface>` if it has that,
     /// else `<name>`, each with its `_1` to `_9`. Empty: the project has
-    /// none (a built-in sound is then synthesized).
+    /// none (the built-in sound then plays).
     pub fn sound_takes(&self, name: &str, surface: &str) -> Vec<Arc<[f32]>> {
         for base in [format!("{name}_{surface}"), name.to_string()] {
             let Ok(first) = self.sound_samples(&base) else {

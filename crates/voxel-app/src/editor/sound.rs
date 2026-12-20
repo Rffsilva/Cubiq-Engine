@@ -79,7 +79,7 @@ impl GameSound {
     }
 
     /// What to play and how fast: the project's own recording, or else the
-    /// built-in synthesized sound.
+    /// built-in sound (a recording, or made from numbers).
     fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<(Arc<[f32]>, f32)> {
         let (turn, takes) = self
             .project
@@ -93,11 +93,11 @@ impl GameSound {
             let pitch = [1.0, 0.96, 1.04, 0.98, 1.02][self.variant as usize % 5];
             return Some((s, pitch));
         }
-        let key = (name.to_string(), surface, self.variant % 4);
+        let key = (name.to_string(), surface, self.variant % 5);
         if let Some(s) = self.bank.get(&key) {
             return Some((s.clone(), 1.0));
         }
-        let s: Arc<[f32]> = voxel_audio::synth(name, surface, key.2)?.into();
+        let s = voxel_audio::builtin(name, surface, key.2)?;
         self.bank.insert(key, s.clone());
         Some((s, 1.0))
     }

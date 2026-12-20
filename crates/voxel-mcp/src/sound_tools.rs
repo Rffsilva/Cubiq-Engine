@@ -149,8 +149,8 @@ pub(crate) fn samples(s: &Session, name: &str, surf: Surface, variant: u32) -> A
     if !takes.is_empty() {
         return Ok(takes[variant as usize % takes.len()].clone());
     }
-    if let Some(v) = voxel_audio::synth(name, surf, variant) {
-        return Ok(v.into());
+    if let Some(v) = voxel_audio::builtin(name, surf, variant) {
+        return Ok(v);
     }
     s.sound_samples(name)
 }

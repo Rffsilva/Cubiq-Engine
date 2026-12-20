@@ -463,9 +463,11 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   Always look with `rig_preview` (a clip frame by frame) before using it.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.
-- Sound: the engine makes its own sounds from materials (footsteps on
+- Sound: the engine has its own sounds for materials (footsteps on
   stone, wood, metal, grass...; digging, building, pieces breaking off,
-  landings), muffles them behind walls and echoes them in caves. Scripts
+  landings, hurt, coin): real recordings (CC0, several takes each, played
+  in turn); only beep, goal, whoosh and sounds on water are made from
+  numbers. It muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
   `sound_import` adds WAV and OGG files; the starter library has 28 more;
   `sound_design` and `music_compose` make new ones from words. You cannot hear, so check with numbers
@@ -478,8 +480,8 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   snow, wood, metal, glass, water). More takes, `step_grass_1` to
   `step_grass_9`, play in turn; any project sound can have them. A
   silent WAV switches a sound off.
-  The built-in sounds and `sound_design` are synthetic: for a natural
-  world, import recordings (CC0) over them.
+  `sound_design` sounds are synthetic: for a natural world, prefer
+  recordings (CC0).
 
 ## Game kit: ready-made behaviours and templates
 
