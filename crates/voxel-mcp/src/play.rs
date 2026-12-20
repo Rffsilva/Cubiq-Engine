@@ -79,7 +79,8 @@ pub struct BotInput {
     /// Press an action button once, at the start of the step: "primary"
     /// (attack or use: what the left mouse button or F does), "secondary"
     /// (right mouse), "interact" (E), a number key "key1" to "key9" or
-    /// "key0", or the mouse wheel "scroll_up" / "scroll_down". The game's
+    /// "key0", the mouse wheel "scroll_up" / "scroll_down", "drop",
+    /// "inventory" or "menu" (games with their own menu). The game's
     /// scripts decide what it does (kit/weapon attacks on "primary"). The bot aims where it
     /// looks (`yaw`, `pitch`) unless `aim` or `aim_at` is given; a game
     /// accepts at most 10 presses of a button per second.

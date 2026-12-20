@@ -43,10 +43,13 @@ pub enum ActionKind {
     Inventory,
     /// The drop key (Q).
     Drop,
+    /// The menu key (Esc), in games that show their own pause menu
+    /// (`game.set_keys{own_menu = true}`).
+    Menu,
 }
 
 impl ActionKind {
-    pub const ALL: [ActionKind; 17] = [
+    pub const ALL: [ActionKind; 18] = [
         ActionKind::Primary,
         ActionKind::Secondary,
         ActionKind::Interact,
@@ -64,6 +67,7 @@ impl ActionKind {
         ActionKind::ScrollDown,
         ActionKind::Inventory,
         ActionKind::Drop,
+        ActionKind::Menu,
     ];
 
     /// Number keys in keyboard order: 1 to 9, then 0.
@@ -99,6 +103,7 @@ impl ActionKind {
             ActionKind::ScrollDown => "scroll_down",
             ActionKind::Inventory => "inventory",
             ActionKind::Drop => "drop",
+            ActionKind::Menu => "menu",
         }
     }
 

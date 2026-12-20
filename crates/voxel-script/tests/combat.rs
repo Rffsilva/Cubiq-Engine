@@ -581,6 +581,46 @@ end)
     assert_eq!(seen.cursor.unwrap().size, 1.0);
 }
 
+/// Nothing is reserved: scripts change any control's keys, take the menu
+/// key for their own menu, and close the game.
+#[test]
+fn scripts_change_keys_and_take_the_menu_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_keys({jump = {"Space", "w"}, forward = "Up", drop = false, own_menu = true}, p)
+    local k = game.keys(p)
+    game.log(k.jump[2], k.forward[1], #k.drop, k.interact[1], tostring(k.own_menu))
+    game.log(pcall(game.set_keys, {fly = "F"}, p))
+    game.log(pcall(game.set_keys, {jump = "Hyper"}, p))
+end)
+game.on("action", function(p, which)
+    game.log("action " .. which)
+    game.quit(p)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 2);
+    assert_eq!(info[0], "W Up 0 E true", "{info:?}");
+    assert!(info[1].starts_with("false") && info[1].contains("no control 'fly'"), "{info:?}");
+    assert!(info[2].starts_with("false") && info[2].contains("'Hyper'"), "{info:?}");
+    press(&mut core, ActionKind::Menu, [1.0, 0.0, 0.0]);
+    let info = run(&mut core, 2);
+    assert_eq!(info, ["action menu"]);
+    let seen = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.first_person,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(seen.keys.keys("jump"), ["Space", "W"]);
+    assert!(seen.keys.own_menu);
+    assert_eq!(seen.quits, 1);
+}
+
 /// Scripts set the time of day (with a day-night cycle) and lighting;
 /// clients get the change once and move the clock on themselves.
 #[test]

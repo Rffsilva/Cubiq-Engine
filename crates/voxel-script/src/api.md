@@ -117,7 +117,7 @@ end)
 | `"ui_click"` | player, id, screen, button, shift | a player clicked a button or clickable slot of the game screen they are shown (`id` is the element's id); `button` is `"left"` or `"right"`, `shift` is true with Shift held |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
-| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
+| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"menu"` (Esc, only with `game.set_keys{own_menu = true}`), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
 | `"quest_start"` | player, quest | a player started a quest (a script, a dialogue choice or `kit/quests` started it) |
@@ -594,6 +594,25 @@ play`), and everything a block game needs:
 - `game.set_inventory(player, on)`: with `false`, the I key is an
   `"inventory"` action for your own screen instead of opening the
   engine's inventory.
+- `game.set_keys(settings, player?)`: which keys do what. Every control
+  has a default and any can change: `forward` (W), `back` (S), `left`
+  (A), `right` (D), `jump` (Space), `run` (Shift), `primary` (F and
+  the left mouse button), `secondary` (right mouse button), `interact`
+  (E), `drop` (Q), `inventory` (I), `menu` (Esc), `key1` to `key9` and
+  `key0` (1 to 0). Give a key name, a list of them, or `false` for no
+  key: `game.set_keys({jump = {"Space", "W"}, forward = "Up", drop =
+  false}, p)`. Names: letters, digits, F1 to F12, Space, Enter, Tab,
+  Escape, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up,
+  Down, Left, Right, Comma, Period, Minus, Plus, Equals, Semicolon,
+  Slash, Backslash, OpenBracket, CloseBracket, Backtick, Quote, Shift,
+  Ctrl, Alt (these three only held), MouseLeft, MouseRight, MouseMiddle.
+  `own_menu = true`: the menu key no longer pauses or quits; it is the
+  `"menu"` action, for your own pause screen (close the game with
+  `game.quit(p)`). Each call replaces that player's earlier keys;
+  `game.set_keys(nil, p)` gives back the defaults. Set it in `"join"`.
+- `game.keys(player)`: the keys now, a table control -> list of names.
+- `game.quit(player?)`: close the game window of a player (in the
+  editor: stop the test).
 
 Give `player = nil` for everyone; set these in a `"join"` handler. Hold
 to mine, for a world of whole blocks (the `blocks` generator):

@@ -60,6 +60,10 @@ over between calls, so use a saved play test (`play_test_run`) or
   `game.block_progress` (cracks), `game.box` and `game.stamp` (one edit
   per block, seen within a frame or two), `game.hold` (the arm and what
   it holds). `script_reference` has a whole mining script.
+- Nothing is reserved: `game.set_keys` changes the key of every control
+  (walking, jump, run, the action buttons, number keys, the inventory
+  and the menu key; Esc can open the game's own menu instead of
+  pausing) and the built-in sounds are all replaceable (below).
 - Bots mine with `play_step` `{"bot": "ana", "hold_primary": true,
   "aim_at": [x, y, z]}` and click menus with `"click": "<element id>"`
   (`"right": true`, `"shift": true`).
@@ -537,7 +541,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   mouse, or F in the editor), **secondary** (right mouse) and
   **interact** (E), plus the **number keys** (`"key1"` to `"key9"`,
   `"key0"`: hotbar slots, abilities) and the **mouse wheel**
-  (`"scroll_up"`, `"scroll_down"`) and `"drop"` (Q), all reaching scripts as the
+  (`"scroll_up"`, `"scroll_down"`), `"drop"` (Q) and, in games that
+  take it with `game.set_keys{own_menu = true}`, `"menu"` (Esc), all
+  reaching scripts as the
   `"action"` event. They do nothing by themselves: the game's scripts
   decide. The quick way is the kit, with no script at all. Bots press
   any of them with `play_step` `"act"`. Games that turn digging off

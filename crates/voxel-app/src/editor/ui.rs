@@ -282,8 +282,12 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
     if let Some((pl, now)) = player {
         if !p.ready {
             shadowed(top, egui::Align2::LEFT_TOP, "Loading...", 15.0, white);
-        } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS) && !pl.paused && !p.first_person.own_inventory {
-            // (A game with its own inventory key explains its own keys.)
+        } else if pl.ready_at.is_some_and(|t| now - t < HINT_SECS)
+            && !pl.paused
+            && !p.first_person.own_inventory
+            && p.first_person.keys.is_default()
+        {
+            // (A game with its own inventory key or keys explains them.)
             let hint = controls_hint(p.digging, "mouse look", "Esc pause");
             if own_screen {
                 // Above the bottom of the view, clear of a top HUD and of
@@ -820,28 +824,37 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
     if let Some(p) = &mut st.play {
         // Play: WASD walks relative to where the camera looks.
         let typing = ui.ctx().egui_wants_keyboard_input();
+        let keys = p.first_person.keys.clone();
         let (yaw, pitch) = (eng.camera.yaw as f64, eng.camera.pitch as f64);
         let (f, r) = ([yaw.cos(), yaw.sin()], [-yaw.sin(), yaw.cos()]);
         let (mut stop, mut c) = (false, super::play::PlayUi::default().controls);
+        let mut own_menu = false;
         ui.ctx().input(|i| {
             let ax = |p: bool, n: bool| (p as i32 - n as i32) as f64;
             let (fw, rt) = if typing {
                 (0.0, 0.0)
             } else {
                 (
-                    ax(i.key_down(Key::W), i.key_down(Key::S)),
-                    ax(i.key_down(Key::D), i.key_down(Key::A)),
+                    ax(control_down(i, &keys, "forward"), control_down(i, &keys, "back")),
+                    ax(control_down(i, &keys, "right"), control_down(i, &keys, "left")),
                 )
             };
             c.dir_xz = [f[0] * fw + r[0] * rt, f[1] * fw + r[1] * rt];
-            c.jump = !typing && i.key_down(Key::Space);
-            c.run = !typing && i.modifiers.shift;
+            c.jump = !typing && control_down(i, &keys, "jump");
+            c.run = !typing && control_down(i, &keys, "run");
             // Buttons held down (mining), not while the mouse points.
             if st.player.as_ref().is_none_or(|pl| pl.grabbed) {
-                c.primary = i.pointer.primary_down() || (!typing && i.key_down(Key::F));
-                c.secondary = i.pointer.secondary_down() && st.player.is_some();
+                c.primary = !typing && control_down(i, &keys, "primary");
+                c.secondary = !typing && control_down(i, &keys, "secondary") && st.player.is_some();
             }
-            stop = !typing && i.key_pressed(Key::Escape);
+            stop = !typing && control_pressed(i, &keys, "menu");
+            // A game with its own menu gets the key as an action; in the
+            // editor Shift+Esc still stops the test (the editor's key, not
+            // the game's).
+            if keys.own_menu {
+                own_menu = stop;
+                stop = !typing && st.player.is_none() && i.modifiers.shift && i.key_pressed(Key::Escape);
+            }
         });
         c.yaw_deg = yaw.to_degrees();
         c.pitch_deg = pitch.to_degrees();
@@ -865,6 +878,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             }
         }
         p.controls = c;
+        if own_menu {
+            let (cp, (sy, cy)) = (pitch.cos(), yaw.sin_cos());
+            let aim = [cy * cp, pitch.sin(), sy * cp];
+            p.press.push((voxel_sim::ActionKind::Menu, aim));
+        }
         match &mut st.player {
             // Player mode: Esc frees the mouse, Esc again quits.
             Some(pl) if stop && pl.paused => pl.quit = true,
@@ -945,7 +963,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         }
         // I opens and closes the inventory and quest log, drawn over the
         // game's own screen.
-        if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| i.key_pressed(Key::I)) {
+        let keys = p.first_person.keys.clone();
+        if !ui.ctx().egui_wants_keyboard_input() && p.dialogue.is_none() && ui.ctx().input(|i| control_pressed(i, &keys, "inventory")) {
             if p.first_person.own_inventory {
                 let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
                 p.press.push((voxel_sim::ActionKind::Inventory, aim));
@@ -1006,37 +1025,40 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // the pointer is not over the view).
         let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
         let shift = ui.ctx().input(|i| i.modifiers.shift);
-        let (key_attack, key_interact) = if talking || ui.ctx().egui_wants_keyboard_input() {
-            (false, false)
+        let (key_attack, key_other, key_interact) = if talking || ui.ctx().egui_wants_keyboard_input() {
+            (false, false, false)
         } else {
-            ui.ctx().input(|i| (i.key_pressed(Key::F), i.key_pressed(Key::E)))
+            // A click of the left (right) button as the primary
+            // (secondary) control is handled below, with digging.
+            ui.ctx().input(|i| {
+                (
+                    keys.keys("primary").iter().any(|k| k != "MouseLeft" && key_pressed(i, k)),
+                    keys.keys("secondary").iter().any(|k| k != "MouseRight" && key_pressed(i, k)),
+                    control_pressed(i, &keys, "interact"),
+                )
+            })
         };
+        let left_is_primary = keys.keys("primary").iter().any(|k| k == "MouseLeft");
+        let right_is_secondary = keys.keys("secondary").iter().any(|k| k == "MouseRight");
         if key_attack {
             p.press.push((voxel_sim::ActionKind::Primary, aim));
+        }
+        if key_other {
+            p.press.push((voxel_sim::ActionKind::Secondary, aim));
         }
         if key_interact {
             p.press.push((voxel_sim::ActionKind::Interact, aim));
         }
-        if st.player.is_some() && !talking && !ui.ctx().egui_wants_keyboard_input() && ui.ctx().input(|i| i.key_pressed(Key::Q)) {
+        if st.player.is_some() && !talking && !ui.ctx().egui_wants_keyboard_input() && ui.ctx().input(|i| control_pressed(i, &keys, "drop"))
+        {
             p.press.push((voxel_sim::ActionKind::Drop, aim));
         }
         // Number keys and the mouse wheel reach the game's scripts too
         // (hotbars, abilities); a conversation takes the number keys.
         if !talking && p.inventory.is_none() && !ui.ctx().egui_wants_keyboard_input() {
-            const NUMBERS: [Key; 10] = [
-                Key::Num1,
-                Key::Num2,
-                Key::Num3,
-                Key::Num4,
-                Key::Num5,
-                Key::Num6,
-                Key::Num7,
-                Key::Num8,
-                Key::Num9,
-                Key::Num0,
-            ];
+            const NUMBERS: [&str; 10] = ["key1", "key2", "key3", "key4", "key5", "key6", "key7", "key8", "key9", "key0"];
             let (keys, wheel) = ui.ctx().input(|i| {
-                let keys: Vec<usize> = (0..NUMBERS.len()).filter(|&k| i.key_pressed(NUMBERS[k])).collect();
+                let keys: Vec<usize> = (0..NUMBERS.len()).filter(|&k| control_pressed(i, &keys, NUMBERS[k])).collect();
                 let mut wheel = 0.0;
                 for e in &i.events {
                     if let egui::Event::MouseWheel { unit, delta, .. } = e {
@@ -1076,7 +1098,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             p.ui_click = Some(super::play::UiClick { id, right: !click, shift });
         } else if st.player.as_ref().is_some_and(|pl| pl.pointer) {
             // Beside the buttons of a menu: nothing in the world is hit.
-        } else if click {
+        } else if click && left_is_primary {
             p.hand.borrow_mut().click();
             // A click attacks (or uses), and digs too in games that let
             // players dig; Shift+click builds instead (where the game
@@ -1093,7 +1115,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                     p.dig = Some(hit);
                 }
             }
-        } else if click2 {
+        } else if click2 && right_is_secondary {
             p.hand.borrow_mut().click();
             p.press.push((voxel_sim::ActionKind::Secondary, aim));
         }
@@ -1290,5 +1312,72 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         let x = axis.dot(cam.right);
         let y = axis.dot(cam.up);
         painter.line_segment([origin, origin + egui::vec2(x, -y) * 26.0], Stroke::new(2.0, col));
+    }
+}
+
+/// Is a key held now? Names as [`voxel_net::keys::key_name`] writes them.
+fn key_down(i: &egui::InputState, name: &str) -> bool {
+    match name {
+        "Shift" => i.modifiers.shift,
+        "Ctrl" => i.modifiers.ctrl,
+        "Alt" => i.modifiers.alt,
+        "MouseLeft" => i.pointer.primary_down(),
+        "MouseRight" => i.pointer.secondary_down(),
+        "MouseMiddle" => i.pointer.middle_down(),
+        k => Key::from_name(k).is_some_and(|k| i.key_down(k)),
+    }
+}
+
+/// Did a key go down this frame? (Shift, Ctrl and Alt only count as held.)
+fn key_pressed(i: &egui::InputState, name: &str) -> bool {
+    match name {
+        "Shift" | "Ctrl" | "Alt" => false,
+        "MouseLeft" => i.pointer.button_pressed(egui::PointerButton::Primary),
+        "MouseRight" => i.pointer.button_pressed(egui::PointerButton::Secondary),
+        "MouseMiddle" => i.pointer.button_pressed(egui::PointerButton::Middle),
+        k => Key::from_name(k).is_some_and(|k| i.key_pressed(k)),
+    }
+}
+
+/// Is one of a game control's keys held (`game.set_keys`)?
+fn control_down(i: &egui::InputState, keys: &voxel_net::keys::Keys, control: &str) -> bool {
+    keys.keys(control).iter().any(|k| key_down(i, k))
+}
+
+/// Did one of a game control's keys go down this frame?
+fn control_pressed(i: &egui::InputState, keys: &voxel_net::keys::Keys, control: &str) -> bool {
+    keys.keys(control).iter().any(|k| key_pressed(i, k))
+}
+
+#[cfg(test)]
+mod key_tests {
+    use voxel_egui::egui;
+
+    #[test]
+    fn every_key_name_is_one_the_window_knows() {
+        for c in 'A'..='Z' {
+            assert!(egui::Key::from_name(&c.to_string()).is_some());
+        }
+        for (_, keys, _) in voxel_net::keys::CONTROLS {
+            for k in *keys {
+                assert!(k.starts_with("Mouse") || *k == "Shift" || egui::Key::from_name(k).is_some(), "{k}");
+            }
+        }
+        for k in [
+            "Space",
+            "Enter",
+            "Tab",
+            "Escape",
+            "Up",
+            "Comma",
+            "Quote",
+            "Backtick",
+            "OpenBracket",
+            "F12",
+            "0",
+        ] {
+            let n = voxel_net::keys::key_name(k).unwrap();
+            assert!(egui::Key::from_name(&n).is_some(), "{n}");
+        }
     }
 }

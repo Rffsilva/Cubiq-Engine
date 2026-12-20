@@ -279,6 +279,17 @@ pub struct FirstPerson {
     /// (`"inventory"`) instead of opening the engine's screen.
     #[serde(default)]
     pub own_inventory: bool,
+    /// Which keys do what (`game.set_keys`): only what the game changed.
+    #[serde(default, skip_serializing_if = "crate::keys::Keys::is_default")]
+    pub keys: crate::keys::Keys,
+    /// Counts the times a script closed the game for this player
+    /// (`game.quit`).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub quits: u32,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 /// The player's own arm and what it holds.

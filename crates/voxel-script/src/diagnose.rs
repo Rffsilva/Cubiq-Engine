@@ -922,6 +922,9 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "held" => &[("player", Ent, false), ("button", Str, false)],
         "launch" => &[("id", Ent, false), ("velocity", Pos, false)],
         "set_inventory" => &[("player", Ent, true), ("on", Any, false)],
+        "set_keys" => &[("settings", Tab, true), ("player", Ent, true)],
+        "keys" => &[("player", Ent, true)],
+        "quit" => &[("player", Ent, true)],
         "path" => &[("from", Pos, false), ("to", Pos, false), ("opts", Tab, true)],
         "walk_to" => &[("id", Ent, false), ("pos", Pos, false), ("opts", Tab, true)],
         "follow" => &[

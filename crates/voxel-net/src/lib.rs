@@ -19,6 +19,7 @@
 pub mod client;
 pub mod core;
 pub mod files;
+pub mod keys;
 pub mod platforms;
 pub mod players;
 pub mod proto;

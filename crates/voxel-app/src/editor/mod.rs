@@ -1935,7 +1935,15 @@ impl EditorApp {
             ui.controls.jump = false;
             ui.controls.run = false;
         }
+        let quits = ui.first_person.quits;
         let lines = game.update(dt, &mut ui);
+        // A script closed the game for this player (`game.quit`).
+        if ui.first_person.quits > quits && ui.ready {
+            match &mut self.st.player {
+                Some(pl) => pl.quit = true,
+                None => self.st.actions.push(Action::PlayStop),
+            }
+        }
         if self.replay.is_some() {
             // Its own chat lines are stage cues, not part of the show.
             ui.messages.clear();

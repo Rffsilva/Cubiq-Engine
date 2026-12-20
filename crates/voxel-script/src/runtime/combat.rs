@@ -361,6 +361,57 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "set_keys",
+        scope.create_function(move |_, (settings, player): (Option<Table>, Option<u32>)| {
+            let mut keys = voxel_net::keys::Keys::default();
+            if let Some(t) = settings {
+                for pair in t.pairs::<String, Value>() {
+                    let (control, v) = pair?;
+                    if control == "own_menu" {
+                        keys.own_menu = matches!(v, Value::Boolean(true));
+                        continue;
+                    }
+                    let list: Vec<String> = match v {
+                        Value::String(s) => vec![s.to_str()?.to_string()],
+                        Value::Boolean(false) | Value::Nil => Vec::new(),
+                        Value::Table(l) => l.sequence_values::<String>().collect::<mlua::Result<_>>()?,
+                        _ => {
+                            return Err(rt_err(format!(
+                                "game.set_keys: '{control}' takes a key name, a list of them or false"
+                            )));
+                        }
+                    };
+                    keys.set(&control, &list).map_err(|e| rt_err(format!("game.set_keys: {e}")))?;
+                }
+            }
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.keys = keys.clone());
+            Ok(())
+        })?,
+    )?;
+    set(
+        "keys",
+        scope.create_function(move |lua, player: Option<u32>| {
+            let a = ac.borrow();
+            let keys = player
+                .and_then(|p| a.clients.values().find(|c| c.entity == EntityId(p)))
+                .map(|c| c.first_person.keys.clone())
+                .unwrap_or_default();
+            let t = lua.create_table()?;
+            for (control, k) in keys.all() {
+                t.set(control, lua.create_sequence_from(k)?)?;
+            }
+            t.set("own_menu", keys.own_menu)?;
+            Ok(t)
+        })?,
+    )?;
+    set(
+        "quit",
+        scope.create_function(move |_, player: Option<u32>| {
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.quits += 1);
+            Ok(())
+        })?,
+    )?;
+    set(
         "set_inventory",
         scope.create_function(move |_, (player, on): (Option<u32>, bool)| {
             ac.borrow_mut().first_person(player.map(EntityId), |f| f.own_inventory = !on);
