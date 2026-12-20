@@ -430,6 +430,11 @@ pub struct EditorState {
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
     /// Set in player mode: no editor, just the game.
     pub player: Option<PlayerUi>,
+    /// Where the world view is on the window (points), last frame.
+    pub view_rect: Option<egui::Rect>,
+    /// The mouse pointer a replay moves (`--replay` steps `pointer`,
+    /// `click`): drawn over the game, since it is not the real cursor.
+    pub replay_pointer: Option<egui::Pos2>,
 }
 
 impl EditorState {
@@ -581,6 +586,8 @@ impl EditorApp {
             sound_muted: false,
             materials: voxel_api::materials::list(),
             player: None,
+            view_rect: None,
+            replay_pointer: None,
         };
         if args.player {
             st.player = Some(PlayerUi::default());
@@ -2425,7 +2432,14 @@ impl EditorApp {
 
         let Some(g) = &mut self.gfx else { return };
         // UI pass. The closure gets the engine and the editor state.
-        let raw = g.egui_state.take_egui_input(&g.window);
+        let mut raw = g.egui_state.take_egui_input(&g.window);
+        // A replay's mouse: moves and clicks as if a person made them.
+        if let (Some(r), Some(rect)) = (&mut self.replay, self.st.view_rect) {
+            let screen = self.st.play.as_ref().and_then(|p| p.screen.as_ref());
+            let (events, at) = r.mouse(rect, screen);
+            raw.events.extend(events);
+            self.st.replay_pointer = at;
+        }
         let ctx = g.egui_ctx.clone();
         let size = (g.config.width, g.config.height);
         let ppp = ctx.pixels_per_point();
@@ -2598,6 +2612,10 @@ impl ApplicationHandler for EditorApp {
                     "--shots: {missed} of {} pictures were not taken (the game closed first)",
                     self.test.shots.len()
                 );
+                self.exit_code = 1;
+            }
+            if self.replay.as_ref().is_some_and(|r| !r.problems.is_empty()) {
+                // Each was printed when it happened.
                 self.exit_code = 1;
             }
             if let Some(rec) = self.recorder.take() {

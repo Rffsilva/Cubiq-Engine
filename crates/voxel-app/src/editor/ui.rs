@@ -784,6 +784,25 @@ fn history(ui: &mut egui::Ui, st: &mut EditorState) {
     });
 }
 
+/// The arrow of a replay's mouse pointer, over everything.
+fn draw_replay_pointer(ctx: &egui::Context, at: egui::Pos2) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("replay_pointer")));
+    let pts = [
+        at,
+        at + egui::vec2(0.0, 18.0),
+        at + egui::vec2(4.5, 13.5),
+        at + egui::vec2(8.0, 20.0),
+        at + egui::vec2(10.5, 19.0),
+        at + egui::vec2(7.0, 12.5),
+        at + egui::vec2(13.0, 12.5),
+    ];
+    p.add(egui::Shape::convex_polygon(
+        pts.to_vec(),
+        Color32::WHITE,
+        Stroke::new(1.2, Color32::BLACK),
+    ));
+}
+
 /// What the free mouse pointer did this frame, for games that hear it
 /// (`game.set_pointer{events = true}`): presses, releases, and a move or
 /// drag.
@@ -865,6 +884,10 @@ fn pointer_events(
 /// The world view: camera control, picking, tool clicks and gizmos.
 fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
     let rect = ui.max_rect();
+    st.view_rect = Some(rect);
+    if let Some(at) = st.replay_pointer {
+        draw_replay_pointer(ui.ctx(), at);
+    }
     let resp = ui.interact(rect, ui.scope_id().with("viewport"), egui::Sense::click_and_drag());
     let ppp = ui.ctx().pixels_per_point();
 

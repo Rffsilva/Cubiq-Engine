@@ -1531,8 +1531,14 @@ companion, or to let another AI play it.
   `run`, `jump` (a tap), `hold_jump`, `hold` (left button) and
   `hold_secondary` (right button), which last until a later step changes
   them, `controls` ({"reload": true} holds a game-made control), `look`,
-  `track` (a kind), `say`) and quits at its end, once every `--shots`
-  picture is taken. A replay file that cannot be read stops with an
+  `track` (a kind), `say`; the mouse: `pointer` [x, y] moves a drawn
+  pointer to that place of the view, 0 to 1 from the left and top, and
+  keeps it there; `click` "button_id" clicks that button or slot of the
+  game screen; `click_at` [x, y] clicks there (the world, or a panel);
+  `right` and `shift` change those clicks; `mouse_down` / `mouse_up`
+  "left" press and let go at the pointer, for drags) and quits at its
+  end, once every `--shots` picture is taken. A `click` on an element
+  the screen does not show is printed and makes the exit code 1. A replay file that cannot be read stops with an
   error (exit code 2) before the window opens. `--shots 2,5,8` saves
   pictures at those seconds after the game is ready (to `--capture`'s
   name with -1, -2...; default shot-1.png) and quits; if the game closes
