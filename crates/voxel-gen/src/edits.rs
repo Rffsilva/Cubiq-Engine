@@ -289,6 +289,15 @@ struct Inner {
     bounds: Vec<(DVec3, DVec3)>,
     grid: IntMap<IVec3, Vec<u32>>,
     large: Vec<u32>,
+    /// Goes up when the whole list is replaced (see [`EditMark`]).
+    epoch: u64,
+}
+
+/// A moment in an edit list's life, to ask later what came after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditMark {
+    epoch: u64,
+    len: usize,
 }
 
 fn cell_range(lo: DVec3, hi: DVec3) -> (IVec3, IVec3, i64) {
@@ -330,7 +339,9 @@ impl Inner {
             return Vec::new();
         }
         let (a, c, n) = cell_range(lo - DVec3::splat(pad), hi + DVec3::splat(pad));
-        let mut out: Vec<u32> = if n > MAX_QUERY_CELLS || pad > 1.0 {
+        // Edits sit in every cell their bounds reach, so the padded box finds
+        // them whatever the pad: coarse levels need no walk over all edits.
+        let mut out: Vec<u32> = if n > MAX_QUERY_CELLS {
             (0..self.edits.len() as u32).collect()
         } else {
             let mut v = self.large.clone();
@@ -375,12 +386,31 @@ impl EditList {
         for e in edits {
             inner.insert(e);
         }
-        *self.inner.write().unwrap() = inner;
+        let mut held = self.inner.write().unwrap();
+        inner.epoch = held.epoch + 1;
+        *held = inner;
+        drop(held);
         self.version.fetch_add(1, Ordering::Release);
     }
 
     pub fn clear(&self) {
         self.set_all([]);
+    }
+
+    /// Now, for a later [`EditList::since`].
+    pub fn mark(&self) -> EditMark {
+        let inner = self.inner.read().unwrap();
+        EditMark {
+            epoch: inner.epoch,
+            len: inner.edits.len(),
+        }
+    }
+
+    /// World boxes (metres) of the edits added after `mark`. None: the
+    /// list was replaced since, so anything may have changed.
+    pub fn since(&self, mark: EditMark) -> Option<Vec<(DVec3, DVec3)>> {
+        let inner = self.inner.read().unwrap();
+        (inner.epoch == mark.epoch).then(|| inner.bounds[mark.len..].to_vec())
     }
 
     pub fn len(&self) -> usize {

@@ -16,11 +16,15 @@ use super::play::Play;
 const STRIDE_WALK: f64 = 0.8;
 const STRIDE_RUN: f64 = 1.3;
 
+/// Whose turn it is, and the recordings.
+type Takes = (usize, Vec<Arc<[f32]>>);
+
 pub struct GameSound {
     out: Option<voxel_audio::Output>,
     tried: bool,
     bank: HashMap<(String, Surface, u32), Arc<[f32]>>,
-    project: HashMap<String, Option<Arc<[f32]>>>,
+    /// The project's takes of a sound on a surface, and whose turn it is.
+    project: HashMap<(String, Surface), Takes>,
     variant: u32,
     probe_at: f64,
     occlusion_at: f64,
@@ -29,6 +33,11 @@ pub struct GameSound {
     last_vy: f64,
     pub volume: f32,
     pub muted: bool,
+    /// Never open the speakers (`cubiq play --mute`): the game is mixed
+    /// silently, so a recording still has its sound.
+    pub speakers_off: bool,
+    /// Keep what is heard, for `--record`.
+    pub recording: bool,
     /// Sounds started (for the stats line).
     pub played: u64,
 }
@@ -48,6 +57,8 @@ impl Default for GameSound {
             last_vy: 0.0,
             volume: 0.8,
             muted: false,
+            speakers_off: false,
+            recording: false,
             played: 0,
         }
     }
@@ -59,36 +70,75 @@ fn solid_at(sampler: &mut Sampler, p: DVec3) -> u16 {
 }
 
 impl GameSound {
+    /// `speakers_off`: never open the speakers; `recording`: keep what is
+    /// heard (see [`GameSound::take_recording`]).
+    pub fn for_test(speakers_off: bool, recording: bool) -> Self {
+        Self {
+            speakers_off,
+            recording,
+            ..Default::default()
+        }
+    }
+
     /// Open the speakers the first time; a line for the log if that fails.
     pub fn start(&mut self) -> Option<String> {
         if self.tried {
             return None;
         }
         self.tried = true;
-        match voxel_audio::Output::start() {
-            Ok(o) => {
-                self.out = Some(o);
-                Some("sound on".into())
+        let (out, line) = if self.speakers_off {
+            (
+                Some(voxel_audio::Output::offline()),
+                "sound muted (mixed without speakers)".to_string(),
+            )
+        } else {
+            match voxel_audio::Output::start() {
+                Ok(o) => (Some(o), "sound on".into()),
+                // A recording still needs its sound.
+                Err(e) if self.recording => (
+                    Some(voxel_audio::Output::offline()),
+                    format!("no speakers ({e}); sound is recorded only"),
+                ),
+                Err(e) => (None, format!("no sound: {e}")),
             }
-            Err(e) => Some(format!("no sound: {e}")),
+        };
+        if self.recording
+            && let Some(o) = &out
+        {
+            o.record();
         }
+        self.out = out;
+        Some(line)
     }
 
-    fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<Arc<[f32]>> {
-        if voxel_audio::synth::is_builtin(name) {
-            self.variant = self.variant.wrapping_add(1);
-            let key = (name.to_string(), surface, self.variant % 4);
-            if let Some(s) = self.bank.get(&key) {
-                return Some(s.clone());
-            }
-            let s: Arc<[f32]> = voxel_audio::synth(name, surface, key.2)?.into();
-            self.bank.insert(key, s.clone());
-            return Some(s);
+    /// The sound heard since the recording started (stereo, interleaved)
+    /// and its rate.
+    pub fn take_recording(&self) -> Option<(Vec<f32>, u32)> {
+        self.out.as_ref().map(|o| (o.stop_recording(), o.rate))
+    }
+
+    /// What to play and how fast: the project's own recording, or else the
+    /// built-in sound (a recording, or made from numbers).
+    fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<(Arc<[f32]>, f32)> {
+        let (turn, takes) = self
+            .project
+            .entry((name.to_string(), surface))
+            .or_insert_with(|| (0, game.client.core.session.sound_takes(name, surface.name())));
+        self.variant = self.variant.wrapping_add(1);
+        if !takes.is_empty() {
+            let s = takes[*turn % takes.len()].clone();
+            *turn += 1;
+            // The same recording never sounds quite the same twice.
+            let pitch = [1.0, 0.96, 1.04, 0.98, 1.02][self.variant as usize % 5];
+            return Some((s, pitch));
         }
-        self.project
-            .entry(name.to_string())
-            .or_insert_with(|| game.client.core.session.sound_samples(name).ok())
-            .clone()
+        let key = (name.to_string(), surface, self.variant % 5);
+        if let Some(s) = self.bank.get(&key) {
+            return Some((s.clone(), 1.0));
+        }
+        let s = voxel_audio::builtin(name, surface, key.2)?;
+        self.bank.insert(key, s.clone());
+        Some((s, 1.0))
     }
 
     /// One frame: start the sounds that happened, move the ears.
@@ -106,12 +156,13 @@ impl GameSound {
         };
         for c in cues {
             let surface = c.material.as_deref().map(Surface::of_material).unwrap_or_default();
-            if let Some(s) = self.samples(game, &c.name, surface) {
+            if let Some((samples, pitch)) = self.samples(game, &c.name, surface) {
                 plays.push(Sound {
-                    samples: s,
+                    samples,
                     pos: c.pos.map(DVec3::from_array),
                     volume: c.volume,
-                    pitch: 1.0,
+                    // Interface sounds and tunes stay in tune.
+                    pitch: if c.pos.is_some() { pitch } else { 1.0 },
                 });
             }
         }
@@ -120,9 +171,12 @@ impl GameSound {
                 continue;
             }
             if let Some(surface) = surface_under(sampler, game, feet)
-                && let Some(s) = self.samples(game, "step", surface)
+                && let Some((s, pitch)) = self.samples(game, "step", surface)
             {
-                plays.push(voxel_audio::at(s, feet, 0.6));
+                plays.push(Sound {
+                    pitch,
+                    ..voxel_audio::at(s, feet, 0.6)
+                });
             }
         }
         // Your own character.
@@ -150,16 +204,26 @@ impl GameSound {
         self.last_vy = v.y;
         for (name, vol) in own {
             let surface = surface_under(sampler, game, feet).unwrap_or_default();
-            if let Some(s) = self.samples(game, name, surface) {
-                plays.push(voxel_audio::at(s, feet + DVec3::Y * 0.05, vol));
+            if let Some((s, pitch)) = self.samples(game, name, surface) {
+                plays.push(Sound {
+                    pitch,
+                    ..voxel_audio::at(s, feet + DVec3::Y * 0.05, vol)
+                });
             }
         }
         let env = (now >= self.probe_at).then(|| {
             self.probe_at = now + 0.25;
             acoustics::probe(&mut |p| solid_at(sampler, p) != 0, ear)
         });
+        {
+            let Ok(mut m) = mixer.lock() else { return };
+            m.volume = if self.muted { 0.0 } else { self.volume };
+        }
+        // Without speakers the mix moves on with the frames.
+        if let Some(o) = &mut self.out {
+            o.pump(dt);
+        }
         let Ok(mut m) = mixer.lock() else { return };
-        m.volume = if self.muted { 0.0 } else { self.volume };
         m.listener = voxel_audio::Listener::looking(ear, forward);
         if let Some(env) = env {
             m.set_env(env);

@@ -19,6 +19,15 @@
 --   stomp (true/false, default true): a player landing on it hurts it.
 --   stomp_damage (number, default 1000): health a stomp takes from it.
 --   points (number, default 1): score for the player who beats it (kit/score).
+--   targets (text, default "player"): what it goes after, a list of
+--     entity kinds: "player,pet" also hunts pets, "pet" only pets. Others
+--     need an `hp` prop to be hurt (kit/health).
+--
+-- Any script can take an enemy over for a while (stunned, frozen, scared,
+-- in a cutscene): game.set_prop(id, "busy_until", game.time() + 3) and it
+-- neither looks, walks nor hits by itself until then (game.stop(id) first,
+-- or send it somewhere with game.walk_to). A player whose `hidden` prop is
+-- true is not noticed or chased.
 --
 -- Functions:
 --   enemy.count(): enemies alive now.
@@ -36,6 +45,47 @@ local score = require("kit/score")
 local enemy = {}
 
 local all = {}
+
+local function busy(id)
+    return (game.prop(id, "busy_until") or 0) > game.time()
+end
+
+-- Players (and other targets) it leaves alone.
+local function unseen(id)
+    return game.prop(id, "dead") or game.prop(id, "hidden")
+end
+
+-- What it may go after now: {id, pos} for every target of its kinds.
+local function candidates(self)
+    if self.kinds.player and not self.others then
+        return kit.players()
+    end
+    local out = {}
+    if self.kinds.player then
+        for _, p in kit.players() do
+            table.insert(out, p)
+        end
+    end
+    for kind in self.kinds do
+        if kind ~= "player" then
+            for _, id in game.entities(kind) do
+                local e = game.entity(id)
+                if e and id ~= self.id then
+                    table.insert(out, { id = id, pos = e.pos })
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function is_target(self, id)
+    if kit.is_player(id) then
+        return self.kinds.player == true
+    end
+    local e = game.entity(id)
+    return e ~= nil and self.kinds[e.kind] == true
+end
 
 function enemy.count()
     local n = 0
@@ -80,7 +130,7 @@ kit.on("damage", function(id, _, by, left)
     if e then
         kit.effect(self.hurt_effect, { x = e.pos.x, y = e.pos.y + 1, z = e.pos.z })
     end
-    if by and by ~= self.target and kit.is_player(by) and not game.prop(by, "dead") then
+    if by and by ~= self.target and is_target(self, by) and not unseen(by) and not busy(id) then
         local ok, found = pcall(game.follow, id, by, 0.8, { run = self.run })
         if ok and found then
             self.target = by
@@ -97,13 +147,13 @@ end
 
 local function think(self)
     local e = game.entity(self.id)
-    if e == nil then
+    if e == nil or busy(self.id) then
         return
     end
     local t = self.target
     if t then
         local te = game.entity(t)
-        if te == nil or te.props.dead or kit.dist(te.pos, e.pos) > self.sight * 1.5 then
+        if te == nil or te.props.dead or te.props.hidden or kit.dist(te.pos, e.pos) > self.sight * 1.5 then
             drop_target(self)
         elseif not game.walking(self.id) then
             -- Lost the path (it got stuck or was stopped): look again.
@@ -113,8 +163,8 @@ local function think(self)
     if self.target then
         return
     end
-    for _, p in kit.players() do
-        if kit.dist(p.pos, e.pos) <= self.sight and not game.prop(p.id, "dead") then
+    for _, p in candidates(self) do
+        if kit.dist(p.pos, e.pos) <= self.sight and not unseen(p.id) then
             if not self.needs_sight or game.can_see(self.id, p.id) then
                 local ok, found = pcall(game.follow, self.id, p.id, 0.8, { run = self.run })
                 if ok and found then
@@ -138,6 +188,14 @@ function enemy.init(self)
     self.stomp_damage = kit.prop(id, "stomp_damage", 1000)
     self.points = kit.prop(id, "points", 1)
     self.hurt_effect = kit.prop(id, "hurt_effect", "sparks")
+    self.kinds = {}
+    self.others = false
+    for kind in string.gmatch(tostring(kit.prop(id, "targets", "player")), "[^,%s]+") do
+        self.kinds[kind] = true
+        if kind ~= "player" then
+            self.others = true
+        end
+    end
     if type(game.prop(id, "max_hp")) ~= "number" then
         game.set_prop(id, "max_hp", 30)
     end
@@ -164,20 +222,20 @@ end
 
 function enemy.tick(self)
     local e = game.entity(self.id)
-    if e == nil then
+    if e == nil or busy(self.id) then
         return
     end
     local pos = e.pos
     local now = game.time()
-    for _, p in kit.players() do
+    for _, p in candidates(self) do
         local q = p.pos
         local dx, dz = q.x - pos.x, q.z - pos.z
         local flat = dx * dx + dz * dz
         local above = q.y - pos.y
         local before = self.last_y[p.id]
         self.last_y[p.id] = q.y
-        if flat < 9 and not game.prop(p.id, "dead") then
-            if self.stomp and flat < 0.7 * 0.7 and above > 0.7 and above < 2.2 and before and q.y < before - 0.01 then
+        if flat < 9 and not unseen(p.id) then
+            if self.stomp and kit.is_player(p.id) and flat < 0.7 * 0.7 and above > 0.7 and above < 2.2 and before and q.y < before - 0.01 then
                 health.damage(self.id, self.stomp_damage, p.id)
                 return
             end

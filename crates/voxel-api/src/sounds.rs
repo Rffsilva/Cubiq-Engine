@@ -1,6 +1,8 @@
-//! Sounds: the engine's built-in sounds (made from surfaces, crate
-//! voxel-audio) and the project's own, `assets/sounds/<name>.wav`
-//! (stored mono, 48 kHz, 16-bit). Games play them by name.
+//! Sounds: the engine's built-in sounds (recordings per surface, or made
+//! from numbers, crate voxel-audio) and the project's own, `assets/sounds/<name>.wav`
+//! (stored mono, 48 kHz, 16-bit). Games play them by name. A project sound
+//! with a built-in's name (`step`, or `step_grass` for one surface) plays
+//! instead of it, and `step_1`, `step_2`... are more takes, played in turn.
 
 use std::sync::Arc;
 
@@ -14,6 +16,9 @@ use crate::session::Session;
 pub const BUILTIN_NAMES: [&str; 12] = [
     "step", "land", "jump", "dig", "build", "break", "impact", "coin", "beep", "goal", "hurt", "whoosh",
 ];
+
+/// Most takes of one sound: `name`, `name_1` to `name_9`.
+const MAX_TAKES: usize = 9;
 
 /// Most sounds a project may hold.
 pub const MAX_SOUNDS: usize = 500;
@@ -55,7 +60,11 @@ impl Session {
                 let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".wav")) else {
                     continue;
                 };
-                if voxel_project::validate_name("sound", name).is_err() || voxel_audio::synth::is_builtin(name) {
+                if voxel_project::validate_name("sound", name).is_err() {
+                    continue;
+                }
+                if let Some(b) = out.iter_mut().find(|b| b.name == name) {
+                    b.description.push_str(" (this project's own recording)");
                     continue;
                 }
                 let seconds = hound::WavReader::open(&p)
@@ -82,6 +91,20 @@ impl Session {
                 && self.sounds_dir().is_ok_and(|d| d.join(format!("{name}.wav")).is_file()))
     }
 
+    /// The project's takes of a sound: `<name>_<surface>` if it has that,
+    /// else `<name>`, each with its `_1` to `_9`. Empty: the project has
+    /// none (the built-in sound then plays).
+    pub fn sound_takes(&self, name: &str, surface: &str) -> Vec<Arc<[f32]>> {
+        for base in [format!("{name}_{surface}"), name.to_string()] {
+            let Ok(first) = self.sound_samples(&base) else {
+                continue;
+            };
+            let more = (1..=MAX_TAKES).map_while(|i| self.sound_samples(&format!("{base}_{i}")).ok());
+            return std::iter::once(first).chain(more).collect();
+        }
+        Vec::new()
+    }
+
     /// A project sound's samples (mono, 48 kHz).
     pub fn sound_samples(&self, name: &str) -> ApiResult<Arc<[f32]>> {
         voxel_project::validate_name("sound", name)?;
@@ -102,12 +125,6 @@ impl Session {
     pub fn sound_import(&self, name: &str, path: &str, overwrite: bool) -> ApiResult<SoundInfo> {
         self.writable_root()?;
         voxel_project::validate_name("sound", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        if voxel_audio::synth::is_builtin(name) {
-            return Err(ApiError::invalid(
-                "name",
-                format!("'{name}' is a built-in sound; pick another name"),
-            ));
-        }
         let file = self.import_path(path)?;
         let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
         let mono = voxel_audio::decode_audio(&bytes).map_err(|e| ApiError::invalid("path", e))?;
@@ -118,12 +135,6 @@ impl Session {
     pub fn sound_save_samples(&self, name: &str, mono: &[f32], overwrite: bool) -> ApiResult<SoundInfo> {
         self.writable_root()?;
         voxel_project::validate_name("sound", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        if voxel_audio::synth::is_builtin(name) {
-            return Err(ApiError::invalid(
-                "name",
-                format!("'{name}' is a built-in sound; pick another name"),
-            ));
-        }
         let dir = self.sounds_dir()?;
         let dest = dir.join(format!("{name}.wav"));
         if dest.exists() && !overwrite {

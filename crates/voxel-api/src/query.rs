@@ -208,6 +208,18 @@ pub struct RayHit {
 
 /// March voxels along a ray (Amanatides and Woo). `cancelled` is polled.
 pub fn raycast(s: &mut Sampler, origin: DVec3, dir: DVec3, max_dist: f64, cancelled: &dyn Fn() -> bool) -> ApiResult<Option<RayHit>> {
+    raycast_past(s, origin, dir, max_dist, &|_| false, cancelled)
+}
+
+/// [`raycast`], going on through the materials `pass` names (water).
+pub fn raycast_past(
+    s: &mut Sampler,
+    origin: DVec3,
+    dir: DVec3,
+    max_dist: f64,
+    pass: &dyn Fn(u16) -> bool,
+    cancelled: &dyn Fn() -> bool,
+) -> ApiResult<Option<RayHit>> {
     let len = dir.length();
     if !(len.is_finite() && len > 1e-9) {
         return Err(ApiError::invalid("direction", "must be a non-zero vector"));
@@ -233,7 +245,7 @@ pub fn raycast(s: &mut Sampler, origin: DVec3, dir: DVec3, max_dist: f64, cancel
     let mut n = 0u64;
     loop {
         let m = s.voxel(v);
-        if m != 0 {
+        if m != 0 && !pass(m) {
             let p = origin + d * t;
             return Ok(Some(RayHit {
                 point: p.to_array(),

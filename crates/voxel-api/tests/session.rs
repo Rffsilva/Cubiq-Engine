@@ -263,3 +263,24 @@ proptest! {
         }
     }
 }
+
+/// A project's recordings replace the built-in sounds, per surface and in
+/// several takes.
+#[test]
+fn recordings_replace_built_in_sounds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = session(tmp.path());
+    s.project_create("game", None, "").unwrap();
+    assert!(s.sound_takes("step", "grass").is_empty(), "synthesized until then");
+    for (name, v) in [("step", 0.1), ("step_grass", 0.2), ("step_grass_1", 0.3), ("step_grass_3", 0.4)] {
+        s.sound_save_samples(name, &[v; 100], false).unwrap();
+    }
+    let first = |surface: &str| -> Vec<f32> {
+        s.sound_takes("step", surface)
+            .iter()
+            .map(|t| (t[0] * 10.0).round() / 10.0)
+            .collect()
+    };
+    assert_eq!(first("grass"), [0.2, 0.3], "takes are numbered without gaps");
+    assert_eq!(first("stone"), [0.1]);
+}

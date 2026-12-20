@@ -23,9 +23,12 @@ fn import_list_and_snapshot() {
         s.sound_import("door", "assets/import/door.wav", false).is_err(),
         "no silent overwrite"
     );
+    s.sound_import("coin", "assets/import/door.wav", false).unwrap();
+    assert_eq!(s.sound_takes("coin", "stone").len(), 1, "a recording replaces the built-in sound");
+    s.sound_delete("coin").unwrap();
     assert!(
-        s.sound_import("coin", "assets/import/door.wav", false).is_err(),
-        "built-in names are taken"
+        s.sound_takes("coin", "stone").is_empty() && s.sound_exists("coin"),
+        "and it comes back"
     );
     let list = s.sound_list().unwrap();
     assert!(list.iter().any(|x| x.name == "door" && !x.builtin));

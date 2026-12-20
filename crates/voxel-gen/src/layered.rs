@@ -705,6 +705,17 @@ impl Layered {
         }
     }
 
+    /// Height of the ground and its biome (index) at a point.
+    pub(crate) fn ground(&self, x: f32, z: f32, level: LevelIndex) -> (f32, u8) {
+        let c = self.column(x, z, level);
+        (c.h, c.biome)
+    }
+
+    /// Heights the ground never leaves.
+    pub(crate) fn height_limits(&self) -> (f32, f32) {
+        (self.spec.base_height_m - self.max_dev, self.spec.base_height_m + self.max_dev)
+    }
+
     pub fn height_at(&self, x: f32, z: f32) -> f32 {
         self.column(x, z, 0).h
     }
@@ -834,7 +845,7 @@ impl Layered {
         if depth < surface + b.soil_depth_m { b.soil } else { b.rock }
     }
 
-    fn in_cave(&self, p: Vec3, depth: f32, level: LevelIndex) -> bool {
+    pub(crate) fn in_cave(&self, p: Vec3, depth: f32, level: LevelIndex) -> bool {
         let Some(c) = &self.spec.caves else { return false };
         if depth < c.min_depth_m || depth > c.max_depth_m || (voxel_size(level) as f32) * 4.0 > c.wavelength_m * c.thickness * 2.0 {
             return false;

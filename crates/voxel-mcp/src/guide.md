@@ -46,6 +46,39 @@ over between calls, so use a saved play test (`play_test_run`) or
   (type, required, meaning) and an example call to start from.
 - The index is built from the live tool list, so it is always current.
 
+## Worlds of whole blocks
+
+- `world_create` with the generator `blocks` makes a landscape of whole
+  1 m blocks on whole metres (block x, y, z fills x to x + 1 and so on),
+  with lakes, caves, ores and trees of blocks. `land` takes the same
+  settings as `layered`; `trees`, `ores`, `sea_level_m` and `floor_m` are
+  its own. Project materials work in it. Its surfaces are sealed cubes,
+  so it also streams many times faster than a smooth landscape.
+- In scripts: `game.set_fall_limit(0)` (blocks stay where they are),
+  `game.set_movement{jump = 1.28}` (jump one block),
+  `game.block_cursor`, `game.held` + `game.aim` (hold to mine),
+  `game.block_progress` (cracks), `game.box` and `game.stamp` (one edit
+  per block, seen within a frame or two), `game.hold` (the arm and what
+  it holds). `script_reference` has a whole mining script.
+- Over the world: `game.label` (name tags), `game.float_text` (damage
+  numbers; kit/health does them with the rules prop `damage_numbers`),
+  `game.beam`, `game.ring`, `game.follow_effect` (effects that follow an
+  entity). Bots read them in `play_state` `marks` and `play_observe`.
+- `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
+  each held item; slots show a cooldown sweep (`cooldown_until`,
+  `cooldown_for`).
+- kit/enemy and kit/npc hunt other kinds too: prop `targets =
+  "player,pet"`.
+- `play_profile`: where script time goes in the running test game, per
+  script and handler.
+- Nothing is reserved: `game.set_keys` changes the key of every control
+  (walking, jump, run, the action buttons, number keys, the inventory
+  and the menu key; Esc can open the game's own menu instead of
+  pausing) and the built-in sounds are all replaceable (below).
+- Bots mine with `play_step` `{"bot": "ana", "hold_primary": true,
+  "aim_at": [x, y, z]}` and click menus with `"click": "<element id>"`
+  (`"right": true`, `"shift": true`).
+
 ## Scale and coordinates
 
 - Metres, right-handed, **y is up**. Flat worlds have their ground at
@@ -445,15 +478,25 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   Always look with `rig_preview` (a clip frame by frame) before using it.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.
-- Sound: the engine makes its own sounds from materials (footsteps on
+- Sound: the engine has its own sounds for materials (footsteps on
   stone, wood, metal, grass...; digging, building, pieces breaking off,
-  landings), muffles them behind walls and echoes them in caves. Scripts
+  landings, hurt, coin): real recordings (CC0, several takes each, played
+  in turn); only beep, goal, whoosh and sounds on water are made from
+  numbers. It muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
   `sound_import` adds WAV and OGG files; the starter library has 28 more;
   `sound_design` and `music_compose` make new ones from words. You cannot hear, so check with numbers
   and pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
+  A project sound with a built-in's name replaces it everywhere, also
+  the footsteps, jumps and landings players hear by themselves: `step`
+  for every surface, `step_grass` for one (stone, dirt, grass, sand,
+  snow, wood, metal, glass, water). More takes, `step_grass_1` to
+  `step_grass_9`, play in turn; any project sound can have them. A
+  silent WAV switches a sound off.
+  `sound_design` sounds are synthetic: for a natural world, prefer
+  recordings (CC0).
 
 ## Game kit: ready-made behaviours and templates
 
@@ -509,7 +552,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   mouse, or F in the editor), **secondary** (right mouse) and
   **interact** (E), plus the **number keys** (`"key1"` to `"key9"`,
   `"key0"`: hotbar slots, abilities) and the **mouse wheel**
-  (`"scroll_up"`, `"scroll_down"`), all reaching scripts as the
+  (`"scroll_up"`, `"scroll_down"`), `"drop"` (Q) and, in games that
+  take it with `game.set_keys{own_menu = true}`, `"menu"` (Esc), all
+  reaching scripts as the
   `"action"` event. They do nothing by themselves: the game's scripts
   decide. The quick way is the kit, with no script at all. Bots press
   any of them with `play_step` `"act"`. Games that turn digging off
@@ -708,13 +753,18 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
 
 ## Game screens (HUD and menus)
 
-- A screen is a list of elements (text, panel, bar, button) pinned to an
+- A screen is a list of elements (text, panel, bar, button, slot) pinned to an
   anchor (top_left ... bottom_right, center), saved with `screen_save`.
   Sizes are pixels of a 1920x1080 screen and scale with the height.
   `screen_save`'s description has a full HUD + pause menu example.
 - Text shows values with `{name}`; bars fill from `value` / `max`;
   `show_if` hides an element until a value is set (use it for menus that
   come and go). List panels before what sits on them.
+- A **slot** shows an item: the picture of a prefab with a count, a wear
+  bar and a tooltip. Hotbars, inventories, chests and crafting are slots
+  with `click: true` and a script (`script_reference`, "Item slots"). A
+  16 x 16 x 1 voxel prefab (`prefab_import_vox`) is a pixel-art icon and
+  the thing held in the hand at once.
 - Put example values in `preview` and check with `screen_preview`: it
   draws the screen over the world and warns about elements off the
   screen, overlapping buttons, text too wide for its box and values
@@ -1215,6 +1265,9 @@ Games where players dig, build and shape the world need three things:
    learns it too. `game.held(player, "primary")` is true while a player
    holds the left mouse button ("secondary", "jump", "run" too): mine a
    block after holding it for a while.
+   A second argument changes one player or walking character only
+   (speed spells, slowed or rooted enemies), and `game.launch(id,
+   velocity)` throws one (charges, leaps, knock backs).
 4. **Stay inside the time.** A script step that takes over 50 ms is
    cut short with a warning and the game goes on; three in 10 seconds
    stop the script. In long loops, check `game.time_left()` and finish
@@ -1434,6 +1487,18 @@ companion, or to let another AI play it.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.
+- The real game window, with no one at the keyboard (an agent on the
+  owner's machine runs these as commands): `cubiq play <folder> --replay
+  steps.json` plays a timed list of controls (`[{"t": 0, "walk": [1,
+  0]}, {"t": 2, "look_at": [4, 1, 0], "press": ["primary"]}]`; also
+  `run`, `jump`, `hold`, `look`, `track` (a kind), `say`) and quits at its
+  end. `--shots 2,5,8` saves pictures at those seconds after the game is
+  ready (to `--capture`'s name with -1, -2...; default shot-1.png) and
+  quits; `--mute` keeps the speakers off; `--background` opens the window
+  without taking the focus; `--record DIR` keeps PNG frames
+  (`--record-fps`, 15), `sound.wav` and, with ffmpeg installed,
+  `video.mp4`. Together: `cubiq play game --replay demo.json --mute
+  --background --record out` makes a demo video.
 - Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
   `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.

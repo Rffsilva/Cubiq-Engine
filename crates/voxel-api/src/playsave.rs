@@ -70,7 +70,9 @@ impl Session {
     /// Sync each journal entry of the open world to disk (the default) or
     /// not. Game servers turn it off on their throwaway copy: a sync takes
     /// milliseconds, and games edit the world many times a second.
+    /// Worlds opened later follow it too.
     pub fn set_durable(&mut self, durable: bool) {
+        self.durable = durable;
         if let Some(w) = self.world.as_mut() {
             w.journal.set_durable(durable);
         }

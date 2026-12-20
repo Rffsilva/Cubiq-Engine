@@ -95,8 +95,12 @@ pub struct ClientCore {
     pub hud: Option<String>,
     /// The time of day and lighting a script set (none: the world's own).
     pub light: Option<crate::proto::LightCue>,
+    /// Labels, rising text, beams and rings scripts show (`game.label`...).
+    pub marks: Vec<crate::marks::Mark>,
     /// May this player dig and build with their clicks?
     pub digging: bool,
+    /// The arm, held thing and block outline scripts gave this player.
+    pub first_person: crate::proto::FirstPerson,
     /// The cutscene the server has this player watching.
     pub cutscene: Option<crate::proto::CutsceneCue>,
     /// The game screen this player is shown, with its values.
@@ -113,6 +117,8 @@ pub struct ClientCore {
     pub effects: Vec<crate::proto::EffectCue>,
     /// (from, text), newest last.
     pub messages: Vec<(String, String)>,
+    /// How many messages ever came (old ones leave `messages`).
+    pub messages_got: usize,
     pub stats: ClientStats,
     out: Vec<ClientMsg>,
     look: (f64, f64),
@@ -141,6 +147,7 @@ impl ClientCore {
         let mut session = Session::new(SessionConfig {
             projects_root: dir.parent().map(Path::to_path_buf),
         });
+        session.set_durable(false);
         let (tx, events) = crossbeam_channel::unbounded();
         session.subscribe(tx);
         Self {
@@ -173,13 +180,16 @@ impl ClientCore {
             effects: Vec::new(),
             hud: None,
             light: None,
+            marks: Vec::new(),
             digging: true,
+            first_person: Default::default(),
             cutscene: None,
             ui: Default::default(),
             dialogue: None,
             items: Default::default(),
             quests: Vec::new(),
             messages: Vec::new(),
+            messages_got: 0,
             stats: ClientStats::default(),
             out: Vec::new(),
             look: (0.0, 0.0),
@@ -234,9 +244,13 @@ impl ClientCore {
         crate::quests::inventory_values(&self.items, &self.quests, &self.ui.values)
     }
 
-    /// Click a button of the game screen.
-    pub fn ui_click(&mut self, element: &str) {
-        self.out.push(ClientMsg::UiClick { element: element.into() });
+    /// Click a button or slot of the game screen.
+    pub fn ui_click(&mut self, element: &str, right: bool, shift: bool) {
+        self.out.push(ClientMsg::UiClick {
+            element: element.into(),
+            right,
+            shift,
+        });
     }
 
     /// Pick an answer (counted from 0) in the conversation being shown.
@@ -302,6 +316,7 @@ impl ClientCore {
             ServerMsg::State(s) => self.on_state(s, now),
             ServerMsg::Message { text, from } => {
                 self.messages.push((from, text));
+                self.messages_got += 1;
                 if self.messages.len() > 100 {
                     self.messages.drain(..20);
                 }
@@ -365,11 +380,17 @@ impl ClientCore {
         all.sort_by_key(|e| e.id);
         s.entities = all;
         self.hud = s.hud.clone();
+        if let Some(m) = &s.marks {
+            self.marks = m.clone();
+        }
         if let Some(l) = &s.light {
             self.light = Some(l.clone());
         }
         if let Some(d) = s.digging {
             self.digging = d;
+        }
+        if let Some(f) = &s.first_person {
+            self.first_person = f.clone();
         }
         if let Some(p) = &s.params {
             self.params = p.clone();

@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use glam::DVec3;
 use mlua::{Function, Lua, Table, Value};
 use voxel_net::core::CoreAccess;
+use voxel_net::proto::{BlockCursor, Hand};
 use voxel_sim::projectile::{MAX_EXPLODE, MAX_LIFE, MAX_PROJECTILES, MAX_SPEED, Shot};
 use voxel_sim::{ActionKind, EntityId, VoxelWorld};
 
@@ -356,6 +357,166 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         "set_digging",
         scope.create_function(move |_, on: bool| {
             *ac.borrow_mut().digging = on;
+            Ok(())
+        })?,
+    )?;
+    set(
+        "set_keys",
+        scope.create_function(move |_, (settings, player): (Option<Table>, Option<u32>)| {
+            let mut keys = voxel_net::keys::Keys::default();
+            if let Some(t) = settings {
+                for pair in t.pairs::<String, Value>() {
+                    let (control, v) = pair?;
+                    if control == "own_menu" {
+                        keys.own_menu = matches!(v, Value::Boolean(true));
+                        continue;
+                    }
+                    let list: Vec<String> = match v {
+                        Value::String(s) => vec![s.to_str()?.to_string()],
+                        Value::Boolean(false) | Value::Nil => Vec::new(),
+                        Value::Table(l) => l.sequence_values::<String>().collect::<mlua::Result<_>>()?,
+                        _ => {
+                            return Err(rt_err(format!(
+                                "game.set_keys: '{control}' takes a key name, a list of them or false"
+                            )));
+                        }
+                    };
+                    keys.set(&control, &list).map_err(|e| rt_err(format!("game.set_keys: {e}")))?;
+                }
+            }
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.keys = keys.clone());
+            Ok(())
+        })?,
+    )?;
+    set(
+        "keys",
+        scope.create_function(move |lua, player: Option<u32>| {
+            let a = ac.borrow();
+            let keys = player
+                .and_then(|p| a.clients.values().find(|c| c.entity == EntityId(p)))
+                .map(|c| c.first_person.keys.clone())
+                .unwrap_or_default();
+            let t = lua.create_table()?;
+            for (control, k) in keys.all() {
+                t.set(control, lua.create_sequence_from(k)?)?;
+            }
+            t.set("own_menu", keys.own_menu)?;
+            Ok(t)
+        })?,
+    )?;
+    set(
+        "quit",
+        scope.create_function(move |_, player: Option<u32>| {
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.quits += 1);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "set_inventory",
+        scope.create_function(move |_, (player, on): (Option<u32>, bool)| {
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.own_inventory = !on);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "aim",
+        scope.create_function(move |lua, player: u32| {
+            let a = ac.borrow();
+            let id = EntityId(player);
+            let (Some(e), Some(i)) = (a.sim.entities.get(&id), a.sim.input_of(id)) else {
+                return Ok((Value::Nil, Value::Nil));
+            };
+            let (yaw, pitch) = ((i.yaw as f64 / 100.0).to_radians(), (i.pitch as f64 / 100.0).to_radians());
+            let dir = [yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos()];
+            let eye = e.pos() + DVec3::Y * a.sim.params.eye_height;
+            Ok((Value::Table(pos_table(lua, dir)?), Value::Table(pos_table(lua, eye.to_array())?)))
+        })?,
+    )?;
+    set(
+        "hold",
+        scope.create_function(
+            move |_, (player, model, arm, how): (Option<u32>, Option<String>, Option<String>, Option<Table>)| {
+                let mut a = ac.borrow_mut();
+                for m in [&model, &arm].into_iter().flatten().filter(|m| !m.is_empty()) {
+                    a.session
+                        .prefab_object(m)
+                        .map_err(|e| rt_err(format!("game.hold: {}", e.message)))?;
+                }
+                // How it is held: {scale = 1.5, offset = {x, y, z} (right, up,
+                // forward, metres), turn = {yaw, pitch, roll} (degrees)}.
+                let (mut scale, mut offset, mut turn) = (None, None, None);
+                if let Some(t) = how {
+                    for pair in t.pairs::<String, Value>() {
+                        let (k, v) = pair?;
+                        match k.as_str() {
+                            "scale" => {
+                                let s: f64 = match v {
+                                    Value::Integer(n) => n as f64,
+                                    Value::Number(n) => n,
+                                    _ => f64::NAN,
+                                };
+                                if !(0.05..=10.0).contains(&s) {
+                                    return Err(rt_err("game.hold: scale must be a number from 0.05 to 10"));
+                                }
+                                scale = Some(s);
+                            }
+                            "offset" => {
+                                let o = vec3(&v, "game.hold: offset")?;
+                                if o.abs().max_element() > 2.0 {
+                                    return Err(rt_err("game.hold: offset is at most 2 metres each way"));
+                                }
+                                offset = Some(o.to_array());
+                            }
+                            "turn" => turn = Some(vec3(&v, "game.hold: turn")?.to_array()),
+                            _ => {
+                                return Err(rt_err(format!("game.hold: unknown option '{k}' (options: scale, offset, turn)")));
+                            }
+                        }
+                    }
+                }
+                let hand = model.map(|m| Hand {
+                    model: (!m.is_empty()).then_some(m),
+                    arm: arm.filter(|a| !a.is_empty()),
+                    scale,
+                    offset,
+                    turn,
+                });
+                a.first_person(player.map(EntityId), |f| f.hand = hand.clone());
+                Ok(())
+            },
+        )?,
+    )?;
+    set(
+        "swing",
+        scope.create_function(move |_, player: Option<u32>| {
+            ac.borrow_mut()
+                .first_person(player.map(EntityId), |f| f.swings = f.swings.wrapping_add(1));
+            Ok(())
+        })?,
+    )?;
+    set(
+        "block_cursor",
+        scope.create_function(move |_, (player, size, reach): (Option<u32>, Option<f64>, Option<f64>)| {
+            let cursor = match size {
+                None => None,
+                Some(size) => {
+                    let reach = reach.unwrap_or(5.0);
+                    if !(0.0625..=16.0).contains(&size) || !(0.5..=100.0).contains(&reach) {
+                        return Err(rt_err("game.block_cursor: size 0.0625 to 16 m, reach 0.5 to 100 m"));
+                    }
+                    Some(BlockCursor { size, reach })
+                }
+            };
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.cursor = cursor);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "block_progress",
+        scope.create_function(move |_, (player, done): (Option<u32>, Option<f64>)| {
+            // Ten steps: what the cracks show, and no more messages than that.
+            let done = (done.unwrap_or(0.0).clamp(0.0, 1.0) * 10.0).round() as f32 / 10.0;
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.progress = done);
             Ok(())
         })?,
     )?;

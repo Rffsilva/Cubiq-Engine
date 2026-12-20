@@ -383,7 +383,7 @@ pub struct SimWorld {
 }
 
 /// Bricks kept as solid and liquid bits (140 bytes each); a power of two.
-const SOLID_CACHE: usize = 4096;
+const SOLID_CACHE: usize = 1 << 14;
 /// No brick has this coordinate.
 const NO_BRICK: IVec3 = IVec3::splat(i32::MIN);
 
@@ -424,9 +424,9 @@ impl SimWorld {
     /// Solid and liquid bits of brick `b`: word `z`, bit `x + 8 * y`.
     #[inline]
     fn bits(&mut self, b: IVec3) -> &(IVec3, [u64; 8], [u64; 8]) {
-        // Neighbouring bricks land in different places: 4 bits of each
-        // coordinate.
-        let h = ((b.x & 15) | (b.y & 15) << 4 | (b.z & 15) << 8) as usize;
+        // Neighbouring bricks land in different places: 5 bits of x and z
+        // (path searches spread out sideways), 4 of y.
+        let h = ((b.x & 31) | (b.y & 15) << 5 | (b.z & 31) << 9) as usize;
         if self.cache[h].0 != b {
             let brick = self.sampler.brick(b);
             let (mut solid, mut liquid) = ([0u64; 8], [0u64; 8]);

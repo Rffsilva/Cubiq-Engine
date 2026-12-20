@@ -65,6 +65,8 @@ struct Job {
     score: f32,
     /// Regeneration after an edit: jumps the queue.
     edit: bool,
+    /// Not shown: the source only gets ready for edits here (stamp 0).
+    warm: bool,
     /// Streamer frame of the last scoring.
     scored: u64,
 }
@@ -181,6 +183,10 @@ pub struct Streamer {
     gen_ms_sum: f64,
     shrink_calm_s: f64,
     last_cam: Option<WorldPos>,
+    /// Chunks the source was asked to get ready for edits, and how many
+    /// frames ago the set was last looked at.
+    warmed: Vec<(usize, IVec3)>,
+    warm_age: u32,
     /// (level, chunk) of every change the GPU may see since `take_changed`.
     log: ChangeLog,
 }
@@ -297,6 +303,8 @@ impl Streamer {
             gen_ms_sum: 0.0,
             shrink_calm_s: 0.0,
             last_cam: None,
+            warmed: Vec::new(),
+            warm_age: 0,
             log: ChangeLog {
                 list: Vec::new(),
                 all: true,
@@ -394,6 +402,7 @@ impl Streamer {
             stamp,
             score: 0.0,
             edit: false,
+            warm: false,
             scored: 0,
         });
         hist_add(&mut self.tops[level], e.top);
@@ -468,6 +477,7 @@ impl Streamer {
             }
         }
         self.retry_starved(&mut jobs);
+        self.warm_near(cam);
         let t1 = Instant::now();
         self.frame += 1;
         self.schedule(cam, velocity, forward, jobs, jumped);
@@ -485,6 +495,44 @@ impl Streamer {
         s.ms_schedule = (t2 - t1).as_secs_f32() * 1e3;
         s.ms_upload = (t3 - t2).as_secs_f32() * 1e3;
         s.ms_stats = (t4 - t3).as_secs_f32() * 1e3;
+    }
+
+    /// Have the source keep the chunks within reach of the player, so the
+    /// first edit there is as quick as the next ones.
+    fn warm_near(&mut self, cam: WorldPos) {
+        self.warm_age += 1;
+        if self.cfg.workers == 0 || self.warm_age < WARM_EVERY {
+            return;
+        }
+        self.warm_age = 0;
+        let p = cam.to_metres();
+        let mut near = Vec::new();
+        for level in 0..self.entries.len() {
+            let size = chunk_size(level as LevelIndex);
+            let c0 = ((p - DVec3::splat(WARM_M)) / size).floor().as_ivec3();
+            let c1 = ((p + DVec3::splat(WARM_M)) / size).floor().as_ivec3();
+            for z in c0.z..=c1.z {
+                for y in c0.y..=c1.y {
+                    for x in c0.x..=c1.x {
+                        near.push((level, IVec3::new(x, y, z)));
+                    }
+                }
+            }
+        }
+        if near == self.warmed {
+            return;
+        }
+        let frame = self.frame;
+        self.pending.extend(near.iter().map(|&(level, chunk)| Job {
+            level: level as LevelIndex,
+            chunk,
+            stamp: 0,
+            score: WARM_SCORE + level as f32,
+            edit: false,
+            warm: true,
+            scored: frame,
+        }));
+        self.warmed = near;
     }
 
     fn adjust_shrink(&mut self, dt: f64) {
@@ -525,6 +573,7 @@ impl Streamer {
                 stamp,
                 score: 0.0,
                 edit: false,
+                warm: false,
                 scored: 0,
             });
             n += 1;
@@ -597,6 +646,9 @@ impl Streamer {
                     return true;
                 }
                 n += 1;
+                if j.warm {
+                    return self.warmed.contains(&(j.level as usize, j.chunk));
+                }
                 if !self.entries[j.level as usize].get(&j.chunk).is_some_and(|e| e.stamp == j.stamp) {
                     return false;
                 }
@@ -626,7 +678,7 @@ impl Streamer {
             };
             let Some(job) = job else { break };
             let t = Instant::now();
-            let data = self.source.generate(job.level, ChunkCoord(job.chunk.to_array()));
+            let data = make(&*self.source, &job);
             let bytes = payload_bytes(&data);
             self.shared.backlog.fetch_add(bytes, Ordering::AcqRel);
             let _ = self.tx.send(Done {
@@ -699,7 +751,22 @@ impl Streamer {
                         p.block_count(MatKind::Bits4),
                         p.block_count(MatKind::Raw16),
                     ];
-                    match self.pools.alloc(1, p.sector_count(), p.brick_count(), blocks) {
+                    let mut got = self.pools.alloc(1, p.sector_count(), p.brick_count(), blocks);
+                    // No room beside the old version of an edited chunk: give
+                    // its room up first. All of it lands in one frame, so the
+                    // old picture is replaced, never torn.
+                    if got.is_none()
+                        && let Some(old) = self.entries[level].get_mut(&d.chunk).and_then(|e| e.alloc.take())
+                    {
+                        self.pools.free(&old);
+                        got = self.pools.alloc(1, p.sector_count(), p.brick_count(), blocks);
+                        if got.is_none() {
+                            sink.write_clip(level as u32, slot, CLIP_NOT_LOADED);
+                            self.log.note(level, d.chunk);
+                            self.entries[level].get_mut(&d.chunk).unwrap().shown = 0;
+                        }
+                    }
+                    match got {
                         Some(a) => {
                             bytes += write_payload(&self.pools, &a, &p, &mut self.scratch, sink);
                             Some((a.chunk[0] + 2, Some(a), d.chunk.y * CHUNK_VOXELS + p.top_voxel()))
@@ -845,6 +912,7 @@ impl Streamer {
                             stamp,
                             score: 0.0,
                             edit: true,
+                            warm: false,
                             scored: 0,
                         });
                     }
@@ -884,6 +952,23 @@ impl Streamer {
             && self.ready.is_empty()
             && self.ready_urgent.is_empty()
             && self.entries.iter().all(|m| m.values().all(|e| e.state != State::Queued))
+    }
+
+    /// Is everything a level shows of a box (world metres) up to date: no
+    /// edit in it still waiting to be rebuilt? Chunks that are not wanted
+    /// do not count.
+    pub fn box_current(&self, level: LevelIndex, lo: DVec3, hi: DVec3) -> bool {
+        let size = chunk_size(level);
+        let (c0, c1) = ((lo / size).floor().as_ivec3(), (hi / size).floor().as_ivec3());
+        (c0.z..=c1.z).all(|z| {
+            (c0.y..=c1.y).all(|y| {
+                (c0.x..=c1.x).all(|x| {
+                    self.entries[level as usize]
+                        .get(&IVec3::new(x, y, z))
+                        .is_none_or(|e| e.state == State::Visible)
+                })
+            })
+        })
     }
 
     /// Per level: one past the highest level-voxel row (absolute) that may
@@ -926,6 +1011,13 @@ fn entering(old: Option<LevelBox>, b: LevelBox) -> i64 {
     }
 }
 
+/// Chunks within this distance of the camera are kept ready for edits, metres.
+const WARM_M: f64 = 6.0;
+/// Frames between looks at which chunks those are.
+const WARM_EVERY: u32 = 10;
+/// Score of getting ready: after the detail next to the camera, before the rest.
+const WARM_SCORE: f32 = -20.0;
+
 /// Frames between rescores of a queued job (a box jump rescores all at once).
 const RESCORE_EVERY: u64 = 6;
 /// Frames between full recounts of the per-chunk statistics.
@@ -947,6 +1039,16 @@ fn payload_bytes(d: &ChunkData) -> u64 {
     }
 }
 
+/// Do a job: edited chunks and those near the player are kept by the source.
+fn make(source: &dyn ChunkSource, job: &Job) -> ChunkData {
+    let c = ChunkCoord(job.chunk.to_array());
+    if job.edit || job.warm {
+        source.regenerate(job.level, c)
+    } else {
+        source.generate(job.level, c)
+    }
+}
+
 fn worker(shared: Arc<Shared>, source: Arc<dyn ChunkSource>, tx: Sender<Done>) {
     loop {
         let job = {
@@ -964,7 +1066,10 @@ fn worker(shared: Arc<Shared>, source: Arc<dyn ChunkSource>, tx: Sender<Done>) {
             }
         };
         let t = Instant::now();
-        let data = source.generate(job.level, ChunkCoord(job.chunk.to_array()));
+        let data = make(&*source, &job);
+        if job.warm {
+            continue;
+        }
         let bytes = payload_bytes(&data);
         shared.backlog.fetch_add(bytes, Ordering::AcqRel);
         if tx

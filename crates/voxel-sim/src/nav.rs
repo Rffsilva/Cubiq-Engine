@@ -191,6 +191,11 @@ fn floors(w: &mut dyn VoxelWorld, x: f64, z: f64, hw: f64, lo: i32, hi: i32, nea
     ] {
         let vx = ((x + ox) / vs).floor() as i32;
         let vz = ((z + oz) / vs).floor() as i32;
+        // Rows with nothing in them, eight at a time.
+        let mut hi = hi;
+        while hi - 8 > lo && !w.any_solid(IVec3::new(vx, hi - 8, vz), IVec3::new(vx + 1, hi + 1, vz + 1)) {
+            hi -= 8;
+        }
         let mut above = w.solid(IVec3::new(vx, hi, vz));
         let mut y = hi;
         while y > lo {
@@ -300,6 +305,27 @@ pub const HEURISTIC_WEIGHT: f64 = 1.3;
 /// A square of the grid at a floor row.
 type Key = (i32, i32, i32);
 
+/// A quick hash for grid squares: a search asks its maps dozens of times
+/// per square, and nobody outside picks the keys.
+#[derive(Clone, Copy, Default)]
+struct SquareHasher(u64);
+
+impl std::hash::Hasher for SquareHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_i32(*b as i32);
+        }
+    }
+    fn write_i32(&mut self, v: i32) {
+        self.0 = (self.0.rotate_left(5) ^ v as u32 as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type SquareMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<SquareHasher>>;
+
 #[derive(Clone, Copy)]
 struct Open {
     f: f64,
@@ -331,12 +357,12 @@ struct Grid<'w> {
     p: NavParams,
     vs: f64,
     /// Floor reached in a square coming from a floor row: (ix, iz, from).
-    reach: HashMap<Key, Option<i32>>,
+    reach: SquareMap<Key, Option<i32>>,
     /// Floors found in a square's columns: rows looked at (lo, hi) and
     /// the floors among them.
-    cols: HashMap<(i32, i32), (i32, i32, Vec<i32>)>,
+    cols: SquareMap<(i32, i32), (i32, i32, Vec<i32>)>,
     /// Whether a character fits on a square at a floor row.
-    fit: HashMap<Key, bool>,
+    fit: SquareMap<Key, bool>,
 }
 
 impl Grid<'_> {
@@ -519,9 +545,9 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
         w,
         p: *p,
         vs,
-        reach: HashMap::new(),
-        cols: HashMap::new(),
-        fit: HashMap::new(),
+        reach: SquareMap::default(),
+        cols: SquareMap::default(),
+        fit: SquareMap::default(),
     };
     let cell = |x: f64| (x / p.cell).floor() as i32;
     let sk: Key = (cell(start.x), cell(start.z), (start.y / vs).round() as i32);
@@ -542,7 +568,7 @@ pub fn find_path(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) 
     let mut closed: Vec<bool> = vec![false];
     // The way into each node was a jump across a gap.
     let mut leapt: Vec<bool> = vec![false];
-    let mut index: HashMap<Key, usize> = HashMap::from([(sk, 0)]);
+    let mut index: SquareMap<Key, usize> = SquareMap::from_iter([(sk, 0)]);
     let mut open = BinaryHeap::from([Open {
         f: h(sk, &g),
         g: 0.0,
@@ -728,6 +754,10 @@ pub struct Walk {
     check_pos: DVec3,
     check_tick: u64,
     stuck: u32,
+    /// Followers: no new path search before this tick, and whether the
+    /// last one found no way (see [`RETRY_NODES`]).
+    pub search_after: u64,
+    pub no_way: bool,
 }
 
 /// How a walk ended, or changed, during a tick.
@@ -741,11 +771,18 @@ pub enum WalkNews {
 pub const CHECK_TICKS: u64 = 15;
 /// Progress checks without moving before a walk gives up.
 pub const GIVE_UP_CHECKS: u32 = 6;
+/// Squares a follower's search may look at while there is no way to its
+/// target (the first search looks further). One that cannot get there asks
+/// again and again: this and the wait after a search (a tick for every 50
+/// squares) keep a crowd of them from slowing the game down.
+pub const RETRY_NODES: usize = 1000;
 
 impl Walk {
     pub fn new(path: NavPath, goal: DVec3, run: bool, now: u64, pos: DVec3) -> Self {
         Self {
             next: 1.min(path.points.len().saturating_sub(1)),
+            search_after: now + path.explored as u64 / 50,
+            no_way: !path.complete,
             arrived: path.points.len() <= 1,
             path: path.points,
             run,

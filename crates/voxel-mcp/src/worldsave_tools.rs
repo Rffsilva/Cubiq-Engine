@@ -33,6 +33,22 @@ pub struct WorldSettingsResult {
     pub cleared: Vec<String>,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct PlayProfileArgs {
+    /// Start counting again after this report (to measure one part of a
+    /// test).
+    #[serde(default)]
+    pub reset: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlayProfile {
+    /// In words: how much of each tick scripts take, and the slowest.
+    pub summary: String,
+    #[serde(flatten)]
+    pub profile: voxel_net::core::Profile,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PlayReopened {
     pub world: String,
@@ -77,6 +93,44 @@ impl VoxelServer {
             Ok(WorldSettingsResult { world, cleared })
         })
         .await
+    }
+
+    #[tool(
+        description = "Script profiler for the running test game (play_start): where script time went since the game started (or the last reset), per script and per kind of call ('tick', tick() of a behaviour, 'join', timers...): calls, total, average and slowest call in ms and share of all script time, plus ticks run, script time per tick against the 50 ms budget and the slowest tick. Use it when a game runs slowly or a script overran. Example: {} or {\"reset\": true}."
+    )]
+    async fn play_profile(&self, Parameters(a): Parameters<PlayProfileArgs>) -> Result<Json<PlayProfile>, ToolError> {
+        let slot = self.play_slot().clone();
+        let r: ApiResult<PlayProfile> = tokio::task::spawn_blocking(move || {
+            let mut g = slot.lock().unwrap();
+            let p = g
+                .as_mut()
+                .ok_or_else(|| ApiError::precondition("no game is running").with_hint("call play_start, then play_step"))?;
+            let profile = p.profile(a.reset);
+            let per_tick = profile.total_ms / profile.ticks.max(1) as f64;
+            let budget = voxel_script::TICK_BUDGET_MS as f64;
+            let mut summary = format!(
+                "{} ticks: scripts took {:.2} ms a tick on average ({:.0}% of the {budget} ms budget), the slowest tick {:.1} ms",
+                profile.ticks,
+                per_tick,
+                per_tick / budget * 100.0,
+                profile.worst_tick_ms
+            );
+            if let Some(l) = profile.lines.first() {
+                summary += &format!(
+                    "; most time: {} in {} ({:.0}%, {} calls, slowest {:.2} ms)",
+                    l.what,
+                    l.script,
+                    l.share * 100.0,
+                    l.calls,
+                    l.max_ms
+                );
+            }
+            Ok(PlayProfile { summary, profile })
+        })
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))
+        .and_then(|r| r);
+        r.map(Json).map_err(ToolError)
     }
 
     #[tool(

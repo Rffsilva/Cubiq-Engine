@@ -527,6 +527,186 @@ game.on("action", function(p, which) game.log("pressed " .. which) end)
     assert_eq!(digging, [false]);
 }
 
+/// Block games: the arm, held buttons, where a player aims, the block
+/// cursor, movement, their own inventory key, and blocks that stay up.
+#[test]
+fn first_person_calls_reach_the_player() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.set_digging(false)
+game.set_fall_limit(0)
+game.set_movement{jump = 1.28}
+game.on("join", function(p)
+    game.set_inventory(p, false)
+    game.hold(p, "")
+    game.block_cursor(p, 1, 5)
+end)
+game.on("action", function(p, which)
+    game.log(which, pcall(game.hold, p, "nothing like it"))
+    game.swing(p)
+    game.block_progress(p, 0.52)
+end)
+game.after(0.3, function()
+    local p = game.players()[1]
+    local dir, eye = game.aim(p)
+    game.log(string.format("%.1f %.1f %.1f", dir.x, dir.y, dir.z), eye.y > 1, game.held(p, "primary"), game.held(p, "jump"))
+    game.box({x = 4, y = 3, z = 4}, {x = 5, y = 4, z = 5}, "rock")
+    game.spawn{kind = "drop", pos = {x = 2, y = 0, z = 2}, scale = 0.25, hover = true}
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    run(&mut core, 2);
+    let i = voxel_sim::Input::new(1, [0.0, 0.0], 90.0, 0.0, false, false).holding(true, false);
+    core.handle(1, ClientMsg::Input(i));
+    press(&mut core, ActionKind::Drop, [1.0, 0.0, 0.0]);
+    let info = run(&mut core, 40);
+    assert!(info[0].starts_with("drop false"), "{info:?}");
+    assert_eq!(info[1], "0.0 0.0 1.0 true true false");
+    assert!(solid(&core, [4.5, 3.5, 4.5]), "a floating block stays");
+    assert!(!core.sim.entities.values().any(|e| e.kind == "debris"));
+    let drop = core.sim.entities.values().find(|e| e.kind == "drop").unwrap();
+    assert_eq!((drop.scale, drop.hover), (Some(0.25), true));
+    assert!((core.sim.params.jump_speed - 7.5).abs() < 0.01);
+    let seen = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.first_person,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert!(seen.own_inventory && seen.hand.is_some_and(|h| h.model.is_none()));
+    assert_eq!((seen.swings, seen.progress), (1, 0.5));
+    assert_eq!(seen.cursor.unwrap().size, 1.0);
+}
+
+/// Nothing is reserved: scripts change any control's keys, take the menu
+/// key for their own menu, and close the game.
+#[test]
+fn scripts_change_keys_and_take_the_menu_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_keys({jump = {"Space", "w"}, forward = "Up", drop = false, own_menu = true}, p)
+    local k = game.keys(p)
+    game.log(k.jump[2], k.forward[1], #k.drop, k.interact[1], tostring(k.own_menu))
+    game.log(pcall(game.set_keys, {fly = "F"}, p))
+    game.log(pcall(game.set_keys, {jump = "Hyper"}, p))
+end)
+game.on("action", function(p, which)
+    game.log("action " .. which)
+    game.quit(p)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 2);
+    assert_eq!(info[0], "W Up 0 E true", "{info:?}");
+    assert!(info[1].starts_with("false") && info[1].contains("no control 'fly'"), "{info:?}");
+    assert!(info[2].starts_with("false") && info[2].contains("'Hyper'"), "{info:?}");
+    press(&mut core, ActionKind::Menu, [1.0, 0.0, 0.0]);
+    let info = run(&mut core, 2);
+    assert_eq!(info, ["action menu"]);
+    let seen = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.first_person,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(seen.keys.keys("jump"), ["Space", "W"]);
+    assert!(seen.keys.own_menu);
+    assert_eq!(seen.quits, 1);
+}
+
+/// Labels, rising numbers, beams, rings and following effects reach the
+/// players, end by themselves and go with their entity.
+#[test]
+fn marks_over_the_world_reach_players() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r##"
+local box = game.spawn{kind = "crate", pos = {x = 3, y = 0, z = 0}, size = {x = 1, y = 1, z = 1}}
+game.on("join", function(p)
+    game.label(p, "Ana", {color = "#80ff80"})
+    game.float_text(box, "-12", {color = "#ff4040"})
+    game.beam(p, box)
+    local r = game.ring({x = 0, y = 0, z = 0}, 3, {to_radius = 6, seconds = 0})
+    game.follow_effect("sparks", box, {seconds = 1})
+    game.log(#game.marks(), pcall(game.label, p, "x", {colour = "blue"}))
+    game.log(pcall(game.ring, {x = 0, y = 0, z = 0}, 3, {shape = "square"}))
+    game.log(tostring(game.unmark(r)), tostring(game.unmark(r)))
+    game.hold(p, "", nil, {scale = 1.5, offset = {x = 0, y = 0.1, z = 0}, turn = {x = 0, y = 20, z = 0}})
+    game.log(pcall(game.hold, p, "", nil, {scale = 99}))
+    game.after(0.5, function() game.remove(box) end)
+end)
+"##;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 3);
+    assert!(info[0].starts_with("4 false") && info[0].contains("#rrggbb"), "{info:?}");
+    assert!(
+        info[1].starts_with("false") && info[1].contains("unknown option 'shape'"),
+        "{info:?}"
+    );
+    assert_eq!(info[2], "true false");
+    assert!(info[3].starts_with("false") && info[3].contains("0.05 to 10"), "{info:?}");
+    let states: Vec<_> = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let marks = states.iter().filter_map(|s| s.marks.clone()).next_back().unwrap();
+    let text: Vec<String> = marks.iter().map(|m| m.describe()).collect();
+    assert_eq!(marks.len(), 3, "{text:?}");
+    assert!(text.iter().any(|t| t.starts_with("label \"Ana\" on")), "{text:?}");
+    assert!(text.iter().any(|t| t.starts_with("text \"-12\" on")), "{text:?}");
+    assert!(text.iter().any(|t| t.starts_with("beam on")), "{text:?}");
+    let effects: usize = states.iter().map(|s| s.effects.iter().filter(|e| e.name == "sparks").count()).sum();
+    assert!(effects >= 1, "the following effect showed");
+    let hand = states
+        .iter()
+        .filter_map(|s| s.first_person.clone())
+        .next_back()
+        .unwrap()
+        .hand
+        .unwrap();
+    assert_eq!((hand.scale, hand.offset), (Some(1.5), Some([0.0, 0.1, 0.0])));
+    // The beam and the number end when the box is gone; the label stays.
+    run(&mut core, 30);
+    let last = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.marks,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].text, "Ana");
+}
+
+/// kit/enemy with targets = "pet" goes after pets, not players.
+#[test]
+fn kit_enemies_hunt_pets() {
+    let dir = tempfile::tempdir().unwrap();
+    let enemy = json!({"kind": "wolf", "pos": [6.0, 0.0, 0.0], "rig": "player", "script": "kit/enemy",
+        "props": {"targets": "pet", "needs_sight": false, "damage": 5, "hit_every": 0.2}});
+    let pet = json!({"kind": "pet", "name": "rex", "pos": [2.0, 0.0, 0.0], "rig": "player", "props": {"hp": 50, "max_hp": 50}});
+    let main = r#"
+local kit = require("kit/core")
+kit.on("enemy_hit", function(e, target, dmg) game.log("hit " .. game.entity(target).kind) end)
+"#;
+    let mut core = server(dir.path(), &[], &[enemy, pet], &[("main", main)]);
+    let info = run(&mut core, 300);
+    assert!(info.iter().any(|l| l == "hit pet"), "{info:?}");
+    assert!(!info.iter().any(|l| l == "hit player"), "{info:?}");
+}
+
 /// Scripts set the time of day (with a day-night cycle) and lighting;
 /// clients get the change once and move the clock on themselves.
 #[test]
@@ -576,4 +756,44 @@ end)
     let h1 = cues[1].hour_at(t).unwrap();
     assert!((h0 - h1).abs() < 0.01, "the same clock: {h0} {h1}");
     assert!((h0 - 8.0).abs() < 0.05, "6 o'clock plus 5 s of a 60 s day: {h0}");
+}
+
+/// Class games: one character's own speed and gravity, leaps, stunned
+/// enemies, hidden players, and shields that take the damage.
+#[test]
+fn one_character_can_be_slowed_launched_stunned_and_shielded() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+local health = require("kit/health")
+health.filter(function(id, amount) return if id == game.players()[1] then amount - 6 else nil end)
+game.after(0.2, function()
+    local p = game.players()[1]
+    game.set_movement({walk = 0, run = 0, jump = 0}, p)
+    game.log(game.movement(p).walk, game.movement().walk > 0)
+    game.set_movement(nil, p)
+    game.log(game.movement(p).walk == game.movement().walk)
+    game.damage(p, 5)
+    game.log(health.get(p))
+    game.damage(p, 10)
+    game.log(health.get(p))
+    game.log(game.launch(p, {x = 0, y = 6, z = 9}))
+    local foe = game.spawn{kind = "foe", pos = {x = 6, y = 0, z = 0}, rig = "player", script = "kit/enemy"}
+    game.set_prop(foe, "busy_until", game.time() + 2)
+    local post = game.spawn{kind = "post", pos = {x = -6, y = 0, z = 0}, size = {x = 1, y = 1, z = 1}}
+    game.launch(post, {x = -8, y = 6, z = 0})
+    game.after(1.5, function() game.log("thrown", game.entity(post).pos.x < -7) end)
+    game.after(1.5, function() game.log("stunned", game.walking(foe)) end)
+    game.after(4, function() game.log("awake", game.entity(foe).pos.x < 5.5) end)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let before = run(&mut core, 2);
+    assert!(before.is_empty(), "{before:?}");
+    let z0 = core.sim.entities.values().find(|e| e.player.is_some()).unwrap().pos[2];
+    let info = run(&mut core, 30);
+    assert_eq!(info, ["0 true", "true", "100", "96", "true"]);
+    let z1 = core.sim.entities.values().find(|e| e.player.is_some()).unwrap().pos[2];
+    assert!(z1 - z0 > 2.0, "leapt {} m", z1 - z0);
+    let info = run(&mut core, 120);
+    assert_eq!(info, ["thrown true", "stunned false", "awake true"]);
 }

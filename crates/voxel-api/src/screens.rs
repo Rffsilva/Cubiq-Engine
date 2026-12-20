@@ -28,12 +28,7 @@ impl ScreenInfo {
             name: name.into(),
             description: c.description.clone(),
             elements: c.elements.len(),
-            buttons: c
-                .elements
-                .iter()
-                .filter(|e| e.kind == voxel_ui::Kind::Button)
-                .map(|e| e.id.clone())
-                .collect(),
+            buttons: c.elements.iter().filter(|e| e.clickable()).map(|e| e.id.clone()).collect(),
             values: c.value_names(),
         }
     }

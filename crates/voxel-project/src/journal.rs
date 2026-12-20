@@ -111,20 +111,20 @@ impl<T: Serialize + DeserializeOwned> Journal<T> {
         self.last_seq
     }
 
+    /// With `false`, entries are written but not forced to the disk: an
+    /// entry costs microseconds instead of milliseconds, and a power cut
+    /// may lose the last ones. For throwaway copies (a running game's
+    /// world); on by default.
+    pub fn set_durable(&mut self, durable: bool) {
+        self.durable = durable;
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
 
     pub fn is_writable(&self) -> bool {
         self.file.is_some()
-    }
-
-    /// Whether each entry is synced to disk before `append` returns. A
-    /// game's throwaway copy of a world turns this off: a sync takes
-    /// milliseconds, and a game that changes the world many times a
-    /// second keeps what must last in its save files instead.
-    pub fn set_durable(&mut self, durable: bool) {
-        self.durable = durable;
     }
 
     /// Append one entry and make it durable. Returns it as written.

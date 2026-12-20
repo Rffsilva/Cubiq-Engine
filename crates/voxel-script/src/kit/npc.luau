@@ -43,7 +43,15 @@
 --   run (true/false, default true): it runs when chasing and fleeing.
 --   max_hp (number, default 50): its health.
 --   points (number, default 2): score for the player who beats it (kit/score).
+--   targets (text, default "player"): what it goes after, a list of
+--     entity kinds: "player,pet" also hunts pets, "pet" only pets.
 --   home (position, default where it was placed): where it returns to.
+--
+-- Any script can take an npc over for a while (stunned, frozen, scared,
+-- in a cutscene): game.set_prop(id, "busy_until", game.time() + 3) and it
+-- neither looks, walks nor hits by itself until then (game.stop(id) first,
+-- or send it somewhere with game.walk_to). A player whose `hidden` prop is
+-- true is not noticed or chased.
 --
 -- Functions:
 --   npc.state(name_or_id): its state, or nil if there is no such npc.
@@ -111,8 +119,8 @@ local function set_state(self, state)
 end
 
 -- Start walking to a position. False when there is no way at all.
-local function go(self, pos, run)
-    local ok, found = pcall(game.walk_to, self.id, pos, { run = run })
+local function go(self, pos, run, max_nodes)
+    local ok, found = pcall(game.walk_to, self.id, pos, { run = run, max_nodes = max_nodes })
     return ok and found ~= nil
 end
 
@@ -140,9 +148,23 @@ end
 -- The nearest living player it notices from where it stands.
 local function look(self, e)
     local best, best_d = nil, self.sight
-    for _, p in kit.players() do
+    local seen = if self.kinds.player then kit.players() else {}
+    if self.others then
+        seen = table.clone(seen)
+        for kind in self.kinds do
+            if kind ~= "player" then
+                for _, id in game.entities(kind) do
+                    local o = game.entity(id)
+                    if o and id ~= self.id then
+                        table.insert(seen, { id = id, pos = o.pos })
+                    end
+                end
+            end
+        end
+    end
+    for _, p in seen do
         local d = kit.dist(p.pos, e.pos)
-        if d <= best_d and not game.prop(p.id, "dead") and (not self.needs_sight or game.can_see(self.id, p.id)) then
+        if d <= best_d and not game.prop(p.id, "dead") and not game.prop(p.id, "hidden") and (not self.needs_sight or game.can_see(self.id, p.id)) then
             best, best_d = p.id, d
         end
     end
@@ -207,7 +229,7 @@ end
 
 local function think(self)
     local e = game.entity(self.id)
-    if e == nil then
+    if e == nil or (e.props.busy_until or 0) > game.time() then
         return
     end
     local now = game.time()
@@ -244,7 +266,7 @@ local function think(self)
                 self.rest_until = now + self.wait
             elseif now >= self.rest_until then
                 self.at = self.at % #self.patrol + 1
-                if go(self, self.patrol[self.at], false) then
+                if go(self, self.patrol[self.at], false, 2500) then
                     self.rest_until = nil
                 else
                     self.rest_until = now + 1
@@ -270,7 +292,7 @@ local function think(self)
     elseif state == "chase" or state == "attack" then
         local t = self.prey
         local te = t and game.entity(t)
-        if te == nil or te.props.dead then
+        if te == nil or te.props.dead or te.props.hidden then
             go_home(self)
             return
         end
@@ -304,10 +326,14 @@ end
 -- Hit by a player: go after them, seen or not.
 kit.on("damage", function(id, _, by, left)
     local self = all[id]
-    if not self or left <= 0 or not by or not kit.is_player(by) then
+    local by_e = by and game.entity(by)
+    if not self or left <= 0 or not by_e or not (if kit.is_player(by) then self.kinds.player else self.kinds[by_e.kind]) then
         return
     end
     local state = self.st
+    if (game.prop(id, "busy_until") or 0) > game.time() then
+        return
+    end
     if self.hostile and (state == "idle" or state == "patrol" or state == "return") then
         chase(self, by)
     elseif not self.hostile and state ~= "flee" then
@@ -351,6 +377,14 @@ function npc.init(self)
     self.wait = kit.prop(id, "wait", 1.5)
     self.hostile = kit.prop(id, "hostile", true)
     self.sight = kit.prop(id, "sight", 14)
+    self.kinds = {}
+    self.others = false
+    for kind in string.gmatch(tostring(kit.prop(id, "targets", "player")), "[^,%s]+") do
+        self.kinds[kind] = true
+        if kind ~= "player" then
+            self.others = true
+        end
+    end
     self.needs_sight = kit.prop(id, "needs_sight", true)
     self.leash = kit.prop(id, "leash", 30)
     self.forget = kit.prop(id, "forget", 3)

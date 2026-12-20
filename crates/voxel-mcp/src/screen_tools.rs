@@ -142,7 +142,7 @@ pub fn warnings(layout: &Layout, placed: &[Placed], w: f64, h: f64, values: &BTr
             }
         }
     }
-    let buttons: Vec<&Placed> = placed.iter().filter(|p| p.kind == Kind::Button).collect();
+    let buttons: Vec<&Placed> = placed.iter().filter(|p| p.click && !p.follow).collect();
     for (i, a) in buttons.iter().enumerate() {
         for b in &buttons[i + 1..] {
             let (ra, rb) = (a.rect, b.rect);
@@ -168,24 +168,10 @@ fn rgb(c: [u8; 4]) -> ([u8; 3], f32) {
     ([c[0], c[1], c[2]], c[3] as f32 / 255.0)
 }
 
-/// Edge of the pictures icons are drawn from, pixels.
-pub const ICON_PX: u32 = 128;
-
-/// The pictures the icons of `placed` show (missing names are left out;
-/// [`warnings`]-style problems are the caller's).
-pub fn icon_names(placed: &[Placed]) -> Vec<String> {
-    let mut v: Vec<String> = placed
-        .iter()
-        .filter(|p| p.kind == Kind::Icon && !p.text.is_empty())
-        .map(|p| p.text.clone())
-        .collect();
-    v.sort();
-    v.dedup();
-    v
-}
-
-/// [`draw`], with the pictures of icons (`ICON_PX` square RGBA by name).
-pub fn draw_with(img: &mut Image, placed: &[Placed], icons: &BTreeMap<String, Vec<u8>>) {
+/// Draw placed elements onto a picture of the same size.
+///
+/// `icon` draws a prefab as an item, some pixels square.
+pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) -> Option<Image>) {
     for p in placed {
         if p.kind == Kind::Icon {
             let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
@@ -193,30 +179,55 @@ pub fn draw_with(img: &mut Image, placed: &[Placed], icons: &BTreeMap<String, Ve
                 let (c, a) = rgb(bg);
                 im::fill_rect(img, x, y, w, h, c, a);
             }
-            if let Some(pic) = icons.get(&p.text) {
-                // The picture fills the element's square, centred.
-                let side = w.min(h).max(1);
-                let (ox, oy) = (x + (w - side) / 2, y + (h - side) / 2);
-                for j in 0..side {
-                    for i in 0..side {
-                        let sx = (i as u32 * ICON_PX / side as u32).min(ICON_PX - 1);
-                        let sy = (j as u32 * ICON_PX / side as u32).min(ICON_PX - 1);
-                        let k = ((sy * ICON_PX + sx) * 4) as usize;
-                        let a = pic[k + 3] as f32 / 255.0;
-                        if a > 0.0 {
-                            im::fill_rect(img, ox + i, oy + j, 1, 1, [pic[k], pic[k + 1], pic[k + 2]], a);
-                        }
-                    }
-                }
+            let px = (w.min(h) as f64 * 0.8).round().clamp(16.0, 512.0) as u32;
+            if let Some(pic) = (!p.text.is_empty()).then(|| icon(&p.text, px)).flatten() {
+                paste(img, &pic, x + (w - px as i32) / 2, y + (h - px as i32) / 2, 1.0);
             }
             continue;
         }
         let [x, y, w, h] = p.rect.map(|v| v.round() as i32);
-        if let Some(bg) = p.background {
-            let (c, a) = rgb(bg);
-            im::fill_rect(img, x, y, w, h, c, a);
-        } else if p.kind == Kind::Button {
-            im::fill_rect(img, x, y, w, h, [43, 93, 140], 0.9);
+        if let Some(i) = &p.item {
+            if let Some(bg) = p.background.filter(|_| !p.follow) {
+                let (c, a) = rgb(bg);
+                im::fill_rect(img, x, y, w, h, c, a);
+            }
+            let px = (w.min(h) as f64 * 0.8).round().clamp(16.0, 512.0) as u32;
+            if let Some(pic) = (!i.icon.is_empty()).then(|| icon(&i.icon, px)).flatten() {
+                paste(
+                    img,
+                    &pic,
+                    x + (w - px as i32) / 2,
+                    y + (h - px as i32) / 2,
+                    if i.dim { 0.3 } else { 1.0 },
+                );
+            }
+            let n = i.count_text();
+            if !n.is_empty() {
+                let s = scale_for(p.font);
+                let (tx, ty) = (x + w - im::text_width(&n, s), y + h - 8 * s);
+                im::text(img, tx + 1, ty + 1, &n, s, [0, 0, 0]);
+                im::text(img, tx, ty, &n, s, [255, 255, 255]);
+            }
+            if i.on {
+                for (a, b) in [
+                    ((x, y), (x + w, y)),
+                    ((x, y + h), (x + w, y + h)),
+                    ((x, y), (x, y + h)),
+                    ((x + w, y), (x + w, y + h)),
+                ] {
+                    im::line(img, a, b, [255, 255, 255], 1.0);
+                }
+            }
+            if !i.icon.is_empty() {
+                continue;
+            }
+        } else {
+            if let Some(bg) = p.background {
+                let (c, a) = rgb(bg);
+                im::fill_rect(img, x, y, w, h, c, a);
+            } else if p.kind == Kind::Button {
+                im::fill_rect(img, x, y, w, h, [43, 93, 140], 0.9);
+            }
         }
         if p.kind == Kind::Bar {
             let (c, a) = rgb(p.color);
@@ -237,6 +248,24 @@ pub fn draw_with(img: &mut Image, placed: &[Placed], icons: &BTreeMap<String, Ve
             let c = if p.kind == Kind::Bar { [255, 255, 255] } else { rgb(p.color).0 };
             im::text(img, tx + s.max(1) / 2 + 1, ty + 1, &p.text, s, [0, 0, 0]);
             im::text(img, tx, ty, &p.text, s, c);
+        }
+    }
+}
+
+/// Lay a picture with transparency over another.
+fn paste(img: &mut Image, pic: &Image, x0: i32, y0: i32, opacity: f32) {
+    for y in 0..pic.height as i32 {
+        for x in 0..pic.width as i32 {
+            let (tx, ty) = (x0 + x, y0 + y);
+            if tx < 0 || ty < 0 || tx >= img.width as i32 || ty >= img.height as i32 {
+                continue;
+            }
+            let s = ((y as u32 * pic.width + x as u32) * 4) as usize;
+            let d = ((ty as u32 * img.width + tx as u32) * 4) as usize;
+            let a = pic.rgba[s + 3] as f32 / 255.0 * opacity;
+            for k in 0..3 {
+                img.rgba[d + k] = (img.rgba[d + k] as f32 * (1.0 - a) + pic.rgba[s + k] as f32 * a).round() as u8;
+            }
         }
     }
 }
@@ -295,7 +324,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Save a game screen: a HUD (health bar, score, timer, messages) or a menu (buttons). Sizes and offsets are in units: pixels of a 1920x1080 screen; on other screens everything scales with the height, and each element stays pinned to its anchor (top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right). offset moves it from the anchor (x right, y down; the element's own matching corner sits there). Elements: {id, kind: text|panel|bar|button, anchor, offset [x,y], size [w,h], text (\"{name}\" shows a value scripts set), font (default 32), color \"#RRGGBB(AA)\" (text, or a bar's fill), background (box colour), value + max (bars: value name or number, max default 100), show_if (shown only while that value is set and not 0/\"\"/false)}. Drawn in order, later on top: list panels first. preview: example values for the editor and screen_preview. Example HUD and pause menu: {\"name\":\"hud\",\"screen\":{\"description\":\"health, coins, pause menu\",\"elements\":[{\"id\":\"health\",\"kind\":\"bar\",\"anchor\":\"bottom_left\",\"offset\":[40,-40],\"size\":[420,40],\"text\":\"{health} / 100\",\"font\":26,\"color\":\"#D83A3A\",\"background\":\"#000000A0\",\"value\":\"health\"},{\"id\":\"coins\",\"kind\":\"text\",\"anchor\":\"top_right\",\"offset\":[-40,30],\"size\":[400,60],\"text\":\"Coins: {coins}\",\"font\":40},{\"id\":\"menu_bg\",\"kind\":\"panel\",\"anchor\":\"center\",\"size\":[520,360],\"background\":\"#000000B0\",\"show_if\":\"paused\"},{\"id\":\"resume\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,-60],\"size\":[360,90],\"text\":\"Resume\",\"background\":\"#2B5D8CE6\",\"show_if\":\"paused\"},{\"id\":\"quit\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,60],\"size\":[360,90],\"text\":\"Quit\",\"background\":\"#8C2B2BE6\",\"show_if\":\"paused\"}],\"preview\":{\"health\":72,\"coins\":15,\"paused\":true}}}. Check it with screen_preview. Scripts: game.ui(player, \"hud\") shows it, game.ui_set(player, \"health\", 50) sets a value, and the \"ui_click\" event (player, button_id, screen) fires on button clicks.",
+        description = "Save a game screen: a HUD (health bar, score, timer, messages) or a menu (buttons). Sizes and offsets are in units: pixels of a 1920x1080 screen; on other screens everything scales with the height, and each element stays pinned to its anchor (top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right). offset moves it from the anchor (x right, y down; the element's own matching corner sits there). Elements: {id, kind: text|panel|bar|button|slot, anchor, offset [x,y], size [w,h], text (\"{name}\" shows a value scripts set), font (default 32), color \"#RRGGBB(AA)\" (text, or a bar's fill), background (box colour), value + max (bars: value name or number, max default 100), show_if (shown only while that value is set and not 0/\"\"/false)}. A slot shows an item: value names a value that is a prefab's name or a table {icon: prefab, count, left 0..1 (wear bar), tip, on (bright frame), dim}; click=true makes it clickable, follow=true draws it at the mouse (the carried stack). A screen with buttons or clickable slots frees the mouse; a button with id \"close\" is also clicked by Esc. Drawn in order, later on top: list panels first. preview: example values for the editor and screen_preview. Example HUD and pause menu: {\"name\":\"hud\",\"screen\":{\"description\":\"health, coins, pause menu\",\"elements\":[{\"id\":\"health\",\"kind\":\"bar\",\"anchor\":\"bottom_left\",\"offset\":[40,-40],\"size\":[420,40],\"text\":\"{health} / 100\",\"font\":26,\"color\":\"#D83A3A\",\"background\":\"#000000A0\",\"value\":\"health\"},{\"id\":\"coins\",\"kind\":\"text\",\"anchor\":\"top_right\",\"offset\":[-40,30],\"size\":[400,60],\"text\":\"Coins: {coins}\",\"font\":40},{\"id\":\"menu_bg\",\"kind\":\"panel\",\"anchor\":\"center\",\"size\":[520,360],\"background\":\"#000000B0\",\"show_if\":\"paused\"},{\"id\":\"resume\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,-60],\"size\":[360,90],\"text\":\"Resume\",\"background\":\"#2B5D8CE6\",\"show_if\":\"paused\"},{\"id\":\"quit\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,60],\"size\":[360,90],\"text\":\"Quit\",\"background\":\"#8C2B2BE6\",\"show_if\":\"paused\"}],\"preview\":{\"health\":72,\"coins\":15,\"paused\":true}}}. Check it with screen_preview. Scripts: game.ui(player, \"hud\") shows it, game.ui_set(player, \"health\", 50) sets a value, and the \"ui_click\" event (player, button_id, screen, \"left\"|\"right\", shift) fires on button clicks.",
         annotations(idempotent_hint = true)
     )]
     async fn screen_save(&self, ct: CancellationToken, Parameters(a): Parameters<ScreenSave>) -> Result<Json<ScreenInfo>, ToolError> {
@@ -380,23 +409,41 @@ impl VoxelServer {
             let mut img = imgs.remove(0);
             let placed = layout.place(w as f64, h as f64, &values);
             let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values);
-            let names = icon_names(&placed);
-            let icons: BTreeMap<String, Vec<u8>> = self
+            // The items' pictures, drawn where the project is.
+            let want: std::collections::BTreeSet<(String, u32)> = placed
+                .iter()
+                .chain(
+                    &a.aspects
+                        .iter()
+                        .flat_map(|[aw, ah]| layout.place(h as f64 * *aw as f64 / *ah as f64, h as f64, &values))
+                        .collect::<Vec<_>>(),
+                )
+                .filter_map(|p| {
+                    let px = (p.rect[2].round().min(p.rect[3].round()) * 0.8).round().clamp(16.0, 512.0) as u32;
+                    if p.kind == Kind::Icon {
+                        return (!p.text.is_empty()).then(|| (p.text.clone(), px));
+                    }
+                    p.item.as_ref().filter(|i| !i.icon.is_empty()).map(|i| (i.icon.clone(), px))
+                })
+                .collect();
+            let icons: BTreeMap<(String, u32), Image> = self
                 .session_call(move |s| {
-                    Ok(names
+                    Ok(want
                         .into_iter()
-                        .filter_map(|n| Some((n.clone(), s.item_icon(&n, ICON_PX).ok()?)))
+                        .filter_map(|k| Some((k.clone(), s.item_icon(&k.0, k.1).ok()?)))
                         .collect())
                 })
                 .await?;
-            for n in icon_names(&placed) {
-                if !icons.contains_key(&n) {
+            for p in placed.iter().filter(|p| p.kind == Kind::Icon && !p.text.is_empty()) {
+                if !icons.keys().any(|(n, _)| *n == p.text) {
                     warns.push(format!(
-                        "an icon shows '{n}', but there is no prefab or library prop or character of that name"
+                        "an icon shows '{}', but there is no prefab or library prop or character of that name",
+                        p.text
                     ));
                 }
             }
-            draw_with(&mut img, &placed, &icons);
+            let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
+            draw(&mut img, &placed, &mut icon);
             let mut pictures = vec![img];
             for [aw, ah] in &a.aspects {
                 let p = layout.place(*aw as f64, *ah as f64, &values);
@@ -409,7 +456,7 @@ impl VoxelServer {
                 let sh = h;
                 let sw = ((*aw as f64 / *ah as f64) * sh as f64).round().max(16.0) as u32;
                 let mut other = im::blank(sw, sh, [70, 90, 110]);
-                draw_with(&mut other, &layout.place(sw as f64, sh as f64, &values), &icons);
+                draw(&mut other, &layout.place(sw as f64, sh as f64, &values), &mut icon);
                 im::label(&mut other, 8, 8, &format!("{aw}x{ah}"), 2, [255, 255, 255]);
                 pictures.push(other);
             }
@@ -476,10 +523,10 @@ mod tests {
         assert!(w.iter().any(|s| s.contains("not given: name")), "{w:?}");
 
         let mut img = im::blank(320, 180, [0, 0, 0]);
-        draw_with(
+        draw(
             &mut img,
             &voxel_ui::example().place(320.0, 180.0, &voxel_ui::example().preview),
-            &BTreeMap::new(),
+            &mut |_, _| None,
         );
         assert!(img.rgba.chunks(4).any(|px| px[0] > 150 && px[1] < 100));
     }

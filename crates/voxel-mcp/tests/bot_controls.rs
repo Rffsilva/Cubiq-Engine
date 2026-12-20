@@ -210,3 +210,44 @@ async fn bots_click_look_hold_and_use_test_shortcuts() {
     let e = c.call("sound_report", json!({"names": ["no_such_sound"]})).await.unwrap();
     assert!(!e.ok, "{}", e.text);
 }
+
+/// Bots keep reading chat after more lines than a player's window keeps,
+/// and click item slots like buttons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bots_hear_everything_and_click_slots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    setup(&mut c).await;
+    ok(
+        &mut c,
+        "screen_save",
+        json!({"name": "menu", "screen": {"elements": [
+            {"id": "s1", "kind": "slot", "anchor": "center", "size": [60, 60], "value": "s1", "click": true}
+        ]}}),
+    )
+    .await;
+    ok(&mut c, "play_start", json!({"bots": ["ana"]})).await;
+    ok(&mut c, "play_step", json!({"ticks": 5})).await;
+    for i in 0..130 {
+        ok(
+            &mut c,
+            "play_step",
+            json!({"ticks": 1, "inputs": [{"bot": "ana", "chat": format!("line {i}")}]}),
+        )
+        .await;
+    }
+    let r = ok(
+        &mut c,
+        "play_step",
+        json!({"ticks": 3, "inputs": [{"bot": "ana", "chat": "the last"}]}),
+    )
+    .await;
+    assert!(logged(&r, "the last"), "{r}");
+    let r = ok(&mut c, "play_step", json!({"ticks": 3, "inputs": [{"bot": "ana", "click": "s1"}]})).await;
+    assert!(logged(&r, "clicked s1"), "{r}");
+}

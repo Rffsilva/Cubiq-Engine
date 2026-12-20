@@ -79,7 +79,8 @@ pub struct BotInput {
     /// Press an action button once, at the start of the step: "primary"
     /// (attack or use: what the left mouse button or F does), "secondary"
     /// (right mouse), "interact" (E), a number key "key1" to "key9" or
-    /// "key0", or the mouse wheel "scroll_up" / "scroll_down". The game's
+    /// "key0", the mouse wheel "scroll_up" / "scroll_down", "drop",
+    /// "inventory" or "menu" (games with their own menu). The game's
     /// scripts decide what it does (kit/weapon attacks on "primary"). The bot aims where it
     /// looks (`yaw`, `pitch`) unless `aim` or `aim_at` is given; a game
     /// accepts at most 10 presses of a button per second.
@@ -103,12 +104,16 @@ pub struct BotInput {
     /// conversation and its answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choose: Option<u32>,
-    /// Click this button of the game screen the bot is shown, once, at
-    /// the start of the step (its id; play_state lists each bot's
-    /// `buttons`). The game's scripts get the "ui_click" event, as when a
-    /// player clicks it with the mouse.
+    /// Click this button or slot of the game screen (its id), once, at
+    /// the start of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
+    /// With `click`: use the right mouse button.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub right: bool,
+    /// With `click`: hold Shift.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shift: bool,
     /// Test shortcuts, done once at the start of the step, for test games
     /// only (players never can): give or take items, move the bot, set
     /// its saved data or props, set the time of day. Saved play tests and
@@ -362,6 +367,11 @@ pub struct BotState {
     /// The cutscene its client is showing, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watching: Option<Watching>,
+    /// Labels, rising text (damage numbers), beams and rings its client
+    /// shows (game.label, game.float_text, game.beam, game.ring), one
+    /// line each: `text "-12" on 5`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -569,6 +579,16 @@ impl GameRules for Recorder {
         }
         if let Some(r) = self.inner.as_mut() {
             r.on_tick(core, events);
+        }
+    }
+
+    fn profile(&self) -> voxel_net::core::Profile {
+        self.inner.as_ref().map(|r| r.profile()).unwrap_or_default()
+    }
+
+    fn profile_reset(&mut self) {
+        if let Some(r) = self.inner.as_mut() {
+            r.profile_reset();
         }
     }
 }
@@ -828,7 +848,9 @@ impl PlaySession {
         let tick = self.core.sim.tick;
         let mut out = Vec::new();
         for b in self.bots.iter_mut() {
-            for (from, text) in &b.client.messages[b.seen_messages..] {
+            // The client keeps only the latest messages.
+            let fresh = (b.client.messages_got - b.seen_messages).min(b.client.messages.len());
+            for (from, text) in &b.client.messages[b.client.messages.len() - fresh..] {
                 out.push(MessageLine {
                     tick,
                     to: b.name.clone(),
@@ -836,7 +858,7 @@ impl PlaySession {
                     text: text.clone(),
                 });
             }
-            b.seen_messages = b.client.messages.len();
+            b.seen_messages = b.client.messages_got;
         }
         self.messages.extend(out.iter().cloned());
         let n = self.messages.len();
@@ -1168,7 +1190,7 @@ impl PlaySession {
                     b.client.dialogue_choose(n.saturating_sub(1));
                 }
                 if let Some(id) = &p.click {
-                    b.client.ui_click(id);
+                    b.client.ui_click(id, p.right, p.shift);
                 }
             }
         }
@@ -1474,7 +1496,8 @@ impl PlaySession {
         problems
     }
 
-    /// The buttons a client's game screen shows now.
+    /// The buttons and clickable slots a client's game screen shows now (a
+    /// slot by the first line of its tip, "" when empty).
     fn buttons(&self, client: &voxel_net::client::ClientCore) -> Vec<ButtonView> {
         let Some(screen) = &client.ui.screen else { return Vec::new() };
         let Ok(layout) = self.core.session.ui_get(screen) else {
@@ -1483,9 +1506,22 @@ impl PlaySession {
         layout
             .place(1920.0, 1080.0, &client.ui.values)
             .into_iter()
-            .filter(|p| p.kind == voxel_ui::Kind::Button)
-            .map(|p| ButtonView { id: p.id, text: p.text })
+            .filter(|p| p.click)
+            .map(|p| ButtonView {
+                id: p.id,
+                text: p.item.map_or(p.text, |i| i.tip.lines().next().unwrap_or(&i.icon).into()),
+            })
             .collect()
+    }
+
+    /// Where script time went (see [`voxel_net::core::GameRules::profile`]),
+    /// then optionally start counting again.
+    pub fn profile(&mut self, reset: bool) -> voxel_net::core::Profile {
+        let p = self.core.rules.as_ref().map(|r| r.profile()).unwrap_or_default();
+        if reset && let Some(r) = self.core.rules.as_mut() {
+            r.profile_reset();
+        }
+        p
     }
 
     pub fn log_tail(&self, n: usize) -> Vec<String> {
@@ -1520,6 +1556,7 @@ impl PlaySession {
                         t: self.core.sim.tick.saturating_sub(c.start) as f64 / voxel_sim::TICK_HZ as f64,
                         seconds: c.seconds,
                     }),
+                    marks: b.client.marks.iter().map(|m| m.describe()).collect(),
                 }
             })
             .collect()
@@ -1605,6 +1642,7 @@ impl PlaySession {
                     _ => STILL,
                 };
                 Figure {
+                    scale: e.scale.unwrap_or(1.0),
                     pos: DVec3::from_array(e.pos),
                     yaw: e.yaw,
                     rot: e.rot,

@@ -6,6 +6,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+voxel-ui.workspace = true
 voxel-api.workspace = true
 voxel-sim.workspace = true
 voxel-net.workspace = true
@@ -17,7 +18,9 @@ schemars.workspace = true
 log.workspace = true
 mlua = { version = "0.12.3", features = ["luau", "vendored", "send", "serde"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile.workspace = true
 voxel-cutscene.workspace = true
-voxel-ui.workspace = true

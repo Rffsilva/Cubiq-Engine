@@ -187,6 +187,8 @@ pub struct Session {
     /// Set on a joined editor: the host it mirrors. Local changes are
     /// refused; they go through the host (see replica.rs).
     replica: Option<String>,
+    /// World changes are forced to the disk one by one (see [`Session::set_durable`]).
+    durable: bool,
     /// Who the current command acts for (set per call by the MCP server):
     /// entity and script changes are checked against team claims with it.
     actor: String,
@@ -425,6 +427,7 @@ impl Session {
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::table()),
             replica: None,
+            durable: true,
             actor: String::new(),
         }
     }
@@ -664,7 +667,11 @@ impl Session {
                 }),
             }
             if let Ok(cfg) = p.read_world(&w)
-                && let Err(e) = generators::build(&cfg.generator, &serde_json::to_value(&cfg.params).unwrap_or_default())
+                && let Err(e) = generators::build(
+                    &cfg.generator,
+                    &serde_json::to_value(&cfg.params).unwrap_or_default(),
+                    self.materials(),
+                )
             {
                 issues.push(ValidationIssue {
                     path: format!("worlds/{w}/world.toml"),
@@ -691,7 +698,7 @@ impl Session {
     ) -> ApiResult<WorldInfo> {
         check_text("description", description, MAX_DESCRIPTION)?;
         validate_name("world", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let (_, saved) = generators::build(generator, params)?;
+        let (_, saved) = generators::build(generator, params, self.materials())?;
         let p = self.writable_project()?;
         let table: toml::Table = toml::Table::try_from(&saved).map_err(|e| ApiError::internal(format!("params to TOML: {e}")))?;
         let cfg = WorldConfig {
@@ -735,11 +742,12 @@ impl Session {
         let p = self.project()?;
         let config = p.read_world(name).map_err(|e| ApiError::from(e).with_field("name"))?;
         let params = serde_json::to_value(&config.params).map_err(|e| ApiError::internal(e.to_string()))?;
-        let (generator, _) = generators::build(&config.generator, &params).map_err(|e| {
+        let (generator, _) = generators::build(&config.generator, &params, self.materials()).map_err(|e| {
             ApiError::new(ErrorCode::Corrupt, format!("worlds/{name}/world.toml: {}", e.message))
                 .with_hint("fix the file by hand, or run project_validate")
         })?;
-        let (journal, entries, report) = Journal::<Record>::open(&p.journal_path(name), p.writable())?;
+        let (mut journal, entries, report) = Journal::<Record>::open(&p.journal_path(name), p.writable())?;
+        journal.set_durable(self.durable);
         let history = History::from_entries(&entries)?;
         let edits = Arc::new(EditList::default());
         let mut list = Vec::with_capacity(history.active_op_count());

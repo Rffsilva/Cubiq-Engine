@@ -86,9 +86,11 @@ impl Session {
 
 impl Session {
     /// A picture of a project prefab or a starter-library prop or
-    /// character, `size` pixels square on a clear background (for game
-    /// screens' icons). Prefabs come first.
-    pub fn item_icon(&self, name: &str, size: u32) -> ApiResult<Vec<u8>> {
+    /// character as an item, `size` pixels square on a clear background
+    /// (for game screens). Prefabs come first; flat ones (one voxel deep
+    /// in z, like a tool) are shown from the front, others as a small
+    /// model.
+    pub fn item_icon(&self, name: &str, size: u32) -> ApiResult<crate::render::Image> {
         if !(MIN_ICON..=MAX_ICON).contains(&size) {
             return Err(ApiError::invalid(
                 "size",
@@ -96,9 +98,13 @@ impl Session {
             ));
         }
         let mut c = Canvas::new(size * 2);
-        if let Ok(p) = self.models.prefab(name) {
-            let m = self.models.get(&p.model)?;
-            c.voxels(&m, &self.palette());
+        if let Ok((_, model, _)) = self.prefab_object(name) {
+            let s = model.size();
+            if s.z * 4 <= s.x.max(s.y) {
+                c.front(&model, &self.palette());
+            } else {
+                c.voxels_in(&model, &self.palette(), 0.96);
+            }
         } else if voxel_library::find(name).is_some_and(|e| matches!(e.kind, Kind::Prop | Kind::Character)) {
             let pic = self.library_picture(name)?;
             c.voxels(&pic.model, &pic.palette);
@@ -108,7 +114,11 @@ impl Session {
                     .with_hint("prefab_list and library_list show the names"),
             );
         }
-        Ok(c.half())
+        Ok(crate::render::Image {
+            width: size,
+            height: size,
+            rgba: c.half(),
+        })
     }
 }
 
@@ -227,6 +237,36 @@ impl Canvas {
     /// The model in an isometric view from the front-right (+x and +z,
     /// y up), scaled to fill the tile, back to front.
     fn voxels(&mut self, m: &VoxelModel, palette: &[MaterialGpu]) {
+        self.voxels_in(m, palette, 0.78);
+    }
+
+    /// A flat model from the front (+z), x to the right and y up.
+    fn front(&mut self, m: &VoxelModel, palette: &[MaterialGpu]) {
+        let s = m.size();
+        let n = self.n as f32;
+        let k = n * 0.94 / s.x.max(s.y) as f32;
+        let (x0, y0) = ((n - s.x as f32 * k) * 0.5, (n - s.y as f32 * k) * 0.5);
+        for y in 0..s.y {
+            for x in 0..s.x {
+                let front = (0..s.z)
+                    .rev()
+                    .find_map(|z| m.get(IVec3::new(x, y, z)).filter(|v| *v != 0 && *v != MODEL_KEEP));
+                let Some(g) = front.and_then(|v| palette.get(v as usize)) else {
+                    continue;
+                };
+                let c = [to_srgb(g.albedo[0]), to_srgb(g.albedo[1]), to_srgb(g.albedo[2])];
+                let edge = |i: i32, o: f32| (o + i as f32 * k).round() as i32;
+                let top = s.y - 1 - y;
+                for py in edge(top, y0)..edge(top + 1, y0) {
+                    for px in edge(x, x0)..edge(x + 1, x0) {
+                        self.put(px, py, c);
+                    }
+                }
+            }
+        }
+    }
+
+    fn voxels_in(&mut self, m: &VoxelModel, palette: &[MaterialGpu], share: f32) {
         let s = m.size();
         let solid = |v: IVec3| m.get(v).is_some_and(|x| x != 0 && x != MODEL_KEEP);
         let c30 = (std::f32::consts::PI / 6.0).cos();
@@ -248,7 +288,7 @@ impl Canvas {
             hi = hi.max(p);
         }
         let n = self.n as f32;
-        let room = n * 0.78;
+        let room = n * share;
         let k = room / (hi - lo).max_element().max(1.0);
         let off = Vec2::new(n * 0.5, n * 0.5) - (lo + hi) * 0.5 * k;
         let to_px = |x: f32, y: f32, z: f32| proj(x, y, z) * k + off;
@@ -273,7 +313,9 @@ impl Canvas {
         }
         cells.sort_by_key(|v| (v.x + v.y + v.z, v.y));
         for v in cells {
-            let base = colour(m.get(v).unwrap_or(0));
+            // A little grain, as the world's voxels have.
+            let grain = (voxel_gen::noise::rand01(voxel_gen::noise::cell_hash3(v.x, v.y, v.z, 3)) - 0.5) * 0.12;
+            let base = shade(colour(m.get(v).unwrap_or(0)), 1.0 + grain);
             let (x, y, z) = (v.x as f32, v.y as f32, v.z as f32);
             if !solid(v + IVec3::Y) {
                 let q = [
@@ -467,7 +509,7 @@ mod tests {
     fn item_icons_draw_library_props_on_a_clear_background() {
         let (_d, s) = session();
         let prop = voxel_library::catalog().iter().find(|e| e.kind == Kind::Prop).unwrap().name;
-        let px = s.item_icon(prop, 64).unwrap();
+        let px = s.item_icon(prop, 64).unwrap().rgba;
         assert_eq!(px.len(), 64 * 64 * 4);
         assert_eq!(px[3], 0, "the corner is see-through");
         assert!(px.chunks(4).any(|p| p[3] == 255), "the prop is drawn");

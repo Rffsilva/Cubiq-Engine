@@ -18,7 +18,7 @@ pub mod projectile;
 pub mod sim;
 
 pub use collide::{Aabb, VoxelWorld};
-pub use controller::{CharacterParams, CharacterState, Input};
+pub use controller::{CharacterParams, CharacterState, Input, Moves};
 pub use entity::{Entity, EntityId, LevelEntity};
 pub use hit::{ActionKind, Hit};
 pub use nav::{NavParams, NavPath, Waypoint};

@@ -169,6 +169,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                     ("Add bar", Kind::Bar),
                     ("Add panel", Kind::Panel),
                     ("Add button", Kind::Button),
+                    ("Add item slot", Kind::Slot),
                 ] {
                     if ui.button(label).clicked() {
                         c.add(kind);
@@ -232,6 +233,11 @@ fn selected_fields(ui: &mut egui::Ui, c: &mut ScreensUi) {
     ui.horizontal(|ui| {
         ui.label("text");
         ui.add(egui::TextEdit::singleline(&mut e.text).desired_width(200.0));
+        if e.kind == Kind::Slot {
+            ui.label("item value");
+            ui.add(egui::TextEdit::singleline(&mut e.value).desired_width(80.0));
+            ui.checkbox(&mut e.click, "can be clicked");
+        }
         if e.kind == Kind::Bar {
             ui.label("value");
             ui.add(egui::TextEdit::singleline(&mut e.value).desired_width(80.0));
@@ -275,6 +281,190 @@ fn screen_rect(rect: egui::Rect, p: &Placed) -> egui::Rect {
     )
 }
 
+/// Pictures of the prefabs slots show.
+#[derive(Clone, Default)]
+pub struct Icons {
+    /// Drawn pixels not uploaded yet, and textures (None: no such prefab).
+    pub pixels: Vec<(String, voxel_api::render::Image)>,
+    pub textures: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    /// Game time now (seconds, as `game.time()`), for cooldown sweeps.
+    pub time: f64,
+}
+
+impl std::fmt::Debug for Icons {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Icons({})", self.textures.len())
+    }
+}
+
+impl Icons {
+    /// Pixels of an item's picture.
+    pub const PX: u32 = 96;
+
+    /// Upload pictures drawn since the last frame.
+    pub fn upload(&mut self, ctx: &egui::Context) {
+        for (name, i) in self.pixels.drain(..) {
+            let img = egui::ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &i.rgba);
+            let t = ctx.load_texture(format!("item-{name}"), img, egui::TextureOptions::LINEAR);
+            self.textures.insert(name, Some(t));
+        }
+    }
+
+    /// Draw pictures this screen needs and does not have, a few a frame.
+    pub fn fetch(
+        &mut self,
+        layout: &Layout,
+        values: &BTreeMap<String, serde_json::Value>,
+        mut draw: impl FnMut(&str) -> Option<voxel_api::render::Image>,
+    ) {
+        for e in &layout.elements {
+            if self.pixels.len() >= 8 {
+                return;
+            }
+            let icon = match e.kind {
+                Kind::Slot => voxel_ui::SlotItem::read(values.get(&e.value)).icon,
+                Kind::Icon => voxel_ui::fill(&e.text, values),
+                _ => continue,
+            };
+            if icon.is_empty() || self.textures.contains_key(&icon) {
+                continue;
+            }
+            self.textures.insert(icon.clone(), None);
+            if let Some(i) = draw(&icon) {
+                self.pixels.push((icon, i));
+            }
+        }
+    }
+}
+
+/// An item's picture, count and wear bar in a slot.
+fn draw_item(painter: &egui::Painter, r: egui::Rect, p: &Placed, item: &voxel_ui::SlotItem, icons: &Icons) {
+    if !item.icon.is_empty() {
+        let inner = r.shrink(r.height() * 0.1);
+        let tint = if item.dim { Color32::from_white_alpha(80) } else { Color32::WHITE };
+        match icons.textures.get(&item.icon) {
+            Some(Some(t)) => {
+                let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                painter.image(t.id(), inner, uv, tint);
+            }
+            _ => {
+                painter.text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    &item.icon,
+                    egui::FontId::proportional((r.height() * 0.2).max(1.0)),
+                    Color32::WHITE,
+                );
+            }
+        }
+    }
+    let n = item.count_text();
+    if !n.is_empty() {
+        let font = egui::FontId::proportional((p.font as f32).clamp(1.0, r.height() * 0.5));
+        let at = r.right_bottom() - egui::vec2(r.width() * 0.07, r.height() * 0.01);
+        let d = (font.size * 0.08).max(1.0);
+        painter.text(
+            at + egui::vec2(d, d),
+            egui::Align2::RIGHT_BOTTOM,
+            &n,
+            font.clone(),
+            Color32::from_black_alpha(230),
+        );
+        painter.text(at, egui::Align2::RIGHT_BOTTOM, &n, font, col(p.color));
+    }
+    if let Some((share, secs)) = item.cooling(icons.time) {
+        draw_sweep(painter, r, share as f32);
+        if let Some(s) = secs.filter(|s| *s >= 1.0) {
+            let font = egui::FontId::proportional((r.height() * 0.34).max(1.0));
+            let t = format!("{}", s.ceil() as i64);
+            painter.text(
+                r.center() + egui::vec2(1.0, 1.0),
+                egui::Align2::CENTER_CENTER,
+                &t,
+                font.clone(),
+                Color32::BLACK,
+            );
+            painter.text(r.center(), egui::Align2::CENTER_CENTER, &t, font, Color32::WHITE);
+        }
+    }
+    if let Some(left) = item.left.filter(|l| *l < 0.999) {
+        let h = (r.height() * 0.06).max(2.0);
+        let mut b = egui::Rect::from_min_size(
+            egui::pos2(r.min.x + r.width() * 0.14, r.max.y - h * 2.4),
+            egui::vec2(r.width() * 0.72, h),
+        );
+        painter.rect_filled(b, 0.0, Color32::BLACK);
+        let l = left.clamp(0.0, 1.0) as f32;
+        b.set_width(b.width() * l);
+        painter.rect_filled(b, 0.0, Color32::from_rgb((255.0 * (1.0 - l)) as u8, (220.0 * l) as u8 + 20, 40));
+    }
+}
+
+/// A dark wedge over a slot for the share still cooling down, from 12
+/// o'clock clockwise to where it ends (it shrinks as `share` falls).
+fn draw_sweep(painter: &egui::Painter, r: egui::Rect, share: f32) {
+    let painter = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+    let c = r.center();
+    let rad = r.width().hypot(r.height());
+    let mut mesh = egui::Mesh::default();
+    let shade = Color32::from_black_alpha(150);
+    mesh.colored_vertex(c, shade);
+    let steps = (48.0 * share).ceil().max(1.0) as u32;
+    // The wedge left over is the part still to come: from the angle the
+    // sweep has reached round to 12 o'clock.
+    let start = (1.0 - share) * std::f32::consts::TAU;
+    for i in 0..=steps {
+        let a = start + share * std::f32::consts::TAU * i as f32 / steps as f32;
+        mesh.colored_vertex(c + egui::vec2(a.sin(), -a.cos()) * rad, shade);
+        if i > 0 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The box that tells what the mouse is over.
+fn draw_tip(painter: &egui::Painter, at: egui::Pos2, tip: &str, scale: f32) {
+    let size = 24.0 * scale;
+    let lines: Vec<_> = tip
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let c = if i == 0 { Color32::WHITE } else { Color32::from_rgb(170, 176, 200) };
+            painter.layout_no_wrap(
+                l.to_string(),
+                egui::FontId::proportional(if i == 0 { size } else { size * 0.82 }),
+                c,
+            )
+        })
+        .collect();
+    let w = lines.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let h: f32 = lines.iter().map(|g| g.size().y).sum();
+    let pad = 9.0 * scale;
+    let mut b = egui::Rect::from_min_size(
+        at + egui::vec2(18.0 * scale, -10.0 * scale),
+        egui::vec2(w + pad * 2.0, h + pad * 2.0),
+    );
+    let room = painter.clip_rect();
+    if b.max.x > room.max.x {
+        b = b.translate(egui::vec2(at.x - 12.0 * scale - b.max.x, 0.0));
+    }
+    b = b.translate(egui::vec2(0.0, (room.max.y - b.max.y).min(0.0) + (room.min.y - b.min.y).max(0.0)));
+    painter.rect_filled(b, 4.0 * scale, Color32::from_rgba_unmultiplied(16, 12, 26, 242));
+    painter.rect_stroke(
+        b,
+        4.0 * scale,
+        Stroke::new(1.5, Color32::from_rgb(92, 74, 140)),
+        egui::StrokeKind::Inside,
+    );
+    let mut y = b.min.y + pad;
+    for g in lines {
+        let step = g.size().y;
+        painter.galley(egui::pos2(b.min.x + pad, y), g, Color32::WHITE);
+        y += step;
+    }
+}
+
 /// Draw a screen over the viewport `rect`. Placed in points, so text
 /// sizes come out right at any pixels-per-point. `edit`: thin outlines
 /// round every element and a yellow one round `selected`.
@@ -285,12 +475,17 @@ pub fn draw(
     values: &BTreeMap<String, serde_json::Value>,
     edit: Option<Option<usize>>,
     hover: Option<egui::Pos2>,
-    icon: &dyn Fn(&str) -> Option<egui::TextureId>,
+    icons: &Icons,
 ) {
     let painter = ui.painter_at(rect);
     let placed = layout.place(rect.width() as f64, rect.height() as f64, values);
     for p in &placed {
-        let r = screen_rect(rect, p);
+        let mut r = screen_rect(rect, p);
+        if p.follow && edit.is_none() {
+            // The carried stack: at the pointer, and only with one.
+            let Some(h) = hover else { continue };
+            r = egui::Rect::from_center_size(h, r.size());
+        }
         let round = |k: f32| (r.height() * k).min(10.0);
         let text_col = if p.kind == Kind::Bar { Color32::WHITE } else { col(p.color) };
         match p.kind {
@@ -321,6 +516,28 @@ pub fn draw(
                     egui::StrokeKind::Inside,
                 );
             }
+            Kind::Slot => {
+                let item = p.item.clone().unwrap_or_default();
+                if let Some(bg) = p.background.filter(|_| !p.follow) {
+                    // Sunk into the panel: dark top left, light bottom right.
+                    painter.rect_filled(r, 0.0, col(bg));
+                    let w = (r.height() * 0.045).max(1.0);
+                    let (dark, light) = (Color32::from_black_alpha(130), Color32::from_white_alpha(90));
+                    let bar = |a: egui::Pos2, b: egui::Pos2, c| painter.rect_filled(egui::Rect::from_min_max(a, b), 0.0, c);
+                    bar(r.min, egui::pos2(r.max.x, r.min.y + w), dark);
+                    bar(r.min, egui::pos2(r.min.x + w, r.max.y), dark);
+                    bar(egui::pos2(r.min.x, r.max.y - w), r.max, light);
+                    bar(egui::pos2(r.max.x - w, r.min.y), r.max, light);
+                }
+                draw_item(&painter, r, p, &item, icons);
+                if p.click && !p.follow && hover.is_some_and(|h| r.contains(h)) {
+                    painter.rect_filled(r, 0.0, Color32::from_white_alpha(70));
+                }
+                if item.on {
+                    let w = (r.height() * 0.07).max(2.0);
+                    painter.rect_stroke(r, 2.0, Stroke::new(w, Color32::WHITE), egui::StrokeKind::Middle);
+                }
+            }
             Kind::Text => {
                 if let Some(bg) = p.background {
                     painter.rect_filled(r, round(0.1), col(bg));
@@ -330,11 +547,11 @@ pub fn draw(
                 if let Some(bg) = p.background {
                     painter.rect_filled(r, round(0.1), col(bg));
                 }
-                if let Some(t) = icon(&p.text) {
+                if let Some(Some(t)) = icons.textures.get(&p.text) {
                     let side = r.width().min(r.height());
                     let sq = egui::Rect::from_center_size(r.center(), egui::vec2(side, side));
                     painter.image(
-                        t,
+                        t.id(),
                         sq,
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
@@ -342,8 +559,15 @@ pub fn draw(
                 }
             }
         }
+        let empty_slot = p.item.as_ref().is_some_and(|i| i.icon.is_empty());
         // An icon shows its name only while the screen is being edited.
-        if !p.text.is_empty() && p.kind != Kind::Panel && (p.kind != Kind::Icon || edit.is_some()) {
+        let words = match p.kind {
+            Kind::Panel => false,
+            Kind::Slot => empty_slot,
+            Kind::Icon => edit.is_some(),
+            _ => true,
+        };
+        if !p.text.is_empty() && words {
             let font = egui::FontId::proportional((p.font as f32).max(1.0));
             let shadow = (p.font as f32 * 0.06).max(1.0);
             painter.text(
@@ -355,6 +579,18 @@ pub fn draw(
             );
             painter.text(r.center(), egui::Align2::CENTER_CENTER, &p.text, font, text_col);
         }
+    }
+    // What the mouse is over, unless the player carries something.
+    let carrying = placed
+        .iter()
+        .any(|p| p.follow && p.item.as_ref().is_some_and(|i| !i.icon.is_empty()));
+    if let Some(h) = hover
+        && !carrying
+        && let Some(p) = placed.iter().rev().find(|p| p.click && screen_rect(rect, p).contains(h))
+        && let Some(item) = &p.item
+        && !item.tip.is_empty()
+    {
+        draw_tip(&painter, h, &item.tip, rect.height() / voxel_ui::DESIGN_HEIGHT as f32);
     }
     if let Some(selected) = edit {
         for p in &placed {
@@ -422,7 +658,7 @@ pub fn viewport(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, c: &mut 
         }
     }
     let layout = c.layout().cloned().unwrap_or(layout);
-    draw(ui, rect, &layout, &values, Some(c.selected), None, &|_| None);
+    draw(ui, rect, &layout, &values, Some(c.selected), None, &Icons::default());
     busy || c.drag.is_some()
 }
 

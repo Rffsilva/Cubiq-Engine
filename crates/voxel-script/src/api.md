@@ -60,8 +60,9 @@ end)
   entities of kind `"player"`.
 - Each script has its own globals. Share code with `require("name")`,
   which returns what `scripts/name.luau` returned.
-- Limits: 50 ms of script time per game tick in total and 64 MB of
-  memory. A call that runs longer is cut short (what it changed before
+- Limits: 50 ms of script time per game tick in total (time in which
+  the computer paused the game does not count; the tick that starts the
+  scripts has 1 second, to build the level) and 64 MB of memory. A call that runs longer is cut short (what it changed before
   stays), a warning names the script and the line it was at, and the
   game goes on: the script still runs next tick. A script that runs out
   of time 3 times within 10 seconds (an endless loop) is stopped until
@@ -113,10 +114,10 @@ end)
 | `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
 | `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
 | `"chat"` | player, text | a player typed a chat line (everyone sees it too); with `game.ask` characters can answer |
-| `"ui_click"` | player, button, screen | a player clicked a button of the game screen they are shown (`button` is the button's id) |
+| `"ui_click"` | player, id, screen, button, shift | a player clicked a button or clickable slot of the game screen they are shown (`id` is the element's id); `button` is `"left"` or `"right"`, `shift` is true with Shift held |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
-| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
+| `"action"` | player, which, aim, eye | a player pressed an action button: `which` is `"primary"` (attack or use: left mouse, F), `"secondary"` (right mouse), `"interact"` (E), a number key `"key1"` to `"key9"` or `"key0"` (hotbar slots, abilities; not while a conversation or the inventory is open), `"drop"` (Q), `"menu"` (Esc, only with `game.set_keys{own_menu = true}`), `"inventory"` (I, only after `game.set_inventory(player, false)`), or the mouse wheel `"scroll_up"` / `"scroll_down"` (one per step); `aim` is the direction they aim in (length 1), `eye` the position of their eyes. At most 10 presses per button and player each second get through |
 | `"damage"` | target, amount, source | `game.damage` was called: something takes damage (`source` may be nil). A handler that returns `true` says the target died of it. `kit/health` listens here |
 | `"projectile_hit"` | hit | a projectile from `game.shoot` hit something and is gone: `hit = {id, owner, target, pos, normal, damage, explode}`; `target` is the entity it hit, nil for the voxels |
 | `"quest_start"` | player, quest | a player started a quest (a script, a dialogue choice or `kit/quests` started it) |
@@ -150,12 +151,45 @@ end)
   or "rock") changes how built-in sounds sound. Built-in sounds: step,
   land, jump, dig, build, break, impact, coin, beep, goal, hurt, whoosh;
   project sounds are `assets/sounds/<name>.wav`.
+  A project sound with a built-in's name replaces it everywhere, also
+  the footsteps, jumps and landings players hear by themselves: `step`
+  for every surface, `step_grass` for one (stone, dirt, grass, sand,
+  snow, wood, metal, glass, water). More takes, `step_grass_1` to
+  `step_grass_9`, play in turn; any project sound can have them. A
+  silent WAV switches a sound off.
 - `game.sound_to(player, name, volume)`: a sound only that player hears
   (interface sounds).
 
 Players hear the world without scripts too: footsteps on the material
 underfoot, digging, building, landing, pieces breaking off and falling.
 Walls muffle sounds behind them and caves echo.
+
+### Labels, damage numbers, beams and rings
+Drawn over the world for players (and listed for bots in `play_state`
+`marks` and `play_observe`). Where (`at`, `from`, `to`) is an entity id
+(it follows the entity) or a position. Options (a table, all optional):
+`color` ("#rrggbb" or "#rrggbbaa"), `size` (text height or line width,
+pixels of a 1080-high screen), `seconds` (how long it shows; 0 = until
+removed), `height` (metres above the entity's feet; default over its
+head), `player` (only this player sees it). Each returns an id for
+`game.unmark(id)`; at most 256 at once.
+- `game.label(id, text, opts?)`: a name tag over an entity that follows
+  it (one per entity; `game.label(id, nil)` removes it). Shown up to 48 m.
+- `game.float_text(at, text, opts?)`: text that rises and fades: damage
+  numbers, "+5 gold". `seconds` (default 1), `rise` (m/s, default 1).
+  kit/health shows damage numbers by itself with the "rules" prop
+  `damage_numbers = true`.
+- `game.beam(from, to, opts?)`: a glowing line (lightning, a tether, a
+  laser), default 0.3 s; between entities it follows both.
+- `game.ring(at, radius, opts?)`: a circle on the ground (an area
+  attack, a pick-up zone, a warning); `to_radius` makes it grow or shrink
+  over its `seconds` (default 1).
+- `game.unmark(id)`: remove a mark (or a following effect) now.
+- `game.follow_effect(name, id, opts?)`: a particle effect shown again
+  and again where an entity is (a burning enemy, a magic aura): `every`
+  seconds (default 0.2), for `seconds` (default 2; 0 = until removed),
+  `height` above its feet (0.5). Ends when the entity is gone.
+- `game.marks()`: every mark now, one line each.
 
 ### Effects
 - `game.effect(name, pos, dir, material)`: show a particle effect at
@@ -196,8 +230,23 @@ sees at most one screen at a time.
   script sets with `game.ui_set(p, "slot1", "torch")` (nil: empty).
 - `color` and `background` can be `"{key}"` too: a script sets
   `game.ui_set(p, "hp_colour", "#D83A3A")` and the bar changes colour.
-- When a player clicks a button, the `"ui_click"` event runs with the
-  player, the button's id and the screen's name.
+- **Item slots**: an element of kind `slot` shows the picture of a
+  prefab. Its value is the prefab's name or a table: `game.ui_set(p,
+  "s1", {icon = "pick", count = 12, left = 0.4, tip = "Iron pick\nFast
+  on stone", on = true, dim = false})`. `left` is a wear bar (0 to 1),
+  `tip` shows beside the mouse, `on` is a bright frame, `dim` greys it
+  out. With `click = true` in the screen, players click it. A cooldown
+  sweep darkens it like a clock hand: `cooldown = 0.4` (the share still
+  cooling, 0 to 1), or once `cooldown_until = game.time() + 3,
+  cooldown_for = 3` and the player's screen runs the sweep and the
+  seconds left by itself.
+- When a player clicks a button or a clickable slot, the `"ui_click"`
+  event runs with the player, its id, the screen's name, `"left"` or
+  `"right"`, and whether Shift was held. While a screen has buttons or
+  clickable slots the mouse points and the character stands still; Esc
+  clicks the button with the id `close`, if there is one.
+- An inventory is slots, a table per player in your script, and a slot
+  with `follow = true` for the stack on the mouse.
 
 ```lua
 game.on("join", function(p)
@@ -406,7 +455,17 @@ player's first active quest and its step) for a line on the HUD.
   and run speed (m/s), gravity (m/s², 1 to 100) and the highest step
   they walk up (metres, 0 to 2). Only the fields given change; players' own
   movement prediction is told, so there is no stutter.
-- `game.movement()`: those values now, as a table.
+- `game.set_movement(settings, id)`: the same for one player or walking
+  character only: a speed potion, a slowed or rooted enemy (`walk = 0,
+  run = 0, jump = 0`), light gravity to glide. Each call replaces that
+  one's earlier changes; `game.set_movement(nil, id)` ends them.
+- `game.movement(id?)`: those values now (of one character), as a table.
+- `game.launch(id, velocity)`: throw a player or walking character with
+  a velocity in m/s (up to 60): a charge, a leap, a knock back. It flies
+  until it lands, so give `y` at least 3 to clear the ground. Smooth
+  for the player (unlike `game.move` in small steps). Works on
+  anything that could walk, also before it ever did; false for physics
+  bodies, triggers and ids that are gone.
 - `game.held(player, button)`: true while the player holds `"primary"`
   (left mouse), `"secondary"` (right mouse), `"jump"` or `"run"` down.
   For mining: count ticks in a `"tick"` handler while it is held, then
@@ -423,7 +482,9 @@ player's first active quest and its step) for a line on the HUD.
 - `game.spawn{kind = "coin", name = "", pos = {...}, yaw = 0, model =
   "prefab name", size = {x, y, z}, script = "coin", rig = "player",
   props = {...}}`: make an entity; returns its id. `kind` and `pos` are
-  required; "player" is not allowed. `model` must be a saved prefab;
+  required; "player" is not allowed. `model` must be a saved prefab
+  (`scale = 0.25` draws it smaller, `hover = true` bobbing and turning,
+  for things to pick up);
   `rig` a rig (it is then drawn from the rig's parts and can animate).
   A `script` behaviour starts (its `init` runs) as soon as the handler,
   timer or method that spawned it returns, before any other script code,
@@ -545,6 +606,82 @@ props; write it yourself only for something they cannot do.
 - `game.set_digging(on)`: may players dig and build with their clicks
   (true when the game starts)? Games with weapons usually turn it off.
 
+### First person: hands, held buttons and blocks
+For games seen through the player's eyes (the packaged game, `cubiq
+play`), and everything a block game needs:
+- `game.hold(player, model, arm?, how?)`: what the player sees in their hand:
+  a prefab, `""` for the bare arm, `nil` for nothing (the start). Flat
+  prefabs (16 x 16 x 1 voxels) are held like tools, others like a small
+  block. `arm` is a prefab for the arm itself (its long side along z).
+  Changing it plays a short draw. The arm swings by itself when the
+  player clicks and while they hold the left button. `how` sizes and
+  places this item: `{scale = 1.5, offset = {x = 0, y = 0.05, z = 0},
+  turn = {x = 0, y = 20, z = 0}}`: `scale` times its usual size (0.05 to
+  10), `offset` metres right (x), up (y) and forward (z) from its usual
+  place, `turn` degrees of yaw (x), pitch (y) and roll (z). Give it with
+  each `game.hold` (a sword bigger than a torch).
+- `game.swing(player)`: swing the arm once from a script.
+- `game.aim(player)`: `dir, eye`: where they look now (length 1) and
+  where their eyes are.
+- `game.block_cursor(player, size, reach?)`: outline the block they look
+  at, on a grid of `size` metres, within `reach` metres (5). `size = nil`
+  turns it off. It points through water, like `game.hit_scan`.
+- `game.block_progress(player, done)`: cracks on that block, 0 to 1.
+- `game.set_inventory(player, on)`: with `false`, the I key is an
+  `"inventory"` action for your own screen instead of opening the
+  engine's inventory.
+- `game.set_keys(settings, player?)`: which keys do what. Every control
+  has a default and any can change: `forward` (W), `back` (S), `left`
+  (A), `right` (D), `jump` (Space), `run` (Shift), `primary` (F and
+  the left mouse button), `secondary` (right mouse button), `interact`
+  (E), `drop` (Q), `inventory` (I), `menu` (Esc), `key1` to `key9` and
+  `key0` (1 to 0). Give a key name, a list of them, or `false` for no
+  key: `game.set_keys({jump = {"Space", "W"}, forward = "Up", drop =
+  false}, p)`. Names: letters, digits, F1 to F12, Space, Enter, Tab,
+  Escape, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Up,
+  Down, Left, Right, Comma, Period, Minus, Plus, Equals, Semicolon,
+  Slash, Backslash, OpenBracket, CloseBracket, Backtick, Quote, Shift,
+  Ctrl, Alt (these three only held), MouseLeft, MouseRight, MouseMiddle.
+  `own_menu = true`: the menu key no longer pauses or quits; it is the
+  `"menu"` action, for your own pause screen (close the game with
+  `game.quit(p)`). Each call replaces that player's earlier keys;
+  `game.set_keys(nil, p)` gives back the defaults. Set it in `"join"`.
+- `game.keys(player)`: the keys now, a table control -> list of names.
+- `game.quit(player?)`: close the game window of a player (in the
+  editor: stop the test).
+
+Give `player = nil` for everyone; set these in a `"join"` handler. Hold
+to mine, for a world of whole blocks (the `blocks` generator):
+```lua
+game.set_digging(false)
+game.set_fall_limit(0)
+game.set_movement{jump = 1.28}
+game.on("join", function(p) game.hold(p, "pick") game.block_cursor(p, 1, 5) end)
+local mining = {}
+game.on("tick", function(dt)
+    for _, p in game.players() do
+        local dir, eye = game.aim(p)
+        local hit = dir and game.held(p, "primary") and game.hit_scan(eye, dir, 5, p)
+        local key, lo
+        if hit and not hit.id then
+            local function block(a) return math.floor(hit.point[a] - hit.normal[a] * 0.03) end
+            lo = {x = block("x"), y = block("y"), z = block("z")}
+            key = lo.x .. "," .. lo.y .. "," .. lo.z
+        end
+        local m = mining[p]
+        if not m or m.key ~= key then m = {key = key, t = 0} mining[p] = m end
+        if key then
+            m.t += dt
+            if m.t >= 0.6 then
+                game.box(lo, {x = lo.x + 1, y = lo.y + 1, z = lo.z + 1}, nil)
+                m.t = 0
+            end
+        end
+        game.block_progress(p, m.t / 0.6)
+    end
+end)
+```
+
 A blaster for everyone, written by hand:
 
 ```lua
@@ -576,6 +713,9 @@ end)
 - `game.dig(pos, radius)`: remove a ball of voxels.
 - `game.fill(pos, radius, material)`: fill a ball with a material.
 - `game.box(min, max, material)`: fill a box; `material = nil` empties it.
+- `game.stamp(prefab, pos, turn?)`: put a copy of a prefab in the world,
+  the middle of its bottom at `pos`, turned 0, 90, 180 or 270 degrees.
+  One edit, however detailed the prefab is.
 - `game.edits(list)`: up to 1000 changes in one call, applied together
   (one undo step, one message to players): each is a box
   `{min = {x, y, z}, max = {x, y, z}, material = "rock"}` or a ball
