@@ -14,6 +14,112 @@ use crate::sim::Sim;
 /// Longest ray, metres.
 pub const MAX_RANGE: f64 = 300.0;
 
+/// What a player's free mouse pointer did, for games that ask
+/// (`game.set_pointer{events = true}`): box select, a building preview
+/// under the pointer, dragging.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct Pointer {
+    pub phase: PointerPhase,
+    /// The button pressed or let go (press, release; drag: the one held).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<PointerButton>,
+    /// Where on the screen: 0 to 1 from the left and from the top.
+    pub screen: [f64; 2],
+    /// Where a drag started on the screen (drag, release after a drag).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<[f64; 2]>,
+    /// The ray through the pointer: where the camera is, metres...
+    pub from: [f64; 3],
+    /// ...and the direction (length 1).
+    pub dir: [f64; 3],
+    /// Mouse buttons held now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<PointerButton>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shift: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ctrl: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alt: bool,
+    /// Game-made controls held now (`game.set_keys{controls = ...}`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
+    /// The id of the screen element under the pointer, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
+    /// The element there catches clicks (a panel): they do not reach the
+    /// world behind it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_screen: bool,
+}
+
+impl Pointer {
+    /// Made safe to use: numbers in range, a direction of length 1,
+    /// names short and few. None if it cannot be.
+    pub fn checked(mut self) -> Option<Self> {
+        let ok2 = |v: [f64; 2]| v.iter().all(|c| c.is_finite());
+        if !ok2(self.screen) || !self.start.is_none_or(ok2) || !self.from.iter().all(|c| c.is_finite() && c.abs() < 1e7) {
+            return None;
+        }
+        self.screen = self.screen.map(|c| c.clamp(0.0, 1.0));
+        self.start = self.start.map(|s| s.map(|c| c.clamp(0.0, 1.0)));
+        let d = glam::DVec3::from_array(self.dir);
+        self.dir = d.is_finite().then(|| d.try_normalize()).flatten()?.to_array();
+        self.buttons.truncate(3);
+        self.held.truncate(16);
+        self.held.retain(|n| n.len() <= 64);
+        if self.over.as_ref().is_some_and(|o| o.len() > 64) {
+            self.over = None;
+        }
+        Some(self)
+    }
+}
+
+/// What the pointer did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerPhase {
+    /// Moved with no button held.
+    #[default]
+    Move,
+    /// A button went down.
+    Press,
+    /// Moved with a button held.
+    Drag,
+    /// A button came up.
+    Release,
+}
+
+impl PointerPhase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::Press => "press",
+            Self::Drag => "drag",
+            Self::Release => "release",
+        }
+    }
+}
+
+/// A mouse button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+impl PointerButton {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Middle => "middle",
+        }
+    }
+}
+
 /// Which button a player pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]

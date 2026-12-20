@@ -4,8 +4,9 @@
 //! `game.set_time_of_day(hour, day_minutes)` sets the hour and, with
 //! `day_minutes`, lets it move on by itself (a whole day in that many real
 //! minutes). `game.set_lighting{...}` changes any of the world's lighting
-//! settings (fog, sky colours, exposure...) for everyone; `nil` goes back
-//! to the world's own. The server sends the change once; clients move the
+//! settings (fog, sky colours, exposure...) for everyone, or with a
+//! player id for that player only; `nil` goes back to the world's own
+//! (for one player: to the game's). The server sends the change once; clients move the
 //! clock on themselves, so a cycle costs nothing per tick.
 
 use std::cell::RefCell;
@@ -21,11 +22,35 @@ use super::{ScriptRules, rt_err};
 /// Longest day of a day-night cycle, real minutes (one day of 24 hours).
 pub const MAX_DAY_MINUTES: f64 = 24.0 * 60.0;
 
-/// The lighting now: the script-set one moved on to this tick, or the
-/// world's own.
-fn current(a: &CoreAccess<'_>) -> mlua::Result<(Lighting, f64)> {
+/// The cue a player sees: their own, or the game's.
+fn cue_of<'x>(a: &'x CoreAccess<'_>, player: Option<u32>) -> Option<&'x LightCue> {
+    player
+        .and_then(|p| a.clients.values().find(|c| c.entity.0 == p))
+        .and_then(|c| c.own_light.as_ref())
+        .or(a.light.cue.as_ref())
+}
+
+/// Check that `player` is a player.
+fn check_player(a: &CoreAccess<'_>, player: Option<u32>, what: &str) -> mlua::Result<()> {
+    match player {
+        Some(p) if !a.clients.values().any(|c| c.entity.0 == p) => Err(rt_err(format!("{what}: {p} is not a player"))),
+        _ => Ok(()),
+    }
+}
+
+/// Set the lighting for everyone, or for one player only.
+fn put(a: &mut CoreAccess<'_>, player: Option<u32>, cue: LightCue) {
+    match player {
+        Some(p) => a.set_player_light(voxel_sim::EntityId(p), Some(cue)),
+        None => a.light.set(cue),
+    }
+}
+
+/// The lighting now (for `player`, or the game's): the script-set one
+/// moved on to this tick, or the world's own.
+fn current(a: &CoreAccess<'_>, player: Option<u32>) -> mlua::Result<(Lighting, f64)> {
     let now = a.sim.tick as f64 * DT;
-    match &a.light.cue {
+    match cue_of(a, player) {
         Some(c) => Ok((c.at(now), c.day_secs)),
         None => a
             .session
@@ -43,7 +68,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     let set = |name: &str, f: Function| this.core.raw_set(name, f);
     set(
         "set_time_of_day",
-        scope.create_function(move |_, (hour, day_minutes): (f64, Option<f64>)| {
+        scope.create_function(move |_, (hour, day_minutes, player): (f64, Option<f64>, Option<u32>)| {
             if !(hour.is_finite() && (0.0..=24.0).contains(&hour)) {
                 return Err(rt_err(format!(
                     "game.set_time_of_day: hour must be 0 to 24 (6 sunrise, 12 noon, 18 sunset, 0 midnight), not {hour}"
@@ -57,23 +82,28 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             }
             let mut guard = ac.borrow_mut();
             let a = &mut **guard;
-            let (mut l, _) = current(a)?;
+            check_player(a, player, "game.set_time_of_day")?;
+            let (mut l, _) = current(a, player)?;
             l.time = Some(hour % 24.0);
             let tick = a.sim.tick;
-            a.light.set(LightCue {
-                lighting: l,
-                tick,
-                day_secs: minutes * 60.0,
-            });
+            put(
+                a,
+                player,
+                LightCue {
+                    lighting: l,
+                    tick,
+                    day_secs: minutes * 60.0,
+                },
+            );
             Ok(())
         })?,
     )?;
     set(
         "time_of_day",
-        scope.create_function(move |_, ()| {
+        scope.create_function(move |_, player: Option<u32>| {
             let a = ac.borrow();
             let now = a.sim.tick as f64 * DT;
-            Ok(match &a.light.cue {
+            Ok(match cue_of(&a, player) {
                 Some(c) => c.hour_at(now),
                 None => a.session.lighting().ok().and_then(|l| l.time),
             })
@@ -81,24 +111,39 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "set_lighting",
-        scope.create_function(move |lua, fields: Option<mlua::Table>| {
+        scope.create_function(move |lua, (fields, player): (Option<mlua::Table>, Option<u32>)| {
             let mut guard = ac.borrow_mut();
             let a = &mut **guard;
             let tick = a.sim.tick;
+            check_player(a, player, "game.set_lighting")?;
             let Some(fields) = fields else {
-                // Back to the world's own lighting.
+                // One player: back to the game's lighting. Everyone: back
+                // to the world's own.
+                if let Some(p) = player
+                    && a.light.cue.is_some()
+                {
+                    a.set_player_light(voxel_sim::EntityId(p), None);
+                    return Ok(());
+                }
                 let l = a
                     .session
                     .lighting()
                     .map_err(|e| rt_err(format!("game.set_lighting: the world's lighting: {}", e.message)))?;
-                a.light.set(LightCue {
+                let cue = LightCue {
                     lighting: l,
                     tick,
                     day_secs: 0.0,
-                });
+                };
+                match player {
+                    Some(p) => {
+                        a.light.set(cue);
+                        a.set_player_light(voxel_sim::EntityId(p), None);
+                    }
+                    None => a.light.set(cue),
+                }
                 return Ok(());
             };
-            let (l, day_secs) = current(a)?;
+            let (l, day_secs) = current(a, player)?;
             let changes: serde_json::Value = lua
                 .from_value(Value::Table(fields))
                 .map_err(|e| rt_err(format!("game.set_lighting: {e}")))?;
@@ -120,11 +165,15 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 let field = e.field.as_deref().map(|f| format!("{f}: ")).unwrap_or_default();
                 return Err(rt_err(format!("game.set_lighting: {field}{}", e.message)));
             }
-            a.light.set(LightCue {
-                lighting: l,
-                tick,
-                day_secs,
-            });
+            put(
+                a,
+                player,
+                LightCue {
+                    lighting: l,
+                    tick,
+                    day_secs,
+                },
+            );
             Ok(())
         })?,
     )?;

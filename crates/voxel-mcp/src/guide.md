@@ -229,6 +229,7 @@ go back to if they do not like the result.
   `game.set_time_of_day(6, 20)` (dawn, then a whole day every 20 real
   minutes) and change fog, sky and the rest with `game.set_lighting{...}`
   while the game runs (`script_reference`, "Time of day and lighting").
+  A player id as the last argument changes it for that player only.
   `play_view` shows the light of that moment and `play_state` its
   `time_of_day`.
 - Light belongs to each world. `lighting_set {"time": 17.5}` gives a warm
@@ -731,14 +732,25 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
 - Non-player characters walk with the same moves as players. In a game
   script: `game.walk_to(id, pos)`, `game.follow(id, player, 2)`,
   `game.stop(id)`, `game.path(a, b)` and `game.can_see(a, b)`; the
-  `"arrive"` and `"stuck"` events say how it went. Give them
+  `"arrive"`, `"stuck"` and `"no_way"` events say how it went. Give them
   `rig = "player"` to animate.
+- Paths use each character's own body: its size, step and jump from
+  `game.set_movement(settings, id)` (`jump = 1.5` climbs 1 m blocks).
+  `game.path(a, b, {body = id})` searches as that character.
+- Many characters: pass `{later = true}` to `walk_to`/`follow` and the
+  search runs in the background over the next ticks, sharing
+  `game.set_path_budget(squares)` (2000 a tick) among all of them, so no
+  tick is slow. `{whole = true}`: go only if the way goes all the way.
+  `walk_to` answers `true` (all the way), `false` (no way all the way:
+  it goes as near as it can) or `nil` (nowhere to stand there).
+- `game.clock()` is a stopwatch in ms for scripts to time their own work.
 - Check a level before writing the AI: `nav_map` (where a character can
   stand, with an optional path drawn), `nav_path` (the corners of a
   path, and whether it reaches) and `nav_sight` (what blocks a line of
-  sight). In play sessions, `play_expect` can wait for the `"arrived"` or
-  `"stuck"` events.
-- A path that does not reach usually means a gap, a ledge over 0.85 m, a
+  sight). In play sessions, `play_expect` can wait for the `"arrived"`,
+  `"stuck"` or `"no_way"` events.
+- A path that does not reach usually means a gap, a ledge higher than
+  the character jumps (0.85 m by default), a
   drop over 3 m, a doorway narrower than about 0.6 m or lower than
   1.8 m, or water deeper than 0.7 m in the way (walkers do not swim:
   give them a bridge or a ford).
@@ -761,7 +773,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   `screen_save`'s description has a full HUD + pause menu example.
 - Text shows values with `{name}`; bars fill from `value` / `max`;
   `show_if` hides an element until a value is set (use it for menus that
-  come and go). List panels before what sits on them.
+  come and go). List panels before what sits on them. With
+  `game.set_pointer{world_clicks = true}` panels keep their clicks
+  (`catch_clicks: false` lets clicks through an element).
 - A **slot** shows an item: the picture of a prefab with a count, a wear
   bar and a tooltip. Hotbars, inventories, chests and crafting are slots
   with `click: true` and a script (`script_reference`, "Item slots"). A
@@ -774,8 +788,9 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   to check square and very wide screens too.
 - Scripts: `game.ui(player, name)` shows it, `game.ui_set(player, key,
   value)` sets values (nil removes), and `game.on("ui_click", function(p,
-  button, screen) ... end)` hears button clicks. Up to 256 values per
-  player.
+  button, screen) ... end)` hears button clicks. Up to 1024 values per
+  player (`game.set_limits{screen_values = n}` raises it; saved values:
+  4096, `saved_values = n`).
 - Icons: an element of kind `icon` draws an item's picture (a prefab or
   library prop by name) in its box: `"text": "pickaxe"`, or
   `"text": "{slot1}"` for a hotbar slot a script fills with
@@ -1276,7 +1291,15 @@ Games where players dig, build and shape the world need three things:
    `touching_wall` and the walking direction. Keys of the game's own:
    `game.set_keys{controls = {reload = "R"}}` and the `"control"`
    event (player, name, down). `game.set_camera{view = "third"}` shows
-   players their own figure; `fov` and `tilt` change the view. `game.held(player, "primary")` is true while a player
+   players their own figure; `fov` and `tilt` change the view; `pitch`,
+   `yaw`, `at` and `look_at` fix the camera (a strategy view from
+   above). `game.set_pointer{free = true, events = true, world_clicks =
+   true}` keeps the mouse free, sends the `"pointer"` event (moves,
+   presses, drags, releases with screen and world position, Shift, Ctrl,
+   Alt and held controls) and lets clicks reach the world with a screen
+   open; panels keep their clicks. Bots: play_step `pointer` {phase,
+   button, at, screen, start, shift}; play_view looks through the game's
+   camera. `game.held(player, "primary")` is true while a player
    holds the left mouse button ("secondary", "jump", "run" too): mine a
    block after holding it for a while.
    A second argument changes one player or walking character only
@@ -1508,8 +1531,14 @@ companion, or to let another AI play it.
   `run`, `jump` (a tap), `hold_jump`, `hold` (left button) and
   `hold_secondary` (right button), which last until a later step changes
   them, `controls` ({"reload": true} holds a game-made control), `look`,
-  `track` (a kind), `say`) and quits at its end, once every `--shots`
-  picture is taken. A replay file that cannot be read stops with an
+  `track` (a kind), `say`; the mouse: `pointer` [x, y] moves a drawn
+  pointer to that place of the view, 0 to 1 from the left and top, and
+  keeps it there; `click` "button_id" clicks that button or slot of the
+  game screen; `click_at` [x, y] clicks there (the world, or a panel);
+  `right` and `shift` change those clicks; `mouse_down` / `mouse_up`
+  "left" press and let go at the pointer, for drags) and quits at its
+  end, once every `--shots` picture is taken. A `click` on an element
+  the screen does not show is printed and makes the exit code 1. A replay file that cannot be read stops with an
   error (exit code 2) before the window opens. `--shots 2,5,8` saves
   pictures at those seconds after the game is ready (to `--capture`'s
   name with -1, -2...; default shot-1.png) and quits; if the game closes

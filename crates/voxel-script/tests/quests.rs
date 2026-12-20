@@ -217,6 +217,7 @@ fn press(core: &mut ServerCore, which: ActionKind) {
         ClientMsg::Act {
             which,
             aim: [1.0, 0.0, 0.0],
+            from: None,
         },
     );
 }

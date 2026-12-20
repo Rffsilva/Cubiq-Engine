@@ -84,8 +84,16 @@ pub struct ClientSlot {
     acted: [u64; voxel_sim::ActionKind::ALL.len()],
     /// The game-made controls this player holds down.
     pub held: std::collections::BTreeSet<String>,
+    /// What their free mouse pointer last did (games that ask for it).
+    pub pointer: Option<voxel_sim::Pointer>,
     /// The light change (see [`ServerCore::light`]) this client has.
     light_seen: u64,
+    /// Lighting for this player only (`game.set_lighting(fields, player)`),
+    /// over the game's own.
+    pub own_light: Option<crate::proto::LightCue>,
+    /// Counts changes of `own_light`; and the count this client has.
+    own_light_changes: u64,
+    own_light_seen: u64,
     /// The marks change (see [`ServerCore::marks`]) this client has.
     marks_seen: u64,
     /// The digging switch this client has.
@@ -329,6 +337,29 @@ pub struct CoreAccess<'a> {
     pub fall_limit: &'a mut usize,
     /// Labels, rising text, beams and rings (see [`ServerCore::marks`]).
     pub marks: &'a mut crate::marks::Marks,
+    /// How much each player may hold (see [`ServerCore::limits`]).
+    pub limits: &'a mut Limits,
+}
+
+/// How much a game lets each player hold (`game.set_limits`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// Saved values per player.
+    pub saved_values: usize,
+    /// Screen values per player (`game.ui_set`).
+    pub screen_values: usize,
+}
+
+/// Most screen values a game may let a player have.
+pub const MAX_SCREEN_VALUES_CEILING: usize = 16384;
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            saved_values: players::MAX_KEYS,
+            screen_values: voxel_ui::MAX_VALUES,
+        }
+    }
 }
 
 /// The light scripts set, and a count of its changes (clients are sent
@@ -421,8 +452,11 @@ impl CoreAccess<'_> {
                         s.ui.values.remove(key);
                     }
                     Some(v) => {
-                        if !s.ui.values.contains_key(key) && s.ui.values.len() >= voxel_ui::MAX_VALUES {
-                            return Err(format!("at most {} values per player", voxel_ui::MAX_VALUES));
+                        let max = self.limits.screen_values;
+                        if !s.ui.values.contains_key(key) && s.ui.values.len() >= max {
+                            return Err(format!(
+                                "at most {max} values per player (game.set_limits{{screen_values = n}} allows up to {MAX_SCREEN_VALUES_CEILING})"
+                            ));
                         }
                         if s.ui.values.get(key) == Some(v) {
                             continue;
@@ -537,6 +571,16 @@ impl CoreAccess<'_> {
         }
     }
 
+    /// Lighting for one player only (None: the game's lighting again).
+    pub fn set_player_light(&mut self, entity: EntityId, cue: Option<crate::proto::LightCue>) {
+        for c in self.clients.values_mut() {
+            if c.entity == entity {
+                c.own_light = cue.clone();
+                c.own_light_changes += 1;
+            }
+        }
+    }
+
     /// Set the HUD text of the player who owns `entity`.
     pub fn set_hud(&mut self, entity: EntityId, text: Option<String>) {
         for c in self.clients.values_mut() {
@@ -570,6 +614,8 @@ pub struct ServerCore {
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
     pub fall_limit: usize,
+    /// How much each player may hold (`game.set_limits`).
+    pub limits: Limits,
     /// Set when the world's `save_world` setting is on: the changes made
     /// since the game started are kept in the game folder.
     world_save: Option<WorldSave>,
@@ -652,6 +698,7 @@ impl ServerCore {
             light: Light::default(),
             marks: Default::default(),
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
+            limits: Limits::default(),
             world_save,
             world,
             dir: dir.to_path_buf(),
@@ -732,7 +779,8 @@ impl ServerCore {
         if self.clients.values().any(|c| c.name == name) || ["server", "agent", "(compacted)"].contains(&name) {
             return refuse(format!("the name '{name}' is taken"));
         }
-        let (data, problem) = players::load(&self.dir, name);
+        let (mut data, problem) = players::load(&self.dir, name);
+        data.max_values = self.limits.saved_values;
         if let Some(p) = problem {
             log::error!("{p}");
             self.log.push(LogLine::Error(p));
@@ -764,7 +812,11 @@ impl ServerCore {
                 talk_dirty: false,
                 acted: [0; voxel_sim::ActionKind::ALL.len()],
                 held: Default::default(),
+                pointer: None,
                 light_seen: 0,
+                own_light: None,
+                own_light_changes: 0,
+                own_light_seen: 0,
                 marks_seen: 0,
                 digging_sent: None,
                 first_person: Default::default(),
@@ -816,7 +868,8 @@ impl ServerCore {
             ClientMsg::Hello { .. } => {}
             ClientMsg::Input(i) => self.sim.push_input(player, i),
             ClientMsg::Action(_) if !self.digging => {}
-            ClientMsg::Act { which, aim } => self.act(id, which, aim),
+            ClientMsg::Act { which, aim, from } => self.act(id, which, aim, from),
+            ClientMsg::Pointer(p) => self.pointer(id, p),
             ClientMsg::Control { name, down } => self.control(id, name, down),
             ClientMsg::Action(a) => {
                 if let Err(e) = self.action(entity, &name, &a) {
@@ -895,7 +948,36 @@ impl ServerCore {
         }
     }
 
-    fn act(&mut self, id: ClientId, which: voxel_sim::ActionKind, aim: [f32; 3]) {
+    fn pointer(&mut self, id: ClientId, p: voxel_sim::Pointer) {
+        let Some(slot) = self.clients.get_mut(&id) else { return };
+        if !slot.first_person.pointer.events {
+            return;
+        }
+        let Some(p) = p.checked() else { return };
+        // Only the newest move of a tick is worth hearing.
+        let moved = matches!(p.phase, voxel_sim::PointerPhase::Move | voxel_sim::PointerPhase::Drag);
+        let entity = slot.entity;
+        slot.pointer = Some(p.clone());
+        if moved
+            && let Some(SimEvent::Pointer { pointer, .. }) = self
+                .pending_events
+                .iter_mut()
+                .rev()
+                .find(|e| matches!(e, SimEvent::Pointer { entity: e, .. } if *e == entity))
+            && pointer.phase == p.phase
+        {
+            **pointer = p;
+            return;
+        }
+        if self.pending_events.len() < 256 {
+            self.pending_events.push(SimEvent::Pointer {
+                entity,
+                pointer: Box::new(p),
+            });
+        }
+    }
+
+    fn act(&mut self, id: ClientId, which: voxel_sim::ActionKind, aim: [f32; 3], from: Option<[f64; 3]>) {
         let tick = self.sim.tick;
         let Some(slot) = self.clients.get_mut(&id) else { return };
         let last = &mut slot.acted[which.index()];
@@ -911,11 +993,17 @@ impl ServerCore {
             let (yaw, pitch) = (e.yaw.to_radians(), e.pitch.to_radians());
             DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos())
         });
+        // A camera away from the eyes (a free pointer, a view from above)
+        // aims from where it is; only games that set one up allow it.
+        let fp = &slot.first_person;
+        let away = fp.pointer.free || fp.pointer.world_clicks || fp.camera.third_person || fp.camera.at.is_some();
+        let from = from.filter(|f| away && f.iter().all(|c| c.is_finite() && c.abs() < 1e7));
         if self.pending_events.len() < 256 {
             self.pending_events.push(SimEvent::Action {
                 entity,
                 which,
                 aim: aim.to_array(),
+                from,
             });
         }
     }
@@ -1211,6 +1299,7 @@ impl ServerCore {
             light: &mut self.light,
             fall_limit: &mut self.fall_limit,
             marks: &mut self.marks,
+            limits: &mut self.limits,
         };
         f(&mut acc)
     }
@@ -1538,7 +1627,9 @@ impl ServerCore {
                 .then(|| slot.talk.as_ref().map(|t| t.view.clone()).unwrap_or_default()),
             items: slot.items_dirty.then(|| slot.data.items.clone()),
             quests,
-            light: (slot.light_seen != self.light.changes).then(|| self.light.cue.clone()).flatten(),
+            light: (slot.light_seen != self.light.changes || slot.own_light_seen != slot.own_light_changes)
+                .then(|| slot.own_light.clone().or_else(|| self.light.cue.clone()))
+                .flatten(),
             digging: (slot.digging_sent != Some(self.digging)).then_some(self.digging),
             first_person: slot.first_person_dirty.then(|| slot.first_person.clone()),
             params: (slot.params_sent.as_ref() != Some(&params)).then(|| params.clone()),
@@ -1549,6 +1640,7 @@ impl ServerCore {
             s.talk_dirty = false;
             s.items_dirty = false;
             s.light_seen = self.light.changes;
+            s.own_light_seen = s.own_light_changes;
             s.marks_seen = self.marks.changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;

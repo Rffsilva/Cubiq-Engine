@@ -10,8 +10,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use voxel_api::session::dialogue::{check_key, check_value, truthy};
 
-/// Most named values one player may hold.
-pub const MAX_KEYS: usize = 256;
+/// Most named values one player may hold, unless the game says otherwise
+/// (`game.set_limits{saved_values = n}`).
+pub const MAX_KEYS: usize = 4096;
+/// The most a game may let a player hold.
+pub const MAX_KEYS_CEILING: usize = 65536;
 /// Most different items one player may hold.
 pub const MAX_ITEM_KINDS: usize = 64;
 /// Most of one item.
@@ -26,6 +29,9 @@ pub struct PlayerData {
     pub data: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub items: BTreeMap<String, u32>,
+    /// Most named values (0: [`MAX_KEYS`]); the game's setting, not saved.
+    #[serde(skip)]
+    pub max_values: usize,
 }
 
 impl PlayerData {
@@ -39,8 +45,11 @@ impl PlayerData {
                 if self.data.get(key) == Some(&v) {
                     return Ok(false);
                 }
-                if !self.data.contains_key(key) && self.data.len() >= MAX_KEYS {
-                    return Err(format!("a player holds at most {MAX_KEYS} values"));
+                let max = if self.max_values == 0 { MAX_KEYS } else { self.max_values };
+                if !self.data.contains_key(key) && self.data.len() >= max {
+                    return Err(format!(
+                        "a player holds at most {max} values (game.set_limits{{saved_values = n}} allows up to {MAX_KEYS_CEILING})"
+                    ));
                 }
                 self.data.insert(key.to_string(), v);
                 Ok(true)
@@ -136,7 +145,7 @@ pub fn load(game_dir: &Path, player: &str) -> (PlayerData, Option<String>) {
             // Files edited by hand stay inside the limits.
             d.data.retain(|k, v| check_key(k).is_ok() && check_value(v).is_ok());
             d.items.retain(|k, n| check_key(k).is_ok() && *n > 0);
-            while d.data.len() > MAX_KEYS {
+            while d.data.len() > MAX_KEYS_CEILING {
                 d.data.pop_last();
             }
             while d.items.len() > MAX_ITEM_KINDS {
@@ -187,7 +196,7 @@ mod tests {
         for i in 0..MAX_KEYS {
             d.set(&format!("k{i}"), Some(json!(true))).unwrap();
         }
-        assert!(d.set("one_more", Some(json!(1))).unwrap_err().contains("at most 256"));
+        assert!(d.set("one_more", Some(json!(1))).unwrap_err().contains("at most 4096"));
         assert_eq!(d.set("k0", Some(json!(false))), Ok(true), "changing a value is always fine");
 
         assert_eq!(d.give("coin", 5), Ok(5));

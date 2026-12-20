@@ -53,12 +53,14 @@
 -- or send it somewhere with game.walk_to). A player whose `hidden` prop is
 -- true is not noticed or chased.
 --
--- Path searches are kept cheap so many npcs and animals fit in a tick:
--- each search looks at most `path_nodes` places (1000, about 30 m of
--- open ground round it), all npcs together search at most
--- `nodes_per_tick` places in one tick (2000; the rest wait for their next
--- think), and a failed way home is tried again a second later. Change
--- them with npc.configure{path_nodes = 3000, nodes_per_tick = 6000}.
+-- Path searches never make a tick slow: they run in the background
+-- (walk_to/follow with `later = true`), each looks at most `path_nodes`
+-- places (1000, about 30 m of open ground round it), and all background
+-- searches of the game together look at most `nodes_per_tick` places a
+-- tick (game.set_path_budget, 2000 by default; the rest go on next tick).
+-- A failed way home is tried again a second later. Change them with
+-- npc.configure{path_nodes = 3000, nodes_per_tick = 6000}. Searches use
+-- each npc's own body: its size, step and jump (game.set_movement).
 --
 -- Functions:
 --   npc.configure(settings): path_nodes and nodes_per_tick, above.
@@ -86,7 +88,6 @@ local all = {}
 local THINK = 0.2
 
 local limits = { path_nodes = 1000, nodes_per_tick = 2000 }
-local search_time, searched = -1, 0
 
 function npc.configure(t)
     for k, v in t do
@@ -97,22 +98,10 @@ function npc.configure(t)
             error("npc.configure: " .. k .. " must be a number of at least 1", 2)
         end
         limits[k] = v
+        if k == "nodes_per_tick" then
+            game.set_path_budget(v)
+        end
     end
-end
-
--- May another path search of `nodes` places run this tick? (The first
--- one of a tick always may.)
-local function may_search(nodes)
-    nodes = nodes or limits.path_nodes
-    local t = game.time()
-    if t ~= search_time then
-        search_time, searched = t, 0
-    end
-    if searched > 0 and searched + nodes > limits.nodes_per_tick then
-        return false
-    end
-    searched += nodes
-    return true
 end
 
 local function find(x)
@@ -156,14 +145,11 @@ local function set_state(self, state)
     kit.emit("npc_state", self.id, state, before)
 end
 
--- Start walking to a position. False when there is no way at all, nil
--- when too many searches ran this tick (try again at the next think).
+-- Start walking to a position (the way is found over the next ticks).
+-- False when there is nowhere to stand there.
 local function go(self, pos, run, max_nodes)
     max_nodes = max_nodes or limits.path_nodes
-    if not may_search(max_nodes) then
-        return nil
-    end
-    local ok, found = pcall(game.walk_to, self.id, pos, { run = run, max_nodes = max_nodes })
+    local ok, found = pcall(game.walk_to, self.id, pos, { run = run, max_nodes = max_nodes, later = true })
     return ok and found ~= nil
 end
 
@@ -186,9 +172,7 @@ local function chase(self, player)
     self.prey = player
     self.seen_at = game.time()
     set_state(self, "chase")
-    if may_search() then
-        pcall(game.follow, self.id, player, self.stop_at, { run = self.run, max_nodes = limits.path_nodes })
-    end
+    pcall(game.follow, self.id, player, self.stop_at, { run = self.run, max_nodes = limits.path_nodes, later = true })
 end
 
 -- The nearest living player it notices from where it stands.
@@ -365,8 +349,8 @@ local function think(self)
             end
         else
             set_state(self, "chase")
-            if not game.walking(self.id) and may_search() then
-                pcall(game.follow, self.id, t, self.stop_at, { run = self.run, max_nodes = limits.path_nodes })
+            if not game.walking(self.id) then
+                pcall(game.follow, self.id, t, self.stop_at, { run = self.run, max_nodes = limits.path_nodes, later = true })
             end
         end
     end

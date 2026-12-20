@@ -488,12 +488,12 @@ impl VoxelServer {
                     let (camera, me) = match (fixed, &bot) {
                         (Some(c), _) => (c, None),
                         (None, Some(bot)) => {
-                            let (eye, yaw, pitch) = p.eye(bot)?;
+                            let (eye, yaw, pitch) = p.view(bot)?;
                             let camera = CameraPose {
                                 position: eye.to_array(),
                                 yaw_deg: yaw as f32,
                                 pitch_deg: pitch as f32,
-                                fov_deg: 75.0,
+                                fov_deg: p.fov(bot).unwrap_or(75.0) as f32,
                             };
                             (camera, p.bot_entity(bot))
                         }

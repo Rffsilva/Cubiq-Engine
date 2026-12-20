@@ -49,6 +49,13 @@ pub struct PlayUi {
     /// Action buttons pressed this frame (left click or F: primary, right
     /// click: secondary, E: interact), each with the direction aimed in.
     pub press: Vec<(voxel_sim::ActionKind, [f64; 3])>,
+    /// Where this frame's presses are aimed from when they go through the
+    /// free mouse pointer: the camera.
+    pub press_from: Option<[f64; 3]>,
+    /// What the free mouse pointer did, for games that hear it.
+    pub pointer_out: Vec<voxel_sim::Pointer>,
+    /// Where on the screen (0 to 1) the button held down went down.
+    pub pointer_start: Option<[f64; 2]>,
     /// Game-made controls (`game.set_keys{controls = ...}`) held down now.
     pub held_controls: std::collections::BTreeSet<String>,
     /// Mouse wheel turned but not yet a whole step (in steps).
@@ -190,8 +197,12 @@ impl Play {
                 radius: 0.4,
             });
         }
+        let from = ui.press_from.take().map(DVec3::from_array);
         for (which, aim) in ui.press.drain(..) {
-            c.core.press(which, Some(DVec3::from_array(aim)));
+            c.core.press_from(which, Some(DVec3::from_array(aim)), from);
+        }
+        for p in ui.pointer_out.drain(..) {
+            c.core.pointer(p);
         }
         c.core.hold_controls(&ui.held_controls);
         if let Some(k) = ui.ui_click.take() {

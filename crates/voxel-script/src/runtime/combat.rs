@@ -25,6 +25,58 @@ const SHOOT_FIELDS: &[&str] = &[
     "from", "dir", "speed", "gravity", "life", "owner", "damage", "radius", "explode", "effect", "sound", "model", "name",
 ];
 
+/// How far the pointer's ray looks for the world, metres.
+const POINTER_REACH: f64 = 1000.0;
+
+/// What a pointer did, for scripts: where on the screen, the ray, what it
+/// points at in the world, buttons, keys and the screen element under it.
+pub(super) fn pointer_table(lua: &Lua, a: &CoreAccess<'_>, p: &voxel_sim::Pointer) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.raw_set("phase", p.phase.name())?;
+    if let Some(b) = p.button {
+        t.raw_set("button", b.name())?;
+    }
+    t.raw_set("x", p.screen[0])?;
+    t.raw_set("y", p.screen[1])?;
+    if let Some(s) = p.start {
+        let st = lua.create_table()?;
+        st.raw_set("x", s[0])?;
+        st.raw_set("y", s[1])?;
+        t.raw_set("start", st)?;
+    }
+    t.raw_set("from", pos_table(lua, p.from)?)?;
+    t.raw_set("dir", pos_table(lua, p.dir)?)?;
+    let buttons = lua.create_table()?;
+    for b in &p.buttons {
+        buttons.raw_set(b.name(), true)?;
+    }
+    t.raw_set("buttons", buttons)?;
+    t.raw_set("shift", p.shift)?;
+    t.raw_set("ctrl", p.ctrl)?;
+    t.raw_set("alt", p.alt)?;
+    let held = lua.create_table()?;
+    for h in &p.held {
+        held.raw_set(h.as_str(), true)?;
+    }
+    t.raw_set("held", held)?;
+    if let Some(o) = &p.over {
+        t.raw_set("over", o.as_str())?;
+    }
+    t.raw_set("on_screen", p.on_screen)?;
+    let hit = a
+        .session
+        .raycast(p.from, p.dir, POINTER_REACH, &voxel_api::Cancel::new(None))
+        .ok()
+        .flatten();
+    if let Some(h) = hit {
+        t.raw_set("point", pos_table(lua, h.point)?)?;
+        t.raw_set("normal", pos_table(lua, h.normal)?)?;
+        t.raw_set("distance", h.distance)?;
+        t.raw_set("material", h.material_name)?;
+    }
+    Ok(t)
+}
+
 /// Entity ids to leave out: nil, one id, or a list of ids.
 fn ids(v: &Value, what: &str) -> mlua::Result<Vec<EntityId>> {
     let one = |v: &Value| match v {
@@ -87,7 +139,37 @@ impl ScriptRules {
     /// A player pressed an action button: the "action" handlers hear it,
     /// and the interact key also reaches the nearest entity whose
     /// behaviour has an `interact` method.
-    pub(super) fn on_action(&self, ac: &RefCell<&mut CoreAccess<'_>>, entity: EntityId, which: ActionKind, aim: [f64; 3]) {
+    /// A player's free mouse pointer: the "pointer" handlers hear it.
+    pub(super) fn on_pointer(&self, ac: &RefCell<&mut CoreAccess<'_>>, entity: EntityId, p: &voxel_sim::Pointer) {
+        let handlers = self.handlers("pointer");
+        if handlers.is_empty() {
+            return;
+        }
+        let t = pointer_table(&self.lua, &ac.borrow(), p);
+        match t {
+            Ok(t) => {
+                for (s, f) in handlers {
+                    self.call(
+                        ac,
+                        &s,
+                        &f,
+                        (entity.0, t.clone()),
+                        &format!("'pointer' {} of {}", p.phase.name(), entity.0),
+                    );
+                }
+            }
+            Err(e) => log::warn!("pointer event: {e}"),
+        }
+    }
+
+    pub(super) fn on_action(
+        &self,
+        ac: &RefCell<&mut CoreAccess<'_>>,
+        entity: EntityId,
+        which: ActionKind,
+        aim: [f64; 3],
+        from: Option<[f64; 3]>,
+    ) {
         let eye = {
             let a = ac.borrow();
             let Some(e) = a.sim.entities.get(&entity) else { return };
@@ -117,7 +199,9 @@ impl ScriptRules {
             }
         }
         for (s, f) in self.handlers("action") {
-            let args = (|| Ok::<_, mlua::Error>((pos_table(&self.lua, aim)?, pos_table(&self.lua, eye.to_array())?)))();
+            // A click through a free pointer aims from the camera.
+            let start = from.unwrap_or(eye.to_array());
+            let args = (|| Ok::<_, mlua::Error>((pos_table(&self.lua, aim)?, pos_table(&self.lua, start)?)))();
             match args {
                 Ok((aim, eye)) => self.call(
                     ac,
@@ -439,9 +523,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if let Some(t) = settings {
                 for pair in t.clone().pairs::<String, Value>() {
                     let (k, _) = pair?;
-                    if !["view", "distance", "height", "side", "fov", "tilt"].contains(&k.as_str()) {
+                    if !["view", "distance", "height", "side", "fov", "tilt", "pitch", "yaw", "at", "look_at"].contains(&k.as_str()) {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side (metres), fov and tilt (degrees)"
+                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions)"
                         )));
                     }
                 }
@@ -463,6 +547,16 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 cam.side = num("side", -16.0, 16.0)?;
                 cam.fov = num("fov", 10.0, 170.0)?;
                 cam.tilt = num("tilt", -180.0, 180.0)?.unwrap_or(0.0);
+                cam.pitch = num("pitch", -90.0, 90.0)?;
+                cam.yaw = num("yaw", -720.0, 720.0)?.map(|y| y.rem_euclid(360.0));
+                let place = |k: &str| -> mlua::Result<Option<[f64; 3]>> {
+                    match t.raw_get::<Value>(k)? {
+                        Value::Nil => Ok(None),
+                        v => Ok(Some(vec3(&v, &format!("{W}: {k}"))?.to_array())),
+                    }
+                };
+                cam.at = place("at")?;
+                cam.look_at = place("look_at")?;
             }
             ac.borrow_mut().first_person(player.map(EntityId), |f| f.camera = cam.clone());
             Ok(())
@@ -485,7 +579,57 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.set("side", cam.side.unwrap_or(0.0))?;
             t.set("fov", cam.fov)?;
             t.set("tilt", cam.tilt)?;
+            t.set("pitch", cam.pitch)?;
+            t.set("yaw", cam.yaw)?;
+            if let Some(p) = cam.at {
+                t.set("at", pos_table(lua, p)?)?;
+            }
+            if let Some(p) = cam.look_at {
+                t.set("look_at", pos_table(lua, p)?)?;
+            }
             Ok(t)
+        })?,
+    )?;
+    set(
+        "set_pointer",
+        scope.create_function(move |_, (settings, player): (Option<Table>, Option<u32>)| {
+            const W: &str = "game.set_pointer";
+            let mut ps = voxel_net::proto::PointerSettings::default();
+            if let Some(t) = settings {
+                for pair in t.pairs::<String, Value>() {
+                    let (k, v) = pair?;
+                    let Value::Boolean(b) = v else {
+                        return Err(rt_err(format!("{W}: {k} must be true or false")));
+                    };
+                    match k.as_str() {
+                        "free" => ps.free = b,
+                        "events" => ps.events = b,
+                        "world_clicks" => ps.world_clicks = b,
+                        _ => {
+                            return Err(rt_err(format!(
+                                "{W}: unknown setting '{k}'; settings are free, events and world_clicks"
+                            )));
+                        }
+                    }
+                }
+            }
+            ac.borrow_mut().first_person(player.map(EntityId), |f| f.pointer = ps.clone());
+            Ok(())
+        })?,
+    )?;
+    set(
+        "pointer",
+        scope.create_function(move |lua, player: u32| {
+            let a = ac.borrow();
+            match a
+                .clients
+                .values()
+                .find(|c| c.entity == EntityId(player))
+                .and_then(|c| c.pointer.as_ref())
+            {
+                Some(p) => Ok(Value::Table(pointer_table(lua, &a, p)?)),
+                None => Ok(Value::Nil),
+            }
         })?,
     )?;
     set(

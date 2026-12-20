@@ -396,6 +396,49 @@ game.on("arrive", function(e) game.log("on arrive", e) end)
 }
 
 #[test]
+fn background_searches_walk_later_and_say_when_there_is_no_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = r#"
+local near, far
+game.on("join", function(p)
+    local t0 = game.clock()
+    near = game.spawn{kind = "npc", name = "near", pos = {x = -4, y = 0, z = 3}}
+    far = game.spawn{kind = "npc", name = "far", pos = {x = 4, y = 0, z = 3}}
+    game.set_path_budget(50)
+    game.log("budget", game.path_budget())
+    game.log("sent", game.walk_to(near, {x = 2, y = 0, z = 3}, {later = true}))
+    game.log("searching", game.walking(near))
+    game.log("far", game.walk_to(far, {x = 40, y = 0, z = 3}, {later = true, max_nodes = 30, whole = true}))
+    game.log("body", game.path({x = 0, y = 0, z = 0}, {x = 3, y = 0, z = 0}, {body = near}).complete)
+    game.log("clock", game.clock() >= t0)
+end)
+game.on("arrive", function(e) game.log("arrive", game.entity(e).name) end)
+game.on("no_way", function(e) game.log("no way", game.entity(e).name, game.walking(e)) end)
+"#;
+    let mut core = server(dir.path(), &[("goal", "return {}"), ("s", s)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..200 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    for want in [
+        "[s] budget 50",
+        "[s] sent true",
+        "[s] searching true",
+        "[s] far true",
+        "[s] body true",
+        "[s] clock true",
+        "[s] arrive near",
+        "[s] no way far false",
+    ] {
+        assert!(info.iter().any(|l| l == want), "{want}: {info:?}");
+    }
+    let f = core.sim.entities.values().find(|e| e.name == "far").unwrap();
+    assert!((f.pos().x - 4.0).abs() < 0.1, "stayed: {:?}", f.pos);
+}
+
+#[test]
 fn cutscenes_play_for_players_and_end_by_themselves() {
     let dir = tempfile::tempdir().unwrap();
     let s = r#"

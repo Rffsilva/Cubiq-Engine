@@ -6,6 +6,7 @@
 
 use glam::DVec3;
 use serde::Deserialize;
+use voxel_egui::egui;
 use voxel_sim::ActionKind;
 
 use super::play::{Play, PlayUi};
@@ -41,6 +42,35 @@ pub struct Step {
     pub track: Option<String>,
     /// Chat lines to send.
     pub say: Vec<String>,
+    /// Move the mouse pointer to this place of the view: 0 to 1 from the
+    /// left and from the top. It stays there, drawn in the window (hover,
+    /// the game's "pointer" event, drags with `mouse_down`).
+    pub pointer: Option<[f64; 2]>,
+    /// Click the button or slot of the game screen with this id: the
+    /// pointer moves to its middle, then clicks.
+    pub click: Option<String>,
+    /// Click at this place of the view (0 to 1): the world, or whatever
+    /// screen element is there.
+    pub click_at: Option<[f64; 2]>,
+    /// With `click` / `click_at`: the right button.
+    pub right: bool,
+    /// Hold Shift for this step's clicks and mouse buttons.
+    pub shift: bool,
+    /// Press a mouse button down at the pointer ("left", "right",
+    /// "middle"); move the pointer in later steps to drag.
+    pub mouse_down: Option<voxel_sim::PointerButton>,
+    /// Let a mouse button go at the pointer.
+    pub mouse_up: Option<voxel_sim::PointerButton>,
+}
+
+/// A mouse change a replay makes, in the frame it is due.
+#[derive(Debug, Clone)]
+enum Mouse {
+    /// Move to a place of the view (0 to 1).
+    To([f64; 2]),
+    /// Move to the middle of a screen element.
+    ToElement(String),
+    Button(voxel_sim::PointerButton, bool, bool),
 }
 
 #[derive(Debug, Default)]
@@ -65,6 +95,13 @@ pub struct Replay {
     controls: std::collections::BTreeSet<String>,
     jump: f64,
     aim: Aim,
+    /// Mouse changes still to make, one batch a frame (a click's press and
+    /// release go in frames of their own).
+    mouse: std::collections::VecDeque<Vec<Mouse>>,
+    /// Where the pointer is now (0 to 1 of the view).
+    pointer: Option<[f64; 2]>,
+    /// Clicks that found no such screen element.
+    pub problems: Vec<String>,
 }
 
 impl Replay {
@@ -120,6 +157,7 @@ impl Replay {
             for line in &s.say {
                 game.client.core.chat(line);
             }
+            self.mouse.extend(mouse_of(s));
             self.next += 1;
         }
         let eye = game.client.core.eye();
@@ -159,7 +197,113 @@ impl Replay {
         let cp = (*pitch as f64).cos();
         let dir = [cos * cp, (*pitch as f64).sin(), sin * cp];
         ui.press = presses.into_iter().map(|k| (k, dir)).collect();
-        self.next == self.steps.len()
+        // Done once the last step is in and its clicks are made.
+        self.next == self.steps.len() && self.mouse.is_empty()
+    }
+}
+
+/// The mouse changes of a step, one batch a frame.
+fn mouse_of(s: &Step) -> Vec<Vec<Mouse>> {
+    let mut batches = Vec::new();
+    {
+        use voxel_sim::PointerButton as B;
+        let shift = s.shift;
+        let button = if s.right { B::Right } else { B::Left };
+        let mut now = Vec::new();
+        if let Some(p) = s.pointer {
+            now.push(Mouse::To(p));
+        }
+        if let Some(b) = s.mouse_down {
+            now.push(Mouse::Button(b, true, shift));
+        }
+        if let Some(b) = s.mouse_up {
+            now.push(Mouse::Button(b, false, shift));
+        }
+        let click = match (&s.click, s.click_at) {
+            (Some(id), _) => Some(Mouse::ToElement(id.clone())),
+            (None, Some(p)) => Some(Mouse::To(p)),
+            (None, None) => None,
+        };
+        if !now.is_empty() {
+            batches.push(now);
+        }
+        if let Some(to) = click {
+            // Point at it, press, let go: a frame each, as a hand would.
+            batches.push(vec![to]);
+            batches.push(vec![Mouse::Button(button, true, shift)]);
+            batches.push(vec![Mouse::Button(button, false, shift)]);
+        }
+    }
+    batches
+}
+
+impl Replay {
+    /// This frame's mouse events for the view `rect` (points), and where
+    /// the pointer is to be drawn. `screen` is the game screen shown.
+    pub fn mouse(
+        &mut self,
+        rect: egui::Rect,
+        screen: Option<&(
+            std::sync::Arc<voxel_ui::Layout>,
+            std::collections::BTreeMap<String, serde_json::Value>,
+        )>,
+    ) -> (Vec<egui::Event>, Option<egui::Pos2>) {
+        let at = |p: [f64; 2]| rect.min + egui::vec2(p[0] as f32 * rect.width(), p[1] as f32 * rect.height());
+        let mut out = Vec::new();
+        for m in self.mouse.pop_front().unwrap_or_default() {
+            match m {
+                Mouse::To(p) => self.pointer = Some([p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]),
+                Mouse::ToElement(id) => {
+                    let placed = screen.and_then(|(l, v)| {
+                        l.place(rect.width() as f64, rect.height() as f64, v)
+                            .into_iter()
+                            .find(|e| e.id == id)
+                    });
+                    match placed {
+                        Some(e) => {
+                            let r = e.rect;
+                            self.pointer = Some([
+                                (r[0] + r[2] * 0.5) / rect.width().max(1.0) as f64,
+                                (r[1] + r[3] * 0.5) / rect.height().max(1.0) as f64,
+                            ]);
+                        }
+                        None => {
+                            let line = match screen {
+                                Some(_) => format!("--replay: the screen shows no element '{id}' to click"),
+                                None => format!("--replay: no game screen is shown, so '{id}' cannot be clicked"),
+                            };
+                            eprintln!("{line}");
+                            self.problems.push(line);
+                            // Its press and release click nothing.
+                            self.mouse.pop_front();
+                            self.mouse.pop_front();
+                        }
+                    }
+                }
+                Mouse::Button(b, down, shift) => {
+                    let pos = at(self.pointer.unwrap_or([0.5, 0.5]));
+                    out.push(egui::Event::PointerButton {
+                        pos,
+                        button: match b {
+                            voxel_sim::PointerButton::Left => egui::PointerButton::Primary,
+                            voxel_sim::PointerButton::Right => egui::PointerButton::Secondary,
+                            voxel_sim::PointerButton::Middle => egui::PointerButton::Middle,
+                        },
+                        pressed: down,
+                        modifiers: egui::Modifiers {
+                            shift,
+                            ..Default::default()
+                        },
+                    });
+                }
+            }
+        }
+        let p = self.pointer.map(at);
+        if let Some(p) = p {
+            // Every frame, so the real cursor cannot take it elsewhere.
+            out.insert(0, egui::Event::PointerMoved(p));
+        }
+        (out, p)
     }
 }
 
@@ -188,5 +332,46 @@ mod tests {
         assert_eq!(r.steps[0].hold_jump, Some(true));
         assert_eq!(r.steps[0].hold_secondary, Some(true));
         assert_eq!(r.steps[0].controls.get("reload"), Some(&true));
+    }
+
+    #[test]
+    fn the_mouse_points_clicks_buttons_and_drags() {
+        use voxel_ui::{Kind, Layout};
+        let mut r = Replay::parse(
+            r#"[{"t":0,"pointer":[0.25,0.5],"mouse_down":"left"},{"t":0,"pointer":[0.75,0.5],"mouse_up":"left","shift":true},
+                {"t":0,"click":"button1"},{"t":0,"click":"nope"}]"#,
+        )
+        .unwrap();
+        let steps = std::mem::take(&mut r.steps);
+        for s in &steps {
+            r.mouse.extend(mouse_of(s));
+        }
+        let mut l = Layout::default();
+        l.add(Kind::Button);
+        let screen = (std::sync::Arc::new(l), Default::default());
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
+        let mut frames = Vec::new();
+        while !r.mouse.is_empty() {
+            frames.push(r.mouse(rect, Some(&screen)).0);
+        }
+        let pressed = |e: &egui::Event| match e {
+            egui::Event::PointerButton {
+                pos, pressed, modifiers, ..
+            } => Some((pos.x, *pressed, modifiers.shift)),
+            _ => None,
+        };
+        let buttons: Vec<_> = frames.iter().flatten().filter_map(pressed).collect();
+        // A drag from a quarter to three quarters across, then the button's click.
+        assert_eq!(
+            buttons,
+            [
+                (480.0, true, false),
+                (1440.0, false, true),
+                (960.0, true, false),
+                (960.0, false, false)
+            ]
+        );
+        assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
+        assert!(r.problems[0].contains("'nope'"));
     }
 }

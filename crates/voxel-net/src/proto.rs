@@ -47,7 +47,15 @@ pub enum ClientMsg {
         /// 1). All zero: where their character looks.
         #[serde(default)]
         aim: [f32; 3],
+        /// Where the aim starts, when not at the character's eyes: the
+        /// camera, for a click through a free mouse pointer (games that
+        /// take world clicks or move the camera away from the eyes).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<[f64; 3]>,
     },
+    /// The free mouse pointer moved, was pressed, dragged or let go
+    /// (only for games that ask: `game.set_pointer{events = true}`).
+    Pointer(voxel_sim::Pointer),
     /// A control the game made (`game.set_keys{controls = ...}`) went
     /// down or up.
     Control {
@@ -300,6 +308,34 @@ pub struct FirstPerson {
     /// game changed.
     #[serde(default, skip_serializing_if = "CameraView::is_default")]
     pub camera: CameraView,
+    /// What the mouse pointer does (`game.set_pointer`): only what the
+    /// game changed.
+    #[serde(default, skip_serializing_if = "PointerSettings::is_default")]
+    pub pointer: PointerSettings,
+}
+
+/// How a game uses the player's mouse pointer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PointerSettings {
+    /// The pointer stays free (shown, not captured): the mouse points
+    /// instead of turning the view (strategy and building games).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
+    /// The game hears the free pointer: moves, presses, drags and
+    /// releases, with Shift, Ctrl, Alt and the controls held.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub events: bool,
+    /// Clicks on the world reach the game as actions (aimed through the
+    /// pointer) even while a screen with buttons is open; clicks on the
+    /// screen's panels and buttons stay on the screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub world_clicks: bool,
+}
+
+impl PointerSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// How a player's camera looks at the world.
@@ -324,6 +360,21 @@ pub struct CameraView {
     /// Tilt round the view direction, degrees (positive leans right).
     #[serde(skip_serializing_if = "is_zero_f64")]
     pub tilt: f64,
+    /// The camera looks this far up (positive) or down (negative),
+    /// degrees, whatever the mouse does; None: where the player looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
+    /// The camera faces this way, degrees (0 = +x, 90 = +z), whatever the
+    /// mouse does; None: where the player looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw: Option<f64>,
+    /// The camera stays at this place, metres, instead of going with the
+    /// character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 3]>,
+    /// The camera looks at this point, metres (instead of pitch and yaw).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_at: Option<[f64; 3]>,
 }
 
 fn is_zero_f64(v: &f64) -> bool {
@@ -333,6 +384,23 @@ fn is_zero_f64(v: &f64) -> bool {
 impl CameraView {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The camera's direction when the game fixes it, degrees (yaw,
+    /// pitch), from the player's own `look` for what it leaves free.
+    /// None: the player's own look. `camera` is where the camera is.
+    pub fn fixed_look(&self, look: (f64, f64), camera: glam::DVec3) -> Option<(f64, f64)> {
+        if let Some(t) = self.look_at {
+            let d = glam::DVec3::from_array(t) - camera;
+            let flat = (d.x * d.x + d.z * d.z).sqrt();
+            if d.length() > 1e-6 {
+                return Some((d.z.atan2(d.x).to_degrees(), d.y.atan2(flat).to_degrees()));
+            }
+        }
+        if self.yaw.is_none() && self.pitch.is_none() {
+            return None;
+        }
+        Some((self.yaw.unwrap_or(look.0), self.pitch.unwrap_or(look.1)))
     }
 
     /// Where the camera wants to be for eyes at `eye` looking along `fwd`

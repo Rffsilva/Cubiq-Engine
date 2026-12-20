@@ -432,6 +432,7 @@ impl Build<'_> {
             show_if: String::new(),
             click: false,
             follow: false,
+            catch_clicks: None,
         };
         let mut l = Layout {
             description: description.into(),

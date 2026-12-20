@@ -3,3 +3,12 @@
 # to start. The cc crate sees this too and builds Luau with /MT.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# macOS: link with scripts/macos-linker.sh, which uses an SDK made for the
+# Mac's own macOS when the newest installed SDK is for a newer one (the
+# macOS 27 SDK on macOS 26 breaks linking). It is `cc` otherwise.
+[target.aarch64-apple-darwin]
+linker = "scripts/macos-linker.sh"
+
+[target.x86_64-apple-darwin]
+linker = "scripts/macos-linker.sh"

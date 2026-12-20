@@ -784,9 +784,110 @@ fn history(ui: &mut egui::Ui, st: &mut EditorState) {
     });
 }
 
+/// The arrow of a replay's mouse pointer, over everything.
+fn draw_replay_pointer(ctx: &egui::Context, at: egui::Pos2) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("replay_pointer")));
+    let pts = [
+        at,
+        at + egui::vec2(0.0, 18.0),
+        at + egui::vec2(4.5, 13.5),
+        at + egui::vec2(8.0, 20.0),
+        at + egui::vec2(10.5, 19.0),
+        at + egui::vec2(7.0, 12.5),
+        at + egui::vec2(13.0, 12.5),
+    ];
+    p.add(egui::Shape::convex_polygon(
+        pts.to_vec(),
+        Color32::WHITE,
+        Stroke::new(1.2, Color32::BLACK),
+    ));
+}
+
+/// What the free mouse pointer did this frame, for games that hear it
+/// (`game.set_pointer{events = true}`): presses, releases, and a move or
+/// drag.
+#[allow(clippy::too_many_arguments)]
+fn pointer_events(
+    ui: &egui::Ui,
+    p: &mut super::play::PlayUi,
+    rect: egui::Rect,
+    at: egui::Pos2,
+    from: [f64; 3],
+    dir: [f64; 3],
+    over: Option<String>,
+    on_screen: bool,
+) {
+    use voxel_sim::{PointerButton as B, PointerPhase as Ph};
+    let screen = [
+        ((at.x - rect.min.x) / rect.width().max(1.0)) as f64,
+        ((at.y - rect.min.y) / rect.height().max(1.0)) as f64,
+    ];
+    const BUTTONS: [(egui::PointerButton, B); 3] = [
+        (egui::PointerButton::Primary, B::Left),
+        (egui::PointerButton::Secondary, B::Right),
+        (egui::PointerButton::Middle, B::Middle),
+    ];
+    let (pressed, released, down, mods) = ui.ctx().input(|i| {
+        let f = |g: &dyn Fn(egui::PointerButton) -> bool| BUTTONS.iter().filter(|(e, _)| g(*e)).map(|(_, b)| *b).collect::<Vec<_>>();
+        (
+            f(&|b| i.pointer.button_pressed(b)),
+            f(&|b| i.pointer.button_released(b)),
+            f(&|b| i.pointer.button_down(b)),
+            i.modifiers,
+        )
+    });
+    let base = voxel_sim::Pointer {
+        screen,
+        from,
+        dir,
+        buttons: down.clone(),
+        shift: mods.shift,
+        ctrl: mods.ctrl || mods.command,
+        alt: mods.alt,
+        over,
+        on_screen,
+        ..Default::default()
+    };
+    for b in pressed {
+        p.pointer_start = Some(screen);
+        p.pointer_out.push(voxel_sim::Pointer {
+            phase: Ph::Press,
+            button: Some(b),
+            start: Some(screen),
+            ..base.clone()
+        });
+    }
+    for b in released {
+        p.pointer_out.push(voxel_sim::Pointer {
+            phase: Ph::Release,
+            button: Some(b),
+            start: p.pointer_start,
+            ..base.clone()
+        });
+    }
+    if down.is_empty() {
+        p.pointer_start = None;
+    }
+    // Every frame: the view can move under a still pointer too (the
+    // client sends only changes, at most once a tick).
+    p.pointer_out.push(match down.first() {
+        Some(b) => voxel_sim::Pointer {
+            phase: Ph::Drag,
+            button: Some(*b),
+            start: p.pointer_start,
+            ..base
+        },
+        None => voxel_sim::Pointer { phase: Ph::Move, ..base },
+    });
+}
+
 /// The world view: camera control, picking, tool clicks and gizmos.
 fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: &mut Sampler, size: (u32, u32), dt: f64) {
     let rect = ui.max_rect();
+    st.view_rect = Some(rect);
+    if let Some(at) = st.replay_pointer {
+        draw_replay_pointer(ui.ctx(), at);
+    }
     let resp = ui.interact(rect, ui.scope_id().with("viewport"), egui::Sense::click_and_drag());
     let ppp = ui.ctx().pixels_per_point();
 
@@ -987,6 +1088,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         if let Some(pl) = &mut st.player {
             pl.pointer = p.dialogue.is_some()
                 || p.inventory.is_some()
+                || p.first_person.pointer.free
                 || p.screen
                     .as_ref()
                     .is_some_and(|(l, v)| l.place(rect.width() as f64, rect.height() as f64, v).iter().any(|e| e.click));
@@ -1032,6 +1134,27 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // the pointer is not over the view).
         let aim = cam.ray(hover_px.unwrap_or((size.0 as f32 * 0.5, size.1 as f32 * 0.5))).to_array();
         let shift = ui.ctx().input(|i| i.modifiers.shift);
+        // What is under the free pointer: the element there, and whether
+        // it catches clicks (a panel) so they do not reach the world.
+        let (over, on_panel) = match (&p.screen, hover.filter(|_| pointer)) {
+            (Some((l, v)), Some(h)) => l.under(
+                (h.x - rect.min.x) as f64,
+                (h.y - rect.min.y) as f64,
+                rect.width() as f64,
+                rect.height() as f64,
+                v,
+            ),
+            _ => (None, false),
+        };
+        if pointer {
+            p.press_from = Some(cam.pos.to_array());
+        }
+        if pointer
+            && p.first_person.pointer.events
+            && let (Some(h), Some(px)) = (hover, hover_px)
+        {
+            pointer_events(ui, p, rect, h, cam.pos.to_array(), cam.ray(px).to_array(), over, on_panel);
+        }
         let (key_attack, key_other, key_interact) = if talking || ui.ctx().egui_wants_keyboard_input() {
             (false, false, false)
         } else {
@@ -1103,8 +1226,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             && let Some(id) = button
         {
             p.ui_click = Some(super::play::UiClick { id, right: !click, shift });
-        } else if st.player.as_ref().is_some_and(|pl| pl.pointer) {
-            // Beside the buttons of a menu: nothing in the world is hit.
+        } else if st.player.as_ref().is_some_and(|pl| pl.pointer) && !p.first_person.pointer.world_clicks {
+            // Beside the buttons of a menu: nothing in the world is hit
+            // (unless the game takes world clicks).
+        } else if pointer && on_panel {
+            // On a panel of the game's screen: the click stays there.
         } else if click && left_is_primary {
             p.hand.borrow_mut().click();
             // A click attacks (or uses), and digs too in games that let
