@@ -444,11 +444,12 @@ fn shown_marks(core: &voxel_net::client::ClientCore, now: f64) -> Vec<ShownMark>
     let view = core.view(now);
     let me = core.entity;
     let feet = core.feet();
-    let pos = |id: u32| -> Option<DVec3> {
+    let my_yaw = core.look().0;
+    let pos = |id: u32| -> Option<(DVec3, f64)> {
         if id == me {
-            return Some(feet);
+            return Some((feet, my_yaw));
         }
-        view.iter().find(|e| e.id == id).map(|e| DVec3::from_array(e.pos))
+        view.iter().find(|e| e.id == id).map(|e| (DVec3::from_array(e.pos), e.yaw))
     };
     core.marks
         .iter()

@@ -471,7 +471,31 @@ impl Session {
         overwrite: bool,
         cancel: &Cancel,
     ) -> ApiResult<PrefabInfo> {
+        self.prefab_from_shapes_detail(name, description, parts, 1, overwrite, cancel)
+    }
+
+    /// [`Self::prefab_from_shapes`] with finer voxels: `detail` model
+    /// voxels per world voxel edge (1: 6.25 cm, 2: 3.125 cm, 4: 1.5625 cm).
+    /// Finer prefabs keep their fine voxels for moving objects (rig parts,
+    /// held things) and stamp a world-size copy.
+    pub fn prefab_from_shapes_detail(
+        &mut self,
+        name: &str,
+        description: &str,
+        parts: &[ShapePart],
+        detail: u8,
+        overwrite: bool,
+        cancel: &Cancel,
+    ) -> ApiResult<PrefabInfo> {
         self.writable_check()?;
+        if ![1, 2, 4].contains(&detail) {
+            return Err(ApiError::invalid(
+                "detail",
+                "detail is 1 (6.25 cm voxels), 2 (3.125 cm) or 4 (1.5625 cm)",
+            ));
+        }
+        let vox = VOXEL / detail as f64;
+        let max_side = if detail == 1 { MAX_SHAPES_SIDE } else { 8.0 / detail as f64 };
         voxel_project::validate_name("prefab", name).map_err(|e| ApiError::from(e).with_field("name"))?;
         check_description(description)?;
         if parts.is_empty() || parts.len() > MAX_SHAPE_PARTS {
@@ -507,16 +531,20 @@ impl Session {
                 .with_hint("give at least one shape with a material"));
         }
         let side = (hi - lo).max_element();
-        if side > MAX_SHAPES_SIDE {
+        if side > max_side {
             return Err(ApiError::invalid(
                 "parts",
-                format!("the shapes span {side:.1} m; a prefab from shapes is at most {MAX_SHAPES_SIDE} m on a side"),
+                format!("the shapes span {side:.1} m; a prefab from shapes at detail {detail} is at most {max_side} m on a side"),
             )
-            .with_hint("build bigger things in a world and save them with prefab_from_region"));
+            .with_hint(if detail > 1 {
+                "use a lower detail, or make the thing from several prefabs"
+            } else {
+                "build bigger things in a world and save them with prefab_from_region"
+            }));
         }
         // Every voxel whose centre is inside the shapes.
-        let v0 = (lo / VOXEL).floor().as_ivec3();
-        let v1 = (hi / VOXEL).ceil().as_ivec3();
+        let v0 = (lo / vox).floor().as_ivec3();
+        let v1 = (hi / vox).ceil().as_ivec3();
         let size = v1 - v0;
         let mut voxels = vec![0u16; (size.x * size.y * size.z) as usize];
         let (mut smin, mut smax) = (IVec3::MAX, IVec3::MIN);
@@ -524,7 +552,7 @@ impl Session {
             cancel.check()?;
             for y in 0..size.y {
                 for x in 0..size.x {
-                    let c = ((v0 + IVec3::new(x, y, z)).as_dvec3() + 0.5) * VOXEL;
+                    let c = ((v0 + IVec3::new(x, y, z)).as_dvec3() + 0.5) * vox;
                     let mut m = 0u16;
                     for (shape, material, carve) in &shapes {
                         if shape.sdf(c) <= 0.0 {
@@ -543,7 +571,7 @@ impl Session {
         if smin.x > smax.x {
             return Err(ApiError::invalid(
                 "parts",
-                "the shapes hold no voxel (each side must be at least 6.25 cm)",
+                format!("the shapes hold no voxel (each side must be at least {:.4} m)", vox),
             ));
         }
         // Trim to the solid voxels.
@@ -557,6 +585,21 @@ impl Session {
             }
         }
         let model = VoxelModel::new(t, trimmed).ok_or_else(|| ApiError::invalid("parts", "the prefab is too big"))?;
-        self.save_prefab(name, model, description, format!("built from {} shape(s)", parts.len()), overwrite)
+        let source = format!("built from {} shape(s)", parts.len());
+        if detail == 1 {
+            return self.save_prefab(name, model, description, source, overwrite);
+        }
+        let small = crate::session::workshop::downsample(&model, detail as i32);
+        let fs = model.size();
+        let (hash, _) = self.models.put(model)?;
+        self.save_prefab(name, small, description, source, overwrite)?;
+        let mut p = self.models.prefab(name)?;
+        p.fine = Some(crate::models::FineModel {
+            model: hash,
+            size: fs.to_array(),
+            detail,
+        });
+        self.models.prefab_save(name, &p)?;
+        Ok(info(name, &p, self.materials()))
     }
 }

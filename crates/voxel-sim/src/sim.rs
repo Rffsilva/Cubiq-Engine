@@ -848,6 +848,18 @@ fn spawn_facing(e: &Entity) -> f64 {
     }
 }
 
+/// Take away a game's steady motion once its time is up.
+fn expire_motion(e: &mut Entity, tick: u64) {
+    if let Some(m) = e.moves.as_mut()
+        && m.motion.is_some_and(|mo| mo.until.is_some_and(|u| tick >= u))
+    {
+        m.motion = None;
+        if m.is_empty() {
+            e.moves = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1107,17 +1119,5 @@ mod tests {
         assert!((sim.entities[&guard].pos() - sim.entities[&me].pos()).length() <= 1.6);
         assert!(sim.entities[&guard].walk.is_some(), "still following");
         assert!(sim.stop_walking(guard));
-    }
-}
-
-/// Take away a game's steady motion once its time is up.
-fn expire_motion(e: &mut Entity, tick: u64) {
-    if let Some(m) = e.moves.as_mut()
-        && m.motion.is_some_and(|mo| mo.until.is_some_and(|u| tick >= u))
-    {
-        m.motion = None;
-        if m.is_empty() {
-            e.moves = None;
-        }
     }
 }

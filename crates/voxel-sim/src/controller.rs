@@ -621,4 +621,164 @@ mod tests {
         };
         assert_eq!(path(), path());
     }
+
+    fn with_motion(m: Motion) -> CharacterParams {
+        CharacterParams {
+            motion: m,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn flying_holds_height_and_rises_with_jump() {
+        let mut w = flat();
+        let p = with_motion(Motion {
+            mode: MotionMode::Fly,
+            ..Default::default()
+        });
+        let mut s = CharacterState::at(DVec3::new(0.0, 5.0, 0.0));
+        for _ in 0..30 {
+            s = step(&mut w, &p, &s, &Input::default());
+        }
+        assert!((s.pos[1] - 5.0).abs() < 1e-9, "no gravity: {:?}", s.pos);
+        let up = Input::new(1, [0.0, 0.0], 0.0, 0.0, true, false);
+        for _ in 0..30 {
+            s = step(&mut w, &p, &s, &up);
+        }
+        assert!(s.pos[1] > 8.0, "rose: {:?}", s.pos);
+        // Looking 45 degrees down and pushing forward dives.
+        let dive = Input::new(1, [1.0, 0.0], 0.0, -45.0, false, false);
+        let y = s.pos[1];
+        for _ in 0..30 {
+            s = step(&mut w, &p, &s, &dive);
+        }
+        assert!(s.pos[1] < y - 2.0 && s.pos[0] > 2.0, "{:?}", s.pos);
+    }
+
+    #[test]
+    fn gliding_falls_slowly_and_air_settings_keep_a_leap() {
+        let mut w = flat();
+        let p = with_motion(Motion {
+            mode: MotionMode::Glide,
+            sink: Some(1.5),
+            ..Default::default()
+        });
+        let mut s = CharacterState::at(DVec3::new(0.0, 20.0, 0.0));
+        for _ in 0..60 {
+            s = step(&mut w, &p, &s, &Input::default());
+        }
+        assert!(s.vel[1] >= -1.5 - 1e-9 && s.pos[1] > 16.0, "{:?}", s);
+        // A leap with no air steering keeps its speed.
+        let free = CharacterParams {
+            air_accel: 0.0,
+            ..Default::default()
+        };
+        let mut s = CharacterState::at(DVec3::new(0.0, 10.0, 0.0));
+        s.vel = [9.0, 0.0, 0.0];
+        for _ in 0..20 {
+            s = step(&mut w, &free, &s, &Input::default());
+        }
+        assert!((s.vel[0] - 9.0).abs() < 1e-9, "{:?}", s.vel);
+        let max_fall = Moves {
+            max_fall: Some(3.0),
+            ..Default::default()
+        }
+        .apply(&CharacterParams::default());
+        let mut s = CharacterState::at(DVec3::new(0.0, 30.0, 0.0));
+        for _ in 0..60 {
+            s = step(&mut w, &max_fall, &s, &Input::default());
+        }
+        assert!(s.vel[1] >= -3.0 - 1e-9, "{:?}", s.vel);
+    }
+
+    #[test]
+    fn a_rope_holds_the_body_and_it_swings() {
+        let mut w = flat();
+        let point = [0.0, 10.0, 0.0];
+        let p = with_motion(Motion {
+            tether: Some(Tether { point, length: 5.0 }),
+            ..Default::default()
+        });
+        // Start to one side at the rope's length, falling.
+        let chest = 1.8 * TETHER_AT;
+        let mut s = CharacterState::at(DVec3::new(5.0, 10.0 - chest, 0.0));
+        let mut min_x = 5.0f64;
+        for _ in 0..60 {
+            s = step(&mut w, &p, &s, &Input::default());
+            let c = s.pos() + DVec3::Y * chest;
+            assert!(c.distance(DVec3::from_array(point)) <= 5.0 + 1e-6, "{:?}", s.pos);
+            min_x = min_x.min(s.pos[0]);
+        }
+        assert!(min_x < 0.0, "swung past the middle: {min_x}");
+    }
+
+    #[test]
+    fn steady_carry_and_push_and_walls() {
+        let mut w = flat();
+        let p = with_motion(Motion {
+            velocity: [2.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        let mut s = CharacterState::at(DVec3::ZERO);
+        run(&mut w, &mut s, 3, Input::default());
+        let x0 = s.pos[0];
+        for _ in 0..30 {
+            s = step(&mut w, &p, &s, &Input::default());
+        }
+        assert!((s.pos[0] - x0 - 2.0).abs() < 0.01, "carried 2 m: {:?}", s.pos);
+        let jet = with_motion(Motion {
+            accel: [0.0, 30.0, 0.0],
+            ..Default::default()
+        });
+        for _ in 0..30 {
+            s = step(&mut w, &jet, &s, &Input::default());
+        }
+        assert!(s.pos[1] > 1.0 && !s.on_ground, "{:?}", s);
+        // A wall at x = 1 m: walking into it says so.
+        for y in 0..40 {
+            for z in -16..16 {
+                w.solid.insert(IVec3::new(16, y, z));
+            }
+        }
+        let mut s = CharacterState::at(DVec3::ZERO);
+        run(&mut w, &mut s, 40, Input::new(1, [1.0, 0.0], 0.0, 0.0, false, false));
+        assert!(s.wall && s.on_ground, "{s:?}");
+    }
+
+    #[test]
+    fn body_size_changes_the_box_and_eyes() {
+        let big = Moves {
+            height: Some(3.6),
+            width: Some(1.2),
+            ..Default::default()
+        }
+        .apply(&CharacterParams::default());
+        assert!((big.height - 3.6).abs() < 1e-9 && (big.half_width - 0.6).abs() < 1e-9);
+        assert!((big.eye_height - 3.24).abs() < 1e-9, "eyes keep their share: {}", big.eye_height);
+        let tiny = Moves {
+            height: Some(0.5),
+            eye: Some(0.4),
+            ..Default::default()
+        }
+        .apply(&CharacterParams::default());
+        assert!((tiny.eye_height - 0.4).abs() < 1e-9);
+        // A tiny body walks through a 0.75 m high gap.
+        let mut w = flat();
+        for x in 16..24 {
+            for z in -16..16 {
+                for y in 12..40 {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+        let mut s = CharacterState::at(DVec3::ZERO);
+        let go = Input::new(1, [1.0, 0.0], 0.0, 0.0, false, false);
+        for _ in 0..60 {
+            s = step(&mut w, &tiny, &s, &go);
+        }
+        assert!(s.pos[0] > 2.0, "went under: {:?}", s.pos);
+        let mut s = CharacterState::at(DVec3::ZERO);
+        run(&mut w, &mut s, 60, go);
+        assert!(s.pos[0] < 1.0, "the usual body is stopped: {:?}", s.pos);
+    }
 }

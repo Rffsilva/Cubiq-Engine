@@ -797,3 +797,137 @@ end)
     let info = run(&mut core, 120);
     assert_eq!(info, ["thrown true", "stunned false", "awake true"]);
 }
+
+/// Steady motion, body size, motion readout, game-made controls and the
+/// camera: what the Loamhold suits need.
+#[test]
+fn suits_fly_swing_grow_and_take_their_own_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.set_keys({controls = {reload = "r", dash = {"Q", "MouseMiddle"}}}, p)
+    local k = game.keys(p)
+    game.log("keys", k.controls.reload[1], #k.controls.dash)
+    game.log(pcall(game.set_keys, {controls = {jump = "J"}}, p))
+    game.set_camera({view = "third", distance = 5, fov = 100, tilt = 5}, p)
+    local c = game.camera(p)
+    game.log("camera", c.view, c.distance, c.fov, c.tilt)
+    game.set_movement({scale = 2}, p)
+    local m = game.movement(p)
+    game.log("size", m.height, m.width, m.scale)
+    game.set_motion(p, {mode = "fly", seconds = 1})
+    game.log(pcall(game.set_motion, p, {mode = "swim"}))
+end)
+game.on("control", function(p, name, down)
+    game.log("control", name, tostring(down), tostring(game.held(p, name)))
+end)
+game.after(0.5, function()
+    local p = game.players()[1]
+    local m = game.motion(p)
+    game.log("motion", m.mode, tostring(m.on_ground), m.seconds_left > 0)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let p = player(&core);
+    core.sim.entities.get_mut(&p).unwrap().pos[1] = 3.0;
+    if let Some(c) = core.sim.entities.get_mut(&p).unwrap().character.as_mut() {
+        c.pos[1] = 3.0;
+        c.on_ground = false;
+    }
+    let info = run(&mut core, 2);
+    assert_eq!(info[0], "keys R 2", "{info:?}");
+    assert!(info[1].starts_with("false") && info[1].contains("engine's controls"), "{info:?}");
+    assert_eq!(info[2], "camera third 5 100 5", "{info:?}");
+    assert_eq!(info[3], "size 3.6 1.2 2", "{info:?}");
+    assert!(info[4].starts_with("false") && info[4].contains("mode 'swim'"), "{info:?}");
+    // Flying: no fall while the motion lasts.
+    let info = run(&mut core, 20);
+    assert_eq!(info, ["motion fly false true"]);
+    assert!(core.sim.entities[&p].pos[1] > 2.9, "{:?}", core.sim.entities[&p].pos);
+    // It ends by itself after a second, and the player falls.
+    run(&mut core, 30);
+    assert!(core.sim.entities[&p].moves.is_some_and(|m| m.motion.is_none()));
+    run(&mut core, 30);
+    assert!(core.sim.entities[&p].pos[1] < 0.1, "{:?}", core.sim.entities[&p].pos);
+    // Own controls: only the ones the game made, only changes.
+    core.handle(
+        1,
+        ClientMsg::Control {
+            name: "reload".into(),
+            down: true,
+        },
+    );
+    core.handle(
+        1,
+        ClientMsg::Control {
+            name: "reload".into(),
+            down: true,
+        },
+    );
+    core.handle(
+        1,
+        ClientMsg::Control {
+            name: "sneak".into(),
+            down: true,
+        },
+    );
+    let info = run(&mut core, 1);
+    assert_eq!(info, ["control reload true true"]);
+    core.handle(
+        1,
+        ClientMsg::Control {
+            name: "reload".into(),
+            down: false,
+        },
+    );
+    let info = run(&mut core, 1);
+    assert_eq!(info, ["control reload false false"]);
+    let seen = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.first_person,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert!(seen.camera.third_person);
+    assert_eq!(seen.keys.keys("reload"), ["R"]);
+}
+
+const NPC_LIMITS: &str = r#"
+local npc = require("kit/npc")
+game.log(pcall(npc.configure, {speed = 3}))
+npc.configure{path_nodes = 1000, nodes_per_tick = 2000}
+"#;
+
+/// Many npcs thinking together: their path search limits can be set,
+/// and with them they still patrol and chase.
+#[test]
+fn many_npcs_think_cheaply() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut entities = Vec::new();
+    for i in 0..12 {
+        entities.push(json!({
+            "kind": "wolf", "name": format!("w{i}"), "pos": [8.0 + i as f64, 0, 6], "rig": "player",
+            "script": "kit/npc", "props": {"patrol": [[8, 0, 30], [20, 0, -30]], "hostile": true}
+        }));
+    }
+    let mut core = server(dir.path(), &[], &entities, &[("main", NPC_LIMITS)]);
+    let info = run(&mut core, 90);
+    assert!(
+        info[0].starts_with("false") && info[0].contains("unknown setting 'speed'"),
+        "{info:?}"
+    );
+    assert!(
+        core.sim
+            .entities
+            .values()
+            .any(|e| matches!(e.props.get("state").and_then(|s| s.as_str()), Some("chase" | "attack"))),
+        "they still go after the player: {:?}",
+        core.sim.entities.values().filter_map(|e| e.props.get("state")).collect::<Vec<_>>()
+    );
+    // Times are not checked here (debug builds and busy machines vary): in
+    // a release build the worst search here takes about 7 ms, and the
+    // limits keep a tick's searches to about two of them.
+}

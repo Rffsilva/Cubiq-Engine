@@ -2176,12 +2176,14 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "follow",
         scope.create_function(move |_, (id, target, distance, opts): (u32, u32, Option<f64>, Option<Table>)| {
             path_budget("follow")?;
-            let (_, run) = nav_opts(&opts)?;
+            let (p, run) = nav_opts(&opts)?;
             let mut guard = ac.borrow_mut();
             let acc = &mut **guard;
             let d = distance.filter(|d| d.is_finite()).unwrap_or(2.0);
             let mut r = Err(String::new());
+            let keep = std::mem::replace(&mut acc.sim.nav, p);
             untimed(&mut || r = acc.sim.follow(&mut *acc.world, EntityId(id), EntityId(target), d, run));
+            acc.sim.nav = keep;
             match r {
                 Ok(_) => Ok(true),
                 Err(e) if e.starts_with("there is nowhere") => Ok(false),

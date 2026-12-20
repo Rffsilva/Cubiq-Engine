@@ -57,6 +57,10 @@ struct Opts {
     to_radius: Option<f64>,
     only: Option<u32>,
     every: f64,
+    /// Beams: start at the hand of the entity they come from.
+    from_hand: bool,
+    /// Beams: start this far to the right of where that entity faces.
+    side: Option<f64>,
 }
 
 fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> mlua::Result<Opts> {
@@ -69,6 +73,8 @@ fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> m
         to_radius: None,
         only: None,
         every: 0.2,
+        from_hand: false,
+        side: None,
     };
     let Some(t) = t else { return Ok(o) };
     for pair in t.pairs::<String, Value>() {
@@ -97,6 +103,8 @@ fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> m
             "height" => o.height = Some(num(-100.0, 100.0)?),
             "to_radius" => o.to_radius = Some(num(0.0, 500.0)?),
             "every" => o.every = num(1.0 / TICK_HZ as f64, 10.0)?,
+            "from_hand" => o.from_hand = matches!(v, Value::Boolean(true)),
+            "side" => o.side = Some(num(-20.0, 20.0)?),
             "player" => {
                 o.only = match v {
                     Value::Integer(n) => Some(n as u32),
@@ -107,7 +115,7 @@ fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> m
             }
             _ => {
                 return Err(rt_err(format!(
-                    "{what}: unknown option '{k}' (options: color, size, seconds, rise, height, to_radius, every, player)"
+                    "{what}: unknown option '{k}' (options: color, size, seconds, rise, height, to_radius, every, player, from_hand, side)"
                 )));
             }
         }
@@ -186,7 +194,20 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             // On entities, beams start and end at their middle.
             let mid = |v: &Value, a: &CoreAccess<'_>| o.height.unwrap_or_else(|| height(a, v) * 0.55);
             let (hf, ht) = (mid(&from, &a), mid(&to, &a));
-            let mut m = mark(MarkKind::Beam, anchor(&a, &from, DVec3::Y * hf, "game.beam: from")?, &o, a.sim.tick);
+            let mut start = anchor(&a, &from, DVec3::Y * hf, "game.beam: from")?;
+            // From the hand (lower right of the view, ahead of the body)
+            // or from one side, turning as the entity turns.
+            if let Some(id) = start.entity
+                && (o.from_hand || o.side.is_some())
+            {
+                if o.from_hand && o.height.is_none() {
+                    let eye = a.sim.eye_height_of(EntityId(id));
+                    start.pos = [0.0, (eye - 0.35).max(0.1), 0.0];
+                }
+                let side = o.side.unwrap_or(if o.from_hand { 0.35 } else { 0.0 });
+                start.facing = Some([side, 0.0, if o.from_hand { 0.45 } else { 0.0 }]);
+            }
+            let mut m = mark(MarkKind::Beam, start, &o, a.sim.tick);
             m.to = Some(anchor(&a, &to, DVec3::Y * ht, "game.beam: to")?);
             a.marks.add(m).map_err(|e| rt_err(format!("game.beam: {e}")))
         })?,

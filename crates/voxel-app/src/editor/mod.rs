@@ -116,6 +116,15 @@ pub struct EditArgs {
 }
 
 pub fn run(common: Common, mut args: EditArgs) -> i32 {
+    // A replay that cannot be read stops the run before a window opens.
+    if let Some(p) = &args.replay
+        && let Err(e) = std::fs::read_to_string(p)
+            .map_err(|e| e.to_string())
+            .and_then(|t| replay::Replay::parse(&t))
+    {
+        eprintln!("--replay {}: {e}", p.display());
+        return 2;
+    }
     // Joining: fetch the host's world into the project folder first, then
     // open that copy like any project.
     let joining = match &args.join {
@@ -1953,7 +1962,11 @@ impl EditorApp {
             && let (Some(r), Some(g)) = (&mut self.replay, &mut self.gfx)
         {
             let cam = &mut g.eng.camera;
-            self.quit |= r.drive(dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch));
+            // The game quits when the list ends, once every picture asked
+            // for is taken.
+            if r.drive(dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch)) && self.shots_taken >= self.test.shots.len() {
+                self.quit = true;
+            }
         }
         // Watching a cutscene: the character stands still.
         let watching = game.client.core.cutscene_time(game.now()).is_some();
@@ -2572,6 +2585,14 @@ impl ApplicationHandler for EditorApp {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.quit || self.st.player.as_ref().is_some_and(|p| p.quit) {
+            let missed = self.test.shots.len().saturating_sub(self.shots_taken);
+            if missed > 0 {
+                eprintln!(
+                    "--shots: {missed} of {} pictures were not taken (the game closed first)",
+                    self.test.shots.len()
+                );
+                self.exit_code = 1;
+            }
             if let Some(rec) = self.recorder.take() {
                 let sound = self.sound.take_recording();
                 match rec.finish(sound) {

@@ -55,6 +55,16 @@ pub struct FromShapesArgs {
     /// Replace an existing prefab of that name.
     #[serde(default)]
     pub overwrite: bool,
+    /// Voxels per 6.25 cm world voxel edge: 1 (default, 6.25 cm), 2
+    /// (3.125 cm, up to 4 m a side) or 4 (1.5625 cm, up to 2 m). Finer
+    /// prefabs keep their fine voxels for rig parts, held things and
+    /// moving objects; stamping into the world uses 6.25 cm.
+    #[serde(default = "one")]
+    pub detail: u8,
+}
+
+fn one() -> u8 {
+    1
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -128,7 +138,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Build a small prefab (a coin, a heart, a crate, a lamp, a tree) from shapes in one call, without building it in a world first. Each part is a shape (\"kind\": box with min/max, sphere with center/radius, cylinder with base/height/radius, capsule with a/b/radius; metres) with a material, or `carve: true` to cut a hole. Later parts win; the result is trimmed to its solid voxels, so its bottom centre is where a stamp puts it. Up to 64 parts, 16 m a side; voxels are 6.25 cm. Example, a yellow coin: {\"name\": \"coin\", \"parts\": [{\"shape\": {\"kind\": \"cylinder\", \"base\": [0, 0, 0], \"height\": 0.125, \"radius\": 0.3}, \"material\": \"placed\"}]}. Look at it with prefab_preview, place it with the edit tool's stamp op or as an entity's model."
+        description = "Build a small prefab (a coin, a heart, a crate, a lamp, a tree) from shapes in one call, without building it in a world first. Each part is a shape (\"kind\": box with min/max, sphere with center/radius, cylinder with base/height/radius, capsule with a/b/radius; metres) with a material, or `carve: true` to cut a hole. Later parts win; the result is trimmed to its solid voxels, so its bottom centre is where a stamp puts it. Up to 64 parts, 16 m a side; voxels are 6.25 cm, or finer with detail 2 (3.125 cm, 4 m a side) or 4 (1.5625 cm, 2 m), for rig parts and held things. Example, a yellow coin: {\"name\": \"coin\", \"parts\": [{\"shape\": {\"kind\": \"cylinder\", \"base\": [0, 0, 0], \"height\": 0.125, \"radius\": 0.3}, \"material\": \"placed\"}]}. Look at it with prefab_preview, place it with the edit tool's stamp op or as an entity's model."
     )]
     async fn prefab_from_shapes(
         &self,
@@ -136,7 +146,7 @@ impl VoxelServer {
         Parameters(a): Parameters<FromShapesArgs>,
     ) -> Result<Json<PrefabInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, c, _| {
-            s.prefab_from_shapes(&a.name, &a.description, &a.parts, a.overwrite, c)
+            s.prefab_from_shapes_detail(&a.name, &a.description, &a.parts, a.detail, a.overwrite, c)
         })
         .await
     }

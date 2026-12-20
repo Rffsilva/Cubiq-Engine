@@ -535,6 +535,17 @@ impl ClientCore {
         self.held_sent = held.clone();
     }
 
+    /// Press (true) or let go of (false) one game-made control.
+    pub fn control(&mut self, name: &str, down: bool) {
+        let mut held = self.held_sent.clone();
+        if down {
+            held.insert(name.to_string());
+        } else {
+            held.remove(name);
+        }
+        self.hold_controls(&held);
+    }
+
     /// The own player as others see it, where the prediction has it (for
     /// drawing it in third person).
     pub fn own_view(&self) -> Option<crate::proto::EntityView> {

@@ -1,6 +1,8 @@
 //! Plays a timed list of controls into the real game window
 //! (`cubiq play --replay FILE`): demos, trailers and window tests with no
-//! person at the keyboard. The game quits when the list ends.
+//! person at the keyboard. The game quits when the list ends (after the
+//! last `--shots` picture). A file that cannot be read stops `cubiq play`
+//! with an error before the window opens.
 
 use glam::DVec3;
 use serde::Deserialize;
@@ -18,10 +20,17 @@ pub struct Step {
     /// Walk: forward and right, -1 to 1 each, relative to the view.
     pub walk: Option<[f64; 2]>,
     pub run: Option<bool>,
-    /// Hold jump for a moment.
+    /// Hold jump for a moment (a tap).
     pub jump: bool,
-    /// Hold the primary (left) button.
+    /// Hold jump down (true) or let go (false) until a later step changes it.
+    pub hold_jump: Option<bool>,
+    /// Hold the primary (left) button down or let go.
     pub hold: Option<bool>,
+    /// Hold the secondary (right) button down or let go.
+    pub hold_secondary: Option<bool>,
+    /// Hold game-made controls (`game.set_keys{controls = ...}`) down
+    /// (true) or let go (false).
+    pub controls: std::collections::BTreeMap<String, bool>,
     /// Actions to press: "primary", "secondary", "key1", "interact"...
     pub press: Vec<ActionKind>,
     /// Turn to this yaw and pitch, degrees.
@@ -51,6 +60,9 @@ pub struct Replay {
     walk: [f64; 2],
     run: bool,
     hold: bool,
+    hold_secondary: bool,
+    hold_jump: bool,
+    controls: std::collections::BTreeSet<String>,
     jump: f64,
     aim: Aim,
 }
@@ -83,6 +95,15 @@ impl Replay {
             self.walk = s.walk.unwrap_or(self.walk);
             self.run = s.run.unwrap_or(self.run);
             self.hold = s.hold.unwrap_or(self.hold);
+            self.hold_secondary = s.hold_secondary.unwrap_or(self.hold_secondary);
+            self.hold_jump = s.hold_jump.unwrap_or(self.hold_jump);
+            for (name, down) in &s.controls {
+                if *down {
+                    self.controls.insert(name.clone());
+                } else {
+                    self.controls.remove(name);
+                }
+            }
             if s.jump {
                 self.jump = 0.15;
             }
@@ -130,10 +151,11 @@ impl Replay {
         c.dir_xz = [cos * f - sin * r, sin * f + cos * r];
         c.yaw_deg = yaw.to_degrees() as f64;
         c.pitch_deg = pitch.to_degrees() as f64;
-        c.jump = self.jump > 0.0;
+        c.jump = self.jump > 0.0 || self.hold_jump;
         c.run = self.run;
         c.primary = self.hold;
-        c.secondary = false;
+        c.secondary = self.hold_secondary;
+        ui.held_controls = self.controls.clone();
         let cp = (*pitch as f64).cos();
         let dir = [cos * cp, (*pitch as f64).sin(), sin * cp];
         ui.press = presses.into_iter().map(|k| (k, dir)).collect();
@@ -161,5 +183,10 @@ mod tests {
         assert!(Replay::parse(r#"[{"t":2},{"t":1}]"#).is_err(), "out of order");
         assert!(Replay::parse(r#"[{"t":2,"wlak":[1,0]}]"#).is_err(), "typo");
         assert_eq!(angles(DVec3::new(0.0, 0.0, 2.0)), (90.0, 0.0));
+        let r = Replay::parse(r#"[{"t":0,"hold_jump":true,"hold_secondary":true,"controls":{"reload":true}},{"t":1,"hold_jump":false}]"#)
+            .unwrap();
+        assert_eq!(r.steps[0].hold_jump, Some(true));
+        assert_eq!(r.steps[0].hold_secondary, Some(true));
+        assert_eq!(r.steps[0].controls.get("reload"), Some(&true));
     }
 }

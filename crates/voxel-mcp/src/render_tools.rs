@@ -100,6 +100,80 @@ pub(crate) fn draw_markers(img: &mut Image, c: &CameraPose, markers: &[Marker], 
     }
 }
 
+/// A beam, ring, label or rising text placed in the world, to draw over a
+/// picture.
+#[derive(Clone, Debug)]
+pub struct OverlayMark {
+    pub kind: voxel_net::marks::MarkKind,
+    pub at: [f64; 3],
+    pub to: Option<[f64; 3]>,
+    pub text: String,
+    pub rgb: [u8; 3],
+    pub radius: f64,
+    /// Line width or text height, pixels at 1080 lines.
+    pub width: f32,
+}
+
+/// Draw marks scripts put over the world (`game.beam`, `game.ring`,
+/// `game.label`, `game.float_text`) as the game window shows them, and
+/// what the player holds in the lower right.
+pub(crate) fn draw_overlay(img: &mut Image, c: &CameraPose, marks: &[OverlayMark], holding: Option<&str>) {
+    use voxel_net::marks::MarkKind;
+    let s = if img.width >= 900 { 2 } else { 1 };
+    let (w, h) = (img.width, img.height);
+    let px = |p: DVec3| project_point(c, w, h, p).map(|(x, y)| (x as i32, y as i32));
+    let thick = |img: &mut Image, a: (i32, i32), b: (i32, i32), rgb: [u8; 3], width: f32| {
+        let n = ((width * h as f32 / 1080.0).round() as i32).clamp(1, 8);
+        for d in 0..n {
+            let o = d - n / 2;
+            im::line(img, (a.0 + o, a.1), (b.0 + o, b.1), rgb, 1.0);
+            im::line(img, (a.0, a.1 + o), (b.0, b.1 + o), rgb, 1.0);
+        }
+    };
+    for m in marks {
+        let at = DVec3::from_array(m.at);
+        match m.kind {
+            MarkKind::Beam => {
+                let Some(to) = m.to.map(DVec3::from_array) else { continue };
+                // Cut into pieces so a beam partly behind the camera still shows.
+                let n = 24;
+                let mut last = None;
+                for i in 0..=n {
+                    let p = px(at + (to - at) * (i as f64 / n as f64));
+                    if let (Some(a), Some(b)) = (last, p) {
+                        thick(img, a, b, m.rgb, m.width.max(2.0));
+                    }
+                    last = p;
+                }
+            }
+            MarkKind::Ring => {
+                let n = 48;
+                let mut last = None;
+                for i in 0..=n {
+                    let a = i as f64 / n as f64 * std::f64::consts::TAU;
+                    let p = px(at + DVec3::new(a.cos(), 0.0, a.sin()) * m.radius);
+                    if let (Some(a), Some(b)) = (last, p) {
+                        thick(img, a, b, m.rgb, m.width.max(2.0));
+                    }
+                    last = p;
+                }
+            }
+            MarkKind::Label | MarkKind::Text => {
+                if let Some((x, y)) = px(at) {
+                    let tw = im::text_width(&m.text, s);
+                    im::label(img, x - tw / 2 + s, y + s, &m.text, s, [0, 0, 0]);
+                    im::label(img, x - tw / 2, y, &m.text, s, m.rgb);
+                }
+            }
+        }
+    }
+    if let Some(hold) = holding {
+        let text = format!("holding: {hold}");
+        let tw = im::text_width(&text, s);
+        im::label(img, w as i32 - tw - 10 * s, h as i32 - 14 * s, &text, s, [255, 255, 255]);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewSet {

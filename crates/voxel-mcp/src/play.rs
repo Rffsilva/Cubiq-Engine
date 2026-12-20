@@ -120,6 +120,12 @@ pub struct BotInput {
     /// play_rewind repeat them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cheat: Option<Cheat>,
+    /// Press (true) or let go of (false) controls the game made with
+    /// game.set_keys{controls = ...}, at the start of the step: they stay
+    /// held until let go. Scripts get the "control" event and
+    /// game.held(player, name). Example: {"reload": true}.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub controls: BTreeMap<String, bool>,
 }
 
 /// Test shortcuts for a bot (see [`BotInput::cheat`]).
@@ -1186,6 +1192,9 @@ impl PlaySession {
                 if let Some(c) = &p.chat {
                     b.client.chat(c);
                 }
+                for (name, down) in &p.controls {
+                    b.client.control(name, *down);
+                }
                 if let Some(n) = p.choose {
                     b.client.dialogue_choose(n.saturating_sub(1));
                 }
@@ -1655,6 +1664,54 @@ impl PlaySession {
             })
             .collect();
         self.core.session.scene_objects(&figs, self.core.sim.tick as f64 * dt)
+    }
+
+    /// Marks a player sees now (all of them when `me` is None), placed,
+    /// and what the bot holds: for drawing over a picture.
+    pub fn overlay(&self, me: Option<u32>) -> (Vec<crate::render_tools::OverlayMark>, Option<String>) {
+        use voxel_net::marks::MarkKind;
+        let sim = &self.core.sim;
+        let time = sim.tick as f64 * voxel_sim::DT;
+        let pos = |id: u32| sim.entities.get(&voxel_sim::EntityId(id)).map(|e| (e.pos(), e.yaw));
+        let list = match me {
+            Some(id) => self.core.marks.for_player(voxel_sim::EntityId(id)),
+            None => self.core.marks.list.clone(),
+        };
+        let marks = list
+            .iter()
+            .filter_map(|m| {
+                let age = m.age(time);
+                let mut at = m.at.resolve(pos)?;
+                let to = match &m.to {
+                    Some(t) => Some(t.resolve(pos)?),
+                    None => None,
+                };
+                if m.kind == MarkKind::Text {
+                    at.y += m.rise * age * m.seconds;
+                }
+                let radius = m.to_radius.map_or(m.radius, |r| m.radius + (r - m.radius) * age);
+                let c = voxel_net::marks::parse_color(&m.color).unwrap_or([255; 4]);
+                Some(crate::render_tools::OverlayMark {
+                    kind: m.kind,
+                    at: at.to_array(),
+                    to: to.map(|t| t.to_array()),
+                    text: m.text.clone(),
+                    rgb: [c[0], c[1], c[2]],
+                    radius,
+                    width: m.size,
+                })
+            })
+            .collect();
+        let holding = me.and_then(|id| {
+            let slot = self.core.clients.values().find(|c| c.entity == voxel_sim::EntityId(id))?;
+            let h = slot.first_person.hand.as_ref()?;
+            Some(match (&h.model, &h.arm) {
+                (Some(m), _) => m.clone(),
+                (None, Some(a)) => format!("arm {a}"),
+                (None, None) => "bare arm".into(),
+            })
+        });
+        (marks, holding)
     }
 
     /// A bot's eye: position and facing.

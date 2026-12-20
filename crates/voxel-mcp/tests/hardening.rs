@@ -221,4 +221,25 @@ async fn prefabs_from_shapes_need_no_world() {
     .await;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("material"), "{}", text(&r));
+    // Finer voxels for rig parts: detail 2 keeps 3.125 cm voxels.
+    let p = ok(
+        &c,
+        "prefab_from_shapes",
+        json!({"name": "sleeve", "detail": 2, "parts": [
+            {"shape": {"kind": "box", "min": [0, 0, 0], "max": [0.25, 0.5, 0.25]}, "material": "bark"}
+        ]}),
+    )
+    .await;
+    assert_eq!(p["detail"], json!(2), "{p}");
+    assert_eq!(p["size"], json!([4, 8, 4]), "world-size copy: {p}");
+    let r = call(
+        &c,
+        "prefab_from_shapes",
+        json!({"name": "huge", "detail": 4, "parts": [
+            {"shape": {"kind": "box", "min": [0, 0, 0], "max": [3, 1, 1]}, "material": "bark"}
+        ]}),
+    )
+    .await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("detail 4"), "{}", text(&r));
 }
