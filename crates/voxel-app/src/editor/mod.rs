@@ -22,6 +22,7 @@ mod paths;
 mod pins;
 pub mod play;
 mod profiler;
+pub mod record;
 pub mod replay;
 pub mod screens;
 mod scripts;
@@ -90,6 +91,9 @@ pub struct EditArgs {
     /// game window and quit at its end. Only with `cubiq play`.
     #[arg(skip)]
     pub replay: Option<PathBuf>,
+    /// Pictures, muting, recording and a background window (`cubiq play`).
+    #[arg(skip)]
+    pub test: crate::player::TestRun,
     /// Start on the Worlds tab previewing this generator (with its
     /// defaults), for screenshots and tests.
     #[arg(long)]
@@ -482,6 +486,10 @@ struct EditorApp {
     mcp_port: Option<u16>,
     capture: Option<(PathBuf, f64)>,
     replay: Option<replay::Replay>,
+    /// Pictures, muting, recording and a background window.
+    test: crate::player::TestRun,
+    shots_taken: usize,
+    recorder: Option<record::Recorder>,
     share_host: Option<share::Host>,
     joined: Option<share::Joined>,
     share_log: Receiver<(bool, String)>,
@@ -632,7 +640,7 @@ impl EditorApp {
             object_missing: Default::default(),
             rigs: Default::default(),
             edit_animators: Default::default(),
-            sound: Default::default(),
+            sound: sound::GameSound::for_test(args.test.mute, args.test.record.is_some()),
             started: std::time::Instant::now(),
             game: None,
             play_events: None,
@@ -658,6 +666,18 @@ impl EditorApp {
             mcp: None,
             mcp_port: args.mcp_port,
             capture: args.capture.clone().map(|p| (p, args.capture_after)),
+            test: {
+                let mut t = args.test.clone();
+                t.shots.retain(|s| s.is_finite() && *s >= 0.0);
+                t.shots.sort_by(f64::total_cmp);
+                t
+            },
+            shots_taken: 0,
+            recorder: args.test.record.as_ref().and_then(|dir| {
+                record::Recorder::start(dir, args.test.record_fps)
+                    .map_err(|e| eprintln!("--record {}: {e}", dir.display()))
+                    .ok()
+            }),
             replay: args.replay.as_ref().and_then(|p| {
                 let r = std::fs::read_to_string(p)
                     .map_err(|e| e.to_string())
@@ -728,9 +748,13 @@ impl EditorApp {
             .with_title(format!("Cubiq editor: {} / {}", self.st.project.name, self.st.world.name))
             .with_window_icon(crate::icon::window_icon())
             .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 1000.0));
+        if self.test.background {
+            // Behind other work: no focus taken, never fullscreen.
+            attrs = attrs.with_active(false);
+        }
         if self.st.player.is_some() {
             attrs = attrs.with_title(self.st.project.name.clone());
-            if !self.common.windowed {
+            if !self.common.windowed && !self.test.background {
                 attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
             }
         }
@@ -1972,6 +1996,7 @@ impl EditorApp {
                 .clone()?;
             Some((l, core.ui.values.clone()))
         });
+        ui.icons.time = core.view_time(game.now()).unwrap_or(0.0);
         if let Some((l, v)) = &ui.screen {
             ui.icons.fetch(l, v, |name| core.session.item_icon(name, screens::Icons::PX).ok());
         }
@@ -2424,7 +2449,35 @@ impl EditorApp {
                 }
             }
         }
+        // Test runs: pictures at the chosen moments, and the recording.
+        let now_s = self.st.started.elapsed().as_secs_f64();
+        let ready = self.st.player.as_ref().and_then(|p| p.ready_at);
+        if let Some(r) = ready
+            && let Some(at) = self.test.shots.get(self.shots_taken)
+            && now_s - r >= *at
+        {
+            self.shots_taken += 1;
+            let path = record::shot_path(self.capture.as_ref().map(|c| c.0.as_path()), self.shots_taken);
+            let img = live::read_rgba(device, queue, &frame.texture);
+            match crate::headless::save_png(&path, (img.width, img.height), &img.rgba) {
+                Ok(()) => println!("saved {}", path.display()),
+                Err(e) => {
+                    eprintln!("cannot save {}: {e}", path.display());
+                    self.exit_code = 1;
+                }
+            }
+            if self.shots_taken == self.test.shots.len() {
+                self.quit = true;
+            }
+        }
+        if let Some(rec) = &mut self.recorder
+            && ready.is_some()
+            && let Some(copies) = rec.due(now_s)
+        {
+            rec.frame(live::read_rgba(device, queue, &frame.texture), copies);
+        }
         if let Some((path, after)) = &self.capture
+            && self.test.shots.is_empty()
             && self.st.started.elapsed().as_secs_f64() >= *after
         {
             let img = live::read_rgba(device, queue, &frame.texture);
@@ -2492,6 +2545,16 @@ impl ApplicationHandler for EditorApp {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.quit || self.st.player.as_ref().is_some_and(|p| p.quit) {
+            if let Some(rec) = self.recorder.take() {
+                let sound = self.sound.take_recording();
+                match rec.finish(sound) {
+                    Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+                    Err(e) => {
+                        eprintln!("--record: {e}");
+                        self.exit_code = 1;
+                    }
+                }
+            }
             el.exit();
             return;
         }

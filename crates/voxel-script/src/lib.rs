@@ -19,7 +19,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 pub use diagnose::{Known, check_with, suggest};
-pub use runtime::ScriptRules;
+pub use runtime::{ScriptRules, TICK_BUDGET_MS};
 
 /// The scripting reference: what scripts can do, with examples.
 pub const API_DOC: &str = include_str!("api.md");
@@ -102,6 +102,13 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "aim",
     "set_inventory",
     "set_keys",
+    "label",
+    "float_text",
+    "beam",
+    "ring",
+    "unmark",
+    "follow_effect",
+    "marks",
     "keys",
     "quit",
     "set_time_of_day",

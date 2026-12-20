@@ -84,6 +84,8 @@ pub struct ClientSlot {
     acted: [u64; voxel_sim::ActionKind::ALL.len()],
     /// The light change (see [`ServerCore::light`]) this client has.
     light_seen: u64,
+    /// The marks change (see [`ServerCore::marks`]) this client has.
+    marks_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
     /// The arm, held thing and block outline of this player.
@@ -264,6 +266,45 @@ pub enum LogLine {
 pub trait GameRules: Send {
     /// Called after each simulation step with its events.
     fn on_tick(&mut self, core: &mut CoreAccess<'_>, events: &[SimEvent]);
+
+    /// Where script time went since the start or the last reset: one line
+    /// per script and handler (rules without scripts have none).
+    fn profile(&self) -> Profile {
+        Profile::default()
+    }
+
+    /// Start counting again.
+    fn profile_reset(&mut self) {}
+}
+
+/// Where script time went (see [`GameRules::profile`]).
+#[derive(Clone, Debug, Default, serde::Serialize, schemars::JsonSchema)]
+pub struct Profile {
+    /// Ticks the rules ran.
+    pub ticks: u64,
+    /// All script time, milliseconds.
+    pub total_ms: f64,
+    /// The slowest tick's script time, milliseconds.
+    pub worst_tick_ms: f64,
+    /// Most time first.
+    pub lines: Vec<ProfileLine>,
+}
+
+/// Time one script spent in one kind of call.
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+pub struct ProfileLine {
+    /// "main", "kit/enemy"...
+    pub script: String,
+    /// What it handled: "'tick'", "tick(self, dt)", "'join'", "a timer"...
+    pub what: String,
+    pub calls: u64,
+    pub total_ms: f64,
+    /// Per call.
+    pub average_ms: f64,
+    /// The slowest call.
+    pub max_ms: f64,
+    /// Of all script time, 0 to 1.
+    pub share: f64,
 }
 
 /// What rules may touch: the simulation, the world session, the players.
@@ -284,6 +325,8 @@ pub struct CoreAccess<'a> {
     /// The biggest piece that falls when cut loose (see
     /// [`ServerCore::fall_limit`]).
     pub fall_limit: &'a mut usize,
+    /// Labels, rising text, beams and rings (see [`ServerCore::marks`]).
+    pub marks: &'a mut crate::marks::Marks,
 }
 
 /// The light scripts set, and a count of its changes (clients are sent
@@ -518,6 +561,9 @@ pub struct ServerCore {
     /// The time of day and lighting scripts set (`game.set_time_of_day`,
     /// `game.set_lighting`); none: the world's own lighting.
     pub light: Light,
+    /// What scripts mark over the world (`game.label`, `game.float_text`,
+    /// `game.beam`, `game.ring`, effects that follow an entity).
+    pub marks: crate::marks::Marks,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -602,6 +648,7 @@ impl ServerCore {
             tick_ms: 0.0,
             digging: true,
             light: Light::default(),
+            marks: Default::default(),
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             world_save,
             world,
@@ -715,6 +762,7 @@ impl ServerCore {
                 talk_dirty: false,
                 acted: [0; voxel_sim::ActionKind::ALL.len()],
                 light_seen: 0,
+                marks_seen: 0,
                 digging_sent: None,
                 first_person: Default::default(),
                 first_person_dirty: false,
@@ -1137,6 +1185,7 @@ impl ServerCore {
             digging: &mut self.digging,
             light: &mut self.light,
             fall_limit: &mut self.fall_limit,
+            marks: &mut self.marks,
         };
         f(&mut acc)
     }
@@ -1207,6 +1256,9 @@ impl ServerCore {
         } else {
             None
         };
+        for (cue, only) in self.marks.step(&self.sim) {
+            queue_effect(&mut self.clients, &self.sim, &cue, only);
+        }
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
         for id in ids {
             if let Err(e) = self.update_client(id, level.as_deref()) {
@@ -1465,12 +1517,14 @@ impl ServerCore {
             digging: (slot.digging_sent != Some(self.digging)).then_some(self.digging),
             first_person: slot.first_person_dirty.then(|| slot.first_person.clone()),
             params: (slot.params_sent.as_ref() != Some(&params)).then(|| params.clone()),
+            marks: (slot.marks_seen != self.marks.changes).then(|| self.marks.for_player(slot.entity)),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
             s.talk_dirty = false;
             s.items_dirty = false;
             s.light_seen = self.light.changes;
+            s.marks_seen = self.marks.changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;
             s.params_sent = Some(params);

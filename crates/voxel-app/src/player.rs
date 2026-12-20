@@ -31,6 +31,35 @@ pub struct PlayArgs {
     /// For demos and window tests with no one at the keyboard.
     #[arg(long)]
     pub replay: Option<PathBuf>,
+    #[command(flatten)]
+    pub test: TestRun,
+}
+
+/// For tests and demos with no one at the keyboard: pictures at chosen
+/// moments, no sound on the speakers, a recording of the window and its
+/// sound, and a window that does not take the focus.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub struct TestRun {
+    /// Take a picture at each of these times (seconds after the game is
+    /// ready), e.g. `--shots 2,5,8`, then quit. The pictures go to
+    /// --capture's name with -1, -2... added (default shot.png).
+    #[arg(long, value_delimiter = ',')]
+    pub shots: Vec<f64>,
+    /// Never open the speakers (the game is mixed silently; --record
+    /// still records its sound).
+    #[arg(long)]
+    pub mute: bool,
+    /// Record the window (PNG frames) and its sound (sound.wav) into this
+    /// folder until the game quits; with ffmpeg installed also video.mp4.
+    #[arg(long)]
+    pub record: Option<PathBuf>,
+    /// Frames per second of --record.
+    #[arg(long, default_value_t = 15.0)]
+    pub record_fps: f64,
+    /// Open the window without taking the focus, so it can run behind
+    /// other work.
+    #[arg(long)]
+    pub background: bool,
 }
 
 /// The game inside a packaged app, if this binary is one.
@@ -143,6 +172,7 @@ pub fn run_bundled(game: &Path) -> i32 {
             .and_then(|s| s.parse().ok())
             .unwrap_or(12.0),
         replay: None,
+        test: TestRun::default(),
     };
     run(common, &a)
 }
@@ -165,6 +195,7 @@ pub fn run(common: Common, a: &PlayArgs) -> i32 {
         capture: a.capture.clone(),
         capture_after: a.capture_after,
         replay: a.replay.clone(),
+        test: a.test.clone(),
         preview: None,
         share: None,
         join: None,

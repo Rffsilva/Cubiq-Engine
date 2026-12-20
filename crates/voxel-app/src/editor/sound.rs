@@ -33,6 +33,11 @@ pub struct GameSound {
     last_vy: f64,
     pub volume: f32,
     pub muted: bool,
+    /// Never open the speakers (`cubiq play --mute`): the game is mixed
+    /// silently, so a recording still has its sound.
+    pub speakers_off: bool,
+    /// Keep what is heard, for `--record`.
+    pub recording: bool,
     /// Sounds started (for the stats line).
     pub played: u64,
 }
@@ -52,6 +57,8 @@ impl Default for GameSound {
             last_vy: 0.0,
             volume: 0.8,
             muted: false,
+            speakers_off: false,
+            recording: false,
             played: 0,
         }
     }
@@ -63,19 +70,51 @@ fn solid_at(sampler: &mut Sampler, p: DVec3) -> u16 {
 }
 
 impl GameSound {
+    /// `speakers_off`: never open the speakers; `recording`: keep what is
+    /// heard (see [`GameSound::take_recording`]).
+    pub fn for_test(speakers_off: bool, recording: bool) -> Self {
+        Self {
+            speakers_off,
+            recording,
+            ..Default::default()
+        }
+    }
+
     /// Open the speakers the first time; a line for the log if that fails.
     pub fn start(&mut self) -> Option<String> {
         if self.tried {
             return None;
         }
         self.tried = true;
-        match voxel_audio::Output::start() {
-            Ok(o) => {
-                self.out = Some(o);
-                Some("sound on".into())
+        let (out, line) = if self.speakers_off {
+            (
+                Some(voxel_audio::Output::offline()),
+                "sound muted (mixed without speakers)".to_string(),
+            )
+        } else {
+            match voxel_audio::Output::start() {
+                Ok(o) => (Some(o), "sound on".into()),
+                // A recording still needs its sound.
+                Err(e) if self.recording => (
+                    Some(voxel_audio::Output::offline()),
+                    format!("no speakers ({e}); sound is recorded only"),
+                ),
+                Err(e) => (None, format!("no sound: {e}")),
             }
-            Err(e) => Some(format!("no sound: {e}")),
+        };
+        if self.recording
+            && let Some(o) = &out
+        {
+            o.record();
         }
+        self.out = out;
+        Some(line)
+    }
+
+    /// The sound heard since the recording started (stereo, interleaved)
+    /// and its rate.
+    pub fn take_recording(&self) -> Option<(Vec<f32>, u32)> {
+        self.out.as_ref().map(|o| (o.stop_recording(), o.rate))
     }
 
     /// What to play and how fast: the project's own recording, or else the
@@ -176,8 +215,15 @@ impl GameSound {
             self.probe_at = now + 0.25;
             acoustics::probe(&mut |p| solid_at(sampler, p) != 0, ear)
         });
+        {
+            let Ok(mut m) = mixer.lock() else { return };
+            m.volume = if self.muted { 0.0 } else { self.volume };
+        }
+        // Without speakers the mix moves on with the frames.
+        if let Some(o) = &mut self.out {
+            o.pump(dt);
+        }
         let Ok(mut m) = mixer.lock() else { return };
-        m.volume = if self.muted { 0.0 } else { self.volume };
         m.listener = voxel_audio::Listener::looking(ear, forward);
         if let Some(env) = env {
             m.set_env(env);

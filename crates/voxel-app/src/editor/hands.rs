@@ -140,7 +140,16 @@ impl HandState {
         let Some((id, voxel, bounds)) = model(name) else {
             return Vec::new();
         };
-        let p = place + at;
+        // The game's own size, place and turn for this item (game.hold).
+        let mut p = place + at;
+        if let Some([r, u, f]) = hand.offset {
+            p += DVec3::new(r, u, f);
+        }
+        let pose = match hand.turn {
+            Some([y, pi, r]) => pose * turn(y, pi, r),
+            None => pose,
+        };
+        let size = size * hand.scale.unwrap_or(1.0);
         let to_world = DQuat::from_mat3(&DMat3::from_cols(right, up, -fwd));
         vec![ObjectInstance {
             model: id,
@@ -235,7 +244,7 @@ mod tests {
         FirstPerson {
             hand: Some(Hand {
                 model: model.map(str::to_string),
-                arm: None,
+                ..Default::default()
             }),
             ..Default::default()
         }
@@ -286,6 +295,30 @@ mod tests {
         h.update(&v, false, 0.0, 8.5);
         h.update(&v, false, 0.0, 8.6);
         assert!(draw(&h, 8.6)[0].position.distance(rest) > 0.02);
+    }
+
+    #[test]
+    fn games_size_and_place_each_held_thing() {
+        let mut h = HandState::default();
+        h.update(&hold(Some("dirt")), false, 0.0, 1.0);
+        let plain = draw(&h, 3.0)[0];
+        let mut v = hold(Some("dirt"));
+        if let Some(hand) = &mut v.hand {
+            hand.scale = Some(2.0);
+            hand.offset = Some([0.0, 0.2, 0.0]);
+            hand.turn = Some([90.0, 0.0, 0.0]);
+        }
+        h.update(&v, false, 0.0, 4.0);
+        let o = draw(&h, 6.0)[0];
+        assert!((o.voxel_size / plain.voxel_size - 2.0).abs() < 1e-9);
+        // 0.2 m up, shrunk like the rest.
+        assert!(
+            (o.position.y - plain.position.y - 0.2 * SHRINK).abs() < 1e-6,
+            "{} {}",
+            o.position,
+            plain.position
+        );
+        assert!(o.rotation.angle_between(plain.rotation) > 1.0);
     }
 
     #[test]

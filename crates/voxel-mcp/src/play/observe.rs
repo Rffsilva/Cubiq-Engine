@@ -385,6 +385,8 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
         };
         out.push(format!("{k}: {v}"));
     }
+    // Labels, damage numbers, beams and rings the game draws over the world.
+    out.extend(st.marks.iter().take(12).map(|m| format!("shown: {m}")));
     out
 }
 

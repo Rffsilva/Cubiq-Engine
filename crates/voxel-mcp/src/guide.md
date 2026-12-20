@@ -60,6 +60,17 @@ over between calls, so use a saved play test (`play_test_run`) or
   `game.block_progress` (cracks), `game.box` and `game.stamp` (one edit
   per block, seen within a frame or two), `game.hold` (the arm and what
   it holds). `script_reference` has a whole mining script.
+- Over the world: `game.label` (name tags), `game.float_text` (damage
+  numbers; kit/health does them with the rules prop `damage_numbers`),
+  `game.beam`, `game.ring`, `game.follow_effect` (effects that follow an
+  entity). Bots read them in `play_state` `marks` and `play_observe`.
+- `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
+  each held item; slots show a cooldown sweep (`cooldown_until`,
+  `cooldown_for`).
+- kit/enemy and kit/npc hunt other kinds too: prop `targets =
+  "player,pet"`.
+- `play_profile`: where script time goes in the running test game, per
+  script and handler.
 - Nothing is reserved: `game.set_keys` changes the key of every control
   (walking, jump, run, the action buttons, number keys, the inventory
   and the menu key; Esc can open the game's own menu instead of
@@ -1476,6 +1487,18 @@ companion, or to let another AI play it.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.
+- The real game window, with no one at the keyboard (an agent on the
+  owner's machine runs these as commands): `cubiq play <folder> --replay
+  steps.json` plays a timed list of controls (`[{"t": 0, "walk": [1,
+  0]}, {"t": 2, "look_at": [4, 1, 0], "press": ["primary"]}]`; also
+  `run`, `jump`, `hold`, `look`, `track` (a kind), `say`) and quits at its
+  end. `--shots 2,5,8` saves pictures at those seconds after the game is
+  ready (to `--capture`'s name with -1, -2...; default shot-1.png) and
+  quits; `--mute` keeps the speakers off; `--background` opens the window
+  without taking the focus; `--record DIR` keeps PNG frames
+  (`--record-fps`, 15), `sound.wav` and, with ffmpeg installed,
+  `video.mp4`. Together: `cubiq play game --replay demo.json --mute
+  --background --record out` makes a demo video.
 - Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
   `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.

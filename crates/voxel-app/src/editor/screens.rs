@@ -287,6 +287,8 @@ pub struct Icons {
     /// Drawn pixels not uploaded yet, and textures (None: no such prefab).
     pub pixels: Vec<(String, voxel_api::render::Image)>,
     pub textures: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    /// Game time now (seconds, as `game.time()`), for cooldown sweeps.
+    pub time: f64,
 }
 
 impl std::fmt::Debug for Icons {
@@ -370,6 +372,21 @@ fn draw_item(painter: &egui::Painter, r: egui::Rect, p: &Placed, item: &voxel_ui
         );
         painter.text(at, egui::Align2::RIGHT_BOTTOM, &n, font, col(p.color));
     }
+    if let Some((share, secs)) = item.cooling(icons.time) {
+        draw_sweep(painter, r, share as f32);
+        if let Some(s) = secs.filter(|s| *s >= 1.0) {
+            let font = egui::FontId::proportional((r.height() * 0.34).max(1.0));
+            let t = format!("{}", s.ceil() as i64);
+            painter.text(
+                r.center() + egui::vec2(1.0, 1.0),
+                egui::Align2::CENTER_CENTER,
+                &t,
+                font.clone(),
+                Color32::BLACK,
+            );
+            painter.text(r.center(), egui::Align2::CENTER_CENTER, &t, font, Color32::WHITE);
+        }
+    }
     if let Some(left) = item.left.filter(|l| *l < 0.999) {
         let h = (r.height() * 0.06).max(2.0);
         let mut b = egui::Rect::from_min_size(
@@ -381,6 +398,29 @@ fn draw_item(painter: &egui::Painter, r: egui::Rect, p: &Placed, item: &voxel_ui
         b.set_width(b.width() * l);
         painter.rect_filled(b, 0.0, Color32::from_rgb((255.0 * (1.0 - l)) as u8, (220.0 * l) as u8 + 20, 40));
     }
+}
+
+/// A dark wedge over a slot for the share still cooling down, from 12
+/// o'clock clockwise to where it ends (it shrinks as `share` falls).
+fn draw_sweep(painter: &egui::Painter, r: egui::Rect, share: f32) {
+    let painter = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+    let c = r.center();
+    let rad = r.width().hypot(r.height());
+    let mut mesh = egui::Mesh::default();
+    let shade = Color32::from_black_alpha(150);
+    mesh.colored_vertex(c, shade);
+    let steps = (48.0 * share).ceil().max(1.0) as u32;
+    // The wedge left over is the part still to come: from the angle the
+    // sweep has reached round to 12 o'clock.
+    let start = (1.0 - share) * std::f32::consts::TAU;
+    for i in 0..=steps {
+        let a = start + share * std::f32::consts::TAU * i as f32 / steps as f32;
+        mesh.colored_vertex(c + egui::vec2(a.sin(), -a.cos()) * rad, shade);
+        if i > 0 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// The box that tells what the mouse is over.

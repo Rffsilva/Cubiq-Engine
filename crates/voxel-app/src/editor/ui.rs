@@ -958,6 +958,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             let b = super::hands::cursor_box(c, DVec3::from_array(hit.voxel_center));
             super::hands::draw_cursor(&ui.painter_at(rect), &cam, ppp, b, p.first_person.progress);
         }
+        draw_marks(&ui.painter_at(rect), &cam, ppp, rect, &p.marks);
         if let Some((l, v)) = &p.screen {
             super::screens::draw(ui, rect, l, v, None, hover.filter(|_| pointer), &p.icons);
         }
@@ -1347,6 +1348,60 @@ fn control_down(i: &egui::InputState, keys: &voxel_net::keys::Keys, control: &st
 /// Did one of a game control's keys go down this frame?
 fn control_pressed(i: &egui::InputState, keys: &voxel_net::keys::Keys, control: &str) -> bool {
     keys.keys(control).iter().any(|k| key_pressed(i, k))
+}
+
+/// Labels, rising text, beams and rings scripts put over the world.
+fn draw_marks(painter: &egui::Painter, cam: &ViewCam, ppp: f32, rect: egui::Rect, marks: &[super::play::ShownMark]) {
+    use voxel_net::marks::MarkKind;
+    let origin = rect.min;
+    let pt = |p: (f32, f32)| origin + egui::vec2(p.0 / ppp, p.1 / ppp);
+    let scale = rect.height() / 1080.0 * 1.6;
+    for m in marks {
+        // Timed marks fade over the last third of their life.
+        let fade = if m.age > 0.66 { (1.0 - m.age) / 0.34 } else { 1.0 };
+        let [r, g, b, a] = m.color;
+        let col = Color32::from_rgba_unmultiplied(r, g, b, (a as f64 * fade) as u8);
+        let shadow = Color32::from_black_alpha((190.0 * fade) as u8);
+        match m.kind {
+            MarkKind::Label | MarkKind::Text => {
+                if m.kind == MarkKind::Label && m.at.distance(cam.pos) > 48.0 {
+                    continue;
+                }
+                let Some(p) = cam.project(m.at) else { continue };
+                let font = egui::FontId::proportional((m.size * scale).max(8.0));
+                let at = pt(p);
+                painter.text(
+                    at + egui::vec2(1.0, 1.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    &m.text,
+                    font.clone(),
+                    shadow,
+                );
+                painter.text(at, egui::Align2::CENTER_BOTTOM, &m.text, font, col);
+            }
+            MarkKind::Beam => {
+                let Some(to) = m.to else { continue };
+                if let Some((a, b)) = cam.project_segment(m.at, to) {
+                    let w = (m.size * scale).max(1.0);
+                    painter.line_segment([pt(a), pt(b)], Stroke::new(w + 2.0, col.gamma_multiply(0.35)));
+                    painter.line_segment([pt(a), pt(b)], Stroke::new(w, col));
+                }
+            }
+            MarkKind::Ring => {
+                const N: usize = 48;
+                let ring = |i: usize| {
+                    let t = i as f64 / N as f64 * std::f64::consts::TAU;
+                    m.at + DVec3::new(t.cos() * m.radius, 0.0, t.sin() * m.radius)
+                };
+                let stroke = Stroke::new((m.size * scale).max(1.0), col);
+                for i in 0..N {
+                    if let Some((a, b)) = cam.project_segment(ring(i), ring(i + 1)) {
+                        painter.line_segment([pt(a), pt(b)], stroke);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

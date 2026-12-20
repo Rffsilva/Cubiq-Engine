@@ -257,6 +257,10 @@ pub struct State {
     /// (`game.set_movement`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<CharacterParams>,
+    /// Labels, rising text, beams and rings scripts put over the world,
+    /// all of them, sent when they change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<crate::marks::Mark>>,
 }
 
 /// The first-person view scripts give a player: the arm and the thing it
@@ -301,6 +305,15 @@ pub struct Hand {
     /// Prefab of the arm, its long side along z; None: a plain one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arm: Option<String>,
+    /// Drawn this many times its usual size (1: as the engine places it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Moved from its usual place, metres: right, up, forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 3]>,
+    /// Turned from its usual pose, degrees: yaw, pitch, roll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<[f64; 3]>,
 }
 
 /// An outline round the block at the crosshair.

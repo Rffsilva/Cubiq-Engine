@@ -17,7 +17,9 @@
 --   On an entity of kind "rules" the props set the players' health instead:
 --   max_hp (default 100), respawn_time (seconds, default 2; -1 = stay
 --   dead until health.respawn), safe_time (seconds without damage after
---   respawning, default 1.5), regen (health per second, default 0).
+--   respawning, default 1.5), regen (health per second, default 0),
+--   damage_numbers (true/false, default false: show the damage taken as
+--   rising numbers over whoever took it, game.float_text).
 --
 -- Functions:
 --   health.get(id), health.max(id): current and full health.
@@ -32,8 +34,8 @@
 --   health.filter(fn): fn(id, amount, by) runs before damage is taken and
 --     returns the amount that gets through: armour, shields, immunity
 --     (0: nothing). Several run in the order they were added.
---   health.settings: player_max, respawn_time, safe_time, regen (the same
---     as the "rules" props).
+--   health.settings: player_max, respawn_time, safe_time, regen,
+--     damage_numbers (the same as the "rules" props).
 --
 -- Events:
 --   "damage" (id, amount, by, hp_left): something lost health.
@@ -51,7 +53,20 @@ health.settings = {
     respawn_time = 2,
     safe_time = 1.5,
     regen = 0,
+    damage_numbers = false,
 }
+
+-- A rising number over whoever took damage (with damage_numbers on).
+local function number(id, amount)
+    if not health.settings.damage_numbers then
+        return
+    end
+    local e = game.entity(id)
+    if e then
+        local text = tostring(math.floor(amount + 0.5))
+        pcall(game.float_text, {x = e.pos.x, y = e.pos.y + 1.9, z = e.pos.z}, "-" .. text, {color = "#ff5a4a", height = 0})
+    end
+end
 
 local safe_until = {}
 
@@ -166,6 +181,7 @@ local function take(id, amount, by)
         end
     end
     local hp = health.get(id) - amount
+    number(id, amount)
     if hp <= 0 then
         kit.emit("damage", id, amount, by, 0)
         die(id, by)
@@ -231,6 +247,7 @@ function health.init(self)
         s.respawn_time = kit.prop(self.id, "respawn_time", s.respawn_time)
         s.safe_time = kit.prop(self.id, "safe_time", s.safe_time)
         s.regen = kit.prop(self.id, "regen", s.regen)
+        s.damage_numbers = kit.prop(self.id, "damage_numbers", s.damage_numbers)
         for _, p in game.players() do
             if game.prop(p, "max_hp") == nil and not health.is_dead(p) then
                 store(p, s.player_max)

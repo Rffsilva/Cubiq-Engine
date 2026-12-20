@@ -112,6 +112,18 @@ pub struct SlotItem {
     /// Greyed out (something the player cannot make yet).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dim: bool,
+    /// A cooldown sweep: the share still cooling down, 0 to 1 (a dark
+    /// wedge that shrinks clockwise). Set it once with `cooldown_until`
+    /// instead to let the player's screen run it by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown: Option<f64>,
+    /// Game time (`game.time()`) the cooldown ends; the sweep and the
+    /// seconds left run on the player's screen with no more updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown_until: Option<f64>,
+    /// How long the whole cooldown is, seconds (with `cooldown_until`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooldown_for: Option<f64>,
 }
 
 impl SlotItem {
@@ -124,6 +136,20 @@ impl SlotItem {
             Some(v @ serde_json::Value::Object(_)) => serde_json::from_value(v.clone()).unwrap_or_default(),
             _ => Self::default(),
         }
+    }
+
+    /// The share still cooling down at game time `now`, 0 to 1, and the
+    /// seconds left when it runs by itself.
+    pub fn cooling(&self, now: f64) -> Option<(f64, Option<f64>)> {
+        if let Some(until) = self.cooldown_until {
+            let left = until - now;
+            if left <= 0.0 {
+                return None;
+            }
+            let total = self.cooldown_for.filter(|t| *t > 0.0).unwrap_or(left.max(1e-6));
+            return Some(((left / total).clamp(0.0, 1.0), Some(left)));
+        }
+        self.cooldown.filter(|c| *c > 0.001).map(|c| (c.min(1.0), None))
     }
 
     /// The count as shown, "" for one or none.

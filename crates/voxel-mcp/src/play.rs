@@ -367,6 +367,11 @@ pub struct BotState {
     /// The cutscene its client is showing, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watching: Option<Watching>,
+    /// Labels, rising text (damage numbers), beams and rings its client
+    /// shows (game.label, game.float_text, game.beam, game.ring), one
+    /// line each: `text "-12" on 5`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -574,6 +579,16 @@ impl GameRules for Recorder {
         }
         if let Some(r) = self.inner.as_mut() {
             r.on_tick(core, events);
+        }
+    }
+
+    fn profile(&self) -> voxel_net::core::Profile {
+        self.inner.as_ref().map(|r| r.profile()).unwrap_or_default()
+    }
+
+    fn profile_reset(&mut self) {
+        if let Some(r) = self.inner.as_mut() {
+            r.profile_reset();
         }
     }
 }
@@ -1499,6 +1514,16 @@ impl PlaySession {
             .collect()
     }
 
+    /// Where script time went (see [`voxel_net::core::GameRules::profile`]),
+    /// then optionally start counting again.
+    pub fn profile(&mut self, reset: bool) -> voxel_net::core::Profile {
+        let p = self.core.rules.as_ref().map(|r| r.profile()).unwrap_or_default();
+        if reset && let Some(r) = self.core.rules.as_mut() {
+            r.profile_reset();
+        }
+        p
+    }
+
     pub fn log_tail(&self, n: usize) -> Vec<String> {
         self.log[self.log.len().saturating_sub(n)..].to_vec()
     }
@@ -1531,6 +1556,7 @@ impl PlaySession {
                         t: self.core.sim.tick.saturating_sub(c.start) as f64 / voxel_sim::TICK_HZ as f64,
                         seconds: c.seconds,
                     }),
+                    marks: b.client.marks.iter().map(|m| m.describe()).collect(),
                 }
             })
             .collect()

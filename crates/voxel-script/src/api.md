@@ -164,6 +164,33 @@ Players hear the world without scripts too: footsteps on the material
 underfoot, digging, building, landing, pieces breaking off and falling.
 Walls muffle sounds behind them and caves echo.
 
+### Labels, damage numbers, beams and rings
+Drawn over the world for players (and listed for bots in `play_state`
+`marks` and `play_observe`). Where (`at`, `from`, `to`) is an entity id
+(it follows the entity) or a position. Options (a table, all optional):
+`color` ("#rrggbb" or "#rrggbbaa"), `size` (text height or line width,
+pixels of a 1080-high screen), `seconds` (how long it shows; 0 = until
+removed), `height` (metres above the entity's feet; default over its
+head), `player` (only this player sees it). Each returns an id for
+`game.unmark(id)`; at most 256 at once.
+- `game.label(id, text, opts?)`: a name tag over an entity that follows
+  it (one per entity; `game.label(id, nil)` removes it). Shown up to 48 m.
+- `game.float_text(at, text, opts?)`: text that rises and fades: damage
+  numbers, "+5 gold". `seconds` (default 1), `rise` (m/s, default 1).
+  kit/health shows damage numbers by itself with the "rules" prop
+  `damage_numbers = true`.
+- `game.beam(from, to, opts?)`: a glowing line (lightning, a tether, a
+  laser), default 0.3 s; between entities it follows both.
+- `game.ring(at, radius, opts?)`: a circle on the ground (an area
+  attack, a pick-up zone, a warning); `to_radius` makes it grow or shrink
+  over its `seconds` (default 1).
+- `game.unmark(id)`: remove a mark (or a following effect) now.
+- `game.follow_effect(name, id, opts?)`: a particle effect shown again
+  and again where an entity is (a burning enemy, a magic aura): `every`
+  seconds (default 0.2), for `seconds` (default 2; 0 = until removed),
+  `height` above its feet (0.5). Ends when the entity is gone.
+- `game.marks()`: every mark now, one line each.
+
 ### Effects
 - `game.effect(name, pos, dir, material)`: show a particle effect at
   `pos` ({x, y, z}) to the players near it. `dir` (optional) is which way
@@ -208,7 +235,11 @@ sees at most one screen at a time.
   "s1", {icon = "pick", count = 12, left = 0.4, tip = "Iron pick\nFast
   on stone", on = true, dim = false})`. `left` is a wear bar (0 to 1),
   `tip` shows beside the mouse, `on` is a bright frame, `dim` greys it
-  out. With `click = true` in the screen, players click it.
+  out. With `click = true` in the screen, players click it. A cooldown
+  sweep darkens it like a clock hand: `cooldown = 0.4` (the share still
+  cooling, 0 to 1), or once `cooldown_until = game.time() + 3,
+  cooldown_for = 3` and the player's screen runs the sweep and the
+  seconds left by itself.
 - When a player clicks a button or a clickable slot, the `"ui_click"`
   event runs with the player, its id, the screen's name, `"left"` or
   `"right"`, and whether Shift was held. While a screen has buttons or
@@ -578,12 +609,17 @@ props; write it yourself only for something they cannot do.
 ### First person: hands, held buttons and blocks
 For games seen through the player's eyes (the packaged game, `cubiq
 play`), and everything a block game needs:
-- `game.hold(player, model, arm?)`: what the player sees in their hand:
+- `game.hold(player, model, arm?, how?)`: what the player sees in their hand:
   a prefab, `""` for the bare arm, `nil` for nothing (the start). Flat
   prefabs (16 x 16 x 1 voxels) are held like tools, others like a small
   block. `arm` is a prefab for the arm itself (its long side along z).
   Changing it plays a short draw. The arm swings by itself when the
-  player clicks and while they hold the left button.
+  player clicks and while they hold the left button. `how` sizes and
+  places this item: `{scale = 1.5, offset = {x = 0, y = 0.05, z = 0},
+  turn = {x = 0, y = 20, z = 0}}`: `scale` times its usual size (0.05 to
+  10), `offset` metres right (x), up (y) and forward (z) from its usual
+  place, `turn` degrees of yaw (x), pitch (y) and roll (z). Give it with
+  each `game.hold` (a sword bigger than a torch).
 - `game.swing(player)`: swing the arm once from a script.
 - `game.aim(player)`: `dir, eye`: where they look now (length 1) and
   where their eyes are.

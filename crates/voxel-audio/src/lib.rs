@@ -176,13 +176,80 @@ pub fn render_scene(listener: Listener, env: Env, cues: &[Cue], seconds: f64) ->
 }
 
 /// Sounds on the speakers. Holds the output stream; dropping it stops.
+/// An offline output has no speakers: the game moves its mix on with
+/// [`Output::pump`] (muted test runs, recordings on silent machines).
 pub struct Output {
     pub mixer: Arc<Mutex<Mixer>>,
+    /// Samples per second of the mix.
+    pub rate: u32,
+    /// While recording: the mix as it was heard (stereo, interleaved).
+    tap: Arc<Mutex<Option<Vec<f32>>>>,
+    /// Frames of the mix an offline output still owes (fractions).
+    owed: f64,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
 }
 
 impl Output {
+    /// No speakers: the mix advances only with [`Output::pump`].
+    pub fn offline() -> Self {
+        Self {
+            mixer: Arc::new(Mutex::new(Mixer::new(RATE))),
+            rate: RATE,
+            tap: Arc::new(Mutex::new(None)),
+            owed: 0.0,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            _stream: None,
+        }
+    }
+
+    /// Speakers or not.
+    pub fn is_offline(&self) -> bool {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            self._stream.is_none()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            true
+        }
+    }
+
+    /// Offline: mix `seconds` more (into the recording, if one runs).
+    pub fn pump(&mut self, seconds: f64) {
+        if !self.is_offline() {
+            return;
+        }
+        self.owed += seconds.clamp(0.0, 1.0) * self.rate as f64;
+        let n = self.owed.floor() as usize;
+        self.owed -= n as f64;
+        if n == 0 {
+            return;
+        }
+        let mut buf = vec![0.0f32; n * 2];
+        if let Ok(mut m) = self.mixer.lock() {
+            m.render(&mut buf);
+        }
+        if let Ok(mut t) = self.tap.lock()
+            && let Some(rec) = t.as_mut()
+        {
+            rec.extend_from_slice(&buf);
+        }
+    }
+
+    /// Start keeping what is heard (see [`Output::stop_recording`]).
+    pub fn record(&self) {
+        if let Ok(mut t) = self.tap.lock() {
+            *t = Some(Vec::new());
+        }
+    }
+
+    /// What was heard since [`Output::record`]: stereo, interleaved, at
+    /// [`Output::rate`].
+    pub fn stop_recording(&self) -> Vec<f32> {
+        self.tap.lock().ok().and_then(|mut t| t.take()).unwrap_or_default()
+    }
+
     /// Open the default output device. Err on machines without sound
     /// output (Linux builds of the engine are silent).
     pub fn start() -> Result<Self, String> {
@@ -197,8 +264,11 @@ impl Output {
             }
             let config: cpal::StreamConfig = supported.config();
             let channels = config.channels.max(1) as usize;
-            let mixer = Arc::new(Mutex::new(Mixer::new(config.sample_rate)));
+            let rate = config.sample_rate;
+            let mixer = Arc::new(Mutex::new(Mixer::new(rate)));
             let m = mixer.clone();
+            let tap: Arc<Mutex<Option<Vec<f32>>>> = Arc::new(Mutex::new(None));
+            let t = tap.clone();
             let mut buf: Vec<f32> = Vec::new();
             let stream = device
                 .build_output_stream(
@@ -209,6 +279,11 @@ impl Output {
                         match m.try_lock() {
                             Ok(mut mx) => mx.render(&mut buf),
                             Err(_) => buf.fill(0.0),
+                        }
+                        if let Ok(mut t) = t.try_lock()
+                            && let Some(rec) = t.as_mut()
+                        {
+                            rec.extend_from_slice(&buf);
                         }
                         for (f, out) in data.chunks_mut(channels).enumerate() {
                             for (c, s) in out.iter_mut().enumerate() {
@@ -221,7 +296,13 @@ impl Output {
                 )
                 .map_err(|e| e.to_string())?;
             stream.play().map_err(|e| e.to_string())?;
-            Ok(Self { mixer, _stream: stream })
+            Ok(Self {
+                mixer,
+                rate,
+                tap,
+                owed: 0.0,
+                _stream: Some(stream),
+            })
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {

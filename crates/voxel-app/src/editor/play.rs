@@ -72,6 +72,8 @@ pub struct PlayUi {
     pub icons: super::screens::Icons,
     /// The arm, held thing and block outline scripts gave the player.
     pub first_person: voxel_net::proto::FirstPerson,
+    /// Labels, rising text, beams and rings to draw this frame.
+    pub marks: Vec<ShownMark>,
     pub hand: std::rc::Rc<std::cell::RefCell<super::hands::HandState>>,
     /// The conversation the player is in.
     pub dialogue: Option<voxel_net::proto::DialogueView>,
@@ -256,6 +258,7 @@ impl Play {
         ui.stats = stats;
         ui.hud = c.core.hud.clone();
         ui.first_person = c.core.first_person.clone();
+        ui.marks = shown_marks(&c.core, now);
         let v = c.core.predicted.vel;
         let speed = if c.core.predicted.on_ground { v[0].hypot(v[2]) } else { 0.0 };
         ui.hand.borrow_mut().update(&ui.first_person, ui.controls.primary, speed, now);
@@ -402,4 +405,66 @@ pub fn player_model() -> (IVec3, Vec<u16>) {
         }
     }
     (s, v)
+}
+
+/// A mark scripts made (`game.label`, `game.float_text`, `game.beam`,
+/// `game.ring`), where it is this frame.
+#[derive(Clone, Debug)]
+pub struct ShownMark {
+    pub kind: voxel_net::marks::MarkKind,
+    pub at: DVec3,
+    pub to: Option<DVec3>,
+    pub text: String,
+    pub color: [u8; 4],
+    pub size: f32,
+    pub radius: f64,
+    /// 0 to 1 through its life (fades near the end).
+    pub age: f64,
+}
+
+/// Where each mark is now: on entities as they are drawn (the own player
+/// where it is predicted).
+fn shown_marks(core: &voxel_net::client::ClientCore, now: f64) -> Vec<ShownMark> {
+    use voxel_net::marks::MarkKind;
+    if core.marks.is_empty() {
+        return Vec::new();
+    }
+    let time = core.view_time(now).unwrap_or(0.0);
+    let view = core.view(now);
+    let me = core.entity;
+    let feet = core.feet();
+    let pos = |id: u32| -> Option<DVec3> {
+        if id == me {
+            return Some(feet);
+        }
+        view.iter().find(|e| e.id == id).map(|e| DVec3::from_array(e.pos))
+    };
+    core.marks
+        .iter()
+        .filter_map(|m| {
+            let age = m.age(time);
+            let mut at = m.at.resolve(pos)?;
+            let to = match &m.to {
+                Some(t) => Some(t.resolve(pos)?),
+                None => None,
+            };
+            if m.kind == MarkKind::Text {
+                at.y += m.rise * age * m.seconds;
+            }
+            let radius = match m.to_radius {
+                Some(r) => m.radius + (r - m.radius) * age,
+                None => m.radius,
+            };
+            Some(ShownMark {
+                kind: m.kind,
+                at,
+                to,
+                text: m.text.clone(),
+                color: voxel_net::marks::parse_color(&m.color).unwrap_or([255; 4]),
+                size: m.size,
+                radius,
+                age,
+            })
+        })
+        .collect()
 }

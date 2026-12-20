@@ -348,6 +348,16 @@ impl GameRules for Watched {
         }
         self.rec.0.lock().unwrap_or_else(|e| e.into_inner()).observe(core, events);
     }
+
+    fn profile(&self) -> crate::core::Profile {
+        self.inner.as_ref().map(|r| r.profile()).unwrap_or_default()
+    }
+
+    fn profile_reset(&mut self) {
+        if let Some(r) = self.inner.as_mut() {
+            r.profile_reset();
+        }
+    }
 }
 
 // ---------------------------------------------------------------- reading

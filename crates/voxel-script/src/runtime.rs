@@ -24,6 +24,7 @@ use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod combat;
 mod light;
+mod marks;
 mod movement;
 
 /// Script time allowed per tick, all scripts together.
@@ -230,6 +231,25 @@ struct Rt {
     hud_game: HashMap<u32, String>,
     hud_kit: HashMap<u32, String>,
     asks: Asks,
+    /// Script time per (script, what it handled): calls, total and
+    /// slowest call, nanoseconds.
+    profile: HashMap<(String, String), (u64, u64, u64)>,
+    /// Ticks run, all script time and the slowest tick, nanoseconds.
+    profile_ticks: (u64, u64, u64),
+}
+
+/// What a call handled, without the names in it ("'join' of player 'ann'"
+/// is "'join'"), to add up calls of one kind.
+fn call_kind(what: &str) -> String {
+    if let Some(rest) = what.strip_prefix('\'')
+        && let Some(end) = rest.find('\'')
+    {
+        return format!("'{}'", &rest[..end]);
+    }
+    if let Some(i) = what.find('(') {
+        return format!("{}()", &what[..i]);
+    }
+    what.to_string()
 }
 
 /// Runs a project's scripts as the game server's rules.
@@ -514,7 +534,17 @@ impl ScriptRules {
             Err(e) => return self.failed(ac, script, &e),
         };
         let shown = args.clone();
-        if let Err(fail) = self.tracer.call(f, args) {
+        let t0 = Instant::now();
+        let result = self.tracer.call(f, args);
+        {
+            let ns = t0.elapsed().as_nanos() as u64;
+            let mut rt = self.rt.borrow_mut();
+            let e = rt.profile.entry((script.to_string(), call_kind(what))).or_default();
+            e.0 += 1;
+            e.1 += ns;
+            e.2 = e.2.max(ns);
+        }
+        if let Err(fail) = result {
             let entity = |id: u32| {
                 let a = ac.borrow();
                 let e = a.sim.entities.get(&EntityId(id))?;
@@ -1029,6 +1059,7 @@ impl voxel_net::core::GameRules for ScriptRules {
             rt.tick_errors.clear();
         }
         let ac = RefCell::new(core);
+        let tick_t0 = Instant::now();
         // Loading the scripts and building the level happens once.
         let first = !self.rt.borrow().started;
         self.start_clock(if first { self.budget * FIRST_TICK } else { self.budget });
@@ -1043,6 +1074,44 @@ impl voxel_net::core::GameRules for ScriptRules {
             let msg = describe(&e);
             ac.borrow_mut().log.push(LogLine::Error(format!("scripting: {msg}")));
         }
+        let ns = tick_t0.elapsed().as_nanos() as u64;
+        let p = &mut self.rt.borrow_mut().profile_ticks;
+        p.0 += 1;
+        p.1 += ns;
+        p.2 = p.2.max(ns);
+    }
+
+    fn profile(&self) -> voxel_net::core::Profile {
+        let rt = self.rt.borrow();
+        let ms = |ns: u64| ns as f64 / 1e6;
+        let all: u64 = rt.profile.values().map(|v| v.1).sum();
+        let mut lines: Vec<voxel_net::core::ProfileLine> = rt
+            .profile
+            .iter()
+            .map(|((script, what), (calls, total, max))| voxel_net::core::ProfileLine {
+                script: script.clone(),
+                what: what.clone(),
+                calls: *calls,
+                total_ms: ms(*total),
+                average_ms: ms(*total) / (*calls).max(1) as f64,
+                max_ms: ms(*max),
+                share: if all == 0 { 0.0 } else { *total as f64 / all as f64 },
+            })
+            .collect();
+        lines.sort_by(|a, b| b.total_ms.total_cmp(&a.total_ms));
+        let (ticks, total, worst) = rt.profile_ticks;
+        voxel_net::core::Profile {
+            ticks,
+            total_ms: ms(total),
+            worst_tick_ms: ms(worst),
+            lines,
+        }
+    }
+
+    fn profile_reset(&mut self) {
+        let mut rt = self.rt.borrow_mut();
+        rt.profile.clear();
+        rt.profile_ticks = (0, 0, 0);
     }
 }
 
@@ -2172,6 +2241,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     combat::bind(scope, this, ac)?;
     light::bind(scope, this, ac)?;
     movement::bind(scope, this, ac)?;
+    marks::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,

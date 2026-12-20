@@ -95,6 +95,8 @@ pub struct ClientCore {
     pub hud: Option<String>,
     /// The time of day and lighting a script set (none: the world's own).
     pub light: Option<crate::proto::LightCue>,
+    /// Labels, rising text, beams and rings scripts show (`game.label`...).
+    pub marks: Vec<crate::marks::Mark>,
     /// May this player dig and build with their clicks?
     pub digging: bool,
     /// The arm, held thing and block outline scripts gave this player.
@@ -178,6 +180,7 @@ impl ClientCore {
             effects: Vec::new(),
             hud: None,
             light: None,
+            marks: Vec::new(),
             digging: true,
             first_person: Default::default(),
             cutscene: None,
@@ -377,6 +380,9 @@ impl ClientCore {
         all.sort_by_key(|e| e.id);
         s.entities = all;
         self.hud = s.hud.clone();
+        if let Some(m) = &s.marks {
+            self.marks = m.clone();
+        }
         if let Some(l) = &s.light {
             self.light = Some(l.clone());
         }

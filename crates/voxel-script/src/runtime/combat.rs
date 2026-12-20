@@ -434,20 +434,57 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "hold",
-        scope.create_function(move |_, (player, model, arm): (Option<u32>, Option<String>, Option<String>)| {
-            let mut a = ac.borrow_mut();
-            for m in [&model, &arm].into_iter().flatten().filter(|m| !m.is_empty()) {
-                a.session
-                    .prefab_object(m)
-                    .map_err(|e| rt_err(format!("game.hold: {}", e.message)))?;
-            }
-            let hand = model.map(|m| Hand {
-                model: (!m.is_empty()).then_some(m),
-                arm: arm.filter(|a| !a.is_empty()),
-            });
-            a.first_person(player.map(EntityId), |f| f.hand = hand.clone());
-            Ok(())
-        })?,
+        scope.create_function(
+            move |_, (player, model, arm, how): (Option<u32>, Option<String>, Option<String>, Option<Table>)| {
+                let mut a = ac.borrow_mut();
+                for m in [&model, &arm].into_iter().flatten().filter(|m| !m.is_empty()) {
+                    a.session
+                        .prefab_object(m)
+                        .map_err(|e| rt_err(format!("game.hold: {}", e.message)))?;
+                }
+                // How it is held: {scale = 1.5, offset = {x, y, z} (right, up,
+                // forward, metres), turn = {yaw, pitch, roll} (degrees)}.
+                let (mut scale, mut offset, mut turn) = (None, None, None);
+                if let Some(t) = how {
+                    for pair in t.pairs::<String, Value>() {
+                        let (k, v) = pair?;
+                        match k.as_str() {
+                            "scale" => {
+                                let s: f64 = match v {
+                                    Value::Integer(n) => n as f64,
+                                    Value::Number(n) => n,
+                                    _ => f64::NAN,
+                                };
+                                if !(0.05..=10.0).contains(&s) {
+                                    return Err(rt_err("game.hold: scale must be a number from 0.05 to 10"));
+                                }
+                                scale = Some(s);
+                            }
+                            "offset" => {
+                                let o = vec3(&v, "game.hold: offset")?;
+                                if o.abs().max_element() > 2.0 {
+                                    return Err(rt_err("game.hold: offset is at most 2 metres each way"));
+                                }
+                                offset = Some(o.to_array());
+                            }
+                            "turn" => turn = Some(vec3(&v, "game.hold: turn")?.to_array()),
+                            _ => {
+                                return Err(rt_err(format!("game.hold: unknown option '{k}' (options: scale, offset, turn)")));
+                            }
+                        }
+                    }
+                }
+                let hand = model.map(|m| Hand {
+                    model: (!m.is_empty()).then_some(m),
+                    arm: arm.filter(|a| !a.is_empty()),
+                    scale,
+                    offset,
+                    turn,
+                });
+                a.first_person(player.map(EntityId), |f| f.hand = hand.clone());
+                Ok(())
+            },
+        )?,
     )?;
     set(
         "swing",

@@ -621,6 +621,92 @@ end)
     assert_eq!(seen.quits, 1);
 }
 
+/// Labels, rising numbers, beams, rings and following effects reach the
+/// players, end by themselves and go with their entity.
+#[test]
+fn marks_over_the_world_reach_players() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r##"
+local box = game.spawn{kind = "crate", pos = {x = 3, y = 0, z = 0}, size = {x = 1, y = 1, z = 1}}
+game.on("join", function(p)
+    game.label(p, "Ana", {color = "#80ff80"})
+    game.float_text(box, "-12", {color = "#ff4040"})
+    game.beam(p, box)
+    local r = game.ring({x = 0, y = 0, z = 0}, 3, {to_radius = 6, seconds = 0})
+    game.follow_effect("sparks", box, {seconds = 1})
+    game.log(#game.marks(), pcall(game.label, p, "x", {colour = "blue"}))
+    game.log(pcall(game.ring, {x = 0, y = 0, z = 0}, 3, {shape = "square"}))
+    game.log(tostring(game.unmark(r)), tostring(game.unmark(r)))
+    game.hold(p, "", nil, {scale = 1.5, offset = {x = 0, y = 0.1, z = 0}, turn = {x = 0, y = 20, z = 0}})
+    game.log(pcall(game.hold, p, "", nil, {scale = 99}))
+    game.after(0.5, function() game.remove(box) end)
+end)
+"##;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 3);
+    assert!(info[0].starts_with("4 false") && info[0].contains("#rrggbb"), "{info:?}");
+    assert!(
+        info[1].starts_with("false") && info[1].contains("unknown option 'shape'"),
+        "{info:?}"
+    );
+    assert_eq!(info[2], "true false");
+    assert!(info[3].starts_with("false") && info[3].contains("0.05 to 10"), "{info:?}");
+    let states: Vec<_> = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    let marks = states.iter().filter_map(|s| s.marks.clone()).next_back().unwrap();
+    let text: Vec<String> = marks.iter().map(|m| m.describe()).collect();
+    assert_eq!(marks.len(), 3, "{text:?}");
+    assert!(text.iter().any(|t| t.starts_with("label \"Ana\" on")), "{text:?}");
+    assert!(text.iter().any(|t| t.starts_with("text \"-12\" on")), "{text:?}");
+    assert!(text.iter().any(|t| t.starts_with("beam on")), "{text:?}");
+    let effects: usize = states.iter().map(|s| s.effects.iter().filter(|e| e.name == "sparks").count()).sum();
+    assert!(effects >= 1, "the following effect showed");
+    let hand = states
+        .iter()
+        .filter_map(|s| s.first_person.clone())
+        .next_back()
+        .unwrap()
+        .hand
+        .unwrap();
+    assert_eq!((hand.scale, hand.offset), (Some(1.5), Some([0.0, 0.1, 0.0])));
+    // The beam and the number end when the box is gone; the label stays.
+    run(&mut core, 30);
+    let last = core
+        .take_outgoing()
+        .into_iter()
+        .filter_map(|o| match o.msg {
+            ServerMsg::State(s) => s.marks,
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].text, "Ana");
+}
+
+/// kit/enemy with targets = "pet" goes after pets, not players.
+#[test]
+fn kit_enemies_hunt_pets() {
+    let dir = tempfile::tempdir().unwrap();
+    let enemy = json!({"kind": "wolf", "pos": [6.0, 0.0, 0.0], "rig": "player", "script": "kit/enemy",
+        "props": {"targets": "pet", "needs_sight": false, "damage": 5, "hit_every": 0.2}});
+    let pet = json!({"kind": "pet", "name": "rex", "pos": [2.0, 0.0, 0.0], "rig": "player", "props": {"hp": 50, "max_hp": 50}});
+    let main = r#"
+local kit = require("kit/core")
+kit.on("enemy_hit", function(e, target, dmg) game.log("hit " .. game.entity(target).kind) end)
+"#;
+    let mut core = server(dir.path(), &[], &[enemy, pet], &[("main", main)]);
+    let info = run(&mut core, 300);
+    assert!(info.iter().any(|l| l == "hit pet"), "{info:?}");
+    assert!(!info.iter().any(|l| l == "hit player"), "{info:?}");
+}
+
 /// Scripts set the time of day (with a day-night cycle) and lighting;
 /// clients get the change once and move the clock on themselves.
 #[test]
