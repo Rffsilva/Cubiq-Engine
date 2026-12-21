@@ -1484,7 +1484,20 @@ fn score(f: &Facts, p: &[Problem]) -> Scores {
             - cost(&["sparse", "same_rhythm"]))
         .clamp(0.0, 10.0)
     } else {
-        (10.0 - 3.0 * cost(&["plain", "static", "smeared"])).clamp(0.0, 10.0)
+        (10.0
+            - 3.0
+                * cost(&[
+                    "plain",
+                    "static",
+                    "smeared",
+                    "unsettled",
+                    "warble",
+                    "sag",
+                    "boing",
+                    "thin_hit",
+                    "chirp",
+                ]))
+        .clamp(0.0, 10.0)
     };
     let w = if music {
         [0.25, 0.2, 0.25, 0.15, 0.15]

@@ -147,8 +147,8 @@ Every render answers with `listening` and `score`:
   (out of 10: 8+ good, 6-8 okay, under 6 bad; any "bad" problem caps
   it at 5.5). The bands are tuned to a person's own good/okay/bad
   ratings, and they are strict on effects: a bare oscillator beep
-  ("plain"), one flat pitch ("static"), detuned copies on a short
-  sound ("smeared"), a boxy 250-500 Hz tone or an all-rumble explosion
+  ("plain"), one flat pitch ("static"), detuned copies or reverb on a
+  short tone ("smeared"), a pitch sweep in a tiny note ("unsettled"), a boxy 250-500 Hz tone or an all-rumble explosion
   ("muddy") and a raw saw above 1 kHz ("harsh") are not good, however
   clean. In music, a melody with the same stop-start rhythm in every
   bar is "same_rhythm" and under 2 note starts a second is "sparse".
@@ -175,7 +175,15 @@ click. Music needs something moving (about one new sound a second or
 more). Effects that sound good are layered and alive: a noise
 transient for the attack, a body (tone or sub), movement (filter env,
 a pitch move) and a touch of space (reverb or delay). Never put
-unison/detune on a short effect (it smears: muddy, out of tune); keep
+unison/detune or reverb on a short tonal effect (they smear it: muddy,
+out of tune; keep rooms for noise hits and sounds over 0.3 s); no tone
+layer at 200-300 Hz under a short effect; hold a note with a pitch
+sweep at least 80 ms (a sweep inside 50 ms is "unsettled"); slide
+boldly (7+ semitones) or not at all ("sag"); keep vibrato slow and
+shallow (fast deep vib is a "warble"); no fast 'from' drop-in on blips
+("chirp": use a clean jump instead); no pitched sine sweep above 80 Hz
+inside a noise hit ("boing"); hold noise hits 50 ms or more
+("thin_hit"); prefer square over raw saw in short effects; keep
 square and saw tones above about 300 Hz (lower they turn boxy); close
 the filter on saws above 1 kHz (cut about 2-3x the pitch); give
 one-note blips a pitch move (from=7 time=0.03, or a jump); explosions

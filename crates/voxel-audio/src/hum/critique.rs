@@ -533,9 +533,126 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
         };
         let short = r.played.iter().all(|p| p.dur < 1.0);
         for v in &used {
+            let has_tone = v.oscs.iter().any(|o| tonal(&o));
+            let notes_of: Vec<&Played> = r.played.iter().filter(|p| p.voice == v.name).collect();
+            let brief = !notes_of.is_empty() && notes_of.iter().all(|p| p.dur < 0.3);
+            // A room on a brief tone blurs it: it reads muddy, not spacious.
+            if has_tone && brief && v.fx.iter().any(|f| matches!(f, Fx::Reverb { .. })) {
+                issues.push(issue(
+                    "warn",
+                    "smeared",
+                    format!(
+                        "'{}' puts reverb on a short tone: the tail blurs it, so it sounds muddy instead of crisp",
+                        v.name
+                    ),
+                    "leave short tonal effects dry (or a short, quiet delay); keep reverb for long sounds and noise hits".into(),
+                ));
+            }
+            // Any tone layer at 200-300 Hz in a short effect thickens the
+            // low mids: boxy.
+            if brief {
+                for o in v.oscs.iter().filter(tonal) {
+                    let hz = hz_of(v, o);
+                    if o.level >= 0.2 && hz.iter().any(|h| (200.0..300.0).contains(h)) {
+                        issues.push(issue(
+                            "warn",
+                            "muddy",
+                            format!(
+                                "'{}' has a tone layer at {:.0} Hz under a short effect: it thickens the boxy low mids",
+                                v.name, hz[0]
+                            ),
+                            "drop low layers from short effects, or keep them above 500 Hz".into(),
+                        ));
+                        break;
+                    }
+                }
+            }
+            // Fast, deep vibrato is a warble: it reads as out of tune.
+            if has_tone && v.pitch.vib_rate > 10.0 && v.pitch.vib_depth > 0.5 {
+                let bad = v.pitch.vib_rate > 15.0 && v.pitch.vib_depth > 0.7;
+                issues.push(issue(
+                    if bad { "bad" } else { "warn" },
+                    "warble",
+                    format!(
+                        "'{}' wobbles {:.1} semitones {:.0} times a second: a warble that sounds out of tune",
+                        v.name, v.pitch.vib_depth, v.pitch.vib_rate
+                    ),
+                    "keep vibrato slow and shallow (vib=5/0.3), or use a clean pitch move instead".into(),
+                ));
+            }
+            // A small slide on a short tone sags: it sounds like a wrong
+            // note, not a gesture. Bold moves (a fifth or more) read well.
+            if has_tone && brief && v.pitch.slide != 0.0 && v.pitch.slide.abs() < 5.0 {
+                // On a raw saw the sag and the buzz together sound cheap.
+                let saw = v.oscs.iter().any(|o| o.wave == Wave::Saw && o.level >= 0.7);
+                issues.push(issue(
+                    if saw { "bad" } else { "warn" },
+                    "sag",
+                    format!(
+                        "'{}' slides only {:.1} semitones in a short note: it sags like a wrong note instead of moving",
+                        v.name, v.pitch.slide
+                    ),
+                    "slide boldly (7-12 semitones) or not at all; a clean jump between two notes also works".into(),
+                ));
+            }
+            // A pitched sine/tri sweep inside a noise hit is a 'boing': a
+            // tone where the ear expects a thud (deep bodies under 80 Hz
+            // are felt, not heard as a note).
+            let noisy_layers = used
+                .iter()
+                .any(|u| u.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown)));
+            if noisy_layers
+                && !v.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown))
+                && (v.pitch.from != 0.0 || v.pitch.slide != 0.0)
+                && v.oscs
+                    .iter()
+                    .filter(tonal)
+                    .any(|o| hz_of(v, o).iter().any(|h| *h >= 80.0) && o.level >= 0.3)
+                && v.oscs.iter().filter(tonal).all(|o| matches!(o.wave, Wave::Sine | Wave::Tri))
+            {
+                issues.push(issue(
+                    "bad",
+                    "boing",
+                    format!(
+                        "'{}' is a pitched sweep inside a noise hit: it pokes out as a 'boing' note where a thud belongs",
+                        v.name
+                    ),
+                    "drop the body under 80 Hz, or make it noise (noise lp=300) instead of a tone".into(),
+                ));
+            }
+            // A fast drop in from far above ('from' over 5 semitones in
+            // under 50 ms) is a chirp that reads as off-key on a blip.
+            if has_tone && v.pitch.from.abs() >= 5.0 && v.pitch.time > 0.0 && v.pitch.time < 0.05 {
+                issues.push(issue(
+                    "bad",
+                    "chirp",
+                    format!(
+                        "'{}' drops in from {:+.0} semitones in {:.0} ms: a chirp that sounds off-key",
+                        v.name,
+                        v.pitch.from,
+                        v.pitch.time * 1000.0
+                    ),
+                    "start on the note (no 'from'), or use a clean two-note jump (pitch jump=7@0.05)".into(),
+                ));
+            }
+            // A pitch sweep squeezed into a tiny note never lands: it reads
+            // as an off-key glitch.
+            let tiny = !notes_of.is_empty() && notes_of.iter().all(|p| p.dur < 0.05);
+            if has_tone && tiny && (v.pitch.slide != 0.0 || (v.pitch.from != 0.0 && v.pitch.time > 0.0)) {
+                issues.push(issue(
+                    "bad",
+                    "unsettled",
+                    format!(
+                        "'{}' sweeps its pitch inside a note under 50 ms: the pitch never lands, so it sounds off-key and cheap",
+                        v.name
+                    ),
+                    "hold the note at least 80 ms, or drop the sweep and use a clean jump between two notes".into(),
+                ));
+            }
             // Detuned copies beat against each other; on a short sound
             // that reads as smeared and out of tune, not thick.
-            if short && v.oscs.iter().filter(tonal).any(|o| o.unison > 1 && o.detune > 0.0) {
+            let reverb_smear = has_tone && brief && v.fx.iter().any(|f| matches!(f, Fx::Reverb { .. }));
+            if !reverb_smear && short && v.oscs.iter().filter(tonal).any(|o| o.unison > 1 && o.detune > 0.0) {
                 issues.push(issue(
                     "warn",
                     "smeared",
@@ -582,6 +699,30 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
                 }
             }
         }
+        // A noise hit that is over in a few ms has no body: a thin tick.
+        let all_noise_tiny = used
+            .iter()
+            .filter(|v| v.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown)))
+            .all(|v| r.played.iter().filter(|p| p.voice == v.name).all(|p| p.dur < 0.035));
+        let any_noise = used
+            .iter()
+            .any(|v| v.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown)));
+        let longest = r.played.iter().map(|p| p.dur).fold(0.0f32, f32::max);
+        // (Only when tones are no more than sine/tri bodies: a buzzy tone
+        // carries a short sound by itself.)
+        let buzzy_tone = used.iter().any(|v| v.oscs.iter().any(|o| buzzy(&o)));
+        if any_noise && all_noise_tiny && longest < 0.07 && !buzzy_tone {
+            issues.push(issue(
+                "bad",
+                "thin_hit",
+                format!(
+                    "every layer is over in {:.0} ms: a thin tick with no body or weight",
+                    longest * 1000.0
+                ),
+                "hold the main noise 60-150 ms with a quick decay, and give it a low-mid layer (noise lp=800)".into(),
+            ));
+        }
+
         // One flat pitch and nothing moving: a dull, boring blip.
         let pitches: std::collections::BTreeSet<i32> = r.played.iter().filter(|p| !p.hit).map(|p| p.midi.round() as i32).collect();
         let moves = used.iter().any(|v| {
