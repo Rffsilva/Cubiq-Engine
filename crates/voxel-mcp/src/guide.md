@@ -411,7 +411,9 @@ whoosh, zap, blip, rumble).
   under 6 bad). Effects are judged strictly: a bare oscillator beep is
   "plain", an explosion with nothing above 500 Hz is "muddy", unison
   detune or reverb on a short tone is "smeared", one flat pitch is
-  "static" and a pitch sweep inside 50 ms is "unsettled"; give hits a
+  "static" and a pitch sweep inside 50 ms is "unsettled" (also "sag" for timid slides, "warble" for fast deep vibrato,
+  "chirp" for fast drop-ins, "boing" for pitched bodies in noise hits and
+  "thin_hit" for hits under 50 ms); give hits a
   noise thump, keep short tones dry and square/saw tones above about
   300 Hz, and save reverb for noise hits and longer sounds. In music, vary
   the melody's rhythm between bars ("same_rhythm" otherwise).

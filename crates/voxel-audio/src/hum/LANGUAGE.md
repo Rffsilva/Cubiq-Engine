@@ -178,7 +178,12 @@ a pitch move) and a touch of space (reverb or delay). Never put
 unison/detune or reverb on a short tonal effect (they smear it: muddy,
 out of tune; keep rooms for noise hits and sounds over 0.3 s); no tone
 layer at 200-300 Hz under a short effect; hold a note with a pitch
-sweep at least 80 ms (a sweep inside 50 ms is "unsettled"); keep
+sweep at least 80 ms (a sweep inside 50 ms is "unsettled"); slide
+boldly (7+ semitones) or not at all ("sag"); keep vibrato slow and
+shallow (fast deep vib is a "warble"); no fast 'from' drop-in on blips
+("chirp": use a clean jump instead); no pitched sine sweep above 80 Hz
+inside a noise hit ("boing"); hold noise hits 50 ms or more
+("thin_hit"); prefer square over raw saw in short effects; keep
 square and saw tones above about 300 Hz (lower they turn boxy); close
 the filter on saws above 1 kHz (cut about 2-3x the pitch); give
 one-note blips a pitch move (from=7 time=0.03, or a jump); explosions

@@ -104,8 +104,19 @@ mod shortcuts {
             // plain beep, a thud or a "bad" problem.
             let p = &heard.listening.problems;
             assert!(
-                !p.iter()
-                    .any(|x| ["plain", "smeared", "static", "unsettled"].contains(&x.kind.as_str()) || x.severity == "bad"),
+                !p.iter().any(|x| [
+                    "plain",
+                    "smeared",
+                    "static",
+                    "unsettled",
+                    "warble",
+                    "sag",
+                    "boing",
+                    "thin_hit",
+                    "chirp"
+                ]
+                .contains(&x.kind.as_str())
+                    || x.severity == "bad"),
                 "{k}: {:?}\n{src}",
                 p.iter().map(|x| &x.what).collect::<Vec<_>>()
             );
@@ -148,6 +159,16 @@ mod shortcuts {
         assert!(kinds(blur).contains(&"warn:smeared".to_string()), "{:?}", kinds(blur));
         let glitch = "voice b: osc tri fixed=880; pitch from=7 time=0.03; amp 0.002 0.05 1 0.05\nat 0 b x 0.03\n";
         assert!(kinds(glitch).contains(&"bad:unsettled".to_string()), "{:?}", kinds(glitch));
+        let warble = "voice b: osc sine fixed=660; pitch vib=18/2; amp 0.04 0.05 1 0.5\nat 0 b x 0.34\n";
+        assert!(kinds(warble).contains(&"bad:warble".to_string()), "{:?}", kinds(warble));
+        let sag = "voice b: osc pulse fixed=880; pitch slide=-3; amp 0.002 0.05 1 0.1\nat 0 b x 0.1\n";
+        assert!(kinds(sag).contains(&"warn:sag".to_string()), "{:?}", kinds(sag));
+        let boing = "voice n: noise 1 lp=2000; amp 0.002 0.05 1 0.3\nvoice b: osc sine fixed=140; pitch from=7 time=0.12; amp 0.002 0.05 0 0.2\nat 0 n x 0.1\nat 0 b x 0.1\n";
+        assert!(kinds(boing).contains(&"bad:boing".to_string()), "{:?}", kinds(boing));
+        let tick = "voice n: noise 1 lp=3000; amp 0.002 0.01 0 0.03\nat 0 n x 0.01\n";
+        assert!(kinds(tick).contains(&"bad:thin_hit".to_string()), "{:?}", kinds(tick));
+        let chirp = "voice b: osc tri fixed=1000; pitch from=7 time=0.03; amp 0.002 0.05 1 0.05\nat 0 b x 0.08\n";
+        assert!(kinds(chirp).contains(&"bad:chirp".to_string()), "{:?}", kinds(chirp));
         let flat =
             "voice b: osc pulse fixed=1000; filter lp cut=3000 env=1.5 d=0.05; reverb 0.15 0.25; amp 0.002 0.05 1 0.05\nat 0 b x 0.03\n";
         assert!(kinds(flat).contains(&"warn:static".to_string()), "{:?}", kinds(flat));

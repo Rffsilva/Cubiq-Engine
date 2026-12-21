@@ -623,6 +623,9 @@ impl SfxParams {
         }
         if !noise {
             gate = gate.max(0.06);
+        } else {
+            // A noise hit over in a few ms is a thin tick.
+            gate = gate.max(0.05);
         }
         let mut v = Vec::new();
         let wave = match self.wave {
@@ -638,7 +641,9 @@ impl SfxParams {
         }
         let osc_at = |hz: f32| match self.wave {
             Wave::Square => format!("osc pulse pw={:.2} fixed={hz:.1}", self.duty.clamp(0.05, 0.95)),
-            Wave::Saw => format!("osc saw fixed={hz:.1}"),
+            // A raw saw buzzes cheaply in a short effect: a square with a
+            // touch of saw keeps the edge without the buzz.
+            Wave::Saw => format!("osc square fixed={hz:.1}; osc saw fixed={hz:.1} level=0.3"),
             Wave::Sine => format!("osc sine fixed={hz:.1}"),
             _ => format!("osc tri fixed={hz:.1}"),
         };
@@ -658,21 +663,29 @@ impl SfxParams {
         }
         let mut pitch = Vec::new();
         if self.slide != 0.0 {
-            pitch.push(format!("slide={:.2}", (self.slide * 12.0 * gate).clamp(-60.0, 60.0)));
+            let mut st = (self.slide * 12.0 * gate).clamp(-60.0, 60.0);
+            // A small slide on a tone sags like a wrong note: move boldly
+            // (a fifth at least). Noise just darkens or brightens.
+            if !noise && st.abs() < 7.0 {
+                st = 7.0f32.copysign(st);
+            }
+            pitch.push(format!("slide={st:.2}"));
         }
         if self.vibrato_depth > 0.0 {
+            // Slow and shallow: fast, deep vibrato warbles out of tune.
             pitch.push(format!(
                 "vib={:.1}/{:.2}",
-                self.vibrato_speed,
-                (12.0 * (1.0 + self.vibrato_depth).log2()).min(12.0)
+                self.vibrato_speed.min(6.0),
+                (12.0 * (1.0 + self.vibrato_depth).log2()).min(0.4)
             ));
         }
         if self.arp_time > 0.0 && self.arp_mult != 1.0 {
             pitch.push(format!("jump={:.2}@{:.3}", 12.0 * self.arp_mult.log2(), self.arp_time));
         }
         if pitch.is_empty() && !noise {
-            // One flat pitch sounds dull: start a fifth up and drop in.
-            pitch.push("from=7 time=0.03".into());
+            // One flat pitch sounds dull: a clean jump up a fifth halfway
+            // (a fast drop-in chirp reads as off-key).
+            pitch.push(format!("jump=7@{:.3}", (gate * 0.5).max(0.03)));
         }
         if !pitch.is_empty() {
             v.push(format!("pitch {}", pitch.join(" ")));
@@ -701,7 +714,11 @@ impl SfxParams {
             let hp = if noise { self.highpass.max(200.0) } else { self.highpass };
             v.push(format!("filter hp cut={:.0}", hp.clamp(10.0, 20000.0)));
         }
-        v.push(format!("amp {:.3} 0.05 1 {:.3}", self.attack.max(0.002), self.decay.max(0.005)));
+        v.push(format!(
+            "amp {:.3} 0.05 1 {:.3}",
+            self.attack.max(0.002),
+            self.decay.max(if noise { 0.08 } else { 0.005 })
+        ));
         if self.echo > 0.0 {
             v.push(format!("delay {:.3} {:.2} 0.4", self.echo.min(2.0), self.echo_feedback.min(0.9)));
         }
@@ -727,7 +744,8 @@ impl SfxParams {
         }
         if noise {
             // Noise hits get a pitched body under them and a crack on top.
-            let body = (self.freq * 0.25).clamp(45.0, 140.0);
+            // Felt, not heard as a note: keep the body under 80 Hz.
+            let body = (self.freq * 0.25).clamp(45.0, 70.0);
             out += &format!(
                 "voice body: osc sine fixed={body:.1}; pitch from=7 time=0.12; amp 0.002 0.05 0 {:.3}; level {:.1}\n",
                 (self.decay * 0.6).clamp(0.05, 1.5),
