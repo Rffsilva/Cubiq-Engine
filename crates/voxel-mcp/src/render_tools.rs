@@ -25,6 +25,21 @@ use crate::tools::{ToolError, VoxelServer};
 pub(crate) const RENDER_TIMEOUT: Duration = Duration::from_secs(300);
 /// Longest side of an image returned inline (vision models downscale
 /// anything larger). The saved file keeps full size.
+/// Highest a map camera goes above the ground, metres. The renderer keeps
+/// the world in boxes round the camera; the biggest reaches about 3 km
+/// each way, so a camera higher than this would see nothing below it
+/// (large maps came back blank).
+const MAP_MAX_HEIGHT_M: f64 = 1500.0;
+
+/// Field of view of a top-down map `size` metres across: narrow (close to
+/// a flat plan) while the camera stays below [`MAP_MAX_HEIGHT_M`], wider
+/// for big areas so it need not go higher.
+fn map_fov(size: f64) -> f64 {
+    let narrow = 20.0f64;
+    let needed = 2.0 * (size * 0.5 / MAP_MAX_HEIGHT_M).atan().to_degrees();
+    narrow.max(needed)
+}
+
 const INLINE_MAX: u32 = 1536;
 const MAX_SIZE: u32 = 2048;
 const MIN_SIZE: u32 = 64;
@@ -716,8 +731,7 @@ impl VoxelServer {
                 return Err(ApiError::invalid("size", "must be 8 to 2000 m"));
             }
             let res = size("resolution", a.resolution)?;
-            // A narrow camera far above is close to orthographic.
-            let fov = 20.0f64;
+            let fov = map_fov(a.size);
             let ground: f64 = {
                 let pts = vec![[a.center[0], a.center[1]]];
                 let g = self
@@ -764,7 +778,9 @@ impl VoxelServer {
                             a.center[1] - a.size / 2.0,
                             a.center[1] + a.size / 2.0
                         ),
-                        "up is -z, right is +x; tall things look slightly larger than their footprint (perspective)".into(),
+                        format!(
+                            "up is -z, right is +x; camera {h:.0} m above the ground, field of view {fov:.0} degrees: tall things look slightly larger than their footprint and lean out from the middle (perspective)"
+                        ),
                     ],
                 },
             ))
@@ -942,4 +958,21 @@ fn draw_grid(img: &mut Image, center: [f64; 2], size: f64) {
     im::fill_rect(img, bx, by, bar, 3 * s, [255, 255, 255], 1.0);
     let t = format!("{step:.0} M");
     im::label(img, bx + bar / 2 - im::text_width(&t, s) / 2, by - 12 * s, &t, s, [255, 255, 255]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn big_maps_keep_the_camera_low() {
+        for size in [8.0, 100.0, 500.0, 1000.0, 2000.0] {
+            let fov = map_fov(size);
+            let h = (size * 0.5) / (fov.to_radians() * 0.5).tan();
+            assert!(h <= MAP_MAX_HEIGHT_M + 1e-6, "size {size}: {h} m up");
+            assert!((20.0..90.0).contains(&fov), "size {size}: fov {fov}");
+        }
+        // Small maps stay nearly flat, as before.
+        assert_eq!(map_fov(400.0), 20.0);
+    }
 }

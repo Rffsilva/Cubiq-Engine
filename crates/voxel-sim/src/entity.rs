@@ -141,6 +141,15 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub moves: Option<crate::controller::Moves>,
+    /// Changes to how it moves that add up with each other (a slow, a
+    /// stun, a haste), by name (server only; a player is told the result).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub effects: Vec<crate::controller::MoveEffect>,
+    /// Not drawn, for players or in pictures, until this server tick
+    /// (`game.hide`); `u64::MAX`: until a script shows it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_until: Option<u64>,
     /// How it flies, for projectiles (server only; clients get the launch).
     #[serde(skip)]
     #[schemars(skip)]
@@ -172,6 +181,8 @@ impl Entity {
             walk: None,
             projectile: None,
             moves: None,
+            effects: Vec::new(),
+            hidden_until: None,
         }
     }
 
@@ -198,11 +209,18 @@ impl Entity {
             walk: None,
             projectile: None,
             moves: None,
+            effects: Vec::new(),
+            hidden_until: None,
         }
     }
 
     pub fn pos(&self) -> DVec3 {
         DVec3::from_array(self.pos)
+    }
+
+    /// Hidden from view now (`game.hide`).
+    pub fn hidden(&self) -> bool {
+        self.hidden_until.is_some()
     }
 
     /// The trigger box (size centred on pos in x and z, rising from pos.y).

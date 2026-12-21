@@ -4,6 +4,11 @@
 //!
 //! The settings apply to every character (players and walking NPCs), or
 //! to one; clients are sent the change and predict with it.
+//!
+//! Movement effects (`game.movement_effect`) are the other way to change
+//! how one character moves: each has a name and maybe a time, and they
+//! add up (two slows of 0.5 make 0.25; a stun stops it whatever else it
+//! has), where `game.set_movement` settings replace each other.
 
 use std::cell::RefCell;
 
@@ -33,6 +38,29 @@ const MOVEMENT_KEYS: [&str; 12] = [
     "max_fall",
     "scale",
 ];
+/// Settings `game.movement_effect` takes.
+const EFFECT_KEYS: [&str; 3] = ["speed", "jump", "stun"];
+/// Most movement effects on one character.
+pub const MAX_EFFECTS: usize = 16;
+
+/// Keep characters' boxes (`entity.size`, what scripts and bots read) the
+/// size their bodies are now.
+fn sync_sizes(sim: &mut voxel_sim::Sim, only: Option<EntityId>) {
+    let ids: Vec<EntityId> = match only {
+        Some(id) => vec![id],
+        None => sim.entities.values().filter(|e| e.character.is_some()).map(|e| e.id).collect(),
+    };
+    for id in ids {
+        let size = sim.body_size_of(id);
+        if let Some(e) = sim.entities.get_mut(&id)
+            && e.character.is_some()
+            && e.size.is_some()
+        {
+            e.size = Some(size);
+        }
+    }
+}
+
 /// Settings `game.set_motion` takes.
 const MOTION_KEYS: [&str; 9] = ["mode", "velocity", "accel", "gravity", "drag", "seconds", "sink", "speed", "tether"];
 /// Longest rope, metres.
@@ -156,7 +184,10 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             }
             match id {
                 None if scale.is_some() => return Err(rt_err(format!("{W}: scale is for one entity: give its id"))),
-                None => a.sim.params = m.apply(&a.sim.params),
+                None => {
+                    a.sim.params = m.apply(&a.sim.params);
+                    sync_sizes(a.sim, None);
+                }
                 Some(id) => {
                     let e = a
                         .sim
@@ -169,9 +200,79 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     if let Some(sc) = scale {
                         e.scale = (sc != 1.0).then_some(sc);
                     }
+                    sync_sizes(a.sim, Some(EntityId(id)));
                 }
             }
             Ok(())
+        })?,
+    )?;
+    set(
+        "movement_effect",
+        scope.create_function(move |_, (id, name, t, seconds): (u32, String, Table, Option<f64>)| {
+            const W: &str = "game.movement_effect";
+            for pair in t.clone().pairs::<String, Value>() {
+                let (k, _) = pair?;
+                if !EFFECT_KEYS.contains(&k.as_str()) {
+                    return Err(rt_err(format!(
+                        "{W}: unknown setting '{k}'; settings are speed and jump (times the usual: 0.5 halves them, 0 stops them) and stun = true (no walking, running or jumping)"
+                    )));
+                }
+            }
+            if name.is_empty() || name.len() > 64 {
+                return Err(rt_err(format!("{W}: give the effect a name of 1 to 64 characters (\"slow\", \"stun\")")));
+            }
+            let stun = match t.raw_get::<Value>("stun")? {
+                Value::Nil => false,
+                Value::Boolean(b) => b,
+                _ => return Err(rt_err(format!("{W}: stun must be true or false"))),
+            };
+            let speed = number(&t, "speed", 0.0, 10.0, W)?.unwrap_or(1.0);
+            let jump = number(&t, "jump", 0.0, 10.0, W)?.unwrap_or(1.0);
+            let until = match seconds {
+                None => None,
+                Some(s) if s.is_finite() && s > 0.0 && s <= 86400.0 => Some(s),
+                Some(_) => return Err(rt_err(format!("{W}: seconds must be above 0 and at most 86400 (leave it out: until ended)"))),
+            };
+            let mut a = ac.borrow_mut();
+            let tick = a.sim.tick;
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("{W}: there is no entity {id}")))?;
+            if e.character.is_none() {
+                return Err(rt_err(format!("{W}: entity {id} does not walk (only players and walking characters)")));
+            }
+            let effect = voxel_sim::MoveEffect {
+                name: name.clone(),
+                speed: if stun { 0.0 } else { speed },
+                jump: if stun { 0.0 } else { jump },
+                until: until.map(|s| tick + (s * voxel_sim::TICK_HZ as f64).round().max(1.0) as u64),
+            };
+            let full = e.effects.len() >= MAX_EFFECTS;
+            match e.effects.iter_mut().find(|m| m.name == name) {
+                Some(m) => *m = effect,
+                None if full => {
+                    return Err(rt_err(format!("{W}: entity {id} already has {MAX_EFFECTS} movement effects")));
+                }
+                None => e.effects.push(effect),
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "end_movement_effect",
+        scope.create_function(move |_, (id, name): (u32, Option<String>)| {
+            let mut a = ac.borrow_mut();
+            let Some(e) = a.sim.entities.get_mut(&EntityId(id)) else {
+                return Ok(false);
+            };
+            let before = e.effects.len();
+            match name {
+                Some(n) => e.effects.retain(|m| m.name != n),
+                None => e.effects.clear(),
+            }
+            Ok(e.effects.len() != before)
         })?,
     )?;
     set(
@@ -202,7 +303,19 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.raw_set("drag", p.air_drag)?;
             t.raw_set("max_fall", p.max_fall_speed)?;
             if let Some(id) = id {
-                t.raw_set("scale", a.sim.entities.get(&EntityId(id)).and_then(|e| e.scale).unwrap_or(1.0))?;
+                let e = a.sim.entities.get(&EntityId(id));
+                t.raw_set("scale", e.and_then(|e| e.scale).unwrap_or(1.0))?;
+                let effects = lua.create_table()?;
+                for m in e.map(|e| e.effects.as_slice()).unwrap_or_default() {
+                    let f = lua.create_table()?;
+                    f.raw_set("speed", m.speed)?;
+                    f.raw_set("jump", m.jump)?;
+                    if let Some(u) = m.until {
+                        f.raw_set("seconds_left", u.saturating_sub(a.sim.tick) as f64 * voxel_sim::DT)?;
+                    }
+                    effects.raw_set(m.name.as_str(), f)?;
+                }
+                t.raw_set("effects", effects)?;
             }
             Ok(t)
         })?,

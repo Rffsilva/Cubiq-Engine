@@ -515,8 +515,19 @@ pub struct EntityLine {
     pub name: String,
     pub pos: [f64; 3],
     pub yaw: f64,
+    /// Box size, metres (for characters, the body as it is now).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<[f64; 3]>,
+    /// Drawn this many times its usual size (game.spawn scale,
+    /// game.set_movement scale).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Characters: body size, speeds and movement effects now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<BodyLine>,
+    /// Hidden by a script (`game.hide`): players do not see it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The bot controlling it.
@@ -563,6 +574,63 @@ pub struct PlayState {
     /// (`game.set_time_of_day`) or the world's lighting has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_of_day: Option<f64>,
+    /// Long jobs the game's scripts say they are doing (`game.busy`,
+    /// `game.job`): "Building the town 40%". While one runs, the game is
+    /// working, not frozen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub busy: Vec<String>,
+}
+
+/// A character's body as it is now (a script may have made it bigger,
+/// smaller, slower or hidden).
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BodyLine {
+    /// Metres.
+    pub height: f64,
+    pub width: f64,
+    pub eye_height: f64,
+    /// Drawn this many times the usual size.
+    pub scale: f64,
+    /// Speeds now, m/s, with every slow or haste on it.
+    pub walk: f64,
+    pub run: f64,
+    /// Jump height now, metres.
+    pub jump: f64,
+    /// Movement effects on it that add up (`game.movement_effect`):
+    /// `slow: speed x0.5, 2.0 s left`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<String>,
+}
+
+impl BodyLine {
+    pub fn of(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Option<Self> {
+        e.character?;
+        let p = sim.params_of(e.id);
+        Some(Self {
+            height: r3(p.height),
+            width: r3(p.half_width * 2.0),
+            eye_height: r3(p.eye_height),
+            scale: e.scale.unwrap_or(1.0),
+            walk: r3(p.walk_speed),
+            run: r3(p.run_speed),
+            jump: r3(p.jump_speed * p.jump_speed / (2.0 * p.gravity)),
+            effects: e.effects.iter().map(|m| describe_effect(m, sim.tick)).collect(),
+        })
+    }
+}
+
+fn r3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// One line for a movement effect: `slow: speed x0.5, jump x1, 2.0 s left`.
+pub fn describe_effect(m: &voxel_sim::MoveEffect, tick: u64) -> String {
+    let mut s = format!("{}: speed x{}, jump x{}", m.name, r3(m.speed), r3(m.jump));
+    match m.until {
+        Some(u) => s.push_str(&format!(", {:.1} s left", u.saturating_sub(tick) as f64 / TICK_HZ as f64)),
+        None => s.push_str(", until ended"),
+    }
+    s
 }
 
 /// What an attack from a bot's eyes would meet.
@@ -1672,7 +1740,14 @@ impl PlaySession {
                     name: e.name.clone(),
                     pos: e.pos,
                     yaw: e.yaw,
-                    size: e.size,
+                    size: if e.character.is_some() {
+                        Some(self.core.sim.body_size_of(e.id))
+                    } else {
+                        e.size
+                    },
+                    scale: e.scale,
+                    body: BodyLine::of(&self.core.sim, e),
+                    hidden: e.hidden(),
                     model: e.model.clone(),
                     bot: bot_of.get(&e.id.0).cloned(),
                     rig: e.rig.clone(),
@@ -1692,6 +1767,7 @@ impl PlaySession {
                 Some(c) => c.hour_at(self.core.sim.tick as f64 * voxel_sim::DT),
                 None => self.core.session.lighting().ok().and_then(|l| l.time),
             },
+            busy: self.core.busy.list.iter().map(|b| b.describe()).collect(),
         }
     }
 
@@ -1718,7 +1794,7 @@ impl PlaySession {
             .sim
             .entities
             .values()
-            .filter(|e| Some(e.id.0) != skip && (e.rig.is_some() || e.model.is_some()))
+            .filter(|e| Some(e.id.0) != skip && !e.hidden() && (e.rig.is_some() || e.model.is_some() || e.character.is_some()))
             .map(|e| {
                 let motion = match (&e.character, &e.walk) {
                     (Some(c), _) => voxel_anim::Motion {
@@ -1738,7 +1814,9 @@ impl PlaySession {
                     yaw: e.yaw,
                     rot: e.rot,
                     model: e.model.as_deref(),
-                    rig: e.rig.as_deref(),
+                    // Characters without a rig are drawn as the game
+                    // window draws them: the built-in player figure.
+                    rig: e.rig.as_deref().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG)),
                     clip: e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * dt)),
                     motion,
                 }

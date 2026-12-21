@@ -220,6 +220,14 @@ pub struct LayeredSpec<M> {
     /// Size of biome regions, metres.
     #[serde(default = "biome_scale")]
     pub biome_size_m: f32,
+    /// How far the climate map reaches towards its corners, 0.5 to 4.
+    /// The climate is noise that stays near the middle of the map, so at
+    /// 1 (the default, as worlds made before this setting) biomes placed
+    /// near a corner (hot and dry deserts, cold tundra) may never appear;
+    /// 2.5 reaches every part of the map often. Opening the world says
+    /// which biomes are rare or missing.
+    #[serde(default = "onef", skip_serializing_if = "is_one")]
+    pub climate_spread: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caves: Option<Caves>,
     /// Ground below this height gets `shore` on top (beaches, lake beds).
@@ -233,6 +241,10 @@ pub struct LayeredSpec<M> {
 
 fn biome_scale() -> f32 {
     1500.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 impl<M> LayeredSpec<M> {
@@ -293,6 +305,7 @@ impl<M> LayeredSpec<M> {
             layers: self.layers,
             biomes,
             biome_size_m: self.biome_size_m,
+            climate_spread: self.climate_spread,
             caves: self.caves,
             shore_below_m: self.shore_below_m,
             shore: self.shore.map(|m| f("shore", m)).transpose()?,
@@ -342,6 +355,9 @@ impl<M> LayeredSpec<M> {
                     return bad(format!("biomes[{i}].{n}"), "must be a finite number");
                 }
             }
+        }
+        if !(finite(self.climate_spread) && (0.5..=4.0).contains(&self.climate_spread)) {
+            return bad("climate_spread".into(), "must be 0.5 to 4");
         }
         if !(finite(self.biome_size_m) && self.biome_size_m >= 10.0) {
             return bad("biome_size_m".into(), "must be at least 10");
@@ -450,6 +466,7 @@ pub fn example() -> LayeredSpec<u16> {
             tundra,
         ],
         biome_size_m: 1400.0,
+        climate_spread: 2.5,
         caves: Some(Caves {
             wavelength_m: 40.0,
             thickness: 0.07,
@@ -619,7 +636,7 @@ impl Layered {
             }
         }
         // Biome weights change over about a quarter of a biome region.
-        let weight_grad = GRAD_BOUND * 8.0 / spec.biome_size_m;
+        let weight_grad = GRAD_BOUND * 8.0 * spec.climate_spread / spec.biome_size_m;
         let lipschitz = max_scale * l_layers + ((omax - omin) + (smax - smin) * sum_amp) * weight_grad;
         let max_dev = max_scale * sum_amp + omin.abs().max(omax.abs());
         let mut reach = (0.0f32, 0.0f32);
@@ -667,8 +684,9 @@ impl Layered {
     /// Biome weights at a point: the nearest biomes on the climate map.
     fn climate(&self, x: f32, z: f32) -> (f32, f32) {
         let s = self.spec.biome_size_m;
-        let t = noise2(x / s, z / s, self.seed ^ CLIMATE_SEED) * 1.6;
-        let m = noise2(x / s + 31.7, z / s - 12.3, self.seed ^ CLIMATE_SEED ^ 0x5a5a) * 1.6;
+        let k = 1.6 * self.spec.climate_spread;
+        let t = noise2(x / s, z / s, self.seed ^ CLIMATE_SEED) * k;
+        let m = noise2(x / s + 31.7, z / s - 12.3, self.seed ^ CLIMATE_SEED ^ 0x5a5a) * k;
         (t.clamp(-1.0, 1.0), m.clamp(-1.0, 1.0))
     }
 
@@ -703,6 +721,41 @@ impl Layered {
             h: self.spec.base_height_m + (scale * sum + offset) / wsum,
             biome: best.0 as u8,
         }
+    }
+
+    /// The biome whose climate is nearest at a point (borders without
+    /// their dither).
+    fn nearest_biome(&self, x: f32, z: f32) -> usize {
+        let (t, m) = self.climate(x, z);
+        let mut best = (0usize, f32::MAX);
+        for (i, b) in self.spec.biomes.iter().enumerate() {
+            let d2 = (t - b.climate[0]).powi(2) + (m - b.climate[1]).powi(2);
+            if d2 < best.1 {
+                best = (i, d2);
+            }
+        }
+        best.0
+    }
+
+    /// Share of the land each biome covers (in spec order) within
+    /// `radius_m` of the centre, sampled on a 128 x 128 grid.
+    pub fn biome_coverage(&self, radius_m: f32) -> Vec<f32> {
+        const N: usize = 128;
+        let mut count = vec![0usize; self.spec.biomes.len()];
+        for iz in 0..N {
+            for ix in 0..N {
+                let x = ((ix as f32 + 0.5) / N as f32 * 2.0 - 1.0) * radius_m;
+                let z = ((iz as f32 + 0.5) / N as f32 * 2.0 - 1.0) * radius_m;
+                count[self.nearest_biome(x, z)] += 1;
+            }
+        }
+        count.into_iter().map(|c| c as f32 / (N * N) as f32).collect()
+    }
+
+    /// Name of the biome at a point.
+    pub fn biome_at(&self, x: f32, z: f32) -> &str {
+        let (_, b) = self.ground(x, z, 0);
+        &self.spec.biomes[b as usize].name
     }
 
     /// Height of the ground and its biome (index) at a point.
@@ -1023,6 +1076,10 @@ impl Field for Layered {
     fn ground_height(&self, x: f64, z: f64) -> f64 {
         self.height_at(x as f32, z as f32) as f64
     }
+
+    fn biome(&self, x: f64, z: f64) -> Option<String> {
+        Some(self.biome_at(x as f32, z as f32).to_string())
+    }
 }
 
 /// Point `i` of a square spiral `r` metres out (no trig: deterministic).
@@ -1040,6 +1097,27 @@ mod tests {
     use super::*;
     use crate::{EditList, Source};
     use std::sync::Arc;
+
+    #[test]
+    fn every_example_biome_appears() {
+        for seed in [1u32, 7, 42] {
+            let spec = example();
+            let l = Layered::new(spec.clone(), seed);
+            for (b, c) in spec.biomes.iter().zip(l.biome_coverage(6.0 * spec.biome_size_m)) {
+                assert!(c > 0.05, "seed {seed}: {} covers {:.1}%", b.name, c * 100.0);
+            }
+            // The old climate (spread 1) almost never makes desert.
+            let mut old = spec.clone();
+            old.climate_spread = 1.0;
+            let c = Layered::new(old, seed).biome_coverage(6.0 * spec.biome_size_m);
+            assert!(c[3] < 0.02, "{c:?}");
+            // Biome names at points agree with the coverage.
+            let names: std::collections::BTreeSet<&str> = (0..200)
+                .map(|i| l.biome_at(i as f32 * 97.0 - 9000.0, i as f32 * 61.0 - 6000.0))
+                .collect();
+            assert!(names.len() >= 3, "{names:?}");
+        }
+    }
 
     fn fnv(data: &[u16]) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1135,7 +1213,11 @@ mod tests {
     /// everywhere after an intended change, update the numbers.
     #[test]
     fn chunk_hashes_are_stable() {
-        let g = Layered::new(example(), 11);
+        // Worlds saved before `climate_spread` existed read it as 1, and
+        // must stay exactly as they were.
+        let mut spec = example();
+        spec.climate_spread = 1.0;
+        let g = Layered::new(spec, 11);
         let src = Source::new(g, Arc::new(EditList::default()), "layered");
         // Bricks straddling the ground at a few places and levels, so the
         // hash covers surface, soil, rock, biomes and trees.

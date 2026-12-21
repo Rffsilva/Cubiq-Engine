@@ -97,6 +97,8 @@ pub struct ClientCore {
     pub light: Option<crate::proto::LightCue>,
     /// Labels, rising text, beams and rings scripts show (`game.label`...).
     pub marks: Vec<crate::marks::Mark>,
+    /// Long jobs the game says it is doing (`game.busy`, `game.job`).
+    pub busy: Vec<crate::proto::BusyLine>,
     /// May this player dig and build with their clicks?
     pub digging: bool,
     /// The arm, held thing and block outline scripts gave this player.
@@ -186,6 +188,7 @@ impl ClientCore {
             hud: None,
             light: None,
             marks: Vec::new(),
+            busy: Vec::new(),
             digging: true,
             first_person: Default::default(),
             held_sent: Default::default(),
@@ -424,6 +427,9 @@ impl ClientCore {
         self.hud = s.hud.clone();
         if let Some(m) = &s.marks {
             self.marks = m.clone();
+        }
+        if let Some(b) = &s.busy {
+            self.busy = b.clone();
         }
         if let Some(l) = &s.light {
             self.light = Some(l.clone());

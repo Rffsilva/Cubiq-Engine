@@ -154,6 +154,9 @@ pub struct EntityView {
     /// Drawn bobbing and turning (things to pick up).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hover: bool,
+    /// Hidden by a script (`game.hide`): not drawn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// The player controlling it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<u32>,
@@ -275,6 +278,31 @@ pub struct State {
     /// all of them, sent when they change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<Vec<crate::marks::Mark>>,
+    /// Long jobs the game is doing (`game.busy`, `game.job`), all of
+    /// them, sent when they change; empty: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<Vec<BusyLine>>,
+}
+
+/// A long job the game's scripts are doing, shown to players so the game
+/// does not look frozen (`game.busy`, `game.job`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BusyLine {
+    /// What it is doing: "Building the town".
+    pub text: String,
+    /// How far, 0 to 1; None: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<f32>,
+}
+
+impl BusyLine {
+    /// "Building the town 40%".
+    pub fn describe(&self) -> String {
+        match self.done {
+            Some(d) => format!("{} {:.0}%", self.text, d * 100.0),
+            None => format!("{} ...", self.text),
+        }
+    }
 }
 
 /// The first-person view scripts give a player: the arm and the thing it
@@ -582,8 +610,8 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}",
-            self.kind, self.name, self.model, self.size, self.scale, self.hover, self.player, self.rig, self.anim, self.flight
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            self.kind, self.name, self.model, self.size, self.scale, self.hover, self.hidden, self.player, self.rig, self.anim, self.flight
         )
     }
 
@@ -636,6 +664,7 @@ impl EntityView {
             size: e.size,
             scale: e.scale,
             hover: e.hover,
+            hidden: e.hidden(),
             player: e.player.map(|p| p.0),
             rot: e.rot,
             rig: e.rig.clone(),

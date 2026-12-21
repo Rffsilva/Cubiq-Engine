@@ -137,6 +137,31 @@ end
 for _, n in ipairs({"start", "progress", "state"}) do
     game["quest_" .. n] = function(...) return core.require("kit/quests")[n](...) end
 end
+-- A long job spread over ticks: step(i) for i = 1..count, as many each
+-- tick as the script time allows, shown to players as busy until done.
+game.job = function(text, count, step, done)
+    if type(text) ~= "string" or text == "" then error("game.job: give the job a text (\"Building the town\")", 2) end
+    if type(count) ~= "number" or count < 0 or count ~= count then error("game.job: count must be a number of steps, 0 or more", 2) end
+    if type(step) ~= "function" then error("game.job: step must be a function(i)", 2) end
+    if done ~= nil and type(done) ~= "function" then error("game.job: done must be a function or nil", 2) end
+    local i = 1
+    local function run()
+        while i <= count do
+            step(i)
+            i += 1
+            if core.time_left() < 8 then break end
+        end
+        if i <= count then
+            core.busy(text, (i - 1) / count)
+            core.after(0, run)
+        else
+            core.not_busy(text)
+            if done then done() end
+        end
+    end
+    core.busy(text, 0)
+    run()
+end
 local quest_events = {quest_start = true, quest_step = true, quest_done = true}
 game.on = function(event, fn)
     if quest_events[event] and type(fn) == "function" then
@@ -1671,6 +1696,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 walk: None,
                 projectile: None,
                 moves: None,
+                effects: Vec::new(),
+                hidden_until: None,
             });
             Ok(id.0)
         })?,
@@ -1684,6 +1711,51 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Some(e) if e.player.is_some() => Err(rt_err("game.remove: players cannot be removed")),
                 Some(_) => Ok(a.sim.remove(EntityId(id)).is_some()),
             }
+        })?,
+    )?;
+    set(
+        "hide",
+        scope.create_function(move |_, (id, seconds): (u32, Option<f64>)| {
+            let mut a = ac.borrow_mut();
+            let tick = a.sim.tick;
+            let until = match seconds {
+                None => u64::MAX,
+                Some(s) if s.is_finite() && s > 0.0 && s <= 86400.0 => tick + (s * TICK_HZ as f64).round().max(1.0) as u64,
+                Some(_) => {
+                    return Err(rt_err(
+                        "game.hide: seconds must be above 0 and at most 86400 (leave it out: until game.show)",
+                    ));
+                }
+            };
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.hide: there is no entity {id}")))?;
+            e.hidden_until = Some(until);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "show",
+        scope.create_function(move |_, id: u32| {
+            let mut a = ac.borrow_mut();
+            Ok(a.sim
+                .entities
+                .get_mut(&EntityId(id))
+                .is_some_and(|e| e.hidden_until.take().is_some()))
+        })?,
+    )?;
+    set(
+        "hidden",
+        scope.create_function(move |_, id: u32| {
+            let a = ac.borrow();
+            Ok(match a.sim.entities.get(&EntityId(id)).and_then(|e| e.hidden_until) {
+                None => Value::Boolean(false),
+                Some(u64::MAX) => Value::Boolean(true),
+                // Seconds left.
+                Some(u) => Value::Number(u.saturating_sub(a.sim.tick) as f64 * DT),
+            })
         })?,
     )?;
     set(
@@ -1890,6 +1962,39 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             untimed(&mut || r = a.session.ground_height(&[[x, z]], &Cancel::new(None)));
             let s = r.map_err(|e| rt_err(format!("game.ground: {}", e.message)))?;
             Ok(s.first().and_then(|s| s.height))
+        })?,
+    )?;
+    set(
+        "biome",
+        scope.create_function(move |_, (x, z): (f64, f64)| {
+            let a = ac.borrow();
+            a.session.biome_at(x, z).map_err(|e| rt_err(format!("game.biome: {}", e.message)))
+        })?,
+    )?;
+    set(
+        "busy",
+        scope.create_function(move |_, (text, done): (String, Option<f64>)| {
+            let text = clip(text);
+            if text.trim().is_empty() {
+                return Err(rt_err("game.busy: say what the game is doing (\"Building the town\")"));
+            }
+            if done.is_some_and(|d| !d.is_finite()) {
+                return Err(rt_err("game.busy: done must be a number from 0 to 1"));
+            }
+            if !ac.borrow_mut().busy.set(&text, done.map(|d| d as f32)) {
+                return Err(rt_err(format!(
+                    "game.busy: at most {} jobs show at once; end one with game.not_busy(text)",
+                    voxel_net::core::Busy::MAX
+                )));
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "not_busy",
+        scope.create_function(move |_, text: Option<String>| {
+            ac.borrow_mut().busy.end(text.map(clip).as_deref());
+            Ok(())
         })?,
     )?;
     set(

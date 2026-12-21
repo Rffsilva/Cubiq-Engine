@@ -63,6 +63,8 @@ pub struct PlayUi {
     /// The game lets players dig and build with their clicks.
     pub digging: bool,
     pub hud: Option<String>,
+    /// Long jobs the game says it is doing (`game.busy`, `game.job`).
+    pub busy: Vec<voxel_net::proto::BusyLine>,
     /// The game screen the server shows this player, with its values.
     pub screen: Option<(
         std::sync::Arc<voxel_ui::Layout>,
@@ -271,6 +273,7 @@ impl Play {
         }
         ui.stats = stats;
         ui.hud = c.core.hud.clone();
+        ui.busy = c.core.busy.clone();
         ui.first_person = c.core.first_person.clone();
         ui.marks = shown_marks(&c.core, now);
         let v = c.core.predicted.vel;
@@ -332,6 +335,10 @@ impl Play {
             views.push(me);
         }
         for e in views {
+            // Hidden by a script (`game.hide`).
+            if e.hidden {
+                continue;
+            }
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
             let feet = DVec3::from_array(e.pos);
             if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {

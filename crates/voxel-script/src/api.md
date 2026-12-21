@@ -68,7 +68,15 @@ end)
   of time 3 times within 10 seconds (an endless loop) is stopped until
   the scripts reload. `game.time_left()` says how many milliseconds of
   this tick's script time are left: check it in long loops and finish
-  the work next tick (`game.after(0, fn)`). `game.clock()` is a
+  the work next tick (`game.after(0, fn)`). `game.job(text, count,
+  step, done?)` does that for you: it calls `step(i)` for i = 1 to
+  `count`, as many each tick as the time allows, shows players a
+  progress bar with `text` meanwhile, then calls `done()`. For work
+  spread over ticks your own way, `game.busy(text, done)` shows (or
+  moves on) a progress bar, `done` 0 to 1 or nil when not known, and
+  `game.not_busy(text?)` takes it away (nil: all). Without one a long
+  job looks to players like a frozen game; bots see it in `play_state`
+  (`busy`) and `play_observe` (`game busy: ...`). `game.clock()` is a
   stopwatch in milliseconds (wall time, fractions included): take it
   before and after some work to see what the work costs. It differs from
   run to run, so measure with it but never let the game depend on it
@@ -193,7 +201,9 @@ head), `player` (only this player sees it). Each returns an id for
   entity faces; both turn with it.
 - `game.ring(at, radius, opts?)`: a circle on the ground (an area
   attack, a pick-up zone, a warning); `to_radius` makes it grow or shrink
-  over its `seconds` (default 1).
+  over its `seconds` (default 1). Bots read each mark with its colour in
+  words and exactly (`ring at [...] radius 3.0 red #ff2020 for 1.0 s`),
+  so a red warning ring and a green heal ring tell them apart.
 - `game.unmark(id)`: remove a mark (or a following effect) now.
 - `game.follow_effect(name, id, opts?)`: a particle effect shown again
   and again where an entity is (a burning enemy, a magic aura): `every`
@@ -476,7 +486,20 @@ player's first active quest and its step) for a line on the HUD.
 - `game.set_movement(settings, id)`: the same for one player or walking
   character only: a speed potion, a slowed or rooted enemy (`walk = 0,
   run = 0, jump = 0`), light gravity to glide. Each call replaces that
-  one's earlier changes; `game.set_movement(nil, id)` ends them.
+  one's earlier changes; `game.set_movement(nil, id)` ends them. For
+  slows, stuns and hastes that must add up, use `game.movement_effect`.
+- `game.movement_effect(id, name, {speed = 0.5, jump = 1}, seconds?)`:
+  a named change to how one player or walking character moves that adds
+  up with its others: `speed` and `jump` are times the usual (0.5 halves,
+  0 stops), `stun = true` stops walking, running and jumping. Effects
+  multiply: a slow of 0.5 and a frost of 0.5 make 0.25, and a stun stops
+  it whatever else it has. The same name again replaces that effect (a
+  slow that is refreshed), so give each source its own name. It ends by
+  itself after `seconds` (leave it out: until ended).
+  `game.end_movement_effect(id, name?)` ends one (nil: all); `game.movement(id)`
+  shows the speeds with every effect applied and `effects` (name:
+  `{speed, jump, seconds_left}`). Bots see them in `play_state` (`body`)
+  and `play_observe`.
 - More settings, for everyone or one: `height`, `width` and
   `eye_height` (metres: a giant sees from higher up and a tiny player
   fits small gaps; with only `height` the eyes keep their share),
@@ -538,6 +561,13 @@ player's first active quest and its step) for a line on the HUD.
   enemies a spawner just made). Inside the same function it has not
   started yet.
 - `game.remove(id)`: remove an entity (not players).
+- `game.hide(id, seconds?)`: stop drawing an entity (a player too) for
+  `seconds`, or until `game.show(id)`: invisibility, a hiding place, a
+  character off stage in a cutscene. It still moves, collides and can be
+  hit; scripts still find it. Other players' windows and bots' pictures
+  leave it out, bots' `play_observe` does not list it and `play_state`
+  marks it `hidden`. `game.hidden(id)`: false, true (until shown) or the
+  seconds left (so enemy scripts can ignore hidden players).
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
   `yaw` optional, degrees).
 - `game.impulse(id, push)`: shove a physics body (debris): `push` is a
@@ -826,6 +856,10 @@ end)
 ### Voxels
 - `game.voxel(pos)`: the material name at a point, or `nil` for air
   (`"water"` in water).
+- `game.biome(x, z)`: the name of the biome at (x, z) (`"desert"`,
+  `"forest"`...) in worlds made by the `layered` and `blocks`
+  generators, or `nil` in worlds without biomes. Use it to pick which
+  animals, enemies, music or weather a place gets.
 - `game.ground(x, z)`: the height of the ground at (x, z), or `nil`.
   Under water this is the bed, not the surface. Under a tree it is the
   ground the tree stands on, not its leaves (to spawn animals on the
