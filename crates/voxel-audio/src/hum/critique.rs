@@ -1,0 +1,461 @@
+//! Exact checks from the source: because a Hum song says every note, the
+//! engine can name each clash, note outside the key, muddy low chord,
+//! buried melody and pair of parts fighting for the same frequencies, by
+//! bar, beat and part, instead of guessing them from the audio.
+
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use super::ast::{Key, Song};
+use super::listen::{Problem, pair_tension};
+use super::render::{Played, Rendered};
+use super::theory::{estimate_chord, estimate_key, note_name};
+use crate::RATE;
+
+/// One part, measured.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct PartFacts {
+    pub part: String,
+    pub voice: String,
+    pub notes: usize,
+    /// Lowest and highest note ("-" for drums).
+    pub range: String,
+    pub notes_per_bar: f32,
+    /// Loudness of the part alone, LUFS-like (dB).
+    pub loudness_db: f32,
+    /// Where most of its energy is: "bass 60-250 Hz".
+    pub main_band: String,
+}
+
+/// What the source says, checked.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Critique {
+    /// Bars, tempo, key, length, sections.
+    pub summary: String,
+    /// The chord sounding in each bar, from the written notes.
+    pub chords: Vec<String>,
+    pub parts: Vec<PartFacts>,
+    /// Found in the score: each names bar, beat and part. Worst first.
+    pub issues: Vec<Problem>,
+}
+
+const BANDS: [(&str, f32, f32); 7] = [
+    ("sub", 20.0, 80.0),
+    ("bass", 80.0, 250.0),
+    ("low-mid", 250.0, 500.0),
+    ("mid", 500.0, 2000.0),
+    ("upper-mid", 2000.0, 4000.0),
+    ("presence", 4000.0, 8000.0),
+    ("air", 8000.0, 20000.0),
+];
+
+fn interval_name(d: i32) -> &'static str {
+    match d.abs() {
+        1 => "a semitone",
+        2 => "a whole tone",
+        6 => "a tritone",
+        10 => "a minor seventh",
+        11 => "a major seventh",
+        13 => "a minor ninth (a semitone plus an octave)",
+        14 => "a major ninth",
+        23 => "a major seventh plus an octave",
+        25 => "a semitone plus two octaves",
+        _ => "a tight interval",
+    }
+}
+
+fn where_(p: &Played) -> String {
+    if p.bar == 0 {
+        format!("at {:.2}s", p.t)
+    } else {
+        format!("bar {} beat {}", p.bar, trim(p.beat))
+    }
+}
+
+fn trim(b: f32) -> String {
+    let s = format!("{b:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn issue(sev: &str, kind: &str, what: String, fix: String) -> Problem {
+    Problem {
+        severity: sev.into(),
+        kind: kind.into(),
+        what,
+        fix,
+    }
+}
+
+/// Band energies of a stem, as shares 0..1, and its loudness in dB.
+fn stem_profile(x: &[f32]) -> ([f32; 7], f32) {
+    use super::fft::{hann, magnitudes};
+    let n = 4096;
+    let w = hann(n);
+    let bin = RATE as f32 / n as f32;
+    let mut e = [0.0f64; 7];
+    let mut i = 0;
+    let mut frames = 0;
+    while i + n <= x.len().max(n) && frames < 200 {
+        let m = magnitudes(x, i, n, &w);
+        for (k, v) in m.iter().enumerate() {
+            let f = k as f32 * bin;
+            if let Some(b) = BANDS.iter().position(|(_, lo, hi)| f >= *lo && f < *hi) {
+                e[b] += (*v as f64).powi(2);
+            }
+        }
+        i += n * (x.len() / n / 200 + 1);
+        frames += 1;
+    }
+    let total: f64 = e.iter().sum::<f64>().max(1e-18);
+    let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
+    let db = if rms > 1e-9 { 20.0 * rms.log10() as f32 } else { -120.0 };
+    (e.map(|v| (v / total) as f32), db)
+}
+
+/// Check a song against its render.
+pub fn critique(song: &Song, r: &Rendered) -> Critique {
+    let mut issues = Vec::new();
+    let pitched: Vec<&Played> = r
+        .played
+        .iter()
+        .filter(|p| !p.hit && !song.voice(&p.voice).is_some_and(|v| v.unpitched()))
+        .collect();
+
+    // Key: written, or the best fit of the notes (weighted by length).
+    let key: Option<Key> = match &song.key {
+        Some(k) => Some(k.clone()),
+        None if pitched.len() >= 4 => {
+            let mut c = [0.0f32; 12];
+            for p in &pitched {
+                c[(p.midi.round() as i32).rem_euclid(12) as usize] += p.dur;
+            }
+            Some(estimate_key(&c).0)
+        }
+        None => None,
+    };
+
+    // Chords per bar from the written notes.
+    let bars = song.bars();
+    let mut chords = Vec::new();
+    for b in 1..=bars {
+        let mut c = [0.0f32; 12];
+        let in_bar: Vec<&&Played> = pitched.iter().filter(|p| p.bar == b).collect();
+        for p in &in_bar {
+            c[(p.midi.round() as i32).rem_euclid(12) as usize] += p.dur;
+        }
+        if let Some(low) = in_bar.iter().min_by(|a, b| a.midi.total_cmp(&b.midi)) {
+            c[(low.midi.round() as i32).rem_euclid(12) as usize] += low.dur * 0.5;
+        }
+        chords.push(estimate_chord(&c).map(|x| x.0).unwrap_or_else(|| "-".into()));
+    }
+
+    // Notes outside the key.
+    if let Some(k) = &key {
+        let outside: Vec<&&Played> = pitched.iter().filter(|p| !k.contains(p.midi.round() as i32)).collect();
+        if !outside.is_empty() {
+            let share = outside.len() as f32 / pitched.len().max(1) as f32;
+            let list = outside
+                .iter()
+                .take(6)
+                .map(|p| format!("{} {} in {}", where_(p), note_name(p.midi.round() as i32), p.part))
+                .collect::<Vec<_>>()
+                .join("; ");
+            issues.push(issue(
+                if share > 0.12 { "warn" } else { "note" },
+                "off_key",
+                format!(
+                    "{} of {} notes are outside {}{}: {list}",
+                    outside.len(),
+                    pitched.len(),
+                    k.name(),
+                    if song.key.is_none() { " (the key they mostly fit)" } else { "" }
+                ),
+                format!("move them to a neighbouring note in {} unless the colour is wanted", k.name()),
+            ));
+        }
+    }
+
+    // Clashes: notes that start while another rubs against them.
+    let mut clash_list: Vec<(f32, String)> = Vec::new();
+    let mut mud_list: Vec<String> = Vec::new();
+    for (i, a) in pitched.iter().enumerate() {
+        for b in pitched.iter().skip(i + 1) {
+            if b.t > a.t + a.dur {
+                break;
+            }
+            // Overlap at least 0.1 s, and b starts while a sounds.
+            let overlap = (a.t + a.dur).min(b.t + b.dur) - b.t.max(a.t);
+            if overlap < 0.1 {
+                continue;
+            }
+            let (ma, mb) = (a.midi.round() as i32, b.midi.round() as i32);
+            let d = (ma - mb).abs();
+            let t = pair_tension(ma, mb);
+            let low = ma.min(mb);
+            if low < 48 && d > 0 && d < 7 && d != 5 && mud_list.len() < 6 {
+                mud_list.push(format!(
+                    "{}: {} ({}) and {} ({}) are {} semitones apart below C3",
+                    where_(b),
+                    note_name(ma),
+                    a.part,
+                    note_name(mb),
+                    b.part,
+                    d
+                ));
+                continue;
+            }
+            if t >= 0.55 {
+                // A passing note on a weak sixteenth matters less.
+                let strong = (b.beat.fract() < 0.01) || overlap > 0.3;
+                if strong {
+                    clash_list.push((
+                        t,
+                        format!(
+                            "{}: {} in {} against {} in {}, {}",
+                            where_(b),
+                            note_name(mb),
+                            b.part,
+                            note_name(ma),
+                            a.part,
+                            interval_name(ma - mb)
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    if !clash_list.is_empty() {
+        clash_list.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let n = clash_list.len();
+        issues.push(issue(
+            if n >= 4 { "bad" } else { "warn" },
+            "clash",
+            format!(
+                "{n} clashing note pair(s): {}",
+                clash_list.iter().take(5).map(|c| c.1.clone()).collect::<Vec<_>>().join("; ")
+            ),
+            "change one note of each pair to a chord tone (or move it a beat later), or keep the two parts apart in time".into(),
+        ));
+    }
+    if !mud_list.is_empty() {
+        issues.push(issue(
+            "warn",
+            "muddy",
+            format!("low notes too close together blur into mud: {}", mud_list.join("; ")),
+            "below C3 keep only the root (and maybe a fifth): move chords up an octave (oct=) or write {Am/3} instead of {Am/2}".into(),
+        ));
+    }
+
+    // Parts: loudness, band, range.
+    let mut parts = Vec::new();
+    let mut profiles = Vec::new();
+    for (name, stem) in &r.stems {
+        let (shares, db) = stem_profile(stem);
+        let played: Vec<&Played> = r.played.iter().filter(|p| &p.part == name).collect();
+        let voice = played.first().map(|p| p.voice.clone()).unwrap_or_default();
+        let is_drum = played.iter().all(|p| p.hit) || song.voice(&voice).is_some_and(|v| v.unpitched());
+        let range = if is_drum || played.is_empty() {
+            "-".to_string()
+        } else {
+            let lo = played.iter().map(|p| p.midi).fold(f32::MAX, f32::min);
+            let hi = played.iter().map(|p| p.midi).fold(f32::MIN, f32::max);
+            format!("{}-{}", note_name(lo.round() as i32), note_name(hi.round() as i32))
+        };
+        let main = shares
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        parts.push(PartFacts {
+            part: name.clone(),
+            voice: voice.clone(),
+            notes: played.len(),
+            range,
+            notes_per_bar: if bars > 0 { played.len() as f32 / bars as f32 } else { 0.0 },
+            loudness_db: (db * 10.0).round() / 10.0,
+            main_band: format!("{} {}-{} Hz", BANDS[main].0, BANDS[main].1, BANDS[main].2),
+        });
+        profiles.push((name.clone(), shares, db, is_drum, played));
+    }
+
+    // Parts fighting for the same frequencies at similar loudness.
+    let mut fights = Vec::new();
+    for i in 0..profiles.len() {
+        for j in i + 1..profiles.len() {
+            let (a, b) = (&profiles[i], &profiles[j]);
+            // Drums against the bass are normal; only pitched parts count.
+            if a.3 || b.3 || a.2 < -60.0 || b.2 < -60.0 || (a.2 - b.2).abs() > 4.0 {
+                continue;
+            }
+            let overlap: f32 = (0..7).map(|k| a.1[k].min(b.1[k])).sum();
+            // Do they sound at the same time?
+            let together = a.4.iter().any(|x| b.4.iter().any(|y| (x.t - y.t).abs() < 0.05));
+            if overlap > 0.7 && together {
+                let k = (0..7)
+                    .max_by(|x, y| a.1[*x].min(b.1[*x]).total_cmp(&b.1[*y].min(a.1[*y])))
+                    .unwrap_or(0);
+                fights.push(format!(
+                    "{} and {} ({:.0}% of their sound in the same bands, mostly {} {}-{} Hz)",
+                    a.0,
+                    b.0,
+                    overlap * 100.0,
+                    BANDS[k].0,
+                    BANDS[k].1,
+                    BANDS[k].2
+                ));
+            }
+        }
+    }
+    if !fights.is_empty() {
+        issues.push(issue(
+            "warn",
+            "masking",
+            format!("parts cover each other: {}", fights.join("; ")),
+            "move one an octave away (oct= on the part), filter one ('filter hp cut=...' or 'lp'), or lower one by 4-6 dB so the other leads".into(),
+        ));
+    }
+
+    // Is the melody buried?
+    let melody = profiles
+        .iter()
+        .filter(|p| !p.3 && p.4.len() >= bars as usize)
+        .filter(|p| p.0.contains("lead") || p.0.contains("melody") || p.0.contains("tune"))
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .or_else(|| {
+            profiles.iter().filter(|p| !p.3 && p.4.len() >= bars as usize).max_by(|a, b| {
+                let ma = a.4.iter().map(|x| x.midi).sum::<f32>() / a.4.len().max(1) as f32;
+                let mb = b.4.iter().map(|x| x.midi).sum::<f32>() / b.4.len().max(1) as f32;
+                ma.total_cmp(&mb)
+            })
+        });
+    if let Some(m) = melody {
+        let louder: Vec<&str> = profiles
+            .iter()
+            .filter(|p| p.0 != m.0 && !p.3 && p.2 > m.2 + 3.0)
+            .map(|p| p.0.as_str())
+            .collect();
+        if !louder.is_empty() {
+            issues.push(issue(
+                "warn",
+                "buried",
+                format!(
+                    "the melody ({}) is quieter than {} by more than 3 dB: it gets lost",
+                    m.0,
+                    louder.join(", ")
+                ),
+                format!("raise {}'s vol or lower the others", m.0),
+            ));
+        }
+    }
+
+    // Mechanical velocities.
+    for p in &profiles {
+        let onsets: std::collections::BTreeSet<i64> = p.4.iter().map(|x| (x.t * 1000.0) as i64).collect();
+        if onsets.len() >= 16 {
+            let v0 = p.4[0].vel;
+            if p.4.iter().all(|x| (x.vel - v0).abs() < 1e-3) && !p.3 {
+                issues.push(issue(
+                    "note",
+                    "mechanical",
+                    format!("every note in {} has the same strength: can sound robotic", p.0),
+                    "accent some notes with ! and soften others with ? (on the beat louder, off-beats softer)".into(),
+                ));
+            }
+        }
+    }
+
+    // Extremes of pitch.
+    let shrill: Vec<String> = pitched
+        .iter()
+        .filter(|p| p.midi > 96.0)
+        .take(3)
+        .map(|p| format!("{} {}", where_(p), note_name(p.midi.round() as i32)))
+        .collect();
+    if !shrill.is_empty() {
+        issues.push(issue(
+            "note",
+            "shrill",
+            format!("notes above C7 are piercing: {}", shrill.join(", ")),
+            "move them down an octave or two".into(),
+        ));
+    }
+
+    // Endings.
+    if let (Some(k), Some(last)) = (&key, pitched.iter().max_by(|a, b| (a.t + a.dur).total_cmp(&(b.t + b.dur)))) {
+        let first_chord = chords.first().cloned().unwrap_or_default();
+        let last_chord = chords.last().cloned().unwrap_or_default();
+        if song.looped {
+            if bars >= 4 && first_chord == last_chord && first_chord != "-" {
+                issues.push(issue(
+                    "note",
+                    "seam_chord",
+                    format!("the loop ends on the chord it starts with ({first_chord}): no pull back to the top"),
+                    "end the last bar on a chord that leads home (the fifth, e.g. E or E7 before Am)".into(),
+                ));
+            }
+        } else if bars >= 2 && (last.midi.round() as i32 - k.tonic).rem_euclid(12) != 0 {
+            issues.push(issue(
+                "note",
+                "unfinished",
+                format!(
+                    "it ends on {}, not on {}: it sounds unfinished",
+                    note_name(last.midi.round() as i32),
+                    super::theory::pc_name(k.tonic)
+                ),
+                "end the melody (or the last chord's root) on the key note".into(),
+            ));
+        }
+    }
+
+    // Everything the same bar again and again.
+    let all_one_bar = song
+        .sections
+        .iter()
+        .all(|s| s.parts.iter().all(|p| p.bars <= 1 || p.written.iter().all(|w| *w == p.written[0])));
+    if all_one_bar && bars >= 4 {
+        issues.push(issue(
+            "warn",
+            "repetitive",
+            format!("every part repeats one bar for all {bars} bars"),
+            "write 4 different bars (a chord change per bar) or add a second section".into(),
+        ));
+    }
+
+    let rank = |s: &str| match s {
+        "bad" => 0,
+        "warn" => 1,
+        _ => 2,
+    };
+    issues.sort_by_key(|x| rank(&x.severity));
+    let secs = r.samples.len() as f32 / RATE as f32;
+    let names: Vec<&str> = song
+        .order
+        .iter()
+        .map(|i| song.sections[*i].name.as_str())
+        .filter(|n| !n.is_empty())
+        .collect();
+    let summary = format!(
+        "{} bars of {}/{} at {:.0} bpm{}, {:.2} s{}{}; {} notes in {} parts",
+        bars,
+        song.meter.0,
+        song.meter.1,
+        song.tempo,
+        key.as_ref().map(|k| format!(" in {}", k.name())).unwrap_or_default(),
+        secs,
+        if song.looped { ", loops" } else { "" },
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(", sections {}", names.join(" "))
+        },
+        r.played.len(),
+        r.stems.len()
+    );
+    Critique {
+        summary,
+        chords,
+        parts,
+        issues,
+    }
+}

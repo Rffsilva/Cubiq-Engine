@@ -163,6 +163,8 @@ impl Session {
             w.finalize().map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
         }
         voxel_project::fsutil::atomic_write(&dest, buf.get_ref()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        // A Hum source no longer describes these samples.
+        let _ = std::fs::remove_file(dir.join(format!("{name}.hum")));
         Ok(SoundInfo {
             name: name.to_string(),
             description: "project sound".into(),
@@ -172,9 +174,57 @@ impl Session {
         })
     }
 
+    /// Read, render and judge a Hum source (the engine's sound language)
+    /// without saving it. Mistakes come back together, each with its line.
+    pub fn sound_hum_render(
+        &self,
+        source: &str,
+    ) -> ApiResult<(voxel_audio::hum::Song, voxel_audio::hum::Rendered, voxel_audio::hum::Heard)> {
+        if source.len() > 64 * 1024 {
+            return Err(ApiError::new(ErrorCode::LimitExceeded, "a Hum source is at most 64 KB").with_field("source"));
+        }
+        voxel_audio::hum::hear(source).map_err(|errs| {
+            let list: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
+            ApiError::invalid("source", list.join("\n"))
+                .with_hint("sound_language shows the language; fix every line listed and send it again")
+        })
+    }
+
+    /// Render a Hum source and save it as a project sound: the WAV that
+    /// games play, and the source next to it (`assets/sounds/<name>.hum`).
+    pub fn sound_write_hum(
+        &self,
+        name: &str,
+        source: &str,
+        overwrite: bool,
+    ) -> ApiResult<(
+        SoundInfo,
+        voxel_audio::hum::Song,
+        voxel_audio::hum::Rendered,
+        voxel_audio::hum::Heard,
+    )> {
+        let (song, r, heard) = self.sound_hum_render(source)?;
+        let info = self.sound_save_samples(name, &r.samples, overwrite)?;
+        let p = self.sounds_dir()?.join(format!("{name}.hum"));
+        voxel_project::fsutil::atomic_write(&p, source.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        Ok((info, song, r, heard))
+    }
+
+    /// The Hum source a project sound was made from, if it has one.
+    pub fn sound_source(&self, name: &str) -> ApiResult<Option<String>> {
+        voxel_project::validate_name("sound", name)?;
+        let p = self.sounds_dir()?.join(format!("{name}.hum"));
+        match std::fs::read_to_string(&p) {
+            Ok(s) => Ok(Some(s)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+        }
+    }
+
     pub fn sound_delete(&self, name: &str) -> ApiResult<()> {
         self.writable_root()?;
         voxel_project::validate_name("sound", name)?;
+        let _ = std::fs::remove_file(self.sounds_dir()?.join(format!("{name}.hum")));
         let p = self.sounds_dir()?.join(format!("{name}.wav"));
         std::fs::remove_file(&p).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("there is no project sound '{name}'")),

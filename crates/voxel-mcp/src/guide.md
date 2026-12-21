@@ -387,6 +387,40 @@ the person confirms another licence.
   settings. `separate: true` makes one prefab per object.
 - `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
 
+## Sound you can hear: Hum, the sound language
+
+You cannot hear, so the engine gives you a sound language you can write
+and ears that answer in words. Read `sound_language` once: the whole
+reference plus every built-in voice (piano, pluck, pad, strings, lead,
+flute, bell, organ, choir, brass, marimba, harp, bass, sub, chip,
+chipbass, kick, snare, hat, openhat, clap, tom, shaker, crash, boom,
+whoosh, zap, blip, rumble).
+
+- `sound_write {"name": "theme", "source": "..."}` renders a Hum source
+  (voices + bars of notes, or timed events for an effect), saves it as a
+  project sound and answers how it sounds: a `verdict` (good or bad,
+  what it is like, the biggest problem and its fix), `scores` out of 10
+  (clean, balance, harmony, rhythm, interest, overall), `problems` with
+  fixes, `facts` (loudness, tonal balance, key, tempo, chords, roughness,
+  clashes, mood) and a `timeline` of the notes and chords heard per
+  beat. Its `score` checks the source exactly: chords per bar, each
+  part's range and loudness, and every clash, off-key note, muddy low
+  chord, buried melody and pair of parts covering each other, by bar,
+  beat and part. Fix the lines it names and write again until the
+  verdict is good (overall 8+ with no "bad" problem).
+- `sound_listen {"name": "coin"}` hears any sound the same way: Hum,
+  designed, imported (WAV/OGG) or built-in; `{"source": "..."}` hears a
+  draft without saving it.
+- `sound_source {"name": "theme"}` gives a sound's Hum source to edit.
+  `sound_design` and `music_compose` also write Hum: their answer has
+  the `source` and a `verdict`, so you can start from words and refine
+  the text.
+
+A tiny example (a coin): `tempo 300` / `voice c = chip` /
+`c: | (B5 E6) - - . |`. A loop: `tempo 96`, `key A minor`, `loop`,
+voices `pad`, `bass`, `flute`, `kick`, `hat`, and parts like
+`pad vol=-6: | {Am} | {F} | {C} | {G} |`.
+
 ## Assets from words: sound effects, music and models
 
 When nothing in the library fits and there is no pack, make the asset
@@ -524,8 +558,10 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   numbers. It muffles them behind walls and echoes them in caves. Scripts
   add sounds with `game.sound(name, pos)`; `sound_list` shows the names,
   `sound_import` adds WAV and OGG files; the starter library has 28 more;
-  `sound_design` and `music_compose` make new ones from words. You cannot hear, so check with numbers
-  and pictures: `sound_preview` (one sound), `audio_probe` (is this place
+  `sound_design` and `music_compose` make new ones from words, and
+  `sound_write` from Hum, the sound language (above). You cannot hear,
+  so check with `sound_listen` (a verdict in words), numbers and
+  pictures: `sound_preview` (one sound), `audio_probe` (is this place
   echoing, is that source behind a wall) and `audio_scene` (a moment of a
   game mixed for a listener: balance shows left/right).
   A project sound with a built-in's name replaces it everywhere, also

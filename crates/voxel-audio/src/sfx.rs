@@ -575,6 +575,55 @@ impl SfxParams {
     }
 }
 
+impl SfxParams {
+    /// The same sound written in Hum, the engine's sound language, so it
+    /// can be read, changed line by line and judged like any other.
+    /// Close to [`SfxParams::render`], not identical: Hum has no duty
+    /// sweep, slide curve or repeat.
+    pub fn to_hum(&self, words: &str) -> String {
+        let mut v = Vec::new();
+        let wave = match self.wave {
+            Wave::Square => format!("osc pulse pw={:.2} fixed={:.1}", self.duty.clamp(0.05, 0.95), self.freq),
+            Wave::Saw => format!("osc saw fixed={:.1}", self.freq),
+            Wave::Sine => format!("osc sine fixed={:.1}", self.freq),
+            Wave::Triangle => format!("osc tri fixed={:.1}", self.freq),
+            Wave::Noise => format!("noise 1 lp={:.0}", (self.freq * 4.0).clamp(200.0, 16000.0)),
+        };
+        v.push(wave);
+        let gate = (self.attack + self.sustain).max(0.005);
+        let mut pitch = Vec::new();
+        if self.slide != 0.0 {
+            pitch.push(format!("slide={:.2}", (self.slide * 12.0 * gate).clamp(-60.0, 60.0)));
+        }
+        if self.vibrato_depth > 0.0 {
+            pitch.push(format!(
+                "vib={:.1}/{:.2}",
+                self.vibrato_speed,
+                (12.0 * (1.0 + self.vibrato_depth).log2()).min(12.0)
+            ));
+        }
+        if self.arp_time > 0.0 && self.arp_mult != 1.0 {
+            pitch.push(format!("jump={:.2}@{:.3}", 12.0 * self.arp_mult.log2(), self.arp_time));
+        }
+        if !pitch.is_empty() {
+            v.push(format!("pitch {}", pitch.join(" ")));
+        }
+        if self.lowpass > 0.0 {
+            v.push(format!("filter lp cut={:.0}", self.lowpass.clamp(10.0, 20000.0)));
+        }
+        if self.highpass > 0.0 {
+            v.push(format!("filter hp cut={:.0}", self.highpass.clamp(10.0, 20000.0)));
+        }
+        v.push(format!("amp {:.3} 0.05 1 {:.3}", self.attack, self.decay.max(0.005)));
+        if self.echo > 0.0 {
+            v.push(format!("delay {:.3} {:.2} 0.4", self.echo.min(2.0), self.echo_feedback.min(0.9)));
+        }
+        let level = 20.0 * self.volume.max(0.01).log10() + 6.0;
+        v.push(format!("level {level:.1}"));
+        format!("// {words}\nvoice fx: {}\nat 0 fx x {:.3}\n", v.join("; "), gate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
