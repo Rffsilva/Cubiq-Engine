@@ -734,7 +734,7 @@ pub fn listen(x: &[f32], hints: &Hints) -> Listening {
     // Notes over time: 8192-point frames (43 ms hop) for music, finer in
     // time (2048, 11 ms) for short effects that sweep.
     let nspec = if kind == Kind::Effect && seconds < 3.0 {
-        Spec::new(x, 2048, 512)
+        Spec::new(x, 4096, 512)
     } else {
         Spec::new(x, 8192, 2048)
     };
