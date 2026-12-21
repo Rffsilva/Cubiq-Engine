@@ -410,9 +410,10 @@ whoosh, zap, blip, rumble).
   verdict is good (overall 8+ with no "bad" problem; 6-8 is okay,
   under 6 bad). Effects are judged strictly: a bare oscillator beep is
   "plain", an explosion with nothing above 500 Hz is "muddy", unison
-  detune on a short effect is "smeared" and one flat pitch is
-  "static"; layer a noise attack, a body, a pitch move and a touch of
-  reverb, and keep square/saw tones above about 300 Hz. In music, vary
+  detune or reverb on a short tone is "smeared", one flat pitch is
+  "static" and a pitch sweep inside 50 ms is "unsettled"; give hits a
+  noise thump, keep short tones dry and square/saw tones above about
+  300 Hz, and save reverb for noise hits and longer sounds. In music, vary
   the melody's rhythm between bars ("same_rhythm" otherwise).
 - `sound_listen {"name": "coin"}` hears any sound the same way: Hum,
   designed, imported (WAV/OGG) or built-in; `{"source": "..."}` hears a

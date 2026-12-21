@@ -600,7 +600,8 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
     let mut out = String::new();
     out += &format!("// music_compose: {words}\n");
     out += &format!("tempo {}\nkey {} {}\nloop\nreverb 0.12\n", c.tempo, NAMES[key as usize], mode);
-    let gain = 20.0 * spec.volume.max(0.05).log10() + 4.0;
+    // About -17 LUFS: music sits under the effects.
+    let gain = 20.0 * spec.volume.max(0.05).log10() + 2.0;
     out += &format!("gain {gain:.1}\n\n");
     if spec.melody {
         out += &format!("voice melody = {lead}\n");
@@ -844,7 +845,15 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
             let step = if second { (hats / 2.0).max(0.25) } else { hats };
             let hits: Vec<f32> = (0..(4.0 / step) as usize).map(|i| i as f32 * step).collect();
             let slots = if second { (4.0 / step.min(0.5)) as usize } else { hat_slots };
-            h_bars.push(grid(&hits, slots).split(' ').map(String::from).collect::<Vec<_>>());
+            // Busier hats are soft off the beat, so they shimmer, not tick.
+            let soft = |(i, x): (usize, &str)| {
+                if x == "x" && second && i % 2 == 1 {
+                    "x?".to_string()
+                } else {
+                    x.to_string()
+                }
+            };
+            h_bars.push(grid(&hits, slots).split(' ').enumerate().map(soft).collect::<Vec<_>>());
         }
         out += "kick: ";
         out += &bar_line(&k_bars);

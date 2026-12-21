@@ -606,10 +606,23 @@ impl SfxParams {
         let extra = (gain_db - 12.0).max(0.0);
         let gain_db = gain_db.min(12.0);
         let noise = self.wave == Wave::Noise;
-        // Hold long enough for a pitch jump to be heard.
+        // The kind ("kind: hit, ...") picks a few kind-specific layers.
+        let kind = words
+            .split("kind:")
+            .nth(1)
+            .and_then(|k| k.split([',', ' ']).find(|w| !w.is_empty()))
+            .unwrap_or("");
+        let ui = matches!(kind, "blip");
+        let impact = matches!(kind, "hit" | "land");
+        // Hold long enough for a pitch jump to be heard, and a tone with
+        // a pitch move long enough for the pitch to land (a sweep inside
+        // 50 ms sounds like an off-key glitch).
         let mut gate = (self.attack + self.sustain).max(0.005);
         if self.arp_time > 0.0 && self.arp_mult != 1.0 {
             gate = gate.max(self.arp_time + 0.04);
+        }
+        if !noise {
+            gate = gate.max(0.06);
         }
         let mut v = Vec::new();
         let wave = match self.wave {
@@ -619,7 +632,6 @@ impl SfxParams {
             Wave::Triangle => format!("osc tri fixed={:.1}", self.freq),
             Wave::Noise => format!("noise 1 lp={:.0}", (self.freq * 4.0).clamp(200.0, 16000.0)),
         };
-        let buzzy = matches!(self.wave, Wave::Square | Wave::Saw);
         let mut main_hz = self.freq.max(20.0);
         while main_hz < 500.0 {
             main_hz *= 2.0;
@@ -632,16 +644,17 @@ impl SfxParams {
         };
         if noise {
             v.push(wave);
+        } else if ui {
+            // Menu blips: a round triangle with a little edge an octave
+            // up; a square alone at 1 kHz is harsh.
+            v.push(format!("osc tri fixed={main_hz:.1}"));
+            v.push(format!("osc pulse pw=0.3 fixed={:.1} level=0.25", main_hz * 2.0));
         } else {
             // Tones below 500 Hz sit in the boxy, muddy range: play them
-            // an octave or two up, with a quiet sine at the written pitch
-            // for weight. One clean source: detuned copies smear.
+            // an octave or two up. One clean source, no low layer under
+            // it (it thickens the low mids) and no detuned copies (they
+            // smear).
             v.push(osc_at(main_hz));
-            if main_hz != self.freq {
-                v.push(format!("osc sine fixed={:.1} level=0.3", self.freq));
-            } else if buzzy {
-                v.push(format!("osc sine fixed={:.1} level=0.35", self.freq * 0.5));
-            }
         }
         let mut pitch = Vec::new();
         if self.slide != 0.0 {
@@ -694,18 +707,24 @@ impl SfxParams {
         }
         let level = (20.0 * self.volume.max(0.01).log10() + 6.0 + extra).min(24.0);
         v.push(format!("level {level:.1}"));
-        // A small room on the main voice: space without a long tail.
-        v.push("reverb 0.15 0.25".into());
+        // A small room only for noise and long sounds: on a short tone
+        // the tail blurs it into mud.
+        if noise || gate >= 0.3 {
+            v.push("reverb 0.15 0.25".into());
+        }
         let mut out = format!("// {words}\n");
         if gain_db != 0.0 {
             out += &format!("gain {gain_db:.1}\n");
         }
         out += &format!("voice fx: {}\n", v.join("; "));
-        // A short noise tick gives the attack an edge.
-        out += &format!(
-            "voice tick: noise 1 hp=2500 lp=7000; amp 0.001 0.015 0 0.03; level {:.1}\n",
-            extra - 8.0
-        );
+        if impact {
+            // Hits and landings need an impact under the tone: a short,
+            // soft noise thump (without it they sound thin and cheap).
+            out += &format!(
+                "voice thump: noise 1 hp=150 lp=2500; amp 0.003 0.08 0 0.08; level {:.1}\n",
+                extra + 2.0
+            );
+        }
         if noise {
             // Noise hits get a pitched body under them and a crack on top.
             let body = (self.freq * 0.25).clamp(45.0, 140.0);
@@ -715,15 +734,18 @@ impl SfxParams {
                 extra - 2.0
             );
             out += &format!(
-                "voice crack: noise 1 hp=1500 lp=5000; amp 0.001 0.06 0 {:.3}; drive 0.3; level {:.1}\n",
+                "voice crack: noise 1 hp=1500 lp=5000; amp 0.004 0.06 0 {:.3}; drive 0.3; level {:.1}\n",
                 (self.decay * 0.35).clamp(0.05, 0.5),
                 // Soft, short hits (steps, taps) get only a hint of crack.
                 extra - if self.decay < 0.15 { 8.0 } else { 0.0 }
             );
         }
-        out += &format!("at 0 fx x {gate:.3}\nat 0 tick x 0.01\n");
+        out += &format!("at 0 fx x {gate:.3}\n");
+        if impact {
+            out += "at 0 thump x 0.03\n";
+        }
         if noise {
-            out += &format!("at 0 body x {gate:.3}\nat 0 crack x 0.02\n");
+            out += &format!("at 0 body x {:.3}\nat 0 crack x 0.02\n", gate.max(0.06));
         }
         out
     }

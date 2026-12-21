@@ -533,9 +533,58 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
         };
         let short = r.played.iter().all(|p| p.dur < 1.0);
         for v in &used {
+            let has_tone = v.oscs.iter().any(|o| tonal(&o));
+            let notes_of: Vec<&Played> = r.played.iter().filter(|p| p.voice == v.name).collect();
+            let brief = !notes_of.is_empty() && notes_of.iter().all(|p| p.dur < 0.3);
+            // A room on a brief tone blurs it: it reads muddy, not spacious.
+            if has_tone && brief && v.fx.iter().any(|f| matches!(f, Fx::Reverb { .. })) {
+                issues.push(issue(
+                    "warn",
+                    "smeared",
+                    format!(
+                        "'{}' puts reverb on a short tone: the tail blurs it, so it sounds muddy instead of crisp",
+                        v.name
+                    ),
+                    "leave short tonal effects dry (or a short, quiet delay); keep reverb for long sounds and noise hits".into(),
+                ));
+            }
+            // Any tone layer at 200-300 Hz in a short effect thickens the
+            // low mids: boxy.
+            if brief {
+                for o in v.oscs.iter().filter(tonal) {
+                    let hz = hz_of(v, o);
+                    if o.level >= 0.2 && hz.iter().any(|h| (200.0..300.0).contains(h)) {
+                        issues.push(issue(
+                            "warn",
+                            "muddy",
+                            format!(
+                                "'{}' has a tone layer at {:.0} Hz under a short effect: it thickens the boxy low mids",
+                                v.name, hz[0]
+                            ),
+                            "drop low layers from short effects, or keep them above 500 Hz".into(),
+                        ));
+                        break;
+                    }
+                }
+            }
+            // A pitch sweep squeezed into a tiny note never lands: it reads
+            // as an off-key glitch.
+            let tiny = !notes_of.is_empty() && notes_of.iter().all(|p| p.dur < 0.05);
+            if has_tone && tiny && (v.pitch.slide != 0.0 || (v.pitch.from != 0.0 && v.pitch.time > 0.0)) {
+                issues.push(issue(
+                    "bad",
+                    "unsettled",
+                    format!(
+                        "'{}' sweeps its pitch inside a note under 50 ms: the pitch never lands, so it sounds off-key and cheap",
+                        v.name
+                    ),
+                    "hold the note at least 80 ms, or drop the sweep and use a clean jump between two notes".into(),
+                ));
+            }
             // Detuned copies beat against each other; on a short sound
             // that reads as smeared and out of tune, not thick.
-            if short && v.oscs.iter().filter(tonal).any(|o| o.unison > 1 && o.detune > 0.0) {
+            let reverb_smear = has_tone && brief && v.fx.iter().any(|f| matches!(f, Fx::Reverb { .. }));
+            if !reverb_smear && short && v.oscs.iter().filter(tonal).any(|o| o.unison > 1 && o.detune > 0.0) {
                 issues.push(issue(
                     "warn",
                     "smeared",

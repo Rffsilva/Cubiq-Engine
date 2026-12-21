@@ -105,7 +105,7 @@ mod shortcuts {
             let p = &heard.listening.problems;
             assert!(
                 !p.iter()
-                    .any(|x| ["plain", "smeared", "static"].contains(&x.kind.as_str()) || x.severity == "bad"),
+                    .any(|x| ["plain", "smeared", "static", "unsettled"].contains(&x.kind.as_str()) || x.severity == "bad"),
                 "{k}: {:?}\n{src}",
                 p.iter().map(|x| &x.what).collect::<Vec<_>>()
             );
@@ -144,6 +144,10 @@ mod shortcuts {
         assert!(kinds(boxy).contains(&"bad:muddy".to_string()), "{:?}", kinds(boxy));
         let shrill = "voice b: osc saw fixed=1500; pitch slide=-4; reverb 0.15 0.25; amp 0.002 0.05 1 0.1\nat 0 b x 0.1\n";
         assert!(kinds(shrill).contains(&"bad:harsh".to_string()), "{:?}", kinds(shrill));
+        let blur = "voice b: osc tri fixed=880; pitch jump=7@0.05; amp 0.002 0.05 1 0.1\n  reverb 0.3 0.5\nat 0 b x 0.1\n";
+        assert!(kinds(blur).contains(&"warn:smeared".to_string()), "{:?}", kinds(blur));
+        let glitch = "voice b: osc tri fixed=880; pitch from=7 time=0.03; amp 0.002 0.05 1 0.05\nat 0 b x 0.03\n";
+        assert!(kinds(glitch).contains(&"bad:unsettled".to_string()), "{:?}", kinds(glitch));
         let flat =
             "voice b: osc pulse fixed=1000; filter lp cut=3000 env=1.5 d=0.05; reverb 0.15 0.25; amp 0.002 0.05 1 0.05\nat 0 b x 0.03\n";
         assert!(kinds(flat).contains(&"warn:static".to_string()), "{:?}", kinds(flat));
