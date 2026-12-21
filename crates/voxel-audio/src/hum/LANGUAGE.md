@@ -147,8 +147,11 @@ Every render answers with `listening` and `score`:
   (out of 10: 8+ good, 6-8 okay, under 6 bad; any "bad" problem caps
   it at 5.5). The bands are tuned to a person's own good/okay/bad
   ratings, and they are strict on effects: a bare oscillator beep
-  ("plain"), a boxy 250-500 Hz tone or an all-rumble explosion with
-  nothing above 500 Hz ("muddy") are not good, however clean.
+  ("plain"), one flat pitch ("static"), detuned copies on a short
+  sound ("smeared"), a boxy 250-500 Hz tone or an all-rumble explosion
+  ("muddy") and a raw saw above 1 kHz ("harsh") are not good, however
+  clean. In music, a melody with the same stop-start rhythm in every
+  bar is "same_rhythm" and under 2 note starts a second is "sparse".
 - `problems`: each with `kind` (clipping, click, loop_seam, too_quiet,
   too_loud, muddy, boomy, thin, harsh, hiss, dull, rough, clash,
   off_key, masking, buried, repetitive, static, mechanical, unsteady,
@@ -171,6 +174,10 @@ fade sounds in and out (a few ms of attack and release) so they never
 click. Music needs something moving (about one new sound a second or
 more). Effects that sound good are layered and alive: a noise
 transient for the attack, a body (tone or sub), movement (filter env,
-vib, unison detune) and a touch of space (reverb or delay); explosions
+a pitch move) and a touch of space (reverb or delay). Never put
+unison/detune on a short effect (it smears: muddy, out of tune); keep
+square and saw tones above about 300 Hz (lower they turn boxy); close
+the filter on saws above 1 kHz (cut about 2-3x the pitch); give
+one-note blips a pitch move (from=7 time=0.03, or a jump); explosions
 need a crack at 1-5 kHz on top of the rumble; tiny blips need level
 (they read quieter than the meter says).

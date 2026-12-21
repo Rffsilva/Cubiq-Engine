@@ -141,12 +141,12 @@ pub const PRESETS: &[(&str, &str, &str)] = &[
     (
         "zap",
         "laser or spark",
-        "osc square unison=2 detune=12; osc saw level=0.4 semi=7; pitch from=24 time=0.18; filter lp cut=2500 env=2 d=0.15; amp 0.002 0.2 0 0.08; reverb 0.15 0.4; level +9",
+        "osc square; osc saw level=0.4 semi=7; pitch from=24 time=0.18; filter lp cut=2500 env=2 d=0.15; amp 0.002 0.2 0 0.08; reverb 0.15 0.4; level +9",
     ),
     (
         "blip",
         "short UI blip",
-        "osc square pw=0.3; osc sine oct=1 level=0.3; filter lp cut=2500 env=1.5 d=0.05; amp 0.004 0.08 0 0.05; reverb 0.12 0.3; level +14",
+        "osc square pw=0.3; osc sine oct=1 level=0.3; pitch from=7 time=0.03; filter lp cut=2500 env=1.5 d=0.05; amp 0.004 0.08 0 0.05; reverb 0.12 0.3; level +14",
     ),
     (
         "rumble",

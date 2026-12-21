@@ -1298,6 +1298,16 @@ fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
             ),
             "add a layer with bite at 1-5 kHz: a noise crack (noise hp=1000, fast decay) or a distorted mid tone; keep the low body under it",
         ));
+    } else if !music && share("low-mid") > 18.0 && low_share + share("low-mid") > 55.0 && share("low-mid") <= 40.0 {
+        p.push(problem(
+            "warn",
+            "muddy",
+            format!(
+                "muddy: {:.0}% of the energy is below 500 Hz and little bite above; it sounds thick and unclear",
+                low_share + share("low-mid")
+            ),
+            "cut 200-500 Hz on the body ('filter hp cut=300' on the noise layer) and give the crack more level",
+        ));
     } else if !music && share("low-mid") > 40.0 {
         p.push(problem(
             if share("low-mid") > 50.0 { "bad" } else { "warn" },
@@ -1468,11 +1478,13 @@ fn score(f: &Facts, p: &[Problem]) -> Scores {
                 "seam_chord",
                 "unfinished",
                 "sparse",
-                "sparse",
-            ]))
+                "same_rhythm",
+            ])
+            // Boring (little happens, one rhythm over and over) weighs double.
+            - cost(&["sparse", "same_rhythm"]))
         .clamp(0.0, 10.0)
     } else {
-        (10.0 - 3.0 * cost(&["plain"])).clamp(0.0, 10.0)
+        (10.0 - 3.0 * cost(&["plain", "static", "smeared"])).clamp(0.0, 10.0)
     };
     let w = if music {
         [0.25, 0.2, 0.25, 0.15, 0.15]
@@ -1484,7 +1496,10 @@ fn score(f: &Facts, p: &[Problem]) -> Scores {
     let low_twice =
         p.iter().any(|x| x.kind == "boomy" && x.severity == "warn") && p.iter().any(|x| x.kind == "muddy" && x.severity == "warn");
     let warns = p.iter().filter(|x| x.severity == "warn").count() - usize::from(low_twice);
-    overall -= 0.7 * warns as f32;
+    // Muddiness spoils an effect more than anything else (it was what a
+    // listener disliked most): it counts twice.
+    let muddy_fx = !music && p.iter().any(|x| x.kind == "muddy" && x.severity == "warn");
+    overall -= 0.7 * (warns + 2 * usize::from(muddy_fx)) as f32;
     overall -= 0.25 * p.iter().filter(|x| x.severity == "note").count() as f32;
     if p.iter().any(|x| x.severity == "bad") {
         overall = overall.min(5.5);
