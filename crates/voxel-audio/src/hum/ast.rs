@@ -302,6 +302,10 @@ pub struct Song {
     /// Fixed length in seconds (otherwise from the score).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub length: Option<f32>,
+    /// What it is meant to be ("door", "tense stealth"), with optional
+    /// checks ("len=0-0.2"): the ears check that it fits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meant: Option<String>,
     pub voices: Vec<Voice>,
     pub sections: Vec<Section>,
     /// Section order (indexes into `sections`).
@@ -320,6 +324,7 @@ impl Default for Song {
             gain_db: 0.0,
             reverb: 0.0,
             length: None,
+            meant: None,
             voices: Vec::new(),
             sections: Vec::new(),
             order: Vec::new(),

@@ -46,7 +46,7 @@ pub struct Problem {
     /// Short tag: clipping, click, loop_seam, too_quiet, too_loud, muddy,
     /// boomy, thin, harsh, hiss, dull, rough, off_key, unsteady, static,
     /// repetitive, buried, dc_offset, squashed, long_tail, flat, sparse,
-    /// plain.
+    /// plain, doesnt_fit (not what `meant` names).
     pub kind: String,
     pub what: String,
     pub fix: String,
@@ -114,6 +114,9 @@ pub struct Facts {
     /// Time to reach the loudest point, ms; time from it to 20 dB below.
     pub attack_ms: f32,
     pub decay_s: f32,
+    /// How long it is heard: from the start to 20 dB below its peak
+    /// after the last loud moment, seconds.
+    pub heard_s: f32,
     /// Pitch of the main tone at the start and end, when there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pitch_start: Option<String>,
@@ -708,6 +711,7 @@ pub fn listen(x: &[f32], hints: &Hints) -> Listening {
         .map(|i| i + last_full)
         .unwrap_or(env.len());
     let decay_s = (decay_i - last_full) as f32 * 0.01;
+    let heard_s = (decay_i.saturating_sub(start_i)) as f32 * 0.01;
 
     // Onsets and tempo.
     let (onset_env, onset_times) = onsets(x);
@@ -988,6 +992,7 @@ pub fn listen(x: &[f32], hints: &Hints) -> Listening {
         clashes,
         attack_ms,
         decay_s,
+        heard_s,
         pitch_start,
         pitch_end,
         pitch_move: if pitch_move != 0.0 { pitch_move } else { 0.0 },

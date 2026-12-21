@@ -75,7 +75,7 @@ impl Mood {
             Mood::Happy | Mood::Heroic | Mood::Calm => [0, 2, 4, 5, 7, 9, 11],
             Mood::Sad | Mood::Action => [0, 2, 3, 5, 7, 8, 10],
             Mood::Tense => [0, 2, 3, 5, 7, 8, 11],
-            Mood::Spooky => [0, 1, 3, 5, 7, 8, 10],
+            Mood::Spooky => [0, 2, 3, 5, 7, 8, 11],
             Mood::Mystery => [0, 2, 3, 5, 7, 9, 10],
         }
     }
@@ -88,7 +88,7 @@ impl Mood {
             Mood::Heroic => &[&[0, 6, 3, 4], &[0, 3, 4, 4], &[0, 4, 3, 4]],
             Mood::Sad => &[&[0, 5, 2, 6], &[0, 3, 5, 4], &[0, 5, 3, 4]],
             Mood::Tense => &[&[0, 0, 5, 4], &[0, 1, 0, 4], &[0, 5, 0, 4]],
-            Mood::Spooky => &[&[0, 1, 0, 6], &[0, 1, 5, 1], &[0, 0, 1, 0]],
+            Mood::Spooky => &[&[0, 5, 0, 4], &[0, 3, 5, 4], &[0, 0, 5, 4]],
             Mood::Action => &[&[0, 6, 5, 6], &[0, 5, 6, 0], &[0, 3, 6, 4]],
             Mood::Mystery => &[&[0, 3, 0, 3], &[0, 6, 3, 0], &[0, 1, 3, 0]],
         };
@@ -101,7 +101,7 @@ impl Mood {
             Mood::Calm => 80,
             Mood::Heroic => 110,
             Mood::Sad => 70,
-            Mood::Tense => 100,
+            Mood::Tense => 84,
             Mood::Spooky => 72,
             Mood::Action => 150,
             Mood::Mystery => 90,
@@ -286,6 +286,11 @@ pub fn from_words(text: &str) -> (MusicSpec, Vec<String>) {
     }
     if matches!(mood, Mood::Calm | Mood::Spooky) {
         s.drums = false;
+    }
+    if mood == Mood::Happy {
+        // A warm bell lead: a bare chip lead sounds soulless unless the
+        // words ask for retro.
+        s.lead = Lead::Sine;
     }
     let base = mood.tempo();
     let mut tweak = |cond: bool, what: &str, f: &mut dyn FnMut(&mut MusicSpec)| {
@@ -480,6 +485,16 @@ pub fn compose(spec: &MusicSpec, seed: u32) -> Result<Composition, (&'static str
                     // End on the key note so the loop lands home.
                     step = -deg;
                 }
+                // A note a semitone from a chord tone rubs (a minor
+                // second or ninth): move it a scale step to one that sits.
+                let rubs = |n: i32| triad.iter().any(|t| matches!((n - t).rem_euclid(12), 1 | 11));
+                let home = last && i + l >= 8;
+                if !home
+                    && rubs(step_midi(deg + step))
+                    && let Some(s) = [step - 1, step + 1].into_iter().find(|s| !rubs(step_midi(deg + s)))
+                {
+                    step = s;
+                }
                 let n = step_midi(deg + step) + 12;
                 let at = bar_t + i as f32 * 0.5 * beat_s;
                 let osc = match lead_wave {
@@ -555,7 +570,7 @@ pub fn compose(spec: &MusicSpec, seed: u32) -> Result<Composition, (&'static str
         Mood::Happy | Mood::Heroic | Mood::Calm => "major",
         Mood::Sad | Mood::Action => "minor",
         Mood::Tense => "harmonic minor",
-        Mood::Spooky => "phrygian",
+        Mood::Spooky => "harmonic minor",
         Mood::Mystery => "dorian",
     };
     Ok(Composition {
@@ -599,6 +614,10 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
     let bass = if spec.lead == Lead::Square { "chipbass" } else { "bass" };
     let mut out = String::new();
     out += &format!("// music_compose: {words}\n");
+    // The ears check the tempo fits the job ("stealth" wants it slow).
+    if !words.trim().is_empty() {
+        out += &format!("meant {}\n", words.replace('=', " "));
+    }
     out += &format!("tempo {}\nkey {} {}\nloop\nreverb 0.12\n", c.tempo, NAMES[key as usize], mode);
     // About -17 LUFS: music sits under the effects.
     let gain = 20.0 * spec.volume.max(0.05).log10() + 2.0;

@@ -24,6 +24,8 @@ bar clashes with which). Write, read the verdict, fix, write again.
     reverb 0.15        // master room, 0-1
     length 1.5         // fixed length in seconds (else from the score)
 
+    meant footstep     // what it is for: the ears check it fits (below)
+
 Sounds are at most 20 s. `key` makes the checks exact (notes outside it
 are listed).
 
@@ -137,6 +139,29 @@ A calm loop:
     lead:        | E5 - D5 C5 | A4 - - . | G4 - C5 E5 | D5 - - . |
     kick:        | x . . . x . . . |
     hat:         | x*8 |
+
+## Does it fit its job? `meant`
+
+A sound can be clean and still wrong for its job. `meant WHAT` names
+the job; when the ears know it, they check the sound against what
+players expect and report `doesnt_fit` (bad) with the reason:
+
+| job (any of these words) | expects |
+|---|---|
+| step, footstep | heard 0.2 s at most, 40%+ noise, at most 35% below 250 Hz |
+| land, landing | heard 0.35 s at most, 30%+ noise, at most 50% below 250 Hz |
+| splash, water, wave | heard 0.3 s or more, 60%+ noise, at most 20% below 250 Hz (no crack or thump: they ring like metal) |
+| door, gate, hatch | 25%+ noise (a pure tone is a beep, not a machine) |
+| laser, zap, blaster | heard 0.18 s or more (time to hear it fall) |
+| explosion, boom, blast | heard 0.35 s or more, 60%+ noise |
+| blip, click, select | heard 0.25 s at most |
+| music: stealth, sneak, tense | 50-95 bpm |
+| music: boss, battle, fight, combat, chase | 130-220 bpm |
+| music: calm, sad, peaceful, lullaby, sleep, rain | 50-110 bpm |
+
+Set or change checks on the line: `meant hover car len=0.5-2 noise=0-0.3
+low=40 moves=-3-3 tempo=60-90` (seconds heard, noise share 0-1, most
+percent below 250 Hz, pitch move in semitones, beats per minute).
 
 ## Reading what the engine hears
 

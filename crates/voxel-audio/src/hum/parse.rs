@@ -169,6 +169,15 @@ impl Parser {
                 Some(v) if v > 0.0 && v <= super::MAX_SECONDS => self.song.length = Some(v),
                 _ => self.err(ln, format!("length is seconds, up to {}: 'length 1.5'", super::MAX_SECONDS)),
             },
+            "meant" => {
+                if rest.is_empty() {
+                    self.err(ln, "say what it is meant to be: 'meant door' or 'meant tense stealth music'");
+                } else if let Err(e) = super::fit::check_line(rest) {
+                    self.err(ln, e);
+                } else {
+                    self.song.meant = Some(rest.to_string());
+                }
+            }
             "voice" => self.voice(ln, rest),
             "section" => {
                 let name = rest.split_whitespace().next().unwrap_or("");
