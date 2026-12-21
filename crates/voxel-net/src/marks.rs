@@ -146,6 +146,17 @@ impl Mark {
         }
         if self.kind == MarkKind::Ring {
             s.push_str(&format!(" radius {:.1}", self.radius));
+            if let Some(r) = self.to_radius {
+                s.push_str(&format!(" growing to {r:.1}"));
+            }
+        }
+        // Colour often carries the meaning (a red ring warns), so bots get
+        // it in words and exactly.
+        if let Some(c) = parse_color(&self.color) {
+            s.push_str(&format!(" {} {}", color_name([c[0], c[1], c[2]]), self.color));
+        }
+        if self.seconds > 0.0 {
+            s.push_str(&format!(" for {:.1} s", self.seconds));
         }
         s
     }
@@ -175,6 +186,58 @@ pub struct Marks {
 }
 
 /// A colour as "#rrggbb" or "#rrggbbaa" (also "rrggbb"), or None.
+/// A plain name for a colour: red, orange, yellow, green, cyan, blue,
+/// purple, pink, brown, white, grey or black (dark/light in front when it
+/// helps).
+pub fn color_name(rgb: [u8; 3]) -> String {
+    let [r, g, b] = rgb.map(|c| c as f64 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let sat = if max > 0.0 { d / max } else { 0.0 };
+    if max < 0.15 {
+        return "black".into();
+    }
+    if sat < 0.2 {
+        return match max {
+            v if v > 0.85 => "white",
+            v if v > 0.35 => "grey",
+            _ => "dark grey",
+        }
+        .into();
+    }
+    let hue = if max == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    let name = match hue {
+        h if !(15.0..345.0).contains(&h) => "red",
+        h if h < 40.0 => {
+            if max < 0.6 {
+                "brown"
+            } else {
+                "orange"
+            }
+        }
+        h if h < 70.0 => "yellow",
+        h if h < 160.0 => "green",
+        h if h < 200.0 => "cyan",
+        h if h < 260.0 => "blue",
+        h if h < 290.0 => "purple",
+        _ => "pink",
+    };
+    if max < 0.45 && name != "brown" {
+        format!("dark {name}")
+    } else if sat < 0.45 && max > 0.8 {
+        format!("light {name}")
+    } else {
+        name.into()
+    }
+}
+
 pub fn parse_color(s: &str) -> Option<[u8; 4]> {
     let h = s.trim().trim_start_matches('#');
     let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
@@ -287,6 +350,43 @@ mod tests {
         assert_eq!(parse_color("#ff8000"), Some([255, 128, 0, 255]));
         assert_eq!(parse_color("ff800080"), Some([255, 128, 0, 128]));
         assert_eq!(parse_color("red"), None);
+        let name = |h: &str| {
+            let c = parse_color(h).unwrap();
+            color_name([c[0], c[1], c[2]])
+        };
+        assert_eq!(name("#ff0000"), "red");
+        assert_eq!(name("#ff3030"), "red");
+        assert_eq!(name("#ff8000"), "orange");
+        assert_eq!(name("#ffff00"), "yellow");
+        assert_eq!(name("#00c000"), "green");
+        assert_eq!(name("#2060ff"), "blue");
+        assert_eq!(name("#a020f0"), "purple");
+        assert_eq!(name("#ffffff"), "white");
+        assert_eq!(name("#101010"), "black");
+        assert_eq!(name("#ffa0a0"), "light red");
+    }
+
+    #[test]
+    fn rings_say_their_colour() {
+        let ring = Mark {
+            id: 1,
+            kind: MarkKind::Ring,
+            at: Anchor::at(DVec3::new(1.0, 0.0, 2.0)),
+            to: None,
+            text: String::new(),
+            color: "#ff2020".into(),
+            size: 4.0,
+            radius: 3.0,
+            to_radius: Some(6.0),
+            rise: 0.0,
+            start: 0,
+            seconds: 2.0,
+            only: None,
+        };
+        assert_eq!(
+            ring.describe(),
+            "ring at [1.0, 0.0, 2.0] radius 3.0 growing to 6.0 red #ff2020 for 2.0 s"
+        );
     }
 
     #[test]

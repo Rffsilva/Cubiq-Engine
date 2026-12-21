@@ -455,6 +455,8 @@ impl Sim {
             walk: None,
             projectile: None,
             moves: None,
+            effects: Vec::new(),
+            hidden_until: None,
         });
         self.players.insert(
             pid,
@@ -567,6 +569,15 @@ impl Sim {
     pub fn step(&mut self, w: &mut dyn VoxelWorld) -> Vec<SimEvent> {
         self.tick += 1;
         let mut events = Vec::new();
+        let tick = self.tick;
+        for e in self.entities.values_mut() {
+            if e.hidden_until.is_some_and(|u| tick >= u) {
+                e.hidden_until = None;
+            }
+            if !e.effects.is_empty() {
+                e.effects.retain(|m| m.until.is_none_or(|u| tick < u));
+            }
+        }
         let triggers: Vec<(EntityId, String, Aabb)> = self
             .entities
             .values()
@@ -591,7 +602,7 @@ impl Sim {
                 continue;
             };
             expire_motion(e, self.tick);
-            let own = e.moves.map(|m| m.apply(&self.params));
+            let own = own_params(e, &self.params);
             let params = own.as_ref().unwrap_or(&self.params);
             let c = controller::step(&mut bw, params, &c, &input);
             e.character = Some(c);
@@ -845,7 +856,7 @@ impl Sim {
         for id in ids {
             let e = self.entities.get_mut(&id).expect("listed");
             let c = e.character.expect("listed");
-            let body = e.moves.map_or_else(|| self.params.clone(), |m| m.apply(&self.params));
+            let body = own_params(e, &self.params).unwrap_or_else(|| self.params.clone());
             let mut input = Input::new(0, [0.0, 0.0], e.yaw, 0.0, false, false);
             let mut moving = !c.on_ground || c.vel != [0.0; 3] || (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS);
             let mut done = false;
@@ -909,7 +920,7 @@ impl Sim {
             if !moving {
                 continue;
             }
-            let own = e.moves.map(|m| m.apply(&self.params));
+            let own = own_params(e, &self.params);
             let c = controller::step(w, own.as_ref().unwrap_or(&self.params), &c, &input);
             e.character = Some(c);
             e.pos = c.pos;
@@ -927,10 +938,17 @@ impl Sim {
 
     /// How `id` moves: everyone's settings with its own changes.
     pub fn params_of(&self, id: EntityId) -> CharacterParams {
-        match self.entities.get(&id).and_then(|e| e.moves) {
-            Some(m) => m.apply(&self.params),
-            None => self.params.clone(),
-        }
+        self.entities
+            .get(&id)
+            .and_then(|e| own_params(e, &self.params))
+            .unwrap_or_else(|| self.params.clone())
+    }
+
+    /// The box a character's body fills now, width x height x width
+    /// metres (its own size when a script changed it).
+    pub fn body_size_of(&self, id: EntityId) -> [f64; 3] {
+        let p = self.params_of(id);
+        [p.half_width * 2.0, p.height, p.half_width * 2.0]
     }
 
     /// Throw a player or anything that could walk with a velocity, m/s: it
@@ -995,6 +1013,17 @@ fn spawn_facing(e: &Entity) -> f64 {
         Some(d) if d.x.hypot(d.z) > 1e-6 => d.z.atan2(d.x).to_degrees(),
         _ => e.yaw,
     }
+}
+
+/// How `e` moves when it differs from everyone (`base`): its own settings
+/// ([`Entity::moves`]) with its effects ([`Entity::effects`]) on top.
+pub fn own_params(e: &Entity, base: &CharacterParams) -> Option<CharacterParams> {
+    if e.moves.is_none() && e.effects.is_empty() {
+        return None;
+    }
+    let mut p = e.moves.map_or_else(|| base.clone(), |m| m.apply(base));
+    controller::MoveEffect::apply_all(&e.effects, &mut p);
+    Some(p)
 }
 
 /// Take away a game's steady motion once its time is up.

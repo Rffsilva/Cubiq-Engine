@@ -346,6 +346,30 @@ fn play_hud(ui: &egui::Ui, rect: egui::Rect, p: &super::play::PlayUi, player: Op
             Color32::from_rgb(255, 230, 120),
         );
     }
+    // Long jobs the game is doing (`game.busy`, `game.job`): a bar each,
+    // bottom centre, so the game does not look frozen.
+    for (i, b) in p.busy.iter().enumerate() {
+        let w = 260.0;
+        let at = rect.center_bottom() + egui::vec2(-w / 2.0, -90.0 - 34.0 * i as f32);
+        shadowed(at, egui::Align2::LEFT_BOTTOM, &b.describe(), 14.0, white);
+        let bar = egui::Rect::from_min_size(at + egui::vec2(0.0, 4.0), egui::vec2(w, 8.0));
+        painter.rect_filled(bar, 3.0, Color32::from_black_alpha(140));
+        let fill = match b.done {
+            Some(d) => d.clamp(0.0, 1.0),
+            // Not known: a block that runs along the bar.
+            None => -1.0,
+        };
+        if fill >= 0.0 {
+            let done = egui::Rect::from_min_size(bar.min, egui::vec2(w * fill, 8.0));
+            painter.rect_filled(done, 3.0, Color32::from_rgb(120, 200, 255));
+        } else {
+            let t = ui.input(|i| i.time) as f32;
+            let x = (t * 0.6).fract() * (w - 50.0);
+            let run = egui::Rect::from_min_size(bar.min + egui::vec2(x, 0.0), egui::vec2(50.0, 8.0));
+            painter.rect_filled(run, 3.0, Color32::from_rgb(120, 200, 255));
+            ui.ctx().request_repaint();
+        }
+    }
     let n = p.messages.len();
     // Above a bottom-left health bar of the game's screen.
     let messages_up = if own_screen { 10.0 + rect.height() * 0.1 } else { 10.0 };

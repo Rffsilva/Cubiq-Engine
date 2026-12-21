@@ -63,7 +63,32 @@ over between calls, so use a saved play test (`play_test_run`) or
 - Over the world: `game.label` (name tags), `game.float_text` (damage
   numbers; kit/health does them with the rules prop `damage_numbers`),
   `game.beam`, `game.ring`, `game.follow_effect` (effects that follow an
-  entity). Bots read them in `play_state` `marks` and `play_observe`.
+  entity). Bots read them in `play_state` `marks` and `play_observe`,
+  each with its colour in words and as #rrggbb.
+- `game.hide(id, seconds?)` / `game.show(id)` / `game.hidden(id)`: stop
+  drawing a character or thing for a while (invisibility, hiding
+  places). `play_state` marks it `hidden`; bots' pictures and
+  `play_observe` leave it out.
+- `game.movement_effect(id, name, {speed, jump, stun}, seconds?)`: slows,
+  stuns and hastes that add up (they multiply; the same name replaces),
+  unlike `game.set_movement`, whose settings replace each other.
+  `game.end_movement_effect(id, name?)` ends them. `play_state` entities
+  have `body` (height, width, scale, walk/run speed and jump now, the
+  effects) and `size` is the body as it is now, so a giant shows as one;
+  `play_observe` says `big: 5.4 m tall (x3 size)` and lists effects.
+- `game.biome(x, z)`: the biome's name at a place (layered and blocks
+  worlds); `ground_height` gives `biome` per point too.
+- `game.job(text, count, step, done?)` spreads a big job over ticks and
+  shows players a progress bar; `game.busy(text, done)` /
+  `game.not_busy(text?)` show one for work you spread yourself. Bots
+  see `busy` in `play_state` and `game busy:` in `play_observe`, so a
+  long job does not look like a frozen game.
+- Biomes: the climate map of `layered` and `blocks` worlds (`land`) has
+  `climate_spread` (0.5 to 4). Worlds made before it read 1, where biomes
+  near the map's corners (the example's desert and tundra) almost never
+  appear; the ready-made example now uses 2.5. `world_open` and
+  `world_create` add a `warning:` note naming biomes that are missing or
+  under 2% of the land.
 - `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
   each held item; slots show a cooldown sweep (`cooldown_until`,
   `cooldown_for`).
@@ -1092,7 +1117,9 @@ pins are the record of what changed and why.
 - `render_views`: four or eight views around a target in one contact
   sheet. The fastest way to check something from every side.
 - `render_map`: top-down map with a coordinate grid and scale bar, for
-  layouts, paths and spacing.
+  layouts, paths and spacing. Up to 2000 m across: big areas use a wider
+  lens so the camera stays within 1.5 km of the ground (higher, the
+  renderer had nothing loaded below it and the picture came back blank).
 - `pixel_pick`: what is at a pixel of a picture (pass the camera and size
   you rendered with). Turns "the gap on the left" into coordinates.
 - `image_compare`: difference between two saved pictures.
@@ -1308,7 +1335,8 @@ Games where players dig, build and shape the world need three things:
 4. **Stay inside the time.** A script step that takes over 50 ms is
    cut short with a warning and the game goes on; three in 10 seconds
    stop the script. In long loops, check `game.time_left()` and finish
-   next tick.
+   next tick, or hand the loop to `game.job(text, count, step, done)`,
+   which does that and shows players a progress bar.
 
 Test it the way a player would: `play_start`, make the changes with
 `play_step` (a bot digging with `action`, or pressing a key your script

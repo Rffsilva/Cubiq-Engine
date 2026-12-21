@@ -952,6 +952,24 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "set_time_of_day" => &[("hour", Num, false), ("day_minutes", Num, true), ("player", Ent, true)],
         "time_of_day" => &[("player", Ent, true)],
         "set_lighting" => &[("settings", Tab, true), ("player", Ent, true)],
+        "biome" => &[("x", Num, false), ("z", Num, false)],
+        "hide" => &[("id", Ent, false), ("seconds", Num, true)],
+        "show" | "hidden" => &[("id", Ent, false)],
+        "movement_effect" => &[
+            ("id", Ent, false),
+            ("name", Str, false),
+            ("settings", Tab, false),
+            ("seconds", Num, true),
+        ],
+        "end_movement_effect" => &[("id", Ent, false), ("name", Str, true)],
+        "busy" => &[("text", Str, false), ("done", Num, true)],
+        "not_busy" => &[("text", Str, true)],
+        "job" => &[
+            ("text", Str, false),
+            ("count", Num, false),
+            ("step", Fun, false),
+            ("done", Fun, true),
+        ],
         _ => return None,
     })
 }

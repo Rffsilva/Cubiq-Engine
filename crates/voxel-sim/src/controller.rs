@@ -307,6 +307,35 @@ impl Moves {
     }
 }
 
+/// A change to how one character moves that adds up with the others it
+/// has (a slow, a stun, a haste), unlike [`Moves`], whose settings replace
+/// each other. Factors multiply: two slows of 0.5 make 0.25.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MoveEffect {
+    /// Its name: adding one of the same name again replaces it (a slow
+    /// that is refreshed), other names add up.
+    pub name: String,
+    /// Times the walk, run and swim speeds.
+    pub speed: f64,
+    /// Times the jump height.
+    pub jump: f64,
+    /// Server tick it ends on; None: until a script ends it.
+    pub until: Option<u64>,
+}
+
+impl MoveEffect {
+    /// `p` with these effects, in order.
+    pub fn apply_all(effects: &[MoveEffect], p: &mut CharacterParams) {
+        for e in effects {
+            p.walk_speed *= e.speed;
+            p.run_speed *= e.speed;
+            p.swim_speed *= e.speed;
+            // Jump height goes with the square of the jump speed.
+            p.jump_speed *= e.jump.max(0.0).sqrt();
+        }
+    }
+}
+
 /// A character's movement state: all a client needs to predict from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CharacterState {

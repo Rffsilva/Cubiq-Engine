@@ -197,6 +197,10 @@ pub struct Me {
     /// A cutscene playing on its screen: controls do nothing until it ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watching: Option<String>,
+    /// How its body differs from the usual, when a script changed it:
+    /// `5.4 m tall (x3 size)`, `hidden`, `slow: speed x0.5, 2.0 s left`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<String>,
 }
 
 /// The first part of a path to a thing.
@@ -392,8 +396,40 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
 
 /// Entities a player would not see or care about: level markers and
 /// invisible script holders.
+/// How a character's body differs from everyone's usual one: its size,
+/// whether it is hidden, the movement effects on it. Empty when nothing
+/// does.
+pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<String> {
+    let mut out = Vec::new();
+    if e.character.is_some() {
+        let base = sim.params.height;
+        let h = sim.params_of(e.id).height;
+        let scale = e.scale.unwrap_or(1.0);
+        if (h - base).abs() > base * 0.1 || (scale - 1.0).abs() > 0.05 {
+            let word = if h > base * 1.5 {
+                "big: "
+            } else if h < base * 0.67 {
+                "small: "
+            } else {
+                ""
+            };
+            let mut t = format!("{word}{} m tall", r1(h));
+            if (scale - 1.0).abs() > 0.05 {
+                t.push_str(&format!(" (x{} size)", r2(scale)));
+            }
+            out.push(t);
+        }
+        out.extend(e.effects.iter().map(|m| super::describe_effect(m, sim.tick)));
+    }
+    if e.hidden() {
+        out.push("hidden from players".into());
+    }
+    out
+}
+
 pub(super) fn hidden(e: &voxel_sim::Entity) -> bool {
-    matches!(e.kind.as_str(), "spawn" | "rules")
+    e.hidden()
+        || matches!(e.kind.as_str(), "spawn" | "rules")
         || (e.model.is_none() && e.size.is_none() && e.rig.is_none() && e.character.is_none() && e.kind != "debris")
         || e.props.get("hidden").and_then(|v| v.as_bool()) == Some(true)
 }
@@ -772,6 +808,7 @@ impl PlaySession {
             if e.kind == "platform" {
                 notes.push("platform: stand on it to ride".into());
             }
+            notes.extend(body_notes(&self.core.sim, &e));
             if let Some(a) = &e.anim {
                 notes.push(format!("playing {}", a.clip));
             }
@@ -873,7 +910,9 @@ impl PlaySession {
         if old.is_none() {
             changes.push("first look: everything below is new".into());
         }
-        let screen = screen_lines(&st);
+        let mut screen = screen_lines(&st);
+        // Long jobs the game is doing: it is working, not frozen.
+        screen.extend(self.core.busy.list.iter().map(|b| format!("game busy: {}", b.describe())));
         if let Some(m) = &old {
             for (k, n) in &st.items {
                 let before = m.items.get(k).copied().unwrap_or(0);
@@ -1080,6 +1119,13 @@ impl PlaySession {
                 standing_on: if st.on_ground { self.standing_on(feet) } else { None },
                 inside,
                 watching: st.watching.as_ref().map(|w| w.name.clone()),
+                body: self
+                    .core
+                    .sim
+                    .entities
+                    .get(&EntityId(me_id))
+                    .map(|e| body_notes(&self.core.sim, e))
+                    .unwrap_or_default(),
             },
             screen: screen.clone(),
             dialogue: st.dialogue.clone(),
@@ -1363,6 +1409,9 @@ impl Observation {
         }
         if !m.inside.is_empty() {
             let _ = write!(me, "; inside zone {}", m.inside.join(", "));
+        }
+        if !m.body.is_empty() {
+            let _ = write!(me, "; {}", m.body.join("; "));
         }
         let _ = writeln!(s, "{me}");
         if let Some(w) = &m.watching {

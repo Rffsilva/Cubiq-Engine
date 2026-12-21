@@ -73,12 +73,14 @@ impl Session {
                 let local = rig.pose_at(clip, t);
                 for (i, position, rotation) in rig.place(&local, f.pos, f.yaw) {
                     if let Some((key, m, vs)) = model(&rig.parts[i].model) {
+                        // A bigger or smaller figure grows from its feet,
+                        // as the game window draws it.
                         out.push(SceneObject {
                             key,
                             model: m,
-                            position,
+                            position: f.pos + (position - f.pos) * f.scale,
                             rotation,
-                            voxel_size: vs,
+                            voxel_size: vs * f.scale,
                         });
                     }
                 }

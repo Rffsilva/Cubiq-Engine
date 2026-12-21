@@ -69,6 +69,10 @@ pub trait ChunkSource: Send + Sync {
     fn spawn_point(&self) -> DVec3;
     /// Approximate ground height at (x, z) in metres (camera placement).
     fn ground_height(&self, x: f64, z: f64) -> f64;
+    /// Name of the biome at (x, z), for generators that have biomes.
+    fn biome(&self, _x: f64, _z: f64) -> Option<String> {
+        None
+    }
     /// Radius around the spawn that scripted camera paths should stay
     /// within (finite scenes); None = unbounded.
     fn play_radius(&self) -> Option<f64> {
@@ -106,6 +110,10 @@ pub trait Field: Send + Sync {
     /// Approximate ground height at (x, z), metres.
     fn ground_height(&self, _x: f64, _z: f64) -> f64 {
         self.spawn_point().y - 1.8
+    }
+    /// See [`ChunkSource::biome`].
+    fn biome(&self, _x: f64, _z: f64) -> Option<String> {
+        None
     }
     /// See [`ChunkSource::play_radius`].
     fn play_radius(&self) -> Option<f64> {
@@ -349,6 +357,10 @@ where
         self.field.ground_height(x, z)
     }
 
+    fn biome(&self, x: f64, z: f64) -> Option<String> {
+        self.field.biome(x, z)
+    }
+
     fn play_radius(&self) -> Option<f64> {
         self.field.play_radius()
     }
@@ -399,6 +411,23 @@ pub enum Generator {
 }
 
 impl Generator {
+    /// For generators with biomes: how far out it looked (metres from
+    /// the centre: six biome regions, 2 to 20 km) and the share of the
+    /// land each biome covers there, in the order of the spec, with its
+    /// name. None for generators without biomes.
+    pub fn biome_coverage(&self, seed: u32) -> Option<(f32, Vec<(String, f32)>)> {
+        let mut spec = match self {
+            Generator::Layered(s) => (**s).clone(),
+            Generator::Blocks(b) => b.land.clone(),
+            _ => return None,
+        };
+        spec.scatter.clear();
+        let radius = (6.0 * spec.biome_size_m).clamp(2000.0, 20000.0);
+        let names: Vec<String> = spec.biomes.iter().map(|b| b.name.clone()).collect();
+        let share = layered::Layered::new(spec, seed).biome_coverage(radius);
+        Some((radius, names.into_iter().zip(share).collect()))
+    }
+
     pub fn source(&self, seed: u32, edits: Arc<EditList>) -> Arc<dyn ChunkSource> {
         use terrain::{Terrain, TerrainStyle};
         match self {

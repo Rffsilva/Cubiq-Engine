@@ -288,9 +288,13 @@ fn same_results_templates() {
 #[test]
 fn same_results_other_generators() {
     // (Updated when JSON maps started keeping their order, a feature the
-    // Anthropic SDK turns on: journal text changed, terrain did not.)
+    // Anthropic SDK turns on: journal text changed, terrain did not.
+    // Updated again when the ready-made layered example got
+    // climate_spread 2.5 so it makes its desert and tundra; worlds saved
+    // without the setting stay as they were, see voxel-gen's golden
+    // chunk hashes.)
     for (generator, params, want) in [
-        ("layered", Value::Null, "b674119f58955a8a"),
+        ("layered", Value::Null, "59beac82c5b69c1c"),
         ("flat", json!({"height": 2}), "4d25698b14469d38"),
         ("forest", Value::Null, "17dabba0e2e463c6"),
     ] {

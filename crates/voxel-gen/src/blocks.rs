@@ -707,6 +707,11 @@ impl Field for Blocks {
     fn ground_height(&self, x: f64, z: f64) -> f64 {
         self.column(x.floor() as i32, z.floor() as i32).top as f64 + 1.0
     }
+
+    fn biome(&self, x: f64, z: f64) -> Option<String> {
+        let c = self.column(x.floor() as i32, z.floor() as i32);
+        Some(self.spec.land.biomes[c.biome as usize].name.clone())
+    }
 }
 
 #[cfg(test)]

@@ -96,6 +96,8 @@ pub struct ClientSlot {
     own_light_seen: u64,
     /// The marks change (see [`ServerCore::marks`]) this client has.
     marks_seen: u64,
+    /// The busy-list change (see [`ServerCore::busy`]) this client has.
+    busy_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
     /// The arm, held thing and block outline of this player.
@@ -337,8 +339,50 @@ pub struct CoreAccess<'a> {
     pub fall_limit: &'a mut usize,
     /// Labels, rising text, beams and rings (see [`ServerCore::marks`]).
     pub marks: &'a mut crate::marks::Marks,
+    /// Long jobs shown to players (see [`ServerCore::busy`]).
+    pub busy: &'a mut Busy,
     /// How much each player may hold (see [`ServerCore::limits`]).
     pub limits: &'a mut Limits,
+}
+
+/// Long jobs scripts are doing (`game.busy`): what each is and how far.
+#[derive(Clone, Debug, Default)]
+pub struct Busy {
+    pub list: Vec<crate::proto::BusyLine>,
+    /// Counts changes, so clients are sent the list only when it changed.
+    pub changes: u64,
+}
+
+impl Busy {
+    /// Most jobs shown at once.
+    pub const MAX: usize = 8;
+
+    /// Say how far the job `text` is (None: not known); a new one is
+    /// added at the end. False when 8 are already shown.
+    pub fn set(&mut self, text: &str, done: Option<f32>) -> bool {
+        let done = done.map(|d| d.clamp(0.0, 1.0));
+        let full = self.list.len() >= Self::MAX;
+        match self.list.iter_mut().find(|l| l.text == text) {
+            Some(l) if l.done == done => return true,
+            Some(l) => l.done = done,
+            None if full => return false,
+            None => self.list.push(crate::proto::BusyLine { text: text.into(), done }),
+        }
+        self.changes += 1;
+        true
+    }
+
+    /// The job `text` is over (None: all of them).
+    pub fn end(&mut self, text: Option<&str>) {
+        let before = self.list.len();
+        match text {
+            Some(t) => self.list.retain(|l| l.text != t),
+            None => self.list.clear(),
+        }
+        if self.list.len() != before {
+            self.changes += 1;
+        }
+    }
 }
 
 /// How much a game lets each player hold (`game.set_limits`).
@@ -610,6 +654,9 @@ pub struct ServerCore {
     /// What scripts mark over the world (`game.label`, `game.float_text`,
     /// `game.beam`, `game.ring`, effects that follow an entity).
     pub marks: crate::marks::Marks,
+    /// Long jobs the scripts say they are doing (`game.busy`), shown to
+    /// every player.
+    pub busy: Busy,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -697,6 +744,7 @@ impl ServerCore {
             digging: true,
             light: Light::default(),
             marks: Default::default(),
+            busy: Busy::default(),
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
             world_save,
@@ -818,6 +866,7 @@ impl ServerCore {
                 own_light_changes: 0,
                 own_light_seen: 0,
                 marks_seen: 0,
+                busy_seen: 0,
                 digging_sent: None,
                 first_person: Default::default(),
                 first_person_dirty: false,
@@ -1299,6 +1348,7 @@ impl ServerCore {
             light: &mut self.light,
             fall_limit: &mut self.fall_limit,
             marks: &mut self.marks,
+            busy: &mut self.busy,
             limits: &mut self.limits,
         };
         f(&mut acc)
@@ -1634,6 +1684,7 @@ impl ServerCore {
             first_person: slot.first_person_dirty.then(|| slot.first_person.clone()),
             params: (slot.params_sent.as_ref() != Some(&params)).then(|| params.clone()),
             marks: (slot.marks_seen != self.marks.changes).then(|| self.marks.for_player(slot.entity)),
+            busy: (slot.busy_seen != self.busy.changes).then(|| self.busy.list.clone()),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
@@ -1642,6 +1693,7 @@ impl ServerCore {
             s.light_seen = self.light.changes;
             s.own_light_seen = s.own_light_changes;
             s.marks_seen = self.marks.changes;
+            s.busy_seen = self.busy.changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;
             s.params_sent = Some(params);

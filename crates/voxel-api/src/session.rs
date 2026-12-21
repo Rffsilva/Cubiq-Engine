@@ -167,7 +167,6 @@ pub struct SessionConfig {
 struct OpenWorld {
     name: String,
     config: WorldConfig,
-    #[allow(dead_code)]
     generator: Generator,
     edits: Arc<EditList>,
     source: Arc<dyn ChunkSource>,
@@ -368,6 +367,9 @@ pub struct GroundSample {
     /// ground here is under a tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canopy: Option<f64>,
+    /// The biome here, for worlds that have them (layered, blocks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub biome: Option<String>,
 }
 
 /// Leaves: a probe for the ground that meets them first goes on down
@@ -767,6 +769,7 @@ impl Session {
         });
         self.emit(Event::WorldOpened { world: name.to_string() });
         let mut info = self.world_info("")?;
+        info.notes.extend(self.biome_notes());
         if report.truncated_bytes > 0 {
             info.notes.push(format!(
                 "the last journal entry was incomplete (the program stopped while writing it) and was dropped: {} bytes",
@@ -774,6 +777,49 @@ impl Session {
             ));
         }
         Ok(info)
+    }
+
+    /// The biome at (x, z) of the open world; None when its generator
+    /// has no biomes.
+    pub fn biome_at(&self, x: f64, z: f64) -> ApiResult<Option<String>> {
+        let w = self.world()?;
+        if !(x.is_finite() && z.is_finite()) {
+            return Err(ApiError::invalid("x", "x and z must be finite numbers"));
+        }
+        Ok(w.source.biome(x, z))
+    }
+
+    /// Warnings about the open world's biomes: ones that never or rarely
+    /// appear near the middle of the world.
+    pub fn biome_notes(&self) -> Vec<String> {
+        let Ok(w) = self.world() else {
+            return Vec::new();
+        };
+        let Some((radius, cover)) = w.generator.biome_coverage(w.config.seed) else {
+            return Vec::new();
+        };
+        let missing: Vec<&str> = cover.iter().filter(|(_, c)| *c == 0.0).map(|(n, _)| n.as_str()).collect();
+        let rare: Vec<String> = cover
+            .iter()
+            .filter(|(_, c)| *c > 0.0 && *c < 0.02)
+            .map(|(n, c)| format!("{n} ({:.1}%)", c * 100.0))
+            .collect();
+        let mut notes = Vec::new();
+        let km = radius / 1000.0;
+        let fix = "set params.climate_spread (or land.climate_spread) to about 2.5 so the climate reaches every biome, or move the biome's climate towards [0, 0]";
+        if !missing.is_empty() {
+            notes.push(format!(
+                "warning: biomes {} never appear within {km:.0} km of the centre; {fix}",
+                missing.join(", ")
+            ));
+        }
+        if !rare.is_empty() {
+            notes.push(format!(
+                "warning: biomes {} cover under 2% of the land within {km:.0} km of the centre; {fix}",
+                rare.join(", ")
+            ));
+        }
+        notes
     }
 
     /// `author` decides `can_undo` and `can_redo`; empty means "anyone".
@@ -1417,6 +1463,7 @@ impl Session {
                 material_name: ground.map(|g| self.materials.label(g.1)),
                 water,
                 canopy,
+                biome: w.source.biome(x, z),
             });
         }
         Ok(out)
