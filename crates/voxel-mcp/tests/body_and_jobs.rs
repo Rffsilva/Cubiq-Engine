@@ -25,9 +25,11 @@ game.on("chat", function(p, text)
         game.ring(e.pos, 3, {color = "#ff2020", seconds = 5})
     end
     if text == "build" then
-        game.job("Building the town", 400, function(i)
-            local x = 0
-            for k = 1, 40000 do x += k end
+        -- Each step takes 1 ms of real time, so the job needs dozens of
+        -- ticks on any machine.
+        game.job("Building the town", 2000, function(i)
+            local t = game.clock()
+            while game.clock() - t < 1 do end
         end, function() game.broadcast("built") end)
     end
     if text == "biome" then game.log("biome", tostring(game.biome(0, 0))) end
