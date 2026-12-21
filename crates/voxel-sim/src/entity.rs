@@ -150,10 +150,60 @@ pub struct Entity {
     /// (`game.hide`); `u64::MAX`: until a script shows it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_until: Option<u64>,
+    /// While hidden, attacks pass through it too (`game.hide` with
+    /// `{untouchable = true}`): a boss under the ground.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untouchable: bool,
+    /// Models carried on its rig's parts (a sword in the hand, a helmet),
+    /// seen by everyone (`game.attach`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<Attachment>,
     /// How it flies, for projectiles (server only; clients get the launch).
     #[serde(skip)]
     #[schemars(skip)]
     pub projectile: Option<Box<crate::projectile::Projectile>>,
+}
+
+/// A model carried on one part of an entity's rig (`game.attach`): a
+/// weapon in the hand, a helmet on the head, armour on the chest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Attachment {
+    /// The rig part it hangs from ("arm_r", "head"); "body" on an entity
+    /// without a rig (its feet, facing its way).
+    pub part: String,
+    /// Prefab (or `#<hash>` model) drawn there.
+    pub model: String,
+    /// Metres from the part's centre, in the part's own turn: x forward,
+    /// y up, z to the side. Grows with the figure's scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 3]>,
+    /// Turn on top of the part's: yaw, pitch, roll in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<[f64; 3]>,
+    /// Size on top of the figure's (1: the model's own size).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+}
+
+/// The name an entity without a rig attaches to.
+pub const BODY_PART: &str = "body";
+
+impl Attachment {
+    /// Where to draw it: the centre of its model and its turn, and how many
+    /// times its model's voxel size, for a part placed at `centre` turned
+    /// `rot` on a figure whose feet are at `feet`, drawn `figure_scale`
+    /// times its size (growing from its feet).
+    pub fn place(&self, centre: DVec3, rot: glam::DQuat, feet: DVec3, figure_scale: f64) -> (DVec3, glam::DQuat, f64) {
+        let offset = DVec3::from_array(self.offset.unwrap_or([0.0; 3]));
+        let at = centre + rot * offset;
+        let [yaw, pitch, roll] = self.turn.unwrap_or([0.0; 3]);
+        let turn = glam::DQuat::from_euler(glam::EulerRot::YZX, -yaw.to_radians(), pitch.to_radians(), roll.to_radians());
+        (
+            feet + (at - feet) * figure_scale,
+            rot * turn,
+            figure_scale * self.scale.unwrap_or(1.0),
+        )
+    }
 }
 
 impl Entity {
@@ -183,6 +233,8 @@ impl Entity {
             moves: None,
             effects: Vec::new(),
             hidden_until: None,
+            untouchable: false,
+            attached: Vec::new(),
         }
     }
 
@@ -211,6 +263,8 @@ impl Entity {
             moves: None,
             effects: Vec::new(),
             hidden_until: None,
+            untouchable: false,
+            attached: Vec::new(),
         }
     }
 

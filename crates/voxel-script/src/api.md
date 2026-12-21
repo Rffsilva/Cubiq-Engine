@@ -568,6 +568,27 @@ player's first active quest and its step) for a line on the HUD.
   leave it out, bots' `play_observe` does not list it and `play_state`
   marks it `hidden`. `game.hidden(id)`: false, true (until shown) or the
   seconds left (so enemy scripts can ignore hidden players).
+  `game.hide(id, seconds, {untouchable = true})` also lets attacks pass
+  through it while hidden (`game.hit_scan`, `game.hit_sphere`,
+  projectiles): a boss that burrows keeps its id, props and health.
+- `game.attach(id, part, model, how?)`: carry a prefab on one part of the
+  entity's rig, seen by every player and in bots' pictures: a weapon in
+  the hand, a helmet on the head, armour on the chest. `part` is a part
+  of its rig (the built-in `player` rig has `torso`, `head`, `arm_l`,
+  `arm_r`, `leg_l`, `leg_r`); an entity without a rig has one part,
+  `"body"` (its feet, facing its way). `how` is `{scale, offset, turn}`:
+  `scale` times the model's size (0.05 to 10, on top of the entity's
+  own), `offset` metres from the part's centre in the part's own turn
+  (x forward, y up, z to the side; at most 2), `turn` degrees `{yaw,
+  pitch, roll}` on top of the part's. One model per part: attaching
+  again replaces it. It moves with the part's animation and grows with
+  the entity's scale. For the player rig's right hand:
+  `game.attach(p, "arm_r", "sword", {offset = {0, -0.3, 0}, turn = {0, -90, 0}})`.
+  `game.hold` is only what the player sees in their own first-person
+  hand, so call both to arm a player.
+- `game.detach(id, part?)`: take off what one part carries (all parts
+  when `part` is left out); true if something was taken off.
+- `game.attached(id)`: `{part = model, ...}`.
 - `game.move(id, pos, yaw)`: move or teleport an entity (players too;
   `yaw` optional, degrees).
 - `game.impulse(id, push)`: shove a physics body (debris): `push` is a

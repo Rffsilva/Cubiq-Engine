@@ -14,7 +14,7 @@ use voxel_net::proto::Action;
 use voxel_net::server::{GameServer, ServerConfig};
 use voxel_render::ObjectInstance;
 
-use super::figures::{Animators, ModelRef, RigCache, figure};
+use super::figures::{Animators, ModelRef, RigCache, carried, figure_carrying};
 
 /// Object model id of the built-in player figure.
 pub const PLAYER_MODEL: u64 = 0xF1A7_0000_0000_0001;
@@ -309,6 +309,7 @@ impl Play {
         let now = self.now();
         let mut out = Vec::new();
         for e in self.client.core.view(now) {
+            out.extend(e.attached.iter().map(|a| a.model.clone()));
             match e.rig.as_deref().and_then(|r| self.rig(r)) {
                 Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
                 None => out.extend(e.model),
@@ -348,9 +349,31 @@ impl Play {
                 for ev in events {
                     self.clip_events.push((feet, ev));
                 }
-                out.extend(figure(&rig, &local, feet, e.yaw, e.scale.unwrap_or(1.0), &mut model));
-            } else if e.player.is_some() {
-                let scale = e.scale.unwrap_or(1.0);
+                out.extend(figure_carrying(
+                    &rig,
+                    &local,
+                    feet,
+                    e.yaw,
+                    e.scale.unwrap_or(1.0),
+                    &e.attached,
+                    &mut model,
+                ));
+                continue;
+            }
+            // Without a rig, carried models hang from the feet ("body").
+            let scale = e.scale.unwrap_or(1.0);
+            let body = e.rot.map_or(rot, |q| glam::DQuat::from_array(q).normalize());
+            carried(
+                &mut out,
+                &e.attached,
+                voxel_sim::entity::BODY_PART,
+                feet,
+                body,
+                feet,
+                scale,
+                &mut model,
+            );
+            if e.player.is_some() {
                 out.push(ObjectInstance {
                     model: PLAYER_MODEL,
                     position: feet + DVec3::Y * (PLAYER_SIZE.y as f64 * PLAYER_VOXEL * 0.5 * scale),

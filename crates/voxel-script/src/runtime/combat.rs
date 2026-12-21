@@ -11,8 +11,9 @@ use glam::DVec3;
 use mlua::{Function, Lua, Table, Value};
 use voxel_net::core::CoreAccess;
 use voxel_net::proto::{BlockCursor, Hand};
+use voxel_sim::entity::BODY_PART;
 use voxel_sim::projectile::{MAX_EXPLODE, MAX_LIFE, MAX_PROJECTILES, MAX_SPEED, Shot};
-use voxel_sim::{ActionKind, EntityId, VoxelWorld};
+use voxel_sim::{ActionKind, Attachment, EntityId, VoxelWorld};
 
 use super::{ScriptRules, pos_table, rt_err, vec3};
 
@@ -672,36 +673,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 }
                 // How it is held: {scale = 1.5, offset = {x, y, z} (right, up,
                 // forward, metres), turn = {yaw, pitch, roll} (degrees)}.
-                let (mut scale, mut offset, mut turn) = (None, None, None);
-                if let Some(t) = how {
-                    for pair in t.pairs::<String, Value>() {
-                        let (k, v) = pair?;
-                        match k.as_str() {
-                            "scale" => {
-                                let s: f64 = match v {
-                                    Value::Integer(n) => n as f64,
-                                    Value::Number(n) => n,
-                                    _ => f64::NAN,
-                                };
-                                if !(0.05..=10.0).contains(&s) {
-                                    return Err(rt_err("game.hold: scale must be a number from 0.05 to 10"));
-                                }
-                                scale = Some(s);
-                            }
-                            "offset" => {
-                                let o = vec3(&v, "game.hold: offset")?;
-                                if o.abs().max_element() > 2.0 {
-                                    return Err(rt_err("game.hold: offset is at most 2 metres each way"));
-                                }
-                                offset = Some(o.to_array());
-                            }
-                            "turn" => turn = Some(vec3(&v, "game.hold: turn")?.to_array()),
-                            _ => {
-                                return Err(rt_err(format!("game.hold: unknown option '{k}' (options: scale, offset, turn)")));
-                            }
-                        }
-                    }
-                }
+                let (scale, offset, turn) = how_held("game.hold", how)?;
                 let hand = model.map(|m| Hand {
                     model: (!m.is_empty()).then_some(m),
                     arm: arm.filter(|a| !a.is_empty()),
@@ -713,6 +685,101 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 Ok(())
             },
         )?,
+    )?;
+    set(
+        "attach",
+        scope.create_function(move |_, (id, part, model, how): (u32, String, Option<String>, Option<Table>)| {
+            let mut a = ac.borrow_mut();
+            let rig = a
+                .sim
+                .entities
+                .get(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.attach: there is no entity {id}")))?
+                .rig
+                .clone();
+            // The part must be one the figure is drawn with.
+            match &rig {
+                Some(r) => {
+                    let rig = a
+                        .session
+                        .rig_get(r)
+                        .map_err(|e| rt_err(format!("game.attach: rig '{r}': {}", e.message)))?;
+                    if !rig.parts.iter().any(|p| p.name == part) {
+                        let names: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();
+                        return Err(rt_err(format!(
+                            "game.attach: rig '{r}' has no part '{part}' (parts: {})",
+                            names.join(", ")
+                        )));
+                    }
+                }
+                None if part != BODY_PART => {
+                    return Err(rt_err(format!(
+                        "game.attach: entity {id} has no rig, so its only part is \"{BODY_PART}\" (not '{part}')"
+                    )));
+                }
+                None => {}
+            }
+            let Some(model) = model.filter(|m| !m.is_empty()) else {
+                // No model: take off what that part carries.
+                if let Some(e) = a.sim.entities.get_mut(&EntityId(id)) {
+                    e.attached.retain(|t| t.part != part);
+                }
+                return Ok(());
+            };
+            a.session
+                .prefab_object(&model)
+                .map_err(|e| rt_err(format!("game.attach: {}", e.message)))?;
+            let (scale, offset, turn) = how_held("game.attach", how)?;
+            let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
+            let att = Attachment {
+                part,
+                model,
+                offset,
+                turn,
+                scale,
+            };
+            // One model per part: a new one replaces the old.
+            match e.attached.iter_mut().find(|t| t.part == att.part) {
+                Some(t) => *t = att,
+                None => {
+                    if e.attached.len() >= MAX_ATTACHED {
+                        return Err(rt_err(format!(
+                            "game.attach: entity {id} already carries {MAX_ATTACHED} models (game.detach one first)"
+                        )));
+                    }
+                    e.attached.push(att);
+                }
+            }
+            Ok(())
+        })?,
+    )?;
+    set(
+        "detach",
+        scope.create_function(move |_, (id, part): (u32, Option<String>)| {
+            let mut a = ac.borrow_mut();
+            let Some(e) = a.sim.entities.get_mut(&EntityId(id)) else {
+                return Ok(false);
+            };
+            let before = e.attached.len();
+            match part {
+                Some(p) => e.attached.retain(|t| t.part != p),
+                None => e.attached.clear(),
+            }
+            Ok(e.attached.len() != before)
+        })?,
+    )?;
+    set(
+        "attached",
+        scope.create_function(move |lua, id: u32| {
+            let a = ac.borrow();
+            let out = lua.create_table()?;
+            if let Some(e) = a.sim.entities.get(&EntityId(id)) {
+                for t in &e.attached {
+                    out.set(t.part.as_str(), t.model.as_str())?;
+                }
+            }
+            Ok(out)
+        })?,
     )?;
     set(
         "swing",
@@ -749,4 +816,43 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     Ok(())
+}
+
+/// Models one entity may carry at once (`game.attach`).
+const MAX_ATTACHED: usize = 16;
+
+/// Reads how a model is held or attached: `{scale, offset, turn}`.
+#[allow(clippy::type_complexity)]
+fn how_held(call: &str, how: Option<Table>) -> mlua::Result<(Option<f64>, Option<[f64; 3]>, Option<[f64; 3]>)> {
+    let (mut scale, mut offset, mut turn) = (None, None, None);
+    if let Some(t) = how {
+        for pair in t.pairs::<String, Value>() {
+            let (k, v) = pair?;
+            match k.as_str() {
+                "scale" => {
+                    let s: f64 = match v {
+                        Value::Integer(n) => n as f64,
+                        Value::Number(n) => n,
+                        _ => f64::NAN,
+                    };
+                    if !(0.05..=10.0).contains(&s) {
+                        return Err(rt_err(format!("{call}: scale must be a number from 0.05 to 10")));
+                    }
+                    scale = Some(s);
+                }
+                "offset" => {
+                    let o = vec3(&v, &format!("{call}: offset"))?;
+                    if o.abs().max_element() > 2.0 {
+                        return Err(rt_err(format!("{call}: offset is at most 2 metres each way")));
+                    }
+                    offset = Some(o.to_array());
+                }
+                "turn" => turn = Some(vec3(&v, &format!("{call}: turn"))?.to_array()),
+                _ => {
+                    return Err(rt_err(format!("{call}: unknown option '{k}' (options: scale, offset, turn)")));
+                }
+            }
+        }
+    }
+    Ok((scale, offset, turn))
 }

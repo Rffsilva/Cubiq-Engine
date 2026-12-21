@@ -20,10 +20,24 @@ pub fn figure(
     feet: DVec3,
     yaw_deg: f64,
     scale: f64,
+    model: impl FnMut(&str) -> Option<ModelRef>,
+) -> Vec<ObjectInstance> {
+    figure_carrying(rig, local, feet, yaw_deg, scale, &[], model)
+}
+
+/// [`figure`] with the models it carries on its parts (`game.attach`).
+pub fn figure_carrying(
+    rig: &Rig,
+    local: &LocalPose,
+    feet: DVec3,
+    yaw_deg: f64,
+    scale: f64,
+    attached: &[voxel_sim::Attachment],
     mut model: impl FnMut(&str) -> Option<ModelRef>,
 ) -> Vec<ObjectInstance> {
     let mut out = Vec::with_capacity(rig.parts.len());
     for (i, position, rotation) in rig.place(local, feet, yaw_deg) {
+        carried(&mut out, attached, &rig.parts[i].name, position, rotation, feet, scale, &mut model);
         let Some((id, vs, _)) = model(&rig.parts[i].model) else {
             continue;
         };
@@ -36,6 +50,32 @@ pub fn figure(
         });
     }
     out
+}
+
+/// The models carried on `part` (placed at `centre`, turned `rot`) of a
+/// figure standing at `feet`, drawn `scale` times its size.
+#[allow(clippy::too_many_arguments)]
+pub fn carried(
+    out: &mut Vec<ObjectInstance>,
+    attached: &[voxel_sim::Attachment],
+    part: &str,
+    centre: DVec3,
+    rot: glam::DQuat,
+    feet: DVec3,
+    scale: f64,
+    model: &mut impl FnMut(&str) -> Option<ModelRef>,
+) {
+    for a in attached.iter().filter(|a| a.part == part) {
+        if let Some((id, vs, _)) = model(&a.model) {
+            let (position, rotation, s) = a.place(centre, rot, feet, scale);
+            out.push(ObjectInstance {
+                model: id,
+                position,
+                rotation,
+                voxel_size: vs * s,
+            });
+        }
+    }
 }
 
 /// Rigs by name, loaded once (None: no such rig, or it is broken).

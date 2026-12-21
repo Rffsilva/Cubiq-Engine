@@ -457,6 +457,8 @@ impl Sim {
             moves: None,
             effects: Vec::new(),
             hidden_until: None,
+            untouchable: false,
+            attached: Vec::new(),
         });
         self.players.insert(
             pid,
@@ -573,6 +575,7 @@ impl Sim {
         for e in self.entities.values_mut() {
             if e.hidden_until.is_some_and(|u| tick >= u) {
                 e.hidden_until = None;
+                e.untouchable = false;
             }
             if !e.effects.is_empty() {
                 e.effects.retain(|m| m.until.is_none_or(|u| tick < u));

@@ -335,8 +335,12 @@ pub fn ray_box(from: DVec3, dir: DVec3, range: f64, b: &Aabb) -> Option<(f64, DV
 }
 
 /// The box attacks hit an entity in. None: it cannot be hit (spawn
-/// points, triggers, projectiles, things with neither a body nor a shape).
+/// points, triggers, projectiles, things with neither a body nor a shape,
+/// things hidden as untouchable).
 pub fn hit_box(e: &Entity, params: &CharacterParams) -> Option<Aabb> {
+    if e.untouchable && e.hidden() {
+        return None;
+    }
     if e.projectile.is_some() || matches!(e.kind.as_str(), kinds::SPAWN | kinds::TRIGGER | kinds::PROJECTILE) {
         return None;
     }

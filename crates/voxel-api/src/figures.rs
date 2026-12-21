@@ -14,6 +14,8 @@ use std::sync::Arc;
 use glam::{DQuat, DVec3};
 use voxel_anim::{Motion, Rig, pick_clip};
 use voxel_gen::VoxelModel;
+use voxel_sim::Attachment;
+use voxel_sim::entity::BODY_PART;
 
 use crate::render::SceneObject;
 use crate::session::Session;
@@ -39,6 +41,8 @@ pub struct Figure<'a> {
     /// How it moves, to pick idle, walk, run, jump or fall when no script
     /// chose a clip.
     pub motion: Motion,
+    /// Models carried on its parts (`game.attach`).
+    pub attached: &'a [Attachment],
 }
 
 /// Standing still on the ground.
@@ -49,6 +53,22 @@ pub const STILL: Motion = Motion {
 };
 
 type Loaded = Option<(String, Arc<VoxelModel>, f64)>;
+
+/// The models `f` carries on `part`, placed at `centre` turned `rot`.
+fn carry(out: &mut Vec<SceneObject>, f: &Figure<'_>, part: &str, centre: DVec3, rot: DQuat, model: &mut impl FnMut(&str) -> Loaded) {
+    for a in f.attached.iter().filter(|a| a.part == part) {
+        if let Some((key, m, vs)) = model(&a.model) {
+            let (position, rotation, scale) = a.place(centre, rot, f.pos, f.scale);
+            out.push(SceneObject {
+                key,
+                model: m,
+                position,
+                rotation,
+                voxel_size: vs * scale,
+            });
+        }
+    }
+}
 
 impl Session {
     /// The objects that draw `figures` at game time `t` (seconds). Things
@@ -72,6 +92,7 @@ impl Session {
                 let clip = f.clip.or_else(|| pick_clip(rig, f.motion).map(|c| (c, 0.0)));
                 let local = rig.pose_at(clip, t);
                 for (i, position, rotation) in rig.place(&local, f.pos, f.yaw) {
+                    carry(&mut out, f, &rig.parts[i].name, position, rotation, &mut model);
                     if let Some((key, m, vs)) = model(&rig.parts[i].model) {
                         // A bigger or smaller figure grows from its feet,
                         // as the game window draws it.
@@ -102,6 +123,15 @@ impl Session {
                     rotation,
                     voxel_size: vs * f.scale,
                 });
+                let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
+                carry(
+                    &mut out,
+                    f,
+                    BODY_PART,
+                    f.pos,
+                    f.rot.map_or(turn, |q| DQuat::from_array(q).normalize()),
+                    &mut model,
+                );
             }
         }
         out
@@ -125,6 +155,7 @@ impl Session {
                 rig: e.rig.as_deref(),
                 clip: None,
                 motion: STILL,
+                attached: &[],
             })
             .collect();
         self.scene_objects(&figs, 0.0)
