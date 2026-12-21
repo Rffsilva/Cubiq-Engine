@@ -670,6 +670,29 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
                 }
             }
         }
+        // Vary the rhythm inside each four-bar phrase, so the melody does
+        // not stop and start the same way in every bar: the second bar
+        // repeats its first held note as two eighths, the fourth holds
+        // its last note to the bar line (a cadence).
+        let is_note = |x: &str| x != "." && x != "-";
+        for (i, bar) in bars.iter_mut().enumerate() {
+            match i % 4 {
+                1 => {
+                    if let Some(k) = (0..7).find(|k| is_note(&bar[*k]) && bar[k + 1] == "-") {
+                        let note: String = bar[k].trim_end_matches(['!', '?']).to_string();
+                        bar[k + 1] = format!("{note}?");
+                    }
+                }
+                3 => {
+                    if let Some(k) = (0..8).rev().find(|k| is_note(&bar[*k])) {
+                        for slot in bar.iter_mut().skip(k + 1) {
+                            *slot = "-".into();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         out += "melody vol=-2: ";
         out += &bar_line(&bars);
     }
@@ -800,10 +823,35 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        out += &format!("kick: | {} |\n", grid(kicks, 8));
-        out += &format!("snare vol=-2: | {} |\n", grid(snares, 8));
-        let hat_hits: Vec<f32> = (0..(4.0 / hats) as usize).map(|i| i as f32 * hats).collect();
-        out += &format!("hat vol=-4: | {} |\n", grid(&hat_hits, (4.0 / hats.min(0.5)) as usize));
+        // Bar by bar, so the loop develops: the second half of a long
+        // loop gets busier hats, and each phrase ends with a snare fill.
+        let n = c.bars.max(1) as usize;
+        let hat_slots = (4.0 / hats.min(0.5)) as usize;
+        let mut k_bars = Vec::new();
+        let mut s_bars = Vec::new();
+        let mut h_bars = Vec::new();
+        for b in 0..n {
+            let fill = n >= 4 && b % 4 == 3;
+            let second = n >= 8 && b >= n / 2;
+            k_bars.push(grid(kicks, 8).split(' ').map(String::from).collect::<Vec<_>>());
+            let mut sn: Vec<String> = grid(snares, 8).split(' ').map(String::from).collect();
+            if fill {
+                // The last beat: two soft hits leading back to the top.
+                sn[6] = "x".into();
+                sn[7] = "x?".into();
+            }
+            s_bars.push(sn);
+            let step = if second { (hats / 2.0).max(0.25) } else { hats };
+            let hits: Vec<f32> = (0..(4.0 / step) as usize).map(|i| i as f32 * step).collect();
+            let slots = if second { (4.0 / step.min(0.5)) as usize } else { hat_slots };
+            h_bars.push(grid(&hits, slots).split(' ').map(String::from).collect::<Vec<_>>());
+        }
+        out += "kick: ";
+        out += &bar_line(&k_bars);
+        out += "snare vol=-2: ";
+        out += &bar_line(&s_bars);
+        out += "hat vol=-4: ";
+        out += &bar_line(&h_bars);
     }
     out
 }

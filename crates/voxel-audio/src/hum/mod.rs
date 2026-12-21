@@ -104,7 +104,8 @@ mod shortcuts {
             // plain beep, a thud or a "bad" problem.
             let p = &heard.listening.problems;
             assert!(
-                !p.iter().any(|x| x.kind == "plain" || x.severity == "bad"),
+                !p.iter()
+                    .any(|x| ["plain", "smeared", "static"].contains(&x.kind.as_str()) || x.severity == "bad"),
                 "{k}: {:?}\n{src}",
                 p.iter().map(|x| &x.what).collect::<Vec<_>>()
             );
@@ -132,6 +133,32 @@ mod shortcuts {
         assert!(kinds(thud).contains(&"bad:muddy".to_string()), "{:?}", kinds(thud));
         let with_crack = "voice body = boom\nvoice crack = crack\nat 0 body x 1.2\nat 0 crack x 0.3 0.9\n";
         assert!(!kinds(with_crack).iter().any(|k| k.starts_with("bad:")), "{:?}", kinds(with_crack));
+    }
+
+    #[test]
+    fn short_effects_are_not_smeared_boxy_shrill_or_static() {
+        let smeared =
+            "voice b: osc pulse fixed=880 unison=3 detune=7; pitch jump=7@0.05; reverb 0.15 0.25; amp 0.002 0.05 1 0.1\nat 0 b x 0.1\n";
+        assert!(kinds(smeared).contains(&"warn:smeared".to_string()), "{:?}", kinds(smeared));
+        let boxy = "voice b: osc pulse fixed=260; pitch slide=3; reverb 0.15 0.25; amp 0.002 0.05 1 0.1\nat 0 b x 0.1\n";
+        assert!(kinds(boxy).contains(&"bad:muddy".to_string()), "{:?}", kinds(boxy));
+        let shrill = "voice b: osc saw fixed=1500; pitch slide=-4; reverb 0.15 0.25; amp 0.002 0.05 1 0.1\nat 0 b x 0.1\n";
+        assert!(kinds(shrill).contains(&"bad:harsh".to_string()), "{:?}", kinds(shrill));
+        let flat =
+            "voice b: osc pulse fixed=1000; filter lp cut=3000 env=1.5 d=0.05; reverb 0.15 0.25; amp 0.002 0.05 1 0.05\nat 0 b x 0.03\n";
+        assert!(kinds(flat).contains(&"warn:static".to_string()), "{:?}", kinds(flat));
+    }
+
+    #[test]
+    fn a_melody_with_one_stop_start_rhythm_is_boring() {
+        let same = "tempo 100\nloop\nvoice m = flute\nvoice p = pad\n\
+                    m: | C5 D5 E5 - | D5 E5 F5 - | E5 F5 G5 - | D5 E5 C5 - |\n\
+                    p: | {C} | {Dm} | {C} | {G} |\n";
+        assert!(kinds(same).contains(&"warn:same_rhythm".to_string()), "{:?}", kinds(same));
+        let varied = "tempo 100\nloop\nvoice m = flute\nvoice p = pad\n\
+                      m: | C5 D5 E5 - | (D5 E5)*2 F5 . | E5 - - G5 | C5 - - - |\n\
+                      p: | {C} | {Dm} | {C} | {G} |\n";
+        assert!(!kinds(varied).iter().any(|k| k.ends_with(":same_rhythm")), "{:?}", kinds(varied));
     }
 
     #[test]

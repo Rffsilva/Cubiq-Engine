@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::ast::{Fx, Key, Song, Voice, Wave};
 use super::listen::{Problem, pair_tension};
 use super::render::{Played, Rendered};
-use super::theory::{estimate_chord, estimate_key, note_name};
+use super::theory::{estimate_chord, estimate_key, midi_hz, note_name};
 use crate::RATE;
 
 /// One part, measured.
@@ -408,6 +408,53 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
         }
     }
 
+    // A melody that repeats one stop-start rhythm in every bar (notes,
+    // a held note, a rest, the same each time) sounds sleepy and boring;
+    // a running line of even notes is fine (it drives).
+    if bars >= 4 {
+        let bar_s = (song.bar_beats() * song.beat_seconds()) as f32;
+        // The melody: the pitched part that sits highest on average.
+        let mut avg: std::collections::BTreeMap<&str, (f32, f32)> = std::collections::BTreeMap::new();
+        for p in r.played.iter().filter(|p| !p.hit) {
+            let e = avg.entry(p.part.as_str()).or_insert((0.0, 0.0));
+            e.0 += p.midi;
+            e.1 += 1.0;
+        }
+        let melody = avg
+            .iter()
+            .max_by(|a, b| (a.1.0 / a.1.1).total_cmp(&(b.1.0 / b.1.1)))
+            .map(|(k, _)| *k);
+        if let Some(part) = melody {
+            let mut rhythms: Vec<Vec<i32>> = Vec::new();
+            let mut stop_start = true;
+            for b in 1..=bars {
+                let notes: Vec<&Played> = r.played.iter().filter(|p| p.part == part && p.bar == b && !p.hit).collect();
+                let mut starts: Vec<i32> = notes.iter().map(|p| (p.beat * 4.0).round() as i32).collect();
+                starts.sort_unstable();
+                starts.dedup();
+                if starts.len() < 3 {
+                    rhythms.clear();
+                    break;
+                }
+                let held: f32 = notes.iter().map(|p| p.dur).sum::<f32>() / notes.len().max(1) as f32 * starts.len() as f32;
+                let min = notes.iter().map(|p| p.dur).fold(f32::MAX, f32::min);
+                let max = notes.iter().map(|p| p.dur).fold(0.0f32, f32::max);
+                if held >= bar_s * 0.9 && max < min * 1.8 {
+                    stop_start = false;
+                }
+                rhythms.push(starts);
+            }
+            if rhythms.len() >= 4 && stop_start && rhythms.iter().all(|r| *r == rhythms[0]) {
+                issues.push(issue(
+                    "warn",
+                    "same_rhythm",
+                    format!("'{part}' plays the same stop-start rhythm in all {bars} bars: it sounds sleepy and boring"),
+                    "vary the melody's rhythm between bars (a run of eighths in one, a long note in another), or answer it with a second phrase".into(),
+                ));
+            }
+        }
+    }
+
     // Everything the same bar again and again.
     let all_one_bar = song
         .sections
@@ -467,8 +514,87 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
                 "plain",
                 format!("plain: {sources} bare oscillator(s) with no layering, movement or space; it sounds like a cheap beep"),
                 "layer it (a noise transient for the attack, a sub or octave layer for body), add movement \
-                 (filter env=, vib, unison=3 detune=), and a touch of space (reverb 0.15 or delay)"
+                 (filter env=, a pitch move), and a touch of space (reverb 0.15 or delay)"
                     .into(),
+            ));
+        }
+        let tonal = |o: &&crate::hum::ast::Osc| !matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown);
+        let buzzy = |o: &&crate::hum::ast::Osc| matches!(o.wave, Wave::Saw | Wave::Square | Wave::Pulse);
+        // The pitch an oscillator plays: its fixed pitch, else the notes.
+        let hz_of = |v: &Voice, o: &crate::hum::ast::Osc| -> Vec<f32> {
+            if let Some(f) = o.fixed {
+                return vec![f];
+            }
+            r.played
+                .iter()
+                .filter(|p| p.voice == v.name && !p.hit)
+                .map(|p| midi_hz(p.midi + o.oct * 12.0 + o.semi))
+                .collect()
+        };
+        let short = r.played.iter().all(|p| p.dur < 1.0);
+        for v in &used {
+            // Detuned copies beat against each other; on a short sound
+            // that reads as smeared and out of tune, not thick.
+            if short && v.oscs.iter().filter(tonal).any(|o| o.unison > 1 && o.detune > 0.0) {
+                issues.push(issue(
+                    "warn",
+                    "smeared",
+                    format!(
+                        "'{}' uses detuned copies (unison) on a short sound: it smears, sounding muddy and slightly out of tune",
+                        v.name
+                    ),
+                    "drop unison/detune on short effects; layer a clean octave or a noise tick instead".into(),
+                ));
+            }
+            for o in v.oscs.iter().filter(buzzy) {
+                let hz = hz_of(v, o);
+                let lp = v
+                    .filters
+                    .iter()
+                    .filter(|f| f.kind == crate::hum::ast::FilterKind::Lp)
+                    .map(|f| f.cut)
+                    .fold(f32::MAX, f32::min)
+                    .min(if o.lp > 0.0 { o.lp } else { f32::MAX });
+                // A square or saw from 120 to 280 Hz puts its strongest
+                // harmonics in the boxy 250-600 Hz range.
+                if o.level >= 0.5 && hz.iter().any(|h| (120.0..280.0).contains(h)) {
+                    issues.push(issue(
+                        "bad",
+                        "muddy",
+                        format!(
+                            "'{}' is a buzzy {:?} tone at {:.0} Hz: its harmonics pile up at 250-600 Hz, a boxy, muddy sound",
+                            v.name, o.wave, hz[0]
+                        ),
+                        "move it up an octave or more, or use a sine/tri body with a brighter layer on top".into(),
+                    ));
+                }
+                // A loud raw saw above 1 kHz with its filter open is shrill.
+                if o.wave == Wave::Saw && o.level >= 0.7 && hz.iter().any(|h| *h >= 1000.0 && lp > h * 4.0) {
+                    issues.push(issue(
+                        "bad",
+                        "harsh",
+                        format!(
+                            "'{}' is a raw saw at {:.0} Hz with the filter open: piercing and buzzy",
+                            v.name, hz[0]
+                        ),
+                        "close the filter to about 2-3x the pitch (filter lp cut=), use square or tri, or start lower".into(),
+                    ));
+                }
+            }
+        }
+        // One flat pitch and nothing moving: a dull, boring blip.
+        let pitches: std::collections::BTreeSet<i32> = r.played.iter().filter(|p| !p.hit).map(|p| p.midi.round() as i32).collect();
+        let moves = used.iter().any(|v| {
+            let p = &v.pitch;
+            p.from != 0.0 || p.slide != 0.0 || p.jump != 0.0 || p.vib_depth > 0.0 || !p.arp.is_empty()
+        });
+        let fixed_tonal = used.iter().any(|v| v.oscs.iter().filter(tonal).any(|o| o.fixed.is_some()));
+        if !moves && (pitches.len() <= 1 || fixed_tonal) && used.iter().any(|v| v.oscs.iter().any(|o| tonal(&o))) {
+            issues.push(issue(
+                "warn",
+                "static",
+                "static: one flat pitch and nothing moves; it sounds dull and boring".into(),
+                "give it a pitch move: a quick jump up (pitch jump=7@0.05), a short slide, or two notes".into(),
             ));
         }
     }
