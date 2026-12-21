@@ -1,0 +1,352 @@
+//! What a Hum source says, once read: voices (how things sound), parts
+//! (what they play, bar by bar), sections and the song order, and timed
+//! events for sound effects.
+
+use serde::Serialize;
+
+/// Oscillator shapes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wave {
+    Sine,
+    Tri,
+    Saw,
+    Square,
+    Pulse,
+    Noise,
+    Pink,
+    Brown,
+}
+
+impl Wave {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "sine" => Wave::Sine,
+            "tri" | "triangle" => Wave::Tri,
+            "saw" => Wave::Saw,
+            "square" => Wave::Square,
+            "pulse" => Wave::Pulse,
+            "noise" | "white" => Wave::Noise,
+            "pink" => Wave::Pink,
+            "brown" => Wave::Brown,
+            _ => return None,
+        })
+    }
+    pub fn is_noise(self) -> bool {
+        matches!(self, Wave::Noise | Wave::Pink | Wave::Brown)
+    }
+}
+
+/// One sound source of a voice.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Osc {
+    pub wave: Wave,
+    /// Octaves, semitones and cents from the note.
+    pub oct: f32,
+    pub semi: f32,
+    pub cents: f32,
+    /// Loudness, 0..1 (several oscillators add).
+    pub level: f32,
+    /// Copies slightly out of tune with each other (1..8): wide, thick.
+    pub unison: u32,
+    /// Spread of the copies, cents.
+    pub detune: f32,
+    /// Pulse width 0.05..0.95 (pulse and square).
+    pub pw: f32,
+    /// Frequency modulation: modulator at `fm_ratio` x the pitch, depth
+    /// `fm_index` (0 = off), fading over `fm_decay` seconds (0 = steady).
+    pub fm_ratio: f32,
+    pub fm_index: f32,
+    pub fm_decay: f32,
+    /// A fixed pitch in Hz instead of the note's (drums).
+    pub fixed: Option<f32>,
+    /// One-pole tone shaping of this source alone, Hz (0 = off).
+    pub lp: f32,
+    pub hp: f32,
+    /// This source fades out over this many seconds (0 = follows amp).
+    pub decay: f32,
+}
+
+impl Default for Osc {
+    fn default() -> Self {
+        Self {
+            wave: Wave::Sine,
+            oct: 0.0,
+            semi: 0.0,
+            cents: 0.0,
+            level: 1.0,
+            unison: 1,
+            detune: 0.0,
+            pw: 0.5,
+            fm_ratio: 1.0,
+            fm_index: 0.0,
+            fm_decay: 0.0,
+            fixed: None,
+            lp: 0.0,
+            hp: 0.0,
+            decay: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterKind {
+    Lp,
+    Hp,
+    Bp,
+    Notch,
+}
+
+/// A resonant filter on the whole voice, with its own envelope.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Filter {
+    pub kind: FilterKind,
+    pub cut: f32,
+    /// Resonance 0..1 (a peak at the cut-off; near 1 it whistles).
+    pub res: f32,
+    /// Envelope depth in octaves (+ opens, - closes) with attack/decay.
+    pub env: f32,
+    pub a: f32,
+    pub d: f32,
+    /// How much the cut-off follows the note (0..1, 1 = fully).
+    pub key: f32,
+}
+
+/// Attack, decay, sustain (level 0..1) and release, seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Adsr {
+    pub a: f32,
+    pub d: f32,
+    pub s: f32,
+    pub r: f32,
+}
+
+impl Default for Adsr {
+    fn default() -> Self {
+        Self {
+            a: 0.005,
+            d: 0.2,
+            s: 0.7,
+            r: 0.15,
+        }
+    }
+}
+
+/// Pitch movement of each note.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Pitch {
+    /// Start this many semitones away and fall/rise to the note in `time`.
+    pub from: f32,
+    pub time: f32,
+    /// Semitones moved over the note's length (a slide).
+    pub slide: f32,
+    /// Vibrato speed (Hz) and depth (semitones).
+    pub vib_rate: f32,
+    pub vib_depth: f32,
+    /// Glide from the part's previous note, seconds (0 = jump).
+    pub glide: f32,
+    /// One jump of this many semitones after `jump_at` seconds (a coin's
+    /// second note).
+    pub jump: f32,
+    pub jump_at: f32,
+    /// Retro arpeggio: semitone steps cycled every `arp_rate` seconds.
+    pub arp: Vec<f32>,
+    pub arp_rate: f32,
+}
+
+/// Effects on a voice's sum, in order.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "fx")]
+pub enum Fx {
+    Drive { amount: f32 },
+    Crush { bits: f32, rate: f32 },
+    Delay { seconds: f32, feedback: f32, mix: f32 },
+    Chorus { amount: f32 },
+    Reverb { amount: f32, size: f32 },
+    Tremolo { rate: f32, depth: f32 },
+    Eq { low: f32, mid: f32, high: f32 },
+}
+
+/// How a voice sounds.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Voice {
+    pub name: String,
+    /// The built-in voice it started from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    pub oscs: Vec<Osc>,
+    pub filters: Vec<Filter>,
+    pub amp: Adsr,
+    pub pitch: Pitch,
+    pub fx: Vec<Fx>,
+    /// Loudness of the voice, dB.
+    pub level_db: f32,
+    /// The note an `x` hit plays (MIDI number).
+    pub note: f32,
+    /// Source line.
+    #[serde(skip)]
+    pub line: usize,
+}
+
+impl Voice {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            preset: None,
+            oscs: Vec::new(),
+            filters: Vec::new(),
+            amp: Adsr::default(),
+            pitch: Pitch::default(),
+            fx: Vec::new(),
+            level_db: 0.0,
+            note: 60.0,
+            line: 0,
+        }
+    }
+    /// True when no source follows the note (every source fixed or noise).
+    pub fn unpitched(&self) -> bool {
+        !self.oscs.is_empty() && self.oscs.iter().all(|o| o.fixed.is_some() || o.wave.is_noise())
+    }
+}
+
+/// One sounding thing in a part: a note, a chord or a hit.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Step {
+    /// Start, in beats from the start of the part's bar 1.
+    pub beat: f64,
+    /// Length in beats (to where the next thing starts, or held).
+    pub beats: f64,
+    /// MIDI notes (several = a chord).
+    pub notes: Vec<f32>,
+    /// 0..1.
+    pub vel: f32,
+    /// Share of the length the note is held (staccato < 1).
+    pub gate: f32,
+    /// Was written as a hit (`x`): plays the voice's own note.
+    pub hit: bool,
+}
+
+/// What one voice plays in a section.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Part {
+    pub name: String,
+    pub voice: String,
+    pub vol_db: f32,
+    /// Bars written (shorter parts repeat to fill their section).
+    pub bars: u32,
+    pub steps: Vec<Step>,
+    /// The bars as written, one string each, for reports.
+    pub written: Vec<String>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Section {
+    pub name: String,
+    pub parts: Vec<Part>,
+}
+
+impl Section {
+    /// Bars the section lasts: its longest part.
+    pub fn bars(&self) -> u32 {
+        self.parts.iter().map(|p| p.bars).max().unwrap_or(0)
+    }
+}
+
+/// A sound at a time in seconds (for effects made of layers).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct At {
+    pub seconds: f32,
+    pub voice: String,
+    pub notes: Vec<f32>,
+    pub hit: bool,
+    pub length: f32,
+    pub vel: f32,
+    #[serde(skip)]
+    pub line: usize,
+}
+
+/// A key: tonic (0 = C) and scale steps.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Key {
+    pub tonic: i32,
+    pub mode: String,
+    pub steps: Vec<i32>,
+}
+
+impl Key {
+    pub fn name(&self) -> String {
+        format!("{} {}", super::theory::pc_name(self.tonic), self.mode)
+    }
+    pub fn contains(&self, midi: i32) -> bool {
+        self.steps.contains(&(midi - self.tonic).rem_euclid(12))
+    }
+}
+
+/// A whole Hum source, read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Song {
+    pub tempo: f32,
+    /// Beats in a bar and the note value of a beat (4/4, 3/4, 6/8).
+    pub meter: (u32, u32),
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
+    pub swing: f32,
+    /// The end runs into the start (music that repeats).
+    pub looped: bool,
+    pub gain_db: f32,
+    /// Master room, 0..1.
+    pub reverb: f32,
+    /// Fixed length in seconds (otherwise from the score).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<f32>,
+    pub voices: Vec<Voice>,
+    pub sections: Vec<Section>,
+    /// Section order (indexes into `sections`).
+    pub order: Vec<usize>,
+    pub events: Vec<At>,
+}
+
+impl Default for Song {
+    fn default() -> Self {
+        Self {
+            tempo: 120.0,
+            meter: (4, 4),
+            key: None,
+            swing: 0.0,
+            looped: false,
+            gain_db: 0.0,
+            reverb: 0.0,
+            length: None,
+            voices: Vec::new(),
+            sections: Vec::new(),
+            order: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+}
+
+impl Song {
+    /// Quarter-note beats in a bar.
+    pub fn bar_beats(&self) -> f64 {
+        self.meter.0 as f64 * 4.0 / self.meter.1 as f64
+    }
+    pub fn beat_seconds(&self) -> f64 {
+        60.0 / self.tempo as f64
+    }
+    pub fn voice(&self, name: &str) -> Option<&Voice> {
+        self.voices.iter().find(|v| v.name == name)
+    }
+    /// Total bars in song order.
+    pub fn bars(&self) -> u32 {
+        self.order.iter().map(|i| self.sections[*i].bars()).sum()
+    }
+    /// Length of the score in seconds (before tails), events included.
+    pub fn score_seconds(&self) -> f64 {
+        let bars = self.bars() as f64 * self.bar_beats() * self.beat_seconds();
+        let ev = self.events.iter().map(|e| (e.seconds + e.length) as f64).fold(0.0, f64::max);
+        bars.max(ev)
+    }
+}

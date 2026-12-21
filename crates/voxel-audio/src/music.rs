@@ -573,6 +573,163 @@ pub fn compose(spec: &MusicSpec, seed: u32) -> Result<Composition, (&'static str
     })
 }
 
+/// The tune of a [`Composition`] written in Hum, the engine's sound
+/// language: real instruments for each part, the same chords and melody,
+/// a bass line and drums for the mood. This is what `music_compose`
+/// renders and saves, so the agent can read and change every note.
+pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
+    let key = key_semitone(&c.key).unwrap_or(0);
+    let mode = match c.scale.as_str() {
+        "harmonic minor" => "harmonic_minor",
+        other => other,
+    };
+    let mood = c.mood;
+    let lead = match spec.lead {
+        Lead::Square => "chip",
+        Lead::Triangle => "flute",
+        Lead::Sine => "bell",
+        Lead::Saw => "lead",
+    };
+    let pad = match mood {
+        Mood::Spooky | Mood::Mystery => "choir",
+        Mood::Heroic => "strings",
+        Mood::Action | Mood::Tense => "strings",
+        _ => "pad",
+    };
+    let bass = if spec.lead == Lead::Square { "chipbass" } else { "bass" };
+    let mut out = String::new();
+    out += &format!("// music_compose: {words}\n");
+    out += &format!("tempo {}\nkey {} {}\nloop\nreverb 0.12\n", c.tempo, NAMES[key as usize], mode);
+    let gain = 20.0 * spec.volume.max(0.05).log10() + 4.0;
+    out += &format!("gain {gain:.1}\n\n");
+    if spec.melody {
+        out += &format!("voice melody = {lead}\n");
+    }
+    if spec.pad {
+        out += &format!("voice chords = {pad}\n");
+    }
+    if spec.bass {
+        out += &format!("voice low = {bass}\n");
+    }
+    if spec.drums {
+        out += "voice kick = kick\nvoice snare = snare\nvoice hat = hat\n";
+    }
+    out += "\n";
+    // Chord roots and triads per bar from the chord names.
+    let triads: Vec<Vec<i32>> = c
+        .chords
+        .iter()
+        .map(|name| {
+            let (root, q) = split_chord(name);
+            let r = 48 + root;
+            match q {
+                "m" => vec![r, r + 3, r + 7],
+                "dim" => vec![r, r + 3, r + 6],
+                "aug" => vec![r, r + 4, r + 8],
+                _ => vec![r, r + 4, r + 7],
+            }
+        })
+        .collect();
+    if spec.melody {
+        // Eight slots (eighths) per bar.
+        let mut bars = vec![vec![".".to_string(); 8]; c.bars as usize];
+        for n in &c.melody {
+            let b = (n.bar - 1) as usize;
+            let slot = ((n.beat - 1.0) * 2.0).round() as usize;
+            let len = (n.beats * 2.0).round().max(1.0) as usize;
+            if b < bars.len() && slot < 8 {
+                let strong = slot.is_multiple_of(2);
+                bars[b][slot] = format!(
+                    "{}{}",
+                    n.note,
+                    if slot == 0 {
+                        "!"
+                    } else if strong {
+                        ""
+                    } else {
+                        "?"
+                    }
+                );
+                for k in 1..len {
+                    if slot + k < 8 {
+                        bars[b][slot + k] = "-".into();
+                    }
+                }
+            }
+        }
+        out += "melody vol=-2: ";
+        out += &bar_line(&bars);
+    }
+    if spec.pad {
+        let bars: Vec<Vec<String>> = triads
+            .iter()
+            .map(|t| vec![format!("[{}]", t.iter().map(|m| note_name(*m)).collect::<Vec<_>>().join(" "))])
+            .collect();
+        out += "chords vol=-8: ";
+        out += &bar_line(&bars);
+    }
+    if spec.bass {
+        let bars: Vec<Vec<String>> = triads
+            .iter()
+            .map(|t| {
+                let r = note_name(t[0] - 12);
+                let pat: Vec<&str> = match mood {
+                    Mood::Action | Mood::Tense => vec!["R", ".", "R", ".", "R", ".", "R", "."],
+                    Mood::Calm | Mood::Sad | Mood::Spooky => vec!["R", "-", "-", "-", "-", "-", "-", "."],
+                    _ => vec!["R", "-", "-", ".", "R", "-", "-", "."],
+                };
+                pat.iter().map(|x| if *x == "R" { r.clone() } else { x.to_string() }).collect()
+            })
+            .collect();
+        out += "low vol=-4: ";
+        out += &bar_line(&bars);
+    }
+    if spec.drums {
+        let (kicks, snares, hats): (&[f32], &[f32], f32) = match mood {
+            Mood::Action => (&[0.0, 1.5, 2.0, 2.5], &[1.0, 3.0], 0.25),
+            Mood::Tense => (&[0.0, 2.0], &[3.0], 0.5),
+            Mood::Calm | Mood::Sad | Mood::Spooky | Mood::Mystery => (&[0.0], &[2.0], 1.0),
+            _ => (&[0.0, 2.0], &[1.0, 3.0], 0.5),
+        };
+        let grid = |hits: &[f32], slots: usize| -> String {
+            (0..slots)
+                .map(|i| {
+                    let beat = i as f32 * 4.0 / slots as f32;
+                    if hits.iter().any(|h| (h - beat).abs() < 1e-3) { "x" } else { "." }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        out += &format!("kick: | {} |\n", grid(kicks, 8));
+        out += &format!("snare vol=-2: | {} |\n", grid(snares, 8));
+        let hat_hits: Vec<f32> = (0..(4.0 / hats) as usize).map(|i| i as f32 * hats).collect();
+        out += &format!("hat vol=-4: | {} |\n", grid(&hat_hits, (4.0 / hats.min(0.5)) as usize));
+    }
+    out
+}
+
+fn split_chord(name: &str) -> (i32, &str) {
+    let two = name
+        .get(..2)
+        .and_then(key_semitone)
+        .filter(|_| name.len() >= 2 && (name.as_bytes()[1] == b'#' || name.as_bytes()[1] == b'b'));
+    match two {
+        Some(r) => (r, &name[2..]),
+        None => (name.get(..1).and_then(key_semitone).unwrap_or(0), name.get(1..).unwrap_or("")),
+    }
+}
+
+fn bar_line(bars: &[Vec<String>]) -> String {
+    let mut s = String::from("|");
+    for (i, b) in bars.iter().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            s += "\n  |";
+        }
+        s += &format!(" {} |", b.join(" "));
+    }
+    s + "\n"
+}
+
 #[derive(Clone, Copy)]
 enum Osc {
     Sine,

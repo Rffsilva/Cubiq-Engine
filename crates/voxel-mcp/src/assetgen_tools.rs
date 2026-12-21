@@ -55,6 +55,11 @@ pub struct SoundDesignArgs {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SoundDesigned {
     pub sound: SoundInfo,
+    /// The sound in Hum, the engine's sound language: change a line and
+    /// save it with sound_write to adjust it exactly.
+    pub source: String,
+    /// How it sounds, as the engine hears it.
+    pub verdict: String,
     /// The exact settings used: pass them back as `params` to tweak.
     pub params: SfxParams,
     /// What the words changed.
@@ -87,6 +92,12 @@ pub struct MusicArgs {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Composed {
     pub sound: SoundInfo,
+    /// The tune in Hum (every note, chord and instrument): change it and
+    /// save with sound_write.
+    pub source: String,
+    /// How it sounds, as the engine hears it (sound_listen gives the
+    /// whole report).
+    pub verdict: String,
     pub spec: MusicSpec,
     pub used: Vec<String>,
     /// What was written: chords per bar, melody notes, parts, tempo.
@@ -187,14 +198,17 @@ impl VoxelServer {
                     }
                 };
                 params.validate().map_err(|(f, m)| bad(&format!("params.{f}"), m))?;
-                let mono = params.render(a.seed);
-                let sound = s.sound_save_samples(&a.name, &mono, a.overwrite)?;
+                let source = params.to_hum(&used.join(", "));
+                let (sound, _, r, hum) = s.sound_write_hum(&a.name, &source, a.overwrite)?;
+                let mono = r.samples;
                 let stereo: Vec<f32> = mono.iter().flat_map(|x| [*x, *x]).collect();
                 let (img, heard) = keep(s, &format!("sfx-{}", a.name), &stereo, used.clone())?;
                 Ok((
                     img,
                     SoundDesigned {
                         sound,
+                        source,
+                        verdict: hum.listening.verdict,
                         params,
                         used,
                         heard,
@@ -218,9 +232,12 @@ impl VoxelServer {
                     (None, Some(w)) => music::from_words(w),
                     (None, None) => (MusicSpec::default(), vec!["defaults (happy, C)".to_string()]),
                 };
-                let tune = music::compose(&spec, a.seed).map_err(|(f, m)| bad(&format!("spec.{f}"), m))?;
-                let sound = s.sound_save_samples(&a.name, &tune.samples, a.overwrite)?;
-                let stereo: Vec<f32> = tune.samples.iter().flat_map(|x| [*x, *x]).collect();
+                let mut tune = music::compose(&spec, a.seed).map_err(|(f, m)| bad(&format!("spec.{f}"), m))?;
+                let words = a.words.clone().unwrap_or_else(|| used.join(", "));
+                let source = music::to_hum(&spec, &tune, &words);
+                let (sound, _, r, hum) = s.sound_write_hum(&a.name, &source, a.overwrite)?;
+                tune.seconds = r.samples.len() as f32 / voxel_audio::RATE as f32;
+                let stereo: Vec<f32> = r.samples.iter().flat_map(|x| [*x, *x]).collect();
                 let mut notes = used.clone();
                 notes.push(format!(
                     "{} bars of {} in {} {} at {} bpm: {}",
@@ -241,6 +258,8 @@ impl VoxelServer {
                     img,
                     Composed {
                         sound,
+                        source,
+                        verdict: hum.listening.verdict,
                         spec,
                         used,
                         tune,

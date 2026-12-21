@@ -1,0 +1,167 @@
+# Hum: Cubiq's sound language
+
+Hum is how you make and understand sound without ears. You write a sound
+effect or a piece of music as a few lines of text; the engine renders it
+to audio (deterministic: the same text always gives the same samples),
+saves it as a project sound, and *listens* to it for you: it reports the
+notes and chords it hears, the key, tempo, loudness, tonal balance,
+clashes, clicks and harshness, a mood, scores out of 10 and a verdict in
+plain words, plus exact findings from your source (which note in which
+bar clashes with which). Write, read the verdict, fix, write again.
+
+`//` starts a comment. One statement per line. Indented lines under a
+`voice` are its modules; lines starting with `|` continue a part's bars.
+
+## Song settings (all optional)
+
+    tempo 120          // beats per minute (quarter notes), 20-400
+    meter 4/4          // 3/4, 6/8...
+    key A minor        // major, minor, dorian, phrygian, lydian, mixolydian,
+                       // locrian, harmonic_minor, pentatonic, minor_pentatonic, blues
+    swing 0.2          // delay off-beats, 0-0.5 (0.33 = triplet feel)
+    loop               // music that repeats: tails wrap to the start, no click
+    gain -3            // master level, dB
+    reverb 0.15        // master room, 0-1
+    length 1.5         // fixed length in seconds (else from the score)
+
+Sounds are at most 20 s. `key` makes the checks exact (notes outside it
+are listed).
+
+## Voices: how something sounds
+
+    voice NAME = PRESET            // start from a built-in voice
+    voice NAME = PRESET: mod; mod  // and change it on one line
+    voice NAME                     // build from nothing, modules below
+      osc saw unison=3 detune=12
+      filter lp cut=1800 res=0.2 env=2 d=0.3
+      amp 0.01 0.2 0.6 0.3
+
+Under a preset, a new `osc`/`noise` line replaces all the preset's
+sources, a new `filter` its filters, a new effect its effects; `amp`,
+`pitch`, `level` and `note` change just what they set.
+
+Modules (values take units: `2k` = 2000, `20ms`, `-6db`):
+
+- `osc WAVE [key=value...]`: a source. Waves: sine, tri, saw, square,
+  pulse (`pw=` width 0.05-0.95), noise, pink, brown. Settings: `oct=-1`,
+  `semi=7`, `cents=5` (offset from the note), `level=0.5` (0-4, sources
+  add), `unison=3` + `detune=12` (copies spread in cents: wide, thick),
+  `fm=RATIO:DEPTH` (+ `fmdecay=0.5` s: bells, e-piano, metal),
+  `fixed=55` (Hz, ignores the note: drums), `lp=3000` / `hp=200` (tone
+  of this source alone), `decay=0.1` (this source fades out fast).
+- `noise [LEVEL] [color=white|pink|brown] [lp= hp= decay=]`: shorthand
+  for a noise source.
+- `filter lp|hp|bp|notch cut=HZ [res=0-1] [env=OCTAVES a= d=] [key=0-1]`:
+  on the whole voice. `env` opens (+) or closes (-) the filter and falls
+  back over `d` seconds (plucks, wah); `key` makes higher notes brighter.
+- `amp A D S R`: attack, decay (seconds), sustain (level 0-1), release.
+  Percussive: `amp 0.001 0.3 0 0.1`. Pad: `amp 0.5 1 0.8 1.2`.
+- `pitch from=SEMIS time=S` (start away and fall/rise to the note: kicks,
+  lasers), `slide=SEMIS` (move over the note), `vib=RATE/DEPTH` (Hz /
+  semitones), `glide=S` (slide from the previous note), `jump=SEMIS@S`
+  (one jump: a coin), `arp=0,4,7 rate=0.05` (retro arpeggio).
+- Effects, in order: `drive 0.3`, `crush 6 8000` (bits, rate: lo-fi),
+  `delay 3/16 0.3 0.2` (time as a note fraction or seconds, feedback,
+  mix), `chorus 0.3`, `reverb 0.3 0.7` (amount, size), `tremolo 6 0.3`
+  (rate, depth), `eq low=+3 mid=0 high=-2` (dB around 250 Hz / 4 kHz).
+- `level -6`: the voice's loudness, dB. `note C2`: what an `x` hit plays.
+
+Built-in voices (all balanced to similar loudness): see `sound_language`
+for each one's modules. Pitched: piano, pluck, pad, strings, lead, flute,
+bell, organ, choir, brass, marimba, harp, bass, sub, chip, chipbass.
+Drums (hit with `x`): kick, snare, hat, openhat, clap, tom, shaker,
+crash. Effects: boom, whoosh, zap, blip, rumble.
+
+## Parts: what plays, bar by bar
+
+    part NAME voice=VOICE vol=-3 oct=4 gate=0.9
+      | C4 E4 G4 C5 | B4 - - . |
+    VOICE: | C4 E4 G4 C5 |          // shorthand: a part named after its voice
+    VOICE vol=-6: | ... |           // with settings
+
+Each bar between `|` is split evenly among its tokens: 4 tokens are
+quarter notes in 4/4, 8 are eighths, 3 are a triplet.
+
+- `C4`, `F#3`, `Bb5`: a note (without octave: the part's `oct`, 4).
+- `[C4 E4 G4]`: notes together. `{Am}`, `{G7}`, `{Fmaj7/3}`: a chord by
+  name (octave after `/`, default one below the part's): C, Cm, Cdim,
+  Caug, Csus2, Csus4, C5, C6, Cm6, C7, Cmaj7, Cm7, Cm7b5, Cdim7, Cadd9,
+  C9, Cm9.
+- `x` a hit (the voice's own note: drums), `X` an accented hit.
+- `.` rest, `-` hold the previous note longer (also across bars).
+- `(C4 D4)` split one slot further; `x*4` or `(x .)*2` repeat in a slot.
+- After a note: `!` accent, `?` soft, `'` short (staccato), `@0.6` exact
+  velocity.
+- `%` repeat the previous bar, `%3` three times.
+
+Parts shorter than their section repeat to fill it: a one-bar drum
+pattern plays under a four-bar melody.
+
+## Sections and song order
+
+    section verse
+    pad: | {Am} | {F} | {C} | {G} |
+    section chorus
+    pad: | {F} | {G} | {Am} | {Am} |
+    song verse verse chorus verse
+
+## Sound effects: events in seconds
+
+    voice body = boom
+    voice crack: noise 1 color=pink hp=800; amp 0.001 0.25 0 0.4
+    at 0 body x 1.2           // at SECONDS VOICE NOTE LENGTH [VELOCITY]
+    at 0.02 crack x 0.3 0.8
+
+## Examples
+
+A coin:
+
+    tempo 300
+    voice c = chip
+    c: | (B5 E6) - - . |
+
+A laser: `voice z = zap` then `at 0 z C5 0.25`.
+
+A calm loop:
+
+    tempo 96
+    key A minor
+    loop
+    voice pad = pad
+    voice bass = bass
+    voice lead = flute
+    voice kick = kick
+    voice hat = hat
+    pad vol=-6:  | {Am} | {F} | {C} | {G} |
+    bass vol=-2: | A2 - . A2 | F2 - . F2 | C3 - . C3 | G2 - . G2 |
+    lead:        | E5 - D5 C5 | A4 - - . | G4 - C5 E5 | D5 - - . |
+    kick:        | x . . . x . . . |
+    hat:         | x*8 |
+
+## Reading what the engine hears
+
+Every render answers with `listening` and `score`:
+
+- `verdict`: good or bad, what it sounds like, the biggest problem and
+  its fix. `scores`: clean, balance, harmony, rhythm, interest, overall
+  (out of 10; under 7 needs work, any "bad" problem caps it at 5.5).
+- `problems`: each with `kind` (clipping, click, loop_seam, too_quiet,
+  too_loud, muddy, boomy, thin, harsh, hiss, dull, rough, clash,
+  off_key, masking, buried, repetitive, static, mechanical, unsteady,
+  ...), `what` (with times or bars) and `fix` (what to change in Hum).
+- `facts`: loudness in LUFS (music about -16, effects -20 to -10 at
+  their loudest), energy per band against the mids, brightness,
+  noisiness, roughness, tension (how much notes rub), attack and decay,
+  pitch movement, tempo, key, chords per bar, structure ("A A B A").
+- `timeline`: one line per beat (or slice): a loudness meter, the notes
+  heard, the chord, brightness and hits.
+- `score` (from the source, exact): chords per bar, each part's range,
+  loudness and main band, and issues by bar, beat and part.
+
+Rules of thumb that the checks encode: keep melody notes on chord tones
+on strong beats; below C3 use only roots and fifths; give the melody
+its own octave and keep it the loudest pitched part; avoid long notes a
+semitone (or a semitone plus an octave) apart; vary velocities; change
+chords every bar or two and add a second section for loops over ~8 s;
+fade sounds in and out (a few ms of attack and release) so they never
+click.

@@ -14,6 +14,7 @@
 pub mod acoustics;
 pub mod analysis;
 pub mod check;
+pub mod hum;
 pub mod mixer;
 pub mod music;
 pub mod recorded;
