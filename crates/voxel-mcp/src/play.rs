@@ -480,6 +480,10 @@ pub struct EffectLine {
     pub pos: [f64; 3],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// Which way it points (None: up); kept to draw it in pictures.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub dir: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -528,6 +532,12 @@ pub struct EntityLine {
     /// Hidden by a script (`game.hide`): players do not see it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Attacks pass through it while hidden (`game.hide` untouchable).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub untouchable: bool,
+    /// Models carried on its parts (`game.attach`): part -> model.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub attached: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The bot controlling it.
@@ -1011,6 +1021,7 @@ impl PlaySession {
                     name: c.name,
                     pos: c.pos,
                     material: c.material,
+                    dir: c.dir,
                 });
             }
         }
@@ -1262,6 +1273,10 @@ impl PlaySession {
                             "screen '{sc}' shows no button '{id}'; it shows {}",
                             shown.iter().map(|x| format!("'{}'", x.id)).collect::<Vec<_>>().join(", ")
                         ),
+                    };
+                    let what = match self.busy_note() {
+                        Some(b) => format!("{what}; {b}"),
+                        None => what,
                     };
                     return Err(ApiError::invalid(format!("{f}.click"), what)
                         .with_hint("play_state lists each bot's screen and buttons; a script shows a screen with game.ui"));
@@ -1748,6 +1763,8 @@ impl PlaySession {
                     scale: e.scale,
                     body: BodyLine::of(&self.core.sim, e),
                     hidden: e.hidden(),
+                    untouchable: e.hidden() && e.untouchable,
+                    attached: e.attached.iter().map(|a| (a.part.clone(), a.model.clone())).collect(),
                     model: e.model.clone(),
                     bot: bot_of.get(&e.id.0).cloned(),
                     rig: e.rig.clone(),
@@ -1819,10 +1836,44 @@ impl PlaySession {
                     rig: e.rig.as_deref().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG)),
                     clip: e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * dt)),
                     motion,
+                    attached: &e.attached,
                 }
             })
             .collect();
-        self.core.session.scene_objects(&figs, self.core.sim.tick as f64 * dt)
+        let t = self.core.sim.tick as f64 * dt;
+        let mut out = self.core.session.scene_objects(&figs, t);
+        out.extend(self.effect_objects(skip, t));
+        out
+    }
+
+    /// Particles of the effects bots were told to show (each once, however
+    /// many bots saw it), as the game window draws them, nearest to the
+    /// bot `skip` (the camera) first.
+    fn effect_objects(&self, skip: Option<u32>, t: f64) -> Vec<voxel_api::render::SceneObject> {
+        use voxel_api::session::effects::EffectShot;
+        let dt = voxel_sim::DT;
+        let mut shots: Vec<EffectShot> = Vec::new();
+        // Effects last seconds; older lines are long finished.
+        let oldest = self.core.sim.tick.saturating_sub(voxel_sim::TICK_HZ as u64 * 60);
+        for x in self.effects.iter().filter(|x| x.tick >= oldest) {
+            let shot = EffectShot {
+                name: x.name.clone(),
+                pos: DVec3::from_array(x.pos),
+                dir: x.dir.map(DVec3::from_array),
+                material: x.material.clone(),
+                start: x.tick as f64 * dt,
+            };
+            if !shots.contains(&shot) {
+                shots.push(shot);
+            }
+        }
+        if shots.is_empty() {
+            return Vec::new();
+        }
+        let eye = skip
+            .and_then(|id| self.core.sim.entities.get(&voxel_sim::EntityId(id)))
+            .map_or(DVec3::ZERO, |e| e.pos());
+        self.core.session.effect_objects(&shots, t, eye)
     }
 
     /// Marks a player sees now (all of them when `me` is None), placed,
@@ -1896,11 +1947,29 @@ impl PlaySession {
         self.bots[i].client.first_person.camera.fov
     }
 
+    /// "the game is busy: ..." while its scripts say they are doing a long
+    /// job (`game.busy`, `game.job`).
+    fn busy_note(&self) -> Option<String> {
+        let list = &self.core.busy.list;
+        (!list.is_empty()).then(|| {
+            format!(
+                "the game is busy: {} (a script's long job may be why)",
+                list.iter().map(|b| b.describe()).collect::<Vec<_>>().join("; ")
+            )
+        })
+    }
+
     /// Check expectations against everything so far.
     pub fn check(&self, expects: &[Expect]) -> ApiResult<Vec<ExpectResult>> {
         let mut out = Vec::new();
         for (i, x) in expects.iter().enumerate() {
-            let (passed, detail) = self.check_one(x, &format!("expect[{i}]"))?;
+            let (passed, mut detail) = self.check_one(x, &format!("expect[{i}]"))?;
+            // A game still busy with a long job (game.busy, game.job) is
+            // often why something did not happen yet.
+            if !passed && let Some(b) = self.busy_note() {
+                detail.push_str("; ");
+                detail.push_str(&b);
+            }
             out.push(ExpectResult {
                 passed,
                 expect: x.clone(),

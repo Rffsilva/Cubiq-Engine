@@ -953,8 +953,10 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "time_of_day" => &[("player", Ent, true)],
         "set_lighting" => &[("settings", Tab, true), ("player", Ent, true)],
         "biome" => &[("x", Num, false), ("z", Num, false)],
-        "hide" => &[("id", Ent, false), ("seconds", Num, true)],
-        "show" | "hidden" => &[("id", Ent, false)],
+        "hide" => &[("id", Ent, false), ("seconds", Num, true), ("opts", Tab, true)],
+        "show" | "hidden" | "attached" => &[("id", Ent, false)],
+        "attach" => &[("id", Ent, false), ("part", Str, false), ("model", Str, false), ("how", Tab, true)],
+        "detach" => &[("id", Ent, false), ("part", Str, true)],
         "movement_effect" => &[
             ("id", Ent, false),
             ("name", Str, false),

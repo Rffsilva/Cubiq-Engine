@@ -157,6 +157,9 @@ pub struct EntityView {
     /// Hidden by a script (`game.hide`): not drawn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Models carried on its rig's parts (`game.attach`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<voxel_sim::Attachment>,
     /// The player controlling it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<u32>,
@@ -610,8 +613,19 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}",
-            self.kind, self.name, self.model, self.size, self.scale, self.hover, self.hidden, self.player, self.rig, self.anim, self.flight
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            self.kind,
+            self.name,
+            self.model,
+            self.size,
+            self.scale,
+            self.hover,
+            self.hidden,
+            self.player,
+            self.rig,
+            self.anim,
+            self.flight,
+            self.attached
         )
     }
 
@@ -665,6 +679,7 @@ impl EntityView {
             scale: e.scale,
             hover: e.hover,
             hidden: e.hidden(),
+            attached: e.attached.clone(),
             player: e.player.map(|p| p.0),
             rot: e.rot,
             rig: e.rig.clone(),

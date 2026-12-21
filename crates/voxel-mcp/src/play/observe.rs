@@ -397,8 +397,8 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
 /// Entities a player would not see or care about: level markers and
 /// invisible script holders.
 /// How a character's body differs from everyone's usual one: its size,
-/// whether it is hidden, the movement effects on it. Empty when nothing
-/// does.
+/// whether it is hidden, the movement effects on it, what it carries.
+/// Empty when nothing does.
 pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<String> {
     let mut out = Vec::new();
     if e.character.is_some() {
@@ -423,6 +423,11 @@ pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<Str
     }
     if e.hidden() {
         out.push("hidden from players".into());
+    }
+    // What it carries (`game.attach`), as players see it.
+    if !e.attached.is_empty() {
+        let list: Vec<String> = e.attached.iter().map(|a| format!("{} on {}", a.model, a.part)).collect();
+        out.push(format!("carries {}", list.join(", ")));
     }
     out
 }

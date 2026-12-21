@@ -19,7 +19,7 @@ pub mod sim;
 
 pub use collide::{Aabb, VoxelWorld};
 pub use controller::{CharacterParams, CharacterState, Input, MoveEffect, Moves};
-pub use entity::{Entity, EntityId, LevelEntity};
+pub use entity::{Attachment, Entity, EntityId, LevelEntity};
 pub use hit::{ActionKind, Hit, Pointer, PointerButton, PointerPhase};
 pub use nav::{NavParams, NavPath, Waypoint};
 pub use sim::{PlayerId, Sim, SimEvent};

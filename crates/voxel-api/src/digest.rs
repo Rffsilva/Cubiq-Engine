@@ -172,6 +172,15 @@ pub struct AreaInfo {
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BiomeShare {
+    pub biome: String,
+    /// Of the area's samples, 0 to 1.
+    pub share: f64,
+    /// [x, z] of a sample in it nearest the area's middle, metres.
+    pub at: [f64; 2],
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct GroundSummary {
     /// Lowest and highest top surface in the area, metres.
     pub min: f64,
@@ -329,6 +338,11 @@ pub struct WorldDigest {
     /// Box of every edit in effect (null: the world is untouched terrain).
     pub content: Option<Bounds>,
     pub ground: Option<GroundSummary>,
+    /// Biomes of the area's land (worlds whose generator has biomes), most
+    /// land first, each with a point inside it. `game.biome(x, z)` and
+    /// `ground_height` name the biome at any point.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub biomes: Vec<BiomeShare>,
     pub grid: Grid,
     /// Solid materials between 1 m under the lowest ground and the highest
     /// top of the area, most volume first.
@@ -1231,6 +1245,7 @@ impl Session {
             },
             content: bounds_of(w.edits.bounds_of_last(usize::MAX)),
             ground,
+            biomes: biome_shares(&*w.source, lo, hi),
             grid,
             materials,
             ops,
@@ -1987,4 +2002,37 @@ fn fit_budget(d: &mut WorldDigest, budget: usize) {
         }
         stage += 1;
     }
+}
+
+/// Biomes over the area from a 32 x 32 sample grid (empty for generators
+/// without biomes).
+fn biome_shares(source: &dyn voxel_gen::ChunkSource, lo: [f64; 2], hi: [f64; 2]) -> Vec<BiomeShare> {
+    const N: usize = 32;
+    let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    // Name -> (samples, nearest point to the middle, its distance²).
+    let mut found: BTreeMap<String, (usize, [f64; 2], f64)> = BTreeMap::new();
+    for i in 0..N {
+        for j in 0..N {
+            let x = lo[0] + (hi[0] - lo[0]) * (i as f64 + 0.5) / N as f64;
+            let z = lo[1] + (hi[1] - lo[1]) * (j as f64 + 0.5) / N as f64;
+            let Some(b) = source.biome(x, z) else { continue };
+            let d = (x - mid[0]).powi(2) + (z - mid[1]).powi(2);
+            let e = found.entry(b).or_insert((0, [x, z], d));
+            e.0 += 1;
+            if d < e.2 {
+                e.1 = [x, z];
+                e.2 = d;
+            }
+        }
+    }
+    let mut out: Vec<BiomeShare> = found
+        .into_iter()
+        .map(|(biome, (n, at, _))| BiomeShare {
+            biome,
+            share: r2(n as f64 / (N * N) as f64),
+            at: [r2(at[0]), r2(at[1])],
+        })
+        .collect();
+    out.sort_by(|a, b| b.share.total_cmp(&a.share).then_with(|| a.biome.cmp(&b.biome)));
+    out
 }

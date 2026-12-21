@@ -68,7 +68,14 @@ over between calls, so use a saved play test (`play_test_run`) or
 - `game.hide(id, seconds?)` / `game.show(id)` / `game.hidden(id)`: stop
   drawing a character or thing for a while (invisibility, hiding
   places). `play_state` marks it `hidden`; bots' pictures and
-  `play_observe` leave it out.
+  `play_observe` leave it out. `{untouchable = true}` as a third argument
+  lets attacks pass through it too (a burrowed boss keeps its id).
+- `game.attach(id, part, model, {scale, offset, turn})` /
+  `game.detach(id, part?)` / `game.attached(id)`: weapons, helmets and
+  armour on a rig's parts, seen by every player and in `play_view`
+  (`"body"` for entities without a rig). `play_state` lists them under
+  each entity's `attached`. `game.hold` only sets a player's own
+  first-person hand, so arm a player with both.
 - `game.movement_effect(id, name, {speed, jump, stun}, seconds?)`: slows,
   stuns and hastes that add up (they multiply; the same name replaces),
   unlike `game.set_movement`, whose settings replace each other.
@@ -77,7 +84,11 @@ over between calls, so use a saved play test (`play_test_run`) or
   effects) and `size` is the body as it is now, so a giant shows as one;
   `play_observe` says `big: 5.4 m tall (x3 size)` and lists effects.
 - `game.biome(x, z)`: the biome's name at a place (layered and blocks
-  worlds); `ground_height` gives `biome` per point too.
+  worlds); `ground_height` gives `biome` per point too, and
+  `world_describe` lists the area's `biomes` with their share and a point
+  in each (to place one boss per biome).
+- A failed `play_expect` check or a refused click says `the game is busy:
+  ...` while a script's long job (`game.job`, `game.busy`) is running.
 - `game.job(text, count, step, done?)` spreads a big job over ticks and
   shows players a progress bar; `game.busy(text, done)` /
   `game.not_busy(text?)` show one for work you spread yourself. Bots
@@ -1260,8 +1271,9 @@ after every larger change.
   End early
   with `until` (a trigger entered, everyone arrived, a message).
 - `play_state`, `play_events` and `play_view` (through a bot's eyes;
-  beams, rings, labels and rising text are drawn on it, and what the bot
-  holds is written in the lower right)
+  beams, rings, labels and rising text are drawn on it, effects' particles
+  and models carried with `game.attach` are drawn as players see them,
+  and what the bot holds is written in the lower right)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,

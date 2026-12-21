@@ -1698,6 +1698,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 moves: None,
                 effects: Vec::new(),
                 hidden_until: None,
+                untouchable: false,
+                attached: Vec::new(),
             });
             Ok(id.0)
         })?,
@@ -1715,7 +1717,18 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "hide",
-        scope.create_function(move |_, (id, seconds): (u32, Option<f64>)| {
+        scope.create_function(move |_, (id, seconds, opts): (u32, Option<f64>, Option<Table>)| {
+            let mut untouchable = false;
+            if let Some(t) = opts {
+                for pair in t.pairs::<String, Value>() {
+                    let (k, v) = pair?;
+                    match (k.as_str(), v) {
+                        ("untouchable", Value::Boolean(b)) => untouchable = b,
+                        ("untouchable", _) => return Err(rt_err("game.hide: untouchable must be true or false")),
+                        _ => return Err(rt_err(format!("game.hide: unknown option '{k}' (options: untouchable)"))),
+                    }
+                }
+            }
             let mut a = ac.borrow_mut();
             let tick = a.sim.tick;
             let until = match seconds {
@@ -1733,6 +1746,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .get_mut(&EntityId(id))
                 .ok_or_else(|| rt_err(format!("game.hide: there is no entity {id}")))?;
             e.hidden_until = Some(until);
+            e.untouchable = untouchable;
             Ok(())
         })?,
     )?;
@@ -1740,10 +1754,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         "show",
         scope.create_function(move |_, id: u32| {
             let mut a = ac.borrow_mut();
-            Ok(a.sim
-                .entities
-                .get_mut(&EntityId(id))
-                .is_some_and(|e| e.hidden_until.take().is_some()))
+            Ok(a.sim.entities.get_mut(&EntityId(id)).is_some_and(|e| {
+                e.untouchable = false;
+                e.hidden_until.take().is_some()
+            }))
         })?,
     )?;
     set(
