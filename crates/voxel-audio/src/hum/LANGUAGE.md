@@ -70,7 +70,7 @@ Built-in voices (all balanced to similar loudness): see `sound_language`
 for each one's modules. Pitched: piano, pluck, pad, strings, lead, flute,
 bell, organ, choir, brass, marimba, harp, bass, sub, chip, chipbass.
 Drums (hit with `x`): kick, snare, hat, openhat, clap, tom, shaker,
-crash. Effects: boom, whoosh, zap, blip, rumble.
+crash. Effects: boom, crack, whoosh, zap, blip, rumble.
 
 ## Parts: what plays, bar by bar
 
@@ -107,10 +107,10 @@ pattern plays under a four-bar melody.
 
 ## Sound effects: events in seconds
 
-    voice body = boom
-    voice crack: noise 1 color=pink hp=800; amp 0.001 0.25 0 0.4
+    voice body = boom          // the low rumble
+    voice crack = crack        // the bite on top (1-5 kHz)
     at 0 body x 1.2           // at SECONDS VOICE NOTE LENGTH [VELOCITY]
-    at 0.02 crack x 0.3 0.8
+    at 0 crack x 0.3 0.9
 
 ## Examples
 
@@ -144,7 +144,11 @@ Every render answers with `listening` and `score`:
 
 - `verdict`: good or bad, what it sounds like, the biggest problem and
   its fix. `scores`: clean, balance, harmony, rhythm, interest, overall
-  (out of 10; under 7 needs work, any "bad" problem caps it at 5.5).
+  (out of 10: 8+ good, 6-8 okay, under 6 bad; any "bad" problem caps
+  it at 5.5). The bands are tuned to a person's own good/okay/bad
+  ratings, and they are strict on effects: a bare oscillator beep
+  ("plain"), a boxy 250-500 Hz tone or an all-rumble explosion with
+  nothing above 500 Hz ("muddy") are not good, however clean.
 - `problems`: each with `kind` (clipping, click, loop_seam, too_quiet,
   too_loud, muddy, boomy, thin, harsh, hiss, dull, rough, clash,
   off_key, masking, buried, repetitive, static, mechanical, unsteady,
@@ -164,4 +168,9 @@ its own octave and keep it the loudest pitched part; avoid long notes a
 semitone (or a semitone plus an octave) apart; vary velocities; change
 chords every bar or two and add a second section for loops over ~8 s;
 fade sounds in and out (a few ms of attack and release) so they never
-click.
+click. Music needs something moving (about one new sound a second or
+more). Effects that sound good are layered and alive: a noise
+transient for the attack, a body (tone or sub), movement (filter env,
+vib, unison detune) and a touch of space (reverb or delay); explosions
+need a crack at 1-5 kHz on top of the rumble; tiny blips need level
+(they read quieter than the meter says).

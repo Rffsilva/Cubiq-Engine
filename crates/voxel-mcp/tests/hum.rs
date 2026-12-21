@@ -66,7 +66,7 @@ async fn write_and_hear_sound_in_hum() {
     // A good loop: in key, no clashes, a good verdict.
     let good = ok(&mut c, "sound_write", json!({"name": "theme", "source": GOOD})).await;
     let v = good["verdict"].as_str().unwrap();
-    assert!(v.starts_with("Sounds good") || v.starts_with("Sounds decent"), "{v}");
+    assert!(v.starts_with("Sounds good") || v.starts_with("Sounds okay"), "{v}");
     assert_eq!(good["score"]["chords"], json!(["Am", "F", "C", "G"]), "{good}");
     assert!(
         !good["listening"]["problems"]

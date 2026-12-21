@@ -45,7 +45,8 @@ pub struct Problem {
     pub severity: String,
     /// Short tag: clipping, click, loop_seam, too_quiet, too_loud, muddy,
     /// boomy, thin, harsh, hiss, dull, rough, off_key, unsteady, static,
-    /// repetitive, buried, dc_offset, squashed, long_tail, flat.
+    /// repetitive, buried, dc_offset, squashed, long_tail, flat, sparse,
+    /// plain.
     pub kind: String,
     pub what: String,
     pub fix: String,
@@ -1035,6 +1036,10 @@ pub fn merge_exact(l: &mut Listening, exact: Vec<Problem>) {
         .retain(|p| !kinds.contains(&p.kind) && !(p.kind == "clash" && kinds.iter().any(|k| k == "muddy")));
     // The source is exact about harmony: with no clash found there, the
     // ears' clash estimate does not count against it.
+    // So it is about how much happens (it counts every note start).
+    if !kinds.iter().any(|k| k == "sparse") {
+        l.problems.retain(|p| p.kind != "sparse");
+    }
     if !kinds.iter().any(|k| k == "clash") {
         l.problems.retain(|p| p.kind != "clash");
         l.facts.tension = l.facts.tension.min(0.15);
@@ -1211,7 +1216,15 @@ fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
         ));
     }
     // Level.
-    let (lo, hi) = if music { (-24.0, -11.0) } else { (-30.0, -8.0) };
+    // Short effects sound quieter than their meter reading (the ear
+    // integrates over about 0.2 s), so they need more level.
+    let (lo, hi) = if music {
+        (-24.0, -11.0)
+    } else if f.seconds < 0.25 {
+        (-17.0, -8.0)
+    } else {
+        (-21.0, -8.0)
+    };
     let level = if music { f.loudness_lufs } else { f.loudest_lufs };
     if level < lo {
         p.push(problem(
@@ -1274,9 +1287,31 @@ fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
             "add a bass part (voice = bass or sub) an octave or two below the melody",
         ));
     }
+    let low_share = share("sub") + share("bass");
+    let above_500 = share("mid") + high_share;
+    if !music && low_share > 85.0 && above_500 < 5.0 {
+        p.push(problem(
+            "bad",
+            "muddy",
+            format!(
+                "all low rumble: {above_500:.0}% of the energy is above 500 Hz, so it is a dull thud, and phone or laptop speakers play almost none of it"
+            ),
+            "add a layer with bite at 1-5 kHz: a noise crack (noise hp=1000, fast decay) or a distorted mid tone; keep the low body under it",
+        ));
+    } else if !music && share("low-mid") > 40.0 {
+        p.push(problem(
+            if share("low-mid") > 50.0 { "bad" } else { "warn" },
+            "muddy",
+            format!(
+                "muddy: {:.0}% of the energy sits at 250-500 Hz, a boxy, cardboard sound",
+                share("low-mid")
+            ),
+            "move the tone up an octave, or cut 250-500 Hz ('filter hp cut=400' or 'eq mid=-4') and add some top",
+        ));
+    }
     if high_share > 45.0 || (b("upper-mid") > 4.0 && share("upper-mid") > 15.0) {
         p.push(problem(
-            if high_share > 60.0 { "bad" } else { "warn" },
+            if music && high_share > 60.0 { "bad" } else { "warn" },
             "harsh",
             format!("harsh: {high_share:.0}% of the energy is above 2 kHz (screechy, tiring)"),
             "'filter lp cut=3000' on the brightest voice, use tri or sine instead of square/saw, or lower its level",
@@ -1342,6 +1377,17 @@ fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
             "unsteady",
             format!("hits land {ms:.0} ms off the beat grid on average: sloppy"),
             "quantise the hits to the tempo",
+        ));
+    }
+    if music && f.onsets_per_s < 1.0 && f.seconds > 6.0 {
+        p.push(problem(
+            "warn",
+            "sparse",
+            format!(
+                "little happens: {:.1} new sounds a second; it drifts and gets boring",
+                f.onsets_per_s
+            ),
+            "add a moving part (arp, hats or shaker on eighths, a counter-melody), or vary the melody's rhythm",
         ));
     }
     if music && !f.structure.is_empty() {
@@ -1414,18 +1460,32 @@ fn score(f: &Facts, p: &[Problem]) -> Scores {
             .len() as f32;
         let dynamics = (f.dynamics_db / 3.0).min(2.0);
         (3.0 + letters.min(3.0) + (chords / 2.0).min(2.0) + dynamics
-            - cost(&["repetitive", "static", "flat", "mechanical", "seam_chord", "unfinished"]))
+            - cost(&[
+                "repetitive",
+                "static",
+                "flat",
+                "mechanical",
+                "seam_chord",
+                "unfinished",
+                "sparse",
+                "sparse",
+            ]))
         .clamp(0.0, 10.0)
     } else {
-        10.0
+        (10.0 - 3.0 * cost(&["plain"])).clamp(0.0, 10.0)
     };
     let w = if music {
         [0.25, 0.2, 0.25, 0.15, 0.15]
     } else {
-        [0.35, 0.35, 0.3, 0.0, 0.0]
+        [0.3, 0.3, 0.15, 0.0, 0.25]
     };
     let mut overall: f32 = clean * w[0] + balance * w[1] + harmony * w[2] + rhythm * w[3] + interest * w[4];
-    overall -= 0.6 * p.iter().filter(|x| x.severity == "warn").count() as f32;
+    // Boomy and muddy are one complaint (too much low end): count it once.
+    let low_twice =
+        p.iter().any(|x| x.kind == "boomy" && x.severity == "warn") && p.iter().any(|x| x.kind == "muddy" && x.severity == "warn");
+    let warns = p.iter().filter(|x| x.severity == "warn").count() - usize::from(low_twice);
+    overall -= 0.7 * warns as f32;
+    overall -= 0.25 * p.iter().filter(|x| x.severity == "note").count() as f32;
     if p.iter().any(|x| x.severity == "bad") {
         overall = overall.min(5.5);
     }
@@ -1659,12 +1719,11 @@ fn timeline_of(slices: &[SliceInfo], slice_s: f32, seconds: f32, bpm: Option<f32
 }
 
 fn verdict_of(f: &Facts, s: &Scores, p: &[Problem], like: &str, mood: &str) -> String {
-    let quality = if s.overall >= 8.5 {
+    // Bands tuned to a person's good / okay / bad ratings.
+    let quality = if s.overall >= 8.0 {
         "Sounds good"
-    } else if s.overall >= 7.0 {
-        "Sounds decent"
-    } else if s.overall >= 5.0 {
-        "Sounds weak"
+    } else if s.overall >= 6.0 {
+        "Sounds okay"
     } else {
         "Sounds bad"
     };

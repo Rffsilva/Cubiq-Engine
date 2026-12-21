@@ -125,8 +125,13 @@ pub const PRESETS: &[(&str, &str, &str)] = &[
     // Effect sources.
     (
         "boom",
-        "deep explosion body (use with noise layers)",
+        "deep explosion body: layer a crack on top or it is only a thud",
         "osc brown lp=900; osc sine fixed=55 level=0.8; pitch from=12 time=0.3; filter lp cut=500 env=2 d=0.4; amp 0.004 0.9 0 0.6; drive 0.35; level +2",
+    ),
+    (
+        "crack",
+        "bright noise snap: the bite of explosions, hits and breaks",
+        "noise 1 hp=1500; amp 0.001 0.05 0 0.2; drive 0.3; reverb 0.2 0.5; level +4",
     ),
     (
         "whoosh",
@@ -136,12 +141,12 @@ pub const PRESETS: &[(&str, &str, &str)] = &[
     (
         "zap",
         "laser or spark",
-        "osc square; osc saw level=0.4 semi=7; pitch from=24 time=0.18; amp 0.001 0.2 0 0.08; level +6",
+        "osc square unison=2 detune=12; osc saw level=0.4 semi=7; pitch from=24 time=0.18; filter lp cut=2500 env=2 d=0.15; amp 0.002 0.2 0 0.08; reverb 0.15 0.4; level +9",
     ),
     (
         "blip",
         "short UI blip",
-        "osc square pw=0.3; filter lp cut=4000; amp 0.001 0.06 0 0.03; level +10",
+        "osc square pw=0.3; osc sine oct=1 level=0.3; filter lp cut=2500 env=1.5 d=0.05; amp 0.004 0.08 0 0.05; reverb 0.12 0.3; level +14",
     ),
     (
         "rumble",
