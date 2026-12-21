@@ -15,6 +15,7 @@
 pub mod ast;
 pub mod critique;
 pub mod fft;
+pub mod fit;
 pub mod listen;
 pub mod parse;
 pub mod presets;
@@ -60,7 +61,11 @@ pub fn judge(song: &Song, r: &Rendered) -> Heard {
         looped: song.looped,
     };
     let mut listening = listen::listen(&r.samples, &hints);
-    let score = critique::critique(song, r);
+    let mut score = critique::critique(song, r);
+    if let Some(m) = &song.meant {
+        let tempo = music.then_some(song.tempo);
+        score.issues.extend(fit::check(m, &listening.facts, tempo));
+    }
     listen::merge_exact(&mut listening, score.issues.clone());
     if let Some(k) = &song.key {
         listening.facts.key = Some(k.name());
@@ -190,5 +195,20 @@ mod shortcuts {
     fn a_slow_loop_with_few_notes_is_sparse() {
         let slow = "tempo 70\nloop\nvoice p = pad\np: | [C4 E4 G4] | [A3 C4 E4] | [F3 A3 C4] | [G3 B3 D4] |\n";
         assert!(kinds(slow).contains(&"warn:sparse".to_string()), "{:?}", kinds(slow));
+    }
+
+    #[test]
+    fn a_sound_that_misses_its_job_does_not_fit() {
+        let beep = "meant door\nvoice b: osc square fixed=560; pitch slide=7; amp 0.03 0.05 1 0.15; reverb 0.15 0.25\nat 0 b x 0.4\n";
+        assert!(kinds(beep).contains(&"bad:doesnt_fit".to_string()), "{:?}", kinds(beep));
+        let boomy = "meant footstep\nvoice n: noise 1 lp=600; amp 0.002 0.05 1 0.08\nvoice b: osc sine fixed=60; amp 0.002 0.05 0 0.1; level +6\nat 0 n x 0.05\nat 0 b x 0.06\n";
+        assert!(kinds(boomy).contains(&"bad:doesnt_fit".to_string()), "{:?}", kinds(boomy));
+        let rushed = "tempo 120\nloop\nmeant tense stealth\nvoice p = pad\nvoice m = flute\n\
+                      p: | {Am} | {F} | {E} | {Am} |\nm: | A4 C5 E5 - | F5 E5 C5 - | B4 - E5 - | A4 - - - |\n";
+        assert!(kinds(rushed).contains(&"bad:doesnt_fit".to_string()), "{:?}", kinds(rushed));
+        // Overrides on the line set the checks.
+        let ok = "meant door noise=0-1\nvoice b: osc square fixed=560; pitch slide=7; amp 0.03 0.05 1 0.15\nat 0 b x 0.4\n";
+        assert!(!kinds(ok).contains(&"bad:doesnt_fit".to_string()), "{:?}", kinds(ok));
+        assert!(super::parse("meant door len=x\n").is_err());
     }
 }

@@ -417,6 +417,14 @@ whoosh, zap, blip, rumble).
   noise thump, keep short tones dry and square/saw tones above about
   300 Hz, and save reverb for noise hits and longer sounds. In music, vary
   the melody's rhythm between bars ("same_rhythm" otherwise).
+  Start every source with `meant WHAT` ("meant footstep", "meant tense
+  stealth"): the ears then check the sound fits its job and say
+  "doesnt_fit" (bad) when it does not: a footstep that booms, a door
+  that is a pure beep, a splash with a crack or thump (it rings like
+  metal), a laser too short to hear fall, stealth music over 95 bpm.
+  Add checks of your own on the line: `len=0.1-0.3` (seconds heard),
+  `noise=0.4-1`, `low=35` (most % below 250 Hz), `moves=-24--5`
+  (semitones), `tempo=60-90`. `sound_language` lists the built-in jobs.
 - `sound_listen {"name": "coin"}` hears any sound the same way: Hum,
   designed, imported (WAV/OGG) or built-in; `{"source": "..."}` hears a
   draft without saving it.

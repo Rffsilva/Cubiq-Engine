@@ -614,12 +614,20 @@ impl SfxParams {
             .unwrap_or("");
         let ui = matches!(kind, "blip");
         let impact = matches!(kind, "hit" | "land");
+        // Water washes (no crack, no thump: those ring like a metal
+        // plate); footsteps stay dry and light (a low body booms).
+        let wash = kind == "splash";
+        let light = kind == "step";
         // Hold long enough for a pitch jump to be heard, and a tone with
         // a pitch move long enough for the pitch to land (a sweep inside
         // 50 ms sounds like an off-key glitch).
         let mut gate = (self.attack + self.sustain).max(0.005);
         if self.arp_time > 0.0 && self.arp_mult != 1.0 {
             gate = gate.max(self.arp_time + 0.04);
+        }
+        if kind == "laser" {
+            // Long enough to hear the zap fall.
+            gate = gate.max(0.22);
         }
         if !noise {
             gate = gate.max(0.06);
@@ -669,9 +677,12 @@ impl SfxParams {
             if !noise && st.abs() < 7.0 {
                 st = 7.0f32.copysign(st);
             }
+            if kind == "laser" && st < 0.0 {
+                st = st.min(-12.0);
+            }
             pitch.push(format!("slide={st:.2}"));
         }
-        if self.vibrato_depth > 0.0 {
+        if self.vibrato_depth > 0.0 && kind != "magic" {
             // Slow and shallow: fast, deep vibrato warbles out of tune.
             pitch.push(format!(
                 "vib={:.1}/{:.2}",
@@ -711,25 +722,54 @@ impl SfxParams {
         ));
         if self.highpass > 0.0 || noise {
             // Noise bodies leave the lows to the sine body under them.
-            let hp = if noise { self.highpass.max(200.0) } else { self.highpass };
+            let hp = if wash || light {
+                self.highpass.max(400.0)
+            } else if noise {
+                self.highpass.max(200.0)
+            } else {
+                self.highpass
+            };
             v.push(format!("filter hp cut={:.0}", hp.clamp(10.0, 20000.0)));
         }
         v.push(format!(
             "amp {:.3} 0.05 1 {:.3}",
-            self.attack.max(0.002),
-            self.decay.max(if noise { 0.08 } else { 0.005 })
+            self.attack.max(if wash { 0.015 } else { 0.002 }),
+            self.decay.max(if wash {
+                0.4
+            } else if light {
+                0.05
+            } else if kind == "laser" {
+                0.15
+            } else if noise {
+                0.08
+            } else {
+                0.005
+            })
         ));
-        if self.echo > 0.0 {
-            v.push(format!("delay {:.3} {:.2} 0.4", self.echo.min(2.0), self.echo_feedback.min(0.9)));
+        if self.echo > 0.0 && noise {
+            // Echoes of a noise hit come back as pops: a bigger room
+            // instead, and a longer tail.
+            v.push(format!("reverb {:.2} 0.8", (0.2 + self.echo_feedback * 0.4).min(0.5)));
+        } else if self.echo > 0.0 {
+            // Keep echoes short: a long trail drags.
+            v.push(format!("delay {:.3} {:.2} 0.35", self.echo.min(2.0), self.echo_feedback.min(0.3)));
+        }
+        if kind == "magic" {
+            // A shimmer, not a wobble (vibrato reads as out of tune).
+            v.push("tremolo 9 0.35".into());
         }
         let level = (20.0 * self.volume.max(0.01).log10() + 6.0 + extra).min(24.0);
         v.push(format!("level {level:.1}"));
         // A small room only for noise and long sounds: on a short tone
         // the tail blurs it into mud.
-        if noise || gate >= 0.3 {
-            v.push("reverb 0.15 0.25".into());
+        if (noise || gate >= 0.3) && !(noise && self.echo > 0.0) {
+            v.push(if wash { "reverb 0.25 0.5" } else { "reverb 0.15 0.25" }.into());
         }
         let mut out = format!("// {words}\n");
+        if !kind.is_empty() {
+            // The ears check that it fits the job.
+            out += &format!("meant {kind}\n");
+        }
         if gain_db != 0.0 {
             out += &format!("gain {gain_db:.1}\n");
         }
@@ -742,14 +782,46 @@ impl SfxParams {
                 extra + 2.0
             );
         }
-        if noise {
+        if kind == "door" {
+            // A door is a machine: a grinding rattle while it moves and a
+            // clunk when it stops (a tone alone is a beep).
+            out += &format!(
+                "voice grind: noise 1 hp=250 lp=1800; tremolo 24 0.7; amp 0.02 0.05 1 0.08; level {:.1}\n",
+                extra + 12.0
+            );
+            out += &format!(
+                "voice clunk: noise 1 hp=150 lp=2200; amp 0.002 0.06 0 0.1; drive 0.3; level {:.1}\n",
+                extra + 6.0
+            );
+        }
+        if kind == "magic" {
+            // Sparkle an octave and a fifth up: a lone sine is thin.
+            out += &format!(
+                "voice sparkle: osc tri fixed={:.1}; pitch slide=7; tremolo 13 0.6; amp 0.08 0.1 0.6 0.3; level {:.1}\n",
+                main_hz * 3.0,
+                extra - 8.0
+            );
+        }
+        if wash {
+            // Spray: a fluttering hiss on top of the wash.
+            out += &format!(
+                "voice spray: noise 1 hp=3000 lp=9000; tremolo 17 0.6; amp 0.01 0.1 0.4 0.4; level {:.1}\n",
+                extra - 4.0
+            );
+        } else if noise {
             // Noise hits get a pitched body under them and a crack on top.
             // Felt, not heard as a note: keep the body under 80 Hz.
             let body = (self.freq * 0.25).clamp(45.0, 70.0);
+            // Steps get no body (it booms); landings a soft one.
+            let body_db = match kind {
+                "step" => -40.0,
+                "land" => -7.0,
+                _ => -2.0,
+            };
             out += &format!(
                 "voice body: osc sine fixed={body:.1}; pitch from=7 time=0.12; amp 0.002 0.05 0 {:.3}; level {:.1}\n",
                 (self.decay * 0.6).clamp(0.05, 1.5),
-                extra - 2.0
+                extra + body_db
             );
             out += &format!(
                 "voice crack: noise 1 hp=1500 lp=5000; amp 0.004 0.06 0 {:.3}; drive 0.3; level {:.1}\n",
@@ -762,7 +834,15 @@ impl SfxParams {
         if impact {
             out += "at 0 thump x 0.03\n";
         }
-        if noise {
+        if kind == "door" {
+            out += &format!("at 0 grind x {gate:.3}\nat {gate:.3} clunk x 0.03\n");
+        }
+        if kind == "magic" {
+            out += &format!("at 0.05 sparkle x {gate:.3}\n");
+        }
+        if wash {
+            out += &format!("at 0 spray x {:.3}\n", gate.max(0.1));
+        } else if noise {
             out += &format!("at 0 body x {:.3}\nat 0 crack x 0.02\n", gate.max(0.06));
         }
         out
