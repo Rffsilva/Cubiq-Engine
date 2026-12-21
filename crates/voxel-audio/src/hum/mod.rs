@@ -100,6 +100,43 @@ mod shortcuts {
             let (_, r, heard) = super::hear(&src).unwrap_or_else(|e| panic!("{k}: {e:?}\n{src}"));
             assert!(r.samples.iter().any(|x| x.abs() > 0.01), "{k} silent\n{src}");
             eprintln!("{k}: {}", heard.listening.verdict);
+            // The shortcut's effects are layered and leveled: never a
+            // plain beep, a thud or a "bad" problem.
+            let p = &heard.listening.problems;
+            assert!(
+                !p.iter().any(|x| x.kind == "plain" || x.severity == "bad"),
+                "{k}: {:?}\n{src}",
+                p.iter().map(|x| &x.what).collect::<Vec<_>>()
+            );
         }
+    }
+
+    fn kinds(src: &str) -> Vec<String> {
+        let (_, _, h) = super::hear(src).unwrap();
+        h.listening.problems.iter().map(|p| format!("{}:{}", p.severity, p.kind)).collect()
+    }
+
+    // Rules tuned to a person's good/okay/bad ratings of 12 sounds.
+    #[test]
+    fn a_bare_beep_is_plain_and_a_layered_one_is_not() {
+        let beep = "voice b: osc square; amp 0.003 0.05 1 0.1; level 6\nat 0 b C5 0.2\n";
+        assert!(kinds(beep).contains(&"warn:plain".to_string()), "{:?}", kinds(beep));
+        let layered = "reverb 0.12\nvoice b: osc square unison=3 detune=7; filter lp cut=2000 env=1.5 d=0.2; amp 0.003 0.05 1 0.1; level 6\n\
+                       voice t: noise 1 hp=2500; amp 0.001 0.015 0 0.03; level -8\nat 0 b C5 0.2\nat 0 t x 0.01\n";
+        assert!(!kinds(layered).iter().any(|k| k.ends_with(":plain")), "{:?}", kinds(layered));
+    }
+
+    #[test]
+    fn an_explosion_with_no_crack_is_a_thud() {
+        let thud = "voice body = boom\nat 0 body x 1.2\n";
+        assert!(kinds(thud).contains(&"bad:muddy".to_string()), "{:?}", kinds(thud));
+        let with_crack = "voice body = boom\nvoice crack = crack\nat 0 body x 1.2\nat 0 crack x 0.3 0.9\n";
+        assert!(!kinds(with_crack).iter().any(|k| k.starts_with("bad:")), "{:?}", kinds(with_crack));
+    }
+
+    #[test]
+    fn a_slow_loop_with_few_notes_is_sparse() {
+        let slow = "tempo 70\nloop\nvoice p = pad\np: | [C4 E4 G4] | [A3 C4 E4] | [F3 A3 C4] | [G3 B3 D4] |\n";
+        assert!(kinds(slow).contains(&"warn:sparse".to_string()), "{:?}", kinds(slow));
     }
 }

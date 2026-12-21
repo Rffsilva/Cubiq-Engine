@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::ast::{Key, Song};
+use super::ast::{Fx, Key, Song, Voice, Wave};
 use super::listen::{Problem, pair_tension};
 use super::render::{Played, Rendered};
 use super::theory::{estimate_chord, estimate_key, note_name};
@@ -420,6 +420,57 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
             format!("every part repeats one bar for all {bars} bars"),
             "write 4 different bars (a chord change per bar) or add a second section".into(),
         ));
+    }
+
+    // How much happens: distinct note starts a second. Under two, a loop
+    // drifts and bores (tuned to a person's ratings).
+    let secs_all = r.samples.len() as f32 / RATE as f32;
+    if bars >= 2 && song.events.is_empty() && secs_all >= 6.0 {
+        let mut starts: Vec<i64> = r.played.iter().map(|p| (p.t * 100.0).round() as i64).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let rate = starts.len() as f32 / secs_all;
+        if rate < 2.0 {
+            issues.push(issue(
+                "warn",
+                "sparse",
+                format!("little happens: {rate:.1} new notes a second; it drifts and gets boring"),
+                "add a moving part (a broken-chord arp on eighths, hats or shaker), or give the melody more notes".into(),
+            ));
+        }
+    }
+
+    // A sound effect made of bare oscillators with no movement, layering or
+    // space sounds cheap (a raw beep), even when nothing is wrong with it.
+    let music = bars >= 2 && (song.looped || song.score_seconds() >= 3.0) && song.events.is_empty();
+    if !music {
+        let used: Vec<&Voice> = song.voices.iter().filter(|v| r.played.iter().any(|p| p.voice == v.name)).collect();
+        let space = song.reverb > 0.0
+            || used.iter().any(|v| {
+                v.fx.iter()
+                    .any(|f| matches!(f, Fx::Reverb { .. } | Fx::Delay { .. } | Fx::Chorus { .. } | Fx::Tremolo { .. }))
+            });
+        let motion = used.iter().any(|v| {
+            v.filters.iter().any(|f| f.env.abs() > 0.0)
+                || v.pitch.vib_depth > 0.0
+                || !v.pitch.arp.is_empty()
+                || v.oscs.iter().any(|o| o.unison > 1 || o.fm_index > 0.0)
+        });
+        let sources: usize = used.iter().map(|v| v.oscs.len()).sum();
+        let textured = used.iter().any(|v| {
+            v.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown))
+                && v.oscs.iter().any(|o| !matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown))
+        }) || used.len() >= 2;
+        if !used.is_empty() && !space && !motion && !(textured && sources >= 3) {
+            issues.push(issue(
+                "warn",
+                "plain",
+                format!("plain: {sources} bare oscillator(s) with no layering, movement or space; it sounds like a cheap beep"),
+                "layer it (a noise transient for the attack, a sub or octave layer for body), add movement \
+                 (filter env=, vib, unison=3 detune=), and a touch of space (reverb 0.15 or delay)"
+                    .into(),
+            ));
+        }
     }
 
     let rank = |s: &str| match s {

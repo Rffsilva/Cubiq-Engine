@@ -614,6 +614,19 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
     if spec.drums {
         out += "voice kick = kick\nvoice snare = snare\nvoice hat = hat\n";
     }
+    // Slow or drumless pieces get a broken-chord part so something always
+    // moves (the ears call a piece with under one new sound a second
+    // sparse and boring).
+    let slow = matches!(mood, Mood::Calm | Mood::Sad | Mood::Spooky | Mood::Mystery);
+    let arp = spec.pad && (!spec.drums || slow);
+    if arp {
+        let v = match mood {
+            Mood::Spooky | Mood::Mystery => "bell",
+            Mood::Calm | Mood::Sad => "harp",
+            _ => "pluck",
+        };
+        out += &format!("voice arp = {v}\n  delay 3/16 0.25 0.2\n");
+    }
     out += "\n";
     // Chord roots and triads per bar from the chord names.
     let triads: Vec<Vec<i32>> = c
@@ -668,6 +681,75 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
         out += "chords vol=-8: ";
         out += &bar_line(&bars);
     }
+    if arp {
+        // Chord tones an octave up, as eighths; the second half of a long
+        // loop climbs higher so it does not repeat the first.
+        let half = triads.len() / 2;
+        // The melody note sounding at each eighth, to steer around clashes.
+        let mut mel = vec![[None::<i32>; 8]; triads.len()];
+        for n in &c.melody {
+            let b = (n.bar.max(1) - 1) as usize;
+            let slot = ((n.beat - 1.0) * 2.0).round().max(0.0) as usize;
+            let len = (n.beats * 2.0).round().max(1.0) as usize;
+            let Some(m) = crate::hum::theory::parse_note(&n.note, 4) else {
+                continue;
+            };
+            for k in slot..(slot + len).min(8) {
+                if b < mel.len() {
+                    mel[b][k] = Some(m.round() as i32);
+                }
+            }
+        }
+        let bars: Vec<Vec<String>> = triads
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let up = if triads.len() >= 8 && i >= half { 24 } else { 12 };
+                let midi = |k: usize| t[k % 3] + up + if k >= 3 { 12 } else { 0 };
+                let tension = |m: i32, j: usize| {
+                    mel.get(i)
+                        .and_then(|row| row[j])
+                        .map(|x| crate::hum::listen::pair_tension(m, x))
+                        .unwrap_or(0.0)
+                };
+                // Swap a chord tone that rubs against the melody for the
+                // chord tone that rubs least.
+                let pick = |k: usize, j: usize| -> i32 {
+                    if tension(midi(k), j) < 0.3 {
+                        return midi(k);
+                    }
+                    (0..4)
+                        .map(midi)
+                        .min_by(|a, b| tension(*a, j).total_cmp(&tension(*b, j)))
+                        .unwrap_or(midi(k))
+                };
+                let order: [usize; 8] = if triads.len() >= 8 && i >= half {
+                    [3, 2, 1, 0, 1, 2, 3, 2]
+                } else {
+                    [0, 1, 2, 3, 2, 1, 2, 1]
+                };
+                order
+                    .iter()
+                    .enumerate()
+                    .map(|(j, k)| {
+                        format!(
+                            "{}{}",
+                            note_name(pick(*k, j)),
+                            if j == 0 {
+                                "!"
+                            } else if j % 2 == 1 {
+                                "?"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        out += "arp vol=-7: ";
+        out += &bar_line(&bars);
+    }
     if spec.bass {
         let bars: Vec<Vec<String>> = triads
             .iter()
@@ -678,7 +760,25 @@ pub fn to_hum(spec: &MusicSpec, c: &Composition, words: &str) -> String {
                     Mood::Calm | Mood::Sad | Mood::Spooky => vec!["R", "-", "-", "-", "-", "-", "-", "."],
                     _ => vec!["R", "-", "-", ".", "R", "-", "-", "."],
                 };
-                pat.iter().map(|x| if *x == "R" { r.clone() } else { x.to_string() }).collect()
+                // Accent the downbeat and soften the rest: a played feel.
+                let mut first = true;
+                pat.iter()
+                    .enumerate()
+                    .map(|(j, x)| {
+                        if *x != "R" {
+                            return x.to_string();
+                        }
+                        let mark = if first {
+                            "!"
+                        } else if j % 4 == 0 {
+                            ""
+                        } else {
+                            "?"
+                        };
+                        first = false;
+                        format!("{r}{mark}")
+                    })
+                    .collect()
             })
             .collect();
         out += "low vol=-4: ";

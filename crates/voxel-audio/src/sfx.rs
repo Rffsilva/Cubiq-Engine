@@ -581,6 +581,32 @@ impl SfxParams {
     /// Close to [`SfxParams::render`], not identical: Hum has no duty
     /// sweep, slide curve or repeat.
     pub fn to_hum(&self, words: &str) -> String {
+        let src = self.hum_layers(words, 0.0);
+        // Set the level by ear: render once, then aim the loudest moment
+        // at about -13 LUFS (short sounds read quieter, so they get more).
+        let target = if self.attack + self.sustain + self.decay < 0.25 {
+            -12.0
+        } else {
+            -13.5
+        };
+        match crate::hum::hear(&src) {
+            Ok((_, _, h)) if h.listening.facts.loudest_lufs > -90.0 => {
+                let gain = (target - h.listening.facts.loudest_lufs).clamp(-18.0, 30.0);
+                self.hum_layers(words, gain)
+            }
+            _ => src,
+        }
+    }
+
+    /// The effect as Hum: the main tone plus the layers that keep it
+    /// from sounding like a bare beep (an attack transient, body or
+    /// brightness, movement and a little room).
+    fn hum_layers(&self, words: &str, gain_db: f32) -> String {
+        // `gain` goes up to 12 dB; the rest raises every voice's level.
+        let extra = (gain_db - 12.0).max(0.0);
+        let gain_db = gain_db.min(12.0);
+        let noise = self.wave == Wave::Noise;
+        let gate = (self.attack + self.sustain).max(0.005);
         let mut v = Vec::new();
         let wave = match self.wave {
             Wave::Square => format!("osc pulse pw={:.2} fixed={:.1}", self.duty.clamp(0.05, 0.95), self.freq),
@@ -589,8 +615,27 @@ impl SfxParams {
             Wave::Triangle => format!("osc tri fixed={:.1}", self.freq),
             Wave::Noise => format!("noise 1 lp={:.0}", (self.freq * 4.0).clamp(200.0, 16000.0)),
         };
-        v.push(wave);
-        let gate = (self.attack + self.sustain).max(0.005);
+        if noise {
+            v.push(wave);
+        } else {
+            // Three detuned copies: a thicker, moving tone. Low tones sit
+            // in the boxy 250-500 Hz range or below what small speakers
+            // play, so they get octaves above that carry them.
+            let low = self.freq < 500.0;
+            v.push(format!("{wave} unison=3 detune=7{}", if low { " level=0.5" } else { "" }));
+            let up = |m: f32| match self.wave {
+                Wave::Square => format!("osc pulse pw={:.2} fixed={:.1}", self.duty.clamp(0.05, 0.95), self.freq * m),
+                Wave::Saw => format!("osc saw fixed={:.1}", self.freq * m),
+                Wave::Sine => format!("osc sine fixed={:.1}", self.freq * m),
+                _ => format!("osc tri fixed={:.1}", self.freq * m),
+            };
+            if low {
+                v.push(format!("{} level=1", up(2.0)));
+            }
+            if self.freq < 200.0 {
+                v.push(format!("{} level=0.7", up(4.0)));
+            }
+        }
         let mut pitch = Vec::new();
         if self.slide != 0.0 {
             pitch.push(format!("slide={:.2}", (self.slide * 12.0 * gate).clamp(-60.0, 60.0)));
@@ -608,19 +653,56 @@ impl SfxParams {
         if !pitch.is_empty() {
             v.push(format!("pitch {}", pitch.join(" ")));
         }
-        if self.lowpass > 0.0 {
-            v.push(format!("filter lp cut={:.0}", self.lowpass.clamp(10.0, 20000.0)));
-        }
+        // A filter that closes as the sound fades: movement.
+        let cut = if self.lowpass > 0.0 {
+            self.lowpass.max(self.freq * 6.0).clamp(10.0, 20000.0)
+        } else if noise {
+            (self.freq * 4.0).clamp(400.0, 12000.0)
+        } else {
+            (self.freq * 8.0).clamp(1500.0, 12000.0)
+        };
+        v.push(format!(
+            "filter lp cut={:.0} env=1.5 d={:.3}",
+            (cut * 0.6).max(10.0),
+            (gate + self.decay).max(0.02)
+        ));
         if self.highpass > 0.0 {
             v.push(format!("filter hp cut={:.0}", self.highpass.clamp(10.0, 20000.0)));
         }
-        v.push(format!("amp {:.3} 0.05 1 {:.3}", self.attack, self.decay.max(0.005)));
+        v.push(format!("amp {:.3} 0.05 1 {:.3}", self.attack.max(0.002), self.decay.max(0.005)));
         if self.echo > 0.0 {
             v.push(format!("delay {:.3} {:.2} 0.4", self.echo.min(2.0), self.echo_feedback.min(0.9)));
         }
-        let level = 20.0 * self.volume.max(0.01).log10() + 6.0;
+        let level = (20.0 * self.volume.max(0.01).log10() + 6.0 + extra).min(24.0);
         v.push(format!("level {level:.1}"));
-        format!("// {words}\nvoice fx: {}\nat 0 fx x {:.3}\n", v.join("; "), gate)
+        // A small room on the main voice: space without a long tail.
+        v.push("reverb 0.15 0.25".into());
+        let mut out = format!("// {words}\n");
+        if gain_db != 0.0 {
+            out += &format!("gain {gain_db:.1}\n");
+        }
+        out += &format!("voice fx: {}\n", v.join("; "));
+        // A short noise tick gives the attack an edge.
+        out += &format!("voice tick: noise 1 hp=2500; amp 0.001 0.015 0 0.03; level {:.1}\n", extra - 8.0);
+        if noise {
+            // Noise hits get a pitched body under them and a crack on top.
+            let body = (self.freq * 0.25).clamp(45.0, 140.0);
+            out += &format!(
+                "voice body: osc sine fixed={body:.1}; pitch from=7 time=0.12; amp 0.002 0.05 0 {:.3}; level {:.1}\n",
+                (self.decay * 0.6).clamp(0.05, 1.5),
+                extra - 2.0
+            );
+            out += &format!(
+                "voice crack: noise 1 hp=1500; amp 0.001 0.04 0 {:.3}; level {:.1}\n",
+                (self.decay * 0.25).clamp(0.03, 0.4),
+                extra - 4.0
+            );
+        }
+        out += &format!("at 0 fx x {gate:.3}\nat 0 tick x 0.01\n");
+        if noise {
+            out += &format!("at 0 body x {gate:.3}\nat 0 crack x 0.02\n");
+        }
+        out
     }
 }
 
