@@ -59,6 +59,44 @@ async fn a_demon_from_words_has_what_was_asked_for() {
         assert!(parts.contains(&p), "{p} is not in {parts:?}");
     }
 
+    // 8 mm voxels, and 4 mm on what people look at closely.
+    let mut fine = std::collections::HashMap::new();
+    for p in ["demon--head", "demon--hand_r", "demon--chest"] {
+        let t = std::fs::read_to_string(tmp.path().join(format!("game/assets/prefabs/{p}.toml"))).unwrap();
+        let d: u32 = t.lines().find_map(|l| l.strip_prefix("detail = ")).unwrap().parse().unwrap();
+        fine.insert(p, d);
+    }
+    assert_eq!((fine["demon--head"], fine["demon--hand_r"], fine["demon--chest"]), (16, 16, 8));
+    // However fine, the head sits on the neck and the feet on the floor.
+    let coarse = ok(&mut c, "model_write", json!({"name": "blocky", "source": DEMON, "detail": 2})).await;
+    let notes = coarse["saved"]["notes"].to_string();
+    assert!(notes.contains("the rig shows voxels of 31 mm\""), "{notes}");
+    let blocky = ok(&mut c, "rig_get", json!({"name": "blocky"})).await;
+    let find = |r: &Value, n: &str| {
+        r["rig"]["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    for n in ["hips", "chest", "head", "hand_r", "foot_l"] {
+        let (a, b) = (find(&rig, n), find(&blocky, n));
+        assert_eq!(a["parent"], b["parent"]);
+        for k in ["pivot", "offset"] {
+            for i in 0..3 {
+                let d = a[k][i].as_f64().unwrap() - b[k][i].as_f64().unwrap();
+                assert!(d.abs() < 0.04, "{n} {k}: {} and {}", a[k], b[k]);
+            }
+        }
+    }
+    let a = c
+        .call("model_write", json!({"name": "no", "source": DEMON, "close_detail": 5}))
+        .await
+        .unwrap();
+    assert!(!a.ok && a.text.contains("close_detail") && a.text.contains("4 mm"), "{}", a.text);
+
     // The same name again is refused before the long build.
     let a = c.call("model_write", json!({"name": "demon", "source": DEMON})).await.unwrap();
     assert!(!a.ok && a.text.contains("overwrite"), "{}", a.text);

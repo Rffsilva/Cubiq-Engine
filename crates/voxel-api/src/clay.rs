@@ -16,10 +16,9 @@ use voxel_clay::{Field, Fine, Mesh, Model, Paint};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::limits::VOXEL;
+use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::materials::{MaterialSpec, ProjectMaterial};
 use crate::mesh_import::reduce_colours;
-use crate::models::FineModel;
 use crate::prefabs::{PrefabInfo, check_description};
 use crate::session::Session;
 use crate::session::rigs::RigInfo;
@@ -39,8 +38,10 @@ struct Cells {
 struct RigPart {
     name: String,
     parent: Option<usize>,
-    /// Joint, voxels from the model's origin on the floor.
+    /// Joint, metres from the model's origin.
     joint: glam::Vec3,
+    /// Model voxels to a world voxel.
+    detail: u8,
     cells: Cells,
 }
 
@@ -52,7 +53,28 @@ pub struct Built {
     pub report: Report,
     detail: u8,
     whole: Cells,
+    /// Where its feet stand, metres.
+    floor: f32,
     rig: Vec<RigPart>,
+}
+
+impl Built {
+    /// The whole model's box, voxels, and which of them are filled (x
+    /// fastest, then y, then z).
+    pub fn filled(&self) -> (IVec3, Vec<bool>) {
+        let s = self.whole.size;
+        let mut out = vec![false; s.x as usize * s.y as usize * s.z as usize];
+        for (p, _) in &self.whole.cells {
+            let q = *p - self.whole.lo;
+            out[(q.x + s.x * (q.y + s.y * q.z)) as usize] = true;
+        }
+        (s, out)
+    }
+
+    /// Edge of the whole model's voxels, metres.
+    pub fn voxel_m(&self) -> f64 {
+        VOXEL / self.detail as f64
+    }
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -94,6 +116,13 @@ pub fn look(model: &Model) -> (Model, Mesh, Report) {
 }
 
 fn boxed(cells: Vec<(IVec3, Paint)>) -> Cells {
+    if cells.is_empty() {
+        return Cells {
+            lo: IVec3::ZERO,
+            size: IVec3::ZERO,
+            cells,
+        };
+    }
     let (lo, hi) = cells.iter().fold((IVec3::MAX, IVec3::MIN), |(a, b), c| (a.min(c.0), b.max(c.0)));
     Cells {
         lo,
@@ -102,14 +131,40 @@ fn boxed(cells: Vec<(IVec3, Paint)>) -> Cells {
     }
 }
 
-/// Works a text out. `detail`: 1, 2 or 4 model voxels to a world voxel,
-/// or None for the finest that fits. `rig`: also cut it at its joints.
-pub fn build(source: &str, detail: Option<u8>, rig: bool) -> ApiResult<Built> {
-    if detail.is_some_and(|d| ![1, 2, 4].contains(&d)) {
-        return Err(ApiError::invalid(
-            "detail",
-            "detail is 1 (6.25 cm voxels), 2 (3.125 cm) or 4 (1.5625 cm)",
-        ));
+/// Heads and hands, with all that sits on them (jaws, fingers, horns): the
+/// parts people look at closely.
+fn looked_at(m: &Model) -> Vec<bool> {
+    let on = |i: usize| {
+        let mut p = Some(i);
+        while let Some(q) = p {
+            if matches!(m.parts[q].stem.as_str(), "head" | "hand") {
+                return true;
+            }
+            p = m.parts[q].parent;
+        }
+        false
+    };
+    (0..m.parts.len()).map(on).collect()
+}
+
+/// How fine to make a model: `detail` and `close_detail` are model voxels to
+/// a world voxel (1, 2, 4, 8 or 16).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Fineness {
+    /// None: 4 (1.6 cm) for a thing, 8 (8 mm) for a rig up to 4 m, less
+    /// for bigger ones.
+    pub detail: Option<u8>,
+    /// Heads and hands of a rig. None: twice as fine as the rest of it when
+    /// that was left out too, otherwise the same.
+    pub close: Option<u8>,
+}
+
+/// Works a text out. `rig`: also cut it at its joints.
+pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
+    for (field, d) in [("detail", fine.detail), ("close_detail", fine.close)] {
+        if d.is_some_and(|d| !DETAILS.contains(&d)) {
+            return Err(ApiError::invalid(field, DETAILS_HELP));
+        }
     }
     let model = parse(source, None)?;
     if voxel_clay::mesh::is_empty(&model) {
@@ -122,9 +177,25 @@ pub fn build(source: &str, detail: Option<u8>, rig: bool) -> ApiResult<Built> {
         let n = (size / (VOXEL / d as f64)).ceil() + 2.0;
         n.max_element() <= MAX_MODEL_EDGE as f64 && n.x * n.y * n.z <= MAX_MODEL_VOXELS as f64
     };
-    let detail = match detail {
+    let rig = rig && model.parts.len() > 1;
+    // A rig is stored part by part, so its parts may be finer than one
+    // prefab of the whole can be.
+    let tall = |d: u8| size.max_element() / (VOXEL / d as f64);
+    let rig_detail = match fine.detail {
+        Some(d) if tall(d) <= MAX_MODEL_EDGE as f64 => d,
+        Some(_) => {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("a model {:.1} m long is too big for that detail", size.max_element()),
+            )
+            .with_field("detail")
+            .with_hint("leave detail out to get one that fits"));
+        }
+        None => [8, 4, 2].into_iter().find(|d| tall(*d) <= RIG_VOXELS).unwrap_or(1),
+    };
+    let detail = match fine.detail {
         Some(d) if fits(d) => d,
-        Some(_) if fits(1) => {
+        Some(_) if fits(1) && !rig => {
             return Err(ApiError::new(
                 ErrorCode::LimitExceeded,
                 format!(
@@ -135,28 +206,32 @@ pub fn build(source: &str, detail: Option<u8>, rig: bool) -> ApiResult<Built> {
             .with_field("detail")
             .with_hint("leave detail out to get the finest that fits"));
         }
-        _ => [4, 2, 1].into_iter().find(|d| fits(*d)).ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::LimitExceeded,
-                format!(
-                    "the model is {:.1} x {:.1} x {:.1} m: too big for one prefab",
-                    size.x, size.y, size.z
-                ),
-            )
-            .with_field("source")
-            .with_hint(format!(
-                "at most {:.0} m on a side and {MAX_MODEL_VOXELS} voxels in its box; make it smaller, or write it as several models",
-                MAX_MODEL_EDGE as f64 * VOXEL
-            ))
-        })?,
+        most => [16, 8, 4, 2, 1]
+            .into_iter()
+            .filter(|d| *d <= most.unwrap_or(if rig { rig_detail } else { 4 }))
+            .find(|d| fits(*d))
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::LimitExceeded,
+                    format!(
+                        "the model is {:.1} x {:.1} x {:.1} m: too big for one prefab",
+                        size.x, size.y, size.z
+                    ),
+                )
+                .with_field("source")
+                .with_hint(format!(
+                    "at most {:.0} m on a side and {MAX_MODEL_VOXELS} voxels in its box; make it smaller, or write it as several models",
+                    MAX_MODEL_EDGE as f64 * VOXEL
+                ))
+            })?,
     };
     let cell = (VOXEL / detail as f64) as f32;
-    let voxels = |m: &Model| {
-        let v = voxel_clay::voxels::voxels(m, cell, true);
+    let voxels = |m: &Model, cell: f32, within: &[(glam::Vec3, glam::Vec3)]| {
+        let v = voxel_clay::voxels::voxels_in(m, cell, true, within);
         let from = (v.origin / cell).round().as_ivec3();
         v.cells.into_iter().map(move |(p, c, part)| (p + from, c, part)).collect::<Vec<_>>()
     };
-    let whole = boxed(voxels(&posed).into_iter().map(|c| (c.0, c.1)).collect());
+    let whole = boxed(voxels(&posed, cell, &[]).into_iter().map(|c| (c.0, c.1)).collect());
     if whole.cells.is_empty() {
         return Err(ApiError::invalid(
             "source",
@@ -164,11 +239,21 @@ pub fn build(source: &str, detail: Option<u8>, rig: bool) -> ApiResult<Built> {
         )
         .with_hint("sizes are in metres"));
     }
-    let rig = if rig && model.parts.len() > 1 {
-        joints(&model, voxels(&model), cell)
-    } else {
-        Vec::new()
-    };
+    let mut floor = 0.0;
+    let mut parts = Vec::new();
+    if rig {
+        let cell = (VOXEL / rig_detail as f64) as f32;
+        let cells = voxels(&model, cell, &[]);
+        floor = cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
+        let cut = Cut::new(&model, &cells);
+        parts = cut.parts(&model, cells, rig_detail);
+        let close = fine
+            .close
+            .unwrap_or(if fine.detail.is_none() { rig_detail * 2 } else { rig_detail });
+        if close > rig_detail {
+            finer(&model, &cut, &mut parts, close, voxels);
+        }
+    }
     let (_, mesh, report) = look(&model);
     Ok(Built {
         source: source.into(),
@@ -177,90 +262,139 @@ pub fn build(source: &str, detail: Option<u8>, rig: bool) -> ApiResult<Built> {
         report,
         detail,
         whole,
-        rig,
+        floor,
+        rig: parts,
     })
 }
 
-/// Cuts the voxels of a model at rest into parts that turn on joints. A
-/// ball of voxels around each joint goes to both sides, so that bending
-/// opens no gap.
-fn joints(m: &Model, cells: Vec<(IVec3, Paint, u32)>, cell: f32) -> Vec<RigPart> {
-    let n = m.parts.len();
-    let mut count = vec![0usize; n];
-    for c in &cells {
-        count[c.2 as usize] += 1;
-    }
-    let mut kept: Vec<bool> = count.iter().map(|c| *c > 0).collect();
-    let above = |kept: &[bool], i: usize| {
-        let mut p = m.parts[i].parent;
-        while let Some(q) = p {
-            if kept[q] {
-                return Some(q);
-            }
-            p = m.parts[q].parent;
-        }
-        None
-    };
-    while kept.iter().filter(|k| **k).count() > RIG_PARTS {
-        let Some(i) = (0..n).filter(|i| kept[*i] && above(&kept, *i).is_some()).min_by_key(|i| count[*i]) else {
-            break;
-        };
-        kept[i] = false;
-        if let Some(p) = above(&kept, i) {
-            count[p] += count[i];
-        }
-    }
-    let ids: Vec<usize> = (0..n).filter(|i| kept[*i]).collect();
-    let own: Vec<Option<usize>> = (0..n).map(|i| if kept[i] { Some(i) } else { above(&kept, i) }).collect();
-    let at = |i: usize| ids.iter().position(|k| *k == i);
-    let field = Field::new(m);
-    let floor = m.items.iter().fold(f32::MAX, |a, i| {
-        if i.op == voxel_clay::model::Op::Add {
-            a.min(i.bounds().0.y)
-        } else {
-            a
-        }
-    });
-    let floor = cells.iter().map(|c| c.0.y).min().map_or(floor, |y| y as f32 * cell);
-    let base = glam::Vec3::new(0.0, floor / cell, 0.0);
-    let mut out: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); ids.len()];
-    let first = 0;
-    let up: Vec<Option<usize>> = ids.iter().map(|i| above(&kept, *i).and_then(at)).collect();
-    let balls: Vec<(usize, usize, glam::Vec3, f32)> = ids
+/// Fills the heads and hands among `parts` again with finer voxels.
+fn finer(
+    m: &Model,
+    cut: &Cut,
+    parts: &mut [RigPart],
+    detail: u8,
+    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)]) -> Vec<(IVec3, Paint, u32)>,
+) {
+    let cell = (VOXEL / detail as f64) as f32;
+    let looked = looked_at(m);
+    let pick: Vec<usize> = (0..parts.len()).filter(|k| looked[cut.ids[*k]]).collect();
+    let boxes: Vec<_> = pick
         .iter()
-        .enumerate()
-        .filter_map(|(k, i)| {
-            let j = m.parts[*i].joint();
-            // As big as the ball that fits inside there.
-            let r = -field.whole(j, 1e3);
-            (r > cell * 0.5)
-                .then(|| (k, up[k], j, r))
-                .and_then(|(k, p, j, r)| Some((k, p?, j / cell, r / cell)))
+        .map(|k| {
+            let p = &parts[*k];
+            let was = (VOXEL / p.detail as f64) as f32;
+            let lo = p.cells.lo.as_vec3() * was;
+            (lo - was, lo + (p.cells.size.as_vec3() + 1.0) * was)
         })
         .collect();
-    for (p, c, part) in cells {
-        let k = own[part as usize].and_then(at).unwrap_or(first);
-        out[k].push((p, c));
-        for (kid, par, j, r) in &balls {
-            if (k == *kid || k == *par) && (p.as_vec3() + 0.5 - *j).length() < *r {
-                out[if k == *kid { *par } else { *kid }].push((p, c));
-            }
+    if boxes.is_empty() {
+        return;
+    }
+    let again = cut.parts(m, voxels(m, cell, &boxes), detail);
+    for (k, p) in again.into_iter().enumerate() {
+        let s = p.cells.size.as_i64vec3();
+        let fits = s.max_element() <= MAX_MODEL_EDGE as i64 && s.element_product() <= MAX_MODEL_VOXELS as i64;
+        if pick.contains(&k) && !p.cells.cells.is_empty() && fits {
+            parts[k] = p;
         }
     }
-    ids.iter()
-        .zip(out)
-        .enumerate()
-        .map(|(k, (i, mut c))| {
-            c.sort_by_key(|c| c.0.to_array());
-            c.dedup_by_key(|c| c.0);
-            RigPart {
-                name: m.parts[*i].name.clone(),
-                parent: up[k],
-                joint: m.parts[*i].joint() / cell - base,
-                cells: boxed(c.into_iter().map(|c| (c.0 - base.as_ivec3(), c.1)).collect()),
+}
+
+/// Most voxels along a rig's longest side unless a call asks for more:
+/// 8 mm voxels up to 4 m, 1.6 cm up to 8 m.
+const RIG_VOXELS: f64 = 512.0;
+
+/// Where a model is cut into parts that turn on joints.
+struct Cut {
+    /// The model's parts that become parts of the rig.
+    ids: Vec<usize>,
+    /// For each of the model's parts, the rig part it goes to.
+    own: Vec<usize>,
+    /// For each rig part, the one it hangs on.
+    up: Vec<Option<usize>>,
+    /// Balls of voxels around joints that go to both sides, so that bending
+    /// opens no gap: rig part, its parent, middle and radius in metres.
+    balls: Vec<(usize, usize, glam::Vec3, f32)>,
+}
+
+impl Cut {
+    fn new(m: &Model, cells: &[(IVec3, Paint, u32)]) -> Self {
+        let n = m.parts.len();
+        let mut count = vec![0usize; n];
+        for c in cells {
+            count[c.2 as usize] += 1;
+        }
+        let mut kept: Vec<bool> = count.iter().map(|c| *c > 0).collect();
+        let above = |kept: &[bool], i: usize| {
+            let mut p = m.parts[i].parent;
+            while let Some(q) = p {
+                if kept[q] {
+                    return Some(q);
+                }
+                p = m.parts[q].parent;
             }
-        })
-        .collect()
+            None
+        };
+        while kept.iter().filter(|k| **k).count() > RIG_PARTS {
+            let Some(i) = (0..n).filter(|i| kept[*i] && above(&kept, *i).is_some()).min_by_key(|i| count[*i]) else {
+                break;
+            };
+            kept[i] = false;
+            if let Some(p) = above(&kept, i) {
+                count[p] += count[i];
+            }
+        }
+        let ids: Vec<usize> = (0..n).filter(|i| kept[*i]).collect();
+        let at = |i: usize| ids.iter().position(|k| *k == i);
+        let own = (0..n)
+            .map(|i| if kept[i] { Some(i) } else { above(&kept, i) }.and_then(at).unwrap_or(0))
+            .collect();
+        let up: Vec<Option<usize>> = ids.iter().map(|i| above(&kept, *i).and_then(at)).collect();
+        let field = Field::new(m);
+        let balls = ids
+            .iter()
+            .enumerate()
+            .filter_map(|(k, i)| {
+                let j = m.parts[*i].joint();
+                // As big as the ball that fits inside there.
+                let r = -field.whole(j, 1e3);
+                Some((k, up[k]?, j, r)).filter(|b| b.3 > 0.0)
+            })
+            .collect();
+        Self { ids, own, up, balls }
+    }
+
+    /// The rig's parts from the voxels of the model at rest, in order.
+    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
+        let cell = (VOXEL / detail as f64) as f32;
+        let mut out: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); self.ids.len()];
+        for (p, c, part) in cells {
+            let k = self.own[part as usize];
+            out[k].push((p, c));
+            let mid = (p.as_vec3() + 0.5) * cell;
+            for (kid, par, j, r) in &self.balls {
+                if (k == *kid || k == *par) && *r > cell * 0.5 && (mid - *j).length() < *r {
+                    out[if k == *kid { *par } else { *kid }].push((p, c));
+                }
+            }
+        }
+        self.ids
+            .iter()
+            .zip(out)
+            .enumerate()
+            .map(|(k, (i, mut c))| {
+                c.sort_by_key(|c| c.0.to_array());
+                c.dedup_by_key(|c| c.0);
+                RigPart {
+                    name: m.parts[*i].name.clone(),
+                    parent: self.up[k],
+                    joint: m.parts[*i].joint(),
+                    detail,
+                    cells: boxed(c),
+                }
+            })
+            .collect()
+    }
 }
 
 /// Matt, metal or glowing.
@@ -363,7 +497,6 @@ impl Session {
         let prefab = self.clay_prefab(name, &b.whole, &map, b.detail, &about, source, overwrite)?;
         let mut rig = None;
         if !b.rig.is_empty() {
-            let v = VOXEL / b.detail as f64;
             let mut parts = Vec::new();
             let short: String = name.chars().take(28).collect();
             for p in &b.rig {
@@ -374,19 +507,19 @@ impl Session {
                     &model,
                     &p.cells,
                     &map,
-                    b.detail,
+                    p.detail,
                     &desc,
                     format!("part of assets/clay/{name}.clay"),
                     true,
                 )?;
-                let from = p.parent.map_or(glam::Vec3::ZERO, |q| b.rig[q].joint);
-                let mid = p.cells.lo.as_dvec3() + p.cells.size.as_dvec3() * 0.5;
+                let from = p.parent.map_or(glam::Vec3::new(0.0, b.floor, 0.0), |q| b.rig[q].joint);
+                let mid = (p.cells.lo.as_dvec3() + p.cells.size.as_dvec3() * 0.5) * (VOXEL / p.detail as f64);
                 parts.push(voxel_anim::Part {
                     name: p.name.chars().take(40).collect(),
                     model,
                     parent: p.parent.map(|q| b.rig[q].name.chars().take(40).collect()),
-                    pivot: ((p.joint - from).as_dvec3() * v).to_array(),
-                    offset: ((mid - p.joint.as_dvec3()) * v).to_array(),
+                    pivot: (p.joint - from).as_dvec3().to_array(),
+                    offset: (mid - p.joint.as_dvec3()).to_array(),
                     carry: None,
                 });
             }
@@ -412,10 +545,28 @@ impl Session {
                 ));
             }
         }
+        let mut sizes: Vec<u8> = b.rig.iter().map(|p| p.detail).collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        let mm = |d: u8| format!("{:.0} mm", VOXEL * 1000.0 / d as f64);
+        match sizes[..] {
+            [d] => notes.push(format!("the rig shows voxels of {}", mm(d))),
+            [d, .., f] => {
+                let names: Vec<&str> = b.rig.iter().filter(|p| p.detail == f).map(|p| p.name.as_str()).collect();
+                notes.push(format!(
+                    "the rig shows voxels of {}, and of {} where people look closely: {}",
+                    mm(d),
+                    mm(f),
+                    names.join(", ")
+                ));
+            }
+            [] => {}
+        }
         if b.detail > 1 {
             notes.push(format!(
-                "as an entity or rig it shows voxels of {:.4} m; stamped into the world, {VOXEL} m",
-                VOXEL / b.detail as f64
+                "as an entity the prefab shows voxels of {}; stamped into the world, {}",
+                mm(b.detail),
+                mm(1)
             ));
         }
         let dir = self.clay_dir()?;
@@ -553,19 +704,6 @@ impl Session {
         }
         let model = VoxelModel::new(s, voxels)
             .ok_or_else(|| ApiError::new(ErrorCode::LimitExceeded, "the model is too big").with_field("source"))?;
-        if detail == 1 {
-            return self.save_prefab(name, model, about, source, overwrite);
-        }
-        let small = crate::session::workshop::downsample(&model, detail as i32);
-        let (hash, _) = self.models.put(model)?;
-        self.save_prefab(name, small, about, source, overwrite)?;
-        let mut p = self.models.prefab(name)?;
-        p.fine = Some(FineModel {
-            model: hash,
-            size: s.to_array(),
-            detail,
-        });
-        self.models.prefab_save(name, &p)?;
-        Ok(crate::prefabs::info(name, &p, self.materials()))
+        self.save_prefab_detail(name, model, detail, about, source, overwrite)
     }
 }

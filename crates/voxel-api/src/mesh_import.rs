@@ -11,7 +11,7 @@ use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 use voxel_mesh::{Mesh, UpAxis, VoxelizeOptions};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::limits::VOXEL;
+use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::models::nearest_material;
 use crate::prefabs::{ColourMapping, ImportReport, check_description};
 use crate::session::Session;
@@ -38,6 +38,12 @@ pub struct MeshImport {
     /// own size, read as metres (the glTF convention).
     #[serde(default)]
     pub size_m: Option<f64>,
+    /// Model voxels to a world voxel: 1 (6.25 cm, the default), 2, 4
+    /// (1.6 cm: characters, props), 8 (8 mm) or 16 (4 mm). Finer voxels
+    /// show on entities, props and rig parts; stamped into the world the
+    /// model has the world's voxels.
+    #[serde(default = "one")]
+    pub detail: u8,
     #[serde(default)]
     pub up: MeshUp,
     /// Fill the inside of closed shapes (default true). Turn off for
@@ -60,6 +66,10 @@ pub struct MeshImport {
 
 fn yes() -> bool {
     true
+}
+
+fn one() -> u8 {
+    1
 }
 
 fn sixteen() -> u32 {
@@ -151,11 +161,15 @@ impl Session {
             }
             None => ext.max_element() as f64,
         };
-        let n = (longest_m / VOXEL).round();
+        if !DETAILS.contains(&req.detail) {
+            return Err(ApiError::invalid("detail", DETAILS_HELP));
+        }
+        let voxel = VOXEL / req.detail as f64;
+        let n = (longest_m / voxel).round();
         let dims = grid_dims(ext, n.clamp(1.0, u32::MAX as f64) as u32);
         let total: u64 = dims.iter().product();
         if n > MAX_MODEL_EDGE as f64 || total > MAX_MODEL_VOXELS as u64 {
-            let fit = MAX_MODEL_EDGE as f64 * VOXEL;
+            let fit = MAX_MODEL_EDGE as f64 * voxel;
             return Err(ApiError::new(
                 ErrorCode::LimitExceeded,
                 format!(
@@ -164,7 +178,7 @@ impl Session {
                 ),
             )
             .with_field(if req.size_m.is_some() { "size_m" } else { "path" })
-            .with_hint(format!("pass a smaller size_m (at most {fit} m for a flat model, less for a bulky one)")));
+            .with_hint(format!("pass a smaller size_m (at most {fit} m for a flat model, less for a bulky one), or a lower detail")));
         }
         let opts = VoxelizeOptions {
             longest_side_voxels: n as u32,
@@ -240,9 +254,10 @@ impl Session {
             })
             .collect();
         let file_name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-        let prefab = self.save_prefab(
+        let prefab = self.save_prefab_detail(
             &req.name,
             model,
+            req.detail,
             &req.description,
             format!("voxelized from {file_name} at {longest_m:.2} m"),
             req.overwrite,
