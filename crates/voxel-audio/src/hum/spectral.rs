@@ -236,3 +236,102 @@ pub fn band_pass(x: &[f32], lo: f32, hi: f32) -> Vec<f32> {
     re.truncate(x.len());
     re
 }
+
+/// Fold peaks over `ceiling` back in while keeping the spectrum of every
+/// moment: clip (a little under the ceiling), then give each 43 ms frame that the clip touched its
+/// old magnitudes (the clipped phases), a few times over. A dense, loud
+/// sound then fits under full scale the way a mastered recording does,
+/// without the hiss and buzz a hard clip adds.
+pub fn fit_peaks(x: &mut [f32], ceiling: f32) {
+    const N: usize = 2048;
+    const HOP: usize = N / 4;
+    // Clip-and-restore regrows peaks a little each time: aim under the
+    // ceiling so what is left over it (hard-clipped later) is tiny.
+    const ITERS: usize = 12;
+    const AIM: f32 = 0.85;
+    if !x.iter().any(|v| v.abs() > ceiling) {
+        return;
+    }
+    let ceiling = ceiling * AIM;
+    let w = hann(N);
+    // Overlap-add of squared Hann windows at a quarter hop.
+    let norm = w.iter().map(|v| v * v).sum::<f32>() / HOP as f32;
+    let frames = x.len() / HOP + 1;
+    let start = |k: usize| (k * HOP) as isize - (N / 2) as isize;
+    let frame = |y: &[f32], k: usize, re: &mut [f32], im: &mut [f32]| {
+        let c = start(k);
+        for i in 0..N {
+            let j = c + i as isize;
+            re[i] = if j >= 0 && (j as usize) < y.len() {
+                y[j as usize] * w[i]
+            } else {
+                0.0
+            };
+            im[i] = 0.0;
+        }
+        fft(re, im);
+    };
+    let (mut re, mut im) = (vec![0.0f32; N], vec![0.0f32; N]);
+    let mut mag: Vec<Option<Vec<f32>>> = vec![None; frames];
+    let orig = x.to_vec();
+    for _ in 0..ITERS {
+        // Frames that hold a sample over the ceiling.
+        let over: Vec<usize> = x.iter().enumerate().filter(|(_, v)| v.abs() > ceiling).map(|(i, _)| i).collect();
+        if over.is_empty() {
+            break;
+        }
+        let mut hit = vec![false; frames];
+        for &i in &over {
+            let k0 = (i + N / 2).saturating_sub(N - 1).div_ceil(HOP);
+            let k1 = ((i + N / 2) / HOP).min(frames - 1);
+            for h in hit.iter_mut().take(k1 + 1).skip(k0) {
+                *h = true;
+            }
+        }
+        let clipped: Vec<f32> = x.iter().map(|v| v.clamp(-ceiling, ceiling)).collect();
+        let mut out = clipped.clone();
+        for k in (0..frames).filter(|k| hit[*k]) {
+            if mag[k].is_none() {
+                frame(&orig, k, &mut re, &mut im);
+                mag[k] = Some((0..N).map(|b| (re[b] * re[b] + im[b] * im[b]).sqrt()).collect());
+            }
+            let m = mag[k].as_ref().expect("measured");
+            frame(&clipped, k, &mut re, &mut im);
+            for b in 0..N {
+                let a = (re[b] * re[b] + im[b] * im[b]).sqrt();
+                let g = if a > 1e-12 { m[b] / a } else { 0.0 };
+                re[b] *= g;
+                im[b] *= g;
+            }
+            ifft(&mut re, &mut im);
+            // Replace this frame's share of the clipped signal.
+            let c = start(k);
+            for i in 0..N {
+                let j = c + i as isize;
+                if j >= 0 && (j as usize) < out.len() {
+                    out[j as usize] += w[i] * (re[i] - w[i] * clipped[j as usize]) / norm;
+                }
+            }
+        }
+        x.copy_from_slice(&out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitting_peaks_keeps_the_spectrum_that_a_hard_clip_sprays() {
+        // Loud noise under 4 kHz, over full scale.
+        let mut rng = Rng(12345);
+        let raw: Vec<f32> = (0..(0.5 * SR) as usize).map(|_| rng.next() * 2.0 - 1.0).collect();
+        let x: Vec<f32> = band_pass(&raw, 100.0, 4000.0).iter().map(|v| v * 1.5).collect();
+        let high = |y: &[f32]| band_pass(y, 8000.0, 20000.0).iter().map(|v| v * v).sum::<f32>();
+        let clip: Vec<f32> = x.iter().map(|v| v.clamp(-1.0, 1.0)).collect();
+        let mut fit = x.clone();
+        fit_peaks(&mut fit, 1.0);
+        let fit: Vec<f32> = fit.iter().map(|v| v.clamp(-1.0, 1.0)).collect();
+        assert!(high(&fit) * 10.0 < high(&clip), "fit {} clip {}", high(&fit), high(&clip));
+    }
+}

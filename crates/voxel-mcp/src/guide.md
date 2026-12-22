@@ -432,7 +432,9 @@ whoosh, zap, blip, rumble).
 - `sound_match {"file": "refs/anvil.ogg", "save_as": "anvil"}` writes a
   real recording (WAV/OGG in the project, or a project sound by `name`)
   as exact Hum: tone paths for what has pitch, a noise shape per band
-  for the rest and gain curves for the hits. It says how close the copy
+  for the rest and gain curves for the hits (`limit fit` when the copy
+  is loud enough to go over full scale: peaks fold back keeping each
+  moment's spectrum instead of clipping). It says how close the copy
   is (0-100 over twelve measures; about 90 is as close as a 64 kbps Ogg
   copy). Use it to start from a real sound and edit the text, or to
   learn how a sound is built before writing your own.

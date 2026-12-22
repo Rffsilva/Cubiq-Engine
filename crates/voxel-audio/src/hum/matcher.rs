@@ -35,6 +35,9 @@ pub struct MatchOptions {
     pub settle: usize,
     /// How far (dB) a peak must stand over its neighbourhood to be a tone.
     pub prominence: f32,
+    /// Write `limit fit`: peaks over full scale fold back keeping the
+    /// spectrum (loud, dense recordings) instead of clipping.
+    pub fit: bool,
 }
 
 impl Default for MatchOptions {
@@ -53,6 +56,7 @@ impl Default for MatchOptions {
             low_hz: 0.0,
             settle: 2,
             prominence: 10.0,
+            fit: true,
         }
     }
 }
@@ -283,6 +287,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let mut song = Song {
         length: Some(seconds),
         limit: false,
+        fit: o.fit,
         ..Song::default()
     };
     struct Layer {
@@ -546,6 +551,19 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
             comparison = c;
         }
     }
+    // Folding peaks back (`limit fit`) only matters when the copy goes
+    // over full scale; keep whichever way of fitting is closer.
+    if o.fit {
+        let mut trial = song.clone();
+        trial.fit = false;
+        let y = render_song(&trial);
+        let c = reference.compare(&y);
+        if c.similarity > comparison.similarity {
+            song = trial;
+            rendered = y;
+            comparison = c;
+        }
+    }
     let source = write(&song, &comparison);
     Matched {
         source,
@@ -569,7 +587,7 @@ pub fn write(song: &Song, c: &Comparison) -> String {
         s += &format!("length {l:.3}\n");
     }
     if !song.limit {
-        s += "limit off\n";
+        s += if song.fit { "limit fit\n" } else { "limit off\n" };
     }
     if let Some(e) = &song.envelope {
         write_envelope(&mut s, e);

@@ -34,6 +34,9 @@ struct Parser {
     errors: Vec<HumError>,
     /// Where the next indented line goes.
     ctx: Ctx,
+    /// The context before the current statement (an `envelope` right
+    /// after a shape's rows belongs to that shape).
+    prev: Ctx,
     /// Categories an override voice has set (so a preset's are replaced).
     touched: Vec<&'static str>,
     order: Option<(Vec<String>, usize)>,
@@ -124,6 +127,7 @@ impl Parser {
                 }
                 continue;
             }
+            self.prev = self.ctx;
             self.ctx = Ctx::Top;
             self.statement(ln, t);
         }
@@ -164,9 +168,19 @@ impl Parser {
             },
             "envelope" => self.envelope(ln, rest),
             "limit" => match rest {
-                "" | "on" | "yes" | "true" => self.song.limit = true,
-                "off" | "no" | "false" => self.song.limit = false,
-                _ => self.err(ln, "'limit' or 'limit off'"),
+                "" | "on" | "yes" | "true" => {
+                    self.song.limit = true;
+                    self.song.fit = false;
+                }
+                "off" | "no" | "false" => {
+                    self.song.limit = false;
+                    self.song.fit = false;
+                }
+                "fit" => {
+                    self.song.limit = false;
+                    self.song.fit = true;
+                }
+                _ => self.err(ln, "'limit', 'limit off' or 'limit fit'"),
             },
             "loop" => match rest {
                 "" | "on" | "yes" | "true" => self.song.looped = true,
@@ -615,7 +629,7 @@ impl Parser {
             db: Vec::new(),
             line: ln,
         });
-        if let Ctx::Shape(s) = self.ctx {
+        if let Ctx::Shape(s) = self.prev {
             self.song.shapes[s].envelope = e;
             self.ctx = Ctx::Envelope(Some(s));
         } else {
@@ -1254,5 +1268,17 @@ fn place(nodes: &[Node], start: f64, span: f64, opts: PartOpts, part: &mut Part,
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_envelope_right_after_a_shape_shapes_only_that_shape() {
+        let src = "length 0.1\nlimit off\nenvelope hop=10ms\n~ 0 -1\nshape hop=20ms lo=100 hi=1000 bands=2\n~ -40 -40\n~= 4\nenvelope hop=10ms\n~ -3 -6\n";
+        let song = super::super::parse(src).expect("parses");
+        assert_eq!(song.envelope.as_ref().map(|e| e.db.clone()), Some(vec![0.0, -1.0]));
+        assert_eq!(song.shapes[0].rows.len(), 5);
+        assert_eq!(song.shapes[0].envelope.as_ref().map(|e| e.db.clone()), Some(vec![-3.0, -6.0]));
     }
 }
