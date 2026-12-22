@@ -210,8 +210,14 @@ letter pictures show which part is where.
    balls look like a toy unless the style is one.
 6. For `style realistic`, do not stop there. Start from `head_real` with
    `hair_real` for a person (example `man`), `tree_real` for a tree (example
-   `cherry`), `body titan` and `head_fiend` for a monster, or lay muscles as tubes that swell in the middle and blend
-   over a few centimetres. Then `dent` the folds and `raise` the veins, give
+   `cherry`), `body titan` and `head_fiend` for a monster, `wing_angel` for
+   feathers (example `demon_bible`), or lay muscles as tubes that swell in
+   the middle and blend over a few centimetres. Hair, feathers and flames
+   are many thin tubes, each a little different (`rnd`), over a dark mass
+   that fills the gaps; two shades of them look like far more. Cloth over a
+   body is a part of its own, or it sinks in. A statue is the same body in
+   one stone colour with `surface=pores size=0.007` and small `patches`
+   (example `demon_stone`). Then `dent` the folds and `raise` the veins, give
    every colour its fine surface, and `paint` with a wide `blend` to darken
    hands, back and eye hollows: living things are never one colour. Put it
    in a pose with weight in it. Expect several rounds, looking at the head

@@ -597,12 +597,22 @@ key. To load-test it with fake players that walk around randomly:
 
 The server runs the game 30 times a second and sends each player only
 what is near them (160 m), 15 times a second. Your own player moves at
-once on your screen and is corrected if the server disagrees. With 32
-bots each player used about 24 KB/s.
+once on your screen and is corrected if the server disagrees. Messages
+are small and hold only what changed: with 48 bots walking about, each
+player is sent about 4 KB/s. `play_load_test` measures how many players a
+game holds, and `serve --max-players` sets the limit (64 by default, up
+to 256).
 
-Limits for now: games run over plain TCP and are meant for your own
-network; traffic is not encrypted, and the key only keeps out
-accidental connections. Voxel edits are sent to every player, not just
+Connections are encrypted (QUIC, over UDP: open that UDP port in the
+server's firewall or router). Player and server prove to each other that
+they know the join key without sending it, so keep the long random key for
+games over the internet. A lost packet delays nothing but itself: movement
+goes on, and others are drawn a little further in the past while the
+connection is bad. To try a game on a bad connection, give the bots one:
+
+    cubiq bots 127.0.0.1:7800 --key <key> --count 32 --loss 5 --delay 50 --jitter 20
+
+Limits for now: voxel edits are sent to every player, not just
 those nearby. Digging shows after a round trip to the server.
 
 ## Physics and destruction

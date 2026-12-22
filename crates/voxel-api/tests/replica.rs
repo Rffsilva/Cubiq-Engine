@@ -138,3 +138,25 @@ fn compaction_makes_joiners_start_over() {
     let j = join(&host, jd2.path());
     assert_eq!(probe(&j), probe(&host));
 }
+
+/// The newest entries come from memory, older ones from the journal; both
+/// say the same.
+#[test]
+fn the_newest_entries_match_the_journal() {
+    let d = tempfile::tempdir().unwrap();
+    let mut host = session(d.path());
+    host.set_durable(false);
+    host.project_create("g", None, "").unwrap();
+    host.world_create("w", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    for i in 0..600 {
+        let op = json!([{"op": "carve", "shape": {"kind": "sphere", "center": [i as f64 * 0.1, 0, 0], "radius": 0.2}}]);
+        host.edit("h", &ops(op), None).unwrap();
+    }
+    let all = host.journal_since(0).unwrap().entries;
+    assert_eq!(all.len(), 600);
+    for since in [1, 87, 88, 300, 599, 600] {
+        let tail = host.journal_since(since).unwrap();
+        assert!(!tail.reset);
+        assert_eq!(tail.entries, all[since as usize..], "since {since}");
+    }
+}
