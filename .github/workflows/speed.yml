@@ -1,0 +1,94 @@
+name: Speed on an M1
+
+# Times the renderer on GitHub's Macs, which are real M1s (the slowest Mac
+# the engine supports) behind a virtual GPU. A pull request that touches the
+# renderer is built next to the commit it branched from, both run in turns
+# on the same machine, and the summary shows the difference. By hand
+# ("Run workflow") it does the same against `base`.
+#
+# It reports and never fails on a slowdown: the machine is shared, so small
+# differences (under about 5%) mean nothing.
+
+on:
+  pull_request:
+    paths:
+      - "crates/voxel-render/**"
+      - "crates/voxel-stream/**"
+      - "crates/voxel-core/**"
+      - "crates/voxel-app/src/speed.rs"
+      - ".github/workflows/speed.yml"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Commit or branch to compare with"
+        required: false
+        default: "main"
+      args:
+        description: "Extra arguments for `cubiq speed` (--variants, --scenes city, ...)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  speed:
+    name: Renderer speed on an M1
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build this version and the one before
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
+          cargo build --release -p voxel-app
+          cp target/release/cubiq "$RUNNER_TEMP/after"
+          git fetch -q origin "$BASE" && base=FETCH_HEAD || base="$BASE"
+          git checkout -q "$(git merge-base HEAD "$base")"
+          cargo build --release -p voxel-app
+          cp target/release/cubiq "$RUNNER_TEMP/before"
+      - name: Measure
+        shell: bash
+        env:
+          ARGS: ${{ inputs.args }}
+        run: |
+          cd "$RUNNER_TEMP"
+          # A version from before this command existed has nothing to compare.
+          if ./before speed --help > /dev/null 2>&1; then
+            for i in 1 2 3; do
+              ./before speed $ARGS --out "before$i.json" > "before$i.txt"
+              ./after speed $ARGS --out "after$i.json" > "after$i.txt"
+            done
+            cat after1.txt
+            ./after speed-compare --before before1.json,before2.json,before3.json \
+              --after after1.json,after2.json,after3.json | tee table.md
+            cat table.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            ./after speed --variants --out after1.json | tee after1.txt
+            ./after speed --out after2.json | tee after2.txt
+            ./after cpuframes | tee cpu.txt
+            { echo '```'; cat after1.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speed
+          path: |
+            ${{ runner.temp }}/*.json
+            ${{ runner.temp }}/*.txt
+          if-no-files-found: ignore
