@@ -262,13 +262,14 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
     let plain = MatchOptions { max_hits: 0, ..o.clone() };
     let mut tried: Vec<(f32, Vec<(f32, f32, usize, f32)>)> = Vec::new();
     let mut best: Option<Matched> = None;
+    let mut hits = None;
     for layers in std::iter::once(&o.layers).chain(&o.also_try) {
         let alt = MatchOptions {
             layers: layers.clone(),
             also_try: Vec::new(),
             ..plain.clone()
         };
-        let m = match_once(target, &alt);
+        let m = match_once(target, &alt, &mut None);
         tried.push((m.comparison.similarity, layers.clone()));
         if best.as_ref().is_none_or(|b| m.comparison.similarity > b.comparison.similarity) {
             best = Some(m);
@@ -280,12 +281,12 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
     if o.max_hits > 0 {
         tried.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, layers) in tried.into_iter().take(o.hit_splits) {
-            let hits = MatchOptions {
+            let with_hits = MatchOptions {
                 layers,
                 also_try: Vec::new(),
                 ..o.clone()
             };
-            let m = match_once(target, &hits);
+            let m = match_once(target, &with_hits, &mut hits);
             if m.song.rings.is_empty() {
                 break;
             }
@@ -355,7 +356,7 @@ fn best_mode(seg: &[f32], decays: &[f32]) -> (f32, f32, f32, f32, f32) {
         })
         .collect();
     cand.sort_by(|a, b| b.1.total_cmp(&a.1));
-    cand.truncate(4);
+    cand.truncate(3);
     let damp: Vec<Vec<f32>> = decays
         .iter()
         .map(|ms| {
@@ -416,8 +417,8 @@ fn best_mode(seg: &[f32], decays: &[f32]) -> (f32, f32, f32, f32, f32) {
 fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
     let starts = hit_starts(r, o.max_hits);
     let win = (o.hit_window * SR) as usize;
-    let decays: Vec<f32> = (0..16)
-        .map(|i| (1.5 * 2f32.powf(i as f32 / 2.0) * 10.0).round() / 10.0)
+    let decays: Vec<f32> = (0..24)
+        .map(|i| (1.5 * 2f32.powf(i as f32 / 1.5) * 10.0).round() / 10.0)
         .filter(|d| *d <= o.hit_window * 1000.0 * o.hit_reach)
         .collect();
     let n = r.len();
@@ -437,6 +438,9 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
             (b - a >= 96).then(|| best_mode(&r[a..b], &decays))
         })
         .collect();
+    // Lazy: a hit a new mode overlaps is measured again only when it
+    // comes up as the best.
+    let mut stale = vec![false; starts.len()];
     loop {
         let Some((h, m)) = cache
             .iter()
@@ -446,6 +450,12 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
         else {
             break;
         };
+        if stale[h] {
+            let (a, b) = span(starts[h]);
+            cache[h] = Some(best_mode(&r[a..b], &decays));
+            stale[h] = false;
+            continue;
+        }
         if m.0 < 0.02 * e0[h] || pts[h].len() >= o.hit_modes {
             cache[h] = None;
             continue;
@@ -469,8 +479,8 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
         pts[h].push(p);
         for (i, &t0) in starts.iter().enumerate() {
             let (a, b) = span(t0);
-            if cache[i].is_some() && a < s1 && b > s0 {
-                cache[i] = Some(best_mode(&r[a..b], &decays));
+            if a < s1 && b > s0 {
+                stale[i] = true;
             }
         }
     }
@@ -486,7 +496,9 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
     kept
 }
 
-fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
+/// `hits`: struck modes found on an earlier try (they do not depend on
+/// the layer split), filled in on the first.
+fn match_once(target: &[f32], o: &MatchOptions, hits: &mut Option<Vec<Ring>>) -> Matched {
     let max = (super::MAX_SECONDS * SR) as usize;
     let heard = super::compare::audible(&target[..target.len().min(max)]);
     let x = &heard[..];
@@ -501,8 +513,12 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let mut rings = Vec::new();
     let mut struck = vec![0.0f32; x.len()];
     if o.max_hits > 0 {
-        let mut r = x.to_vec();
-        rings = fit_rings(&mut r, o).into_iter().map(|points| Ring { points, line: 0 }).collect();
+        rings = hits
+            .get_or_insert_with(|| {
+                let mut r = x.to_vec();
+                fit_rings(&mut r, o).into_iter().map(|points| Ring { points, line: 0 }).collect()
+            })
+            .clone();
         for ring in &rings {
             super::spectral::render_ring(ring, &mut struck);
         }
