@@ -1661,7 +1661,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 return Err(rt_err(format!("game.spawn: there is no prefab '{m}'")));
             }
             if let Some(r) = &rig
-                && a.session.rig_get(r).is_err()
+                && a.session.rig_shared(r).is_err()
             {
                 return Err(rt_err(format!("game.spawn: there is no rig '{r}'")));
             }
@@ -1881,7 +1881,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             };
             if let Some(c) = &clip {
                 let r = rig.ok_or_else(|| rt_err(format!("game.play: entity {id} has no rig (game.rig sets one)")))?;
-                let rig = a.session.rig_get(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
+                let rig = a.session.rig_shared(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
                 if !rig.clips.contains_key(c) {
                     let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
                     return Err(rt_err(format!(
@@ -1900,7 +1900,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, name): (u32, Option<String>)| {
             let mut a = ac.borrow_mut();
             if let Some(r) = &name
-                && let Err(e) = a.session.rig_get(r)
+                && let Err(e) = a.session.rig_shared(r)
             {
                 return Err(rt_err(format!("game.rig: {}", e.message)));
             }

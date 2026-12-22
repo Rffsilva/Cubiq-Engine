@@ -702,7 +702,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 Some(r) => {
                     let rig = a
                         .session
-                        .rig_get(r)
+                        .rig_shared(r)
                         .map_err(|e| rt_err(format!("game.attach: rig '{r}': {}", e.message)))?;
                     if !rig.parts.iter().any(|p| p.name == part) {
                         let names: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();

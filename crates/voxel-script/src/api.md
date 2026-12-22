@@ -917,7 +917,8 @@ Scripts may make 64 voxel edit calls per tick (`game.edits` counts as
 one). Voxel changes made by scripts are sent to every player like any
 edit. When a dig (by a player or a script) leaves a piece of the world
 with nothing holding it up, the piece breaks off and falls as a
-`"debris"` entity, and the `"break"` event fires. Pieces bigger than
+`"debris"` entity, and the `"break"` event fires; a tall tree or pole cut
+near its foot counts too, up to 32 m above the cut. Pieces bigger than
 128 cubic metres stay where they are, and the game log says so ("may be
 hanging in the air"); `game.set_fall_limit(cubic_metres)` changes the
 limit (0 to 1024; 0: nothing falls).

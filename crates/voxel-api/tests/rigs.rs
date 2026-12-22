@@ -108,3 +108,48 @@ fn level_entities_become_objects() {
     // Voxels only, on request.
     assert!(s.world_terrain_ref().unwrap().objects.is_empty());
 }
+
+#[test]
+fn a_rig_is_read_once_until_its_file_changes() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    let mut hero = s.rig_get("player").unwrap();
+    hero.description = "one".into();
+    s.rig_save("hero", &hero).unwrap();
+    let find = |dir: &std::path::Path| {
+        let mut dirs = vec![dir.to_path_buf()];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                if e.path().is_dir() {
+                    dirs.push(e.path());
+                } else if e.file_name() == "hero.toml" {
+                    return e.path();
+                }
+            }
+        }
+        panic!("no hero.toml");
+    };
+    let file = find(d.path());
+    let age = |secs| {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(t).unwrap();
+    };
+    age(60);
+    let a = s.rig_shared("hero").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&a, &s.rig_shared("hero").unwrap()), "kept in memory");
+    // Changed from outside, same length.
+    let text = std::fs::read_to_string(&file).unwrap().replace("one", "two");
+    std::fs::write(&file, text).unwrap();
+    assert_eq!(s.rig_shared("hero").unwrap().description, "two");
+    age(30);
+    assert_eq!(s.rig_get("hero").unwrap().description, "two");
+    // Saved through the session.
+    hero.description = "six".into();
+    s.rig_save("hero", &hero).unwrap();
+    assert_eq!(s.rig_get("hero").unwrap().description, "six");
+    s.rig_delete("hero").unwrap();
+    assert!(s.rig_shared("hero").is_err(), "gone with its file");
+}

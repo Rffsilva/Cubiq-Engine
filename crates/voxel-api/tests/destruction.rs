@@ -61,3 +61,39 @@ fn cutting_a_pillar_frees_the_slab() {
     let (_, m, _) = s.prefab_object(&format!("#{}", out[0].model)).unwrap();
     assert_eq!(m.voxels().iter().filter(|v| **v != 0).count(), p.voxels);
 }
+
+#[test]
+fn a_tall_stalk_cut_at_its_foot_comes_loose() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").unwrap();
+    s.world_create("lvl", "flat", &json!({"height": 0}), 1, "", true).unwrap();
+    let cut = |margin_m| PieceSearch {
+        min: [-0.1, 0.9, -0.1],
+        max: [0.35, 1.0, 0.35],
+        margin_m,
+        max_piece_voxels: None,
+    };
+    // Far taller than the usual search region reaches.
+    let stalk = json!({"op": "fill", "shape": {"kind": "box", "min": [0, 0, 0], "max": [0.25, 20, 0.25]}, "material": "rock"});
+    let slice = json!({"op": "carve", "shape": {"kind": "box", "min": [-0.1, 0.9, -0.1], "max": [0.35, 1.0, 0.35]}});
+    s.edit("me", &[op(stalk), op(slice)], None).unwrap();
+    let loose = s.find_pieces(&cut(None)).unwrap();
+    assert_eq!(loose.len(), 1, "{loose:?}");
+    assert!(loose[0].max[1] > 19.9, "{loose:?}");
+    // An explicit margin stays a hard edge.
+    assert!(s.find_pieces(&cut(Some(3.0))).unwrap().is_empty());
+    // Held up by a beam that reaches the ground far above the cut: stays.
+    s.edit(
+        "me",
+        &[
+            op(json!({"op": "fill", "shape": {"kind": "box", "min": [0, 15, 0], "max": [3, 15.25, 0.25]}, "material": "rock"})),
+            op(json!({"op": "fill", "shape": {"kind": "box", "min": [2.75, 0, 0], "max": [3, 15, 0.25]}, "material": "rock"})),
+        ],
+        None,
+    )
+    .unwrap();
+    assert!(s.find_pieces(&cut(None)).unwrap().is_empty());
+}
