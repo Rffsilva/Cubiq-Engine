@@ -58,6 +58,7 @@ jobs:
           sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
           cargo build --release -p voxel-app
           cp target/release/cubiq "$RUNNER_TEMP/after"
+          cp scripts/speed-switches.sh .
           git fetch -q origin "$BASE" && base=FETCH_HEAD || base="$BASE"
           git checkout -q "$(git merge-base HEAD "$base")"
           cargo build --release -p voxel-app
@@ -79,10 +80,9 @@ jobs:
               --after after1.json,after2.json,after3.json | tee table.md
             cat table.md >> "$GITHUB_STEP_SUMMARY"
           else
-            ./after speed --variants --out after1.json | tee after1.txt
-            ./after speed --out after2.json | tee after2.txt
-            ./after cpuframes | tee cpu.txt
+            ./after speed --out after1.json | tee after1.txt
             { echo '```'; cat after1.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            "$GITHUB_WORKSPACE/speed-switches.sh" ./after switches
           fi
       - uses: actions/upload-artifact@v4
         if: always()
@@ -90,5 +90,6 @@ jobs:
           name: speed
           path: |
             ${{ runner.temp }}/*.json
+            ${{ runner.temp }}/switches/
             ${{ runner.temp }}/*.txt
           if-no-files-found: ignore

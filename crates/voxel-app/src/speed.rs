@@ -43,6 +43,9 @@ pub struct SpeedArgs {
     /// Also time each scene with one feature switched at a time.
     #[arg(long)]
     pub variants: bool,
+    /// Skip the raw ray speed test (a few seconds).
+    #[arg(long)]
+    pub no_calibration: bool,
     /// Write the numbers here as JSON (for `cubiq speed-compare`).
     #[arg(long)]
     pub out: Option<PathBuf>,
@@ -58,21 +61,36 @@ pub struct CompareArgs {
     pub after: Vec<PathBuf>,
 }
 
-/// Fast end (10th percentile) and median of some samples, ms.
+/// Times of one thing in every camera direction, ms.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Time {
+    /// Fast end (10th percentile) per direction, averaged over directions.
     pub fast: f64,
+    /// Median per direction, averaged over directions.
     pub median: f64,
+    /// Fast end of the slowest direction.
+    pub worst: f64,
 }
 
 impl Time {
-    fn of(mut v: Vec<f64>) -> Self {
-        v.sort_by(f64::total_cmp);
-        let at = |q: f64| v.get((v.len() as f64 * q) as usize).copied().unwrap_or(f64::NAN);
-        Self {
-            fast: at(0.1),
-            median: at(0.5),
+    /// `views`: the samples of each camera direction. Directions are not
+    /// pooled: the fast end of a pool would be the easiest direction alone.
+    fn of(mut views: Vec<Vec<f64>>) -> Self {
+        views.retain(|v| !v.is_empty());
+        let n = views.len() as f64;
+        let mut t = Self {
+            fast: 0.0,
+            median: 0.0,
+            worst: 0.0,
+        };
+        for v in &mut views {
+            v.sort_by(f64::total_cmp);
+            let at = |q: f64| v[(v.len() as f64 * q) as usize];
+            t.fast += at(0.1) / n;
+            t.median += at(0.5) / n;
+            t.worst = at(0.1).max(t.worst);
         }
+        t
     }
 }
 
@@ -89,7 +107,8 @@ pub struct SceneSpeed {
     pub frames: Vec<(f32, Time)>,
     /// The same frames without waiting for each one, ms per frame.
     pub streaming_frames_ms: f64,
-    /// Largest traced scale that fits 60 fps (interpolated), if any does.
+    /// Largest traced scale that fits 60 fps in every direction
+    /// (interpolated), if any does.
     pub scale_for_60: Option<f64>,
     /// Time per pass at scale 1, less the cost of a submission.
     pub passes: Vec<Named>,
@@ -106,7 +125,7 @@ pub struct SpeedResult {
     pub output: [u32; 2],
     pub internal: [u32; 2],
     /// Ray steps the GPU does, millions per ms (coherent, incoherent rays).
-    pub million_steps_per_ms: [f64; 2],
+    pub million_steps_per_ms: Option<[f64; 2]>,
     pub scenes: Vec<SceneSpeed>,
     pub memory_mb: Option<f64>,
 }
@@ -127,7 +146,7 @@ const VARIANTS: [Variant; 8] = [
 /// Largest scale whose frame fits `budget`, between the measured ones.
 /// None when even the smallest is too slow.
 fn scale_for(frames: &[(f32, Time)], budget: f64) -> Option<f64> {
-    let mut v: Vec<(f64, f64)> = frames.iter().map(|(s, t)| (*s as f64, t.fast)).collect();
+    let mut v: Vec<(f64, f64)> = frames.iter().map(|(s, t)| (*s as f64, t.worst)).collect();
     v.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut above: Option<(f64, f64)> = None;
     for (s, ms) in v {
@@ -176,14 +195,16 @@ impl Bench<'_> {
     }
 
     fn whole_frames(&mut self, scale: f32, toggles: Toggles) -> Time {
+        let frames = self.args.frames;
         let mut ms = Vec::new();
         self.views(scale, toggles, |b| {
-            for i in 0..b.args.frames {
+            let frame = |i| {
                 let t = Instant::now();
                 b.draw(i);
                 b.eng.renderer.wait();
-                ms.push(t.elapsed().as_secs_f64() * 1e3);
-            }
+                t.elapsed().as_secs_f64() * 1e3
+            };
+            ms.push((0..frames).map(frame).collect());
         });
         Time::of(ms)
     }
@@ -208,7 +229,8 @@ impl Bench<'_> {
     }
 
     fn passes(&mut self) -> Vec<Named> {
-        let mut all: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        let mut all: Vec<(&'static str, Vec<Vec<f64>>)> = Vec::new();
+        let mut view = 0;
         self.views(1.0, Toggles::default(), |b| {
             b.eng.renderer.split_passes = true;
             for i in 0..b.args.frames {
@@ -218,12 +240,15 @@ impl Bench<'_> {
                 let submit = times.iter().find(|p| p.name == "submit").map_or(0.0, |p| p.ms);
                 for p in times {
                     let ms = if p.name == "submit" { p.ms } else { (p.ms - submit).max(0.0) };
-                    match all.iter_mut().find(|(n, _)| *n == p.name) {
-                        Some((_, v)) => v.push(ms),
-                        None => all.push((p.name, vec![ms])),
-                    }
+                    let k = all.iter().position(|(n, _)| *n == p.name).unwrap_or_else(|| {
+                        all.push((p.name, Vec::new()));
+                        all.len() - 1
+                    });
+                    all[k].1.resize(view + 1, Vec::new());
+                    all[k].1[view].push(ms);
                 }
             }
+            view += 1;
             b.eng.renderer.split_passes = false;
         });
         all.into_iter()
@@ -261,8 +286,10 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
         "speed on {gpu} ({}), preset {}, {}x{} traced, {}x{} on screen",
         machine.chip, common.preset, internal.0, internal.1, size.0, size.1
     );
-    let steps = run_calibration_quick(&ctx, common.volume);
-    println!("ray steps: {:.1} M/ms coherent, {:.1} incoherent", steps[0], steps[1]);
+    let steps = (!args.no_calibration).then(|| run_calibration_quick(&ctx, common.volume));
+    if let Some(s) = steps {
+        println!("ray steps: {:.1} M/ms coherent, {:.1} incoherent", s[0], s[1]);
+    }
 
     let workers = common.workers(&settings);
     let eng = Engine::new(ctx, settings, first, common.pool_scale, FORMAT, size, workers);
@@ -337,7 +364,10 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
 fn print_scene(s: &SceneSpeed) {
     println!("\n== {} (loaded in {:.1} s) ==", s.scene, s.settle_s);
     for (scale, t) in &s.frames {
-        println!("frame at {scale:.2}x: {:>7.2} ms (median {:.2})", t.fast, t.median);
+        println!(
+            "frame at {scale:.2}x: {:>7.2} ms (median {:.2}, slowest direction {:.2})",
+            t.fast, t.median, t.worst
+        );
     }
     println!(
         "queued frames: {:.2} ms each = {:.0} fps",
@@ -345,8 +375,8 @@ fn print_scene(s: &SceneSpeed) {
         1000.0 / s.streaming_frames_ms
     );
     match s.scale_for_60 {
-        Some(x) => println!("holds 60 fps at {x:.2}x"),
-        None => println!("does not reach 60 fps at any measured scale"),
+        Some(x) => println!("holds 60 fps in every direction at {x:.2}x"),
+        None => println!("does not hold 60 fps in every direction at any measured scale"),
     }
     for p in &s.passes {
         println!("  {:<12} {:>7.2} ms (median {:.2})", p.name, p.time.fast, p.time.median);
@@ -427,7 +457,11 @@ mod tests {
     use super::*;
 
     fn t(ms: f64) -> Time {
-        Time { fast: ms, median: ms }
+        Time {
+            fast: ms,
+            median: ms,
+            worst: ms,
+        }
     }
 
     fn result(ms: f64) -> SpeedResult {
@@ -438,7 +472,7 @@ mod tests {
             preset: "m1".into(),
             output: [2, 2],
             internal: [1, 1],
-            million_steps_per_ms: [1.0, 1.0],
+            million_steps_per_ms: None,
             scenes: vec![SceneSpeed {
                 scene: "city".into(),
                 frames: vec![(1.0, t(ms))],
@@ -468,7 +502,7 @@ mod tests {
 
     #[test]
     fn times_take_the_fast_end() {
-        let v = Time::of((0..100).rev().map(f64::from).collect());
-        assert_eq!((v.fast, v.median), (10.0, 50.0));
+        let v = Time::of(vec![(0..100).rev().map(f64::from).collect(), vec![30.0; 5], vec![]]);
+        assert_eq!((v.fast, v.median, v.worst), (20.0, 40.0, 30.0));
     }
 }
