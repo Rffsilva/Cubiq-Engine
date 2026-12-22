@@ -63,11 +63,11 @@ pub struct Skull {
 /// Where hair starts, degrees up from the head's middle, by the turn from
 /// the front.
 const LINE: [(f32, f32); 11] = [
-    (0.0, 37.0),
-    (22.0, 39.0),
-    (40.0, 35.0),
-    (54.0, 26.0),
-    (64.0, 8.0),
+    (0.0, 33.0),
+    (22.0, 33.5),
+    (40.0, 28.0),
+    (54.0, 17.0),
+    (64.0, 3.0),
     (74.0, -12.0),
     (82.0, 0.0),
     (96.0, 8.0),
@@ -301,7 +301,7 @@ fn roots(f: &Figure, s: &Skull, many: usize, dice: &mut Dice) -> Vec<Vec3> {
         let (a, b) = if a + b > 1.0 { (1.0 - a, 1.0 - b) } else { (a, b) };
         let p = t[0] + (t[1] - t[0]) * a + (t[2] - t[0]) * b;
         // Thinner toward the line, so that it has no hard edge.
-        if s.grows(p) > dice.roll() * 5.0 {
+        if s.grows(p) > dice.roll() * 3.0 {
             out.push(p);
         }
     }
@@ -471,14 +471,14 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         // Locks loose in front of the ears.
         if style != Hair::Topknot {
             for side in [-1.0f32, 1.0] {
-                for i in 0..count(9.0).max(2) {
-                    let d = dir(side * (50.0 + 7.0 * dice.roll()), 33.0 + 8.0 * dice.roll());
+                for i in 0..count(10.0).max(2) {
+                    let d = dir(side * (48.0 + 20.0 * dice.roll()), 24.0 + 9.0 * dice.roll());
                     let root = mid + d * s.far(d);
                     let comb = Vec3::new(0.12, -1.0, side * 0.22);
-                    let path = m.fall(root, comb, (0.13 + 0.10 * dice.roll()) * k, 0.003 + 0.0006 * i as f32, 0.12, 20.0);
+                    let path = m.fall(root, comb, (0.06 + 0.16 * dice.roll()) * k, 0.003 + 0.0006 * i as f32, 0.12, 20.0);
                     m.ribbon(
                         &path,
-                        |t| 0.0075 * wider * k * (1.0 - 0.35 * t),
+                        |t| 0.0055 * wider * k * (1.0 - 0.35 * t),
                         1,
                         0.75 + 0.4 * dice.roll(),
                         (0.85, 1.0),
