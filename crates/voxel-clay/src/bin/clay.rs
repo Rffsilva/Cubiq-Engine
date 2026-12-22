@@ -15,7 +15,7 @@ clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
 clay glb IN.clay OUT.glb                    for other programs
 clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
-clay web IN.clay|MODEL.glb OUT.json [faces=30000]";
+clay web IN.clay|MODEL.glb OUT.json [faces=30000] [fine=88]";
 
 fn setting<T: std::str::FromStr>(args: &[String], key: &str, plain: T) -> T {
     args.iter()
@@ -251,7 +251,11 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("web") if args.len() >= 3 => {
             let (m, st) = if args[1].ends_with(".clay") {
                 let m = load(&args[1], args)?.posed();
-                (mesh(&m, Fine::default()), m.style.clone())
+                let fine = Fine {
+                    cells: setting(args, "fine", 88.0),
+                    ..Fine::default()
+                };
+                (mesh(&m, fine), m.style.clone())
             } else {
                 (original::load(args[1].as_ref())?.mesh, Style::default())
             };

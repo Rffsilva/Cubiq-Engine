@@ -46,7 +46,7 @@ pub struct ModelLanguageArgs {
     /// Get the text of a whole example instead: demon (also
     /// demon_real, demon_low, demon_bible, demon_toon, demon_stone and
     /// demon_block: the same idea in six styles), dragon, elephant, girl,
-    /// samurai, temple, tractor, wasp or wizard.
+    /// man, cherry, samurai, temple, tractor, wasp or wizard.
     #[serde(default)]
     pub example: Option<String>,
 }
@@ -378,7 +378,7 @@ impl VoxelServer {
 #[tool_router(router = clay_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, samurai, temple, tractor, wasp, wizard).",
+        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a real face with hair), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard).",
         annotations(read_only_hint = true)
     )]
     async fn model_language(&self, Parameters(a): Parameters<ModelLanguageArgs>) -> Result<Json<ModelLanguage>, ToolError> {

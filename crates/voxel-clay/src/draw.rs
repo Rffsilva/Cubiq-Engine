@@ -223,7 +223,8 @@ fn draw_with(m: &Mesh, v: &View, style: &Style, baked: Option<&crate::bake::Bake
     // The floor is a big flat shape that only shows shadows.
     let mut all = m.clone();
     let shown = m.faces.len() as u32;
-    if v.ground {
+    // Seen from below, a floor would hide everything.
+    if v.ground && v.pitch >= 0.0 {
         let mid = (lo + hi) * 0.5;
         let r = size * 1.7;
         let n = all.at.len() as u32;

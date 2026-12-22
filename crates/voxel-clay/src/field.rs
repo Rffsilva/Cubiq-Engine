@@ -60,6 +60,14 @@ struct Grid {
     lists: Vec<Vec<u32>>,
 }
 
+/// A box around some groups: one of them, or two smaller boxes.
+#[derive(Clone, Debug)]
+struct Branch {
+    lo: Vec3,
+    hi: Vec3,
+    next: Result<usize, (usize, usize)>,
+}
+
 impl Group {
     fn clone_steps(&self) -> Group {
         Group {
@@ -135,6 +143,7 @@ pub struct Field<'a> {
     detail: f32,
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
+    tree: Vec<Branch>,
 }
 
 /// Which way boards run on a shape, and which way they are split.
@@ -282,6 +291,7 @@ impl<'a> Field<'a> {
             wobble: st.get("wobble") * size,
             detail: st.get("detail"),
             laid: vec![None; model.items.len()],
+            tree: vec![],
         };
         for g in groups {
             let adds = || g.iter().filter(|&&i| model.items[i].op == Op::Add);
@@ -318,6 +328,10 @@ impl<'a> Field<'a> {
             f.lay();
             f.divide();
         }
+        let mut all: Vec<usize> = (0..f.groups.len()).collect();
+        if !all.is_empty() {
+            f.halve(&mut all);
+        }
         f
     }
 
@@ -344,6 +358,13 @@ impl<'a> Field<'a> {
                     reach[i] = open.iter().fold(k, |a, b| a.max(*b)) + self.size * 0.01;
                 }
             }
+        }
+        // What comes later may join what it finds here from farther off.
+        let mut later = 0.0f32;
+        for r in reach.iter_mut().rev() {
+            let own = *r;
+            *r += later * 1.25;
+            later = later.max(own);
         }
         let split = |lo: Vec3, cell: Vec3, n: usize, from: &(dyn Fn(usize, usize, usize) -> Vec<u32> + Sync)| {
             let r = cell.length() * 0.5;
@@ -563,6 +584,29 @@ impl<'a> Field<'a> {
         Some((lo - Vec3::splat(pad), hi + Vec3::splat(pad), pad))
     }
 
+    /// How high the topmost surface under a place is, 0 where there is none.
+    pub fn floor(&self, p: Vec3) -> f32 {
+        let mut best = 0.0f32;
+        for g in &self.groups {
+            if p.x < g.lo.x || p.x > g.hi.x || p.z < g.lo.z || p.z > g.hi.z || g.lo.y > p.y || g.hi.y < best {
+                continue;
+            }
+            let mut q = Vec3::new(p.x, p.y.min(g.hi.y), p.z);
+            for _ in 0..400 {
+                let d = self.at(g, q).d;
+                if d < self.size * 1e-4 {
+                    best = best.max(q.y);
+                    break;
+                }
+                q.y -= (d * 0.8).max(self.size * 5e-5);
+                if q.y < g.lo.y.max(best) {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
     /// Rounding grows small things a little too: that is what makes them bold.
     fn soften(&self, g: &Group) -> f32 {
         self.round.min(g.thin * 0.3)
@@ -681,16 +725,47 @@ impl<'a> Field<'a> {
         Vec3::new(f(Vec3::X), f(Vec3::Y), f(Vec3::Z)).normalize_or(Vec3::Y)
     }
 
-    /// All groups at once.
+    /// All groups at once, felt no farther than `near`.
     pub fn whole(&self, p: Vec3, near: f32) -> f32 {
+        let far = |b: &Branch| (b.lo - p).max(p - b.hi).max(Vec3::ZERO).length();
         let mut d = near;
-        for g in &self.groups {
-            let far = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
-            if far < d {
-                d = d.min(self.at(g, p).d);
+        let Some(top) = self.tree.first() else { return d };
+        let mut todo = vec![(far(top), 0usize)];
+        while let Some((f, i)) = todo.pop() {
+            if f >= d.max(1e-9) {
+                continue;
+            }
+            match self.tree[i].next {
+                Ok(g) => d = d.min(self.at(&self.groups[g], p).d),
+                Err((a, b)) => {
+                    let (fa, fb) = (far(&self.tree[a]), far(&self.tree[b]));
+                    // The nearer one is looked at first.
+                    let (x, y) = if fa <= fb { ((fb, b), (fa, a)) } else { ((fa, a), (fb, b)) };
+                    todo.extend([x, y]);
+                }
             }
         }
         d
+    }
+
+    /// Halves the groups again and again, so that few are felt at a time.
+    fn halve(&mut self, all: &mut [usize]) -> usize {
+        let (lo, hi) = all
+            .iter()
+            .map(|g| &self.groups[*g])
+            .fold((Vec3::MAX, Vec3::MIN), |(a, b), g| (a.min(g.lo), b.max(g.hi)));
+        let at = self.tree.len();
+        self.tree.push(Branch { lo, hi, next: Ok(all[0]) });
+        if all.len() > 1 {
+            let e = hi - lo;
+            let k = (0..3).max_by(|a, b| e[*a].total_cmp(&e[*b])).unwrap_or(0);
+            let mid = |g: &usize| self.groups[*g].lo[k] + self.groups[*g].hi[k];
+            all.sort_by(|a, b| mid(a).total_cmp(&mid(b)));
+            let (a, b) = all.split_at_mut(all.len() / 2);
+            let next = (self.halve(a), self.halve(b));
+            self.tree[at].next = Err(next);
+        }
+        at
     }
 
     fn item_paint(&self, i: usize, p: Vec3) -> Paint {
@@ -746,16 +821,26 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// Groups that come within `r` of a place.
+    /// Groups that come within `r` of a place, the nearest first.
     pub fn near(&self, p: Vec3, r: f32) -> Vec<usize> {
-        let mut v: Vec<(f32, usize)> = (0..self.groups.len())
-            .filter_map(|i| {
-                let g = &self.groups[i];
-                let far = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
-                (far < r).then(|| (self.at(g, p).d, i))
-            })
-            .filter(|x| x.0 < r)
-            .collect();
+        let mut v: Vec<(f32, usize)> = Vec::new();
+        let mut todo: Vec<usize> = if self.tree.is_empty() { vec![] } else { vec![0] };
+        while let Some(i) = todo.pop() {
+            let b = &self.tree[i];
+            if (b.lo - p).max(p - b.hi).max(Vec3::ZERO).length() >= r {
+                continue;
+            }
+            match b.next {
+                Ok(g) => {
+                    let d = self.at(&self.groups[g], p).d;
+                    if d < r {
+                        v.push((d, g));
+                    }
+                }
+                Err((x, y)) => todo.extend([x, y]),
+            }
+        }
+        v.sort_by_key(|x| x.1);
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         v.into_iter().map(|x| x.1).collect()
     }
@@ -914,7 +999,7 @@ impl<'a> Field<'a> {
                     d = d.min(e) - h * h * k * 0.25;
                 }
                 Op::Paint => {
-                    if far > 0.0 {
+                    if far > it.blend * 0.5 {
                         continue;
                     }
                     let e = it.distance(p);

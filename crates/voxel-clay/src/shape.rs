@@ -179,7 +179,14 @@ impl Shape {
                 }
                 (k0 - 1.0) * wide.min(*tall)
             }
-            Shape::Hull { planes, round, .. } => planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round,
+            Shape::Hull { planes, round, .. } => {
+                let flat = |p: Vec3| planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max);
+                let d = flat(p);
+                if *round <= 0.0 || d <= 0.0 {
+                    return d - round;
+                }
+                (p - nearest_inside(planes, p)).length().max(d) - round
+            }
             Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
             Shape::Skin(s) => s.distance(p),
         }
@@ -272,9 +279,15 @@ fn tube(p: Vec3, stops: &[Stop], flat: bool) -> f32 {
         if len2 < 1e-14 {
             continue;
         }
+        let pa = p - a.at;
+        // Too far off to matter, even at its thickest.
+        let far = (pa - e * (pa.dot(e) / len2).clamp(0.0, 1.0)).length_squared();
+        let reach = best + a.wide.max(a.thin).max(b.wide).max(b.thin);
+        if reach < 0.0 || far > reach * reach {
+            continue;
+        }
         let len = len2.sqrt();
         let dir = e / len;
-        let pa = p - a.at;
         let y = pa.dot(dir);
         let raw = y / len;
         let x = (pa - dir * y).length();
@@ -417,8 +430,38 @@ pub fn hull(points: &[Vec3]) -> Option<Vec<[usize; 3]>> {
     Some(faces)
 }
 
+/// The place nearest to `p` behind all planes, closely enough: stepping onto
+/// one plane after the other, minding the way each step took before.
+fn nearest_inside(planes: &[(Vec3, f32)], p: Vec3) -> Vec3 {
+    let mut q = p;
+    let mut back = [0.0f32; 64];
+    for _ in 0..12 {
+        let was = q;
+        for ((n, d), b) in planes.iter().zip(&mut back) {
+            let over = (n.dot(q) - d + *b).max(0.0);
+            q += *n * (*b - over);
+            *b = over;
+        }
+        if (q - was).length_squared() < 1e-12 {
+            break;
+        }
+    }
+    q
+}
+
 pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
     let faces = hull(&points)?;
+    // Rounder than it is thick would leave nothing.
+    let mid = points.iter().sum::<Vec3>() / points.len() as f32;
+    let deep = faces
+        .iter()
+        .filter_map(|f| {
+            let [a, b, c] = f.map(|i| points[i]);
+            let n = (b - a).cross(c - a).try_normalize()?;
+            Some(n.dot(a - mid))
+        })
+        .fold(f32::MAX, f32::min);
+    let round = round.min(deep * 0.8).max(0.0);
     let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
     let slack = (hi - lo).max_element() as f64 * 2e-5;
     let mut planes: Vec<(Vec3, f32)> = Vec::new();
@@ -434,6 +477,11 @@ pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
         if !planes.iter().any(|(m, e)| m.dot(n) > 0.99999 && (e - d).abs() < 1e-5) {
             planes.push((n, d));
         }
+    }
+    // Its own box too: no place is nearer to the hull than to that.
+    for n in [Vec3::X, Vec3::Y, Vec3::Z] {
+        planes.push((n, n.dot(hi) - round));
+        planes.push((-n, -n.dot(lo) - round));
     }
     Some(Shape::Hull { planes, points, round })
 }

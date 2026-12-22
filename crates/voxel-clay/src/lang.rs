@@ -33,7 +33,9 @@ impl std::fmt::Display for Fault {
     }
 }
 
-pub const MAX_ITEMS: usize = 6000;
+pub const MAX_ITEMS: usize = 30_000;
+/// Copies one line may make.
+const MAX_COPIES: usize = 5000;
 pub const MAX_PARTS: usize = 1200;
 const MAX_STEPS: usize = 60_000;
 
@@ -91,6 +93,8 @@ struct Reader {
     /// The kit pieces being carried out right now, numbered.
     within: Vec<u32>,
     pieces: u32,
+    /// The thin ends of the newest `branches`, in the model's frame.
+    twigs: Vec<(Vec3, Vec3)>,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -425,15 +429,89 @@ fn mirror() -> Affine3A {
 }
 
 /// One place a line puts something: frame, copy number, side.
+#[derive(Clone, Debug)]
 struct Copy {
     frame: Affine3A,
     n: usize,
     side: f32,
 }
 
-/// `at turn aim scale pair copies step grow ring axis`: where a shape, a
-/// part or a kit piece goes, as many times as it says.
-fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
+/// Thin branch ends to put things on: where, and which way they grow, as
+/// long as the branches are fine.
+type Twigs = [(Vec3, Vec3)];
+
+/// Where copy `k` of `n` lies when they are strewn about: beside `at`,
+/// turned, and how large.
+fn strewn(a: &Args, twigs: &Twigs, k: usize, n: usize) -> Res<Option<(Vec3, Quat, f32)>> {
+    let round = a.flag("round");
+    let shell = a.flag("shell");
+    let vary = a.num("vary", 0.0)?.clamp(0.0, 0.95);
+    let seed = a.num("seed", 1.0)? as i32 as u32;
+    let wild = match a.nums("wild")?.as_deref() {
+        None => Vec3::new(0.0, 0.0, 180.0),
+        Some([w]) => Vec3::new(*w, *w, 180.0),
+        Some([b, l, t]) => Vec3::new(*b, *l, *t),
+        Some(_) => return a.bad("wild", "give one number, or three: bend,lean,twist".into()),
+    };
+    let Some(over) = a.raw("over") else {
+        if round || shell {
+            return a.bad("over", "`round` and `shell` need a size: over=4,2,4".into());
+        }
+        return Ok(None);
+    };
+    let rnd = |c: i32| crate::noise::hash3(k as i32, c, 401, seed);
+    let both = |c: i32| rnd(c) * 2.0 - 1.0;
+    let any = Vec3::new(both(1), both(2), both(3));
+    let size = 1.0 + vary * both(4);
+    let spin = turn(wild * Vec3::new(both(5), both(6), both(7)));
+    if over == "twigs" {
+        if twigs.is_empty() {
+            return a.bad("over", "there are no twigs yet: put a line `branches ...` before".into());
+        }
+        let i = ((k as f32 + rnd(8)) * twigs.len() as f32 / n as f32) as usize;
+        let (p, way) = twigs[i.min(twigs.len() - 1)];
+        let out = (way.normalize_or(Vec3::Y) + any * 0.8 + Vec3::Y * 0.15).normalize_or(Vec3::Y);
+        return Ok(Some((p - way * rnd(9), aim(out) * spin, size)));
+    }
+    let half = match numbers(over, a.env) {
+        Ok(v) if v.len() == 3 => Vec3::new(v[0], v[1], v[2]) * 0.5,
+        Ok(v) if v.len() == 1 => Vec3::splat(v[0] * 0.5),
+        Ok(_) => return a.bad("over", "give three sizes: forward,up,right, or `twigs`".into()),
+        Err(e) => return a.bad("over", e),
+    };
+    // Steps that never bunch up nor line up.
+    let g = 1.220_744_1_f32;
+    let even = |c: i32, step: f32| (crate::noise::hash3(c, 3, 402, seed) + step * k as f32 + 0.3 * rnd(c + 10) / n as f32).fract();
+    let u = Vec3::new(even(0, 1.0 / g), even(1, 1.0 / (g * g)), even(2, 1.0 / (g * g * g)));
+    if !round && !shell {
+        return Ok(Some(((u * 2.0 - 1.0) * half, spin, size)));
+    }
+    let round_by = |t: f32| Vec2::from_angle(t * std::f32::consts::TAU);
+    if half.min_element() <= 0.0 && round {
+        // A flat disc.
+        let c = round_by(u.x) * u.y.sqrt();
+        let v = if half.y <= 0.0 {
+            Vec3::new(c.x, 0.0, c.y)
+        } else if half.x <= 0.0 {
+            Vec3::new(0.0, c.x, c.y)
+        } else {
+            Vec3::new(c.x, c.y, 0.0)
+        };
+        return Ok(Some((v * half, spin, size)));
+    }
+    let y = u.y * 2.0 - 1.0;
+    let c = round_by(u.x) * (1.0 - y * y).max(0.0).sqrt();
+    let way = Vec3::new(c.x, y, c.y);
+    if shell {
+        let out = (way / half.max(Vec3::splat(1e-6))).normalize_or(Vec3::Y);
+        return Ok(Some((way * half, aim(out) * spin, size)));
+    }
+    Ok(Some((way * half * u.z.cbrt(), spin, size)))
+}
+
+/// `at turn aim scale pair copies step grow ring axis over`: where a shape,
+/// a part or a kit piece goes, as many times as it says, or only copy `one`.
+fn placing(a: &Args, twigs: &Twigs, one: Option<usize>) -> Res<(Vec<Copy>, usize)> {
     let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
     let mut q = Quat::IDENTITY;
     if let Some(d) = direction(a, "aim")? {
@@ -448,19 +526,23 @@ fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
     }
     let copies = a.num("copies", 1.0)?;
     let ring = a.num("ring", 0.0)?;
-    if !(0.0..=500.0).contains(&copies) || !(0.0..=500.0).contains(&ring) {
-        return a.bad("copies", "at most 500".into());
+    let most = 0.0..=MAX_COPIES as f32;
+    if !most.contains(&copies) || !most.contains(&ring) {
+        return a.bad("copies", format!("at most {MAX_COPIES}"));
     }
     let step = a.vec("step", false)?.unwrap_or(Vec3::ZERO);
     let twist = a.vec("spin", false)?.unwrap_or(Vec3::ZERO);
     let grow = a.num("grow", 1.0)?;
     let pair = a.flag("pair");
     let axis = direction(a, "axis")?.unwrap_or(Vec3::Y).normalize_or(Vec3::Y);
+    a.flag("land");
     let count = if ring >= 1.0 { ring } else { copies }.round() as usize;
     let mut out = Vec::new();
-    for i in 0..count {
+    for i in one.map_or(0..count, |i| i..(i + 1).min(count)) {
         let k = i as f32;
-        let f = if ring >= 1.0 {
+        let f = if let Some((off, way, size)) = strewn(a, twigs, i, count)? {
+            Affine3A::from_scale_rotation_translation(scale * size, way * q, at + off)
+        } else if ring >= 1.0 {
             // Around the middle of the part: `at` is the first one.
             Affine3A::from_quat(Quat::from_axis_angle(axis, k * std::f32::consts::TAU / ring))
                 * Affine3A::from_scale_rotation_translation(scale, q, at + step * k)
@@ -468,22 +550,11 @@ fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
             let turned = turn(twist * k) * q;
             Affine3A::from_scale_rotation_translation(scale * grow.max(0.01).powf(k), turned, at + step * k)
         };
-        if pair {
+        for side in if pair { &[1.0, -1.0][..] } else { &[0.0] } {
             out.push(Copy {
-                frame: f,
+                frame: if *side < 0.0 { mirror() * f } else { f },
                 n: i + 1,
-                side: 1.0,
-            });
-            out.push(Copy {
-                frame: mirror() * f,
-                n: i + 1,
-                side: -1.0,
-            });
-        } else {
-            out.push(Copy {
-                frame: f,
-                n: i + 1,
-                side: 0.0,
+                side: *side,
             });
         }
     }
@@ -492,13 +563,13 @@ fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
 
 /// Like [`placing`], with `i` (from 0), `n` (from 1) and `side` worked out
 /// anew for every copy.
-fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str]) -> Res<(Vec<Copy>, usize)> {
+fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str], twigs: &Twigs) -> Res<(Vec<Copy>, usize)> {
     let mut first = env.clone();
     for (k, v) in [("i", 0.0), ("n", 1.0)] {
         first.entry(k.into()).or_insert(Val::Num(v));
     }
     let a = Args::new(line, from, &first);
-    let (all, count) = placing(&a)?;
+    let (all, count) = placing(&a, twigs, None)?;
     a.used.borrow_mut().extend(known.iter().map(|k| k.to_string()));
     a.done(false)?;
     let paired = all.iter().any(|c| c.side != 0.0);
@@ -518,8 +589,8 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str]) -> Res<(Vec
         if paired {
             e.insert("side".into(), Val::Num(c.side));
         }
-        let (v, _) = placing(&Args::new(line, from, &e))?;
-        if let Some(c) = v.into_iter().nth(at) {
+        let (v, _) = placing(&Args::new(line, from, &e), twigs, Some(c.n - 1))?;
+        if let Some(c) = v.into_iter().nth(if paired { at % 2 } else { 0 }) {
             out.push(c);
         }
     }
@@ -527,7 +598,7 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str]) -> Res<(Vec
 }
 
 const PLACE_KEYS: &[&str] = &[
-    "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail", "care",
+    "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail", "care", "over", "vary", "wild",
 ];
 
 pub const SHAPES: &[&str] = &["ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "skin"];
@@ -784,7 +855,6 @@ impl Reader {
                     }),
                 );
             }
-            let (places, count) = placing_each(&l, 2, &env, &["is", "on", "melt", "detail", "care"])?;
             env.entry("n".into()).or_insert(Val::Num(1.0));
             env.entry("i".into()).or_insert(Val::Num(0.0));
             let a = Args {
@@ -805,6 +875,11 @@ impl Reader {
                 (Some(p), _) => self.model.parts[*p].frame,
                 (None, _) => scope.frame,
             };
+            let known = ["is", "on", "melt", "detail", "care"];
+            let (mut places, count) = placing_each(&l, 2, &env, &known, &self.twigs_in(base))?;
+            if a.flag("land") {
+                self.land(base, &mut places);
+            }
             for c in places {
                 let mut ix = index.clone();
                 let mut sd = side;
@@ -969,8 +1044,8 @@ impl Reader {
                     };
                     let num = |t: &str| number(t, env).or_else(|e| fault(l, e, ""));
                     let (a, b) = (num(a)?.round() as i64, num(b)?.round() as i64);
-                    if b - a > 1000 {
-                        return fault(l, "more than 1000 rounds", "");
+                    if b - a > MAX_COPIES as i64 {
+                        return fault(l, format!("more than {MAX_COPIES} rounds"), "");
                     }
                     let before = env.get(v).cloned();
                     for i in a..=b {
@@ -1214,7 +1289,10 @@ impl Reader {
                 };
                 for h in here.clone() {
                     let e = with_here(env, &h);
-                    let (places, of) = placing_each(&place, 1, &e, &[])?;
+                    let (mut places, of) = placing_each(&place, 1, &e, &[], &self.twigs_in(h.frame))?;
+                    if place.words.iter().any(|w| w == "land") {
+                        self.land(h.frame, &mut places);
+                    }
                     for c in places {
                         let mut h2 = h.clone();
                         h2.n = c.n as f32;
@@ -1231,6 +1309,12 @@ impl Reader {
                     }
                 }
             }
+            "branches" => {
+                self.start(l, scope, here)?;
+                for h in here.clone() {
+                    self.branches(l, env, &h)?;
+                }
+            }
             w => {
                 let (op, k) = match w {
                     "cut" => (Op::Cut, 1),
@@ -1245,7 +1329,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style color let part to use body pose meant for if def cut paint raise dent, or a shape: {}",
+                        "lines start with: model style color let part to use body pose meant for if def cut paint raise dent branches, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -1317,17 +1401,30 @@ impl Reader {
         let mut e0 = e.clone();
         e0.insert("i".into(), e.get("i").cloned().unwrap_or(Val::Num(0.0)));
         let n = Args { env: &e0, ..probe };
-        let (_, count) = placing(&n)?;
+        let count = if n.keys.iter().any(|k| k.0 == "copies" || k.0 == "ring") {
+            let ring = n.num("ring", 0.0)?;
+            let c = if ring >= 1.0 { ring } else { n.num("copies", 1.0)? };
+            if !(0.0..=MAX_COPIES as f32).contains(&c) {
+                return n.bad("copies", format!("at most {MAX_COPIES}"));
+            }
+            c.round() as usize
+        } else {
+            1
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        let twigs = self.twigs_in(h.frame);
+        let land = n.flag("land");
+        let mut new: Vec<Item> = Vec::new();
+        let mut spots: Vec<(Copy, Affine3A)> = Vec::new();
         for i in 0..count.max(1) {
             let mut ei = e.clone();
             if count > 1 {
                 ei.insert("i".into(), Val::Num(i as f32));
             }
             let a = Args::new(l, from, &ei);
-            let (places, _) = placing(&a)?;
-            if places.is_empty() {
-                return Ok(());
-            }
+            let (places, _) = placing(&a, &twigs, Some(i))?;
             let colour = match a.raw("color").or(a.raw("colour")) {
                 Some(c) => self.colour(l, c, &ei)?,
                 None => match self.model.items.iter().rev().find(|x| x.part == h.part && x.op == Op::Add) {
@@ -1358,11 +1455,11 @@ impl Reader {
                 op = Op::Press(by * way * h.frame.matrix3.x_axis.length());
             }
             a.done(true)?;
-            for c in places.into_iter().filter(|c| c.n == i + 1) {
-                if self.model.items.len() >= MAX_ITEMS {
+            for c in places {
+                if self.model.items.len() + new.len() >= MAX_ITEMS {
                     return fault(l, format!("more than {MAX_ITEMS} shapes"), "use fewer copies");
                 }
-                let mut item = Item {
+                new.push(Item {
                     part: h.part,
                     op,
                     shape: shape.clone(),
@@ -1375,8 +1472,139 @@ impl Reader {
                     colour,
                     within: self.within.clone(),
                     line: if l.kit { 0 } else { l.n },
+                });
+                spots.push((c, own));
+            }
+        }
+        let (mut places, own): (Vec<Copy>, Vec<Affine3A>) = spots.into_iter().unzip();
+        if land {
+            self.land(h.frame, &mut places);
+        }
+        for ((mut item, c), own) in new.into_iter().zip(places).zip(own) {
+            item.place(h.frame * c.frame * own);
+            self.model.items.push(item);
+        }
+        Ok(())
+    }
+
+    /// The twigs as seen from a part.
+    fn twigs_in(&self, frame: Affine3A) -> Vec<(Vec3, Vec3)> {
+        let back = frame.inverse();
+        let there = |t: &(Vec3, Vec3)| (back.transform_point3(t.0), back.transform_vector3(t.1));
+        self.twigs.iter().map(there).collect()
+    }
+
+    /// Lets each copy fall straight down onto what stands there already, or
+    /// onto the floor.
+    fn land(&self, frame: Affine3A, all: &mut [Copy]) {
+        let f = crate::field::Field::new(&self.model);
+        let back = frame.inverse();
+        let down = |c: &Copy| {
+            let p = (frame * c.frame).transform_point3(Vec3::ZERO);
+            back.transform_point3(Vec3::new(p.x, f.floor(p), p.z))
+        };
+        let work: Vec<&Copy> = all.iter().collect();
+        let to = crate::mesh::spread(work.chunks(64).collect(), |c| c.iter().map(|c| down(c)).collect::<Vec<_>>());
+        for (c, p) in all.iter_mut().zip(to.into_iter().flatten()) {
+            c.frame.translation = p.into();
+        }
+    }
+
+    /// `branches height= crown= ...`: the wood of a tree.
+    fn branches(&mut self, l: &Line, env: &Env, h: &Here) -> Res<()> {
+        let e = with_here(env, h);
+        let known = [
+            "height", "crown", "lean", "r", "twigs", "gnarl", "droop", "seed", "color", "colour", "sides",
+        ];
+        let (places, _) = placing_each(l, 1, &e, &known, &[])?;
+        for c in &places {
+            let mut e = e.clone();
+            e.insert("i".into(), Val::Num(c.n as f32 - 1.0));
+            let a = Args::new(l, 1, &e);
+            placing(&a, &[], Some(0))?;
+            let height = a.num("height", 4.0)?;
+            if height <= 0.0 {
+                return a.bad("height", "must be more than 0".into());
+            }
+            let crown = a.vec("crown", true)?.unwrap_or(Vec3::new(0.75, 0.6, 0.75) * height);
+            if crown.min_element() <= 0.0 {
+                return a.bad("crown", "three sizes: forward,up,right".into());
+            }
+            let r = a.num("r", height * 0.04)?;
+            if r <= 0.0 {
+                return a.bad("r", "must be more than 0".into());
+            }
+            let t = crate::branch::Tree {
+                height,
+                crown,
+                lean: a.vec("lean", false)?.unwrap_or(Vec3::ZERO),
+                r,
+                twigs: a.num("twigs", 100.0)?.clamp(2.0, 1100.0) as usize,
+                gnarl: a.num("gnarl", 0.3)?.clamp(0.0, 2.0),
+                droop: a.num("droop", 0.0)?.clamp(-1.0, 1.5),
+                seed: a.num("seed", 1.0)? as i32 as u32,
+            };
+            let colour = match a.raw("color").or(a.raw("colour")) {
+                Some(c) => self.colour(l, c, &e)?,
+                None => self.colour(l, "#6b4a30", &e)?,
+            };
+            let sides = a.num("sides", 0.0)? as usize;
+            a.done(false)?;
+            let g = crate::branch::grow(&t);
+            if self.model.items.len() + g.boughs.len() >= MAX_ITEMS {
+                return fault(l, format!("more than {MAX_ITEMS} shapes"), "use fewer twigs");
+            }
+            let frame = h.frame * c.frame;
+            self.twigs = g
+                .twigs
+                .iter()
+                .map(|(p, w)| (frame.transform_point3(*p), frame.transform_vector3(*w)))
+                .collect();
+            for (nth, b) in g.boughs.iter().enumerate() {
+                let line = if sides > 0 || b.at.len() < 3 {
+                    b.at.iter().enumerate().map(|(i, p)| (*p, i as f32)).collect()
+                } else {
+                    smooth_line(&b.at, 2, false)
                 };
-                item.place(h.frame * c.frame * own);
+                let end = (b.r.len() - 1) as f32;
+                let rs: Vec<(f32, f32)> = b.r.iter().map(|r| (*r, *r)).collect();
+                let stops = line
+                    .iter()
+                    .map(|(p, t)| {
+                        let r = spread_radius(&rs, t / end).0.max(1e-4);
+                        Stop {
+                            at: *p,
+                            wide: r,
+                            thin: r,
+                            side: Vec3::Z,
+                        }
+                    })
+                    .collect();
+                let mut shape = Shape::Tube {
+                    stops,
+                    // The trunk stands on the ground.
+                    flat: nth == 0,
+                };
+                if sides > 0 {
+                    shape = shape.clone().with_sides(sides).unwrap_or(shape);
+                }
+                // Thick ones flow into each other; thin ones just touch.
+                let thick = b.r[0] > r * 0.16 && sides == 0;
+                let mut item = Item {
+                    part: h.part,
+                    op: Op::Add,
+                    shape,
+                    word: "branches",
+                    frame: Affine3A::IDENTITY,
+                    back: Affine3A::IDENTITY,
+                    stretch: 1.0,
+                    blend: if thick { b.r[0] * 0.8 } else { 0.0 },
+                    hollow: 0.0,
+                    colour,
+                    within: self.within.clone(),
+                    line: if l.kit { 0 } else { l.n },
+                };
+                item.place(frame);
                 self.model.items.push(item);
             }
         }
@@ -1773,6 +2001,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         depth: 0,
         within: vec![],
         pieces: 0,
+        twigs: vec![],
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
     let plain = Line {

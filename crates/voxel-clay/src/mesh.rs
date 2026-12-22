@@ -358,7 +358,11 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     // a pattern that lives on them.
     let busy = g.items.iter().any(|&i| {
         let c = &m.colours[m.items[i].colour];
-        c.marks.is_some() || c.surface != crate::model::Surface::Smooth && st.get("detail") > 0.0
+        // Things thinner than one bump of the pattern do not show it.
+        c.marks.is_some()
+            || c.surface != crate::model::Surface::Smooth
+                && st.get("detail") > 0.0
+                && g.thin > c.size * if c.surface.is_deep() { 8.0 } else { 0.7 }
     });
     if !busy {
         let tint = if g.items.len() > 1 {
@@ -372,7 +376,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             &|a, b| line(tint[a], tint[b]),
             12,
             f.size * 0.00025,
-            f.size / 45.0,
+            // Short enough to show light and colours change along it.
+            if g.thin < f.size / 80.0 { f.size / 18.0 } else { f.size / 45.0 },
         );
         (mesh.at, mesh.faces) = (p, t);
     }
@@ -542,6 +547,59 @@ pub fn spread<T: Send, R: Send>(jobs: Vec<T>, work: impl Fn(T) -> R + Sync) -> V
     out.into_iter().map(|o| o.1).collect()
 }
 
+/// For each group the first one of the same shape: leaves and petals are
+/// worked out once, however many there are.
+fn twins(f: &Field) -> Vec<usize> {
+    let mut out: Vec<usize> = (0..f.groups.len()).collect();
+    let st = &f.model.style;
+    if out.len() < 64 || ["facets", "wobble", "round"].iter().any(|k| st.get(k) != 0.0) {
+        return out;
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (i, g) in f.groups.iter().enumerate() {
+        let [k] = g.items[..] else { continue };
+        let it = &f.model.items[k];
+        if it.hollow > 0.0 || f.model.colours[it.colour].marks.is_some() || matches!(it.shape, Shape::Skin(_) | Shape::Many(_)) {
+            continue;
+        }
+        // Larger ones may need more faces.
+        let size = (it.stretch.max(1e-9).log2() * 0.5).round() as i32;
+        out[i] = *seen.entry(format!("{size} {} {:?}", it.colour, it.shape)).or_insert(i);
+    }
+    out
+}
+
+/// Group `to` as a copy of the finished group `from`.
+fn moved(f: &Field, m: &Mesh, from: usize, to: usize, fine: Fine) -> Mesh {
+    let (a, b) = (&f.model.items[f.groups[from].items[0]], &f.model.items[f.groups[to].items[0]]);
+    let way = b.frame * a.back;
+    let mut o = m.clone();
+    for p in &mut o.at {
+        *p = way.transform_point3(*p);
+    }
+    if way.matrix3.determinant() < 0.0 {
+        for t in &mut o.faces {
+            t.swap(1, 2);
+        }
+    }
+    o.part = vec![b.part as u32; o.faces.len()];
+    let mut n = vec![Vec3::ZERO; o.at.len()];
+    for t in 0..o.faces.len() {
+        for i in o.faces[t] {
+            n[i as usize] += o.normal(t);
+        }
+    }
+    for i in 0..o.at.len() {
+        let p = f.paint(&f.groups[to], o.at[i]).0;
+        o.paint[i] = if fine.finish {
+            f.finish(p, o.at[i], n[i].normalize_or(Vec3::Y))
+        } else {
+            p
+        };
+    }
+    o
+}
+
 /// The model as coloured faces.
 pub fn mesh(model: &Model, fine: Fine) -> Mesh {
     let block = model.style.get("block");
@@ -554,7 +612,28 @@ pub fn mesh(model: &Model, fine: Fine) -> Mesh {
     let mut order: Vec<usize> = (0..f.groups.len()).collect();
     let weight = |g: &Group| g.items.len() as f32 * (g.hi - g.lo).max_element();
     order.sort_by(|a, b| weight(&f.groups[*b]).total_cmp(&weight(&f.groups[*a])));
-    let mut parts: Vec<(usize, Mesh)> = spread(order, |i| (i, one(&f, &f.groups[i], fine)));
+    let twins = twins(&f);
+    let mut first: Vec<(usize, Mesh)> = spread(order, |i| {
+        (
+            i,
+            if twins[i] == i {
+                one(&f, &f.groups[i], fine)
+            } else {
+                Mesh::default()
+            },
+        )
+    });
+    first.sort_by_key(|p| p.0);
+    let mut parts: Vec<(usize, Mesh)> = spread((0..first.len()).collect::<Vec<_>>().chunks(64).collect(), |c| {
+        c.iter()
+            .filter(|i| twins[**i] != **i)
+            .map(|&i| (i, moved(&f, &first[twins[i]].1, twins[i], i, fine)))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    parts.extend(first.into_iter().filter(|(i, _)| twins[*i] == *i));
     parts.sort_by_key(|p| p.0);
     let mut out = Mesh::default();
     for (_, p) in &parts {

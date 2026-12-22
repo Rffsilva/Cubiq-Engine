@@ -38,7 +38,8 @@ fn together<T: Sync>(all: &[T], one: impl Fn(&T) + Sync) {
 #[test]
 fn the_examples_have_what_they_mean() {
     together(EXAMPLES, |(name, text)| {
-        let m = read(text).posed();
+        // Fewer hairs: they only take time here.
+        let m = read(&text.replace("locks=1000", "locks=80")).posed();
         let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
         let r = report(&quick(&m), &names, Some(&m));
         assert_eq!(r.wrong(), 0, "{name}:\n{}", r.text(false, false));
@@ -66,7 +67,8 @@ fn piece(line: &str) -> Model {
 #[test]
 fn every_piece_of_the_kit_builds() {
     together(lang::kit(), |d| {
-        let m = piece(&format!("use {}", d.name));
+        let few = if d.params.iter().any(|p| p.0 == "locks") { "locks=40" } else { "" };
+        let m = piece(&format!("use {} {few}", d.name));
         assert!(!quick(&m).faces.is_empty(), "{} is empty", d.name);
     });
 }
@@ -218,4 +220,80 @@ fn a_copy_does_not_close_what_is_open() {
     let c = copy(&o, "ring", Options::default());
     let k = area(&mesh(&read(&c.text), Fine::default())) / area(&o.mesh);
     assert!((k - 1.0).abs() < 0.05, "{k}\n{}", c.text);
+}
+
+#[test]
+fn things_are_strewn_where_they_are_told() {
+    let m = read(
+        "model t\nbox base size=4,1,4\nball size=0.1 copies=300 at=0,5,0 over=6,0,6 round land vary=0.2\nball size=0.02 copies=200 at=0,9,0 over=2 shell",
+    );
+    let at: Vec<glam::Vec3> = m.items[1..].iter().map(|i| i.frame.translation.into()).collect();
+    assert_eq!(at.len(), 500);
+    for p in &at[..300] {
+        assert!(p.x.hypot(p.z) < 3.05, "{p}");
+        // On the box, or on the floor beside it.
+        let want = if p.x.abs() < 1.98 && p.z.abs() < 1.98 { 1.0 } else { 0.0 };
+        let edge = (p.x.abs().max(p.z.abs()) - 2.0).abs() < 0.03;
+        assert!(edge || (p.y - want).abs() < 0.02, "{p}");
+    }
+    // Evenly: each quarter gets its share.
+    let n = at[..300].iter().filter(|p| p.x > 0.0 && p.z > 0.0).count();
+    assert!((55..95).contains(&n), "{n}");
+    for p in &at[300..] {
+        assert!(((*p - glam::Vec3::Y * 9.0).length() - 1.0).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn leaves_grow_on_twigs_and_twins_are_true() {
+    let text = "model t\nbranches height=3 twigs=20\nplate 0,0 0.03,0.05 0,0.1 -0.03,0.05 plane=side thick=0.01 copies=90 over=twigs vary=0.3 color=#408030";
+    let m = read(text);
+    let leaf = |i: &voxel_clay::model::Item| i.word == "plate";
+    let first = m.items.iter().position(leaf).unwrap();
+    for l in &m.items[first..] {
+        let p: glam::Vec3 = l.frame.translation.into();
+        let d = m.items[..first].iter().map(|b| b.distance(p)).fold(f32::MAX, f32::min);
+        assert!(d < 0.1, "a leaf hangs {d} from the wood");
+    }
+    // Worked out once and copied, or each by itself: the same surface.
+    let area = |me: &Mesh| (0..me.faces.len()).map(|f| me.normal(f).length() * 0.5).sum::<f32>();
+    let many = quick(&m);
+    let mut alone = m.clone();
+    alone.items.truncate(first);
+    let mut sum = area(&quick(&alone));
+    for k in 0..90 {
+        let mut one = m.clone();
+        one.items = vec![m.items[first + k].clone()];
+        sum += area(&quick(&one));
+    }
+    assert!((area(&many) / sum - 1.0).abs() < 0.03, "{} {sum}", area(&many));
+    assert!(parse("model t\nball size=1 copies=3 over=twigs").is_err());
+}
+
+#[test]
+fn a_wide_soft_colour_has_no_straight_edge() {
+    // Paint used to stop at the box around its ball.
+    let m = read("model t\nbox size=2,0.2,2 color=#000000\npaint ball at=0,0.1,0 size=0.2 blend=1 color=#ffffff");
+    let f = voxel_clay::Field::new(&m);
+    let g = &f.groups[0];
+    let mut last = f.paint(g, glam::Vec3::new(0.0, 0.1, 0.0)).0.rgb.x;
+    for i in 1..90 {
+        let v = f.paint(g, glam::Vec3::new(i as f32 * 0.01, 0.1, 0.0)).0.rgb.x;
+        assert!((last - v).abs() < 0.03, "a step of {} at {i} cm", last - v);
+        last = v;
+    }
+    assert!(last < 0.01);
+}
+
+#[test]
+fn a_rounded_hull_is_round() {
+    let c = "0,0,0 1,0,0 0,1,0 1,1,0 0,0,1 1,0,1 0,1,1 1,1,1";
+    let area = |t: String| {
+        let me = quick(&read(&t));
+        (0..me.faces.len()).map(|f| me.normal(f).length() * 0.5).sum::<f32>()
+    };
+    let (sharp, soft) = (area(format!("model t\nhull {c}")), area(format!("model t\nhull {c} round=0.3")));
+    // 6 sides of 0.4, 12 quarter edges and a ball's worth of corners.
+    let want = 6.0 * 0.16 + 12.0 * 0.4 * 0.3 * std::f32::consts::FRAC_PI_2 + 4.0 * std::f32::consts::PI * 0.09;
+    assert!((sharp - 6.0).abs() < 0.1 && (soft - want).abs() < 0.15, "{sharp} {soft} {want}");
 }

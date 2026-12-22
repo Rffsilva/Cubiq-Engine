@@ -58,6 +58,25 @@ pub fn deep(kind: Surface, q: Spot, s: f32, paint: Option<&mut Paint>) -> f32 {
             }
             plate + small * 0.3 + lump * 1.5 - fold * 3.2
         }
+        // A person's: smooth, with pores and a faint net of lines.
+        Surface::Pores => {
+            let w = p + warp(p * 0.35, 251) * 0.7;
+            let (a, _, id) = cells(w * 0.62, 253);
+            let pore = (1.0 - ramp(0.08, 0.3, a)) * ramp(0.25, 0.7, id);
+            let (a2, b2, _) = cells(w * Vec3::new(0.5, 0.75, 0.5), 257);
+            let net = 1.0 - ramp(0.0, 0.16, b2 - a2);
+            let lump = smooth(p * 0.11, 261);
+            if let Some(c) = paint {
+                let blotch = rough(p * 0.05, 263);
+                let broad = rough(p * 0.016, 267);
+                let (f, _, fid) = cells(p * 0.13, 269);
+                let mole = (1.0 - ramp(0.1, 0.2, f)) * ramp(0.8, 0.95, fid);
+                let v = 1.0 - pore * 0.16 - net * 0.035 + broad * 0.07 - mole * 0.22;
+                c.rgb *= Vec3::new(1.0 + blotch * 0.03, 1.0 - blotch * 0.05, 1.0 - blotch * 0.04) * v;
+                c.rough += pore * 0.15 + net * 0.05 - smooth(p * 0.03, 271) * 0.08;
+            }
+            lump * 0.8 - pore * 1.6 - net * 0.45
+        }
         Surface::Leather => {
             let w = p + warp(p * 0.11, 301) * 1.7;
             // Veins meet in a net, some of them faint.
@@ -145,6 +164,7 @@ pub fn broad(kind: Surface, p: Vec3) -> f32 {
         Surface::Leather => rough(p * 0.03, 331) * 0.25,
         Surface::Horn => rough(p * 0.15, 409) * 0.18,
         Surface::Hair => smooth(p * Vec3::new(0.24, 0.05, 0.24), 507) * 0.3,
+        Surface::Pores => rough(p * 0.03, 681) * 0.06,
         Surface::Worn => -ramp(-0.05, 0.5, rough(p * 0.05, 661)) * 0.3,
         _ => 0.0,
     }

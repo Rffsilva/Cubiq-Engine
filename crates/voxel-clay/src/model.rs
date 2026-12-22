@@ -184,6 +184,8 @@ pub enum Surface {
     Horn,
     Hair,
     Worn,
+    /// A person's skin: smooth, with pores.
+    Pores,
 }
 
 impl Surface {
@@ -191,13 +193,14 @@ impl Surface {
     pub fn is_deep(self) -> bool {
         matches!(
             self,
-            Surface::Skin | Surface::Leather | Surface::Horn | Surface::Hair | Surface::Worn
+            Surface::Skin | Surface::Leather | Surface::Horn | Surface::Hair | Surface::Worn | Surface::Pores
         )
     }
 
     /// The size of its pattern in metres, when none is given.
     pub fn usual(self) -> f32 {
         match self {
+            Surface::Pores => 0.0008,
             Surface::Skin | Surface::Leather | Surface::Worn => 0.006,
             Surface::Horn => 0.012,
             Surface::Hair => 0.003,
@@ -222,6 +225,7 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("horn", Surface::Horn),
     ("hair", Surface::Hair),
     ("worn", Surface::Worn),
+    ("pores", Surface::Pores),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

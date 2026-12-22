@@ -69,6 +69,27 @@ Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy:
 `r=0.05-0.01*i`.
 
+Strewn about, for leaves, petals, grass, stones, rivets, crowds (up to 5000
+copies of a shape, a kit piece or a part):
+
+    plate ... copies=800 over=4,0,4 round land vary=0.3 wild=20
+    use leaf_twig copies=2000 over=twigs
+
+`over=` is the room they fill around `at` (forward,up,right); `round` keeps
+them in a ball or disc of that size, `shell` puts them on its outside,
+growing outward. `land` lets each fall straight down onto what is there
+already. `vary=0.3` makes them up to 30% larger or smaller, `wild=20` tilts
+them up to 20 degrees (`bend,lean,twist` for each; they always face any
+way round), `seed=` strews them anew. Thousands of one shape cost little,
+as it is worked out once.
+
+`branches height=5 crown=6,3,6 r=0.27 color=bark` grows a tree: trunk, roots,
+boughs and twigs that fill an egg of size `crown` under the top. `twigs=130`
+how many, `gnarl=0` straight to `1` an old olive, `droop=0.5` hanging (below
+0 reaching up), `lean=0.5,0,0` moves the crown, `sides=5` low-poly, `seed=`.
+After it `over=twigs` puts things on its thin ends, growing outward. It is
+also good for antlers, coral, roots and lightning.
+
 ## Parts: names, joints, counts
 
     part chest on spine at=0,0.3,0
@@ -113,7 +134,8 @@ twist swing spread`), without changing the model at rest.
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock scales fur bark planks bricks hammered cloth, with
 `size` of one bump and `depth`.
-Five more are finer than any face or voxel: `skin` (pores, creases, blotches),
+Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
+(a beast's: thick, creased, blotched),
 `leather` (a net of veins, for wings too), `horn` (growth rings), `hair`
 (strands, down the part) and `worn` (scratched, dented, rusty metal). Seen
 from afar and in voxels they give a natural mottle; `model_look` with
@@ -184,8 +206,9 @@ letter pictures show which part is where.
    Things that touch in life must touch here; sink them in a little.
 5. Break the evenness: lean, curve, vary size. Straight tubes and perfect
    balls look like a toy unless the style is one.
-6. For `style realistic`, do not stop there. Start from `body titan` and
-   `head_fiend`, or lay muscles as tubes that swell in the middle and blend
+6. For `style realistic`, do not stop there. Start from `head_real` with
+   `hair_real` for a person (example `man`), `tree_real` for a tree (example
+   `cherry`), `body titan` and `head_fiend` for a monster, or lay muscles as tubes that swell in the middle and blend
    over a few centimetres. Then `dent` the folds and `raise` the veins, give
    every colour its fine surface, and `paint` with a wide `blend` to darken
    hands, back and eye hollows: living things are never one colour. Put it
