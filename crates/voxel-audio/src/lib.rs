@@ -110,15 +110,39 @@ pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || x.is_empty() {
         return x.to_vec();
     }
+    // Band-limited (windowed sinc): straight-line interpolation would
+    // fold images of the source above its Nyquist into the output, a
+    // faint hiss on every 22 kHz sound.
     let n = (x.len() as u64 * to as u64 / from as u64) as usize;
     let k = from as f64 / to as f64;
+    let cut = (to as f64 / from as f64).min(1.0) * 0.95;
+    const HALF: f64 = 16.0;
+    let reach = (HALF / cut).ceil() as isize;
     (0..n)
         .map(|i| {
             let p = i as f64 * k;
-            let j = p as usize;
-            let a = x[j.min(x.len() - 1)];
-            let b = x[(j + 1).min(x.len() - 1)];
-            a + (b - a) * (p - j as f64) as f32
+            let c = p.floor() as isize;
+            let mut acc = 0.0f64;
+            let mut wsum = 0.0f64;
+            for j in c - reach + 1..=c + reach {
+                let d = p - j as f64;
+                let u = d * cut;
+                if u.abs() >= HALF {
+                    continue;
+                }
+                let sinc = if u.abs() < 1e-9 {
+                    1.0
+                } else {
+                    (std::f64::consts::PI * u).sin() / (std::f64::consts::PI * u)
+                };
+                let w = 0.5 + 0.5 * (std::f64::consts::PI * u / HALF).cos();
+                let g = sinc * w;
+                wsum += g;
+                if j >= 0 && (j as usize) < x.len() {
+                    acc += g * x[j as usize] as f64;
+                }
+            }
+            (acc / wsum.max(1e-9)) as f32
         })
         .collect()
 }

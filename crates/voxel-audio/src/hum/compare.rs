@@ -398,7 +398,7 @@ fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
     // Pitch as music research scores it (raw pitch accuracy): of the
     // moments the recording has a clear pitch (YIN), how many the copy
     // plays within half a semitone.
-    let (ya, yb) = (&r.ya, yin_track(b));
+    let (ya, yb) = (&r.ya, yin_raw(b));
     let mut voiced = 0usize;
     let mut right = 0usize;
     for k in 0..frames.min(ya.len()) {
@@ -407,7 +407,7 @@ fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
         }
         if let Some(x) = ya[k] {
             voiced += 1;
-            if let Some(y) = yb.get(k).copied().flatten()
+            if let Some((y, _)) = yb.get(k).copied().flatten()
                 && (1200.0 * (y / x).log2()).abs() <= 50.0
             {
                 right += 1;
@@ -420,7 +420,17 @@ fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
         f.sort_by(f32::total_cmp);
         f.get(f.len() / 2).copied().unwrap_or(0.0)
     };
-    ms.push(m("main pitch", "share of pitched moments missed", med(ya), med(&yb), pe, 0.25));
+    ms.push(m(
+        "main pitch",
+        "share of pitched moments missed",
+        med(ya),
+        med(&yb
+            .iter()
+            .map(|v| v.and_then(|(hz, ap)| (ap < 0.15).then_some(hz)))
+            .collect::<Vec<_>>()),
+        pe,
+        0.25,
+    ));
     let norm = |c: &[f32; 12]| {
         let s = c.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-20);
         c.map(|v| v / s)
@@ -466,7 +476,16 @@ fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
 
 /// YIN pitch every `HOP` samples (80 Hz to 2 kHz); `None` where there is
 /// no clear pitch.
-fn yin_track(x: &[f32]) -> Vec<Option<f32>> {
+pub fn yin_track(x: &[f32]) -> Vec<Option<f32>> {
+    yin_raw(x)
+        .into_iter()
+        .map(|v| v.and_then(|(hz, ap)| (ap < 0.15).then_some(hz)))
+        .collect()
+}
+
+/// YIN's best pitch every `HOP` samples with its aperiodicity (0 = a pure
+/// tone; under about 0.15 = clearly pitched); `None` in silence.
+pub fn yin_raw(x: &[f32]) -> Vec<Option<(f32, f32)>> {
     const W: usize = 1024;
     let (tmin, tmax) = ((SR / 2000.0) as usize, (SR / 80.0) as usize);
     let seg = W + tmax;
@@ -511,8 +530,10 @@ fn yin_track(x: &[f32]) -> Vec<Option<f32>> {
             sum += d[tau];
             cm[tau] = d[tau] * tau as f32 / sum.max(1e-20);
         }
+        // The first dip under the threshold, else the deepest one.
+        let lo = tmin.max(2);
         let mut found = None;
-        let mut tau = tmin.max(2);
+        let mut tau = lo;
         while tau < tmax {
             if cm[tau] < 0.15 {
                 while tau + 1 < tmax && cm[tau + 1] < cm[tau] {
@@ -523,12 +544,11 @@ fn yin_track(x: &[f32]) -> Vec<Option<f32>> {
             }
             tau += 1;
         }
-        out.push(found.map(|t| {
-            let (a, b, c) = (cm[t - 1], cm[t], cm[t + 1]);
-            let den = a - 2.0 * b + c;
-            let off = if den.abs() > 1e-12 { 0.5 * (a - c) / den } else { 0.0 };
-            SR / (t as f32 + off.clamp(-1.0, 1.0))
-        }));
+        let t = found.unwrap_or_else(|| (lo..tmax).min_by(|a, b| cm[*a].total_cmp(&cm[*b])).unwrap_or(lo));
+        let (a, b, c) = (cm[t - 1], cm[t], cm[t + 1]);
+        let den = a - 2.0 * b + c;
+        let off = if den.abs() > 1e-12 { 0.5 * (a - c) / den } else { 0.0 };
+        out.push(Some((SR / (t as f32 + off.clamp(-1.0, 1.0)), b)));
     }
     out
 }

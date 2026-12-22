@@ -567,7 +567,7 @@ pub fn write(song: &Song, c: &Comparison) -> String {
     for sh in &song.shapes {
         s += &format!(
             "shape hop={}ms lo={} hi={} bands={} at={}\n",
-            (sh.hop * 1000.0).round(),
+            ms(sh.hop),
             sh.lo,
             sh.hi,
             sh.bands,
@@ -606,8 +606,14 @@ pub fn write(song: &Song, c: &Comparison) -> String {
     s
 }
 
+/// Seconds as milliseconds, exact to the microsecond, without trailing zeros.
+fn ms(s: f32) -> String {
+    let v = format!("{:.3}", s * 1000.0);
+    v.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 fn write_envelope(s: &mut String, e: &Envelope) {
-    *s += &format!("envelope hop={}ms\n", e.hop * 1000.0);
+    *s += &format!("envelope hop={}ms\n", ms(e.hop));
     for row in e.db.chunks(40) {
         *s += "~";
         for v in row {
