@@ -63,9 +63,13 @@ struct Peak {
 }
 
 /// Stable spectral peaks per frame (amplitude dB of the sine they imply).
-fn peaks(x: &[f32], hop: usize, frames: usize, n: usize, prominence: f32) -> Vec<Vec<Peak>> {
-    let w: Vec<f32> = (0..n)
-        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos())
+fn peaks(x: &[f32], hop: usize, frames: usize, win: usize, prominence: f32) -> Vec<Vec<Peak>> {
+    // Zero-padded four times so low tones (kick drums, hums) still fall
+    // on several bins.
+    const PAD: usize = 4;
+    let n = win * PAD;
+    let w: Vec<f32> = (0..win)
+        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / win as f32).cos())
         .collect();
     let wsum: f32 = w.iter().sum();
     let bin_hz = SR / n as f32;
@@ -73,23 +77,20 @@ fn peaks(x: &[f32], hop: usize, frames: usize, n: usize, prominence: f32) -> Vec
     let mut im = vec![0.0f32; n];
     let mut out = Vec::with_capacity(frames);
     for k in 0..frames {
-        let c = (k * hop) as isize - (n / 2) as isize;
-        for i in 0..n {
+        let c = (k * hop) as isize - (win / 2) as isize;
+        re.iter_mut().for_each(|v| *v = 0.0);
+        im.iter_mut().for_each(|v| *v = 0.0);
+        for i in 0..win {
             let j = c + i as isize;
-            re[i] = if j >= 0 && (j as usize) < x.len() {
-                x[j as usize] * w[i]
-            } else {
-                0.0
-            };
-            im[i] = 0.0;
+            re[i] = if j >= 0 && (j as usize) < x.len() { x[j as usize] * w[i] } else { 0.0 };
         }
         fft(&mut re, &mut im);
         let db: Vec<f32> = (0..n / 2)
             .map(|b| 20.0 * ((re[b] * re[b] + im[b] * im[b]).sqrt() * 2.0 / wsum).max(1e-9).log10())
             .collect();
         let mut ps = Vec::new();
-        let half = 24usize;
-        for b in 3..n / 2 - 3 {
+        let half = 24 * PAD;
+        for b in (20.0 / bin_hz).ceil() as usize..n / 2 - 3 {
             let v = db[b];
             if v < -80.0 || v < db[b - 1] || v < db[b + 1] || v < db[b - 2] || v < db[b + 2] {
                 continue;
@@ -113,6 +114,15 @@ fn peaks(x: &[f32], hop: usize, frames: usize, n: usize, prominence: f32) -> Vec
             });
         }
         ps.sort_by(|a, b| b.db.total_cmp(&a.db));
+        // A strong tone's side lobes are not tones of their own.
+        let near = 4.0 * SR / win as f32;
+        let mut kept: Vec<Peak> = Vec::new();
+        for p in ps {
+            if !kept.iter().any(|q| (q.hz - p.hz).abs() < near && q.db - p.db > 20.0) {
+                kept.push(p);
+            }
+        }
+        let mut ps = kept;
         ps.truncate(40);
         out.push(ps);
     }
