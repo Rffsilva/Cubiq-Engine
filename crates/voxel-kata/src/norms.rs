@@ -7,7 +7,9 @@ pub const SKATE: (f64, f64) = (0.35, 0.8);
 pub const GLIDE: (f64, f64) = (0.35, 0.7);
 pub const SINK: (f64, f64) = (0.045, 0.12);
 pub const SHAKE: (f64, f64) = (8.0, 25.0);
-pub const SNAP: (f64, f64) = (3500.0, 7000.0);
+pub const SNAP: (f64, f64) = (3700.0, 7000.0);
+pub const JOLT: (f64, f64) = (4.2, 6.0);
+pub const SLIP: (f64, f64) = (0.65, 0.85);
 pub const HAND_SPEED: f64 = 13.0;
 pub const FOOT_SPEED: f64 = 15.0;
 pub const TIPPING: (f64, f64) = (0.8, 2.5);
@@ -221,13 +223,43 @@ static JOBS: &[Job] = &[
         }],
     },
     Job {
-        names: &["crawl", "roll", "fall"],
+        names: &["crawl", "roll"],
         checks: &[Check {
             what: "lowest hips, share of standing",
             of: |f, _| f.hips_low,
             good: (0.0, 0.55),
             under: "",
             over: "bring the hips down to the floor",
+        }],
+    },
+    Job {
+        names: &["fall"],
+        checks: &[Check {
+            what: "hips at the end, share of standing",
+            of: |f, _| f.hips_end,
+            good: (0.0, 0.5),
+            under: "",
+            over: "end lying or sitting: bring the hips all the way down to the floor and let the arms and legs give way",
+        }],
+    },
+    Job {
+        names: &["handstand"],
+        checks: &[Check {
+            what: "share of the time on the hands",
+            of: |f, _| f.on_hands,
+            good: (0.2, ANY),
+            under: "hips bend=180, arms swing=180, and both hands `on=` the floor",
+            over: "",
+        }],
+    },
+    Job {
+        names: &["climb"],
+        checks: &[Check {
+            what: "how high the hips get, share of standing",
+            of: |f, _| f.hips_high,
+            good: (1.1, ANY),
+            under: "climb with `hips up=` and put hands and feet `on=` the steps",
+            over: "",
         }],
     },
 ];

@@ -55,7 +55,10 @@ is a backflip, `lean=360` a cartwheel to the right.
     pose low = guard: knees bend=60; legs swing=50     // guard, changed
     pose other = mirror guard                          // left and right swapped
 
-Settings are separated by `;`. What a pose does not name is at rest.
+Settings are separated by `;`, in any order: angles come first, then the
+places. A pose or beat that changes an arm's or leg's own angles (`leg_r
+swing=`) takes that limb off the place it had; changing the hips or the
+trunk does not. What a pose does not name is at rest.
 `stand` is built in. A beat may mirror a pose too: `at 0.5 mirror guard`.
 
 Instead of angles, say where:
@@ -64,6 +67,13 @@ Instead of angles, say where:
   at a place: forward, up from the floor, right of the point under the
   hips, the way the hips face. The elbow or knee bends as needed; a foot
   at height 0 stands flat. This is the easy way to make a stance.
+- `foot_l on=1.1,0,-0.12`: the same, counted from where the movement
+  started instead of from the hips: a foot on the floor, a hand on a rung
+  or on the ground in a cartwheel keeps one number while the body moves
+  over it.
+- With `at` or `on`, `foot_l point=30` lifts the heel 30 degrees off the
+  ball of the foot, and a `twist` on the arm or leg steers the elbow or
+  knee.
 - `arm_r to=front+up`: point a bone (front, back, up, down, out, in,
   left, right, joined with `+`).
 
@@ -91,12 +101,20 @@ them. The word at the end says how the body arrives:
     lag 0.03                 // each joint a little later than the one before
     plant foot_l 0-0.5       // the foot stays exactly where it stands at 0
     air 0.72-1.30            // off the floor, falling as things fall
+    grip hand_l hand_r 0.2-1.1   // the left hand keeps its hold on what the right one swings
     wave chest bend=2 every=3          // breathing, on top of everything
     wave head twist=3 every=4 phase=0.25 on=0-2
     event 0.50 hit           // a moment scripts and sounds can use
 
-In the air the middle of the body's weight falls as things fall, whatever
-the limbs do (a tuck lifts the hips to it). Give the poses at both ends
+A foot that two beats in a row put on the same spot stays there in
+between by itself, and so does a hand put `on` one place; `plant` is for
+feet moved by angles. A planted foot rolls up onto its ball when the body
+moves on over it.
+
+`air` starts and ends on a beat. In between the middle of the body's
+weight falls as things fall and travels at one speed, whatever the limbs
+do (a tuck lifts the hips to it). A body upside down with its hands on the
+floor stands on them: leave `up` out. Give the poses at both ends
 straight legs with the toes down, and a crouch before and after.
 
 A jump's height comes from its time: 0.3 s is 0.11 m, 0.4 s 0.20 m,
@@ -136,11 +154,18 @@ movements are, 0-100, on twelve measures from motion research: position
 path, facing, speed (MPJVE), acceleration, smoothness (jerk), foot
 contacts (F-measure), timing of the fastest moments (within 50 ms) and
 length. Sizes are taken out, so a tall and a short body compare.
+Unless it is a close copy, the second movement is first given the build of
+the first and started where and when it fits best (`note` says so), so
+the movement is measured and not the skeleton. `standing_still` is what a
+body that does nothing would score: a copy is worth what it has above it.
+
 What a score means, measured: 97-99 an exact copy (under 2 mm), 90-93 a
-copy within 15 mm, 87-90 within 30 mm, 25-60 the same person doing the
-same move again, 15-20 a different move. Over 11,861 real movements
-(people and animals) the matcher's copies score 97.9 in the middle and
-93 at worst.
+copy within 15 mm, 87-90 within 30 mm, 30-65 another person (or a
+hand-written text) doing the same move, 15-30 a different move. Over
+11,861 real movements (people and animals) the matcher's copies score
+97.9 in the middle and 93 at worst. Of 47 moves written by hand from
+nothing, 38 were nearer to a real take of that move than to any of the
+46 other takes.
 
 ## Reading what the engine sees
 
@@ -150,12 +175,14 @@ same move again, 15-20 a different move. Over 11,861 real movements
   flow (moves that lead into each other), job (`meant`).
 - `looks_like`: the nearest real movements by name, with how sure.
 - `problems`: `beyond_joint`, `through_body`, `too_fast`, `in_the_floor`,
-  `floating` (does not fall at the speed of gravity), `hovering`,
+  `jolt` (the whole body changes speed at once), `floating` (does not fall at the speed of gravity), `hovering`,
   `sliding_feet`, `off_balance`, `shaking`, `pop`, `dead_parts` (parts
   that never move), `robotic` (everything peaks at once), `loop_seam`,
   `doesnt_fit`. The limits come from recordings of real people.
 - `facts`: length, travel, top speeds, turns, somersaults, airtime, jump
   height, steps, share of time on one foot, repeats a second.
+- `heights`: hips, hands and feet over the floor at the end of every
+  stretch: a standing foot is at 0.
 - `timeline`: stretch by stretch, what moves where and how fast, and how
   the body stands at the end.
 - `figures`: the key moments as text, from the side and the front: `O`
@@ -168,6 +195,9 @@ swim, walk, walk backward, walk sideways, and cartwheel and handstand by
 counting. On people it had never seen the first name was right 72 times
 in 100 and one of the first three 89 times. A new kind of move gets the
 nearest of these; that is no mistake of yours.
+
+On bodies that are not people only the floor, sliding, jolts, shaking,
+pops and loops are checked; the verdict says so.
 
 These checks advise, they stop nothing: a cartoon jump may hang in the
 air and a robot may be robotic.
@@ -195,5 +225,13 @@ MOVES_LIST
 - Nothing stops all at once; let the free arm balance the kicking leg.
 - Weight: before a foot lifts, the hips move over the other foot
   (`hips right=` 0.05-0.1). Bend the knees before a jump and after it.
+- Walks: a standing foot stays `on=` one spot, or its `at=` goes back as
+  much as the hips go `fwd`. Lift swinging toes: `foot_r point=-10`. A run
+  needs `air` between its steps.
+- A travelling loop ends with its first pose again, `fwd=` one stride on.
+  `fwd`, `right`, `turn`, and `up` in a climb, carry on round the loop.
+- A trunk that leans sideways: `spine lean=`; `hips lean=` tips the legs
+  with it.
+- A thing held in two hands: put one hand at a place, `grip` the other.
 - Loops: make the last beat lead back into the first; do not repeat the
   first pose at the end unless you want it held.

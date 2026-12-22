@@ -1,0 +1,23 @@
+// Sits down on a chair (seat 0.45 m), rests a moment, stands up, written by hand.
+body human height=1.75
+meant sit
+lag 0.03
+pose up0: arms swing=3 spread=6; elbows bend=14
+pose lean: hips bend=30; spine bend=14; chest bend=6; neck bend=-8
+pose seat: hips bend=4; spine bend=8; chest bend=4; neck bend=4
+pose rise: hips bend=42; spine bend=14; chest bend=6; neck bend=-14
+at 0 up0: hips fwd=0 up=-0.01; foot_l at=0,0,-0.11; foot_r at=0.02,0,0.11
+at 0.3 up0: hips fwd=0.01 up=-0.02 bend=4; neck bend=10; head bend=6; foot_l at=-0.01,0,-0.11; foot_r at=0.01,0,0.11; arms swing=6 spread=6; elbows bend=16
+// The hips go back and down, the hands find the thighs.
+at 0.95 lean: hips fwd=-0.27 up=-0.22; foot_l at=0.27,0,-0.11; foot_r at=0.29,0,0.11; hand_l at=0.36,0.62,-0.18; hand_r at=0.37,0.62,0.18
+at 1.35 lean: hips fwd=-0.41 up=-0.39 bend=28; foot_l at=0.42,0,-0.11; foot_r at=0.44,0,0.11; hand_l at=0.36,0.58,-0.17; hand_r at=0.37,0.58,0.17
+at 1.8 seat stop: hips fwd=-0.44 up=-0.41; foot_l at=0.44,0,-0.11; foot_r at=0.46,0,0.11; hand_l at=0.27,0.59,-0.16; hand_r at=0.28,0.59,0.16
+at 2.7 seat: hips fwd=-0.44 up=-0.41 bend=6; spine bend=10; foot_l at=0.44,0,-0.11; foot_r at=0.46,0,0.11; hand_l at=0.28,0.59,-0.16; hand_r at=0.29,0.59,0.16
+// The head comes over the feet before the seat is left.
+at 3.2 rise: hips fwd=-0.40 up=-0.42; foot_l at=0.40,0,-0.11; foot_r at=0.42,0,0.11; hand_l at=0.36,0.59,-0.17; hand_r at=0.37,0.59,0.17
+at 3.6 rise: hips fwd=-0.20 up=-0.20 bend=36; foot_l at=0.20,0,-0.11; foot_r at=0.22,0,0.11; hand_l at=0.30,0.66,-0.19; hand_r at=0.31,0.66,0.19
+at 4.1 up0: hips fwd=0 up=-0.02 bend=5; spine bend=5; foot_l at=0,0,-0.11; foot_r at=0.02,0,0.11
+at 4.6 up0 stop: hips fwd=0 up=-0.01; foot_l at=0,0,-0.11; foot_r at=0.02,0,0.11
+plant foot_l 0-4.6
+plant foot_r 0-4.6
+wave chest bend=1.5 every=3

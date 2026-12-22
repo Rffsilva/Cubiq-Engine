@@ -34,6 +34,9 @@ fn load(path: &str, a: &[String]) -> Res<Motion> {
         fps: arg(a, "--fps"),
     };
     let m = bvh::read(&text, &o)?;
+    if arg(a, "--from").unwrap_or(0.0) > m.length() - 0.05 {
+        return Err(format!("{path} is only {:.2} s long", m.length()).into());
+    }
     let from = (arg(a, "--from").unwrap_or(0.0) * m.fps) as usize;
     let to = arg(a, "--to").map_or(m.frames(), |t| (t * m.fps) as usize + 1);
     Ok(m.cut(from, to).from_origin().on_floor())

@@ -1,0 +1,16 @@
+// Both hands reach up, take hold and pull down while the right knee drives up into them, written by hand.
+body human height=1.78
+meant strike
+lag 0.03
+pose guard: hips turn=20 bend=4; spine bend=8; head twist=-16; arms spread=14; hand_l at=0.32,1.22,-0.18; hand_r at=0.26,1.20,0.06; foot_l at=0.18,0,-0.13; foot_r at=-0.28,0,0.15
+pose grab: hips turn=12 bend=8; spine bend=10; chest bend=6; neck bend=-6; head twist=-10; arms spread=18; hand_l at=0.56,1.48,-0.20; hand_r at=0.55,1.48,0.0; foot_l at=0.18,0,-0.12; foot_r at=-0.30,0.03,0.13
+pose hit: hips turn=-10 bend=6; spine bend=16; chest bend=12; neck bend=-10; head twist=8; leg_r swing=112; knee_r bend=128; foot_r point=30; arms swing=-10 spread=25; hand_l at=0.22,1.02,-0.24; hand_r at=0.18,1.02,0.28; foot_l at=0.02,0,-0.06
+at 0 guard: hips up=-0.05
+at 0.42 grab: hips fwd=0.08 up=-0.06
+at 0.55 grab: hips fwd=0.13 up=-0.05
+at 0.80 hit snap: hips fwd=0.24
+at 0.86 hit
+at 1.35 guard: hips fwd=0.08 up=-0.08
+at 1.7 guard stop: hips fwd=0.03 up=-0.05
+plant foot_l 0-1.7
+event 0.80 hit

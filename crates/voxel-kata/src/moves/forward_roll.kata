@@ -1,0 +1,25 @@
+// Squat, hands down, push off, tuck the chin, roll over the back and stand up, written by hand.
+body human height=1.7
+meant roll
+lag 0.015
+pose stand0: arms swing=8 spread=7; elbows bend=14; knees bend=4; legs swing=2
+pose squat: hips bend=46; spine bend=18; chest bend=10; neck bend=-10; arms swing=75 spread=6; elbows bend=20; hands swing=40
+pose ball: spine bend=30; chest bend=26; neck bend=42; head bend=24; legs swing=100; knees bend=100; feet point=10; arms swing=110 spread=12; elbows bend=60
+at 0 stand0
+at 0.28 stand0: arms swing=80; elbows bend=15; hips bend=6; legs swing=8
+at 0.62 squat: hips fwd=-0.02 up=-0.40; foot_l at=0.02,0,-0.09; foot_r at=0.02,0,0.09
+at 0.86 ball: hips fwd=0.32 bend=82 up=-0.26; foot_l point=15 at=-0.32,0.08,-0.09; foot_r point=15 at=-0.32,0.08,0.09; hands swing=80; hand_l at=0.44,0.05,-0.20; hand_r at=0.44,0.05,0.20; neck bend=20
+at 1.06 ball: hips fwd=0.72 bend=128 up=-0.22; legs swing=50; knees bend=18; feet point=35; hands swing=80; hand_l at=0.04,0.05,-0.20; hand_r at=0.04,0.05,0.20
+at 1.24 ball: hips fwd=1.04 bend=176 up=-0.52; legs swing=88; knees bend=20; feet point=25; arms swing=100; elbows bend=70; hands swing=60; hand_l at=-0.26,0.05,-0.32; hand_r at=-0.26,0.05,0.32
+at 1.40 ball: hips fwd=1.36 bend=228; legs swing=108; knees bend=48; arms swing=80; elbows bend=60
+at 1.56 ball: hips fwd=1.60 bend=278; spine bend=34; neck bend=30; head bend=10; legs swing=110; knees bend=100; arms swing=70; elbows bend=45
+at 1.74 ball: hips fwd=1.76 bend=332; legs swing=118; knees bend=134; feet point=-15; neck bend=5; head bend=0; arms swing=80; elbows bend=22
+at 1.96 ball: hips fwd=1.88 bend=394; spine bend=22; chest bend=14; neck bend=-10; head bend=-5; legs swing=114; knees bend=122; feet point=-24; arms swing=70; elbows bend=15
+at 2.40 stand0: hips fwd=2.02 bend=372; arms swing=35; spine bend=6; legs swing=16; knees bend=14
+at 2.85 stand0 stop: hips fwd=2.04 bend=360
+plant foot_l 0-0.72
+plant foot_r 0-0.72
+plant hand_l 0.89-1.14
+plant hand_r 0.89-1.14
+plant foot_l 1.90-2.85
+plant foot_r 1.90-2.85

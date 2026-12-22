@@ -35,7 +35,26 @@ pub struct Pose {
     pub right: Option<f64>,
     /// Hands and feet put at a place: forward, up from the floor, right of
     /// the point on the floor under the hips, the way the hips face.
-    pub reach: BTreeMap<usize, DVec3>,
+    pub reach: BTreeMap<usize, Place>,
+}
+
+/// Where a hand or foot is put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Forward, up from the floor, right (metres).
+    pub at: DVec3,
+    /// Counted from where the movement starts (`on=`), not from the point
+    /// under the hips (`at=`).
+    pub world: bool,
+}
+
+/// One hand (or foot) that keeps hold of what another holds: a sword, a
+/// club, a ball.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grip {
+    pub hand: usize,
+    pub on: usize,
+    pub span: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +107,7 @@ pub struct Kata {
     pub waves: Vec<Wave>,
     pub airs: Vec<(f64, f64)>,
     pub plants: Vec<(usize, f64, f64)>,
+    pub grips: Vec<Grip>,
     pub events: Vec<(f64, String)>,
     pub base: Option<Base>,
 }
@@ -142,6 +162,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
             waves: Vec::new(),
             airs: Vec::new(),
             plants: Vec::new(),
+            grips: Vec::new(),
             events: Vec::new(),
             base: None,
         },
@@ -171,6 +192,11 @@ fn join(src: &str) -> Vec<(usize, String, bool)> {
         out.push((i + 1, l.trim().to_string(), indented));
     }
     out
+}
+
+/// `at=` and `on=`: a hand or foot put somewhere.
+fn is_place(a: &&str) -> bool {
+    a.starts_with("at=") || a.starts_with("on=")
 }
 
 fn num(s: &str) -> Option<f64> {
@@ -213,7 +239,7 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 const STATEMENTS: &str =
-    "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, event";
+    "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, grip, event";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -332,6 +358,18 @@ impl Reader<'_> {
                 match s {
                     Some((a, z)) => self.k.plants.extend(bones.into_iter().map(|b| (b, a, z))),
                     None => self.bad("plant needs a hand or foot and a span: plant foot_l 0-0.4"),
+                }
+            }
+            "grip" => {
+                let w: Vec<&str> = rest.split_whitespace().collect();
+                let ends = (w.len() == 2 || w.len() == 3 && span(w[2]).is_some()).then(|| (self.bones(w[0]), self.bones(w[1])));
+                match ends.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())) {
+                    Some((&[hand], &[on])) if hand != on => self.k.grips.push(Grip {
+                        hand,
+                        on,
+                        span: w.get(2).and_then(|s| span(s)),
+                    }),
+                    _ => self.bad("grip needs two hands and maybe a span: grip hand_l hand_r 0.2-1.1 (the first keeps its place on what the second holds)"),
                 }
             }
             "event" => {
@@ -456,6 +494,12 @@ impl Reader<'_> {
             self.bad("a pose needs one name: pose guard: knees bend=20; elbows bend=100");
             return;
         }
+        if name == "same" || name == "mirror" || Ease::parse(name).is_some() {
+            self.bad(format!(
+                "a pose cannot be called '{name}': that word already says how a beat arrives"
+            ));
+            return;
+        }
         let (from, flip) = match from.and_then(|f| f.strip_prefix("mirror ")) {
             Some(f) => (Some(f.trim()), true),
             None => (from, false),
@@ -477,12 +521,21 @@ impl Reader<'_> {
         self.poses.insert(name.to_string(), p);
     }
 
+    /// Angles first and places last, in whatever order they are written.
     fn settings(&mut self, text: &str, p: &mut Pose) {
+        self.settings_of(text, p, false);
+        self.settings_of(text, p, true);
+    }
+
+    fn settings_of(&mut self, text: &str, p: &mut Pose, places: bool) {
         for part in text.split(';') {
             let mut w = part.split_whitespace();
             let Some(who) = w.next() else { continue };
+            if places && !w.clone().any(|a| is_place(&a)) {
+                continue;
+            }
             let bones = self.bones(who);
-            for a in w {
+            for a in w.filter(|a| is_place(a) == places) {
                 let Some((k, v)) = a.split_once('=') else {
                     self.bad(format!("'{who} {a}': settings look like bend=30"));
                     continue;
@@ -502,7 +555,11 @@ impl Reader<'_> {
                 Some(x) => p.turns.entry(b).or_default()[c] = x,
                 None => self.bad(format!("{name} {k}: '{v}' is not a number of degrees")),
             }
-            p.reach.retain(|&r, _| !self.k.body.under(r, b));
+            // A twist only steers the elbow or knee of a limb that is put
+            // somewhere; anything else takes the limb over.
+            if c != 2 {
+                self.free_limb(p, b);
+            }
             return;
         }
         match k {
@@ -524,19 +581,19 @@ impl Reader<'_> {
                     let rest = self.rest_direction(b);
                     let q = arc(rest, d, DVec3::Z);
                     p.turns.insert(b, crate::body::numbers(&name, q));
-                    p.reach.retain(|&r, _| !self.k.body.under(r, b));
+                    self.free_limb(p, b);
                 }
                 None => self.bad(format!(
                     "{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up)"
                 )),
             },
-            "at" => match triple(v) {
-                Some(x) if play::limb(&self.k.body, b).is_some() => {
-                    p.reach.insert(b, x);
+            "at" | "on" => match triple(v) {
+                Some(at) if play::limb(&self.k.body, b).is_some() => {
+                    p.reach.insert(b, Place { at, world: k == "on" });
                 }
                 Some(_) => self.bad(format!("only hands and feet can be put at a place, not {name}")),
                 None => self.bad(format!(
-                    "{name} at= needs forward,up,right in metres, up from the floor: at=0.5,1.3,0.1"
+                    "{name} {k}= needs forward,up,right in metres, up from the floor: {k}=0.5,1.3,0.1"
                 )),
             },
             _ => {
@@ -544,11 +601,18 @@ impl Reader<'_> {
                 let extra = if hips {
                     ", turn, fwd, up, right"
                 } else {
-                    ", to, at (hands and feet)"
+                    ", to, at and on (hands and feet)"
                 };
                 self.bad(format!("{name} has no '{k}': use {}, {}, {}{extra}", w[0], w[1], w[2]));
             }
         }
+    }
+
+    /// An arm or leg moved by its angles is no longer put at the place a
+    /// pose above gave it.
+    fn free_limb(&self, p: &mut Pose, b: usize) {
+        p.reach
+            .retain(|&r, _| play::limb(&self.k.body, r).is_none_or(|(up, mid)| b != up && b != mid));
     }
 
     fn rest_direction(&self, b: usize) -> DVec3 {
@@ -720,6 +784,23 @@ impl Reader<'_> {
                 self.bad(format!("only hands and feet can be planted, not {}", self.k.body.bones[b].name));
             }
         }
+        if self.k.base.is_none() && !self.k.beats.is_empty() && self.k.path.is_empty() {
+            for (a, b) in self.k.airs.clone() {
+                for t in [a, b] {
+                    let near = self
+                        .k
+                        .beats
+                        .iter()
+                        .map(|b| b.t)
+                        .min_by(|x, y| (x - t).abs().total_cmp(&(y - t).abs()));
+                    if let Some(n) = near.filter(|n| (n - t).abs() > 0.1) {
+                        self.bad(format!(
+                            "air {a}-{b}: it must leave and land on a beat, the pose the body has then; the nearest to {t} is at {n}"
+                        ));
+                    }
+                }
+            }
+        }
         if self.problems.is_empty() { Ok(self.k) } else { Err(self.problems) }
     }
 }
@@ -771,6 +852,13 @@ pub fn mirrored(body: &Body, p: &Pose) -> Pose {
         fwd: p.fwd,
         up: p.up,
         right: p.right.map(|x| -x),
-        reach: p.reach.iter().map(|(&b, v)| (flip(b), DVec3::new(v.x, v.y, -v.z))).collect(),
+        reach: p
+            .reach
+            .iter()
+            .map(|(&b, v)| {
+                let at = DVec3::new(v.at.x, v.at.y, -v.at.z);
+                (flip(b), Place { at, ..*v })
+            })
+            .collect(),
     }
 }

@@ -1,0 +1,16 @@
+// A right uppercut: the hand drops out beside the hip, then legs, hips and arm rise together, written by hand.
+body human height=1.78
+meant punch
+lag 0.03
+pose guard: hips turn=30 bend=4; spine bend=8 twist=-4; chest bend=6; neck bend=4; head twist=-22; arms spread=14; hand_l at=0.30,1.40,-0.18; hand_r at=0.24,1.38,0.04; foot_l at=0.20,0,-0.20; foot_r at=-0.24,0,0.18
+pose dip: hips turn=46 bend=12; spine bend=12 lean=10; chest bend=8 lean=8 twist=10; neck bend=-8; head twist=-48; arm_l spread=14; arm_r swing=-35 spread=30; hand_l at=0.32,1.28,-0.20; hand_r at=0.04,0.88,0.40; foot_l at=0.20,0,-0.22; foot_r at=-0.22,0,0.18
+pose hit: hips turn=-18 bend=-4; spine bend=-2 lean=-6 twist=-10; chest bend=-6 lean=-4 twist=-16; neck bend=4; head twist=34; arm_l spread=16; arm_r swing=60 spread=20; hand_l at=0.26,1.36,-0.14; hand_r at=0.30,1.70,0.12; foot_l at=0.20,0,-0.04; foot_r at=-0.24,0.04,0.12
+pose after: hips turn=-22 bend=2; spine bend=4 twist=-10; chest twist=-14; head twist=36; arm_l spread=16; arm_r spread=16; hand_l at=0.28,1.38,-0.10; hand_r at=0.26,1.55,0.0; foot_l at=0.20,0,-0.04; foot_r at=-0.24,0.03,0.12
+at 0 guard: hips up=-0.06
+at 0.38 dip: hips fwd=0.02 up=-0.20
+at 0.56 hit snap: hips fwd=0.11 up=-0.02
+at 0.72 after: hips fwd=0.11 up=-0.04
+at 1.05 guard: hips fwd=0.05 up=-0.08
+at 1.35 guard stop: hips fwd=0 up=-0.06
+plant foot_l 0-1.35
+event 0.56 hit

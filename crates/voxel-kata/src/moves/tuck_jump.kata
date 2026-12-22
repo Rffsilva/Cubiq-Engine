@@ -1,0 +1,24 @@
+// Jump straight up, pull the knees to the chest, land softly, written by hand.
+body human height=1.72
+meant jump
+lag 0.035
+pose stand0: arms swing=8 spread=7; elbows bend=14; knees bend=4; legs swing=2
+pose dip: hips bend=44; legs swing=102; knees bend=104; feet point=-32; arms swing=-48 spread=12; elbows bend=12; spine bend=14; neck bend=-22
+pose launch: hips bend=4; legs swing=2; knees bend=6; feet point=40; arms swing=155 spread=14; elbows bend=20; spine bend=-4; neck bend=-8
+pose tuck: hips bend=8; legs swing=118; knees bend=118; feet point=22; arms swing=62 spread=14; elbows bend=52; spine bend=20; chest bend=10; neck bend=2
+pose land: hips bend=34; legs swing=80; knees bend=84; arms swing=62 spread=26; elbows bend=30; spine bend=12; neck bend=-14
+at 0 stand0
+at 0.40 dip: arms swing=-62
+at 0.50 dip: hips bend=36; legs swing=92; knees bend=100; arms swing=-20
+at 0.72 launch: hips fwd=0.03
+at 1.00 tuck: hips fwd=0.07
+at 1.18 launch: hips fwd=0.10 bend=10; legs swing=28; knees bend=30; feet point=15; arms swing=80 spread=30
+at 1.31 launch: hips fwd=0.12 bend=12; legs swing=24; knees bend=26; feet point=12; arms swing=72 spread=32; spine bend=4
+at 1.50 land: hips fwd=0.12 up=-0.26; foot_l at=0.02,0,-0.11; foot_r at=0.02,0,0.11
+at 1.92 stand0: hips fwd=0.12; arms swing=22 spread=14
+at 2.35 stand0 stop: hips fwd=0.12
+air 0.74-1.31
+plant foot_l 0-0.55
+plant foot_r 0-0.55
+plant foot_l 1.50-2.35
+plant foot_r 1.50-2.35

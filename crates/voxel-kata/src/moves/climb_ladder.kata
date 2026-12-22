@@ -1,0 +1,20 @@
+// Up a ladder with rungs 0.3 m apart, hand and foot of a side together, a loop, written by hand.
+body human height=1.75
+loop
+meant climb
+lag 0.02
+pose on: hips bend=12; spine bend=6; chest bend=2; neck bend=-12; head bend=-10
+// Left foot on the rung at 0.3, right foot on 0.6: the left side goes first, then the legs push.
+at 0 on: hips up=0.24 right=0.03 lean=3; spine twist=-3; chest twist=-2; foot_l at=0.24,0.3,-0.11; foot_r at=0.24,0.6,0.11; hand_l at=0.42,1.5,-0.2; hand_r at=0.42,1.8,0.2
+at 0.30 on: hips up=0.27 right=0.05 lean=4; spine twist=2 lean=-2; chest twist=2; foot_l at=0.04,0.58,-0.13; foot_r at=0.24,0.6,0.11; hand_l at=0.33,1.72,-0.21; hand_r at=0.42,1.8,0.2
+at 0.62 on: hips up=0.36 right=0.04 lean=2; spine twist=4; chest twist=3; foot_l at=0.22,0.93,-0.11; foot_r at=0.24,0.6,0.11; hand_l at=0.42,2.1,-0.2; hand_r at=0.42,1.8,0.2
+at 0.95 on: hips up=0.52 right=-0.02 lean=-2; spine twist=3; chest twist=2; foot_l at=0.24,0.9,-0.11; foot_r at=0.22,0.64,0.11; hand_l at=0.42,2.1,-0.2; hand_r at=0.42,1.8,0.2
+at 1.0 on: hips up=0.54 right=-0.03 lean=-3; spine twist=3; chest twist=2; foot_l at=0.24,0.9,-0.11; foot_r at=0.19,0.67,0.11; hand_l at=0.42,2.1,-0.2; hand_r at=0.42,1.82,0.2
+at 1.30 on: hips up=0.57 right=-0.05 lean=-4; spine twist=-2 lean=2; chest twist=-2; foot_r at=0.04,0.88,0.13; foot_l at=0.24,0.9,-0.11; hand_r at=0.33,2.02,0.21; hand_l at=0.42,2.1,-0.2
+at 1.62 on: hips up=0.66 right=-0.04 lean=-2; spine twist=-4; chest twist=-3; foot_r at=0.22,1.23,0.11; foot_l at=0.24,0.9,-0.11; hand_r at=0.42,2.4,0.2; hand_l at=0.42,2.1,-0.2
+at 1.95 on: hips up=0.82 right=0.02 lean=2; spine twist=-3; chest twist=-2; foot_r at=0.24,1.2,0.11; foot_l at=0.22,0.94,-0.11; hand_r at=0.42,2.4,0.2; hand_l at=0.42,2.1,-0.2
+at 2.0 on: hips up=0.84 right=0.03 lean=3; spine twist=-3; chest twist=-2; foot_r at=0.24,1.2,0.11; foot_l at=0.24,0.9,-0.11; hand_r at=0.42,2.4,0.2; hand_l at=0.42,2.1,-0.2
+plant foot_r 0-0.85
+plant hand_r 0-0.95
+plant foot_l 0.68-1.88
+plant hand_l 0.65-1.98

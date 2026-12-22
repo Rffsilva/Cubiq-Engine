@@ -1,0 +1,23 @@
+// A right-handed full golf swing (the ball in front, the target to the left), written by hand.
+body human height=1.75
+lag 0.012
+pose address: hips bend=14; spine bend=8; chest bend=6; neck bend=8; head bend=18; foot_l at=0.02,0,-0.25; foot_r at=0.02,0,0.25; hand_l at=0.36,0.82,-0.03; hand_r at=0.37,0.76,0.02
+pose waist: hips turn=20 bend=14 lean=-6; spine bend=8 twist=8 lean=-3; chest bend=5 twist=14; neck twist=-20; head twist=-18 bend=18; foot_l at=0.10,0,-0.23; foot_r at=-0.07,0,0.24; hand_l at=0.44,1.02,0.18; hand_r at=0.38,0.98,0.22
+pose top: hips turn=38 bend=12 lean=-10; spine bend=6 twist=15 lean=-5; chest bend=3 twist=30; neck twist=-38; head twist=-34 bend=16; collar_l swing=12; foot_l at=0.17,0,-0.19; foot_r at=-0.13,0,0.21; hand_l at=0.24,1.62,0.14; hand_r at=0.17,1.62,0.18
+pose down: hips turn=2 bend=12 lean=-2; spine bend=8 twist=14; chest bend=4 twist=24; neck twist=-22; head twist=-18 bend=18; foot_l at=0.02,0,-0.21; foot_r at=0.02,0,0.29; hand_l at=0.38,1.05,0.20; hand_r at=0.32,1.02,0.23
+pose hit: hips turn=-30 bend=8 lean=2; spine bend=8 twist=6 lean=8; chest bend=5 twist=8; neck twist=6; head bend=20 twist=8; foot_l at=-0.08,0,-0.15; hand_l at=0.33,0.85,0.18; hand_r at=0.31,0.79,0.23; leg_r swing=16 spread=14; knee_r bend=32; foot_r point=14
+pose through: hips turn=-55 bend=3 lean=2; spine bend=2 twist=-6 lean=9; chest twist=-10; neck twist=14; head twist=22 bend=10; foot_l at=-0.13,0,-0.08; hand_l at=0.50,1.20,0.02; hand_r at=0.50,1.18,0.07; leg_r swing=4 spread=16; knee_r bend=42; foot_r point=24
+pose finish: hips turn=-84 bend=-2 lean=2; spine bend=-6 twist=-8 lean=7; chest bend=-3 twist=-24; neck twist=14; head twist=14; foot_l at=-0.12,0,0.02; hand_l at=0.12,1.72,-0.10; hand_r at=0.12,1.74,-0.02; leg_r swing=-12 spread=8; knee_r bend=28; foot_r point=42
+at 0 address
+at 0.20 address
+at 0.72 waist: hips right=0.02
+at 1.25 top: hips right=0.03
+at 1.38 top: hips right=0.01 turn=34
+at 1.62 down: hips right=-0.06
+at 1.78 hit: hips right=-0.13
+at 1.95 through: hips right=-0.18
+at 2.35 finish: hips right=-0.21
+at 3.0 finish stop
+plant foot_l 0-3.0
+plant foot_r 0-1.66
+event 1.78 hit

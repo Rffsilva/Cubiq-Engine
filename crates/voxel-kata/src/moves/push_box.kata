@@ -1,0 +1,21 @@
+// Leans low into a heavy box and drives it along at 0.5 m/s, a loop, written by hand.
+body human height=1.75
+loop
+lag 0.02
+// The hands stay on the box, 0.92 m up, and the hips go at an even speed: the box never stops.
+pose contact: hips bend=38 twist=-5; spine bend=16 twist=5; chest bend=8 lean=0; neck bend=-18; head bend=-16; hand_l at=0.8,0.92,-0.2; hand_r at=0.8,0.92,0.2; foot_r at=0.12,0,0.13; foot_l point=-14 at=-0.5,0.09,-0.13; toe_l bend=30
+pose down: hips bend=40 twist=-3 lean=-4; spine bend=16 twist=3; chest bend=8 lean=4; neck bend=-18; head bend=-16; hand_l at=0.8,0.92,-0.2; hand_r at=0.8,0.92,0.2; foot_r at=-0.078,0,0.13; foot_l point=-18 at=-0.6,0.16,-0.13; toe_l bend=20
+pose pass: hips bend=38 lean=-4; spine bend=16 twist=0; chest bend=8 lean=4; neck bend=-18; head bend=-16; hand_l at=0.8,0.92,-0.2; hand_r at=0.8,0.92,0.2; foot_r at=-0.263,0,0.13; foot_l point=-34 at=-0.24,0.17,-0.13
+pose reach: hips bend=36 twist=4; spine bend=16 twist=-4; chest bend=8 lean=0; neck bend=-18; head bend=-16; hand_l at=0.8,0.92,-0.2; hand_r at=0.8,0.92,0.2; foot_r at=-0.434,0,0.13; foot_l point=-22 at=0.08,0.06,-0.13
+at 0 contact: hips fwd=0 right=0 up=-0.17
+at 0.39 down: hips fwd=0.198 right=0.03 up=-0.16
+at 0.75 pass: hips fwd=0.383 right=0.04 up=-0.13
+at 1.09 reach: hips fwd=0.554 right=0.02 up=-0.14
+at 1.3 mirror contact: hips fwd=0.66 right=0 up=-0.17
+at 1.69 mirror down: hips fwd=0.858 right=-0.03 up=-0.16
+at 2.05 mirror pass: hips fwd=1.043 right=-0.04 up=-0.13
+at 2.39 mirror reach: hips fwd=1.214 right=-0.02 up=-0.14
+at 2.6 contact: hips fwd=1.32 right=0 up=-0.17
+plant foot_r 0.39-1.09
+plant foot_l 1.69-2.39
+wave chest bend=1.5 every=1.3

@@ -1,0 +1,22 @@
+// A Bharatanatyam adavu, half sitting with the knees out, stamps, a raised foot, and the heel and arm stretched to one side and then the other, written by hand.
+body human height=1.65
+loop
+length 3.2
+lag 0.03
+pose sit: legs twist=-45; spine bend=2; arms spread=78 swing=22; elbows bend=65; foot_l at=0,0,-0.12; foot_r at=0,0,0.12
+pose lift = sit: hips lean=3; spine lean=-5; foot_r point=25; foot_l at=0,0,-0.04; foot_r at=0.04,0.45,0.15
+pose stretch = sit: hips lean=-3; spine lean=9 bend=4; arm_r spread=70 swing=18; elbow_r bend=12; arm_l spread=95 swing=35; elbow_l bend=80; head twist=28 lean=8; foot_r point=-15; foot_l at=0,0,-0.05; foot_r at=0.10,0.03,0.60
+at 0 sit: hips up=-0.18 right=0
+at 0.22 lift: hips up=-0.12 right=-0.08
+at 0.42 sit snap: hips up=-0.20 right=-0.04; foot_l at=0,0,-0.08; foot_r at=0,0,0.16
+at 0.64 lift: hips up=-0.12 right=-0.08; arm_r spread=60; elbow_r bend=100; foot_l at=0,0,-0.04; foot_r at=0.18,0.42,0.25
+at 0.86 stretch: hips up=-0.20 right=-0.07
+at 1.15 stretch: hips up=-0.22 right=-0.06; arm_r spread=76
+at 1.38 lift: hips up=-0.13 right=-0.07; elbow_r bend=90; foot_l at=0,0,-0.05; foot_r at=0,0.25,0.20
+at 1.6 mirror sit: hips up=-0.18 right=0
+at 1.82 mirror lift: hips up=-0.12 right=0.08
+at 2.02 mirror sit snap: hips up=-0.20 right=0.04; foot_r at=0,0,0.08; foot_l at=0,0,-0.16
+at 2.24 mirror lift: hips up=-0.12 right=0.08; arm_l spread=60; elbow_l bend=100; foot_r at=0,0,0.04; foot_l at=0.18,0.42,-0.25
+at 2.46 mirror stretch: hips up=-0.20 right=0.07
+at 2.75 mirror stretch: hips up=-0.22 right=0.06; arm_l spread=76
+at 2.98 mirror lift: hips up=-0.13 right=0.07; elbow_l bend=90; foot_r at=0,0,0.05; foot_l at=0,0.25,-0.20

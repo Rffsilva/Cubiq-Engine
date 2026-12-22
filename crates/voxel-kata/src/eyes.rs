@@ -75,6 +75,8 @@ pub struct Facts {
     /// Lowest and highest hips, as a share of standing hips height.
     pub hips_low: f64,
     pub hips_high: f64,
+    /// Where the hips are at the end, the same way.
+    pub hips_end: f64,
     /// Share of the time on both feet, one foot, hands, nothing.
     pub both_feet: f64,
     pub one_foot: f64,
@@ -103,6 +105,10 @@ pub struct Seen {
     pub facts: Facts,
     /// The movement in words, stretch by stretch.
     pub timeline: Vec<Stretch>,
+    /// Heights over the floor in metres, at the start and the end of every
+    /// stretch: hips, then the lowest points of hands and feet. A standing
+    /// foot is at 0, a swinging one 0.03 to 0.12.
+    pub heights: Vec<String>,
     /// Stick figures of the key moments, from the right side and the front.
     pub figures: Vec<String>,
 }
@@ -139,7 +145,19 @@ impl Sight {
             hand_bones
                 .iter()
                 .map(|&i| {
-                    let on = placed.iter().map(|p| p.end(&m.body, i).y.min(p.at[i].y) < 0.06 * height).collect();
+                    let p = placed.iter().map(|p| p.at[i]).collect::<Vec<_>>();
+                    let v = rate(&smooth(&p, m.fps, 0.05), m.fps);
+                    let on = placed
+                        .iter()
+                        .zip(&v)
+                        .map(|(p, v)| {
+                            let y = p.end(&m.body, i).y.min(p.at[i].y);
+                            // A recorded hand has no palm: the wrist stays up
+                            // while it carries the body.
+                            let carries = || y < 0.13 * height && y < lowest(&m.body, p) + 0.02 * height && v.length() < 0.5 * height;
+                            y < 0.06 * height || carries()
+                        })
+                        .collect();
                     (i, on)
                 })
                 .collect()
@@ -209,7 +227,7 @@ impl Sight {
     }
 
     pub fn in_air(&self, f: usize) -> bool {
-        self.low[f] > 0.04 * self.height
+        self.low[f] > 0.04 * self.height && !self.hands.iter().any(|(_, on)| on[f])
     }
 
     /// Stretches with nothing on the floor for at least `min` seconds,
@@ -223,9 +241,25 @@ impl Sight {
             .map(|(a, b)| {
                 let p: Vec<DVec3> = (a..b).map(|f| lowest_point(&self.m.body, &self.placed[f]).1).collect();
                 let slow = rate(&p, FPS).iter().filter(|v| v.length() < 0.3 * self.height).count();
-                (a, b, slow * 10 > (b - a) * 4)
+                (a, b, slow * 10 > (b - a) * 4 && self.falls(a, b) < 0.4)
             })
             .collect()
+    }
+
+    /// How fast the weight falls over a stretch, over gravity (1 is
+    /// right): least squares on its height.
+    fn falls(&self, a: usize, b: usize) -> f64 {
+        let k = (b - a) as f64;
+        let (mut sxx, mut sxy) = (0.0, 0.0);
+        let mid = (k - 1.0) / 2.0;
+        let q0 = (0..b - a).map(|i| (i as f64 - mid).powi(2)).sum::<f64>() / k;
+        for i in 0..b - a {
+            let x = i as f64 - mid;
+            let q = x * x - q0;
+            sxx += q * q;
+            sxy += q * self.mass[a + i].y;
+        }
+        -2.0 * sxy / sxx.max(1e-9) * FPS * FPS / GRAVITY
     }
 
     /// Jumps and falls.
@@ -388,6 +422,7 @@ pub fn facts(s: &Sight) -> Facts {
         highest_foot: cent(foot_top / h),
         hips_low: cent(ys().fold(f64::MAX, f64::min)),
         hips_high: cent(ys().fold(0.0, f64::max)),
+        hips_end: cent(ys().next_back().unwrap_or(1.0)),
         both_feet: share(&|k| on(k) >= 2),
         one_foot: share(&|k| on(k) == 1),
         on_hands: share(&hand),
@@ -470,6 +505,13 @@ pub struct Gauges {
     /// Fastest hand, foot, head: m/s for a body of 1.75 m.
     pub hand_speed: f64,
     pub foot_speed: f64,
+    /// Fastest change of the whole body's speed: m/s within 0.1 s, for a
+    /// body of 1.75 m, and when.
+    pub jolt: f64,
+    pub jolt_at: f64,
+    /// Share of the time on the floor in which every foot down there slides
+    /// along, while the body goes somewhere.
+    pub slip: f64,
 }
 
 pub fn gauges(s: &Sight) -> Gauges {
@@ -486,20 +528,8 @@ pub fn gauges(s: &Sight) -> Gauges {
     }
     // Falls: the curve of the weight's height while in the air.
     if let Some(&(a, b)) = s.flights(0.2).iter().max_by_key(|(a, b)| b - a) {
-        let k = (b - a) as f64;
-        // Second difference over the flight, by least squares on y = c + vt + at^2/2.
-        let (mut sxx, mut sxy) = (0.0, 0.0);
-        let mid = (k - 1.0) / 2.0;
-        let q0 = (0..b - a).map(|i| (i as f64 - mid).powi(2)).sum::<f64>() / k;
-        for i in 0..b - a {
-            let x = i as f64 - mid;
-            let q = x * x - q0;
-            sxx += q * q;
-            sxy += q * s.mass[a + i].y;
-        }
-        let acc = 2.0 * sxy / sxx.max(1e-9) * FPS * FPS;
         // Small bodies fall as fast as big ones.
-        g.fall = Some(-acc / GRAVITY);
+        g.fall = Some(s.falls(a, b));
     }
     // Sliding feet: the part of the foot nearest the floor.
     let (mut slid, mut held) = (0.0, 0.0);
@@ -529,6 +559,28 @@ pub fn gauges(s: &Sight) -> Gauges {
         g.glide = (b - a) as f64 / FPS;
         g.glide_at = a as f64 / FPS;
     }
+    // Jolts: the weight cannot change its speed at once.
+    let v = rate(&smooth(&s.mass, FPS, 0.034), FPS);
+    for f in 3..n.saturating_sub(3) {
+        let d = (v[f + 3] - v[f - 3]).length() * to_person.min(1.0);
+        if d > g.jolt {
+            g.jolt = d;
+            g.jolt_at = f as f64 / FPS;
+        }
+    }
+    let (mut down, mut loose) = (0, 0);
+    for f in 0..n {
+        let away = DVec2::new(going[f].x, going[f].z).length() * to_person > 1.0;
+        let low = s
+            .feet
+            .iter()
+            .any(|(i, _)| s.placed[f].at[*i].y.min(s.placed[f].end(&s.m.body, *i).y) < 0.015 * h);
+        if away && low && s.placed[f].at[0].y > 0.6 * s.hips {
+            down += 1;
+            loose += usize::from(!s.feet.iter().chain(&s.hands).any(|(_, on)| on[f]));
+        }
+    }
+    g.slip = if down >= 9 { loose as f64 / down as f64 } else { 0.0 };
     // Shake.
     let mut shake: f64 = 0.0;
     for (i, b) in s.m.body.bones.iter().enumerate() {
@@ -647,7 +699,12 @@ pub fn gauges(s: &Sight) -> Gauges {
         let mut usual: Vec<f64> = (1..n).map(|f| step(f - 1, f)).collect();
         usual.sort_by(f64::total_cmp);
         let u = usual[(usual.len() - 1) * 9 / 10].max(0.5);
-        g.seam = Some(step(n - 1, 0) / u);
+        // A loop that climbs goes on from where it is.
+        let ys = s.placed.iter().map(|p| p.at[0].y);
+        let (lo, hi) = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+        let rise = (s.placed[n - 1].at[0].y - s.placed[0].at[0].y).abs();
+        let climbed = if rise > 0.15 && hi - lo < 1.2 * rise { rise * 100.0 } else { 0.0 };
+        g.seam = Some((step(n - 1, 0) - climbed) / u);
     }
     g
 }
@@ -883,7 +940,8 @@ fn action(s: &Sight, a: usize, b: usize) -> String {
             .enumerate()
             .fold((0, 0.0), |m, x| if x.1 > m.1 { x } else { m });
         let top = top * person;
-        if top < 0.6 {
+        // Slow is still a move when it gets somewhere.
+        if top < 0.6 && rel[rel.len() - 1].distance(rel[0]) < 0.12 * h {
             continue;
         }
         let f = a + k;
@@ -1118,6 +1176,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
         })
     };
     let human = s.m.body.kind == "human";
+    let climbs = meant == Some("climb");
     if human {
         for (i, b) in s.m.body.bones.iter().enumerate() {
             let Some(l) = norms::limits(stem(&b.name)) else { continue };
@@ -1176,7 +1235,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
             "put `air T0-T1` over the time off the floor; a jump of 0.4 s rises 0.2 m, 0.6 s 0.44 m",
         );
     }
-    if let Some(&(a, b, _)) = s.off_floor(0.35).iter().filter(|x| x.2).max_by_key(|x| x.1 - x.0) {
+    if !climbs && let Some(&(a, b, _)) = s.off_floor(0.35).iter().filter(|x| x.2).max_by_key(|x| x.1 - x.0) {
         add(
             if (b - a) * 2 > s.frames() { "bad" } else { "warn" },
             "hovering",
@@ -1186,7 +1245,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
                 b as f64 / FPS,
                 s.low[(a + b) / 2]
             ),
-            "lower the hips (leave out `up=`); fine when it is on a box or hangs from something",
+            "lower the hips (leave out `up=`); fine when it is on a box; say `meant climb` when it holds on to something",
         );
     }
     if g.skate > norms::SKATE.0 {
@@ -1197,7 +1256,31 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
             "hold standing feet with `plant foot_l T0-T1`, or move the hips as fast as the feet step",
         );
     }
-    if human && g.glide > norms::GLIDE.0 {
+    if g.jolt > norms::JOLT.0 {
+        add(
+            if g.jolt > norms::JOLT.1 { "bad" } else { "warn" },
+            "jolt",
+            format!(
+                "the whole body jumps at {:.2} s: its speed changes by {:.1} m/s within 0.1 s; real landings stay under {:.0}",
+                g.jolt_at,
+                g.jolt,
+                norms::JOLT.0
+            ),
+            "give the hips' place (fwd, right, up) more time there, and in the air one even speed from leaving to landing",
+        );
+    }
+    if g.glide <= norms::GLIDE.0 && g.slip > norms::SLIP.0 {
+        add(
+            if g.slip > norms::SLIP.1 { "bad" } else { "warn" },
+            "sliding_feet",
+            format!(
+                "the body travels while the foot on the floor slides along, {:.0}% of the time; real ones hold still",
+                g.slip * 100.0
+            ),
+            "a standing foot goes back under the hips as fast as the hips go forward: put it `on=` one spot from landing to leaving, or `plant` it",
+        );
+    }
+    if g.glide > norms::GLIDE.0 && !s.feet.is_empty() {
         add(
             if g.glide > norms::GLIDE.1 { "bad" } else { "warn" },
             "sliding_feet",
@@ -1242,7 +1325,10 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
             "give that move more time or a smaller turn",
         );
     }
-    for (what, v, top) in [("hand", g.hand_speed, norms::HAND_SPEED), ("foot", g.foot_speed, norms::FOOT_SPEED)] {
+    for (what, v, top) in [
+        ("hand", g.hand_speed, if meant == Some("throw") { 16.0 } else { norms::HAND_SPEED }),
+        ("foot", g.foot_speed, norms::FOOT_SPEED),
+    ] {
         if v > top && human {
             add(
                 if v > top * 1.5 { "bad" } else { "warn" },
@@ -1266,6 +1352,15 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
                 g.tipping_at, g.tipping
             ),
             "shift the hips over the standing foot (hips right= or fwd=), lean the trunk the other way, or make it a quick pass; fine when it sits or leans on something",
+        );
+    }
+    let frozen = g.snap < 5.0 && f.travel[0].hypot(f.travel[1]) > 0.3 * s.height;
+    if !human && !s.feet.is_empty() && frozen {
+        add(
+            "bad",
+            "dead_parts",
+            "the body travels and no joint of it moves".into(),
+            "move the legs: in a walk each foot swings forward in turn, front and back",
         );
     }
     if human && f.seconds >= 0.4 {
@@ -1380,6 +1475,25 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
             stands: stance(&s, b),
         })
         .collect();
+    let heights: Vec<String> = std::iter::once(0)
+        .chain(cuts.iter().map(|c| c.1))
+        .map(|f| {
+            let p = &s.placed[f.min(n - 1)];
+            let mut w = format!("{:.2} s: hips {:.2}", f as f64 / FPS, p.at[0].y);
+            for (i, b) in s.m.body.bones.iter().enumerate() {
+                if matches!(stem(&b.name), "hand" | "foot") {
+                    let toe =
+                        s.m.body
+                            .children(i)
+                            .map(|k| p.end(&s.m.body, k).y.min(p.at[k].y))
+                            .fold(f64::MAX, f64::min);
+                    let sole = p.at[i].y.min(p.end(&s.m.body, i).y).min(toe);
+                    w += &format!(", {} {:.2}", b.name, sole);
+                }
+            }
+            w
+        })
+        .collect();
     let mut key: Vec<usize> = vec![0];
     for p in [&f.fastest_foot, &f.fastest_hand].into_iter().flatten() {
         // Just after the fastest moment: the hit itself.
@@ -1402,7 +1516,7 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
         x.max(0.0)
     };
     let body = score(&["beyond_joint", "through_body", "too_fast", "in_the_floor"]);
-    let weight = score(&["floating", "hovering", "sliding_feet", "off_balance"]);
+    let weight = score(&["floating", "hovering", "sliding_feet", "off_balance", "jolt"]);
     let flow = score(&["shaking", "pop", "dead_parts", "robotic", "loop_seam"]);
     let job = meant.filter(|m| norms::job(m, &f, &g).is_some()).map(|_| score(&["doesnt_fit"]));
     let parts: Vec<f64> = [Some(body), Some(weight), Some(flow), job].into_iter().flatten().collect();
@@ -1427,6 +1541,9 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
     if let Some(l) = looks_like.first() {
         verdict += &format!(" Looks like: {}{}.", l.what, if l.sure < 0.5 { " (not sure)" } else { "" });
     }
+    if !human_like(&s) {
+        verdict += " Not a person, so only the floor, sliding, jolts, shaking, pops and loops are checked: read the timeline and figures for the rest.";
+    }
     if let Some(m) = meant
         && norms::job(m, &f, &g).is_none()
     {
@@ -1448,6 +1565,7 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
         problems,
         facts: f,
         timeline,
+        heights,
         figures,
     }
 }

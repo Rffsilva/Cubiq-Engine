@@ -1,0 +1,43 @@
+// A six-legged giant ant in a tripod walk: front and back legs of one side step with the middle leg of the other; a loop, written by hand.
+body custom
+bone hips at=0,0.24,0
+bone chest parent=hips at=0.08,0.01,0
+bone head parent=chest at=0.12,0.03,0 tip=0.12,-0.04,0
+bone tail parent=hips at=-0.08,0.02,0 tip=-0.30,0.04,0
+bone feeler_l parent=head at=0.09,0.03,-0.03 tip=0.14,0.06,-0.07
+bone leg1_l parent=chest at=0.06,-0.01,-0.05
+bone knee1_l parent=leg1_l at=0.066,0.13,-0.16
+bone foot1_l parent=knee1_l at=0.054,-0.37,-0.13 tip=0.02,0,-0.01
+bone leg2_l parent=hips at=0.02,-0.01,-0.05
+bone knee2_l parent=leg2_l at=0.000,0.13,-0.16
+bone foot2_l parent=knee2_l at=0.000,-0.36,-0.13 tip=0.02,0,-0.01
+bone leg3_l parent=hips at=-0.05,-0.01,-0.05
+bone knee3_l parent=leg3_l at=-0.077,0.13,-0.16
+bone foot3_l parent=knee3_l at=-0.063,-0.36,-0.13 tip=0.02,0,-0.01
+bone feeler_r parent=head at=0.09,0.03,0.03 tip=0.14,0.06,0.07
+bone leg1_r parent=chest at=0.06,-0.01,0.05
+bone knee1_r parent=leg1_r at=0.066,0.13,0.16
+bone foot1_r parent=knee1_r at=0.054,-0.37,0.13 tip=0.02,0,0.01
+bone leg2_r parent=hips at=0.02,-0.01,0.05
+bone knee2_r parent=leg2_r at=0.000,0.13,0.16
+bone foot2_r parent=knee2_r at=0.000,-0.36,0.13 tip=0.02,0,0.01
+bone leg3_r parent=hips at=-0.05,-0.01,0.05
+bone knee3_r parent=leg3_r at=-0.077,0.13,0.16
+bone foot3_r parent=knee3_r at=-0.063,-0.36,0.13 tip=0.02,0,0.01
+meant scuttle
+loop
+// left front, right middle and left back leg stand (step1-4) while the other three swing; then mirrored.
+// Standing feet are put on the floor (at=); swinging legs turn at the body, because at= folds a knee fore and aft only.
+pose step1: hips lean=1; chest bend=0 lean=2; tail bend=3 twist=-4; head twist=3; feeler_l swing=8; feeler_r swing=-6; foot1_l at=0.34,0,-0.34; foot1_r at=0.18,0,0.34; foot2_l at=-0.06,0,-0.34; foot2_r at=0.1,0,0.34; foot3_l at=-0.11,0,-0.34; foot3_r at=-0.27,0,0.34
+pose step2: hips lean=1; chest twist=-1 lean=1; tail bend=1 twist=-2; head twist=2; feeler_l swing=12; feeler_r swing=-10; foot1_l at=0.3,0,-0.34; leg1_r twist=-12 spread=7; leg2_l twist=-12 spread=7; foot2_r at=0.06,0,0.34; foot3_l at=-0.15,0,-0.34; leg3_r twist=-12 spread=7
+pose step3: hips lean=0; chest twist=-2; tail bend=-1 twist=1; head twist=1; feeler_l swing=8; feeler_r swing=-8; foot1_l at=0.26,0,-0.34; leg1_r twist=1 spread=12; leg2_l twist=1 spread=12; foot2_r at=0.02,0,0.34; foot3_l at=-0.19,0,-0.34; leg3_r twist=1 spread=12
+pose step4: hips lean=-1; chest twist=-1 lean=-1; tail bend=1 twist=3; head twist=-1; feeler_l swing=0; feeler_r swing=-2; foot1_l at=0.22,0,-0.34; leg1_r twist=12 spread=6; leg2_l twist=12 spread=6; foot2_r at=-0.02,0,0.34; foot3_l at=-0.23,0,-0.34; leg3_r twist=12 spread=6
+at 0 step1: hips fwd=0.00 up=-0.01
+at 0.075 step2: hips fwd=0.04 up=-0.004
+at 0.15 step3: hips fwd=0.08 up=0
+at 0.225 step4: hips fwd=0.12 up=-0.004
+at 0.3 mirror step1: hips fwd=0.16 up=-0.01
+at 0.375 mirror step2: hips fwd=0.20 up=-0.004
+at 0.45 mirror step3: hips fwd=0.24 up=0
+at 0.525 mirror step4: hips fwd=0.28 up=-0.004
+at 0.6 step1: hips fwd=0.32 up=-0.01

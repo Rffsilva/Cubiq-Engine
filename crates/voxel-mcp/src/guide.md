@@ -468,7 +468,9 @@ throw, wave, bow, cheer, dances, cartwheel, flips, falls...).
   and write again until it says good. The source stays in
   `assets/motions/<name>.kata`.
 - The easy start: `base front_kick` as the first line starts from a ready
-  movement; then change its `speed`, `mirror` it, or add beats.
+  movement; then change its `speed`, `mirror` it, or add beats. Alone, it
+  puts the ready movement on the rig as it is: "human" itself comes with
+  idle, walk, run, jump and fall only.
 - Say what it is for with `meant kick`: it is then checked against real
   kicks (how fast, how high, how it stands).
 - Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. A
@@ -618,8 +620,7 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   character with `rig_get` on "player", change parts (make finer models in
   the model workshop), `rig_save` it, and add clips with `motion_write`
   (Kata, above; it says what the movement looks like) or key by key with
-  `clip_save`. "human" is a built-in person with elbows and knees and
-  every ready movement as a clip.
+  `clip_save`. "human" is a built-in person with elbows and knees.
   Always look with `rig_preview` (a clip frame by frame) before using it.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.

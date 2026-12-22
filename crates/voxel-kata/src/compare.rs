@@ -5,7 +5,7 @@ use glam::DVec3;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::body::{Side, log, side, stem};
+use crate::body::{Body, Side, log, side, stem};
 use crate::motion::{Motion, Placed, heading};
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -26,6 +26,14 @@ pub struct Comparison {
     pub similarity: f64,
     /// The weakest measures, in words.
     pub weakest: String,
+    /// What a body standing still would score against the original: a copy
+    /// is worth what it scores above that. Left out for close copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standing_still: Option<f64>,
+    /// What was taken out before measuring (start place and direction, a
+    /// start a little early or late, another build), or joints missing.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
     pub measures: Vec<Measure>,
 }
 
@@ -149,9 +157,161 @@ fn f1(a: &[f64], b: &[f64], tol: f64) -> f64 {
 }
 
 /// Compare `b` with the reference `a`. Bodies may differ: bones are paired
-/// by name, and sizes are scaled to the reference.
+/// by name. A close copy is measured as it is. Anything else (another
+/// person, a movement written by hand) is first given the build of `a`, and
+/// started where, when and in the direction it fits best, so the movement is
+/// measured and not the skeleton or the cut.
 pub fn compare(a: &Motion, b: &Motion) -> Comparison {
     let b = &b.resampled(a.fps);
+    let shared = a.body.bones.iter().filter(|x| b.body.index(&x.name).is_some()).count();
+    let lengths = (a.length(), b.length());
+    let few = if shared * 2 < a.body.bones.len().min(b.body.bones.len()) {
+        format!(
+            "only {shared} joints have the same names on both bodies (of {} and {}): the score says little",
+            a.body.bones.len(),
+            b.body.bones.len()
+        )
+    } else {
+        String::new()
+    };
+    let direct = measure(a, b, lengths);
+    if direct.similarity >= 90.0 || a.frames() < 4 || b.frames() < 4 {
+        return Comparison { note: few, ..direct };
+    }
+    let mut notes: Vec<String> = Vec::new();
+    let same_build = built_alike(&a.body, &b.body);
+    let built = if same_build { b.clone() } else { rebuilt(a, b) };
+    let (x, y, shift, turn) = fitted(a, &built);
+    let best = measure(&x, &y, lengths);
+    let mut best = if best.similarity > direct.similarity {
+        if !same_build {
+            notes.push("the second movement was put on the first one's skeleton".into());
+        }
+        if shift != 0 {
+            let t = shift as f64 / a.fps;
+            notes.push(format!(
+                "the second starts {:.2} s {}",
+                t.abs(),
+                if t > 0.0 {
+                    "earlier in the move, cut to fit"
+                } else {
+                    "later in the move, cut to fit"
+                }
+            ));
+        }
+        if turn.abs() > 3.0 {
+            notes.push(format!("turned by {turn:.0} degrees to fit"));
+        }
+        best
+    } else {
+        direct
+    };
+    // The first pose of the original, held.
+    let mut still = a.clone();
+    let n = a.body.bones.len();
+    for f in 1..still.frames() {
+        still.root[f] = still.root[0];
+        still.turns.copy_within(0..n, f * n);
+    }
+    best.standing_still = Some(measure(a, &still, (lengths.0, lengths.0)).similarity);
+    if !few.is_empty() {
+        notes.push(few);
+    }
+    best.note = notes.join("; ");
+    best
+}
+
+/// The same bones in the same places, sizes aside.
+fn built_alike(a: &Body, b: &Body) -> bool {
+    let k = a.height() / b.height();
+    a.bones.iter().all(|x| {
+        b.index(&x.name)
+            .is_none_or(|j| x.at.distance(b.bones[j].at * k) < 0.012 * a.height())
+    })
+}
+
+/// `b` as the body of `a` would do it: the same turns of every joint.
+fn rebuilt(a: &Motion, b: &Motion) -> Motion {
+    let map: Vec<Option<usize>> = a.body.bones.iter().map(|x| b.body.index(&x.name)).collect();
+    let n = b.body.bones.len();
+    let k = a.body.bones[0].at.y / b.body.bones[0].at.y.max(1e-6);
+    // Joints `b` does not have are not to be measured.
+    let mut body = a.body.clone();
+    for (x, j) in body.bones.iter_mut().zip(&map).skip(1) {
+        if j.is_none() {
+            x.name = format!("({})", x.name);
+        }
+    }
+    Motion {
+        body,
+        fps: b.fps,
+        root: b.root.iter().map(|p| *p * k).collect(),
+        turns: (0..b.frames())
+            .flat_map(|f| map.iter().enumerate().map(move |(i, j)| (f, if i == 0 { Some(0) } else { *j })))
+            .map(|(f, j)| j.map_or(glam::DQuat::IDENTITY, |j| b.turns[f * n + j]))
+            .collect(),
+        looped: b.looped,
+    }
+}
+
+/// `a` and `b` cut to the start that fits best (within 0.3 s and a quarter
+/// of the move), with `b` moved and turned on the floor to lie on `a`. Also
+/// the frames shifted and the degrees turned.
+fn fitted(a: &Motion, b: &Motion) -> (Motion, Motion, isize, f64) {
+    let (pa, pb) = (a.all_placed(), b.all_placed());
+    let pairs: Vec<(usize, usize)> = a
+        .body
+        .bones
+        .iter()
+        .enumerate()
+        .filter_map(|(i, x)| Some((i, b.body.index(&x.name)?)))
+        .collect();
+    let k = a.body.height() / b.body.height();
+    let short = pa.len().min(pb.len());
+    let most = ((0.3 * a.fps) as usize).min(short / 4) as isize;
+    // Turn, move and what is left between them for a start `s` frames on.
+    let fit = |s: isize| -> (f64, DVec3, f64) {
+        let (oa, ob) = (s.max(0) as usize, (-s).max(0) as usize);
+        let frames = (pa.len() - oa).min(pb.len() - ob);
+        let every = (frames / 60).max(1);
+        let points: Vec<(DVec3, DVec3)> = (0..frames)
+            .step_by(every)
+            .flat_map(|f| pairs.iter().map(move |&(i, j)| (f, i, j)))
+            .map(|(f, i, j)| (pa[oa + f].at[i], pb[ob + f].at[j] * k))
+            .collect();
+        let m = points.len().max(1) as f64;
+        let (ca, cb) = points.iter().fold((DVec3::ZERO, DVec3::ZERO), |c, p| (c.0 + p.0, c.1 + p.1));
+        let (ca, cb) = (ca / m, cb / m);
+        let (mut c, mut d) = (0.0, 0.0);
+        for (p, q) in &points {
+            let (p, q) = (*p - ca, *q - cb);
+            c += q.x * p.x + q.z * p.z;
+            d += q.z * p.x - q.x * p.z;
+        }
+        let turn = d.atan2(c);
+        let q = glam::DQuat::from_rotation_y(turn);
+        let mut by = ca - q * cb;
+        by.y = 0.0;
+        (turn, by, points.iter().map(|(x, y)| x.distance(q * *y + by)).sum::<f64>() / m)
+    };
+    let step = ((0.03 * a.fps) as isize).max(1);
+    let tries = (-most..=most).filter(|s| s % step == 0);
+    let (shift, (turn, by, _)) = tries
+        .map(|s| (s, fit(s)))
+        .min_by(|x, y| (x.1.2 + 1e-6 * x.0.abs() as f64).total_cmp(&(y.1.2 + 1e-6 * y.0.abs() as f64)))
+        .unwrap_or((0, (0.0, DVec3::ZERO, 0.0)));
+    let (oa, ob) = (shift.max(0) as usize, (-shift).max(0) as usize);
+    let (x, mut y) = (a.cut(oa, a.frames()), b.cut(ob, b.frames()));
+    let q = glam::DQuat::from_rotation_y(turn);
+    let n = y.body.bones.len();
+    for f in 0..y.frames() {
+        y.root[f] = q * y.root[f] + by / k;
+        y.turns[f * n] = q * y.turns[f * n];
+    }
+    (x, y, shift, -turn.to_degrees())
+}
+
+fn measure(a: &Motion, b: &Motion, lengths: (f64, f64)) -> Comparison {
     let frames = a.frames().min(b.frames());
     let (pa, pb) = (a.all_placed(), b.all_placed());
     let (xa, xb) = (paths(a, &pa), paths(b, &pb));
@@ -333,7 +493,7 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
         "% missed",
         50.0,
     );
-    let (la, lb) = (a.length(), b.length());
+    let (la, lb) = lengths;
     add(
         "length",
         "difference of length",
@@ -342,6 +502,15 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
         25.0,
     );
 
+    // What cannot be measured is left out, not perfect.
+    let nothing = |name: &str| match name {
+        "pose" | "turns" => pairs.len() < 2,
+        "hands_and_feet" => ends.is_empty(),
+        "foot_contacts" => !ca.iter().any(|(i, _)| b.body.index(&a.body.bones[*i].name).is_some()),
+        "timing" => limbs.is_empty(),
+        _ => false,
+    };
+    out.retain(|m| !nothing(&m.name));
     let similarity = mean(out.iter().map(|m| m.score));
     let mut low: Vec<&Measure> = out.iter().filter(|m| m.score < 90.0).collect();
     low.sort_by(|a, b| a.score.total_cmp(&b.score));
@@ -357,6 +526,8 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
     Comparison {
         similarity: (similarity * 10.0).round() / 10.0,
         weakest,
+        standing_still: None,
+        note: String::new(),
         measures: out,
     }
 }

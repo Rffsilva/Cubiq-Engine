@@ -87,7 +87,7 @@ fn a_jump_falls_as_things_fall() {
 #[test]
 fn planted_feet_stay() {
     let m = made("at 0 stand\nat 0.5: hips fwd=0.12 bend=20; knees bend=30; legs swing=30\nat 1 stand: hips fwd=0\nplant foot_l 0-1");
-    let i = m.body.index("foot_l").unwrap();
+    let i = m.body.index("toe_l").unwrap();
     let first = m.placed(0).at[i];
     for f in 0..m.frames() {
         assert!(
@@ -179,6 +179,96 @@ fn other_bodies_do_the_same_move_on_the_floor() {
     }
 }
 
+/// Where a joint is at a time.
+fn at(m: &Motion, name: &str, t: f64) -> glam::DVec3 {
+    m.placed((t * m.fps).round() as usize).at[m.body.index(name).unwrap()]
+}
+
+#[test]
+fn places_win_whatever_the_order() {
+    let a = made("at 0 stand\nat 1: foot_r at=0.35,0,0.1; hips bend=5; foot_r point=20; hand_l at=0.4,1.2,-0.1; chest lean=4");
+    let b = made("at 0 stand\nat 1: hips bend=5; chest lean=4; hand_l at=0.4,1.2,-0.1; foot_r point=20 at=0.35,0,0.1");
+    assert_eq!(a, b);
+    assert!(at(&a, "hand_l", 1.0).distance(glam::DVec3::new(0.4, 1.2, -0.1)) < 0.01);
+    // A pose made from another keeps its places when only the trunk
+    // changes, and lets go of a limb that is moved by its angles.
+    let m = made("pose a: foot_l at=0.3,0,-0.1; foot_r at=-0.3,0,0.1\nat 0 a\nat 1 a: hips lean=2 bend=8\nat 2 a: leg_r swing=80");
+    assert!(at(&m, "foot_l", 1.0).distance(at(&m, "foot_l", 0.0)) < 0.01);
+    assert!(at(&m, "foot_r", 2.0).y > 0.4);
+    // The heel comes up and the ball of the foot stays.
+    let m = made("at 0: foot_l at=0,0,-0.1; foot_r at=0,0,0.1\nat 1: foot_l at=0,0,-0.1; foot_r at=0,0,0.1; foot_r point=35");
+    assert!(at(&m, "foot_r", 1.0).y > at(&m, "foot_r", 0.0).y + 0.04);
+    assert!(at(&m, "toe_r", 1.0).distance(at(&m, "toe_r", 0.0)) < 0.01);
+}
+
+#[test]
+fn a_place_in_the_world_holds_while_the_body_moves() {
+    let m = made(
+        "at 0: foot_l on=0.2,0,-0.1; foot_r on=-0.2,0,0.1; hand_l on=0.5,1.2,-0.2\nat 1: hips fwd=0.25 turn=15; foot_l on=0.2,0,-0.1; foot_r on=-0.2,0,0.1; hand_l on=0.5,1.2,-0.2",
+    );
+    for (name, most) in [("toe_l", 0.015), ("hand_l", 0.01)] {
+        for t in [0.25, 0.5, 0.75, 1.0] {
+            let d = at(&m, name, t).distance(at(&m, name, 0.0));
+            // Toes swing with the body's turn a little.
+            assert!(d < most + if name == "toe_l" { 0.04 } else { 0.0 }, "{name} {t}: {d}");
+        }
+    }
+    // Two hands on one thing.
+    let m = made("at 0: hand_r at=0.4,1.1,0.05; hand_l at=0.4,1.0,-0.02\nat 0.5: arm_r swing=150; elbow_r bend=40\ngrip hand_l hand_r");
+    let gap = |t| at(&m, "hand_l", t).distance(at(&m, "hand_r", t));
+    assert!((gap(0.5) - gap(0.0)).abs() < 0.03, "{} {}", gap(0.0), gap(0.5));
+    // Hands carry a body that is upside down.
+    let m = made("at 0: hips bend=180; arms swing=178; hand_l at=0,0.05,-0.17; hand_r at=0,0.05,0.17\nat 1 same");
+    assert!(at(&m, "hips", 0.5).y > 0.95, "{}", at(&m, "hips", 0.5));
+}
+
+#[test]
+fn loops_climb_and_turn_back() {
+    let m = made("loop\nat 0: hips up=0.5\nat 1: hips up=0.8\nat 2: hips up=1.1");
+    assert!(at(&m, "hips", 1.95).y > at(&m, "hips", 1.0).y + 0.2);
+    let m = made("loop\nlength 0.8\npose a: hips turn=28\nat 0 a\nat 0.4 mirror a");
+    let seen = eyes::look(&m, None);
+    assert!(!seen.problems.iter().any(|p| p.kind == "loop_seam"), "{:?}", seen.problems);
+}
+
+#[test]
+fn slips_of_the_pen_are_told() {
+    let told = |src: &str, word: &str| {
+        let e = parse(src).unwrap_err();
+        assert!(e.iter().any(|p| p.message.contains(word)), "{e:?}");
+    };
+    told("pose cut: arm_r swing=90\nat 0 cut", "cannot be called");
+    told("at 0 stand\nat 1 stand\nair 0.3-1", "on a beat");
+    told("at 0 stand\nat 1 stand\ngrip hand_l", "two hands");
+}
+
+#[test]
+fn the_eyes_catch_skating_and_jolts() {
+    let kinds = |src: &str| eyes::look(&made(src), None).problems.iter().map(|p| p.kind).collect::<Vec<_>>();
+    let jolt =
+        "at 0 stand\nat 0.5: hips fwd=0.1; knees bend=30; legs swing=15\nat 0.55: hips fwd=0.7; knees bend=30; legs swing=15\nat 1 same";
+    assert!(kinds(jolt).contains(&"jolt"), "{:?}", kinds(jolt));
+    let dog = "body dog\nat 0 stand\nat 1: hips fwd=3";
+    assert!(kinds(dog).contains(&"sliding_feet"), "{:?}", kinds(dog));
+    let seen = eyes::look(&made(dog), None);
+    assert!(seen.verdict.contains("Not a person"));
+    assert!(!seen.heights.is_empty());
+}
+
+#[test]
+fn comparing_looks_past_the_skeleton_and_the_cut() {
+    let kick = made(moves::source("front_kick").unwrap());
+    // The same move by a taller body that starts a little later, elsewhere.
+    let tall = change::onto(&kick, &voxel_kata::Body::human(1.95));
+    let n = tall.frames();
+    let mut late = tall.cut(8, n);
+    late.root.iter_mut().for_each(|p| p.x += 2.0);
+    let same = compare(&kick, &late);
+    let other = compare(&kick, &made(moves::source("sit_stand").unwrap()));
+    assert!(same.similarity > 80.0, "{same:?}");
+    assert!(other.similarity < 45.0 && other.standing_still.is_some(), "{other:?}");
+}
+
 #[test]
 fn a_dog_moves_too() {
     let m = made(
@@ -200,7 +290,7 @@ fn the_guide_is_whole_and_its_examples_work() {
     }
     let poses = "pose guard: hips turn=25; spine bend=6; arms swing=35; elbows bend=105\npose low = guard: knees bend=60; legs swing=50\npose other = mirror guard\npose strike = guard: arm_r swing=90; elbow_r bend=5";
     assert!(g.contains("pose low = guard: knees bend=60; legs swing=50"));
-    parse(&format!("{poses}\nat 0 guard\nat 0.16 guard: hips fwd=0.06 up=-0.09\nat 0.50 strike snap: hips fwd=0.20\nat +0.07 same\nat 1.4 guard stop\nat 2 mirror guard\nlag 0.03\nplant foot_l 0-0.5\nair 0.72-1.30\nwave chest bend=2 every=3\nwave head twist=3 every=4 phase=0.25 on=0-2\nevent 0.50 hit")).unwrap();
+    parse(&format!("{poses}\nat 0 guard\nat 0.16 guard: hips fwd=0.06 up=-0.09\nat 0.50 strike snap: hips fwd=0.20\nat +0.07 same\nat 1.4 guard stop\nat 2 mirror guard\nlag 0.03\nplant foot_l 0-0.5\nair 1.4-2\nwave chest bend=2 every=3\nwave head twist=3 every=4 phase=0.25 on=0-2\nevent 0.50 hit")).unwrap();
     parse("base walk\nat 0: arm_r to=up").unwrap();
     parse("body custom\nbone root at=0,0.5,0\nbone tail parent=root at=-0.1,0,0 tip=-0.3,0,0\ntrack tail 0:0 1:30").unwrap();
 }

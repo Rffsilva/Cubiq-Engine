@@ -1,0 +1,26 @@
+// A standing front somersault in a tuck, written by hand.
+body human height=1.7
+meant frontflip
+lag 0.02
+pose stand0: arms swing=8 spread=7; elbows bend=14; knees bend=4; legs swing=2
+pose dip: hips bend=26; legs swing=66; knees bend=78; feet point=-24; arms swing=-40 spread=12; elbows bend=15; spine bend=12; neck bend=-18
+pose launch: hips bend=10; legs swing=2; knees bend=8; feet point=40; arms swing=142 spread=14; elbows bend=45; spine bend=4; neck bend=-4
+pose tuck: hips bend=170; legs swing=112; knees bend=128; feet point=25; arms swing=62 spread=8; elbows bend=62; spine bend=28; chest bend=18; neck bend=30
+pose open: hips bend=298; legs swing=62; knees bend=62; feet point=5; arms swing=70 spread=20; elbows bend=30; spine bend=14; neck bend=5
+pose land: hips bend=384; legs swing=68; knees bend=78; arms swing=55 spread=25; elbows bend=25; spine bend=14; neck bend=-10
+at 0 stand0
+at 0.24 stand0: arms swing=120 spread=20; elbows bend=30
+at 0.56 dip
+at 0.78 launch: hips fwd=0.08
+at 0.91 tuck: hips fwd=0.18 bend=62; arms swing=98; elbows bend=60; legs swing=42; knees bend=85
+at 1.08 tuck: hips fwd=0.38 bend=195
+at 1.24 open: hips fwd=0.54
+at 1.40 land: hips fwd=0.66 up=-0.16; foot_l at=0.05,0,-0.10; foot_r at=0.05,0,0.10
+at 1.54 land: hips fwd=0.72 bend=390 up=-0.30; foot_l at=-0.01,0,-0.10; foot_r at=-0.01,0,0.10
+at 1.95 stand0: hips fwd=0.80 bend=362; arms swing=30 spread=20
+at 2.35 stand0 stop: hips fwd=0.80 bend=360
+air 0.79-1.39
+plant foot_l 1.42-2.35
+plant foot_r 1.42-2.35
+plant foot_l 0-0.58
+plant foot_r 0-0.58

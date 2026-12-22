@@ -1,0 +1,30 @@
+// A gull-sized bird flaps along in level flight, the wing tips a quarter beat behind the shoulders; a loop, written by hand.
+body custom
+bone hips at=0,1.6,0
+bone chest parent=hips at=0.10,0.01,0
+bone neck parent=chest at=0.11,0.02,0
+bone head parent=neck at=0.08,0.03,0 tip=0.09,-0.01,0
+bone tail parent=hips at=-0.06,0,0 tip=-0.16,0,0
+bone wing_l parent=chest at=0.05,0.03,-0.04
+bone wing2_l parent=wing_l at=0.05,0.01,-0.20
+bone wing3_l parent=wing2_l at=-0.03,0,-0.22 tip=-0.10,0,-0.25
+bone wing_r parent=chest at=0.05,0.03,0.04
+bone wing2_r parent=wing_r at=0.05,0.01,0.20
+bone wing3_r parent=wing2_r at=-0.03,0,0.22 tip=-0.10,0,0.25
+bone leg_l parent=hips at=0.0,-0.04,-0.03
+bone foot_l parent=leg_l at=-0.05,-0.05,0 tip=-0.06,0,0
+bone leg_r parent=hips at=0.0,-0.04,0.03
+bone foot_r parent=leg_r at=-0.05,-0.05,0 tip=-0.06,0,0
+meant fly
+loop
+// down 0.20 s, up 0.16 s. spread = wing up, twist = wing swept forward, swing = leading edge up.
+// Down stroke: arm wide, leading edge down (that pushes forward). Up stroke: wrist folds, tip trails.
+pose top:    wing_l spread=42 twist=8 swing=-4; wing2_l spread=6 twist=-8; wing3_l spread=-6 twist=-6; chest bend=2; neck bend=0; tail bend=-3; wing_r spread=42 twist=8 swing=-4; wing2_r spread=6 twist=-8; wing3_r spread=-6 twist=-6; legs swing=-20
+pose down:   wing_l spread=6 twist=10 swing=-14; wing2_l spread=8 twist=2; wing3_l spread=16 twist=4; chest bend=-2; neck bend=2; tail bend=-7; wing_r spread=6 twist=10 swing=-14; wing2_r spread=8 twist=2; wing3_r spread=16 twist=4; legs swing=-20
+pose bottom: wing_l spread=-26 twist=6 swing=-4; wing2_l spread=-6 twist=-6; wing3_l spread=8 twist=-4; chest bend=-3; neck bend=3; tail bend=-3; wing_r spread=-26 twist=6 swing=-4; wing2_r spread=-6 twist=-6; wing3_r spread=8 twist=-4; legs swing=-20
+pose up:     wing_l spread=8 twist=-2 swing=12; wing2_l spread=-30 twist=-28; wing3_l spread=-26 twist=-34; chest bend=1; neck bend=-1; tail bend=2; wing_r spread=8 twist=-2 swing=12; wing2_r spread=-30 twist=-28; wing3_r spread=-26 twist=-34; legs swing=-20
+at 0 top: hips fwd=0 up=-0.012
+at 0.10 down: hips fwd=0.90 up=0.004
+at 0.20 bottom: hips fwd=1.81 up=0.016
+at 0.29 up: hips fwd=2.61 up=0.004
+at 0.3667 top: hips fwd=3.30 up=-0.012

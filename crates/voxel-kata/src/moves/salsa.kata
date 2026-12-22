@@ -1,0 +1,27 @@
+// The basic step on the spot, left forward and right back, eight counts, written by hand.
+body human height=1.75
+loop
+length 4.0
+lag 0.03
+wave elbows bend=7 every=2
+wave head twist=5 every=4
+pose hold: spine bend=4; arms swing=12 spread=12; elbows bend=84; neck bend=3
+// feet are given from under the hips; the weight is always over the foot that stands, the other heel is up
+// count 1: left steps forward, quick. 2: weight back on the right. 3: left home. 4: rest
+at 0 hold: hips fwd=0 right=0.07 lean=4 up=-0.05; spine lean=-5 twist=-4; arm_r swing=16; arm_l swing=10; foot_l at=0.02,0.03,-0.17; foot_r at=0,0,0.03
+at 0.14 hold: hips fwd=0.05 right=0.06 lean=2 up=-0.04; spine lean=-3 twist=-5; arm_r swing=26; arm_l swing=2; foot_l at=0.14,0.09,-0.17; foot_r at=-0.05,0,0.04
+at 0.28 hold: hips fwd=0.14 right=0 twist=6 up=-0.06; spine twist=-8; arm_r swing=30; arm_l swing=-4; foot_l at=0.18,0,-0.11; foot_r at=-0.14,0.02,0.10
+at 0.45 hold: hips fwd=0.22 right=-0.04 lean=-5 twist=5 up=-0.04; foot_r point=15; spine lean=5 twist=-6; arm_r swing=26; arm_l swing=0; foot_l at=0.10,0,-0.07; foot_r at=-0.20,0.07,0.13
+at 0.75 hold: hips fwd=0.08 right=0.04 lean=4 up=-0.05; spine lean=-4; arm_r swing=12; arm_l swing=14; foot_l at=0.24,0.03,-0.15; foot_r at=-0.08,0,0.06
+at 0.95 hold: hips fwd=0.02 right=0.05 lean=2 up=-0.04; spine lean=-2 twist=3; arm_r swing=4; arm_l swing=22; foot_l at=0.05,0.08,-0.16; foot_r at=-0.02,0,0.05
+at 1.12 hold: hips fwd=0 right=0 up=-0.05; spine twist=5; arm_r swing=2; arm_l swing=24; foot_l at=0,0,-0.10; foot_r at=0,0.02,0.10
+at 1.5 hold: hips fwd=-0.01 right=-0.06 lean=-5 up=-0.05; foot_r point=10; spine lean=6 twist=4; arm_r swing=6; arm_l swing=20; foot_l at=0.01,0,-0.04; foot_r at=0,0.06,0.16
+// count 5: right steps back. 6: weight forward on the left. 7: right home. 8: rest
+at 2.0 hold: hips fwd=-0.01 right=-0.07 lean=-4 up=-0.05; spine lean=5 twist=4; arm_r swing=6; arm_l swing=20; foot_l at=0.01,0,-0.03; foot_r at=0,0.03,0.17
+at 2.14 hold: hips fwd=-0.05 right=-0.06 lean=-2 up=-0.04; spine lean=3 twist=5; arm_r swing=0; arm_l swing=28; foot_l at=0.05,0,-0.04; foot_r at=-0.16,0.09,0.17
+at 2.28 hold: hips fwd=-0.13 right=0 twist=5 up=-0.06; spine twist=2; arm_r swing=-4; arm_l swing=30; foot_l at=0.13,0,-0.10; foot_r at=-0.19,0.03,0.11
+at 2.45 hold: hips fwd=-0.21 right=0.04 lean=5 twist=5 up=-0.05; spine lean=-5; arm_r swing=2; arm_l swing=24; foot_l at=0.21,0.05,-0.13; foot_r at=-0.11,0,0.07
+at 2.75 hold: hips fwd=-0.08 right=-0.04 lean=-4 up=-0.05; foot_r point=15; spine lean=4; arm_r swing=14; arm_l swing=12; foot_l at=0.08,0,-0.06; foot_r at=-0.24,0.07,0.15
+at 2.95 hold: hips fwd=-0.02 right=-0.05 lean=-2 up=-0.04; spine lean=2 twist=-3; arm_r swing=22; arm_l swing=4; foot_l at=0.02,0,-0.05; foot_r at=-0.05,0.08,0.16
+at 3.12 hold: hips fwd=0 right=0 up=-0.05; spine twist=-5; arm_r swing=24; arm_l swing=2; foot_l at=0,0.02,-0.10; foot_r at=0,0,0.10
+at 3.5 hold: hips fwd=0 right=0.06 lean=5 up=-0.05; foot_l point=10; spine lean=-6 twist=-4; arm_r swing=20; arm_l swing=6; foot_l at=0,0.06,-0.16; foot_r at=0,0,0.04

@@ -1,0 +1,20 @@
+// An old person's walk, bent forward, short quick shuffles at 0.4 m/s, a loop, written by hand.
+body human height=1.7
+meant walk
+loop
+lag 0.03
+pose contact: hips bend=12 twist=-3; spine bend=15 twist=2; chest bend=12 twist=2; neck bend=-4; head bend=-14; arm_l swing=24 spread=10; elbow_l bend=36; arm_r swing=14 spread=12; elbow_r bend=30; foot_r at=0.12,0,0.1; foot_l point=-8 at=-0.065,0.015,-0.1; toe_l bend=8
+pose down: hips bend=13 lean=-3 twist=-2; spine bend=16; chest bend=12 lean=4; neck bend=-4; head bend=-13; arm_l swing=23 spread=10; elbow_l bend=36; arm_r swing=16 spread=12; elbow_r bend=31; foot_r at=0.074,0,0.1; foot_l point=-14 at=-0.055,0.05,-0.1
+pose pass: hips bend=12 lean=-2; spine bend=15; chest bend=12 lean=3; neck bend=-4; head bend=-14; arms swing=19 spread=11; elbows bend=33; foot_r at=0.017,0,0.1; foot_l point=-16 at=0.02,0.05,-0.1
+pose reach: hips bend=12 twist=2; spine bend=15 twist=-2; chest bend=12 twist=-2; neck bend=-4; head bend=-14; arm_l swing=15 spread=12; elbow_l bend=30; arm_r swing=23 spread=10; elbow_r bend=35; foot_r at=-0.04,0,0.1; foot_l point=-10 at=0.1,0.025,-0.1
+at 0 contact: hips fwd=0 right=0 up=-0.055
+at 0.12 down: hips fwd=0.046 right=0.02 up=-0.055
+at 0.26 pass: hips fwd=0.103 right=0.03 up=-0.045
+at 0.4 reach: hips fwd=0.16 right=0.015 up=-0.045
+at 0.48 mirror contact: hips fwd=0.19 right=0 up=-0.055
+at 0.6 mirror down: hips fwd=0.236 right=-0.02 up=-0.055
+at 0.74 mirror pass: hips fwd=0.293 right=-0.03 up=-0.045
+at 0.88 mirror reach: hips fwd=0.35 right=-0.015 up=-0.045
+at 0.96 contact: hips fwd=0.38 right=0 up=-0.055
+plant foot_r 0.12-0.4
+plant foot_l 0.6-0.88

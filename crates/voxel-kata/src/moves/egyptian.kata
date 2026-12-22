@@ -1,0 +1,15 @@
+// Walking like an Egyptian, body side on, one flat hand ahead and one behind, written by hand.
+body human height=1.75
+loop
+length 1.2
+lag 0.02
+pose fr: chest twist=26; spine twist=24; neck twist=-26; head twist=-26; arm_r swing=0 spread=80; elbow_r bend=90 twist=0; arm_l spread=75; elbow_l bend=90; hand_l bend=0
+// right arm behind bent down, left arm ahead bent up
+pose arms_up = fr: arm_l swing=70 spread=30; elbow_l bend=95; hand_l swing=-70; arm_r swing=-35 spread=45; elbow_r bend=80; hand_r swing=60
+at 0 arms_up: hips fwd=0; foot_l point=30; foot_r at=0.26,0,0.06; foot_l at=-0.26,0.05,-0.06
+at 0.15 arms_up: hips fwd=0.13; foot_l point=25; arm_l swing=52; elbow_l bend=118; arm_r swing=-20; elbow_r bend=108; spine twist=32; neck bend=-8; head bend=6; foot_r at=0.13,0,0.05; foot_l at=-0.18,0.12,-0.07
+at 0.4 arms_up: hips fwd=0.34; neck bend=10; head bend=-8; foot_r at=-0.08,0,0.05; foot_l at=0.14,0.10,-0.07
+at 0.6 arms_up: hips fwd=0.52; foot_r point=30; foot_l at=0.26,0,-0.06; foot_r at=-0.26,0.05,0.06
+at 0.75 arms_up: hips fwd=0.65; foot_r point=25; arm_l swing=52; elbow_l bend=118; arm_r swing=-20; elbow_r bend=108; spine twist=32; neck bend=-8; head bend=6; foot_l at=0.13,0,-0.05; foot_r at=-0.18,0.12,0.07
+at 1.0 arms_up: hips fwd=0.86; neck bend=10; head bend=-8; foot_l at=-0.08,0,-0.05; foot_r at=0.14,0.10,0.07
+at 1.2 arms_up: hips fwd=1.04; foot_l point=30; foot_r at=0.26,0,0.06; foot_l at=-0.26,0.05,-0.06
