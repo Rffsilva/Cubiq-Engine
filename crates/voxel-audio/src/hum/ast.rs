@@ -294,6 +294,26 @@ impl Shape {
     }
 }
 
+/// A low waveform written sample by sample (`rate` samples a second from
+/// `at`, amplitude 1 = full scale), joined smoothly (band-limited to half
+/// the rate). The exact way to write the deep part of a recording (kick
+/// drums, sub bass, booms), whose shape in time no band can hold.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Waveform {
+    pub at: f32,
+    pub rate: f32,
+    #[serde(skip)]
+    pub samples: Vec<f32>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
+impl Waveform {
+    pub fn seconds(&self) -> f32 {
+        self.at + self.samples.len() as f32 / self.rate
+    }
+}
+
 /// `n` log-spaced bands from `lo` to `hi`: their `n + 1` edges.
 pub fn band_edges(lo: f32, hi: f32, n: usize) -> Vec<f32> {
     let n = n.max(1);
@@ -359,6 +379,8 @@ pub struct Song {
     /// Exact layers (recordings written as Hum): tones and noise shapes.
     pub tones: Vec<Tone>,
     pub shapes: Vec<Shape>,
+    /// Low waveforms written sample by sample.
+    pub waves: Vec<Waveform>,
     /// Pull peaks under the ceiling (on by default; `limit off` keeps a
     /// written recording exact).
     pub limit: bool,
@@ -395,6 +417,7 @@ impl Default for Song {
             events: Vec::new(),
             tones: Vec::new(),
             shapes: Vec::new(),
+            waves: Vec::new(),
             limit: true,
         }
     }
@@ -426,6 +449,7 @@ impl Song {
             .map(|p| p[0] as f64)
             .fold(0.0, f64::max);
         let shapes = self.shapes.iter().map(|s| s.seconds() as f64).fold(0.0, f64::max);
-        bars.max(ev).max(tones).max(shapes)
+        let waves = self.waves.iter().map(|w| w.seconds() as f64).fold(0.0, f64::max);
+        bars.max(ev).max(tones).max(shapes).max(waves)
     }
 }

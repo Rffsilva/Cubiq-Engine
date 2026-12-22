@@ -34,6 +34,9 @@ struct Parser {
     errors: Vec<HumError>,
     /// Where the next indented line goes.
     ctx: Ctx,
+    /// The context before the current line (an `envelope` right after a
+    /// shape's rows belongs to that shape).
+    before: Ctx,
     /// Categories an override voice has set (so a preset's are replaced).
     touched: Vec<&'static str>,
     order: Option<(Vec<String>, usize)>,
@@ -49,6 +52,7 @@ enum Ctx {
     Part(usize, usize),
     Shape(usize),
     Envelope(Option<usize>),
+    Wave(usize),
 }
 
 /// Cut a `//` comment.
@@ -102,7 +106,8 @@ impl Parser {
                 match self.ctx {
                     Ctx::Shape(s) => self.shape_row(ln, s, row),
                     Ctx::Envelope(s) => self.envelope_row(ln, s, row),
-                    _ => self.err(ln, "rows ('~ -40 -38 ...') must follow a 'shape' or 'envelope' line"),
+                    Ctx::Wave(w) => self.wave_row(ln, w, row),
+                    _ => self.err(ln, "rows ('~ -40 -38 ...') must follow a 'shape', 'envelope' or 'wave' line"),
                 }
                 continue;
             }
@@ -124,6 +129,7 @@ impl Parser {
                 }
                 continue;
             }
+            self.before = self.ctx;
             self.ctx = Ctx::Top;
             self.statement(ln, t);
         }
@@ -221,6 +227,7 @@ impl Parser {
             "part" => self.part(ln, rest),
             "tone" | "tone:" => self.tone(ln, rest),
             "shape" => self.shape(ln, rest),
+            "wave" => self.wave(ln, rest),
             "at" => self.at(ln, rest),
             _ => {
                 // NAME: | bars |  or  NAME vol=-3: | bars |
@@ -591,6 +598,46 @@ impl Parser {
         self.ctx = Ctx::Shape(self.song.shapes.len() - 1);
     }
 
+    fn wave(&mut self, ln: usize, rest: &str) {
+        // wave rate=600 at=0, then rows of samples.
+        let mut w = Waveform {
+            at: 0.0,
+            rate: 600.0,
+            samples: Vec::new(),
+            line: ln,
+        };
+        for tok in rest.split_whitespace() {
+            let parsed = tok.split_once('=').and_then(|(k, v)| Some((k, num(v)?)));
+            match parsed {
+                Some(("rate", x)) if (50.0..=24000.0).contains(&x) => w.rate = x,
+                Some(("at", x)) if x >= 0.0 => w.at = x,
+                _ => {
+                    self.err(
+                        ln,
+                        format!("wave: '{tok}' should be rate=50-24000 or at=seconds: 'wave rate=600 at=0'"),
+                    );
+                    return;
+                }
+            }
+        }
+        self.song.waves.push(w);
+        self.ctx = Ctx::Wave(self.song.waves.len() - 1);
+    }
+
+    fn wave_row(&mut self, ln: usize, w: usize, row: &str) {
+        let mut v = Vec::new();
+        for tok in row.split_whitespace() {
+            match tok.parse::<f32>() {
+                Ok(x) if x.is_finite() && x.abs() <= 4.0 => v.push(x),
+                _ => {
+                    self.err(ln, format!("wave: '{tok}' is not a sample (-4 to 4, 1 = full scale)"));
+                    return;
+                }
+            }
+        }
+        self.song.waves[w].samples.extend(v);
+    }
+
     fn envelope(&mut self, ln: usize, rest: &str) {
         // envelope hop=2.5ms, then rows of dB.
         let mut hop = 0.0025;
@@ -615,7 +662,7 @@ impl Parser {
             db: Vec::new(),
             line: ln,
         });
-        if let Ctx::Shape(s) = self.ctx {
+        if let Ctx::Shape(s) = self.before {
             self.song.shapes[s].envelope = e;
             self.ctx = Ctx::Envelope(Some(s));
         } else {

@@ -22,6 +22,9 @@ fn main() {
     if let Ok(v) = std::env::var("HUM_FFT") {
         o.peak_fft = v.parse().unwrap();
     }
+    if let Ok(v) = std::env::var("HUM_WAVE") {
+        o.wave_hz = v.parse().unwrap();
+    }
     if let Ok(v) = std::env::var("HUM_PROM") {
         o.prominence = v.parse().unwrap();
     }

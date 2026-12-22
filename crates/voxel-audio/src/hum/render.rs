@@ -265,6 +265,10 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     if let Some(e) = &song.envelope {
         super::spectral::apply_envelope(e, &mut mix);
     }
+    // Waves are written exactly: no gain curve changes them.
+    for w in &song.waves {
+        super::spectral::render_wave(w, &mut mix);
+    }
     if song.reverb > 0.0 {
         apply_fx(
             &Fx::Reverb {

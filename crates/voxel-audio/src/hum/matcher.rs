@@ -3,10 +3,10 @@
 //! and the noisy rest (a spectrum per frame), then the Hum is rendered,
 //! measured against the recording and corrected until they match.
 
-use super::ast::{Envelope, Shape, Song, Tone, band_edges};
+use super::ast::{Envelope, Shape, Song, Tone, Waveform, band_edges};
 use super::compare::{Comparison, Reference};
 use super::fft::fft;
-use super::spectral::{band_db, band_pass, frame_len, power_frames};
+use super::spectral::{band_db, band_pass, frame_len, ifft, power_frames, render_wave};
 use crate::RATE;
 
 const SR: f32 = RATE as f32;
@@ -35,6 +35,10 @@ pub struct MatchOptions {
     pub settle: usize,
     /// How far (dB) a peak must stand over its neighbourhood to be a tone.
     pub prominence: f32,
+    /// Under this (Hz) the recording is written as a `wave`, sample by
+    /// sample (fading out to 1.5 times it): kicks, sub bass and booms keep
+    /// their exact shape in time (0 = off).
+    pub wave_hz: f32,
 }
 
 impl Default for MatchOptions {
@@ -53,6 +57,7 @@ impl Default for MatchOptions {
             low_hz: 0.0,
             settle: 2,
             prominence: 10.0,
+            wave_hz: 250.0,
         }
     }
 }
@@ -234,6 +239,69 @@ fn simplify(pts: &[[f32; 3]], hz_tol: f32, db_tol: f32) -> Vec<[f32; 3]> {
     out
 }
 
+/// The lows of `x`: all under `hz`, fading out to 1.5 times it (with
+/// `hear`, at the level hearing gives them).
+fn low_part(x: &[f32], hz: f32, hear: bool) -> Vec<f32> {
+    let n = x.len().next_power_of_two().max(2);
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    re[..x.len()].copy_from_slice(x);
+    fft(&mut re, &mut im);
+    let bin_hz = SR / n as f32;
+    for b in 0..n {
+        let f = b.min(n - b) as f32 * bin_hz;
+        let u = ((1.5 * hz - f) / (0.5 * hz)).clamp(0.0, 1.0);
+        let mut g = 0.5 - 0.5 * (std::f32::consts::PI * u).cos();
+        if hear {
+            let r = (f / 20.0).powi(2);
+            g *= r / (1.0 + r * r).sqrt();
+        }
+        re[b] *= g;
+        im[b] *= g;
+    }
+    ifft(&mut re, &mut im);
+    re.truncate(x.len());
+    re
+}
+
+/// The lows of `x` (all under `hz`, fading out to 1.5 times it) as a
+/// waveform at four times `hz`, and that waveform rendered.
+///
+/// With `hear`, the lows get the level hearing gives them (under 20 Hz
+/// removed) but keep the phase they have in `x`: a recording that only
+/// passes full scale once heard (a clipped bass that loses its DC) is
+/// copied from before, where it still fits.
+fn low_wave(x: &[f32], hz: f32, hear: bool) -> Option<(Waveform, Vec<f32>)> {
+    if hz <= 0.0 || x.is_empty() {
+        return None;
+    }
+    let re = low_part(x, hz, hear);
+    let rate = (4.0 * hz).round();
+    let count = (x.len() as f32 * rate / SR).ceil() as usize + 1;
+    let q = |v: f32| (v * 1e5).round() / 1e5;
+    let mut samples: Vec<f32> = (0..count)
+        .map(|k| {
+            let t = k as f64 * SR as f64 / rate as f64;
+            let i = t.floor() as usize;
+            let f = (t - i as f64) as f32;
+            let a = re.get(i).copied().unwrap_or(0.0);
+            let b = re.get(i + 1).copied().unwrap_or(0.0);
+            q(a + (b - a) * f)
+        })
+        .collect();
+    let last = samples.iter().rposition(|v| *v != 0.0)?;
+    samples.truncate(last + 1);
+    let w = Waveform {
+        at: 0.0,
+        rate,
+        samples,
+        line: 0,
+    };
+    let mut y = vec![0.0f32; x.len()];
+    render_wave(&w, &mut y);
+    Some((w, y))
+}
+
 fn render_song(song: &Song) -> Vec<f32> {
     super::render(song).map(|r| r.samples).unwrap_or_default()
 }
@@ -241,14 +309,25 @@ fn render_song(song: &Song) -> Vec<f32> {
 /// Write a recording (mono at [`RATE`]) as Hum and refine it, trying
 /// each layer split and keeping the closest.
 pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
-    let mut best = match_once(target, o);
+    // A recording that passes full scale once heard (a clipped bass that
+    // loses its DC) cannot be copied sample by sample past the clip: its
+    // wave is written from before hearing, and from after as well.
+    let peak = super::compare::audible(target).iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    let hear = peak > 1.0;
+    let mut best = match_once(target, o, hear);
     for layers in &o.also_try {
         let alt = MatchOptions {
             layers: layers.clone(),
             also_try: Vec::new(),
             ..o.clone()
         };
-        let m = match_once(target, &alt);
+        let m = match_once(target, &alt, hear);
+        if m.comparison.similarity > best.comparison.similarity {
+            best = m;
+        }
+    }
+    if o.wave_hz > 0.0 && hear {
+        let m = match_once(target, o, false);
         if m.comparison.similarity > best.comparison.similarity {
             best = m;
         }
@@ -256,7 +335,7 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
     best
 }
 
-fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
+fn match_once(target: &[f32], o: &MatchOptions, hear: bool) -> Matched {
     let max = (super::MAX_SECONDS * SR) as usize;
     let heard = super::compare::audible(&target[..target.len().min(max)]);
     let x = &heard[..];
@@ -265,8 +344,24 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let hop = (o.hop * SR).round().max(1.0) as usize;
     let frames = x.len() / hop + 1;
 
+    // The lows, sample by sample; the rest is written from what they leave.
+    let wave = if hear {
+        low_wave(&target[..x.len()], o.wave_hz, true)
+    } else {
+        low_wave(x, o.wave_hz, false)
+    };
+    let wave_y = wave.as_ref().map(|w| w.1.clone()).unwrap_or_else(|| vec![0.0; x.len()]);
+    let rest = |y: &[f32]| -> Vec<f32> { y.iter().zip(&wave_y).map(|(a, b)| a - b).collect() };
+    // What the wave leaves: from before hearing the wave holds the lows of
+    // `x` in level but not in phase, so take them out of `x` as they are.
+    let xr = if hear && wave.is_some() {
+        x.iter().zip(low_part(x, o.wave_hz, false)).map(|(a, b)| a - b).collect()
+    } else {
+        rest(x)
+    };
+
     // Tones.
-    let pk = all_peaks(x, hop, frames, o);
+    let pk = all_peaks(&xr, hop, frames, o);
     let mut tracks = track(&pk, (0.04 / o.hop).ceil() as usize);
     tracks.sort_by(|a, b| {
         let e = |t: &Vec<(usize, f32, f32)>| t.iter().map(|p| 10f32.powf(p.2 / 10.0)).sum::<f32>();
@@ -283,6 +378,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let mut song = Song {
         length: Some(seconds),
         limit: false,
+        waves: wave.map(|w| vec![w.0]).unwrap_or_default(),
         ..Song::default()
     };
     struct Layer {
@@ -346,7 +442,11 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
             .collect();
     };
     set(&mut song, &tones, &layers);
-    let tone_only = if tones.is_empty() { vec![0.0; x.len()] } else { render_song(&song) };
+    let tone_only = if tones.is_empty() && song.waves.is_empty() {
+        vec![0.0; x.len()]
+    } else {
+        render_song(&song)
+    };
     for l in layers.iter_mut() {
         let tp = power_frames(x, l.n, l.hop, l.frames);
         let op = power_frames(&tone_only, l.n, l.hop, l.frames);
@@ -379,7 +479,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
         }
         // Tones: match each point's level to the recording's peak.
         if pass < 2 && !tones.is_empty() {
-            let gp = all_peaks(&y, hop, frames, o);
+            let gp = all_peaks(&rest(&y), hop, frames, o);
             for t in tones.iter_mut() {
                 for p in t.iter_mut() {
                     let k = ((p[0] / o.hop).round() as usize).min(frames - 1);
@@ -429,7 +529,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
                 })
                 .collect()
         };
-        let targets: Vec<Vec<f32>> = layers.iter().map(|l| env(&band_pass(x, l.lo, l.hi))).collect();
+        let targets: Vec<Vec<f32>> = layers.iter().map(|l| env(&band_pass(&xr, l.lo, l.hi))).collect();
         let mut trial = layers.iter().map(|l| l.env.clone()).collect::<Vec<_>>();
         for (i, t) in targets.iter().enumerate() {
             trial[i] = Some(Envelope {
@@ -444,7 +544,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
                 l.env = e.clone();
             }
             set(&mut song, &tones, &layers);
-            let y = render_song(&song);
+            let y = rest(&render_song(&song));
             for (i, l) in layers.iter().enumerate() {
                 let ge = env(&band_pass(&y, l.lo, l.hi));
                 let te = &targets[i];
@@ -520,7 +620,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
                 })
                 .collect()
         };
-        let te = env(x);
+        let te = env(&xr);
         let top = te.iter().cloned().fold(0.0f32, f32::max).max(1e-12);
         let mut e = Envelope {
             hop: hop as f32 / SR,
@@ -530,7 +630,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
         let mut trial = song.clone();
         for _ in 0..2 {
             trial.envelope = Some(e.clone());
-            let ge = env(&render_song(&trial));
+            let ge = env(&rest(&render_song(&trial)));
             for k in 0..te.len() {
                 let (t, g) = (te[k].max(top * 1e-8), ge.get(k).copied().unwrap_or(0.0).max(top * 1e-10));
                 e.db[k] = (e.db[k] + 10.0 * (t / g).log10()).clamp(-60.0, 12.0);
@@ -580,6 +680,19 @@ pub fn write(song: &Song, c: &Comparison) -> String {
             s += &format!(" {:.3}:{:.1}:{:.1}", p[0], p[1], p[2]);
         }
         s += "\n";
+    }
+    for w in &song.waves {
+        s += &format!("wave rate={} at={}\n", w.rate, w.at);
+        for row in w.samples.chunks(30) {
+            s += "~";
+            for v in row {
+                let t = format!("{v:.5}");
+                let t = t.trim_end_matches('0').trim_end_matches('.');
+                s += " ";
+                s += if t == "-0" { "0" } else { t };
+            }
+            s += "\n";
+        }
     }
     for sh in &song.shapes {
         s += &format!(
@@ -671,6 +784,25 @@ mod tests {
         let song = crate::hum::parse(&m.source).expect("the written source parses");
         let again = render_song(&song);
         let c = crate::hum::compare::compare(&m.rendered, &again);
+        assert!(c.similarity > 97.0, "{}", c.summary);
+    }
+
+    #[test]
+    fn a_kick_keeps_its_thump_as_a_wave() {
+        // A sub kick: a sine gliding 110 -> 40 Hz, falling fast.
+        let mut ph = 0.0f32;
+        let x: Vec<f32> = (0..(0.4 * SR) as usize)
+            .map(|i| {
+                let t = i as f32 / SR;
+                ph += (40.0 + 70.0 * (-t * 30.0).exp()) / SR;
+                0.8 * (std::f32::consts::TAU * ph).sin() * (-t * 9.0).exp()
+            })
+            .collect();
+        let m = match_audio(&x, &MatchOptions::default());
+        assert!(m.comparison.similarity > 90.0, "{}", m.comparison.summary);
+        assert!(m.source.contains("\nwave rate="), "{}", &m.source[..300]);
+        let song = crate::hum::parse(&m.source).expect("the written source parses");
+        let c = crate::hum::compare::compare(&m.rendered, &render_song(&song));
         assert!(c.similarity > 97.0, "{}", c.summary);
     }
 

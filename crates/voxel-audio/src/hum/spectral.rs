@@ -2,7 +2,7 @@
 //! whose spectrum is written frame by frame. This is how a recording is
 //! written as Hum (see `matcher`), and how an agent can draw any sound.
 
-use super::ast::{Shape, Tone, band_edges};
+use super::ast::{Shape, Tone, Waveform, band_edges};
 use super::fft::fft;
 use crate::RATE;
 
@@ -194,6 +194,71 @@ pub fn render_tone(t: &Tone, out: &mut [f32]) {
         }
         phase += hz as f64 / SR as f64;
         out[i] += amp * (std::f64::consts::TAU * phase).sin() as f32;
+    }
+}
+
+/// Render a waveform into `out` (added): its samples joined by windowed
+/// sinc interpolation, so nothing above half its rate is added.
+pub fn render_wave(w: &Waveform, out: &mut [f32]) {
+    const K: usize = 32;
+    const STEPS: usize = 256;
+    // Kaiser window (beta 9: images under -90 dB) on the sinc.
+    let i0 = |x: f32| -> f32 {
+        let (mut sum, mut term) = (1.0f32, 1.0f32);
+        for k in 1..30 {
+            term *= (x / (2.0 * k as f32)).powi(2);
+            sum += term;
+        }
+        sum
+    };
+    let beta = 9.0f32;
+    let i0b = i0(beta);
+    if w.samples.is_empty() || w.rate <= 0.0 {
+        return;
+    }
+    // Kernel table: tap j (offset j - K + 1 .. K from the sample before t)
+    // at fraction f, Kaiser-windowed sinc.
+    let kernel = |x: f32| -> f32 {
+        if x.abs() >= K as f32 {
+            return 0.0;
+        }
+        let s = if x.abs() < 1e-6 {
+            1.0
+        } else {
+            (std::f32::consts::PI * x).sin() / (std::f32::consts::PI * x)
+        };
+        let r = x / K as f32;
+        s * i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0b
+    };
+    let table: Vec<[f32; 2 * K]> = (0..=STEPS)
+        .map(|q| {
+            let f = q as f32 / STEPS as f32;
+            let mut row = [0.0f32; 2 * K];
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = kernel(f - (j as f32 - K as f32 + 1.0));
+            }
+            row
+        })
+        .collect();
+    let start = (w.at * SR).round() as usize;
+    let n = w.samples.len() as isize;
+    let end = ((w.seconds() * SR) as usize + (K as f32 * SR / w.rate) as usize).min(out.len());
+    let step = w.rate as f64 / SR as f64;
+    for (i, o) in out.iter_mut().enumerate().take(end).skip(start) {
+        let t = (i - start) as f64 * step;
+        let k = t.floor() as isize;
+        let fq = (t - k as f64) * STEPS as f64;
+        let q = (fq as usize).min(STEPS - 1);
+        let g = (fq - q as f64) as f32;
+        let (ra, rb) = (&table[q], &table[q + 1]);
+        let mut acc = 0.0f32;
+        for j in 0..2 * K {
+            let m = k + j as isize - K as isize + 1;
+            if m >= 0 && m < n {
+                acc += w.samples[m as usize] * (ra[j] + (rb[j] - ra[j]) * g);
+            }
+        }
+        *o += acc;
     }
 }
 

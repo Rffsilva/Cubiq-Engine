@@ -178,6 +178,8 @@ also write or edit them yourself.
     ~= 12                        // the previous row 12 more times
     envelope hop=2.5ms           // right after a shape: its gain curve
     ~ 0 0 -3 -12 ...             // dB every hop, joined smoothly
+    wave rate=1000 at=0          // a low waveform, sample by sample
+    ~ 0 0.012 0.0541 -0.2 ...    // samples (1 = full scale), rows join on
 
 - `tone:` points are time (s), frequency (Hz) and level (dB, 0 = full
   scale sine). Pitch and level glide between points.
@@ -186,8 +188,13 @@ also write or edit them yourself.
   scale in that band. Use long hops (10-20 ms) for lows and short ones
   (2-5 ms) for highs.
 - `envelope` after a shape shapes only that shape; on its own line
-  elsewhere it shapes the whole sound. It brings back sharp hits and
-  silent gaps that a shape's frames blur.
+  elsewhere it shapes the whole sound (all but waves). It brings back
+  sharp hits and silent gaps that a shape's frames blur.
+- `wave`: the sound itself, `rate` samples a second from `at`, joined
+  smoothly (nothing above half the rate). It keeps what bands cannot:
+  the exact thump of a kick, the glide of an 808, the push of a boom.
+  `sound_match` writes everything under about 250 Hz this way (rate
+  1000). Gain curves do not touch it.
 - Mix with everything else: a matched recording can get a voice or a
   `meant` line on top.
 
