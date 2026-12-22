@@ -463,6 +463,7 @@ impl Session {
                                     metal,
                                     variation: 0.06,
                                     liquid: false,
+                                    strands: None,
                                     description: format!("a colour of the model {name}"),
                                 })?
                             }

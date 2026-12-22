@@ -109,6 +109,10 @@ pub struct Common {
     /// preset's.
     #[arg(long, global = true)]
     pub gi: Option<u32>,
+    /// Grass, leaves and fur: 0 off, 1 near the camera (m1), 2 further and
+    /// denser (m4). Default: the preset's.
+    #[arg(long, global = true)]
+    pub strands: Option<u32>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -713,6 +717,9 @@ impl Common {
         self.apply_dynres_tuning(&mut s);
         if let Some(q) = self.gi {
             s.gi_quality = q.min(2);
+        }
+        if let Some(q) = self.strands {
+            s.strand_quality = q.min(2);
         }
         s
     }

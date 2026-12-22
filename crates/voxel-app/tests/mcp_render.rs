@@ -163,6 +163,23 @@ fn render_tools_see_edits() {
     let [r, g, b] = centre(&mut c);
     assert!(g > 2 * r.max(8) && g > 2 * b.max(8), "recoloured green, got {r},{g},{b}");
 
+    // Strands stand out from the wall when it gets fur, and go again.
+    let edge = json!({"camera": {"position": [0, 19.5, -20], "look_at": [0, 20, -28]}, "width": 128, "height": 96});
+    let greens = |c: &mut Client| {
+        let (r, _) = c.ok("render_view", edge.clone());
+        let bytes = std::fs::read(d.path().join("g").join(r["path"].as_str().unwrap())).unwrap();
+        let img = voxel_mcp::image::decode_png(&bytes).unwrap();
+        let green = |p: &&[u8]| p[1] as u32 > 2 * p[0].max(p[2]).max(8) as u32;
+        img.rgba.chunks_exact(4).filter(green).count()
+    };
+    let bare = greens(&mut c);
+    let fur = json!({"kind": "fur", "length": 1.0, "width": 0.05, "bend": 0, "density": 0.2, "tip_color": "#00ff00"});
+    c.ok("material_strands", json!({"material": "signal", "strands": fur}));
+    let hairy = greens(&mut c);
+    assert!(hairy > bare + 200, "fur above the wall's edge: {bare} green pixels, then {hairy}");
+    c.ok("material_strands", json!({"material": "signal"}));
+    assert_eq!(greens(&mut c), bare, "gone again");
+
     let (perf, _) = c.ok(
         "perf_probe",
         json!({"camera": cam, "width": 256, "height": 160, "frames": 10, "baseline": "front"}),

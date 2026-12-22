@@ -107,6 +107,9 @@ pub struct Settings {
     /// constant sky ambient), 1 = one cache ray per 8x8 pixels per frame,
     /// 2 = one per 4x4.
     pub gi_quality: u32,
+    /// Grass blades, leaves and fur: 0 = off, 1 = up to 24 m away, 2 = up
+    /// to 40 m and more of them.
+    pub strand_quality: u32,
 }
 
 impl Settings {
@@ -139,6 +142,7 @@ impl Settings {
             grading: true,
             water_quality: 1,
             gi_quality: 1,
+            strand_quality: 1,
         };
         match preset {
             Preset::M1 => m1,
@@ -156,6 +160,7 @@ impl Settings {
                 bloom_levels: 6,
                 water_quality: 2,
                 gi_quality: 2,
+                strand_quality: 2,
                 ..m1
             },
             Preset::Reference => Self {
@@ -165,6 +170,7 @@ impl Settings {
                 bloom_levels: 6,
                 water_quality: 2,
                 gi_quality: 2,
+                strand_quality: 2,
                 ..m1
             },
         }
