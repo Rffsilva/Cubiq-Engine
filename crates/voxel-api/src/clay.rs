@@ -133,18 +133,17 @@ fn boxed(cells: Vec<(IVec3, Paint)>) -> Cells {
 /// Heads and hands, with all that sits on them (jaws, fingers, horns): the
 /// parts people look at closely.
 fn looked_at(m: &Model) -> Vec<bool> {
-    let mut out = vec![false; m.parts.len()];
-    for i in 0..out.len() {
+    let on = |i: usize| {
         let mut p = Some(i);
         while let Some(q) = p {
             if matches!(m.parts[q].stem.as_str(), "head" | "hand") {
-                out[i] = true;
-                break;
+                return true;
             }
             p = m.parts[q].parent;
         }
-    }
-    out
+        false
+    };
+    (0..m.parts.len()).map(on).collect()
 }
 
 /// How fine to make a model: `detail` and `close_detail` are model voxels to
