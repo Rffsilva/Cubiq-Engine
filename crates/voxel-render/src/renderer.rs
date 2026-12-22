@@ -591,7 +591,7 @@ impl Renderer {
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         if p.see_through() {
             let t = self.timers.pass("clear");
-            p.clear(&mut enc, parity, size, self.timers.compute_writes(t));
+            p.clear(&mut enc, parity, self.timers.compute_writes(t));
         }
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));

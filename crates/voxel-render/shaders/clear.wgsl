@@ -281,6 +281,11 @@ fn finish(gid: vec2<u32>, q: Pane, seen: Look, sun: vec4<f32>, rnd: vec3<f32>) {
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     // No early return: every thread has to meet the barriers.
+    // Workgroup memory starts unset here (passes.rs), which saves clearing
+    // it all.
+    if (li == 0u) {
+        atomicStore(&ray_count, 0u);
+    }
     var pane: Pane;
     var seen: Look;
     let on = pane_at(gid.xy, &pane);

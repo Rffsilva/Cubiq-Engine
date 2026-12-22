@@ -348,7 +348,11 @@ fn pipeline(
         layout: Some(&pl),
         module: &module,
         entry_point: Some("main"),
-        compilation_options: Default::default(),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            // clear.wgsl sets its own.
+            zero_initialize_workgroup_memory: name != "clear",
+            ..Default::default()
+        },
         cache: None,
     })
 }
@@ -469,13 +473,15 @@ impl WorldPasses {
             Slot::TexArray,
             Slot::Sampler,
         ];
+        // The medium buffer, which shade also writes to.
+        let mut clear_slots = shade_slots.clone();
+        clear_slots.push(Slot::Storage);
         if see_through {
-            shade_slots.push(Slot::Storage);
+            shade_slots.push(Slot::StorageRw);
         }
         let shade = mk_gi("shade", shaders::shade(settings), &shade_slots, gi_quality > 0);
         let see = see_through.then(|| SeeThrough {
-            // Same bindings as shade's.
-            clear: mk_gi("clear", shaders::clear(settings), &shade_slots, gi_quality > 0),
+            clear: mk_gi("clear", shaders::clear(settings), &clear_slots, gi_quality > 0),
             medium: mk_gi("medium", shaders::medium(), &[Slot::StorageRw], false),
             submerged: pipeline(
                 ctx,
@@ -487,7 +493,7 @@ impl WorldPasses {
             ),
             args: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("medium"),
-                size: 32,
+                size: 48,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
@@ -774,9 +780,20 @@ impl WorldPasses {
     }
 
     /// Water, glass and what lies behind them, after shade.
-    pub fn clear(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+    pub fn clear(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         if let Some(see) = &self.see {
-            self.run(enc, &see.clear, parity, (size.0.div_ceil(16), size.1.div_ceil(16)), "clear", tw);
+            let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("clear"),
+                timestamp_writes: tw,
+            });
+            cp.set_pipeline(&see.clear.pipeline);
+            cp.set_bind_group(0, &self.world_bind, &[]);
+            cp.set_bind_group(1, &see.clear.binds[parity], &[]);
+            if see.clear.gi {
+                cp.set_bind_group(2, &self.gi.bind, &[]);
+            }
+            // Empty unless shade met a see-through pixel (medium.wgsl).
+            cp.dispatch_workgroups_indirect(&see.args, 32);
         }
     }
 

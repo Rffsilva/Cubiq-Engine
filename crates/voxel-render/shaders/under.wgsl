@@ -2,7 +2,8 @@
 // and clear do to a finished pixel. Appended to both when see-through
 // materials are drawn (shaders.rs).
 
-// medium.wgsl: word 6 = the material the camera is in, 0 = none.
+// medium.wgsl: word 6 = the material the camera is in, 0 = none. (Shade
+// also writes to it: shaders::shade.)
 @group(1) @binding(9) var<storage, read> medium: array<u32>;
 
 // Light on the body of a medium: dim, because it absorbs most of it.

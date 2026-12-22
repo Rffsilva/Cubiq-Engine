@@ -2,6 +2,8 @@
 // looks the camera's own voxel up and picks which of the two primary
 // pipelines runs, as indirect dispatch sizes (words 0-2 the usual one,
 // 3-5 the submerged one). Word 6: the material the camera is in, 0 = none.
+// Words 8-10 are the clear pass's dispatch: empty until shade meets a
+// see-through pixel. Word 7: whether it met one in the last frame.
 
 @group(1) @binding(0) var<storage, read_write> medium: array<u32>;
 
@@ -23,4 +25,8 @@ fn main() {
     medium[4] = groups.y;
     medium[5] = 1u;
     medium[6] = mat;
+    medium[7] = medium[8];
+    medium[8] = 0u;
+    medium[9] = (frame.height + 15u) / 16u;
+    medium[10] = 1u;
 }

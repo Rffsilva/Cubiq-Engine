@@ -256,7 +256,9 @@ pub fn clear(settings: &voxel_core::Settings) -> String {
 }
 
 /// Water and glass do not round the ground next to them (surface.wgsl);
-/// where a brick holds both, faces there stay flat.
+/// where a brick holds both, faces there stay flat. Only looked at while
+/// something see-through is in view (as of the last frame), so scenes without
+/// any do not pay.
 fn round_past_clear(settings: &voxel_core::Settings, body: &str) -> String {
     if !settings.round_light {
         return body.to_string();
@@ -266,7 +268,10 @@ fn round_past_clear(settings: &voxel_core::Settings, body: &str) -> String {
         &[
             (
                 "// CLEAR SPOT",
-                "let part = clear_part(r);
+                "var part = 0u;
+    if (medium[7] != 0u) {
+        part = clear_part(r);
+    }
     if (part == 1u) {
         return 0u;
     }
@@ -339,7 +344,12 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
         &[
             (
                 "// SEE-THROUGH SKIP",
-                "if ((packed & MAT_SEE_THROUGH) != 0u && frame.debug_view == 0u) {\n return;\n }",
+                // Any such pixel sizes the clear pass's dispatch (all write the
+                // same number).
+                "if ((packed & MAT_SEE_THROUGH) != 0u && frame.debug_view == 0u) {
+            medium[8] = (frame.width + 15u) / 16u;
+            return;
+        }",
             ),
             (
                 "// SEE-THROUGH MEDIUM",
@@ -347,7 +357,8 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
             ),
         ],
     );
-    with_world(&format!("{MEDIA}\n{UNDER}\n{body}"))
+    let under = fill(UNDER, &[("var<storage, read> medium", "var<storage, read_write> medium")]);
+    with_world(&format!("{MEDIA}\n{under}\n{body}"))
 }
 
 /// The surface library (surface.wgsl), light and shade.wgsl.
