@@ -97,7 +97,7 @@ colour, *roughness* (below 0.5 a material shines and reflects the sky),
 lava, screens; shows at night), *speckle* (per-voxel brightness
 differences: 0 looks like plastic, 0.2 like stone) and *Liquid* (characters
 swim in it and nothing collides with it, like the built-in `water`: use it
-for lava or a swamp; it still looks solid). Saving a material that is
+for lava or a swamp) and *Transparency* (0 solid, 1 clear: glass, ice, water). Saving a material that is
 already used recolours it everywhere.
 
 Agents use `lighting_get`, `lighting_set`, `lighting_preview` (one camera
