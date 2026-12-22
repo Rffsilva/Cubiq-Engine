@@ -114,6 +114,14 @@ impl Session {
         if last == seq {
             return Ok(JournalTail::default());
         }
+        // Usually asked for the last few entries, by every player of a
+        // game: those are at hand.
+        if w.recent.front().is_some_and(|e| e.seq <= seq + 1) && w.recent.back().is_some_and(|e| e.seq == last) {
+            return Ok(JournalTail {
+                entries: w.recent.iter().filter(|e| e.seq > seq).cloned().collect(),
+                reset: false,
+            });
+        }
         let (_, entries, _) = Journal::<Record>::open(w.journal.path(), false)?;
         let entries: Vec<_> = entries.into_iter().filter(|e| e.seq > seq).collect();
         // The file and the history agree unless the journal was rewritten

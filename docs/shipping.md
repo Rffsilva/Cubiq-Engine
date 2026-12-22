@@ -152,11 +152,11 @@ single player. For playing together:
 
 - **Today:** run `cubiq serve <game> --port 7800` on a machine everyone
   can reach; people join from the editor (Play > Join, with address and
-  key). The packaged app itself has no join screen yet. Traffic is not
-  encrypted yet, so keep it to trusted networks.
+  key). The packaged app itself has no join screen yet. Connections
+  are encrypted; the server needs its UDP port open.
 - **Planned:** a Linux server build of the game (`cubiq serve` on a rented
-  server; the Linux engine release already runs it), a join screen in the
-  game, and encrypted connections before any public launch.
+  server; the Linux engine release already runs it) and a join screen in the
+  game.
 
 ## What is still to build
 
