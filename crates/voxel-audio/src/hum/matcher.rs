@@ -29,6 +29,8 @@ pub struct MatchOptions {
     pub envelope_hop: f32,
     /// FFT size for finding tones (longer = finer pitch, blurrier time).
     pub peak_fft: usize,
+    /// Tones under this (Hz) are found with a window four times longer (0 = off).
+    pub low_hz: f32,
     /// Row passes after the gain curves.
     pub settle: usize,
     /// How far (dB) a peak must stand over its neighbourhood to be a tone.
@@ -48,6 +50,7 @@ impl Default for MatchOptions {
             passes: 4,
             envelope_hop: 0.0025,
             peak_fft: 2048,
+            low_hz: 0.0,
             settle: 2,
             prominence: 10.0,
         }
@@ -138,6 +141,20 @@ fn peaks(x: &[f32], hop: usize, frames: usize, win: usize, prominence: f32) -> V
         out.push(ps);
     }
     out
+}
+
+/// Peaks from the main window, with the lows (under `low_hz`) taken from a
+/// window four times longer, which can tell a 30 Hz thump from silence.
+fn all_peaks(x: &[f32], hop: usize, frames: usize, o: &MatchOptions) -> Vec<Vec<Peak>> {
+    let mut pk = peaks(x, hop, frames, o.peak_fft, o.prominence);
+    if o.low_hz > 0.0 {
+        let low = peaks(x, hop, frames, o.peak_fft * 4, o.prominence);
+        for (p, l) in pk.iter_mut().zip(low) {
+            p.retain(|q| q.hz >= o.low_hz);
+            p.extend(l.into_iter().filter(|q| q.hz < o.low_hz));
+        }
+    }
+    pk
 }
 
 struct Track {
@@ -249,7 +266,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let frames = x.len() / hop + 1;
 
     // Tones.
-    let pk = peaks(x, hop, frames, o.peak_fft, o.prominence);
+    let pk = all_peaks(x, hop, frames, o);
     let mut tracks = track(&pk, (0.04 / o.hop).ceil() as usize);
     tracks.sort_by(|a, b| {
         let e = |t: &Vec<(usize, f32, f32)>| t.iter().map(|p| 10f32.powf(p.2 / 10.0)).sum::<f32>();
@@ -362,7 +379,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
         }
         // Tones: match each point's level to the recording's peak.
         if pass < 2 && !tones.is_empty() {
-            let gp = peaks(&y, hop, frames, o.peak_fft, o.prominence);
+            let gp = all_peaks(&y, hop, frames, o);
             for t in tones.iter_mut() {
                 for p in t.iter_mut() {
                     let k = ((p[0] / o.hop).round() as usize).min(frames - 1);
