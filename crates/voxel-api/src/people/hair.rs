@@ -157,8 +157,8 @@ struct Maker<'a> {
     head: u8,
     neck: u8,
     chest: u8,
-    /// A joint of the rig that swings the hair that hangs, and its height.
-    mane: Option<(u8, f32)>,
+    /// A joint of the rig that swings the tail, all of it.
+    mane: Option<u8>,
     neck_y: f32,
     chest_y: f32,
     out: Shell,
@@ -214,9 +214,8 @@ impl Maker<'_> {
     }
 
     fn weights(&self, y: f32) -> ([u8; 4], [f32; 4]) {
-        if let Some((j, top)) = self.mane {
-            let k = ((top - y) / 0.05).clamp(0.0, 1.0);
-            return ([self.head, j, 0, 0], [1.0 - k, k, 0.0, 0.0]);
+        if let Some(j) = self.mane {
+            return ([j, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
         }
         let low = self.skull.mid.y - 0.10 * self.skull.size;
         let a = ((low - y) / (low - self.neck_y).max(0.01)).clamp(0.0, 1.0);
@@ -309,6 +308,18 @@ fn roots(f: &Figure, s: &Skull, many: usize, dice: &mut Dice) -> Vec<Vec3> {
     out
 }
 
+/// Where a tail or a knot is tied, for styles that have one.
+pub fn knot(s: &Skull, style: Hair) -> Option<Vec3> {
+    let up = match style {
+        Hair::Topknot => 62.0,
+        Hair::Bun => 26.0,
+        Hair::Ponytail => 22.0,
+        _ => return None,
+    };
+    let to = dir(180.0, up);
+    Some(s.mid + to * (s.far(to) + 0.010 * s.size))
+}
+
 /// `level` 0 is the fullest; farther away fewer and wider ribbons.
 pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shell {
     if style == Hair::None {
@@ -389,13 +400,28 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             m.ribbon(&path, |_| 0.006 * wider * k, 3, 0.9, (0.9, 0.9), round, dice.roll() < 0.5);
         }
         if style == Hair::Ponytail {
-            m.mane = f.find("mane").map(|j| (j as u8, knot.y));
+            m.mane = f.find("mane").map(|j| j as u8);
+
             for i in 0..count(150.0) {
                 let v = Vec3::new(dice.both(), dice.both(), dice.both()).normalize_or(Vec3::Z);
                 let from = knot + to * 0.012 * k + v * 0.009 * k;
                 let comb = (to * 1.2 + v * 0.35 + Vec3::Y * 0.15).normalize_or(to);
                 let layer = i as f32 / (150.0 * share);
-                let path = m.fall(from, comb, long * (0.75 + 0.3 * dice.roll()), 0.006 + 0.022 * layer, 0.0, 30.0);
+                let far = long * (0.75 + 0.3 * dice.roll());
+                let path = if m.mane.is_some() {
+                    // A bundle: thickest a third of the way down.
+                    let v = Vec3::new(v.x, 0.0, v.z) * (0.4 + 0.6 * layer);
+                    (0..=12)
+                        .map(|i| {
+                            let t = i as f32 / 12.0;
+                            let thick = 0.007 + 0.034 * (std::f32::consts::PI * t.powf(0.6)).sin() + 0.006 * t;
+                            let out = to * (0.012 + 0.045 * (1.0 - (-t * 7.0).exp()));
+                            knot + (out + v * thick) * k + Vec3::NEG_Y * (far * t - 0.012 * (1.0 - t))
+                        })
+                        .collect()
+                } else {
+                    m.fall(from, comb, far, 0.006 + 0.022 * layer, 0.0, 30.0)
+                };
                 let wide = (0.014 + 0.012 * dice.roll()) * wider * k;
                 let c = knot;
                 m.ribbon(
@@ -445,15 +471,15 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         // Locks loose in front of the ears.
         if style != Hair::Topknot {
             for side in [-1.0f32, 1.0] {
-                for i in 0..count(11.0).max(2) {
+                for i in 0..count(9.0).max(2) {
                     let d = dir(side * (50.0 + 7.0 * dice.roll()), 33.0 + 8.0 * dice.roll());
                     let root = mid + d * s.far(d);
                     let comb = Vec3::new(0.12, -1.0, side * 0.22);
                     let path = m.fall(root, comb, (0.13 + 0.10 * dice.roll()) * k, 0.003 + 0.0006 * i as f32, 0.12, 20.0);
                     m.ribbon(
                         &path,
-                        |t| 0.0085 * wider * k * (1.0 - 0.6 * t),
-                        2 + (i % 2) as u32,
+                        |t| 0.012 * wider * k * (1.0 - 0.6 * t),
+                        1,
                         0.75 + 0.4 * dice.roll(),
                         (0.85, 1.0),
                         round,

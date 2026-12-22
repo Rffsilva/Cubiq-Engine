@@ -5,8 +5,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use glam::{DAffine3, Quat, Vec3};
+use glam::{DAffine3, Mat4, Quat, Vec3};
 use voxel_anim::{LocalPose, Rig};
+
+use voxel_human::Figure;
 
 use super::{Extra, Made, Person, ScenePerson, make_with};
 
@@ -28,32 +30,186 @@ pub fn wrist(arm: Quat, blade: Quat) -> Quat {
     let (x, down) = (blade * Vec3::Y, blade * Vec3::X);
     let want = Quat::from_mat3(&glam::Mat3::from_cols(x, -down, x.cross(-down)));
     let turn = (arm.inverse() * want).normalize();
+    limit(turn, 1.5)
+}
+
+fn limit(turn: Quat, most: f32) -> Quat {
     let turn = if turn.w < 0.0 { -turn } else { turn };
     let far = turn.to_axis_angle().1;
-    Quat::IDENTITY.slerp(turn, (1.5 / far.max(1e-3)).min(1.0)).normalize()
+    Quat::IDENTITY.slerp(turn, (most / far.max(1e-3)).min(1.0)).normalize()
+}
+
+/// The turn (in the world) that lays a hand along a handle with the blade
+/// out at the thumb. First the forearm rolls, as far as arms can, then the
+/// wrist bends a little. `fore`: down the forearm.
+fn along(hand: Quat, fore: Vec3, handle: Vec3) -> Quat {
+    let flat = |v: Vec3| v - fore * v.dot(fore);
+    let (x, to) = (flat(hand * Vec3::X), flat(handle));
+    let far = fore.dot(x.cross(to)).atan2(x.dot(to));
+    // Held the other way round where an arm cannot roll to it, and nothing
+    // jumps on the way there.
+    let share = ((std::f32::consts::PI - far.abs()) / 0.6).clamp(0.0, 1.0) * (to.length() / 0.35).min(1.0);
+    let roll = Quat::from_axis_angle(fore, far.clamp(-2.0, 2.0) * share);
+    let x = roll * hand * Vec3::X;
+    let to = if x.dot(handle) < 0.0 { -handle } else { handle };
+    limit(Quat::from_rotation_arc(x, to), 0.6) * roll
+}
+
+/// Gives a body the shoulders and limbs of a rig, so that what the clips
+/// were made for (feet on the floor, two hands on one handle) still fits.
+/// `grip`: where a handle goes through a hand, in the rig's hand.
+fn refit(f: &mut Figure, rig: &Rig, grip: Option<Vec3>) {
+    let part = |n: &str| rig.part_index(n);
+    let rest = f.pose(|_| Quat::IDENTITY, Vec3::ZERO);
+    let stands: Vec<Vec3> = f.joints.iter().zip(&rest).map(|(j, m)| m.transform_point3(j.bound)).collect();
+    let Some(hips) = f.find("hips") else { return };
+    let whole = |n: &str| {
+        let mut at = Vec3::ZERO;
+        let mut i = part(n);
+        while let Some(k) = i {
+            at += Vec3::from(rig.parts[k].pivot.map(|v| v as f32));
+            i = rig.parts[k].parent.as_deref().and_then(part);
+        }
+        at
+    };
+    let base = whole("hips");
+    // Where joints should stand; those not said go with their parent.
+    // The soles stay on the floor, whatever the length of the legs.
+    let legs = f.find("foot_r").filter(|_| part("foot_r").is_some() && part("leg_r").is_some());
+    let raise = legs.map_or(0.0, |i| stands[i].y - (stands[hips].y + whole("foot_r").y - base.y));
+    let mut want: Vec<Vec3> = stands.iter().map(|s| *s + Vec3::Y * raise).collect();
+    let mut moved = vec![false; f.joints.len()];
+    for i in 0..f.joints.len() {
+        let name = f.joints[i].name.clone();
+        let stem = name.trim_end_matches("_l").trim_end_matches("_r");
+        let up = f.joints[i].parent;
+        if matches!(stem, "arm" | "elbow" | "hand" | "leg" | "knee" | "foot") && part(&name).is_some() {
+            want[i] = stands[hips] + Vec3::Y * raise + whole(&name) - base;
+            if stem == "hand"
+                && let (Some(g), Some(p)) = (grip, super::palm(f, &name))
+            {
+                // The fist's middle where the rig has the handle.
+                want[i] += Vec3::new(g.x, g.y, 0.0) - Vec3::new(p.x, p.y, p.z * 0.6);
+            }
+            moved[i] = true;
+        } else if let Some(u) = up.filter(|u| moved[*u]) {
+            want[i] = want[u] + stands[i] - stands[u];
+            moved[i] = true;
+        }
+    }
+    // Twist joints stay half way along their bone.
+    for i in 0..f.joints.len() {
+        let name = f.joints[i].name.clone();
+        let Some((a, end)) = name.split_once("_twist") else { continue };
+        let below = if a == "arm" { "elbow" } else { "hand" };
+        if let (Some(a), Some(b)) = (f.find(&format!("{a}{end}")), f.find(&format!("{below}{end}"))) {
+            let k = (stands[i] - stands[a]).length() / (stands[b] - stands[a]).length().max(1e-4);
+            want[i] = want[a].lerp(want[b], k);
+        }
+    }
+    // What each joint does to the skin round it, standing at rest: turned
+    // and stretched along its bone.
+    let next = |i: usize| -> Option<usize> {
+        let (stem, end) = f.joints[i].name.rsplit_once('_')?;
+        let to = match stem {
+            "arm" | "arm_twist" => "elbow",
+            "elbow" | "elbow_twist" => "hand",
+            "leg" => "knee",
+            "knee" => "foot",
+            _ => return None,
+        };
+        f.find(&format!("{to}_{end}"))
+    };
+    let warp: Vec<Mat4> = (0..f.joints.len())
+        .map(|i| {
+            let shape = match next(i) {
+                Some(k) => {
+                    let (a, b) = (stands[k] - stands[i], want[k] - want[i]);
+                    let (la, lb) = (a.length().max(1e-4), b.length().max(1e-4));
+                    let d = a / la;
+                    let grow = glam::Mat3::IDENTITY + glam::Mat3::from_cols(d * d.x, d * d.y, d * d.z) * (lb / la - 1.0);
+                    glam::Mat3::from_quat(Quat::from_rotation_arc(d, b / lb)) * grow
+                }
+                None => glam::Mat3::IDENTITY,
+            };
+            Mat4::from_translation(want[i]) * Mat4::from_mat3(shape) * Mat4::from_translation(-stands[i])
+        })
+        .collect();
+    // From the corners to the standing body, moved, and back.
+    let mut turned: Vec<Mat4> = Vec::with_capacity(f.joints.len());
+    let new_bound: Vec<Vec3> = {
+        let mut out: Vec<Vec3> = Vec::with_capacity(want.len());
+        for i in 0..want.len() {
+            let b = match f.joints[i].parent {
+                Some(u) => {
+                    let turn = rest[u].inverse();
+                    out[u] + turn.transform_vector3(want[i] - want[u])
+                }
+                None => f.joints[i].bound + want[i] - stands[i],
+            };
+            out.push(b);
+        }
+        out
+    };
+    for i in 0..want.len() {
+        // The same turn as before, about the new place.
+        let turn = Mat4::from_mat3(glam::Mat3::from_mat4(rest[i].inverse()));
+        let back = Mat4::from_translation(new_bound[i]) * turn * Mat4::from_translation(-want[i]);
+        turned.push(back * warp[i] * rest[i]);
+    }
+    let (at, normal) = f.posed(&turned);
+    f.at = at;
+    f.normal = normal;
+    let ends: Vec<Option<Vec3>> = f
+        .joints
+        .iter()
+        .zip(&turned)
+        .map(|(j, m)| j.end.map(|e| m.transform_point3(e)))
+        .collect();
+    for i in 0..want.len() {
+        let u = f.joints[i].parent;
+        let turn = glam::Mat3::from_mat4(f.joints[i].undo);
+        f.joints[i].at = u.map_or(f.joints[i].at + want[i] - stands[i], |u| want[i] - want[u]);
+        f.joints[i].bound = new_bound[i];
+        f.joints[i].undo = Mat4::from_mat3(turn) * Mat4::from_translation(-new_bound[i]);
+        f.joints[i].end = ends[i];
+    }
 }
 
 impl Rigged {
     pub fn new(p: &Person, rig: &Rig) -> Result<Rigged, String> {
-        let plain = voxel_human::Figure::new(&voxel_human::parse(&p.body)?);
+        let mut plain = Figure::new(&voxel_human::parse(&p.body)?);
+        let handle = rig
+            .parts
+            .iter()
+            .find(|q| q.parent.as_deref().is_some_and(|u| u.starts_with("hand_")) && p.things.iter().any(|t| t.on == q.name))
+            .map(|q| Vec3::from(q.pivot.map(|v| v as f32)));
+        refit(&mut plain, rig, handle);
+        // A tail swings about the place where it is tied.
+        let knot = super::hair::knot(&super::Skull::new(&plain), p.hair)
+            .zip(plain.find("head"))
+            .map(|(k, h)| {
+                let rest = plain.pose(|_| Quat::IDENTITY, Vec3::ZERO)[h];
+                rest.transform_point3(k) - rest.transform_point3(plain.joints[h].bound)
+            });
         let mut held = Vec::new();
         let extras: Vec<Extra> = bones(rig)
             .filter(|(n, _, _)| plain.find(n).is_none())
-            .map(|(name, parent, at)| {
-                let mut at = at;
+            .map(|(name, parent, mut at)| {
                 if parent.starts_with("hand_") && p.things.iter().any(|t| t.on == name) {
                     held.push((parent.to_string(), name.to_string()));
+                    // The hand was moved so that its fist is at the handle.
                     at = super::palm(&plain, parent).unwrap_or(at);
                 }
                 Extra {
                     name: name.into(),
                     parent: parent.into(),
-                    at,
+                    at: if name == "mane" { knot.unwrap_or(at) } else { at },
                 }
             })
             .collect();
         Ok(Rigged {
-            made: make_with(p, &extras)?,
+            made: make_with(p, plain, &extras)?,
             held,
         })
     }
@@ -79,26 +235,45 @@ impl Rigged {
             }
             q
         };
+        let fore = |turns: &HashMap<&str, Quat>, hand: &str| {
+            let up = part(hand).and_then(|h| rig.parts[h].parent.as_deref()).unwrap_or(hand);
+            whole(turns, up) * Vec3::NEG_Y
+        };
         let mut grips = [false; 2];
         for (hand, thing) in &self.held {
-            let Some(arm) = part(hand).and_then(|i| rig.parts[i].parent.as_deref()) else {
-                continue;
-            };
+            let (Some(h), Some(b)) = (part(hand), part(thing)) else { continue };
             let blade = whole(&turns, thing);
-            let arm = whole(&turns, arm);
-            let turn = wrist(arm, blade);
-            if let Some(t) = turns.get_mut(hand.as_str()) {
-                *t = turn;
-            }
-            if let Some(t) = turns.get_mut(thing.as_str()) {
-                *t = ((arm * turn).inverse() * blade).normalize();
-            }
+            let axis = blade * Vec3::Y;
+            let old = whole(&turns, hand);
+            let fix = along(old, fore(&turns, hand), axis);
+            // The hand's own turn, in its arm's frame; the blade stays.
+            let arm = old * turns[hand.as_str()].inverse();
+            turns.insert(rig.parts[h].name.as_str(), (arm.inverse() * fix * old).normalize());
+            turns.insert(rig.parts[b].name.as_str(), ((fix * old).inverse() * blade).normalize());
             grips[hand.ends_with("_r") as usize] = true;
+            // The other hand, when it is at the handle too.
+            let other = if hand.ends_with("_r") { "hand_l" } else { "hand_r" };
+            let placed = rig.pose(local);
+            let Some(o) = part(other) else { continue };
+            let joint = |i: usize| placed[i].centre - placed[i].rot * glam::DVec3::from_array(rig.parts[i].offset);
+            let at = (joint(o) + placed[o].rot * glam::DVec3::new(0.01, -0.05, 0.0) - joint(b)).as_vec3();
+            let down = at.dot(axis);
+            if (at - axis * down).length() < 0.11 && (-0.34..0.12).contains(&down) {
+                let old = whole(&turns, other);
+                let fix = along(old, fore(&turns, other), axis);
+                let arm = old * turns[other].inverse();
+                turns.insert(rig.parts[o].name.as_str(), (arm.inverse() * fix * old).normalize());
+                grips[other.ends_with("_r") as usize] = true;
+            }
         }
         let step = match (part("hips"), f.find("hips")) {
             (Some(i), Some(j)) => {
                 let pivot = rig.parts[i].pivot;
-                let k = f.joints[j].bound.y / (pivot[1] as f32).max(0.1);
+                let k = if part("leg_r").is_some() {
+                    1.0
+                } else {
+                    f.joints[j].bound.y / (pivot[1] as f32).max(0.1)
+                };
                 // Clips are written round the pivot; the body's own hips
                 // may stand a little before or behind it.
                 local.0.get(i).map_or(Vec3::ZERO, |l| l.1.as_vec3() * k)

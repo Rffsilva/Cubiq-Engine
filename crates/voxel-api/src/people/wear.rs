@@ -723,6 +723,17 @@ fn skirt(f: &Figure, lay: &Lay, d: &Drop, creases: f32, fine: usize) -> Shell {
     let per = (d.pleats.max(12) as f32 * 8.0).clamp(96.0, 200.0);
     let cols = ((per * share) as usize / fine).max(8);
     let rows = (40 / fine).max(6);
+    let (stand, _) = f.posed(&lay.to);
+    let skin: Vec<(Vec3, usize)> = stand
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| {
+            let y = p.y - mid.y;
+            let trunk = |k: usize| ["hips", "spine", "chest"].contains(&f.joints[f.joint[*i][k] as usize].name.as_str());
+            y > d.up - 0.15 && y < d.up + 0.03 && (0..4).all(|k| f.weight[*i][k] < 0.02 || trunk(k))
+        })
+        .map(|(i, p)| (*p, i))
+        .collect();
     let mut out = Vec::with_capacity(cols * rows);
     for r in 0..rows {
         let t = r as f32 / (rows - 1) as f32;
@@ -755,8 +766,17 @@ fn skirt(f: &Figure, lay: &Lay, d: &Drop, creases: f32, fine: usize) -> Shell {
                 add(r, low * side);
                 add(l, low * (1.0 - side));
             } else {
-                let belt = 1.0 - soft((d.up - y) / 0.07);
-                add(hips, belt);
+                let belt = 1.0 - soft((d.up - y - 0.03) / 0.09);
+                if belt > 0.0 {
+                    // Held at the waist: bends with the body there.
+                    let near = skin
+                        .iter()
+                        .min_by(|a, b| (a.0 - p).length_squared().total_cmp(&(b.0 - p).length_squared()));
+                    match near {
+                        Some((_, v)) => (0..4).for_each(|k| add(f.joint[*v][k] as usize, f.weight[*v][k] * belt)),
+                        None => add(hips, belt),
+                    }
+                }
                 // Rows change over round the joint of the next one.
                 let mut left = 1.0 - belt;
                 for (k, row) in rows_of.iter().enumerate() {
@@ -807,7 +827,8 @@ fn sleeve(f: &Figure, lay: &Lay, w: &Wear, d: &Drop, end: &str, fine: usize) -> 
             e + (h - e).normalize() * far
         };
         let low = soft((far + 0.05) / 0.20);
-        let thick = d.top[0] + (d.top[1] - d.top[0]) * t;
+        // Its upper end closes in on the arm, under what covers the shoulder.
+        let thick = (d.top[0] + (d.top[1] - d.top[0]) * t) * (0.70 + 0.30 * soft((far + upper.length()) / 0.17));
         let drop = d.hem[0] * low + (d.hem[1] - d.hem[0]) * soft(far / (whole - upper.length()));
         for c in 0..cols {
             let a = c as f32 / cols as f32 * std::f32::consts::TAU;
