@@ -93,9 +93,10 @@ fn primary_variant(reuse: bool) -> String {
     format!("{AO}\n{}", swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", ""))
 }
 
-/// Replace marker comments (each must be there exactly once).
+/// Replace marker comments (each must be there exactly once). Some marks
+/// span lines, and a Windows checkout may end them with CR LF.
 fn fill(src: &str, marks: &[(&str, &str)]) -> String {
-    let mut s = src.to_string();
+    let mut s = src.replace("\r\n", "\n");
     for (mark, with) in marks {
         assert_eq!(s.matches(mark).count(), 1, "shader marker '{mark}'");
         s = s.replace(mark, with);
