@@ -135,6 +135,32 @@ is the bandwidth ratio, about 0.45x. The benchmark runs at a fixed internal
 resolution so GPU times scale cleanly. Results files label these numbers
 `estimated`. The spec table is in `crates/voxel-app/src/estimate.rs`.
 
+## Measuring on a real M1
+
+GitHub's `macos-15` machines are Apple Silicon with a working GPU, behind a
+virtual display adapter ("Apple Paravirtual device") that has no GPU timers.
+`cubiq speed` measures by wall clock, so it works there and anywhere else:
+
+```sh
+cubiq speed                                # all scenes, m1 preset, about 5 minutes
+cubiq speed --scenes city --variants       # also with one feature off at a time
+cubiq speed --out new.json                 # keep the numbers
+cubiq speed-compare --before a.json,b.json --after c.json,d.json
+```
+
+It prints the frame time at three traced resolutions, frames a second with
+frames queued as in play, the resolution that holds 60 fps, and the time per
+pass (each pass submitted alone, less the cost of a submission). Times are
+the fast end of the samples (10th percentile), because other work on a
+shared machine can only make a frame slower.
+
+The workflow "Speed on an M1" (`.github/workflows/speed.yml`) runs it on
+every pull request that touches the renderer, against the commit the branch
+started from, in turns on the same machine, and puts the table in the run's
+summary. "Run workflow" on the Actions tab does the same for any branch.
+Differences under about 5% are noise. The machine is virtual and shared, and
+has a fan: a fanless M1 Air also slows down when it gets hot.
+
 ## Verified without a Mac
 
 - 58 unit and integration tests: formats, allocator, generators, streaming

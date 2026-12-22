@@ -203,6 +203,43 @@ pub fn table() -> Vec<MaterialGpu> {
     t
 }
 
+/// A set of material ids (those past the material table are left out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaterialSet([u64; TABLE_SIZE / 64]);
+
+impl Default for MaterialSet {
+    fn default() -> Self {
+        Self([0; TABLE_SIZE / 64])
+    }
+}
+
+impl MaterialSet {
+    #[inline]
+    pub fn add(&mut self, id: u16) {
+        if (id as usize) < TABLE_SIZE {
+            self.0[id as usize / 64] |= 1 << (id % 64);
+        }
+    }
+
+    pub fn add_all(&mut self, other: &Self) {
+        self.0.iter_mut().zip(&other.0).for_each(|(a, b)| *a |= b);
+    }
+
+    pub fn meets(&self, other: &Self) -> bool {
+        self.0.iter().zip(&other.0).any(|(a, b)| a & b != 0)
+    }
+}
+
+/// The materials of a table that light passes through.
+pub fn see_through(table: &[MaterialGpu]) -> MaterialSet {
+    let mut s = MaterialSet::default();
+    for (i, m) in table.iter().enumerate().filter(|(_, m)| transparency(m.packed) > 0.0) {
+        debug_assert!(i < TABLE_SIZE, "{m:?}");
+        s.add(i as u16);
+    }
+    s
+}
+
 /// Which material ids are liquids: voxels that are drawn but that
 /// characters, bodies, rays and ground queries pass through. One bit per
 /// slot of the material table. Also knows the see-through solids (glass),

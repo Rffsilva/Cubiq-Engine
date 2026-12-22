@@ -287,7 +287,7 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
         reach = h.t;
         let l = frame.levels[h.level];
         var ao = 1.0;
-        if ((frame.flags & FLAG_AO) != 0u) {
+        if (OPT_AO && (frame.flags & FLAG_AO) != 0u) {
             let hit_local = l.cam_local + d * (h.t / l.voxel_size);
             ao = face_ao(h, hit_local);
         }

@@ -64,6 +64,17 @@ pub fn run_calibration(ctx: &GpuContext, n: i32, args: &BenchArgs) -> Vec<CalibR
         .collect()
 }
 
+/// Calibration for `cubiq speed`: million steps per ms at 1280x800, for
+/// coherent and incoherent rays.
+pub fn run_calibration_quick(ctx: &GpuContext, n: i32) -> [f64; 2] {
+    let volume = CalibVolume::new(&ctx.device, &ctx.queue, n);
+    let pass = CalibrationPass::new(ctx, &volume, 1280 * 800);
+    [0, 1].map(|mode| {
+        pass.measure(ctx, calib_base(volume.n, 1280, 800, mode), &[64, 128, 256, 384], 12)
+            .million_steps_per_ms
+    })
+}
+
 /// Stream until idle, mirroring every write into `mirror`.
 fn settle_mirrored(eng: &mut Engine, mirror: &mut CpuSink, max_s: f64) -> bool {
     let start = Instant::now();

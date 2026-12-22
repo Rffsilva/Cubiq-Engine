@@ -1,6 +1,7 @@
 //! Where finished chunk data goes.
 
 use crate::pools::PoolLayout;
+use voxel_core::materials::MaterialSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PoolId {
@@ -21,6 +22,8 @@ pub trait GpuSink {
     fn write(&mut self, pool: PoolId, offset_words: u64, data: &[u32]);
     /// Set one clip table entry. Always the last write for a chunk.
     fn write_clip(&mut self, level: u32, slot: u32, value: u32);
+    /// The materials of a chunk about to be written.
+    fn note_materials(&mut self, _seen: &MaterialSet) {}
 }
 
 /// Plain-memory pools for tests and the CPU reference tracer.

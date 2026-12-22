@@ -22,6 +22,8 @@
 //! - `CLIP_NOT_LOADED` (0), `CLIP_EMPTY` (1), uniform solid (top bit),
 //!   otherwise chunk pool index plus two.
 
+use crate::materials::MaterialSet;
+
 pub const REF_EMPTY: u32 = 0;
 pub const REF_SOLID_BIT: u32 = 0x8000_0000;
 /// Both top bits: an empty child carrying a box hint (hints.rs).
@@ -302,6 +304,36 @@ impl ChunkPayload {
     pub fn sector_count(&self) -> usize {
         self.sectors.len() / SECTOR_WORDS
     }
+    /// Every material in the chunk.
+    pub fn materials(&self) -> MaterialSet {
+        let mut set = MaterialSet::default();
+        let sectors = self.sectors.chunks_exact(SECTOR_WORDS).flat_map(|s| &s[16..]);
+        for &r in self.chunk[2..].iter().chain(sectors).filter(|&&r| is_solid_ref(r)) {
+            set.add(solid_material(r));
+        }
+        for &r in &self.brick_mats {
+            if MatKind::from_bits(r) == MatKind::Single {
+                set.add((r & 0xffff) as u16);
+            }
+        }
+        for kind in MatKind::ALL {
+            // Palettes, or for raw bricks the voxels themselves. Unused
+            // entries are 0, which is air.
+            let n = if kind == MatKind::Raw16 {
+                kind.block_words()
+            } else {
+                kind.palette_words()
+            };
+            for block in self.mat_blocks[kind.index()].chunks_exact(kind.block_words()) {
+                for &two in &block[..n] {
+                    set.add((two & 0xffff) as u16);
+                    set.add((two >> 16) as u16);
+                }
+            }
+        }
+        set
+    }
+
     pub fn brick_count(&self) -> usize {
         self.bricks.len() / BRICK_WORDS
     }
@@ -330,6 +362,35 @@ mod tests {
         let mats = [7u16; 512];
         let (k, m, w) = encode_materials(&mats, &occ_all());
         assert_eq!((k, m, w.len()), (MatKind::Single, 7, 0));
+    }
+
+    #[test]
+    fn a_chunk_knows_its_materials() {
+        for n in [1u16, 3, 12, 300] {
+            let mut voxels = [0u16; 512];
+            for (i, m) in voxels.iter_mut().enumerate() {
+                *m = 20 + i as u16 % n;
+            }
+            let (kind, single, block) = encode_materials(&voxels, &occ_all());
+            let mut p = ChunkPayload {
+                chunk: vec![0; CHUNK_WORDS],
+                ..Default::default()
+            };
+            p.chunk[2] = solid_ref(7);
+            if kind == MatKind::Single {
+                p.brick_mats.push(mat_ref(kind, single as u32));
+            } else {
+                p.brick_mats.push(mat_ref(kind, 0));
+                p.mat_blocks[kind.index()] = block;
+            }
+            let has = |id: u16| {
+                let mut one = MaterialSet::default();
+                one.add(id);
+                p.materials().meets(&one)
+            };
+            assert!(has(7) && (20..20 + n).all(has));
+            assert!(!has(8) && !has(20 + n));
+        }
     }
 
     #[test]

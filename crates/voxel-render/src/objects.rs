@@ -23,6 +23,7 @@
 //! dims z, level (0 = full detail).
 
 use std::collections::HashMap;
+use voxel_core::materials::MaterialSet;
 
 use glam::{DMat3, DQuat, DVec3, IVec3, Vec3};
 
@@ -344,6 +345,8 @@ pub struct ObjectsGpu {
     models: HashMap<u64, ModelSlot>,
     instances: Vec<ObjectInstance>,
     dirty: bool,
+    /// Materials of every model uploaded so far.
+    pub(crate) seen: MaterialSet,
     /// Draw coarser copies at a distance (off only to measure what they save).
     pub coarser: bool,
     /// Instances drawn in the last frame.
@@ -375,6 +378,7 @@ impl ObjectsGpu {
             models: HashMap::new(),
             instances: Vec::new(),
             dirty: true,
+            seen: MaterialSet::default(),
             coarser: true,
             drawn: 0,
         }
@@ -401,6 +405,7 @@ impl ObjectsGpu {
             return Err("model voxel count does not match its size".into());
         }
         self.remove_model(id);
+        voxels.iter().for_each(|&m| self.seen.add(m));
         let mut levels: Vec<LevelSlot> = Vec::new();
         let mut left_out = 0;
         let mut now = (dims, std::borrow::Cow::Borrowed(voxels));

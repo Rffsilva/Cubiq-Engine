@@ -230,6 +230,9 @@ struct SeeThrough {
     medium: Pass,
     /// Primary for a camera that is.
     submerged: wgpu::ComputePipeline,
+    /// Shadow and light cache update for scenes without any.
+    plain_shadow: wgpu::ComputePipeline,
+    plain_gi: wgpu::ComputePipeline,
     /// medium.wgsl's answer: which primary pipeline runs, and the material.
     args: wgpu::Buffer,
 }
@@ -319,6 +322,8 @@ pub struct WorldPasses {
     shade: Pass,
     /// Water and glass (Settings::see_through).
     see: Option<SeeThrough>,
+    /// See [`Self::set_all_solid`].
+    all_solid: bool,
     gi_update: Pass,
     gi_resolve: Pass,
     gi_emitters: Pass,
@@ -480,6 +485,14 @@ impl WorldPasses {
             shade_slots.push(Slot::StorageRw);
         }
         let shade = mk_gi("shade", shaders::shade(settings), &shade_slots, gi_quality > 0);
+        // With GI off these two never run; build them anyway (cheap) so the
+        // struct stays simple.
+        let gi_update = mk_gi(
+            "gi update",
+            shaders::gi_update(gi_quality.max(1), see_through),
+            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::Tex(T::Uint), Slot::Uniform],
+            true,
+        );
         let see = see_through.then(|| SeeThrough {
             clear: mk_gi("clear", shaders::clear(settings), &clear_slots, gi_quality > 0),
             medium: mk_gi("medium", shaders::medium(), &[Slot::StorageRw], false),
@@ -491,6 +504,15 @@ impl WorldPasses {
                 &primary.layout1,
                 None,
             ),
+            plain_shadow: pipeline(ctx, "shadow", shaders::shadow(false), &world_layout, &shadow.layout1, None),
+            plain_gi: pipeline(
+                ctx,
+                "gi update",
+                shaders::gi_update(gi_quality.max(1), false),
+                &world_layout,
+                &gi_update.layout1,
+                Some(&gi.layout),
+            ),
             args: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("medium"),
                 size: 48,
@@ -498,14 +520,6 @@ impl WorldPasses {
                 mapped_at_creation: false,
             }),
         });
-        // With GI off these two never run; build them anyway (cheap) so the
-        // struct stays simple.
-        let gi_update = mk_gi(
-            "gi update",
-            shaders::gi_update(gi_quality.max(1), see_through),
-            &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::Tex(T::Uint), Slot::Uniform],
-            true,
-        );
         let gi_resolve = mk_gi("gi resolve", shaders::with_world(&shaders::gi_resolve()), &[Slot::Uniform], true);
         let gi_emitters = mk_gi("gi emitters", shaders::with_world(&shaders::gi_emitters()), &[Slot::Uniform], true);
         let temporal = mk(
@@ -532,6 +546,7 @@ impl WorldPasses {
             shadow,
             shade,
             see,
+            all_solid: false,
             gi_update,
             gi_resolve,
             gi_emitters,
@@ -679,13 +694,13 @@ impl WorldPasses {
         name: &str,
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        self.run_layers(enc, pass, parity, (groups.0, groups.1, 1), name, tw);
+        self.run_layers(enc, (pass, &pass.pipeline), parity, (groups.0, groups.1, 1), name, tw);
     }
 
     fn run_layers(
         &self,
         enc: &mut wgpu::CommandEncoder,
-        pass: &Pass,
+        (pass, pipeline): (&Pass, &wgpu::ComputePipeline),
         parity: usize,
         groups: (u32, u32, u32),
         name: &str,
@@ -695,13 +710,24 @@ impl WorldPasses {
             label: Some(name),
             timestamp_writes: tw,
         });
-        cp.set_pipeline(&pass.pipeline);
+        cp.set_pipeline(pipeline);
         cp.set_bind_group(0, &self.world_bind, &[]);
         cp.set_bind_group(1, &pass.binds[parity.min(pass.binds.len() - 1)], &[]);
         if pass.gi {
             cp.set_bind_group(2, &self.gi.bind, &[]);
         }
         cp.dispatch_workgroups(groups.0.max(1), groups.1.max(1), groups.2.max(1));
+    }
+
+    /// Set before a frame when nothing see-through is loaded, so that no
+    /// ray needs to look for any.
+    pub fn set_all_solid(&mut self, solid: bool) {
+        self.all_solid = solid;
+    }
+
+    /// The pipelines without the see-through walk, when they will do.
+    fn plain(&self) -> Option<&SeeThrough> {
+        self.see.as_ref().filter(|_| self.all_solid)
     }
 
     /// Light cache update from this frame's pixels: `layers` independent
@@ -719,7 +745,7 @@ impl WorldPasses {
         let tiles = (size.0.div_ceil(tile), size.1.div_ceil(tile));
         self.run_layers(
             enc,
-            &self.gi_update,
+            (&self.gi_update, self.plain().map_or(&self.gi_update.pipeline, |s| &s.plain_gi)),
             parity,
             (tiles.0.div_ceil(8), tiles.1.div_ceil(8), layers),
             "gi update",
@@ -834,7 +860,9 @@ impl WorldPasses {
     ) {
         // One thread per 2x2 pixel block.
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
-        self.run(enc, &self.shadow, parity, (half.0.div_ceil(8), half.1.div_ceil(8)), "shadow", tw);
+        let pipeline = self.plain().map_or(&self.shadow.pipeline, |s| &s.plain_shadow);
+        let groups = (half.0.div_ceil(8), half.1.div_ceil(8), 1);
+        self.run_layers(enc, (&self.shadow, pipeline), parity, groups, "shadow", tw);
     }
 
     pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
