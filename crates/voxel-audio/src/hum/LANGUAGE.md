@@ -78,7 +78,8 @@ Built-in voices (all balanced to similar loudness): see `sound_language`
 for each one's modules. Pitched: piano, pluck, pad, strings, lead, flute,
 bell, organ, choir, brass, marimba, harp, bass, sub, chip, chipbass.
 Drums (hit with `x`): kick, snare, hat, openhat, clap, tom, shaker,
-crash. Effects: boom, crack, whoosh, zap, blip, rumble.
+crash. Effects: boom, crack, whoosh, zap, blip, rumble. Creatures:
+growl (play it low, E2-E3; `pitch slide=-5` makes a roar).
 
 ## Parts: what plays, bar by bar
 
@@ -162,6 +163,7 @@ players expect and report `doesnt_fit` (bad) with the reason:
 | explosion, boom, blast | heard 0.35 s or more, 60%+ noise |
 | blip, click, select | heard 0.25 s at most |
 | ambience, ambient, atmosphere, air, room, wind, courtyard, forest, night | heard 2 s or more, 50%+ noise |
+| creature, monster, animal, beast, growl, roar, snarl, howl, grunt, hiss | heard 0.25 s or more, 15-90% noise (a voiced, rough sound) |
 | tension, suspense, dread, drone, riser, build, film | heard 1.5 s or more, at most 70% noise (held tones) |
 | music: stealth, sneak, tense | 50-95 bpm |
 | music: boss, battle, fight, combat, chase | 130-220 bpm |
@@ -246,7 +248,8 @@ Every render answers with `listening` and `score`:
   it at 5.5). The bands are tuned to a person's own good/okay/bad
   ratings, and they are strict on effects: a bare oscillator beep
   ("plain"), one flat pitch ("static"), detuned copies or reverb on a
-  short tone ("smeared"), a pitch sweep in a tiny note ("unsettled"), a boxy 250-500 Hz tone or an all-rumble explosion
+  short tone ("smeared"), a pitch sweep in a tiny note ("unsettled"), a boxy 250-500 Hz tone (unless a high-pass or
+  band-pass keeps it out of 250-600 Hz) or an all-rumble explosion
   ("muddy") and a raw saw above 1 kHz ("harsh") are not good, however
   clean. In music, a melody with the same stop-start rhythm in every
   bar is "same_rhythm" and under 2 note starts a second is "sparse".

@@ -22,6 +22,12 @@ pub struct Voxels {
 
 /// Fills cells of `cell` metres. `paint` false leaves colours plain grey.
 pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
+    voxels_in(model, cell, finish, &[])
+}
+
+/// Like [`voxels`], but only cells with their middle in one of the boxes
+/// `within` (none: everywhere).
+pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]) -> Voxels {
     let f = Field::new(model);
     let lo = (f.lo / cell).floor().as_ivec3() - IVec3::ONE;
     let hi = (f.hi / cell).ceil().as_ivec3() + IVec3::ONE;
@@ -35,25 +41,51 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
             return out;
         }
         for z in 0..size.z {
+            let zz = (lo.z + z) as f32 * cell + cell * 0.5;
+            // The stretches of this row to fill.
+            let row: Vec<(f32, f32)> = within
+                .iter()
+                .filter(|b| b.0.y <= yy && yy <= b.1.y && b.0.z <= zz && zz <= b.1.z)
+                .map(|b| (b.0.x, b.1.x))
+                .collect();
+            if row.is_empty() && !within.is_empty() {
+                continue;
+            }
             let mut x = 0;
+            let mut last = None;
             while x < size.x {
-                let p = Vec3::new((lo.x + x) as f32, 0.0, (lo.z + z) as f32) * cell + Vec3::new(cell * 0.5, yy, cell * 0.5);
+                let p = Vec3::new((lo.x + x) as f32 * cell + cell * 0.5, yy, zz);
+                if !within.is_empty() && !row.iter().any(|r| r.0 <= p.x && p.x <= r.1) {
+                    x += 1;
+                    continue;
+                }
                 let mut best = (1e9f32, None);
                 for g in &here {
                     let away = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
                     if away < best.0 {
                         // Thin things may slip between the middles of cells.
-                        let d = f.at(g, p).d - if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
+                        let hit = f.at(g, p);
+                        let d = hit.d - if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
                         if d < best.0 {
-                            best = (d, Some(*g));
+                            best = (d, Some((*g, hit)));
                         }
                     }
                 }
-                if let (d, Some(g)) = best
+                if let (d, Some((g, hit))) = best
                     && d < 0.0
                 {
-                    let (c, item) = f.block(g, p, cell);
-                    let c = if finish { f.finish(c, p, f.slope(g, p, cell * 0.5)) } else { c };
+                    // Deep inside nobody sees the colour: the last one does.
+                    let (c, item) = match last {
+                        Some(c) if d < -1.5 * cell => (c, hit.item),
+                        _ => {
+                            let (c, item) = f.block(g, p, cell);
+                            let e = cell * 0.5;
+                            let slope = |v: Vec3| f.at(g, p + v * e).d - hit.d;
+                            let n = || Vec3::new(slope(Vec3::X), slope(Vec3::Y), slope(Vec3::Z)).normalize_or(Vec3::Y);
+                            (if finish { f.finish(c, p, n()) } else { c }, item)
+                        }
+                    };
+                    last = Some(c);
                     out.push((IVec3::new(x, y, z), c, model.items[item].part as u32));
                     x += 1;
                 } else {

@@ -138,7 +138,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create or replace a rig. Parts list parents before children; `pivot` is the joint in the parent's frame (or the entity's: feet at the origin, facing +x); `offset` is the centre of the part's model from the pivot at rest (a leg hanging from the hip: [0, -0.4, 0]). `model` is a prefab (use detail 2 or 4 in the model workshop for finer voxels). Key turns are degrees about x, y, z: z swings a part forward/back, x sideways, y turns it. Refused with the list of problems if it would not work. Check it with rig_preview.",
+        description = "Create or replace a rig. Parts list parents before children; `pivot` is the joint in the parent's frame (or the entity's: feet at the origin, facing +x); `offset` is the centre of the part's model from the pivot at rest (a leg hanging from the hip: [0, -0.4, 0]). `model` is a prefab (use detail 2 to 16 in the model workshop for finer voxels). Key turns are degrees about x, y, z: z swings a part forward/back, x sideways, y turns it. Refused with the list of problems if it would not work. Check it with rig_preview.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn rig_save(&self, ct: CancellationToken, Parameters(a): Parameters<RigSave>) -> Result<Json<RigSaved>, ToolError> {

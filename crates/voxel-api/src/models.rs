@@ -257,7 +257,7 @@ pub struct Prefab {
 pub struct FineModel {
     pub model: String,
     pub size: [i32; 3],
-    /// 2 (3.125 cm voxels) or 4 (1.5625 cm voxels).
+    /// 2 (3.1 cm voxels), 4 (1.6 cm), 8 (8 mm) or 16 (4 mm).
     pub detail: u8,
 }
 

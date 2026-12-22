@@ -17,6 +17,15 @@ pub fn model_id(hash: &str) -> u64 {
     }
 }
 
+/// [`upload`], but a model a full pool has no room for goes in without its
+/// finest sizes. Answers how many were left out.
+pub fn upload_what_fits(objects: &mut ObjectsGpu, queue: &wgpu::Queue, id: u64, size: IVec3, voxels: &[u16]) -> Result<u32, String> {
+    if objects.has_model(id) {
+        return Ok(0);
+    }
+    objects.set_model_that_fits(queue, id, size, voxels)
+}
+
 /// Upload a model under `id` unless the renderer already has it.
 pub fn upload(objects: &mut ObjectsGpu, queue: &wgpu::Queue, id: u64, size: IVec3, voxels: &[u16]) -> Result<(), String> {
     if objects.has_model(id) {

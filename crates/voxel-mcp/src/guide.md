@@ -70,6 +70,12 @@ over between calls, so use a saved play test (`play_test_run`) or
   places). `play_state` marks it `hidden`; bots' pictures and
   `play_observe` leave it out. `{untouchable = true}` as a third argument
   lets attacks pass through it too (a burrowed boss keeps its id).
+- Ambience and music: `game.loop(slot, name, {volume, fade, at, player})`
+  keeps a looping sound playing in a named slot ("weather", "place",
+  "music"); another name crossfades, `nil` fades out; `game.loop_to(p,
+  slot, ...)` gives one player their own (a cave), `game.end_loop(slot,
+  p)` brings back everyone's. `play_state` bots list `loops`;
+  `play_step` `sounds` show each change with its `slot`.
 - `game.attach(id, part, model, {scale, offset, turn})` /
   `game.detach(id, part?)` / `game.attached(id)`: weapons, helmets and
   armour on a rig's parts, seen by every player and in `play_view`
@@ -126,7 +132,8 @@ over between calls, so use a saved play test (`play_test_run`) or
 - One voxel is **0.0625 m** (6.25 cm, 16 voxels per metre). A person is
   about 1.8 m tall: 29 voxels. A door is about 1 m by 2.1 m.
 - Shapes smaller than half a voxel are refused; a feature thinner than one
-  voxel will not show.
+  voxel will not show. In `prefab_from_shapes` with `detail`, that is half
+  of the prefab's own finer voxel (a 2.5 cm armour plate works at detail 4).
 - Worlds are effectively unlimited; coordinates are accepted to +-100 km.
 - What a player can climb: walking goes up steps of up to **0.55 m**
   by itself; a jump reaches ledges up to about **0.85 m** higher. A
@@ -394,7 +401,8 @@ and ears that answer in words. Read `sound_language` once: the whole
 reference plus every built-in voice (piano, pluck, pad, strings, lead,
 flute, bell, organ, choir, brass, marimba, harp, bass, sub, chip,
 chipbass, kick, snare, hat, openhat, clap, tom, shaker, crash, boom,
-whoosh, zap, blip, rumble).
+whoosh, zap, blip, growl (creatures: growls, roars), rumble). For
+animals and monsters, `meant creature` (or monster, roar, growl...).
 
 - `sound_write {"name": "theme", "source": "..."}` renders a Hum source
   (voices + bars of notes, or timed events for an effect), saves it as a
@@ -675,8 +683,20 @@ exactly that, and the engine counts whether it is so.
 - `model_source` gives a model's text back; `model_export` writes a GLB
   for other programs.
 - Place it: `edit` with a `stamp` of the prefab, or an entity with the rig
-  (`rig_preview`, `clip_` tools). Moving things show voxels of 1.6 cm,
-  stamped ones 6.25 cm, so make static props with fine detail entities.
+  (`rig_preview`, `clip_` tools). Stamped into the world a model has the
+  world's 6.25 cm voxels; an entity shows its own, much finer ones, so make
+  static props with fine detail entities.
+- Voxel size: leave it to the engine unless you need otherwise. A rig up
+  to 4 m tall gets 8 mm voxels, and 4 mm on heads and hands and what sits
+  on them (parts named `head`, `hand`), which is what eyes, teeth and
+  fingers need; a prefab without joints gets 1.6 cm. `detail` (1, 2, 4, 8,
+  16 voxels along a world voxel) and `close_detail` (heads and hands) in
+  `model_write` change that: `"detail": 2` for a chunky look, `"detail": 8`
+  for a prop held close to the camera. The engine draws coarser copies of
+  a model at a distance by itself, so fine characters cost little in a
+  crowd; what they use is memory: a person is about 4 MB of the 128 MB for
+  models, however many copies stand around. When that is full, models are
+  drawn coarser, and the log says so.
   Its joints: `hips spine chest neck head`, `arm elbow hand`, `leg knee
   foot` with `_l`/`_r`; further limbs `arm3`, `wing1_r`.
 
@@ -693,9 +713,9 @@ For a quick plain prop from a few words, `model_design` is enough.
   `material`, or `carve: true` to cut a hole; later shapes win. No world
   needed. A tree: a bark cylinder 0.25 m wide and 2 m tall, then a
   leaves sphere of radius 1.2 m centred at y 2.5. Up to 64 shapes and
-  16 m a side. `detail: 2` (3.125 cm voxels, up to 4 m) or `4` (1.5625 cm,
-  up to 2 m) makes finer rig parts, held things and props, as fine as
-  the built-in people; stamping into the world still uses 6.25 cm.
+  16 m a side. `detail: 2` (3.1 cm voxels, up to 4 m), `4` (1.6 cm, 2 m), `8`
+  (8 mm, 1 m) or `16` (4 mm, 0.5 m) makes finer rig parts, held things and
+  props; stamping into the world still uses 6.25 cm.
 - `prefab_import_vox` brings in MagicaVoxel `.vox` files placed inside the
   project (for example `assets/import/`), whole scenes included. One .vox voxel is one 6.25 cm
   engine voxel, so a 32-voxel-tall .vox model is 2 m tall. Its colours
@@ -707,6 +727,8 @@ For a quick plain prop from a few words, `model_design` is enough.
   small tree); leave it out only when the file is already in metres. Use
   `up: "z"` for Blender files exported without axis conversion, and
   `solid: false` for open shells such as a house you want to walk into.
+  For a character or prop used as an entity pass `detail: 4` (1.6 cm
+  voxels) or `8` (8 mm); the default 1 is the world's own 6.25 cm.
   Textures and colours are reduced to at most `max_colours` (default 16)
   exact project materials, like .vox imports.
 - To build or change one model on its own, use the workshop:
@@ -715,8 +737,8 @@ For a quick plain prop from a few words, `model_design` is enough.
   `edit` inside the box, look with `render_view`, use `workshop_mirror` to
   copy one half onto the other for symmetric things, then `workshop_save`.
   Small detailed props (tools, weapons, furniture) can use `detail: 2` or
-  `4` (3.125 or 1.5625 cm voxels): the workshop shows them 2x or 4x bigger,
-  so a 0.5 m chair at detail 2 is built 1 m tall. `world_open` goes back
+  `4` (3.1 or 1.6 cm voxels), faces and hands `8` or `16` (8 or 4 mm): the
+  workshop shows them that many times bigger, so a 0.5 m chair at detail 2 is built 1 m tall. `world_open` goes back
   to the level.
 - `prefab_preview` shows a prefab from four sides without touching a world.
 - Place copies with the `edit` tool's `stamp` op:
@@ -1872,6 +1894,10 @@ companion, or to let another AI play it.
 - A package runs on the operating system and processor type it was made
   on, and it is a snapshot: after changing the game, call `game_package`
   again (the same folder is updated).
+- `cubiq package` (the Mac app and Windows folder) ships each sound written
+  in Hum as its source alone, when its WAV is just what the source
+  renders: a game with hundreds of Hum sounds stays small. The game makes
+  the WAVs on its first start. Sounds imported from files ship as WAV.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.

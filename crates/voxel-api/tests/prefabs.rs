@@ -258,6 +258,20 @@ fn import_mesh() {
         .unwrap();
     assert_eq!(r.prefab.size, [16, 16, 32]);
 
+    // Finer than the world: 8 mm voxels for entities, 6.25 cm for stamps.
+    let r = s
+        .prefab_import_mesh(&req(
+            json!({"name": "fine", "path": "assets/import/box.obj", "size_m": 0.5, "detail": 8}),
+        ))
+        .unwrap();
+    assert_eq!((r.prefab.detail, r.prefab.size), (8, [4, 8, 4]));
+    let (_, m, v) = s.prefab_object("fine").unwrap();
+    assert_eq!((m.size().to_array(), v), ([32, 64, 32], 0.0078125));
+    let e = s
+        .prefab_import_mesh(&req(json!({"name": "odd", "path": "assets/import/box.obj", "detail": 3})))
+        .unwrap_err();
+    assert_eq!(e.field.as_deref(), Some("detail"));
+
     // Errors: too big, existing name, missing file.
     let e = s
         .prefab_import_mesh(&req(json!({"name": "huge", "path": "assets/import/box.obj", "size_m": 500.0})))
@@ -313,4 +327,35 @@ fn project_materials_and_exact_vox_colours() {
     assert_eq!(mat(&s, [0.5, 0.5, 0.5]), "lava");
     assert_eq!(s.materials().project().len(), 3);
     assert_eq!(s.world_ref().unwrap().palette.len(), 259);
+}
+
+/// Issue #55: a finer prefab takes shapes as thin as half of its own voxel,
+/// not half of the world's.
+#[test]
+fn fine_prefabs_take_thin_shapes() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(d.path());
+    s.project_create("g", None, "").unwrap();
+    let plate: Vec<voxel_api::prefabs::ShapePart> = serde_json::from_value(json!([
+        {"shape": {"kind": "box", "min": [0, 0, 0], "max": [0.3, 0.3, 0.025]}, "material": "rock"}
+    ]))
+    .unwrap();
+    // 2.5 cm is 1.6 voxels at detail 4.
+    let p = s
+        .prefab_from_shapes_detail("plate", "", &plate, 4, false, &Cancel::new(None))
+        .unwrap();
+    assert!((1..=2).contains(&p.size[2]), "{:?}", p.size);
+    // At world voxels (6.25 cm) it is too thin, and the hint names the
+    // thinnest side that works.
+    let e = s
+        .prefab_from_shapes_detail("plate1", "", &plate, 1, false, &Cancel::new(None))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::InvalidArgument);
+    assert!(e.hint.as_deref().unwrap_or("").contains("0.03125"), "{e:?}");
+    // A thin rod (cylinder) at detail 4 works too.
+    let rod: Vec<voxel_api::prefabs::ShapePart> = serde_json::from_value(json!([
+        {"shape": {"kind": "cylinder", "base": [0, 0, 0], "height": 0.5, "radius": 0.012}, "material": "rock"}
+    ]))
+    .unwrap();
+    s.prefab_from_shapes_detail("rod", "", &rod, 4, false, &Cancel::new(None)).unwrap();
 }

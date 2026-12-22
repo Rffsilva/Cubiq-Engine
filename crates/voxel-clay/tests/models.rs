@@ -38,8 +38,9 @@ fn together<T: Sync>(all: &[T], one: impl Fn(&T) + Sync) {
 #[test]
 fn the_examples_have_what_they_mean() {
     together(EXAMPLES, |(name, text)| {
-        // Fewer hairs: they only take time here.
-        let m = read(&text.replace("locks=1000", "locks=80")).posed();
+        // Fewer hairs and feathers: they only take time here.
+        let text = text.replace("locks=800", "locks=80").replace("locks=500", "locks=50");
+        let m = read(&text.replace("is=wing_angel", "feathers=0.2 is=wing_angel")).posed();
         let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
         let r = report(&quick(&m), &names, Some(&m));
         assert_eq!(r.wrong(), 0, "{name}:\n{}", r.text(false, false));
@@ -67,7 +68,14 @@ fn piece(line: &str) -> Model {
 #[test]
 fn every_piece_of_the_kit_builds() {
     together(lang::kit(), |d| {
-        let few = if d.params.iter().any(|p| p.0 == "locks") { "locks=40" } else { "" };
+        let has = |n: &str| d.params.iter().any(|p| p.0 == n);
+        let few = if has("locks") {
+            "locks=40"
+        } else if has("feathers") {
+            "feathers=0.3"
+        } else {
+            ""
+        };
         let m = piece(&format!("use {} {few}", d.name));
         assert!(!quick(&m).faces.is_empty(), "{} is empty", d.name);
     });

@@ -15,7 +15,7 @@ use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
 use crate::present::{self, Grade, HUD_COLS, HUD_ROWS, PresentExtra, PresentPass, PresentUniform};
-use crate::timers::GpuTimers;
+use crate::timers::{GpuTimers, PassTiming};
 use crate::world::WorldGpu;
 
 /// Water waves repeat every this many metres (shade.wgsl WATER_PERIOD).
@@ -172,6 +172,11 @@ pub struct Renderer {
     pub dynres: Option<voxel_core::DynRes>,
     /// Fixed scale (bench A/B runs, tests): disables the controller.
     pub fixed_scale: Option<f32>,
+    /// Time every pass by itself on GPUs without timestamp queries (GitHub's
+    /// Macs): each pass is submitted alone and waited for. Slower than a real
+    /// frame, so only for measuring; read the times with `split_times`.
+    pub split_passes: bool,
+    split_times: Vec<PassTiming>,
     in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     pub render_size: (u32, u32),
     pub last_parity: usize,
@@ -262,6 +267,31 @@ fn scaled(output: (u32, u32), s: f32) -> (u32, u32) {
     )
 }
 
+/// Submits and waits for each pass by itself (`Renderer::split_passes`).
+struct SplitClock<'a> {
+    on: bool,
+    ctx: &'a GpuContext,
+    times: Vec<PassTiming>,
+}
+
+impl SplitClock<'_> {
+    /// Run what is recorded so far, time it as `name` and start afresh.
+    fn cut(&mut self, enc: &mut wgpu::CommandEncoder, name: &'static str) {
+        if !self.on {
+            return;
+        }
+        let fresh = self.ctx.device.create_command_encoder(&Default::default());
+        let done = std::mem::replace(enc, fresh).finish();
+        let start = std::time::Instant::now();
+        self.ctx.queue.submit([done]);
+        let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
+        self.times.push(PassTiming {
+            name,
+            ms: start.elapsed().as_secs_f64() * 1e3,
+        });
+    }
+}
+
 impl Renderer {
     /// `pool_scale` shrinks the world pools (software GPUs, CI).
     pub fn new(ctx: GpuContext, settings: Settings, pool_scale: f64, output_format: wgpu::TextureFormat, output: (u32, u32)) -> Self {
@@ -300,6 +330,8 @@ impl Renderer {
             scale: start,
             dynres,
             fixed_scale: None,
+            split_passes: false,
+            split_times: Vec::new(),
             in_flight: std::collections::VecDeque::new(),
             render_size: scaled(output, start),
             last_parity: 0,
@@ -402,7 +434,6 @@ impl Renderer {
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
         self.world.flush(&self.ctx.queue);
-        self.objects.prepare(&self.ctx.queue, input.camera.to_metres());
         let alloc = self.passes.images.alloc;
         let size = match (&self.dynres, self.fixed_scale) {
             // Controller sizes are already multiples of 8 and inside alloc.
@@ -421,6 +452,7 @@ impl Renderer {
         self.last_parity = parity;
         let (forward, right, up) = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
+        self.objects.prepare(&self.ctx.queue, input.camera.to_metres(), pixel_angle as f64);
         let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
         let prev = self.prev.as_ref();
         let prev_delta = prev
@@ -541,15 +573,27 @@ impl Renderer {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         self.timers.begin_frame();
+        let mut split = SplitClock {
+            on: self.split_passes,
+            ctx: &self.ctx,
+            times: Vec::new(),
+        };
+        // This frame's uploads, then nothing at all: what one submission
+        // costs by itself, to take off every pass.
+        split.cut(&mut enc, "upload");
+        split.cut(&mut enc, "submit");
         let p = &self.passes;
         if input.toggles.beam {
             let t = self.timers.pass("beam");
             p.beam(&mut enc, size, self.timers.compute_writes(t));
+            split.cut(&mut enc, "beam");
         }
         let t = self.timers.pass("primary");
         p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
+        split.cut(&mut enc, "primary");
         let t = self.timers.pass("shadow");
         p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        split.cut(&mut enc, "shadow");
         let gi_on = input.toggles.gi && p.gi.quality > 0;
         if gi_on {
             // Pictures that start from scratch (teleports, MCP renders)
@@ -561,22 +605,29 @@ impl Renderer {
             }
             let t = self.timers.pass("gi");
             p.gi_update(&mut enc, parity, size, layers, self.timers.compute_writes(t));
+            split.cut(&mut enc, "gi");
             let t = self.timers.pass("gi resolve");
             p.gi_resolve(&mut enc, self.timers.compute_writes(t));
+            split.cut(&mut enc, "gi resolve");
         }
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        split.cut(&mut enc, "shade");
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));
+        split.cut(&mut enc, "temporal");
         if bloom_on {
             let t = self.timers.pass("bloom");
             self.bloom
                 .encode(&self.ctx, &mut enc, parity, input.exposure, self.timers.compute_writes(t));
+            split.cut(&mut enc, "bloom");
         }
         // Not timed: render-pass timestamps on Apple's tile-based GPUs
         // report nonsense (seen on an M5), which poisoned the GPU totals.
         // The pass is a fullscreen blit plus HUD, well under 0.5 ms.
         self.present.encode(&self.ctx, &mut enc, target, &present_params, parity, None);
+        split.cut(&mut enc, "present");
+        let split_times = split.times;
         let picking = self.pick_requested;
         if picking {
             let c = (size.0 / 2, size.1 / 2);
@@ -611,6 +662,7 @@ impl Renderer {
         self.timers.resolve(&mut enc);
         let index = self.ctx.queue.submit([enc.finish()]);
         self.timers.after_submit();
+        self.split_times = split_times;
         // At most MAX_FRAMES_IN_FLIGHT frames queued on the GPU: without
         // vsync, presenting does not block on Metal, and the CPU would run
         // ahead by seconds (stalls, unbounded memory).
@@ -645,6 +697,13 @@ impl Renderer {
         });
         self.reach_slot = reach_write;
         self.frame_index = self.frame_index.wrapping_add(1);
+    }
+
+    /// Last frame's time per pass, with `split_passes` on. "upload" is the
+    /// frame's buffer writes and "submit" an empty submission: every other
+    /// entry includes one of those too.
+    pub fn split_times(&self) -> &[PassTiming] {
+        &self.split_times
     }
 
     /// Poll for finished GPU work and timer results. Non-blocking.

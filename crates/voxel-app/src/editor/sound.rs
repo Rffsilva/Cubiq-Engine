@@ -40,6 +40,9 @@ pub struct GameSound {
     pub recording: bool,
     /// Sounds started (for the stats line).
     pub played: u64,
+    /// Looping sounds playing, by slot (`game.loop`): what plays and its
+    /// voice in the mixer.
+    loops: HashMap<String, (voxel_net::loops::LoopView, voxel_audio::VoiceId)>,
 }
 
 impl Default for GameSound {
@@ -60,6 +63,7 @@ impl Default for GameSound {
             speakers_off: false,
             recording: false,
             played: 0,
+            loops: HashMap::new(),
         }
     }
 }
@@ -231,6 +235,72 @@ impl GameSound {
         for p in plays {
             if m.play(p).is_some() {
                 self.played += 1;
+            }
+        }
+        // Looping sounds: start, crossfade, fade, follow and stop them as
+        // the game's slots say.
+        let want = game.client.core.loops.clone();
+        let on_entities = want.iter().any(|l| l.entity.is_some());
+        let views = if on_entities {
+            game.client.core.view(game.now())
+        } else {
+            Vec::new()
+        };
+        let place = |l: &voxel_net::loops::LoopView| -> Option<DVec3> {
+            match (l.pos, l.entity) {
+                (Some(p), _) => Some(DVec3::from_array(p)),
+                (None, Some(e)) => Some(
+                    views
+                        .iter()
+                        .find(|v| v.id == e)
+                        // Not near enough to know where it is: out of hearing.
+                        .map_or(ear + DVec3::Y * 10_000.0, |v| DVec3::from_array(v.pos) + DVec3::Y),
+                ),
+                (None, None) => None,
+            }
+        };
+        let gone: Vec<String> = self
+            .loops
+            .keys()
+            .filter(|slot| !want.iter().any(|l| &l.slot == *slot && !l.name.is_empty()))
+            .cloned()
+            .collect();
+        for slot in gone {
+            if let Some((old, id)) = self.loops.remove(&slot) {
+                let fade = want.iter().find(|l| l.slot == slot).map_or(old.fade, |l| l.fade);
+                m.stop(id, fade);
+            }
+        }
+        for l in want.iter().filter(|l| !l.name.is_empty()) {
+            let pos = place(l);
+            match self.loops.get_mut(&l.slot) {
+                Some((old, id)) if old.name == l.name && m.is_playing(*id) => {
+                    if old.volume != l.volume {
+                        m.fade_to(*id, l.volume, l.fade);
+                    }
+                    m.set_pos(*id, pos);
+                    *old = l.clone();
+                }
+                _ => {
+                    // Another sound in the slot: crossfade.
+                    if let Some((_, id)) = self.loops.remove(&l.slot) {
+                        m.stop(id, l.fade);
+                    }
+                    let Some((samples, _)) = self.samples(game, &l.name, Surface::default()) else {
+                        continue;
+                    };
+                    let play = Sound {
+                        samples,
+                        pos,
+                        volume: 1.0,
+                        pitch: 1.0,
+                    };
+                    if let Some(id) = m.play_loop(play, l.fade) {
+                        m.fade_to(id, l.volume, l.fade);
+                        self.loops.insert(l.slot.clone(), (l.clone(), id));
+                        self.played += 1;
+                    }
+                }
             }
         }
         if now >= self.occlusion_at {

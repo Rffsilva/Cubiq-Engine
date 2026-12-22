@@ -158,6 +158,14 @@ pub fn run_bundled(game: &Path) -> i32 {
             return 2;
         }
     }
+    // Sounds shipped as their Hum source only (`cubiq package`): made once.
+    let (made, problems) = voxel_api::session::sounds::render_missing_hum_sounds(&dir);
+    if made > 0 {
+        log::info!("rendered {made} sounds from their Hum sources");
+    }
+    for p in problems {
+        log::warn!("sound not rendered: {p}");
+    }
     let Ok(cli) = <crate::Cli as clap::Parser>::try_parse_from(["cubiq"]) else {
         return 2;
     };

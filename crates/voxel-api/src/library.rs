@@ -20,7 +20,6 @@ use voxel_library::{Grid, Kind};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
 use crate::materials::{MaterialRef, MaterialSpec, Materials};
-use crate::models::FineModel;
 use crate::session::Session;
 
 /// Most items one library_add call takes.
@@ -329,21 +328,7 @@ impl Session {
     ) -> ApiResult<crate::prefabs::PrefabInfo> {
         let model = to_model(grid, map)?;
         let source = "starter library (made by the engine, free to use)".to_string();
-        if detail <= 1 {
-            return self.save_prefab(name, model, description, source, true);
-        }
-        let small = crate::session::workshop::downsample(&model, detail as i32);
-        let fs = model.size();
-        let (hash, _) = self.models.put(model)?;
-        self.save_prefab(name, small, description, source, true)?;
-        let mut p = self.models.prefab(name)?;
-        p.fine = Some(FineModel {
-            model: hash,
-            size: fs.to_array(),
-            detail,
-        });
-        self.models.prefab_save(name, &p)?;
-        Ok(crate::prefabs::info(name, &p, self.materials()))
+        self.save_prefab_detail(name, model, detail, description, source, true)
     }
 
     fn library_add_prop(&mut self, e: &voxel_library::Entry, created: &mut Vec<String>) -> ApiResult<AddedItem> {
