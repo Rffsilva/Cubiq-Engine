@@ -100,6 +100,16 @@ impl Budget {
     }
 }
 
+/// What a frame's strands depend on besides the scene.
+#[derive(Clone, Copy, Debug)]
+pub struct StrandFrame {
+    pub wind: Wind,
+    /// The last frame showed about the same view.
+    pub history: bool,
+    /// The picture's size in pixels.
+    pub size: (u32, u32),
+}
+
 struct Compute {
     cull: wgpu::ComputePipeline,
     gather: wgpu::ComputePipeline,
@@ -496,16 +506,8 @@ impl StrandPass {
 
     /// Upload this frame's parameters. False when no material has strands:
     /// there is nothing to encode.
-    pub fn prepare(
-        &mut self,
-        ctx: &GpuContext,
-        world: &WorldGpu,
-        objects: &ObjectsGpu,
-        passes: &WorldPasses,
-        wind: Wind,
-        history: bool,
-        size: (u32, u32),
-    ) -> bool {
+    pub fn prepare(&mut self, ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, passes: &WorldPasses, now: StrandFrame) -> bool {
+        let StrandFrame { wind, history, size } = now;
         if !world.strand_mats.contains(&true) {
             self.was_on = false;
             return false;
