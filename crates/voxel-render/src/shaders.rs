@@ -123,13 +123,22 @@ pub fn gi_taps(gi_quality: u32) -> u32 {
 /// quality (Settings::gi_quality): the traced reflection, below water
 /// quality 1 all water shading, and at GI quality 0 the light cache are
 /// cut out of the text so they cost nothing when off.
-pub fn shade(water_quality: u32, gi_quality: u32) -> String {
+///
+/// Surface textures and rounded light are cut out the same way.
+pub fn shade(settings: &voxel_core::Settings) -> String {
+    let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
     let mut s = SHADE.replace(
         "const WATER_ON: bool = true;",
         &format!("const WATER_ON: bool = {};", water_quality >= 1),
     );
     if water_quality < 2 {
         s = swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "");
+    }
+    if settings.texture_size == 0 {
+        s = swap_all(&s, "// TEX {", "// TEX }", "");
+    }
+    if !settings.round_light {
+        s = swap_all(&s, "// ROUND {", "// ROUND }", "");
     }
     let mut out = String::from(LIGHT);
     if gi_quality == 0 {
@@ -180,6 +189,11 @@ pub const GI_EMIT_LIST: u32 = 1024;
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
 pub fn all() -> Vec<(&'static str, String)> {
+    let with = |water_quality, gi_quality| voxel_core::Settings {
+        water_quality,
+        gi_quality,
+        ..voxel_core::Settings::preset(voxel_core::settings::Preset::M1)
+    };
     let mut v = vec![
         ("volume_init", with_common(VOLUME_INIT)),
         ("calibrate", with_common(CALIBRATE)),
@@ -196,11 +210,19 @@ pub fn all() -> Vec<(&'static str, String)> {
     for q in 0..3 {
         v.push((
             ["shade water 0", "shade water 1", "shade water 2"][q as usize],
-            with_world(&shade(q, 1)),
+            with_world(&shade(&with(q, 1))),
         ));
     }
-    v.push(("shade gi 0", with_world(&shade(1, 0))));
-    v.push(("shade gi 2", with_world(&shade(2, 2))));
+    v.push(("shade gi 0", with_world(&shade(&with(1, 0)))));
+    v.push(("shade gi 2", with_world(&shade(&with(2, 2)))));
+    v.push((
+        "shade plain surfaces",
+        with_world(&shade(&voxel_core::Settings {
+            texture_size: 0,
+            round_light: false,
+            ..with(1, 1)
+        })),
+    ));
     v.push(("gi update", with_world(&gi_update(1))));
     v.push(("gi resolve", with_world(&gi_resolve())));
     v.push(("gi emitters", with_world(&gi_emitters())));

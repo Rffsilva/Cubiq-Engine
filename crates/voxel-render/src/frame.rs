@@ -13,6 +13,8 @@ pub const FLAG_AO: u32 = 32;
 pub const FLAG_REUSE: u32 = 64;
 pub const FLAG_SHADOW_REUSE: u32 = 128;
 pub const FLAG_GI: u32 = 256;
+pub const FLAG_TEXTURES: u32 = 512;
+pub const FLAG_ROUND: u32 = 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

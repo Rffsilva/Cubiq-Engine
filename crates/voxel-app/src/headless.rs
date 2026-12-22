@@ -756,8 +756,18 @@ type Variant = (&'static str, fn(&mut Toggles), u32);
 /// Last field: SIMD efficiency (mean steps / per-8x4-group max steps).
 type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64, f64);
 
-const PROFILE_VARIANTS: [Variant; 10] = [
+const PROFILE_VARIANTS: [Variant; 13] = [
     ("default", |_| {}, 0),
+    ("no-textures", |t| t.textures = false, 0),
+    ("no-round", |t| t.round = false, 0),
+    (
+        "flat",
+        |t| {
+            t.textures = false;
+            t.round = false;
+        },
+        0,
+    ),
     ("no-gi", |t| t.gi = false, 0),
     ("shadow-reuse", |t| t.shadow_reuse = true, 0),
     ("no-ao", |t| t.ao = false, 0),

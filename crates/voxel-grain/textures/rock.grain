@@ -1,0 +1,6 @@
+texture rock "weathered stone: broad faces, cracks, fine grain"
+size 2
+shade 0.5
+cells cell=0.55 gap=0.5 height=0.03 low=0.9 high=1.03 vary=0.12 warp=0.12 warp_cell=0.25
+noise cell=0.25 octaves=7 height=0.035 low=0.72 high=1.25 warp=0.04 warp_cell=0.12
+ridges cell=0.6 octaves=3 contrast=6 amount=0.7 height=-0.01 low=1.04 high=0.6 warp=0.08 warp_cell=0.15

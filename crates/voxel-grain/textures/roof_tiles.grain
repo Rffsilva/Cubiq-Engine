@@ -1,0 +1,5 @@
+texture roof_tiles "rounded slates, each row over the next"
+size 1.6
+shade 0.5
+scales cell=0.2x0.16 height=0.022 low=0.4 high=1.1 vary=0.2
+noise cell=0.08 octaves=4 height=0.002 low=0.85 high=1.15

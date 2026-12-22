@@ -107,6 +107,11 @@ pub struct Settings {
     /// constant sky ambient), 1 = one cache ray per 8x8 pixels per frame,
     /// 2 = one per 4x4.
     pub gi_quality: u32,
+    /// Surface textures: pixels along one tile (a power of two), 0 = off.
+    pub texture_size: u32,
+    /// Light materials with `round` by the shape of the voxels around
+    /// instead of flat cube faces.
+    pub round_light: bool,
 }
 
 impl Settings {
@@ -139,6 +144,8 @@ impl Settings {
             grading: true,
             water_quality: 1,
             gi_quality: 1,
+            texture_size: 256,
+            round_light: true,
         };
         match preset {
             Preset::M1 => m1,
@@ -156,6 +163,7 @@ impl Settings {
                 bloom_levels: 6,
                 water_quality: 2,
                 gi_quality: 2,
+                texture_size: 512,
                 ..m1
             },
             Preset::Reference => Self {
@@ -165,6 +173,7 @@ impl Settings {
                 bloom_levels: 6,
                 water_quality: 2,
                 gi_quality: 2,
+                texture_size: 512,
                 ..m1
             },
         }

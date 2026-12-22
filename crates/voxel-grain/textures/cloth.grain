@@ -1,0 +1,5 @@
+texture cloth "plain woven cloth"
+size 0.256
+shade 0.4
+weave cell=0.008 height=0.0014 low=0.72 high=1.08 vary=0.1
+noise cell=0.06 octaves=3 low=0.93 high=1.07

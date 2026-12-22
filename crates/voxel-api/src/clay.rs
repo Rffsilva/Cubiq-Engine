@@ -456,6 +456,7 @@ impl Session {
                                 }
                                 made += 1;
                                 mats.define_full(&MaterialSpec {
+                                    surface: Some(crate::textures::Surface::rounded()),
                                     name: format!("{base}_{n}"),
                                     color,
                                     roughness: ((rough[k].0 / rough[k].1.max(1) as f64) as f32).clamp(0.05, 1.0),

@@ -9,6 +9,7 @@
 use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::shaders;
+use crate::textures::Textures;
 use crate::world::WorldGpu;
 
 /// Beam prepass tile edge in pixels (4 or 8). Default 8; the environment
@@ -29,6 +30,7 @@ enum Slot {
     Tex(wgpu::TextureSampleType),
     StoreTex(wgpu::TextureFormat),
     Sampler,
+    TexArray,
 }
 
 /// The temporal history's format (OPT_TEMPORAL_PACKED_HISTORY).
@@ -66,6 +68,11 @@ fn layout(device: &wgpu::Device, label: &str, slots: &[Slot]) -> wgpu::BindGroup
                 Slot::Tex(sample_type) => wgpu::BindingType::Texture {
                     sample_type,
                     view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                Slot::TexArray => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
                     multisampled: false,
                 },
                 Slot::StoreTex(format) => wgpu::BindingType::StorageTexture {
@@ -292,6 +299,8 @@ pub struct WorldPasses {
     /// [`crate::frame::LightUniform`] for the shade pass.
     pub light_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    /// Surface textures: tint, slope, and how to read them.
+    textures: ([wgpu::TextureView; 2], wgpu::Sampler),
     beam: Pass,
     primary: Pass,
     shadow: Pass,
@@ -335,10 +344,11 @@ impl WorldPasses {
         ctx: &GpuContext,
         world: &WorldGpu,
         objects: &ObjectsGpu,
+        textures: &Textures,
         (alloc, output): ((u32, u32), (u32, u32)),
-        water_quality: u32,
-        gi_quality: u32,
+        settings: &voxel_core::Settings,
     ) -> Self {
+        let gi_quality = settings.gi_quality;
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
@@ -435,7 +445,7 @@ impl WorldPasses {
         );
         let shade = mk_gi(
             "shade",
-            &shaders::shade(water_quality, gi_quality),
+            &shaders::shade(settings),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
@@ -443,6 +453,9 @@ impl WorldPasses {
                 Slot::Tex(float),
                 Slot::StoreTex(F::Rgba16Float),
                 Slot::Uniform,
+                Slot::TexArray,
+                Slot::TexArray,
+                Slot::Sampler,
             ],
             gi_quality > 0,
         );
@@ -474,6 +487,7 @@ impl WorldPasses {
             frame_buffer,
             light_buffer,
             sampler,
+            textures: (textures.views(), textures.sampler.clone()),
             beam,
             primary,
             shadow,
@@ -496,6 +510,12 @@ impl WorldPasses {
             return;
         }
         self.images = Images::new(&ctx.device, alloc, output);
+        self.rebind(ctx);
+    }
+
+    /// Bind texture arrays that were made anew.
+    pub fn set_textures(&mut self, ctx: &GpuContext, t: &Textures) {
+        self.textures = (t.views(), t.sampler.clone());
         self.rebind(ctx);
     }
 
@@ -553,6 +573,9 @@ impl WorldPasses {
                         V(&im.shadow[i].view),
                         V(&im.colour.view),
                         self.light_buffer.as_entire_binding(),
+                        V(&self.textures.0[0]),
+                        V(&self.textures.0[1]),
+                        Sampler(&self.textures.1),
                     ],
                 )
             })

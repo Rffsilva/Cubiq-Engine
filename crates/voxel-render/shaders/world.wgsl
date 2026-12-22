@@ -57,6 +57,8 @@ const FLAG_AO: u32 = 32u;
 const FLAG_REUSE: u32 = 64u;
 const FLAG_SHADOW_REUSE: u32 = 128u;
 const FLAG_GI: u32 = 256u;
+const FLAG_TEXTURES: u32 = 512u;
+const FLAG_ROUND: u32 = 1024u;
 
 const CHUNK_VOXELS: i32 = 256;
 const CHUNK_WORDS: u32 = 66u;
@@ -166,9 +168,6 @@ const SHADOW_COMPACT: bool = true;
 // same distance and is less than this many frames old, else trace.
 const SHADOW_REUSE_MAX_AGE: f32 = 2.0;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
-// Surface texture prototype: 0 off, 1 texture and relief, 2 also rounded
-// normals.
-const TEX_MODE: u32 = 0u;
 const BEAM_TILE: u32 = 8u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -179,7 +178,13 @@ const BEAM_TILE: u32 = 8u;
 @group(0) @binding(5) var<storage, read> brick_mats: array<u32>;
 @group(0) @binding(6) var<storage, read> materials: array<u32>;
 // xyz linear albedo, w unused.
-@group(0) @binding(7) var<storage, read> mat_table: array<vec4<f32>>;
+struct Material {
+    // Linear colour; w: packed bits, see voxel-core materials.rs.
+    base: vec4<f32>,
+    // Texture layer + 1 (0 none), tiles per metre, relief, roundness.
+    surface: vec4<f32>,
+}
+@group(0) @binding(7) var<storage, read> mat_table: array<Material>;
 // Moving voxel objects (src/objects.rs has the layouts).
 @group(0) @binding(8) var<storage, read> obj_meta: array<u32>;
 @group(0) @binding(9) var<storage, read> obj_vox: array<u32>;

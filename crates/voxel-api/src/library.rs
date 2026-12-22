@@ -104,7 +104,7 @@ pub struct LibraryAdded {
 pub struct LibraryPicture {
     pub model: Arc<VoxelModel>,
     pub voxel_size: f64,
-    pub palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    pub palette: Arc<voxel_core::materials::Palette>,
     pub kind: Kind,
 }
 
@@ -154,6 +154,7 @@ fn ensure_material(mats: &mut Materials, lib: &voxel_library::LibMaterial, creat
         return Ok(id);
     }
     let id = mats.define_full(&MaterialSpec {
+        surface: None,
         name: lib.name.into(),
         color: format!("#{:06x}", lib.color),
         roughness: lib.roughness,

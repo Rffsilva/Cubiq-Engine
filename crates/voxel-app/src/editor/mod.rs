@@ -1955,8 +1955,7 @@ impl EditorApp {
             self.st.materials = list;
         }
         if let (Some(g), Ok(p)) = (&mut self.gfx, self.handle.call(|s| Ok(s.palette()))) {
-            let r = &mut g.eng.renderer;
-            r.world.set_materials(&r.ctx.queue, &p);
+            g.eng.renderer.set_palette(&p);
         }
     }
 

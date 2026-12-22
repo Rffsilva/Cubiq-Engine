@@ -16,7 +16,7 @@ use glam::{Affine3A, DQuat, DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_clay::{Model, Paint};
-use voxel_core::materials::{self, MaterialGpu};
+use voxel_core::materials::{self, MaterialGpu, Palette};
 use voxel_gen::{EditList, Generator, VoxelModel, flat::Flat};
 use voxel_kata::motion::{Motion, Placed};
 
@@ -245,7 +245,7 @@ pub struct Set {
 struct Table {
     list: Vec<MaterialGpu>,
     ids: HashMap<(u32, u8, u8, bool, u8), u16>,
-    ready: Option<Arc<Vec<MaterialGpu>>>,
+    ready: Option<Arc<Palette>>,
 }
 
 impl Table {
@@ -279,11 +279,11 @@ impl Table {
         id
     }
 
-    fn table(&mut self) -> Arc<Vec<MaterialGpu>> {
+    fn table(&mut self) -> Arc<Palette> {
         if self.list.is_empty() {
             self.list = materials::table();
         }
-        self.ready.get_or_insert_with(|| Arc::new(self.list.clone())).clone()
+        self.ready.get_or_insert_with(|| Arc::new(Palette::new(self.list.clone()))).clone()
     }
 }
 

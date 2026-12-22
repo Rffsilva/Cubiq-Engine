@@ -72,6 +72,7 @@ fn lighting_and_materials() {
     // Materials: metal and speckle, kept when only the colour changes.
     let gold = s
         .material_define_full(&MaterialSpec {
+            surface: None,
             name: "gold".into(),
             color: "#e0b040".into(),
             roughness: 0.15,

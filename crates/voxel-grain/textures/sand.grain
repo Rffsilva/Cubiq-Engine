@@ -1,0 +1,5 @@
+texture sand "wind ripples and grains"
+size 1.6
+shade 0.25
+waves cell=1.6x0.1 height=0.009 low=0.93 high=1.06 warp=0.09 warp_cell=0.5
+noise cell=0.012 octaves=2 height=0.0015 low=0.85 high=1.15

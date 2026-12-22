@@ -107,7 +107,7 @@ fn water_reflection(o: vec3<f32>, r: vec3<f32>, t0: f32, cone: f32) -> vec3<f32>
     p.bias = 0.0;
     let h = trace(o, r, t0, MISS_T, 0u, p);
     if (h.hit) {
-        let m = mat_table[h.material];
+        let m = mat_table[h.material].base;
         let hn = face_normal(h.face);
         let amb = light.ambient_sky * (0.65 + 0.35 * hn.y) + light.ambient_ground * (0.5 - 0.5 * hn.y);
         var c = m.xyz * (light.sun_colour * (max(dot(hn, frame.sun), 0.0) * 0.8) + amb * 0.8);
@@ -190,162 +190,223 @@ fn level_colour(l: u32) -> vec3<f32> {
     }
 }
 
-// ---------------------------------------------- surface texture prototype
-// Height and tint of a material's surface at a world point (metres), looked
-// up in the plane of the voxel face. A production version bakes these into
-// a texture array with mips; here they are worked out per pixel.
-struct Tex {
-    h: f32,          // height, metres
-    tint: vec3<f32>, // multiplies the albedo
+// ------------------------------------------- textures and rounded light
+
+// Where a pixel hit, on the grid of the voxels it hit: the world level's,
+// or the moving object's own.
+struct Spot {
+    at: vec3<f32>,    // the point, in voxels of that grid
+    voxel: vec3<i32>,
+    size: f32,        // voxel edge, metres
+    face: vec3<f32>,  // outward, along a grid axis
 }
 
-fn vnoise(p: vec2<f32>, seed: u32) -> f32 {
-    let i = vec2<i32>(floor(p));
-    let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = f32(hash2(i.x, i.y, seed) & 0xffffu) / 65535.0;
-    let b = f32(hash2(i.x + 1, i.y, seed) & 0xffffu) / 65535.0;
-    let c = f32(hash2(i.x, i.y + 1, seed) & 0xffffu) / 65535.0;
-    let d = f32(hash2(i.x + 1, i.y + 1, seed) & 0xffffu) / 65535.0;
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-// Octaves finer than `px` metres fade to their average.
-fn fbm(p: vec2<f32>, base: f32, octaves: u32, px: f32, seed: u32) -> f32 {
-    var sum = 0.0;
-    var amp = 0.5;
-    var size = base;
-    for (var k = 0u; k < octaves; k++) {
-        let keep = 1.0 - smoothstep(0.4, 1.0, px / size);
-        sum += amp * mix(0.5, vnoise(p / size, seed + k), keep);
-        amp *= 0.5;
-        size *= 0.5;
+fn spot_of(id: u32, obj: u32, p: vec3<f32>) -> Spot {
+    var s: Spot;
+    s.face = face_normal(id_face(id));
+    if (obj > 0u) {
+        let b = obj_meta[3u] + (obj - 1u) * 16u;
+        let r0 = obj_row(b);
+        let r1 = obj_row(b + 4u);
+        let r2 = obj_row(b + 8u);
+        s.at = vec3<f32>(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+        s.size = obj_voxel_size(obj - 1u);
+    } else {
+        let l = frame.levels[id_level(id)];
+        s.size = l.voxel_size;
+        s.at = l.cam_local + p / l.voxel_size;
     }
-    return sum;
+    s.voxel = vec3<i32>(floor(s.at - 0.5 * s.face));
+    return s;
 }
 
-// Distance to the nearest and second nearest cell point.
-fn cells(p: vec2<f32>, seed: u32) -> vec3<f32> {
-    let i = vec2<i32>(floor(p));
-    var a = 9.0;
-    var b = 9.0;
-    var id = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let r = hash2(i.x + x, i.y + y, seed);
-            let q = vec2<f32>(vec2<i32>(i.x + x, i.y + y)) + vec2<f32>(f32(r & 0xffu), f32((r >> 8u) & 0xffu)) / 255.0;
-            let d = distance(p, q);
-            if (d < a) {
-                b = a;
-                a = d;
-                id = f32((r >> 16u) & 0xffu) / 255.0;
-            } else if (d < b) {
-                b = d;
-            }
-        }
+// A direction on the spot's grid, in world space.
+fn spot_dir(obj: u32, n: vec3<f32>) -> vec3<f32> {
+    if (obj == 0u) {
+        return n;
     }
-    return vec3<f32>(a, b, id);
+    let b = obj_meta[3u] + (obj - 1u) * 16u;
+    return obj_row(b).xyz * n.x + obj_row(b + 4u).xyz * n.y + obj_row(b + 8u).xyz * n.z;
 }
 
-fn surface(mat: u32, p: vec2<f32>, px: f32) -> Tex {
-    if (mat >= 256u) { // a game's own materials: hide, for the demon test
-        let c = cells(p / 0.022, 41u);
-        let k = smoothstep(0.0, 0.25, c.y - c.x);
-        let g = fbm(p, 0.012, 3u, px, 8u);
-        let keep = 1.0 - smoothstep(0.4, 1.0, px / 0.022);
-        let m = fbm(p, 0.25, 3u, px, 9u);
-        return Tex(keep * (0.002 * k + 0.0025 * g), vec3<f32>(mix(1.0, mix(0.55, 0.85 + 0.3 * c.z, k), keep) * (0.8 + 0.4 * g) * (0.75 + 0.5 * m)));
+// ROUND {
+// The 8x8x8 brick at brick coordinate `bc`: x = 0 empty, 1 solid, 2 mixed
+// with its bits from word y on.
+fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> vec2<u32> {
+    if (obj > 0u) {
+        let b = obj_meta[3u] + (obj - 1u) * 16u;
+        let dims = vec3<i32>(i32(obj_meta[b + 13u] & 0xffffu), i32(obj_meta[b + 13u] >> 16u), i32(obj_meta[b + 14u]));
+        let bd = (dims + vec3<i32>(7)) / 8;
+        if (any(bc < vec3<i32>(0)) || any(bc >= bd)) {
+            return vec2<u32>(0u);
+        }
+        let r = obj_vox[obj_meta[b + 12u] + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
+        return vec2<u32>(select(0u, 2u, r != 0u), r);
     }
-    switch mat {
-        case 1u, 9u: { // grass: blades
-            let b = fbm(p, 0.05, 4u, px, 5u);
-            let tuft = fbm(p, 0.8, 4u, px, 9u);
-            let t = mix(vec3<f32>(0.45, 0.5, 0.4), vec3<f32>(1.1, 1.1, 1.0), smoothstep(0.2, 0.65, b));
-            return Tex(0.018 * b, t * mix(vec3<f32>(0.6, 0.75, 0.6), vec3<f32>(1.25, 1.05, 1.0), smoothstep(0.25, 0.7, tuft)));
-        }
-        case 13u: { // brick wall: 24 x 8 cm bricks, mortar
-            let row = floor(p.y / 0.08);
-            let q = vec2<f32>(p.x / 0.24 + 0.5 * f32(i32(row) & 1), p.y / 0.08);
-            let f = fract(q);
-            let e = min(min(f.x, 1.0 - f.x) * 0.24, min(f.y, 1.0 - f.y) * 0.08);
-            let k = smoothstep(0.004, 0.008 + px, e);
-            let r = f32(hash2(i32(floor(q.x)), i32(row), 7u) & 0xffu) / 255.0;
-            let g = fbm(p, 0.03, 3u, px, 8u);
-            return Tex(0.006 * k + 0.004 * g, mix(vec3<f32>(1.5, 2.3, 2.4), vec3<f32>(0.75 + 0.5 * r) * (0.75 + 0.5 * g), k));
-        }
-        case 6u: { // bark: long ridges
-            let w = vec2<f32>(p.x + 0.03 * vnoise(p / 0.15, 2u), p.y * 0.18);
-            let c = cells(w / 0.035, 11u);
-            let r = smoothstep(0.02, 0.35, c.y - c.x);
-            let g = fbm(p, 0.02, 2u, px, 8u);
-            return Tex(0.014 * r + 0.004 * g, vec3<f32>(mix(0.4, 1.25, r) * (0.75 + 0.5 * g)));
-        }
-        case 7u, 8u: { // leaves
-            let c = cells(p / 0.045, 21u);
-            let k = smoothstep(0.0, 0.3, c.y - c.x);
-            return Tex(0.012 * k * (0.4 + c.z), vec3<f32>(mix(0.35, 0.75 + 0.6 * c.z, k)));
-        }
-        case 3u, 17u: { // rock: cracked slabs and grain
-            let w = p + 0.05 * vec2<f32>(vnoise(p / 0.12, 3u), vnoise(p / 0.12, 4u));
-            let c = cells(w / 0.33, 31u);
-            let k = smoothstep(0.0, 0.06, c.y - c.x);
-            let g = fbm(p, 0.16, 5u, px, 8u);
-            return Tex(0.015 * k + 0.035 * g, vec3<f32>(mix(0.5, 0.85 + 0.25 * c.z, k) * (0.6 + 0.8 * g)));
-        }
-        case 10u, 11u: { // concrete, asphalt: fine grain, stains
-            let g = fbm(p, 0.03, 4u, px, 8u);
-            let s = fbm(p, 0.9, 4u, px, 9u);
-            return Tex(0.0025 * g, vec3<f32>((0.75 + 0.5 * g) * (0.7 + 0.6 * s)));
-        }
-        case 0u, 12u, 19u: {
-            return Tex(0.0, vec3<f32>(1.0));
-        }
-        default: { // earth: grains and lumps
-            let g = fbm(p, 0.09, 5u, px, 8u);
-            return Tex(0.02 * g, vec3<f32>(0.55 + 0.9 * g));
-        }
+    if (any(bc < vec3<i32>(0)) || any(bc >= vec3<i32>(frame.levels[level].box_chunks * (CHUNK_VOXELS / 8)))) {
+        return vec2<u32>(0u);
     }
+    let e = clip_entry(level, bc >> vec3<u32>(5u));
+    if (e == CLIP_NOT_LOADED || e == CLIP_EMPTY) {
+        return vec2<u32>(0u);
+    }
+    if ((e & SOLID_BIT) != 0u) {
+        return vec2<u32>(1u, 0u);
+    }
+    let sr = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64((bc >> vec3<u32>(3u)) & vec3<i32>(3))];
+    if (ref_is_empty(sr)) {
+        return vec2<u32>(0u);
+    }
+    if ((sr & SOLID_BIT) != 0u) {
+        return vec2<u32>(1u, 0u);
+    }
+    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512(bc & vec3<i32>(7))];
+    if (ref_is_empty(br)) {
+        return vec2<u32>(0u);
+    }
+    if ((br & SOLID_BIT) != 0u) {
+        return vec2<u32>(1u, 0u);
+    }
+    return vec2<u32>(2u, ref_index(br) * BRICK_WORDS);
 }
 
-// Rounded normal: which way is out, from the voxels around this one.
-fn obj_solid(index: u32, ip: vec3<i32>) -> bool {
-    let b = obj_meta[3u] + index * 16u;
-    let dims = vec3<i32>(i32(obj_meta[b + 13u] & 0xffffu), i32(obj_meta[b + 13u] >> 16u), i32(obj_meta[b + 14u]));
-    if (any(ip < vec3<i32>(0)) || any(ip >= dims)) {
-        return false;
-    }
-    let bd = (dims + vec3<i32>(7)) / 8;
-    let bc = ip >> vec3<u32>(3u);
-    let bref = obj_vox[obj_meta[b + 12u] + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
-    let vi = cell512(ip & vec3<i32>(7));
-    return bref != 0u && ((obj_vox[bref + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
-}
-
-fn round_normal(level: u32, obj: u32, v: vec3<i32>, nf: vec3<f32>) -> vec3<f32> {
-    var g = vec3<f32>(0.0);
-    for (var z = -2; z <= 2; z++) {
-        for (var y = -2; y <= 2; y++) {
-            for (var x = -2; x <= 2; x++) {
-                let o = vec3<i32>(x, y, z);
-                var there = false;
-                if (obj > 0u) {
-                    there = obj_solid(obj - 1u, v + o);
-                } else {
-                    there = solid_at(level, v + o);
+// Which way is out, from the 5x5x5 voxels around the one in front of the
+// face (so a thin wall has an outside too). Reads whole rows of voxels at
+// once: about 20 words instead of 125 lookups.
+fn round_normal(level: u32, obj: u32, s: Spot) -> vec3<f32> {
+    let lo = s.voxel + vec3<i32>(s.face) - 2;
+    let hi = lo + 4;
+    var g = vec3<i32>(0);
+    let b0 = lo >> vec3<u32>(3u);
+    let b1 = hi >> vec3<u32>(3u);
+    for (var bz = b0.z; bz <= b1.z; bz++) {
+        for (var by = b0.y; by <= b1.y; by++) {
+            for (var bx = b0.x; bx <= b1.x; bx++) {
+                let brick = spot_brick(level, obj, vec3<i32>(bx, by, bz));
+                if (brick.x == 0u) {
+                    continue;
                 }
-                if (there) {
-                    let f = vec3<f32>(o);
-                    g -= f / max(dot(f, f), 1.0);
+                let y0 = max(lo.y, by * 8);
+                let y1 = min(hi.y, by * 8 + 7);
+                let z1 = min(hi.z, bz * 8 + 7);
+                let shift = bx * 8 - lo.x;
+                for (var z = max(lo.z, bz * 8); z <= z1; z++) {
+                    let dz = z - lo.z - 2;
+                    var key = -1;
+                    var word = 0xffffffffu;
+                    for (var y = y0; y <= y1; y++) {
+                        let iy = y & 7;
+                        if (brick.x == 2u && (iy >> 2u) != key) {
+                            key = iy >> 2u;
+                            let w = brick.y + u32((z & 7) * 2 + key);
+                            if (obj > 0u) {
+                                word = obj_vox[w];
+                            } else {
+                                word = bricks[w];
+                            }
+                        }
+                        var row = (word >> u32((iy & 3) * 8)) & 0xffu;
+                        if (shift >= 0) {
+                            row = (row << u32(shift)) & 31u;
+                        } else {
+                            row = (row >> u32(-shift)) & 31u;
+                        }
+                        if (row == 0u) {
+                            continue;
+                        }
+                        // Weights 1 2 3 2 1 across, -2 -1 0 1 2 along.
+                        let dy = y - lo.y - 2;
+                        let sum = i32(countOneBits(row) + countOneBits(row & 14u) + ((row >> 2u) & 1u));
+                        let lean = i32(countOneBits(row & 24u) + (row >> 4u)) - i32(countOneBits(row & 3u) + (row & 1u));
+                        let wy = 3 - abs(dy);
+                        let wz = 3 - abs(dz);
+                        g -= vec3<i32>(lean * wy * wz, sum * dy * wz, sum * dz * wy);
+                    }
                 }
             }
         }
     }
-    let l = length(g);
-    if (l < 0.5) {
-        return nf;
+    let v = vec3<f32>(g);
+    let l = length(v);
+    // Nothing around, or the same on all sides: the face it is.
+    if (l < 20.0) {
+        return s.face;
     }
-    return normalize(g / l + 0.35 * nf);
+    return v / l;
 }
+// ROUND }
+
+// TEX {
+@group(1) @binding(6) var tex_tint: texture_2d_array<f32>;
+@group(1) @binding(7) var tex_slope: texture_2d_array<f32>;
+@group(1) @binding(8) var tex_sampler: sampler;
+
+// Must match TINT_MAX and SLOPE_MAX in voxel-grain.
+const TINT_MAX: f32 = 4.0;
+const SLOPE_MAX: f32 = 4.0;
+
+struct Skin {
+    tint: vec3<f32>,
+    rough: f32,       // added to the material's
+    slope: vec3<f32>, // rise per metre, on the spot's grid
+}
+
+// Position along one grid axis in tiles, 0 to 1, exact far from the origin.
+fn tile_at(voxel: i32, part: f32, per_voxel: f32) -> f32 {
+    let far = voxel >> 12u;
+    return fract(f32(far) * fract(4096.0 * per_voxel)) + (f32(voxel & 4095) + part) * per_voxel;
+}
+
+fn skin_at(level: u32, obj: u32, s: Spot, m: vec4<f32>, d: vec3<f32>, t: f32) -> Skin {
+    var k = Skin(vec3<f32>(1.0), 0.0, vec3<f32>(0.0));
+    // A cube face lies along the grid, so one flat look-up is enough
+    // where a smooth surface blends three.
+    var u = vec3<i32>(0, 0, 1);
+    var v = vec3<i32>(0, 1, 0);
+    if (abs(s.face.y) > 0.5) {
+        u = vec3<i32>(1, 0, 0);
+        v = vec3<i32>(0, 0, 1);
+    } else if (abs(s.face.z) > 0.5) {
+        u = vec3<i32>(1, 0, 0);
+    }
+    let uf = vec3<f32>(u);
+    let vf = vec3<f32>(v);
+    // What one pixel covers on the face: longer along the view.
+    let wu = spot_dir(obj, uf);
+    let wv = spot_dir(obj, vf);
+    let scale = 1.0 / max(length(wu), 1e-6);
+    let flat_d = vec2<f32>(dot(wu, d), dot(wv, d)) * scale;
+    let facing = max(sqrt(max(1.0 - dot(flat_d, flat_d), 0.0)), 0.08);
+    let px = t * frame.cone_slope * m.y;
+    let fade = 1.0 - smoothstep(0.12, 0.25, px);
+    if (fade <= 0.0) {
+        return k;
+    }
+    var along = vec2<f32>(1.0, 0.0);
+    if (dot(flat_d, flat_d) > 1e-6) {
+        along = normalize(flat_d);
+    }
+    let ga = along * (px / facing);
+    let gb = vec2<f32>(-along.y, along.x) * px;
+    var voxel = s.voxel;
+    if (obj == 0u) {
+        voxel += frame.levels[level].box_min * CHUNK_VOXELS;
+    }
+    let part = s.at - vec3<f32>(s.voxel);
+    let per_voxel = s.size * m.y;
+    let uv = vec2<f32>(
+        tile_at(dot(voxel, u), dot(part, uf), per_voxel),
+        tile_at(dot(voxel, v), dot(part, vf), per_voxel),
+    );
+    let layer = i32(m.x) - 1;
+    let c = textureSampleGrad(tex_tint, tex_sampler, uv, layer, ga, gb);
+    let sl = textureSampleGrad(tex_slope, tex_sampler, uv, layer, ga, gb).xy * (SLOPE_MAX * m.z * fade);
+    k.tint = mix(vec3<f32>(1.0), c.xyz * c.xyz * TINT_MAX, fade);
+    k.rough = (c.w - 0.502) * 2.0 * fade;
+    k.slope = uf * sl.x + vf * sl.y;
+    return k;
+}
+// TEX }
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -373,7 +434,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var metal = false;
     var liquid = false;
     if (hit) {
-        let m = mat_table[id_material(id)];
+        let mat = mat_table[id_material(id)];
+        let m = mat.base;
         let packed = bitcast<u32>(m.w);
         let variation = f32(packed >> 24u) / 255.0;
         albedo = m.xyz * (1.0 - 0.5 * variation + variation * id_variation(id));
@@ -381,62 +443,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         emission = f32((packed >> 8u) & 255u) / 255.0;
         metal = (packed & MAT_METAL) != 0u;
         liquid = WATER_ON && (packed & MAT_LIQUID) != 0u;
-        if (TEX_MODE > 0u && !liquid) {
-            // Everything here is in the space of the voxel grid (the world
-            // level's, or the moving object's own).
-            let nl = face_normal(face);
-            var hl: vec3<f32>;
-            var vs: f32;
-            var v: vec3<i32>;
-            var w: vec3<f32>;
-            if (obj > 0u) {
-                let ob = obj_meta[3u] + (obj - 1u) * 16u;
-                let r0 = obj_row(ob);
-                let r1 = obj_row(ob + 4u);
-                let r2 = obj_row(ob + 8u);
-                let q = d * t;
-                hl = vec3<f32>(dot(r0.xyz, q) + r0.w, dot(r1.xyz, q) + r1.w, dot(r2.xyz, q) + r2.w);
-                vs = obj_voxel_size(obj - 1u);
-                v = vec3<i32>(floor(hl - 0.5 * nl));
-                w = hl * vs;
-            } else {
-                let l = frame.levels[id_level(id)];
-                hl = l.cam_local + d * (t / l.voxel_size);
-                vs = l.voxel_size;
-                v = vec3<i32>(floor(hl - 0.5 * nl));
-                // Wrapped every 4096 voxels to keep precision.
-                w = (vec3<f32>((v + l.box_min * CHUNK_VOXELS) & vec3<i32>(4095)) + (hl - vec3<f32>(v))) * vs;
+        var spot: Spot;
+        let textured = mat.surface.x > 0.0 && (frame.flags & FLAG_TEXTURES) != 0u;
+        let rounded = mat.surface.w > 0.0 && (frame.flags & FLAG_ROUND) != 0u;
+        if (!liquid && (textured || rounded)) {
+            spot = spot_of(id, obj, d * t);
+            var g = spot.face;
+// ROUND {
+            if (rounded) {
+                g = normalize(mix(g, round_normal(id_level(id), obj, spot), mat.surface.w) + 0.001 * g);
             }
-            // Cubes face along an axis, so one plane is enough.
-            var p = w.xz;
-            var tu = vec3<f32>(1.0, 0.0, 0.0);
-            var tv = vec3<f32>(0.0, 0.0, 1.0);
-            if (abs(nl.x) > 0.5) {
-                p = w.zy;
-                tu = vec3<f32>(0.0, 0.0, 1.0);
-                tv = vec3<f32>(0.0, 1.0, 0.0);
-            } else if (abs(nl.z) > 0.5) {
-                p = w.xy;
-                tv = vec3<f32>(0.0, 1.0, 0.0);
+// ROUND }
+// TEX {
+            if (textured) {
+                let k = skin_at(id_level(id), obj, spot, mat.surface, d, t);
+                albedo *= k.tint;
+                rough = clamp(rough + k.rough, 0.03, 1.0);
+                g -= k.slope;
             }
-            // Footprint of a pixel on the face (ray cone).
-            let px = t * frame.cone_slope / max(abs(dot(n, d)), 0.15);
-            let e = max(0.001, 0.7 * px);
-            let mt = id_material(id);
-            let a = surface(mt, p, px);
-            let b = surface(mt, p + vec2<f32>(e, 0.0), px);
-            let c2 = surface(mt, p + vec2<f32>(0.0, e), px);
-            albedo *= a.tint;
-            var m2 = nl;
-            if (TEX_MODE > 1u) {
-                m2 = round_normal(id_level(id), obj, v, nl);
-            }
-            m2 = normalize(m2 - (tu * (b.h - a.h) + tv * (c2.h - a.h)) / e);
-            n = m2;
-            if (obj > 0u) {
-                let ob = obj_meta[3u] + (obj - 1u) * 16u;
-                n = normalize(obj_row(ob).xyz * m2.x + obj_row(ob + 4u).xyz * m2.y + obj_row(ob + 8u).xyz * m2.z);
-            }
+// TEX }
+            n = normalize(spot_dir(obj, g));
         }
     }
     let ao = id_ao(id);

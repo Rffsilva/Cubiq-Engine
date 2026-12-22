@@ -1,0 +1,7 @@
+texture brick "running bond, 24 by 8 cm, pale mortar, worn faces"
+size 1.92
+base #9a4a36
+shade 0.4
+bricks cell=0.24x0.08 gap=0.011 bevel=0.005 height=0.008 low=#a89a8a high=1 vary=0.28
+noise cell=0.05 octaves=5 height=0.0035 low=0.78 high=1.2
+noise cell=0.6 octaves=3 low=0.88 high=1.12

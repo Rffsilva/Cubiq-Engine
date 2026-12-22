@@ -276,6 +276,7 @@ fn project_materials_can_be_liquid() {
     let mut s = pit(&d);
     let lava = s
         .material_define_full(&MaterialSpec {
+            surface: None,
             name: "lava".into(),
             color: "#ff5a1f".into(),
             roughness: 0.4,

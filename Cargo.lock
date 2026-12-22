@@ -4660,6 +4660,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-grain",
  "voxel-kata",
  "voxel-library",
  "voxel-mesh",
@@ -4759,6 +4760,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "serde",
+ "voxel-grain",
 ]
 
 [[package]]
@@ -4801,6 +4803,15 @@ dependencies = [
  "serde",
  "serde_json",
  "voxel-core",
+]
+
+[[package]]
+name = "voxel-grain"
+version = "0.5.0"
+dependencies = [
+ "image",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
@@ -4849,6 +4860,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-grain",
  "voxel-kata",
  "voxel-library",
  "voxel-net",
@@ -4908,6 +4920,7 @@ dependencies = [
  "naga",
  "serde",
  "voxel-core",
+ "voxel-grain",
  "voxel-stream",
  "wgpu",
 ]
