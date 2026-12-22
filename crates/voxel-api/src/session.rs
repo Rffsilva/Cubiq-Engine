@@ -190,6 +190,8 @@ pub struct Session {
     pub(crate) models: ModelStore,
     /// Smooth people already read, so a game can look one up every frame.
     pub(crate) people: person_files::PersonCache,
+    /// Project rigs already read, so a game can look one up every tick.
+    pub(crate) rigs: rigs::RigCache,
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
     palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
@@ -437,6 +439,7 @@ impl Session {
             listeners: Vec::new(),
             models: ModelStore::default(),
             people: Default::default(),
+            rigs: Default::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::table()),
             replica: None,

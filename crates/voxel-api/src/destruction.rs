@@ -4,7 +4,9 @@
 //!
 //! The search only looks a margin around the edit. A piece that reaches the
 //! edge of that region, or is bigger than the size cap, counts as held up,
-//! which keeps each check bounded at 6.25 cm voxels.
+//! which keeps each check bounded at 6.25 cm voxels. A piece that only
+//! leaves through the top (a tall tree cut near its foot) is searched once
+//! more in a taller region.
 
 use std::collections::HashMap;
 
@@ -26,6 +28,9 @@ pub const DEFAULT_MARGIN_M: f64 = 3.0;
 pub const DEFAULT_MAX_PIECE: usize = 8192 * 64;
 /// Largest piece size a game may allow, voxels (1024 cubic metres).
 pub const MAX_PIECE_LIMIT: usize = 1 << 22;
+/// How much higher the search looks when a piece leaves only through the top
+/// of the searched area, metres.
+pub const TALL_REACH_M: f64 = 32.0;
 /// Voxels in one cubic metre.
 pub const VOXELS_PER_M3: f64 = 4096.0;
 /// Most voxels a search region may hold.
@@ -42,7 +47,8 @@ pub struct PieceSearch {
     pub max: [f64; 3],
     /// How far around the box to look, metres (default 3, or the edge of
     /// a cube of `max_piece_voxels` when that is larger). A piece that
-    /// reaches the edge of the searched area counts as held up.
+    /// reaches the edge of the searched area counts as held up; without a
+    /// `margin_m`, tall pieces are followed up to 32 m higher.
     #[serde(default)]
     pub margin_m: Option<f64>,
     /// Biggest piece that can come loose, voxels (default 524288, which is
@@ -166,6 +172,18 @@ impl Session {
     /// the size limit (its box so far).
     #[allow(clippy::type_complexity)]
     fn search(&self, q: &PieceSearch) -> ApiResult<(Vec<Found>, Vec<(IVec3, IVec3)>)> {
+        let (found, too_big, tall) = self.search_reach(q, 0.0)?;
+        if tall && q.margin_m.is_none() {
+            let (found, too_big, _) = self.search_reach(q, TALL_REACH_M)?;
+            return Ok((found, too_big));
+        }
+        Ok((found, too_big))
+    }
+
+    /// One search with the region raised by `up` metres. The last value says
+    /// that some piece left the region through its top and nowhere else.
+    #[allow(clippy::type_complexity)]
+    fn search_reach(&self, q: &PieceSearch, up: f64) -> ApiResult<(Vec<Found>, Vec<(IVec3, IVec3)>, bool)> {
         let w = self.world()?;
         let (min, max) = (DVec3::from_array(q.min), DVec3::from_array(q.max));
         if !min.is_finite() || !max.is_finite() || min.cmpgt(max).any() {
@@ -192,6 +210,8 @@ impl Session {
         if (size.x as i64) * (size.y as i64) * (size.z as i64) > MAX_REGION_VOXELS * 2 {
             return Err(ApiError::invalid("max", "the changed box is too large to check for loose pieces"));
         }
+        let hi = hi + IVec3::Y * (up / VOXEL).ceil() as i32;
+        let size = hi - lo + IVec3::ONE;
         let mut sampler = Sampler::new(w.source.clone(), 0);
         // Liquids hold nothing up and never break off: they count as air.
         let liquids = self.liquids();
@@ -204,6 +224,7 @@ impl Session {
         let mut state = vec![0u8; (size.x * size.y * size.z) as usize];
         let mut out = Vec::new();
         let mut too_big = Vec::new();
+        let mut tall = false;
         // Down first: ground is usually below, so held-up searches end fast.
         const DIRS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         for z in edit_lo.z..=edit_hi.z {
@@ -224,10 +245,15 @@ impl Session {
                     state[si] = 3;
                     let mut held = false;
                     let mut over = false;
+                    let mut leaves_top = false;
                     while let Some(v) = stack.pop() {
                         for d in DIRS {
                             let n = v + d;
                             let Some(ni) = index(n) else {
+                                if n.y > hi.y {
+                                    leaves_top = true;
+                                    continue;
+                                }
                                 held = true;
                                 break;
                             };
@@ -257,6 +283,10 @@ impl Session {
                             break;
                         }
                     }
+                    if leaves_top && !held {
+                        tall = true;
+                        held = true;
+                    }
                     if over && too_big.len() < MAX_PIECES {
                         let (mut a, mut b) = (comp[0].0, comp[0].0);
                         for (v, _) in &comp {
@@ -281,13 +311,13 @@ impl Session {
                             hi: b,
                         });
                         if out.len() >= MAX_PIECES {
-                            return Ok((out, too_big));
+                            return Ok((out, too_big, tall));
                         }
                     }
                 }
             }
         }
-        Ok((out, too_big))
+        Ok((out, too_big, tall))
     }
 }
 
