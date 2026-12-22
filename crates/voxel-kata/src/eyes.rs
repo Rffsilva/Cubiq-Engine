@@ -6,8 +6,9 @@ use glam::{DVec2, DVec3};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::body::{Side, log, numbers, side, stem};
+use crate::body::{Side, log, numbers, side, signs, stem};
 use crate::compare::{contacts, rate, smooth};
+use crate::held::{Held, WRIST};
 use crate::motion::{Motion, Placed, Weights, heading, lowest, lowest_point};
 use crate::norms;
 use crate::play::GRAVITY;
@@ -105,12 +106,32 @@ pub struct Seen {
     pub facts: Facts,
     /// The movement in words, stretch by stretch.
     pub timeline: Vec<Stretch>,
+    /// What it holds: where it points, how fast its tip goes, how the edge
+    /// meets the cut.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<HeldSeen>,
     /// Heights over the floor in metres, at the start and the end of every
     /// stretch: hips, then the lowest points of hands and feet. A standing
     /// foot is at 0, a swinging one 0.03 to 0.12.
     pub heights: Vec<String>,
     /// Stick figures of the key moments, from the right side and the front.
     pub figures: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct HeldSeen {
+    pub what: String,
+    /// The hands on it.
+    pub hands: String,
+    /// At the start and the end of every stretch: the way it points and
+    /// where its tip is (forward, up from the floor, right of the point
+    /// under the hips, the way the hips face).
+    pub points: Vec<String>,
+    /// The tip at its fastest; `height` is a share of standing height.
+    pub fastest_tip: Peak,
+    /// Which way the tip goes then, and for a blade how far the edge is
+    /// from leading it.
+    pub cuts: String,
 }
 
 /// Everything measured once, for the words, the problems and the likeness.
@@ -272,6 +293,23 @@ impl Sight {
         let n = self.m.body.bones.len();
         (0..self.frames())
             .map(|f| numbers(&self.m.body.bones[i].name, self.m.turns[f * n + i]))
+            .collect()
+    }
+
+    /// The same for a limit check: an elbow's bend, spread and roll one
+    /// after the other, as an elbow makes them.
+    fn folds(&self, i: usize) -> Vec<DVec3> {
+        let name = &self.m.body.bones[i].name;
+        if stem(name) != "elbow" {
+            return self.turns(i);
+        }
+        let n = self.m.body.bones.len();
+        let [a, b, c] = signs(name);
+        (0..self.frames())
+            .map(|f| {
+                let (z, x, y) = self.m.turns[f * n + i].to_euler(glam::EulerRot::ZXY);
+                DVec3::new(z * a, x * b, y * c) * 180.0 / std::f64::consts::PI
+            })
             .collect()
     }
 
@@ -1088,6 +1126,260 @@ fn on_floor(s: &Sight, bone: usize, f: usize) -> bool {
     s.feet.iter().any(|(i, on)| (*i == bone || kids.contains(i)) && on[f])
 }
 
+/// Degrees the edge is off the way the tip goes at frame `f`, when it goes
+/// somewhere across the blade.
+fn edge_off(s: &Sight, h: &Held, v: DVec3, f: usize) -> Option<f64> {
+    let p = &s.placed[f];
+    let way = h.way(p);
+    let across = v - way * v.dot(way);
+    // A thrust goes along the blade and cuts with the point.
+    (across.length() > 0.7 * v.length()).then(|| h.edge(p).angle_between(across).to_degrees())
+}
+
+/// The tip of a held thing: its way over time, and its fastest frame.
+fn tips(s: &Sight, h: &Held) -> (Vec<DVec3>, usize) {
+    let tip: Vec<DVec3> = s.placed.iter().map(|p| h.tip(p)).collect();
+    let v = rate(&smooth(&tip, FPS, 0.034), FPS);
+    let f = (0..v.len()).max_by(|&a, &b| v[a].length().total_cmp(&v[b].length())).unwrap_or(0);
+    (v, f)
+}
+
+/// A direction in words with its rise: "forward and left, 30 degrees up".
+fn pointing(d: DVec3) -> String {
+    let up = d.y.clamp(-1.0, 1.0).asin().to_degrees();
+    if up > 75.0 {
+        return "straight up".into();
+    }
+    if up < -75.0 {
+        return "straight down".into();
+    }
+    let flat = DVec2::new(d.x, d.z).normalize_or_zero();
+    let mut w = Vec::new();
+    if flat.x.abs() > 0.38 {
+        w.push(if flat.x > 0.0 { "forward" } else { "back" });
+    }
+    if flat.y.abs() > 0.38 {
+        w.push(if flat.y > 0.0 { "right" } else { "left" });
+    }
+    let rise = match up.round() {
+        u if u >= 8.0 => format!(", {u:.0} degrees up"),
+        u if u <= -8.0 => format!(", {:.0} degrees down", -u),
+        _ => ", level".into(),
+    };
+    w.join(" and ") + &rise
+}
+
+fn held(s: &Sight, moments: &[usize]) -> Vec<HeldSeen> {
+    let name = |i: usize| said(&s.m.body.bones[i].name);
+    s.m.body
+        .held
+        .iter()
+        .map(|h| {
+            let (v, top) = tips(s, h);
+            let goes = s.local(top, v[top]);
+            let speed = v[top].length();
+            let mut cuts = if speed < 0.5 {
+                "the tip hardly moves".to_string()
+            } else {
+                format!("the tip goes {}", pointing(goes / speed))
+            };
+            if h.blade
+                && speed >= 2.0
+                && let Some(off) = edge_off(s, h, v[top], top)
+            {
+                cuts += &format!("; the edge is {off:.0} degrees off that way (0 cuts, 90 slaps with the flat)");
+            }
+            HeldSeen {
+                what: h.name.clone(),
+                hands: std::iter::once(h.hand)
+                    .chain(h.also.iter().map(|o| o.hand))
+                    .map(name)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                points: moments
+                    .iter()
+                    .map(|&f| {
+                        let p = &s.placed[f];
+                        let t = s.local(f, h.tip(p) - p.at[0]);
+                        let edge = if h.blade {
+                            format!(", edge {}", pointing(s.local(f, h.edge(p))))
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{:.2} s: {}, tip at {:.2},{:.2},{:.2}{edge}",
+                            f as f64 / FPS,
+                            pointing(s.local(f, h.way(p))),
+                            t.x,
+                            h.tip(p).y,
+                            t.z
+                        )
+                    })
+                    .collect(),
+                fastest_tip: Peak {
+                    what: h.name.clone(),
+                    speed: tenth(speed),
+                    at: cent(top as f64 / FPS),
+                    height: cent(h.tip(&s.placed[top]).y / s.height),
+                },
+                cuts,
+            }
+        })
+        .collect()
+}
+
+/// The nearest two stretches `a..b` and `c..d` come to each other.
+fn gap(a: DVec3, b: DVec3, c: DVec3, d: DVec3) -> f64 {
+    let (u, v, w) = (b - a, d - c, a - c);
+    let (uu, uv, vv, uw, vw) = (u.dot(u), u.dot(v), v.dot(v), u.dot(w), v.dot(w));
+    let onto = |p: DVec3, a: DVec3, u: DVec3, uu: f64| p.distance(a + u * ((p - a).dot(u) / uu.max(1e-12)).clamp(0.0, 1.0));
+    let mut best = onto(a, c, v, vv)
+        .min(onto(b, c, v, vv))
+        .min(onto(c, a, u, uu))
+        .min(onto(d, a, u, uu));
+    let det = uu * vv - uv * uv;
+    if det > 1e-12 {
+        let (s, t) = ((uv * vw - vv * uw) / det, (uu * vw - uv * uw) / det);
+        if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+            best = best.min((a + u * s).distance(c + v * t));
+        }
+    }
+    best
+}
+
+fn held_problems(s: &Sight, add: &mut impl FnMut(&'static str, &'static str, String, &str)) {
+    let bones = &s.m.body.bones;
+    let secs = |f: usize| f as f64 / FPS;
+    for h in &s.m.body.held {
+        // Through the body: head, trunk and thighs, with their thickness.
+        let trunk = [
+            ("neck", "head", 0.045),
+            ("hips", "neck", 0.055),
+            ("leg_l", "knee_l", 0.03),
+            ("leg_r", "knee_r", 0.03),
+        ];
+        let mut worst: Option<(f64, usize, &str)> = None;
+        for (from, to, thick) in trunk {
+            let (Some(a), Some(b)) = (s.bone(from), s.bone(to)) else { continue };
+            for (f, p) in s.placed.iter().enumerate() {
+                let end = if to == "head" { p.end(&s.m.body, b) } else { p.at[b] };
+                let way = h.way(p);
+                // What is in the fist is where the hand is.
+                let near = 0.06_f64.min(h.length * 0.5);
+                let mut d = gap(h.fist(p) + way * near, h.tip(p), p.at[a], end);
+                if h.butt > near {
+                    d = d.min(gap(h.fist(p) - way * near, h.end(p), p.at[a], end));
+                }
+                let deep = thick * s.height - d;
+                if deep > 0.0 && worst.is_none_or(|w| deep > w.0) {
+                    worst = Some((
+                        deep,
+                        f,
+                        if to == "head" {
+                            "head"
+                        } else if to == "neck" {
+                            "trunk"
+                        } else {
+                            "thigh"
+                        },
+                    ));
+                }
+            }
+        }
+        if let Some((deep, f, what)) = worst {
+            add(
+                if deep > 0.03 * s.height { "bad" } else { "warn" },
+                "through_body",
+                format!("the {} goes through the {what} at {:.2} s", h.name, secs(f)),
+                &format!("point it past the body there (`{} to=`), or move the hand further out", h.name),
+            );
+        }
+        let low = |f: usize| h.tip(&s.placed[f]).y.min(h.end(&s.placed[f]).y);
+        if let Some(f) = (0..s.frames()).min_by(|&a, &b| low(a).total_cmp(&low(b)))
+            && low(f) < -0.03
+        {
+            add(
+                if low(f) < -0.15 { "bad" } else { "warn" },
+                "in_the_floor",
+                format!("the {} is {:.2} m under the floor at {:.2} s", h.name, -low(f), secs(f)),
+                &format!("point it higher there (`{} to=`), or raise the hand", h.name),
+            );
+        }
+        for (hand, thing) in std::iter::once((h.hand, None)).chain(h.also.iter().map(|o| (o.hand, Some(o)))) {
+            if s.m.body.kind != "human" {
+                continue;
+            }
+            let held = |f: usize| thing.and_then(|o| o.span).is_none_or(|(a, b)| (a..=b).contains(&secs(f)));
+            let over = |v: DVec3| {
+                let out = |x: f64, (lo, hi): (f64, f64)| (lo - x).max(x - hi);
+                out(v.x, WRIST[0]).max(out(v.y, WRIST[1]))
+            };
+            let t = s.turns(hand);
+            if let Some(f) = (0..t.len()).filter(|&f| held(f)).max_by(|&a, &b| over(t[a]).total_cmp(&over(t[b])))
+                && over(t[f]) > 6.0
+            {
+                add(
+                    if over(t[f]) > 30.0 { "bad" } else { "warn" },
+                    "beyond_joint",
+                    format!(
+                        "the {} bends {:.0} degrees further than a wrist goes to hold the {} at {:.2} s",
+                        said(&bones[hand].name),
+                        over(t[f]),
+                        h.name,
+                        secs(f)
+                    ),
+                    "put the hand elsewhere (at=) so the forearm comes more square to it, leave the arm's twist out so the elbow may swing, or set angle= at the hold (25 lies along the forearm, 90 square)",
+                );
+            }
+            if let Some(o) = thing {
+                let off = |f: usize| {
+                    let p = &s.placed[f];
+                    (p.at[o.hand] + p.rot[o.hand] * o.grasp.palm).distance(h.fist(p) + h.way(p) * o.at)
+                };
+                let inside = |f: usize| o.span.is_none_or(|(a, b)| secs(f) > a + 0.02 && secs(f) < b - 0.02);
+                if let Some(f) = (0..s.frames()).filter(|&f| inside(f)).max_by(|&a, &b| off(a).total_cmp(&off(b)))
+                    && off(f) > 0.03
+                {
+                    add(
+                        if off(f) > 0.12 { "bad" } else { "warn" },
+                        "lost_grip",
+                        format!(
+                            "the {} is {:.2} m short of the {} at {:.2} s",
+                            said(&bones[hand].name),
+                            off(f),
+                            h.name,
+                            secs(f)
+                        ),
+                        "bring the first hand nearer to that shoulder, turn the chest, or end the grip before (a span: grip hand_l sword 0-0.8)",
+                    );
+                }
+            }
+        }
+        if h.blade {
+            let (v, top) = tips(s, h);
+            if v[top].length() > 5.0
+                && let Some(off) = edge_off(s, h, v[top], top)
+                && off > 35.0
+            {
+                add(
+                    if off > 70.0 { "bad" } else { "warn" },
+                    "edge_off",
+                    format!(
+                        "the {} cuts with its edge {off:.0} degrees off the way it goes, {:.1} m/s at {:.2} s",
+                        h.name,
+                        v[top].length(),
+                        secs(top)
+                    ),
+                    &format!(
+                        "say where the edge faces in the beats around it: `{} to=front edge=down` for a cut downwards, edge=left for one to the left",
+                        h.name
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// Stick figure of one frame from the right side and the front.
 pub fn figure(s: &Sight, f: usize) -> String {
     const W: usize = 21;
@@ -1146,6 +1438,11 @@ pub fn figure(s: &Sight, f: usize) -> String {
                 }
             }
         }
+        for h in &s.m.body.held {
+            for k in 0..=16 {
+                dot(h.end(p).lerp(h.tip(p), k as f64 / 16.0), '*', false);
+            }
+        }
         if let Some(i) = s.bone("head") {
             dot(p.at[i].lerp(p.end(&s.m.body, i), 0.6), 'O', true);
         }
@@ -1180,7 +1477,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
     if human {
         for (i, b) in s.m.body.bones.iter().enumerate() {
             let Some(l) = norms::limits(stem(&b.name)) else { continue };
-            let t = s.turns(i);
+            let t = s.folds(i);
             for (c, (lo, hi)) in l.iter().enumerate() {
                 let (mut over, mut when, mut val) = (0.0, 0, 0.0);
                 for (k, v) in t.iter().enumerate() {
@@ -1395,6 +1692,7 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
             "swing or spread the arm a little more there",
         );
     }
+    held_problems(s, &mut add);
     if let Some(x) = g.seam
         && x > 3.0
     {
@@ -1494,7 +1792,9 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
             w
         })
         .collect();
+    let moments: Vec<usize> = std::iter::once(0).chain(cuts.iter().map(|c| c.1.min(n - 1))).collect();
     let mut key: Vec<usize> = vec![0];
+    key.extend(s.m.body.held.iter().map(|h| tips(&s, h).1));
     for p in [&f.fastest_foot, &f.fastest_hand].into_iter().flatten() {
         // Just after the fastest moment: the hit itself.
         key.push(((p.at + 0.05) * FPS) as usize);
@@ -1565,6 +1865,7 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
         problems,
         facts: f,
         timeline,
+        held: held(&s, &moments),
         heights,
         figures,
     }

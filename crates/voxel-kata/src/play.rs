@@ -5,14 +5,15 @@ use std::collections::BTreeSet;
 
 use glam::{DQuat, DVec3};
 
-use crate::body::{Body, Side, numbers, side, stem, turn};
+use crate::body::{Body, Side, numbers, side, signs, stem, turn};
 use crate::curve::{Ease, Key, Track};
-use crate::lang::{Beat, Kata, Place, arc};
+use crate::held::{Aim, Before, other_hands, rolls, wield};
+use crate::lang::{Beat, Kata, Place, Way, arc};
 use crate::motion::{Motion, Weights, heading, lowest, place};
 
 pub const GRAVITY: f64 = 9.81;
 /// Seconds a planted foot takes to let go.
-const LET_GO: f64 = 0.12;
+pub(crate) const LET_GO: f64 = 0.12;
 
 /// The upper and middle bone of a hand or foot (arm and elbow, leg and
 /// knee): what bends to put it somewhere.
@@ -47,14 +48,25 @@ pub(crate) fn reach(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, t
     let Some((up, mid)) = limb(body, end) else { return };
     let p = place(body, root, turns);
     let (a, e) = (body.bones[mid].at, body.bones[end].at);
-    let d = (target - p.at[up]).length().min((a.length() + e.length()) * 0.9995);
+    let (u, m) = bend(body, mid, a, e, p.at[up], p.rot[up], turns[mid], target);
+    turns[mid] = m;
+    let parent = body.bones[up].parent.map_or(DQuat::IDENTITY, |i| p.rot[i]);
+    turns[up] = (parent.inverse() * u).normalize();
+}
+
+/// The turn of a limb's upper bone (in the world) and the bend of its
+/// middle joint that take the end from the joint `from` to `target`. The
+/// middle joint is `a` from the upper one, the end `e` from the middle one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bend(body: &Body, mid: usize, a: DVec3, e: DVec3, from: DVec3, up: DQuat, mut turn: DQuat, target: DVec3) -> (DQuat, DQuat) {
+    let d = (target - from).length().min((a.length() + e.length()) * 0.9995);
     // |a + mid * Rz(x) e| = d, solved for x.
-    let a1 = turns[mid].inverse() * a;
+    let a1 = turn.inverse() * a;
     let want = (d * d - a.length_squared() - e.length_squared()) / 2.0 - a1.z * e.z;
     let (c, s) = (a1.x * e.x + a1.y * e.y, a1.y * e.x - a1.x * e.y);
     let m = (c * c + s * s).sqrt();
     if m > 1e-9 {
-        let (mid0, phi, spread) = (turns[mid], s.atan2(c), (want / m).clamp(-1.0, 1.0).acos());
+        let (mid0, phi, spread) = (turn, s.atan2(c), (want / m).clamp(-1.0, 1.0).acos());
         let name = &body.bones[mid].name;
         let best = [phi + spread, phi - spread]
             .into_iter()
@@ -72,13 +84,11 @@ pub(crate) fn reach(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, t
                 cost(x).total_cmp(&cost(y))
             });
         if let Some((_, q)) = best {
-            turns[mid] = q;
+            turn = q;
         }
     }
-    let p = place(body, root, turns);
-    let fix = arc(p.at[end] - p.at[up], target - p.at[up], DVec3::Y);
-    let parent = body.bones[up].parent.map_or(DQuat::IDENTITY, |i| p.rot[i]);
-    turns[up] = (parent.inverse() * fix * p.rot[up]).normalize();
+    let fix = arc(up * (a + turn * e), target - from, DVec3::Y);
+    (fix * up, turn)
 }
 
 /// Turn `end` so it faces `rot` in the world.
@@ -98,7 +108,16 @@ struct Set {
     numbers: Vec<DVec3>,
     /// Came from a place or a direction, so any way round is as good.
     free: Vec<bool>,
+    /// Forearms: degrees rolled about their own length.
+    rolls: Vec<f64>,
+    /// Where held things point, in the world.
+    ways: Vec<Option<DVec3>>,
     up: f64,
+}
+
+/// A forearm's roll as a turn: on both sides + brings the palm down.
+fn rolled(body: &Body, i: usize, deg: f64) -> DQuat {
+    DQuat::from_rotation_y((deg * signs(&body.bones[i].name)[2]).to_radians())
 }
 
 fn set(body: &Body, b: &Beat) -> Set {
@@ -219,12 +238,60 @@ fn set(body: &Body, b: &Beat) -> Set {
             up
         }
     };
+    let mut rolled: Vec<f64> = (0..n).map(|i| b.pose.rolls.get(&i).copied().unwrap_or(0.0)).collect();
+    let root = DVec3::new(0.0, stand.y + up, 0.0);
+    let mut ways = vec![None; body.held.len()];
+    for (&k, point) in &b.pose.points {
+        let Some(h) = body.held.get(k) else { continue };
+        let mid = limb(body, h.hand);
+        // An elbow whose arm is not told how to twist may swing out.
+        let swivel = b.pose.reach.contains_key(&h.hand) && mid.is_some_and(|(u, _)| num[u].z == 0.0);
+        let before = turns.clone();
+        let mut roll = 0.0;
+        // Aiming at a place turns the hand, which moves the fist: go round.
+        for _ in 0..if matches!(point.way, Way::At(..)) { 3 } else { 1 } {
+            let way = match point.way {
+                Way::To(d) => facing * d,
+                Way::On(d) => d,
+                Way::At(p) => {
+                    let to = if p.world { p.at - under } else { facing * p.at };
+                    to - h.fist(&place(body, root, &turns))
+                }
+            };
+            turns = before.clone();
+            let aim = Aim {
+                hand: h.hand,
+                grasp: &h.grasp,
+                way,
+                edge: point.edge.map(|e| if matches!(point.way, Way::On(_)) { e } else { facing * e }),
+                fist: None,
+                swivel,
+            };
+            roll = wield(body, root, &mut turns, &aim, None).0;
+            ways[k] = Some(way.normalize_or(DVec3::X));
+        }
+        free[h.hand] = true;
+        if let Some((u, m)) = mid {
+            free[u] |= swivel;
+            if rolls(body, m) {
+                turns[m] = (turns[m] * DQuat::from_rotation_y(-roll)).normalize();
+                rolled[m] = roll.to_degrees() * signs(&body.bones[m].name)[2];
+            }
+            free[m] = true;
+        }
+    }
     for i in 0..n {
         if free[i] {
             num[i] = numbers(&body.bones[i].name, turns[i]);
         }
     }
-    Set { numbers: num, free, up }
+    Set {
+        numbers: num,
+        free,
+        rolls: rolled,
+        ways,
+        up,
+    }
 }
 
 fn keyed(t: f64, v: DVec3, ease: Ease) -> Key<DVec3> {
@@ -261,7 +328,13 @@ impl Kata {
                     .reach
                     .keys()
                     .flat_map(|&e| limb(body, e).map(|(u, m)| [u, m, e]).into_iter().flatten());
-                b.pose.turns.keys().copied().chain(limbs).collect::<Vec<_>>()
+                b.pose
+                    .turns
+                    .keys()
+                    .chain(b.pose.rolls.keys())
+                    .copied()
+                    .chain(limbs)
+                    .collect::<Vec<_>>()
             })
             .collect();
         let moves = |i: usize| !self.beats.is_empty() && (base.is_none() || named.contains(&i));
@@ -319,6 +392,12 @@ impl Kata {
             }
             written.push(Some(beats(self.lag * depth[i], &|k| Some(vals[k]), wrap)));
         }
+        let roll: Vec<Option<Track<DVec3>>> = (0..n)
+            .map(|i| {
+                let any = moves(i) && sets.iter().any(|s| s.rolls[i] != 0.0);
+                any.then(|| beats(self.lag * depth[i], &|k| Some(DVec3::X * sets[k].rolls[i]), wrap))
+            })
+            .collect();
         let closed = |f: &dyn Fn(&Beat) -> f64| match (self.beats.first(), self.beats.last()) {
             (Some(a), Some(b)) => (f(a) - f(b)).abs() < 1e-9,
             _ => true,
@@ -364,7 +443,11 @@ impl Kata {
                         let q = turn(&body.bones[i].name, k.v);
                         Key {
                             t: k.t,
-                            v: if i == 0 { yaw(k.facing) * q } else { q },
+                            v: match i {
+                                0 => yaw(k.facing) * q,
+                                _ if k.facing != 0.0 => q * rolled(body, i, k.facing),
+                                _ => q,
+                            },
                             ease: k.ease,
                         }
                     })
@@ -401,7 +484,10 @@ impl Kata {
             };
             for i in 0..n {
                 if let Some(v) = written[i].as_ref().and_then(|w| w.at(t)) {
-                    let q = turn(&body.bones[i].name, v);
+                    let mut q = turn(&body.bones[i].name, v);
+                    if let Some(r) = one(&roll[i], t) {
+                        q *= rolled(body, i, r);
+                    }
                     turns[i] = if i == 0 {
                         yaw(if base.is_some() { heading(turns[0]).to_degrees() } else { 0.0 }) * q
                     } else {
@@ -439,6 +525,12 @@ impl Kata {
         self.fly(&mut out, to_play);
         self.plant(&mut out, to_play);
         self.grip(&mut out, to_play);
+        self.steady(&mut out, &sets, &depth);
+        self.point(&mut out);
+        for o in out.body.held.iter_mut().flat_map(|h| &mut h.also) {
+            o.span = o.span.map(|(a, b)| (a * to_play, b * to_play));
+        }
+        other_hands(&mut out);
         if self.in_place {
             stay(&mut out);
         }
@@ -589,6 +681,126 @@ impl Kata {
         }
     }
 
+    /// Between two beats that point a thing nearly the same way it stays on
+    /// the line between them (a thrust keeps its point on the target); a
+    /// swing from one side to another goes the way the arm takes it.
+    fn steady(&self, m: &mut Motion, sets: &[Set], depth: &[f64]) {
+        if self.base.is_some() {
+            return;
+        }
+        let n = m.body.bones.len();
+        let count = self.beats.len();
+        for (k, h) in self.body.held.iter().enumerate() {
+            if self.aims.contains_key(&k) {
+                continue;
+            }
+            let late = self.lag * depth[h.hand];
+            let keys: Vec<Key<DVec3>> = (0..count)
+                .filter_map(|i| Some(keyed(self.beats[i].t, sets[i].ways[k]?, self.beats[i].ease)))
+                .collect();
+            if keys.windows(2).any(|w| w[1].t <= w[0].t) {
+                continue;
+            }
+            let track = Track::new(keys, None);
+            for f in 0..m.frames() {
+                let t = f as f64 / m.fps * self.speed - late;
+                let i = self.beats.partition_point(|b| b.t <= t);
+                if i == 0 || i >= count {
+                    continue;
+                }
+                let (Some(a), Some(b), Some(to)) = (sets[i - 1].ways[k], sets[i].ways[k], track.at(t)) else {
+                    continue;
+                };
+                let w = ((80.0 - a.angle_between(b).to_degrees()) / 40.0).clamp(0.0, 1.0);
+                if w <= 0.0 {
+                    continue;
+                }
+                let p = m.placed(f);
+                let fix = DQuat::IDENTITY.slerp(arc(h.way(&p), to, h.edge(&p)), w * w * (3.0 - 2.0 * w));
+                let root = m.root[f];
+                let turns = &mut m.turns[f * n..(f + 1) * n];
+                let was = turns.to_vec();
+                let aim = Aim {
+                    hand: h.hand,
+                    grasp: &h.grasp,
+                    way: fix * h.way(&p),
+                    edge: None,
+                    fist: None,
+                    swivel: false,
+                };
+                // Near how the hand is turned already, shared out between
+                // forearm and wrist.
+                wield(&m.body, root, turns, &aim, Some(Before::new(fix * p.rot[h.hand])));
+                for (now, was) in turns.iter_mut().zip(was) {
+                    *now = was.slerp(*now, w);
+                }
+            }
+        }
+    }
+
+    /// Things pointed frame by frame: by a track, or on a movement that
+    /// moves the arm by itself (`base`).
+    fn point(&self, m: &mut Motion) {
+        let n = m.body.bones.len();
+        let wrap = self.looped.then(|| self.seconds());
+        for (k, h) in self.body.held.iter().enumerate() {
+            let exact = self.aims.get(&k);
+            let way = if let Some(keys) = exact {
+                Track::new(keys.iter().map(|k| keyed(k.t, k.v, k.ease)).collect(), wrap)
+            } else if self.base.is_some() {
+                let mut keys: Vec<Key<DVec3>> = Vec::new();
+                for b in &self.beats {
+                    let d = match b.pose.points.get(&k).map(|p| p.way) {
+                        Some(Way::To(d)) => d,
+                        Some(Way::On(d)) => {
+                            let f = ((b.t / self.speed * m.fps).round() as usize).min(m.frames() - 1);
+                            yaw(heading(m.turns[f * n]).to_degrees()).inverse() * d
+                        }
+                        Some(Way::At(to)) => {
+                            let f = ((b.t / self.speed * m.fps).round() as usize).min(m.frames() - 1);
+                            let p = m.placed(f);
+                            let face = yaw(heading(m.turns[f * n]).to_degrees());
+                            let under = DVec3::new(m.root[f].x, 0.0, m.root[f].z);
+                            let to = if to.world { to.at } else { under + face * to.at };
+                            (face.inverse() * (to - h.fist(&p))).normalize_or(DVec3::X)
+                        }
+                        None => continue,
+                    };
+                    if keys.last().is_none_or(|l| l.t < b.t) && wrap.is_none_or(|w| b.t < w - 1e-6) {
+                        keys.push(keyed(b.t, d, b.ease));
+                    }
+                }
+                Track::new(keys, wrap)
+            } else {
+                continue;
+            };
+            let edge = self
+                .beats
+                .iter()
+                .find_map(|b| b.pose.points.get(&k)?.edge)
+                .filter(|_| exact.is_none());
+            let mut before = None;
+            for f in 0..m.frames() {
+                let Some(d) = way.at(f as f64 / m.fps * self.speed) else { break };
+                let r = if exact.is_some() {
+                    DQuat::IDENTITY
+                } else {
+                    yaw(heading(m.turns[f * n]).to_degrees())
+                };
+                let aim = Aim {
+                    hand: h.hand,
+                    grasp: &h.grasp,
+                    way: r * d,
+                    edge: edge.map(|e| r * e),
+                    fist: None,
+                    swivel: false,
+                };
+                let root = m.root[f];
+                before = Some(wield(&m.body, root, &mut m.turns[f * n..(f + 1) * n], &aim, before).1);
+            }
+        }
+    }
+
     /// The second hand keeps the place on what the first holds that it had
     /// when the grip began.
     fn grip(&self, m: &mut Motion, k: f64) {
@@ -658,6 +870,14 @@ pub fn mirrored(m: &Motion) -> Motion {
         let o = &m.body.bones[map[i]];
         b.at = DVec3::new(o.at.x, o.at.y, -o.at.z);
         b.tip = o.tip.map(|t| DVec3::new(t.x, t.y, -t.z));
+    }
+    for h in &mut out.body.held {
+        h.hand = map[h.hand];
+        h.grasp = h.grasp.mirrored();
+        for o in &mut h.also {
+            o.hand = map[o.hand];
+            o.grasp = o.grasp.mirrored();
+        }
     }
     out
 }

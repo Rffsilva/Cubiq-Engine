@@ -66,6 +66,8 @@ pub struct Part {
     pub melt: f32,
     /// How much finer than usual it is worked out.
     pub detail: f32,
+    /// How much more of the pictures' dots it gets than the rest.
+    pub care: f32,
     pub line: usize,
 }
 
@@ -75,12 +77,14 @@ impl Part {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
     Add,
     Cut,
     Keep,
     Paint,
+    /// Lifts the skin under it by this much, or presses it in (below 0).
+    Press(f32),
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +179,34 @@ pub enum Surface {
     Bricks,
     Hammered,
     Cloth,
+    Skin,
+    Leather,
+    Horn,
+    Hair,
+    Worn,
+    /// A person's skin: smooth, with pores.
+    Pores,
+}
+
+impl Surface {
+    /// Too fine for faces: felt only in pictures laid on a model.
+    pub fn is_deep(self) -> bool {
+        matches!(
+            self,
+            Surface::Skin | Surface::Leather | Surface::Horn | Surface::Hair | Surface::Worn | Surface::Pores
+        )
+    }
+
+    /// The size of its pattern in metres, when none is given.
+    pub fn usual(self) -> f32 {
+        match self {
+            Surface::Pores => 0.0008,
+            Surface::Skin | Surface::Leather | Surface::Worn => 0.006,
+            Surface::Horn => 0.012,
+            Surface::Hair => 0.003,
+            _ => 0.08,
+        }
+    }
 }
 
 pub const SURFACES: &[(&str, Surface)] = &[
@@ -188,6 +220,12 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("bricks", Surface::Bricks),
     ("hammered", Surface::Hammered),
     ("cloth", Surface::Cloth),
+    ("skin", Surface::Skin),
+    ("leather", Surface::Leather),
+    ("horn", Surface::Horn),
+    ("hair", Surface::Hair),
+    ("worn", Surface::Worn),
+    ("pores", Surface::Pores),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

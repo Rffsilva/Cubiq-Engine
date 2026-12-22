@@ -1,0 +1,17 @@
+// A one-handed sword slash from the right across to the left, stepping in, written by hand.
+body human height=1.75
+meant slash
+hold sword hand_r length=0.75 butt=0.12 blade
+lag 0.03
+pose guard: spine bend=5 twist=8; chest twist=8; neck twist=-14; hand_r at=0.38,1.10,0.18; sword to=1,0.8,-0.1 edge=down; arm_l swing=15 spread=18; elbow_l bend=70; foot_r at=0.10,0,0.12; foot_l at=-0.20,0,-0.12
+pose wind: spine bend=4 twist=22; chest twist=22; neck twist=-40; hand_r at=0.10,1.44,0.46; sword to=-0.5,0.9,0.5 edge=right; arm_l swing=50 spread=5; elbow_l bend=80; foot_r at=0.10,0,0.12; foot_l at=-0.22,0,-0.12
+pose hit: spine bend=10 twist=-4; chest twist=-6; neck twist=8; hand_r at=0.58,1.24,0.10; sword to=1,0.1,0.3 edge=left+down; arm_l swing=-10 spread=30; elbow_l bend=60; foot_r at=0.34,0,0.12; foot_l at=-0.36,0.03,-0.12
+pose through: spine bend=10 twist=-14; chest twist=-18; neck twist=28; hand_r at=0.42,1.04,-0.20; sword to=0.6,-0.2,-1; arm_l swing=-25 spread=34; elbow_l bend=50; foot_r at=0.30,0,0.12; foot_l at=-0.36,0.03,-0.12
+at 0 guard: hips turn=15
+at 0.40 wind: hips turn=30 fwd=0.05
+at 0.50 wind: hips turn=14 fwd=0.14; foot_r at=0.24,0.05,0.12
+at 0.68 hit linear: hips turn=2 fwd=0.32
+at 0.84 through out: hips turn=-12 fwd=0.38
+at 0.98 through: hips fwd=0.40
+at 1.5 guard stop: hips turn=15 fwd=0.46
+event 0.68 hit

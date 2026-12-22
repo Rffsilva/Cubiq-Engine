@@ -45,6 +45,15 @@ fn rigs_save_check_pose_and_travel() {
     assert!(feet.y.abs() < 1.0, "{feet}");
     assert!(m.voxels().iter().filter(|&&x| x != 0).count() > 4000);
 
+    // With something in the hand, held out in front; a wrong part is named.
+    let mut carry: voxel_sim::Attachment =
+        serde_json::from_value(json!({"part": "hand_r", "model": "@player_head", "offset": [0.8, 0, 0]})).unwrap();
+    let (c, _, _) = s.rig_pose_carrying(&player, &player.rest(), std::slice::from_ref(&carry)).unwrap();
+    assert!(c.size().x as f64 * v > m.size().x as f64 * v + 0.4, "{} {}", c.size(), m.size());
+    carry.part = "tentacle".into();
+    let e = s.rig_pose_carrying(&player, &player.rest(), &[carry]).unwrap_err();
+    assert!(e.message.contains("tentacle") && e.message.contains("hand_r"), "{e:?}");
+
     // Entities can use rigs; a missing rig is refused.
     let e = s
         .entity_place(&serde_json::from_value(json!({"kind": "npc", "pos": [0, 0, 0], "rig": "hero"})).unwrap())

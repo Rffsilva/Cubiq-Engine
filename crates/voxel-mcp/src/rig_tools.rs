@@ -73,6 +73,11 @@ pub struct RigPreviewArgs {
     /// sides.
     #[serde(default)]
     pub clip: Option<String>,
+    /// Models it carries, exactly as `game.attach` would put them:
+    /// [{"part": "hand_r", "model": "sword", "offset": [0, -0.08, 0],
+    /// "turn": [0, -90, 0]}]. To see that a sword sits in the hand.
+    #[serde(default)]
+    pub carry: Vec<voxel_sim::Attachment>,
     /// Frames of the clip, evenly spaced (1 to 8).
     #[serde(default = "four")]
     pub frames: u32,
@@ -171,7 +176,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Pictures of a rig: its rest pose from four sides, or a clip frame by frame side by side (time under each frame). Use after rig_save or clip_save to see that parts join up and motions look right. Figures are drawn larger than life so their fine voxels show (the note says how much).",
+        description = "Pictures of a rig: its rest pose from four sides, or a clip frame by frame side by side (time under each frame), with the models it carries (carry). Use after rig_save or clip_save to see that parts join up and motions look right. Figures are drawn larger than life so their fine voxels show (the note says how much).",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -181,7 +186,7 @@ impl VoxelServer {
             if !(1..=8).contains(&a.frames) {
                 return Err(ApiError::invalid("frames", "1 to 8 frames"));
             }
-            let (name, clip, frames) = (a.name.clone(), a.clip.clone(), a.frames);
+            let (name, clip, frames, carry) = (a.name.clone(), a.clip.clone(), a.frames, a.carry.clone());
             // Each frame posed into one model, all standing in a row along z.
             let (models, palette, times, scale) = self
                 .session_call(move |s| {
@@ -213,7 +218,7 @@ impl VoxelServer {
                     let mut models = Vec::new();
                     let mut scale = 1.0;
                     for p in &poses {
-                        let (m, v, feet) = s.rig_pose_model(&rig, p)?;
+                        let (m, v, feet) = s.rig_pose_carrying(&rig, p, &carry)?;
                         scale = VOXEL / v;
                         models.push((Arc::new(m), feet));
                     }
