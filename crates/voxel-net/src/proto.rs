@@ -285,6 +285,10 @@ pub struct State {
     /// them, sent when they change; empty: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<Vec<BusyLine>>,
+    /// Looping sounds this player hears (`game.loop`), all of them, sent
+    /// when they change; empty: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loops: Option<Vec<crate::loops::LoopView>>,
 }
 
 /// A long job the game's scripts are doing, shown to players so the game

@@ -918,6 +918,15 @@ impl PlaySession {
         let mut screen = screen_lines(&st);
         // Long jobs the game is doing: it is working, not frozen.
         screen.extend(self.core.busy.list.iter().map(|b| format!("game busy: {}", b.describe())));
+        // Looping sounds it hears all the time (rain, music).
+        screen.extend(
+            self.bots[b]
+                .client
+                .loops
+                .iter()
+                .filter(|l| !l.name.is_empty())
+                .map(|l| format!("hearing {}", l.describe())),
+        );
         if let Some(m) = &old {
             for (k, n) in &st.items {
                 let before = m.items.get(k).copied().unwrap_or(0);
@@ -1021,6 +1030,15 @@ impl PlaySession {
         let mut heard: BTreeMap<String, (usize, Option<[f64; 3]>)> = BTreeMap::new();
         for s in self.sounds.iter().skip(from_snd).filter(|s| s.heard_by == bot) {
             if s.by.as_deref() == Some(bot) {
+                continue;
+            }
+            // Looping sounds that changed.
+            if let Some(slot) = &s.slot {
+                changes.push(if s.name.is_empty() {
+                    format!("{slot} sound went quiet")
+                } else {
+                    format!("{slot} sound is now {} (looping)", s.name)
+                });
                 continue;
             }
             let k = heard.entry(s.name.clone()).or_insert((0, s.pos));
