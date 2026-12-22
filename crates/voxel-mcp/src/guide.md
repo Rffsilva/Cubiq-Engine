@@ -499,8 +499,8 @@ a dog's gaits, a bird, a snake, an insect...).
 Your own checks (`sound_listen`, `rig_preview`) find mistakes; only a
 person can say that a sword sounds like a crystal glass or a kick has no
 weight. A review puts a set of sounds and animations on one page. The
-person plays each one, rates it good, okay or bad, picks tags and writes
-a note, and you read the answers as data.
+person plays each one, scores it from 1 to 10, picks tags and writes a
+note, and you read the answers as data.
 
 1. Make the things and fix what your own checks find.
 2. `review_open {"name": "combat", "items": [...]}`. Each item says what
@@ -514,10 +514,11 @@ a note, and you read the answers as data.
      down, and the sound lands with the hit;
    - 2 to 4 of them, each with a `label`: the person also picks the best.
    `original` (a real recording or movement) plays next to a copy on the
-   same clock, and the question becomes same, close or different. Use it
-   only for a copy of that very thing, not for another of its kind. 10 to
-   20 items is a comfortable sitting. Offer your own words with
-   `problem_tags` and `praise_tags`, or ask your own `question`.
+   same clock, and the page also asks if the copy is the same, close,
+   different or better. Use it only for a copy of that very thing, not for
+   another of its kind. 10 to 20 items is a comfortable sitting. Offer
+   your own words with `problem_tags` and `praise_tags`, ask your own
+   `question`, or set another `scale` (3 to 10).
 3. Give the person the `url`. It works at the computer the engine runs
    on; `open_browser: true` opens it there, `phone: true` adds an address
    for a phone on the same Wi-Fi. A person somewhere else gets the page
@@ -528,14 +529,19 @@ a note, and you read the answers as data.
    the newest review without you: `cubiq review <project>`. Do that too
    after `cubiq tool review_open`, whose own address ends with the call.
 4. `review_read {"name": "combat", "wait_s": 50}`: a summary, then the
-   items, bad first, each with the rating, tags, note, picked version and
-   `do_next` (what each tag usually means and what to change). The note
+   items, bad first, each with the score, the rating it stands for (of 10:
+   8 and up good, 5 to 7 okay, below that bad), tags, note, picked version
+   and `do_next` (what each tag usually means and what to change). The note
    says more than the tags. `ears_wrong` marks sounds where the engine's
    ears and the person disagree: the person is right. `changed_since`
    means you changed the thing after it was judged.
 5. Fix the bad and okay ones and call `review_open` with the same name
    and ids: the next round shows the person what they said last time, and
    `before` lets you see whether it got better.
+
+The score is for the version they picked. How close it is to an original
+is a separate answer, `next_to_original`: a move can be different and
+still a 10.
 
 `review_list` shows every review and the people's taste over all rounds:
 what they praise, what they turn down and their notes. Read it before you

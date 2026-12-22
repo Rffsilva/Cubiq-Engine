@@ -104,10 +104,18 @@ async fn a_person_judges_and_the_agent_reads_it() {
         400
     );
 
+    for wrong in [
+        r#"{"item":"hop","score":11}"#,
+        r#"{"item":"hop","score":0}"#,
+        r#"{"item":"hop","next_to_original":"same"}"#,
+    ] {
+        assert_eq!(http(&url, "POST", "answers", &format!("{{\"answers\":[{wrong}]}}")).await.0, 400);
+    }
+
     let said = json!({"by": "", "answers": [
-        {"item": "pickup", "rating": "good", "tags": ["love it"], "note": ""},
+        {"item": "pickup", "score": 9, "tags": ["love it"], "note": ""},
         {"item": "walk", "rating": "bad", "tags": ["feet slide", "made up"], "note": "like on ice"},
-        {"item": "hop", "rating": "okay", "tags": [], "note": "", "pick": "airy"},
+        {"item": "hop", "score": 7, "tags": ["love it"], "note": "", "pick": "airy"},
     ]});
     assert_eq!(http(&url, "POST", "answers", &said.to_string()).await.0, 200);
     let (_, mine) = http(&url, "GET", "answers?by=", "").await;
@@ -118,7 +126,13 @@ async fn a_person_judges_and_the_agent_reads_it() {
     let late = url.clone();
     let answer = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-        http(&late, "POST", "answers", r#"{"answers":[{"item":"copy","rating":"bad"}]}"#).await
+        http(
+            &late,
+            "POST",
+            "answers",
+            r#"{"answers":[{"item":"copy","score":10,"next_to_original":"different"}]}"#,
+        )
+        .await
     });
     let began = std::time::Instant::now();
     let r = ok(&mut c, "review_read", json!({"name": "first", "wait_s": 45})).await;
@@ -132,6 +146,16 @@ async fn a_person_judges_and_the_agent_reads_it() {
     assert!(walk["do_next"][0].as_str().unwrap().starts_with("feet slide: "));
     assert_eq!(walk["changed_since"], false);
     assert_eq!(item(&r, "hop")["said"][0]["pick"], "airy");
+    // A score stands for a rating; being unlike the original does not.
+    assert_eq!(
+        (&item(&r, "hop")["verdict"], &item(&r, "hop")["score"]),
+        (&json!("okay"), &json!(7.0))
+    );
+    assert!(item(&r, "hop")["do_next"][0].as_str().unwrap().contains("every tag is praise"));
+    assert_eq!(item(&r, "pickup")["verdict"], "good");
+    assert_eq!(item(&r, "copy")["verdict"], "good");
+    assert_eq!(item(&r, "copy")["said"][0]["next_to_original"], "different");
+    assert!(r["summary"].as_str().unwrap().contains("8.7 of 10 on average"), "{r}");
     assert_eq!(item(&r, "hop")["shown"]["airy"]["sound"], "whoosh");
     assert!(item(&r, "pickup")["ears"]["overall"].as_f64().unwrap() > 0.0);
     assert!(r["summary"].as_str().unwrap().contains("4 of 4 items rated"), "{r}");

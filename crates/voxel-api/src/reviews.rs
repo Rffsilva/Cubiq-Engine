@@ -93,7 +93,7 @@ pub struct ReviewItem {
     /// What to play: one thing, or 2 to 4 versions to choose between.
     pub show: Vec<ReviewMedia>,
     /// The real recording or the animation it copies. The page plays both
-    /// and asks if they are the same, close or different.
+    /// and also asks how close they are.
     #[serde(default)]
     pub original: Option<ReviewMedia>,
 }
@@ -117,23 +117,30 @@ pub struct ReviewOpen {
     /// Praise tags to offer instead of the engine's own.
     #[serde(default)]
     pub praise_tags: Vec<String>,
+    /// People score each item from 1 to this, 3 to 10. Default 10. The top
+    /// fifth counts as good, the rest of the upper half as okay.
+    #[serde(default)]
+    pub scale: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Rating {
-    /// Good (for a copy: the same as the original).
-    #[serde(alias = "same")]
     Good,
-    /// Okay (for a copy: close).
-    #[serde(alias = "close")]
     Okay,
-    /// Bad (for a copy: different).
-    #[serde(alias = "different")]
     Bad,
 }
 
 impl Rating {
+    fn of(score: u8, scale: u8) -> Self {
+        let s = u32::from(score) * 10;
+        match u32::from(scale) {
+            n if s >= n * 8 => Rating::Good,
+            n if s >= n * 5 => Rating::Okay,
+            _ => Rating::Bad,
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             Rating::Good => "good",
@@ -146,6 +153,10 @@ impl Rating {
 /// What one person said about one item.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewAnswer {
+    /// From 1 (terrible) to the review's scale, 10 unless it says otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<u8>,
+    /// Follows from the score; give it alone when a person only said "good".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating: Option<Rating>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +167,19 @@ pub struct ReviewAnswer {
     /// "" when they liked none of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pick: Option<String>,
+    /// With an original: how it compares. No word on how good it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_to_original: Option<Likeness>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Likeness {
+    Same,
+    Close,
+    Different,
+    /// Different, and they like it more than the original.
+    Better,
 }
 
 impl ReviewAnswer {
@@ -224,7 +248,13 @@ struct SavedRound {
     name: String,
     round: u32,
     title: String,
+    #[serde(default = "ten")]
+    scale: u8,
     items: Vec<SavedItem>,
+}
+
+fn ten() -> u8 {
+    10
 }
 
 /// Judge name -> item id -> answer.
@@ -255,6 +285,8 @@ pub struct ReviewSaid {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct ReviewBefore {
     pub round: u32,
+    /// Scores in that round went from 1 to this.
+    pub scale: u8,
     pub said: Vec<ReviewSaid>,
 }
 
@@ -265,8 +297,11 @@ pub struct ReviewItemResult {
     /// sound, music, animation or picture.
     pub kind: String,
     /// good, okay, bad, mixed (people disagree by more than a step) or
-    /// unrated. With an original: good = same, okay = close, bad = different.
+    /// unrated.
     pub verdict: String,
+    /// The average score, when people gave one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
     pub said: Vec<ReviewSaid>,
     /// What was played, by version label.
     pub shown: BTreeMap<String, ReviewMedia>,
@@ -291,6 +326,8 @@ pub struct ReviewResult {
     pub name: String,
     pub round: u32,
     pub title: String,
+    /// Scores go from 1 to this.
+    pub scale: u8,
     /// One or two lines: how it went, and what to work on first.
     pub summary: String,
     /// Every item has a rating.
@@ -516,6 +553,18 @@ impl ReviewDesk {
                 return Err(ApiError::invalid(field("pick"), format!("'{p}' is not a version of '{}'", a.item))
                     .with_hint(format!("its versions: {}", have.join(", "))));
             }
+            if a.answer.score.is_some_and(|s| s < 1 || s > saved.scale) {
+                return Err(ApiError::invalid(
+                    field("score"),
+                    format!("a whole number from 1 to {}", saved.scale),
+                ));
+            }
+            if a.answer.next_to_original.is_some() && item.original.is_none() {
+                return Err(ApiError::invalid(
+                    field("next_to_original"),
+                    format!("'{}' was not shown beside an original", a.item),
+                ));
+            }
         }
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = self.answers()?;
@@ -530,7 +579,11 @@ impl ReviewDesk {
             if a.answer.is_empty() {
                 mine.remove(&a.item);
             } else {
-                mine.insert(a.item.clone(), a.answer.clone());
+                let mut x = a.answer.clone();
+                if let Some(s) = x.score {
+                    x.rating = Some(Rating::of(s, saved.scale));
+                }
+                mine.insert(a.item.clone(), x);
             }
         }
         if mine.is_empty() {
@@ -574,6 +627,11 @@ fn verdict(said: &[ReviewSaid]) -> &'static str {
     }
 }
 
+fn mean(v: impl Iterator<Item = f32>) -> Option<f32> {
+    let (sum, n) = v.fold((0.0, 0.0), |(s, n), x| (s + x, n + 1.0));
+    (n > 0.0).then(|| (sum / n * 10.0).round() / 10.0)
+}
+
 fn plural(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
@@ -587,6 +645,10 @@ impl Session {
         if a.items.is_empty() || a.items.len() > MAX_ITEMS {
             return Err(ApiError::invalid("items", format!("1 to {MAX_ITEMS} items"))
                 .with_hint("about 10 to 20 is a comfortable sitting; put the rest in another review"));
+        }
+        let scale = a.scale.unwrap_or(ten());
+        if !(3..=10).contains(&scale) {
+            return Err(ApiError::invalid("scale", "3 to 10"));
         }
         for (f, t) in [("problem_tags", &a.problem_tags), ("praise_tags", &a.praise_tags)] {
             if t.len() > 30 || t.iter().any(|t| t.trim().is_empty() || t.chars().count() > 60) {
@@ -732,7 +794,7 @@ impl Session {
                 a.items.len()
             ));
         }
-        let head = json!({"name": a.name, "round": round, "title": title, "intro": a.intro})
+        let head = json!({"name": a.name, "round": round, "title": title, "intro": a.intro, "scale": scale})
             .to_string()
             .replace('<', "\\u003c");
         let data = format!("{{\"review\":{head},\"items\":[{}]}}", on_page.join(","));
@@ -749,10 +811,11 @@ impl Session {
         write_json(
             &dir_of(&root, &a.name).join(format!("round-{round}.json")),
             &SavedRound {
-                format: 1,
+                format: 2,
                 name: a.name.clone(),
                 round,
                 title,
+                scale,
                 items,
             },
         )?;
@@ -784,7 +847,8 @@ impl Session {
             };
             let s = said(&desk.answers()?, id);
             if !s.is_empty() {
-                return Ok(Some(ReviewBefore { round, said: s }));
+                let scale = desk.saved()?.scale;
+                return Ok(Some(ReviewBefore { round, scale, said: s }));
             }
         }
         Ok(None)
@@ -828,7 +892,7 @@ impl Session {
         }
         if list.is_empty() {
             return Err(ApiError::invalid("answers", "nothing to record").with_hint(
-                "give answers: [{\"item\": \"coin\", \"rating\": \"good\", \"tags\": [], \"note\": \"\"}] or pasted: the text from the page",
+                "give answers: [{\"item\": \"coin\", \"score\": 8, \"tags\": [], \"note\": \"\"}] or pasted: the text from the page",
             ));
         }
         let desk = ReviewDesk::find(self.project_root()?, &a.name, round)?;
@@ -861,6 +925,14 @@ impl Session {
                     "no reason given: do not guess at one fix; ask them, or show 2 to 4 clearly different directions next round".into(),
                 );
             }
+            if !used_none
+                && !said.iter().any(|s| s.answer.tags.iter().any(|t| !tags::is_praise(&it.kind, t)))
+                && matches!(v, "bad" | "okay")
+            {
+                do_next.push(format!(
+                    "rated {v} but every tag is praise: read the note, and ask what is missing before you change it"
+                ));
+            }
             // With several versions the ears' word is about the one picked.
             let picked: BTreeSet<&str> = said
                 .iter()
@@ -878,14 +950,15 @@ impl Session {
                 _ => None,
             };
             let ears = judged.and_then(|m| m.ears.clone());
-            // Next to an original, "bad" means different, which is no word on
-            // the sound itself unless a problem tag says so.
-            let ears_wrong = match (&ears, v, &it.original) {
-                (Some(e), "bad", o) if e.overall >= 8.0 && (o.is_none() || quality) => Some(format!(
+            // In rounds before the scale, "bad" next to an original meant
+            // different: no word on the sound unless a problem tag says so.
+            let likeness = saved.format < 2 && it.original.is_some();
+            let ears_wrong = match (&ears, v) {
+                (Some(e), "bad") if e.overall >= 8.0 && (!likeness || quality) => Some(format!(
                     "the ears gave it {:.1} of 10 but people call it bad: trust the people, and do not count on the ears for this kind of sound",
                     e.overall
                 )),
-                (Some(e), "good", None) if e.overall < 6.0 => Some(format!(
+                (Some(e), "good") if e.overall < 6.0 && !likeness => Some(format!(
                     "the ears gave it only {:.1} of 10 but people like it: keep it, and ignore the ears' complaint here",
                     e.overall
                 )),
@@ -901,6 +974,7 @@ impl Session {
                 meant: it.meant.clone(),
                 kind: it.kind.clone(),
                 verdict: v.into(),
+                score: mean(said.iter().filter_map(|s| s.answer.score.map(f32::from))),
                 shown: it
                     .show
                     .iter()
@@ -916,14 +990,19 @@ impl Session {
             });
         }
         let order = ["bad", "mixed", "okay", "good", "unrated"];
-        items.sort_by_key(|i| order.iter().position(|o| *o == i.verdict));
+        let place = |i: &ReviewItemResult| order.iter().position(|o| *o == i.verdict);
+        items.sort_by(|a, b| {
+            let score = |i: &ReviewItemResult| i.score.unwrap_or(f32::MAX);
+            place(a).cmp(&place(b)).then(score(a).total_cmp(&score(b)))
+        });
         let unrated: Vec<String> = items.iter().filter(|i| i.verdict == "unrated").map(|i| i.id.clone()).collect();
         let rated = items.len() - unrated.len();
         Ok(ReviewResult {
             name: name.into(),
             round: desk.round,
             title: saved.title,
-            summary: summary(&items, rated),
+            scale: saved.scale,
+            summary: summary(&items, rated, saved.scale),
             done: unrated.is_empty(),
             rated,
             unrated,
@@ -977,7 +1056,10 @@ impl Session {
                             }
                         }
                         if !s.answer.note.is_empty() {
-                            let r = s.answer.rating.map_or("unrated", Rating::word);
+                            let mut r = s.answer.rating.map_or("unrated", Rating::word).to_string();
+                            if let Some(x) = s.answer.score {
+                                r += &format!(", {x} of {}", saved.scale);
+                            }
                             t.notes.push(format!("{on} ({r}): {}", s.answer.note));
                         }
                     }
@@ -1039,7 +1121,7 @@ fn page_info(desk: &ReviewDesk, items: usize, bytes: usize, notes: Vec<String>) 
     }
 }
 
-fn summary(items: &[ReviewItemResult], rated: usize) -> String {
+fn summary(items: &[ReviewItemResult], rated: usize, scale: u8) -> String {
     if rated == 0 {
         return format!("nobody has rated any of the {} yet", plural(items.len(), "item"));
     }
@@ -1051,10 +1133,17 @@ fn summary(items: &[ReviewItemResult], rated: usize) -> String {
         }
     }
     let mut s = format!("{rated} of {} rated: {}", plural(items.len(), "item"), parts.join(", "));
+    if let Some(m) = mean(items.iter().filter_map(|i| i.score)) {
+        s += &format!(", {m} of {scale} on average");
+    }
     if let Some(w) = items.iter().find(|i| matches!(i.verdict.as_str(), "bad" | "mixed" | "okay")) {
         let tags: BTreeSet<&str> = w.said.iter().flat_map(|a| a.answer.tags.iter().map(String::as_str)).collect();
         let note = w.said.iter().map(|a| a.answer.note.as_str()).find(|n| !n.is_empty());
-        s += &format!(". Work first on '{}' ({})", w.id, w.verdict);
+        s += &format!(". Work first on '{}' ({}", w.id, w.verdict);
+        if let Some(x) = w.score {
+            s += &format!(", {x} of {scale}");
+        }
+        s.push(')');
         if !tags.is_empty() {
             s += &format!(": {}", tags.into_iter().collect::<Vec<_>>().join(", "));
         }
