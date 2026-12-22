@@ -31,7 +31,6 @@ pub struct Comparison {
 
 /// Points of a body followed over time.
 pub(crate) struct Paths {
-    pub fps: f64,
     /// Per bone name, positions per frame.
     pub names: Vec<String>,
     pub at: Vec<Vec<DVec3>>,
@@ -44,7 +43,6 @@ pub(crate) fn paths(m: &Motion, placed: &[Placed]) -> Paths {
     let n = m.body.bones.len();
     let leaf: Vec<usize> = (0..n).filter(|&i| m.body.children(i).next().is_none()).collect();
     Paths {
-        fps: m.fps,
         names: m.body.bones.iter().map(|b| b.name.clone()).collect(),
         at: (0..n).map(|i| placed.iter().map(|p| p.at[i]).collect()).collect(),
         ends: leaf.iter().map(|&i| placed.iter().map(|p| p.end(&m.body, i)).collect()).collect(),
@@ -58,7 +56,11 @@ pub(crate) fn rate(p: &[DVec3], fps: f64) -> Vec<DVec3> {
     (0..n)
         .map(|i| {
             let (a, b) = (i.saturating_sub(1), (i + 1).min(n - 1));
-            if b == a { DVec3::ZERO } else { (p[b] - p[a]) * fps / (b - a) as f64 }
+            if b == a {
+                DVec3::ZERO
+            } else {
+                (p[b] - p[a]) * fps / (b - a) as f64
+            }
         })
         .collect()
 }
@@ -89,7 +91,9 @@ pub(crate) fn contacts(m: &Motion, placed: &[Placed]) -> Vec<(usize, Vec<bool>)>
             let a: Vec<DVec3> = placed.iter().map(|p| p.at[i]).collect();
             let b: Vec<DVec3> = placed.iter().map(|p| p.end(&m.body, i)).collect();
             let v = rate(&smooth(&a, m.fps, 0.05), m.fps);
-            let on = (0..a.len()).map(|f| a[f].y.min(b[f].y) < 0.035 * h && v[f].length() < 0.4 * h).collect();
+            let on = (0..a.len())
+                .map(|f| a[f].y.min(b[f].y) < 0.035 * h && v[f].length() < 0.4 * h)
+                .collect();
             (i, on)
         })
         .collect()
@@ -133,7 +137,10 @@ fn f1(a: &[f64], b: &[f64], tol: f64) -> f64 {
     let mut used = vec![false; b.len()];
     let mut hit = 0;
     for x in a {
-        if let Some(j) = (0..b.len()).filter(|&j| !used[j] && (b[j] - x).abs() <= tol).min_by(|&i, &j| (b[i] - x).abs().total_cmp(&(b[j] - x).abs())) {
+        if let Some(j) = (0..b.len())
+            .filter(|&j| !used[j] && (b[j] - x).abs() <= tol)
+            .min_by(|&i, &j| (b[i] - x).abs().total_cmp(&(b[j] - x).abs()))
+        {
             used[j] = true;
             hit += 1;
         }
@@ -152,7 +159,12 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
     let size = a.body.height();
     let scale = size / b.body.height();
     let scale = if (scale - 1.0).abs() < 0.02 { 1.0 } else { scale };
-    let pairs: Vec<(usize, usize)> = xa.names.iter().enumerate().filter_map(|(i, n)| Some((i, xb.names.iter().position(|m| m == n)?))).collect();
+    let pairs: Vec<(usize, usize)> = xa
+        .names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| Some((i, xb.names.iter().position(|m| m == n)?)))
+        .collect();
     let ends: Vec<(usize, usize)> = xa
         .end_names
         .iter()
@@ -172,7 +184,13 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
             score: ((100.0 * (-(error / soft)).exp()) * 10.0).round() / 10.0,
         });
     };
-    let d = |f: &dyn Fn(usize, usize, usize) -> f64| mean((0..frames).flat_map(|k| pairs.iter().map(move |&(i, j)| (k, i, j))).map(|(k, i, j)| f(k, i, j)));
+    let d = |f: &dyn Fn(usize, usize, usize) -> f64| {
+        mean(
+            (0..frames)
+                .flat_map(|k| pairs.iter().map(move |&(i, j)| (k, i, j)))
+                .map(|(k, i, j)| f(k, i, j)),
+        )
+    };
 
     add(
         "position",
@@ -201,7 +219,11 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
     add(
         "hands_and_feet",
         "how far the ends of hands, feet and head are from where they should be",
-        mean((0..frames).flat_map(|k| ends.iter().map(move |&(i, j)| (k, i, j))).map(|(k, i, j)| xa.ends[i][k].distance(xb.ends[j][k] * scale))) * mm,
+        mean(
+            (0..frames)
+                .flat_map(|k| ends.iter().map(move |&(i, j)| (k, i, j)))
+                .map(|(k, i, j)| xa.ends[i][k].distance(xb.ends[j][k] * scale)),
+        ) * mm,
         "mm",
         120.0,
     );
@@ -244,15 +266,35 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
     }
     let samples = (frames * pairs.len()).max(1) as f64;
     let floor = |per: f64| samples * per * size / 1.75;
-    add("speed", "difference of joint speeds, against how fast it moves (MPJVE)", 100.0 * dv / (sv + floor(0.05)), "%", 60.0);
-    add("acceleration", "difference of accelerations, against the reference's", 100.0 * da / (sa + floor(1.0)), "%", 100.0);
+    add(
+        "speed",
+        "difference of joint speeds, against how fast it moves (MPJVE)",
+        100.0 * dv / (sv + floor(0.05)),
+        "%",
+        60.0,
+    );
+    add(
+        "acceleration",
+        "difference of accelerations, against the reference's",
+        100.0 * da / (sa + floor(1.0)),
+        "%",
+        100.0,
+    );
     let (ja, jb) = ((ja / samples).sqrt() + 5.0, (jb / samples).sqrt() + 5.0);
-    add("smoothness", "how much smoother or shakier it is (jerk ratio)", 100.0 * (jb / ja).ln().abs(), "%", 100.0);
+    add(
+        "smoothness",
+        "how much smoother or shakier it is (jerk ratio)",
+        100.0 * (jb / ja).ln().abs(),
+        "%",
+        100.0,
+    );
     // Feet on the ground.
     let (ca, cb) = (contacts(a, &pa), contacts(b, &pb));
     let (mut tp, mut miss) = (0.0, 0.0);
     for (i, on) in &ca {
-        let Some((_, other)) = cb.iter().find(|(j, _)| a.body.bones[*i].name == b.body.bones[*j].name) else { continue };
+        let Some((_, other)) = cb.iter().find(|(j, _)| a.body.bones[*i].name == b.body.bones[*j].name) else {
+            continue;
+        };
         for k in 0..frames {
             match (on[k], other[k]) {
                 (true, true) => tp += 1.0,
@@ -262,7 +304,13 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
         }
     }
     let cf = if tp + miss == 0.0 { 1.0 } else { tp / (tp + miss) };
-    add("foot_contacts", "moments the feet are on the ground (F-measure)", 100.0 * (1.0 - cf), "% missed", 50.0);
+    add(
+        "foot_contacts",
+        "moments the feet are on the ground (F-measure)",
+        100.0 * (1.0 - cf),
+        "% missed",
+        50.0,
+    );
     // Hits: the peaks of speed of hands and feet.
     let limbs: Vec<(usize, usize)> = ends
         .iter()
@@ -271,12 +319,28 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
         .collect();
     let hf = mean(limbs.iter().map(|&(i, j)| {
         let over = 0.5 * size / 1.75;
-        f1(&hits(&xa.ends[i][..frames], fps, over), &hits(&xb.ends[j][..frames], fps, over / scale), 0.05)
+        f1(
+            &hits(&xa.ends[i][..frames], fps, over),
+            &hits(&xb.ends[j][..frames], fps, over / scale),
+            0.05,
+        )
     }));
     let hf = if limbs.is_empty() { 1.0 } else { hf };
-    add("timing", "moments the hands and feet are fastest, within 50 ms (F-measure)", 100.0 * (1.0 - hf), "% missed", 50.0);
+    add(
+        "timing",
+        "moments the hands and feet are fastest, within 50 ms (F-measure)",
+        100.0 * (1.0 - hf),
+        "% missed",
+        50.0,
+    );
     let (la, lb) = (a.length(), b.length());
-    add("length", "difference of length", 100.0 * (la - lb).abs() / la.max(1.0 / fps), "%", 25.0);
+    add(
+        "length",
+        "difference of length",
+        100.0 * (la - lb).abs() / la.max(1.0 / fps),
+        "%",
+        25.0,
+    );
 
     let similarity = mean(out.iter().map(|m| m.score));
     let mut low: Vec<&Measure> = out.iter().filter(|m| m.score < 90.0).collect();
@@ -284,7 +348,11 @@ pub fn compare(a: &Motion, b: &Motion) -> Comparison {
     let weakest = if low.is_empty() {
         "all measures are close".into()
     } else {
-        low.iter().take(3).map(|m| format!("{} ({} {} off)", m.name, m.error, m.unit)).collect::<Vec<_>>().join(", ")
+        low.iter()
+            .take(3)
+            .map(|m| format!("{} ({} {} off)", m.name, m.error, m.unit))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     Comparison {
         similarity: (similarity * 10.0).round() / 10.0,

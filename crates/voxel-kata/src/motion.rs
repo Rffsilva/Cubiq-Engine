@@ -90,9 +90,22 @@ impl Motion {
         if n == 0 {
             return self;
         }
-        let mut low: Vec<f64> = (0..n).map(|f| lowest(&self.body, &self.placed(f))).collect();
-        low.sort_by(f64::total_cmp);
-        let y = low[n / 50];
+        // Where the lowest point rests: frames where it barely moves. A
+        // jump's landing or a slipped marker may dip below that.
+        let low: Vec<(f64, DVec3)> = (0..n).map(|f| lowest_point(&self.body, &self.placed(f))).collect();
+        let gap = ((self.fps * 0.05).round() as usize).max(1);
+        let mut still: Vec<f64> = (gap..n)
+            .filter(|&f| low[f].1.distance(low[f - gap].1) * self.fps / (gap as f64) < 0.25 * self.body.height())
+            .map(|f| low[f].0)
+            .collect();
+        let y = if still.len() * 20 >= n && still.len() > 5 {
+            still.sort_by(f64::total_cmp);
+            still[still.len() / 5]
+        } else {
+            let mut all: Vec<f64> = low.iter().map(|l| l.0).collect();
+            all.sort_by(f64::total_cmp);
+            all[n / 50]
+        };
         for p in &mut self.root {
             p.y -= y;
         }
@@ -133,7 +146,7 @@ impl Motion {
         let n = if self.looped {
             (self.length() * fps).round() as usize
         } else {
-            (self.length() * fps + 1e-6).floor() as usize + 1
+            (self.length() * fps + 0.02).floor() as usize + 1
         };
         let mut out = Motion {
             body: self.body.clone(),
@@ -185,9 +198,71 @@ impl Placed {
 
 /// Height of the lowest point of the body (joints and tips).
 pub fn lowest(body: &Body, p: &Placed) -> f64 {
-    let mut y = f64::MAX;
+    lowest_point(body, p).0
+}
+
+/// The lowest point of the body and its height.
+pub fn lowest_point(body: &Body, p: &Placed) -> (f64, DVec3) {
+    let mut best = (f64::MAX, DVec3::ZERO);
     for i in 0..body.bones.len() {
-        y = y.min(p.at[i].y).min(p.end(body, i).y);
+        for q in [p.at[i], p.end(body, i)] {
+            if q.y < best.0 {
+                best = (q.y, q);
+            }
+        }
     }
-    y
+    best
+}
+
+/// Shares of body weight (de Leva 1996), along the bone from its joint.
+fn weight(name: &str) -> (f64, f64) {
+    match crate::body::stem(name) {
+        "hips" => (0.11, 0.3),
+        "spine" => (0.16, 0.5),
+        "chest" => (0.16, 0.5),
+        "neck" => (0.01, 0.5),
+        "head" => (0.07, 0.6),
+        "arm" => (0.027, 0.5),
+        "elbow" => (0.016, 0.45),
+        "hand" => (0.006, 0.6),
+        "leg" => (0.142, 0.42),
+        "knee" => (0.043, 0.44),
+        "foot" => (0.01, 0.5),
+        "toe" => (0.004, 0.5),
+        "collar" => (0.0, 0.0),
+        "tail" => (0.005, 0.5),
+        _ => (0.01, 0.5),
+    }
+}
+
+/// How the weight is spread over a body's bones.
+pub struct Weights(Vec<(f64, f64, Option<usize>)>);
+
+impl Weights {
+    pub fn of(body: &Body) -> Self {
+        Self(
+            (0..body.bones.len())
+                .map(|i| {
+                    let (share, along) = weight(&body.bones[i].name);
+                    let next = if body.bones[i].tip.is_none() {
+                        body.children(i).next()
+                    } else {
+                        None
+                    };
+                    (share, along, next)
+                })
+                .collect(),
+        )
+    }
+
+    /// The middle of the body's weight.
+    pub fn middle(&self, body: &Body, p: &Placed) -> DVec3 {
+        let (mut s, mut t) = (DVec3::ZERO, 0.0);
+        for (i, &(share, along, next)) in self.0.iter().enumerate() {
+            let end = next.map_or_else(|| p.end(body, i), |c| p.at[c]);
+            s += p.at[i].lerp(end, along) * share;
+            t += share;
+        }
+        if t > 0.0 { s / t } else { p.at[0] }
+    }
 }

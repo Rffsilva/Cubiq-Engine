@@ -44,6 +44,8 @@ pub mod figures;
 pub mod library;
 #[path = "lighting.rs"]
 pub mod lighting;
+#[path = "motions.rs"]
+pub mod motions;
 #[path = "overview.rs"]
 pub mod overview;
 #[path = "pins.rs"]

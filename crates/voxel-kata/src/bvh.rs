@@ -65,7 +65,10 @@ fn known(raw: &str, taken: &[String]) -> Option<String> {
         (_, Some(a)) if raw.ends_with("_R") || raw.ends_with("_r") => format!("right{a}"),
         _ => n.clone(),
     };
-    if ["index", "thumb", "middle", "ring", "pinky", "finger"].iter().any(|f| n.contains(f)) {
+    if ["index", "thumb", "middle", "ring", "pinky", "finger"]
+        .iter()
+        .any(|f| n.contains(f))
+    {
         return None;
     }
     if let Some((_, ours)) = NAMES.iter().find(|(k, _)| n.starts_with(k)) {
@@ -99,6 +102,9 @@ pub struct Options {
     pub skip: usize,
     /// Keep at most this many frames a second (whole steps only).
     pub max_fps: Option<f64>,
+    /// The true frame rate, when the file's is wrong (it happens: some
+    /// recordings made at 60 say 120).
+    pub fps: Option<f64>,
 }
 
 pub fn read(text: &str, o: &Options) -> Result<Motion, String> {
@@ -107,7 +113,11 @@ pub fn read(text: &str, o: &Options) -> Result<Motion, String> {
     let mut in_end = false;
     let mut lines = text.lines();
     let mut order = 0usize;
-    let nums = |s: &[&str]| -> Result<Vec<f64>, String> { s.iter().map(|x| x.parse::<f64>().map_err(|_| format!("'{x}' is not a number"))).collect() };
+    let nums = |s: &[&str]| -> Result<Vec<f64>, String> {
+        s.iter()
+            .map(|x| x.parse::<f64>().map_err(|_| format!("'{x}' is not a number")))
+            .collect()
+    };
     for line in lines.by_ref() {
         let w: Vec<&str> = line.split_whitespace().collect();
         match w.first().copied() {
@@ -176,6 +186,9 @@ pub fn read(text: &str, o: &Options) -> Result<Motion, String> {
             if !(1e-4..=1.0).contains(&dt) {
                 return Err(format!("frame time {dt} is out of range"));
             }
+            if let Some(f) = o.fps.filter(|f| *f > 0.0) {
+                dt = 1.0 / f;
+            }
             if let Some(m) = o.max_fps {
                 step = ((1.0 / dt / m).round() as usize).max(1);
             }
@@ -236,20 +249,29 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
     let mut names: Vec<String> = Vec::with_capacity(n);
     let mut keep = vec![true; n];
     let first_child = |i: usize| joints.iter().position(|j| j.parent == Some(i));
+    // A file with Kata's own bone names (as [`write`] makes): elsewhere a
+    // "left leg" is often the shin.
+    let own = ["leg_l", "knee_l", "foot_l"].iter().all(|n| joints.iter().any(|j| j.name == *n));
     for (i, j) in joints.iter().enumerate() {
         if i == 0 {
             names.push("hips".into());
             continue;
         }
-        let name = known(&j.name, &names);
+        let name = if own { Some(j.name.clone()) } else { known(&j.name, &names) };
         // Empty joints (CMU's hip joints) and fingers carry no shape.
         let lower = j.name.to_lowercase();
-        let finger = ["index", "thumb", "middle", "ring", "pinky", "finger"].iter().any(|f| lower.contains(f));
+        let finger = ["index", "thumb", "middle", "ring", "pinky", "finger"]
+            .iter()
+            .any(|f| lower.contains(f));
         if finger || (name.is_none() && first_child(i).is_none() && j.end.is_none_or(|e| e.length() < 1e-9)) {
             keep[i] = false;
         }
         names.push(name.unwrap_or_else(|| {
-            let mut n: String = j.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+            let mut n: String = j
+                .name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+                .collect();
             while names.contains(&n) {
                 n.push('x');
             }
@@ -259,10 +281,26 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
             keep[i] = false;
         }
     }
-    let human = ["leg_l", "leg_r", "knee_l", "knee_r", "foot_l", "foot_r", "arm_l", "arm_r", "elbow_l", "elbow_r", "hand_l", "hand_r", "head"]
-        .iter()
-        .all(|w| names.iter().any(|n| n == w));
-    if human {
+    let human = [
+        "leg_l", "leg_r", "knee_l", "knee_r", "foot_l", "foot_r", "arm_l", "arm_r", "elbow_l", "elbow_r", "hand_l", "hand_r", "head",
+    ]
+    .iter()
+    .all(|w| names.iter().any(|n| n == w))
+        && {
+            // Upright: a dog has the same bones lying down.
+            let to = |name: &str| {
+                let mut at = DVec3::ZERO;
+                let mut i = names.iter().position(|x| x == name).unwrap_or(0);
+                while let Some(p) = joints[i].parent {
+                    at += joints[i].offset;
+                    i = p;
+                }
+                at
+            };
+            let h = to("head");
+            h.y > 2.0 * h.x.hypot(h.z)
+        };
+    if human && !own {
         // The last trunk bone before the neck is the chest.
         if let Some(c) = names
             .iter()
@@ -299,7 +337,11 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
     let ends: Vec<Option<DVec3>> = (0..n)
         .map(|i| {
             let kept = joints.iter().enumerate().any(|(k, j)| j.parent == Some(i) && keep[k]);
-            if kept { None } else { joints[i].end.filter(|e| e.length() > 1e-9).or_else(|| fingertip(i)) }
+            if kept {
+                None
+            } else {
+                joints[i].end.filter(|e| e.length() > 1e-9).or_else(|| fingertip(i))
+            }
         })
         .collect();
     // Where each bone points in the file's zero pose, and the turn that
@@ -325,7 +367,10 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
             if !straight || t.length() < 1e-9 {
                 return DQuat::IDENTITY;
             }
-            let rest = ours.bones[b].tip.or_else(|| ours.children(b).next().map(|c| ours.bones[c].at)).unwrap_or(DVec3::NEG_Y);
+            let rest = ours.bones[b]
+                .tip
+                .or_else(|| ours.children(b).next().map(|c| ours.bones[c].at))
+                .unwrap_or(DVec3::NEG_Y);
             arc(rest, t, DVec3::X)
         })
         .collect();
@@ -362,7 +407,9 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
         at
     };
     let scale = o.scale.unwrap_or_else(|| {
-        if human {
+        if own {
+            0.01
+        } else if human {
             let l = |n: &str| names.iter().position(|x| x == n).map_or(0.0, |i| joints[i].offset.length());
             let leg = (l("knee_l") + l("foot_l") + l("knee_r") + l("foot_r")) / 2.0;
             if leg > 1e-6 { 0.84 / leg } else { 1.0 }
@@ -402,7 +449,11 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
     body.bones[0].at = DVec3::ZERO;
     let low = {
         let r = body.rest();
-        body.bones.iter().zip(&r).map(|(b, p)| p.y.min((*p + b.tip.unwrap_or(DVec3::ZERO)).y)).fold(0.0, f64::min)
+        body.bones
+            .iter()
+            .zip(&r)
+            .map(|(b, p)| p.y.min((*p + b.tip.unwrap_or(DVec3::ZERO)).y))
+            .fold(0.0, f64::min)
     };
     body.bones[0].at = DVec3::new(0.0, -low, 0.0);
     let mut m = Motion {
@@ -457,7 +508,11 @@ pub fn write(m: &Motion) -> String {
         }
         if kids.is_empty() {
             let t = g * b.tip.unwrap_or(DVec3::ZERO) * 100.0;
-            let _ = writeln!(out, "{pad}  End Site\n{pad}  {{\n{pad}    OFFSET {:.5} {:.5} {:.5}\n{pad}  }}", t.x, t.y, t.z);
+            let _ = writeln!(
+                out,
+                "{pad}  End Site\n{pad}  {{\n{pad}    OFFSET {:.5} {:.5} {:.5}\n{pad}  }}",
+                t.x, t.y, t.z
+            );
         }
         let _ = writeln!(out, "{pad}}}");
     }
@@ -480,5 +535,7 @@ pub fn write(m: &Motion) -> String {
 /// about 60 means the recording has a flip in it.
 pub fn worst_step(m: &Motion) -> f64 {
     let n = m.body.bones.len();
-    (n..m.turns.len()).map(|i| log(m.turns[i - n].inverse() * m.turns[i]).length().to_degrees()).fold(0.0, f64::max)
+    (n..m.turns.len())
+        .map(|i| log(m.turns[i - n].inverse() * m.turns[i]).length().to_degrees())
+        .fold(0.0, f64::max)
 }

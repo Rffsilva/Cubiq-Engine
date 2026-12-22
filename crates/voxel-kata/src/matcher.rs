@@ -23,7 +23,7 @@ pub struct MatchOptions {
 
 impl Default for MatchOptions {
     fn default() -> Self {
-        Self { within: 0.004, aim: 95.0 }
+        Self { within: 0.004, aim: 97.0 }
     }
 }
 
@@ -39,7 +39,11 @@ pub struct Matched {
 /// `x` with at most `d` decimals and no trailing zeros.
 fn short(x: f64, d: usize) -> String {
     let s = format!("{x:.d$}");
-    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
+    let s = if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &s
+    };
     if s == "-0" || s.is_empty() { "0".into() } else { s.into() }
 }
 
@@ -68,7 +72,13 @@ pub fn body_lines(body: &Body) -> String {
         None
     };
     // The built-in body only helps when its bones come in the same order.
-    let same = base.filter(|b| b.bones.len() == body.bones.len() && b.bones.iter().zip(&body.bones).all(|(a, b)| a.name == b.name && a.parent == b.parent));
+    let same = base.filter(|b| {
+        b.bones.len() == body.bones.len()
+            && b.bones
+                .iter()
+                .zip(&body.bones)
+                .all(|(a, b)| a.name == b.name && a.parent == b.parent)
+    });
     if same.is_none() {
         out = "body custom\n".into();
         if body.kind == "human" {
@@ -131,18 +141,27 @@ pub fn write(m: &Motion, within: f64) -> (String, usize) {
     // The hips' path, from the standing place.
     let stand = body.bones[0].at;
     let path: Vec<DVec3> = m.root.iter().map(|p| *p - stand).collect();
-    let mm = |v: DVec3| (v * 1000.0).round() / 1000.0;
-    let keys = fit(&path, m.fps, (within * 0.6).max(0.001), 5.0, mm);
+    let fine = if within <= 0.0025 { 4 } else { 3 };
+    let ten = 10f64.powi(fine as i32);
+    let mm = |v: DVec3| (v * ten).round() / ten;
+    let keys = fit(&path, m.fps, (within * 0.6).max(0.0006), 5.0, mm);
     count += keys.len();
     let _ = write!(out, "path");
     for k in &keys {
-        let _ = write!(out, " {}:{}", time(k.t), three(k.v, 3));
+        let _ = write!(out, " {}:{}", time(k.t), three(k.v, fine));
     }
     out.push('\n');
-    let digits = if within <= 0.01 { 1 } else { 0 };
+    let digits = if within <= 0.0025 {
+        2
+    } else if within <= 0.035 {
+        1
+    } else {
+        0
+    };
+    let d = digits as usize;
     for i in 0..n {
         let q: Vec<DQuat> = (0..m.frames()).map(|f| m.turns[f * n + i]).collect();
-        let tol = (within / reach[i].max(0.05)).clamp(0.0025, 0.35);
+        let tol = (within / reach[i].max(0.05)).clamp(0.0012, 0.35);
         let name = &body.bones[i].name;
         let grid = 10f64.powi(digits);
         let round = |v: DVec3| (v * grid).round() / grid;
@@ -164,15 +183,15 @@ pub fn write(m: &Motion, within: f64) -> (String, usize) {
                     out,
                     " {}:{},{},{},{}",
                     time(k.t),
-                    short(v.x, 1),
-                    short(v.y, 1),
-                    short(v.z, 1),
-                    short(turn, 1)
+                    short(v.x, d),
+                    short(v.y, d),
+                    short(v.z, d),
+                    short(turn, d)
                 );
             }
         } else {
             for k in &keys {
-                let _ = write!(out, " {}:{}", time(k.t), three(round(numbers(name, k.v)), 1));
+                let _ = write!(out, " {}:{}", time(k.t), three(round(numbers(name, k.v)), d));
             }
         }
         out.push('\n');

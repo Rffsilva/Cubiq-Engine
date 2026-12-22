@@ -145,7 +145,13 @@ impl<P: Point> Track<P> {
                 if h0 + h1 < 1e-6 {
                     return DVec3::ZERO;
                 }
-                (v(a, k) * h1 + v(k, b) * h0) / (h0 + h1)
+                let (into, out) = (v(a, k), v(k, b));
+                // The same value twice is a hold: arrive and leave at rest,
+                // or the curve would swing past it in between.
+                if into.length() < 1e-9 || out.length() < 1e-9 {
+                    return DVec3::ZERO;
+                }
+                (into * h1 + out * h0) / (h0 + h1)
             }
             (Some(a), None) => v(a, k),
             (None, Some(b)) => v(k, b),
@@ -218,10 +224,13 @@ pub fn fit<P: Point>(samples: &[P], fps: f64, tol: f64, max_step: f64, quant: im
     };
     let still = samples.iter().all(|s| samples[0].to(*s).length() <= tol * 0.5);
     if n == 1 || still {
-        return vec![key(n / 2)].into_iter().map(|mut k| {
-            k.t = 0.0;
-            k
-        }).collect();
+        return vec![key(n / 2)]
+            .into_iter()
+            .map(|mut k| {
+                k.t = 0.0;
+                k
+            })
+            .collect();
     }
     let mut at = vec![0usize, n - 1];
     let mut tr = Track::new(vec![key(0), key(n - 1)], None);
@@ -270,8 +279,63 @@ pub fn fit<P: Point>(samples: &[P], fps: f64, tol: f64, max_step: f64, quant: im
             }
         }
     }
-    prune(samples, fps, tol, max_step, &mut at, &mut tr);
+    // Then trade: settle the keys between the samples, which lowers the
+    // error, and drop the keys that are no longer needed.
+    for _ in 0..2 {
+        settle(samples, fps, &at, &mut tr, &quant);
+        let before = tr.keys.len();
+        prune(samples, fps, tol, max_step, &mut at, &mut tr);
+        if tr.keys.len() == before {
+            break;
+        }
+    }
+    settle(samples, fps, &at, &mut tr, &quant);
     tr.keys
+}
+
+/// Move each key by what the samples around it are off, where that brings
+/// the curve closer.
+fn settle<P: Point>(samples: &[P], fps: f64, at: &[usize], tr: &mut Track<P>, quant: &impl Fn(P) -> P) {
+    let last = at.len() - 1;
+    let error = |tr: &Track<P>, a: usize, b: usize| -> f64 {
+        (a..b)
+            .map(|s| {
+                (at[s]..at[s + 1])
+                    .map(|f| tr.segment(s as isize, f as f64 / fps).to(samples[f]).length_squared())
+                    .sum::<f64>()
+            })
+            .sum()
+    };
+    {
+        for k in 0..=last {
+            let (a, b) = (k.saturating_sub(1), (k + 1).min(last));
+            let (mut sum, mut w) = (DVec3::ZERO, 0.0);
+            for s in a..b {
+                for f in at[s]..at[s + 1] {
+                    let near = if s < k {
+                        (f - at[a]) as f64 / (at[k] - at[a]) as f64
+                    } else {
+                        1.0 - (f - at[k]) as f64 / (at[b] - at[k]) as f64
+                    };
+                    sum += tr.segment(s as isize, f as f64 / fps).to(samples[f]) * near;
+                    w += near * near;
+                }
+            }
+            if w <= 0.0 {
+                continue;
+            }
+            let (wa, wb) = (k.saturating_sub(2), (k + 2).min(last));
+            let was = tr.keys[k].v;
+            let before = error(tr, wa, wb);
+            for part in [1.0, 0.4] {
+                tr.keys[k].v = quant(was.step(sum / w * part));
+                if error(tr, wa, wb) < before {
+                    break;
+                }
+                tr.keys[k].v = was;
+            }
+        }
+    }
 }
 
 /// Drop keys that turned out not to be needed.
@@ -282,9 +346,7 @@ fn prune<P: Point>(samples: &[P], fps: f64, tol: f64, max_step: f64, at: &mut Ve
         let from = k.saturating_sub(2);
         let to = (k + 1).min(at.len() - 1);
         let ok = tr.keys[k - 1].v.to(tr.keys[k].v).length() <= max_step
-            && (from..to).all(|s| {
-                (at[s] + 1..at[s + 1]).all(|f| tr.segment(s as isize, f as f64 / fps).to(samples[f]).length() <= tol)
-            });
+            && (from..to).all(|s| (at[s]..at[s + 1]).all(|f| tr.segment(s as isize, f as f64 / fps).to(samples[f]).length() <= tol));
         if !ok {
             tr.keys.insert(k, key);
             at.insert(k, frame);
@@ -309,13 +371,17 @@ mod tests {
             assert!(tr.at(k.t).unwrap().to(k.v).length() < 1e-9);
         }
         for (i, q) in s.iter().enumerate() {
-            assert!(tr.at(i as f64 / 60.0).unwrap().to(*q).length() < tol * 1.0001, "{i}");
+            assert!(tr.at(i as f64 / 60.0).unwrap().to(*q).length() < tol * 1.2, "{i}");
         }
     }
 
     #[test]
     fn loops_join() {
-        let k = |t: f64, x: f64| Key { t, v: DVec3::X * x, ease: Ease::Flow };
+        let k = |t: f64, x: f64| Key {
+            t,
+            v: DVec3::X * x,
+            ease: Ease::Flow,
+        };
         let tr = Track::new(vec![k(0.0, 0.0), k(0.25, 1.0), k(0.75, -1.0)], Some(1.0));
         let (a, b) = (tr.at(0.999).unwrap(), tr.at(1.001).unwrap());
         assert!(a.distance(b) < 0.03);

@@ -167,11 +167,23 @@ impl Body {
             bone(&mut b, &n("collar"), "chest", v(0.0, 0.125 * h, 0.02 * h * k), None);
             bone(&mut b, &n("arm"), &n("collar"), v(0.0, 0.0, 0.085 * h * k), None);
             bone(&mut b, &n("elbow"), &n("arm"), v(0.0, -0.172 * h, 0.0), None);
-            bone(&mut b, &n("hand"), &n("elbow"), v(0.0, -0.146 * h, 0.0), Some(v(0.0, -0.1 * h, 0.0)));
+            bone(
+                &mut b,
+                &n("hand"),
+                &n("elbow"),
+                v(0.0, -0.146 * h, 0.0),
+                Some(v(0.0, -0.1 * h, 0.0)),
+            );
             bone(&mut b, &n("leg"), "hips", v(0.0, -0.01 * h, 0.052 * h * k), None);
             bone(&mut b, &n("knee"), &n("leg"), v(0.0, -0.236 * h, 0.0), None);
             bone(&mut b, &n("foot"), &n("knee"), v(0.0, -0.24 * h, 0.0), None);
-            bone(&mut b, &n("toe"), &n("foot"), v(0.075 * h, -0.032 * h, 0.0), Some(v(0.04 * h, 0.0, 0.0)));
+            bone(
+                &mut b,
+                &n("toe"),
+                &n("foot"),
+                v(0.075 * h, -0.032 * h, 0.0),
+                Some(v(0.04 * h, 0.0, 0.0)),
+            );
         }
         Body {
             kind: "human".into(),
@@ -190,16 +202,34 @@ impl Body {
         bone(&mut b, "neck", "chest", v(0.3 * h, 0.05 * h, 0.0), None);
         bone(&mut b, "head", "neck", v(0.2 * h, 0.25 * h, 0.0), Some(v(0.3 * h, -0.05 * h, 0.0)));
         bone(&mut b, "tail", "hips", v(-0.12 * h, 0.02 * h, 0.0), None);
-        bone(&mut b, "tail2", "tail", v(-0.25 * h, -0.1 * h, 0.0), Some(v(-0.25 * h, -0.05 * h, 0.0)));
+        bone(
+            &mut b,
+            "tail2",
+            "tail",
+            v(-0.25 * h, -0.1 * h, 0.0),
+            Some(v(-0.25 * h, -0.05 * h, 0.0)),
+        );
         for (s, k) in [("_l", -1.0), ("_r", 1.0)] {
             let n = |x: &str| format!("{x}{s}");
             bone(&mut b, &n("arm"), "chest", v(0.2 * h, -0.2 * h, 0.12 * h * k), None);
             bone(&mut b, &n("elbow"), &n("arm"), v(-0.12 * h, -0.27 * h, 0.0), None);
-            bone(&mut b, &n("hand"), &n("elbow"), v(0.03 * h, -0.38 * h, 0.0), Some(v(0.06 * h, -0.1 * h, 0.0)));
+            bone(
+                &mut b,
+                &n("hand"),
+                &n("elbow"),
+                v(0.03 * h, -0.38 * h, 0.0),
+                Some(v(0.06 * h, -0.1 * h, 0.0)),
+            );
             bone(&mut b, &n("leg"), "hips", v(0.0, -0.1 * h, 0.11 * h * k), None);
             bone(&mut b, &n("knee"), &n("leg"), v(0.12 * h, -0.33 * h, 0.0), None);
             bone(&mut b, &n("foot"), &n("knee"), v(-0.24 * h, -0.27 * h, 0.0), None);
-            bone(&mut b, &n("toe"), &n("foot"), v(0.08 * h, -0.23 * h, 0.0), Some(v(0.07 * h, -0.02 * h, 0.0)));
+            bone(
+                &mut b,
+                &n("toe"),
+                &n("foot"),
+                v(0.08 * h, -0.23 * h, 0.0),
+                Some(v(0.07 * h, -0.02 * h, 0.0)),
+            );
         }
         Body {
             kind: "dog".into(),

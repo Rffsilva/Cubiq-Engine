@@ -450,6 +450,46 @@ A tiny example (a coin): `tempo 300` / `voice c = chip` /
 voices `pad`, `bass`, `flute`, `kick`, `hat`, and parts like
 `pad vol=-6: | {Am} | {F} | {C} | {G} |`.
 
+## Movement you can see: Kata, the animation language
+
+You cannot watch an animation, so the engine gives you a movement
+language you can write and eyes that answer in words. Read
+`motion_language` once: the whole reference and every ready movement
+(idle, walk, run, sneak, march, limp, crawl, jump, kicks, punches, slash,
+throw, wave, bow, cheer, dances, cartwheel, flips, falls...).
+
+- `motion_write {"name": "my-kick", "source": "..."}` plays the source,
+  saves it as a clip of a rig (default the built-in "human", a person
+  with elbows, knees, wrists and ankles) and says what it looks like: a
+  verdict, what real movement it resembles, each problem with its fix
+  (feet that slide, limbs past their limits, off balance, falling at the
+  wrong speed, stiff parts), facts (speeds, jump height, turns, steps),
+  a timeline in words and stick figures in text. Change the lines it names
+  and write again until it says good. The source stays in
+  `assets/motions/<name>.kata`.
+- The easy start: `base front_kick` as the first line starts from a ready
+  movement; then change its `speed`, `mirror` it, or add beats.
+- Say what it is for with `meant kick`: it is then checked against real
+  kicks (how fast, how high, how it stands).
+- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. A
+  clip named idle, walk, run, jump or fall is played for characters by
+  itself. `event 0.5 hit` in the source is an event of the clip.
+- Another rig: `"rig": "player"`. Parts are matched by name; joints a rig
+  does not have are folded into the ones it has, and the answer lists
+  what was left out.
+- `motion_look` gives the same report for anything that moves: a
+  movement, a draft `source`, a clip of any rig (`{"rig": "player",
+  "clip": "walk", "meant": "walk"}`, also ones made with `clip_save`), or
+  a BVH motion capture file in the project.
+- `motion_match {"file": "refs/walk.bvh", "loop_seconds": [0.8, 1.5],
+  "onto_height": 1.75, "save_as": "walk"}` writes a real recording as
+  Kata and says how close it is (0-100 over twelve measures; 97 and up is
+  under 2 mm). `within_mm: 30` gives a short sketch to edit.
+- `motion_compare {"a": {"file": "refs/kick.bvh"}, "b": {"name":
+  "my-kick"}}` measures how alike two movements are.
+- `motion_source` gives the Kata of a movement; `motion_delete` removes
+  one of the project's.
+
 ## Assets from words: sound effects, music and models
 
 When nothing in the library fits and there is no pack, make the asset
@@ -576,7 +616,10 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   pivots, with keyframed clips. Every player uses the built-in "player"
   rig, which plays idle, walk, run, jump and fall by itself. Start a new
   character with `rig_get` on "player", change parts (make finer models in
-  the model workshop), `rig_save` it, and add clips with `clip_save`.
+  the model workshop), `rig_save` it, and add clips with `motion_write`
+  (Kata, above; it says what the movement looks like) or key by key with
+  `clip_save`. "human" is a built-in person with elbows and knees and
+  every ready movement as a clip.
   Always look with `rig_preview` (a clip frame by frame) before using it.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.

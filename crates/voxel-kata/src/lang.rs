@@ -11,9 +11,9 @@ use crate::curve::{EASES, Ease};
 use crate::play;
 
 /// Longest movement, seconds.
-pub const MAX_LENGTH: f64 = 120.0;
+pub const MAX_LENGTH: f64 = 600.0;
 /// Largest source.
-pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct Problem {
@@ -212,7 +212,8 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-const STATEMENTS: &str = "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, event";
+const STATEMENTS: &str =
+    "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, event";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -266,13 +267,20 @@ impl Reader<'_> {
             "feet" => "foot",
             _ => w.strip_suffix('s').unwrap_or(w),
         };
-        let pair: Vec<usize> = ["_l", "_r"].iter().filter_map(|s| self.k.body.index(&format!("{single}{s}"))).collect();
+        let pair: Vec<usize> = ["_l", "_r"]
+            .iter()
+            .filter_map(|s| self.k.body.index(&format!("{single}{s}")))
+            .collect();
         if pair.len() == 2 {
             return pair;
         }
         let names: Vec<String> = self.k.body.bones.iter().map(|b| b.name.clone()).collect();
         let hint = nearest(w, names.iter().map(String::as_str)).map_or(String::new(), |n| format!(", did you mean '{n}'?"));
-        let list = if names.len() > 40 { String::new() } else { format!(" (bones: {}; pairs: arms, elbows, hands, legs, knees, feet)", names.join(" ")) };
+        let list = if names.len() > 40 {
+            String::new()
+        } else {
+            format!(" (bones: {}; pairs: arms, elbows, hands, legs, knees, feet)", names.join(" "))
+        };
         self.bad(format!("there is no bone '{w}'{hint}{list}"));
         Vec::new()
     }
@@ -518,18 +526,26 @@ impl Reader<'_> {
                     p.turns.insert(b, crate::body::numbers(&name, q));
                     p.reach.retain(|&r, _| !self.k.body.under(r, b));
                 }
-                None => self.bad(format!("{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up)")),
+                None => self.bad(format!(
+                    "{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up)"
+                )),
             },
             "at" => match triple(v) {
                 Some(x) if play::limb(&self.k.body, b).is_some() => {
                     p.reach.insert(b, x);
                 }
                 Some(_) => self.bad(format!("only hands and feet can be put at a place, not {name}")),
-                None => self.bad(format!("{name} at= needs forward,up,right in metres, up from the floor: at=0.5,1.3,0.1")),
+                None => self.bad(format!(
+                    "{name} at= needs forward,up,right in metres, up from the floor: at=0.5,1.3,0.1"
+                )),
             },
             _ => {
                 let w = crate::body::words(&name);
-                let extra = if hips { ", turn, fwd, up, right" } else { ", to, at (hands and feet)" };
+                let extra = if hips {
+                    ", turn, fwd, up, right"
+                } else {
+                    ", to, at (hands and feet)"
+                };
                 self.bad(format!("{name} has no '{k}': use {}, {}, {}{extra}", w[0], w[1], w[2]));
             }
         }
@@ -553,11 +569,18 @@ impl Reader<'_> {
         };
         let mut name = String::new();
         let mut ease = Ease::Flow;
+        let mut flip = false;
         for x in w {
             if let Some(e) = Ease::parse(x) {
                 ease = e;
-            } else {
+            } else if x == "mirror" && name.is_empty() {
+                flip = true;
+            } else if name.is_empty() {
                 name = x.to_string();
+            } else {
+                self.bad(format!(
+                    "'{x}' after the pose '{name}': a beat has one pose and one ease (flow, stop, snap, out, linear, overshoot, cut)"
+                ));
             }
         }
         let mut pose = if name.is_empty() || name == "same" {
@@ -575,9 +598,23 @@ impl Reader<'_> {
         } else {
             let all: Vec<String> = self.poses.keys().cloned().chain(EASES.iter().map(|e| e.0.to_string())).collect();
             let hint = nearest(&name, all.iter().map(String::as_str)).map_or(String::new(), |n| format!(", did you mean '{n}'?"));
-            self.bad(format!("'{name}' is neither a pose above this line nor an ease{hint} (eases: flow stop snap out linear overshoot cut)"));
+            self.bad(format!(
+                "'{name}' is neither a pose above this line nor an ease{hint} (eases: flow stop snap out linear overshoot cut)"
+            ));
             Pose::default()
         };
+        if flip {
+            let carried = (pose.fwd, pose.right, pose.facing);
+            pose = mirrored(&self.k.body, &pose);
+            // The place and facing carried on from above stay.
+            if self
+                .poses
+                .get(&name)
+                .is_some_and(|p| (p.fwd, p.right, p.facing) == (None, None, None))
+            {
+                (pose.fwd, pose.right, pose.facing) = carried;
+            }
+        }
         self.settings(body, &mut pose);
         if let Some(t) = t {
             if t < last && !self.k.beats.is_empty() {
@@ -648,7 +685,9 @@ impl Reader<'_> {
                 Some(("phase", v)) => phase = num(v).unwrap_or(0.0),
                 Some(("on", v)) => on = span(v),
                 Some((c, v)) if channel(c).is_some() => size[channel(c).unwrap_or(0)] = num(v).unwrap_or(0.0),
-                _ => self.bad(format!("wave: '{a}' is not a setting (bend= lean= twist= degrees, every= seconds, phase= 0-1, on=0.2-1.5)")),
+                _ => self.bad(format!(
+                    "wave: '{a}' is not a setting (bend= lean= twist= degrees, every= seconds, phase= 0-1, on=0.2-1.5)"
+                )),
             }
         }
         for bone in bones {

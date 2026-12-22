@@ -6,6 +6,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+voxel-kata.workspace = true
 glam.workspace = true
 serde.workspace = true
 schemars.workspace = true

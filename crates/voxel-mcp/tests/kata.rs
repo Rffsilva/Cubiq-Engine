@@ -1,0 +1,173 @@
+//! Kata, the animation language, over MCP: write a movement as text, see
+//! it as words, copy a recording and compare the two.
+
+use serde_json::{Value, json};
+use voxel_mcp::ServerOptions;
+use voxel_mcp::client::InProcess;
+
+async fn ok(c: &mut InProcess, tool: &str, args: Value) -> Value {
+    let a = c.call(tool, args).await.unwrap();
+    assert!(a.ok, "{tool}: {}", a.text);
+    a.structured
+}
+
+const KICK: &str = "meant kick
+lag 0.02
+pose guard: hips turn=25; foot_l at=0.18,0,-0.14; foot_r at=-0.28,0,0.16; arms swing=35 spread=8; elbows bend=105
+pose chamber: hips turn=8 bend=-6; foot_l at=0,0,-0.1; leg_r swing=100; knee_r bend=118; spine bend=12; arms swing=30 spread=14; elbows bend=100
+pose strike = chamber: hips turn=-14 bend=-20; leg_r swing=112; knee_r bend=4; arm_r swing=-20; elbow_r bend=50
+at 0 guard
+at 0.38 chamber: hips fwd=0.18
+at 0.50 strike snap: hips fwd=0.20
+at 0.57 same
+at 0.76 chamber
+at 1.2 guard stop: hips fwd=0
+plant foot_l 0-1.2
+event 0.50 hit
+";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_and_see_movement_in_kata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+
+    let lang = ok(&mut c, "motion_language", json!({})).await;
+    assert!(lang["reference"].as_str().unwrap().contains("## Beats"));
+    assert!(lang["movements"].as_array().unwrap().iter().any(|m| m["name"] == "backflip"));
+
+    // Written from nothing, it is seen as what it is and plays as a clip.
+    let kick = ok(&mut c, "motion_write", json!({"name": "my-kick", "source": KICK})).await;
+    assert_eq!(kick["seen"]["looks_like"][0]["what"], json!("kick"), "{kick}");
+    assert!(
+        kick["seen"]["scores"]["overall"].as_f64().unwrap() >= 8.0,
+        "{}",
+        kick["seen"]["verdict"]
+    );
+    assert_eq!(kick["clip"]["rig"], json!("human"));
+    assert!(kick["play_it"].as_str().unwrap().contains("game.play(id, \"my-kick\")"));
+    assert!(tmp.path().join("game/assets/motions/my-kick.kata").exists());
+    let rig = ok(&mut c, "rig_get", json!({"name": "human"})).await;
+    let clip = &rig["rig"]["clips"]["my-kick"];
+    assert_eq!(clip["events"][0]["name"], json!("hit"), "{clip}");
+    for auto in ["idle", "walk", "run", "jump", "fall"] {
+        assert!(rig["rig"]["clips"][auto].is_object(), "{auto}");
+    }
+
+    // The clip on the rig is the movement that was written.
+    let same = ok(
+        &mut c,
+        "motion_compare",
+        json!({"a": {"name": "my-kick"}, "b": {"rig": "human", "clip": "my-kick"}}),
+    )
+    .await;
+    assert!(same["similarity"].as_f64().unwrap() > 90.0, "{same}");
+
+    // The example in the tool's own description is a good movement.
+    let tools = c.request("tools/list", json!({})).await.unwrap();
+    let tools = tools["tools"].as_array().unwrap();
+    let write = tools.iter().find(|t| t["name"] == "motion_write").unwrap();
+    let about = write["description"].as_str().unwrap();
+    let example = &about[about.find("Example: ").unwrap() + 9..about.len() - 1];
+    let example: Value = serde_json::from_str(example).unwrap();
+    let r = ok(&mut c, "motion_write", example).await;
+    assert!(
+        r["seen"]["verdict"].as_str().unwrap().starts_with("Good"),
+        "{}",
+        r["seen"]["verdict"]
+    );
+
+    // Not written over unasked; its source comes back as it was.
+    assert!(!c.call("motion_write", json!({"name": "my-kick", "source": KICK})).await.unwrap().ok);
+    assert_eq!(ok(&mut c, "motion_source", json!({"name": "my-kick"})).await["source"], json!(KICK));
+    // One movement starts from another of the project.
+    let fast = ok(
+        &mut c,
+        "motion_write",
+        json!({"name": "fast-kick", "source": "base my-kick\nspeed 1.1\nmirror"}),
+    )
+    .await;
+    let what = fast["seen"]["facts"]["fastest_foot"]["what"].as_str().unwrap();
+    assert_eq!(what, "left foot", "{fast}");
+
+    // Mistakes come all together, with their lines, and nothing is saved.
+    let bad = c
+        .call("motion_write", json!({"name": "bad", "source": "pose a: kne_l bend=9\nat 0 b"}))
+        .await
+        .unwrap();
+    assert!(
+        !bad.ok && bad.text.contains("line 1") && bad.text.contains("line 2"),
+        "{}",
+        bad.text
+    );
+    assert!(!tmp.path().join("game/assets/motions/bad.kata").exists());
+
+    // The blocky player takes a movement too: its legs have no knees.
+    let p = ok(
+        &mut c,
+        "motion_write",
+        json!({"name": "wave", "source": "base wave", "rig": "player"}),
+    )
+    .await;
+    assert_eq!(p["clip"]["rig"], json!("player"), "{p}");
+    ok(&mut c, "motion_look", json!({"rig": "player", "clip": "walk"})).await;
+
+    ok(&mut c, "motion_delete", json!({"name": "fast-kick"})).await;
+    assert!(!c.call("motion_source", json!({"name": "fast-kick"})).await.unwrap().ok);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn copy_a_recording() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+    // Four seconds of a walk, as a motion capture file.
+    let mut m = voxel_kata::parse(voxel_kata::moves::source("walk").unwrap()).unwrap().motion(60.0);
+    let (n, step) = (m.frames(), m.root[m.frames() - 1] - m.root[0]);
+    let bones = m.body.bones.len();
+    m.looped = false;
+    for k in 1..4 {
+        for f in 0..n {
+            let p = m.root[f] + glam::DVec3::new(step.x, 0.0, step.z) * k as f64 * n as f64 / (n - 1) as f64;
+            m.root.push(p);
+            let t = m.turns[f * bones..(f + 1) * bones].to_vec();
+            m.turns.extend(t);
+        }
+    }
+    std::fs::create_dir_all(tmp.path().join("game/refs")).unwrap();
+    std::fs::write(tmp.path().join("game/refs/walk.bvh"), voxel_kata::bvh::write(&m)).unwrap();
+
+    let seen = ok(&mut c, "motion_look", json!({"file": "refs/walk.bvh", "meant": "walk"})).await;
+    assert_eq!(seen["looks_like"][0]["what"], json!("walk"), "{}", seen["verdict"]);
+
+    let r = ok(
+        &mut c,
+        "motion_match",
+        json!({"file": "refs/walk.bvh", "loop_seconds": [0.8, 1.5], "onto_height": 1.75, "save_as": "stroll"}),
+    )
+    .await;
+    assert!(r["comparison"]["similarity"].as_f64().unwrap() > 90.0, "{}", r["comparison"]);
+    assert_eq!(r["clip"]["looping"], json!(true), "{r}");
+    assert_eq!(r["clip"]["travel"], json!([0.0, 0.0]), "a loop stays in place");
+    assert_eq!(r["comparison"]["measures"].as_array().unwrap().len(), 12);
+
+    let far = ok(
+        &mut c,
+        "motion_compare",
+        json!({"a": {"file": "refs/walk.bvh", "to": 1.2}, "b": {"name": "punch"}}),
+    )
+    .await;
+    assert!(far["similarity"].as_f64().unwrap() < 50.0, "{far}");
+    let e = c.call("motion_match", json!({"file": "refs/none.bvh"})).await.unwrap();
+    assert!(!e.ok);
+}

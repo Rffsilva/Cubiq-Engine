@@ -73,8 +73,18 @@ fn limbs(body: &Body, p: &Placed, look: &Look) -> Vec<Limb> {
         for k in body.children(i) {
             let n = &body.bones[k].name;
             // Side joints join the trunk inside it.
-            let rb = if side(n) != Side::Middle && side(&b.name) == Side::Middle { thick(n) } else { thick(n).max(r * 0.75) };
-            out.push(Limb { a: p.at[i], b: p.at[k], ra: r.min(rb * 1.6), rb, c });
+            let rb = if side(n) != Side::Middle && side(&b.name) == Side::Middle {
+                thick(n)
+            } else {
+                thick(n).max(r * 0.75)
+            };
+            out.push(Limb {
+                a: p.at[i],
+                b: p.at[k],
+                ra: r.min(rb * 1.6),
+                rb,
+                c,
+            });
         }
         if let Some(t) = b.tip.filter(|t| t.length() > 1e-6) {
             let mut end = p.at[i] + p.rot[i] * t;
@@ -86,7 +96,13 @@ fn limbs(body: &Body, p: &Placed, look: &Look) -> Vec<Limb> {
                 end = start + d * r * 0.55;
                 rr = r * 1.05;
             }
-            out.push(Limb { a: start, b: end, ra: rr, rb: rr * 0.9, c });
+            out.push(Limb {
+                a: start,
+                b: end,
+                ra: rr,
+                rb: rr * 0.9,
+                c,
+            });
         }
     }
     out
@@ -150,7 +166,11 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { w, h, rgb: vec![0; w * h * 3] }
+        Self {
+            w,
+            h,
+            rgb: vec![0; w * h * 3],
+        }
     }
 }
 
@@ -167,7 +187,10 @@ pub fn frame(c: &mut Canvas, x0: usize, w: usize, body: &Body, p: &Placed, cam: 
     let screen = |q: DVec3| {
         let v = q - cam.eye;
         let z = v.dot(f).max(0.05);
-        (DVec2::new(v.dot(right) / z / k + w as f64 / 2.0, h as f64 / 2.0 - v.dot(up) / z / k), z)
+        (
+            DVec2::new(v.dot(right) / z / k + w as f64 / 2.0, h as f64 / 2.0 - v.dot(up) / z / k),
+            z,
+        )
     };
     let boxes: Vec<[f64; 4]> = limbs
         .iter()
@@ -228,7 +251,9 @@ pub fn frame(c: &mut Canvas, x0: usize, w: usize, body: &Body, p: &Placed, cam: 
     for y in 0..h {
         for x in 0..w {
             // Four samples only where a limb may be; the floor is smooth.
-            let near = boxes.iter().any(|b| (x as f64) >= b[0] && (y as f64) >= b[1] && (x as f64) <= b[2] && (y as f64) <= b[3]);
+            let near = boxes
+                .iter()
+                .any(|b| (x as f64) >= b[0] && (y as f64) >= b[1] && (x as f64) <= b[2] && (y as f64) <= b[3]);
             let mut s = DVec3::ZERO;
             if near {
                 for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
@@ -273,7 +298,11 @@ pub fn cameras(m: &Motion, aspect: f64) -> Vec<Camera> {
     }
     // Seen from the side it faces most of the time.
     let face: DVec3 = placed.iter().map(|p| p.rot[0] * DVec3::X).sum::<DVec3>() / n as f64;
-    let yaw = if DVec2::new(face.x, face.z).length() > 0.3 { face.z.atan2(face.x) } else { 0.0 };
+    let yaw = if DVec2::new(face.x, face.z).length() > 0.3 {
+        face.z.atan2(face.x)
+    } else {
+        0.0
+    };
     let dir = DQuat::from_rotation_y(-yaw) * DVec3::new(0.62, 0.0, 0.78);
     let fov: f64 = 32.0;
     let half = (fov.to_radians() / 2.0).tan();

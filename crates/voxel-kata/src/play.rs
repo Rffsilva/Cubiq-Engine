@@ -8,7 +8,7 @@ use glam::{DQuat, DVec3};
 use crate::body::{Body, Side, numbers, side, stem, turn};
 use crate::curve::{Ease, Key, Track};
 use crate::lang::{Beat, Kata, arc};
-use crate::motion::{Motion, heading, lowest, place};
+use crate::motion::{Motion, Weights, heading, lowest, place};
 
 pub const GRAVITY: f64 = 9.81;
 /// Seconds a planted foot takes to let go.
@@ -26,8 +26,18 @@ pub fn limb(body: &Body, end: usize) -> Option<(usize, usize)> {
     (side(&body.bones[mid].name) != Side::Middle && side(&body.bones[up].name) != Side::Middle).then_some((up, mid))
 }
 
+/// Feet are put by their soles: `at=0.3,0,0.1` stands on the floor.
+fn sole(body: &Body, end: usize) -> DVec3 {
+    if stem(&body.bones[end].name) == "foot" {
+        let r = body.rest()[end].y;
+        DVec3::Y * if r < 0.2 * body.height() { r } else { 0.0 }
+    } else {
+        DVec3::ZERO
+    }
+}
+
 /// Bend a limb so its end is at `target` (world), as near as it reaches.
-fn reach(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, target: DVec3) {
+pub(crate) fn reach(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, target: DVec3) {
     let Some((up, mid)) = limb(body, end) else { return };
     let p = place(body, root, turns);
     let (a, e) = (body.bones[mid].at, body.bones[end].at);
@@ -45,7 +55,14 @@ fn reach(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, target: DVec
             .map(|x| (x + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI)
             .map(|x| (x, mid0 * DQuat::from_rotation_z(x)))
             .min_by(|x, y| {
-                let cost = |(x, q): &(f64, DQuat)| x.abs() + if body.kind == "human" && numbers(name, *q).x < -1.0 { 10.0 } else { 0.0 };
+                let cost = |(x, q): &(f64, DQuat)| {
+                    x.abs()
+                        + if body.kind == "human" && numbers(name, *q).x < -1.0 {
+                            10.0
+                        } else {
+                            0.0
+                        }
+                };
                 cost(x).total_cmp(&cost(y))
             });
         if let Some((_, q)) = best {
@@ -59,7 +76,7 @@ fn reach(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, target: DVec
 }
 
 /// Turn `end` so it faces `rot` in the world.
-fn face(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, rot: DQuat) {
+pub(crate) fn face(body: &Body, root: DVec3, turns: &mut [DQuat], end: usize, rot: DQuat) {
     let p = place(body, root, turns);
     let parent = body.bones[end].parent.map_or(DQuat::IDENTITY, |i| p.rot[i]);
     turns[end] = (parent.inverse() * rot).normalize();
@@ -95,7 +112,7 @@ fn set(body: &Body, b: &Beat) -> Set {
             let Some((u, m)) = limb(body, end) else { continue };
             turns[m] = turn(&body.bones[m].name, num[m]);
             turns[u] = turn(&body.bones[u].name, num[u]);
-            reach(body, root, turns, end, facing * *at);
+            reach(body, root, turns, end, facing * (*at + sole(body, end)));
             if stem(&body.bones[end].name) == "foot" && !b.pose.turns.contains_key(&end) {
                 face(body, root, turns, end, facing);
             }
@@ -107,16 +124,39 @@ fn set(body: &Body, b: &Beat) -> Set {
     let up = match b.pose.up {
         Some(u) => {
             put(&mut turns, &mut free, u);
+            // Hips lower than the legs allow stand on the floor instead,
+            // and the hands and feet still get where they are put.
+            let low = lowest(body, &place(body, DVec3::new(0.0, stand.y + u, 0.0), &turns));
+            let u = u - low.min(0.0);
+            put(&mut turns, &mut free, u);
             u
         }
         None => {
-            // Lower the hips until something stands on the floor; limbs
-            // that reach for places change with it, so go round twice.
-            let mut up = 0.0;
+            // Low enough that the feet reach the places they are put, with
+            // the knees not quite locked.
+            let mut up: f64 = 0.0;
+            for (&end, at) in &b.pose.reach {
+                let Some((u, m)) = limb(body, end) else { continue };
+                if stem(&body.bones[end].name) != "foot" {
+                    continue;
+                }
+                let root = DVec3::new(0.0, stand.y, 0.0);
+                let from = place(body, root, &turns).at[u];
+                let to = facing * (*at + sole(body, end));
+                let long = (body.bones[m].at.length() + body.bones[end].at.length()) * 0.985;
+                let flat = DVec3::new(to.x - from.x, 0.0, to.z - from.z).length().min(long * 0.98);
+                up = up.min(to.y + (long * long - flat * flat).sqrt() - from.y);
+            }
+            // Then until something stands on the floor; limbs that reach
+            // for places change with it, so go round.
             for _ in 0..3 {
                 put(&mut turns, &mut free, up);
                 let root = DVec3::new(0.0, stand.y + up, 0.0);
-                up -= lowest(body, &place(body, root, &turns));
+                let low = lowest(body, &place(body, root, &turns));
+                if b.pose.reach.keys().any(|&e| stem(&body.bones[e].name) == "foot") && low >= -0.02 * stand.y {
+                    break;
+                }
+                up -= low;
             }
             put(&mut turns, &mut free, up);
             up
@@ -148,7 +188,7 @@ impl Kata {
         let count = if self.looped {
             ((len / self.speed * fps).round() as usize).max(1)
         } else {
-            (len / self.speed * fps + 1e-6).floor() as usize + 1
+            (len / self.speed * fps + 0.02).floor() as usize + 1
         };
         let base = self.base.as_ref().map(|b| (b.kata.motion(fps.max(60.0)), b.from));
         let sets: Vec<Set> = self.beats.iter().map(|b| set(body, b)).collect();
@@ -159,7 +199,11 @@ impl Kata {
             .beats
             .iter()
             .flat_map(|b| {
-                let limbs = b.pose.reach.keys().flat_map(|&e| limb(body, e).map(|(u, m)| [u, m, e]).into_iter().flatten());
+                let limbs = b
+                    .pose
+                    .reach
+                    .keys()
+                    .flat_map(|&e| limb(body, e).map(|(u, m)| [u, m, e]).into_iter().flatten());
                 b.pose.turns.keys().copied().chain(limbs).collect::<Vec<_>>()
             })
             .collect();
@@ -231,13 +275,8 @@ impl Kata {
         );
         let in_air = |t: f64| self.airs.iter().any(|(a, b)| t > a + 1e-6 && t < b - 1e-6);
         let up_named = self.beats.iter().any(|b| b.pose.up.is_some());
-        let up = (!self.beats.is_empty() && (base.is_none() || up_named)).then(|| {
-            beats(
-                0.0,
-                &|k| (!in_air(self.beats[k].t)).then_some(DVec3::X * sets[k].up),
-                wrap,
-            )
-        });
+        let up = (!self.beats.is_empty() && (base.is_none() || up_named))
+            .then(|| beats(0.0, &|k| (!in_air(self.beats[k].t)).then_some(DVec3::X * sets[k].up), wrap));
 
         // Exact layers.
         let exact: Vec<Option<Track<DQuat>>> = (0..n)
@@ -258,7 +297,11 @@ impl Kata {
             })
             .collect();
         let path = (!self.path.is_empty()).then(|| {
-            let same = self.path.first().zip(self.path.last()).is_some_and(|(a, b)| a.v.distance(b.v) < 0.02);
+            let same = self
+                .path
+                .first()
+                .zip(self.path.last())
+                .is_some_and(|(a, b)| a.v.distance(b.v) < 0.02);
             Track::new(self.path.iter().map(|k| keyed(k.t, k.v, k.ease)).collect(), wrap.filter(|_| same))
         });
         let one = |t: &Option<Track<DVec3>>, at: f64| t.as_ref().and_then(|t| t.at(at)).map(|v| v.x);
@@ -283,7 +326,11 @@ impl Kata {
             for i in 0..n {
                 if let Some(v) = written[i].as_ref().and_then(|w| w.at(t)) {
                     let q = turn(&body.bones[i].name, v);
-                    turns[i] = if i == 0 { yaw(if base.is_some() { heading(turns[0]).to_degrees() } else { 0.0 }) * q } else { q };
+                    turns[i] = if i == 0 {
+                        yaw(if base.is_some() { heading(turns[0]).to_degrees() } else { 0.0 }) * q
+                    } else {
+                        q
+                    };
                 }
                 if i == 0
                     && let Some(a) = one(&facing, t)
@@ -324,19 +371,22 @@ impl Kata {
         out
     }
 
-    /// Jumps: between leaving and landing the hips follow gravity.
+    /// Jumps: between leaving and landing the body's weight (not the hips:
+    /// a tuck pulls them up to it) follows gravity.
     fn fly(&self, m: &mut Motion, k: f64) {
         let n = m.frames();
         let mut flying = vec![false; n];
+        let weights = Weights::of(&m.body);
         for (a, b) in &self.airs {
             let (a, b) = (a * k, b * k);
             let fa = ((a * m.fps).round() as usize).min(n - 1);
             let fb = ((b * m.fps).round() as usize).min(n - 1);
-            let (ya, yb) = (m.root[fa].y, m.root[fb].y);
+            let over: Vec<f64> = (fa..=fb).map(|f| weights.middle(&m.body, &m.placed(f)).y - m.root[f].y).collect();
+            let (ya, yb) = (m.root[fa].y + over[0], m.root[fb].y + over[fb - fa]);
             for f in fa..=fb {
                 let t = f as f64 / m.fps;
                 let u = if fb > fa { (f - fa) as f64 / (fb - fa) as f64 } else { 0.0 };
-                m.root[f].y = ya + (yb - ya) * u + 0.5 * GRAVITY * ((t - a) * (b - t)).max(0.0);
+                m.root[f].y = ya + (yb - ya) * u + 0.5 * GRAVITY * ((t - a) * (b - t)).max(0.0) - over[f - fa];
                 flying[f] = f > fa && f < fb;
             }
         }
@@ -368,6 +418,15 @@ impl Kata {
                 let free = m.placed(f);
                 let to = free.at[end].lerp(at, w);
                 let r = free.rot[end].slerp(rot, w);
+                // A leg too short for its planted foot takes the hips down.
+                if let Some((u, k)) = limb(&m.body, end).filter(|_| stem(&m.body.bones[end].name) == "foot") {
+                    let long = (m.body.bones[k].at.length() + m.body.bones[end].at.length()) * 0.999;
+                    let d = free.at[u] - to;
+                    let high = (long * long - d.x * d.x - d.z * d.z).max(0.0).sqrt();
+                    if d.y > high {
+                        m.root[f].y -= d.y - high;
+                    }
+                }
                 let root = m.root[f];
                 let turns = &mut m.turns[f * n..(f + 1) * n];
                 reach(&m.body, root, turns, end, to);
@@ -415,9 +474,8 @@ pub fn mirrored(m: &Motion) -> Motion {
     }
     for (i, b) in out.body.bones.iter_mut().enumerate() {
         let o = &m.body.bones[map[i]];
-        let flip = |v: DVec3| DVec3::new(v.x, v.y, -v.z);
-        b.at = flip(o.at);
-        b.tip = o.tip.map(flip);
+        b.at = DVec3::new(o.at.x, o.at.y, -o.at.z);
+        b.tip = o.tip.map(|t| DVec3::new(t.x, t.y, -t.z));
     }
     out
 }
