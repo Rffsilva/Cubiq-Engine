@@ -1,6 +1,6 @@
 //! `kata`: the language on the command line.
 //!
-//!   kata match IN.bvh OUT.kata [--within MM] [--from S] [--to S]
+//!   kata match IN.bvh OUT.kata [--within MM] [--from S] [--to S] [--keep-place]
 //!   kata bvh IN.kata OUT.bvh
 //!   kata compare A B            (each a .kata or .bvh)
 //!   kata video A B OUT.rgb W H FPS   (raw RGB frames, A left, B right)
@@ -39,7 +39,12 @@ fn load(path: &str, a: &[String]) -> Res<Motion> {
     }
     let from = (arg(a, "--from").unwrap_or(0.0) * m.fps) as usize;
     let to = arg(a, "--to").map_or(m.frames(), |t| (t * m.fps) as usize + 1);
-    Ok(m.cut(from, to).from_origin().on_floor())
+    let m = m.cut(from, to);
+    Ok(if a.iter().any(|x| x == "--keep-place") {
+        m
+    } else {
+        m.from_origin().on_floor()
+    })
 }
 
 /// Every movement of a list (path, first frame, from s, to s, label,
@@ -209,6 +214,13 @@ fn main() -> Res<()> {
             }
             for t in &l.timeline {
                 println!("  {:.2}-{:.2}  {}\n             {}", t.from, t.to, t.does, t.stands);
+            }
+            for h in &l.held {
+                println!(
+                    "  {} in {}: tip {:.1} m/s at {:.2} s; {}",
+                    h.what, h.hands, h.fastest_tip.speed, h.fastest_tip.at, h.cuts
+                );
+                h.points.iter().for_each(|p| println!("    {p}"));
             }
             for f in &l.figures {
                 println!("{f}");
