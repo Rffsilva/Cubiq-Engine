@@ -5,7 +5,12 @@ use std::process::ExitCode;
 use voxel_clay::draw::{Picture, View, draw};
 use voxel_clay::*;
 
-const HELP: &str = "clay draw IN.clay OUT.png [yaw=32,212] [pitch=14] [size=640] [style=NAME] [fine=88]";
+const HELP: &str = "\
+clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [fine=88]
+clay show MODEL.glb OUT.png                 a real model from four sides
+clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
+clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
+clay web IN.clay|MODEL.glb OUT.json [faces=30000]";
 
 fn setting<T: std::str::FromStr>(args: &[String], key: &str, plain: T) -> T {
     args.iter()
@@ -38,6 +43,85 @@ fn run(args: &[String]) -> Result<(), String> {
             std::fs::write(&args[2], p.png()).map_err(|e| e.to_string())?;
             println!("{} parts, {} shapes, {} faces, build {:.2?}, total {:.2?}", m.parts.len(), m.items.len(), me.faces.len(), t1, t.elapsed());
             Ok(())
+        }
+        // Ours left, the original right, from the same places.
+        Some("match") if args.len() >= 4 => {
+            let t = std::time::Instant::now();
+            let o = original::load(args[1].as_ref())?;
+            let name = std::path::Path::new(&args[1]).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let opt = matcher::Options { faces: setting(args, "faces", 6000), off: setting(args, "off", 0.0025), shapes: setting(args, "shapes", true) };
+            let c = matcher::copy(&o, &name, opt);
+            std::fs::write(&args[2], &c.text).map_err(|e| e.to_string())?;
+            let m = parse(&c.text).map_err(|e| e.to_string())?;
+            let ours = mesh(&m, Fine::default());
+            let t1 = t.elapsed();
+            let (a, b) = (compare::Ready::new(ours), compare::Ready::new(o.mesh));
+            let l = compare::compare(&a, &b);
+            println!(
+                "{name}: {:.1} (form {:.1}, colour {:.1}); {} pieces, {} as shapes ({:.0}% of the surface), {} exact faces of {}, {} KB, {t1:.2?}+{:.2?}",
+                l.score, l.form, l.colour, c.pieces, c.shapes, c.share * 100.0, c.faces, o.faces, c.text.len() / 1000, t.elapsed() - t1
+            );
+            for x in &l.measures {
+                println!("  {:11} {:5.1}  {}", x.name, x.score, x.measured);
+            }
+            let size = setting(args, "size", 560usize);
+            let v = View { width: size, height: size, yaw: setting(args, "yaw", 32.0), frame: Some(b.mesh.bounds()), ..View::default() };
+            let mut p = Picture::new(size * 2, size, [255; 3]);
+            p.put(&draw(&a.mesh, &v, &m.style), 0, 0);
+            p.put(&draw(&b.mesh, &v, &m.style), size, 0);
+            std::fs::write(&args[3], p.png()).map_err(|e| e.to_string())
+        }
+        // A written model beside a real one.
+        Some("compare") if args.len() >= 4 => {
+            let m = load(&args[1], args)?.posed();
+            let o = original::load(args[2].as_ref())?;
+            let mut ours = mesh(&m, Fine::default());
+            // As big as the original, standing where it stands.
+            let ((a, b), (c, d)) = (ours.bounds(), o.mesh.bounds());
+            if setting(args, "fit", true) {
+                let k = (d - c).y / (b - a).y;
+                for p in &mut ours.at {
+                    let q = (*p - glam::Vec3::new((a.x + b.x) * 0.5, a.y, (a.z + b.z) * 0.5)) * k;
+                    *p = q + glam::Vec3::new((c.x + d.x) * 0.5, c.y, (c.z + d.z) * 0.5);
+                }
+            }
+            let (a, b) = (compare::Ready::new(ours), compare::Ready::new(o.mesh));
+            let l = compare::compare(&a, &b);
+            println!("{}: {:.1} (form {:.1}, colour {:.1})", m.name, l.score, l.form, l.colour);
+            for x in &l.measures {
+                println!("  {:11} {:5.1}  {}", x.name, x.score, x.measured);
+            }
+            let size = setting(args, "size", 420usize);
+            let yaws: Vec<f32> = setting(args, "yaw", "0,35,90,200".to_string()).split(',').filter_map(|v| v.parse().ok()).collect();
+            let mut p = Picture::new(size * yaws.len(), size * 2, [255; 3]);
+            for (i, y) in yaws.iter().enumerate() {
+                let v = View { width: size, height: size, yaw: *y, frame: Some(b.mesh.bounds()), ..View::default() };
+                p.put(&draw(&a.mesh, &v, &m.style), i * size, 0);
+                p.put(&draw(&b.mesh, &v, &Style::default()), i * size, size);
+            }
+            std::fs::write(&args[3], p.png()).map_err(|e| e.to_string())
+        }
+        // A real model alone, to look at.
+        Some("show") if args.len() >= 3 => {
+            let o = original::load(args[1].as_ref())?;
+            let (a, b) = o.mesh.bounds();
+            println!("size {:.3} deep, {:.3} tall, {:.3} wide; lowest {:.3}; {} faces; pieces: {}", (b - a).x, (b - a).y, (b - a).z, a.y, o.faces, o.names.join(" "));
+            let size = setting(args, "size", 560usize);
+            let v = View { width: size, height: size, ..View::default() };
+            std::fs::write(&args[2], voxel_clay::draw::sheet(&o.mesh, &[0.0, 35.0, 90.0, 200.0], &v, &Style::default()).png()).map_err(|e| e.to_string())
+        }
+        // For a page: fewer faces, as JSON with base64 inside.
+        Some("web") if args.len() >= 3 => {
+            let (m, st) = if args[1].ends_with(".clay") {
+                let m = load(&args[1], args)?.posed();
+                (mesh(&m, Fine::default()), m.style.clone())
+            } else {
+                (original::load(args[1].as_ref())?.mesh, Style::default())
+            };
+            let j = web::pack(&m, setting(args, "faces", 30_000));
+            let _ = st;
+            println!("{} faces, {} KB", j.1, j.0.len() / 1000);
+            std::fs::write(&args[2], j.0).map_err(|e| e.to_string())
         }
         _ => Err(HELP.into()),
     }

@@ -40,12 +40,16 @@ pub struct Triangle {
     pub color: [Vec4; 3],
     pub uv: Option<[Vec2; 3]>,
     pub texture: Option<usize>,
+    /// Which named piece of the file it is from ([`Mesh::parts`]).
+    pub part: u32,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub triangles: Vec<Triangle>,
     pub textures: Vec<Texture>,
+    /// Names of the file's pieces (nodes or objects).
+    pub parts: Vec<String>,
     pub notes: Vec<String>,
 }
 
@@ -118,12 +122,35 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
     }
     let scene = doc.default_scene().or_else(|| doc.scenes().next()).ok_or("the file has no scene")?;
     let mut stack: Vec<(gltf::Node, Mat4)> = scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
+    let mut placed: Vec<(gltf::Node, Mat4)> = Vec::new();
     while let Some((node, parent)) = stack.pop() {
         let m = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
         for c in node.children() {
             stack.push((c, m));
         }
+        placed.push((node, m));
+    }
+    let world: std::collections::HashMap<usize, Mat4> = placed.iter().map(|(n, m)| (n.index(), *m)).collect();
+    for (node, m) in &placed {
+        let m = *m;
         let Some(gmesh) = node.mesh() else { continue };
+        let part = mesh.parts.len() as u32;
+        mesh.parts
+            .push(node.name().or(gmesh.name()).map_or_else(|| format!("part{part}"), str::to_string));
+        // Skinned meshes stand where their bones put them, not their node.
+        let bones: Option<Vec<Mat4>> = node.skin().map(|s| {
+            let r = s.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
+            let inverse: Vec<Mat4> = r
+                .read_inverse_bind_matrices()
+                .map(|i| i.map(|m| Mat4::from_cols_array_2d(&m)).collect())
+                .unwrap_or_default();
+            s.joints()
+                .enumerate()
+                .map(|(i, j)| {
+                    world.get(&j.index()).copied().unwrap_or(Mat4::IDENTITY) * inverse.get(i).copied().unwrap_or(Mat4::IDENTITY)
+                })
+                .collect()
+        });
         for prim in gmesh.primitives() {
             if prim.mode() != gltf::mesh::Mode::Triangles {
                 mesh.notes
@@ -132,7 +159,27 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
             }
             let r = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
             let Some(pos) = r.read_positions() else { continue };
-            let pos: Vec<Vec3> = pos.map(|p| m.transform_point3(Vec3::from_array(p))).collect();
+            let weights = bones.as_ref().and_then(|b| {
+                let j: Vec<[u16; 4]> = r.read_joints(0)?.into_u16().collect();
+                let w: Vec<[f32; 4]> = r.read_weights(0)?.into_f32().collect();
+                Some((b, j, w))
+            });
+            let pos: Vec<Vec3> = pos
+                .enumerate()
+                .map(|(i, p)| {
+                    let p = Vec3::from_array(p);
+                    if let Some((b, j, w)) = &weights
+                        && let (Some(j), Some(w)) = (j.get(i), w.get(i))
+                        && w.iter().sum::<f32>() > 0.0
+                    {
+                        let sum: f32 = w.iter().sum();
+                        return (0..4)
+                            .filter_map(|k| Some(b.get(j[k] as usize)?.transform_point3(p) * (w[k] / sum)))
+                            .sum();
+                    }
+                    m.transform_point3(p)
+                })
+                .collect();
             let cols: Option<Vec<Vec4>> = r.read_colors(0).map(|c| {
                 c.into_rgba_f32()
                     .map(|c| Vec4::new(linear_to_srgb(c[0]), linear_to_srgb(c[1]), linear_to_srgb(c[2]), c[3]))
@@ -163,6 +210,7 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
                     color: [col(a), col(b), col(c)],
                     uv: uvs.as_ref().and_then(|u| Some([*u.get(a)?, *u.get(b)?, *u.get(c)?])),
                     texture: if uvs.is_some() { texture } else { None },
+                    part,
                 });
             }
         }
@@ -193,6 +241,8 @@ pub fn load_obj(path: &Path) -> Result<Mesh, String> {
             .push("OBJ textures are not read; each part takes its material colour (use glTF for textures)".into());
     }
     for m in &models {
+        let part = mesh.parts.len() as u32;
+        mesh.parts.push(m.name.clone());
         let me = &m.mesh;
         let kd = me
             .material_id
@@ -218,6 +268,7 @@ pub fn load_obj(path: &Path) -> Result<Mesh, String> {
                 color: [vc(t[0]) * kd, vc(t[1]) * kd, vc(t[2]) * kd],
                 uv: None,
                 texture: None,
+                part,
             });
         }
     }
@@ -420,6 +471,7 @@ mod tests {
                     color: [c; 3],
                     uv: None,
                     texture: None,
+                    part: 0,
                 });
             }
         }
@@ -454,6 +506,7 @@ mod tests {
             color: [Vec4::ONE; 3],
             uv: None,
             texture: None,
+            part: 0,
         });
         let g = voxelize(
             &m,

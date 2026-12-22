@@ -1,0 +1,140 @@
+# Clay: Cubiq's 3D model language
+
+Clay is how you make and understand 3D models without a 3D program. You
+write a model as named parts built from a few plain shapes, in an art
+style. The engine builds it, draws it, counts its parts, says what is
+wrong, and copies existing models into the same language.
+
+`//` starts a comment. One statement per line; `;` puts two on a line, a
+`\` at the end carries on to the next line.
+
+## Places and sizes
+
+Places are `forward,up,right` in metres: `0.2,1.5,0` is 0.2 in front of
+the middle, 1.5 up. A model faces forward and stands on height 0. Sizes
+are full sizes in the same order: `size=0.3,0.5,0.4` is 0.3 deep, 0.5
+tall, 0.4 wide. Any number may be a sum: `at=0,h*0.5,w/2` (no spaces;
+`+ - * / % ^ ( )`, `sin cos tan` in degrees, `sqrt abs min max mix floor
+round odd rnd`). `let h = 1.8` names a number.
+
+## A small example
+
+    model mushroom "a red toadstool"
+    style painted
+    color cap #b3261e to=#d8503a along=up
+    color stem #e8dcc0
+    lathe 0.09,0 0.07,0.15 0.06,0.4 smooth color=stem
+    part cap at=0,0.36,0
+      ball at=0,0.02,0 size=0.6,0.36,0.6 color=cap
+      cut box at=0,-0.2,0 size=1,0.4,1 color=stem
+      paint ball at=0.2*cos(i*72),0.13,0.2*sin(i*72) size=0.09 copies=5 color=stem
+
+## Shapes
+
+| shape | for example |
+|---|---|
+| `ball` | `size=` (one number or three) or `r=` |
+| `box` | `size=` `round=` edges; `top=0.5` a smaller top, `top=1,0` a ridge |
+| `cyl` | `r=0.2 height=1`, `r=0.2,0` a cone, or two places: `cyl 0,0,0 0,1,0 r=0.1`; `round=` |
+| `tube` | a smooth line through places: `tube 0,0,0 0.1,0.3,0 0,0.6,0 r=0.08,0.05,0.01`; `r` runs from start to end; `0.1x0.03` is wide and thin (`wide=up` says which way the width runs, else right); `straight` `closed` `flat` (square ends) |
+| `lathe` | an outline `radius,height` turned round the up axis: cups, vases, bells; `smooth`; trace the inside too for a hollow one |
+| `plate` | a flat outline with `thick=`: `plane=side` points are forward,up; `front` right,up; `top` forward,right; `smooth` `bevel=` `curve=` (bulge) |
+| `ring` | `r=` `thick=0.05` (or `0.05,0.1`: across, tall); `arc=180` |
+| `hull` | the tightest solid around 4 or more places: blades, roofs, rocks, anything with flat sides; `round=` |
+
+A shape is centred on `at=`. `box` and `cyl` with the word `base` stand on
+it instead. `aim=1,1,0` or `aim=front+up` turns a shape's up side that way;
+`turn=bend,lean,twist` turns in degrees (forward, right, to the right).
+`color=` picks the colour (else the colour used before in that part).
+
+How shapes meet in a part:
+
+- `blend=0.05`: runs smoothly into what is there, over 5 cm. This is what
+  makes flesh, clay and cloth instead of stuck-together balls.
+- `cut ball ...` takes away, `keep box ...` leaves only what is inside.
+- `paint ball ... color=red` colours without changing the form: eyes'
+  irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
+- `hollow=0.02` leaves a wall that thick.
+
+Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
+`grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
+`pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy:
+`r=0.05-0.01*i`.
+
+## Parts: names, joints, counts
+
+    part chest on spine at=0,0.3,0
+    part wing on chest at=-0.1,0.2,0.1 pair copies=3 step=0,-0.15,0
+    part tip on wing at=0,0.5,0.4
+
+A part's place is its joint: everything in it, and every part on it, turns
+there. Lines after `part` belong to it, in its own frame (its `at`, `turn`
+and `aim` are already done). `pair` makes `_r` and `_l`; `copies=3` makes
+`wing1 wing2 wing3`; a part put `on wing` goes on every one of them. So
+three pairs is six wings: wing1_r wing1_l ... wing3_l. `n` is a part's
+number, `side` is 1 right, -1 left.
+
+`melt=0.05` lets a part flow into its parent without a seam (shoulders,
+necks). `to NAME` goes back to add more to a part; `bare NAME` removes its
+shapes but keeps the joint; `drop NAME` removes it.
+
+`meant wing=6 arm=3 leg=2` says what must be there; the engine counts.
+
+`pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
+twist swing spread`), without changing the model at rest.
+
+## Colours
+
+    color skin #a8352a to=#6b1d20 along=down rough=0.55
+    color steel #b9bec6 rough=0.3 metal=0.85
+    color lava #ff7a1a glow=1
+    color hide #5a6b3a surface=scales size=0.06 depth=0.006
+    color cat #d9893b stripes=#5a3216 every=0.12 amount=0.35
+
+`to` and `along` (up down front back out tip) fade over the part.
+`surface`: rough rock scales fur bark planks bricks hammered cloth, with
+`size` of one bump and `depth`. `spots stripes patches` with `every` and
+`amount`. Pick 3 to 5 main colours: one large and quiet, one second, one
+small and strong.
+
+## Styles
+
+`style NAME` makes the whole model in that manner, and may be changed:
+`style painted heads=5 outline=1`. The same text works in every style.
+Bodies from the kit take their proportions from it (`heads`, `hands`,
+`feet`, `limbs`, `eyes`, `bold`). In your own shapes use `style_heads`,
+`style_bold` and the others as numbers.
+
+STYLES_TABLE
+
+Settings: STYLE_KEYS
+
+## The kit
+
+`body NAME ...` starts a model with a whole body; `part NAME is=PIECE ...`
+puts a piece with its own joints on a part; `use PIECE ...` adds a piece's
+shapes to the part you are in.
+
+KIT_TABLE
+
+`body human` also sets numbers to place things with: `head_size`,
+`body_unit`, `arm_thick`, `chest_up chest_front chest_back` (on the chest
+part), `shoulder`, `hip_side`, `leg_long`. Its head's joint is at the chin:
+the top of the head is `head_size` up, the eyes at half.
+
+Your own pieces: `def NAME a=1 b=0.5` ... `end`. Inside, `for i 1..6` ...
+`end` and `if a>1` ... `else` ... `end`.
+
+## From words or a picture to a model
+
+1. Say the outline first: what are the two or three biggest masses, how
+   tall against wide, where does the weight stand? Get these right before
+   any detail: people know a thing by its outline.
+2. Count: heads, arms, legs, wings, horns, windows, wheels. Write `meant`.
+3. Pick the style from the picture: proportions, flat or shaded colour,
+   sharp or soft edges, how much small detail.
+4. Build big to small: body, then limbs, then face and hands, then trim.
+   Things that touch in life must touch here; sink them in a little.
+5. Break the evenness: lean, curve, vary size. Straight tubes and perfect
+   balls look like a toy unless the style is one.
+6. Look at the picture from three sides, read the report, fix, look again.
