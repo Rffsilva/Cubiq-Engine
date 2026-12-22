@@ -1,0 +1,24 @@
+// a fit person from head to bare feet: the body to dress for any realistic person
+model athlete "a fit bare man in shorts, standing easy"
+style realistic
+meant arm=2 leg=2 hand=2 foot=2
+color skin #c99474 surface=pores rough=0.5
+color cloth #39424e surface=cloth size=0.005 depth=0.0004 rough=0.85
+color hair #35241a surface=hair rough=0.45
+// bulk 0.7 is slim and fit, 0.85 strong, 1 a giant
+body titan height=1.8 bulk=0.78 legs=1
+to head
+  use head_real size=head_size
+part locks on head care=0.5
+  use hair_real size=head_size locks=500
+// shorts are a part of their own, a little off the skin
+part shorts on hips melt=0.02
+  tube 0,unit*0.56,0 0,unit*0.05,0 0,-unit*0.12,0 r=unit*0.49x0.39*unit,unit*0.56x0.42*unit,unit*0.54x0.40*unit wide=right color=cloth
+  ball at=-unit*0.17,-unit*0.02,unit*0.21 size=unit*0.62,unit*0.86,unit*0.60 blend=0.04 pair color=cloth
+part short on leg melt=0.02
+  tube -unit*0.07,unit*0.08,0 -unit*0.04,-unit*0.30,0 unit*0.02,-unit*0.85,0 r=unit*0.43,unit*0.42,unit*0.35 color=cloth
+pose arm spread=8
+pose arm_r swing=6
+pose elbow swing=14
+pose leg spread=4
+pose leg_l swing=6
