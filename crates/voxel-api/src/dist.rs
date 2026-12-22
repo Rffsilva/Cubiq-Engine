@@ -21,7 +21,7 @@ pub const GAME_DIR: &str = "game";
 /// The players' instructions inside a package.
 pub const README_FILE: &str = "README.txt";
 /// Project folders that are never copied: caches, locks, version control.
-const SKIP: &[&str] = &[".voxel", ".git"];
+const SKIP: &[&str] = &[".voxel", ".git", "reviews"];
 
 /// The operating system a package is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

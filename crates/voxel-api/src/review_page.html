@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eceae4,#17191c);--card:light-dark(#fff,#212429);--ink:light-dark(#1c1e21,#eceef0);--mute:light-dark(#5c6168,#a3a9b1);
+--line:light-dark(#d2cfc6,#383d44);--accent:light-dark(#1d5fd1,#7fb0ff);--on-accent:light-dark(#fff,#0c1420);
+--good:light-dark(#1c7a45,#62cf91);--okay:light-dark(#946200,#e9b44c);--bad:light-dark(#b8321f,#ff8a76);--stage:#2a3038}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:820px;margin:0 auto;padding:0 16px}
+h1{font-size:30px;line-height:1.15;margin:32px 0 8px;letter-spacing:-.01em;text-wrap:balance}
+.intro{margin:0 0 12px;max-width:62ch}
+.how{margin:0 0 20px;color:var(--mute);max-width:62ch}
+label.who{display:flex;gap:10px;align-items:center;margin:0 0 20px;color:var(--mute);flex-wrap:wrap}
+input,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;gap:14px;align-items:center;min-height:52px}
+.steps{display:flex;gap:3px;flex:1}
+.steps i{flex:1;height:8px;border-radius:2px;background:var(--line)}
+.steps i.good{background:var(--good)}.steps i.okay{background:var(--okay)}.steps i.bad{background:var(--bad)}
+#count{font-variant-numeric:tabular-nums;white-space:nowrap}
+#saved{color:var(--mute);font-size:14px;white-space:nowrap}
+article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0;scroll-margin-top:68px}
+article:focus{outline:none}
+article.now{border-color:var(--accent)}
+h2{font-size:20px;line-height:1.3;margin:0;text-wrap:balance}
+.about{color:var(--mute);margin:2px 0 0}
+.last{margin:10px 0 0;padding:8px 12px;border-radius:8px;background:var(--bg);font-size:15px}
+.sounds{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 0}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{border-color:var(--mute)}
+:is(button,input,textarea,canvas):focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.play{display:inline-flex;align-items:center;gap:10px;position:relative;overflow:hidden;font-weight:600;border-color:var(--ink)}
+.play svg{width:14px;height:14px;fill:currentColor;flex:none}
+.play .fill{position:absolute;left:0;bottom:0;height:4px;width:100%;transform-origin:0 0;transform:scaleX(0);background:var(--accent)}
+.stage{margin:16px 0 0;background:var(--stage);border-radius:10px;overflow:hidden;color:#eef1f4}
+.views{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;background:#14171b}
+.view{position:relative;background:var(--stage);height:320px}
+.view canvas,.view video,.view img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.view canvas{touch-action:pan-y;cursor:grab}
+.view b{position:absolute;left:10px;top:8px;font-size:14px;font-weight:600;text-shadow:0 1px 3px #000;pointer-events:none}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px}
+.ctl button{border-color:#59626e}
+.ctl button:hover{border-color:#a9b3bf}
+.ctl button[aria-pressed=true]{background:#eef1f4;color:#1c1e21;border-color:#eef1f4}
+.ctl input{flex:1 1 140px;padding:0;accent-color:#8db8ff;height:44px;background:none;border:0}
+.ctl .play{border-color:#eef1f4;min-width:104px;justify-content:center}
+.seg{display:flex}.seg button{border-radius:0;margin-left:-1px;padding:0 12px}
+.seg button:first-child{border-radius:8px 0 0 8px;margin:0}.seg button:last-child{border-radius:0 8px 8px 0}
+fieldset{border:0;padding:0;margin:18px 0 0}
+legend{padding:0;margin:0 0 8px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.rate button{flex:1 1 90px;font-weight:600}
+.rate button[aria-checked=true]{color:var(--card);border-color:transparent}
+.rate [data-r=good][aria-checked=true]{background:var(--good)}
+.rate [data-r=okay][aria-checked=true]{background:var(--okay)}
+.rate [data-r=bad][aria-checked=true]{background:var(--bad)}
+.pick button[aria-checked=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.tags button{min-height:40px;padding:0 13px;border-radius:20px;font-size:15px}
+.tags button[aria-pressed=true]{border-color:var(--bad);color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}
+.tags button.p[aria-pressed=true]{border-color:var(--good);color:var(--good);box-shadow:inset 0 0 0 1px var(--good)}
+textarea{width:100%;margin:12px 0 0;min-height:52px;resize:vertical;display:block;background:transparent}
+.end{margin:28px 0 64px}
+.end p{margin:0 0 12px;max-width:62ch}
+.go{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+#out{font:13px/1.4 ui-monospace,Menlo,monospace;min-height:120px}
+[hidden]{display:none!important}
+@media(max-width:560px){h1{font-size:26px;margin-top:22px}article{padding:16px}.view{height:270px}.ctl .face{display:none}
+.views.many{grid-auto-flow:row}.views.many .view{height:220px}}
+</style>
+</head>
+<body>
+<header class="wrap">
+<h1 id="title"></h1>
+<p class="intro" id="intro" hidden></p>
+<p class="how" id="how"></p>
+<label class="who">Your name (optional) <input id="by" maxlength="40" autocomplete="name"></label>
+</header>
+<div class="bar"><div class="wrap"><span id="count" aria-live="polite"></span><span class="steps" id="steps" aria-hidden="true"></span><span id="saved" role="status"></span></div></div>
+<main class="wrap" id="list"></main>
+<footer class="wrap end">
+<p id="done"></p>
+<button class="go" id="copy" hidden>Copy my answers</button>
+<textarea id="out" hidden readonly aria-label="Your answers as text"></textarea>
+</footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(() => {
+'use strict';
+const D = JSON.parse(document.getElementById('data').textContent), R = D.review, items = D.items;
+const $ = id => document.getElementById(id);
+// el('button', {class: 'x', onclick: f}, 'text', child): text is never HTML.
+function el(tag, a = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(a)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.filter(k => k !== null && k !== undefined));
+  return e;
+}
+const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+const ICON = {play: 'M2 0l12 7-12 7z', stop: 'M1 1h12v12H1z', pause: 'M1 0h4v14H1zM9 0h4v14H9z'};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
+  s.setAttribute('viewBox', '0 0 14 14'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICON[name]); s.append(p);
+  s.set = n => p.setAttribute('d', ICON[n]);
+  return s;
+}
+
+// ---------------------------------------------------------------- answers
+const KEY = `cubiq-review:${R.name}:${R.round}`;
+let answers = {}, online = false, dirty = new Set(), timer = 0, sending = false;
+const by = $('by');
+const local = {
+  get() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } },
+  set() { try { localStorage.setItem(KEY, JSON.stringify({by: by.value, answers})); } catch {} },
+};
+const answerOf = id => answers[id] || (answers[id] = {tags: [], note: ''});
+const list = ids => ids.map(id => ({item: id, ...answerOf(id)}));
+function changed(id) {
+  dirty.add(id); local.set(); progress();
+  if (online) { $('saved').textContent = 'Saving…'; clearTimeout(timer); timer = setTimeout(send, 350); }
+}
+async function send() {
+  if (sending || !dirty.size) return;
+  sending = true;
+  const ids = [...dirty]; dirty.clear();
+  let ok = false;
+  try {
+    const r = await fetch('answers', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({by: by.value, answers: list(ids)})});
+    ok = r.ok;
+  } catch {}
+  sending = false;
+  if (!ok) { ids.forEach(i => dirty.add(i)); offline(); return; }
+  if (dirty.size) return send();
+  $('saved').textContent = 'Saved';
+}
+function offline() {
+  $('saved').textContent = 'Not sent yet';
+  if (online) { clearTimeout(timer); timer = setTimeout(send, 4000); }
+  ending();
+}
+async function load() {
+  const kept = local.get();
+  if (kept.by) by.value = kept.by;
+  answers = kept.answers || {};
+  if (location.protocol.startsWith('http')) try {
+    const r = await fetch('answers?by=' + encodeURIComponent(by.value));
+    const j = r.ok ? await r.json() : null;
+    if (j && j.review === R.name) {
+      online = true;
+      // The engine's copy wins, except for what it never received.
+      const mine = answers; answers = {...mine, ...j.answers};
+      Object.keys(mine).filter(id => !j.answers[id] && items.some(i => i.id === id)).forEach(id => dirty.add(id));
+      if (dirty.size) send();
+    }
+  } catch {}
+  for (const id in answers) answers[id] = {tags: [], note: '', ...answers[id]};
+  items.forEach(i => cards.get(i.id).draw());
+  progress();
+}
+by.addEventListener('change', () => { items.forEach(i => answers[i.id] && dirty.add(i.id)); local.set(); if (online) send(); });
+
+function progress() {
+  const n = items.filter(i => answers[i.id]?.rating).length;
+  $('count').textContent = `${n} of ${items.length} rated`;
+  [...$('steps').children].forEach((s, k) => s.className = answers[items[k].id]?.rating || '');
+  ending(n === items.length);
+}
+function ending(all = items.every(i => answers[i.id]?.rating)) {
+  const waits = online && dirty.size && $('saved').textContent === 'Not sent yet';
+  $('copy').hidden = online && !waits;
+  $('done').textContent = waits ? 'The engine is not answering, so your answers are kept in this browser. Copy them and paste them to your AI.'
+    : online ? (all ? 'All done, thank you. Your AI can read your answers now, and you can still change them.' : 'Your answers are saved as you go. You can stop at any time and come back.')
+    : (all ? 'All done, thank you. Copy your answers and paste them to your AI.' : 'When you are finished, copy your answers and paste them to your AI.');
+}
+$('copy').addEventListener('click', async () => {
+  const text = JSON.stringify({review: R.name, round: R.round, by: by.value || undefined, answers: list(items.map(i => i.id)).filter(a => a.rating || a.tags.length || a.note || a.pick)});
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+  const out = $('out'); out.value = text; out.hidden = false;
+  if (!ok) { out.focus(); out.select(); }
+  $('copy').textContent = ok ? 'Copied. Paste it to your AI' : 'Copy the text below';
+});
+
+// ------------------------------------------------------------------ sound
+// One thing plays at a time on the whole page.
+let playing = null;
+function solo(p) { if (playing && playing !== p) playing.stop(); playing = p; }
+const audioOf = m => m.audio || (m.audio = new Audio(URL.createObjectURL(new Blob([bytes(m.wav)], {type: 'audio/wav'}))));
+function soundButton(m, name) {
+  const ic = icon('play'), fill = el('span', {class: 'fill'}), label = el('span', {}, name);
+  const b = el('button', {class: 'play', type: 'button', 'aria-label': 'Play ' + name}, ic, label, fill);
+  const me = {
+    on: false,
+    stop() { this.on = false; if (m.audio) { m.audio.pause(); } ic.set('play'); fill.style.transform = 'scaleX(0)'; b.setAttribute('aria-label', 'Play ' + name); },
+    start() {
+      solo(this); this.on = true; const a = audioOf(m); a.currentTime = 0; a.onended = () => this.stop();
+      ic.set('stop'); b.setAttribute('aria-label', 'Stop ' + name);
+      a.play().catch(() => this.stop());
+      const tick = () => { if (!this.on) return; fill.style.transform = `scaleX(${Math.min(1, a.currentTime / m.len)})`; requestAnimationFrame(tick); };
+      tick();
+    },
+    toggle() { this.on ? this.stop() : this.start(); },
+  };
+  b.addEventListener('click', () => me.toggle());
+  me.button = b;
+  return me;
+}
+
+// --------------------------------------------------------------- 3D figures
+// One WebGL canvas draws every figure and is copied to the visible views.
+const GL = (() => {
+  let c, gl, prog, loc, ground;
+  const mul = (a, b) => { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return o; };
+  function init() {
+    if (c) return !!gl;
+    c = document.createElement('canvas');
+    gl = c.getContext('webgl', {antialias: true, preserveDrawingBuffer: true});
+    if (!gl) return false;
+    const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; };
+    prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, 'attribute vec3 p,n,c;uniform mat4 v,m;uniform float s;varying vec3 k;varying vec3 w;void main(){vec4 q=m*vec4(p,1.);vec3 g=mat3(m)*n;if(s>.5){q.x+=q.y*.35;q.z-=q.y*.25;q.y=.004;k=vec3(.105,.125,.15);}else{float d=max(dot(g,normalize(vec3(.45,.8,.55))),0.);k=c*(.5+.62*d+.1*g.y);}w=q.xyz;gl_Position=v*q;}'));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec3 k;varying vec3 w;uniform float g;void main(){vec3 o=k;if(g>.5){vec2 a=abs(fract(w.xz*2.)-.5);float l=smoothstep(.485,.497,max(a.x,a.y));o=mix(vec3(.2,.23,.27),vec3(.27,.31,.36),l);float f=smoothstep(2.5,7.,length(w.xz));o=mix(o,vec3(.165,.188,.22),f);}gl_FragColor=vec4(o,1.);}'));
+    gl.linkProgram(prog); gl.useProgram(prog);
+    loc = {}; for (const a of ['p', 'n', 'c']) { loc[a] = gl.getAttribLocation(prog, a); gl.enableVertexAttribArray(loc[a]); }
+    for (const u of ['v', 'm', 's', 'g']) loc[u] = gl.getUniformLocation(prog, u);
+    gl.enable(gl.DEPTH_TEST);
+    ground = buffer([[-8, 0, -8], [8, 0, -8], [8, 0, 8], [-8, 0, -8], [8, 0, 8], [-8, 0, 8]].flatMap(p => [...p, 0, 1, 0, .2, .2, .2]));
+    return true;
+  }
+  function buffer(a) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.STATIC_DRAW); return {b, n: a.length / 9}; }
+  function bind(b) { gl.bindBuffer(gl.ARRAY_BUFFER, b.b); [['p', 0], ['n', 12], ['c', 24]].forEach(([k, o]) => gl.vertexAttribPointer(loc[k], 3, gl.FLOAT, false, 36, o)); }
+  function mesh(m) {
+    const col = m.colours.map(h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 255));
+    m.mesh = m.parts.map(p => {
+      const out = [], q = p.quads, s = p.voxel;
+      for (let i = 0; i < q.length; i += 7) {
+        const d = q[i] >> 1, u = (d + 1) % 3, v = (d + 2) % 3, n = [0, 0, 0]; n[d] = q[i] & 1 ? 1 : -1;
+        const at = (a, b) => { const x = [q[i + 1], q[i + 2], q[i + 3]]; x[u] += a * q[i + 4]; x[v] += b * q[i + 5]; return x.map((y, j) => (y - p.size[j] / 2) * s); };
+        for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) out.push(...at(a, b), ...n, ...col[q[i + 6]]);
+      }
+      return buffer(out);
+    });
+  }
+  function part(m, k, t) {
+    const n = m.parts.length * 7, f = Math.min(t * m.fps, m.frames - 1), i = Math.floor(f), j = Math.min(i + 1, m.frames - 1), w = f - i;
+    const a = m.poses, x = i * n + k * 7, y = j * n + k * 7, c = [0, 1, 2].map(e => a[x + e] * (1 - w) + a[y + e] * w);
+    let dot = 0; for (let e = 3; e < 7; e++) dot += a[x + e] * a[y + e];
+    const s = dot < 0 ? -1 : 1, q = [3, 4, 5, 6].map(e => a[x + e] * (1 - w) + s * a[y + e] * w), l = Math.hypot(...q) || 1;
+    const [X, Y, Z, W] = q.map(e => e / l);
+    return new Float32Array([1 - 2 * (Y * Y + Z * Z), 2 * (X * Y + Z * W), 2 * (X * Z - Y * W), 0, 2 * (X * Y - Z * W), 1 - 2 * (X * X + Z * Z), 2 * (Y * Z + X * W), 0,
+      2 * (X * Z + Y * W), 2 * (Y * Z - X * W), 1 - 2 * (X * X + Y * Y), 0, c[0], c[1], c[2], 1]);
+  }
+  return {
+    draw(m, out, t, cam) {
+      if (!init()) return false;
+      if (!m.mesh) mesh(m);
+      const r = Math.min(devicePixelRatio || 1, 2), W = Math.round(out.clientWidth * r), H = Math.round(out.clientHeight * r);
+      if (!W || !H) return true;
+      if (out.width !== W || out.height !== H) { out.width = W; out.height = H; }
+      if (c.width < W || c.height < H) { c.width = Math.max(c.width, W); c.height = Math.max(c.height, H); }
+      gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, W, H);
+      gl.clearColor(.165, .188, .22, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const f = 1 / Math.tan(.35), asp = W / H, near = .05, far = 200;
+      const P = new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
+      const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+      const F = [-cp * cy, -sp, -cp * sy], S = [sy, 0, -cy], U = [-sp * cy, cp, -sp * sy];
+      const dist = cam.r / Math.sin(.35) / Math.min(1, asp), E = cam.at.map((x, i) => x - F[i] * dist), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const V = new Float32Array([S[0], U[0], -F[0], 0, S[1], U[1], -F[1], 0, S[2], U[2], -F[2], 0, -dot(S, E), -dot(U, E), dot(F, E), 1]);
+      gl.uniformMatrix4fv(loc.v, false, mul(P, V));
+      gl.uniformMatrix4fv(loc.m, false, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+      gl.uniform1f(loc.s, 0); gl.uniform1f(loc.g, 1); bind(ground); gl.drawArrays(gl.TRIANGLES, 0, ground.n); gl.uniform1f(loc.g, 0);
+      const M = m.mesh.map((_, k) => part(m, k, t));
+      for (const s of [1, 0]) { gl.uniform1f(loc.s, s); m.mesh.forEach((b, k) => { bind(b); gl.uniformMatrix4fv(loc.m, false, M[k]); gl.drawArrays(gl.TRIANGLES, 0, b.n); }); }
+      const x = out.getContext('2d'); x.drawImage(c, 0, c.height - H, W, H, 0, 0, W, H);
+      return true;
+    },
+  };
+})();
+
+// Everything to look at in an item runs on one clock, so a copy and its
+// original stay together.
+function stage(it, media) {
+  const moving = media.filter(m => m.type !== 'image'), motions = media.filter(m => m.type === 'motion');
+  let len = Math.max(0, ...media.map(m => m.type === 'motion' ? m.len : 0)), t = 0, speed = 1, on = false, prev = 0, heard = null, seen = false;
+  const loops = motions.length && motions.every(m => m.loop);
+  const lo = [0, 1, 2].map(i => Math.min(...motions.map(m => m.lo[i]))), hi = [0, 1, 2].map(i => Math.max(...motions.map(m => m.hi[i])));
+  const cam = {yaw: 1.1, pitch: .16, r: Math.max(.6, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + .25), at: lo.map((l, i) => (l + hi[i]) / 2)};
+  const views = el('div', {class: 'views' + (media.length > 1 ? ' many' : '')});
+  const quiet = () => { if (heard) { heard.pause(); heard = null; } };
+  let ear = media.find(m => m.wav);
+  const draw = () => { if (seen) motions.forEach(m => { if (!GL.draw(m, m.canvas, Math.min(t, m.len), cam)) m.canvas.replaceWith('This browser cannot draw 3D.'); }); };
+  for (const m of media) {
+    const v = el('div', {class: 'view'});
+    if (m.type === 'motion') {
+      m.canvas = el('canvas', {tabindex: 0, role: 'img', 'aria-label': `${it.meant}, ${m.name}. Drag or use the arrow keys to look around it.`});
+      let drag = null;
+      m.canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; m.canvas.setPointerCapture(e.pointerId); if (m.wav) listen(m); });
+      m.canvas.addEventListener('pointermove', e => { if (!drag) return; turn((e.clientX - drag[0]) * .01, (e.clientY - drag[1]) * .006); drag = [e.clientX, e.clientY]; });
+      for (const x of ['pointerup', 'pointercancel']) m.canvas.addEventListener(x, () => drag = null);
+      m.canvas.addEventListener('keydown', e => { const d = {ArrowLeft: [-.2, 0], ArrowRight: [.2, 0], ArrowUp: [0, .1], ArrowDown: [0, -.1]}[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); turn(...d); } });
+      v.append(m.canvas);
+    } else {
+      const url = URL.createObjectURL(new Blob([bytes(m.data)], {type: m.mime}));
+      if (m.type === 'video') {
+        m.video = el('video', {src: url, playsinline: true, preload: 'auto'}); m.video.muted = media.some(o => o !== m && (o.wav || o.type === 'video'));
+        m.video.addEventListener('loadedmetadata', () => { if (isFinite(m.video.duration)) len = Math.max(len, m.video.duration); });
+        v.append(m.video);
+      } else v.append(el('img', {src: url, alt: it.meant}));
+    }
+    if (media.length > 1) v.append(m.tag = el('b', {}, m.name));
+    views.append(v);
+  }
+  // Two versions with a sound each: you hear the one you touched last.
+  const loud = media.filter(m => m.wav);
+  function listen(m) { if (m !== ear) quiet(); ear = m; if (loud.length > 1) loud.forEach(o => o.tag.textContent = o.name + (o === ear ? ' (you hear this one)' : ' (tap to hear)')); }
+  function turn(x, y) { cam.yaw += x; cam.pitch = Math.max(-.1, Math.min(1.4, cam.pitch + y)); draw(); }
+  const box = el('div', {class: 'stage'}, views);
+  new IntersectionObserver(es => { seen = es[0].isIntersecting; if (seen) draw(); else if (on) me.stop(); }, {rootMargin: '100px'}).observe(box);
+  new ResizeObserver(draw).observe(box);
+  const ic = icon('play'), word = el('span', {}, 'Play');
+  const slider = el('input', {type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Moment'});
+  const videos = f => media.forEach(m => m.video && f(m.video));
+  // Before a one-shot move starts again, a moment to see where it ended.
+  const span = () => loops ? len : len + .6;
+  const me = {
+    button: null,
+    stop() { on = false; quiet(); videos(v => v.pause()); ic.set('play'); word.textContent = 'Play'; },
+    start() {
+      solo(this); on = true; prev = performance.now(); ic.set('pause'); word.textContent = 'Pause';
+      if (t >= len) t = 0;
+      videos(v => { v.currentTime = Math.min(t, v.duration || 0); v.playbackRate = speed; v.play().catch(() => {}); });
+      requestAnimationFrame(step);
+    },
+    toggle() { on ? this.stop() : this.start(); },
+  };
+  function step(now) {
+    if (!on) return;
+    const was = t; t += Math.min(.1, (now - prev) / 1000) * speed; prev = now;
+    if (ear && was <= ear.wav_at && t > ear.wav_at) { quiet(); heard = audioOf(ear); heard.currentTime = 0; heard.playbackRate = speed; heard.play().catch(() => {}); }
+    if (len && t >= span()) { t = loops ? t % len : 0; videos(v => { v.currentTime = 0; v.play().catch(() => {}); }); if (ear && t > ear.wav_at) { quiet(); heard = audioOf(ear); heard.currentTime = 0; heard.playbackRate = speed; heard.play().catch(() => {}); } }
+    slider.value = len ? Math.min(t, len) / len * 1000 : 0;
+    draw(); requestAnimationFrame(step);
+  }
+  slider.addEventListener('input', () => { me.stop(); t = slider.value / 1000 * len; videos(v => v.currentTime = Math.min(t, v.duration || 0)); draw(); });
+  if (moving.length) {
+    me.button = el('button', {class: 'play', type: 'button', onclick: () => me.toggle()}, ic, word);
+    const speeds = el('div', {class: 'seg', role: 'group', 'aria-label': 'Speed'}, ...[[1, 'Normal'], [.5, '½'], [.25, '¼']].map(([s, n]) =>
+      el('button', {type: 'button', 'aria-pressed': String(s === 1), 'aria-label': n === 'Normal' ? 'Normal speed' : n + ' speed', onclick: e => {
+        speed = s; videos(v => v.playbackRate = s); if (heard) heard.playbackRate = s;
+        [...e.currentTarget.parentNode.children].forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+      }}, n)));
+    const ctl = el('div', {class: 'ctl'}, me.button, slider, speeds);
+    if (motions.length) ctl.append(el('div', {class: 'seg face', role: 'group', 'aria-label': 'Look from'}, ...[['Front', 0], ['Side', Math.PI / 2], ['Back', Math.PI]].map(([n, y]) =>
+      el('button', {type: 'button', onclick: () => { cam.yaw = y; cam.pitch = .1; draw(); }}, n))));
+    box.append(ctl);
+  }
+  if (ear) listen(ear);
+  me.box = box;
+  return me;
+}
+
+// ------------------------------------------------------------------ cards
+const cards = new Map(), WORD = {good: 'good', okay: 'okay', bad: 'bad'};
+let now = 0;
+function focus(k, scroll) {
+  now = Math.max(0, Math.min(items.length - 1, k));
+  items.forEach((it, i) => cards.get(it.id).box.classList.toggle('now', i === now));
+  if (scroll) { const b = cards.get(items[now].id).box; b.scrollIntoView({block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); b.focus({preventScroll: true}); }
+}
+function choice(box, attr, get, set) {
+  box.addEventListener('click', e => { const b = e.target.closest('button'); if (b) set(b.dataset[attr]); });
+  box.addEventListener('keydown', e => {
+    const d = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key]; if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    const all = [...box.querySelectorAll('button')], b = all[(all.indexOf(document.activeElement) + d + all.length) % all.length]; b.focus(); set(b.dataset[attr]);
+  });
+  return () => { const v = get(); box.querySelectorAll('button').forEach((b, i) => { const on = b.dataset[attr] === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on || (!v && i === 0) ? 0 : -1; }); };
+}
+items.forEach((it, k) => {
+  const many = it.show.length > 1, orig = it.original;
+  it.show.forEach(m => m.name = many ? m.label : orig ? 'Copy' : 'Play');
+  if (orig) orig.name = 'Original';
+  const media = [...it.show, ...(orig ? [orig] : [])];
+  const box = el('article', {tabindex: -1, 'aria-label': `${k + 1}. ${it.meant}`}, el('h2', {}, `${k + 1}. ${it.meant}`));
+  if (it.about) box.append(el('p', {class: 'about'}, it.about));
+  for (const l of it.last) {
+    const bits = [l.rating && WORD[l.rating], ...l.tags].filter(Boolean).join(', ');
+    box.append(el('p', {class: 'last'}, `Last time ${l.by === 'person' ? 'you' : l.by} said: ${bits}${l.note ? `${bits ? '. ' : ''}“${l.note}”` : ''}`));
+  }
+  let players;
+  if (media[0].type === 'sound') { players = media.map(m => soundButton(m, m.name)); box.append(el('div', {class: 'sounds'}, ...players.map(p => p.button))); }
+  else { const s = stage(it, media); players = [s]; box.append(s.box); }
+  const redraw = [];
+  if (many) {
+    const p = el('div', {class: 'row pick', role: 'radiogroup', 'aria-label': 'Best version'}, ...it.show.map(m => el('button', {type: 'button', role: 'radio', 'data-p': m.label}, m.label)));
+    redraw.push(choice(p, 'p', () => answers[it.id]?.pick, v => { answerOf(it.id).pick = v; draw(); changed(it.id); }));
+    box.append(el('fieldset', {}, el('legend', {}, 'Which one is best?'), p));
+  }
+  const words = orig ? ['Same', 'Close', 'Different'] : ['Good', 'Okay', 'Bad'];
+  const ask = it.question || (orig ? (many ? 'Is the best one the same as the original?' : 'Is the copy the same as the original?') : many ? 'And is the best one good enough?' : 'Is it good?');
+  const rate = el('div', {class: 'row rate', role: 'radiogroup', 'aria-label': ask}, ...['good', 'okay', 'bad'].map((r, i) => el('button', {type: 'button', role: 'radio', 'data-r': r}, words[i])));
+  redraw.push(choice(rate, 'r', () => answers[it.id]?.rating, v => { answerOf(it.id).rating = v; focus(k); draw(); changed(it.id); }));
+  box.append(el('fieldset', {}, el('legend', {}, ask), rate));
+  const tag = (n, p) => el('button', {type: 'button', class: p ? 'p' : null, 'data-t': n, 'aria-pressed': 'false', onclick: () => {
+    const a = answerOf(it.id), i = a.tags.indexOf(n); i < 0 ? a.tags.push(n) : a.tags.splice(i, 1); draw(); changed(it.id);
+  }}, n);
+  const bad = el('div', {class: 'row tags'}, ...it.problems.map(n => tag(n))), good = el('div', {class: 'row tags'}, ...it.praise.map(n => tag(n, true)));
+  const fb = el('fieldset', {}, el('legend', {}, 'What is wrong?'), bad), fg = el('fieldset', {}, el('legend', {}, 'What do you like?'), good);
+  const note = el('textarea', {rows: 2, maxlength: 2000, 'aria-label': 'Note', placeholder: 'In your own words (helps most)'});
+  note.addEventListener('input', () => { answerOf(it.id).note = note.value; changed(it.id); });
+  const more = el('div', {hidden: true}, fb, fg, note);
+  box.append(more);
+  box.addEventListener('pointerdown', () => focus(k));
+  function draw() {
+    const a = answers[it.id] || {tags: []};
+    redraw.forEach(f => f());
+    more.hidden = !(a.rating || a.tags.length || a.note);
+    // The likelier list first: what is wrong, or what is right.
+    if (a.rating === 'good' ? more.firstChild !== fg : a.rating && more.firstChild !== fb) more.prepend(a.rating === 'good' ? fg : fb);
+    more.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', String(a.tags.includes(b.dataset.t))));
+    if (document.activeElement !== note) note.value = a.note || '';
+  }
+  cards.set(it.id, {box, draw, players, rate: r => rate.querySelector(`[data-r=${r}]`).click()});
+  $('list').append(box); $('steps').append(el('i'));
+});
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('textarea,input')) return;
+  const c = cards.get(items[now].id), n = +e.key;
+  if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); c.players[0].toggle(); }
+  else if (n >= 1 && n <= 3) c.rate(['good', 'okay', 'bad'][n - 1]);
+  else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); focus(now + 1, true); }
+  else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); focus(now - 1, true); }
+});
+
+$('title').textContent = R.title + (R.round > 1 ? `, round ${R.round}` : '');
+if (R.intro) { $('intro').textContent = R.intro; $('intro').hidden = false; }
+$('how').textContent = `Play each one, then say what you think. ${matchMedia('(pointer:fine)').matches ? 'Keys: space plays, 1 2 3 rate, up and down move between them.' : items.some(i => i.show[0].type === 'motion') ? 'Drag a figure to look around it.' : ''}`;
+focus(0); progress(); load();
+})();
+</script>
+</body>
+</html>

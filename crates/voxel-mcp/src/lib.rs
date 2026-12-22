@@ -45,6 +45,8 @@ mod quest_tools;
 mod record_tools;
 mod render_tools;
 mod report_tools;
+mod review_server;
+mod review_tools;
 mod rig_tools;
 mod scene_tools;
 mod screen_tools;
@@ -64,6 +66,7 @@ mod worldsave_tools;
 
 pub use gamecheck_tools::{CheckRow, GameCheckAll};
 pub use onboard_tools::STARTER_SETS;
+pub use review_server::open_browser;
 pub use tools::{ServerOptions, VoxelServer};
 
 use rmcp::ServiceExt;
@@ -87,6 +90,37 @@ pub async fn check_project(
     r.map_err(|e| match e.hint {
         Some(h) => format!("{} ({h})", e.message),
         None => e.message,
+    })
+}
+
+/// A review page being served by this process (`cubiq review`).
+pub struct ServedReview {
+    pub name: String,
+    pub round: u32,
+    pub rated: usize,
+    pub items: usize,
+    pub url: String,
+    pub phone_url: Option<String>,
+}
+
+/// Serve a project's review page (the newest one without a `name`) for as
+/// long as the runtime lives. Works beside an open editor or agent.
+pub async fn serve_review(project: &std::path::Path, name: Option<&str>, round: Option<u32>, phone: bool) -> Result<ServedReview, String> {
+    let words = |e: voxel_api::ApiError| match e.hint {
+        Some(h) => format!("{} ({h})", e.message),
+        None => e.message,
+    };
+    let desk = voxel_api::session::reviews::ReviewDesk::open(project, name, round).map_err(words)?;
+    let (rated, items) = desk.progress().map_err(words)?;
+    let (name, round) = (desk.name.clone(), desk.round);
+    let (url, phone_url) = review_server::ReviewServer::default().serve(desk, phone).await.map_err(words)?;
+    Ok(ServedReview {
+        name,
+        round,
+        rated,
+        items,
+        url,
+        phone_url,
     })
 }
 
