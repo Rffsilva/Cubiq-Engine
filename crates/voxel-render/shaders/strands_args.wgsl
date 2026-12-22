@@ -3,7 +3,7 @@
 // `size_gather` and `size_rest` turn counts into indirect arguments.
 
 @group(0) @binding(0) var<storage, read_write> ctl: array<u32>;
-// [0..3] gather dispatch, [4..8] draw, [8..11] light dispatch.
+// [0..3] gather dispatch, [4..8] draw, [8..11] light, [12..15] cull_bricks.
 @group(0) @binding(1) var<storage, read_write> args: array<u32>;
 struct ArgParams {
     range: f32,
@@ -38,6 +38,14 @@ fn begin() {
     ctl[1] = 0u;
     ctl[2] = 0u;
     ctl[3] = bitcast<u32>(scale);
+    ctl[4] = 0u;
+}
+
+@compute @workgroup_size(1)
+fn size_cull() {
+    args[12] = min(ctl[4], 4096u);
+    args[13] = 1u;
+    args[14] = 1u;
 }
 
 @compute @workgroup_size(1)

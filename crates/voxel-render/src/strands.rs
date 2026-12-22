@@ -20,6 +20,8 @@ const MAX_PUSHERS: usize = 24;
 const MAX_OBJECT_BRICKS: usize = 16_384;
 /// The wind pattern repeats every this many metres (as the water's).
 const WIND_PERIOD: f32 = 1024.0;
+/// 4 m sectors looked into per frame, at most.
+const MAX_SECTORS: u64 = 4096;
 /// 8x8 pixel tiles of the largest picture (8192 x 8192).
 const MAX_TILES: u64 = 1024 * 1024;
 /// Bytes of a `Tuft`.
@@ -116,7 +118,9 @@ struct Compute {
     gather_objects: wgpu::ComputePipeline,
     light: wgpu::ComputePipeline,
     tile_far: wgpu::ComputePipeline,
+    cull_bricks: wgpu::ComputePipeline,
     begin: wgpu::ComputePipeline,
+    size_cull: wgpu::ComputePipeline,
     size_gather: wgpu::ComputePipeline,
     size_rest: wgpu::ComputePipeline,
 }
@@ -221,9 +225,9 @@ impl StrandPass {
             })
         };
         let params = buf("strand params", std::mem::size_of::<Params>() as u64, U::UNIFORM | U::COPY_DST);
-        let ctl = buf("strand counters", 16 + MAX_TILES * 4, U::STORAGE | U::COPY_SRC);
-        let args = buf("strand indirect", 48, U::STORAGE | U::INDIRECT);
-        let cands = buf("strand bricks", budget.bricks as u64 * 8, U::STORAGE);
+        let ctl = buf("strand counters", 32 + MAX_TILES * 4, U::STORAGE | U::COPY_SRC);
+        let args = buf("strand indirect", 64, U::STORAGE | U::INDIRECT);
+        let cands = buf("strand bricks", (budget.bricks as u64 + MAX_SECTORS) * 8, U::STORAGE);
         let tufts = buf("strand tufts", budget.tufts as u64 * TUFT_BYTES, U::STORAGE);
         let strands = buf("strands", budget.strands as u64 * 4, U::STORAGE);
         let obj_cands = buf("strand object bricks", MAX_OBJECT_BRICKS as u64 * 8, U::STORAGE | U::COPY_DST);
@@ -313,6 +317,8 @@ impl StrandPass {
             gather_objects: cp(&gather_pl, &gather_mod, "gather_objects"),
             light: cp(&gather_pl, &gather_mod, "light_tufts"),
             tile_far: cp(&gather_pl, &gather_mod, "tile_far"),
+            cull_bricks: cp(&gather_pl, &gather_mod, "cull_bricks"),
+            size_cull: cp(&args_pl, &args_mod, "size_cull"),
             begin: cp(&args_pl, &args_mod, "begin"),
             size_gather: cp(&args_pl, &args_mod, "size_gather"),
             size_rest: cp(&args_pl, &args_mod, "size_rest"),
@@ -579,6 +585,9 @@ impl StrandPass {
         cp.dispatch_workgroups(self.tiles[0], self.tiles[1], 1);
         world(&mut cp, &c.cull);
         cp.dispatch_workgroups(g, g, g);
+        args(&mut cp, &c.size_cull);
+        world(&mut cp, &c.cull_bricks);
+        cp.dispatch_workgroups_indirect(&self.args, 48);
         args(&mut cp, &c.size_gather);
         world(&mut cp, &c.gather);
         cp.dispatch_workgroups_indirect(&self.args, 0);

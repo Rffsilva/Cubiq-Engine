@@ -1,5 +1,6 @@
 // Finds the voxels near the camera whose material has strands and lights
-// them. `cull` lists the bricks that may hold some, `gather` (the world)
+// them. `cull` lists the 4 m sectors in view and
+// `cull_bricks` their bricks that may hold some, `gather` (the world)
 // and `gather_objects` (moving objects) write tufts and strands, one
 // workgroup per brick, and `light_tufts` lights the tufts. Lighting has its
 // own dispatch because it traces rays: packed 64 to a group they run
@@ -9,11 +10,11 @@
 @group(1) @binding(1) var<uniform> sp: StrandParams;
 @group(1) @binding(2) var<storage, read> strand_mats: array<StrandMat>;
 // Counters: [0] bricks, [1] tufts, [2] strands wanted, [3] density scale
-// (f32 bits), see strands_args.wgsl; from FAR_AT on the farthest distance
+// (f32 bits), see strands_args.wgsl; [4] sectors; from FAR_AT on the farthest distance
 // (f32 bits) the rays reached in each 8x8 pixel tile.
 @group(1) @binding(3) var<storage, read_write> ctl: array<atomic<u32>>;
 // Bricks of the world: x = brick coordinate in level 0's box (10 bits per
-// axis), y = its reference.
+// axis), y = its reference. After cand_cap of them, the same for sectors.
 @group(1) @binding(4) var<storage, read_write> cands: array<vec2<u32>>;
 @group(1) @binding(5) var<storage, read_write> tufts: array<Tuft>;
 // Tuft index (low 26 bits) and strand number (6 bits).
@@ -24,7 +25,9 @@
 // This frame's sun shadows at half resolution: lit + 2 * age, distance.
 @group(1) @binding(9) var shadow_in: texture_2d<f32>;
 
-const FAR_AT: u32 = 4u;
+const FAR_AT: u32 = 8u;
+// Sectors listed at most (MAX_SECTORS in strands.rs).
+const SECTORS_MAX: u32 = 4096u;
 const NO_OBJ: u32 = 0xffffffffu;
 
 fn has_strands(material: u32) -> bool {
@@ -175,35 +178,51 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (ball_hidden(sc, sr, sp.longest)) {
         return;
     }
+    let n = atomicAdd(&ctl[4], 1u);
+    if (n < SECTORS_MAX) {
+        cands[sp.cand_cap + n] = vec2<u32>(u32(s.x | (s.y << 10u) | (s.z << 20u)), r);
+    }
+}
+
+// The bricks of one listed sector, eight per thread.
+@compute @workgroup_size(64)
+fn cull_bricks(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let l = frame.levels[0];
+    let vs = l.voxel_size;
+    let sector = cands[sp.cand_cap + wid.x];
+    let s = cell_of(sector.x);
+    let r = sector.y;
+    let solid = (r & SOLID_BIT) != 0u;
     let sbase = ref_index(r) * SECTOR_WORDS;
     let br = 4.0 * vs * 1.7321;
-    for (var w = 0u; w < 16u; w++) {
-        var bits = 0xffffffffu;
-        if (!solid) {
-            bits = sectors[sbase + w];
-        }
-        while (bits != 0u) {
-            let b = firstTrailingBit(bits);
-            bits &= bits - 1u;
-            let i = w * 32u + b;
-            let bc = vec3<i32>(vec3<u32>(i & 7u, (i >> 3u) & 7u, i >> 6u));
-            if (solid && all(bc > vec3<i32>(0)) && all(bc < vec3<i32>(7))) {
+    for (var z = 0u; z < 8u; z++) {
+        let i = li + 64u * z;
+        let bc = vec3<i32>(vec3<u32>(i & 7u, (i >> 3u) & 7u, z));
+        var ref_w = r;
+        if (solid) {
+            if (all(bc > vec3<i32>(0)) && all(bc < vec3<i32>(7))) {
                 continue;
             }
-            let cell = s * 8 + bc;
-            let c = (vec3<f32>(cell) * 8.0 + 4.0 - l.cam_local) * vs;
-            if (length(c) > sp.range + br || !ball_in_view(c, br + sp.longest) || ball_hidden(c, br, sp.longest)) {
+        } else {
+            if (((sectors[sbase + (i >> 5u)] >> (i & 31u)) & 1u) == 0u) {
                 continue;
             }
-            var ref_w = r;
-            if (!solid) {
-                ref_w = sectors[sbase + 16u + i];
-            }
-            if (brick_may(ref_w) && !(!solid && buried(sbase, bc, ref_w))) {
-                note_brick(cell, ref_w);
-            }
+            ref_w = sectors[sbase + 16u + i];
         }
+        let cell = s * 8 + bc;
+        let c = (vec3<f32>(cell) * 8.0 + 4.0 - l.cam_local) * vs;
+        if (length(c) > sp.range + br || !ball_in_view(c, br + sp.longest) || !brick_may(ref_w)) {
+            continue;
+        }
+        if ((!solid && buried(sbase, bc, ref_w)) || ball_hidden(c, br, sp.longest)) {
+            continue;
+        }
+        note_brick(cell, ref_w);
     }
+}
+
+fn cell_of(w: u32) -> vec3<i32> {
+    return vec3<i32>(vec3<u32>(w & 1023u, (w >> 10u) & 1023u, (w >> 20u) & 1023u));
 }
 
 // Where a brick's voxels are: the world, or a moving object.
@@ -599,10 +618,6 @@ fn light_tufts(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     t.push = push;
     tufts[gid.x] = t;
-}
-
-fn cell_of(w: u32) -> vec3<i32> {
-    return vec3<i32>(vec3<u32>(w & 1023u, (w >> 10u) & 1023u, (w >> 20u) & 1023u));
 }
 
 @compute @workgroup_size(64)

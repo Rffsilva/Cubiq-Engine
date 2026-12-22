@@ -81,9 +81,9 @@ fn strand_merge(m: StrandMat, t: f32) -> f32 {
 }
 
 // The share of strands kept at distance t when `scale` of all would fit the
-// buffers: far ones go first, those at one's feet stay.
+// buffers: the farther, the fewer; those at one's feet stay.
 fn strand_thin(t: f32, scale: f32) -> f32 {
-    return mix(1.0, scale, smoothstep(4.0, 14.0, t));
+    return pow(scale, t / 8.0);
 }
 
 // Strands on one open face of a voxel of edge vs at distance t (a fraction:
