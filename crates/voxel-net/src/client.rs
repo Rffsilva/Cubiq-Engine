@@ -805,7 +805,7 @@ fn predict(
 
 /// What the network thread got from the server.
 enum Got {
-    Msg(ServerMsg, Vec<u8>),
+    Msg(Box<ServerMsg>, Vec<u8>),
     Fast(Fast),
 }
 
@@ -901,11 +901,13 @@ impl GameClient {
                     self.core.on_fast(f, now);
                     continue;
                 }
-                Got::Msg(ServerMsg::State(s), _) => {
-                    self.core.on_world(s);
-                    continue;
-                }
-                Got::Msg(m, b) => (m, b),
+                Got::Msg(m, b) => match *m {
+                    ServerMsg::State(s) => {
+                        self.core.on_world(s);
+                        continue;
+                    }
+                    m => (m, b),
+                },
             };
             let refused = matches!(m, ServerMsg::Refused { .. });
             if let Err(e) = self.core.receive(m, b, now) {
@@ -1022,7 +1024,7 @@ impl Line {
                     reason: "it does not know the join key: this is not the server the key is for".into(),
                 },
             };
-            let _ = self.tx.send(Got::Msg(refused, Vec::new()));
+            let _ = self.tx.send(Got::Msg(Box::new(refused), Vec::new()));
             return Ok(());
         }
         let write = async {
@@ -1043,7 +1045,7 @@ impl Line {
                 if let ServerMsg::State(s) = &mut m {
                     fast.state(s);
                 }
-                self.tx.send(Got::Msg(m, b))?;
+                self.tx.send(Got::Msg(Box::new(m), b))?;
             }
         };
         tokio::select! { e = write => e, e = read => e }

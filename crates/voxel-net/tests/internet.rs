@@ -74,9 +74,8 @@ fn a_game_goes_on_over_a_bad_connection() {
         );
         b.core.update(frame, Controls::default());
         last = now;
-        for e in a.poll(now).into_iter().chain(b.poll(now)) {
-            panic!("{e}");
-        }
+        let errors: Vec<String> = a.poll(now).into_iter().chain(b.poll(now)).collect();
+        assert!(errors.is_empty(), "{errors:?}");
         if walk && dug.is_none() {
             let at = a.core.feet() + DVec3::new(0.0, 0.0, 1.5);
             a.core.act(Action::Dig {

@@ -75,12 +75,15 @@ struct Sent {
     newest: u64,
 }
 
+/// A datagram the client has not confirmed: its number, tick and places.
+type Waiting = (u64, u64, Vec<(u32, Place)>);
+
 #[derive(Default)]
 pub struct Sender {
     /// Datagrams so far; they count from 1.
     count: u64,
     entities: BTreeMap<u32, Sent>,
-    waiting: VecDeque<(u64, u64, Vec<(u32, Place)>)>,
+    waiting: VecDeque<Waiting>,
     hud: Option<String>,
     cutscene: Option<CutsceneCue>,
 }
