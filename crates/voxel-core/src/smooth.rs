@@ -101,4 +101,3 @@ pub struct SmoothFigure {
     /// A ball round it in its own space: the middle and the radius.
     pub ball: (Vec3, f32),
 }
-

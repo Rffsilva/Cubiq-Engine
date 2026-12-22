@@ -31,7 +31,7 @@ fn smooth_sun(p: vec3<f32>, turn: f32, wide: f32) -> f32 {
                 continue;
             }
             let c = vec2<i32>((f.tile.xy + uv * f.tile.z) * SMOOTH_SIDE);
-            sum += select(0.0, 1.0, q.z <= textureLoad(smooth_shadow_map, c, 0));
+            sum += select(0.0, 1.0, min(q.z, 0.9999) <= textureLoad(smooth_shadow_map, c, 0));
         }
         lit = min(lit, sum / 6.0);
         if (lit <= 0.0) {

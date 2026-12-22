@@ -123,7 +123,7 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     if (far > textureLoad(world_depth, vec2<i32>(v.clip.xy), 0).x) {
         discard;
     }
-    if (look.cut != 0u && !keep(c.a, v.clip.xy, view.frame)) {
+    if (look.cut != 0u && !keep(min(c.a * 1.5, 1.0), v.clip.xy, view.frame)) {
         discard;
     }
     var n = normalize(v.normal);

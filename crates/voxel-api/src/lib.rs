@@ -7,7 +7,6 @@
 //! world's journal before applying it, which is what gives undo, crash
 //! safety and (later) multiplayer replication.
 
-pub mod people;
 pub mod bake;
 pub mod checks;
 pub mod compact;
@@ -26,6 +25,7 @@ pub mod models;
 pub mod ops;
 pub mod packs;
 pub mod par;
+pub mod people;
 pub mod prefabs;
 pub mod query;
 pub mod render;

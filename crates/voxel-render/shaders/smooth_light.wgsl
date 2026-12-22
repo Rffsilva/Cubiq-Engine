@@ -204,6 +204,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mirror = mix(sky(bounce), gi_ambient(bounce) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
     var col = vec3<f32>(0.0);
     if (surface == 1u) {
+        let albedo = pow(seen.rgb, vec3<f32>(1.0, 1.10, 1.16)) * 0.84;
         // Skin: light goes in and comes out a little farther on, red the
         // farthest, so the edge of a shadow is soft and warm.
         let soft = vec3<f32>(0.32, 0.13, 0.08);
@@ -227,9 +228,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let t2 = normalize(along + n * (shift + 0.12));
         let side = sqrt(max(1.0 - dot(along, sun) * dot(along, sun), 0.0));
         let wrap = clamp(nl * 0.6 + 0.4, 0.0, 1.0);
-        col = albedo * (light.sun_colour * (side * wrap * lit * 0.75) + amb * 0.9);
-        let s1 = strand(t1, h, 180.0) * 0.10;
-        let s2 = strand(t2, h, 36.0) * 0.55;
+        // What bounces from hair to hair is lighter than one strand.
+        let many = albedo + sqrt(albedo) * 0.05;
+        col = many * (light.sun_colour * (side * wrap * lit * 0.75) + amb);
+        let s1 = strand(t1, h, 160.0) * 0.045;
+        let s2 = strand(t2, h, 30.0) * 0.5;
         col += light.sun_colour * (vec3<f32>(s1) + albedo * s2) * (wrap * lit * open);
         col += mirror * (0.035 + albedo * 0.25) * 0.5;
     } else if (surface == 4u) {

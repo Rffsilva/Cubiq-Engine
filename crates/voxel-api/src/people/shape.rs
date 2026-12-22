@@ -64,7 +64,12 @@ impl Corner {
         let mut out = Corner {
             at: a.at.lerp(b.at, t),
             normal: a.normal.lerp(b.normal, t).normalize_or(a.normal),
-            tangent: a.tangent.truncate().lerp(b.tangent.truncate(), t).normalize_or(Vec3::X).extend(a.tangent.w),
+            tangent: a
+                .tangent
+                .truncate()
+                .lerp(b.tangent.truncate(), t)
+                .normalize_or(Vec3::X)
+                .extend(a.tangent.w),
             uv: a.uv.lerp(b.uv, t),
             joint: [0; 4],
             weight: [0.0; 4],
@@ -237,7 +242,9 @@ impl Shell {
         for (c, n) in self.corners.iter_mut().zip(n) {
             c.normal = n.normalize_or(c.normal);
             let t = c.tangent.truncate();
-            c.tangent = (t - c.normal * c.normal.dot(t)).normalize_or(c.normal.any_orthonormal_vector()).extend(c.tangent.w);
+            c.tangent = (t - c.normal * c.normal.dot(t))
+                .normalize_or(c.normal.any_orthonormal_vector())
+                .extend(c.tangent.w);
         }
     }
 
@@ -281,6 +288,22 @@ impl Shell {
     }
 }
 
+/// A rough tube, to stand in a ray's way.
+pub fn tube(a: Vec3, b: Vec3, r: f32) -> Vec<[Vec3; 3]> {
+    let d = (b - a).normalize_or(Vec3::Y);
+    let (x, y) = (d.any_orthonormal_vector(), d.cross(d.any_orthonormal_vector()));
+    let (a, b) = (a - d * r * 0.7, b + d * r * 0.7);
+    (0..8)
+        .flat_map(|i| {
+            let p = [i, i + 1].map(|i| {
+                let t = i as f32 * std::f32::consts::FRAC_PI_4;
+                (x * t.cos() + y * t.sin()) * r
+            });
+            [[a + p[0], a + p[1], b + p[1]], [a + p[0], b + p[1], b + p[0]]]
+        })
+        .collect()
+}
+
 /// Triangles in boxes in boxes, to ask what a ray meets.
 pub struct Rays {
     nodes: Vec<(Vec3, Vec3, u32, u32)>,
@@ -301,7 +324,13 @@ impl Rays {
                 continue;
             }
             let e = hi - lo;
-            let k = if e.x > e.y && e.x > e.z { 0 } else if e.y > e.z { 1 } else { 2 };
+            let k = if e.x > e.y && e.x > e.z {
+                0
+            } else if e.y > e.z {
+                1
+            } else {
+                2
+            };
             let m = (a + b) / 2;
             let mid = |t: &[Vec3; 3]| t[0][k] + t[1][k] + t[2][k];
             tris[a..b].select_nth_unstable_by(m - a, |p, q| mid(p).total_cmp(&mid(q)));
@@ -317,9 +346,19 @@ impl Rays {
 
     /// Is there something within `far` along `d`?
     pub fn meets(&self, o: Vec3, d: Vec3, far: f32) -> bool {
+        self.ask(o, d, far, true).is_some()
+    }
+
+    /// How far to the first thing along `d`.
+    pub fn first(&self, o: Vec3, d: Vec3, far: f32) -> Option<f32> {
+        self.ask(o, d, far, false)
+    }
+
+    fn ask(&self, o: Vec3, d: Vec3, far: f32, any: bool) -> Option<f32> {
         let inv = d.recip();
         let mut stack = [0u32; 48];
         let mut n = 1;
+        let (mut far, mut best) = (far, None);
         while n > 0 {
             n -= 1;
             let (lo, hi, a, c) = self.nodes[stack[n] as usize];
@@ -344,17 +383,22 @@ impl Rays {
                 let u = s.dot(p);
                 let q = s.cross(e);
                 let v = d.dot(q);
-                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (1e-5..far).contains(&f.dot(q)) {
-                    return true;
+                let at = f.dot(q);
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (1e-5..far).contains(&at) {
+                    best = Some(at);
+                    if any {
+                        return best;
+                    }
+                    far = at;
                 }
             }
         }
-        false
+        best
     }
 
     /// Share of the light from all round that reaches each corner, with
     /// what is within `far` in the way.
-    pub fn open(&self, c: &mut [Corner], far: f32, rays: usize) {
+    pub fn open(&self, c: &mut [Corner], off: f32, far: f32, rays: usize) {
         let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
         let each = c.len().div_ceil(jobs).max(1);
         std::thread::scope(|s| {
@@ -369,7 +413,7 @@ impl Rays {
                             let (r, z) = (u.sqrt(), (1.0 - u).sqrt());
                             let x = c.normal.any_orthonormal_vector();
                             let d = x * (r * a.cos()) + c.normal.cross(x) * (r * a.sin()) + c.normal * z;
-                            free += !self.meets(c.at + c.normal * 0.0012, d, far) as usize;
+                            free += !self.meets(c.at + c.normal * off, d, far) as usize;
                         }
                         c.open = free as f32 / rays as f32;
                     }

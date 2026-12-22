@@ -17,11 +17,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_clay::{Model, Paint};
 use voxel_core::materials::{self, MaterialGpu};
+use voxel_core::smooth::SmoothMesh;
 use voxel_gen::{EditList, Generator, VoxelModel, flat::Flat};
 use voxel_kata::motion::{Motion, Placed};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::lighting::Lighting;
+use crate::people::{Named, ScenePerson};
 use crate::render::{CameraPose, SceneObject, WorldRef, look_angles};
 use cloth::{Drape, Garment, Wardrobe};
 
@@ -238,6 +240,8 @@ pub struct Set {
     pub film: Film,
     folder: PathBuf,
     shapes: HashMap<String, Shape>,
+    /// What smooth people hold, as smooth shapes.
+    solids: HashMap<String, Named<SmoothMesh>>,
     players: Vec<Player>,
     table: Table,
     light: crate::lighting::LightParams,
@@ -424,6 +428,19 @@ impl Set {
         for (i, p) in film.falling.iter().enumerate() {
             known(&p.model, format!("falling[{i}].model"))?;
         }
+        let mut solids = HashMap::new();
+        for h in film.actors.iter().filter(|a| a.person.is_some()).flat_map(|a| &a.held) {
+            if let Some(m) = film.models.get(&h.model) {
+                let model = clay(&m.clay, &format!("models.{}", h.model))?.posed();
+                solids.insert(
+                    h.model.clone(),
+                    Named {
+                        key: crate::people::key(("solid", &h.model, folder)),
+                        is: Arc::new(crate::people::solid::solid(&model, 220.0)),
+                    },
+                );
+            }
+        }
         let mut players = Vec::new();
         for (i, a) in film.actors.iter().enumerate() {
             let field = format!("actors[{i}]");
@@ -462,7 +479,10 @@ impl Set {
                 let own = motion.body.bones.iter().position(|b| b.name == p.name);
                 moved_by.push(own.or(p.parent.and_then(|q| moved_by[q])));
             }
-            let wardrobe = Wardrobe::new(&motion.body, &rest, &a.cloth).map_err(|e| ApiError::invalid(&field, e))?;
+            let mut wardrobe = Wardrobe::new(&motion.body, &rest, &a.cloth).map_err(|e| ApiError::invalid(&field, e))?;
+            if let Some(p) = &person {
+                wardrobe.fit(&p.figure);
+            }
             let drapes = if a.cloth.is_empty() {
                 Vec::new()
             } else {
@@ -495,6 +515,7 @@ impl Set {
             edits,
             film,
             shapes,
+            solids,
             players,
             table,
             light,
@@ -565,7 +586,13 @@ impl Set {
             .players
             .iter()
             .zip(&self.film.actors)
-            .map(|(p, a)| if p.person.is_some() { Ok((Vec::new(), placed(p, t))) } else { player(p, a, t, &mut table) })
+            .map(|(p, a)| {
+                if p.person.is_some() {
+                    Ok((Vec::new(), placed(p, t)))
+                } else {
+                    player(p, a, t, &mut table)
+                }
+            })
             .collect();
         self.table = table;
         let bodies = bodies?;
@@ -613,17 +640,14 @@ impl Set {
         let mut people = Vec::new();
         for (a, p) in self.film.actors.iter().zip(&self.players) {
             let Some(made) = &p.person else { continue };
-            let (root, turns) = p.motion.at(t);
-            let turn = |n: &str| p.motion.body.index(n).map(|i| turns[i].as_quat());
-            let step = root - p.motion.body.bones[0].at;
-            people.push(made.posed(turn, step.as_vec3(), glam::DAffine3::from_translation(DVec3::from_array(a.pos))));
+            people.extend(person(made, p, a, t, &self.solids)?);
         }
         for ((body, placed), (a, p)) in bodies.iter().zip(self.film.actors.iter().zip(&self.players)) {
             let shift = DVec3::from_array(a.pos);
             for b in body {
                 out.push(self.put(b, shift, DQuat::IDENTITY, 1.0));
             }
-            for h in &a.held {
+            for h in a.held.iter().filter(|_| p.person.is_none()) {
                 let Some(b) = p.motion.body.bones.iter().position(|b| b.name == h.bone) else {
                     return Err(ApiError::invalid("actors.held.bone", format!("no bone '{}'", h.bone)));
                 };
@@ -641,6 +665,101 @@ impl Set {
             people: Arc::new(people),
         })
     }
+}
+
+/// A smooth person at one moment, with its cloth and what it holds.
+fn person(
+    made: &Arc<crate::people::Made>,
+    p: &Player,
+    a: &Actor,
+    t: f64,
+    solids: &HashMap<String, Named<SmoothMesh>>,
+) -> ApiResult<Vec<ScenePerson>> {
+    let (root, turns) = p.motion.at(t);
+    let bones = &p.motion.body;
+    let mut own: HashMap<&str, glam::Quat> = bones
+        .bones
+        .iter()
+        .zip(&turns)
+        .map(|(b, q)| (b.name.as_str(), q.as_quat()))
+        .collect();
+    let step = (root - bones.bones[0].at).as_vec3();
+    let place = glam::DAffine3::from_translation(DVec3::from_array(a.pos));
+    let grips = ["hand_l", "hand_r"].map(|b| a.held.iter().any(|h| h.bone == b));
+    // The wrist turns so that the handle lies in the fist.
+    let still = voxel_kata::motion::place(bones, root, &turns);
+    for h in &a.held {
+        let (Some(q), Some(i)) = (aim(&h.aim, t), bones.index(&h.bone)) else {
+            continue;
+        };
+        let (x, down) = ((q * DVec3::Y).as_vec3(), (q * DVec3::X).as_vec3());
+        let want = glam::Quat::from_mat3(&glam::Mat3::from_cols(x, -down, x.cross(-down)));
+        let arm = bones.bones[i].parent.map_or(glam::Quat::IDENTITY, |u| still.rot[u].as_quat());
+        let turn = (arm.inverse() * want).normalize();
+        let turn = if turn.w < 0.0 { -turn } else { turn };
+        let far = turn.to_axis_angle().1;
+        let most = 1.5f32;
+        if let Some(b) = own.get_mut(h.bone.as_str()) {
+            *b = glam::Quat::IDENTITY.slerp(turn, (most / far.max(1e-3)).min(1.0));
+        }
+    }
+    let mut one = made.posed(|n| own.get(n).copied(), step, place, grips);
+    let mut out = Vec::new();
+    for h in &a.held {
+        let Some((at, hand)) = made.grip(&one.joints, &h.bone) else {
+            return Err(ApiError::invalid(
+                "actors.held.bone",
+                format!("a person holds things in hand_l or hand_r, not '{}'", h.bone),
+            ));
+        };
+        let mesh = solids[&h.model].clone();
+        let far = mesh.is.vertices.iter().map(|v| glam::Vec3::from(v.at).length()).fold(0.0, f32::max);
+        // In a hand that hangs, up is forward.
+        let turn = aim(&h.aim, t).unwrap_or((hand * glam::Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2)).as_dquat());
+        let at = DVec3::from_array(a.pos) + at.as_dvec3() + turn * DVec3::from_array(h.at);
+        out.push(ScenePerson {
+            meshes: vec![mesh],
+            pictures: Vec::new(),
+            place: glam::DAffine3::from_rotation_translation(turn, at),
+            joints: vec![glam::Mat4::IDENTITY],
+            rods: Vec::new(),
+            ball: (glam::Vec3::ZERO, far + 0.02),
+        });
+    }
+    if !p.drapes.is_empty() {
+        let k = ((t * DRAPES).round() as usize).min(p.drapes.len() - 1);
+        let on = one.joints.len() as u8;
+        one.joints.push(glam::Mat4::IDENTITY);
+        let shells = p.wardrobe.shells(&p.drapes[k], on);
+        // What is near keeps the light off.
+        let mut solid: Vec<[glam::Vec3; 3]> = shells
+            .iter()
+            .flat_map(|(s, _)| s.faces.iter().map(|f| f.map(|i| s.corners[i as usize].at)))
+            .collect();
+        solid.extend(one.rods.iter().flat_map(|r| crate::people::shape::tube(r.a, r.b, r.r * 0.9)));
+        let rays = crate::people::shape::Rays::new(solid);
+        let mut all = Vec::new();
+        let mut parts = Vec::new();
+        for (mut s, colour) in shells {
+            rays.open(&mut s.corners, 0.0016, 0.25, 40);
+            parts.push(crate::people::cloth_part(colour, crate::people::add(&mut all, s)));
+        }
+        let (lo, hi) = all
+            .iter()
+            .fold((glam::Vec3::MAX, glam::Vec3::MIN), |(l, h), c| (l.min(c.at), h.max(c.at)));
+        let (c, r) = one.ball;
+        let (lo, hi) = (lo.min(c - r * 0.58), hi.max(c + r * 0.58));
+        one.ball = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
+        one.meshes.push(Named {
+            key: crate::people::key(("cloth", Arc::as_ptr(made) as usize, k)),
+            is: Arc::new(SmoothMesh {
+                vertices: all.iter().map(crate::people::shape::Corner::packed).collect(),
+                parts,
+            }),
+        });
+    }
+    out.insert(0, one);
+    Ok(out)
 }
 
 fn placed(p: &Player, t: f64) -> Placed {

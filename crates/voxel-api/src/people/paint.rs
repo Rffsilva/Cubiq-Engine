@@ -17,7 +17,10 @@ pub struct Picture {
 }
 
 fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
-    let mut h = seed.wrapping_mul(0x9e37_79b9) ^ (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+    let mut h = seed.wrapping_mul(0x9e37_79b9)
+        ^ (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2c1b_3c6d);
     h ^= h >> 12;
@@ -43,7 +46,10 @@ pub fn noise(p: Vec3, seed: u32) -> f32 {
 
 /// Noise with finer noise on it.
 pub fn rough(p: Vec3, seed: u32) -> f32 {
-    (0..4).map(|i| noise(p * (1 << i) as f32, seed + i) * 0.5f32.powi(i as i32 + 1)).sum::<f32>() / 0.9375
+    (0..4)
+        .map(|i| noise(p * (1 << i) as f32, seed + i) * 0.5f32.powi(i as i32 + 1))
+        .sum::<f32>()
+        / 0.9375
 }
 
 pub fn linear(c: [u8; 3]) -> Vec3 {
@@ -119,6 +125,7 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
     let deep = 1.0 - tone.skin.dot(Vec3::splat(0.333)).sqrt();
     let blood = Vec3::new(1.12, 0.80, 0.78);
     let paint = |p: Vec3, n: Vec3, uv: Vec2| -> Vec3 {
+        // Paler colours lose more of their hue in strong light.
         let mut c = tone.skin;
         let m = mask(uv);
         // Uneven: broad patches, then fine mottling.
@@ -176,7 +183,7 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
         c = c.lerp(tone.skin * Vec3::new(1.10, 0.92, 0.88) + 0.02, m.y * 0.75);
         // Hair roots under the hair.
         let s = (tone.scalp)(p).clamp(0.0, 1.0);
-        c = c.lerp(tone.hair * 0.7 + tone.skin * 0.05, s * (0.75 + 0.25 * noise(p * 900.0, 14)));
+        c = c.lerp(tone.hair * 0.5 + tone.skin * 0.02, s * (0.86 + 0.14 * noise(p * 900.0, 14)));
         let _ = n;
         c
     };
@@ -292,7 +299,10 @@ pub fn eye(iris: Vec3) -> Picture {
             let fibre = hair(90.0, 5) * 0.55 + hair(34.0, 6) * 0.45;
             let mut c = iris * (0.45 + 1.25 * fibre);
             // Lighter and warmer round the pupil, dark at the rim.
-            c = c.lerp(iris * Vec3::new(1.75, 1.4, 0.95) * (0.7 + 0.6 * fibre), ((0.68 - q) / 0.3).clamp(0.0, 1.0) * 0.6);
+            c = c.lerp(
+                iris * Vec3::new(1.75, 1.4, 0.95) * (0.7 + 0.6 * fibre),
+                ((0.68 - q) / 0.3).clamp(0.0, 1.0) * 0.6,
+            );
             c *= 1.0 - 0.82 * ((q - 0.80) / 0.2).clamp(0.0, 1.0).powf(1.5);
             let pupil = ((0.40 - q) / 0.035 + 0.5).clamp(0.0, 1.0);
             c = c.lerp(Vec3::splat(0.004), pupil);
@@ -352,21 +362,36 @@ fn strokes(size: (u32, u32), colour: Vec3, list: &[(Vec2, Vec2, Vec2, f32, f32)]
 pub fn brow(colour: Vec3, thick: f32) -> Picture {
     let (w, h) = (512.0f32, 256.0f32);
     let mut list = Vec::new();
-    let n = (230.0 + 260.0 * thick) as i32;
+    let n = (380.0 + 420.0 * thick) as i32;
     for i in 0..n {
         let r = |k| hash(i, k, 0, 91);
         let u = r(0).powf(0.85);
         // The body of the brow: full at the nose, thin at the end, arched.
         let mid = 0.40 + 0.17 * (u * 2.6).min(1.6).sin();
-        let half = (0.10 + 0.13 * thick) * (1.0 - (u - 0.18).max(0.0) * 0.95) * (0.55 + 0.45 * (u / 0.12).min(1.0));
+        let half = (0.12 + 0.16 * thick) * (1.0 - (u - 0.18).max(0.0) * 0.95) * (0.55 + 0.45 * (u / 0.12).min(1.0));
         let v = mid + (r(1) - 0.5) * 2.0 * half;
         let lean = (1.25 - 1.35 * u + (r(2) - 0.5) * 0.35) - (v - mid) / half.max(0.01) * 0.35;
         let long = 0.075 + 0.045 * r(3);
         let p = Vec2::new((0.05 + u * 0.88) * w, (1.0 - v) * h);
         let q = p + Vec2::new(lean.cos(), -lean.sin()) * long * w;
-        list.push((p, q, Vec2::new(0.0, -2.0 + 4.0 * r(4)), 1.5 + r(5), 0.62 + 0.3 * r(6)));
+        list.push((p, q, Vec2::new(0.0, -2.0 + 4.0 * r(4)), 1.3 + 0.8 * r(5), 0.40 + 0.30 * r(6)));
     }
-    strokes((w as u32, h as u32), colour, &list)
+    strokes((w as u32, h as u32), colour * 0.8, &list)
+}
+
+/// Lashes: u along the lid, v from the root (0) to the tips.
+pub fn lash(colour: Vec3) -> Picture {
+    let (w, h) = (512.0f32, 128.0f32);
+    let list: Vec<_> = (0..64)
+        .map(|i| {
+            let r = |k| hash(i, k, 3, 44);
+            let u = (i as f32 + r(0)) / 64.0;
+            let from = Vec2::new(u * w, -2.0);
+            let to = Vec2::new((u + (u - 0.4) * 0.09 + (r(1) - 0.5) * 0.03) * w, h * (0.45 + 0.5 * r(2)));
+            (from, to, Vec2::new((r(3) - 0.5) * 8.0, 0.0), 1.7, 0.9)
+        })
+        .collect();
+    strokes((w as u32, h as u32), colour * 0.4, &list)
 }
 
 /// Strands along a ribbon: four kinds side by side, from full to loose; v
@@ -386,27 +411,32 @@ pub fn strands(colour: Vec3) -> Picture {
                 Vec2::new(x, -3.0),
                 Vec2::new((x + gather + (r(4) - 0.5) * 16.0).clamp(from + 3.0, from + 125.0), h * end),
                 Vec2::new((r(5) - 0.5) * 10.0, 0.0),
-                1.4 + 1.6 * r(6),
-                0.8 + 0.2 * r(7),
+                1.8 + 1.6 * r(6),
+                0.9 + 0.1 * r(7),
             ));
         }
     }
     let mut p = strokes((w as u32, h as u32), colour, &list);
-    // The full kind has no holes near the root.
+    // Every place has the brightness of a strand, holes too, so that what
+    // is far away does not blend with nothing. The full kind has no holes
+    // but at its ends.
     for y in 0..h as u32 {
         for x in 0..w as u32 {
             let kind = x / 128;
-            let e = ((x % 128) as f32 - 64.0).abs() / 64.0;
             let v = y as f32 / h;
-            let full = [0.95, 0.65, 0.0, 0.0][kind as usize] * (1.0 - v * 1.25).clamp(0.0, 1.0) * ((0.88 - e) / 0.2).clamp(0.0, 1.0);
+            let e = ((x % 128) as f32 - 64.0).abs() / 64.0;
+            let bend = (noise(Vec3::new(v * 3.0, kind as f32, 0.0), 12) - 0.5) * 14.0;
+            let streak = |k: f32, s: u32| noise(Vec3::new((x as f32 + bend) / k, v * 2.5, kind as f32), s);
+            let light = 0.35 + 0.75 * streak(2.2, 21) + 0.55 * (streak(9.0, 22) - 0.5);
+            let end = streak(3.0, 23);
+            let from = ((v - 0.12 * end) / 0.05).clamp(0.0, 1.0);
+            let to = ((1.0 - 0.30 * streak(3.0, 24) - v) / 0.10).clamp(0.0, 1.0);
+            let full = [1.0, 0.75, 0.0, 0.0][kind as usize] * from * to * ((0.96 - e - 0.25 * end) / 0.12).clamp(0.0, 1.0);
             let i = ((y * w as u32 + x) * 4) as usize;
-            if (p.rgba[i + 3] as f32) < full * 255.0 {
-                if p.rgba[i + 3] < 20 {
-                    let [r, g, b] = bytes(colour * 0.55);
-                    p.rgba[i..i + 3].copy_from_slice(&[r, g, b]);
-                }
-                p.rgba[i + 3] = (full * 255.0) as u8;
-            }
+            let a = p.rgba[i + 3] as f32 / 255.0;
+            let [r, g, b] = bytes(colour * light.max(0.25));
+            p.rgba[i..i + 3].copy_from_slice(&[r, g, b]);
+            p.rgba[i + 3] = ((a * from).max(full) * 255.0) as u8;
         }
     }
     p
@@ -478,7 +508,11 @@ pub fn weave() -> Picture {
         let t = std::f32::consts::TAU / 16.0;
         let (a, b) = ((x as f32 * t).cos(), (y as f32 * t).cos());
         let over = (x / 16 + y / 16) % 2 == 0;
-        let v = if over { 0.5 + 0.35 * a + 0.12 * b } else { 0.5 + 0.35 * b + 0.12 * a };
+        let v = if over {
+            0.5 + 0.35 * a + 0.12 * b
+        } else {
+            0.5 + 0.35 * b + 0.12 * a
+        };
         v + 0.18 * hash(x as i32, y as i32, 0, 8)
     })
 }

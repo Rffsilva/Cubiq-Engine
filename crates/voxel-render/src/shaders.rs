@@ -107,7 +107,10 @@ pub fn smooth_draw() -> String {
 
 /// Draws smooth figures as the sun sees them (a whole module).
 pub fn smooth_cast() -> String {
-    format!("{SMOOTH_PEOPLE}\n{}", swap_block(SMOOTH_DRAW, "// CAST {", "// CAST }", SMOOTH_CAST))
+    format!(
+        "{SMOOTH_PEOPLE}\n{}",
+        swap_block(SMOOTH_DRAW, "// CAST {", "// CAST }", SMOOTH_CAST)
+    )
 }
 
 /// Lights smooth figures.

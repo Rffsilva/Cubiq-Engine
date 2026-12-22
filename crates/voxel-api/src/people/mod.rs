@@ -2,8 +2,11 @@
 //! and clothes, moved by Kata's turns and drawn as triangles. The simple
 //! body of rods that goes with it is what the rest of the engine uses.
 
+pub mod hair;
 pub mod paint;
 pub mod shape;
+pub mod solid;
+pub mod wear;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -15,8 +18,10 @@ use serde::{Deserialize, Serialize};
 use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, Surface};
 use voxel_human::Figure;
 
+use hair::{Hair, Skull};
 use paint::{Picture, Tone};
 use shape::{Corner, Rays, Shell};
+use wear::{Kind, Map, Neck, Stuff, Wear};
 
 /// A person in words and numbers.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
@@ -29,7 +34,7 @@ pub struct Person {
     pub skin: String,
     #[serde(default = "eyes")]
     pub eyes: String,
-    #[serde(default = "hair")]
+    #[serde(default = "hair_colour")]
     pub hair_colour: String,
     #[serde(default)]
     pub lips: Option<String>,
@@ -40,6 +45,24 @@ pub struct Person {
     pub stubble: f32,
     #[serde(default)]
     pub freckles: f32,
+    #[serde(default)]
+    pub hair: Hair,
+    /// Length of the hair that hangs, metres.
+    #[serde(default)]
+    pub hair_length: Option<f32>,
+    /// Clothes, from the skin outward.
+    #[serde(default = "clothes")]
+    pub wear: Vec<Wear>,
+}
+
+/// What someone wears when nothing is said.
+fn clothes() -> Vec<Wear> {
+    let of = |v: serde_json::Value| serde_json::from_value(v).expect("clothes");
+    vec![
+        of(serde_json::json!({"kind": "shoes", "colour": "#3a2c22", "stuff": "leather"})),
+        of(serde_json::json!({"kind": "trousers", "colour": "#39424e"})),
+        of(serde_json::json!({"kind": "top", "colour": "#b9b4a8", "arms": 0.42})),
+    ]
 }
 
 fn skin() -> String {
@@ -48,7 +71,7 @@ fn skin() -> String {
 fn eyes() -> String {
     "#5b3d22".into()
 }
-fn hair() -> String {
+fn hair_colour() -> String {
     "#2a1c14".into()
 }
 fn half() -> f32 {
@@ -81,7 +104,10 @@ pub struct Made {
 }
 
 pub fn colour(s: &str) -> Result<Vec3, String> {
-    let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii()).ok_or(format!("'{s}' is not a colour like \"#d3a184\""))?;
+    let h = s
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.is_ascii())
+        .ok_or(format!("'{s}' is not a colour like \"#d3a184\""))?;
     let v = u32::from_str_radix(h, 16).map_err(|_| format!("'{s}' is not a colour like \"#d3a184\""))?;
     Ok(paint::linear([(v >> 16) as u8, (v >> 8) as u8, v as u8]))
 }
@@ -127,12 +153,25 @@ pub fn make(p: &Person) -> Result<Made, String> {
         hair,
         stubble: p.stubble,
         freckles: p.freckles,
-        scalp: Box::new(|_| 0.0),
+        scalp: Box::new({
+            let s = Skull::new(&f);
+            let on = p.hair != Hair::None;
+            move |q| {
+                if !on || (q - s.mid).length() > 0.16 {
+                    return 0.0;
+                }
+                let v = q - s.mid;
+                let ear = ((v.length() - s.far(v.normalize_or(Vec3::Y)) - 0.002) / 0.003).clamp(0.0, 1.0);
+                (s.grows(q) / 5.0 + 0.1).clamp(0.0, 1.0) * (1.0 - ear)
+            }
+        }),
     };
     let pictures = vec![
         named("skin", paint::skin(&f, 2048, &tone)),
         named("eye", paint::eye(iris)),
         named("brow", paint::brow(hair, p.brows)),
+        named("lash", paint::lash(hair)),
+        named("strands", paint::strands(hair)),
         Named {
             key: key("pores"),
             is: Arc::new(paint::pores()),
@@ -147,7 +186,12 @@ pub fn make(p: &Person) -> Result<Made, String> {
     for side in ["eye_l", "eye_r"] {
         let j = f.find(side).ok_or("no eyes")?;
         let c = f.joints[j].bound;
-        let idx: Vec<usize> = f.part("eye").ok_or("no eyes")?.levels[0].iter().flatten().map(|i| *i as usize).filter(|i| f.joint[*i][0] as usize == j).collect();
+        let idx: Vec<usize> = f.part("eye").ok_or("no eyes")?.levels[0]
+            .iter()
+            .flatten()
+            .map(|i| *i as usize)
+            .filter(|i| f.joint[*i][0] as usize == j)
+            .collect();
         let r = idx.iter().map(|i| (all[*i].at - c).length()).fold(0.0, f32::max).max(1e-4);
         for i in idx {
             let d = (all[i].at - c) / r;
@@ -157,19 +201,89 @@ pub fn make(p: &Person) -> Result<Made, String> {
             }
         }
     }
-    let solid: Vec<[Vec3; 3]> = ["skin", "eye", "teeth"]
+    lashes(&f, &mut all);
+    // Clothes: every piece in four levels, each a little outside the last.
+    let map = Map::new(&f);
+    struct Piece {
+        shell: [Shell; 4],
+        look: SmoothLook,
+    }
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (i, w) in p.wear.iter().enumerate() {
+        let gap = 0.002 + 0.0036 * i as f32;
+        let over = &p.wear[i + 1..];
+        let look = |c: Vec3, stuff: Stuff| {
+            let (surface, rough, depth) = match stuff {
+                Stuff::Cloth => (Surface::Cloth, 0.85, 0.5),
+                Stuff::Silk => (Surface::Cloth, 0.55, 0.2),
+                Stuff::Leather => (Surface::Plain, 0.42, 0.35),
+            };
+            SmoothLook {
+                surface,
+                colour: c.into(),
+                rough,
+                relief: Some(if stuff == Stuff::Leather { key("pores") } else { key("weave") }),
+                relief_repeat: if stuff == Stuff::Leather { 12.0 } else { 110.0 },
+                relief_depth: depth,
+                two_sided: true,
+                ..Default::default()
+            }
+        };
+        let main = colour(&w.colour)?;
+        let trim = match &w.trim {
+            Some(t) => colour(t)?,
+            None => main * 0.8,
+        };
+        let shell = [0, 1, 2, 3].map(|l| wear::cut(&f, &all, &map, w, over, gap, l));
+        if w.kind == Kind::Shoes {
+            pieces.push(Piece {
+                shell: shell.each_ref().map(wear::sole),
+                look: look(if w.trim.is_some() { trim } else { Vec3::splat(0.02) }, Stuff::Leather),
+            });
+        }
+        pieces.push(Piece {
+            shell,
+            look: look(main, w.stuff),
+        });
+        if w.kind == Kind::Top && w.neck != Neck::Round {
+            pieces.push(Piece {
+                shell: [0, 1, 2, 3].map(|l| {
+                    if l < 3 {
+                        wear::band(&f, &all, &map, w, over, gap, l)
+                    } else {
+                        Shell::default()
+                    }
+                }),
+                look: look(trim, w.stuff),
+            });
+        }
+    }
+    // Skin that is well under cloth is not drawn.
+    let under = |t: &[u32; 3]| p.wear.iter().any(|w| t.iter().all(|i| map.inside(w, &all[*i as usize]) > 0.02));
+    let skin_levels = [0, 1, 2, 3].map(|l| {
+        f.part("skin")
+            .map(|s| s.levels[l].iter().filter(|t| !under(t)).copied().collect::<Vec<_>>())
+            .unwrap_or_default()
+    });
+    let mut solid: Vec<[Vec3; 3]> = ["skin", "eye", "teeth"]
         .iter()
         .filter_map(|n| f.part(n))
         .flat_map(|p| &p.levels[0])
         .map(|t| t.map(|i| f.at[i as usize]))
         .collect();
-    Rays::new(solid).open(&mut all, 0.14, 48);
+    for q in &pieces {
+        let s = &q.shell[0];
+        solid.extend(s.faces.iter().map(|t| t.map(|i| s.corners[i as usize].at)));
+    }
+    let rays = Rays::new(solid);
+    rays.open(&mut all, 0.0012, 0.14, 48);
     let mut parts = Vec::new();
+    let bare = f.part("tights").filter(|_| p.wear.is_empty()).map(|t| t.levels.clone());
     let mut part = |name: &str, look: SmoothLook| {
         if let Some(p) = f.part(name) {
             parts.push(SmoothPart {
                 look,
-                levels: p.levels.clone(),
+                levels: if name == "skin" { skin_levels.clone() } else { p.levels.clone() },
             });
         }
     };
@@ -217,7 +331,9 @@ pub fn make(p: &Person) -> Result<Made, String> {
         "lashes",
         SmoothLook {
             surface: Surface::Hair,
-            colour: [0.02, 0.015, 0.012],
+            colour: [1.0; 3],
+            picture: of("lash"),
+            cut: true,
             two_sided: true,
             ..Default::default()
         },
@@ -225,7 +341,8 @@ pub fn make(p: &Person) -> Result<Made, String> {
     part(
         "brows",
         SmoothLook {
-            surface: Surface::Hair,
+            surface: Surface::Cloth,
+            rough: 1.0,
             colour: [1.0; 3],
             picture: of("brow"),
             cut: true,
@@ -233,6 +350,43 @@ pub fn make(p: &Person) -> Result<Made, String> {
             ..Default::default()
         },
     );
+    // A body with nothing on wears a plain grey suit.
+    if let Some(levels) = bare {
+        parts.push(SmoothPart {
+            look: SmoothLook {
+                surface: Surface::Cloth,
+                colour: [0.16; 3],
+                rough: 0.8,
+                ..Default::default()
+            },
+            levels,
+        });
+    }
+    for mut q in pieces {
+        for (l, s) in q.shell.iter_mut().enumerate() {
+            rays.open(&mut s.corners, [0.0012, 0.006, 0.010, 0.014][l], 0.14, 32);
+        }
+        parts.push(SmoothPart {
+            look: q.look,
+            levels: q.shell.map(|s| add(&mut all, s)),
+        });
+    }
+    if p.hair != Hair::None {
+        let skull = Skull::new(&f);
+        let long = p.hair_length.unwrap_or(p.hair.length());
+        parts.push(SmoothPart {
+            look: SmoothLook {
+                surface: Surface::Hair,
+                colour: [1.0; 3],
+                rough: 0.4,
+                picture: of("strands"),
+                cut: true,
+                two_sided: true,
+                ..Default::default()
+            },
+            levels: [0, 1, 2, 3].map(|l| add(&mut all, hair::grow(&f, &skull, p.hair, long, l))),
+        });
+    }
     let mesh = SmoothMesh {
         vertices: all.iter().map(Corner::packed).collect(),
         parts,
@@ -247,16 +401,72 @@ pub fn make(p: &Person) -> Result<Made, String> {
     })
 }
 
+/// Hanging cloth as a part of a mesh, the same at every distance.
+pub fn cloth_part(colour: Vec3, faces: Vec<[u32; 3]>) -> SmoothPart {
+    SmoothPart {
+        look: SmoothLook {
+            surface: Surface::Cloth,
+            colour: colour.into(),
+            rough: 0.8,
+            relief: Some(key("weave")),
+            relief_repeat: 110.0,
+            relief_depth: 0.4,
+            two_sided: true,
+            ..Default::default()
+        },
+        levels: [faces.clone(), faces.clone(), faces.clone(), faces],
+    }
+}
+
+/// Puts a shell's corners after the others; its triangles with new numbers.
+pub fn add(all: &mut Vec<Corner>, s: Shell) -> Vec<[u32; 3]> {
+    let n = all.len() as u32;
+    all.extend(s.corners);
+    s.faces.into_iter().map(|f| f.map(|i| i + n)).collect()
+}
+
+/// Lashes: along the lid, and from the root to the tip.
+fn lashes(f: &Figure, all: &mut [Corner]) {
+    let Some(part) = f.part("lashes") else { return };
+    let eyes = ["eye_l", "eye_r"].map(|n| f.find(n).map_or(Vec3::ZERO, |i| f.joints[i].bound));
+    let used: std::collections::BTreeSet<u32> = part.levels.iter().flatten().flatten().copied().collect();
+    // How far out the tips and roots are, by the turn round the eye.
+    let place = |p: Vec3| {
+        let e = eyes[(p.z > 0.0) as usize];
+        let d = p - e;
+        let lower = (d.y < -0.0005) as usize;
+        let side = if p.z > 0.0 { d.z } else { -d.z };
+        let u = (side / 0.034 + 0.5).clamp(0.0, 0.999);
+        ((p.z > 0.0) as usize * 2 + lower, u, d.length())
+    };
+    const N: usize = 14;
+    let mut span = vec![(f32::MAX, 0.0f32); 4 * N];
+    for i in &used {
+        let (k, u, r) = place(all[*i as usize].at);
+        let s = &mut span[k * N + (u * N as f32) as usize];
+        *s = (s.0.min(r), s.1.max(r));
+    }
+    for i in &used {
+        let c = &mut all[*i as usize];
+        let (k, u, r) = place(c.at);
+        let s = span[k * N + (u * N as f32) as usize];
+        let v = ((r - s.0) / (s.1 - s.0).max(1e-4)).clamp(0.0, 1.0);
+        c.uv = glam::Vec2::new(u, v * 0.98 + 0.01);
+        c.tangent = (c.at - eyes[(c.at.z > 0.0) as usize]).normalize_or(Vec3::X).extend(1.0);
+    }
+}
+
 impl Made {
     /// The person with Kata's turns, its hips moved by `step` from where
     /// they rest.
-    pub fn posed(&self, turn: impl Fn(&str) -> Option<Quat>, step: Vec3, place: DAffine3) -> ScenePerson {
-        let turn = |n: &str| turn(n).unwrap_or_else(|| rest(n));
+    /// `grips`: the left and the right hand hold something.
+    pub fn posed(&self, turn: impl Fn(&str) -> Option<Quat>, step: Vec3, place: DAffine3, grips: [bool; 2]) -> ScenePerson {
+        let turn = |n: &str| turn(n).unwrap_or_else(|| if grips[n.ends_with("_r") as usize] { fist(n) } else { rest(n) });
         let joints = self.figure.pose(turn, step);
         let rods = rods(&self.figure, &joints);
-        let (lo, hi) = rods
-            .iter()
-            .fold((Vec3::MAX, Vec3::MIN), |(l, h), r| (l.min(r.a.min(r.b) - r.r), h.max(r.a.max(r.b) + r.r)));
+        let (lo, hi) = rods.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), r| {
+            (l.min(r.a.min(r.b) - r.r), h.max(r.a.max(r.b) + r.r))
+        });
         ScenePerson {
             meshes: self.meshes.clone(),
             pictures: self.pictures.clone(),
@@ -265,6 +475,27 @@ impl Made {
             rods,
             ball: ((lo + hi) * 0.5, (hi - lo).length() * 0.5 + 0.12),
         }
+    }
+}
+
+impl Made {
+    /// The middle of a closed hand and how the hand is turned, in the
+    /// person's own space.
+    pub fn grip(&self, joints: &[Mat4], bone: &str) -> Option<(Vec3, Quat)> {
+        let side = if bone.ends_with("_r") { 1.0 } else { -1.0 };
+        let end = if side > 0.0 { "_r" } else { "_l" };
+        let (h, m, l) = (
+            self.figure.find(bone)?,
+            self.figure.find(&format!("middle{end}"))?,
+            self.figure.find(&format!("ring{end}"))?,
+        );
+        let j = &self.figure.joints;
+        // Knuckles in the hand's own frame, then into the palm.
+        let own = |p: Vec3| j[h].undo.transform_point3(p);
+        let k = own((j[m].bound + j[l].bound) * 0.5) * 0.94;
+        let palm = k + Vec3::new(0.0, 0.0, -side) * 0.030 * (k.length() / 0.09);
+        let to = joints[h] * j[h].undo.inverse();
+        Some((to.transform_point3(palm), to.to_scale_rotation_translation().1))
     }
 }
 
@@ -285,6 +516,25 @@ fn rest(name: &str) -> Quat {
         "little" => 0.36,
         "little2" => 0.42,
         "little3" => 0.24,
+        _ => return Quat::IDENTITY,
+    };
+    Quat::from_rotation_x(curl * side)
+}
+
+/// Fingers closed round a handle.
+fn fist(name: &str) -> Quat {
+    let side = if name.ends_with("_r") { 1.0 } else { -1.0 };
+    let stem = name.trim_end_matches("_l").trim_end_matches("_r");
+    let curl: f32 = match stem {
+        "index" => 1.05,
+        "middle" => 1.12,
+        "ring" => 1.18,
+        "little" => 1.2,
+        "index2" | "middle2" | "ring2" | "little2" => 1.45,
+        "index3" | "middle3" | "ring3" | "little3" => 0.75,
+        "thumb" => return Quat::from_rotation_y(0.35 * side) * Quat::from_rotation_x(0.35 * side),
+        "thumb2" => return Quat::from_rotation_x(0.45 * side) * Quat::from_rotation_z(-0.25),
+        "thumb3" => return Quat::from_rotation_x(0.55 * side),
         _ => return Quat::IDENTITY,
     };
     Quat::from_rotation_x(curl * side)

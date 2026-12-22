@@ -291,7 +291,17 @@ impl SmoothGpu {
         let draw = [(false, false), (false, true), (true, false), (true, true)]
             .map(|(c, t)| pipe("smooth draw", &draw_module, &draw_layout, c, t, &g, wgpu::CompareFunction::Greater));
         // Both sides cast: clothes are open shells.
-        let cast = [false, true].map(|c| pipe("smooth cast", &cast_module, &shadow_layout, c, true, &[], wgpu::CompareFunction::Less));
+        let cast = [false, true].map(|c| {
+            pipe(
+                "smooth cast",
+                &cast_module,
+                &shadow_layout,
+                c,
+                true,
+                &[],
+                wgpu::CompareFunction::Less,
+            )
+        });
         let joints = buffer(ctx, "smooth joints", 48 * 64 * MAX_FIGURES, U::STORAGE);
         let people = buffer(
             ctx,
@@ -344,7 +354,13 @@ impl SmoothGpu {
         }
     }
 
-    fn cast_bind(ctx: &GpuContext, layout: &wgpu::BindGroupLayout, view: &wgpu::Buffer, joints: &wgpu::Buffer, people: &wgpu::Buffer) -> wgpu::BindGroup {
+    fn cast_bind(
+        ctx: &GpuContext,
+        layout: &wgpu::BindGroupLayout,
+        view: &wgpu::Buffer,
+        joints: &wgpu::Buffer,
+        people: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
         ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("smooth cast"),
             layout,
@@ -497,7 +513,16 @@ impl SmoothGpu {
     /// Works out what is drawn this frame and uploads poses, shadow squares
     /// and rods.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare(&mut self, ctx: &GpuContext, camera: DVec3, basis: (Vec3, Vec3, Vec3), sun: Vec3, size: (u32, u32), jitter: [f32; 2], frame: u32) {
+    pub(crate) fn prepare(
+        &mut self,
+        ctx: &GpuContext,
+        camera: DVec3,
+        basis: (Vec3, Vec3, Vec3),
+        sun: Vec3,
+        size: (u32, u32),
+        jitter: [f32; 2],
+        frame: u32,
+    ) {
         let (forward, right, up) = basis;
         ctx.queue.write_buffer(
             &self.view,
@@ -608,7 +633,8 @@ impl SmoothGpu {
             self.shadow_bind = Self::cast_bind(ctx, &self.shadow_layout, &self.view, &self.joints, &self.people);
         }
         rods.truncate((self.rods.size() / 32) as usize);
-        ctx.queue.write_buffer(&self.people, 0, bytemuck::cast_slice(&[people.len() as u32, self.sky_rays, 0, 0]));
+        ctx.queue
+            .write_buffer(&self.people, 0, bytemuck::cast_slice(&[people.len() as u32, self.sky_rays, 0, 0]));
         ctx.queue.write_buffer(&self.people, HEAD as u64, bytemuck::cast_slice(&people));
         ctx.queue.write_buffer(&self.joints, 0, bytemuck::cast_slice(&joints));
         ctx.queue.write_buffer(&self.rods, 0, bytemuck::cast_slice(&rods));
@@ -620,7 +646,11 @@ impl SmoothGpu {
         while i < self.list.len() {
             let d = &self.list[i];
             let same = |o: &Draw| (o.mesh, o.part, o.level) == (d.mesh, d.part, d.level);
-            let run = self.list[i..].iter().enumerate().take_while(|(k, o)| same(o) && o.figure == d.figure + *k as u32).count() as u32;
+            let run = self.list[i..]
+                .iter()
+                .enumerate()
+                .take_while(|(k, o)| same(o) && o.figure == d.figure + *k as u32)
+                .count() as u32;
             i += run as usize;
             let last = (d.figure + run).min(most);
             if d.figure >= last {
@@ -715,12 +745,7 @@ impl SmoothGpu {
         pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, size.0, size.1);
         pass.set_bind_group(0, &bind, &[]);
-        self.draws(
-            &mut pass,
-            |p| p.cut as usize * 2 + p.two_sided as usize,
-            &self.draw,
-            u32::MAX,
-        );
+        self.draws(&mut pass, |p| p.cut as usize * 2 + p.two_sided as usize, &self.draw, u32::MAX);
     }
 }
 

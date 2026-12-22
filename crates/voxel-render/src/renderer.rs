@@ -474,6 +474,9 @@ impl Renderer {
             max_steps: input.max_steps,
             flags: {
                 let mut f = input.toggles.flags();
+                if self.smooth.active() {
+                    f |= crate::frame::FLAG_PEOPLE;
+                }
                 if !reuse {
                     f &= !FLAG_REUSE;
                 }

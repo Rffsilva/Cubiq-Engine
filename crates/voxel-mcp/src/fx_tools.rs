@@ -253,7 +253,7 @@ impl VoxelServer {
                     top_depth: 0.25,
                 });
                 let world = WorldRef {
- people: Default::default(),
+                    people: Default::default(),
                     name: format!("effect preview {t}"),
                     source: ground.source(1, edits.clone()),
                     edits,
