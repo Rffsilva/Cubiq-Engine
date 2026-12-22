@@ -1034,6 +1034,50 @@ For a quick plain prop from a few words, `model_design` is enough.
 - A script plays it: `game.cutscene(player, name)` (nil = everyone).
   Players' characters stand still while they watch.
 
+## Films: a scene, its actors and its sound as one file
+
+A cutscene moves the camera through a game's world. A film is made for the
+picture alone: one JSON file with models written in Clay, actors moved by
+Kata, cloth, falling petals, light, camera and a sound. An actor is worked
+out anew for every picture, so skin and cloth bend; this is too slow for
+play and not usable in a game.
+
+- Write the file into the project, for example `films/duel.json`. File
+  names in it count from its own folder.
+- `film_look {"file": "films/duel.json", "times": [0, 1.5, 3]}` shows
+  moments of it. Fix what looks wrong, look again.
+- `cubiq film films/duel.json --video duel.mp4` draws all of it (the
+  video needs ffmpeg). `--from 40 --to 80 --step 10` draws a few pictures
+  only, `--size 416,416` small ones, `--join` makes the video from
+  pictures that are there already, so that several runs can share the work.
+
+```json
+{"seconds": 2, "fps": 24, "width": 960, "height": 540,
+ "light": {"time": 0, "ambient": 4, "bloom": 0.3},
+ "camera": {"fov": 45, "keys": [{"t": 0, "pos": [4, 1, 0], "look_at": [0, 1, 0]},
+                                {"t": 2, "pos": [5, 1, 1], "look_at": [0, 1, 0]}]},
+ "models": {"lamp": {"clay": "lamp.clay", "voxel": 0.02, "glow": 1.5},
+            "petal": {"clay": "petal.clay", "voxel": 0.004}},
+ "props": [{"model": "lamp", "pos": [-2, 0, 1], "yaw": 30}],
+ "actors": [{"clay": "hero.clay", "motion": "bow.kata", "voxel": 0.01,
+             "finer": {"head": 0.004},
+             "cloth": [{"kind": "skirt", "bone": "hips", "colour": "#98242e", "length": 0.8,
+                        "top": [0.125, 0.15], "hem": [0.3, 0.5], "pleats": 16, "pleat_depth": 0.03, "pleat_line": 0.3},
+                       {"kind": "sleeve", "bone": "arm_r", "colour": "#e9e7e4", "length": 0.55,
+                        "top": [0.05, 0.05], "hem": [0.06, 0.4]}]}],
+ "falling": [{"model": "petal", "count": 40, "min": [-3, 0, -3], "max": [3, 4, 3],
+              "velocity": [0.2, -0.45, 0.3], "to": 2}],
+ "sound": "bow.wav"}
+```
+
+An actor's Clay body needs joints named as Kata's (`body human` has them)
+and about the height of the Kata body. `props` may have `from` (seconds)
+and `with_camera` (a moon that keeps its place in the picture). `blur`
+[{from, to, samples: 6, shutter: 0.7}] draws fast moments with motion
+blur. `held` puts a model in a hand; `aim` [{t, up, front}] says where it
+points when the hand's own turn is not enough. A second skirt with an
+`arc` ([30, 330]: open in front) lies over the first.
+
 ## Game screens (HUD and menus)
 
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an

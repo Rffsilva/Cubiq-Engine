@@ -24,6 +24,7 @@ mod dist;
 mod editor;
 mod engine;
 mod estimate;
+mod film_cli;
 mod game_cli;
 mod gym_cli;
 mod headless;
@@ -122,6 +123,9 @@ enum Command {
         #[arg(long)]
         image: Option<PathBuf>,
     },
+    /// Draw a film (a JSON file with models, actors, camera and sound) to
+    /// pictures and a video.
+    Film(film_cli::FilmArgs),
     /// Render one frame headless and save it as PNG.
     Screenshot {
         path: PathBuf,
@@ -388,6 +392,7 @@ fn main() {
         Command::Bench(b) => app::run(cli.common, Some(b)),
         Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
+        Command::Film(a) => film_cli::run(&cli.common, &a),
         Command::Screenshot {
             path,
             width,
