@@ -4,20 +4,22 @@
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::compact;
 use crate::core::{ClientId, LogLine, ServerCore};
 use crate::proto::{ClientMsg, ServerMsg};
-use crate::wire;
 
 /// A client whose outgoing queue grows past this is dropped (it stopped
 /// reading).
 const MAX_BACKLOG: usize = 600;
+/// Waiting messages go out in one write up to about this many bytes.
+const WRITE_TOGETHER: usize = 64 << 10;
 
 #[derive(Clone, Debug, Default)]
 pub struct ServerStats {
@@ -47,13 +49,17 @@ pub struct GameServer {
     control: Sender<In>,
 }
 
+/// A message on its way to a client, encoded by the thread that writes to
+/// it (so the game's tick does not wait for that).
+type Out = (ServerMsg, Vec<u8>);
+
 enum In {
     Join {
         id: ClientId,
         version: u32,
         name: String,
         key: String,
-        out: Sender<Vec<u8>>,
+        out: Sender<Out>,
     },
     Msg(ClientId, ClientMsg, usize),
     Gone(ClientId),
@@ -72,10 +78,11 @@ impl GameServer {
         let control = in_tx.clone();
         let (log_tx, log) = unbounded();
         let mut threads = Vec::new();
+        let sent = Arc::new(AtomicU64::new(0));
 
         // Accept: read the hello, then a reader and a writer per client.
         {
-            let stop = stop.clone();
+            let (stop, sent) = (stop.clone(), sent.clone());
             threads.push(
                 std::thread::Builder::new()
                     .name("game-accept".into())
@@ -86,10 +93,10 @@ impl GameServer {
                                 Ok((s, _)) => {
                                     let id = next_id;
                                     next_id += 1;
-                                    let in_tx = in_tx.clone();
+                                    let (in_tx, sent) = (in_tx.clone(), sent.clone());
                                     let _ = std::thread::Builder::new()
                                         .name("game-conn".into())
-                                        .spawn(move || serve_conn(id, s, in_tx));
+                                        .spawn(move || serve_conn(id, s, in_tx, sent));
                                 }
                                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                                     std::thread::sleep(Duration::from_millis(30));
@@ -111,8 +118,8 @@ impl GameServer {
                     .spawn(move || {
                         let dt = Duration::from_secs_f64(voxel_sim::DT);
                         let mut next = Instant::now();
-                        let mut outs: HashMap<ClientId, Sender<Vec<u8>>> = HashMap::new();
-                        let (mut win_start, mut bin, mut bout, mut ticks, mut tick_sum) = (Instant::now(), 0u64, 0u64, 0u32, 0.0);
+                        let mut outs: HashMap<ClientId, Sender<Out>> = HashMap::new();
+                        let (mut win_start, mut bin, mut ticks, mut tick_sum) = (Instant::now(), 0u64, 0u32, 0.0);
                         while !stop.load(Ordering::Relaxed) {
                             for m in in_rx.try_iter() {
                                 match m {
@@ -126,9 +133,7 @@ impl GameServer {
                                         let ok = key.as_ref().is_none_or(|want| *want == k);
                                         outs.insert(id, out);
                                         if let Err(reason) = core.connect(id, version, &name, ok) {
-                                            if let Ok(b) = wire::encode(&ServerMsg::Refused { reason: reason.clone() }, &[]) {
-                                                let _ = outs[&id].send(b);
-                                            }
+                                            let _ = outs[&id].send((ServerMsg::Refused { reason: reason.clone() }, Vec::new()));
                                             outs.remove(&id);
                                             let _ = log_tx.send(LogLine::Info(format!("refused {name}: {reason}")));
                                         }
@@ -152,10 +157,7 @@ impl GameServer {
                                     core.disconnect(o.to);
                                     continue;
                                 }
-                                if let Ok(b) = wire::encode(&o.msg, &o.blob) {
-                                    bout += b.len() as u64;
-                                    let _ = tx.send(b);
-                                }
+                                let _ = tx.send((o.msg, o.blob));
                             }
                             for l in core.log.drain(..) {
                                 let _ = log_tx.send(l);
@@ -169,8 +171,8 @@ impl GameServer {
                                 s.players = core.clients.values().map(|c| c.name.clone()).collect();
                                 s.tick_ms = tick_sum / ticks as f64;
                                 s.bytes_in_per_s = bin as f64 / el;
-                                s.bytes_out_per_s = bout as f64 / el;
-                                (win_start, bin, bout, ticks, tick_sum) = (Instant::now(), 0, 0, 0, 0.0);
+                                s.bytes_out_per_s = sent.swap(0, Ordering::Relaxed) as f64 / el;
+                                (win_start, bin, ticks, tick_sum) = (Instant::now(), 0, 0, 0.0);
                             }
                             next += dt;
                             let now = Instant::now();
@@ -216,7 +218,7 @@ impl Drop for GameServer {
     }
 }
 
-fn serve_conn(id: ClientId, s: TcpStream, in_tx: Sender<In>) {
+fn serve_conn(id: ClientId, s: TcpStream, in_tx: Sender<In>, sent: Arc<AtomicU64>) {
     s.set_nonblocking(false).ok();
     s.set_nodelay(true).ok();
     s.set_read_timeout(Some(Duration::from_secs(5))).ok();
@@ -224,18 +226,30 @@ fn serve_conn(id: ClientId, s: TcpStream, in_tx: Sender<In>) {
         Ok(c) => c,
         Err(_) => return,
     });
-    let Ok((ClientMsg::Hello { version, name, key }, _, _)) = wire::read::<ClientMsg>(&mut r) else {
+    let Ok((ClientMsg::Hello { version, name, key }, _)) = compact::read_client(&mut r) else {
         return;
     };
     s.set_read_timeout(None).ok();
-    let (out_tx, out_rx) = unbounded::<Vec<u8>>();
+    let (out_tx, out_rx) = unbounded::<Out>();
     let mut w = match s.try_clone() {
         Ok(c) => c,
         Err(_) => return,
     };
     let _ = std::thread::Builder::new().name("game-write".into()).spawn(move || {
         use std::io::Write;
-        for b in out_rx {
+        let mut encoder = compact::Encoder::default();
+        while let Ok(first) = out_rx.recv() {
+            // Whatever else is waiting goes in the same write.
+            let mut b = Vec::new();
+            let mut next = Some(first);
+            while let Some((m, blob)) = next {
+                match encoder.encode(m, &blob) {
+                    Ok(f) => b.extend(f),
+                    Err(e) => log::error!("a message could not be written: {e}"),
+                }
+                next = if b.len() < WRITE_TOGETHER { out_rx.try_recv().ok() } else { None };
+            }
+            sent.fetch_add(b.len() as u64, Ordering::Relaxed);
             if w.write_all(&b).and_then(|_| w.flush()).is_err() {
                 break;
             }
@@ -254,7 +268,7 @@ fn serve_conn(id: ClientId, s: TcpStream, in_tx: Sender<In>) {
     {
         return;
     }
-    while let Ok((m, _, n)) = wire::read::<ClientMsg>(&mut r) {
+    while let Ok((m, n)) = compact::read_client(&mut r) {
         if in_tx.send(In::Msg(id, m, n)).is_err() {
             break;
         }

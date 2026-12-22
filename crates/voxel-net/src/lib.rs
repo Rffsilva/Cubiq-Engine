@@ -12,11 +12,13 @@
 //! * [`client::GameClient`]: connects, keeps a replica of the world,
 //!   predicts its own player and interpolates everyone else.
 //!
-//! Transport is TCP with length-prefixed JSON frames (see [`wire`]). It is
-//! simple and fine on a LAN; a game over the internet will want UDP with
-//! its own reliability, behind the same messages.
+//! Transport is TCP with length-prefixed frames (see [`wire`]): the
+//! frequent messages in a compact binary form that sends only changes (see
+//! [`compact`]), the rest as JSON. Over a connection that loses packets a
+//! game will want UDP with its own reliability, behind the same messages.
 
 pub mod client;
+pub mod compact;
 pub mod core;
 pub mod files;
 pub mod keys;
@@ -31,15 +33,18 @@ pub mod wire;
 pub mod worldsave;
 
 /// Network protocol version; both sides must match.
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 /// Default game port.
 pub const DEFAULT_PORT: u16 = 7800;
 /// Entities farther than this from a player are not sent to them, metres.
 pub const AREA_RADIUS: f64 = 160.0;
 /// Ticks between entity updates to each client (15 per second).
 pub const STATE_EVERY: u64 = 2;
-/// Most players in one server.
+/// Most players in one server, unless the game or `cubiq serve
+/// --max-players` says otherwise (see [`core::Limits::players`]).
 pub const MAX_PLAYERS: usize = 64;
+/// The most players a server may be set to take.
+pub const MAX_PLAYERS_CEILING: usize = 256;
 /// Most presses of one action button (attack, use, interact) a player
 /// may send per second; faster ones are dropped.
 pub const ACTIONS_PER_SECOND: u64 = 10;

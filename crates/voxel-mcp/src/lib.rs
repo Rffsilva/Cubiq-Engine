@@ -32,6 +32,7 @@ mod import_tools;
 mod job_tools;
 mod kit_tools;
 mod library_tools;
+mod load_tools;
 mod look_tools;
 mod motion_tools;
 mod nav_tools;

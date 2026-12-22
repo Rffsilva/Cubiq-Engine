@@ -3,7 +3,7 @@
 //! interpolated between server updates.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::BufReader;
+use std::io::{BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use voxel_sim::{CharacterParams, CharacterState, DT, Input, VoxelWorld, controll
 use crate::files;
 use crate::platforms::Track;
 use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, State};
-use crate::{VERSION, wire};
+use crate::{VERSION, compact};
 
 /// Others are drawn this far in the past, seconds, so there is nearly
 /// always a server update on both sides of the moment shown.
@@ -669,19 +669,21 @@ impl ClientCore {
                 b.entities
                     .iter()
                     .filter(|e| e.id != own)
-                    .map(|eb| match a.entities.iter().find(|x| x.id == eb.id) {
-                        Some(ea) if eb.flight.is_none() => {
-                            let mut v = eb.clone();
-                            for k in 0..3 {
-                                v.pos[k] = ea.pos[k] + (eb.pos[k] - ea.pos[k]) * f;
+                    .map(
+                        |eb| match a.entities.binary_search_by_key(&eb.id, |x| x.id).ok().map(|i| &a.entities[i]) {
+                            Some(ea) if eb.flight.is_none() => {
+                                let mut v = eb.clone();
+                                for k in 0..3 {
+                                    v.pos[k] = ea.pos[k] + (eb.pos[k] - ea.pos[k]) * f;
+                                }
+                                let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
+                                v.yaw = ea.yaw + dy * f;
+                                v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
+                                v
                             }
-                            let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
-                            v.yaw = ea.yaw + dy * f;
-                            v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
-                            v
-                        }
-                        _ => fly(eb.clone()),
-                    })
+                            _ => fly(eb.clone()),
+                        },
+                    )
                     .map(ride)
                     .collect()
             }
@@ -766,8 +768,9 @@ impl GameClient {
                 .name("game-client-read".into())
                 .spawn(move || {
                     let mut r = BufReader::new(read);
+                    let mut decoder = compact::Decoder::default();
                     loop {
-                        match wire::read::<ServerMsg>(&mut r) {
+                        match decoder.read(&mut r) {
                             Ok((m, b, n)) => {
                                 bytes_in.fetch_add(n as u64, Ordering::Relaxed);
                                 if tx.send((m, b, n)).is_err() {
@@ -820,15 +823,19 @@ impl GameClient {
     }
 
     fn flush(&mut self) -> Result<(), String> {
+        // One write for all that is waiting: fewer packets.
+        let mut buf = Vec::new();
         for m in self.core.take_out() {
-            match wire::write(&mut self.stream, &m, &[]) {
-                Ok(n) => self.core.stats.bytes_out += n as u64,
-                Err(e) => {
-                    self.lost.store(true, Ordering::Relaxed);
-                    return Err(format!("lost the connection: {e}"));
-                }
-            }
+            buf.extend(compact::encode_client(&m).map_err(|e| e.to_string())?);
         }
+        if buf.is_empty() {
+            return Ok(());
+        }
+        if let Err(e) = self.stream.write_all(&buf).and_then(|_| self.stream.flush()) {
+            self.lost.store(true, Ordering::Relaxed);
+            return Err(format!("lost the connection: {e}"));
+        }
+        self.core.stats.bytes_out += buf.len() as u64;
         Ok(())
     }
 

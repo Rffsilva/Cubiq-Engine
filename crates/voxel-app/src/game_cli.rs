@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use voxel_api::{Session, SessionConfig};
 use voxel_net::client::{Controls, GameClient};
 use voxel_net::core::{LogLine, ServerCore};
+use voxel_net::proto::Action;
 use voxel_net::server::{GameServer, ServerConfig};
 
 #[derive(clap::Args, Debug, Clone)]
@@ -22,6 +23,11 @@ pub struct ServeArgs {
     /// Join key players must give (default: a new random key).
     #[arg(long)]
     pub key: Option<String>,
+    /// Most players at once, 1 to 256 (default 64, or what the game's
+    /// scripts set with game.set_limits{players = n}, which wins). The
+    /// tool play_load_test says how many the game holds.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=voxel_net::MAX_PLAYERS_CEILING as i64))]
+    pub max_players: Option<u16>,
     /// Stop after this many seconds (default: run until stopped).
     #[arg(long)]
     pub seconds: Option<f64>,
@@ -42,6 +48,9 @@ pub struct BotsArgs {
     pub key: String,
     #[arg(long, default_value_t = 60.0)]
     pub seconds: f64,
+    /// Times a second each bot digs a hole.
+    #[arg(long, default_value_t = 0.0)]
+    pub digs: f64,
 }
 
 pub fn serve(a: &ServeArgs) -> i32 {
@@ -73,6 +82,9 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
     let (world, files) = s.snapshot_files().map_err(|e| e.to_string())?;
     s.close();
     let mut core = ServerCore::new(&project.join(".voxel").join("serve").join("server"), &world, files, "dedicated")?;
+    if let Some(n) = a.max_players {
+        core.limits.players = n.into();
+    }
     let scripts = voxel_script::load_dir(&project)?;
     for p in voxel_script::check(&scripts) {
         eprintln!("error: {}", crate::editor::play::problem_line(&p));
@@ -224,6 +236,13 @@ pub fn bots(a: &BotsArgs) -> i32 {
         for (c, w) in &mut bots {
             let ctl = w.controls(now);
             c.core.update(dt, ctl);
+            if c.core.ready && w.next() < dt * a.digs {
+                let at = c.core.feet() + glam::DVec3::new(ctl.yaw_deg.to_radians().cos(), 0.0, ctl.yaw_deg.to_radians().sin()) * 1.5;
+                c.core.act(Action::Dig {
+                    at: at.to_array(),
+                    radius: 0.3,
+                });
+            }
             if ((now * 10.0) as u64).is_multiple_of(20) {
                 c.core.ping(now);
             }

@@ -2226,9 +2226,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 let (field, max) = match k.as_str() {
                     "saved_values" => (&mut l.saved_values, voxel_net::players::MAX_KEYS_CEILING),
                     "screen_values" => (&mut l.screen_values, voxel_net::core::MAX_SCREEN_VALUES_CEILING),
+                    "players" => (&mut l.players, voxel_net::MAX_PLAYERS_CEILING),
                     _ => {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are saved_values and screen_values"
+                            "{W}: unknown setting '{k}'; settings are players, saved_values and screen_values"
                         )));
                     }
                 };
@@ -2249,6 +2250,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |lua, ()| {
             let l = *ac.borrow().limits;
             let t = lua.create_table()?;
+            t.raw_set("players", l.players)?;
             t.raw_set("saved_values", l.saved_values)?;
             t.raw_set("screen_values", l.screen_values)?;
             Ok(t)

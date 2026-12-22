@@ -592,8 +592,11 @@ key. To load-test it with fake players that walk around randomly:
 
 The server runs the game 30 times a second and sends each player only
 what is near them (160 m), 15 times a second. Your own player moves at
-once on your screen and is corrected if the server disagrees. With 32
-bots each player used about 24 KB/s.
+once on your screen and is corrected if the server disagrees. Messages
+are small and hold only what changed: with 48 bots walking about, each
+player is sent about 4 KB/s. `play_load_test` measures how many players a
+game holds, and `serve --max-players` sets the limit (64 by default, up
+to 256).
 
 Limits for now: games run over plain TCP and are meant for your own
 network; traffic is not encrypted, and the key only keeps out

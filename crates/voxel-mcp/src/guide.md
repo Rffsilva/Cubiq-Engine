@@ -1576,6 +1576,30 @@ after every larger change.
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
 
+## How many players does it hold?
+
+- `play_load_test` fills the real game server, with the game's scripts,
+  with fake players and measures it:
+  `{"players": [32, 64, 128], "digs_per_s": 0.5}`. They walk about at
+  random, press attack (`presses_per_s`, default 1) and dig. Each number
+  of players gets a fresh game; the running test game is left alone.
+- `summary` says in words how many players keep up. Per number of
+  players: `tick_avg_ms`, `tick_p95_ms` and `tick_max_ms` (a tick has
+  33.3 ms; `keeps_up` is true when 95% of ticks take at most 20),
+  `down_kb_per_s_per_player` (sent to each player) and `upload_mbit_per_s` (the upload the server's connection
+  needs). Script errors are listed too.
+- The times are this machine's: run it on the computer that will be the
+  server (`cubiq tool play_load_test '{...}'` works there without an MCP
+  client), with a release build. It measures the server's work, not the
+  internet between players.
+- Too slow? `play_profile` shows which script takes the time. Otherwise
+  fewer moving entities near each other, or fewer digs.
+- A game takes 64 players unless its scripts say otherwise:
+  `game.set_limits{players = 128}` (up to 256), or
+  `cubiq serve <project> --max-players 128` when the scripts leave it.
+- Update the server and its players together: a player whose engine
+  speaks another protocol version is refused with a message saying so.
+
 ## Games that change their world (mining, building)
 
 Games where players dig, build and shape the world need three things:
