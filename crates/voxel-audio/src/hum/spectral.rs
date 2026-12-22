@@ -2,7 +2,7 @@
 //! whose spectrum is written frame by frame. This is how a recording is
 //! written as Hum (see `matcher`), and how an agent can draw any sound.
 
-use super::ast::{Shape, Tone, band_edges};
+use super::ast::{Ring, Shape, Tone, Waveform, band_edges};
 use super::fft::fft;
 use crate::RATE;
 
@@ -197,6 +197,104 @@ pub fn render_tone(t: &Tone, out: &mut [f32]) {
     }
 }
 
+/// Render a waveform into `out` (added): its samples joined by windowed
+/// sinc interpolation, so nothing above half its rate is added.
+pub fn render_wave(w: &Waveform, out: &mut [f32]) {
+    const K: usize = 32;
+    const STEPS: usize = 256;
+    // Kaiser window (beta 9: images under -90 dB) on the sinc.
+    let i0 = |x: f32| -> f32 {
+        let (mut sum, mut term) = (1.0f32, 1.0f32);
+        for k in 1..30 {
+            term *= (x / (2.0 * k as f32)).powi(2);
+            sum += term;
+        }
+        sum
+    };
+    let beta = 9.0f32;
+    let i0b = i0(beta);
+    if w.samples.is_empty() || w.rate <= 0.0 {
+        return;
+    }
+    // Kernel table: tap j (offset j - K + 1 .. K from the sample before t)
+    // at fraction f, Kaiser-windowed sinc.
+    let kernel = |x: f32| -> f32 {
+        if x.abs() >= K as f32 {
+            return 0.0;
+        }
+        let s = if x.abs() < 1e-6 {
+            1.0
+        } else {
+            (std::f32::consts::PI * x).sin() / (std::f32::consts::PI * x)
+        };
+        let r = x / K as f32;
+        s * i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0b
+    };
+    let table: Vec<[f32; 2 * K]> = (0..=STEPS)
+        .map(|q| {
+            let f = q as f32 / STEPS as f32;
+            let mut row = [0.0f32; 2 * K];
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = kernel(f - (j as f32 - K as f32 + 1.0));
+            }
+            row
+        })
+        .collect();
+    let start = (w.at * SR).round() as usize;
+    let n = w.samples.len() as isize;
+    let end = ((w.seconds() * SR) as usize + (K as f32 * SR / w.rate) as usize).min(out.len());
+    let step = w.rate as f64 / SR as f64;
+    for (i, o) in out.iter_mut().enumerate().take(end).skip(start) {
+        let t = (i - start) as f64 * step;
+        let k = t.floor() as isize;
+        let fq = (t - k as f64) * STEPS as f64;
+        let q = (fq as usize).min(STEPS - 1);
+        let g = (fq - q as f64) as f32;
+        let (ra, rb) = (&table[q], &table[q + 1]);
+        let mut acc = 0.0f32;
+        for j in 0..2 * K {
+            let m = k + j as isize - K as isize + 1;
+            if m >= 0 && m < n {
+                acc += w.samples[m as usize] * (ra[j] + (rb[j] - ra[j]) * g);
+            }
+        }
+        *o += acc;
+    }
+}
+
+/// One struck mode as samples from its start: `amp * e^(-t/tau) *
+/// cos(2 pi hz t + phase)`, until it is 100 dB down or `max` samples.
+pub fn ring_wave(hz: f32, amp: f32, t60_ms: f32, deg: f32, max: usize) -> Vec<f32> {
+    // 60 dB is a factor 1000: e^(-t60/tau) = 1e-3.
+    let tau = (t60_ms * 0.001 / 1000f32.ln()).max(1e-6);
+    let n = ((tau * 100.0 / 20.0 * 10f32.ln() * SR) as usize).min(max);
+    let w = std::f64::consts::TAU * hz as f64 / SR as f64;
+    let ph = (deg as f64).to_radians();
+    let k = (-1.0 / (tau as f64 * SR as f64)).exp();
+    let mut a = amp as f64;
+    (0..n)
+        .map(|i| {
+            let v = a * (w * i as f64 + ph).cos();
+            a *= k;
+            v as f32
+        })
+        .collect()
+}
+
+/// Render a ring (struck modes) into `out` (added).
+pub fn render_ring(r: &Ring, out: &mut [f32]) {
+    for p in &r.points {
+        let s0 = (p[0] * SR).round() as usize;
+        if s0 >= out.len() {
+            continue;
+        }
+        let w = ring_wave(p[1], 10f32.powf(p[2] / 20.0), p[3], p[4], out.len() - s0);
+        for (o, v) in out[s0..].iter_mut().zip(w) {
+            *o += v;
+        }
+    }
+}
+
 /// Multiply by a gain curve (dB every `hop` seconds, joined linearly in
 /// dB); after the last value the gain stays.
 pub fn apply_envelope(e: &super::ast::Envelope, out: &mut [f32]) {
@@ -235,4 +333,103 @@ pub fn band_pass(x: &[f32], lo: f32, hi: f32) -> Vec<f32> {
     ifft(&mut re, &mut im);
     re.truncate(x.len());
     re
+}
+
+/// Fold peaks over `ceiling` back in while keeping the spectrum of every
+/// moment: clip (a little under the ceiling), then give each 43 ms frame that the clip touched its
+/// old magnitudes (the clipped phases), a few times over. A dense, loud
+/// sound then fits under full scale the way a mastered recording does,
+/// without the hiss and buzz a hard clip adds.
+pub fn fit_peaks(x: &mut [f32], ceiling: f32) {
+    const N: usize = 2048;
+    const HOP: usize = N / 4;
+    // Clip-and-restore regrows peaks a little each time: aim under the
+    // ceiling so what is left over it (hard-clipped later) is tiny.
+    const ITERS: usize = 12;
+    const AIM: f32 = 0.85;
+    if !x.iter().any(|v| v.abs() > ceiling) {
+        return;
+    }
+    let ceiling = ceiling * AIM;
+    let w = hann(N);
+    // Overlap-add of squared Hann windows at a quarter hop.
+    let norm = w.iter().map(|v| v * v).sum::<f32>() / HOP as f32;
+    let frames = x.len() / HOP + 1;
+    let start = |k: usize| (k * HOP) as isize - (N / 2) as isize;
+    let frame = |y: &[f32], k: usize, re: &mut [f32], im: &mut [f32]| {
+        let c = start(k);
+        for i in 0..N {
+            let j = c + i as isize;
+            re[i] = if j >= 0 && (j as usize) < y.len() {
+                y[j as usize] * w[i]
+            } else {
+                0.0
+            };
+            im[i] = 0.0;
+        }
+        fft(re, im);
+    };
+    let (mut re, mut im) = (vec![0.0f32; N], vec![0.0f32; N]);
+    let mut mag: Vec<Option<Vec<f32>>> = vec![None; frames];
+    let orig = x.to_vec();
+    for _ in 0..ITERS {
+        // Frames that hold a sample over the ceiling.
+        let over: Vec<usize> = x.iter().enumerate().filter(|(_, v)| v.abs() > ceiling).map(|(i, _)| i).collect();
+        if over.is_empty() {
+            break;
+        }
+        let mut hit = vec![false; frames];
+        for &i in &over {
+            let k0 = (i + N / 2).saturating_sub(N - 1).div_ceil(HOP);
+            let k1 = ((i + N / 2) / HOP).min(frames - 1);
+            for h in hit.iter_mut().take(k1 + 1).skip(k0) {
+                *h = true;
+            }
+        }
+        let clipped: Vec<f32> = x.iter().map(|v| v.clamp(-ceiling, ceiling)).collect();
+        let mut out = clipped.clone();
+        for k in (0..frames).filter(|k| hit[*k]) {
+            if mag[k].is_none() {
+                frame(&orig, k, &mut re, &mut im);
+                mag[k] = Some((0..N).map(|b| (re[b] * re[b] + im[b] * im[b]).sqrt()).collect());
+            }
+            let m = mag[k].as_ref().expect("measured");
+            frame(&clipped, k, &mut re, &mut im);
+            for b in 0..N {
+                let a = (re[b] * re[b] + im[b] * im[b]).sqrt();
+                let g = if a > 1e-12 { m[b] / a } else { 0.0 };
+                re[b] *= g;
+                im[b] *= g;
+            }
+            ifft(&mut re, &mut im);
+            // Replace this frame's share of the clipped signal.
+            let c = start(k);
+            for i in 0..N {
+                let j = c + i as isize;
+                if j >= 0 && (j as usize) < out.len() {
+                    out[j as usize] += w[i] * (re[i] - w[i] * clipped[j as usize]) / norm;
+                }
+            }
+        }
+        x.copy_from_slice(&out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitting_peaks_keeps_the_spectrum_that_a_hard_clip_sprays() {
+        // Loud noise under 4 kHz, over full scale.
+        let mut rng = Rng(12345);
+        let raw: Vec<f32> = (0..(0.5 * SR) as usize).map(|_| rng.next() * 2.0 - 1.0).collect();
+        let x: Vec<f32> = band_pass(&raw, 100.0, 4000.0).iter().map(|v| v * 1.5).collect();
+        let high = |y: &[f32]| band_pass(y, 8000.0, 20000.0).iter().map(|v| v * v).sum::<f32>();
+        let clip: Vec<f32> = x.iter().map(|v| v.clamp(-1.0, 1.0)).collect();
+        let mut fit = x.clone();
+        fit_peaks(&mut fit, 1.0);
+        let fit: Vec<f32> = fit.iter().map(|v| v.clamp(-1.0, 1.0)).collect();
+        assert!(high(&fit) * 10.0 < high(&clip), "fit {} clip {}", high(&fit), high(&clip));
+    }
 }

@@ -192,7 +192,7 @@ impl Session {
 
     /// A file to import: inside the project (relative path) or anywhere in
     /// the projects folder (absolute path), at most 64 MB.
-    pub(crate) fn import_path(&self, path: &str) -> ApiResult<std::path::PathBuf> {
+    pub fn import_path(&self, path: &str) -> ApiResult<std::path::PathBuf> {
         let root = self.project_root()?;
         let file = if std::path::Path::new(path).is_absolute() {
             let p = std::path::PathBuf::from(path);

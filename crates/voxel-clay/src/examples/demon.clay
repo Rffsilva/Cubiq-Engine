@@ -1,0 +1,44 @@
+model demon "a demon with six wings and three arms"
+style painted
+color skin #a8352a to=#6b1d20 along=down rough=0.55
+color membrane #c8502f to=#4a1420 along=tip rough=0.7
+color horn #2c2422 to=#c0a27c along=tip rough=0.45
+color claw #1f1a19 rough=0.35
+color ember #ffb02e glow=1
+color iron #4a4652 rough=0.4 metal=0.7
+color trim #d09a3a rough=0.35 metal=0.8
+color cloth #33202c surface=cloth size=0.08 depth=0.004
+meant wing=6 arm=3 leg=2 horn=2 head=1
+
+body human height=2.3 heads=7 muscle=1 build=1.1 claws=1 bottom=cloth shins=skin eyes=ember
+
+// the third arm grows from the right side of the back, over the shoulder
+part arm3 on chest at=-0.06,chest_up*0.62,shoulder*0.72 melt=0.05 is=human_arm size=body_unit thick=arm_thick muscle=1 claws=1
+part sword on hand3 at=0.02,-0.12,0 aim=0.25,0,-1 is=sword len=1.5 wide=0.12 blade=iron hilt=trim
+
+// three pairs of wings: big above, small below
+part wing on chest at=chest_back*0.8,chest_up*0.75,0.09 pair copies=3 step=-0.02,-0.16,-0.015 spin=0,34,0 grow=0.84 turn=0,-8,18 is=wing_bat span=1.35
+
+part horn on head at=0.02,head_size*0.82,head_size*0.24 pair is=horn len=0.5 r=0.045 curl=0.8 out=0.35
+part tail on hips at=-0.12,0.05,0 is=tail_devil len=1.5 r=0.055
+
+// armour
+to hips
+  ring r=0.215 thick=0.05,0.11 at=0,0.1,0 color=iron
+  ball at=0.21,0.1,0 size=0.07,0.15,0.17 color=trim
+  plate -0.12,0.1 0.12,0.1 0.09,-0.4 0,-0.52 -0.09,-0.4 plane=front thick=0.02 at=0.2,-0.02,0 color=cloth
+to elbow
+  cyl 0,-0.08,0 0.01,-0.26,0 r=0.065,0.055 round=0.01 color=iron
+  ring r=0.062 thick=0.022 at=0,-0.09,0 color=trim
+to knee
+  cyl 0,-0.1,0 -0.01,-0.4,0 r=0.085,0.07 round=0.01 color=iron
+  ring r=0.085 thick=0.025 at=0,-0.11,0 color=trim
+to head
+  use fang at=head_size*0.38,head_size*0.19,head_size*0.09 pair len=0.045 r=0.01
+
+pose arm swing=12 spread=30
+pose elbow bend=45
+pose arm3 swing=120 spread=48
+pose elbow3 bend=38
+pose head twist=-8 bend=6
+pose leg spread=7 swing=4

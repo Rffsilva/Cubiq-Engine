@@ -1,0 +1,246 @@
+//! A model after its text has been worked out: parts, shapes in place,
+//! colours and the style.
+
+use glam::{Affine3A, Mat3A, Vec3};
+
+use crate::shape::Shape;
+use crate::style::Style;
+
+#[derive(Clone, Debug)]
+pub struct Model {
+    pub name: String,
+    pub about: String,
+    pub parts: Vec<Part>,
+    pub items: Vec<Item>,
+    pub colours: Vec<Colour>,
+    pub style: Style,
+    /// What it should have: ("wing", 6).
+    pub meant: Vec<(String, usize)>,
+    /// Turns of joints for looking at it, away from its rest.
+    pub poses: Vec<(usize, Affine3A)>,
+    pub notes: Vec<String>,
+}
+
+impl Model {
+    /// The model with its `pose` lines carried out.
+    pub fn posed(&self) -> Model {
+        let mut m = self.clone();
+        if m.poses.is_empty() {
+            return m;
+        }
+        // How each part has moved so far, parents first.
+        let mut moved = vec![Affine3A::IDENTITY; m.parts.len()];
+        for i in 0..m.parts.len() {
+            let from = m.parts[i].parent.map_or(Affine3A::IDENTITY, |p| moved[p]);
+            let f = m.parts[i].frame;
+            let mut own = Affine3A::IDENTITY;
+            for (_, t) in m.poses.iter().filter(|p| p.0 == i) {
+                own *= *t;
+            }
+            moved[i] = from * f * own * f.inverse();
+        }
+        for i in &mut m.items {
+            i.place(moved[i.part] * i.frame);
+        }
+        for (p, t) in m.parts.iter_mut().zip(&moved) {
+            p.frame = *t * p.frame;
+        }
+        m.poses.clear();
+        m
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Part {
+    /// Unique: "wing1_tip_r".
+    pub name: String,
+    /// Without number and side: "wing_tip".
+    pub stem: String,
+    pub index: String,
+    /// "l", "r" or "".
+    pub side: &'static str,
+    pub parent: Option<usize>,
+    /// The part's own frame in the model.
+    pub frame: Affine3A,
+    /// Runs into its parent without a seam, over this distance.
+    pub melt: f32,
+    /// How much finer than usual it is worked out.
+    pub detail: f32,
+    pub line: usize,
+}
+
+impl Part {
+    pub fn joint(&self) -> Vec3 {
+        self.frame.translation.into()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Cut,
+    Keep,
+    Paint,
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub part: usize,
+    pub op: Op,
+    pub shape: Shape,
+    /// The shape's word in the text.
+    pub word: &'static str,
+    /// From the shape's frame to the model, and back.
+    pub frame: Affine3A,
+    pub back: Affine3A,
+    /// Shortest stretch of `frame`: keeps distances honest.
+    pub stretch: f32,
+    pub blend: f32,
+    pub hollow: f32,
+    pub colour: usize,
+    /// The kit pieces it came out of, outermost first: what one cuts
+    /// away or paints is only its own.
+    pub within: Vec<u32>,
+    pub line: usize,
+}
+
+impl Item {
+    pub fn place(&mut self, frame: Affine3A) {
+        self.frame = frame;
+        self.back = frame.inverse();
+        self.stretch = stretch(&frame.matrix3);
+    }
+
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let d = self.shape.distance(self.back.transform_point3(p)) * self.stretch;
+        if self.hollow > 0.0 { d.max(-d - self.hollow) } else { d }
+    }
+
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        // A tilted box would bound a tilted tube loosely: use the stops.
+        if let Shape::Tube { stops, .. } = &self.shape {
+            let s = self
+                .frame
+                .matrix3
+                .x_axis
+                .length()
+                .max(self.frame.matrix3.y_axis.length())
+                .max(self.frame.matrix3.z_axis.length());
+            return stops.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), t| {
+                let (q, r) = (self.frame.transform_point3(t.at), Vec3::splat(t.wide.max(t.thin) * s));
+                (a.min(q - r), b.max(q + r))
+            });
+        }
+        let points: Vec<Vec3> = match &self.shape {
+            Shape::Hull { points, .. } => points.clone(),
+            s => {
+                let (a, b) = s.bounds();
+                (0..8)
+                    .map(|i| Vec3::new([a.x, b.x][i & 1], [a.y, b.y][i >> 1 & 1], [a.z, b.z][i >> 2]))
+                    .collect()
+            }
+        };
+        points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| {
+            let q = self.frame.transform_point3(*p);
+            (a.min(q), b.max(q))
+        })
+    }
+}
+
+fn stretch(m: &Mat3A) -> f32 {
+    m.x_axis.length().min(m.y_axis.length()).min(m.z_axis.length())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Along {
+    Up,
+    Down,
+    Front,
+    Back,
+    /// Away from the middle, to either side.
+    Out,
+    /// Away from the part's joint.
+    Tip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Smooth,
+    Rough,
+    Rock,
+    Scales,
+    Fur,
+    Bark,
+    Planks,
+    Bricks,
+    Hammered,
+    Cloth,
+}
+
+pub const SURFACES: &[(&str, Surface)] = &[
+    ("smooth", Surface::Smooth),
+    ("rough", Surface::Rough),
+    ("rock", Surface::Rock),
+    ("scales", Surface::Scales),
+    ("fur", Surface::Fur),
+    ("bark", Surface::Bark),
+    ("planks", Surface::Planks),
+    ("bricks", Surface::Bricks),
+    ("hammered", Surface::Hammered),
+    ("cloth", Surface::Cloth),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marks {
+    Spots,
+    Stripes,
+    Patches,
+}
+
+#[derive(Clone, Debug)]
+pub struct Colour {
+    pub name: String,
+    /// sRGB, 0 to 1.
+    pub rgb: Vec3,
+    pub to: Option<(Vec3, Along)>,
+    pub rough: f32,
+    pub metal: f32,
+    pub glow: f32,
+    pub surface: Surface,
+    pub depth: f32,
+    pub size: f32,
+    pub marks: Option<(Marks, Vec3, f32, f32)>,
+}
+
+impl Colour {
+    pub fn plain(name: &str, rgb: Vec3) -> Colour {
+        Colour {
+            name: name.into(),
+            rgb,
+            to: None,
+            rough: 0.75,
+            metal: 0.0,
+            glow: 0.0,
+            surface: Surface::Smooth,
+            depth: 0.0,
+            size: 0.1,
+            marks: None,
+        }
+    }
+}
+
+pub fn hex(s: &str) -> Option<Vec3> {
+    let h = s.strip_prefix('#')?;
+    let v = u32::from_str_radix(h, 16).ok()?;
+    let c = match h.len() {
+        6 => [v >> 16, v >> 8 & 255, v & 255],
+        3 => [(v >> 8) * 17, (v >> 4 & 15) * 17, (v & 15) * 17],
+        _ => return None,
+    };
+    Some(Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0)
+}
+
+pub fn to_hex(c: Vec3) -> String {
+    let c = (c.clamp(Vec3::ZERO, Vec3::ONE) * 255.0).round();
+    format!("#{:02x}{:02x}{:02x}", c.x as u8, c.y as u8, c.z as u8)
+}

@@ -1,0 +1,111 @@
+model demon_real "the six-winged, three-armed demon as if it were a real animal: goat legs, leather wings with veins, a snout full of teeth, scarred hide"
+style realistic heads=8 shade=0.7 light=0.12 grain=0.12 edges=0.25 sat=0.95 bright=1.15
+color skin #7b3428 to=#4a1f1c along=down rough=0.55 surface=rough size=0.035 depth=0.0016 patches=#5a2521 every=0.13 amount=0.4
+color face #7b3428 rough=0.5 surface=rough size=0.02 depth=0.0012 patches=#5d2722 every=0.07 amount=0.35
+color pelt #2a1c19 to=#17100f along=down rough=0.95 surface=fur size=0.035 depth=0.005
+color membrane #8a3a28 to=#4a1e1c along=tip rough=0.6 patches=#6a271d every=0.3 amount=0.3
+color bone2 #54231e rough=0.5
+color horn #1c1715 to=#8a7458 along=down rough=0.4 surface=rough size=0.02 depth=0.0015
+color claw #14100f rough=0.3
+color tooth #d6c8a2 rough=0.35
+color gum #3c0f12 rough=0.25
+color ember #ff9d1e rough=0.1 glow=0.6
+color pupil #0c0606 rough=0.1
+color iron #3f3d3f rough=0.5 metal=0.7 surface=hammered size=0.03 depth=0.0015 patches=#5a3a28 every=0.08 amount=0.3
+color leather #2f211a rough=0.8 surface=rough size=0.02 depth=0.001
+color steel #8b8f96 rough=0.35 metal=0.8 patches=#5f5148 every=0.1 amount=0.25
+meant wing=6 arm=3 leg=2 horn=4 head=1
+
+body human height=2.35 muscle=0.95 build=1.02 face=0 claws=1.2 shoulders=1.12 hands=1.12 bottom=pelt
+drop leg
+// neck cords, collar bones, ribs, spine
+to chest
+  tube 0.09,0.27,0.02 0.105,0.3,0.12 0.04,0.34,0.24 r=0.012,0.016,0.012 blend=0.02 pair color=skin
+  tube 0.105-0.008*i,0.02-0.045*i,0.1 0.055,0.04-0.045*i,0.165 -0.03,0.09-0.045*i,0.185 r=0.007,0.011,0.006 blend=0.014 copies=4 pair color=skin
+  cyl at=-0.135-0.004*i,0.33-0.085*i,0 aim=-1,0.5,0 r=0.022,0 height=0.09-0.006*i base copies=5 color=horn
+  // veins and old scars
+  tube 0.125,0.27,0.05 0.135,0.2,0.09 0.115,0.17,0.15 r=0.004 blend=0.006 pair color=skin
+  cut tube 0.17,0.25,0.03 0.18,0.15,0.09 0.15,0.06,0.13 r=0.006,0.009,0.003 blend=0.006 color=gum
+  cut tube 0.17,0.21,0.02 0.18,0.12,0.07 0.15,0.04,0.1 r=0.004,0.007,0.002 blend=0.006 color=gum
+to spine
+  tube 0.02,0.1,0.13 0.06,0.02,0.1 0.07,-0.09,0.05 r=0.016,0.02,0.008 blend=0.02 pair color=skin
+to neck
+  tube 0.02,-0.03,0.03 0.03,0.05,0.045 0.0,0.12,0.075 r=0.013,0.012,0.01 blend=0.02 pair color=skin
+to head
+  ball at=-0.02,0.19,0 size=0.24,0.22,0.19 color=face
+  ball at=0.08,0.12,0 size=0.19,0.13,0.14 blend=0.05 color=face
+  ball at=0.05,0.035,0 size=0.21,0.08,0.13 blend=0.04 color=face
+  ball at=0.05,0.14,0.07 size=0.1,0.045,0.05 blend=0.025 pair turn=0,0,20 color=face
+  tube 0.15,0.17,0.012 0.125,0.205,0.05 0.045,0.225,0.1 r=0.016,0.022,0.01 blend=0.02 pair color=face
+  tube 0.09,0.21,0.0 0.13,0.17,0 0.175,0.13,0 r=0.018,0.02,0.024 blend=0.025 color=face
+  ball at=0.175,0.118,0.022 size=0.04,0.035,0.035 blend=0.014 pair color=face
+  cut ball at=0.195,0.113,0.02 size=0.03,0.018,0.018 blend=0.006 pair color=gum
+  // wrinkles across the snout, then the open mouth
+  tube 0.155-0.016*i,0.15+0.014*i,0.01 0.13-0.016*i,0.145+0.014*i,0.045 r=0.005,0.003 blend=0.007 copies=3 pair color=face
+  cut hull 0.25,0.095,-0.09 0.25,0.095,0.09 0.25,0.02,-0.09 0.25,0.02,0.09 0.03,0.075,-0.09 0.03,0.075,0.09 0.03,0.06,-0.09 0.03,0.06,0.09 blend=0.008 color=gum
+  ball at=0.06,0.065,0 size=0.17,0.06,0.09 color=gum
+  cyl 0.155-0.014*i*i*0.5,0.094,0.012+0.0145*i 0.163-0.014*i*i*0.5,0.068-0.01*(i%2),0.012+0.015*i r=0.0065,0 copies=4 pair color=tooth
+  cyl 0.14-0.012*i*i*0.5,0.03,0.01+0.0135*i 0.15-0.012*i*i*0.5,0.055,0.01+0.0145*i r=0.006,0 copies=4 pair color=tooth
+  tube 0.125,0.03,0.05 0.145,0.075,0.062 0.14,0.125,0.066 r=0.013,0.01,0.001 pair color=tooth
+  cut ball at=0.12,0.18,0.052 size=0.05,0.03,0.045 blend=0.012 pair color=gum
+  tube 0.0,0.17,0.085 -0.035,0.2,0.16 -0.07,0.235,0.23 r=0.018x0.035,0.01x0.032,0.002 blend=0.015 pair color=face
+  cyl 0.055,0.015-0.0,0.055-0.0275*i 0.06,-0.06,0.05-0.025*i r=0.011,0 copies=5 color=horn
+part eye on head at=0.096,0.178,0.05 pair
+  ball size=0.034 color=ember
+  paint ball at=0.017,0,0.002 size=0.02,0.03,0.006 color=pupil
+part horn1 on head at=0.02,0.265,0.06 pair detail=1.5
+  tube 0,-0.03,0 -0.02,0.09,0.06 -0.12,0.2,0.12 -0.27,0.2,0.17 -0.36,0.08,0.21 -0.33,-0.03,0.26 r=0.042,0.04,0.033,0.025,0.014,0.001 color=horn
+  ring r=0.036 thick=0.012 at=-0.004-0.0009*i^2.1,0.01+0.022*i,0.008+0.0125*i aim=-0.05*i,1,0.4 grow=0.97 copies=7 color=horn
+part horn2 on head at=0.075,0.255,0.05 pair
+  tube 0,-0.02,0 0.02,0.06,0.02 -0.0,0.14,0.035 r=0.02,0.014,0.001 color=horn
+
+part arm3 on chest at=-0.07,chest_up*0.66,shoulder*0.7 melt=0.06 is=human_arm size=body_unit thick=arm_thick muscle=0.95 claws=1.2 hands=1.12
+to arm
+  tube 0.045,-0.08,0.02 0.05,-0.2,0.015 0.04,-0.33,0.0 r=0.004 blend=0.006 color=skin
+to elbow
+  tube 0.05,-0.03,-0.01 0.045,-0.15,0.02 0.03,-0.28,0 r=0.004 blend=0.006 color=skin
+  cyl at=-0.045,0,0 aim=-1,0.4,0 r=0.022,0 height=0.1 base color=horn
+part cuff on elbow
+  cyl 0,-0.13,0 0.006,-0.27,0 r=0.062,0.052 round=0.008 color=leather
+  ring r=0.056 thick=0.012,0.022 at=0.002,-0.15-0.05*i,0 copies=3 color=iron
+part sword on hand3 at=0.02,-0.12,0 aim=0.25,0,-1
+  cyl 0,-0.13,0 0,0.11,0 r=0.018 color=leather
+  ring r=0.018 thick=0.007 at=0,-0.11+0.03*i,0 copies=8 color=leather
+  ball at=0,-0.16,0 size=0.055,0.06,0.055 color=iron
+  tube 0,0.13,-0.17 0,0.115,-0.08 0,0.115,0.08 0,0.13,0.17 r=0.014,0.018,0.018,0.014 color=iron
+  hull 0.012,0.11,0 -0.012,0.11,0 0,0.11,0.045 0,0.11,-0.045 0,1.0,0.04 0,1.0,-0.04 0.009,1.0,0 -0.009,1.0,0 0,1.2,0 color=steel
+  cut tube 0.014,0.14,0 0.012,0.85,0 r=0.006 color=steel
+  cut ball at=0,0.4+0.23*i,0.052-0.09*(i%2) size=0.05,0.03,0.02 copies=3 color=steel
+
+// goat legs: thigh, a knee forward, a hock back, a hoof
+part leg on hips at=0,-0.02,0.12 pair melt=0.06
+  tube 0,0.05,0 0.06,-0.16,0.03 0.15,-0.42,0.04 r=0.12,0.115,0.062 color=pelt
+  ball at=-0.03,-0.1,0.0 size=0.24,0.34,0.2 blend=0.05 color=pelt
+part knee on leg at=0.15,-0.42,0.04 melt=0.03
+  tube 0,0,0 -0.09,-0.14,0 -0.26,-0.36,0 r=0.062,0.06,0.034 color=pelt
+  ball at=-0.09,-0.09,0 size=0.12,0.2,0.1 turn=-35,0,0 blend=0.03 color=pelt
+  tube -0.03+0.0*i,-0.02-0.05*i,0.05-0.05*(i%3) -0.09-0.03*i,-0.1-0.07*i,0.06-0.06*(i%3) r=0.025,0.002 blend=0.01 copies=6 color=pelt
+part foot on knee at=-0.26,-0.36,0 melt=0.02
+  tube 0,0.0,0 0.06,-0.16,0 0.12,-0.29,0 r=0.036,0.03,0.036 color=pelt
+  tube 0.0,-0.02,0.025*(i-1) -0.05,-0.1,0.03*(i-1) r=0.02,0.001 copies=3 blend=0.01 color=pelt
+  tube 0.12+0.035*cos(i*40),-0.25,0.035*sin(i*40) 0.15+0.07*cos(i*40),-0.35,0.07*sin(i*40) r=0.02,0.003 copies=9 blend=0.01 color=pelt
+  hull 0.09,-0.3,0.008 0.17,-0.3,0.008 0.09,-0.3,0.05 0.16,-0.3,0.045 0.07,-0.405,0.01 0.25,-0.405,0.012 0.07,-0.405,0.075 0.22,-0.405,0.06 round=0.004 pair color=claw
+
+part wing on chest at=chest_back*0.85,chest_up*0.75,0.09 pair copies=3 step=-0.02,-0.17,-0.015 spin=0,34,0 grow=0.84 turn=0,-10,20 is=wing_bat span=1.4 bone=bone2 skin=membrane fingers=5 torn=0.5
+to wing
+  tube 0.012,0.12+0.06*i,0.2 0.0,0.02+0.07*i,0.27+0.012*i -0.012,-0.1+0.1*i,0.33+0.03*i r=0.005,0.004,0.002 copies=4 color=bone2
+part tail on hips at=-0.13,0.05,0 melt=0.03
+  tube 0.03,0.02,0 -0.2,-0.2,0 -0.32,-0.55,0.04 -0.6,-0.82,0.16 -0.95,-0.78,0.28 -1.12,-0.55,0.32 r=0.065,0.055,0.042,0.03,0.022,0.014 color=skin
+  cyl at=-0.06-0.05*i,-0.02-0.075*i,0 aim=-1,0.7,0 r=0.017,0 height=0.06 base copies=5 color=horn
+  plate -1.1,-0.56 -1.2,-0.5 -1.17,-0.42 -1.2,-0.24 -1.08,-0.38 -1.02,-0.44 -1.06,-0.54 plane=side thick=0.025 bevel=0.01 at=0,0,0.325 color=claw
+// belt with torn leather
+to hips
+  ring r=0.168 thick=0.02,0.06 at=0.0,0.12,0 color=leather
+  ball at=0.17,0.12,0 size=0.035,0.085,0.085 color=iron
+  plate -0.1,0.1 0.1,0.1 0.09,-0.25 0.06,-0.4 0.04,-0.3 0.0,-0.47 -0.03,-0.33 -0.07,-0.42 -0.09,-0.2 plane=front thick=0.012 curve=0.03 at=0.17,0,0 color=leather
+pose arm swing=10 spread=26
+pose elbow bend=42
+pose arm3 swing=125 spread=46
+pose elbow3 bend=40
+pose chest bend=8
+pose head bend=6 twist=-10

@@ -1,0 +1,129 @@
+model wizard "a fat old wizard: long white beard, huge pointed hat, blue robe with gold trim, staff with a glowing crystal"
+style painted round=0
+color skin #e0a07e
+color robe #2f4f94 to=#1c2c62 along=down rough=0.8
+color robein #1b2450
+color hat #28427f to=#3a62ad along=up rough=0.8
+color gold #dba53a rough=0.4 metal=0.5
+color hair #efece4 to=#c9cbd2 along=down
+color wood #6d4527 to=#94663a along=up
+color leather #5a3520
+color crystal #58e6ff glow=1
+color iris #3d7fc0
+color lips #b0584a
+def eye2 "an eye with lids, looking forward" size=0.13 tall=1 iris=eye lid=skin open=1 lash=lid
+  color white #f3efe6 rough=0.25
+  color pupil #14100e rough=0.15
+  let s = size
+  let h = size*tall
+  // lid first, then the opening, and the eyeball last: a cut takes away everything before it
+  ball at=-s*0.12,0,0 size=s*1.12,h*1.12,s*1.3 blend=s*0.2 color=lid
+  cut ball at=s*0.5,-h*0.03,0 size=s*1.1,h*0.78*open,s*1.16 blend=s*0.04 color=lash
+  ball at=-s*0.06,0,0 size=s,h,s*1.08 color=white
+  paint ball at=s*0.42,-h*0.02,0 size=s*0.7,h*(0.44+0.2*tall),s*(0.42+0.24*tall) color=iris
+  paint ball at=s*0.42,-h*0.02,0 size=s*0.7,h*0.34,s*0.32 color=pupil
+  paint ball at=s*0.42,h*0.16,s*0.13 size=s*0.6,h*0.17,s*0.18 color=white
+end
+def head2 "a head with a face" size=0.24 skin=skin female=0 age=0 eyes=eye brows=hair lipc=lips ears=1 nose=1 jaw=1 brow=1 big=style_eyes
+
+
+
+  color pupil #14100e rough=0.15
+  let s = size
+  let j = jaw*(1-0.16*female)
+  let tall = 0.55+0.45*big
+  let ew = s*0.135*(0.72+0.28*big)
+  let ez = s*(0.135+0.012*big)
+  ball at=-s*0.03,s*0.63,0 size=s*0.86,s*0.74,s*0.7 color=skin
+  ball at=s*0.1,s*0.36,0 size=s*0.6,s*0.6,s*0.58 blend=s*0.12 color=skin
+  ball at=s*0.21,s*0.12,0 size=s*0.3*j,s*0.22,s*0.3*j blend=s*0.12 color=skin
+  ball at=s*0.05,s*0.2,s*0.17*j size=s*0.36,s*0.26,s*0.16 blend=s*0.12 pair color=skin
+  ball at=s*0.24,s*0.35,s*0.16 size=s*0.2,s*0.2,s*0.18 blend=s*0.1 pair color=skin
+  // brow ridge, then hair of the brow
+  ball at=s*0.32,s*0.585+s*0.05*(tall-1),s*0.13 size=s*0.12,s*0.07*brow*(1-0.6*female)/big,s*0.24 blend=s*0.07 pair turn=0,-5,0 color=skin
+  if nose>0
+    tube s*0.36,s*0.5,0 s*0.41,s*0.4,0 s*(0.42+0.035*nose),s*0.33,0 r=s*0.022,s*0.028*nose,s*0.036*nose blend=s*0.06 color=skin
+    ball at=s*0.405,s*0.315,s*0.032 size=s*0.08,s*0.05*nose,s*0.055*nose blend=s*0.03 pair color=skin
+  end
+  // lips: a wide flat pair with a thin line, not a pout
+  ball at=s*0.365,s*0.212,0 size=s*0.08,s*0.032,s*0.19-s*0.05*female blend=s*0.03 color=lipc
+  ball at=s*0.36,s*0.178,0 size=s*0.08,s*0.04,s*0.15-s*0.04*female blend=s*0.03 color=lipc
+  cut ball at=s*0.41,s*0.196,0 size=s*0.08,s*0.012,s*0.19-s*0.05*female blend=s*0.008 color=lipc
+  if ears>0
+    ball at=-s*0.02,s*0.45,s*0.335 size=s*0.13,s*0.2*ears,s*0.05 turn=-8,8,-22 blend=s*0.025 pair color=skin
+    cut ball at=s*0.0,s*0.46,s*0.365 size=s*0.07,s*0.12,s*0.03 turn=-8,8,-22 blend=s*0.02 pair color=skin
+  end
+  use eye2 at=s*0.31,s*0.47,ez turn=0,0,10 pair size=ew tall=tall iris=eyes lid=skin
+  if big+female>1.4
+    // a dark upper lash line is what makes big eyes read
+    tube s*0.34,s*0.47+ew*tall*0.2,ez-ew*0.56 s*0.375,s*0.47+ew*tall*0.5,ez s*0.33,s*0.47+ew*tall*0.24,ez+ew*0.66 r=s*0.006,s*0.013*big^0.5,s*0.006 pair color=pupil
+  end
+  tube s*0.385,s*0.565+s*0.075*(tall-1),s*0.05 s*0.395,s*0.6+s*0.08*(tall-1),s*0.13 s*0.32,s*0.575+s*0.07*(tall-1),s*0.235 r=s*0.014x0.022*s*brow,s*0.014x0.024*s*brow,s*0.006 wide=up pair color=brows
+end
+meant head=1 arm=2 leg=2 hat=1 beard=1 staff=1 crystal=1
+
+body human height=1.62 heads=4.6 fat=1 face=0 top=robe sleeves=robe arms=robe bottom=robe shins=leather shoes=leather
+bare head
+to head
+  use head2 size=head_size eyes=iris brows=skin lipc=lips nose=1.9 brow=1.1 big=0.9
+  let s = head_size
+  ball at=s*0.46,s*0.31,0 size=s*0.2,s*0.17,s*0.19 blend=s*0.04 color=#d98a70
+  ball at=s*0.3,s*0.35,s*0.19 size=s*0.2,s*0.18,s*0.2 blend=s*0.05 pair color=#dc9276
+
+part beard on head at=s*0.2,s*0.2,0
+  // the beard: a mass from ear to ear, then long locks to the belt
+  tube -s*0.12,s*0.3,s*0.34 0,s*0.02,s*0.31 s*0.12,-s*0.14,s*0.16 r=s*0.05,s*0.12,s*0.14 pair color=hair
+  ball at=s*0.08,-s*0.18,0 size=s*0.44,s*0.5,s*0.62 blend=s*0.1 color=hair
+  tube s*0.1,-s*0.1,s*(-0.2+0.1*i) s*0.55,-s*0.7,s*(-0.26+0.13*i) s*0.72,-s*(1.3-0.12*abs(i-2)),s*(-0.17+0.085*i) s*0.72,-s*(2.05-0.22*abs(i-2)),s*(-0.1+0.05*i) r=s*0.14,s*0.15,s*0.11,s*0.015 blend=s*0.03 copies=5 color=hair
+  // moustache
+  tube s*0.27,s*0.03,s*0.02 s*0.3,s*0.0,s*0.14 s*0.26,-s*0.14,s*0.29 s*0.3,-s*0.32,s*0.36 r=s*0.05,s*0.07,s*0.05,s*0.008 blend=s*0.02 pair color=hair
+part eyebrow on head at=s*0.4,s*0.6,s*0.05 pair
+  tube 0,0,0 s*0.04,s*0.035,s*0.1 s*0.0,s*0.03,s*0.22 -s*0.02,-s*0.05,s*0.33 r=s*0.03,s*0.045,s*0.035,s*0.006 color=hair
+part locks on head at=0,0,0
+  tube -s*0.05,s*0.62,s*0.3 -s*0.08,s*0.3,s*0.36 -s*0.12,-s*0.05,s*0.36 r=s*0.1,s*0.1,s*0.02 pair color=hair
+  tube -s*0.28,s*0.6,s*(-0.24+0.12*i) -s*0.42,s*0.2,s*(-0.28+0.14*i) -s*0.42,-s*0.2,s*(-0.32+0.16*i) r=s*0.14,s*0.12,s*0.02 blend=s*0.04 copies=5 color=hair
+
+part hat on head at=-s*0.05,s*0.76,0 turn=-12,0,0
+  lathe 0,0.05*s 0.42*s,0.06*s 0.7*s,0.0 1.08*s,-0.13*s 1.12*s,-0.1*s 0.72*s,0.06*s 0.45*s,0.16*s 0,0.16*s smooth color=hat
+  ring r=s*1.1 thick=s*0.05 at=0,-s*0.115,0 color=gold
+  tube 0,s*0.02,0 0,s*0.5,0 -s*0.08,s*1.15,s*0.04 -s*0.3,s*1.75,s*0.12 -s*0.7,s*2.02,s*0.25 -s*0.98,s*1.82,s*0.34 r=s*0.44,s*0.36,s*0.24,s*0.14,s*0.075,s*0.012 blend=s*0.12 color=hat
+  ring r=s*0.43 thick=s*0.05,s*0.13 at=0,s*0.18,0 color=gold
+  box at=s*0.45,s*0.18,0 size=s*0.05,s*0.2,s*0.2 round=s*0.02 color=leather
+  ball at=s*0.47,s*0.18,0 size=s*0.07,s*0.11,s*0.11 color=crystal
+  ball at=-s*1.0,s*1.77,s*0.345 size=s*0.13 color=gold
+
+part robe on hips at=0,0.02,0
+  // a bell with folds, open a little at the front
+  lathe 0.2,0.25 0.31,0.1 0.33,-0.05 0.33,-0.3 0.37,-0.55 0.42,-0.72 0.38,-0.73 0,-0.6 smooth color=robe
+  tube 0.29*cos(i*30+15),0.05,0.29*sin(i*30+15) 0.32*cos(i*30+15),-0.3,0.32*sin(i*30+15) 0.4*cos(i*30+15),-0.71,0.4*sin(i*30+15) r=0.02,0.04,0.055 blend=0.04 copies=12 color=robe
+  ring r=0.42 thick=0.1,0.055 at=0,-0.7,0 color=gold
+  hull 0.33,0.05,-0.035 0.33,0.05,0.035 0.36,0.05,-0.035 0.36,0.05,0.035 0.42,-0.71,-0.05 0.42,-0.71,0.05 0.47,-0.71,-0.05 0.47,-0.71,0.05 0.33,-0.3,-0.04 0.33,-0.3,0.04 0.385,-0.3,-0.04 0.385,-0.3,0.04 color=gold
+part shoe on foot at=0.12,-0.03,0
+  tube 0,0,0 0.11,0.0,0 0.18,0.05,0 0.16,0.1,0 r=0.06,0.05,0.03,0.012 color=leather
+part belly on spine at=0.03,0.06,0
+  ball size=0.6,0.56,0.62 color=robe
+part belt on hips at=0.02,0.12,0
+  ring r=0.3 thick=0.05,0.08 color=leather
+  box at=0.31,0,0 size=0.05,0.12,0.13 round=0.015 color=gold
+  box at=0.325,0,0 size=0.05,0.07,0.075 color=leather
+  box at=0.1,-0.09,-0.31 size=0.16,0.17,0.09 round=0.03 color=leather
+  ball at=0.11,-0.08,-0.36 size=0.04 color=gold
+part cape on chest at=0,0.08,0
+  lathe 0.07,0.16 0.17,0.12 0.27,0.0 0.31,-0.1 0.29,-0.1 0.2,0.02 0.06,0.08 smooth color=hat
+  ring r=0.3 thick=0.035 at=0,-0.1,0 color=gold
+
+part sleeve on elbow at=0,0,0
+  lathe 0.065,0.04 0.085,-0.06 0.13,-0.2 0.15,-0.22 0.125,-0.2 0.07,-0.08 0,-0.06 smooth color=robe
+  ring r=0.142 thick=0.028 at=0,-0.21,0 color=gold
+
+part staff on hand_r at=0.0,-0.09,0.0 aim=1,0,0.62
+  tube 0,-0.86,0 0.012,-0.4,0.01 -0.01,0,0 0.012,0.4,-0.01 0,0.72,0 r=0.022,0.028,0.026,0.028,0.036 color=wood
+  tube 0,0.68,0 0.09*cos(i*120),0.78,0.09*sin(i*120) 0.1*cos(i*120+25),0.92,0.1*sin(i*120+25) 0.035*cos(i*120+60),1.03,0.035*sin(i*120+60) r=0.03,0.026,0.018,0.006 copies=3 color=wood
+  ring r=0.035 thick=0.02,0.03 at=0,0.66,0 color=gold
+part crystal on staff at=0,0.9,0
+  hull 0,0.15,0 0,-0.13,0 0.055,0.03,0 -0.055,0.03,0 0.028,0.03,0.048 0.028,0.03,-0.048 -0.028,0.03,0.048 -0.028,0.03,-0.048 color=crystal
+
+pose arm_r swing=22 spread=34
+pose elbow_r bend=68
+pose arm_l swing=10 spread=38
+pose elbow_l bend=40

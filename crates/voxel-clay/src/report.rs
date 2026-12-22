@@ -1,0 +1,813 @@
+//! What a model looks like, in words and numbers: for an agent that has
+//! no picture, or that wants to be sure. Counts the parts, finds pieces
+//! that float, hide or are too thin, and draws it with letters.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use glam::Vec3;
+
+use crate::compare::lab;
+use crate::draw::{View, seen};
+use crate::mesh::{Mesh, spread};
+use crate::model::{Model, Op, to_hex};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Weight {
+    /// Not what was asked for.
+    Wrong,
+    /// Likely a mistake.
+    Check,
+    /// Good to know.
+    Note,
+}
+
+#[derive(Clone, Debug)]
+pub struct Problem {
+    pub weight: Weight,
+    /// A short name that stays the same: "count", "floating", "hidden".
+    pub kind: &'static str,
+    pub text: String,
+    /// Line in the text, 0 if it is about the whole.
+    pub line: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct PartSeen {
+    pub name: String,
+    pub parent: String,
+    pub lo: Vec3,
+    pub hi: Vec3,
+    /// Share of all that is seen from around.
+    pub share: f32,
+    pub colour: Vec3,
+    pub shapes: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub name: String,
+    pub size: Vec3,
+    pub faces: usize,
+    pub parts: Vec<PartSeen>,
+    /// How many of each: ("wing", 6).
+    pub counts: Vec<(String, usize)>,
+    pub problems: Vec<Problem>,
+    /// Colour and its share of what is seen.
+    pub colours: Vec<(Vec3, f32)>,
+    /// 0 to 1: how alike the left and right halves are.
+    pub even: f32,
+    pub front: String,
+    pub side: String,
+    pub facts: Vec<String>,
+}
+
+/// What each letter picture is made of, part by part.
+const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/// Looks at a finished mesh. `names` are the names of its parts; `model`
+/// is what it came from, if it was written in Clay.
+pub fn report(m: &Mesh, names: &[String], model: Option<&Model>) -> Report {
+    let mut r = Report {
+        name: model.map(|m| m.name.clone()).unwrap_or_default(),
+        faces: m.faces.len(),
+        ..Report::default()
+    };
+    if m.faces.is_empty() {
+        let text = "nothing was built: there is no shape that adds anything".into();
+        r.problems.push(Problem {
+            weight: Weight::Wrong,
+            kind: "empty",
+            text,
+            line: 0,
+        });
+        return r;
+    }
+    let (lo, hi) = m.bounds();
+    r.size = hi - lo;
+    let big = r.size.max_element();
+
+    // From all around: which faces can be seen, and how much of each.
+    let mut sights = Vec::new();
+    for pitch in [-35.0, 5.0, 45.0] {
+        for k in 0..6 {
+            sights.push((k as f32 * 60.0 + pitch, pitch));
+        }
+    }
+    sights.extend([(0.0, 89.0), (0.0, -89.0)]);
+    let mut pixels = vec![0u32; m.faces.len()];
+    for (yaw, pitch) in sights {
+        for f in seen(
+            m,
+            &View {
+                width: 360,
+                height: 360,
+                yaw,
+                pitch,
+                ground: false,
+                ..View::default()
+            },
+        ) {
+            if f != u32::MAX {
+                pixels[f as usize] += 1;
+            }
+        }
+    }
+    let all = pixels.iter().map(|p| *p as f32).sum::<f32>().max(1.0);
+
+    let n = names.len();
+    let mut boxes = vec![(Vec3::MAX, Vec3::MIN); n];
+    let mut share = vec![0.0f32; n];
+    let mut tint = vec![Vec3::ZERO; n];
+    let mut bins: BTreeMap<[i32; 3], (Vec3, f32)> = BTreeMap::new();
+    for (i, f) in m.faces.iter().enumerate() {
+        let p = m.part[i] as usize;
+        if p < n {
+            for c in m.corners(i) {
+                boxes[p] = (boxes[p].0.min(c), boxes[p].1.max(c));
+            }
+        }
+        let w = pixels[i] as f32 / all;
+        let c = f.iter().map(|v| m.paint[*v as usize].rgb).sum::<Vec3>() / 3.0;
+        if p < n {
+            share[p] += w;
+            tint[p] += c * w;
+        }
+        if w > 0.0 {
+            let b = bins.entry((c * 24.0).round().as_ivec3().to_array()).or_default();
+            b.0 += c * w;
+            b.1 += w;
+        }
+    }
+    r.colours = palette(bins.into_values().map(|(c, w)| (c / w, w)).collect(), 8);
+    for i in 0..n {
+        let part = model.map(|m| &m.parts[i]);
+        r.parts.push(PartSeen {
+            name: names[i].clone(),
+            parent: part.and_then(|p| p.parent).map(|p| names[p].clone()).unwrap_or_default(),
+            lo: boxes[i].0,
+            hi: boxes[i].1,
+            share: share[i],
+            colour: if share[i] > 0.0 { tint[i] / share[i] } else { Vec3::ZERO },
+            shapes: model.map_or(1, |m| m.items.iter().filter(|t| t.part == i && t.op == Op::Add).count()),
+        });
+    }
+
+    r.even = evenness(m);
+    // The same letter for a part's copies on both sides.
+    let stem = |i: usize| model.map_or(names[i].as_str(), |m| m.parts[i].stem.as_str());
+    let mut kinds: Vec<(String, f32)> = Vec::new();
+    for i in 0..n {
+        match kinds.iter_mut().find(|k| k.0 == stem(i)) {
+            Some(k) => k.1 += share[i],
+            None => kinds.push((stem(i).to_string(), share[i])),
+        }
+    }
+    kinds.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let letter = |f: u32| -> char {
+        let p = m.part[f as usize] as usize;
+        if p >= n {
+            return '#';
+        }
+        kinds
+            .iter()
+            .position(|k| k.0 == stem(p))
+            .and_then(|k| LETTERS.get(k))
+            .map_or('+', |c| *c as char)
+    };
+    r.front = letters(m, 0.0, &letter);
+    r.side = letters(m, 90.0, &letter);
+    let key: Vec<String> = kinds
+        .iter()
+        .take(LETTERS.len())
+        .enumerate()
+        .filter(|(_, k)| k.1 > 0.0)
+        .map(|(i, k)| format!("{}={}", LETTERS[i] as char, k.0))
+        .collect();
+    r.facts.push(format!("letters: {}", key.join(" ")));
+
+    if let Some(model) = model {
+        counts(&mut r, model);
+        floating(&mut r, m, model, big);
+        hidden(&mut r, model);
+        thin(&mut r, model, big);
+        clashes(&mut r, m, model, big);
+        contrast(&mut r, model);
+        proportions(&mut r, model);
+        stands(&mut r, m, model);
+        for n in &model.notes {
+            r.problems.push(Problem {
+                weight: Weight::Note,
+                kind: "note",
+                text: n.clone(),
+                line: 0,
+            });
+        }
+    }
+    r.problems.sort_by_key(|p| p.weight);
+    r
+}
+
+/// "arm3" is one more arm, "head_jaw" is a jaw, "wheel_rear" a wheel.
+fn is_a(stem: &str, what: &str) -> bool {
+    let s = stem.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
+    s == what
+        || stem == what
+        || s.strip_suffix(what).is_some_and(|r| r.ends_with('_'))
+        || s.strip_prefix(what).is_some_and(|r| r.starts_with('_'))
+}
+
+fn counts(r: &mut Report, m: &Model) {
+    let n = m.parts.len();
+    // A part with nothing on it, nor on its own parts, is not there.
+    let mut there = vec![false; n];
+    for t in m.items.iter().filter(|t| t.op == Op::Add) {
+        there[t.part] = true;
+    }
+    for i in (0..n).rev() {
+        if let (true, Some(p)) = (there[i], m.parts[i].parent) {
+            there[p] = true;
+        }
+    }
+    // The second piece of a tail is not a second tail.
+    let count = |what: &str| -> usize {
+        let mut under = vec![false; n];
+        let mut k = 0;
+        for i in 0..n {
+            let above = m.parts[i].parent.is_some_and(|p| under[p]);
+            let me = is_a(&m.parts[i].stem, what);
+            under[i] = above || me;
+            k += (me && !above && there[i]) as usize;
+        }
+        k
+    };
+    let mut by: Vec<(String, usize)> = Vec::new();
+    for (i, p) in m.parts.iter().enumerate() {
+        let base = p.stem.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
+        if there[i] && !by.iter().any(|b| b.0 == base) {
+            by.push((base.to_string(), count(base)));
+        }
+    }
+    for (what, want) in &m.meant {
+        let have = count(what);
+        if have == *want {
+            continue;
+        }
+        let text = if have == 0 {
+            format!("meant {want} x {what}, but no part has that name. Add `part {what} on ...`, or name the parts you have '{what}'.")
+        } else {
+            format!("meant {want} x {what}, but there are {have}. Change `copies=` or `pair`, or add or take away parts named '{what}'.")
+        };
+        r.problems.push(Problem {
+            weight: Weight::Wrong,
+            kind: "count",
+            text,
+            line: 0,
+        });
+    }
+    r.counts = by;
+}
+
+/// Corners of each part's faces, at most `most` of them, evenly picked.
+fn corners(m: &Mesh, parts: usize, most: usize) -> Vec<Vec<Vec3>> {
+    let mut out = vec![Vec::new(); parts];
+    for (i, p) in m.part.iter().enumerate() {
+        if let Some(o) = out.get_mut(*p as usize) {
+            o.push(m.corners(i).iter().sum::<Vec3>() / 3.0);
+        }
+    }
+    for o in &mut out {
+        let step = o.len().div_ceil(most).max(1);
+        *o = o.iter().step_by(step).copied().collect();
+    }
+    out
+}
+
+/// How deep `p` is in (less than 0) or how far from (more) a part's shapes.
+fn to_part(m: &Model, items: &[usize], p: Vec3, near: f32) -> f32 {
+    let mut d = near;
+    for i in items {
+        let t = &m.items[*i];
+        let (lo, hi) = t.bounds();
+        if (lo - p).max(p - hi).max(Vec3::ZERO).length() < d {
+            d = d.min(t.distance(p));
+        }
+    }
+    d
+}
+
+fn shapes_of(m: &Model) -> Vec<Vec<usize>> {
+    let mut by = vec![Vec::new(); m.parts.len()];
+    for (i, t) in m.items.iter().enumerate().filter(|t| t.1.op == Op::Add) {
+        by[t.part].push(i);
+    }
+    by
+}
+
+fn floating(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
+    let by = shapes_of(m);
+    let n = m.parts.len();
+    let at = corners(mesh, n, 400);
+    let gap = big * 0.004;
+    let reach = big * 0.5;
+    let mut pairs = Vec::new();
+    for a in 0..n {
+        for b in 0..n {
+            let near = |x: usize, y: usize| {
+                (r.parts[x].lo - r.parts[y].hi)
+                    .max(r.parts[y].lo - r.parts[x].hi)
+                    .max(Vec3::ZERO)
+                    .length()
+            };
+            if a != b && !by[b].is_empty() && !at[a].is_empty() && near(a, b) < reach {
+                pairs.push((a, b));
+            }
+        }
+    }
+    // Also from inside: where two parts join there is no surface.
+    let inner: Vec<Vec<Vec3>> = (0..n)
+        .map(|i| {
+            let shapes = by[i].iter().flat_map(|k| {
+                let t = &m.items[*k];
+                match &t.shape {
+                    crate::shape::Shape::Tube { stops, .. } => stops.iter().map(|s| t.frame.transform_point3(s.at)).collect(),
+                    s => {
+                        let (a, b) = s.bounds();
+                        vec![t.frame.transform_point3((a + b) * 0.5)]
+                    }
+                }
+            });
+            shapes
+                .chain([m.parts[i].joint()])
+                .filter(|p| to_part(m, &by[i], *p, gap) < gap)
+                .collect()
+        })
+        .collect();
+    let far = spread(pairs, |(a, b)| {
+        (
+            a,
+            b,
+            at[a].iter().chain(&inner[a]).fold(reach, |d, p| d.min(to_part(m, &by[b], *p, d))),
+        )
+    });
+    let mut set: Vec<usize> = (0..n).collect();
+    fn top(s: &mut [usize], i: usize) -> usize {
+        let mut i = i;
+        while s[i] != i {
+            s[i] = s[s[i]];
+            i = s[i];
+        }
+        i
+    }
+    for (a, b, d) in &far {
+        if *d < gap {
+            let (a, b) = (top(&mut set, *a), top(&mut set, *b));
+            set[a] = b;
+        }
+    }
+    let mut size: BTreeMap<usize, f32> = BTreeMap::new();
+    for i in 0..n {
+        *size.entry(top(&mut set, i)).or_default() += r.parts[i].share;
+    }
+    let Some(main) = size.iter().max_by(|a, b| a.1.total_cmp(b.1)).map(|s| *s.0) else {
+        return;
+    };
+    for i in 0..n {
+        let mine = top(&mut set, i);
+        if mine == main || at[i].is_empty() {
+            continue;
+        }
+        // Speak of a loose group once, by its first part.
+        if (0..i).any(|k| !at[k].is_empty() && top(&mut set, k) == mine) {
+            continue;
+        }
+        let with = (i + 1..n).filter(|k| !at[*k].is_empty() && top(&mut set, *k) == mine).count();
+        // Things may stand beside each other on the ground.
+        let low = (i..n)
+            .filter(|k| !at[*k].is_empty() && top(&mut set.clone(), *k) == mine)
+            .map(|k| r.parts[k].lo.y)
+            .fold(f32::MAX, f32::min);
+        if low < mesh.bounds().0.y + big * 0.02 {
+            continue;
+        }
+        let near = far
+            .iter()
+            .filter(|f| top(&mut set.clone(), f.0) == mine && top(&mut set.clone(), f.1) == main)
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let and = if with > 0 {
+            format!(" (and {with} parts on it)")
+        } else {
+            String::new()
+        };
+        let text = match near {
+            Some((_, b, d)) => format!(
+                "'{}'{and} touches nothing: {:.3} m from '{}'. Move it closer, unless it should float.",
+                m.parts[i].name, d, m.parts[*b].name
+            ),
+            None => format!("'{}'{and} touches nothing and is far from the rest.", m.parts[i].name),
+        };
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "floating",
+            text,
+            line: m.parts[i].line,
+        });
+    }
+}
+
+fn hidden(r: &mut Report, m: &Model) {
+    for (i, p) in m.parts.iter().enumerate() {
+        let has = m.items.iter().any(|t| t.part == i && t.op == Op::Add);
+        if has && r.parts[i].share <= 0.0 {
+            let text = format!(
+                "'{}' cannot be seen from anywhere: it is inside something, or cut away. Move it out or make it bigger.",
+                p.name
+            );
+            // A body under armour is meant to be covered.
+            let holds = m.parts.iter().any(|q| q.parent == Some(i));
+            r.problems.push(Problem {
+                weight: if holds { Weight::Note } else { Weight::Check },
+                kind: "hidden",
+                text,
+                line: p.line,
+            });
+        }
+    }
+}
+
+fn thin(r: &mut Report, m: &Model, big: f32) {
+    let mut worst: BTreeMap<usize, (f32, &str, String)> = BTreeMap::new();
+    for t in m.items.iter().filter(|t| t.op == Op::Add) {
+        if matches!(t.shape, crate::shape::Shape::Skin(_)) {
+            continue;
+        }
+        let (a, b) = t.shape.bounds();
+        let s = (b - a)
+            * Vec3::new(
+                t.frame.matrix3.x_axis.length(),
+                t.frame.matrix3.y_axis.length(),
+                t.frame.matrix3.z_axis.length(),
+            );
+        let w = s.min_element();
+        if w < big * 0.0025 {
+            let e = worst.entry(t.line).or_insert((w, t.word, m.parts[t.part].name.clone()));
+            e.0 = e.0.min(w);
+        }
+    }
+    for (line, (w, word, part)) in worst.into_iter().take(6) {
+        let text = format!(
+            "the {word} in '{part}' is only {:.1} mm thick on a model of {:.2} m: it may break up or vanish. Make it at least {:.1} mm.",
+            w * 1000.0,
+            big,
+            big * 4.0
+        );
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "thin",
+            text,
+            line,
+        });
+    }
+}
+
+/// Parts that run through others they do not hang on.
+fn clashes(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
+    let by = shapes_of(m);
+    let n = m.parts.len();
+    let at = corners(mesh, n, 300);
+    let up = |i: usize| m.parts[i].parent;
+    let kin = |a: usize, b: usize| {
+        let (pa, pb) = (up(a), up(b));
+        pa == Some(b)
+            || pb == Some(a)
+            || (pa.is_some() && pa == pb)
+            || pa.and_then(up) == Some(b)
+            || pb.and_then(up) == Some(a)
+            || (pa.is_some() && pa == pb.and_then(up))
+            || (pb.is_some() && pb == pa.and_then(up))
+    };
+    let mut pairs = Vec::new();
+    for a in 0..n {
+        for b in 0..n {
+            let apart = (r.parts[a].lo - r.parts[b].hi).max(r.parts[b].lo - r.parts[a].hi).max_element();
+            if a != b && !kin(a, b) && at[a].len() > 8 && !by[b].is_empty() && apart < 0.0 {
+                pairs.push((a, b));
+            }
+        }
+    }
+    let mut hits: Vec<(usize, usize, f32, f32)> = spread(pairs, |(a, b)| {
+        let d: Vec<f32> = at[a].iter().map(|p| to_part(m, &by[b], *p, 0.0)).collect();
+        let inside = d.iter().filter(|d| **d < -big * 0.012).count() as f32 / d.len() as f32;
+        (a, b, inside, -d.iter().fold(0.0f32, |a, b| a.min(*b)))
+    });
+    hits.retain(|h| h.2 > 0.04);
+    hits.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut told: Vec<(&str, &str)> = Vec::new();
+    for (a, b, share, deep) in hits {
+        let (sa, sb) = (m.parts[a].stem.as_str(), m.parts[b].stem.as_str());
+        if told.contains(&(sa, sb)) || told.contains(&(sb, sa)) || told.len() >= 6 {
+            continue;
+        }
+        told.push((sa, sb));
+        let text = format!(
+            "'{}' runs into '{}': {:.0}% of it is inside, {:.3} m deep. Pose or move one of them if that is not meant.",
+            m.parts[a].name,
+            m.parts[b].name,
+            share * 100.0,
+            deep
+        );
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "clash",
+            text,
+            line: m.parts[a].line,
+        });
+    }
+}
+
+fn contrast(r: &mut Report, m: &Model) {
+    if m.style.get("mono") > 0.0 {
+        return;
+    }
+    let light = |c: Vec3| lab(c).x;
+    let ls: Vec<(f32, f32)> = r.colours.iter().map(|c| (light(c.0), c.1)).collect();
+    let (lo, hi) = ls.iter().fold((f32::MAX, f32::MIN), |(a, b), c| (a.min(c.0), b.max(c.0)));
+    if r.colours.len() > 1 && hi - lo < 14.0 {
+        let text = format!(
+            "all colours are about as light as each other ({lo:.0} to {hi:.0} of 100): it will read as one blob. Make one main colour much lighter or darker."
+        );
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "flat colours",
+            text,
+            line: 0,
+        });
+    }
+    let mean: f32 = ls.iter().map(|l| l.0 * l.1).sum::<f32>() / ls.iter().map(|l| l.1).sum::<f32>().max(1e-6);
+    if mean < 14.0 {
+        let text = format!("very dark (average lightness {mean:.0} of 100): details will be lost.");
+        r.problems.push(Problem {
+            weight: Weight::Check,
+            kind: "dark",
+            text,
+            line: 0,
+        });
+    }
+}
+
+fn proportions(r: &mut Report, m: &Model) {
+    let tall = |stem: &str| {
+        let b = r
+            .parts
+            .iter()
+            .zip(&m.parts)
+            .filter(|(s, p)| p.stem == stem && s.shapes > 0 && s.lo.x <= s.hi.x);
+        b.fold(None, |a: Option<(f32, f32)>, (s, _)| {
+            Some(a.map_or((s.lo.y, s.hi.y), |a| (a.0.min(s.lo.y), a.1.max(s.hi.y))))
+        })
+    };
+    if let (Some(h), Some(f)) = (tall("head"), tall("foot"))
+        && h.1 > h.0
+    {
+        r.facts.push(format!(
+            "the head is {:.2} m tall; from sole to crown it is {:.1} heads",
+            h.1 - h.0,
+            (h.1 - f.0) / (h.1 - h.0)
+        ));
+    }
+}
+
+/// Would it stand on its own?
+fn stands(r: &mut Report, mesh: &Mesh, m: &Model) {
+    let (lo, hi) = mesh.bounds();
+    let v = crate::voxels::voxels(m, (hi - lo).max_element() / 40.0, false);
+    if v.cells.is_empty() {
+        return;
+    }
+    let mid = v.cells.iter().map(|c| v.origin + (c.0.as_vec3() + 0.5) * v.cell).sum::<Vec3>() / v.cells.len() as f32;
+    let foot: Vec<Vec3> = mesh.at.iter().filter(|p| p.y < lo.y + (hi.y - lo.y) * 0.025).copied().collect();
+    // Outside if some way out from the middle has all of the feet behind it.
+    let mut worst = (f32::MAX, 0.0f32);
+    for k in 0..48 {
+        let (s, c) = (k as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+        let reach = foot.iter().map(|p| (p.x - mid.x) * c + (p.z - mid.z) * s).fold(f32::MIN, f32::max);
+        if reach < worst.0 {
+            worst = (reach, k as f32 * 7.5);
+        }
+    }
+    r.facts.push(format!("weight sits at {} (forward,up,right)", place(mid)));
+    if worst.0 < 0.0 {
+        let way = match worst.1 as i32 {
+            46..=134 => "to its right",
+            135..=225 => "backwards",
+            226..=314 => "to its left",
+            _ => "forwards",
+        };
+        let text = format!(
+            "on the ground it would fall over {way}: its weight is {:.2} m outside its feet. Fine if it flies, swims or hangs.",
+            -worst.0
+        );
+        r.problems.push(Problem {
+            weight: Weight::Note,
+            kind: "balance",
+            text,
+            line: 0,
+        });
+    }
+}
+
+/// Share of the left half's outline that the right half has too.
+fn evenness(m: &Mesh) -> f32 {
+    let v = View {
+        width: 160,
+        height: 160,
+        pitch: 0.0,
+        ground: false,
+        ..View::default()
+    };
+    let (mut same, mut any) = (0, 0);
+    // The frame is even around the middle plane.
+    let (lo, hi) = m.bounds();
+    let z = lo.z.abs().max(hi.z.abs());
+    let frame = Some((Vec3::new(lo.x, lo.y, -z), Vec3::new(hi.x, hi.y, z)));
+    for yaw in [0.0, 180.0] {
+        let p = seen(m, &View { yaw, frame, ..v });
+        for y in 0..160 {
+            for x in 0..80 {
+                let (a, b) = (p[y * 160 + x] != u32::MAX, p[y * 160 + 159 - x] != u32::MAX);
+                same += (a && b) as u32;
+                any += (a || b) as u32;
+            }
+        }
+    }
+    same as f32 / any.max(1) as f32
+}
+
+/// The model from one side, a letter for each part; letters are twice as
+/// tall as wide.
+fn letters(m: &Mesh, yaw: f32, name: &impl Fn(u32) -> char) -> String {
+    const K: usize = 6;
+    let (w, h) = (64usize, 30usize);
+    let (pw, ph) = (w * K, h * K * 2);
+    let p = seen(
+        m,
+        &View {
+            width: pw,
+            height: ph,
+            yaw,
+            pitch: 0.0,
+            ground: false,
+            ..View::default()
+        },
+    );
+    let mut rows: Vec<String> = Vec::new();
+    for y in 0..h {
+        let mut row = String::new();
+        for x in 0..w {
+            let mut by: BTreeMap<char, usize> = BTreeMap::new();
+            for j in 0..K * 2 {
+                for i in 0..K {
+                    let f = p[(y * K * 2 + j) * pw + x * K + i];
+                    if f != u32::MAX {
+                        *by.entry(name(f)).or_default() += 1;
+                    }
+                }
+            }
+            let full: usize = by.values().sum();
+            row.push(if full * 5 < K * K * 2 {
+                ' '
+            } else {
+                by.into_iter().max_by_key(|b| b.1).map_or(' ', |b| b.0)
+            });
+        }
+        rows.push(row.trim_end().to_string());
+    }
+    let left = rows
+        .iter()
+        .filter(|r| !r.is_empty())
+        .map(|r| r.len() - r.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let rows: Vec<&str> = rows.iter().map(|r| r.get(left..).unwrap_or("")).collect();
+    let from = rows.iter().position(|r| !r.is_empty()).unwrap_or(0);
+    let to = rows.iter().rposition(|r| !r.is_empty()).map_or(0, |r| r + 1);
+    rows[from.min(to)..to].join("\n")
+}
+
+/// The few colours that say most, biggest first.
+pub fn palette(all: Vec<(Vec3, f32)>, most: usize) -> Vec<(Vec3, f32)> {
+    let mut all: Vec<(Vec3, Vec3, f32)> = all.into_iter().map(|(c, w)| (c, lab(c), w)).collect();
+    all.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut out: Vec<(Vec3, Vec3, f32)> = Vec::new();
+    for (c, l, w) in all {
+        match out
+            .iter_mut()
+            .filter(|o| (o.1 - l).length() < 15.0)
+            .min_by(|a, b| (a.1 - l).length().total_cmp(&(b.1 - l).length()))
+        {
+            Some(o) => {
+                let t = w / (o.2 + w);
+                *o = (o.0.lerp(c, t), o.1.lerp(l, t), o.2 + w);
+            }
+            None => out.push((c, l, w)),
+        }
+    }
+    out.sort_by(|a, b| b.2.total_cmp(&a.2));
+    out.truncate(most);
+    out.into_iter().map(|(c, _, w)| (c, w)).collect()
+}
+
+fn place(p: Vec3) -> String {
+    format!("{:.2},{:.2},{:.2}", p.x, p.y, p.z)
+}
+
+impl Report {
+    pub fn wrong(&self) -> usize {
+        self.problems.iter().filter(|p| p.weight == Weight::Wrong).count()
+    }
+
+    /// `parts`: list every part; `letters`: draw it.
+    pub fn text(&self, parts: bool, letters: bool) -> String {
+        let mut o = String::new();
+        let s = self.size;
+        let _ = writeln!(
+            o,
+            "{}: {:.2} m tall, {:.2} m front to back, {:.2} m wide; {} parts, {} faces",
+            if self.name.is_empty() { "model" } else { &self.name },
+            s.y,
+            s.x,
+            s.z,
+            self.parts.len(),
+            self.faces
+        );
+        let to_do = self.problems.iter().filter(|p| p.weight != Weight::Note).count();
+        let _ = writeln!(
+            o,
+            "verdict: {}",
+            match (self.wrong(), to_do) {
+                (0, 0) => "nothing wrong found; now look at the picture for taste".to_string(),
+                (0, n) => format!("{n} to check"),
+                (w, n) => format!("{w} wrong, {} to check", n - w),
+            }
+        );
+        for p in &self.problems {
+            let w = match p.weight {
+                Weight::Wrong => "WRONG",
+                Weight::Check => "check",
+                Weight::Note => "note",
+            };
+            let at = if p.line > 0 { format!(" (line {})", p.line) } else { String::new() };
+            let _ = writeln!(o, "- {w}, {}{at}: {}", p.kind, p.text);
+        }
+        if !self.counts.is_empty() {
+            let _ = writeln!(
+                o,
+                "counted: {}",
+                self.counts
+                    .iter()
+                    .map(|c| format!("{} {}", c.1, c.0))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        let _ = writeln!(
+            o,
+            "colours seen: {}",
+            self.colours
+                .iter()
+                .map(|c| format!("{} {:.0}%", to_hex(c.0), c.1 * 100.0))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let _ = writeln!(o, "left and right halves are {:.0}% alike", self.even * 100.0);
+        for f in self.facts.iter().filter(|f| letters || !f.starts_with("letters")) {
+            let _ = writeln!(o, "{f}");
+        }
+        if parts {
+            let _ = writeln!(
+                o,
+                "parts (on what; from corner to corner as forward,up,right; share of what is seen; main colour):"
+            );
+            for p in self.parts.iter().filter(|p| p.lo.x <= p.hi.x) {
+                let on = if p.parent.is_empty() {
+                    String::new()
+                } else {
+                    format!(" on {}", p.parent)
+                };
+                let _ = writeln!(
+                    o,
+                    "  {}{on}: {} to {}; {:.1}%; {}",
+                    p.name,
+                    place(p.lo),
+                    place(p.hi),
+                    p.share * 100.0,
+                    to_hex(p.colour)
+                );
+            }
+        }
+        if letters {
+            let _ = writeln!(o, "from the front:\n{}\nfrom its right side:\n{}", self.front, self.side);
+        }
+        o
+    }
+}

@@ -34,6 +34,9 @@ struct Parser {
     errors: Vec<HumError>,
     /// Where the next indented line goes.
     ctx: Ctx,
+    /// The context before the current line (an `envelope` right after a
+    /// shape's rows belongs to that shape).
+    before: Ctx,
     /// Categories an override voice has set (so a preset's are replaced).
     touched: Vec<&'static str>,
     order: Option<(Vec<String>, usize)>,
@@ -49,6 +52,7 @@ enum Ctx {
     Part(usize, usize),
     Shape(usize),
     Envelope(Option<usize>),
+    Wave(usize),
 }
 
 /// Cut a `//` comment.
@@ -102,7 +106,8 @@ impl Parser {
                 match self.ctx {
                     Ctx::Shape(s) => self.shape_row(ln, s, row),
                     Ctx::Envelope(s) => self.envelope_row(ln, s, row),
-                    _ => self.err(ln, "rows ('~ -40 -38 ...') must follow a 'shape' or 'envelope' line"),
+                    Ctx::Wave(w) => self.wave_row(ln, w, row),
+                    _ => self.err(ln, "rows ('~ -40 -38 ...') must follow a 'shape', 'envelope' or 'wave' line"),
                 }
                 continue;
             }
@@ -124,6 +129,7 @@ impl Parser {
                 }
                 continue;
             }
+            self.before = self.ctx;
             self.ctx = Ctx::Top;
             self.statement(ln, t);
         }
@@ -164,9 +170,19 @@ impl Parser {
             },
             "envelope" => self.envelope(ln, rest),
             "limit" => match rest {
-                "" | "on" | "yes" | "true" => self.song.limit = true,
-                "off" | "no" | "false" => self.song.limit = false,
-                _ => self.err(ln, "'limit' or 'limit off'"),
+                "" | "on" | "yes" | "true" => {
+                    self.song.limit = true;
+                    self.song.fit = false;
+                }
+                "off" | "no" | "false" => {
+                    self.song.limit = false;
+                    self.song.fit = false;
+                }
+                "fit" => {
+                    self.song.limit = false;
+                    self.song.fit = true;
+                }
+                _ => self.err(ln, "'limit', 'limit off' or 'limit fit'"),
             },
             "loop" => match rest {
                 "" | "on" | "yes" | "true" => self.song.looped = true,
@@ -220,7 +236,9 @@ impl Parser {
             }
             "part" => self.part(ln, rest),
             "tone" | "tone:" => self.tone(ln, rest),
+            "ring" | "ring:" => self.ring(ln, rest),
             "shape" => self.shape(ln, rest),
+            "wave" => self.wave(ln, rest),
             "at" => self.at(ln, rest),
             _ => {
                 // NAME: | bars |  or  NAME vol=-3: | bars |
@@ -547,6 +565,41 @@ impl Parser {
         self.song.tones.push(Tone { points, line: ln });
     }
 
+    fn ring(&mut self, ln: usize, rest: &str) {
+        // ring: T:HZ:DB:MS:DEG ...
+        let mut points = Vec::new();
+        for tok in rest.trim_start_matches(':').split_whitespace() {
+            let v: Vec<Option<f32>> = tok.split(':').map(num).collect();
+            match v.as_slice() {
+                [Some(t), Some(hz), Some(d), Some(ms), rest @ ..]
+                    if *t >= 0.0 && *hz > 0.0 && *hz < 24000.0 && *ms > 0.0 && *ms <= 60000.0 && rest.len() <= 1 =>
+                {
+                    let deg = match rest {
+                        [Some(p)] => *p,
+                        [] => 0.0,
+                        _ => {
+                            self.err(ln, format!("ring point '{tok}' has a bad phase"));
+                            return;
+                        }
+                    };
+                    points.push([*t, *hz, *d, *ms, deg]);
+                }
+                _ => {
+                    self.err(
+                        ln,
+                        format!("ring point '{tok}' should be SECONDS:HZ:DB:MS[:DEGREES], like 0.01:180:-12:40:90"),
+                    );
+                    return;
+                }
+            }
+        }
+        if points.is_empty() {
+            self.err(ln, "a ring needs points: 'ring: 0:180:-12:40 0:410:-20:15:90'");
+            return;
+        }
+        self.song.rings.push(Ring { points, line: ln });
+    }
+
     fn shape(&mut self, ln: usize, rest: &str) {
         // shape hop=5ms lo=30 hi=20000 bands=64 at=0
         let mut s = Shape {
@@ -591,6 +644,46 @@ impl Parser {
         self.ctx = Ctx::Shape(self.song.shapes.len() - 1);
     }
 
+    fn wave(&mut self, ln: usize, rest: &str) {
+        // wave rate=600 at=0, then rows of samples.
+        let mut w = Waveform {
+            at: 0.0,
+            rate: 600.0,
+            samples: Vec::new(),
+            line: ln,
+        };
+        for tok in rest.split_whitespace() {
+            let parsed = tok.split_once('=').and_then(|(k, v)| Some((k, num(v)?)));
+            match parsed {
+                Some(("rate", x)) if (50.0..=24000.0).contains(&x) => w.rate = x,
+                Some(("at", x)) if x >= 0.0 => w.at = x,
+                _ => {
+                    self.err(
+                        ln,
+                        format!("wave: '{tok}' should be rate=50-24000 or at=seconds: 'wave rate=600 at=0'"),
+                    );
+                    return;
+                }
+            }
+        }
+        self.song.waves.push(w);
+        self.ctx = Ctx::Wave(self.song.waves.len() - 1);
+    }
+
+    fn wave_row(&mut self, ln: usize, w: usize, row: &str) {
+        let mut v = Vec::new();
+        for tok in row.split_whitespace() {
+            match tok.parse::<f32>() {
+                Ok(x) if x.is_finite() && x.abs() <= 4.0 => v.push(x),
+                _ => {
+                    self.err(ln, format!("wave: '{tok}' is not a sample (-4 to 4, 1 = full scale)"));
+                    return;
+                }
+            }
+        }
+        self.song.waves[w].samples.extend(v);
+    }
+
     fn envelope(&mut self, ln: usize, rest: &str) {
         // envelope hop=2.5ms, then rows of dB.
         let mut hop = 0.0025;
@@ -615,7 +708,7 @@ impl Parser {
             db: Vec::new(),
             line: ln,
         });
-        if let Ctx::Shape(s) = self.ctx {
+        if let Ctx::Shape(s) = self.before {
             self.song.shapes[s].envelope = e;
             self.ctx = Ctx::Envelope(Some(s));
         } else {
@@ -1254,5 +1347,17 @@ fn place(nodes: &[Node], start: f64, span: f64, opts: PartOpts, part: &mut Part,
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_envelope_right_after_a_shape_shapes_only_that_shape() {
+        let src = "length 0.1\nlimit off\nenvelope hop=10ms\n~ 0 -1\nshape hop=20ms lo=100 hi=1000 bands=2\n~ -40 -40\n~= 4\nenvelope hop=10ms\n~ -3 -6\n";
+        let song = super::super::parse(src).expect("parses");
+        assert_eq!(song.envelope.as_ref().map(|e| e.db.clone()), Some(vec![0.0, -1.0]));
+        assert_eq!(song.shapes[0].rows.len(), 5);
+        assert_eq!(song.shapes[0].envelope.as_ref().map(|e| e.db.clone()), Some(vec![-3.0, -6.0]));
     }
 }

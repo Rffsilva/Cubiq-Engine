@@ -173,21 +173,41 @@ also write or edit them yourself.
     limit off                    // keep levels exact (no limiter)
     tone: 0:640:-30 0.12:690:-24 0.4:650:-40    // TIME:HZ:DB ... a sine
                                  // following the path (smooth, no clicks)
+    ring: 0.012:180:-12:40:90 0.012:410:-20:15  // a hit: struck modes,
+                                 // SECONDS:HZ:DB:MS[:DEGREES] each
     shape hop=4ms lo=400 hi=22000 bands=64 at=0 // noise, per band over time
     ~ -60 -58 -61 ...            // one row per hop: dB of each band
     ~= 12                        // the previous row 12 more times
     envelope hop=2.5ms           // right after a shape: its gain curve
     ~ 0 0 -3 -12 ...             // dB every hop, joined smoothly
+    wave rate=1000 at=0          // a low waveform, sample by sample
+    ~ 0 0.012 0.0541 -0.2 ...    // samples (1 = full scale), rows join on
 
 - `tone:` points are time (s), frequency (Hz) and level (dB, 0 = full
   scale sine). Pitch and level glide between points.
+- `ring:` points are struck modes: a sine that starts at once at time
+  (s), frequency (Hz) and level (dB), falls 60 dB in MS milliseconds
+  (exponentially) and starts at a phase (degrees of a cosine, default
+  0). Clicks, knocks, wood and drum hits are a few of these per hit;
+  they keep the hit's exact waveform, which noise cannot.
 - `shape`: noise whose level per band follows the rows. Bands are
   log-spaced from `lo` to `hi`; a level of 0 dB is white noise at full
   scale in that band. Use long hops (10-20 ms) for lows and short ones
   (2-5 ms) for highs.
 - `envelope` after a shape shapes only that shape; on its own line
-  elsewhere it shapes the whole sound. It brings back sharp hits and
-  silent gaps that a shape's frames blur.
+  elsewhere it shapes the whole sound (all but waves). It brings back
+  sharp hits and silent gaps that a shape's frames blur.
+- `wave`: the sound itself, `rate` samples a second from `at`, joined
+  smoothly (nothing above half the rate). It keeps what bands cannot:
+  the exact thump of a kick, the glide of an 808, the push of a boom.
+  `sound_match` writes everything under about 250 Hz this way (rate
+  1000). Gain curves do not touch it.
+- `limit fit` instead of `limit off`: levels stay exact, but where the
+  sum goes over full scale the peaks are folded back while every moment
+  keeps its spectrum (clip, then restore each frame's spectrum, a few
+  times), the way a loud, dense recording (distorted guitar, shouted
+  voice) fits under full scale. `limit off` clips such peaks hard,
+  which adds hiss and buzz. The matcher writes `fit` when it is closer.
 - Mix with everything else: a matched recording can get a voice or a
   `meant` line on top.
 

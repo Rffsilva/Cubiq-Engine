@@ -431,8 +431,16 @@ whoosh, zap, blip, rumble).
 - `sound_source {"name": "theme"}` gives a sound's Hum source to edit.
 - `sound_match {"file": "refs/anvil.ogg", "save_as": "anvil"}` writes a
   real recording (WAV/OGG in the project, or a project sound by `name`)
-  as exact Hum: tone paths for what has pitch, a noise shape per band
-  for the rest and gain curves for the hits. It says how close the copy
+  as exact Hum: the deep part (under about 250 Hz: kicks, sub bass,
+  booms) as a `wave` written sample by sample, tone paths for what has
+  pitch, `ring:` struck modes
+  (damped sines) for clicks, knocks and drum hits, a noise shape per band for the rest and gain curves for the
+  hits (`limit fit` when the copy is loud enough to go over full scale:
+  peaks fold back keeping each moment's spectrum instead of clipping).
+  You can write a ring yourself: `ring: 0:180:-12:40:90 0:410:-20:15`
+  is a knock at 0 s, a 180 Hz mode at -12 dB that falls 60 dB in 40 ms,
+  starting at 90 degrees, plus a fainter 410 Hz one. It says how close
+  the copy
   is (0-100 over twelve measures; about 90 is as close as a 64 kbps Ogg
   copy). Use it to start from a real sound and edit the text, or to
   learn how a sound is built before writing your own.
@@ -510,8 +518,8 @@ a dog's gaits, a bird, a snake, an insect...).
 Your own checks (`sound_listen`, `rig_preview`) find mistakes; only a
 person can say that a sword sounds like a crystal glass or a kick has no
 weight. A review puts a set of sounds and animations on one page. The
-person plays each one, rates it good, okay or bad, picks tags and writes
-a note, and you read the answers as data.
+person plays each one, scores it from 1 to 10, picks tags and writes a
+note, and you read the answers as data.
 
 1. Make the things and fix what your own checks find.
 2. `review_open {"name": "combat", "items": [...]}`. Each item says what
@@ -525,9 +533,11 @@ a note, and you read the answers as data.
      down, and the sound lands with the hit;
    - 2 to 4 of them, each with a `label`: the person also picks the best.
    `original` (a real recording or movement) plays next to a copy on the
-   same clock, and the question becomes same, close or different. 10 to
-   20 items is a comfortable sitting. Offer your own words with
-   `problem_tags` and `praise_tags`, or ask your own `question`.
+   same clock, and the page also asks if the copy is the same, close,
+   different or better. Use it only for a copy of that very thing, not for
+   another of its kind. 10 to 20 items is a comfortable sitting. Offer
+   your own words with `problem_tags` and `praise_tags`, ask your own
+   `question`, or set another `scale` (3 to 10).
 3. Give the person the `url`. It works at the computer the engine runs
    on; `open_browser: true` opens it there, `phone: true` adds an address
    for a phone on the same Wi-Fi. A person somewhere else gets the page
@@ -538,14 +548,19 @@ a note, and you read the answers as data.
    the newest review without you: `cubiq review <project>`. Do that too
    after `cubiq tool review_open`, whose own address ends with the call.
 4. `review_read {"name": "combat", "wait_s": 50}`: a summary, then the
-   items, bad first, each with the rating, tags, note, picked version and
-   `do_next` (what each tag usually means and what to change). The note
+   items, bad first, each with the score, the rating it stands for (of 10:
+   8 and up good, 5 to 7 okay, below that bad), tags, note, picked version
+   and `do_next` (what each tag usually means and what to change). The note
    says more than the tags. `ears_wrong` marks sounds where the engine's
    ears and the person disagree: the person is right. `changed_since`
    means you changed the thing after it was judged.
 5. Fix the bad and okay ones and call `review_open` with the same name
    and ids: the next round shows the person what they said last time, and
    `before` lets you see whether it got better.
+
+The score is for the version they picked. How close it is to an original
+is a separate answer, `next_to_original`: a move can be different and
+still a 10.
 
 `review_list` shows every review and the people's taste over all rounds:
 what they praise, what they turn down and their notes. Read it before you
@@ -583,6 +598,47 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   one and build it with `prefab_from_shapes`. Look with `prefab_preview`
   before placing it; make a few seeds for a forest that is not all one
   tree.
+
+## Models you can write: Clay, the 3D model language
+
+You make 3D models as text and see them as words and pictures. A request
+such as "a demon with 6 wings and 3 arms" becomes a few lines that say
+exactly that, and the engine counts whether it is so.
+
+- `model_language` is the whole language: read it once before writing.
+  Named parts with joints, plain shapes that blend, cut and paint each
+  other, 20 art styles, ready-made bodies, wings, horns, hands, weapons,
+  trees. `{"example": "dragon"}` gives a whole model's text to learn from.
+- `model_write {"name": "demon", "source": "..."}` builds the text and
+  saves it (`assets/clay/demon.clay`), a prefab `demon` with its own
+  materials, and a rig `demon` when it has joints. It answers with a
+  picture from four sides and a `report`. Always write
+  `meant wing=6 arm=3` for everything the request counts, and fix every
+  `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
+  then look at the picture for taste.
+- `model_look {"name": "demon", "part": "head"}` looks closer without
+  saving; `"style": "stone"` tries another style; `"file":
+  "assets/import/fox.glb"` studies a model file the same way.
+- `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
+  to paste, how it is drawn, how wide the thing is at each height, its
+  outline in letters. Then write the model, and
+  `model_compare {"name": "demon", "file": "refs/art.png"}` says where the
+  outline and colours are off. Against a `.glb` it gives twelve measures
+  of form and colour. A score is a guide, not the goal: a hand-written
+  model that looks right at a glance measures 45 to 65 against an
+  original model.
+- `model_match {"file": "assets/import/fox.glb", "save_as": "fox"}` turns
+  an existing model into Clay almost exactly (it mostly traces the
+  surface), to pose, restyle or add to it. Check the file's licence.
+- `model_source` gives a model's text back; `model_export` writes a GLB
+  for other programs.
+- Place it: `edit` with a `stamp` of the prefab, or an entity with the rig
+  (`rig_preview`, `clip_` tools). Moving things show voxels of 1.6 cm,
+  stamped ones 6.25 cm, so make static props with fine detail entities.
+  Its joints: `hips spine chest neck head`, `arm elbow hand`, `leg knee
+  foot` with `_l`/`_r`; further limbs `arm3`, `wing1_r`.
+
+For a quick plain prop from a few words, `model_design` is enough.
 
 ## Prefabs: build once, place many
 

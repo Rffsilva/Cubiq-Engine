@@ -1,0 +1,58 @@
+model tractor "a yellow farm tractor with a grey cab"
+style plain
+color body #6b6b80 rough=0.8
+color trim #8689a2 to=#6e6e84 along=down rough=0.8
+color paintwork #f6c653 to=#ee9135 along=down rough=0.7
+color lamp #f6b04a to=#ee8a30 along=down rough=0.7
+color tyre #39393c rough=0.95
+color rim #a0a6cc rough=0.7
+color glass #f0f4f8 to=#c0dcea along=down rough=0.4
+color plateau #c8c8d8 rough=0.6
+
+// chassis between the wheels
+box size=1.62,0.3,0.42 at=0.1,0.37,0 color=body
+// bumper and plates
+box size=0.09,0.11,0.72 at=1.055,0.5,0 color=trim
+plate -0.17,0.03 -0.12,0.08 0.12,0.08 0.17,0.03 0.17,-0.03 0.12,-0.08 -0.12,-0.08 -0.17,-0.03 plane=front thick=0.05 at=0.92,0.29,0 color=plateau
+plate -0.17,0.03 -0.12,0.08 0.12,0.08 0.17,0.03 0.17,-0.03 0.12,-0.08 -0.12,-0.08 -0.17,-0.03 plane=front thick=0.05 at=-0.73,0.29,0 color=plateau
+box size=0.14,0.16,0.42 at=-0.7,0.52,0 color=trim
+
+part cab at=0,0.3,0
+  // lower cab, then the glass house that narrows upward
+  hull -0.66,0,-0.25 -0.66,0,0.25 0.25,0,-0.25 0.25,0,0.25 -0.66,0.5,-0.44 -0.66,0.5,0.44 0.25,0.5,-0.44 0.25,0.5,0.44 -0.63,1.2,-0.37 -0.63,1.2,0.37 0.1,1.2,-0.37 0.1,1.2,0.37 color=body
+  // windows: thin panes just proud of the walls
+  hull 0.18,0.68,-0.34 0.18,0.68,0.34 0.09,1.14,-0.28 0.09,1.14,0.28 0.223,0.68,-0.34 0.223,0.68,0.34 0.124,1.14,-0.28 0.124,1.14,0.28 color=glass
+  hull -0.665,0.79,-0.31 -0.665,0.79,0.31 -0.645,1.13,-0.28 -0.645,1.13,0.28 -0.6,0.79,-0.31 -0.6,0.79,0.31 -0.6,1.13,-0.28 -0.6,1.13,0.28 color=glass
+  plate -0.55,0.26 -0.01,0.26 0.05,0.05 -0.08,-0.16 -0.2,-0.16 -0.55,-0.02 plane=side thick=0.02 at=0,0.85,0.41 turn=0,-6,0 pair color=glass
+part roof on cab at=-0.29,1.18,0
+  hull -0.45,0,-0.42 -0.45,0,0.42 0.44,0,-0.42 0.44,0,0.42 -0.45,0.04,-0.42 -0.45,0.04,0.42 0.44,0.04,-0.42 0.44,0.04,0.42 -0.42,0.122,-0.38 -0.42,0.122,0.38 0.41,0.122,-0.38 0.41,0.122,0.38 color=trim
+to main
+part lamp at=0.24,0.91,0.53 pair
+  box size=0.08,0.28,0.15 color=lamp
+
+part hood at=0.2,0.52,0
+  hull 0,0,-0.2 0,0,0.2 0.76,0,-0.2 0.76,0,0.2 0,0.2,-0.28 0,0.2,0.28 0.8,0.2,-0.265 0.8,0.2,0.265 0,0.35,-0.28 0,0.35,0.28 0.8,0.34,-0.265 0.8,0.34,0.265 0,0.41,-0.23 0,0.41,0.23 0.77,0.4,-0.23 0.77,0.4,0.23 color=paintwork
+  box size=0.03,0.17,0.085 at=0.79,0.2,0.14 pair color=glass
+  part exhaust on hood at=0.13,0.4,0.13
+    cyl r=0.07,0.055 height=0.07 base color=body
+    cyl r=0.036 height=0.3 base color=body
+  part cap on hood at=0.64,0.39,-0.15
+    cyl r=0.065,0.055 height=0.05 base color=body
+    cyl r=0.035,0.02 height=0.1 base color=body
+
+to main
+part rear_fender at=-0.6,0.47,0.36 pair
+  plate 0.57*cos(20),0.57*sin(20) 0.57*cos(45),0.57*sin(45) 0.57*cos(70),0.57*sin(70) 0.57*cos(95),0.57*sin(95) 0.57*cos(120),0.57*sin(120) 0.57*cos(135),0.57*sin(135) 0.48*cos(135),0.48*sin(135) 0.48*cos(120),0.48*sin(120) 0.48*cos(95),0.48*sin(95) 0.48*cos(70),0.48*sin(70) 0.48*cos(45),0.48*sin(45) 0.48*cos(20),0.48*sin(20) plane=side thick=0.38 at=0,0,0.13 color=trim
+part front_fender at=0.75,0.3,0.4 pair
+  plate -0.44,0.02 -0.42,0.16 -0.18,0.42 0.2,0.42 0.2,0.34 -0.14,0.34 -0.35,0.12 -0.35,0.02 plane=side thick=0.36 at=0,0,-0.01 color=trim
+
+part wheel_rear at=-0.61,0.49,0.28 pair
+  lathe 0,0 0.3,0 0.42,0.02 0.48,0.09 0.495,0.18 0.48,0.28 0.43,0.35 0.35,0.36 0.3,0.2 0,0.2 aim=right color=tyre
+  lathe 0.2,0.1 0.35,0.1 0.35,0.37 0.27,0.375 0.2,0.24 aim=right color=rim
+  cyl 0,0,0.1 0,0,0.225 r=0.26 color=body
+  cyl 0,0,0.1 0,0,0.29 r=0.12 color=body
+part wheel_front at=0.76,0.305,0.27 pair
+  lathe 0,0 0.2,0 0.26,0.01 0.3,0.08 0.305,0.16 0.295,0.24 0.25,0.3 0.17,0.31 0.15,0.18 0,0.18 aim=right color=tyre
+  lathe 0.08,0.1 0.18,0.1 0.18,0.32 0.12,0.32 0.08,0.24 aim=right color=rim
+  cyl 0,0,0.1 0,0,0.23 r=0.1 color=body
+meant wheel=4 lamp=2 fender=4

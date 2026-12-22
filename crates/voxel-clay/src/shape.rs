@@ -1,0 +1,524 @@
+//! The shapes a model is made of, each as a distance: negative inside,
+//! positive outside, in the shape's own frame (forward, up, right).
+
+use std::sync::Arc;
+
+use glam::{Vec2, Vec3, Vec3Swizzles};
+
+use crate::skin::Skin;
+
+/// One stop on a tube: where, and its half width and half thickness.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop {
+    pub at: Vec3,
+    pub wide: f32,
+    pub thin: f32,
+    /// The direction the width runs.
+    pub side: Vec3,
+}
+
+#[derive(Clone, Debug)]
+pub enum Shape {
+    /// An egg: half sizes.
+    Ball { r: Vec3 },
+    /// A box: half sizes, rounding, and how much smaller the top is.
+    Box { h: Vec3, round: f32, top: Vec2 },
+    /// A straight piece with round section, up from the origin.
+    Cyl { r0: f32, r1: f32, h: f32, round: f32 },
+    /// Along a line of stops.
+    Tube { stops: Vec<Stop>, flat: bool },
+    /// An outline (radius, height) turned around the up axis.
+    Lathe { line: Vec<Vec2> },
+    /// A flat outline with thickness (half), bulging by `curve`.
+    Plate {
+        line: Vec<Vec2>,
+        half: f32,
+        bevel: f32,
+        curve: f32,
+        plane: Plane,
+        mid: f32,
+        reach: f32,
+    },
+    /// A ring around the up axis; `arc` in degrees starting at front.
+    Ring { big: f32, wide: f32, tall: f32, arc: f32 },
+    /// The tightest solid around points.
+    Hull {
+        planes: Vec<(Vec3, f32)>,
+        points: Vec<Vec3>,
+        round: f32,
+    },
+    /// Several as one: a tube with few sides is a row of hulls.
+    Many(Vec<Shape>),
+    /// Exact faces.
+    Skin(Arc<Skin>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plane {
+    /// forward, up
+    Side,
+    /// right, up
+    Front,
+    /// forward, right
+    Top,
+}
+
+impl Plane {
+    /// The two numbers in the plane, and the one across it.
+    pub fn flat(self, p: Vec3) -> (Vec2, f32) {
+        match self {
+            Plane::Side => (Vec2::new(p.x, p.y), p.z),
+            Plane::Front => (Vec2::new(p.z, p.y), p.x),
+            Plane::Top => (Vec2::new(p.x, p.z), p.y),
+        }
+    }
+
+    pub fn back(self, q: Vec2, across: f32) -> Vec3 {
+        match self {
+            Plane::Side => Vec3::new(q.x, q.y, across),
+            Plane::Front => Vec3::new(across, q.y, q.x),
+            Plane::Top => Vec3::new(q.x, across, q.y),
+        }
+    }
+}
+
+fn ellipsoid(p: Vec3, r: Vec3) -> f32 {
+    let k0 = (p / r).length();
+    let k1 = (p / (r * r)).length();
+    if k1 < 1e-9 { -r.min_element() } else { k0 * (k0 - 1.0) / k1 }
+}
+
+/// Signed distance to a closed outline; edges lying on x = 0 may be left out.
+fn outline(p: Vec2, line: &[Vec2], skip_axis: bool) -> f32 {
+    let mut d = f32::MAX;
+    let mut inside = false;
+    let n = line.len();
+    for i in 0..n {
+        let (a, b) = (line[i], line[(i + 1) % n]);
+        let e = b - a;
+        let w = p - a;
+        if !(skip_axis && a.x.abs() < 1e-6 && b.x.abs() < 1e-6) {
+            let t = (w.dot(e) / e.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            d = d.min((w - e * t).length_squared());
+        }
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+    }
+    if inside { -d.sqrt() } else { d.sqrt() }
+}
+
+/// Outside corner distance of two distances at right angles.
+fn meet(a: f32, b: f32, round: f32) -> f32 {
+    let (a, b) = (a + round, b + round);
+    a.max(b).min(0.0) + Vec2::new(a.max(0.0), b.max(0.0)).length() - round
+}
+
+impl Shape {
+    pub fn distance(&self, p: Vec3) -> f32 {
+        match self {
+            Shape::Ball { r } => ellipsoid(p, *r),
+            Shape::Box { h, round, top } => {
+                let t = (p.y / h.y.max(1e-6)).clamp(-1.0, 1.0) * 0.5 + 0.5;
+                let s = Vec2::ONE + (*top - Vec2::ONE) * t;
+                let hx = Vec3::new(h.x * s.x, h.y, h.z * s.y);
+                let lean = Vec2::new(h.x * (1.0 - top.x), h.z * (1.0 - top.y)).abs().max_element() / (2.0 * h.y).max(1e-6);
+                let round = round.min(hx.min_element().max(0.0));
+                let q = p.abs() - hx + Vec3::splat(round);
+                (q.max(Vec3::ZERO).length() + q.max_element().min(0.0) - round) / (1.0 + lean * lean).sqrt()
+            }
+            Shape::Cyl { r0, r1, h, round } => {
+                let q = Vec2::new(p.xz().length(), p.y);
+                if *round <= 0.0 && (r0 - r1).abs() > 1e-6 {
+                    let line = [Vec2::ZERO, Vec2::new(*r0, 0.0), Vec2::new(*r1, *h), Vec2::new(0.0, *h)];
+                    return outline(q, &line, true);
+                }
+                let t = (q.y / h.max(1e-6)).clamp(0.0, 1.0);
+                let s = (r1 - r0) / h.max(1e-6);
+                meet(
+                    (q.x - (r0 + (r1 - r0) * t)) / (1.0 + s * s).sqrt(),
+                    (q.y - h * 0.5).abs() - h * 0.5,
+                    *round,
+                )
+            }
+            Shape::Tube { stops, flat } => tube(p, stops, *flat),
+            Shape::Lathe { line } => outline(Vec2::new(p.xz().length(), p.y), line, true),
+            Shape::Plate {
+                line,
+                half,
+                bevel,
+                curve,
+                plane,
+                mid,
+                reach,
+            } => {
+                let (q, mut z) = plane.flat(p);
+                let u = ((q.x - mid) / reach.max(1e-6)).clamp(-1.2, 1.2);
+                z -= curve * (1.0 - u * u);
+                let lean = 1.0 + (2.0 * curve / reach.max(1e-6)).powi(2);
+                meet(outline(q, line, false), (z).abs() - half, *bevel) / lean.sqrt()
+            }
+            Shape::Ring { big, wide, tall, arc } => {
+                let mut q = Vec2::new(p.xz().length() - big, p.y);
+                let mut along = 0.0;
+                if *arc < 360.0 {
+                    // Half the arc to each side of the front.
+                    let a = p.z.atan2(p.x).abs();
+                    let half = arc.to_radians() * 0.5;
+                    if a > half {
+                        let end = Vec3::new(half.cos() * big, 0.0, half.sin() * big);
+                        let v = Vec3::new(p.x, p.y, p.z.abs()) - end;
+                        let out = Vec3::new(half.cos(), 0.0, half.sin());
+                        q = Vec2::new(v.dot(out), v.y);
+                        along = v.dot(Vec3::new(-half.sin(), 0.0, half.cos()));
+                    }
+                }
+                let k0 = Vec3::new(q.x / wide, q.y / tall, along / wide.min(*tall)).length();
+                if (wide - tall).abs() < 1e-6 {
+                    return Vec3::new(q.x, q.y, along).length() - wide;
+                }
+                (k0 - 1.0) * wide.min(*tall)
+            }
+            Shape::Hull { planes, round, .. } => planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round,
+            Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
+            Shape::Skin(s) => s.distance(p),
+        }
+    }
+
+    /// The box it fits in.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        match self {
+            Shape::Ball { r } => (-*r, *r),
+            Shape::Box { h, top, .. } => {
+                let s = top.max(Vec2::ONE);
+                let h = Vec3::new(h.x * s.x, h.y, h.z * s.y);
+                (-h, h)
+            }
+            Shape::Cyl { r0, r1, h, .. } => {
+                let r = r0.max(*r1);
+                (Vec3::new(-r, 0.0, -r), Vec3::new(r, *h, r))
+            }
+            Shape::Tube { stops, .. } => stops.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), s| {
+                let r = Vec3::splat(s.wide.max(s.thin));
+                (a.min(s.at - r), b.max(s.at + r))
+            }),
+            Shape::Lathe { line } => {
+                let r = line.iter().map(|p| p.x).fold(0.0, f32::max);
+                let (a, b) = line.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+                (Vec3::new(-r, a, -r), Vec3::new(r, b, r))
+            }
+            Shape::Plate {
+                line, half, curve, plane, ..
+            } => {
+                let (a, b) = line.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                let (x, y) = (plane.back(a, curve.min(0.0) - half), plane.back(b, curve.max(0.0) + half));
+                (x.min(y), x.max(y))
+            }
+            Shape::Ring { big, wide, tall, .. } => {
+                let r = Vec3::new(big + wide, *tall, big + wide);
+                (-r, r)
+            }
+            Shape::Hull { points, round, .. } => {
+                let (a, b) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                (a - Vec3::splat(*round), b + Vec3::splat(*round))
+            }
+            Shape::Many(all) => all
+                .iter()
+                .map(Shape::bounds)
+                .fold((Vec3::MAX, Vec3::MIN), |(a, b), (c, d)| (a.min(c), b.max(d))),
+            Shape::Skin(s) => s.bounds,
+        }
+    }
+
+    /// About how thin its thinnest bit is.
+    pub fn thinnest(&self) -> f32 {
+        let (a, b) = self.bounds();
+        let all = (b - a).min_element();
+        match self {
+            Shape::Tube { stops, .. } => {
+                // The thinnest typical place, not the point it ends in.
+                let mut v: Vec<f32> = stops.iter().map(|s| 2.0 * s.wide.min(s.thin)).collect();
+                v.sort_by(f32::total_cmp);
+                v[v.len() / 4].max(v[v.len() - 1] * 0.2)
+            }
+            Shape::Many(s) => s.iter().map(Shape::thinnest).fold(0.0, f32::max),
+            Shape::Plate { half, .. } => 2.0 * half,
+            Shape::Ring { wide, tall, .. } => 2.0 * wide.min(*tall),
+            Shape::Lathe { line } => {
+                // Walls: the smallest gap between far apart bits of the line.
+                let mut m = all;
+                for i in 0..line.len() {
+                    for j in i + 2..line.len() {
+                        if i == 0 && j == line.len() - 1 {
+                            continue;
+                        }
+                        m = m.min((line[i] - line[j]).length().max(all * 0.02));
+                    }
+                }
+                m
+            }
+            _ => all,
+        }
+    }
+}
+
+fn tube(p: Vec3, stops: &[Stop], flat: bool) -> f32 {
+    let mut best = f32::MAX;
+    let last = stops.len().saturating_sub(2);
+    for (i, w) in stops.windows(2).enumerate() {
+        let (a, b) = (&w[0], &w[1]);
+        let e = b.at - a.at;
+        let len2 = e.length_squared();
+        if len2 < 1e-14 {
+            continue;
+        }
+        let len = len2.sqrt();
+        let dir = e / len;
+        let pa = p - a.at;
+        let y = pa.dot(dir);
+        let raw = y / len;
+        let x = (pa - dir * y).length();
+        // The nearest ball of the round cone sits a little up or down the
+        // line when the thickness changes.
+        let foot = |ra: f32, rb: f32| -> (f32, f32) {
+            let s = ((ra - rb) / len).clamp(-0.98, 0.98);
+            (s, y - x * s / (1.0 - s * s).sqrt())
+        };
+        let mut d = if (a.wide - a.thin).abs() < 1e-5 && (b.wide - b.thin).abs() < 1e-5 {
+            let (s, f) = foot(a.wide, b.wide);
+            if f <= 0.0 {
+                pa.length() - a.wide
+            } else if f >= len {
+                (p - b.at).length() - b.wide
+            } else {
+                x * (1.0 - s * s).sqrt() + y * s - a.wide
+            }
+        } else {
+            let (_, f) = foot(a.wide.min(a.thin), b.wide.min(b.thin));
+            let t = (f / len).clamp(0.0, 1.0);
+            let v = p - (a.at + e * t);
+            let (rw, rt) = (a.wide + (b.wide - a.wide) * t, a.thin + (b.thin - a.thin) * t);
+            let side = a.side + (b.side - a.side) * t;
+            let side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+            let up = dir.cross(side);
+            let q = Vec3::new(v.dot(side), v.dot(up), v.dot(dir));
+            let r = Vec3::new(rw.max(1e-5), rt.max(1e-5), rw.min(rt).max(1e-5));
+            ellipsoid(q, r)
+        };
+        if flat {
+            // Cut square at the two ends.
+            if i == 0 {
+                d = d.max(-raw * len);
+            }
+            if i == last {
+                d = d.max((raw - 1.0) * len);
+            }
+        }
+        best = best.min(d);
+    }
+    if best == f32::MAX {
+        stops.first().map_or(1e9, |s| (p - s.at).length() - s.wide)
+    } else {
+        best
+    }
+}
+
+/// A smooth line through points (Catmull-Rom), `n` pieces between two.
+pub fn smooth_line<T>(pts: &[T], n: usize, closed: bool) -> Vec<(T, f32)>
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let len = pts.len();
+    if len < 3 {
+        return pts.iter().enumerate().map(|(i, p)| (*p, i as f32)).collect();
+    }
+    let get = |i: i32| -> T {
+        if closed {
+            pts[i.rem_euclid(len as i32) as usize]
+        } else if i < 0 {
+            pts[0] + pts[0] - pts[1]
+        } else if i >= len as i32 {
+            pts[len - 1] + pts[len - 1] - pts[len - 2]
+        } else {
+            pts[i as usize]
+        }
+    };
+    let spans = if closed { len } else { len - 1 };
+    let mut out = Vec::new();
+    for i in 0..spans as i32 {
+        let (a, b, c, d) = (get(i - 1), get(i), get(i + 1), get(i + 2));
+        for k in 0..n {
+            let t = k as f32 / n as f32;
+            let v = b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * (t * t) + (b * 3.0 - a - c * 3.0 + d) * (t * t * t);
+            out.push((v * 0.5, i as f32 + t));
+        }
+    }
+    if !closed {
+        out.push((pts[len - 1], (len - 1) as f32));
+    }
+    out
+}
+
+/// Faces of the tightest solid around points, wound outward.
+pub fn hull(points: &[Vec3]) -> Option<Vec<[usize; 3]>> {
+    let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let size = (hi - lo).max_element();
+    let eps = size * 1e-5;
+    if points.len() < 4 || size <= 0.0 {
+        return None;
+    }
+    let far = |f: &dyn Fn(Vec3) -> f32| (0..points.len()).max_by(|&a, &b| f(points[a]).total_cmp(&f(points[b])));
+    let a = far(&|p| -p.x - p.y * 0.01)?;
+    let b = far(&|p| (p - points[a]).length())?;
+    let ab = (points[b] - points[a]).normalize_or_zero();
+    let c = far(&|p| (p - points[a]).cross(ab).length())?;
+    let n = (points[b] - points[a]).cross(points[c] - points[a]).normalize_or_zero();
+    let d = far(&|p| (p - points[a]).dot(n).abs())?;
+    if (points[d] - points[a]).dot(n).abs() < eps * 10.0 {
+        return None;
+    }
+    let mid = (points[a] + points[b] + points[c] + points[d]) * 0.25;
+    let normal = |f: &[usize; 3]| (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]);
+    let mut faces: Vec<[usize; 3]> = vec![[a, b, c], [a, b, d], [a, c, d], [b, c, d]];
+    for f in &mut faces {
+        if normal(f).dot(points[f[0]] - mid) < 0.0 {
+            f.swap(1, 2);
+        }
+    }
+    for (i, p) in points.iter().enumerate() {
+        let sees = |f: &[usize; 3]| normal(f).normalize_or_zero().dot(*p - points[f[0]]) > eps;
+        let (gone, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) = faces.iter().copied().partition(|f| sees(f));
+        if gone.is_empty() {
+            continue;
+        }
+        let mut edges: std::collections::BTreeSet<(usize, usize)> = Default::default();
+        for f in &gone {
+            for k in 0..3 {
+                let e = (f[k], f[(k + 1) % 3]);
+                if !edges.remove(&(e.1, e.0)) {
+                    edges.insert(e);
+                }
+            }
+        }
+        faces = kept;
+        faces.extend(edges.into_iter().map(|(a, b)| [a, b, i]));
+    }
+    Some(faces)
+}
+
+pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
+    let faces = hull(&points)?;
+    let mut planes: Vec<(Vec3, f32)> = Vec::new();
+    for f in &faces {
+        let n = (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]).normalize_or_zero();
+        if n == Vec3::ZERO {
+            continue;
+        }
+        let d = n.dot(points[f[0]]) - round;
+        if !planes.iter().any(|(m, e)| m.dot(n) > 0.99999 && (e - d).abs() < 1e-5) {
+            planes.push((n, d));
+        }
+    }
+    Some(Shape::Hull { planes, points, round })
+}
+
+impl Shape {
+    /// The same ball, cylinder or tube with only this many flat sides, for
+    /// low-poly models. None for the other shapes.
+    pub fn with_sides(&self, sides: usize) -> Option<Shape> {
+        let n = sides.clamp(3, 24);
+        let turn = |k: usize, half: f32| ((k as f32 + half) / n as f32 * std::f32::consts::TAU).sin_cos();
+        match self {
+            Shape::Ball { r } => {
+                // Rows of corners, each turned half a step from the last.
+                let rows = (n / 2).max(2);
+                let mut p = vec![Vec3::new(0.0, r.y, 0.0), Vec3::new(0.0, -r.y, 0.0)];
+                for row in 1..rows {
+                    let (out, up) = (std::f32::consts::PI * row as f32 / rows as f32).sin_cos();
+                    p.extend((0..n).map(|k| {
+                        let (s, c) = turn(k, (row % 2) as f32 * 0.5);
+                        Vec3::new(r.x * out * c, r.y * up, r.z * out * s)
+                    }));
+                }
+                hull_shape(p, 0.0)
+            }
+            Shape::Cyl { r0, r1, h, .. } => {
+                let ring = |r: f32, y: f32| {
+                    (0..if r > 1e-6 { n } else { 1 })
+                        .map(|k| {
+                            let (s, c) = turn(k, 0.5);
+                            Vec3::new(r * c, y, r * s)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                hull_shape([ring(*r0, 0.0), ring(*r1, *h)].concat(), 0.0)
+            }
+            Shape::Tube { stops, .. } => {
+                let last = stops.len() - 1;
+                let rings: Vec<Vec<Vec3>> = stops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        let way = |a: usize, b: usize| (stops[b].at - stops[a].at).normalize_or_zero();
+                        let along = (way(i.saturating_sub(1), i) + way(i, (i + 1).min(last))).normalize_or(Vec3::Y);
+                        let side = (s.side - along * s.side.dot(along))
+                            .try_normalize()
+                            .unwrap_or(along.any_orthonormal_vector());
+                        let up = side.cross(along);
+                        (0..n)
+                            .map(|k| {
+                                let (a, b) = turn(k, 0.5);
+                                s.at + side * (s.wide * b) + up * (s.thin * a)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let all: Vec<Shape> = rings.windows(2).filter_map(|w| hull_shape(w.concat(), 0.0)).collect();
+                (!all.is_empty()).then_some(Shape::Many(all))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distances_have_the_right_sign_and_size() {
+        let b = Shape::Box {
+            h: Vec3::splat(0.5),
+            round: 0.0,
+            top: Vec2::ONE,
+        };
+        assert!((b.distance(Vec3::X) - 0.5).abs() < 1e-5);
+        assert!(b.distance(Vec3::ZERO) < -0.49);
+        let c = Shape::Cyl {
+            r0: 0.5,
+            r1: 0.0,
+            h: 1.0,
+            round: 0.0,
+        };
+        assert!(c.distance(Vec3::new(0.0, 0.3, 0.0)) < 0.0 && c.distance(Vec3::new(0.4, 0.8, 0.0)) > 0.0);
+        let r = Shape::Ring {
+            big: 1.0,
+            wide: 0.1,
+            tall: 0.1,
+            arc: 180.0,
+        };
+        assert!(r.distance(Vec3::X) < 0.0 && r.distance(-Vec3::X) > 0.5);
+    }
+
+    #[test]
+    fn a_cube_has_a_hull() {
+        let pts: Vec<Vec3> = (0..8)
+            .map(|i| Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32))
+            .collect();
+        let f = hull(&pts).unwrap();
+        assert_eq!(f.len(), 12);
+        let s = hull_shape(pts, 0.0).unwrap();
+        assert!(s.distance(Vec3::splat(0.5)) < -0.49 && s.distance(Vec3::splat(1.2)) > 0.19);
+        assert!(hull(&[Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y]).is_none());
+    }
+}
