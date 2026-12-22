@@ -478,7 +478,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                     let path = m.fall(root, comb, (0.13 + 0.10 * dice.roll()) * k, 0.003 + 0.0006 * i as f32, 0.12, 20.0);
                     m.ribbon(
                         &path,
-                        |t| 0.012 * wider * k * (1.0 - 0.6 * t),
+                        |t| 0.012 * wider * k * (1.0 - 0.35 * t),
                         1,
                         0.75 + 0.4 * dice.roll(),
                         (0.85, 1.0),
