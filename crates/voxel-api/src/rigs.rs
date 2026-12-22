@@ -131,6 +131,9 @@ impl Session {
                 out.push(format!("part '{}': {}", p.name, e.message));
             }
         }
+        if let Some(Err(e)) = rig.smooth.as_ref().map(|n| self.person_get(n)) {
+            out.push(format!("smooth: {}", e.message));
+        }
         out
     }
 

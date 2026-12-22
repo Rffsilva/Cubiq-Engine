@@ -50,6 +50,8 @@ pub mod lighting;
 pub mod motions;
 #[path = "overview.rs"]
 pub mod overview;
+#[path = "person_files.rs"]
+pub mod person_files;
 #[path = "pins.rs"]
 pub mod pins;
 #[path = "playsave.rs"]
@@ -186,6 +188,8 @@ pub struct Session {
     world: Option<OpenWorld>,
     listeners: Vec<Sender<Event>>,
     pub(crate) models: ModelStore,
+    /// Smooth people already read, so a game can look one up every frame.
+    pub(crate) people: person_files::PersonCache,
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
     palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
@@ -432,6 +436,7 @@ impl Session {
             world: None,
             listeners: Vec::new(),
             models: ModelStore::default(),
+            people: Default::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::table()),
             replica: None,

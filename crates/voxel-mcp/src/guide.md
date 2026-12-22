@@ -635,6 +635,22 @@ human base that everybody shares, and words change it.
 - Keep changes within 0.6 either way, and change a few things rather than
   many. Clay is for creatures, stylised figures, props and clothes.
 
+### A smooth, dressed person in the game
+
+- `person_save {"name": "ronin", "person": {...}}` saves
+  `assets/people/ronin.json`: `body` (the words above), `skin`, `eyes`,
+  `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
+  clothes from the skin outward. `person_file` shows the saved ones.
+- Put `"smooth": "ronin"` in a rig with `rig_save`. Every entity with that
+  rig is then drawn as this person instead of the rig's voxel parts, moved
+  by the same clips. Scripts change nothing: `game.rig`, `game.play` and
+  `game.attach` work as before.
+- The parts stay as the simple figure underneath: hits, carried things and
+  what AI players sense go by them. Name them as the joints above, with
+  pivots close to the person's, so both bodies stay together.
+- Several rigs may share one person, for example one rig per fighting
+  style.
+
 ## Models you can write: Clay, the 3D model language
 
 You make 3D models as text and see them as words and pictures. A request
