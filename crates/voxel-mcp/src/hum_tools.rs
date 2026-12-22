@@ -7,6 +7,9 @@
 //! - `sound_listen`: hear a project or built-in sound (or a source, not
 //!   saved): the same report.
 //! - `sound_source`: the Hum source of a project sound.
+//! - `sound_match`: write a recording as Hum (tones, noise shape, gain
+//!   curves), refined until it measures close, and say how close.
+//! - `sound_compare`: how alike two sounds are, on twelve measures.
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
@@ -15,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use voxel_api::session::sounds::SoundInfo;
 use voxel_api::{ApiError, ApiResult, Session};
+use voxel_audio::hum::compare::Comparison;
 use voxel_audio::hum::critique::Critique;
 use voxel_audio::hum::listen::{self, Hints, Kind, Listening};
 
@@ -104,6 +108,130 @@ pub struct SoundLanguage {
     pub reference: String,
     /// Built-in voices: `voice NAME = <name>` starts from one.
     pub voices: Vec<VoiceInfo>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SoundMatchArgs {
+    /// The recording: a project sound (imported WAV/OGG or any other) or
+    /// a built-in sound, by name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Or a WAV/OGG file inside the project, relative to its folder
+    /// ("refs/horse.ogg").
+    #[serde(default)]
+    pub file: Option<String>,
+    /// Save the Hum copy as this project sound (WAV + .hum source).
+    /// Without it nothing is saved.
+    #[serde(default)]
+    pub save_as: Option<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+    /// At most this many tones (pitched lines); default 24.
+    #[serde(default)]
+    pub max_tones: Option<usize>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SoundMatched {
+    /// How close the Hum copy measures to the recording (see measures).
+    pub comparison: Comparison,
+    /// Pitched lines found.
+    pub tones: usize,
+    /// Size of the Hum source.
+    pub source_bytes: usize,
+    /// Its first lines (the whole source: sound_source on save_as).
+    pub source_start: String,
+    /// The saved copy, when save_as was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound: Option<SoundInfo>,
+    pub note: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SoundSide {
+    /// A project or built-in sound.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Or a WAV/OGG file inside the project.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// Or a Hum source.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SoundCompareArgs {
+    /// The reference (usually the real recording).
+    pub a: SoundSide,
+    /// The sound to judge against it.
+    pub b: SoundSide,
+}
+
+fn load(s: &Session, field: &str, name: Option<&str>, file: Option<&str>, source: Option<&str>) -> ApiResult<Vec<f32>> {
+    match (name, file, source) {
+        (_, _, Some(src)) => Ok(s.sound_hum_render(src)?.1.samples),
+        (_, Some(f), _) => {
+            let root = s.project_root()?;
+            let p = root.join(f);
+            let inside = p
+                .canonicalize()
+                .ok()
+                .zip(root.canonicalize().ok())
+                .is_some_and(|(p, r)| p.starts_with(r));
+            if !inside {
+                return Err(ApiError::invalid(field, format!("'{f}' is not a file inside the project")));
+            }
+            let bytes = std::fs::read(&p).map_err(|e| ApiError::new(voxel_api::ErrorCode::Io, e.to_string()).with_field(field))?;
+            voxel_audio::decode_audio(&bytes).map_err(|e| ApiError::invalid(field, e.to_string()))
+        }
+        (Some(n), _, _) => Ok(samples(s, n, surface(None), 0).map_err(|e| e.with_field(field))?.to_vec()),
+        _ => Err(ApiError::invalid(field, "give a sound name, a file or a Hum source")),
+    }
+}
+
+fn matched(s: &Session, a: &SoundMatchArgs) -> ApiResult<SoundMatched> {
+    let x = load(s, "name", a.name.as_deref(), a.file.as_deref(), None)?;
+    let mut o = voxel_audio::hum::matcher::MatchOptions::default();
+    if let Some(t) = a.max_tones {
+        o.max_tones = t.min(200);
+    }
+    let m = voxel_audio::hum::matcher::match_audio(&x, &o);
+    let sound = match &a.save_as {
+        Some(n) => Some(s.sound_write_hum(n, &m.source, a.overwrite)?.0),
+        None => None,
+    };
+    let start: String = m
+        .source
+        .lines()
+        .take(8)
+        .map(|l| {
+            if l.len() > 200 {
+                format!("{}...", &l[..200])
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let note = match &a.save_as {
+        Some(n) => format!("saved as '{n}': play it with game.sound(\"{n}\", pos); read or edit the source with sound_source"),
+        None => "nothing saved: pass save_as to keep the copy".to_string(),
+    };
+    Ok(SoundMatched {
+        comparison: m.comparison,
+        tones: m.tones,
+        source_bytes: m.source.len(),
+        source_start: start,
+        sound,
+        note,
+    })
+}
+
+fn compared(s: &Session, a: &SoundCompareArgs) -> ApiResult<Comparison> {
+    let x = load(s, "a", a.a.name.as_deref(), a.a.file.as_deref(), a.a.source.as_deref())?;
+    let y = load(s, "b", a.b.name.as_deref(), a.b.file.as_deref(), a.b.source.as_deref())?;
+    Ok(voxel_audio::hum::compare::compare(&x, &y))
 }
 
 fn written(s: &Session, a: &SoundWriteArgs) -> ApiResult<SoundWritten> {
@@ -212,6 +340,26 @@ impl VoxelServer {
     )]
     async fn sound_listen(&self, ct: CancellationToken, Parameters(a): Parameters<SoundListenArgs>) -> Result<Json<SoundHeard>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| heard_of(s, &a)).await
+    }
+
+    #[tool(
+        description = "Write a real recording as Hum, exactly: the matcher finds its pitched lines (tone paths), writes what is left as a noise shape (levels per band over time) with gain curves for the hits, renders it, measures the difference and refines it. Returns how close the copy is (0-100 over twelve measures: loudness, loudness over time, mel spectrum, MFCC timbre, brightness, roll-off, noisiness, zero crossings, pitch accuracy, harmony, onsets, length; about 90 = as close as a 64 kbps Ogg copy) and saves the copy as a project sound with save_as. Use it to learn how a real sound is built, or to start from a recording and edit the Hum. Example: {\"file\": \"refs/anvil.ogg\", \"save_as\": \"anvil\"}.",
+        annotations(destructive_hint = true, idempotent_hint = true)
+    )]
+    async fn sound_match(&self, ct: CancellationToken, Parameters(a): Parameters<SoundMatchArgs>) -> Result<Json<SoundMatched>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| matched(s, &a)).await
+    }
+
+    #[tool(
+        description = "How alike two sounds are: each side is a project or built-in sound (name), a WAV/OGG file in the project (file) or a Hum source (source). Returns a similarity 0-100, the weakest measures in words, and twelve measures with both values, the error and a score: loudness, loudness over time, mel spectrum, MFCC timbre, brightness, roll-off, noisiness, zero crossings, pitch accuracy (YIN), harmony (chroma), onsets and length. Put the real recording as a. Example: {\"a\": {\"file\": \"refs/door.ogg\"}, \"b\": {\"name\": \"door\"}}.",
+        annotations(read_only_hint = true)
+    )]
+    async fn sound_compare(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<SoundCompareArgs>,
+    ) -> Result<Json<Comparison>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| compared(s, &a)).await
     }
 
     #[tool(

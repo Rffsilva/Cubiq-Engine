@@ -26,6 +26,8 @@ pub struct MatchOptions {
     pub envelope_hop: f32,
     /// FFT size for finding tones (longer = finer pitch, blurrier time).
     pub peak_fft: usize,
+    /// Row passes after the gain curves.
+    pub settle: usize,
     /// How far (dB) a peak must stand over its neighbourhood to be a tone.
     pub prominence: f32,
 }
@@ -39,6 +41,7 @@ impl Default for MatchOptions {
             passes: 4,
             envelope_hop: 0.0025,
             peak_fft: 2048,
+            settle: 2,
             prominence: 10.0,
         }
     }
@@ -417,6 +420,39 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
             set(&mut song, &tones, &layers);
         }
     }
+    // The gain curves move power between frames: settle the rows again
+    // under them (kept only when that is closer).
+    if layers.iter().any(|l| l.env.is_some()) {
+        let saved: Vec<Vec<Vec<f32>>> = layers.iter().map(|l| l.rows.clone()).collect();
+        for _ in 0..o.settle {
+            set(&mut song, &tones, &layers);
+            let y = render_song(&song);
+            for l in layers.iter_mut() {
+                let gp = power_frames(&y, l.n, l.hop, l.frames);
+                for k in 0..l.frames {
+                    let got = band_db(&gp[k], l.n, &l.edges);
+                    for b in 0..l.bands {
+                        let (t, g) = (10f32.powf(l.target_db[k][b] / 10.0), 10f32.powf(got[b] / 10.0));
+                        let r = 10f32.powf(l.rows[k][b] / 10.0);
+                        let new = (r + 0.5 * (t - g)).max(r * 0.05).max(1e-14);
+                        l.rows[k][b] = ((20.0 * new.log10()).round() / 2.0).clamp(-140.0, 20.0);
+                    }
+                }
+            }
+        }
+        set(&mut song, &tones, &layers);
+        let y = render_song(&song);
+        let c = reference.compare(&y);
+        if c.similarity > comparison.similarity {
+            rendered = y;
+            comparison = c;
+        } else {
+            for (l, r) in layers.iter_mut().zip(saved) {
+                l.rows = r;
+            }
+            set(&mut song, &tones, &layers);
+        }
+    }
     // Then one gain curve over everything, kept if it helps too.
     if o.envelope_hop > 0.0 {
         let hop = (o.envelope_hop * SR).round().max(1.0) as usize;
@@ -544,5 +580,48 @@ fn write_envelope(s: &mut String, e: &Envelope) {
             }
         }
         *s += "\n";
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ring() -> Vec<f32> {
+        let mut seed = 7u32;
+        (0..(0.8 * SR) as usize)
+            .map(|i| {
+                let t = i as f32 / SR;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let n = (seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0;
+                0.3 * (std::f32::consts::TAU * 440.0 * t).sin() * (-t * 4.0).exp() + 0.1 * n * (-t * 20.0).exp()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_recording_comes_back_close_and_the_text_renders_the_same() {
+        let x = ring();
+        let m = match_audio(&x, &MatchOptions::default());
+        assert!(m.comparison.similarity > 80.0, "{}", m.comparison.summary);
+        assert!(m.tones >= 1);
+        // The written text is the sound: parsing and rendering it again
+        // gives what the matcher measured.
+        let song = crate::hum::parse(&m.source).expect("the written source parses");
+        let again = render_song(&song);
+        let c = crate::hum::compare::compare(&m.rendered, &again);
+        assert!(c.similarity > 97.0, "{}", c.summary);
+    }
+
+    #[test]
+    fn compare_ranks_a_copy_above_a_different_sound() {
+        let x = ring();
+        let same = crate::hum::compare::compare(&x, &x);
+        assert!(same.similarity > 99.0, "{}", same.summary);
+        let other: Vec<f32> = (0..x.len())
+            .map(|i| 0.3 * (std::f32::consts::TAU * 1200.0 * i as f32 / SR).sin())
+            .collect();
+        let diff = crate::hum::compare::compare(&x, &other);
+        assert!(diff.similarity < 60.0, "{}", diff.summary);
     }
 }

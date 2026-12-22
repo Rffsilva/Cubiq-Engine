@@ -429,6 +429,18 @@ whoosh, zap, blip, rumble).
   designed, imported (WAV/OGG) or built-in; `{"source": "..."}` hears a
   draft without saving it.
 - `sound_source {"name": "theme"}` gives a sound's Hum source to edit.
+- `sound_match {"file": "refs/anvil.ogg", "save_as": "anvil"}` writes a
+  real recording (WAV/OGG in the project, or a project sound by `name`)
+  as exact Hum: tone paths for what has pitch, a noise shape per band
+  for the rest and gain curves for the hits. It says how close the copy
+  is (0-100 over twelve measures; about 90 is as close as a 64 kbps Ogg
+  copy). Use it to start from a real sound and edit the text, or to
+  learn how a sound is built before writing your own.
+- `sound_compare {"a": {"file": "refs/door.ogg"}, "b": {"name": "door"}}`
+  measures how alike two sounds are (names, files or Hum sources): loudness, loudness
+  over time, mel spectrum, timbre, brightness, roll-off, noisiness, zero
+  crossings, pitch accuracy, harmony, onsets and length, each with both
+  values and a score.
   `sound_design` and `music_compose` also write Hum: their answer has
   the `source` and a `verdict`, so you can start from words and refine
   the text.

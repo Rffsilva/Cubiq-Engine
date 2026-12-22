@@ -127,7 +127,7 @@ fn features(x: &[f32], frames: usize) -> Feat {
         let geo = pow.iter().skip(1).map(|p| (p + 1e-20).ln()).sum::<f32>() / (pow.len() - 1) as f32;
         let ari = pow.iter().skip(1).sum::<f32>() / (pow.len() - 1) as f32;
         f.flatness.push((geo.exp() / ari.max(1e-20)).min(1.0));
-        let mut mel = vec![0.0f32; MELS];
+        let mut mel = [0.0f32; MELS];
         for (m, v) in mel.iter_mut().enumerate() {
             let (a, c, b) = (pts[m], pts[m + 1], pts[m + 2]);
             let lo = (a / bin_hz).floor() as usize;
@@ -169,28 +169,31 @@ fn features(x: &[f32], frames: usize) -> Feat {
     let top_mel = f.mel_db.iter().flatten().cloned().fold(-200.0f32, f32::max);
     let floor = top_mel - 60.0;
     for k in 0..f.mel_db.len() {
-        if k < 2 {
-            flux.push(0.0);
-            continue;
-        }
+        // Before the start counts as silence, so a sound that starts at
+        // once has its onset.
         flux.push(
             f.mel_db[k]
                 .iter()
-                .zip(&f.mel_db[k - 2])
-                .map(|(a, b)| (a.max(floor) - b.max(floor)).max(0.0))
+                .enumerate()
+                .map(|(m, a)| (a.max(floor) - if k >= 2 { f.mel_db[k - 2][m].max(floor) } else { floor }).max(0.0))
                 .sum::<f32>()
                 / MELS as f32,
         );
     }
     // Onsets: flux peaks above a moving threshold.
     let mx = flux.iter().cloned().fold(0.0f32, f32::max).max(1e-9);
-    for k in 1..flux.len().saturating_sub(1) {
+    for k in 0..flux.len().saturating_sub(1) {
         let lo = k.saturating_sub(8);
         let hi = (k + 8).min(flux.len());
         let mean = flux[lo..hi].iter().sum::<f32>() / (hi - lo) as f32;
         let t = k as f32 * HOP as f32 / SR;
         let apart = f.onsets.last().is_none_or(|p| t - p >= 0.05);
-        if flux[k] > flux[k - 1] && flux[k] >= flux[k + 1] && flux[k] > mean + 0.07 * mx && flux[k] > 0.2 * mx && apart {
+        if flux[k] > if k > 0 { flux[k - 1] } else { 0.0 }
+            && flux[k] >= flux[k + 1]
+            && flux[k] > mean + 0.07 * mx
+            && flux[k] > 0.2 * mx
+            && apart
+        {
             f.onsets.push(t);
         }
     }

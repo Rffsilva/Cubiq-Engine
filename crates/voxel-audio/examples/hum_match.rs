@@ -13,6 +13,9 @@ fn main() {
     if let Ok(v) = std::env::var("HUM_PASSES") {
         o.passes = v.parse().unwrap();
     }
+    if let Ok(v) = std::env::var("HUM_SETTLE") {
+        o.settle = v.parse().unwrap();
+    }
     if let Ok(v) = std::env::var("HUM_FFT") {
         o.peak_fft = v.parse().unwrap();
     }
