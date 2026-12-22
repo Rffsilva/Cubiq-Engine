@@ -69,6 +69,37 @@ struct Voice {
     lp: [f32; 2],
     /// Gains last used (smoothed between blocks to avoid clicks).
     gain: [f32; 2],
+    /// Starts again at its end until stopped ([`Mixer::play_loop`]).
+    looped: bool,
+    /// A fade on top of the volume: now, where it goes, and how much it
+    /// moves per output sample.
+    fade: f32,
+    fade_to: f32,
+    fade_step: f32,
+    /// Stops once faded out ([`Mixer::stop`]).
+    stopping: bool,
+}
+
+impl Voice {
+    fn new(id: VoiceId, play: Play) -> Self {
+        Self {
+            id,
+            play,
+            at: 0.0,
+            occlusion: 0.0,
+            lp: [0.0; 2],
+            gain: [-1.0; 2],
+            looped: false,
+            fade: 1.0,
+            fade_to: 1.0,
+            fade_step: 0.0,
+            stopping: false,
+        }
+    }
+
+    fn finished(&self) -> bool {
+        (self.stopping && self.fade <= 0.0) || (!self.looped && (self.at as usize) + 1 >= self.play.samples.len())
+    }
 }
 
 /// Freeverb-style echo: four combs and two all-passes per side.
@@ -169,30 +200,93 @@ impl Mixer {
         if play.samples.is_empty() || play.volume <= 0.0 {
             return None;
         }
-        if self.voices.len() >= MAX_VOICES {
-            // Drop the quietest.
-            let l = self.listener;
-            if let Some((i, _)) = self
-                .voices
-                .iter()
-                .enumerate()
-                .map(|(i, v)| (i, loudness(&l, &v.play)))
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-            {
-                self.voices.swap_remove(i);
-            }
-        }
+        self.make_room();
         let id = self.next;
         self.next += 1;
-        self.voices.push(Voice {
-            id,
-            play,
-            at: 0.0,
-            occlusion: 0.0,
-            lp: [0.0; 2],
-            gain: [-1.0; 2],
-        });
+        self.voices.push(Voice::new(id, play));
         Some(id)
+    }
+
+    /// Drop the quietest sound when all voices are in use; loops last.
+    fn make_room(&mut self) {
+        if self.voices.len() < MAX_VOICES {
+            return;
+        }
+        let l = self.listener;
+        if let Some((i, _)) = self
+            .voices
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (i, (v.looped, loudness(&l, &v.play) * v.fade)))
+            .min_by(|a, b| a.1.0.cmp(&b.1.0).then(a.1.1.total_cmp(&b.1.1)))
+        {
+            self.voices.swap_remove(i);
+        }
+    }
+
+    /// Start a sound that plays over and over (rain, birds, music),
+    /// fading in over `fade` seconds. It keeps playing wherever the
+    /// listener goes (out of hearing it is silent) until [`Self::stop`].
+    pub fn play_loop(&mut self, play: Play, fade: f32) -> Option<VoiceId> {
+        if play.samples.len() < 2 {
+            return None;
+        }
+        self.make_room();
+        let id = self.next;
+        self.next += 1;
+        let mut v = Voice::new(id, play);
+        v.looped = true;
+        v.fade = 0.0;
+        v.fade_step = self.fade_step(1.0, fade);
+        self.voices.push(v);
+        Some(id)
+    }
+
+    fn fade_step(&self, change: f32, seconds: f32) -> f32 {
+        if seconds <= 0.0 {
+            f32::INFINITY
+        } else {
+            change.abs() / (seconds * self.rate as f32)
+        }
+    }
+
+    /// Fade a sound to `volume` times its own over `seconds`.
+    pub fn fade_to(&mut self, id: VoiceId, volume: f32, seconds: f32) {
+        let Some(i) = self.voices.iter().position(|v| v.id == id) else {
+            return;
+        };
+        let target = volume.max(0.0);
+        let step = self.fade_step(target - self.voices[i].fade, seconds);
+        let v = &mut self.voices[i];
+        v.fade_to = target;
+        v.fade_step = step;
+    }
+
+    /// Fade a sound out over `seconds`, then stop it.
+    pub fn stop(&mut self, id: VoiceId, seconds: f32) {
+        self.fade_to(id, 0.0, seconds);
+        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
+            v.stopping = true;
+        }
+    }
+
+    /// Move a playing sound (one on a moving thing).
+    pub fn set_pos(&mut self, id: VoiceId, pos: Option<DVec3>) {
+        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
+            v.play.pos = pos;
+        }
+    }
+
+    /// Change a playing sound's own volume.
+    pub fn set_volume(&mut self, id: VoiceId, volume: f32) {
+        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
+            v.play.volume = volume.max(0.0);
+        }
+    }
+
+    /// Whether the sound is still playing.
+    pub fn is_playing(&self, id: VoiceId) -> bool {
+        self.voices.iter().any(|v| v.id == id)
     }
 
     /// Positions of the sounds playing, for working out occlusion.
@@ -227,13 +321,25 @@ impl Mixer {
             let step = step_base * v.play.pitch as f64;
             let s = &v.play.samples;
             for f in 0..frames {
-                let i = v.at as usize;
+                let mut i = v.at as usize;
                 if i + 1 >= s.len() {
-                    v.at = s.len() as f64;
-                    break;
+                    if !v.looped {
+                        v.at = s.len() as f64;
+                        break;
+                    }
+                    // Round again, keeping the fraction (no click).
+                    v.at -= (s.len() - 1) as f64;
+                    i = v.at as usize;
+                }
+                if v.fade != v.fade_to {
+                    v.fade = if v.fade < v.fade_to {
+                        (v.fade + v.fade_step).min(v.fade_to)
+                    } else {
+                        (v.fade - v.fade_step).max(v.fade_to)
+                    };
                 }
                 let fr = (v.at - i as f64) as f32;
-                let x = s[i] + (s[i + 1] - s[i]) * fr;
+                let x = (s[i] + (s[i + 1] - s[i]) * fr) * v.fade;
                 let k = f as f32 / frames as f32;
                 for c in 0..2 {
                     v.lp[c] += a * (x - v.lp[c]);
@@ -245,7 +351,7 @@ impl Mixer {
             }
             v.gain = target;
         }
-        self.voices.retain(|v| (v.at as usize) + 1 < v.play.samples.len());
+        self.voices.retain(|v| !v.finished());
         let wet = self.env.wet();
         for (f, x) in send.iter().enumerate() {
             let r = self.reverb.run(*x);
@@ -301,6 +407,50 @@ mod tests {
 
     fn energy(out: &[f32], c: usize) -> f32 {
         out.chunks(2).map(|f| f[c] * f[c]).sum()
+    }
+
+    #[test]
+    fn loops_go_round_fade_in_and_stop_after_fading_out() {
+        let mut m = Mixer::new(RATE);
+        let id = m
+            .play_loop(
+                Play {
+                    samples: tone(),
+                    pos: None,
+                    volume: 1.0,
+                    pitch: 1.0,
+                },
+                0.5,
+            )
+            .unwrap();
+        // 0.1 s blocks: the first is still fading in.
+        let block = |m: &mut Mixer| {
+            let mut out = vec![0.0; RATE as usize / 10 * 2];
+            m.render(&mut out);
+            energy(&out, 0)
+        };
+        let first = block(&mut m);
+        for _ in 0..4 {
+            block(&mut m);
+        }
+        let full = block(&mut m);
+        assert!(first < full * 0.5, "{first} {full}");
+        // The tone is 0.5 s long: two seconds later it still plays.
+        for _ in 0..20 {
+            block(&mut m);
+        }
+        assert!(m.is_playing(id));
+        assert!((block(&mut m) - full).abs() < full * 0.2);
+        // Half volume, then stop: gone after the fade.
+        m.fade_to(id, 0.5, 0.0);
+        let half = block(&mut m);
+        assert!((half - full * 0.25).abs() < full * 0.05, "{half} {full}");
+        m.stop(id, 0.2);
+        block(&mut m);
+        block(&mut m);
+        block(&mut m);
+        assert!(!m.is_playing(id));
+        assert_eq!(m.playing(), 0);
     }
 
     #[test]

@@ -955,6 +955,15 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "biome" => &[("x", Num, false), ("z", Num, false)],
         "hide" => &[("id", Ent, false), ("seconds", Num, true), ("opts", Tab, true)],
         "show" | "hidden" | "attached" => &[("id", Ent, false)],
+        "loop" => &[("slot", Str, false), ("name", Str, true), ("opts", Tab, true)],
+        "loop_to" => &[
+            ("player", Ent, false),
+            ("slot", Str, false),
+            ("name", Str, true),
+            ("opts", Tab, true),
+        ],
+        "end_loop" => &[("slot", Str, false), ("player", Ent, true)],
+        "loops" => &[("player", Ent, true)],
         "attach" => &[("id", Ent, false), ("part", Str, false), ("model", Str, false), ("how", Tab, true)],
         "detach" => &[("id", Ent, false), ("part", Str, true)],
         "movement_effect" => &[

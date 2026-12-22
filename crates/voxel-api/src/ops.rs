@@ -172,11 +172,13 @@ pub fn finite3_pub(field: &str, v: Vec3m) -> ApiResult<DVec3> {
     finite3(field, v)
 }
 
-fn size(field: &str, v: f64) -> ApiResult<f64> {
-    if !v.is_finite() || v < MIN_SHAPE_SIZE {
+/// Checks a radius or height against half of a `voxel` (metres).
+fn size(field: &str, v: f64, voxel: f64) -> ApiResult<f64> {
+    let min = voxel * 0.5;
+    if !v.is_finite() || v < min {
         return Err(
-            ApiError::invalid(field, format!("must be at least {MIN_SHAPE_SIZE} m (half a voxel), got {v}"))
-                .with_hint(format!("voxels are {VOXEL} m; features smaller than one voxel cannot show")),
+            ApiError::invalid(field, format!("must be at least {min} m (half a voxel), got {v}"))
+                .with_hint(format!("voxels are {voxel} m; features smaller than one voxel cannot show")),
         );
     }
     Ok(v)
@@ -185,30 +187,37 @@ fn size(field: &str, v: f64) -> ApiResult<f64> {
 impl ShapeSpec {
     /// Check and convert. `field` is the argument path for errors.
     pub fn to_shape(&self, field: &str) -> ApiResult<Shape> {
+        debug_assert_eq!(MIN_SHAPE_SIZE, VOXEL * 0.5);
+        self.to_shape_voxel(field, VOXEL)
+    }
+
+    /// [`Self::to_shape`] for voxels of `voxel` metres (a finer prefab):
+    /// shapes may be as thin as half of one of those.
+    pub fn to_shape_voxel(&self, field: &str, voxel: f64) -> ApiResult<Shape> {
         let f = |s: &str| format!("{field}.{s}");
         let shape = match *self {
             ShapeSpec::Sphere { center, radius } => Shape::Sphere {
                 center: finite3(&f("center"), center)?,
-                radius: size(&f("radius"), radius)?,
+                radius: size(&f("radius"), radius, voxel)?,
             },
             ShapeSpec::Box { min, max } => {
                 let (a, b) = (finite3(&f("min"), min)?, finite3(&f("max"), max)?);
                 let (lo, hi) = (a.min(b), a.max(b));
-                if (hi - lo).min_element() < VOXEL * 0.5 {
+                if (hi - lo).min_element() < voxel * 0.5 {
                     return Err(ApiError::invalid(field, "box is thinner than half a voxel on some axis")
-                        .with_hint(format!("make every side at least {} m", VOXEL)));
+                        .with_hint(format!("make every side at least {} m (voxels here are {voxel} m)", voxel * 0.5)));
                 }
                 Shape::Box { min: lo, max: hi }
             }
             ShapeSpec::Cylinder { base, height, radius } => Shape::Cylinder {
                 base: finite3(&f("base"), base)?,
-                height: size(&f("height"), height)?,
-                radius: size(&f("radius"), radius)?,
+                height: size(&f("height"), height, voxel)?,
+                radius: size(&f("radius"), radius, voxel)?,
             },
             ShapeSpec::Capsule { a, b, radius } => Shape::Capsule {
                 a: finite3(&f("a"), a)?,
                 b: finite3(&f("b"), b)?,
-                radius: size(&f("radius"), radius)?,
+                radius: size(&f("radius"), radius, voxel)?,
             },
         };
         let (lo, hi) = shape.bounds();
