@@ -445,6 +445,7 @@ fn build(joints: &[Joint], frames: &[Vec<f64>], fps: f64, o: &Options) -> Result
     let mut body = Body {
         kind: if human { "human" } else { "custom" }.into(),
         bones,
+        held: Vec::new(),
     };
     body.bones[0].at = DVec3::ZERO;
     let low = {
