@@ -351,7 +351,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "How alike two sounds are: each side is a project or built-in sound (name), a WAV/OGG file in the project (file) or a Hum source (source). Returns a similarity 0-100, the weakest measures in words, and twelve measures with both values, the error and a score: loudness, loudness over time, mel spectrum, MFCC timbre, brightness, roll-off, noisiness, zero crossings, pitch accuracy (YIN), harmony (chroma), onsets and length. Put the real recording as a. Example: {\"a\": {\"file\": \"refs/door.ogg\"}, \"b\": {\"name\": \"door\"}}.",
+        description = "How alike two sounds are: each side is a project or built-in sound (name), a WAV/OGG file in the project (file) or a Hum source (source). Returns a similarity 0-100, the weakest measures in words, and twelve measures with both values, the error and a score: loudness, loudness over time, mel spectrum, MFCC timbre, brightness, roll-off, noisiness, zero crossings, pitch accuracy (YIN), harmony (chroma), onsets and length, plus fixes: what to change in b to come closer to a, in words (where and in which band it is too loud or quiet, missing or extra hits, too noisy or tonal). Put the real recording as a. Example: {\"a\": {\"file\": \"refs/door.ogg\"}, \"b\": {\"name\": \"door\"}}.",
         annotations(read_only_hint = true)
     )]
     async fn sound_compare(

@@ -184,6 +184,10 @@ pub struct Voice {
     pub level_db: f32,
     /// The note an `x` hit plays (MIDI number).
     pub note: f32,
+    /// Loudness over the sound's time (`curve 0:-30 2:0 5:-6`): (seconds
+    /// from the start of the sound, dB), joined in dB, held past the ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<(f32, f32)>,
     /// Source line.
     #[serde(skip)]
     pub line: usize,
@@ -201,6 +205,7 @@ impl Voice {
             fx: Vec::new(),
             level_db: 0.0,
             note: 60.0,
+            curve: Vec::new(),
             line: 0,
         }
     }
@@ -400,6 +405,10 @@ pub struct Song {
     /// folded back while every moment keeps its spectrum, the way a loud,
     /// dense recording fits under full scale, instead of clipping harshly.
     pub fit: bool,
+    /// Only this band is heard (`band 40 9000`: a high-pass and a
+    /// low-pass on the whole sound), Hz.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub band: Option<(f32, f32)>,
     /// Loudness over time for the whole sound (`envelope hop=2.5ms` and
     /// `~` rows of dB): sharpens hits that the noise shapes blur.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -437,6 +446,7 @@ impl Default for Song {
             waves: Vec::new(),
             limit: true,
             fit: false,
+            band: None,
         }
     }
 }
