@@ -1,0 +1,83 @@
+// Whole things.
+
+def tree "a leafy tree" height=4 crown=1 trunk=bark leaves=leaves seed=1
+  color bark #6b4a30 surface=bark size=0.12 depth=0.02
+  color leaves #4f8a35 to=#86b04a along=up surface=rough size=0.25 depth=0.06
+  let h = height
+  tube 0,-h*0.02,0 h*0.01,h*0.2,h*0.01 -h*0.01,h*0.45,0 0,h*0.7,0 r=h*0.05,h*0.034,h*0.026,h*0.012 color=trunk
+  tube 0,0,0 h*0.07,-h*0.03,0 r=h*0.035,h*0.01 at=h*0.01,h*0.02,0 ring=5 blend=h*0.03 color=trunk
+  tube 0,h*0.36,0 h*0.1,h*0.5,0 h*0.16,h*0.62,0 r=h*0.02,h*0.014,h*0.006 ring=4 blend=h*0.02 color=trunk
+  part crown at=0,h*0.68,0
+    ball size=h*0.42*crown,h*0.36*crown,h*0.42*crown color=leaves
+    for i 1..9
+      let a = i*137.5+seed*40
+      let y = (rnd(i+seed)-0.45)*h*0.3
+      let r = h*0.17*crown*(1-abs(y)/h)
+      ball at=r*cos(a),y,r*sin(a) size=h*(0.2+0.1*rnd(i*3+seed))*crown blend=h*0.02 color=leaves
+    end
+end
+
+def pine "a pointed evergreen tree" height=5 trunk=bark leaves=needles layers=5
+  color bark #6b4a30 surface=bark size=0.12 depth=0.02
+  color needles #2f5d3a to=#4d8052 along=up surface=rough size=0.18 depth=0.05
+  let h = height
+  cyl r=h*0.035,h*0.01 height=h*0.9 base color=trunk
+  cyl r=h*(0.2-0.032*i*5/layers),h*0.03*(1-i/layers) height=h*0.3 round=0.01 at=0,h*(0.16+0.68*i/layers),0 base copies=layers color=leaves
+end
+
+def rock "a boulder" size=1 flat=0.7 seed=1 color=stone
+  color stone #87837a surface=rough size=0.3 depth=0.03
+  let s = size*0.5
+  hull s*cos(20+seed*9),0,s*sin(20) s*0.9*cos(80),0,s*0.9*sin(80+seed*7) -s*0.8,0,s*0.55 -s,0,-s*0.2 -s*0.35,0,-s*0.85 s*0.6,0,-s*0.75 s*0.7,s*flat,s*0.1 s*0.1,s*flat*1.5,s*0.4 -s*0.55,s*flat*1.35,s*0.15 -s*0.4,s*flat*1.1,-s*0.5 s*0.35,s*flat*1.4,-s*0.35 round=s*0.05 color=color
+end
+
+def barrel "a wooden barrel with iron bands" height=0.9 wood=wood iron=iron
+  color wood #8a5a33 surface=planks size=0.09 depth=0.006
+  color iron #55585e rough=0.45 metal=0.7
+  let h = height
+  lathe h*0.3,0 h*0.37,h*0.25 h*0.39,h*0.5 h*0.37,h*0.75 h*0.3,h h*0.27,h h*0.27,h*0.96 0,h*0.96 smooth color=wood
+  ring r=h*(0.365+0.012*odd(i+1)) thick=h*0.025,h*0.07 at=0,h*(0.2+0.2*i),0 copies=4 color=iron
+end
+
+def chest "a treasure chest; joint chest_lid opens" size=0.8 wood=wood iron=gold
+  color wood #7a4a2a surface=planks size=0.1 depth=0.006
+  color gold #c99a3c rough=0.35 metal=0.8
+  let s = size
+  box size=s*0.62,s*0.4,s base round=s*0.01 color=wood
+  box size=s*0.65,s*0.42,s*0.07 base at=0,0,s*0.36 pair color=iron
+  box size=s*0.65,s*0.05,s*1.02 base color=iron
+  part lid at=-s*0.31,s*0.4,0
+    cyl r=s*0.31 height=s aim=out at=s*0.31,0,0 color=wood
+    cut box size=s,s*0.4,s*1.2 at=s*0.31,-s*0.2,0
+    cyl r=s*0.33 height=s*0.07 aim=out at=s*0.31,0,s*0.36 pair color=iron
+    box size=s*0.06,s*0.16,s*0.14 at=s*0.65,-s*0.03,0 round=s*0.01 color=iron
+end
+
+def house "a small house; joint house_door opens" wide=4 deep=5 wall=2.4 roof=1.8 walls=plaster roofs=tiles beams=beam
+  color plaster #d8c9a8 surface=rough size=0.3 depth=0.01
+  color tiles #9c4a35 surface=bricks size=0.35 depth=0.03
+  color beam #5b3d28 surface=planks size=0.12 depth=0.006
+  color glass #f4d98a glow=0.35 rough=0.2
+  color stone #87837a surface=rock size=0.35 depth=0.03
+  let w = wide
+  let d = deep
+  box size=d+0.2,0.35,w+0.2 base color=stone
+  box size=d,wall,w base at=0,0.3,0 color=walls
+  hull -d/2,wall+0.3,-w/2 -d/2,wall+0.3,w/2 d/2,wall+0.3,-w/2 d/2,wall+0.3,w/2 -d/2,wall+0.3+roof,0 d/2,wall+0.3+roof,0 color=walls
+  // roof: two slabs
+  plate 0,roof+0.42 w/2+0.45,-0.05-roof*0.2 w/2+0.45,-0.2-roof*0.2 0,roof+0.22 plane=front thick=d+0.7 at=0,wall+0.3,0 pair color=roofs
+  box size=d+0.8,0.14,0.2 at=0,wall+roof+0.72,0 color=beams
+  box size=0.16,wall,0.16 base at=d/2,0.3,w/2 pair color=beams
+  box size=0.16,wall,0.16 base at=-d/2,0.3,w/2 pair color=beams
+  box size=0.12,0.16,w+0.1 at=d/2+0.02,wall+0.3,0 color=beams
+  box size=0.12,0.16,w+0.1 at=-d/2-0.02,wall+0.3,0 color=beams
+  box size=0.1,0.8,0.8 at=d/2,1.6,w*0.3 color=glass
+  box size=0.14,0.08,0.9 at=d/2+0.02,1.6,w*0.3 color=beams
+  box size=0.14,0.9,0.08 at=d/2+0.02,1.6,w*0.3 color=beams
+  box size=0.9,0.8,0.1 at=-d*0.25+d*0.5*i,1.6,w/2 copies=2 pair color=glass
+  box size=1,0.1,0.16 at=-d*0.25+d*0.5*i,1.16,w/2+0.02 copies=2 pair color=beams
+  box size=0.6,wall+roof+0.6,0.6 base at=-d*0.25,0.3,w*0.22 color=stone
+  part door at=d/2+0.04,0.32,-w*0.3
+    box size=0.1,1.9,0.95 base at=0,0,0.475 round=0.02 color=beams
+    ball at=0.08,0.95,0.82 size=0.08 color=glass
+end

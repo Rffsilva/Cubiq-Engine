@@ -1,0 +1,69 @@
+model demon_cartoon "the six-winged, three-armed demon as a cartoon: a round little troublemaker with a huge grin"
+style toon outline=1.6
+color skin #e0402f
+color belly #ffb08a
+color dark #7e1a2c
+color membrane #ff8a3a
+color horn #ffe2a0 rough=0.4
+color white #fffaf0 rough=0.2
+color pupil #1c1014 rough=0.1
+color iris #ffcf2e
+color mouth #5a0f1e
+color tongue #ff6f7d
+color stick #5a4a6a
+color fork #ffd23a rough=0.3
+meant wing=6 arm=3 leg=2 horn=2 head=1 eye=2
+
+part body at=0,0.62,0
+  ball at=0,0,0 size=0.62,0.66,0.7 color=skin
+  paint ball at=0.3,-0.06,0 size=0.3,0.46,0.46 color=belly
+  ball at=0.31,-0.12,0 size=0.03 color=dark
+part head on body at=0,0.26,0 melt=0.04
+  ball at=0.02,0.32,0 size=0.78,0.7,0.9 color=skin
+  ball at=0.16,0.17,0 size=0.6,0.42,0.76 blend=0.08 color=skin
+  // the grin
+  cut hull 0.5,0.2,-0.27 0.5,0.2,0.27 0.5,0.13,-0.25 0.5,0.13,0.25 0.5,0.02,-0.1 0.5,0.02,0.1 0.3,0.2,-0.27 0.3,0.2,0.27 0.3,0.13,-0.25 0.3,0.13,0.25 0.3,0.02,-0.1 0.3,0.02,0.1 blend=0.02 color=mouth
+  ball at=0.26,0.11,0 size=0.26,0.22,0.56 color=mouth
+  ball at=0.33,0.06,0 size=0.18,0.07,0.2 color=tongue
+  cyl 0.43-0.022*i*i,0.215,0.05+0.085*i 0.435-0.022*i*i,0.13,0.05+0.085*i r=0.036,0 copies=3 pair color=white
+  ball at=0.46,0.3,0 size=0.08,0.06,0.1 blend=0.03 color=skin
+  tube 0.36,0.52,0.03 0.4,0.58,0.13 0.3,0.68,0.27 r=0.018,0.034,0.02 pair color=dark
+  hull 0.0,0.3,0.4 0.0,0.46,0.4 0.08,0.36,0.42 -0.07,0.36,0.4 -0.06,0.52,0.76 round=0.015 pair color=skin
+part eye on head at=0.34,0.42,0.16 pair
+  ball size=0.2,0.27,0.24 color=white
+  paint ball at=0.1,-0.03,-0.02 size=0.1,0.17,0.15 color=iris
+  paint ball at=0.1,-0.03,-0.02 size=0.1,0.11,0.09 color=pupil
+  paint ball at=0.1,0.03,0.02 size=0.1,0.045,0.04 color=white
+part horn on head at=0.02,0.58,0.22 pair
+  tube 0,-0.02,0 0.0,0.14,0.1 0.0,0.28,0.08 0.02,0.36,0.0 r=0.075,0.065,0.04,0.006 color=horn
+part arm on body at=0.02,0.14,0.29 pair melt=0.04
+  tube 0,0,0 0.03,-0.08,0.13 0.06,-0.1,0.2 r=0.08,0.07,0.065 color=skin
+part hand on arm at=0.06,-0.1,0.2 melt=0.02
+  ball at=0.02,-0.04,0.05 size=0.17,0.16,0.17 color=skin
+  tube 0.03,-0.06,0.09 0.05+0.05*i,-0.13,0.16 r=0.04,0.034 at=-0.05,0,0 copies=3 blend=0.02 color=skin
+  tube 0.06,0,0.04 0.13,0.03,0.07 r=0.038,0.034 blend=0.02 color=skin
+part arm3 on body at=-0.05,0.2,0.27 melt=0.04
+  tube 0,0,0 0,0.05,0.22 0.03,0.2,0.33 r=0.08,0.07,0.065 color=skin
+part hand3 on arm3 at=0.03,0.2,0.33 melt=0.02
+  ball at=0.0,0.05,0.02 size=0.18,0.17,0.17 color=skin
+  tube 0.08,0.02+0.05*(i-1),-0.03 0.09,0.03+0.05*(i-1),0.05 r=0.032 copies=3 blend=0.015 color=skin
+part fork on hand3 at=0.05,0.05,0.02 turn=0,8,0
+  cyl 0,-0.62,0 0,0.45,0 r=0.026 color=stick
+  tube 0,0.62,-0.13 0,0.47,-0.11 0,0.44,0 0,0.47,0.11 0,0.62,0.13 r=0.026 color=fork
+  cyl 0,0.44,0 0,0.62,0 r=0.026 color=fork
+  cyl 0,0.6,0.13*(i-1) 0,0.74,0.13*(i-1) r=0.055,0 copies=3 color=fork
+part wing on body at=-0.24,0.2,0.1 pair copies=3 step=0.0,-0.15,0 spin=0,34,0 grow=0.8 turn=0,-14,18
+  plate 0,0 0.16,0.24 0.36,0.4 0.78,0.42 0.68,0.28 0.7,0.12 0.52,0.1 0.48,-0.08 0.3,0.0 0.16,-0.14 plane=front thick=0.035 bevel=0.012 color=membrane
+  tube 0.01,0,0 0.01,0.26,0.17 0.01,0.42,0.37 0.01,0.44,0.79 r=0.04,0.035,0.032,0.012 color=dark
+  tube 0.01,0.41,0.36 0.01,0.25,0.52 0.01,0.11,0.7 r=0.024,0.01 color=dark
+  tube 0.01,0.41,0.36 0.01,0.15,0.4 0.01,-0.08,0.48 r=0.024,0.01 color=dark
+  tube 0,0.4,0.36 0.03,0.53,0.35 r=0.032,0.002 color=horn
+part leg on body at=0.02,-0.24,0.17 pair melt=0.04
+  tube 0,0.02,0 0.01,-0.17,0.01 0.0,-0.3,0.01 r=0.13,0.095,0.085 color=skin
+part foot on leg at=0,-0.3,0.01 melt=0.02
+  ball at=0.06,-0.01,0 size=0.32,0.15,0.2 color=skin
+  cut box at=0,-0.18,0 size=1,0.2,1 color=skin
+  ball at=0.2,-0.035,0.065*(i-1) size=0.08,0.07,0.065 copies=3 color=horn
+part tail on body at=-0.26,-0.16,0 melt=0.03
+  tube 0,0,0 -0.2,-0.12,-0.05 -0.42,-0.05,-0.2 -0.5,0.18,-0.38 -0.42,0.35,-0.5 r=0.06,0.045,0.036,0.03 color=skin
+  hull 0,0,-0.1 0,0,0.1 0,0.19,0 -0.03,0.03,0 0.03,0.03,0 round=0.018 at=-0.42,0.33,-0.5 color=dark

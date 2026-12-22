@@ -1,0 +1,79 @@
+model demon_biblical "a fallen seraph from the Bible: six feathered wings full of eyes (two raised, two spread, two over the feet), three arms, a burning wheel of eyes behind the head"
+style painted heads=7.4 hands=1.1 feet=1 limbs=1 shoulders=1.05 bold=1 round=0 shade=0.7 light=0.25 edges=0.5 sat=1
+color skin #b5713f to=#8a4626 along=down rough=0.38 metal=0.25
+color feather #7c1420 to=#1d0a12 along=tip rough=0.7
+color feather2 #d8963a to=#8a1f22 along=tip rough=0.6
+color linen #d9cbb0 to=#8b6a58 along=down rough=0.9
+color gold #e0a83a rough=0.3 metal=0.8
+color fire #ff9a2a to=#ffe27a along=tip glow=1
+color ember #ffc21e glow=0.8
+color lid #4a1218
+color hair #17100f rough=0.5
+color iron #cfd2da rough=0.25 metal=0.7
+meant wing=6 arm=3 horn=2 head=1 wheel=2
+
+body human height=2.2 muscle=0.7 build=0.92 eyes=ember claws=0.6 top=skin bottom=linen
+// the robe: from the waist to the floor, in folds
+bare leg
+bare knee
+bare foot
+bare toe
+to hips
+  tube 0,0.17,0 0.0,-0.1,0 0.02,-0.6,0 0.0,-1.04,0 r=0.15x0.17,0.17x0.21,0.22x0.26,0.3x0.36 flat wide=front color=linen
+  tube 0.14*cos(i*24),0.12,0.17*sin(i*24) 0.2*cos(i*24+5),-0.45,0.25*sin(i*24+5) 0.3*cos(i*24),-1.05,0.37*sin(i*24) r=0.012,0.028,0.05 copies=15 blend=0.04 color=linen
+  cut box at=0,-1.24,0 size=2,0.4,2 color=linen
+  ring r=0.165 thick=0.03,0.07 at=0,0.15,0 color=gold
+  tube 0.17,0.14,0.03 0.2,-0.3,0.05 0.27,-0.75,0.04 r=0.04x0.01,0.045x0.01,0.05x0.01 color=gold
+to chest
+  // a cloth over one shoulder
+  tube 0.13,-0.25,0.16 0.17,0.05,0.02 0.12,0.29,-0.16 0,0.35,-0.2 -0.13,0.2,-0.12 -0.15,-0.2,0.08 r=0.075x0.02 wide=up blend=0.01 color=linen
+to head
+  // long hair, and a third eye
+  ball at=-0.045,head_size*0.6,0 size=head_size*0.85,head_size*0.9,head_size*0.8 blend=0.005 color=hair
+  tube -0.05,head_size*0.7,0.09 -0.07,0.05,0.12 -0.03,-0.2,0.14 0.02,-0.42,0.12 r=0.05,0.045,0.035,0.008 pair color=hair
+  tube -0.1,head_size*0.7,0 -0.15,0,0 -0.16,-0.45,0 r=0.09,0.09,0.02 color=hair
+  use eye at=head_size*0.36,head_size*0.72,0 size=0.034 iris=ember lid=lid turn=90,0,0
+  ring r=head_size*0.4 thick=0.012,0.022 at=-0.01,head_size*0.76,0 color=gold
+  cut box at=head_size*0.55,head_size*0.42,0 size=head_size*0.5,head_size*0.5,head_size*0.02 blend=0 color=skin
+  tube head_size*0.36,head_size*0.5,0 head_size*0.44,head_size*0.33,0 r=0.008,0.016 blend=0.02 color=skin
+
+part arm3 on chest at=-0.05,chest_up*0.7,shoulder*0.7 melt=0.05 is=human_arm size=body_unit thick=arm_thick muscle=0.7 claws=0.6
+part sword on hand3 at=0.02,-0.12,0 aim=0.15,0,-1
+  cyl 0,-0.13,0 0,0.1,0 r=0.018 color=gold
+  ball at=0,-0.15,0 size=0.055 color=gold
+  tube 0,0.12,-0.15 0,0.1,0 0,0.12,0.15 r=0.01,0.02,0.01 color=gold
+  hull 0.012,0.1,0 -0.012,0.1,0 0,0.1,0.04 0,0.1,-0.04 0,1.0,0.035 0,1.0,-0.035 0.008,1.0,0 -0.008,1.0,0 0,1.15,0 color=iron
+  tube 0,0.2+0.13*i,0.03*(1-2*(i%2)) 0.02,0.3+0.13*i,0.1*(1-2*(i%2)) 0,0.46+0.13*i,0.07*(1-2*(i%2)) r=0.035,0.03,0.001 copies=7 color=fire
+part horn on head at=0.0,head_size*0.86,head_size*0.26 pair
+  tube 0,-0.02,0 -0.02,0.1,0.1 -0.06,0.26,0.15 -0.06,0.4,0.08 r=0.034,0.03,0.02,0.002 color=gold
+
+// Isaiah 6: six wings, two up, two to fly, two over the feet
+part wing1 on chest at=chest_back*0.8,chest_up*0.85,0.08 pair turn=0,-48,10 is=wing_feather span=1.5 color=feather under=feather2
+part wing2 on chest at=chest_back*0.9,chest_up*0.5,0.09 pair turn=0,2,14 is=wing_feather span=1.5 color=feather under=feather2
+part wing3 on hips at=-0.13,0.22,0.1 pair turn=0,78,-26 is=wing_feather span=1.15 color=feather under=feather2
+to wing1
+  use eye at=0.06,0.13+0.105*i,0.11+0.15*i size=0.075-0.006*i iris=ember lid=lid copies=4
+  use eye at=0.04,-0.09-0.02*i,0.16+0.17*i size=0.06 iris=ember lid=lid copies=4
+to wing2
+  use eye at=0.06,0.13+0.105*i,0.11+0.15*i size=0.075-0.006*i iris=ember lid=lid copies=4
+  use eye at=0.04,-0.09-0.02*i,0.16+0.17*i size=0.06 iris=ember lid=lid copies=4
+to wing3
+  use eye at=0.05,0.1+0.08*i,0.1+0.13*i size=0.06 iris=ember lid=lid copies=4
+
+// Ezekiel 1: wheels with rims full of eyes
+part wheel1 on chest at=-0.17,0.66,0 aim=front
+  ring r=0.62 thick=0.05,0.03 color=gold
+  ring r=0.5 thick=0.012 color=gold
+  tube 0.64*cos(i*12),0,0.64*sin(i*12) 0.74*cos(i*12+5),0,0.74*sin(i*12+5) 0.9*cos(i*12+1),0,0.9*sin(i*12+1) r=0.028,0.022,0.001 copies=30 color=fire
+  ball at=0.62*cos(i*22.5),0.03,0.62*sin(i*22.5) size=0.1,0.05,0.1 copies=16 color=linen
+  ball at=0.62*cos(i*22.5),0.045,0.62*sin(i*22.5) size=0.055,0.04,0.055 copies=16 color=ember
+  ball at=0.62*cos(i*22.5),0.058,0.62*sin(i*22.5) size=0.025,0.03,0.025 copies=16 color=hair
+part wheel2 on chest at=-0.17,0.66,0 aim=1,0.42,0
+  ring r=0.52 thick=0.03,0.02 color=gold
+  cyl 0,0,0 0.5*cos(i*45),0,0.5*sin(i*45) r=0.01 copies=8 color=gold
+
+pose arm swing=25 spread=38
+pose elbow bend=50
+pose arm3 swing=140 spread=35
+pose elbow3 bend=25
+pose head bend=8

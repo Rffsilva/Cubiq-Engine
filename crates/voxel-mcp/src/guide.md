@@ -596,6 +596,47 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   before placing it; make a few seeds for a forest that is not all one
   tree.
 
+## Models you can write: Clay, the 3D model language
+
+You make 3D models as text and see them as words and pictures. A request
+such as "a demon with 6 wings and 3 arms" becomes a few lines that say
+exactly that, and the engine counts whether it is so.
+
+- `model_language` is the whole language: read it once before writing.
+  Named parts with joints, plain shapes that blend, cut and paint each
+  other, 20 art styles, ready-made bodies, wings, horns, hands, weapons,
+  trees. `{"example": "dragon"}` gives a whole model's text to learn from.
+- `model_write {"name": "demon", "source": "..."}` builds the text and
+  saves it (`assets/clay/demon.clay`), a prefab `demon` with its own
+  materials, and a rig `demon` when it has joints. It answers with a
+  picture from four sides and a `report`. Always write
+  `meant wing=6 arm=3` for everything the request counts, and fix every
+  `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
+  then look at the picture for taste.
+- `model_look {"name": "demon", "part": "head"}` looks closer without
+  saving; `"style": "stone"` tries another style; `"file":
+  "assets/import/fox.glb"` studies a model file the same way.
+- `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
+  to paste, how it is drawn, how wide the thing is at each height, its
+  outline in letters. Then write the model, and
+  `model_compare {"name": "demon", "file": "refs/art.png"}` says where the
+  outline and colours are off. Against a `.glb` it gives twelve measures
+  of form and colour. A score is a guide, not the goal: a hand-written
+  model that looks right at a glance measures 45 to 65 against an
+  original model.
+- `model_match {"file": "assets/import/fox.glb", "save_as": "fox"}` turns
+  an existing model into Clay almost exactly (it mostly traces the
+  surface), to pose, restyle or add to it. Check the file's licence.
+- `model_source` gives a model's text back; `model_export` writes a GLB
+  for other programs.
+- Place it: `edit` with a `stamp` of the prefab, or an entity with the rig
+  (`rig_preview`, `clip_` tools). Moving things show voxels of 1.6 cm,
+  stamped ones 6.25 cm, so make static props with fine detail entities.
+  Its joints: `hips spine chest neck head`, `arm elbow hand`, `leg knee
+  foot` with `_l`/`_r`; further limbs `arm3`, `wing1_r`.
+
+For a quick plain prop from a few words, `model_design` is enough.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then

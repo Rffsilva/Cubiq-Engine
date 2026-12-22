@@ -10,6 +10,7 @@ pub mod agentbench;
 mod agentbench_tools;
 mod assetgen_tools;
 pub mod calllog;
+mod clay_tools;
 pub mod client;
 mod combat_tools;
 mod cutscene_tools;
