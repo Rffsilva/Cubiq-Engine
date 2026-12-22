@@ -166,13 +166,11 @@ pub fn corners(f: &Figure) -> Vec<Corner> {
 }
 
 pub fn make(p: &Person) -> Result<Made, String> {
-    make_with(p, &[])
+    make_with(p, Figure::new(&voxel_human::parse(&p.body)?), &[])
 }
 
-/// A person with more joints than a body has.
-pub fn make_with(p: &Person, extras: &[Extra]) -> Result<Made, String> {
-    let body = voxel_human::parse(&p.body)?;
-    let mut f = Figure::new(&body);
+/// A person on a body of its own, with more joints than a body has.
+pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, String> {
     for e in extras {
         let Some(up) = f.find(&e.parent) else { continue };
         if f.joints.len() >= 250 {
@@ -193,7 +191,8 @@ pub fn make_with(p: &Person, extras: &[Extra]) -> Result<Made, String> {
         Some(l) => colour(l)?,
         None => skin * Vec3::new(0.80, 0.46, 0.46),
     };
-    let id = format!("{}{extras:?}", serde_json::to_string(p).unwrap_or_default());
+    let lengths: Vec<Vec3> = f.joints.iter().map(|j| j.at).collect();
+    let id = format!("{}{extras:?}{lengths:?}", serde_json::to_string(p).unwrap_or_default());
     let named = |what: &str, is: Picture| Named {
         key: key((&id, what)),
         is: Arc::new(is),
