@@ -669,7 +669,7 @@ exactly that, and the engine counts whether it is so.
   `model_write` change that: `"detail": 2` for a chunky look, `"detail": 8`
   for a prop held close to the camera. The engine draws coarser copies of
   a model at a distance by itself, so fine characters cost little in a
-  crowd; what they use is memory: a person is about 2 MB of the 128 MB for
+  crowd; what they use is memory: a person is about 4 MB of the 128 MB for
   models, however many copies stand around. When that is full, models are
   drawn coarser, and the log says so.
   Its joints: `hips spine chest neck head`, `arm elbow hand`, `leg knee

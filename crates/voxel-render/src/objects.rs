@@ -38,7 +38,7 @@ pub const MAX_EDGE: i32 = 1024;
 /// Coarser copies kept of a model at most.
 pub const MAX_COARSER: u32 = 7;
 /// A coarser copy is drawn once its voxels are at most this many pixels.
-pub const LEVEL_PIXELS: f64 = 1.0;
+pub const LEVEL_PIXELS: f64 = 0.7;
 
 /// One object to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -181,19 +181,18 @@ pub fn encode_model(dims: IVec3, voxels: &[u16], base: u32) -> Vec<u32> {
 }
 
 /// The same model with voxels twice as big, from the same corner. A cell is
-/// filled when two of its eight voxels are, so that a spear one voxel thick
-/// does not vanish; it takes the most common material (ties: the lower id).
+/// filled when half of its eight voxels are, so that a body keeps its size;
+/// one with fewer (a spear one voxel thick, a lone spark) stays when no cell
+/// beside it is filled, so that thin things do not vanish. It takes the most
+/// common material (ties: the lower id).
 pub fn halve_model(dims: IVec3, voxels: &[u16]) -> (IVec3, Vec<u16>) {
     let half = (dims + 1) / 2;
-    let mut out = vec![0u16; (half.x * half.y * half.z) as usize];
+    let n = (half.x * half.y * half.z) as usize;
+    let mut out = vec![0u16; n];
+    let mut count = vec![0u8; n];
     let row = |y: i32, z: i32| (dims.x * (y + dims.y * z)) as usize;
-    let mut any = false;
-    // Voxels of a model smaller than two on every side stay.
-    let need = if voxels.iter().filter(|m| solid(**m)).take(2).count() < 2 {
-        1
-    } else {
-        2
-    };
+    let at = |c: IVec3| (c.x + half.x * (c.y + half.y * c.z)) as usize;
+    let mut few = Vec::new();
     for z in 0..half.z {
         for y in 0..half.y {
             let mut rows = [0usize; 4];
@@ -216,32 +215,31 @@ pub fn halve_model(dims: IVec3, voxels: &[u16]) -> (IVec3, Vec<u16>) {
                         }
                     }
                 }
-                if k < need {
+                if k == 0 {
                     continue;
                 }
-                any = true;
                 let f = &found[..k];
-                let count = |m: u16| f.iter().filter(|o| **o == m).count();
-                let best = if f.iter().all(|m| *m == f[0]) {
+                let often = |m: u16| f.iter().filter(|o| **o == m).count();
+                let c = IVec3::new(x, y, z);
+                count[at(c)] = k as u8;
+                out[at(c)] = if f.iter().all(|m| *m == f[0]) {
                     f[0]
                 } else {
-                    f.iter().copied().max_by_key(|m| (count(*m), std::cmp::Reverse(*m))).unwrap_or(f[0])
+                    f.iter().copied().max_by_key(|m| (often(*m), std::cmp::Reverse(*m))).unwrap_or(f[0])
                 };
-                out[(x + half.x * (y + half.y * z)) as usize] = best;
+                if k < 4 {
+                    few.push(c);
+                }
             }
         }
     }
-    if !any {
-        // Only scattered single voxels: keep them all.
-        for z in 0..dims.z {
-            for y in 0..dims.y {
-                for x in 0..dims.x {
-                    let m = voxels[row(y, z) + x as usize];
-                    if solid(m) {
-                        out[(x / 2 + half.x * (y / 2 + half.y * (z / 2))) as usize] = m;
-                    }
-                }
-            }
+    for c in few {
+        let beside = [IVec3::X, IVec3::Y, IVec3::Z]
+            .into_iter()
+            .flat_map(|d| [c - d, c + d])
+            .any(|q| q.cmpge(IVec3::ZERO).all() && q.cmplt(half).all() && count[at(q)] >= 4);
+        if beside {
+            out[at(c)] = 0;
         }
     }
     (half, out)
@@ -663,7 +661,8 @@ mod tests {
     #[test]
     fn levels_follow_the_distance() {
         let pixel = 0.001;
-        // A 4 mm voxel is a pixel at 4 m.
+        // An 8 mm voxel is LEVEL_PIXELS of a pixel at 5.6 m.
+        let level_for = |v: f64, d: f64, p: f64| super::level_for(v, d / LEVEL_PIXELS, p);
         assert_eq!(level_for(0.004, 0.0, pixel), 0);
         assert_eq!(level_for(0.004, -1.0, pixel), 0);
         assert_eq!(level_for(0.004, 7.9, pixel), 0);
@@ -673,20 +672,28 @@ mod tests {
     }
 
     #[test]
-    fn halving_keeps_thin_things() {
-        // A rod one voxel thick along x stays; a lone voxel beside it goes.
+    fn halving_keeps_thin_things_and_sizes() {
+        // A rod one voxel thick along x stays.
         let d = IVec3::new(9, 4, 4);
         let mut v = vec![0u16; 9 * 16];
         v[..9].fill(5);
-        v[8 + 9 * (3 + 4 * 3)] = 7;
         let (h, o) = halve_model(d, &v);
         assert_eq!(h, IVec3::new(5, 2, 2));
-        assert_eq!(&o[..4], &[5; 4]);
-        assert_eq!(o[4 + 5 * (1 + 2)], 0);
-        // Alone, it stays.
-        let mut v = vec![0u16; 9 * 16];
-        v[8 + 9 * (3 + 4 * 3)] = 7;
-        assert_eq!(halve_model(d, &v).1[4 + 5 * (1 + 2)], 7);
+        assert_eq!(&o[..5], &[5; 5]);
+        assert!(o[5..].iter().all(|m| *m == 0));
+        // A ball keeps its volume, twice over.
+        let ball = |p: IVec3| (p.as_vec3() + 0.5 - 20.0).length() < 17.0;
+        let d = IVec3::splat(40);
+        let mut v: Vec<u16> = (0..64_000)
+            .map(|i| ball(IVec3::new(i % 40, i / 40 % 40, i / 1600)) as u16)
+            .collect();
+        let full = v.iter().filter(|m| **m != 0).count() as f64;
+        let mut d = d;
+        for k in 1..=2 {
+            (d, v) = halve_model(d, &v);
+            let now = v.iter().filter(|m| **m != 0).count() as f64 * 8f64.powi(k);
+            assert!((now / full - 1.0).abs() < 0.08, "{k}: {}", now / full);
+        }
     }
 
     #[test]
