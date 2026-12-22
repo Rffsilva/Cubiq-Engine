@@ -450,6 +450,53 @@ A tiny example (a coin): `tempo 300` / `voice c = chip` /
 voices `pad`, `bass`, `flute`, `kick`, `hat`, and parts like
 `pad vol=-6: | {Am} | {F} | {C} | {G} |`.
 
+## Let people judge: reviews of sounds and animations
+
+Your own checks (`sound_listen`, `rig_preview`) find mistakes; only a
+person can say that a sword sounds like a crystal glass or a kick has no
+weight. A review puts a set of sounds and animations on one page. The
+person plays each one, rates it good, okay or bad, picks tags and writes
+a note, and you read the answers as data.
+
+1. Make the things and fix what your own checks find.
+2. `review_open {"name": "combat", "items": [...]}`. Each item says what
+   it is `meant` to be ("sword hitting a wooden shield"): without that
+   people cannot judge. `show` holds what to play:
+   - `{"sound": "clang"}`, a file in the project (`{"file":
+     "refs/kick.webm"}`: wav, ogg, mp4, webm, gif, png, jpg) or a Hum
+     `{"source": "..."}`;
+   - `{"rig": "player", "clip": "kick", "sound": "thud", "sound_at_s":
+     0.42}`: the figure moves in 3D, the person turns it and slows it
+     down, and the sound lands with the hit;
+   - 2 to 4 of them, each with a `label`: the person also picks the best.
+   `original` (a real recording or movement) plays next to a copy on the
+   same clock, and the question becomes same, close or different. 10 to
+   20 items is a comfortable sitting. Offer your own words with
+   `problem_tags` and `praise_tags`, or ask your own `question`.
+3. Give the person the `url`. It works at the computer the engine runs
+   on; `open_browser: true` opens it there, `phone: true` adds an address
+   for a phone on the same Wi-Fi. A person somewhere else gets the page
+   as one file (`page_file`), presses "Copy my answers" and pastes them
+   to you: `review_rate {"name": "combat", "pasted": "..."}`. If they
+   just tell you what they think, record it with `review_rate` and
+   `answers`; never record a guess of your own. A person can also open
+   the newest review without you: `cubiq review <project>`. Do that too
+   after `cubiq tool review_open`, whose own address ends with the call.
+4. `review_read {"name": "combat", "wait_s": 50}`: a summary, then the
+   items, bad first, each with the rating, tags, note, picked version and
+   `do_next` (what each tag usually means and what to change). The note
+   says more than the tags. `ears_wrong` marks sounds where the engine's
+   ears and the person disagree: the person is right. `changed_since`
+   means you changed the thing after it was judged.
+5. Fix the bad and okay ones and call `review_open` with the same name
+   and ids: the next round shows the person what they said last time, and
+   `before` lets you see whether it got better.
+
+`review_list` shows every review and the people's taste over all rounds:
+what they praise, what they turn down and their notes. Read it before you
+make new sounds or moves. Answers live in the project under `reviews/`
+(commit them; packaged games leave them out).
+
 ## Assets from words: sound effects, music and models
 
 When nothing in the library fits and there is no pack, make the asset

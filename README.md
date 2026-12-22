@@ -148,6 +148,7 @@ the game.
 | `cubiq tool <name> '<json>'` | Call one MCP tool from a shell, no MCP client needed (`--list` lists them) |
 | `cubiq package <project> --out <dir>` | A folder players can run |
 | `cubiq serve <project>` | Dedicated multiplayer server |
+| `cubiq review <project> [name]` | Judge the sounds and animations an agent put up: play, rate, tag and comment in the browser (`--phone` for a phone on the same Wi-Fi) |
 | `cubiq check <project>` | Bots play every level to its win; PASS/FAIL table |
 | `cubiq doctor` | Check GPU, folders, scripting; print MCP settings |
 | `cubiq selftest`, `cubiq bench`, `cubiq screenshot` | Renderer checks and the benchmark ([docs/engine.md](docs/engine.md)) |
