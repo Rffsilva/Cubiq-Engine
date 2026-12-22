@@ -93,7 +93,7 @@ impl VoxelServer {
 #[tool_router(router = review_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Put sounds and animations up for people to judge. The engine makes one page where they play each item (animations turn in 3D, in slow motion if wanted), rate it good, okay or bad, pick tags and write a note; review_read gives you the answers. You cannot hear or feel a thing the way a player does, so do this before calling a set of sounds or moves finished. Every item says what it is `meant` to be. Show one thing, 2 to 4 versions to choose between, or a copy next to its `original`. Same name again = next round, with the last answers shown. Fix what your own checks find first (sound_listen, rig_preview). Example: {\"name\": \"combat\", \"items\": [{\"meant\": \"sword hitting a wooden shield\", \"show\": [{\"sound\": \"clang\"}]}, {\"meant\": \"heavy front kick\", \"show\": [{\"rig\": \"player\", \"clip\": \"kick\", \"sound\": \"thud\", \"sound_at_s\": 0.4}]}, {\"id\": \"jump\", \"meant\": \"small hop\", \"show\": [{\"sound\": \"jump_a\"}, {\"sound\": \"jump_b\"}]}]}."
+        description = "Put sounds and animations up for people to judge. The engine makes one page where they play each item (animations turn in 3D, in slow motion if wanted), score it from 1 to 10, pick tags and write a note; review_read gives you the answers. You cannot hear or feel a thing the way a player does, so do this before calling a set of sounds or moves finished. Every item says what it is `meant` to be. Show one thing, 2 to 4 versions to choose between, or a copy next to its `original`. Same name again = next round, with the last answers shown. Fix what your own checks find first (sound_listen, rig_preview). Example: {\"name\": \"combat\", \"items\": [{\"meant\": \"sword hitting a wooden shield\", \"show\": [{\"sound\": \"clang\"}]}, {\"meant\": \"heavy front kick\", \"show\": [{\"rig\": \"player\", \"clip\": \"kick\", \"sound\": \"thud\", \"sound_at_s\": 0.4}]}, {\"id\": \"jump\", \"meant\": \"small hop\", \"show\": [{\"sound\": \"jump_a\"}, {\"sound\": \"jump_b\"}]}]}."
     )]
     async fn review_open(&self, ct: CancellationToken, Parameters(a): Parameters<ReviewOpenArgs>) -> Result<Json<ReviewShown>, ToolError> {
         let Json((desk, page)) = self
@@ -117,7 +117,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "What people said about a review: a summary, then every item, bad first, with rating, tags, note and picked version, what each problem tag usually means and how to fix it (`do_next`), what they said in the round before, and where the engine's own ears were wrong (`ears_wrong`: trust the person). The note outranks the tags. `wait_s` waits for the person to finish. Fix the bad and okay ones, then review_open the same name with the same ids for the next round. Example: {\"name\": \"combat\", \"wait_s\": 50}.",
+        description = "What people said about a review: a summary, then every item, bad first, with score, tags, note and picked version, what each problem tag usually means and how to fix it (`do_next`), what they said in the round before, and where the engine's own ears were wrong (`ears_wrong`: trust the person). The note outranks the tags. `wait_s` waits for the person to finish. Fix the bad and okay ones, then review_open the same name with the same ids for the next round. Example: {\"name\": \"combat\", \"wait_s\": 50}.",
         annotations(read_only_hint = true)
     )]
     async fn review_read(&self, ct: CancellationToken, Parameters(a): Parameters<ReviewReadArgs>) -> Result<Json<ReviewResult>, ToolError> {
@@ -140,7 +140,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Record what a person told you in words, or the text they pasted from the page's \"Copy my answers\" button. Record only what a person really said, never your own guess. Example: {\"name\": \"combat\", \"answers\": [{\"item\": \"clang\", \"rating\": \"bad\", \"tags\": [\"sounds synthetic\"], \"note\": \"like a crystal glass\"}]} or {\"name\": \"combat\", \"pasted\": \"{...}\"}.",
+        description = "Record what a person told you in words, or the text they pasted from the page's \"Copy my answers\" button. Record only what a person really said, never your own guess. Example: {\"name\": \"combat\", \"answers\": [{\"item\": \"clang\", \"score\": 3, \"tags\": [\"sounds synthetic\"], \"note\": \"like a crystal glass\"}]} or {\"name\": \"combat\", \"pasted\": \"{...}\"}.",
         annotations(idempotent_hint = true)
     )]
     async fn review_rate(&self, ct: CancellationToken, Parameters(a): Parameters<ReviewRate>) -> Result<Json<ReviewResult>, ToolError> {

@@ -12,6 +12,34 @@ It runs on macOS (Apple Silicon), Windows and Linux.
 |---|---|---|---|
 | ![terrain](docs/images/terrain.png) | ![forest](docs/images/forest.png) | ![city](docs/images/city.png) | ![editor](docs/images/editor-library.png) |
 
+**Highlight: people that move like people, written as text.** Kata is the
+engine's language for movement: an agent writes a move as a few lines of
+text, reads back what it looks like, and can copy a recorded movement into
+the same kind of text.
+
+| A front kick | A walk |
+|---|---|
+| ![A figure made of cubes throws a front kick, at full speed and then in slow motion](docs/images/kata-front-kick.gif) | ![A figure made of cubes walks](docs/images/kata-walk.gif) |
+| Copied into Kata from a recording of a real person | Written by an AI from nothing, no recording |
+
+Half a stride of that walk, without the four poses it names
+([the whole language](crates/voxel-kata/src/LANGUAGE.md)):
+
+```
+body human height=1.75
+meant walk
+loop
+at 0    contact: hips fwd=0 right=0 up=-0.045
+at 0.11 down:    hips fwd=0.142 right=0.02 up=-0.04
+at 0.28 pass:    hips fwd=0.355 right=0.03 up=-0.012
+at 0.44 reach:   hips fwd=0.568 right=0.02 up=-0.012
+at 0.55 mirror contact: hips fwd=0.71 right=0 up=-0.045
+```
+
+<sub>The kick: the data used in this project was obtained from
+mocap.cs.cmu.edu (subject 144, take 06). The database was created with
+funding from NSF EIA-0196217.</sub>
+
 What is in the box:
 
 - **`cubiq`** (also answers to its old name `voxel`), one program that does everything: makes projects, runs the

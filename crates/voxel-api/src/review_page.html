@@ -54,7 +54,9 @@ button:hover{border-color:var(--mute)}
 fieldset{border:0;padding:0;margin:18px 0 0}
 legend{padding:0;margin:0 0 8px;font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:8px}
-.rate button{flex:1 1 90px;font-weight:600}
+.rate{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px}
+.rate button{padding:0;min-height:48px;font-weight:600;font-variant-numeric:tabular-nums}
+.ends{display:flex;justify-content:space-between;margin:4px 0 0;color:var(--mute);font-size:14px}
 .rate button[aria-checked=true]{color:var(--card);border-color:transparent}
 .rate [data-r=good][aria-checked=true]{background:var(--good)}
 .rate [data-r=okay][aria-checked=true]{background:var(--okay)}
@@ -180,7 +182,7 @@ function ending(all = items.every(i => answers[i.id]?.rating)) {
     : (all ? 'All done, thank you. Copy your answers and paste them to your AI.' : 'When you are finished, copy your answers and paste them to your AI.');
 }
 $('copy').addEventListener('click', async () => {
-  const text = JSON.stringify({review: R.name, round: R.round, by: by.value || undefined, answers: list(items.map(i => i.id)).filter(a => a.rating || a.tags.length || a.note || a.pick)});
+  const text = JSON.stringify({review: R.name, round: R.round, by: by.value || undefined, answers: list(items.map(i => i.id)).filter(a => a.rating || a.tags.length || a.note || a.pick !== undefined || a.next_to_original)});
   let ok = true;
   try { await navigator.clipboard.writeText(text); } catch { ok = false; }
   const out = $('out'); out.value = text; out.hidden = false;
@@ -367,7 +369,7 @@ function stage(it, media) {
 }
 
 // ------------------------------------------------------------------ cards
-const cards = new Map(), WORD = {good: 'good', okay: 'okay', bad: 'bad'};
+const cards = new Map(), word = s => s * 10 >= R.scale * 8 ? 'good' : s * 10 >= R.scale * 5 ? 'okay' : 'bad';
 let now = 0;
 function focus(k, scroll) {
   now = Math.max(0, Math.min(items.length - 1, k));
@@ -381,7 +383,7 @@ function choice(box, attr, get, set) {
     e.preventDefault(); e.stopPropagation();
     const all = [...box.querySelectorAll('button')], b = all[(all.indexOf(document.activeElement) + d + all.length) % all.length]; b.focus(); set(b.dataset[attr]);
   });
-  return () => { const v = get(); box.querySelectorAll('button').forEach((b, i) => { const on = b.dataset[attr] === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on || (!v && i === 0) ? 0 : -1; }); };
+  return () => { const v = get(); box.querySelectorAll('button').forEach((b, i) => { const on = b.dataset[attr] === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on || (v === undefined && i === 0) ? 0 : -1; }); };
 }
 items.forEach((it, k) => {
   const many = it.show.length > 1, orig = it.original;
@@ -391,7 +393,7 @@ items.forEach((it, k) => {
   const box = el('article', {tabindex: -1, 'aria-label': `${k + 1}. ${it.meant}`}, el('h2', {}, `${k + 1}. ${it.meant}`));
   if (it.about) box.append(el('p', {class: 'about'}, it.about));
   for (const l of it.last) {
-    const bits = [l.rating && WORD[l.rating], ...l.tags].filter(Boolean).join(', ');
+    const bits = [l.score ? `${l.score} of ${l.scale}` : l.rating, ...l.tags].filter(Boolean).join(', ');
     box.append(el('p', {class: 'last'}, `Last time ${l.by === 'person' ? 'you' : l.by} said: ${bits}${l.note ? `${bits ? '. ' : ''}“${l.note}”` : ''}`));
   }
   let players;
@@ -399,15 +401,23 @@ items.forEach((it, k) => {
   else { const s = stage(it, media); players = [s]; box.append(s.box); }
   const redraw = [];
   if (many) {
-    const p = el('div', {class: 'row pick', role: 'radiogroup', 'aria-label': 'Best version'}, ...it.show.map(m => el('button', {type: 'button', role: 'radio', 'data-p': m.label}, m.label)));
+    const p = el('div', {class: 'row pick', role: 'radiogroup', 'aria-label': 'Best version'}, ...it.show.map(m => el('button', {type: 'button', role: 'radio', 'data-p': m.label}, m.label)),
+      el('button', {type: 'button', role: 'radio', 'data-p': ''}, 'None of them'));
     redraw.push(choice(p, 'p', () => answers[it.id]?.pick, v => { answerOf(it.id).pick = v; draw(); changed(it.id); }));
     box.append(el('fieldset', {}, el('legend', {}, 'Which one is best?'), p));
   }
-  const words = orig ? ['Same', 'Close', 'Different'] : ['Good', 'Okay', 'Bad'];
-  const ask = it.question || (orig ? (many ? 'Is the best one the same as the original?' : 'Is the copy the same as the original?') : many ? 'And is the best one good enough?' : 'Is it good?');
-  const rate = el('div', {class: 'row rate', role: 'radiogroup', 'aria-label': ask}, ...['good', 'okay', 'bad'].map((r, i) => el('button', {type: 'button', role: 'radio', 'data-r': r}, words[i])));
-  redraw.push(choice(rate, 'r', () => answers[it.id]?.rating, v => { answerOf(it.id).rating = v; focus(k); draw(); changed(it.id); }));
-  box.append(el('fieldset', {}, el('legend', {}, ask), rate));
+  // The score is for the thing we made, never for the original.
+  const which = () => { const p = many ? answers[it.id]?.pick : undefined; return p ? p : p === '' ? 'the closest one' : many ? 'the best one' : orig ? 'the copy' : 'it'; };
+  const ask = el('legend', {}), rate = el('div', {class: 'row rate', role: 'radiogroup'}, ...Array.from({length: R.scale}, (_, i) => el('button', {type: 'button', role: 'radio', 'data-s': i + 1, 'data-r': word(i + 1)}, String(i + 1))));
+  redraw.push(choice(rate, 's', () => answers[it.id]?.score?.toString(), v => { const a = answerOf(it.id); a.score = +v; a.rating = word(a.score); focus(k); draw(); changed(it.id); }));
+  redraw.push(() => { ask.textContent = it.question || `How good is ${which()}?`; rate.setAttribute('aria-label', ask.textContent); });
+  box.append(el('fieldset', {}, ask, rate, el('div', {class: 'ends'}, el('span', {}, 'Terrible'), el('span', {}, 'Perfect'))));
+  if (orig) {
+    const ask = el('legend', {}), like = el('div', {class: 'row pick', role: 'radiogroup'}, ...['same', 'close', 'different', 'better'].map(l => el('button', {type: 'button', role: 'radio', 'data-l': l}, l[0].toUpperCase() + l.slice(1))));
+    redraw.push(choice(like, 'l', () => answers[it.id]?.next_to_original, v => { answerOf(it.id).next_to_original = v; draw(); changed(it.id); }));
+    redraw.push(() => { const w = which(); ask.textContent = `${w[0].toUpperCase() + w.slice(1)} next to the original (optional)`; like.setAttribute('aria-label', ask.textContent); });
+    box.append(el('fieldset', {}, ask, like));
+  }
   const tag = (n, p) => el('button', {type: 'button', class: p ? 'p' : null, 'data-t': n, 'aria-pressed': 'false', onclick: () => {
     const a = answerOf(it.id), i = a.tags.indexOf(n); i < 0 ? a.tags.push(n) : a.tags.splice(i, 1); draw(); changed(it.id);
   }}, n);
@@ -424,24 +434,25 @@ items.forEach((it, k) => {
     more.hidden = !(a.rating || a.tags.length || a.note);
     // The likelier list first: what is wrong, or what is right.
     if (a.rating === 'good' ? more.firstChild !== fg : a.rating && more.firstChild !== fb) more.prepend(a.rating === 'good' ? fg : fb);
+    note.placeholder = a.rating && a.rating !== 'good' && !a.tags.length ? 'What would make it better? One word is enough' : 'In your own words (helps most)';
     more.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', String(a.tags.includes(b.dataset.t))));
     if (document.activeElement !== note) note.value = a.note || '';
   }
-  cards.set(it.id, {box, draw, players, rate: r => rate.querySelector(`[data-r=${r}]`).click()});
+  cards.set(it.id, {box, draw, players, rate: s => rate.querySelector(`[data-s="${s}"]`)?.click()});
   $('list').append(box); $('steps').append(el('i'));
 });
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('textarea,input')) return;
   const c = cards.get(items[now].id), n = +e.key;
   if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); c.players[0].toggle(); }
-  else if (n >= 1 && n <= 3) c.rate(['good', 'okay', 'bad'][n - 1]);
+  else if (/^[0-9]$/.test(e.key)) c.rate(n || 10);
   else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); focus(now + 1, true); }
   else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); focus(now - 1, true); }
 });
 
 $('title').textContent = R.title + (R.round > 1 ? `, round ${R.round}` : '');
 if (R.intro) { $('intro').textContent = R.intro; $('intro').hidden = false; }
-$('how').textContent = `Play each one, then say what you think. ${matchMedia('(pointer:fine)').matches ? 'Keys: space plays, 1 2 3 rate, up and down move between them.' : items.some(i => i.show[0].type === 'motion') ? 'Drag a figure to look around it.' : ''}`;
+$('how').textContent = `Play each one, then say what you think. ${matchMedia('(pointer:fine)').matches ? 'Keys: space plays, numbers score (0 is 10), up and down move between them.' : items.some(i => i.show[0].type === 'motion') ? 'Drag a figure to look around it.' : ''}`;
 focus(0); progress(); load();
 })();
 </script>
