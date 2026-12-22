@@ -17,6 +17,11 @@ schemars.workspace = true
 crossbeam-channel.workspace = true
 log.workspace = true
 getrandom = "0.4"
+quinn = { version = "0.11.12", default-features = false, features = ["log", "runtime-tokio", "rustls-aws-lc-rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+hmac = "0.13"
+sha2 = "0.11"
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
