@@ -1287,22 +1287,46 @@ impl PlaySession {
         let mut path_tick = 0;
         let mut next = 0usize;
         let mut no_path: Option<String> = None;
+        // The path only leads near the goal.
+        let mut short = false;
+        let mut still_since = 0;
+        let mut still_at = DVec3::splat(f64::MAX);
         while ran < t.ticks {
             let pos = DVec3::from_array(self.bot_states()[b].pos);
             let flat = |a: DVec3, b: DVec3| glam::DVec2::new(a.x - b.x, a.z - b.z).length();
+            let on_floor = self.bot_states()[b].on_ground;
+            if flat(pos, still_at) > 0.5 {
+                (still_at, still_since) = (pos, ran);
+            }
             if flat(pos, goal) < 0.6 && (pos.y - goal.y).abs() < 1.5 {
                 stopped = Some("arrived".to_string());
                 break;
             }
-            if path.is_empty() || ran >= path_tick + 30 {
-                path = self.nav_path(pos, goal, 40_000).map(|p| p.points).unwrap_or_else(|e| {
-                    no_path = Some(e);
-                    vec![voxel_sim::nav::Waypoint {
-                        pos: goal.to_array(),
-                        jump: false,
-                        leap: false,
-                    }]
-                });
+            // Off the path (pushed, fell, or the goal's way changed)?
+            let lost = path.get(next).is_none_or(|q| {
+                let to = DVec3::from_array(q.pos);
+                let from = DVec3::from_array(path[next.saturating_sub(1)].pos);
+                let leg = to - from;
+                let t = ((pos - from).dot(leg) / leg.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                on_floor && ((from + leg * t) - pos).length() > 1.5
+            });
+            let still = ran >= still_since + 45;
+            if path.is_empty() || ((lost || still) && ran >= path_tick + 30) || ran >= path_tick + 300 {
+                still_since = ran;
+                path = self
+                    .nav_path(pos, goal, 40_000)
+                    .map(|p| {
+                        short = !p.complete;
+                        p.points
+                    })
+                    .unwrap_or_else(|e| {
+                        no_path = Some(e);
+                        vec![voxel_sim::nav::Waypoint {
+                            pos: goal.to_array(),
+                            jump: false,
+                            leap: false,
+                        }]
+                    });
                 path_tick = ran;
                 next = 1.min(path.len().saturating_sub(1));
             }
@@ -1313,6 +1337,15 @@ impl PlaySession {
                 } else {
                     break;
                 }
+            }
+            if short && next + 1 >= path.len() && path.last().is_some_and(|q| flat(DVec3::from_array(q.pos), pos) < 0.45) {
+                stopped = Some(format!(
+                    "as near as there is a way: {:.1} m from it, {:.1} m {}",
+                    flat(pos, goal),
+                    (goal.y - pos.y).abs(),
+                    if goal.y >= pos.y { "below it" } else { "above it" }
+                ));
+                break;
             }
             let wp = path.get(next).cloned().unwrap_or(voxel_sim::nav::Waypoint {
                 pos: goal.to_array(),

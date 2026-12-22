@@ -170,6 +170,12 @@ impl std::fmt::Display for NavError {
 /// not stop it standing (metres; at most half the step height).
 pub const KNEE: f64 = 0.25;
 
+/// A search that came this near the goal (metres), in sight of it, stops
+/// after looking at [`SETTLE_NODES`] more squares without coming nearer.
+pub const SETTLE_NEAR: f64 = 1.0;
+/// See [`SETTLE_NEAR`].
+pub const SETTLE_NODES: usize = 400;
+
 /// How far sideways of a goal a character may stop when it does not fit at
 /// the goal itself, metres.
 pub const BESIDE: f64 = 1.5;
@@ -615,7 +621,10 @@ pub struct Search {
     leapt: Vec<bool>,
     index: SquareMap<Key, usize>,
     open: BinaryHeap<Open>,
+    /// The node nearest the goal so far, how far off it is, and how many
+    /// squares had been looked at when it was found.
     best: (f64, usize),
+    best_at: usize,
     reached: Option<usize>,
     explored: usize,
     reach: SquareMap<Key, Option<i32>>,
@@ -646,6 +655,7 @@ impl Search {
             index: SquareMap::from_iter([(sk, 0)]),
             open: BinaryHeap::new(),
             best: (0.0, 0),
+            best_at: 0,
             reached: None,
             explored: 0,
             reach: SquareMap::default(),
@@ -654,7 +664,7 @@ impl Search {
         };
         let h0 = s.h(sk);
         s.open.push(Open { f: h0, g: 0.0, node: 0 });
-        s.best = (h0, 0);
+        s.best = (s.off(sk), 0);
         Ok(s)
     }
 
@@ -675,6 +685,11 @@ impl Search {
         let (x, z) = ((k.0 as f64 + 0.5) * self.p.cell, (k.1 as f64 + 0.5) * self.p.cell);
         let (a, b) = ((x - self.goal.x).abs(), (z - self.goal.z).abs());
         HEURISTIC_WEIGHT * (a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b))
+    }
+
+    /// How far a square is from the goal, up and down counted too.
+    fn off(&self, k: Key) -> f64 {
+        self.h(k) + (k.2 - self.gk.2).abs() as f64 * self.vs
     }
 
     /// Look at up to `budget` more squares. The path when the search is
@@ -713,9 +728,10 @@ impl Search {
             self.explored += 1;
             spent += 1;
             let k = self.keys[o.node];
-            let hk = self.h(k);
-            if hk < self.best.0 {
-                self.best = (hk, o.node);
+            let off = self.off(k);
+            if off < self.best.0 {
+                self.best = (off, o.node);
+                self.best_at = self.explored;
             }
             if (k.0, k.1) == (gk.0, gk.1) && ((k.2 - gk.2) as f64 * vs).abs() <= p.step_up + 1e-9 {
                 self.reached = Some(o.node);
@@ -723,6 +739,16 @@ impl Search {
             }
             if self.explored >= p.max_nodes {
                 return true;
+            }
+            // Next to the goal with nothing between, and nothing nearer
+            // found for a while (furniture stands on the last bit): that is
+            // as near as it gets, and no reason to search the whole world.
+            if self.explored == self.best_at + SETTLE_NODES && self.best.0 <= SETTLE_NEAR * HEURISTIC_WEIGHT {
+                let eye = DVec3::new(0.0, 1.0, 0.0);
+                let at = g.feet(self.keys[self.best.1]);
+                if line_of_sight(g.w, at + eye, self.goal + eye) {
+                    return true;
+                }
             }
             let here = g.feet(k);
             let mut moves: Vec<(Key, bool)> = Vec::with_capacity(16);
@@ -1143,6 +1169,36 @@ mod tests {
         let r = find_path(&mut w, &p, DVec3::new(-3.0, 0.0, 0.0), goal).unwrap();
         let end = r.points.last().unwrap().pos;
         assert!(r.complete && (end[0] - goal.x).hypot(end[2] - goal.z) <= BESIDE + p.cell, "{end:?}");
+    }
+
+    #[test]
+    fn stops_soon_when_the_last_bit_is_blocked() {
+        let mut w = TestWorld {
+            vs: 0.0625,
+            ..Default::default()
+        };
+        slab(&mut w, -10.0, 10.0, 0.0);
+        // A knee-high fence, too high to step over, around the goal, and no
+        // jumping: the goal itself cannot be reached, 0.75 m from it can.
+        for x in -8..=8i32 {
+            for z in -8..=8i32 {
+                if x.abs() == 8 || z.abs() == 8 {
+                    for y in 0..14 {
+                        w.solid.insert(IVec3::new(x + 48, y, z));
+                    }
+                }
+            }
+        }
+        let p = NavParams {
+            jump_up: 0.0,
+            max_nodes: 50_000,
+            ..Default::default()
+        };
+        let goal = DVec3::new(3.03, 0.0, 0.03);
+        let r = find_path(&mut w, &p, DVec3::new(-3.0, 0.0, 0.0), goal).unwrap();
+        let end = DVec3::from_array(r.points.last().unwrap().pos);
+        assert!(!r.complete && (end - goal).length() < 1.3, "{end:?}");
+        assert!(r.explored < 1_000, "{}", r.explored);
     }
 
     #[test]
