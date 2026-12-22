@@ -686,6 +686,7 @@ fn player(p: &Player, a: &Actor, t: f64, table: &mut Table) -> ApiResult<(Vec<Sh
                 rough: 0.9,
                 metal: 0.0,
                 glow: 0.0,
+                ..Default::default()
             };
             let [p0, p1, p2] = f.at;
             let n = (p1 - p0).cross(p2 - p0).normalize_or_zero();

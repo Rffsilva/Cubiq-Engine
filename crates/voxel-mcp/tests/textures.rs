@@ -130,3 +130,28 @@ async fn a_texture_from_a_picture_keeps_the_picture_with_it() {
     let e = refused(&mut c, "texture_look", json!({"source": out})).await;
     assert!(e.contains("outside"), "{e}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clay_model_wears_the_surfaces_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    let source = "model doll\nstyle painted\ncolor hide #a04030 surface=leather\ncolor steel #9a9aa7 metal=1\n\
+                  ball r=0.3 at=0,0.3,0 color=hide\nbox size=0.1,0.8,0.1 at=0.45,0.4,0 color=steel\n";
+    ok(&mut c, "model_write", json!({"name": "doll", "source": source})).await;
+    let kinds = |l: &Value| {
+        let all = l["materials"].as_array().unwrap().clone();
+        let mine = all.into_iter().filter(|m| m["name"].as_str().unwrap().starts_with("doll_"));
+        mine.map(|m| (m["metal"] == true, m["surface"].clone())).collect::<Vec<_>>()
+    };
+    let first = kinds(&ok(&mut c, "material_list", json!({})).await);
+    assert!(first.iter().any(|k| !k.0 && k.1["texture"] == "leather"), "{first:?}");
+    assert!(first.iter().any(|k| k.0 && k.1["texture"].is_null()), "{first:?}");
+    assert!(first.iter().all(|k| k.1["round"] == 1.0), "{first:?}");
+
+    // A texture chosen by hand stays when the model is written again.
+    ok(&mut c, "material_texture", json!({"materials": ["doll_*"], "texture": "scales"})).await;
+    ok(&mut c, "model_write", json!({"name": "doll", "source": source, "overwrite": true})).await;
+    let again = kinds(&ok(&mut c, "material_list", json!({})).await);
+    assert_eq!(again.len(), first.len());
+    assert!(again.iter().all(|k| k.1["texture"] == "scales"), "{again:?}");
+}

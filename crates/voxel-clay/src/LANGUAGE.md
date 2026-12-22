@@ -134,6 +134,8 @@ twist swing spread`), without changing the model at rest.
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock scales fur bark planks bricks hammered cloth, with
 `size` of one bump and `depth`.
+In a game, bark, fur, hammered and cloth, and all of these six, also give the
+voxels a matching surface texture.
 Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
 (a beast's: thick, creased, blotched),
 `leather` (a net of veins, for wings too), `horn` (growth rings), `hair`

@@ -683,7 +683,8 @@ one already. The world, stamped models and moving characters all show them.
   takes it off. `material_define` takes the same as `surface`.
 - `round` is how light falls: 1 follows the shape (bodies, rocks, hills),
   0 keeps every cube sharp (walls, furniture, a blocky style). Models made
-  with Clay are round from the start. The outline stays made of voxels.
+  with Clay are round from the start, and colours with `surface=skin`,
+  `leather`, `fur`, `bark`, `horn`, `cloth` or `worn` get a texture too. The outline stays made of voxels.
 - `texture_language` is the whole language and `texture_source` the text
   of any texture. `texture_write {"name": "old_brick", "source": "..."}`
   saves yours and answers with a picture and a report; read its notes and

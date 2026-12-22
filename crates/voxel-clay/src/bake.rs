@@ -352,6 +352,7 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
                 rough: m[7] as f32 / 255.0,
                 metal: m[8] as f32 / 255.0,
                 glow: (m[6] == 0) as u8 as f32,
+                ..Paint::default()
             });
         }
         own.faces.push([n, n + 1, n + 2]);
@@ -400,6 +401,7 @@ impl Baked {
                 rough: s[7],
                 metal: s[8],
                 glow: (s[6] < 0.05) as u8 as f32,
+                ..Paint::default()
             },
             (Vec3::new(s[3], s[4], s[5]) * 2.0 - Vec3::ONE).normalize_or(Vec3::Y),
             if s[6] < 0.05 { 1.0 } else { s[6] },
