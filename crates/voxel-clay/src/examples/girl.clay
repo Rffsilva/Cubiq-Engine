@@ -1,0 +1,56 @@
+model girl "a girl in a wide straw hat and a white dress with blue pattern, kneeling with a white rabbit, woodblock print"
+style toon grain=0.0 outline=1.6 bands=2
+color skin #c9744f
+color straw #f3d59a
+color straw2 #e8b878
+color hair #1c1712
+color dress #f1e8d0
+color blue #3b5b8f
+color rabbit #f4efe2
+color pink #e09a78
+meant arm=2 hat=1 rabbit_ear=2 eye=2
+part skirt at=0,0,0
+  tube -0.12,0.0,0 -0.07,0.16,0 0.0,0.3,0 r=0.36x0.33,0.3x0.27,0.15x0.14 flat color=dress
+  ball at=0.16,0.13,0.12 size=0.5,0.2,0.26 pair blend=0.12 color=dress
+  cut box at=0,-0.2,0 size=2,0.4,2 color=dress
+  paint box at=0,0.075,0 size=2,0.014,2 color=blue
+  paint box at=0,0.012,0 size=2,0.014,2 color=blue
+  paint ball at=0.42*cos(i*15),0.043,0.38*sin(i*15) size=0.17,0.03,0.05 turn=0,-i*15,0 copies=24 color=blue
+part chest on skirt at=0,0.27,0 melt=0.03
+  tube 0,0,0 0.02,0.12,0 0.03,0.21,0 r=0.12x0.135,0.115x0.14,0.075x0.1 wide=right color=dress
+  ring r=0.115 thick=0.014 at=0.03,0.185,0 color=blue
+part arm on chest at=0.03,0.17,0.13 pair melt=0.02
+  tube 0,0.01,-0.03 0.04,-0.03,0.05 0.05,-0.05,0.07 r=0.06,0.07,0.072 color=dress
+  paint ball at=0.05,-0.05,0.07 size=0.05,0.2,0.2 color=blue
+  tube 0.05,-0.04,0.06 0.13,-0.13,0.09 0.28,-0.14,0.0 r=0.042,0.036,0.026 color=skin
+  ball at=0.31,-0.14,-0.02 size=0.075,0.05,0.045 blend=0.02 color=skin
+part neck on chest at=0.03,0.2,0
+  cyl 0,0,0 0.012,0.09,0 r=0.045 color=skin
+part head on neck at=0.015,0.15,0 turn=0,0,-10
+  ball size=0.2,0.23,0.19 color=skin
+  ball at=0.04,-0.05,0 size=0.13,0.12,0.13 blend=0.04 color=skin
+  ball at=0.108,-0.015,0 size=0.03,0.035,0.03 blend=0.02 color=skin
+  paint ball at=0.1,-0.062,0 size=0.05,0.014,0.045 color=hair
+  tube -0.02,0.07,0.085 0.0,0.0,0.1 0.02,-0.09,0.095 r=0.03,0.028,0.006 pair color=hair
+  ball at=-0.04,0.015,0 size=0.19,0.25,0.225 color=hair
+  tube 0.095,0.075,0.025*(i-2) 0.112,0.035,0.028*(i-2) r=0.018,0.003 copies=5 color=hair
+  paint ball at=0.09,0.0,0.042 size=0.05,0.007,0.04 pair color=hair
+part eye on head at=0.092,-0.002,0.042 pair
+  tube 0,0.004,-0.016 0.004,-0.005,0 -0.006,0.003,0.018 r=0.0035 color=hair
+part hat on head at=-0.01,0.085,0 turn=0,0,4
+  lathe 0.0,0.27 0.03,0.262 0.055,0.2 0.09,0.05 0.13,0.012 0.3,0.0 0.36,0.045 0.375,0.045 0.31,-0.025 0.0,-0.02 color=straw
+  ring r=0.1 thick=0.022,0.05 at=0,0.04,0 color=hair
+  paint ring r=0.355 thick=0.012 at=0,0.04,0 color=straw2
+part rabbit at=0.44,0.0,0.0
+  ball at=0,0.13,0 size=0.2,0.27,0.18 color=rabbit
+  ball at=0.03,0.06,0.075 size=0.17,0.11,0.07 pair blend=0.03 color=rabbit
+  ball at=0.1,0.025,0.085 size=0.14,0.045,0.05 pair blend=0.02 color=rabbit
+  ball at=0.03,0.3,0 size=0.15,0.125,0.12 blend=0.03 color=rabbit
+  ball at=0.095,0.285,0 size=0.05,0.05,0.05 blend=0.02 color=rabbit
+  ball at=0.12,0.29,0 size=0.016 color=pink
+  ball at=0.07,0.325,0.052 size=0.02,0.022,0.014 pair color=hair
+  tube 0.06,0.2,0.05 0.12,0.17,0.05 r=0.026,0.022 pair blend=0.02 color=rabbit
+  ball at=-0.1,0.05,0 size=0.07 color=rabbit
+part rabbit_ear on rabbit at=0.01,0.345,0.03 pair
+  tube 0,0,0 -0.01,0.08,0.012 -0.02,0.16,0.02 r=0.016x0.012,0.026x0.012,0.008 wide=right color=rabbit
+  paint ball at=0.012,0.09,0.012 size=0.02,0.12,0.026 color=pink

@@ -38,6 +38,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("demon", include_str!("examples/demon.clay")),
     ("dragon", include_str!("examples/dragon.clay")),
     ("elephant", include_str!("examples/elephant.clay")),
+    ("girl", include_str!("examples/girl.clay")),
     ("samurai", include_str!("examples/samurai.clay")),
     ("temple", include_str!("examples/temple.clay")),
     ("tractor", include_str!("examples/tractor.clay")),

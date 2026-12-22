@@ -190,7 +190,7 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
             let c = m[i]?;
             let r = m.get(i + 1).copied().flatten();
             let d = m.get(i + 160).copied().flatten();
-            let f = |o: Option<(Vec3, Vec3, f32)>| o.map_or(1.0, |o| 1.0 - o.1.dot(c.1).clamp(-1.0, 1.0));
+            let f = |o: Option<(Vec3, Vec3, f32)>| o.map_or(1.0, |o| 1.0 - o.1.dot(c.1).abs().min(1.0));
             Some(f(r).max(f(d)).min(1.0))
         };
         for i in 0..a.len() {
@@ -208,7 +208,7 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
                 nl += p.max(q);
             }
         }
-        (both / any.max(1.0), deep / both.max(1.0), lines / nl.max(1.0))
+        (if any > 0.0 { both / any } else { 1.0 }, deep / both.max(1.0), lines / nl.max(1.0))
     });
     let n = seen.len() as f32;
     let outline = seen.iter().map(|s| s.0).sum::<f32>() / n;
@@ -232,10 +232,18 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
         let mut h = vec![0.0f32; 8 * 8 * 8];
         for (_, _, c) in &r.spots {
             let l = lab(*c);
-            let q = [(l.x / 100.0, 8.0), ((l.y + 80.0) / 160.0, 8.0), ((l.z + 80.0) / 160.0, 8.0)]
-                .map(|(v, n)| ((v * n) as i32).clamp(0, 7) as usize);
             // Shared with the next bins, so a hair's difference is no jump.
-            h[q[0] * 64 + q[1] * 8 + q[2]] += 1.0 / r.spots.len() as f32;
+            let q = [l.x / 100.0, (l.y + 80.0) / 160.0, (l.z + 80.0) / 160.0].map(|v| (v * 8.0 - 0.5).clamp(0.0, 7.0));
+            for k in 0..8 {
+                let (mut at, mut w) = (0, 1.0 / r.spots.len() as f32);
+                for (j, v) in q.iter().enumerate() {
+                    let (i, f) = ((v.floor() as usize).min(6), v - v.floor().min(6.0));
+                    let up = k >> j & 1;
+                    at = at * 8 + i + up;
+                    w *= if up == 1 { f } else { 1.0 - f };
+                }
+                h[at] += w;
+            }
         }
         h
     };

@@ -451,6 +451,18 @@ fn skin_line(
     if f.is_empty() {
         return 0;
     }
+    // Faces that were left alone keep their own colours: looked up by place,
+    // two faces lying on each other would get mixed up.
+    let same = |v: Vec3| v.to_array().map(f32::to_bits);
+    let mut own: HashMap<([u32; 3], [[u32; 3]; 3]), Vec3> = HashMap::new();
+    for f in faces {
+        let c = tri[*f].map(|i| same(at[i as usize]));
+        let mut all = c;
+        all.sort_unstable();
+        for (corner, i) in c.into_iter().zip(m.faces[*f]) {
+            own.entry((corner, all)).or_insert(m.paint[i as usize].rgb);
+        }
+    }
     let unit = size / 6000.0;
     let mut cols: Vec<[u8; 3]> = Vec::new();
     let mut ids: HashMap<[u8; 3], usize> = HashMap::new();
@@ -461,9 +473,14 @@ fn skin_line(
         let mid = (c[0] + c[1] + c[2]) / 3.0;
         // Felt from just outside, so what lies behind stays out too.
         let lift = (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero() * size * 3e-4;
+        let mut all = c.map(same);
+        all.sort_unstable();
         for (k, i) in t.iter().enumerate() {
             // A little inside the face, so its neighbour's colour stays out.
-            let col = look.colour(c[k].lerp(mid, 0.18) + lift);
+            let col = match own.get(&(same(c[k]), all)) {
+                Some(c) => c.to_array(),
+                None => look.colour(c[k].lerp(mid, 0.18) + lift),
+            };
             let q = col.map(|v| ((v * 255.0 / 5.0).round() * 5.0).clamp(0.0, 255.0) as u8);
             let id = *ids.entry(q).or_insert_with(|| {
                 cols.push(q);

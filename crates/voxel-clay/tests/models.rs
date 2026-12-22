@@ -112,3 +112,13 @@ fn the_report_finds_a_loose_and_a_missing_part() {
     assert!(r.problems.iter().any(|p| p.kind == "count" && p.text.contains("there are 2")));
     assert!(r.problems.iter().any(|p| p.kind == "floating" && p.text.contains("'moon'")));
 }
+
+#[test]
+fn a_model_is_just_like_itself() {
+    // A thin sheet too, which all but vanishes when seen from the side.
+    for text in ["model t\nball size=1", "model t\nbox size=1,0.004,1"] {
+        let make = || Ready::new(mesh(&read(text), Fine::default()));
+        let l = compare(&make(), &make());
+        assert!(l.score > 99.5, "{text}: {l:?}");
+    }
+}

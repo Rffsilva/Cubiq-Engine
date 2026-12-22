@@ -188,11 +188,25 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
             let f = pbr.base_color_factor();
             let factor = Vec4::new(linear_to_srgb(f[0]), linear_to_srgb(f[1]), linear_to_srgb(f[2]), f[3]);
             let tex = pbr.base_color_texture();
-            let uv_set = tex.as_ref().map(|t| t.tex_coord()).unwrap_or(0);
+            // The file may move, turn and scale the picture on the surface.
+            let moved = tex.as_ref().and_then(|t| t.texture_transform());
+            let uv_set = moved
+                .as_ref()
+                .and_then(|m| m.tex_coord())
+                .or(tex.as_ref().map(|t| t.tex_coord()))
+                .unwrap_or(0);
+            let place = |uv: [f32; 2]| {
+                let uv = Vec2::from_array(uv);
+                moved.as_ref().map_or(uv, |m| {
+                    let (s, c) = m.rotation().sin_cos();
+                    let v = uv * Vec2::from_array(m.scale());
+                    Vec2::new(c * v.x + s * v.y, c * v.y - s * v.x) + Vec2::from_array(m.offset())
+                })
+            };
             let texture = tex
                 .as_ref()
                 .and_then(|t| tex_index.get(t.texture().source().index()).copied().flatten());
-            let uvs: Option<Vec<Vec2>> = r.read_tex_coords(uv_set).map(|u| u.into_f32().map(Vec2::from_array).collect());
+            let uvs: Option<Vec<Vec2>> = r.read_tex_coords(uv_set).map(|u| u.into_f32().map(place).collect());
             let idx: Vec<u32> = match r.read_indices() {
                 Some(i) => i.into_u32().collect(),
                 None => (0..pos.len() as u32).collect(),
