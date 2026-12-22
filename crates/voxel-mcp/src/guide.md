@@ -401,7 +401,8 @@ and ears that answer in words. Read `sound_language` once: the whole
 reference plus every built-in voice (piano, pluck, pad, strings, lead,
 flute, bell, organ, choir, brass, marimba, harp, bass, sub, chip,
 chipbass, kick, snare, hat, openhat, clap, tom, shaker, crash, boom,
-whoosh, zap, blip, rumble).
+whoosh, zap, blip, growl (creatures: growls, roars), rumble). For
+animals and monsters, `meant creature` (or monster, roar, growl...).
 
 - `sound_write {"name": "theme", "source": "..."}` renders a Hum source
   (voices + bars of notes, or timed events for an effect), saves it as a
