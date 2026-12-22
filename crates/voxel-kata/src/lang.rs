@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::body::{Body, Bone, channel, other_side};
 use crate::curve::{EASES, Ease};
+use crate::held::{ANGLE, Also, Grasp, Held};
 use crate::play;
 
 /// Longest movement, seconds.
@@ -36,6 +37,28 @@ pub struct Pose {
     /// Hands and feet put at a place: forward, up from the floor, right of
     /// the point on the floor under the hips, the way the hips face.
     pub reach: BTreeMap<usize, Place>,
+    /// Forearms rolled about their own length (degrees, + palm down).
+    pub rolls: BTreeMap<usize, f64>,
+    /// Where held things point, by their place in the body's list.
+    pub points: BTreeMap<usize, Point>,
+}
+
+/// Where a held thing points, the way the hips face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub way: Way,
+    /// Where its edge faces, as near as the way it points allows.
+    pub edge: Option<DVec3>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    /// A direction the way the hips face.
+    To(DVec3),
+    /// A direction the way the body faced at the start; the edge too.
+    On(DVec3),
+    /// At a place.
+    At(Place),
 }
 
 /// Where a hand or foot is put.
@@ -69,7 +92,7 @@ pub struct Beat {
 pub struct Exact {
     pub t: f64,
     pub v: DVec3,
-    /// Hips only: facing, degrees.
+    /// Hips: facing; forearms: roll; degrees.
     pub facing: f64,
     pub ease: Ease,
 }
@@ -104,6 +127,8 @@ pub struct Kata {
     pub tracks: BTreeMap<usize, Vec<Exact>>,
     /// Exact hips place (from the standing place).
     pub path: Vec<Exact>,
+    /// Exact directions of held things, from the way it faces at the start.
+    pub aims: BTreeMap<usize, Vec<Exact>>,
     pub waves: Vec<Wave>,
     pub airs: Vec<(f64, f64)>,
     pub plants: Vec<(usize, f64, f64)>,
@@ -158,6 +183,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
             meant: None,
             beats: Vec::new(),
             tracks: BTreeMap::new(),
+            aims: BTreeMap::new(),
             path: Vec::new(),
             waves: Vec::new(),
             airs: Vec::new(),
@@ -197,6 +223,11 @@ fn join(src: &str) -> Vec<(usize, String, bool)> {
 /// `at=` and `on=`: a hand or foot put somewhere.
 fn is_place(a: &&str) -> bool {
     a.starts_with("at=") || a.starts_with("on=")
+}
+
+/// A way for a held thing: words (front+up) or forward,up,right.
+fn heading_to(v: &str, hand: &str) -> Option<DVec3> {
+    direction(v, hand).or_else(|| triple(v)?.try_normalize())
 }
 
 fn num(s: &str) -> Option<f64> {
@@ -239,7 +270,7 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 const STATEMENTS: &str =
-    "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, grip, event";
+    "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -262,6 +293,14 @@ fn direction(s: &str, name: &str) -> Option<DVec3> {
         };
     }
     d.try_normalize()
+}
+
+fn hand_like(body: &Body, i: usize) -> bool {
+    match crate::body::stem(&body.bones[i].name) {
+        "hand" => true,
+        "foot" => false,
+        _ => play::limb(body, i).is_some(),
+    }
 }
 
 impl Reader<'_> {
@@ -360,6 +399,8 @@ impl Reader<'_> {
                     None => self.bad("plant needs a hand or foot and a span: plant foot_l 0-0.4"),
                 }
             }
+            "hold" => self.hold(rest),
+            "grip" if rest.split_whitespace().nth(1).is_some_and(|w| self.thing(w).is_some()) => self.other_hand(rest),
             "grip" => {
                 let w: Vec<&str> = rest.split_whitespace().collect();
                 let ends = (w.len() == 2 || w.len() == 3 && span(w[2]).is_some()).then(|| (self.bones(w[0]), self.bones(w[1])));
@@ -451,6 +492,89 @@ impl Reader<'_> {
         }
     }
 
+    /// The held thing of this name.
+    fn thing(&self, w: &str) -> Option<usize> {
+        self.k.body.held.iter().position(|h| h.name == w)
+    }
+
+    /// `NAME HAND [length= butt= angle= blade reverse]`.
+    fn hold(&mut self, rest: &str) {
+        let mut w = rest.split_whitespace();
+        let (name, hand) = (w.next().unwrap_or("").to_string(), w.next().unwrap_or(""));
+        let hand = match self.k.body.index(hand) {
+            Some(i) if hand_like(&self.k.body, i) => i,
+            _ => {
+                self.bad("hold needs a name and a hand: hold sword hand_r length=0.75 butt=0.25 blade");
+                return;
+            }
+        };
+        if self.k.body.index(&name).is_some() || self.thing(&name).is_some() {
+            self.bad(format!("'{name}' is already the name of a bone or of something held"));
+            return;
+        }
+        let (mut length, mut butt, mut angle, mut blade, mut reverse) = (0.7, 0.1, ANGLE, false, false);
+        for a in w {
+            match (a, a.split_once('=').map(|(k, v)| (k, num(v)))) {
+                ("blade", _) => blade = true,
+                ("reverse", _) => reverse = true,
+                (_, Some(("length", Some(v)))) if (0.01..=20.0).contains(&v) => length = v,
+                (_, Some(("butt", Some(v)))) if (0.0..=20.0).contains(&v) => butt = v,
+                (_, Some(("angle", Some(v)))) if (0.0..=180.0).contains(&v) => angle = v,
+                _ => self.bad(format!(
+                    "hold: '{a}' is not a setting (length= and butt= metres from the fist to the tip and to the other end, angle= degrees from the straight fingers, blade, reverse)"
+                )),
+            }
+        }
+        let grasp = self.grasp(angle, reverse);
+        self.k.body.held.push(Held {
+            name,
+            hand,
+            grasp,
+            length,
+            butt,
+            blade,
+            also: Vec::new(),
+        });
+    }
+
+    fn grasp(&self, angle: f64, reverse: bool) -> Grasp {
+        Grasp::new(self.k.body.height(), angle, reverse)
+    }
+
+    /// `HAND THING [at=] [angle=] [reverse] [span]`.
+    fn other_hand(&mut self, rest: &str) {
+        let mut w = rest.split_whitespace();
+        let (hand, thing) = (w.next().unwrap_or(""), w.next().and_then(|w| self.thing(w)));
+        let hand = self.k.body.index(hand).filter(|&i| hand_like(&self.k.body, i));
+        let (Some(hand), Some(thing)) = (hand, thing) else {
+            self.bad("grip needs a hand and what it takes hold of: grip hand_l sword at=-0.15");
+            return;
+        };
+        if self.k.body.held[thing].hand == hand {
+            self.bad(format!("{} holds it already", self.k.body.bones[hand].name));
+            return;
+        }
+        let (mut at, mut angle, mut reverse, mut when) = (-0.12, ANGLE, false, None);
+        for a in w {
+            match (a, a.split_once('=').map(|(k, v)| (k, num(v)))) {
+                ("reverse", _) => reverse = true,
+                (_, Some(("at", Some(v)))) => at = v,
+                (_, Some(("angle", Some(v)))) if (0.0..=180.0).contains(&v) => angle = v,
+                _ if span(a).is_some() => when = span(a),
+                _ => self.bad(format!(
+                    "grip: '{a}' is not a setting (at= metres from the first hand towards the tip, angle= degrees, reverse, or a span 0.2-1.1)"
+                )),
+            }
+        }
+        let grasp = self.grasp(angle, reverse);
+        self.k.body.held[thing].also.push(Also {
+            hand,
+            at,
+            grasp,
+            span: when,
+        });
+    }
+
     fn base(&mut self, rest: &str) {
         let mut w = rest.split_whitespace();
         let name = w.next().unwrap_or("").to_string();
@@ -469,7 +593,12 @@ impl Reader<'_> {
         match (self.lookup)(&name) {
             Some(src) => match parse_deep(&src, self.lookup, self.depth + 1) {
                 Ok(k) => {
-                    self.k.body = k.body.clone();
+                    let mine = std::mem::replace(&mut self.k.body, k.body.clone()).held;
+                    // Its hands hold on at its own times.
+                    for o in self.k.body.held.iter_mut().flat_map(|h| &mut h.also) {
+                        o.span = o.span.map(|(a, b)| (a / k.speed - from, b / k.speed - from));
+                    }
+                    self.k.body.held.extend(mine);
                     self.k.looped |= k.looped && to.is_none() && from == 0.0;
                     self.k.base = Some(Base {
                         kata: Box::new(k),
@@ -531,6 +660,12 @@ impl Reader<'_> {
         for part in text.split(';') {
             let mut w = part.split_whitespace();
             let Some(who) = w.next() else { continue };
+            if let Some(i) = self.thing(who) {
+                if places {
+                    self.pointing(p, i, w);
+                }
+                continue;
+            }
             if places && !w.clone().any(|a| is_place(&a)) {
                 continue;
             }
@@ -547,6 +682,44 @@ impl Reader<'_> {
         }
     }
 
+    /// `sword to=front+up edge=down`, `sword aim=1.2,1.5,0`.
+    fn pointing<'b>(&mut self, p: &mut Pose, i: usize, w: impl Iterator<Item = &'b str>) {
+        let (name, hand) = {
+            let h = &self.k.body.held[i];
+            (h.name.clone(), self.k.body.bones[h.hand].name.clone())
+        };
+        let mut way = p.points.get(&i).map(|x| x.way);
+        let mut edge = None;
+        for a in w {
+            match a.split_once('=') {
+                Some(("to", "free")) => {
+                    p.points.remove(&i);
+                    return;
+                }
+                Some(("to", v)) if heading_to(v, &hand).is_some() => way = heading_to(v, &hand).map(Way::To),
+                Some(("to_on", v)) if heading_to(v, &hand).is_some() => way = heading_to(v, &hand).map(Way::On),
+                Some(("edge", v)) if heading_to(v, &hand).is_some() => edge = heading_to(v, &hand),
+                Some((k @ ("aim" | "aim_on"), v)) if triple(v).is_some() => {
+                    way = triple(v).map(|at| Way::At(Place { at, world: k == "aim_on" }));
+                }
+                _ => self.bad(format!(
+                    "{name}: '{a}' is not a setting (to=front+up or to=forward,up,right the way the hips face, to_on= the same the way the body faced at the start; edge=down; aim=1.2,1.5,0 at a place counted like at=, aim_on= like on=; to=free lets it go with the hand)"
+                )),
+            }
+        }
+        match way {
+            Some(way) => {
+                p.points.insert(i, Point { way, edge });
+            }
+            None => self.bad(format!("{name}: say where it points first: {name} to=front+up edge=down")),
+        }
+    }
+
+    /// A thing goes with a hand that is turned by its own angles.
+    fn free_hand(&self, p: &mut Pose, b: usize) {
+        p.points.retain(|&i, _| self.k.body.held[i].hand != b);
+    }
+
     fn setting(&mut self, p: &mut Pose, b: usize, k: &str, v: &str) {
         let name = self.k.body.bones[b].name.clone();
         let hips = b == 0;
@@ -560,9 +733,18 @@ impl Reader<'_> {
             if c != 2 {
                 self.free_limb(p, b);
             }
+            self.free_hand(p, b);
             return;
         }
         match k {
+            "roll" if crate::held::rolls(&self.k.body, b) => match num(v) {
+                Some(x) => {
+                    p.rolls.insert(b, x);
+                    let hands: Vec<usize> = self.k.body.children(b).collect();
+                    hands.into_iter().for_each(|h| self.free_hand(p, h));
+                }
+                None => self.bad(format!("{name} roll: '{v}' is not a number of degrees")),
+            },
             "turn" | "fwd" | "up" | "right" if hips => {
                 let Some(x) = num(v) else {
                     self.bad(format!("hips {k}: '{v}' is not a number"));
@@ -601,7 +783,7 @@ impl Reader<'_> {
                 let extra = if hips {
                     ", turn, fwd, up, right"
                 } else {
-                    ", to, at and on (hands and feet)"
+                    ", to, roll (elbows: + turns the palm down), at and on (hands and feet)"
                 };
                 self.bad(format!("{name} has no '{k}': use {}, {}, {}{extra}", w[0], w[1], w[2]));
             }
@@ -689,7 +871,8 @@ impl Reader<'_> {
         }
     }
 
-    fn keys(&mut self, text: &str, hips: bool) -> Vec<Exact> {
+    /// `four`: a fourth number, the hips' facing or a forearm's roll.
+    fn keys(&mut self, text: &str, four: bool) -> Vec<Exact> {
         let mut out: Vec<Exact> = Vec::new();
         for k in text.split_whitespace() {
             let parsed = (|| {
@@ -699,7 +882,7 @@ impl Reader<'_> {
                     None => (v, Ease::Flow),
                 };
                 let n: Vec<f64> = v.split(',').map(num).collect::<Option<_>>()?;
-                if n.is_empty() || n.len() > if hips { 4 } else { 3 } {
+                if n.is_empty() || n.len() > if four { 4 } else { 3 } {
                     return None;
                 }
                 let g = |i: usize| n.get(i).copied().unwrap_or(0.0);
@@ -725,8 +908,19 @@ impl Reader<'_> {
             return;
         };
         let who = who.trim_end_matches(':');
+        if let Some(i) = self.thing(who) {
+            let k = self.keys(keys, false);
+            if k.iter().any(|k| k.v.length() < 1e-6) {
+                self.bad(format!(
+                    "track {who}: each key is a way it points, forward,up,right: 0:1,0,0 0.3:0,1,0"
+                ));
+            }
+            self.k.aims.entry(i).or_default().extend(k);
+            return;
+        }
         for b in self.bones(who) {
-            let k = self.keys(keys, b == 0);
+            let four = b == 0 || crate::held::rolls(&self.k.body, b);
+            let k = self.keys(keys, four);
             self.k.tracks.entry(b).or_default().extend(k);
         }
     }
@@ -771,7 +965,8 @@ impl Reader<'_> {
             self.bad(p);
         }
         let k = &self.k;
-        let still = k.beats.is_empty() && k.tracks.is_empty() && k.path.is_empty() && k.base.is_none() && k.waves.is_empty();
+        let still =
+            k.beats.is_empty() && k.tracks.is_empty() && k.aims.is_empty() && k.path.is_empty() && k.base.is_none() && k.waves.is_empty();
         let len = k.seconds();
         if still {
             self.bad("nothing moves yet: add poses and `at` lines (at 0 stand)");
@@ -815,7 +1010,7 @@ impl Kata {
         for b in &self.beats {
             t = t.max(b.t);
         }
-        for k in self.tracks.values().chain(std::iter::once(&self.path)) {
+        for k in self.tracks.values().chain(self.aims.values()).chain(std::iter::once(&self.path)) {
             t = t.max(k.last().map_or(0.0, |k| k.t));
         }
         if let Some(b) = &self.base {
@@ -858,6 +1053,21 @@ pub fn mirrored(body: &Body, p: &Pose) -> Pose {
             .map(|(&b, v)| {
                 let at = DVec3::new(v.at.x, v.at.y, -v.at.z);
                 (flip(b), Place { at, ..*v })
+            })
+            .collect(),
+        rolls: p.rolls.iter().map(|(&b, v)| (flip(b), *v)).collect(),
+        // A thing stays in its hand and points the other way.
+        points: p
+            .points
+            .iter()
+            .map(|(&i, v)| {
+                let z = |v: DVec3| DVec3::new(v.x, v.y, -v.z);
+                let way = match v.way {
+                    Way::To(d) => Way::To(z(d)),
+                    Way::On(d) => Way::On(z(d)),
+                    Way::At(p) => Way::At(Place { at: z(p.at), ..p }),
+                };
+                (i, Point { way, edge: v.edge.map(z) })
             })
             .collect(),
     }
