@@ -4725,6 +4725,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-clay"
+version = "0.4.0"
+dependencies = [
+ "glam",
+ "png",
+ "schemars",
+ "serde",
+ "serde_json",
+ "voxel-mesh",
+]
+
+[[package]]
 name = "voxel-core"
 version = "0.4.0"
 dependencies = [

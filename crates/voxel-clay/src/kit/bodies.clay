@@ -1,0 +1,237 @@
+// Bodies. Joints have Kata's names, so Kata's moves play on them.
+
+def human "a person or person-like being: joints hips spine chest neck head, collar arm elbow hand leg knee foot toe (_l _r)" \
+    height=1.8 heads=style_heads build=1 muscle=0.35 fat=0 female=0 \
+    shoulders=style_shoulders limbs=style_limbs hands=style_hands feet=style_feet \
+    skin=skin top=skin sleeves=top arms=skin bottom=skin shins=bottom shoes=skin \
+    fingers=4 claws=0 face=1 age=0 eyes=eye ears=1 brow=1 jaw=1 nose=1
+  color skin #c68a63
+  color eye #5a3a22
+  let hh = height/heads
+  let rest = height-hh
+  let u = rest*1.153
+  let leg = rest*0.585
+  let neck = rest*0.055
+  let tor = rest-leg-neck
+  let sh = u*0.108*shoulders*(1+0.12*muscle)*(1-0.1*female)
+  let hp = u*0.05*(1+0.12*female)
+  let b = build*(1+0.1*muscle)
+  let t = u*b
+  let lt = t*limbs
+  let k = u*0.03
+  give head_size=hh body_unit=u arm_thick=lt chest_up=tor*0.4 chest_front=t*0.066 chest_back=-t*0.066 shoulder=sh hip_side=hp leg_long=leg
+
+  part hips at=0,leg,0
+    ball at=0,tor*0.06,0 size=t*0.118,tor*0.34,hp*2+t*0.07 color=bottom
+    ball at=-t*0.035,-tor*0.05,hp*0.9 size=t*0.12,tor*0.28,t*0.1 blend=k*0.7 pair color=bottom
+    if fat>0
+      ball at=t*0.03*fat,tor*0.14,0 size=t*(0.16+0.12*fat),tor*0.42,hp*2+t*(0.12+0.1*fat) blend=k*1.5 color=bottom
+    end
+  part spine on hips at=0,tor*0.2,0 melt=k
+    ball at=0,tor*0.1,0 size=t*0.108,tor*0.5,t*(0.145-0.012*female) color=top
+    if muscle>0.45
+      ball at=t*0.052,tor*0.02,t*0.021 size=t*0.04,tor*0.13,t*0.042 blend=k*0.3 pair copies=3 step=0.001,tor*0.115,0.001 color=top
+      ball at=0,tor*0.08,t*0.055 size=t*0.095,tor*0.4,t*0.045 blend=k*0.7 pair color=top
+    end
+    if fat>0
+      ball at=t*0.045*fat,tor*0.03,0 size=t*(0.13+0.2*fat),tor*(0.55+0.1*fat),t*(0.19+0.16*fat) blend=k*2 color=top
+    end
+  part chest on spine at=0,tor*0.28,0 melt=k*1.3
+    ball at=0,tor*0.2,0 size=t*0.132,tor*0.62,sh*1.5 color=top
+    ball at=-t*0.015,tor*0.36,0 size=t*0.1,tor*0.2,sh*1.8 blend=k*1.2 color=top
+    if muscle>0.2
+      ball at=t*0.044,tor*0.26,sh*0.4 size=t*(0.045+0.03*muscle),tor*0.24,sh*0.86 blend=k*0.45 pair color=top
+      ball at=-t*0.025,tor*0.17,sh*0.6 size=t*0.09,tor*0.42,t*0.055*(0.5+muscle) blend=k pair color=top
+      ball at=-t*0.03,tor*0.45,sh*0.45 size=t*0.075,tor*0.17,sh*(0.75+0.2*muscle) blend=k pair color=top
+    end
+    if female>0
+      ball at=t*0.055,tor*0.17,sh*0.42 size=t*0.1*female,t*0.105*female,t*0.105*female blend=k*0.6 pair color=top
+    end
+  part neck on chest at=0,tor*0.5,0 melt=k*0.8
+    tube -t*0.012,-tor*0.08,0 -t*0.002,neck*0.6,0 t*0.012,neck*1.5+hh*0.12,0 r=t*0.043,t*0.034,t*0.032 color=skin
+    if muscle>0.4
+      tube -t*0.02,-tor*0.03,sh*0.45 -t*0.012,neck*0.9,t*0.022 r=t*0.022*(1+muscle),t*0.024 blend=k pair color=skin
+    end
+  part head on neck at=0,tor*0.02+neck*1.0,0 melt=u*0.008
+    if face>0
+      use head_human size=hh skin=skin female=female age=age eyes=eyes ears=ears brow=brow jaw=jaw nose=nose
+    else
+      ball at=0,hh*0.5,0 size=hh*0.84,hh,hh*0.74 color=skin
+    end
+
+  part collar on chest at=0,tor*0.4,sh*0.3 pair
+  part arm on collar at=0,0,sh*0.76 melt=k*1.1 is=human_arm size=u thick=lt muscle=muscle skin=skin sleeves=sleeves arms=arms hands=hands fingers=fingers claws=claws
+
+  part leg on hips at=0,-tor*0.02,hp pair melt=k*1.2
+    let th = leg*0.47
+    tube 0,0,0 lt*0.012,-th*0.45,u*0.004 lt*0.004,-th,0 r=lt*(0.046+0.005*muscle),lt*(0.041+0.007*muscle),lt*0.029 color=bottom
+    if muscle>0.3
+      ball at=lt*0.024,-th*0.5,u*0.006 size=lt*0.06,th*0.75,lt*(0.05+0.02*muscle) blend=k*0.6 color=bottom
+    end
+  part knee on leg at=lt*0.004,-th,0 melt=k*0.7
+    let sn = leg*0.45
+    tube 0,0,0 -lt*0.006,-sn*0.3,u*0.002 -lt*0.004,-sn*0.7,0 -lt*0.006,-sn,0 r=lt*0.029,lt*0.028,lt*0.021,lt*0.018 color=shins
+    ball at=-lt*0.022,-sn*0.27,0 size=lt*0.05,sn*0.48,lt*(0.05+0.012*muscle) blend=k*0.7 color=shins
+    ball at=lt*0.012,-sn*0.0,0 size=lt*0.045,lt*0.055,lt*0.05 blend=k*0.4 color=shins
+  part foot on knee at=-lt*0.006,-sn,0 melt=k*0.5
+    let an = leg*0.08+tor*0.02
+    let fl = u*0.15*feet
+    ball at=-fl*0.05,-an*0.45,0 size=fl*0.36,an*1.05,fl*0.31 color=shoes
+    hull -fl*0.2,-an,-fl*0.11 -fl*0.2,-an,fl*0.11 fl*0.52,-an,-fl*0.15 fl*0.52,-an,fl*0.17 fl*0.5,-an*0.62,-fl*0.12 fl*0.5,-an*0.62,fl*0.13 fl*0.05,-an*0.1,-fl*0.08 fl*0.05,-an*0.1,fl*0.08 -fl*0.18,-an*0.3,-fl*0.08 -fl*0.18,-an*0.3,fl*0.08 blend=k*0.7 color=shoes
+  part toe on foot at=fl*0.5,-an*0.72,fl*0.01 melt=k*0.5
+    ball at=fl*0.03,-an*0.03,0 size=fl*0.36,an*0.5,fl*0.32 color=shoes
+    if claws>0
+      tube fl*0.12,an*0.02,fl*0.1-fl*0.1*i fl*0.25,-an*0.02,fl*0.11-fl*0.11*i fl*0.34*claws,-an*0.24,fl*0.12-fl*0.12*i r=fl*0.045,fl*0.035,0.001 color=claw copies=3
+    end
+end
+
+def human_arm "an arm hanging from the shoulder; joints arm elbow hand. For a body from `body human`: size=body_unit thick=arm_thick" size=1.7 thick=1.7 muscle=0.35 skin=skin sleeves=skin arms=skin hands=style_hands fingers=4 claws=0
+  let u = size
+  let lt = thick
+  let k = u*0.03
+  let ua = u*0.168
+    ball at=0,-ua*0.14,0 size=lt*0.07*(1+0.35*muscle),ua*0.48,lt*0.066*(1+0.35*muscle) color=sleeves
+    tube 0,0,0 lt*0.004,-ua*0.45,u*0.004 0,-ua,u*0.006 r=lt*0.032,lt*(0.027+0.01*muscle),lt*0.023 blend=k*0.6 color=sleeves
+    if muscle>0.3
+      ball at=lt*0.014,-ua*0.52,0 size=lt*0.05,ua*0.55,lt*(0.04+0.016*muscle) blend=k*0.4 color=sleeves
+      ball at=-lt*0.016,-ua*0.45,u*0.005 size=lt*0.045,ua*0.6,lt*(0.04+0.016*muscle) blend=k*0.4 color=sleeves
+    end
+  part ~elbow at=0,-ua,u*0.006 melt=k*0.5
+    let fa = u*0.142
+    tube 0,0,0 0,-fa*0.28,u*0.002 lt*0.004,-fa*0.65,0 lt*0.006,-fa,0 r=lt*0.023,lt*(0.0265+0.007*muscle),lt*0.02,lt*0.0155 color=arms
+  part ~hand on ~elbow at=lt*0.006,-fa,0 melt=k*0.35
+    use hand size=u*0.105*hands skin=skin fingers=fingers claws=claws
+end
+
+def head_human "a person's head with a face, from the chin up" size=0.24 skin=skin female=0 age=0 eyes=eye ears=1 nose=1 jaw=1 brow=1 mouth=1
+  color skin #c68a63
+  color eye #5a3a22
+  color eye #5a3a22
+  color lips #a45a4c
+  color white #f3efe6 rough=0.25
+  color pupil #14100e rough=0.15
+  let s = size
+  let j = jaw*(1-0.12*female)
+  let es = style_eyes
+  ball at=-s*0.03,s*0.63,0 size=s*0.86,s*0.74,s*0.7 color=skin
+  ball at=s*0.1,s*0.36,0 size=s*0.6,s*0.6,s*0.56 blend=s*0.12 color=skin
+  ball at=s*0.2,s*0.13,0 size=s*0.34*j,s*0.24,s*0.34*j blend=s*0.12 color=skin
+  ball at=s*0.05,s*0.2,s*0.19*j size=s*0.36,s*0.26,s*0.14 blend=s*0.1 pair color=skin
+  // cheeks and brow
+  ball at=s*0.25,s*0.36,s*0.17 size=s*0.2,s*0.18,s*0.17 blend=s*0.08 pair color=skin
+  // eye sockets
+  cut ball at=s*0.42,s*0.485,s*0.145 size=s*0.15,s*0.13*es,s*0.2*(0.5+0.5*es) blend=s*0.06 pair color=skin
+  ball at=s*0.345,s*0.575,s*0.12 size=s*0.12,s*0.075*brow,s*0.24 blend=s*0.05 pair turn=0,-7,0 color=skin
+  if nose>0
+    tube s*0.375,s*0.52,0 s*0.44,s*0.4,0 s*0.475,s*0.325,0 r=s*0.03,s*0.036,s*0.05*nose blend=s*0.05 color=skin
+    ball at=s*0.42,s*0.315,s*0.04 size=s*0.09,s*0.065,s*0.065 blend=s*0.03 pair color=skin
+  end
+  if mouth>0
+    ball at=s*0.37,s*0.215,0 size=s*0.1,s*0.045,s*0.2 blend=s*0.03 color=lips
+    ball at=s*0.365,s*0.175,0 size=s*0.1,s*0.05,s*0.16 blend=s*0.03 color=lips
+    cut box at=s*0.44,s*0.196,0 size=s*0.1,s*0.009,s*0.19 blend=s*0.01 color=lips
+  end
+  if ears>0
+    ball at=-s*0.02,s*0.45,s*0.345 size=s*0.13,s*0.22*ears,s*0.05 turn=-8,8,-22 blend=s*0.025 pair color=skin
+    cut ball at=s*0.0,s*0.46,s*0.375 size=s*0.07,s*0.13,s*0.03 turn=-8,8,-22 blend=s*0.02 pair color=skin
+  end
+  use eye at=s*0.325,s*0.485,s*0.145 pair size=s*0.13*es iris=eyes lid=skin
+end
+
+def eye "an eyeball looking forward, with lids" size=0.03 iris=eye lid=skin open=1 glow=0
+  color eye #5a3a22
+  color white #f3efe6 rough=0.25
+  color pupil #14100e rough=0.15
+  let s = size
+  ball size=s color=white
+  paint ball at=s*0.5,0,0 size=s*0.5,s*0.56,s*0.56 color=iris
+  paint ball at=s*0.5,0,0 size=s*0.5,s*0.28,s*0.28 color=pupil
+  if open<2
+    ball at=-s*0.02,s*0.04,0 size=s*1.18,s*1.2,s*1.32 color=lid
+    cut ball at=s*0.62,0,0 size=s*1.1,s*0.86*open,s*1.26 color=lid
+  end
+end
+
+def hand "a hand hanging down, fingers slightly curled" size=0.19 skin=skin fingers=4 claws=0 curl=1
+  color claw #2b2320 rough=0.4
+  let s = size
+  let w = 0.42*s/fingers
+  hull -s*0.17,-s*0.02,-s*0.05 s*0.15,-s*0.02,-s*0.05 -s*0.15,-s*0.02,s*0.05 s*0.13,-s*0.02,s*0.05 -s*0.21,-s*0.47,-s*0.055 s*0.21,-s*0.47,-s*0.055 -s*0.2,-s*0.46,s*0.06 s*0.2,-s*0.46,s*0.06 round=s*0.03 blend=s*0.12 color=skin
+  tube 0,-s*0.44,0 0,-s*0.68,-s*0.01 0,-s*0.86,-s*0.07*curl 0,-s*0.98+s*0.06*abs(i-1),-s*0.15*curl r=w*0.52,w*0.48,w*0.42,w*0.34 at=(fingers-1)*w*0.5-i*w,0,0 copies=fingers blend=s*0.03 color=skin
+  tube s*0.13,-s*0.1,-s*0.02 s*0.29,-s*0.3,-s*0.07 s*0.31,-s*0.5,-s*0.12 r=s*0.075,s*0.06,s*0.045 blend=s*0.08 color=skin
+  if claws>0
+    tube 0,-s*0.92+s*0.06*abs(i-1),-s*0.12*curl 0,-s*1.06+s*0.06*abs(i-1),-s*0.2*curl 0,-s*1.12-s*0.16*claws+s*0.06*abs(i-1),-s*0.36*curl r=w*0.36,w*0.28,0.0008 at=(fingers-1)*w*0.5-i*w,0,0 copies=fingers color=claw
+    tube s*0.31,-s*0.47,-s*0.11 s*0.33,-s*0.6,-s*0.16 s*0.31,-s*0.7,-s*0.24 r=s*0.04,s*0.03,0.0008 color=claw
+  end
+end
+
+def beast "a four-legged animal: joints hips spine chest neck head, arm elbow hand (front), leg knee foot (back), tail" \
+    height=1 long=1.15 build=1 neck=0.4 neck_up=0.7 legs=0.55 head=0.3 snout=0.5 ears=0.12 tail=0.5 tail_up=0 skin=skin belly=skin paws=skin hoof=0 maw=1
+  color skin #8a6a4a
+  color claw #2b2320 rough=0.4
+  color nose #1d1615 rough=0.3
+  let h = height
+  let l = h*long
+  let lg = h*legs
+  let d = (h-lg)*build
+  let k = h*0.06
+  let leg_r = h*0.055*build*style_limbs
+  part hips at=-l*0.42,h*0.93-d*0.5,0
+    ball at=l*0.02,0,0 size=l*0.42,d*0.95,d*0.72 color=skin
+  part spine on hips at=l*0.2,0,0 melt=k*2
+    ball at=l*0.14,-d*0.02,0 size=l*0.75,d*0.86,d*0.7 color=skin
+    paint ball at=l*0.14,-d*0.5,0 size=l*1.1,d*0.7,d*0.6 blend=k color=belly
+  part chest on spine at=l*0.34,0,0 melt=k*2
+    ball at=l*0.04,-d*0.03,0 size=l*0.46,d*1.12,d*0.78 color=skin
+  part neck on chest at=l*0.17,d*0.22,0 melt=k*2
+    let nl = h*neck
+    let nx = nl*(1-neck_up*0.75)
+    let ny = nl*neck_up
+    tube -l*0.05,-d*0.12,0 nx*0.45,ny*0.4,0 nx,ny,0 r=d*0.36,d*0.26,d*0.2 color=skin
+  part head on neck at=nx,ny,0 melt=k
+    let s = h*head
+    ball at=s*0.18,s*0.08,0 size=s*0.72,s*0.62,s*0.56 color=skin
+    tube s*0.2,s*0.02,0 s*(0.3+snout*0.55),-s*0.06,0 s*(0.36+snout),-s*0.1,0 r=s*0.24,s*0.17,s*0.12 blend=s*0.14 color=skin
+    ball at=s*(0.46+snout),-s*0.05,0 size=s*0.13,s*0.1,s*0.15 color=nose
+    if maw>0
+      cut box at=s*(0.4+snout*0.7),-s*0.17,0 size=s*(snout+0.3),s*0.02,s*0.6 blend=s*0.02 color=nose
+    end
+    use eye at=s*0.36,s*0.17,s*0.185 pair size=s*0.13*style_eyes lid=skin turn=0,0,38
+    if ears>0
+      hull 0,0,-s*0.1 0,0,s*0.1 -s*0.07,0,0 0,h*ears,s*0.03 s*0.04,s*0.02,0 round=s*0.015 at=0,s*0.3,s*0.18 turn=-10,14,20 pair color=skin
+    end
+  part arm on chest at=l*0.06,-d*0.12,d*0.24 pair melt=k*1.4
+    let up = h*0.93-d*0.62
+    ball at=0,-d*0.1,0 size=d*0.5,d*0.75,d*0.26 color=skin
+    tube 0,-d*0.1,0 -h*0.02,-up*0.48,0 r=leg_r*1.4,leg_r*1.05 blend=k color=skin
+  part elbow on arm at=-h*0.02,-up*0.48,0 melt=k*0.6
+    tube 0,0,0 h*0.012,-up*0.26,0 0,-up*0.45,0 r=leg_r,leg_r*0.72,leg_r*0.7 color=skin
+  part hand on elbow at=0,-up*0.45,0 melt=k*0.4
+    use paw size=leg_r*3.1 drop=up*0.07 skin=paws hoof=hoof
+  part leg on hips at=-l*0.02,-d*0.08,d*0.22 pair melt=k*1.4
+    let ul = h*0.93-d*0.58
+    ball at=l*0.01,-d*0.14,0 size=l*0.3,d*0.85,d*0.32 color=skin
+    tube 0,-d*0.15,0 h*0.05,-ul*0.42,0 r=leg_r*1.7,leg_r*1.15 blend=k color=skin
+  part knee on leg at=h*0.05,-ul*0.42,0 melt=k*0.6
+    tube 0,0,0 -h*0.09,-ul*0.26,0 -h*0.075,-ul*0.5,0 r=leg_r*1.1,leg_r*0.75,leg_r*0.7 color=skin
+  part foot on knee at=-h*0.075,-ul*0.5,0 melt=k*0.4
+    use paw size=leg_r*3.1 drop=ul*0.08 skin=paws hoof=hoof
+  if tail>0
+    part tail on hips at=-l*0.18,d*0.26,0 melt=k
+      let tl = h*tail
+      tube 0,0,0 -tl*0.25,tl*(tail_up*0.3-0.08),0 -tl*0.42,tl*(tail_up*0.6-0.3),0 r=leg_r*0.95,leg_r*0.8,leg_r*0.65 color=skin
+    part tail2 on tail at=-tl*0.42,tl*(tail_up*0.6-0.3),0 melt=k*0.4
+      tube 0,0,0 -tl*0.16,tl*(tail_up*0.35-0.22),0 -tl*0.2,tl*(tail_up*0.6-0.42),0 r=leg_r*0.65,leg_r*0.5,leg_r*0.2 color=skin
+  end
+end
+
+def paw "a paw or hoof standing on the floor, drop below the joint" size=0.12 drop=0.05 skin=skin hoof=0
+  let s = size
+  if hoof>0
+    lathe s*0.42,-drop s*0.3,0 s*0.2,s*0.12 at=s*0.05,0,0 color=claw
+  else
+    ball at=s*0.16,-drop*0.55,0 size=s*1.05,drop*0.95,s*0.8 blend=s*0.12 color=skin
+    ball at=s*0.5,-drop*0.7,s*0.24-s*0.24*i size=s*0.42,drop*0.6,s*0.27 blend=s*0.05 copies=3 color=skin
+    tube s*0.64,-drop*0.68,s*0.24-s*0.24*i s*0.82,-drop*0.93,s*0.25-s*0.25*i r=s*0.05,0.001 copies=3 color=claw
+  end
+end

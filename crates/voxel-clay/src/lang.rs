@@ -1,0 +1,1529 @@
+//! Reading Clay: text in, a [`Model`] out.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3};
+
+use crate::expr::{Env, Val, number, numbers, split};
+use crate::model::*;
+use crate::shape::{Plane, Shape, Stop, hull_shape, smooth_line};
+use crate::skin::Skin;
+use crate::style::{self, Style};
+
+/// What is wrong with a text, where, and what to do.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Fault {
+    /// Line in the text, from 1; 0 when it is about all of it.
+    pub line: usize,
+    pub message: String,
+    pub hint: String,
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.line > 0 {
+            write!(f, "line {}: ", self.line)?;
+        }
+        write!(f, "{}", self.message)?;
+        if !self.hint.is_empty() {
+            write!(f, " ({})", self.hint)?;
+        }
+        Ok(())
+    }
+}
+
+pub const MAX_ITEMS: usize = 6000;
+pub const MAX_PARTS: usize = 1200;
+const MAX_STEPS: usize = 60_000;
+
+#[derive(Clone, Debug)]
+struct Line {
+    n: usize,
+    /// From the kit, not from the text.
+    kit: bool,
+    words: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+enum Node {
+    Line(Line),
+    For(Line, Vec<Node>),
+    If(Line, Vec<Node>, Vec<Node>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Def {
+    pub name: String,
+    pub about: String,
+    pub params: Vec<(String, String)>,
+    body: Vec<Node>,
+}
+
+/// Where shapes go right now: a part and a frame in the model.
+#[derive(Clone, Debug)]
+struct Here {
+    part: usize,
+    frame: Affine3A,
+    /// Number of this copy, from 1, of `of`.
+    n: f32,
+    of: f32,
+    /// 1 on the right, -1 on the left, 0 in the middle.
+    side: f32,
+}
+
+struct Scope {
+    prefix: String,
+    base: Option<usize>,
+    frame: Affine3A,
+    /// Parts made by this call start here.
+    since: usize,
+}
+
+struct Reader {
+    model: Model,
+    defs: HashMap<String, Def>,
+    globals: Env,
+    /// Colours the text itself sets: kits do not change them.
+    own: Vec<String>,
+    steps: usize,
+    depth: usize,
+}
+
+type Res<T> = Result<T, Fault>;
+
+fn fault<T>(line: &Line, message: impl Into<String>, hint: impl Into<String>) -> Res<T> {
+    let mut message = message.into();
+    if line.kit {
+        message = format!("in the kit: {message} [{}]", line.words.join(" "));
+    }
+    Err(Fault {
+        line: if line.kit { 0 } else { line.n },
+        message,
+        hint: hint.into(),
+    })
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut cur, mut quoted) = (String::new(), false);
+    for c in text.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                cur.push(c);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn strip_comment(l: &str) -> &str {
+    let mut quoted = false;
+    let b = l.as_bytes();
+    for i in 0..b.len() {
+        match b[i] {
+            b'"' => quoted = !quoted,
+            b'/' if !quoted && b.get(i + 1) == Some(&b'/') => return &l[..i],
+            _ => {}
+        }
+    }
+    l
+}
+
+fn lines(text: &str, kit: bool) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    let mut joined = false;
+    for (i, l) in text.lines().enumerate() {
+        let l = strip_comment(l).trim();
+        let (l, more) = match l.strip_suffix('\\') {
+            Some(l) => (l, true),
+            None => (l, false),
+        };
+        // Several statements on a line, apart by ;
+        let mut quoted = false;
+        let pieces = l.split(|c| {
+            quoted ^= c == '"';
+            c == ';' && !quoted
+        });
+        for (k, piece) in pieces.enumerate() {
+            let w = words(piece);
+            if w.is_empty() {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if joined && k == 0 => last.words.extend(w),
+                _ => out.push(Line { n: i + 1, kit, words: w }),
+            }
+        }
+        joined = more;
+    }
+    out
+}
+
+fn tree(all: &[Line], i: &mut usize, defs: &mut Vec<Def>, inside: Option<&Line>) -> Res<(Vec<Node>, bool)> {
+    let mut out = Vec::new();
+    while *i < all.len() {
+        let l = &all[*i];
+        *i += 1;
+        match l.words[0].as_str() {
+            "end" => {
+                if inside.is_none() {
+                    return fault(l, "there is nothing for this 'end' to close", "remove it");
+                }
+                return Ok((out, false));
+            }
+            "else" if inside.is_some_and(|w| w.words[0] == "if") => return Ok((out, true)),
+            "for" => {
+                let (b, _) = tree(all, i, defs, Some(l))?;
+                out.push(Node::For(l.clone(), b));
+            }
+            "if" => {
+                let (a, other) = tree(all, i, defs, Some(l))?;
+                let b = if other { tree(all, i, defs, Some(l))?.0 } else { Vec::new() };
+                out.push(Node::If(l.clone(), a, b));
+            }
+            "def" => {
+                let Some(name) = l.words.get(1) else {
+                    return fault(l, "a def needs a name", "for example: def horn len=0.3");
+                };
+                let mut params = Vec::new();
+                let mut about = String::new();
+                for w in &l.words[2..] {
+                    match w.split_once('=') {
+                        _ if w.starts_with('"') => about = w.trim_matches('"').into(),
+                        Some((k, v)) => params.push((k.to_string(), v.to_string())),
+                        None => return fault(l, format!("'{w}' needs a plain value"), format!("write {w}=1")),
+                    }
+                }
+                let (body, _) = tree(all, i, defs, Some(l))?;
+                defs.push(Def {
+                    name: name.clone(),
+                    about,
+                    params,
+                    body,
+                });
+            }
+            _ => out.push(Node::Line(l.clone())),
+        }
+    }
+    match inside {
+        Some(l) => fault(l, format!("this '{}' is never closed", l.words[0]), "add a line: end"),
+        None => Ok((out, false)),
+    }
+}
+
+const KIT: &[&str] = &[
+    include_str!("kit/bodies.clay"),
+    include_str!("kit/bits.clay"),
+    include_str!("kit/things.clay"),
+];
+
+/// The ready-made pieces, written in Clay.
+pub fn kit() -> &'static [Def] {
+    static K: OnceLock<Vec<Def>> = OnceLock::new();
+    K.get_or_init(|| {
+        let mut defs = Vec::new();
+        for text in KIT {
+            let l = lines(text, true);
+            if let Err(e) = tree(&l, &mut 0, &mut defs, None) {
+                // A broken kit is a bug here; its test says so.
+                eprintln!("clay kit: {e}");
+            }
+        }
+        defs
+    })
+}
+
+pub fn kit_text() -> String {
+    KIT.concat()
+}
+
+/// Settings of a line: words, points and `key=value`.
+struct Args<'a> {
+    line: &'a Line,
+    env: &'a Env,
+    flags: Vec<&'a str>,
+    points: Vec<&'a str>,
+    keys: Vec<(&'a str, &'a str)>,
+    used: std::cell::RefCell<Vec<String>>,
+}
+
+impl<'a> Args<'a> {
+    fn new(line: &'a Line, from: usize, env: &'a Env) -> Args<'a> {
+        let mut a = Args {
+            line,
+            env,
+            flags: vec![],
+            points: vec![],
+            keys: vec![],
+            used: Default::default(),
+        };
+        for w in line.words.iter().skip(from) {
+            if let Some((k, v)) = w.split_once('=')
+                && !w.starts_with('(')
+                && !k.contains(',')
+                && !v.starts_with('=')
+                && !k.ends_with(['<', '>', '!'])
+            {
+                a.keys.push((k, v));
+            } else if w.contains(',') && !w.starts_with('"') {
+                a.points.push(w);
+            } else {
+                a.flags.push(w);
+            }
+        }
+        a
+    }
+
+    fn raw(&self, key: &str) -> Option<&'a str> {
+        self.used.borrow_mut().push(key.into());
+        self.keys.iter().rev().find(|k| k.0 == key).map(|k| k.1)
+    }
+
+    fn bad<T>(&self, key: &str, e: String) -> Res<T> {
+        fault(self.line, format!("{key}: {e}"), "")
+    }
+
+    fn nums(&self, key: &str) -> Res<Option<Vec<f32>>> {
+        match self.raw(key) {
+            Some(v) => numbers(v, self.env).map(Some).or_else(|e| self.bad(key, e)),
+            None => Ok(None),
+        }
+    }
+
+    fn num(&self, key: &str, plain: f32) -> Res<f32> {
+        match self.nums(key)? {
+            Some(v) if v.len() == 1 => Ok(v[0]),
+            Some(_) => self.bad(key, "give one number".into()),
+            None => Ok(plain),
+        }
+    }
+
+    /// Three numbers; one number stands for all three when `spread`.
+    fn vec(&self, key: &str, spread: bool) -> Res<Option<Vec3>> {
+        match self.nums(key)? {
+            Some(v) if v.len() == 3 => Ok(Some(Vec3::new(v[0], v[1], v[2]))),
+            Some(v) if v.len() == 1 && spread => Ok(Some(Vec3::splat(v[0]))),
+            Some(_) => self.bad(key, "give three numbers: forward,up,right".into()),
+            None => Ok(None),
+        }
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.used.borrow_mut().push(name.into());
+        self.flags.contains(&name)
+    }
+
+    fn word(&self, key: &str) -> Option<String> {
+        let v = self.raw(key)?;
+        Some(match self.env.get(v) {
+            Some(Val::Word(w)) => w.clone(),
+            _ => v.trim_matches('"').to_string(),
+        })
+    }
+
+    fn point(&self, p: &str) -> Res<Vec3> {
+        match numbers(p, self.env) {
+            Ok(v) if v.len() == 3 => Ok(Vec3::new(v[0], v[1], v[2])),
+            Ok(_) => self.bad(p, "a place is three numbers: forward,up,right".into()),
+            Err(e) => self.bad(p, e),
+        }
+    }
+
+    fn flat_points(&self) -> Res<Vec<Vec2>> {
+        self.points
+            .iter()
+            .map(|p| match numbers(p, self.env) {
+                Ok(v) if v.len() == 2 => Ok(Vec2::new(v[0], v[1])),
+                Ok(_) => self.bad(p, "a point of an outline is two numbers".into()),
+                Err(e) => self.bad(p, e),
+            })
+            .collect()
+    }
+
+    /// Nothing may be left over: a typo must not pass silently.
+    fn done(&self, points: bool) -> Res<()> {
+        let used = self.used.borrow();
+        let mut known: Vec<&str> = used.iter().map(|s| s.as_str()).collect();
+        known.sort_unstable();
+        known.dedup();
+        let left = self.keys.iter().map(|k| k.0).chain(self.flags.iter().copied()).find(|k| !known.contains(k));
+        if let Some(k) = left {
+            return fault(
+                self.line,
+                format!("'{}' does not know '{k}'", self.line.words[0]),
+                format!("it knows: {}", known.join(" ")),
+            );
+        }
+        if !points && !self.points.is_empty() {
+            return fault(self.line, format!("'{}' has no use for the place {}", self.line.words[0], self.points[0]), "name it: at=...");
+        }
+        Ok(())
+    }
+}
+
+/// `bend,lean,twist` in degrees: forward +, right +, turning right +.
+pub fn turn(v: Vec3) -> Quat {
+    Quat::from_rotation_y(-v.z.to_radians()) * Quat::from_rotation_z(-v.x.to_radians()) * Quat::from_rotation_x(v.y.to_radians())
+}
+
+/// Turns up to `dir`, keeping the front as much to the front as it can.
+pub fn aim(dir: Vec3) -> Quat {
+    let up = dir.normalize_or(Vec3::Y);
+    Quat::from_rotation_arc(Vec3::Y, up)
+}
+
+fn direction(a: &Args, key: &str) -> Res<Option<Vec3>> {
+    let Some(w) = a.raw(key) else { return Ok(None) };
+    if w.contains(',') {
+        return a.vec(key, false);
+    }
+    let mut v = Vec3::ZERO;
+    for d in w.split('+') {
+        v += match d {
+            "front" | "forward" => Vec3::X,
+            "back" => -Vec3::X,
+            "up" => Vec3::Y,
+            "down" => -Vec3::Y,
+            "right" | "out" => Vec3::Z,
+            "left" | "in" => -Vec3::Z,
+            _ => {
+                return a.bad(key, format!("'{d}' is not a direction")).or_else(|e: Fault| {
+                    Err(Fault {
+                        hint: "use front back up down out in (joined with +), or three numbers".into(),
+                        ..e
+                    })
+                });
+            }
+        };
+    }
+    Ok(Some(v))
+}
+
+fn mirror() -> Affine3A {
+    Affine3A::from_scale(Vec3::new(1.0, 1.0, -1.0))
+}
+
+/// One place a line puts something: frame, copy number, side.
+struct Copy {
+    frame: Affine3A,
+    n: usize,
+    side: f32,
+}
+
+/// `at turn aim scale pair copies step grow ring axis`: where a shape, a
+/// part or a kit piece goes, as many times as it says.
+fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
+    let at = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
+    let mut q = Quat::IDENTITY;
+    if let Some(d) = direction(a, "aim")? {
+        q = aim(d);
+    }
+    if let Some(t) = a.vec("turn", false)? {
+        q *= turn(t);
+    }
+    let scale = a.vec("scale", true)?.unwrap_or(Vec3::ONE);
+    if scale.min_element() <= 0.0 {
+        return a.bad("scale", "must be more than 0".into());
+    }
+    let copies = a.num("copies", 1.0)?;
+    let ring = a.num("ring", 0.0)?;
+    if !(0.0..=500.0).contains(&copies) || !(0.0..=500.0).contains(&ring) {
+        return a.bad("copies", "at most 500".into());
+    }
+    let step = a.vec("step", false)?.unwrap_or(Vec3::ZERO);
+    let twist = a.vec("spin", false)?.unwrap_or(Vec3::ZERO);
+    let grow = a.num("grow", 1.0)?;
+    let pair = a.flag("pair");
+    let axis = direction(a, "axis")?.unwrap_or(Vec3::Y).normalize_or(Vec3::Y);
+    let count = if ring >= 1.0 { ring } else { copies }.round() as usize;
+    let mut out = Vec::new();
+    for i in 0..count {
+        let k = i as f32;
+        let f = if ring >= 1.0 {
+            // Around the middle of the part: `at` is the first one.
+            Affine3A::from_quat(Quat::from_axis_angle(axis, k * std::f32::consts::TAU / ring))
+                * Affine3A::from_scale_rotation_translation(scale, q, at + step * k)
+        } else {
+            let turned = turn(twist * k) * q;
+            Affine3A::from_scale_rotation_translation(scale * grow.max(0.01).powf(k), turned, at + step * k)
+        };
+        if pair {
+            out.push(Copy { frame: f, n: i + 1, side: 1.0 });
+            out.push(Copy { frame: mirror() * f, n: i + 1, side: -1.0 });
+        } else {
+            out.push(Copy { frame: f, n: i + 1, side: 0.0 });
+        }
+    }
+    Ok((out, count))
+}
+
+const PLACE_KEYS: &[&str] = &["at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail"];
+
+pub const SHAPES: &[&str] = &["ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "skin"];
+
+impl Reader {
+    fn colour(&mut self, line: &Line, name: &str, env: &Env) -> Res<usize> {
+        let name = match env.get(name) {
+            Some(Val::Word(w)) => w.clone(),
+            _ => name.to_string(),
+        };
+        if let Some(i) = self.model.colours.iter().position(|c| c.name == name) {
+            return Ok(i);
+        }
+        if let Some(rgb) = hex(&name) {
+            self.model.colours.push(Colour::plain(&name, rgb));
+            return Ok(self.model.colours.len() - 1);
+        }
+        let names: Vec<&str> = self.model.colours.iter().map(|c| c.name.as_str()).collect();
+        fault(
+            line,
+            format!("there is no colour '{name}'"),
+            format!("add a line: color {name} #aa8866 (there are: {})", names.join(" ")),
+        )
+    }
+
+    fn set_colour(&mut self, line: &Line, env: &Env) -> Res<()> {
+        let Some(name) = line.words.get(1) else {
+            return fault(line, "a color needs a name and a value", "for example: color skin #c98b6b");
+        };
+        if line.kit && self.own.contains(name) {
+            return Ok(());
+        }
+        let a = Args::new(line, 2, env);
+        let get = |w: &str| -> Res<Vec3> {
+            if let Some(c) = hex(w) {
+                return Ok(c);
+            }
+            let w = match env.get(w) {
+                Some(Val::Word(x)) => x.as_str(),
+                _ => w,
+            };
+            if let Some(c) = hex(w).or_else(|| self.model.colours.iter().find(|c| c.name == w).map(|c| c.rgb)) {
+                return Ok(c);
+            }
+            fault(line, format!("'{w}' is not a colour"), "use #rrggbb or a colour named before")
+        };
+        let Some(base) = a.flags.first() else {
+            return fault(line, "a color needs a value", format!("for example: color {name} #c98b6b"));
+        };
+        let mut c = Colour::plain(name, get(base)?);
+        a.used.borrow_mut().push(base.to_string());
+        if let Some(to) = a.word("to") {
+            let along = match a.word("along").as_deref() {
+                None | Some("up") => Along::Up,
+                Some("down") => Along::Down,
+                Some("front") => Along::Front,
+                Some("back") => Along::Back,
+                Some("out") => Along::Out,
+                Some("tip") => Along::Tip,
+                Some(w) => return fault(line, format!("along={w} is not a direction"), "use up down front back out tip"),
+            };
+            c.to = Some((get(&to)?, along));
+        }
+        c.rough = a.num("rough", c.rough)?.clamp(0.0, 1.0);
+        c.metal = a.num("metal", 0.0)?.clamp(0.0, 1.0);
+        c.glow = a.num("glow", 0.0)?.clamp(0.0, 1.0);
+        c.size = a.num("size", 0.08)?.max(1e-3);
+        if let Some(s) = a.word("surface") {
+            let Some(k) = SURFACES.iter().find(|k| k.0 == s) else {
+                let all: Vec<&str> = SURFACES.iter().map(|k| k.0).collect();
+                return fault(line, format!("there is no surface '{s}'"), format!("there are: {}", all.join(" ")));
+            };
+            c.surface = k.1;
+        }
+        c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
+        for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
+            if let Some(m) = a.word(word) {
+                c.marks = Some((kind, get(&m)?, a.num("every", 0.1)?.max(1e-3), a.num("amount", 0.4)?.clamp(0.0, 1.0)));
+            }
+        }
+        a.done(false)?;
+        match self.model.colours.iter_mut().find(|x| x.name == *name) {
+            Some(x) => *x = c,
+            None => self.model.colours.push(c),
+        }
+        Ok(())
+    }
+
+    fn set_style(&mut self, line: &Line, env: &Env) -> Res<()> {
+        let a = Args::new(line, 1, env);
+        if let Some(n) = a.flags.first() {
+            let Some(s) = style::style(n) else {
+                let all: Vec<&str> = style::styles().iter().map(|s| s.name.as_str()).collect();
+                return fault(line, format!("there is no style '{n}'"), format!("there are: {}; or set one yourself: style heads=4 round=0.02", all.join(" ")));
+            };
+            self.model.style = s.clone();
+        }
+        for (k, v) in &a.keys {
+            let v = number(v, env).or_else(|e| a.bad(k, e))?;
+            if !self.model.style.set(k, v) {
+                let all: Vec<&str> = style::KEYS.iter().map(|k| k.0).collect();
+                return fault(line, format!("a style has no '{k}'"), format!("it has: {}", all.join(" ")));
+            }
+        }
+        for (k, v) in style::KEYS.iter().zip(self.model.style.values) {
+            self.globals.insert(format!("style_{}", k.0), Val::Num(v));
+        }
+        Ok(())
+    }
+
+    /// Parts called `name`, as seen from inside `scope`.
+    fn find(&self, name: &str, scope: &Scope) -> Vec<usize> {
+        let parts = &self.model.parts;
+        let full = full_name(name, scope);
+        if scope.base.is_some() || scope.since > 0 {
+            let v: Vec<usize> = (scope.since..parts.len()).filter(|&i| matches(&parts[i], &full)).collect();
+            if !v.is_empty() {
+                return v;
+            }
+        }
+        (0..parts.len()).filter(|&i| matches(&parts[i], name)).collect()
+    }
+
+    fn add_part(&mut self, line: &Line, stem: &str, index: String, side: &'static str, parent: Option<usize>, frame: Affine3A) -> Res<usize> {
+        let mut name = format!("{stem}{index}");
+        if !side.is_empty() {
+            name = format!("{name}_{side}");
+        }
+        if self.model.parts.iter().any(|p| p.name == name) {
+            return fault(
+                line,
+                format!("there already is a part '{name}'"),
+                "use another name, or add shapes to it with: to NAME",
+            );
+        }
+        if self.model.parts.len() >= MAX_PARTS {
+            return fault(line, format!("more than {MAX_PARTS} parts"), "use fewer copies");
+        }
+        self.model.parts.push(Part {
+            name,
+            stem: stem.into(),
+            index,
+            side,
+            parent,
+            frame,
+            melt: 0.0,
+            detail: 1.0,
+            line: if line.kit { 0 } else { line.n },
+        });
+        Ok(self.model.parts.len() - 1)
+    }
+
+    fn part(&mut self, line: &Line, env: &Env, scope: &Scope) -> Res<Vec<Here>> {
+        let Some(name) = line.words.get(1).filter(|n| !n.contains('=')) else {
+            return fault(line, "a part needs a name", "for example: part head on neck at=0,0.1,0");
+        };
+        if !name.trim_start_matches('~').chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return fault(line, format!("'{name}' cannot be a part's name"), "use letters, numbers and _");
+        }
+        // `on NAME` or `on=NAME`
+        let mut l = line.clone();
+        if let Some(i) = l.words.iter().position(|w| w == "on")
+            && i + 1 < l.words.len()
+        {
+            let w = l.words.remove(i + 1);
+            l.words[i] = format!("on={w}");
+        }
+        let kind = l.words.iter().find_map(|w| w.strip_prefix("is=")).map(str::to_string);
+        // Settings for the kit piece go to it.
+        let mut call = Line { words: vec![], ..l.clone() };
+        if let Some(k) = &kind {
+            let def = self.def(&l, k)?;
+            let takes: Vec<&str> = def.params.iter().map(|p| p.0.as_str()).collect();
+            let (mine, theirs): (Vec<String>, Vec<String>) = l.words[2..].iter().cloned().partition(|w| {
+                let k = w.split('=').next().unwrap_or("");
+                !w.contains('=') || w.contains(',') && !takes.contains(&k) || PLACE_KEYS.contains(&k) || k == "is" || k == "on"
+            });
+            call.words = theirs;
+            l.words.truncate(2);
+            l.words.extend(mine);
+        }
+        let a = Args::new(&l, 2, env);
+        a.raw("is");
+        let parents: Vec<Option<usize>> = match a.raw("on") {
+            Some(p) => {
+                let v = self.find(p, scope);
+                if v.is_empty() {
+                    let mut all: Vec<&str> = self.model.parts.iter().map(|p| p.name.as_str()).collect();
+                    all.truncate(60);
+                    return fault(line, format!("there is no part '{p}' to put '{name}' on"), format!("parts so far: {}", all.join(" ")));
+                }
+                v.into_iter().map(Some).collect()
+            }
+            None => vec![scope.base],
+        };
+        let stem = full_name(name, scope);
+        let mut out = Vec::new();
+        for (pi, parent) in parents.iter().enumerate() {
+            let mut env = env.clone();
+            let (mut index, mut side) = (String::new(), "");
+            if let Some(p) = parent {
+                let p = &self.model.parts[*p];
+                index = p.index.clone();
+                side = p.side;
+                env.insert("n".into(), Val::Num(index.split('_').next_back().and_then(|s| s.parse().ok()).unwrap_or(1.0)));
+                env.insert("side".into(), Val::Num(match side { "r" => 1.0, "l" => -1.0, _ => 0.0 }));
+            }
+            let a = Args { env: &env, line: a.line, flags: a.flags.clone(), points: a.points.clone(), keys: a.keys.clone(), used: a.used.clone() };
+            let (places, count) = placing(&a)?;
+            let melt = a.num("melt", 0.0)?;
+            let detail = a.num("detail", 1.0)?.clamp(0.2, 8.0);
+            if pi == 0 {
+                a.done(false)?;
+            }
+            let base = match (parent, scope.base) {
+                // On the piece itself: in the frame the piece was put in.
+                (p, b) if *p == b => scope.frame,
+                (Some(p), _) => self.model.parts[*p].frame,
+                (None, _) => scope.frame,
+            };
+            for c in places {
+                let mut ix = index.clone();
+                let mut sd = side;
+                let mut extra = String::new();
+                if c.side != 0.0 {
+                    let s = if c.side > 0.0 { "r" } else { "l" };
+                    if sd.is_empty() {
+                        sd = s;
+                    } else {
+                        // A pair on something that is on one side already.
+                        extra = if c.side > 0.0 { "a".into() } else { "b".into() };
+                    }
+                }
+                if count > 1 {
+                    ix = if ix.is_empty() { c.n.to_string() } else { format!("{ix}_{}", c.n) };
+                }
+                ix.push_str(&extra);
+                let id = self.add_part(line, &stem, ix, sd, *parent, base * c.frame)?;
+                self.model.parts[id].melt = melt;
+                self.model.parts[id].detail = detail;
+                out.push(Here {
+                    part: id,
+                    frame: base * c.frame,
+                    n: c.n as f32,
+                    of: count as f32,
+                    side: if c.side != 0.0 { c.side } else { match sd { "r" => 1.0, "l" => -1.0, _ => 0.0 } },
+                });
+            }
+        }
+        if let Some(k) = kind {
+            for h in &out {
+                let env = with_here(env, h);
+                let params = self.params(line, &call, &k, &env)?;
+                self.call(line, &k, params, h.part, h.frame, stem.clone())?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn def(&self, line: &Line, name: &str) -> Res<Def> {
+        if let Some(d) = self.defs.get(name) {
+            return Ok(d.clone());
+        }
+        let mut all: Vec<&str> = self.defs.keys().map(|s| s.as_str()).collect();
+        all.sort_unstable();
+        fault(line, format!("there is no '{name}' in the kit or in this text"), format!("there are: {}", all.join(" ")))
+    }
+
+    fn params(&self, line: &Line, call: &Line, name: &str, env: &Env) -> Res<Env> {
+        let def = self.def(line, name)?;
+        let mut out = self.globals.clone();
+        for k in ["n", "of", "side"] {
+            if let Some(v) = env.get(k) {
+                out.insert(k.into(), v.clone());
+            }
+        }
+        let given: Vec<(&str, &str)> = call.words.iter().filter_map(|w| w.split_once('=')).collect();
+        if let Some(w) = call.words.iter().find(|w| !w.contains('=')) {
+            return fault(line, format!("'{name}' does not know '{w}'"), "its settings look like name=value");
+        }
+        if let Some((k, _)) = given.iter().find(|g| !def.params.iter().any(|p| p.0 == g.0)) {
+            let all: Vec<String> = def.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            return fault(line, format!("'{name}' does not know '{k}'"), format!("it takes: {}", all.join(" ")));
+        }
+        let value = |v: &str, env: &Env| -> Val {
+            match number(v, env) {
+                Ok(n) => Val::Num(n),
+                Err(_) => match env.get(v) {
+                    Some(x) => x.clone(),
+                    None => Val::Word(v.trim_matches('"').into()),
+                },
+            }
+        };
+        for (k, plain) in &def.params {
+            let v = match given.iter().rev().find(|g| g.0 == k) {
+                Some((_, v)) => {
+                    let x = value(v, env);
+                    // A sum that does not work out is a mistake, not a word.
+                    if let Val::Word(w) = &x
+                        && !w.starts_with('#')
+                        && !w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        return fault(line, format!("{k}: {}", number(v, env).err().unwrap_or_default()), "");
+                    }
+                    x
+                }
+                None => value(plain, &out),
+            };
+            out.insert(k.clone(), v);
+        }
+        Ok(out)
+    }
+
+    fn call(&mut self, line: &Line, name: &str, env: Env, part: usize, frame: Affine3A, prefix: String) -> Res<()> {
+        let def = self.def(line, name)?;
+        self.depth += 1;
+        if self.depth > 24 {
+            return fault(line, format!("'{name}' uses itself without end"), "");
+        }
+        let scope = Scope {
+            prefix,
+            base: Some(part),
+            frame,
+            since: self.model.parts.len(),
+        };
+        let mut env = env;
+        let mut here = vec![Here { part, frame, n: 1.0, of: 1.0, side: 0.0 }];
+        if let Some(Val::Num(s)) = env.get("side") {
+            here[0].side = *s;
+        }
+        if let Some(Val::Num(s)) = env.get("n") {
+            here[0].n = *s;
+        }
+        let r = self.run(&def.body, &mut env, &scope, &mut here);
+        self.depth -= 1;
+        // Say where in the text it was called, not where in the kit.
+        r.map_err(|e| if e.line == 0 && !line.kit { Fault { line: line.n, ..e } } else { e })
+    }
+
+    fn run(&mut self, nodes: &[Node], env: &mut Env, scope: &Scope, here: &mut Vec<Here>) -> Res<()> {
+        for n in nodes {
+            self.steps += 1;
+            match n {
+                Node::For(l, body) => {
+                    // for i 1..6
+                    let (Some(v), Some((a, b))) = (l.words.get(1), l.words.get(2).and_then(|r| r.split_once(".."))) else {
+                        return fault(l, "a for needs a name and a range", "for example: for i 1..6");
+                    };
+                    let num = |t: &str| number(t, env).or_else(|e| fault(l, e, ""));
+                    let (a, b) = (num(a)?.round() as i64, num(b)?.round() as i64);
+                    if b - a > 1000 {
+                        return fault(l, "more than 1000 rounds", "");
+                    }
+                    let before = env.get(v).cloned();
+                    for i in a..=b {
+                        env.insert(v.clone(), Val::Num(i as f32));
+                        self.run(body, env, scope, here)?;
+                    }
+                    match before {
+                        Some(x) => env.insert(v.clone(), x),
+                        None => env.remove(v),
+                    };
+                }
+                Node::If(l, yes, no) => {
+                    let text = l.words[1..].concat();
+                    let ok = condition(&text, env).or_else(|e| fault(l, e, "for example: if n>1"))?;
+                    self.run(if ok { yes } else { no }, env, scope, here)?;
+                }
+                Node::Line(l) => self.line(l, env, scope, here)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn line(&mut self, l: &Line, env: &mut Env, scope: &Scope, here: &mut Vec<Here>) -> Res<()> {
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            return fault(l, "the text makes too much", "use fewer copies and rounds");
+        }
+        match l.words[0].as_str() {
+            "model" => {
+                if let Some(n) = l.words.get(1).filter(|w| !w.starts_with('"')) {
+                    self.model.name = n.clone();
+                }
+                if let Some(t) = l.words.iter().find(|w| w.starts_with('"')) {
+                    self.model.about = t.trim_matches('"').into();
+                }
+            }
+            "about" => self.model.about = l.words[1..].join(" ").trim_matches('"').into(),
+            "style" => {
+                self.set_style(l, env)?;
+                for (k, v) in &self.globals {
+                    env.entry(k.clone()).and_modify(|x| *x = v.clone()).or_insert(v.clone());
+                }
+            }
+            "color" | "colour" => self.set_colour(l, env)?,
+            "let" => {
+                let joined = l.words[1..].concat();
+                let Some((k, v)) = joined.split_once('=') else {
+                    return fault(l, "a let needs a name and a value", "for example: let h = 1.8");
+                };
+                let v = match number(v, env) {
+                    Ok(n) => Val::Num(n),
+                    Err(_) if v.starts_with('#') || self.model.colours.iter().any(|c| c.name == v) => Val::Word(v.into()),
+                    Err(_) if matches!(env.get(v), Some(Val::Word(_))) => env[v].clone(),
+                    Err(e) => return fault(l, e, ""),
+                };
+                env.insert(k.into(), v.clone());
+                if !l.kit && scope.base.is_none() {
+                    self.globals.insert(k.into(), v);
+                }
+            }
+            "give" => {
+                // A kit piece tells its sizes to the text that uses it.
+                for w in &l.words[1..] {
+                    let Some((k, v)) = w.split_once('=') else {
+                        return fault(l, format!("'{w}' needs a value"), "for example: give head_size=h/7");
+                    };
+                    let v = number(v, env).or_else(|e| fault(l, e, ""))?;
+                    self.globals.insert(k.into(), Val::Num(v));
+                }
+            }
+            "pose" => {
+                if l.words.len() < 3 {
+                    return fault(l, "a pose needs a part and a turn", "for example: pose arm turn=-30,20,0");
+                }
+                let v = self.find(&l.words[1], scope);
+                if v.is_empty() {
+                    let all: Vec<&str> = self.model.parts.iter().map(|p| p.name.as_str()).take(60).collect();
+                    return fault(l, format!("there is no part '{}'", l.words[1]), format!("parts so far: {}", all.join(" ")));
+                }
+                for i in v {
+                    let side = match self.model.parts[i].side { "r" => 1.0, "l" => -1.0, _ => 0.0 };
+                    let h = Here { part: i, frame: Affine3A::IDENTITY, n: 1.0, of: 1.0, side };
+                    let e = with_here(env, &h);
+                    let a = Args::new(l, 2, &e);
+                    let mut q = Quat::IDENTITY;
+                    if let Some(d) = direction(&a, "aim")? {
+                        q = aim(d);
+                    }
+                    if let Some(t) = a.vec("turn", false)? {
+                        q *= turn(t);
+                    }
+                    // Kata's words, with Kata's directions.
+                    let base = self.model.parts[i].stem.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
+                    let folds = if base == "elbow" { -1.0 } else { 1.0 };
+                    let hangs = matches!(base.as_str(), "arm" | "elbow" | "hand" | "leg" | "knee" | "collar");
+                    let bend = a.num("bend", 0.0)? * folds + a.num("point", 0.0)? - a.num("swing", 0.0)?;
+                    let lean = a.num("lean", 0.0)? - a.num("spread", 0.0)?;
+                    let twist = a.num("twist", 0.0)? * if hangs { -1.0 } else { 1.0 };
+                    q *= turn(Vec3::new(bend, lean, twist));
+                    let shift = a.vec("at", false)?.unwrap_or(Vec3::ZERO);
+                    a.done(false)?;
+                    self.model.poses.push((i, Affine3A::from_rotation_translation(q, shift)));
+                }
+            }
+            "meant" => {
+                for w in &l.words[1..] {
+                    let Some((k, v)) = w.split_once('=') else {
+                        return fault(l, format!("'{w}' should say how many"), "for example: meant wing=6 arm=3");
+                    };
+                    let v = number(v, env).or_else(|e| fault(l, e, ""))?;
+                    self.model.meant.push((k.into(), v.round().max(0.0) as usize));
+                }
+            }
+            "body" => {
+                let Some(name) = l.words.get(1) else {
+                    return fault(l, "a body needs a kind", "for example: body human height=1.8");
+                };
+                let call = Line { words: l.words[2..].to_vec(), ..l.clone() };
+                let e = self.params(l, &call, name, env)?;
+                // Its parts keep their own names: hips, chest, arm_l.
+                let def = self.def(l, name)?;
+                let since = self.model.parts.len();
+                let sc = Scope {
+                    prefix: scope.prefix.clone(),
+                    base: scope.base,
+                    frame: scope.frame,
+                    since,
+                };
+                let mut e = e;
+                let mut h = here.clone();
+                self.depth += 1;
+                if self.depth > 24 {
+                    return fault(l, format!("'{name}' uses itself without end"), "");
+                }
+                let r = self.run(&def.body, &mut e, &sc, &mut h);
+                self.depth -= 1;
+                env.extend(self.globals.iter().map(|(k, v)| (k.clone(), v.clone())));
+                r.map_err(|e| if e.line == 0 && !l.kit { Fault { line: l.n, ..e } } else { e })?;
+                *here = h;
+            }
+            "part" => *here = self.part(l, env, scope)?,
+            "to" => {
+                // More shapes for parts there are already.
+                let Some(name) = l.words.get(1) else {
+                    return fault(l, "'to' needs a part's name", "for example: to head");
+                };
+                let v = self.find(name, scope);
+                if v.is_empty() {
+                    let all: Vec<&str> = self.model.parts.iter().map(|p| p.name.as_str()).take(60).collect();
+                    return fault(l, format!("there is no part '{name}'"), format!("parts so far: {}", all.join(" ")));
+                }
+                let of = v.len() as f32;
+                *here = v
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let part = &self.model.parts[p];
+                        Here {
+                            part: p,
+                            frame: part.frame,
+                            n: part.index.split('_').next_back().and_then(|s| s.parse().ok()).unwrap_or(i as f32 + 1.0),
+                            of,
+                            side: match part.side { "r" => 1.0, "l" => -1.0, _ => 0.0 },
+                        }
+                    })
+                    .collect();
+            }
+            "bare" => {
+                // Take the ready shapes off, keep the joints.
+                for name in &l.words[1..] {
+                    let v = self.find(name, scope);
+                    if v.is_empty() {
+                        return fault(l, format!("there is no part '{name}'"), "");
+                    }
+                    self.model.items.retain(|i| !v.contains(&i.part));
+                }
+            }
+            "drop" => {
+                for name in &l.words[1..] {
+                    let v = self.find(name, scope);
+                    if v.is_empty() {
+                        return fault(l, format!("there is no part '{name}' to drop"), "");
+                    }
+                    self.drop_parts(&v);
+                    here.clear();
+                }
+            }
+            "use" => {
+                let Some(name) = l.words.get(1) else {
+                    return fault(l, "'use' needs a name from the kit", "for example: use eye at=0.1,0,0.04 pair");
+                };
+                self.spots(l, here)?;
+                let (mine, theirs): (Vec<String>, Vec<String>) = l.words[2..].iter().cloned().partition(|w| {
+                    let k = w.split('=').next().unwrap_or("");
+                    !w.contains('=') || PLACE_KEYS.contains(&k)
+                });
+                let place = Line { words: [vec!["use".into()], mine].concat(), ..l.clone() };
+                let call = Line { words: theirs, ..l.clone() };
+                for h in here.clone() {
+                    let e = with_here(env, &h);
+                    let a = Args::new(&place, 1, &e);
+                    let (places, of) = placing(&a)?;
+                    a.done(false)?;
+                    for c in places {
+                        let mut h2 = h.clone();
+                        h2.n = c.n as f32;
+                        h2.of = of as f32;
+                        if c.side != 0.0 {
+                            h2.side = c.side;
+                        }
+                        let e = with_here(env, &h2);
+                        let p = self.params(l, &call, name, &e)?;
+                        self.call(l, name, p, h.part, h.frame * c.frame, format!("{name}{}", self.model.parts.len()))?;
+                    }
+                }
+            }
+            w => {
+                let (op, k) = match w {
+                    "cut" => (Op::Cut, 1),
+                    "keep" => (Op::Keep, 1),
+                    "paint" => (Op::Paint, 1),
+                    _ => (Op::Add, 0),
+                };
+                let Some(kind) = l.words.get(k) else {
+                    return fault(l, format!("'{w}' needs a shape"), format!("shapes: {}", SHAPES.join(" ")));
+                };
+                let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
+                    let mut hint = format!("lines start with: model style color let part to use body pose meant for if def cut paint, or a shape: {}", SHAPES.join(" "));
+                    if self.defs.contains_key(kind) {
+                        hint = format!("'{kind}' is in the kit: use {kind} ... or part NAME is={kind}");
+                    }
+                    return fault(l, format!("'{kind}' is not a word Clay knows"), hint);
+                };
+                if here.is_empty() && scope.base.is_none() {
+                    // Shapes before any part: the model itself.
+                    let id = match self.model.parts.iter().position(|p| p.name == "main") {
+                        Some(i) => i,
+                        None => self.add_part(l, "main", String::new(), "", None, scope.frame)?,
+                    };
+                    here.push(Here { part: id, frame: scope.frame, n: 1.0, of: 1.0, side: 0.0 });
+                }
+                for h in here.clone() {
+                    self.shape(l, k + 1, op, word, env, &h)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn spots(&self, l: &Line, here: &[Here]) -> Res<()> {
+        if here.is_empty() {
+            return fault(l, "this belongs to no part", "start a part first: part head at=0,1.6,0");
+        }
+        Ok(())
+    }
+
+    fn drop_parts(&mut self, gone: &[usize]) {
+        let m = &mut self.model;
+        let mut dead = vec![false; m.parts.len()];
+        for i in 0..m.parts.len() {
+            dead[i] = gone.contains(&i) || m.parts[i].parent.is_some_and(|p| dead[p]);
+        }
+        let mut map = vec![0; dead.len()];
+        let mut n = 0;
+        for i in 0..dead.len() {
+            map[i] = n;
+            n += !dead[i] as usize;
+        }
+        m.items.retain(|i| !dead[i.part]);
+        for i in &mut m.items {
+            i.part = map[i.part];
+        }
+        let mut k = 0;
+        m.parts.retain(|_| {
+            k += 1;
+            !dead[k - 1]
+        });
+        for p in &mut m.parts {
+            p.parent = p.parent.map(|x| map[x]);
+        }
+        m.poses.retain(|p| !dead[p.0]);
+        for p in &mut m.poses {
+            p.0 = map[p.0];
+        }
+    }
+
+    fn shape(&mut self, l: &Line, from: usize, op: Op, word: &'static str, env: &Env, h: &Here) -> Res<()> {
+        let e = with_here(env, h);
+        // Each copy may use i (0, 1, 2...) in its own numbers.
+        let probe = Args::new(l, from, &e);
+        let mut e0 = e.clone();
+        e0.insert("i".into(), e.get("i").cloned().unwrap_or(Val::Num(0.0)));
+        let n = Args { env: &e0, ..probe };
+        let (_, count) = placing(&n)?;
+        for i in 0..count.max(1) {
+            let mut ei = e.clone();
+            if count > 1 {
+                ei.insert("i".into(), Val::Num(i as f32));
+            }
+            let a = Args::new(l, from, &ei);
+            let (places, _) = placing(&a)?;
+            if places.is_empty() {
+                return Ok(());
+            }
+            let colour = match a.raw("color").or(a.raw("colour")) {
+                Some(c) => self.colour(l, c, &ei)?,
+                None => match self.model.items.iter().rev().find(|x| x.part == h.part && x.op == Op::Add) {
+                    Some(x) => x.colour,
+                    None => match self.model.parts[h.part].parent.and_then(|p| self.model.items.iter().rev().find(|x| x.part == p)) {
+                        Some(x) if op != Op::Paint => x.colour,
+                        _ => self.colour(l, "#b0a89c", &ei)?,
+                    },
+                },
+            };
+            let blend = a.num("blend", 0.0)?.max(0.0);
+            let hollow = a.num("hollow", 0.0)?.max(0.0);
+            let (shape, own) = build(&a, word)?;
+            a.done(true)?;
+            for c in places.into_iter().filter(|c| c.n == i + 1) {
+                if self.model.items.len() >= MAX_ITEMS {
+                    return fault(l, format!("more than {MAX_ITEMS} shapes"), "use fewer copies");
+                }
+                let mut item = Item {
+                    part: h.part,
+                    op,
+                    shape: shape.clone(),
+                    word,
+                    frame: Affine3A::IDENTITY,
+                    back: Affine3A::IDENTITY,
+                    stretch: 1.0,
+                    blend,
+                    hollow,
+                    colour,
+                    line: if l.kit { 0 } else { l.n },
+                };
+                item.place(h.frame * c.frame * own);
+                self.model.items.push(item);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A part's name inside a kit piece: "tip" in "wing" is "wing_tip". With a
+/// ~ it stands beside it instead: "~elbow" in "arm2" is "elbow2".
+fn full_name(name: &str, scope: &Scope) -> String {
+    match name.strip_prefix('~') {
+        Some(n) => format!("{n}{}", scope.prefix.trim_start_matches(|c: char| !c.is_ascii_digit())),
+        None if scope.prefix.is_empty() => name.to_string(),
+        None => format!("{}_{name}", scope.prefix),
+    }
+}
+
+fn matches(p: &Part, name: &str) -> bool {
+    if p.name == name || p.stem == name {
+        return true;
+    }
+    // "wing2" both sides, "wing_r" all on the right.
+    name.strip_prefix(p.stem.as_str()).is_some_and(|rest| {
+        rest == p.index || !p.side.is_empty() && rest.strip_prefix('_') == Some(p.side)
+    })
+}
+
+fn with_here(env: &Env, h: &Here) -> Env {
+    let mut e = env.clone();
+    e.insert("n".into(), Val::Num(h.n));
+    e.insert("of".into(), Val::Num(h.of));
+    e.insert("side".into(), Val::Num(h.side));
+    e
+}
+
+fn condition(text: &str, env: &Env) -> Result<bool, String> {
+    // Words compare too: if kind==bat
+    for (op, want) in [("==", true), ("!=", false)] {
+        if let Some((a, b)) = text.split_once(op) {
+            let word = |t: &str| match env.get(t) {
+                Some(Val::Word(w)) => Some(w.clone()),
+                Some(Val::Num(_)) => None,
+                None => t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_').then(|| t.to_string()),
+            };
+            if matches!(env.get(a), Some(Val::Word(_))) || matches!(env.get(b), Some(Val::Word(_))) {
+                return Ok((word(a) == word(b)) == want);
+            }
+        }
+    }
+    number(text, env).map(|v| v != 0.0)
+}
+
+fn spread_radius(r: &[(f32, f32)], t: f32) -> (f32, f32) {
+    // r=0.1,0.08,0.02 is spread over the whole length.
+    if r.len() == 1 {
+        return r[0];
+    }
+    let x = t.clamp(0.0, 1.0) * (r.len() - 1) as f32;
+    let i = (x as usize).min(r.len() - 2);
+    let f = x - i as f32;
+    (r[i].0 + (r[i + 1].0 - r[i].0) * f, r[i].1 + (r[i + 1].1 - r[i].1) * f)
+}
+
+/// The shape, and how it sits in its own frame.
+fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
+    let none = Affine3A::IDENTITY;
+    let shift = |v: Vec3| Affine3A::from_translation(v);
+    let need = |key: &str, what: &str| fault::<f32>(a.line, format!("a {word} needs {key}"), what.to_string());
+    let positive = |key: &str, v: f32| -> Res<f32> {
+        if v > 0.0 { Ok(v) } else { a.bad(key, "must be more than 0".into()) }
+    };
+    // `base`: the middle of the underside instead of the middle.
+    match word {
+        "ball" => {
+            let r = match (a.vec("size", true)?, a.vec("r", true)?) {
+                (Some(s), _) => s * 0.5,
+                (_, Some(r)) => r,
+                _ => return need("size", "for example: ball size=0.3,0.4,0.3 or r=0.2").map(|_| unreachable()),
+            };
+            positive("size", r.min_element())?;
+            Ok((Shape::Ball { r }, none))
+        }
+        "box" => {
+            let Some(s) = a.vec("size", true)? else {
+                return need("size", "for example: box size=1,0.5,0.3").map(|_| unreachable());
+            };
+            positive("size", s.min_element())?;
+            let top = match a.nums("top")? {
+                None => Vec2::ONE,
+                Some(v) if v.len() == 1 => Vec2::splat(v[0]),
+                Some(v) if v.len() == 2 => Vec2::new(v[0], v[1]),
+                Some(_) => return a.bad("top", "one or two numbers: how big the top is, 1 = same, 0 = a point or ridge".into()),
+            };
+            let up = if a.flag("base") { s.y * 0.5 } else { 0.0 };
+            let round = a.num("round", 0.0)?.max(0.0);
+            Ok((Shape::Box { h: s * 0.5, round, top: top.max(Vec2::ZERO) }, shift(Vec3::Y * up)))
+        }
+        "cyl" => {
+            let r = match a.nums("r")? {
+                Some(v) if v.len() == 1 => (v[0], v[0]),
+                Some(v) if v.len() == 2 => (v[0], v[1]),
+                _ => return need("r", "for example: cyl r=0.2 height=1, or r=0.2,0.1 for bottom and top").map(|_| unreachable()),
+            };
+            positive("r", r.0.max(r.1))?;
+            let round = a.num("round", 0.0)?.clamp(0.0, r.0.max(r.1));
+            let (h, own) = if a.points.len() == 2 {
+                let (p, q) = (a.point(a.points[0])?, a.point(a.points[1])?);
+                a.raw("height");
+                a.flag("base");
+                ((q - p).length(), Affine3A::from_rotation_translation(aim(q - p), p))
+            } else {
+                let h = a.num("height", 0.0)?;
+                if h <= 0.0 {
+                    return need("height", "or two places: cyl 0,0,0 0,1,0 r=0.2").map(|_| unreachable());
+                }
+                (h, shift(Vec3::Y * if a.flag("base") { 0.0 } else { -h * 0.5 }))
+            };
+            positive("height", h)?;
+            Ok((Shape::Cyl { r0: r.0.max(0.0), r1: r.1.max(0.0), h, round }, own))
+        }
+        "tube" => {
+            if a.points.len() < 2 {
+                return need("two or more places", "for example: tube 0,0,0 0,0.5,0.1 0,1,0 r=0.1,0.02").map(|_| unreachable());
+            }
+            let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
+            let Some(r) = a.raw("r") else {
+                return need("r", "how thick: r=0.1, or r=0.1,0.02 from start to end, or 0.1x0.03 for wide and thin").map(|_| unreachable());
+            };
+            let mut rs = Vec::new();
+            for t in split(r, ',') {
+                let v = split(t, 'x').into_iter().map(|t| number(t, a.env)).collect::<Result<Vec<_>, _>>();
+                // Names with an x in them are not two numbers.
+                let v = match v {
+                    Ok(v) => v,
+                    Err(_) => vec![number(t, a.env).or_else(|e| a.bad("r", e))?],
+                };
+                rs.push(match v[..] {
+                    [r] => (r, r),
+                    [w, t] => (w, t),
+                    _ => return a.bad("r", "write 0.1 or 0.1x0.03".into()),
+                });
+            }
+            if rs.iter().any(|r| r.0 < 0.0 || r.1 < 0.0) || rs.iter().all(|r| r.0 <= 0.0) {
+                return a.bad("r", "must be more than 0".into());
+            }
+            let side = direction(a, "wide")?.unwrap_or(Vec3::Z);
+            let closed = a.flag("closed");
+            let straight = a.flag("straight");
+            let line = if straight {
+                let mut v: Vec<(Vec3, f32)> = pts.iter().enumerate().map(|(i, p)| (*p, i as f32)).collect();
+                if closed {
+                    v.push((pts[0], pts.len() as f32));
+                }
+                v
+            } else {
+                let mut v = smooth_line(&pts, if pts.len() > 12 { 3 } else { 6 }, closed);
+                if closed {
+                    v.push((pts[0], pts.len() as f32));
+                }
+                v
+            };
+            // Thickness changes evenly from place to place.
+            let end = if closed { pts.len() } else { pts.len() - 1 } as f32;
+            let mut line = line;
+            if line.len() == 2 && rs.len() > 2 {
+                let (p, q) = (line[0].0, line[1].0);
+                let k = (rs.len() - 1) * 3;
+                line = (0..=k).map(|i| (p + (q - p) * (i as f32 / k as f32), i as f32 / k as f32)).collect();
+            }
+            let stops = line
+                .iter()
+                .map(|(p, t)| {
+                    let (w, th) = spread_radius(&rs, t / end);
+                    Stop { at: *p, wide: w.max(1e-4), thin: th.max(1e-4), side }
+                })
+                .collect();
+            let flat = a.flag("flat");
+            Ok((Shape::Tube { stops, flat }, none))
+        }
+        "lathe" => {
+            let mut line = a.flat_points()?;
+            if line.len() < 2 {
+                return need("two or more points radius,height", "for example: lathe 0.2,0 0.3,0.2 0.1,0.5").map(|_| unreachable());
+            }
+            if line.iter().any(|p| p.x < 0.0) {
+                return a.bad("lathe", "a radius cannot be below 0 (points are radius,height)".into());
+            }
+            if a.flag("smooth") {
+                line = smooth_line(&line, 6, false).into_iter().map(|p| Vec2::new(p.0.x.max(0.0), p.0.y)).collect();
+            }
+            // Close it along the middle, unless it already comes back.
+            let (first, last) = (line[0], line[line.len() - 1]);
+            if (first - last).length() < 1e-5 {
+                line.pop();
+            } else {
+                if last.x > 1e-6 {
+                    line.push(Vec2::new(0.0, last.y));
+                }
+                if first.x > 1e-6 {
+                    line.insert(0, Vec2::new(0.0, first.y));
+                }
+            }
+            Ok((Shape::Lathe { line }, none))
+        }
+        "plate" => {
+            let mut line = a.flat_points()?;
+            if line.len() < 3 {
+                return need("three or more points", "for example: plate 0,0 1,0 0.5,1 thick=0.02 plane=front").map(|_| unreachable());
+            }
+            let plane = match a.word("plane").as_deref() {
+                None | Some("side") => Plane::Side,
+                Some("front") => Plane::Front,
+                Some("top") => Plane::Top,
+                Some(w) => return a.bad("plane", format!("'{w}' is not one: side (forward,up), front (right,up) or top (forward,right)")),
+            };
+            let thick = positive("thick", a.num("thick", 0.02)?)?;
+            if a.flag("smooth") {
+                line = smooth_line(&line, 5, true).into_iter().map(|p| p.0).collect();
+            }
+            let bevel = a.num("bevel", 0.0)?.clamp(0.0, thick * 0.5);
+            let (lo, hi) = line.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            Ok((
+                Shape::Plate {
+                    line,
+                    half: thick * 0.5,
+                    bevel,
+                    curve: a.num("curve", 0.0)?,
+                    plane,
+                    mid: (lo + hi) * 0.5,
+                    reach: (hi - lo) * 0.5,
+                },
+                none,
+            ))
+        }
+        "ring" => {
+            let big = positive("r", a.num("r", 0.0)?)?;
+            let t = a.nums("thick")?.unwrap_or(vec![big * 0.2]);
+            let (w, h) = (t[0] * 0.5, t.get(1).copied().unwrap_or(t[0]) * 0.5);
+            positive("thick", w.min(h))?;
+            let arc = a.num("arc", 360.0)?.clamp(1.0, 360.0);
+            Ok((Shape::Ring { big, wide: w, tall: h, arc }, none))
+        }
+        "hull" => {
+            let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
+            let round = a.num("round", 0.0)?.max(0.0);
+            match hull_shape(pts, round) {
+                Some(s) => Ok((s, none)),
+                None => a.bad("hull", "give four or more places that are not all in one plane".into()),
+            }
+        }
+        _ => skin(a).map(|s| (s, none)),
+    }
+}
+
+fn unreachable<T>() -> T {
+    unreachable!("the line before always fails")
+}
+
+/// `skin unit=0.001 v=0,0,0,10,0,0,... c=#aabbcc,... f=0,1,2:0,...`
+fn skin(a: &Args) -> Res<Shape> {
+    let unit = a.num("unit", 0.001)?;
+    let ints = |key: &str| -> Res<Vec<i32>> {
+        let Some(t) = a.raw(key) else {
+            return fault(a.line, format!("a skin needs {key}="), "skins are written by the matcher");
+        };
+        t.split(',').map(|v| v.parse().or_else(|_| a.bad(key, format!("'{v}' is not a whole number")))).collect()
+    };
+    let v = ints("v")?;
+    let points: Vec<Vec3> = v.as_chunks::<3>().0.iter().map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * unit).collect();
+    let colours: Vec<[u8; 3]> = a
+        .raw("c")
+        .unwrap_or("#b0a89c")
+        .split(',')
+        .map(|c| match hex(c) {
+            Some(c) => Ok((c * 255.0).round().to_array().map(|v| v as u8)),
+            None => a.bad("c", format!("'{c}' is not a colour")),
+        })
+        .collect::<Res<_>>()?;
+    let mut faces = Vec::new();
+    // Corners are point or point:colour; a colour holds until the next.
+    let mut col = 0u32;
+    let mut cur = Vec::new();
+    for t in a.raw("f").unwrap_or("").split(',').filter(|t| !t.is_empty()) {
+        let (p, c) = t.split_once(':').unwrap_or((t, ""));
+        if !c.is_empty() {
+            col = c.parse().or_else(|_| a.bad("f", format!("'{t}' is not a corner")))?;
+        }
+        let p: u32 = p.parse().or_else(|_| a.bad("f", format!("'{t}' is not a corner")))?;
+        if p as usize >= points.len() || col as usize >= colours.len() {
+            return a.bad("f", format!("corner '{t}' points at nothing"));
+        }
+        cur.push((p, col));
+        if cur.len() == 3 {
+            faces.push([cur[0], cur[1], cur[2]]);
+            cur.clear();
+        }
+    }
+    if faces.is_empty() {
+        return a.bad("f", "no faces".into());
+    }
+    let half = a.num("half", 0.004)?;
+    Ok(Shape::Skin(std::sync::Arc::new(Skin::new(points, faces, colours, half, a.num("crease", 40.0)?))))
+}
+
+/// Works a text out into a model. `style` replaces the text's own style.
+pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
+    if text.len() > 12_000_000 {
+        return Err(Fault { line: 0, message: "the text is longer than 12 MB".into(), hint: String::new() });
+    }
+    let all = lines(text, false);
+    let mut defs = Vec::new();
+    let (nodes, _) = tree(&all, &mut 0, &mut defs, None)?;
+    let mut r = Reader {
+        model: Model {
+            name: "model".into(),
+            about: String::new(),
+            parts: vec![],
+            items: vec![],
+            colours: vec![],
+            style: Style::default(),
+            meant: vec![],
+            poses: vec![],
+            notes: vec![],
+        },
+        defs: kit().iter().map(|d| (d.name.clone(), d.clone())).collect(),
+        globals: Env::new(),
+        own: vec![],
+        steps: 0,
+        depth: 0,
+    };
+    r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
+    let plain = Line { n: 0, kit: true, words: vec!["style".into()] };
+    r.set_style(&plain, &Env::new())?;
+    let mut env = r.globals.clone();
+    let scope = Scope { prefix: String::new(), base: None, frame: Affine3A::IDENTITY, since: 0 };
+    // Style and colours first, wherever they stand.
+    let mut rest = Vec::new();
+    for n in nodes {
+        match &n {
+            Node::Line(l) if l.words[0] == "style" && style.is_some() => {}
+            Node::Line(l) if l.words[0] == "style" => r.line(l, &mut env, &scope, &mut vec![])?,
+            Node::Line(l) if matches!(l.words[0].as_str(), "color" | "colour") => {
+                r.set_colour(l, &env)?;
+                r.own.push(l.words[1].clone());
+            }
+            _ => rest.push(n),
+        }
+    }
+    if let Some(s) = style {
+        r.model.style = s.clone();
+        for (k, v) in style::KEYS.iter().zip(s.values) {
+            r.globals.insert(format!("style_{}", k.0), Val::Num(v));
+        }
+        env.extend(r.globals.clone());
+    }
+    r.run(&rest, &mut env, &scope, &mut vec![])?;
+    if !r.model.items.iter().any(|i| i.op == Op::Add) {
+        return Err(Fault {
+            line: 0,
+            message: "the text makes no shapes".into(),
+            hint: "add a shape, for example: ball size=1".into(),
+        });
+    }
+    // Paint and cuts on skins and kits keep the order they were written in.
+    let _ = Mat3A::IDENTITY;
+    Ok(r.model)
+}
+
+pub fn parse(text: &str) -> Result<Model, Fault> {
+    parse_with(text, None)
+}
