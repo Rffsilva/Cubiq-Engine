@@ -388,9 +388,12 @@ use these for anything that must last.
   characters) or true/false; `nil` removes it. A player holds at most
   4096 values by default (`game.set_limits`); keys are at most 64
   characters.
-- `game.set_limits{saved_values = n, screen_values = n}`: how many saved
-  values (up to 65536) and screen values (`game.ui_set`, up to 16384)
-  each player may hold; `game.limits()` reads them.
+- `game.set_limits{players = n, saved_values = n, screen_values = n}`:
+  how many players may be in the game at once (64 unless changed, up to
+  256; lowering it sends nobody away), and how many saved values (up to
+  65536) and screen values (`game.ui_set`, up to 16384) each player may
+  hold; `game.limits()` reads them. The tool `play_load_test` says how
+  many players the game holds.
 - `game.give(player, item, count?)`: give `count` (default 1) of an
   item. Returns how many they have now. A player holds at most 64
   different items.

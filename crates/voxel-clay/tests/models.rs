@@ -383,3 +383,37 @@ fn a_body_nobody_has_is_refused() {
         .flat_map(|f| lo.corners(f));
     assert!(left.filter(|p| p.z < -0.02).all(|p| p.y > 0.5));
 }
+
+#[test]
+fn a_bent_finger_does_not_take_the_place_of_the_palm() {
+    // Pressed flat, the hook would lie over itself; no two faces may share
+    // a dot of the picture.
+    let m = read(
+        "model t\ncolor a #808080\ntube 0,0,0 0.5,0,0 0.8,0.1,0.25 0.5,0.15,0.4 0,0.2,0.4 r=0.1 color=a\nbox at=0,-0.1,0.2 size=0.6,0.2,0.8 blend=0.1 color=a",
+    );
+    let b = voxel_clay::bake::bake(&m, Fine::default(), 3000, 512);
+    let mut mine = vec![0u8; 512 * 512];
+    for t in &b.uv {
+        let q = t.map(|p| p * 512.0);
+        let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let (a, b) = (q[0].min(q[1]).min(q[2]).as_uvec2(), q[0].max(q[1]).max(q[2]).as_uvec2());
+        for y in a.y..=b.y.min(511) {
+            for x in a.x..=b.x.min(511) {
+                let s = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let w = [
+                    (q[2] - q[1]).perp_dot(s - q[1]) / area,
+                    (q[0] - q[2]).perp_dot(s - q[2]) / area,
+                    (q[1] - q[0]).perp_dot(s - q[0]) / area,
+                ];
+                if w.iter().all(|w| *w > 0.03) {
+                    mine[(y * 512 + x) as usize] += 1;
+                }
+            }
+        }
+    }
+    let twice = mine.iter().filter(|n| **n > 1).count();
+    assert!(twice < 5, "{twice} dots belong to two faces");
+}

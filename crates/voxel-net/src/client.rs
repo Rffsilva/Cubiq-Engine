@@ -3,11 +3,10 @@
 //! interpolated between server updates.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::BufReader;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
@@ -16,14 +15,18 @@ use voxel_api::session::entities::SimWorld;
 use voxel_api::{Event, Session, SessionConfig};
 use voxel_sim::{CharacterParams, CharacterState, DT, Input, VoxelWorld, controller, platform};
 
+use crate::fast::{self, Fast};
 use crate::files;
 use crate::platforms::Track;
 use crate::proto::{Action, ClientMsg, EntityView, ServerMsg, State};
-use crate::{VERSION, wire};
+use crate::{VERSION, compact, quic, wire};
 
 /// Others are drawn this far in the past, seconds, so there is nearly
 /// always a server update on both sides of the moment shown.
+/// On a connection that loses or delays packets it grows, up to
+/// [`MAX_INTERP_DELAY`].
 pub const INTERP_DELAY: f64 = 0.1;
+pub const MAX_INTERP_DELAY: f64 = 0.35;
 /// Larger prediction errors snap instead of blending, metres.
 const SNAP_ERROR: f64 = 2.0;
 
@@ -54,6 +57,16 @@ pub struct ClientStats {
     pub bytes_in: u64,
     pub bytes_out: u64,
     pub entities_seen: usize,
+    /// The longest wait for news from the server so far, milliseconds.
+    pub longest_gap_ms: f64,
+}
+
+/// The entities as they were on a server tick, in order of id.
+struct Snap {
+    /// When it arrived, by the client's clock.
+    at: f64,
+    tick: u64,
+    entities: Vec<EntityView>,
 }
 
 pub struct ClientCore {
@@ -76,7 +89,9 @@ pub struct ClientCore {
     world: Option<SimWorld>,
     events: Receiver<Event>,
     world_dirty: bool,
-    snaps: VecDeque<(f64, State)>,
+    snaps: VecDeque<Snap>,
+    /// How far in the past others are drawn, seconds.
+    delay: f64,
     /// The server has told us where our character is.
     placed: bool,
     /// Everything known about entities, from full updates.
@@ -178,6 +193,7 @@ impl ClientCore {
             events,
             world_dirty: false,
             snaps: VecDeque::new(),
+            delay: INTERP_DELAY,
             placed: false,
             known: Default::default(),
             clock: None,
@@ -398,9 +414,42 @@ impl ClientCore {
         }
     }
 
+    /// A whole state, as the server's core makes it.
     fn on_state(&mut self, mut s: State, now: f64) {
+        let places = std::mem::take(&mut s.moves);
+        let turns = std::mem::take(&mut s.turns);
+        let (tick, you) = (s.tick, s.you.take().map(|y| (s.ack, y)));
+        self.on_world(s);
+        for m in places {
+            if let Some(k) = self.known.get_mut(&(m[0] as u32)) {
+                k.pos = [m[1], m[2], m[3]];
+                k.yaw = m[4];
+                k.pitch = m[5];
+            }
+        }
+        for t in turns {
+            if let Some(k) = self.known.get_mut(&(t[0] as u32)) {
+                k.rot = Some([t[1], t[2], t[3], t[4]]);
+            }
+        }
+        self.arrived(tick, you, now);
+    }
+
+    /// Where things are, from a datagram. They may come late and in any
+    /// order; the places in them are the newest known.
+    pub fn on_fast(&mut self, f: Fast, now: f64) {
+        for (id, p) in &f.places {
+            if let Some(k) = self.known.get_mut(id) {
+                fast::set_place(k, p);
+            }
+        }
+        self.arrived(f.tick, f.you, now);
+    }
+
+    /// The parts of a state that come over the reliable stream: what there
+    /// is, texts, screens, sounds.
+    pub fn on_world(&mut self, mut s: State) {
         self.refresh_world();
-        // Rebuild the full list: known entities, updated by what changed.
         for id in s.gone.drain(..) {
             self.known.remove(&id);
             self.tracks.remove(&id);
@@ -412,21 +461,6 @@ impl ClientCore {
         for e in s.entities.drain(..) {
             self.known.insert(e.id, e);
         }
-        for m in s.moves.drain(..) {
-            if let Some(k) = self.known.get_mut(&(m[0] as u32)) {
-                k.pos = [m[1], m[2], m[3]];
-                k.yaw = m[4];
-                k.pitch = m[5];
-            }
-        }
-        for t in s.turns.drain(..) {
-            if let Some(k) = self.known.get_mut(&(t[0] as u32)) {
-                k.rot = Some([t[1], t[2], t[3], t[4]]);
-            }
-        }
-        let mut all: Vec<EntityView> = self.known.values().cloned().collect();
-        all.sort_by_key(|e| e.id);
-        s.entities = all;
         self.hud = s.hud.clone();
         if let Some(m) = &s.marks {
             self.marks = m.clone();
@@ -468,25 +502,27 @@ impl ClientCore {
         if self.effects.len() < 128 {
             self.effects.extend(s.effects.iter().cloned());
         }
-        self.stats.entities_seen = s.entities.len();
-        // Server clock: tick time minus arrival, smoothed.
-        let est = s.tick as f64 * DT - now;
-        self.clock = Some(match self.clock {
-            None => est,
-            Some(c) if est > c => c + (est - c) * 0.2,
-            Some(c) => c + (est - c) * 0.05,
-        });
-        while self.pending.front().is_some_and(|i| i.seq <= s.ack) {
-            self.pending.pop_front();
+    }
+
+    /// The state of `tick` is known now, with this client's character
+    /// after input `you.0`: set the clock, correct the prediction, keep it
+    /// for drawing.
+    fn arrived(&mut self, tick: u64, you: Option<(u32, CharacterState)>, now: f64) {
+        self.refresh_world();
+        if let Some((ack, _)) = you {
+            while self.pending.front().is_some_and(|i| i.seq <= ack) {
+                self.pending.pop_front();
+            }
         }
-        if let (Some(you), Some(w)) = (s.you, self.world.as_mut()) {
-            self.base = (s.tick, s.ack);
+        if let (Some((ack, you)), Some(w)) = (you, self.world.as_mut())
+            && (tick > self.base.0 || !self.placed)
+        {
+            self.base = (tick, ack);
             let mut st = you;
             for (k, i) in self.pending.iter().enumerate() {
-                let tick = s.tick + 1 + k as u64;
-                st = predict(w, &self.params, &self.known, &self.tracks, &st, i, tick);
+                st = predict(w, &self.params, &self.known, &self.tracks, &st, i, tick + 1 + k as u64);
             }
-            self.predicted_tick = s.tick + self.pending.len() as u64;
+            self.predicted_tick = tick + self.pending.len() as u64;
             let diff = self.predicted.pos() - st.pos();
             let d = diff.length();
             // The first state places the character: not a correction.
@@ -499,7 +535,38 @@ impl ClientCore {
             self.placed = true;
         }
         self.stats.pending_inputs = self.pending.len();
-        self.snaps.push_back((now, s));
+        let last = self.snaps.back().map(|s| (s.at, s.tick));
+        if last.is_some_and(|(_, t)| tick < t) {
+            return; // late: a newer one is shown already
+        }
+        // A list in order of id.
+        let mut entities: Vec<EntityView> = self.known.values().cloned().collect();
+        entities.sort_by_key(|e| e.id);
+        self.stats.entities_seen = entities.len();
+        if let Some(s) = self.snaps.back_mut()
+            && s.tick == tick
+        {
+            // Another part of the same state.
+            s.entities = entities;
+            return;
+        }
+        // Server clock: tick time minus arrival, smoothed.
+        let est = tick as f64 * DT - now;
+        let clock = match self.clock {
+            None => est,
+            Some(c) if est > c => c + (est - c) * 0.2,
+            Some(c) => c + (est - c) * 0.05,
+        };
+        self.clock = Some(clock);
+        if let Some((at, t)) = last {
+            self.stats.longest_gap_ms = self.stats.longest_gap_ms.max((now - at) * 1000.0);
+            // Until now others could only be drawn as they were on tick
+            // `t`: that far in the past they must be shown to keep moving.
+            // Falls back slowly when the connection gets better.
+            let need = (now + clock - t as f64 * DT + 0.005).clamp(INTERP_DELAY, MAX_INTERP_DELAY);
+            self.delay = need.max(self.delay - (now - at).max(0.0) * 0.01);
+        }
+        self.snaps.push_back(Snap { at: now, tick, entities });
         while self.snaps.len() > 32 {
             self.snaps.pop_front();
         }
@@ -616,29 +683,30 @@ impl ClientCore {
     /// The own player as others see it, where the prediction has it (for
     /// drawing it in third person).
     pub fn own_view(&self) -> Option<crate::proto::EntityView> {
-        let mut v = self.snaps.back()?.1.entities.iter().find(|e| e.id == self.entity)?.clone();
+        let mut v = self.snaps.back()?.entities.iter().find(|e| e.id == self.entity)?.clone();
         v.pos = self.feet().to_array();
         v.yaw = self.look.0;
         v.pitch = self.look.1;
         Some(v)
     }
 
-    /// Everyone else, interpolated at `now - INTERP_DELAY` on the server's
+    /// Everyone else, interpolated a little in the past ([`INTERP_DELAY`], more on a
+    /// bad connection) on the server's
     /// clock. Own player excluded.
     pub fn view(&self, now: f64) -> Vec<EntityView> {
         let Some(clock) = self.clock else {
             return Vec::new();
         };
-        let t = now + clock - INTERP_DELAY;
+        let t = now + clock - self.delay;
         let n = self.snaps.len();
         if n == 0 {
             return Vec::new();
         }
-        let tick_t = |s: &State| s.tick as f64 * DT;
+        let tick_t = |s: &Snap| s.tick as f64 * DT;
         // The pair around t, or the newest one.
         let mut pair = None;
         for i in (1..n).rev() {
-            let (a, b) = (&self.snaps[i - 1].1, &self.snaps[i].1);
+            let (a, b) = (&self.snaps[i - 1], &self.snaps[i]);
             if tick_t(a) <= t && t <= tick_t(b) {
                 pair = Some((a, b));
                 break;
@@ -664,8 +732,8 @@ impl ClientCore {
         };
         match pair {
             None => {
-                let newest = &self.snaps[n - 1].1;
-                let oldest = &self.snaps[0].1;
+                let newest = &self.snaps[n - 1];
+                let oldest = &self.snaps[0];
                 let s = if t < tick_t(oldest) { oldest } else { newest };
                 s.entities.iter().filter(|e| e.id != own).cloned().map(fly).map(ride).collect()
             }
@@ -675,19 +743,21 @@ impl ClientCore {
                 b.entities
                     .iter()
                     .filter(|e| e.id != own)
-                    .map(|eb| match a.entities.iter().find(|x| x.id == eb.id) {
-                        Some(ea) if eb.flight.is_none() => {
-                            let mut v = eb.clone();
-                            for k in 0..3 {
-                                v.pos[k] = ea.pos[k] + (eb.pos[k] - ea.pos[k]) * f;
+                    .map(
+                        |eb| match a.entities.binary_search_by_key(&eb.id, |x| x.id).ok().map(|i| &a.entities[i]) {
+                            Some(ea) if eb.flight.is_none() => {
+                                let mut v = eb.clone();
+                                for k in 0..3 {
+                                    v.pos[k] = ea.pos[k] + (eb.pos[k] - ea.pos[k]) * f;
+                                }
+                                let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
+                                v.yaw = ea.yaw + dy * f;
+                                v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
+                                v
                             }
-                            let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
-                            v.yaw = ea.yaw + dy * f;
-                            v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
-                            v
-                        }
-                        _ => fly(eb.clone()),
-                    })
+                            _ => fly(eb.clone()),
+                        },
+                    )
                     .map(ride)
                     .collect()
             }
@@ -696,7 +766,7 @@ impl ClientCore {
 
     /// Server game time (seconds) that `view(now)` shows.
     pub fn view_time(&self, now: f64) -> Option<f64> {
-        Some(now + self.clock? - INTERP_DELAY)
+        Some(now + self.clock? - self.delay)
     }
 
     /// The last direction the player looked (degrees).
@@ -739,11 +809,22 @@ fn predict(
     controller::step(&mut w, params, &st, input)
 }
 
-/// A client connected over TCP.
+/// What the network thread got from the server.
+enum Got {
+    Msg(Box<ServerMsg>, Vec<u8>),
+    Fast(Fast),
+}
+
+/// A client connected to a server (see [`crate::quic`]).
 pub struct GameClient {
     pub core: ClientCore,
-    stream: TcpStream,
-    rx: Receiver<(ServerMsg, Vec<u8>, usize)>,
+    conn: quinn::Connection,
+    /// Frames for the reliable stream.
+    stream: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    fast: Arc<Mutex<fast::Receiver>>,
+    /// Inputs the server has not confirmed, newest last.
+    inputs: VecDeque<Input>,
+    rx: Receiver<Got>,
     lost: Arc<AtomicBool>,
     bytes_in: Arc<AtomicU64>,
     pub addr: String,
@@ -758,47 +839,58 @@ impl GameClient {
             .map_err(|e| format!("{addr}: {e}"))?
             .next()
             .ok_or_else(|| format!("{addr}: no address"))?;
-        let stream = TcpStream::connect_timeout(&sa, Duration::from_secs(5)).map_err(|e| format!("cannot reach {addr}: {e}"))?;
-        stream.set_nodelay(true).ok();
-        let mut core = ClientCore::new(dir, name);
-        core.hello(key);
         let (tx, rx) = crossbeam_channel::unbounded();
-        let lost = Arc::new(AtomicBool::new(false));
-        let bytes_in = Arc::new(AtomicU64::new(0));
-        {
-            let read = stream.try_clone().map_err(|e| e.to_string())?;
-            let (lost, bytes_in) = (lost.clone(), bytes_in.clone());
-            std::thread::Builder::new()
-                .name("game-client-read".into())
-                .spawn(move || {
-                    let mut r = BufReader::new(read);
-                    loop {
-                        match wire::read::<ServerMsg>(&mut r) {
-                            Ok((m, b, n)) => {
-                                bytes_in.fetch_add(n as u64, Ordering::Relaxed);
-                                if tx.send((m, b, n)).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                lost.store(true, Ordering::Relaxed);
-                                break;
-                            }
+        let (stream, frames) = tokio::sync::mpsc::unbounded_channel();
+        let (up, connected) = crossbeam_channel::bounded(1);
+        let line = Line {
+            tx,
+            lost: Arc::default(),
+            bytes_in: Arc::default(),
+            fast: Arc::default(),
+        };
+        let (lost, bytes_in, fast) = (line.lost.clone(), line.bytes_in.clone(), line.fast.clone());
+        let (name2, key) = (name.to_string(), key.to_string());
+        std::thread::Builder::new()
+            .name("game-client-net".into())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = up.send(Err(e.to_string()));
+                        return;
+                    }
+                };
+                rt.block_on(async {
+                    match dial(sa).await {
+                        Ok((endpoint, conn)) => {
+                            let _ = up.send(Ok(conn.clone()));
+                            line.run(&conn, &name2, &key, frames).await;
+                            conn.close(0u8.into(), b"left");
+                            // Tell the server, but do not wait long.
+                            let _ = tokio::time::timeout(Duration::from_millis(300), endpoint.wait_idle()).await;
+                        }
+                        Err(e) => {
+                            let _ = up.send(Err(e));
                         }
                     }
-                })
-                .map_err(|e| e.to_string())?;
-        }
-        let mut c = Self {
-            core,
+                });
+            })
+            .map_err(|e| e.to_string())?;
+        let conn = connected
+            .recv()
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("cannot reach {addr}: {e}"))?;
+        Ok(Self {
+            core: ClientCore::new(dir, name),
+            conn,
             stream,
+            fast,
+            inputs: VecDeque::new(),
             rx,
             lost,
             bytes_in,
             addr: addr.into(),
-        };
-        c.flush()?;
-        Ok(c)
+        })
     }
 
     pub fn lost(&self) -> bool {
@@ -809,7 +901,20 @@ impl GameClient {
     /// for the log; a refusal or a lost connection also sets `lost`.
     pub fn poll(&mut self, now: f64) -> Vec<String> {
         let mut errors = Vec::new();
-        for (m, b, _) in self.rx.try_iter().collect::<Vec<_>>() {
+        for g in self.rx.try_iter().collect::<Vec<_>>() {
+            let (m, b) = match g {
+                Got::Fast(f) => {
+                    self.core.on_fast(f, now);
+                    continue;
+                }
+                Got::Msg(m, b) => match *m {
+                    ServerMsg::State(s) => {
+                        self.core.on_world(s);
+                        continue;
+                    }
+                    m => (m, b),
+                },
+            };
             let refused = matches!(m, ServerMsg::Refused { .. });
             if let Err(e) = self.core.receive(m, b, now) {
                 errors.push(e);
@@ -826,26 +931,145 @@ impl GameClient {
     }
 
     fn flush(&mut self) -> Result<(), String> {
+        let mut buf = Vec::new();
+        let mut moved = false;
         for m in self.core.take_out() {
-            match wire::write(&mut self.stream, &m, &[]) {
-                Ok(n) => self.core.stats.bytes_out += n as u64,
-                Err(e) => {
-                    self.lost.store(true, Ordering::Relaxed);
-                    return Err(format!("lost the connection: {e}"));
-                }
+            if let ClientMsg::Input(i) = m {
+                self.inputs.push_back(i);
+                moved = true;
+            } else {
+                buf.extend(wire::encode(&m, &[]).map_err(|e| e.to_string())?);
             }
+        }
+        self.core.stats.bytes_out += buf.len() as u64;
+        if !buf.is_empty() && self.stream.send(buf).is_err() {
+            self.lost.store(true, Ordering::Relaxed);
+            return Err("lost the connection".into());
+        }
+        let done = self.core.base.1;
+        while self.inputs.front().is_some_and(|i| i.seq <= done) || self.inputs.len() > fast::INPUTS_AGAIN {
+            self.inputs.pop_front();
+        }
+        if moved {
+            let acks = self.fast.lock().unwrap().acks();
+            let b = fast::encode_inputs(acks, self.inputs.make_contiguous());
+            self.core.stats.bytes_out += b.len() as u64;
+            // A connection that broke is noticed by its stream.
+            let _ = self.conn.send_datagram(b.into());
         }
         Ok(())
     }
 
     pub fn close(&mut self) {
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        self.conn.close(0u8.into(), b"left");
     }
 }
 
 impl Drop for GameClient {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+async fn dial(sa: SocketAddr) -> Result<(quinn::Endpoint, quinn::Connection), String> {
+    let local = if sa.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let mut endpoint = quinn::Endpoint::client(local.parse().map_err(|_| "no local address")?).map_err(|e| e.to_string())?;
+    endpoint.set_default_client_config(quic::client_config().map_err(|e| e.to_string())?);
+    let connecting = endpoint.connect(sa, "cubiq").map_err(|e| e.to_string())?;
+    match tokio::time::timeout(Duration::from_secs(5), connecting).await {
+        Ok(Ok(c)) => Ok((endpoint, c)),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("no answer (is the server running, and is its UDP port open?)".into()),
+    }
+}
+
+/// The network thread's end of a client.
+struct Line {
+    tx: crossbeam_channel::Sender<Got>,
+    lost: Arc<AtomicBool>,
+    bytes_in: Arc<AtomicU64>,
+    fast: Arc<Mutex<fast::Receiver>>,
+}
+
+impl Line {
+    async fn run(&self, conn: &quinn::Connection, name: &str, key: &str, frames: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>) {
+        let e = tokio::select! {
+            e = self.stream(conn, name, key, frames) => e,
+            e = self.datagrams(conn) => e,
+        };
+        if let Err(e) = e {
+            log::info!("connection ended: {e}");
+        }
+        self.lost.store(true, Ordering::Relaxed);
+    }
+
+    async fn stream(
+        &self,
+        conn: &quinn::Connection,
+        name: &str,
+        key: &str,
+        mut frames: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let (mut w, mut r) = conn.open_bi().await?;
+        let hello = ClientMsg::Hello {
+            version: VERSION,
+            name: name.into(),
+            key: quic::proof(conn, key, quic::End::Player)?,
+        };
+        w.write_all(&wire::encode(&hello, &[])?).await?;
+        // The server proves that it knows the key too, or says why not.
+        let (h, _) = quic::read_frame(&mut r, 1 << 16, 0).await?;
+        let first: serde_json::Value = serde_json::from_slice(&h)?;
+        if !first["proof"]
+            .as_str()
+            .is_some_and(|p| quic::proves(conn, key, quic::End::Server, p))
+        {
+            let refused = match serde_json::from_value(first) {
+                Ok(m @ ServerMsg::Refused { .. }) => m,
+                _ => ServerMsg::Refused {
+                    reason: "it does not know the join key: this is not the server the key is for".into(),
+                },
+            };
+            let _ = self.tx.send(Got::Msg(Box::new(refused), Vec::new()));
+            return Ok(());
+        }
+        let write = async {
+            while let Some(b) = frames.recv().await {
+                w.write_all(&b).await?;
+            }
+            Ok(())
+        };
+        let read = async {
+            let mut decoder = compact::Decoder::default();
+            loop {
+                let (h, b) = quic::read_frame(&mut r, wire::MAX_HEADER, wire::MAX_BLOB).await?;
+                self.bytes_in.fetch_add((8 + h.len() + b.len()) as u64, Ordering::Relaxed);
+                let mut m = decoder.decode(&h)?;
+                // Held while sending: datagrams read against this state
+                // must reach the game after it.
+                let mut fast = self.fast.lock().unwrap();
+                if let ServerMsg::State(s) = &mut m {
+                    fast.state(s);
+                }
+                self.tx.send(Got::Msg(Box::new(m), b))?;
+            }
+        };
+        tokio::select! { e = write => e, e = read => e }
+    }
+
+    async fn datagrams(&self, conn: &quinn::Connection) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        loop {
+            let b = match conn.read_datagram().await {
+                Ok(b) => b,
+                // The stream may still hold why it ended.
+                Err(_) => return std::future::pending().await,
+            };
+            self.bytes_in.fetch_add(b.len() as u64, Ordering::Relaxed);
+            let mut fast = self.fast.lock().unwrap();
+            if let Some(f) = fast.datagram(&b)? {
+                self.tx.send(Got::Fast(f))?;
+            }
+        }
     }
 }
 

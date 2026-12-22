@@ -100,11 +100,14 @@ fn charts(at: &[Vec3], tri: &[[u32; 3]]) -> Vec<Chart> {
                 way = better;
             }
         }
+        let u = way.any_orthonormal_vector();
+        let v = way.cross(u);
+        apart(&mut faces, |f| {
+            tri[f].map(|i| Vec2::new(at[i as usize].dot(u), at[i as usize].dot(v)))
+        });
         for f in &faces {
             mine[*f] = id;
         }
-        let u = way.any_orthonormal_vector();
-        let v = way.cross(u);
         // Turned so that it fills its box best.
         let pts: Vec<Vec2> = faces
             .iter()
@@ -144,6 +147,49 @@ fn charts(at: &[Vec3], tri: &[[u32; 3]]) -> Vec<Chart> {
         });
     }
     out
+}
+
+/// Leaves out faces that would lie over others when pressed flat, as a bent
+/// finger over the palm: they get a place of their own later. The first stays.
+fn apart(faces: &mut Vec<usize>, flat: impl Fn(usize) -> [Vec2; 3]) {
+    // A little smaller than they are, so that neighbours do not count.
+    let small = |f: usize| {
+        let p = flat(f);
+        let mid = (p[0] + p[1] + p[2]) / 3.0;
+        p.map(|p| mid + (p - mid) * 0.98)
+    };
+    let ends = |p: &[Vec2; 3]| (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+    let (lo, hi) = faces.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), f| {
+        let (lo, hi) = ends(&small(*f));
+        (a.min(lo), b.max(hi))
+    });
+    let cell = ((hi - lo).max_element() / (faces.len() as f32).sqrt()).max(1e-9);
+    let mut net: HashMap<(i32, i32), Vec<[Vec2; 3]>> = HashMap::new();
+    faces.retain(|f| {
+        let p = small(*f);
+        let (a, b) = ends(&p);
+        let (a, b) = (((a - lo) / cell).as_ivec2(), ((b - lo) / cell).as_ivec2());
+        let cells = || (a.y..=b.y).flat_map(move |y| (a.x..=b.x).map(move |x| (x, y)));
+        if cells().any(|c| net.get(&c).is_some_and(|v| v.iter().any(|q| crossing(&p, q)))) {
+            return false;
+        }
+        for c in cells() {
+            net.entry(c).or_default().push(p);
+        }
+        true
+    });
+}
+
+/// Whether two flat triangles share any ground.
+fn crossing(a: &[Vec2; 3], b: &[Vec2; 3]) -> bool {
+    let split = |a: &[Vec2; 3], b: &[Vec2; 3]| {
+        (0..3).any(|k| {
+            let n = (a[(k + 1) % 3] - a[k]).perp();
+            let side = n.dot(a[(k + 2) % 3] - a[k]).signum();
+            b.iter().all(|q| n.dot(*q - a[k]) * side <= 0.0)
+        })
+    };
+    !split(a, b) && !split(b, a)
 }
 
 const GAP: usize = 4;
