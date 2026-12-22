@@ -109,6 +109,13 @@ pub struct Common {
     /// preset's.
     #[arg(long, global = true)]
     pub gi: Option<u32>,
+    /// Pixels along one surface texture tile (16 to 2048, 0 = no
+    /// textures). Default: as the preset (256 on m1, 512 on m4).
+    #[arg(long, global = true)]
+    pub textures: Option<u32>,
+    /// Light every voxel as a flat cube, also materials with `round`.
+    #[arg(long, global = true)]
+    pub no_round: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -714,6 +721,10 @@ impl Common {
         if let Some(q) = self.gi {
             s.gi_quality = q.min(2);
         }
+        if let Some(n) = self.textures {
+            s.texture_size = n;
+        }
+        s.round_light &= !self.no_round;
         s
     }
 
