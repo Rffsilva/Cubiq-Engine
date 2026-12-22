@@ -11,6 +11,7 @@ pub const BEAM: &str = include_str!("../shaders/beam.wgsl");
 pub const PRIMARY: &str = include_str!("../shaders/primary.wgsl");
 pub const SHADOW: &str = include_str!("../shaders/shadow.wgsl");
 pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
+pub const SURFACE: &str = include_str!("../shaders/surface.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
@@ -124,7 +125,7 @@ pub fn gi_taps(gi_quality: u32) -> u32 {
 /// quality 1 all water shading, and at GI quality 0 the light cache are
 /// cut out of the text so they cost nothing when off.
 ///
-/// Surface textures and rounded light are cut out the same way.
+/// The surface library (surface.wgsl) comes first.
 pub fn shade(settings: &voxel_core::Settings) -> String {
     let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
     let mut s = SHADE.replace(
@@ -134,13 +135,7 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
     if water_quality < 2 {
         s = swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "");
     }
-    if settings.texture_size == 0 {
-        s = swap_all(&s, "// TEX {", "// TEX }", "");
-    }
-    if !settings.round_light {
-        s = swap_all(&s, "// ROUND {", "// ROUND }", "");
-    }
-    let mut out = String::from(LIGHT);
+    let mut out = format!("{LIGHT}\n{}\n", surface(settings));
     if gi_quality == 0 {
         s = swap_all(&s, "// GI {", "// GI }", "");
         // gi_ambient is still used by the debug view.
@@ -160,6 +155,19 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
 /// bindings in group 2.
 fn gi_lib_ambient_only() -> String {
     "fn gi_ambient(n: vec3<f32>) -> vec3<f32> {\n    return light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);\n}\n".to_string()
+}
+
+/// The surface library (surface.wgsl): `surface_at`, with textures and
+/// rounded light cut out of the text when the settings turn them off.
+pub fn surface(settings: &voxel_core::Settings) -> String {
+    let mut s = SURFACE.to_string();
+    if settings.texture_size == 0 {
+        s = swap_all(&s, "// TEX {", "// TEX }", "");
+    }
+    if !settings.round_light {
+        s = swap_all(&s, "// ROUND {", "// ROUND }", "");
+    }
+    s
 }
 
 /// The light cache update pass (gi_update.wgsl) for a GI quality.
