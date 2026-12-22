@@ -8,7 +8,10 @@
 // Many loops here walk several lists by one number: parts, corners, axes.
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
+pub mod bake;
+pub mod branch;
 pub mod compare;
+pub mod deep;
 pub mod draw;
 pub mod expr;
 pub mod field;
@@ -35,6 +38,7 @@ pub use style::{Style, style, styles};
 
 /// Whole models to learn from: name, text.
 pub const EXAMPLES: &[(&str, &str)] = &[
+    ("cherry", include_str!("examples/cherry.clay")),
     ("demon", include_str!("examples/demon.clay")),
     ("demon_real", include_str!("examples/demon_real.clay")),
     ("demon_low", include_str!("examples/demon_low.clay")),
@@ -45,6 +49,7 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("dragon", include_str!("examples/dragon.clay")),
     ("elephant", include_str!("examples/elephant.clay")),
     ("girl", include_str!("examples/girl.clay")),
+    ("man", include_str!("examples/man.clay")),
     ("samurai", include_str!("examples/samurai.clay")),
     ("temple", include_str!("examples/temple.clay")),
     ("tractor", include_str!("examples/tractor.clay")),

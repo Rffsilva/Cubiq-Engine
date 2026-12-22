@@ -661,8 +661,14 @@ exactly that, and the engine counts whether it is so.
   `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
   then look at the picture for taste.
 - `model_look {"name": "demon", "part": "head"}` looks closer without
-  saving; `"style": "stone"` tries another style; `"file":
+  saving; `"fine": true` shows pores, veins and scratches up close (a
+  realistic model needs several rounds: see `demon_real` and `man` in the examples,
+  and `raise` and `dent` in the language); `"style": "stone"` tries
+  another style; `"file":
   "assets/import/fox.glb"` studies a model file the same way.
+- Trees, grass, petals, crowds: `branches` grows a tree, and one line with
+  `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
+  twigs or ground (see `{"example": "cherry"}`).
 - `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
   to paste, how it is drawn, how wide the thing is at each height, its
   outline in letters. Then write the model, and

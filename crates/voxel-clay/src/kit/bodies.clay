@@ -90,7 +90,7 @@ def human_arm "an arm hanging from the shoulder; joints arm elbow hand. For a bo
   let lt = thick
   let k = u*0.03
   let ua = u*0.168
-    ball at=0,-ua*0.14,0 size=lt*0.07*(1+0.35*muscle),ua*0.48,lt*0.066*(1+0.35*muscle) color=sleeves
+    ball at=0,-ua*0.14,0 size=lt*0.07*(0.85+0.78*muscle),ua*0.48,lt*0.066*(0.85+0.78*muscle) color=sleeves
     tube 0,0,0 lt*0.004,-ua*0.45,u*0.004 0,-ua,u*0.006 r=lt*0.032,lt*(0.027+0.01*muscle),lt*0.023 blend=k*0.6 color=sleeves
     if muscle>0.3
       ball at=lt*0.014,-ua*0.52,0 size=lt*0.05,ua*0.55,lt*(0.04+0.016*muscle) blend=k*0.4 color=sleeves
@@ -120,7 +120,7 @@ def head_human "a person's head with a face, from the chin up" size=0.24 skin=sk
   ball at=s*0.05,s*0.2,s*0.17*j size=s*0.36,s*0.26,s*0.16 blend=s*0.12 pair color=skin
   ball at=s*0.24,s*0.35,s*0.16 size=s*0.2,s*0.2,s*0.18 blend=s*0.1 pair color=skin
   // brow ridge, then hair of the brow
-  ball at=s*0.32,s*0.585+s*0.05*(tall-1),s*0.13 size=s*0.12,s*0.07*brow*(1-0.6*female)/big,s*0.24 blend=s*0.07 pair turn=0,-5,0 color=skin
+  ball at=s*(0.29+0.03*min(1,brow*(1-0.6*female)/big)),s*0.585+s*0.05*(tall-1),s*0.13 size=s*0.12,s*max(0.055,0.07*brow*(1-0.6*female)/big),s*0.24 blend=s*0.07 pair turn=0,-5,0 color=skin
   if nose>0
     tube s*0.36,s*0.5,0 s*0.41,s*0.4,0 s*(0.42+0.035*nose),s*0.33,0 r=s*0.022,s*0.028*nose,s*0.036*nose blend=s*0.06 color=skin
     ball at=s*0.405,s*0.315,s*0.032 size=s*0.08,s*0.05*nose,s*0.055*nose blend=s*0.03 pair color=skin
@@ -241,5 +241,295 @@ def paw "a paw or hoof standing on the floor, drop below the joint" size=0.12 dr
     ball at=s*0.16,-drop*0.55,0 size=s*1.05,drop*0.95,s*0.8 blend=s*0.12 color=skin
     ball at=s*0.5,-drop*0.7,s*0.24-s*0.24*i size=s*0.42,drop*0.6,s*0.27 blend=s*0.05 copies=3 color=skin
     tube s*0.64,-drop*0.68,s*0.24-s*0.24*i s*0.82,-drop*0.93,s*0.25-s*0.25*i r=s*0.05,0.001 copies=3 color=claw
+  end
+end
+
+def titan "a strong body with real muscles under the skin; the joints of `body human`" height=2 skin=skin bottom=skin bulk=1 fat=0 claws=0 hands=1
+  let q = height/8
+  let b = q*bulk
+  let k = q*0.075
+  give head_size=q body_unit=height arm_thick=height*0.98 chest_up=q*1.0 chest_front=q*0.5 chest_back=-q*0.42 shoulder=q*1.02 hip_side=q*0.36 leg_long=q*4.05 unit=q
+
+  part hips at=0,q*4.15,0
+    ball at=0,q*0.3,0 size=b*0.74,q*0.95,b*1.12 color=bottom
+    ball at=-b*0.2,-q*0.02,b*0.27 size=b*0.62,q*0.8,b*0.54 blend=k pair color=bottom
+    tube b*0.3,-q*0.05,b*0.05 b*0.27,q*0.32,b*0.33 b*0.08,q*0.62,b*0.54 r=q*0.05,q*0.045,q*0.06 blend=k*1.2 pair color=skin
+  part spine on hips at=0,q*0.75,0 melt=k*2
+    ball at=0,q*0.25,0 size=b*0.7,q*1.4,b*1.06 color=skin
+    // eight packs of the belly, the lower ones long
+    ball at=b*0.27+q*0.012*i,-q*0.13+q*0.235*i,b*0.125+q*0.006*i size=b*0.2,q*0.25,b*0.235 blend=q*0.03 pair copies=4 color=skin
+    ball at=b*0.24,-q*0.45,b*0.11 size=b*0.2,q*0.52,b*0.22 blend=k*0.6 pair color=skin
+    // side muscles in slanting straps
+    tube b*0.2,q*(0.62-0.21*i),b*0.32 b*0.08,q*(0.72-0.21*i),b*0.5 -b*0.12,q*(0.86-0.21*i),b*0.52 r=q*0.07,q*0.1,q*0.05 blend=k*0.6 copies=5 pair color=skin
+    ball at=-b*0.02,-q*0.12,b*0.44 size=b*0.52,q*0.42,b*0.26 blend=k pair color=skin
+    tube -b*0.28,-q*0.5,b*0.1 -b*0.31,q*0.1,b*0.13 -b*0.36,q*0.8,b*0.13 r=q*0.1,q*0.13,q*0.1 blend=k pair color=skin
+    dent tube b*0.42,q*0.8,0 b*0.4,q*0.3,0 b*0.38,-q*0.15,0 b*0.33,-q*0.6,0 r=q*0.05,q*0.055,q*0.045,q*0.02 by=q*0.035
+    dent tube b*0.4,q*(0.0+0.235*i),0 b*0.39,q*(0.0+0.235*i),b*0.14 b*0.33,q*(0.04+0.235*i),b*0.25 r=q*0.045,q*0.045,q*0.03 by=q*0.03 copies=4 pair
+    dent tube b*0.36,q*0.85,b*0.23 b*0.34,q*0.4,b*0.27 b*0.33,-q*0.1,b*0.27 b*0.28,-q*0.55,b*0.16 r=q*0.06 by=q*0.035 pair
+    cut ball at=b*0.375,-q*0.1,0 size=q*0.08,q*0.07,q*0.045 blend=k*0.5 color=skin
+  part chest on spine at=0,q*0.75,0 melt=k*1.5
+    ball at=0,q*0.33,0 size=b*0.9,q*1.55,b*1.36 color=skin
+    ball at=-b*0.05,q*0.82,0 size=b*0.6,q*0.55,b*1.75 blend=k*2 color=skin
+    // back: lats, shoulder blades, the traps
+    tube -b*0.12,q*0.62,b*0.84 -b*0.2,q*0.2,b*0.68 -b*0.22,-q*0.42,b*0.38 r=q*0.17,q*0.19,q*0.06 blend=k*1.6 pair color=skin
+    ball at=-b*0.38,q*0.58,b*0.45 size=b*0.24,q*0.62,b*0.5 turn=0,0,15 blend=k*1.2 pair color=skin
+    tube -b*0.42,q*0.45,b*0.18 -b*0.42,q*0.62,b*0.45 -b*0.18,q*0.76,b*0.85 r=q*0.07,q*0.1,q*0.06 blend=k*0.8 pair color=skin
+    tube -b*0.38,-q*0.2,b*0.12 -b*0.42,q*0.4,b*0.13 -b*0.3,q*1.05,b*0.13 r=q*0.1,q*0.11,q*0.12 blend=k pair color=skin
+    tube -b*0.16,q*1.4,b*0.12 -b*0.14,q*1.13,b*0.4 -b*0.04,q*0.98,b*0.92 r=q*0.15,q*0.17,q*0.07 blend=k*1.4 pair color=skin
+    // finger-like straps over the ribs
+    tube b*0.33,q*(0.17-0.17*i),b*(0.4-0.03*i) b*0.22,q*(0.21-0.17*i),b*(0.59-0.035*i) -b*0.02,q*(0.33-0.15*i),b*(0.7-0.035*i) r=q*0.045,q*0.075,q*0.05 blend=k*0.55 copies=4 pair color=skin
+    // chest muscle: a fan from the breastbone to the upper arm
+    tube b*0.34,q*0.84,b*0.1 b*0.4,q*0.8,b*0.45 b*0.16,q*0.74,b*0.95 r=q*0.1,q*0.15,q*0.1 blend=k*1.2 pair color=skin
+    tube b*0.4,q*0.62,b*0.09 b*0.46,q*0.6,b*0.42 b*0.2,q*0.68,b*0.94 r=q*0.13,q*0.18,q*0.1 blend=k*0.7 pair color=skin
+    tube b*0.4,q*0.42,b*0.11 b*0.45,q*0.4,b*0.4 b*0.22,q*0.6,b*0.92 r=q*0.12,q*0.17,q*0.09 blend=k*0.7 pair color=skin
+    cut tube b*0.62,q*0.86,0 b*0.57,q*0.55,0 b*0.52,q*0.24,0 r=q*0.05 blend=k*0.9 color=skin
+    ball at=b*0.6,q*0.36,b*0.44 size=q*0.06,q*0.07,q*0.07 blend=k*0.4 pair color=skin
+    ball at=b*0.16,q*0.93,b*0.55 size=b*0.32,q*0.24,b*0.8 blend=k pair color=skin
+    dent tube b*0.45,q*0.27,b*0.1 b*0.45,q*0.22,b*0.42 b*0.3,q*0.36,b*0.72 r=q*0.05,q*0.06,q*0.03 by=q*0.04 pair
+    // collar bones and the pit between them
+    tube b*0.3,q*0.98,b*0.07 b*0.3,q*1.0,b*0.4 b*0.02,q*1.03,b*0.95 r=q*0.045,q*0.036,q*0.05 blend=k*0.7 pair color=skin
+    cut ball at=b*0.33,q*1.06,0 size=q*0.14,q*0.16,q*0.12 blend=k color=skin
+  part neck on chest at=0,q*1.02,0 melt=k*1.4
+    tube -q*0.08,-q*0.15,0 -q*0.01,q*0.25,0 q*0.06,q*0.6,0 r=q*0.33,q*0.3,q*0.28 color=skin
+    tube q*0.26,-q*0.02,q*0.06 q*0.16,q*0.22,q*0.2 -q*0.05,q*0.52,q*0.28 r=q*0.05,q*0.07,q*0.06 blend=k*0.7 pair color=skin
+    tube q*0.05,q*0.0,q*0.3 q*0.02,q*0.25,q*0.26 r=q*0.05,q*0.06 blend=k*0.7 pair color=skin
+    ball at=q*0.24,q*0.24,0 size=q*0.12,q*0.15,q*0.12 blend=k*0.8 color=skin
+  part head on neck at=q*0.1,q*0.16,0 care=2.4
+
+  part collar on chest at=0,q*0.9,q*0.3 pair melt=k
+  part arm on collar at=0,0,q*0.72 melt=k*1.4 is=titan_arm size=q*(0.94+0.08*bulk) skin=skin claws=claws hands=hands
+end
+
+def titan_arm "a strong arm with real muscles; joints arm elbow hand" size=0.25 skin=skin claws=0 hands=1 grip=0
+  let q = size
+  let k = q*0.07
+    tube 0,0,0 0,-q*0.7,0 0,-q*1.42,0 r=q*0.2,q*0.17,q*0.14 color=skin
+    // shoulder cap in three heads
+    tube q*0.12,q*0.12,-q*0.14 q*0.19,-q*0.12,q*0.06 q*0.05,-q*0.62,q*0.1 r=q*0.12,q*0.17,q*0.04 blend=k*0.6 color=skin
+    tube -q*0.02,q*0.14,-q*0.04 q*0.0,-q*0.1,q*0.19 q*0.02,-q*0.68,q*0.12 r=q*0.13,q*0.19,q*0.04 blend=k*0.6 color=skin
+    tube -q*0.14,q*0.1,-q*0.12 -q*0.2,-q*0.14,q*0.06 -q*0.02,-q*0.62,q*0.1 r=q*0.11,q*0.16,q*0.04 blend=k*0.6 color=skin
+    // front: two heads of the biceps, and the one beside it
+    tube q*0.1,-q*0.3,q*0.04 q*0.2,-q*0.78,q*0.05 q*0.12,-q*1.3,0 r=q*0.06,q*0.145,q*0.045 blend=k*0.5 color=skin
+    tube q*0.08,-q*0.3,-q*0.07 q*0.18,-q*0.82,-q*0.07 q*0.12,-q*1.3,-q*0.02 r=q*0.06,q*0.14,q*0.045 blend=k*0.45 color=skin
+    tube q*0.0,-q*0.72,q*0.15 q*0.06,-q*1.05,q*0.15 q*0.08,-q*1.38,q*0.08 r=q*0.04,q*0.1,q*0.04 blend=k*0.45 color=skin
+    // back: triceps
+    tube -q*0.1,-q*0.2,-q*0.1 -q*0.2,-q*0.68,-q*0.07 -q*0.13,-q*1.25,0 r=q*0.07,q*0.17,q*0.05 blend=k*0.7 color=skin
+    tube -q*0.08,-q*0.25,q*0.08 -q*0.16,-q*0.62,q*0.1 -q*0.13,-q*1.2,q*0.03 r=q*0.05,q*0.14,q*0.05 blend=k*0.5 color=skin
+    // a vein over the biceps
+    raise tube q*0.1,-q*0.1,q*0.21 q*0.29,-q*0.5,q*0.1 q*0.32,-q*0.7,q*0.0 q*0.335,-q*0.95,q*0.03 q*0.2,-q*1.3,q*0.06 r=q*0.024 by=q*0.014
+    raise tube q*0.32,-q*0.7,q*0.0 q*0.3,-q*0.9,-q*0.08 q*0.2,-q*1.25,-q*0.05 r=q*0.02 by=q*0.01
+  part ~elbow at=0,-q*1.42,0 melt=k*0.9
+    tube 0,0,0 q*0.02,-q*0.5,0 q*0.02,-q*1.15,0 r=q*0.15,q*0.14,q*0.09 color=skin
+    ball at=-q*0.14,-q*0.02,0 size=q*0.12,q*0.2,q*0.14 blend=k*0.6 color=skin
+    tube q*0.05,q*0.32,q*0.13 q*0.12,-q*0.12,q*0.14 q*0.08,-q*0.5,q*0.1 q*0.04,-q*0.95,q*0.05 r=q*0.05,q*0.12,q*0.1,q*0.04 blend=k*0.6 color=skin
+    tube q*0.02,q*0.05,-q*0.12 q*0.08,-q*0.28,-q*0.11 q*0.05,-q*0.95,-q*0.04 r=q*0.08,q*0.14,q*0.045 blend=k*0.6 color=skin
+    tube -q*0.05,0,q*0.11 -q*0.09,-q*0.32,q*0.09 -q*0.02,-q*0.98,q*0.03 r=q*0.06,q*0.11,q*0.04 blend=k*0.5 color=skin
+    tube -q*0.12,-q*0.05,-q*0.04 -q*0.1,-q*0.4,-q*0.05 -q*0.04,-q*1.0,-q*0.04 r=q*0.05,q*0.09,q*0.04 blend=k*0.5 color=skin
+    raise tube q*0.18,-q*0.02,q*0.02 q*0.235,-q*0.25,q*0.1 q*0.2,-q*0.45,q*0.03 q*0.15,-q*0.75,q*0.06 q*0.11,-q*1.1,q*0.02 r=q*0.024 by=q*0.014
+    raise tube q*0.235,-q*0.25,q*0.1 q*0.1,-q*0.5,q*0.17 q*0.05,-q*0.85,q*0.1 r=q*0.02 by=q*0.011
+    tube -q*0.05,-q*1.03,q*0.06 -q*0.05,-q*1.12,q*0.06 r=q*0.04,q*0.03 blend=k*0.5 color=skin
+  part ~hand on ~elbow at=q*0.02,-q*1.17,0 melt=k*0.9
+    use strong_hand size=q*0.86*hands skin=skin claws=claws grip=grip
+end
+
+// palm faces the thigh: fingers in a row front to back, back of the hand outward
+def strong_hand "a bony hand with tendons, knuckles and nails or claws; grip=1 closes it round a bar that runs front to back" size=0.2 skin=skin claws=0 grip=0
+  color claw #191210 rough=0.3
+  let s = size
+  hull -s*0.12,0,-s*0.06 s*0.12,0,-s*0.06 -s*0.12,0,s*0.05 s*0.12,0,s*0.05 -s*0.2,-s*0.4,-s*0.06 s*0.2,-s*0.43,-s*0.06 -s*0.19,-s*0.4,s*0.03 s*0.19,-s*0.43,s*0.05 round=s*0.035 blend=s*0.06 color=skin
+  ball at=s*0.13,-s*0.2,-s*0.08 size=s*0.2,s*0.34,s*0.14 blend=s*0.05 color=skin
+  ball at=-s*0.13,-s*0.24,-s*0.07 size=s*0.15,s*0.34,s*0.1 blend=s*0.05 color=skin
+  for f 0..3
+    let x = s*(0.165-0.115*f)
+    let l = s*(0.5+0.06*sin(f*70+20))*(1-0.12*max(0,f-2))
+    let w = s*(0.058-0.004*f)
+    let y = -s*(0.44-0.012*(f-1)*(f-1))
+    let c = mix(18+7*f,86,grip)
+    let c2 = c+mix(26+4*f,85,grip)
+    let c3 = c2+mix(20,70,grip)
+    let y1 = y-l*0.46*cos(c)
+    let z1 = -l*0.46*sin(c)
+    let y2 = y1-l*0.32*cos(c2)
+    let z2 = z1-l*0.32*sin(c2)
+    let y3 = y2-l*0.22*cos(c3)
+    let z3 = z2-l*0.22*sin(c3)
+    let sp = (1.3-f)*s*0.035*(1-grip)
+    tube x*0.35,-s*0.02,s*0.065 x*0.8,-s*0.25,s*0.085 x,y,s*0.07 r=s*0.014,s*0.018,s*0.02 blend=s*0.02 color=skin
+    ball at=x,y,s*0.045 size=w*2.1,w*2,w*1.8 blend=s*0.03 color=skin
+    tube x,y,s*0.02 x+sp*0.5,(y+y1)*0.5,z1*0.5+s*0.02 x+sp,y1,z1+s*0.02 r=w,w*0.86,w*0.98 blend=s*0.02 color=skin
+    tube x+sp,y1,z1+s*0.02 x+sp*1.2,(y1+y2)*0.5,(z1+z2)*0.5+s*0.02 x+sp*1.4,y2,z2+s*0.02 r=w*0.98,w*0.78,w*0.86 blend=s*0.012 color=skin
+    tube x+sp*1.4,y2,z2+s*0.02 x+sp*1.5,y3,z3+s*0.02 r=w*0.86,w*0.62 blend=s*0.012 color=skin
+    ball at=x+sp,y1,z1+s*0.04 size=w*1.5,w*1.3,w*1.2 blend=s*0.012 color=skin
+    if claws>0
+      let r3 = c3+18
+      tube x+sp*1.45,(y2+y3)*0.5,(z2+z3)*0.5+s*0.03 x+sp*1.5,y3-s*0.04*cos(c3),z3-s*0.04*sin(c3)+s*0.03 x+sp*1.5,y3-s*0.2*claws*cos(r3),z3-s*0.2*claws*sin(r3)+s*0.015 r=w*0.5,w*0.52,s*0.002 color=claw
+    end
+  end
+  let g = grip
+  tube s*0.12,-s*0.08,-s*0.05 s*mix(0.27,0.2,g),-s*mix(0.26,0.25,g),-s*mix(0.12,0.17,g) s*mix(0.3,0.14,g),-s*mix(0.45,0.4,g),-s*mix(0.16,0.25,g) s*mix(0.29,0.02,g),-s*mix(0.6,0.5,g),-s*mix(0.2,0.24,g) r=s*0.07,s*0.066,s*0.056,s*0.04 blend=s*0.05 color=skin
+  if claws>0
+    tube s*mix(0.295,0.06,g),-s*mix(0.55,0.46,g),-s*mix(0.18,0.23,g) s*mix(0.285,0,g),-s*mix(0.64,0.52,g),-s*mix(0.2,0.24,g) s*mix(0.25,-0.1,g),-s*(mix(0.64,0.5,g)+0.12*claws),-s*mix(0.27,0.25,g) r=s*0.03,s*0.03,s*0.002 color=claw
+  end
+end
+
+def head_fiend "a snarling demon's head: heavy brow, bared fangs, pointed ears" size=0.3 skin=skin lips=lips gum=gum eyes=ember open=1 ears=1 shade=skin
+  color gum #3c0f12 rough=0.25
+  color lips #4a1a18 rough=0.4
+  color tooth #cbbb92 rough=0.35
+  color wet #14080a rough=0.15
+  let s = size
+  // skull, face block, jaw
+  ball at=-s*0.03,s*0.65,0 size=s*0.8,s*0.62,s*0.63 color=skin
+  ball at=s*0.13,s*0.47,0 size=s*0.54,s*0.66,s*0.54 blend=s*0.08 color=skin
+  ball at=s*0.2,s*0.34,0 size=s*0.48,s*0.38,s*0.46 blend=s*0.07 color=skin
+  tube -s*0.06,s*0.36,s*0.27 s*0.03,s*0.13,s*0.235 s*0.24,s*0.03,s*0.13 s*0.33,-s*0.01,0 r=s*0.06,s*0.075,s*0.07,s*0.085 blend=s*0.07 pair color=skin
+  ball at=s*0.12,s*0.12,0 size=s*0.46,s*0.26,s*0.4 blend=s*0.07 color=skin
+  ball at=s*0.04,s*0.27,s*0.2 size=s*0.34,s*0.4,s*0.16 blend=s*0.06 pair color=skin
+  // cheek bone, the hollows
+  tube s*0.3,s*0.43,s*0.15 s*0.22,s*0.45,s*0.25 -s*0.04,s*0.5,s*0.29 r=s*0.06,s*0.065,s*0.035 blend=s*0.07 pair color=skin
+  raise ball at=s*0.02,s*0.25,s*0.28 size=s*0.26,s*0.36,s*0.2 by=s*0.025 pair
+  dent ball at=s*0.17,s*0.29,s*0.27 size=s*0.28,s*0.26,s*0.24 by=s*0.028 pair
+  dent ball at=s*0.05,s*0.62,s*0.3 size=s*0.3,s*0.26,s*0.24 by=s*0.03 pair
+  // brow ridge and eye hollow
+  tube s*0.37,s*0.575,0 s*0.37,s*0.61,s*0.11 s*0.27,s*0.655,s*0.23 s*0.1,s*0.62,s*0.29 r=s*0.066,s*0.08,s*0.06,s*0.02 blend=s*0.06 pair color=skin
+  cut ball at=s*0.42,s*0.515,s*0.15 size=s*0.22,s*0.13,s*0.19 blend=s*0.05 pair color=skin
+  // short broad nose
+  tube s*0.38,s*0.55,0 s*0.44,s*0.46,0 s*0.5,s*0.375,0 r=s*0.05,s*0.05,s*0.06 blend=s*0.05 color=skin
+  ball at=s*0.455,s*0.36,s*0.066 size=s*0.14,s*0.1,s*0.09 blend=s*0.025 pair turn=20,0,10 color=skin
+  cut ball at=s*0.51,s*0.332,s*0.05 size=s*0.05,s*0.034,s*0.036 turn=0,0,25 blend=s*0.012 pair color=wet
+  // folds pressed into the skin: brow, forehead, nose, cheeks
+  dent tube s*0.42,s*0.55,s*0.028 s*0.43,s*0.62,s*0.03 s*0.38,s*0.7,s*0.05 r=s*0.022 by=s*0.02 pair
+  dent tube s*0.41,s*(0.71+0.055*i),0 s*(0.36-0.02*i),s*(0.745+0.05*i),s*0.12 s*(0.22-0.03*i),s*(0.75+0.05*i),s*0.24 r=s*0.026,s*0.03,s*0.012 by=s*0.016 copies=4 pair
+  dent tube s*(0.46-0.02*i),s*(0.42+0.034*i),s*0.015 s*(0.43-0.02*i),s*(0.41+0.036*i),s*0.05 s*(0.38-0.02*i),s*(0.39+0.036*i),s*0.09 r=s*0.017,s*0.017,s*0.008 by=s*0.011 copies=4 pair
+  raise tube s*0.44,s*0.385,s*0.1 s*0.39,s*0.32,s*0.18 s*0.33,s*0.2,s*0.21 s*0.3,s*0.08,s*0.18 r=s*0.05,s*0.075,s*0.06,s*0.03 by=s*0.045 pair
+  dent tube s*0.45,s*0.41,s*0.07 s*0.4,s*0.37,s*0.13 s*0.36,s*0.28,s*0.175 s*0.33,s*0.16,s*0.18 r=s*0.028,s*0.03,s*0.03,s*0.014 by=s*0.03 pair
+  dent tube s*0.33,s*0.4,s*0.23 s*0.27,s*0.29,s*0.25 s*0.22,s*0.14,s*0.23 r=s*0.026,s*0.032,s*0.012 by=s*0.016 pair
+  dent tube s*0.38,s*(0.435-0.028*i),s*0.1 s*0.35,s*(0.415-0.03*i),s*0.17 s*0.26,s*(0.43-0.03*i),s*0.24 r=s*0.017,s*0.02,s*0.008 by=s*0.013 copies=2 pair
+  // chin
+  raise ball at=s*0.38,-s*0.0,s*0.05 size=s*0.15,s*0.15,s*0.13 by=s*0.03 pair
+  dent tube s*0.4,s*0.1,0 s*0.36,s*0.1,s*0.1 r=s*0.04,s*0.02 by=s*0.025 pair
+  // the mouth
+  let o = s*0.11*open
+  cut hull s*0.6,s*0.27,s*0.13 s*0.6,s*0.27,-s*0.13 s*0.6,s*0.27-o,s*0.11 s*0.6,s*0.27-o,-s*0.11 s*0.27,s*0.235,s*0.165 s*0.27,s*0.235,-s*0.165 s*0.27,s*0.225-o*0.4,s*0.165 s*0.27,s*0.225-o*0.4,-s*0.165 s*0.05,s*0.24,s*0.08 s*0.05,s*0.24,-s*0.08 s*0.05,s*0.2-o*0.4,0 round=s*0.012 blend=s*0.012 color=wet
+  ball at=s*0.17,s*0.25,0 size=s*0.46,s*0.1,s*0.31 color=gum
+  ball at=s*0.17,s*0.265-o*1.25,0 size=s*0.46,s*0.08,s*0.29 color=gum
+  ball at=s*0.2,s*0.27-o*0.8,0 size=s*0.36,s*0.06,s*0.15 color=lips
+  tube s*0.45,s*0.285,0 s*0.435,s*0.3,s*0.06 s*0.38,s*0.285,s*0.14 s*0.3,s*0.225,s*0.192 r=s*0.022,s*0.024,s*0.02,s*0.014 blend=s*0.018 pair color=lips
+  tube s*0.435,s*0.255-o,0 s*0.42,s*0.255-o,s*0.07 s*0.36,s*0.26-o*0.9,s*0.14 s*0.29,s*0.215,s*0.19 r=s*0.028,s*0.026,s*0.02,s*0.012 blend=s*0.018 pair color=lips
+  for t 0..5
+    let a = 7+14.5*t
+    let big = max(0,1-abs(t-2)*1.4)
+    let tx = s*(0.13+0.27*cos(a*1.12))
+    let tz = s*0.155*sin(a)^0.8
+    tube tx,s*0.29,tz tx+s*0.012,s*0.262,tz*1.03 tx+s*0.004,s*(0.243-0.075*big),tz*1.02 r=s*(0.017+0.006*big),s*(0.016+0.007*big),s*0.004 pair color=tooth
+    let big2 = max(0,1-abs(t-3)*1.4)
+    let lz = tz*0.94
+    tube tx-s*0.02,s*0.235-o,lz tx-s*0.004,s*0.262-o,lz tx-s*0.01,s*(0.282+0.085*big2)-o,lz*1.03 r=s*(0.016+0.007*big2),s*(0.015+0.007*big2),s*0.004 pair color=tooth
+  end
+  if ears>0
+    tube -s*0.07,s*0.5,s*0.31 -s*0.13,s*0.6,s*0.43 -s*0.26,s*0.78,s*0.62*ears r=s*0.05x0.09*s,s*0.03x0.1*s,s*0.004 blend=s*0.03 pair color=skin
+    cut tube -s*0.02,s*0.52,s*0.36 -s*0.09,s*0.61,s*0.46 -s*0.2,s*0.74,s*0.58*ears r=s*0.02x0.05*s,s*0.014x0.055*s,s*0.003 blend=s*0.02 pair color=lips
+  end
+  paint ball at=s*0.42,s*0.52,s*0.15 size=s*0.2,s*0.16,s*0.26 blend=s*0.12 pair color=shade
+  paint ball at=0,s*0.98,0 size=s*0.7,s*0.46,s*0.6 blend=s*0.25 color=shade
+  part ~eye at=s*0.315,s*0.52,s*0.14 pair turn=0,0,14 melt=s*0.025 detail=2
+    ball at=-s*0.01,0,0 size=s*0.17,s*0.15,s*0.2 color=skin
+    cut tube s*0.1,s*0.022,-s*0.075 s*0.1,s*0.004,0 s*0.07,s*0.018,s*0.078 r=s*0.012x0.06*s,s*0.03x0.06*s,s*0.008x0.06*s wide=up blend=s*0.006 color=lips
+    ball at=s*0.0,0,0 size=s*0.15,s*0.138,s*0.15 color=eyes
+    paint ball at=s*0.072,s*0.004,0 size=s*0.05,s*0.085,s*0.018 color=wet
+end
+
+def head_real "a real person's head, sculpted: sockets, lids, lips, ears; from the chin up" size=0.24 skin=skin eyes=eye lips=lips brows=hair female=0 age=0.3 thin=0.25 nose=0.92 jaw=1 open=1
+  color skin #c99474 surface=pores rough=0.5
+  color lips #a9675c surface=pores size=0.0014 rough=0.38
+  color eye #5b4029
+  color white #ddd6cc rough=0.1
+  color pupil #0b0908 rough=0.05
+  color hair #2a1c14 surface=hair size=0.0015 rough=0.5
+  color flush #bd7560 surface=pores rough=0.45
+  color shade #8f5f4b surface=pores rough=0.5
+  color wet #a86458 rough=0.2
+  let s = size
+  let m = 1-female
+  let j = jaw*(1-0.12*female)
+  // skull: round behind, flatter at the sides
+  ball at=-s*0.075,s*0.665,0 size=s*0.80,s*0.66,s*0.625 color=skin
+  ball at=s*0.13,s*0.67,0 size=s*0.52,s*0.52,s*0.55 blend=s*0.10 color=skin
+  // the block of the face, narrowing to the chin
+  hull s*0.28,s*0.57,-s*0.13 s*0.28,s*0.57,s*0.13 -s*0.02,s*0.54,-s*0.23 -s*0.02,s*0.54,s*0.23 s*0.30,s*0.34,-s*0.10 s*0.30,s*0.34,s*0.10 s*0.12,s*0.36,-s*0.205 s*0.12,s*0.36,s*0.205 -s*0.05,s*0.24,-s*0.20*j -s*0.05,s*0.24,s*0.20*j s*0.31,s*0.08,-s*0.05*j s*0.31,s*0.08,s*0.05*j s*0.16,s*0.085,-s*0.12*j s*0.16,s*0.085,s*0.12*j round=s*0.06 blend=s*0.10 color=skin
+  // jaw line from the ear to the chin
+  tube -s*0.05,s*0.36,s*0.235*j -s*0.045,s*0.20,s*0.225*j s*0.12,s*0.095,s*0.165*j s*0.29,s*0.05,s*0.06*j r=s*0.03,s*0.042,s*0.038,s*0.038 blend=s*0.08 pair color=skin
+  ball at=s*0.345,s*0.075,0 size=s*0.12,s*0.12,s*(0.14+0.05*m)*j blend=s*0.06 color=skin
+  // cheekbones, and the flesh of the cheek
+  tube s*0.32,s*0.375,s*0.125 s*0.25,s*0.40,s*0.205 s*0.02,s*0.43,s*0.265 r=s*0.05,s*0.040,s*0.020 blend=s*0.08 pair color=skin
+  ball at=s*0.265,s*0.275,s*0.115 size=s*0.20,s*0.27,s*(0.21-0.06*thin) blend=s*0.09 pair color=skin
+  ball at=s*0.07,s*0.285,s*0.17*j size=s*0.30,s*0.32,s*0.13 blend=s*0.09 pair color=skin
+  // round the teeth
+  ball at=s*0.315,s*0.215,0 size=s*0.21,s*0.25,s*0.27 blend=s*0.07 color=skin
+  // brow bone
+  tube s*0.385,s*0.56,s*0.035 s*0.375,s*0.578,s*0.12 s*0.28,s*0.555,s*0.215 r=s*(0.020+0.010*m),s*(0.022+0.010*m),s*0.018 blend=s*0.07 pair color=skin
+  // sockets
+  cut ball at=s*0.415,s*0.487,s*0.135 size=s*0.13,s*0.09,s*0.17 turn=0,0,16 blend=s*0.05 pair color=skin
+  // nose: a wedge off the face, then tip, wings, holes
+  hull s*0.375,s*0.545,-s*0.010 s*0.375,s*0.545,s*0.010 s*0.31,s*0.49,-s*0.045 s*0.31,s*0.49,s*0.045 s*0.40,s*0.455,-s*0.006 s*0.40,s*0.455,s*0.006 s*0.470,s*0.362,-s*0.006 s*0.470,s*0.362,s*0.006 s*0.35,s*0.335,-s*0.050 s*0.35,s*0.335,s*0.050 s*0.43,s*0.332,-s*0.012 s*0.43,s*0.332,s*0.012 round=s*0.02 blend=s*0.035 color=skin
+  ball at=s*0.470,s*0.349,0 size=s*0.076*nose,s*0.064*nose,s*0.066*nose blend=s*0.04 color=skin
+  ball at=s*0.424,s*0.337,s*0.043*nose size=s*0.088,s*0.058,s*0.040 blend=s*0.03 pair turn=8,0,14 color=skin
+  tube s*0.470,s*0.320,0 s*0.41,s*0.300,0 r=s*0.013 blend=s*0.022 color=skin
+  cut ball at=s*0.442,s*0.308,s*0.026*nose size=s*0.046,s*0.026,s*0.022 turn=0,0,16 blend=s*0.012 pair color=shade
+  // crease round the wing
+  dent tube s*0.42,s*0.366,s*0.066 s*0.392,s*0.345,s*0.076 s*0.392,s*0.314,s*0.070 r=s*0.010 by=s*0.004 pair color=skin
+  // lips: upper with a bow, lower fuller
+  tube s*0.374,s*0.210,-s*0.100 s*0.406,s*0.221,-s*0.060 s*0.424,s*0.231,-s*0.018 s*0.424,s*0.227,0 s*0.424,s*0.231,s*0.018 s*0.406,s*0.221,s*0.060 s*0.374,s*0.210,s*0.100 r=s*0.007,s*0.013,s*0.014,s*0.013,s*0.014,s*0.013,s*0.007 blend=s*0.012 color=lips
+  tube s*0.376,s*0.206,-s*0.092 s*0.404,s*0.196,-s*0.055 s*0.416,s*0.189,0 s*0.404,s*0.196,s*0.055 s*0.376,s*0.206,s*0.092 r=s*0.007,s*0.015,s*0.018,s*0.015,s*0.007 blend=s*0.012 color=lips
+  dent tube s*0.373,s*0.208,-s*0.099 s*0.41,s*0.2095,-s*0.050 s*0.43,s*0.2075,0 s*0.41,s*0.2095,s*0.050 s*0.373,s*0.208,s*0.099 r=s*0.005,s*0.007,s*0.007,s*0.007,s*0.005 by=s*0.011 color=shade
+  dent ball at=s*0.36,s*0.205,s*0.115 size=s*0.05 by=s*0.006 pair color=skin
+  dent tube s*0.43,s*0.295,0 s*0.43,s*0.252,0 r=s*0.013 by=s*0.006 color=skin
+  dent ball at=s*0.385,s*0.143,0 size=s*0.10,s*0.07,s*0.20 by=s*0.012 color=skin
+  // fold from the nose to the mouth, hollow temples and cheeks
+  dent tube s*0.41,s*0.345,s*0.086 s*0.38,s*0.28,s*0.118 s*0.34,s*0.215,s*0.145 r=s*0.012,s*0.028,s*0.016 by=s*(0.002+0.010*age) pair color=skin
+  dent ball at=s*0.20,s*0.60,s*0.27 size=s*0.30,s*0.28,s*0.16 by=s*0.007 pair color=skin
+  dent ball at=s*0.17,s*0.25,s*0.235 size=s*0.24,s*0.22,s*0.14 by=s*0.024*thin pair color=skin
+  // lines of the forehead, between the brows, beside the eyes
+  if age>0.2
+    dent tube s*0.33,s*(0.705+0.05*i),-s*(0.13-0.02*i) s*0.38,s*(0.72+0.05*i),-s*0.05 s*0.38,s*(0.712+0.05*i),s*0.02 s*0.33,s*(0.715+0.05*i),s*(0.15-0.03*i) r=s*0.003,s*0.012,s*0.012,s*0.003 by=s*0.004*age copies=2 color=skin
+    dent tube s*0.41,s*0.55,s*0.016 s*0.41,s*0.60,s*0.02 r=s*0.006,s*0.008 by=s*0.006*age pair color=skin
+    dent tube s*0.29,s*0.485,s*0.210 s*0.24,s*0.50-s*0.02*i,s*0.25 r=s*0.005,s*0.004 by=s*0.004*age copies=3 pair color=skin
+  end
+  // ears: rim, inner fold, lobe
+  ball at=-s*0.055,s*0.43,s*0.285 size=s*0.13,s*0.22,s*0.06 turn=-10,8,-20 blend=s*0.02 pair color=skin
+  tube -s*0.005,s*0.425,s*0.285 s*0.01,s*0.50,s*0.30 -s*0.06,s*0.545,s*0.32 -s*0.125,s*0.49,s*0.34 -s*0.10,s*0.38,s*0.315 -s*0.045,s*0.325,s*0.285 r=s*0.010,s*0.013,s*0.015,s*0.015,s*0.013,s*0.020 blend=s*0.014 pair color=skin
+  dent tube -s*0.02,s*0.50,s*0.31 -s*0.07,s*0.515,s*0.33 -s*0.10,s*0.47,s*0.335 -s*0.08,s*0.40,s*0.32 r=s*0.013 by=s*0.010 pair color=skin
+  dent ball at=-s*0.03,s*0.425,s*0.31 size=s*0.06,s*0.09,s*0.06 by=s*0.022 pair color=skin
+  // blood under thin skin
+  paint ball at=s*0.33,s*0.33,s*0.17 size=s*0.10 blend=s*0.30 pair color=flush
+  paint ball at=s*0.50,s*0.34,0 size=s*0.03 blend=s*0.14 color=flush
+  paint ball at=-s*0.06,s*0.44,s*0.36 size=s*0.06 blend=s*0.20 pair color=flush
+
+  part ~brow at=0,0,0 pair
+    // hairs one by one, lying outward
+    tube -s*0.004,0,0 s*0.004,s*0.010,s*0.014 0,s*0.013,s*0.034 r=s*0.0032,s*0.0028,s*0.0008 at=s*(0.409-0.115*(i/170)^2.4+0.004*rnd(i*7)),s*(0.555+0.020*sin(i*1.1)+(0.019-0.010*i/170)*rnd(i*3)),s*(0.035+0.165*i/170) turn=0,20*rnd(i),-34*i/170 copies=170 color=brows
+  part ~eye at=s*0.318,s*0.482,s*0.132 pair care=3
+    ball size=s*0.104 color=white
+    paint ball at=s*0.052,0,-s*0.002 size=s*0.05,s*0.050,s*0.050 blend=s*0.004 color=eyes
+    paint ball at=s*0.052,0,-s*0.002 size=s*0.05,s*0.020,s*0.020 color=pupil
+  part ~lid at=s*0.318,s*0.482,s*0.132 pair care=3 melt=s*0.02
+    ball size=s*0.118,s*0.116,s*0.124 color=skin
+    cut hull s*0.02,-s*0.006,-s*0.060 s*0.09,-s*0.006,-s*0.060 s*0.02,s*0.013*open,-s*0.030 s*0.09,s*0.013*open,-s*0.030 s*0.02,s*0.017*open,s*0.005 s*0.09,s*0.017*open,s*0.005 s*0.02,s*0.013*open,s*0.036 s*0.09,s*0.013*open,s*0.036 s*0.0,s*0.001,s*0.060 s*0.09,s*0.001,s*0.060 s*0.02,-s*0.017,s*0.030 s*0.09,-s*0.017,s*0.030 s*0.02,-s*0.019,-s*0.005 s*0.09,-s*0.019,-s*0.005 blend=s*0.004 color=wet
+    dent tube s*0.045,s*0.016,-s*0.055 s*0.062,s*0.037,-s*0.01 s*0.055,s*0.033,s*0.035 s*0.03,s*0.012,s*0.064 r=s*0.005 by=s*0.006 color=shade
+end
+
+def hair_real "combed hair in locks, for head_real of this size; back=1 combs it back" size=0.24 color=hair locks=1000 long=1
+  color hair #2a1c14 surface=hair size=0.0012 rough=0.42
+  let s = size
+  for k 1..locks
+    let a = k*137.508
+    let e = 108-40*cos(a)-7*cos(2*a)
+    let u = e*sqrt(rnd(k))
+    let l = (26+22*rnd(k*3))*long
+    let v = min(u+l,e+10*rnd(k*5))
+    let d = 0
+    let w = s*(0.012+0.012*rnd(k*7))
+    let g = 0.010*rnd(k*11)
+    tube s*(-0.075+(0.405+g)*sin((u+(v-u)*0))*cos(a)),s*(0.665+(0.335+g)*cos((u+(v-u)*0))),s*(0.318+g)*sin((u+(v-u)*0))*sin(a) s*(-0.075+(0.427+g)*sin((u+(v-u)*0.35))*cos(a)),s*(0.665+(0.357+g)*cos((u+(v-u)*0.35))),s*(0.340+g)*sin((u+(v-u)*0.35))*sin(a) s*(-0.075+(0.427+g)*sin((u+(v-u)*0.7))*cos(a)),s*(0.665+(0.357+g)*cos((u+(v-u)*0.7))),s*(0.340+g)*sin((u+(v-u)*0.7))*sin(a) s*(-0.075+(0.409+g)*sin((u+(v-u)*1))*cos(a)),s*(0.665+(0.339+g)*cos((u+(v-u)*1))),s*(0.322+g)*sin((u+(v-u)*1))*sin(a) r=w*0.5x0.4*w,wx0.5*w,w*0.9x0.4*w,w*0.15 color=color
   end
 end
