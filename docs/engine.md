@@ -114,8 +114,10 @@ and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
   a material uses them; a voxel face needs one look-up of each, with the
   mip level from the pixel's cone. Rounded light takes the normal from
   the 5x5x5 voxels in front of the face, read as bit rows. `--textures 0`
-  and `--no-round` cut them out of the shader; the profile variants
-  `no-textures`, `no-round` and `flat` measure them.
+  and `--round 0` cut them out of the shader; the profile variants
+  `no-textures`, `no-round` and `flat` measure them. The m1 preset
+  rounds only moving things (`--round 1`), because on an M1 the world's
+  share costs more than the frame has left; m4 rounds the world too.
 - **Streaming.** Worker threads generate chunks nearest the predicted camera
   first, finest level first on ties. The main thread uploads within a
   per-frame budget and writes a chunk's table entry last, so the GPU never

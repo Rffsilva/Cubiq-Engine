@@ -7,6 +7,9 @@
 // jittered and averaged over frames, which smooths it again.
 const TEX_SHARP: f32 = 0.6;
 
+// False: rounded light on moving objects only (Settings::round_light 1).
+const ROUND_WORLD: bool = true;
+
 // Where a pixel hit, on the grid of the voxels it hit: the world level's,
 // or the moving object's own.
 struct Spot {
@@ -62,6 +65,7 @@ fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> u32 {
         let r = obj_vox[obj_meta[b + 12u] + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
         return select(0u, r + 2u, r != 0u);
     }
+// ROUND WORLD {
     let at = bc >> vec3<u32>(3u);
     if (any(at != spot_sector_at)) {
         spot_sector_at = at;
@@ -88,6 +92,7 @@ fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> u32 {
         return 1u;
     }
     return ref_index(r) * BRICK_WORDS + 2u;
+// ROUND WORLD }
 }
 
 // Four rows of voxels of a brick, a byte each: slice z, rows from 4 * half.
@@ -270,7 +275,7 @@ fn surface_at(id: u32, obj: u32, p: vec3<f32>, d: vec3<f32>, t: f32) -> SurfaceH
     h.albedo = mat.base.xyz * (1.0 - 0.5 * variation + variation * id_variation(id));
     h.rough = f32(packed & 255u) / 255.0;
     let textured = mat.surface.x > 0.0 && (frame.flags & FLAG_TEXTURES) != 0u;
-    let rounded = mat.surface.w > 0.0 && (frame.flags & FLAG_ROUND) != 0u;
+    let rounded = (ROUND_WORLD || obj > 0u) && mat.surface.w > 0.0 && (frame.flags & FLAG_ROUND) != 0u;
     if ((packed & MAT_LIQUID) != 0u || !(textured || rounded)) {
         h.normal = face_normal(id_face(id));
         if (obj > 0u) {

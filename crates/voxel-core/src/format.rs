@@ -307,7 +307,7 @@ impl ChunkPayload {
     /// Every material in the chunk.
     pub fn materials(&self) -> MaterialSet {
         let mut set = MaterialSet::default();
-        let sectors = self.sectors.chunks_exact(SECTOR_WORDS).flat_map(|s| &s[16..]);
+        let sectors = self.sectors.as_chunks::<SECTOR_WORDS>().0.iter().flat_map(|s| &s[16..]);
         for &r in self.chunk[2..].iter().chain(sectors).filter(|&&r| is_solid_ref(r)) {
             set.add(solid_material(r));
         }

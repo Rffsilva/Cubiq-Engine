@@ -714,7 +714,8 @@ one already. The world, stamped models and moving characters all show them.
   from the project (check its licence).
 - Judge it in place: `render_view` from 2 to 3 m and again from 20 m.
   Detail smaller than a pixel fades out on its own.
-- The person's quality preset sets how sharp textures are; a game never
+- The person's quality preset sets how sharp textures are and whether
+  the world is rounded too (always on moving things); a game never
   needs them to be playable.
 
 ## Prefabs: build once, place many

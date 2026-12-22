@@ -260,7 +260,7 @@ pub fn clear(settings: &voxel_core::Settings) -> String {
 /// something see-through is in view (as of the last frame), so scenes without
 /// any do not pay.
 fn round_past_clear(settings: &voxel_core::Settings, body: &str) -> String {
-    if !settings.round_light {
+    if settings.round_light < 2 {
         return body.to_string();
     }
     let s = fill(
@@ -400,7 +400,11 @@ pub fn surface(settings: &voxel_core::Settings) -> String {
     if settings.texture_size == 0 {
         s = swap_all(&s, "// TEX {", "// TEX }", "");
     }
-    if !settings.round_light {
+    if settings.round_light < 2 {
+        s = swap_all(&s, "// ROUND WORLD {", "// ROUND WORLD }", "    return 0u;");
+        s = s.replace("const ROUND_WORLD: bool = true;", "const ROUND_WORLD: bool = false;");
+    }
+    if settings.round_light == 0 {
         s = swap_all(&s, "// ROUND {", "// ROUND }", "");
     }
     s
@@ -519,10 +523,31 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("shade gi 0", shade(&solid(1, 0))));
     v.push(("shade gi 2", shade(&solid(2, 2))));
     v.push((
+        "shade round world",
+        shade(&voxel_core::Settings {
+            round_light: 2,
+            ..solid(1, 1)
+        }),
+    ));
+    v.push((
+        "shade see-through round world",
+        shade(&voxel_core::Settings {
+            round_light: 2,
+            ..with(1, 1)
+        }),
+    ));
+    v.push((
+        "clear round world",
+        clear(&voxel_core::Settings {
+            round_light: 2,
+            ..with(2, 2)
+        }),
+    ));
+    v.push((
         "shade plain surfaces",
         shade(&voxel_core::Settings {
             texture_size: 0,
-            round_light: false,
+            round_light: 0,
             ..solid(1, 1)
         }),
     ));

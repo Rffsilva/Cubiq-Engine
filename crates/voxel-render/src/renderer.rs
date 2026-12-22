@@ -49,7 +49,7 @@ pub struct Toggles {
     pub gi: bool,
     /// Surface textures (FLAG_TEXTURES); needs Settings::texture_size > 0.
     pub textures: bool,
-    /// Rounded light (FLAG_ROUND); needs Settings::round_light.
+    /// Rounded light (FLAG_ROUND); needs Settings::round_light > 0.
     pub round: bool,
 }
 

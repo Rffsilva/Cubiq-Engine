@@ -113,8 +113,9 @@ pub struct Settings {
     /// Surface textures: pixels along one tile (a power of two), 0 = off.
     pub texture_size: u32,
     /// Light materials with `round` by the shape of the voxels around
-    /// instead of flat cube faces.
-    pub round_light: bool,
+    /// instead of flat cube faces: 0 = never, 1 = on moving things only
+    /// (characters, props), 2 = the world too.
+    pub round_light: u32,
 }
 
 impl Settings {
@@ -149,7 +150,7 @@ impl Settings {
             see_through: true,
             gi_quality: 1,
             texture_size: 256,
-            round_light: true,
+            round_light: 1,
         };
         match preset {
             Preset::M1 => m1,
@@ -168,6 +169,7 @@ impl Settings {
                 water_quality: 2,
                 gi_quality: 2,
                 texture_size: 512,
+                round_light: 2,
                 ..m1
             },
             Preset::Reference => Self {
@@ -178,6 +180,7 @@ impl Settings {
                 water_quality: 2,
                 gi_quality: 2,
                 texture_size: 512,
+                round_light: 2,
                 ..m1
             },
         }
