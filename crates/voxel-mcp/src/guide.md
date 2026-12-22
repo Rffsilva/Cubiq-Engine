@@ -70,6 +70,12 @@ over between calls, so use a saved play test (`play_test_run`) or
   places). `play_state` marks it `hidden`; bots' pictures and
   `play_observe` leave it out. `{untouchable = true}` as a third argument
   lets attacks pass through it too (a burrowed boss keeps its id).
+- Ambience and music: `game.loop(slot, name, {volume, fade, at, player})`
+  keeps a looping sound playing in a named slot ("weather", "place",
+  "music"); another name crossfades, `nil` fades out; `game.loop_to(p,
+  slot, ...)` gives one player their own (a cave), `game.end_loop(slot,
+  p)` brings back everyone's. `play_state` bots list `loops`;
+  `play_step` `sounds` show each change with its `slot`.
 - `game.attach(id, part, model, {scale, offset, turn})` /
   `game.detach(id, part?)` / `game.attached(id)`: weapons, helmets and
   armour on a rig's parts, seen by every player and in `play_view`
@@ -126,7 +132,8 @@ over between calls, so use a saved play test (`play_test_run`) or
 - One voxel is **0.0625 m** (6.25 cm, 16 voxels per metre). A person is
   about 1.8 m tall: 29 voxels. A door is about 1 m by 2.1 m.
 - Shapes smaller than half a voxel are refused; a feature thinner than one
-  voxel will not show.
+  voxel will not show. In `prefab_from_shapes` with `detail`, that is half
+  of the prefab's own finer voxel (a 2.5 cm armour plate works at detail 4).
 - Worlds are effectively unlimited; coordinates are accepted to +-100 km.
 - What a player can climb: walking goes up steps of up to **0.55 m**
   by itself; a jump reaches ledges up to about **0.85 m** higher. A
@@ -1869,6 +1876,10 @@ companion, or to let another AI play it.
 - A package runs on the operating system and processor type it was made
   on, and it is a snapshot: after changing the game, call `game_package`
   again (the same folder is updated).
+- `cubiq package` (the Mac app and Windows folder) ships each sound written
+  in Hum as its source alone, when its WAV is just what the source
+  renders: a game with hundreds of Hum sounds stays small. The game makes
+  the WAVs on its first start. Sounds imported from files ship as WAV.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.

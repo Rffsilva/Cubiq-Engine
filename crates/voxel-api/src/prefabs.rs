@@ -502,7 +502,7 @@ impl Session {
         let (mut lo, mut hi) = (glam::DVec3::splat(f64::INFINITY), glam::DVec3::splat(f64::NEG_INFINITY));
         for (i, p) in parts.iter().enumerate() {
             let field = format!("parts[{i}]");
-            let shape = p.shape.to_shape(&format!("{field}.shape"))?;
+            let shape = p.shape.to_shape_voxel(&format!("{field}.shape"), vox)?;
             let material = match (&p.material, p.carve) {
                 (Some(_), true) => {
                     return Err(ApiError::invalid(format!("{field}.material"), "a carve shape takes no material"));
