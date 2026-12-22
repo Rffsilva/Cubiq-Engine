@@ -263,13 +263,13 @@ impl State {
         for o in objects {
             let id = crate::object_models::model_id(&o.key);
             let (size, voxels) = (o.model.size(), o.model.voxels());
-            let mut up = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, size, voxels);
+            let mut up = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, size, &voxels);
             if up.is_err() {
                 for old in self.object_models.iter().filter(|m| !wanted.contains(m)) {
                     r.objects.remove_model(*old);
                 }
                 self.object_models.retain(|m| wanted.contains(m));
-                up = crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, size, voxels).map(|left_out| {
+                up = crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, size, &voxels).map(|left_out| {
                     if left_out > 0 {
                         log::warn!("render: no room for the finest detail of object model {}", o.key);
                     }
@@ -330,6 +330,7 @@ impl State {
             self.palette = Some(world.palette.clone());
         }
         eng.set_light(&world.light);
+        eng.set_lamps(world.lamps.iter().copied());
         Ok(eng)
     }
 

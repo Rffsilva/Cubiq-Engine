@@ -11,6 +11,8 @@
 //! world collects thousands of edits. Edits are always applied in list
 //! order: a later edit wins over an earlier one where they overlap.
 
+use std::borrow::Cow;
+
 use glam::{DVec2, DVec3, IVec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -27,7 +29,73 @@ use crate::VoxelBox;
 #[derive(Debug, PartialEq, Eq)]
 pub struct VoxelModel {
     size: IVec3,
-    voxels: Vec<u16>,
+    voxels: Store,
+}
+
+/// A model's materials: small models as one list; large ones (pieces of
+/// land) in bricks, so a world made of thousands of them fits in memory.
+#[derive(Debug, PartialEq, Eq)]
+enum Store {
+    Dense(Vec<u16>),
+    Bricks(Vec<Brick>),
+}
+
+/// Edge of a brick, voxels.
+const BRICK: i32 = 16;
+/// Voxels in a brick.
+const BRICK_VOXELS: usize = (BRICK * BRICK * BRICK) as usize;
+/// Models larger than this are kept in bricks.
+const DENSE_VOXELS: usize = 1 << 17;
+
+/// 16 x 16 x 16 voxels: one material, or numbers into a short list of
+/// materials (two voxels a byte, or one), or the materials themselves.
+#[derive(Debug, PartialEq, Eq)]
+enum Brick {
+    One(u16),
+    Four(Box<[u16]>, Box<[u8]>),
+    Eight(Box<[u16]>, Box<[u8]>),
+    Full(Box<[u16]>),
+}
+
+impl Brick {
+    fn new(v: &[u16; BRICK_VOXELS]) -> Self {
+        let mut list: Vec<u16> = Vec::new();
+        let mut ix = [0u8; BRICK_VOXELS];
+        let mut last = (v[0], 0u8);
+        for (i, &m) in v.iter().enumerate() {
+            if i == 0 || m != last.0 {
+                let n = match list.iter().position(|&l| l == m) {
+                    Some(n) => n,
+                    None if list.len() == 256 => return Self::Full(v[..].into()),
+                    None => {
+                        list.push(m);
+                        list.len() - 1
+                    }
+                };
+                last = (m, n as u8);
+            }
+            ix[i] = last.1;
+        }
+        match list.len() {
+            1 => Self::One(list[0]),
+            2..=16 => Self::Four(list.into(), ix.as_chunks::<2>().0.iter().map(|p| p[0] | p[1] << 4).collect()),
+            _ => Self::Eight(list.into(), ix[..].into()),
+        }
+    }
+
+    fn get(&self, i: usize) -> u16 {
+        match self {
+            Self::One(m) => *m,
+            Self::Four(list, ix) => list[(ix[i / 2] >> (4 * (i % 2)) & 15) as usize],
+            Self::Eight(list, ix) => list[ix[i] as usize],
+            Self::Full(v) => v[i],
+        }
+    }
+}
+
+/// Bricks along each axis of a model.
+fn brick_grid(size: IVec3) -> IVec3 {
+    (size + BRICK - 1) / BRICK
 }
 
 /// Largest model edge, voxels (64 m).
@@ -46,26 +114,78 @@ impl VoxelModel {
             && size.max_element() <= MAX_MODEL_EDGE
             && (size.x as usize) * (size.y as usize) * (size.z as usize) == voxels.len()
             && voxels.len() <= MAX_MODEL_VOXELS;
-        ok.then_some(Self { size, voxels })
+        if !ok {
+            return None;
+        }
+        if voxels.len() <= DENSE_VOXELS {
+            return Some(Self {
+                size,
+                voxels: Store::Dense(voxels),
+            });
+        }
+        let g = brick_grid(size);
+        let mut bricks = Vec::with_capacity((g.x * g.y * g.z) as usize);
+        for bz in 0..g.z {
+            for by in 0..g.y {
+                for bx in 0..g.x {
+                    let lo = IVec3::new(bx, by, bz) * BRICK;
+                    let n = (size - lo).min(IVec3::splat(BRICK));
+                    // Past the model's edge a brick repeats its corner.
+                    let mut b = [voxels[(lo.x + size.x * (lo.y + size.y * lo.z)) as usize]; BRICK_VOXELS];
+                    for z in 0..n.z {
+                        for y in 0..n.y {
+                            let from = (lo.x + size.x * (lo.y + y + size.y * (lo.z + z))) as usize;
+                            let to = (BRICK * (y + BRICK * z)) as usize;
+                            b[to..to + n.x as usize].copy_from_slice(&voxels[from..from + n.x as usize]);
+                        }
+                    }
+                    bricks.push(Brick::new(&b));
+                }
+            }
+        }
+        Some(Self {
+            size,
+            voxels: Store::Bricks(bricks),
+        })
     }
 
     pub fn size(&self) -> IVec3 {
         self.size
     }
 
-    /// Materials, x fastest, then y, then z.
-    pub fn voxels(&self) -> &[u16] {
-        &self.voxels
+    /// Materials, x fastest, then y, then z. A large model is unpacked
+    /// for this: call it once, not per voxel.
+    pub fn voxels(&self) -> Cow<'_, [u16]> {
+        match &self.voxels {
+            Store::Dense(v) => Cow::Borrowed(v),
+            Store::Bricks(_) => {
+                let s = self.size;
+                let mut out = Vec::with_capacity((s.x * s.y * s.z) as usize);
+                for z in 0..s.z {
+                    for y in 0..s.y {
+                        out.extend((0..s.x).map(|x| self.at(IVec3::new(x, y, z))));
+                    }
+                }
+                Cow::Owned(out)
+            }
+        }
     }
 
-    fn index(&self, v: IVec3) -> Option<usize> {
-        let s = self.size;
-        (v.cmpge(IVec3::ZERO).all() && v.cmplt(s).all()).then(|| (v.x + s.x * (v.y + s.y * v.z)) as usize)
+    /// The material at a voxel inside the model.
+    fn at(&self, v: IVec3) -> u16 {
+        match &self.voxels {
+            Store::Dense(d) => d[(v.x + self.size.x * (v.y + self.size.y * v.z)) as usize],
+            Store::Bricks(b) => {
+                let (g, c) = (brick_grid(self.size), v / BRICK);
+                let i = v - c * BRICK;
+                b[(c.x + g.x * (c.y + g.y * c.z)) as usize].get((i.x + BRICK * (i.y + BRICK * i.z)) as usize)
+            }
+        }
     }
 
     /// Material at a model voxel; None outside the model.
     pub fn get(&self, v: IVec3) -> Option<u16> {
-        self.index(v).map(|i| self.voxels[i])
+        (v.cmpge(IVec3::ZERO).all() && v.cmplt(self.size).all()).then(|| self.at(v))
     }
 }
 

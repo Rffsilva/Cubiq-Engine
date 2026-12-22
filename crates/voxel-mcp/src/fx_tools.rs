@@ -259,6 +259,7 @@ impl VoxelServer {
                     palette: palette.clone(),
                     light,
                     objects: Default::default(),
+                    lamps: Default::default(),
                 };
                 let view = ViewRequest {
                     camera: cam,

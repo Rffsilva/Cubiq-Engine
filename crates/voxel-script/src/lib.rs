@@ -127,6 +127,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "float_text",
     "beam",
     "ring",
+    "light",
     "unmark",
     "follow_effect",
     "marks",

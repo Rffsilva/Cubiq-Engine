@@ -163,6 +163,8 @@ pub struct Renderer {
     /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
     /// sun's direction comes with each [`FrameInput`].
     pub light: crate::frame::LightUniform,
+    /// Lamps that light what is near them; the nearest few are shaded.
+    pub lamps: Vec<crate::frame::Lamp>,
     /// Internal size as a share of the output, per axis (start value, then
     /// whatever the dynamic resolution controller last chose).
     pub scale: f32,
@@ -327,6 +329,7 @@ impl Renderer {
             output_format,
             frame_index: 0,
             light: Default::default(),
+            lamps: Vec::new(),
             scale: start,
             dynres,
             fixed_scale: None,
@@ -531,6 +534,7 @@ impl Renderer {
         let mut light = self.light;
         let cam = input.camera.to_metres();
         light.camera_y = cam.y as f32;
+        (light.lamps, light.lamp_count) = crate::frame::nearest_lamps(&self.lamps, cam);
         light.water_origin = [cam.x.rem_euclid(WATER_PERIOD_M) as f32, cam.z.rem_euclid(WATER_PERIOD_M) as f32];
         if !self.settings.height_fog {
             light.fog_height = 0.0;

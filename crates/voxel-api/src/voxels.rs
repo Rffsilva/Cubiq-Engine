@@ -77,7 +77,11 @@ struct Array {
 impl Array {
     fn at(&self, x: usize, y: usize, z: usize) -> u16 {
         let [sx, sy, sz] = self.size;
-        self.data[if self.fortran { x + sx * (y + sy * z) } else { z + sz * (y + sy * x) }]
+        self.data[if self.fortran {
+            x + sx * (y + sy * z)
+        } else {
+            z + sz * (y + sy * x)
+        }]
     }
 }
 
@@ -183,13 +187,18 @@ impl Session {
     pub fn voxels_import(&mut self, author: &str, a: &VoxelsImport, cancel: &Cancel) -> ApiResult<VoxelsReport> {
         self.writable_check()?;
         if a.at.is_some() == a.prefab.is_some() {
-            return Err(ApiError::invalid("at", "give either `at` (into the open world) or `prefab` (save as a prefab)")
-                .with_hint("for example \"at\": [0, -2, 0]"));
+            return Err(
+                ApiError::invalid("at", "give either `at` (into the open world) or `prefab` (save as a prefab)")
+                    .with_hint("for example \"at\": [0, -2, 0]"),
+            );
         }
         let as_prefab = a.prefab.is_some();
         let detail = a.detail.unwrap_or(1);
         if ![1, 2, 4, 8, 16].contains(&detail) || (detail != 1 && !as_prefab) {
-            return Err(ApiError::invalid("detail", "detail is 1, 2, 4, 8 or 16, and only a prefab can have finer voxels than the world"));
+            return Err(ApiError::invalid(
+                "detail",
+                "detail is 1, 2, 4, 8 or 16, and only a prefab can have finer voxels than the world",
+            ));
         }
         if a.materials.is_empty() {
             return Err(ApiError::invalid("materials", "name what each number in the array means")
@@ -206,7 +215,8 @@ impl Session {
         }
         let root = self.project_root()?;
         let file = voxel_project::fsutil::resolve_inside(&root, &a.path).map_err(|e| ApiError::from(e).with_field("path"))?;
-        let f = std::fs::File::open(&file).map_err(|e| ApiError::new(ErrorCode::NotFound, format!("{}: {e}", a.path)).with_field("path"))?;
+        let f =
+            std::fs::File::open(&file).map_err(|e| ApiError::new(ErrorCode::NotFound, format!("{}: {e}", a.path)).with_field("path"))?;
         let arr = read_npy(std::io::BufReader::new(f)).map_err(|e| ApiError::invalid("path", e))?;
         let mut count = vec![0u64; map.len()];
         for &v in &arr.data {
@@ -215,7 +225,11 @@ impl Session {
                 None => {
                     return Err(ApiError::invalid(
                         "materials",
-                        format!("the array holds the number {v}, but only {} names were given (0 to {})", map.len(), map.len() - 1),
+                        format!(
+                            "the array holds the number {v}, but only {} names were given (0 to {})",
+                            map.len(),
+                            map.len() - 1
+                        ),
                     ));
                 }
             }
@@ -274,7 +288,10 @@ impl Session {
             });
         }
         if ops.is_empty() {
-            return Err(ApiError::invalid("path", "every voxel of the array says \"keep\": nothing to change"));
+            return Err(ApiError::invalid(
+                "path",
+                "every voxel of the array says \"keep\": nothing to change",
+            ));
         }
         rep.pieces = ops.len();
         let n = ops.len();

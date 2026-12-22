@@ -38,6 +38,10 @@ pub struct Dialogue {
     /// Id of the node the conversation opens with (default: the first).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub start: String,
+    /// Other nodes scripts open the conversation at
+    /// (`game.talk(player, name, node)`): "again", "after_the_quest".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starts: Vec<String>,
     #[serde(default)]
     pub nodes: Vec<Node>,
 }
@@ -193,6 +197,7 @@ impl Dialogue {
     pub fn reachable(&self) -> BTreeSet<&str> {
         let mut seen = BTreeSet::new();
         let mut todo = vec![self.start_id()];
+        todo.extend(self.starts.iter().map(String::as_str));
         while let Some(id) = todo.pop() {
             let Some(n) = self.node(id) else { continue };
             if seen.insert(n.id.as_str()) {
@@ -300,13 +305,18 @@ impl Dialogue {
                 }
             }
         }
+        for (i, s) in self.starts.iter().enumerate() {
+            if !ids.contains(&s.as_str()) {
+                p(format!("starts[{i}]"), format!("there is no node '{s}'"));
+            }
+        }
         let reach = self.reachable();
         for (i, n) in self.nodes.iter().enumerate() {
             if id_ok(&n.id) && !reach.contains(n.id.as_str()) {
                 p(
                     format!("nodes[{i}]"),
                     format!(
-                        "node '{}' can never be reached from the start ('{}'): point a choice's goto at it or remove it",
+                        "node '{}' can never be reached from the start ('{}'): point a choice's goto at it, name it in `starts` if a script opens the conversation there, or remove it",
                         n.id,
                         self.start_id()
                     ),
@@ -323,6 +333,12 @@ impl Dialogue {
         let mut out = String::new();
         let mut done = BTreeSet::new();
         self.tree_node(self.start_id(), 0, &mut done, &mut out);
+        for s in &self.starts {
+            if !done.contains(s.as_str()) {
+                out.push_str(&format!("opened by a script at '{s}':\n"));
+                self.tree_node(s, 0, &mut done, &mut out);
+            }
+        }
         out
     }
 
@@ -379,6 +395,7 @@ pub fn example() -> Dialogue {
     Dialogue {
         description: "a short greeting that remembers the player".into(),
         start: "hello".into(),
+        starts: Vec::new(),
         nodes: vec![
             Node {
                 id: "hello".into(),
@@ -510,6 +527,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_script_can_open_it_at_other_nodes() {
+        let mut d = parse("[[nodes]]\nid = \"a\"\ntext = \"Hello.\"\n[[nodes]]\nid = \"later\"\ntext = \"You again.\"\n").unwrap();
+        assert!(!d.problems().is_empty(), "nothing leads to `later`");
+        d.starts = vec!["later".into()];
+        assert_eq!(d.problems(), Vec::new());
+        assert_eq!(parse(&to_text(&d).unwrap()).unwrap(), d);
+        d.starts = vec!["nowhere".into()];
+        assert!(!d.problems().is_empty());
+    }
+
+    #[test]
     fn the_example_is_sound_and_survives_its_file() {
         let d = example();
         assert_eq!(d.problems(), Vec::new());
@@ -572,6 +600,7 @@ text = "Here."
         assert!(!Dialogue::default().problems().is_empty());
         let mut d = Dialogue {
             start: "a".into(),
+            starts: Vec::new(),
             nodes: vec![
                 node("a", "hi", &["b", "nowhere"]),
                 node("b", " ", &["a"]),

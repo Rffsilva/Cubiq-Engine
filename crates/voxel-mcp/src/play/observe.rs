@@ -390,7 +390,9 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
         out.push(format!("{k}: {v}"));
     }
     // Labels, damage numbers, beams and rings the game draws over the world.
-    out.extend(st.marks.iter().take(12).map(|m| format!("shown: {m}")));
+    // Lights last: they say least.
+    let (lights, marks): (Vec<_>, Vec<_>) = st.marks.iter().partition(|m| m.starts_with("light "));
+    out.extend(marks.iter().chain(&lights).take(12).map(|m| format!("shown: {m}")));
     out
 }
 
@@ -1284,6 +1286,7 @@ impl PlaySession {
         let mut path: Vec<voxel_sim::nav::Waypoint> = Vec::new();
         let mut path_tick = 0;
         let mut next = 0usize;
+        let mut no_path: Option<String> = None;
         while ran < t.ticks {
             let pos = DVec3::from_array(self.bot_states()[b].pos);
             let flat = |a: DVec3, b: DVec3| glam::DVec2::new(a.x - b.x, a.z - b.z).length();
@@ -1292,7 +1295,8 @@ impl PlaySession {
                 break;
             }
             if path.is_empty() || ran >= path_tick + 30 {
-                path = self.nav_path(pos, goal, 40_000).map(|p| p.points).unwrap_or_else(|_| {
+                path = self.nav_path(pos, goal, 40_000).map(|p| p.points).unwrap_or_else(|e| {
+                    no_path = Some(e);
                     vec![voxel_sim::nav::Waypoint {
                         pos: goal.to_array(),
                         jump: false,
@@ -1392,6 +1396,10 @@ impl PlaySession {
             },
         };
         rep.stopped_because = stopped;
+        if let Some(e) = no_path {
+            rep.log
+                .push(format!("go_to found no path ({e}), so {} walked straight towards it", t.bot));
+        }
         Ok(rep)
     }
 }

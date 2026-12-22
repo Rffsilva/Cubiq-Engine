@@ -275,6 +275,7 @@ impl VoxelServer {
                     palette: palette.clone(),
                     light,
                     objects: Default::default(),
+                    lamps: Default::default(),
                 };
                 let target = DVec3::new(0.25, 0.45, 0.0);
                 let eye = DVec3::new(1.2, 1.5, 2.6);

@@ -170,6 +170,10 @@ impl std::fmt::Display for NavError {
 /// not stop it standing (metres; at most half the step height).
 pub const KNEE: f64 = 0.25;
 
+/// How far sideways of a goal a character may stop when it does not fit at
+/// the goal itself, metres.
+pub const BESIDE: f64 = 1.5;
+
 /// Deepest water walkers wade through, metres.
 pub const WADE: f64 = 0.7;
 
@@ -242,6 +246,34 @@ pub fn floor_near(w: &mut dyn VoxelWorld, p: &NavParams, at: DVec3, up: f64, dow
         }
     }
     None
+}
+
+/// [`floor_near`], or else the nearest floor within [`BESIDE`] sideways:
+/// things stand against walls, on narrow plinths and beside furniture,
+/// where a character has to stop next to them. Spots with a clear line to
+/// `at` go first, so a thing by a wall is not reached from behind it.
+pub fn floor_beside(w: &mut dyn VoxelWorld, p: &NavParams, at: DVec3, up: f64, down: f64) -> Option<DVec3> {
+    if let Some(f) = floor_near(w, p, at, up, down) {
+        return Some(f);
+    }
+    let step = p.cell.max(0.1);
+    let n = (BESIDE / step).floor() as i32;
+    let mut spots: Vec<(i32, i32)> = (-n..=n).flat_map(|x| (-n..=n).map(move |z| (x, z))).collect();
+    spots.retain(|(x, z)| x * x + z * z <= n * n && (*x, *z) != (0, 0));
+    spots.sort_by_key(|(x, z)| (x * x + z * z, *x, *z));
+    let mut hidden = None;
+    for (x, z) in spots {
+        // The middle of a search cell, where a path can end.
+        let mid = |v: f64| ((v / step).floor() + 0.5) * step;
+        let q = DVec3::new(mid(at.x + x as f64 * step), at.y, mid(at.z + z as f64 * step));
+        let Some(f) = floor_near(w, p, q, up, down) else { continue };
+        let eye = DVec3::new(0.0, 1.0, 0.0);
+        if line_of_sight(w, f + eye, at + eye) {
+            return Some(f);
+        }
+        hidden = hidden.or(Some(f));
+    }
+    hidden
 }
 
 /// True if the middle of a character standing at `feet` is over ground
@@ -595,8 +627,8 @@ impl Search {
     /// Start a search: find floors near both ends (cheap).
     pub fn new(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<Self, NavError> {
         let vs = w.voxel_size();
-        let start = floor_near(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
-        let goal = floor_near(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
+        let start = floor_beside(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
+        let goal = floor_beside(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
         let cell = |x: f64| (x / p.cell).floor() as i32;
         let sk: Key = (cell(start.x), cell(start.z), (start.y / vs).round() as i32);
         let gk: Key = (cell(goal.x), cell(goal.z), (goal.y / vs).round() as i32);
@@ -1088,6 +1120,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stops_beside_a_goal_it_does_not_fit_at() {
+        let mut w = TestWorld {
+            vs: 0.0625,
+            ..Default::default()
+        };
+        slab(&mut w, -4.0, 4.0, 0.0);
+        // A crate stands where the goal is, higher than a character jumps.
+        for x in 24..40 {
+            for z in -8..8 {
+                for y in 0..160 {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+        let p = NavParams::default();
+        let goal = DVec3::new(1.6, 0.0, 0.0);
+        assert_eq!(floor_near(&mut w, &p, goal, 2.0, 6.0), None);
+        let r = find_path(&mut w, &p, DVec3::new(-3.0, 0.0, 0.0), goal).unwrap();
+        let end = r.points.last().unwrap().pos;
+        assert!(r.complete && (end[0] - goal.x).hypot(end[2] - goal.z) <= BESIDE + p.cell, "{end:?}");
     }
 
     #[test]

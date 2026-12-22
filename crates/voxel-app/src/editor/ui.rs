@@ -1519,6 +1519,8 @@ fn draw_marks(painter: &egui::Painter, cam: &ViewCam, ppp: f32, rect: egui::Rect
         let col = Color32::from_rgba_unmultiplied(r, g, b, (a as f64 * fade) as u8);
         let shadow = Color32::from_black_alpha((190.0 * fade) as u8);
         match m.kind {
+            // Shines in the world itself.
+            MarkKind::Light => {}
             MarkKind::Label | MarkKind::Text => {
                 if m.kind == MarkKind::Label && m.at.distance(cam.pos) > 48.0 {
                     continue;

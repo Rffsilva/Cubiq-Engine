@@ -213,6 +213,17 @@ pub struct WorldRef {
     /// Moving voxel objects drawn over the world: props, debris and
     /// characters' parts (see `Session::scene_objects`).
     pub objects: Arc<Vec<SceneObject>>,
+    /// Lamps that light what is near them (`game.light`).
+    pub lamps: Arc<Vec<Lamp>>,
+}
+
+/// A lamp that lights what is within `radius` metres of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub at: DVec3,
+    pub radius: f32,
+    /// Linear colour times strength (1 = a fully glowing surface).
+    pub colour: [f32; 3],
 }
 
 /// A voxel model drawn as a separate object, placed anywhere and turned

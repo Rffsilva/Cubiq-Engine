@@ -226,6 +226,19 @@ head), `player` (only this player sees it). Each returns an id for
   over its `seconds` (default 1). Bots read each mark with its colour in
   words and exactly (`ring at [...] radius 3.0 red #ff2020 for 1.0 s`),
   so a red warning ring and a green heal ring tell them apart.
+- `game.light(at, radius?, opts?)`: a lamp that lights the world and
+  everything in it within `radius` metres (default 8): a lantern on the
+  player's belt, a torch, a fireball, a muzzle flash. On an entity it
+  moves with it, `height` above its feet (default its chest), `side` and
+  `ahead` metres to its right and in front of it. `color` (default warm
+  "#ffc080"), `strength` (1 = as bright close by as a glowing surface; 0
+  to 50), `flicker` (0 to 1, a flame is about 0.4), `seconds` (default 0:
+  until `game.unmark(id)` or the entity is gone; with a time it fades out
+  over it, and `to_radius` shrinks or grows it), `player` (only they see
+  it). It casts no shadows, so its light passes walls: keep `radius`
+  small near them. A picture shows the 16 nearest; glowing materials do
+  not count and light their surroundings by themselves, but only while
+  they stand still in the world.
 - `game.unmark(id)`: remove a mark (or a following effect) now.
 - `game.follow_effect(name, id, opts?)`: a particle effect shown again
   and again where an entity is (a burning enemy, a magic aura): `every`

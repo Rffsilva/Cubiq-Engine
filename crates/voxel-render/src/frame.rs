@@ -114,7 +114,56 @@ pub struct LightUniform {
     pub water_origin: [f32; 2],
     /// Wave strength (0 = calm).
     pub water_waves: f32,
-    pub _pad4: f32,
+    /// How many of `lamps` shine; the renderer sets it each frame.
+    pub lamp_count: u32,
+    /// Lamps nearest the camera ([`Lamp`]), set by the renderer.
+    pub lamps: [LampUniform; MAX_LAMPS],
+}
+
+/// Most lamps one frame shades (`MAX_LAMPS` in light.wgsl).
+pub const MAX_LAMPS: usize = 16;
+
+/// A lamp as the shader reads it: place relative to the camera.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct LampUniform {
+    pub at: [f32; 3],
+    pub radius: f32,
+    pub colour: [f32; 3],
+    pub _pad: f32,
+}
+
+/// A lamp that lights what is near it, without shadows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    /// Where, world metres.
+    pub at: glam::DVec3,
+    /// How far it reaches, metres.
+    pub radius: f32,
+    /// Linear colour times strength (1 = a fully glowing surface).
+    pub colour: [f32; 3],
+}
+
+/// The lamps that matter most to a camera, as the shader reads them, and
+/// how many: those reaching nearest to it.
+pub fn nearest_lamps(lamps: &[Lamp], camera: glam::DVec3) -> ([LampUniform; MAX_LAMPS], u32) {
+    let mut list: Vec<(f64, &Lamp)> = lamps
+        .iter()
+        .filter(|l| l.radius > 0.0)
+        .map(|l| (l.at.distance(camera) - l.radius as f64, l))
+        .collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = [LampUniform::default(); MAX_LAMPS];
+    let n = list.len().min(MAX_LAMPS);
+    for (o, (_, l)) in out.iter_mut().zip(list) {
+        *o = LampUniform {
+            at: (l.at - camera).as_vec3().to_array(),
+            radius: l.radius,
+            colour: l.colour,
+            _pad: 0.0,
+        };
+    }
+    (out, n as u32)
 }
 
 impl Default for LightUniform {
@@ -134,7 +183,8 @@ impl Default for LightUniform {
             camera_y: 0.0,
             water_origin: [0.0, 0.0],
             water_waves: 1.0,
-            _pad4: 0.0,
+            lamp_count: 0,
+            lamps: [LampUniform::default(); MAX_LAMPS],
         }
     }
 }

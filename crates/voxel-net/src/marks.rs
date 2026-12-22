@@ -13,6 +13,8 @@ use crate::proto::EffectCue;
 
 /// Most marks at once in a game.
 pub const MAX_MARKS: usize = 256;
+/// Most lights (`MarkKind::Light`) one picture shows: the nearest ones.
+pub const MAX_LIGHTS_SHOWN: usize = 16;
 /// Most effects following entities at once.
 pub const MAX_FOLLOWS: usize = 64;
 
@@ -76,6 +78,9 @@ pub enum MarkKind {
     /// A circle on the ground round `at`, `radius` metres (growing to
     /// `to_radius`).
     Ring,
+    /// A lamp at `at` that lights what is within `radius` metres in its
+    /// colour: a lantern in a hand, a fireball, an explosion's flash.
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -89,7 +94,8 @@ pub struct Mark {
     pub text: String,
     /// "#rrggbb" or "#rrggbbaa".
     pub color: String,
-    /// Text height or line width, in pixels at 1080 lines.
+    /// Text height or line width, in pixels at 1080 lines; a light's
+    /// strength.
     pub size: f32,
     #[serde(default)]
     pub radius: f64,
@@ -98,6 +104,9 @@ pub struct Mark {
     /// Metres per second the text rises.
     #[serde(default)]
     pub rise: f64,
+    /// Lights: how much they waver like a flame, 0 to 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub flicker: f64,
     /// Server tick it started on.
     pub start: u64,
     /// How long it shows; 0: until a script removes it.
@@ -108,7 +117,42 @@ pub struct Mark {
     pub only: Option<u32>,
 }
 
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+/// A light mark at one moment, placed in the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub at: DVec3,
+    pub radius: f32,
+    /// Linear colour times strength.
+    pub colour: [f32; 3],
+}
+
 impl Mark {
+    /// This light as it shines at `time` seconds of server time, where
+    /// its anchor is now. None: not a light, gone, or out.
+    pub fn lamp(&self, time: f64, entity: impl Fn(u32) -> Option<(DVec3, f64)>) -> Option<Lamp> {
+        if self.kind != MarkKind::Light {
+            return None;
+        }
+        let at = self.at.resolve(entity)?;
+        let age = self.age(time);
+        let radius = self.to_radius.map_or(self.radius, |r| self.radius + (r - self.radius) * age);
+        // Three slow waves that never line up, each light in its own time.
+        let t = time + self.id as f64 * 7.31;
+        let wave = (t * 9.1).sin() * 0.5 + (t * 13.7).sin() * 0.3 + (t * 23.9).sin() * 0.2;
+        let level = self.size as f64 * (1.0 - age) * (1.0 - self.flicker * (0.3 + 0.3 * wave));
+        let c = parse_color(&self.color)?;
+        let lin = |b: u8| (((b as f64 / 255.0).powf(2.2)) * level) as f32;
+        (radius > 0.01 && level > 0.0).then(|| Lamp {
+            at,
+            radius: radius as f32,
+            colour: [lin(c[0]), lin(c[1]), lin(c[2])],
+        })
+    }
+
     /// How far through its life it is at `time` seconds of server time,
     /// 0 to 1 (always 0 for marks that stay).
     pub fn age(&self, time: f64) -> f64 {
@@ -133,6 +177,7 @@ impl Mark {
             MarkKind::Text => "text",
             MarkKind::Beam => "beam",
             MarkKind::Ring => "ring",
+            MarkKind::Light => "light",
         };
         let mut s = format!("{kind} {at}");
         if !self.text.is_empty() {
@@ -144,7 +189,7 @@ impl Mark {
                 None => s.push_str(&format!(" to [{:.1}, {:.1}, {:.1}]", to.pos[0], to.pos[1], to.pos[2])),
             }
         }
-        if self.kind == MarkKind::Ring {
+        if matches!(self.kind, MarkKind::Ring | MarkKind::Light) {
             s.push_str(&format!(" radius {:.1}", self.radius));
             if let Some(r) = self.to_radius {
                 s.push_str(&format!(" growing to {r:.1}"));
@@ -346,6 +391,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lights_follow_fade_and_go_out() {
+        let lamp = Mark {
+            id: 1,
+            kind: MarkKind::Light,
+            at: Anchor::on(7, DVec3::Y),
+            to: None,
+            text: String::new(),
+            color: "#ffffff".into(),
+            size: 2.0,
+            radius: 8.0,
+            to_radius: Some(4.0),
+            rise: 0.0,
+            flicker: 0.0,
+            start: 0,
+            seconds: 2.0,
+            only: None,
+        };
+        let here = |id| (id == 7).then_some((DVec3::new(3.0, 0.0, 0.0), 0.0));
+        let l = lamp.lamp(0.0, here).unwrap();
+        assert_eq!((l.at, l.radius), (DVec3::new(3.0, 1.0, 0.0), 8.0));
+        assert!((l.colour[0] - 2.0).abs() < 1e-4);
+        let half = lamp.lamp(1.0, here).unwrap();
+        assert!((half.radius - 6.0).abs() < 1e-4 && (half.colour[0] - 1.0).abs() < 1e-4);
+        assert_eq!(lamp.lamp(2.0, here), None);
+        assert_eq!(lamp.lamp(0.0, |_| None), None);
+        // A flame wavers but never goes out.
+        let flame = Mark {
+            flicker: 1.0,
+            seconds: 0.0,
+            ..lamp
+        };
+        let seen: Vec<f32> = (0..60).map(|i| flame.lamp(i as f64 / 30.0, here).unwrap().colour[0]).collect();
+        let (lo, hi) = seen.iter().fold((f32::MAX, 0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(lo > 0.4 && hi <= 2.0 && hi - lo > 0.3, "{lo} {hi}");
+    }
+
+    #[test]
     fn colours() {
         assert_eq!(parse_color("#ff8000"), Some([255, 128, 0, 255]));
         assert_eq!(parse_color("ff800080"), Some([255, 128, 0, 128]));
@@ -379,6 +461,7 @@ mod tests {
             radius: 3.0,
             to_radius: Some(6.0),
             rise: 0.0,
+            flicker: 0.0,
             start: 0,
             seconds: 2.0,
             only: None,
@@ -403,6 +486,7 @@ mod tests {
             radius: 0.0,
             to_radius: None,
             rise: 0.0,
+            flicker: 0.0,
             start: 0,
             seconds,
             only: None,

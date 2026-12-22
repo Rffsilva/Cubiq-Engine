@@ -3,6 +3,16 @@
 
 // LightUniform in frame.rs; its default is the classic fixed afternoon
 // light.
+struct Lamp {
+    // Metres from the camera.
+    at: vec3<f32>,
+    radius: f32,
+    colour: vec3<f32>,
+    _pad: f32,
+}
+
+const MAX_LAMPS: u32 = 16u;
+
 struct Light {
     sun_colour: vec3<f32>,
     fog_distance: f32,
@@ -22,7 +32,8 @@ struct Light {
     // Camera x, z wrapped to WATER_PERIOD (waves stay put in the world).
     water_origin: vec2<f32>,
     water_waves: f32,
-    _pad4: f32,
+    lamp_count: u32,
+    lamps: array<Lamp, MAX_LAMPS>,
 }
 
 // Glow of emission 1 (the sun is about 2.7).

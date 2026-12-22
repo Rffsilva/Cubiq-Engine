@@ -27,7 +27,13 @@ fn rigs_save_check_pose_and_travel() {
         "tracks": {"arm_r": [{"t": 0, "rot": [0, 0, 0]}, {"t": 0.5, "rot": [-150, 0, 0]}]}
     }))
     .unwrap();
+    // Read once and kept, and read again when the file changes.
+    assert!(!s.rig_shared("hero").unwrap().clips.contains_key("wave"));
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let kept = s.rig_shared("hero").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&kept, &s.rig_shared("hero").unwrap()));
     let info = s.clip_save("hero", "wave", &wave).unwrap();
+    assert!(s.rig_shared("hero").unwrap().clips.contains_key("wave"));
     assert!(info.clips.contains(&"wave".to_string()) && !info.builtin);
     assert_eq!(s.rig_get("hero").unwrap().clips["wave"], wave);
 

@@ -22,6 +22,12 @@ pub const MAX_RIG_BYTES: usize = 8 * 1024 * 1024;
 /// Most rigs a project may hold.
 pub const MAX_RIGS: usize = 200;
 
+/// Rig files read before: when each was written, its length and the rig.
+type RigFiles = HashMap<std::path::PathBuf, ((std::time::SystemTime, u64), Arc<Rig>)>;
+static RIG_FILES: std::sync::LazyLock<std::sync::Mutex<RigFiles>> = std::sync::LazyLock::new(Default::default);
+/// Rigs kept in memory at once (all projects of this process together).
+const MAX_RIG_FILES: usize = MAX_RIGS;
+
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RigInfo {
     pub name: String,
@@ -111,15 +117,46 @@ impl Session {
 
     /// A rig by name: the project's file, else a built-in rig.
     pub fn rig_get(&self, name: &str) -> ApiResult<Rig> {
+        self.rig_shared(name).map(|r| (*r).clone())
+    }
+
+    /// [`Self::rig_get`] without a copy. The file is only read again when
+    /// it changed: a rig with many clips takes milliseconds to read, and
+    /// a game looks one up at every `game.play`.
+    pub fn rig_shared(&self, name: &str) -> ApiResult<Arc<Rig>> {
         voxel_project::validate_name("rig", name)?;
         let p = self.rigs_dir()?.join(format!("{name}.toml"));
-        match std::fs::read_to_string(&p) {
-            Ok(text) => voxel_anim::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => voxel_anim::builtin_rig(name).ok_or_else(|| {
-                ApiError::new(ErrorCode::NotFound, format!("there is no rig '{name}'")).with_hint("rig_list shows the rigs")
-            }),
-            Err(e) => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+        let io = |e: std::io::Error| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()));
+        let stamp = match std::fs::metadata(&p) {
+            Ok(m) => (m.modified().map_err(io)?, m.len()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return voxel_anim::builtin_rig(name).map(Arc::new).ok_or_else(|| {
+                    ApiError::new(ErrorCode::NotFound, format!("there is no rig '{name}'")).with_hint("rig_list shows the rigs")
+                });
+            }
+            Err(e) => return Err(io(e)),
+        };
+        let cache = |f: &mut dyn FnMut(&mut RigFiles)| f(&mut RIG_FILES.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut kept = None;
+        cache(&mut |c| kept = c.get(&p).filter(|(at, _)| *at == stamp).map(|(_, r)| r.clone()));
+        if let Some(r) = kept {
+            return Ok(r);
         }
+        let text = std::fs::read_to_string(&p).map_err(io)?;
+        let rig = voxel_anim::parse(&text)
+            .map(Arc::new)
+            .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
+        // A file written this very moment can be written again within the
+        // clock's step and look unchanged: keep it once it has settled.
+        if stamp.0.elapsed().is_ok_and(|t| t.as_millis() > 100) {
+            cache(&mut |c| {
+                if c.len() >= MAX_RIG_FILES {
+                    c.clear();
+                }
+                c.insert(p.clone(), (stamp, rig.clone()));
+            });
+        }
+        Ok(rig)
     }
 
     /// Everything wrong with a rig, including part models that do not
@@ -278,7 +315,7 @@ fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(Voxel
                         if c.min_element() < 0 || c.x >= ms.x || c.y >= ms.y || c.z >= ms.z {
                             continue;
                         }
-                        let mat = m.voxels()[(c.x + ms.x * (c.y + ms.y * c.z)) as usize];
+                        let mat = m.get(c).unwrap_or(0);
                         if mat != 0 && mat != voxel_gen::MODEL_KEEP {
                             voxels[(x + size.x * (y + size.y * z)) as usize] = mat;
                         }

@@ -62,7 +62,8 @@ over between calls, so use a saved play test (`play_test_run`) or
   it holds). `script_reference` has a whole mining script.
 - Over the world: `game.label` (name tags), `game.float_text` (damage
   numbers; kit/health does them with the rules prop `damage_numbers`),
-  `game.beam`, `game.ring`, `game.follow_effect` (effects that follow an
+  `game.beam`, `game.ring`, `game.light` (a lamp that lights the world
+  round a place or an entity: lantern, torch, fireball, flash), `game.follow_effect` (effects that follow an
   entity). Bots read them in `play_state` `marks` and `play_observe`,
   each with its colour in words and as #rrggbb.
 - `game.hide(id, seconds?)` / `game.show(id)` / `game.hidden(id)`: stop
@@ -754,8 +755,10 @@ its low corner at `at`: number 0 leaves the world alone ("keep"), 1
 empties it ("air"). One undo step, up to 134 million voxels a file; build
 bigger worlds from several files side by side. Water is a material here
 like any other. With `"prefab": "statue"` instead of `at` the array
-becomes a prefab, with `"detail": 4` one of 1.6 cm voxels for props, held
-things and rig parts. Delete the `.npy` files afterwards: the world keeps
+becomes a prefab, with `"detail": 4` one of 1.6 cm voxels (up to 16: 4 mm)
+for props, held things and rig parts. Give rock nobody can see one plain
+material: grain a metre deep makes a world ten times larger to store and
+send. Delete the `.npy` files afterwards: the world keeps
 its own copy.
 
 ## Making it a game
@@ -1148,6 +1151,8 @@ points when the hand's own turn is not enough. A second skirt with an
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an
   anchor (top_left ... bottom_right, center), saved with `screen_save`.
   Sizes are pixels of a 1920x1080 screen and scale with the height.
+  Text sits in the middle of its box; `"align": "left"` or `"right"`
+  lines up a HUD's corners.
   `screen_save`'s description has a full HUD + pause menu example.
 - Text shows values with `{name}`; bars fill from `value` / `max`;
   `show_if` hides an element until a value is set (use it for menus that
@@ -1189,7 +1194,8 @@ points when the hand's own turn is not enough. A second skirt with an
   description has a full example. Each choice has a `goto` (a node id or
   "end"), and optionally `if` (offered only while a saved value is set or
   an item is held; "!key" for the opposite) and `set` (values saved to
-  the player when picked).
+  the player when picked). Nodes that scripts open the talk at
+  (`game.talk(player, name, node)`) go in `starts`.
 - Run `dialogue_check` after every change: it lists every problem
   (gotos that point nowhere, unreachable nodes, empty text) and writes
   every path out as a text tree. Read the tree as the player would.

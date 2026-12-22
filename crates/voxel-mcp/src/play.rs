@@ -1844,14 +1844,41 @@ impl PlaySession {
     /// The server's world as it is now, for pictures: its voxels, and its
     /// entities as objects (props and debris as their models, characters
     /// posed by their clip at this tick), except `skip` (the bot whose
-    /// eyes the camera is).
+    /// eyes the camera is; drawn when the game puts its camera outside).
     pub fn world_ref(&self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
         let mut w = self.core.session.world_terrain_ref()?;
-        w.objects = std::sync::Arc::new(self.objects(skip));
-        // The time of day and lighting the game's scripts set.
-        if let Some(c) = &self.core.light.cue {
-            w.light = c.at(self.core.sim.tick as f64 * voxel_sim::DT).params()?;
+        // A camera behind the player shows the player's own figure too.
+        let outside = skip.is_some_and(|id| {
+            self.bots.iter().any(|b| {
+                let cam = &b.client.first_person.camera;
+                b.client.entity == id && (cam.third_person || cam.at.is_some())
+            })
+        });
+        w.objects = std::sync::Arc::new(self.objects(skip.filter(|_| !outside)));
+        let time = self.core.sim.tick as f64 * voxel_sim::DT;
+        // The time of day and lighting the game's scripts set (for this
+        // player only, or for everyone).
+        let own = skip.and_then(|id| self.core.clients.values().find(|c| c.entity.0 == id)?.own_light.as_ref());
+        if let Some(c) = own.or(self.core.light.cue.as_ref()) {
+            w.light = c.at(time).params()?;
         }
+        // Its lights (`game.light`).
+        let sim = &self.core.sim;
+        let pos = |id: u32| sim.entities.get(&voxel_sim::EntityId(id)).map(|e| (e.pos(), e.yaw));
+        w.lamps = std::sync::Arc::new(
+            self.core
+                .marks
+                .list
+                .iter()
+                .filter(|m| m.only.is_none_or(|o| skip.is_none_or(|me| me == o)))
+                .filter_map(|m| m.lamp(time, pos))
+                .map(|l| voxel_api::render::Lamp {
+                    at: l.at,
+                    radius: l.radius,
+                    colour: l.colour,
+                })
+                .collect(),
+        );
         Ok(w)
     }
 
@@ -1942,6 +1969,7 @@ impl PlaySession {
         };
         let marks = list
             .iter()
+            .filter(|m| m.kind != MarkKind::Light)
             .filter_map(|m| {
                 let age = m.age(time);
                 let mut at = m.at.resolve(pos)?;

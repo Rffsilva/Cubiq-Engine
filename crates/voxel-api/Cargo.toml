@@ -16,6 +16,7 @@ voxel-library.workspace = true
 voxel-cutscene.workspace = true
 voxel-ui.workspace = true
 hound.workspace = true
+flate2.workspace = true
 voxel-gen.workspace = true
 voxel-project.workspace = true
 voxel-sim.workspace = true
