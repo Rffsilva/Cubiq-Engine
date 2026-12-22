@@ -1,0 +1,238 @@
+//! The exact layer of Hum: tones that follow a written path and noise
+//! whose spectrum is written frame by frame. This is how a recording is
+//! written as Hum (see `matcher`), and how an agent can draw any sound.
+
+use super::ast::{Shape, Tone, band_edges};
+use super::fft::fft;
+use crate::RATE;
+
+const SR: f32 = RATE as f32;
+
+/// Frame length for a shape's hop: four hops, a power of two, at least 512.
+pub fn frame_len(hop_samples: usize) -> usize {
+    (hop_samples * 4).next_power_of_two().max(256)
+}
+
+/// Hann window, periodic.
+fn hann(n: usize) -> Vec<f32> {
+    (0..n)
+        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos())
+        .collect()
+}
+
+/// Inverse FFT in place (scaled by 1/n).
+pub fn ifft(re: &mut [f32], im: &mut [f32]) {
+    for v in im.iter_mut() {
+        *v = -*v;
+    }
+    fft(re, im);
+    let n = re.len() as f32;
+    for (r, i) in re.iter_mut().zip(im.iter_mut()) {
+        *r /= n;
+        *i = -*i / n;
+    }
+}
+
+/// Power per bin of each frame (Hann, frame `n`, hop `hop`), frame k
+/// centred at `k * hop`, normalised so white noise of variance v reads v.
+pub fn power_frames(x: &[f32], n: usize, hop: usize, frames: usize) -> Vec<Vec<f32>> {
+    let w = hann(n);
+    let norm: f32 = w.iter().map(|v| v * v).sum();
+    let mut out = Vec::with_capacity(frames);
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    for k in 0..frames {
+        let c = (k * hop) as isize - (n / 2) as isize;
+        for i in 0..n {
+            let j = c + i as isize;
+            re[i] = if j >= 0 && (j as usize) < x.len() {
+                x[j as usize] * w[i]
+            } else {
+                0.0
+            };
+            im[i] = 0.0;
+        }
+        fft(&mut re, &mut im);
+        out.push((0..=n / 2).map(|b| (re[b] * re[b] + im[b] * im[b]) / norm).collect());
+    }
+    out
+}
+
+/// Mean power per bin in each band, dB, from one frame's bin powers.
+pub fn band_db(power: &[f32], n: usize, edges: &[f32]) -> Vec<f32> {
+    let bin_hz = SR / n as f32;
+    edges
+        .windows(2)
+        .map(|e| {
+            let (a, b) = (e[0] / bin_hz, e[1] / bin_hz);
+            // Bins whose centre is in the band; a narrow band takes the
+            // nearest bin, weighted.
+            let lo = a.ceil() as usize;
+            let hi = (b.ceil() as usize).min(power.len());
+            let (s, c) = if hi > lo {
+                (power[lo..hi].iter().sum::<f32>(), (hi - lo) as f32)
+            } else {
+                let m = ((a + b) * 0.5).round() as usize;
+                (power.get(m).copied().unwrap_or(0.0), 1.0)
+            };
+            10.0 * (s / c).max(1e-12).log10()
+        })
+        .collect()
+}
+
+/// Band levels of any audio, frame by frame, laid out like a shape.
+pub fn analyse_bands(x: &[f32], hop_s: f32, lo: f32, hi: f32, bands: usize, frames: usize) -> Vec<Vec<f32>> {
+    let hop = (hop_s * SR).round().max(1.0) as usize;
+    let n = frame_len(hop);
+    let edges = band_edges(lo, hi, bands);
+    power_frames(x, n, hop, frames).iter().map(|p| band_db(p, n, &edges)).collect()
+}
+
+/// A small deterministic random source for phases.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// Render a shape into `out` (added).
+pub fn render_shape(s: &Shape, seed: u64, out: &mut [f32]) {
+    let hop = (s.hop * SR).round().max(1.0) as usize;
+    let n = frame_len(hop);
+    let w = hann(n);
+    // Overlap-add of Hann-windowed random-phase frames: the sum of the
+    // squared windows at the hop sets the scale so levels read back.
+    let wsum: f32 = w.iter().map(|v| v * v).sum::<f32>() / hop as f32;
+    let edges = band_edges(s.lo, s.hi, s.bands);
+    let centres: Vec<f32> = edges.windows(2).map(|e| (e[0] * e[1]).sqrt().ln()).collect();
+    let bin_hz = SR / n as f32;
+    // For each bin: the two bands it sits between and the weight.
+    let map: Vec<Option<(usize, usize, f32)>> = (0..=n / 2)
+        .map(|b| {
+            let f = b as f32 * bin_hz;
+            if f < s.lo || f > s.hi || b == 0 {
+                return None;
+            }
+            let lf = f.ln();
+            let i = centres.partition_point(|c| *c <= lf);
+            Some(if i == 0 {
+                (0, 0, 0.0)
+            } else if i >= centres.len() {
+                (centres.len() - 1, centres.len() - 1, 0.0)
+            } else {
+                (i - 1, i, (lf - centres[i - 1]) / (centres[i] - centres[i - 1]))
+            })
+        })
+        .collect();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    let start = (s.at * SR).round() as isize;
+    for (k, row) in s.rows.iter().enumerate() {
+        re.iter_mut().for_each(|v| *v = 0.0);
+        im.iter_mut().for_each(|v| *v = 0.0);
+        for (b, m) in map.iter().enumerate() {
+            let Some((i, j, t)) = m else { continue };
+            // Interpolate power in dB between band centres.
+            let p = 10f32.powf(((1.0 - t) * row[*i] + t * row[*j]) / 10.0);
+            // Power per bin p: each bin of a length-n frame carries
+            // amplitude sqrt(p * n * wsum) / scale; set to read back as p.
+            let a = (p * n as f32 / wsum).sqrt();
+            let ph = rng.next() * std::f32::consts::TAU;
+            re[b] = a * ph.cos();
+            im[b] = a * ph.sin();
+            if b > 0 && b < n / 2 {
+                re[n - b] = re[b];
+                im[n - b] = -im[b];
+            }
+        }
+        ifft(&mut re, &mut im);
+        let c = start + (k * hop) as isize - (n / 2) as isize;
+        for i in 0..n {
+            let j = c + i as isize;
+            if j >= 0 && (j as usize) < out.len() {
+                out[j as usize] += re[i] * w[i];
+            }
+        }
+    }
+}
+
+/// Render a tone into `out` (added): phase runs on, frequency and level
+/// are interpolated between points (level in dB), silent outside them
+/// with 2 ms fades.
+pub fn render_tone(t: &Tone, out: &mut [f32]) {
+    let p = &t.points;
+    if p.is_empty() {
+        return;
+    }
+    let s0 = (p[0][0] * SR) as usize;
+    let s1 = ((p[p.len() - 1][0] * SR) as usize).min(out.len());
+    let fade = ((0.008 * SR) as usize).min((s1.saturating_sub(s0)) / 4).max(1);
+    let mut phase = 0.0f64;
+    let mut seg = 0usize;
+    for i in s0..s1 {
+        let ti = i as f32 / SR;
+        while seg + 2 < p.len() && p[seg + 1][0] <= ti {
+            seg += 1;
+        }
+        let (a, b) = (p[seg], p[(seg + 1).min(p.len() - 1)]);
+        let u = if b[0] > a[0] {
+            ((ti - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let hz = a[1] + (b[1] - a[1]) * u;
+        let db = a[2] + (b[2] - a[2]) * u;
+        let mut amp = 10f32.powf(db / 20.0);
+        let k = (i - s0).min(s1 - 1 - i);
+        if k < fade {
+            amp *= k as f32 / fade as f32;
+        }
+        phase += hz as f64 / SR as f64;
+        out[i] += amp * (std::f64::consts::TAU * phase).sin() as f32;
+    }
+}
+
+/// Multiply by a gain curve (dB every `hop` seconds, joined linearly in
+/// dB); after the last value the gain stays.
+pub fn apply_envelope(e: &super::ast::Envelope, out: &mut [f32]) {
+    if e.db.is_empty() {
+        return;
+    }
+    let step = e.hop * RATE as f32;
+    for (i, x) in out.iter_mut().enumerate() {
+        let p = i as f32 / step;
+        let k = p.floor() as usize;
+        let db = if k + 1 < e.db.len() {
+            let f = p - k as f32;
+            e.db[k] * (1.0 - f) + e.db[k + 1] * f
+        } else {
+            e.db[e.db.len() - 1]
+        };
+        *x *= 10f32.powf(db / 20.0);
+    }
+}
+
+/// Keep only `lo..hi` Hz (brick-wall, whole-signal FFT).
+pub fn band_pass(x: &[f32], lo: f32, hi: f32) -> Vec<f32> {
+    let n = x.len().next_power_of_two().max(2);
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    re[..x.len()].copy_from_slice(x);
+    fft(&mut re, &mut im);
+    let bin_hz = SR / n as f32;
+    for b in 0..n {
+        let f = b.min(n - b) as f32 * bin_hz;
+        if f < lo || f > hi {
+            re[b] = 0.0;
+            im[b] = 0.0;
+        }
+    }
+    ifft(&mut re, &mut im);
+    re.truncate(x.len());
+    re
+}

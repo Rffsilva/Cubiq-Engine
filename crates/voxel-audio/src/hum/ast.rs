@@ -255,6 +255,51 @@ impl Section {
     }
 }
 
+/// A pure tone that follows a path of (seconds, Hz, dB) points: the
+/// exact way to write a recorded partial (a bird's whistle, an engine
+/// harmonic, the ring of an anvil).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tone {
+    pub points: Vec<[f32; 3]>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
+/// Noise whose spectrum is written frame by frame: `bands` log-spaced
+/// bands from `lo` to `hi` Hz, one row of dB levels every `hop` seconds
+/// from `at`. The exact way to write the noisy part of a recording.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shape {
+    pub at: f32,
+    pub hop: f32,
+    pub lo: f32,
+    pub hi: f32,
+    pub bands: usize,
+    #[serde(skip)]
+    pub rows: Vec<Vec<f32>>,
+    /// Gain over time for this shape alone (`envelope` right after it).
+    #[serde(skip)]
+    pub envelope: Option<Envelope>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
+impl Shape {
+    /// Band edges, Hz (`bands + 1` of them).
+    pub fn edges(&self) -> Vec<f32> {
+        band_edges(self.lo, self.hi, self.bands)
+    }
+    pub fn seconds(&self) -> f32 {
+        self.at + self.rows.len() as f32 * self.hop
+    }
+}
+
+/// `n` log-spaced bands from `lo` to `hi`: their `n + 1` edges.
+pub fn band_edges(lo: f32, hi: f32, n: usize) -> Vec<f32> {
+    let n = n.max(1);
+    (0..=n).map(|i| lo * (hi / lo).powf(i as f32 / n as f32)).collect()
+}
+
 /// A sound at a time in seconds (for effects made of layers).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct At {
@@ -311,6 +356,24 @@ pub struct Song {
     /// Section order (indexes into `sections`).
     pub order: Vec<usize>,
     pub events: Vec<At>,
+    /// Exact layers (recordings written as Hum): tones and noise shapes.
+    pub tones: Vec<Tone>,
+    pub shapes: Vec<Shape>,
+    /// Pull peaks under the ceiling (on by default; `limit off` keeps a
+    /// written recording exact).
+    pub limit: bool,
+    /// Loudness over time for the whole sound (`envelope hop=2.5ms` and
+    /// `~` rows of dB): sharpens hits that the noise shapes blur.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<Envelope>,
+}
+
+/// A gain curve: one dB value every `hop` seconds, joined smoothly.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Envelope {
+    pub hop: f32,
+    pub db: Vec<f32>,
+    pub line: usize,
 }
 
 impl Default for Song {
@@ -325,10 +388,14 @@ impl Default for Song {
             reverb: 0.0,
             length: None,
             meant: None,
+            envelope: None,
             voices: Vec::new(),
             sections: Vec::new(),
             order: Vec::new(),
             events: Vec::new(),
+            tones: Vec::new(),
+            shapes: Vec::new(),
+            limit: true,
         }
     }
 }
@@ -352,6 +419,13 @@ impl Song {
     pub fn score_seconds(&self) -> f64 {
         let bars = self.bars() as f64 * self.bar_beats() * self.beat_seconds();
         let ev = self.events.iter().map(|e| (e.seconds + e.length) as f64).fold(0.0, f64::max);
-        bars.max(ev)
+        let tones = self
+            .tones
+            .iter()
+            .filter_map(|t| t.points.last())
+            .map(|p| p[0] as f64)
+            .fold(0.0, f64::max);
+        let shapes = self.shapes.iter().map(|s| s.seconds() as f64).fold(0.0, f64::max);
+        bars.max(ev).max(tones).max(shapes)
     }
 }

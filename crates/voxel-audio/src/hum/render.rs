@@ -244,6 +244,27 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         }
         stems.push((bus.name.clone(), buf));
     }
+    // The exact layer: written tones and noise shapes.
+    for t in &song.tones {
+        super::spectral::render_tone(t, &mut mix);
+    }
+    for (i, s) in song.shapes.iter().enumerate() {
+        match &s.envelope {
+            None => super::spectral::render_shape(s, i as u64 + 1, &mut mix),
+            Some(e) => {
+                let mut own = vec![0.0f32; mix.len()];
+                super::spectral::render_shape(s, i as u64 + 1, &mut own);
+                let start = ((s.at * crate::RATE as f32).round() as usize).min(own.len());
+                super::spectral::apply_envelope(e, &mut own[start..]);
+                for (m, x) in mix.iter_mut().zip(&own) {
+                    *m += x;
+                }
+            }
+        }
+    }
+    if let Some(e) = &song.envelope {
+        super::spectral::apply_envelope(e, &mut mix);
+    }
     if song.reverb > 0.0 {
         apply_fx(
             &Fx::Reverb {
@@ -293,7 +314,14 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         (cut(&mix), stems.iter().map(|(n, s)| (n.clone(), cut(s))).collect())
     };
     let peak_before = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    let limited_db = limit(&mut out);
+    let limited_db = if song.limit {
+        limit(&mut out)
+    } else {
+        for v in out.iter_mut() {
+            *v = v.clamp(-1.0, 1.0);
+        }
+        0.0
+    };
     Ok(Rendered {
         samples: out,
         stems,

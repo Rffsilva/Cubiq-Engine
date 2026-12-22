@@ -1,0 +1,547 @@
+//! Write a recording as Hum. The recording is split into tones (stable
+//! spectral peaks, followed in time: whistles, rings, engine harmonics)
+//! and the noisy rest (a spectrum per frame), then the Hum is rendered,
+//! measured against the recording and corrected until they match.
+
+use super::ast::{Envelope, Shape, Song, Tone, band_edges};
+use super::compare::{Comparison, compare};
+use super::fft::fft;
+use super::spectral::{band_db, band_pass, frame_len, power_frames};
+use crate::RATE;
+
+const SR: f32 = RATE as f32;
+
+/// How finely to write the recording.
+#[derive(Clone, Debug)]
+pub struct MatchOptions {
+    /// Seconds between tone measurements.
+    pub hop: f32,
+    /// Noise layers: (lo Hz, hi Hz, bands, seconds between frames).
+    pub layers: Vec<(f32, f32, usize, f32)>,
+    /// Most tones followed.
+    pub max_tones: usize,
+    /// Render-measure-correct passes.
+    pub passes: usize,
+    /// Gain-curve step in seconds (0 = no envelope).
+    pub envelope_hop: f32,
+    /// FFT size for finding tones (longer = finer pitch, blurrier time).
+    pub peak_fft: usize,
+    /// How far (dB) a peak must stand over its neighbourhood to be a tone.
+    pub prominence: f32,
+}
+
+impl Default for MatchOptions {
+    fn default() -> Self {
+        Self {
+            hop: 0.005,
+            layers: vec![(20.0, 400.0, 20, 0.02), (400.0, 22000.0, 64, 0.004)],
+            max_tones: 24,
+            passes: 4,
+            envelope_hop: 0.0025,
+            peak_fft: 2048,
+            prominence: 10.0,
+        }
+    }
+}
+
+/// A recording written as Hum, with how close it came.
+#[derive(Clone, Debug)]
+pub struct Matched {
+    pub source: String,
+    pub song: Song,
+    pub rendered: Vec<f32>,
+    pub comparison: Comparison,
+    pub tones: usize,
+}
+
+struct Peak {
+    hz: f32,
+    db: f32,
+}
+
+/// Stable spectral peaks per frame (amplitude dB of the sine they imply).
+fn peaks(x: &[f32], hop: usize, frames: usize, n: usize, prominence: f32) -> Vec<Vec<Peak>> {
+    let w: Vec<f32> = (0..n)
+        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos())
+        .collect();
+    let wsum: f32 = w.iter().sum();
+    let bin_hz = SR / n as f32;
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    let mut out = Vec::with_capacity(frames);
+    for k in 0..frames {
+        let c = (k * hop) as isize - (n / 2) as isize;
+        for i in 0..n {
+            let j = c + i as isize;
+            re[i] = if j >= 0 && (j as usize) < x.len() {
+                x[j as usize] * w[i]
+            } else {
+                0.0
+            };
+            im[i] = 0.0;
+        }
+        fft(&mut re, &mut im);
+        let db: Vec<f32> = (0..n / 2)
+            .map(|b| 20.0 * ((re[b] * re[b] + im[b] * im[b]).sqrt() * 2.0 / wsum).max(1e-9).log10())
+            .collect();
+        let mut ps = Vec::new();
+        let half = 24usize;
+        for b in 3..n / 2 - 3 {
+            let v = db[b];
+            if v < -80.0 || v < db[b - 1] || v < db[b + 1] || v < db[b - 2] || v < db[b + 2] {
+                continue;
+            }
+            // Prominence over the local median: a tone stands out.
+            let lo = b.saturating_sub(half);
+            let hi = (b + half).min(n / 2);
+            let mut around: Vec<f32> = db[lo..hi].to_vec();
+            around.sort_by(f32::total_cmp);
+            let med = around[around.len() / 2];
+            if v - med < prominence {
+                continue;
+            }
+            let (a, g) = (db[b - 1], db[b + 1]);
+            let den = a - 2.0 * v + g;
+            let d = if den.abs() > 1e-6 { 0.5 * (a - g) / den } else { 0.0 };
+            let d = d.clamp(-0.5, 0.5);
+            ps.push(Peak {
+                hz: (b as f32 + d) * bin_hz,
+                db: v - 0.25 * (a - g) * d,
+            });
+        }
+        ps.sort_by(|a, b| b.db.total_cmp(&a.db));
+        ps.truncate(40);
+        out.push(ps);
+    }
+    out
+}
+
+struct Track {
+    pts: Vec<(usize, f32, f32)>,
+    missed: usize,
+}
+
+/// Follow peaks from frame to frame into tones.
+fn track(peaks: &[Vec<Peak>], min_frames: usize) -> Vec<Vec<(usize, f32, f32)>> {
+    let mut live: Vec<Track> = Vec::new();
+    let mut done = Vec::new();
+    for (k, ps) in peaks.iter().enumerate() {
+        let mut used = vec![false; ps.len()];
+        // Loudest tracks pick first.
+        live.sort_by(|a, b| {
+            let la = a.pts.last().map(|p| p.2).unwrap_or(-200.0);
+            let lb = b.pts.last().map(|p| p.2).unwrap_or(-200.0);
+            lb.total_cmp(&la)
+        });
+        for t in live.iter_mut() {
+            let last = *t.pts.last().expect("track has points");
+            let tol = (last.1 * 0.03).max(12.0);
+            let best = ps
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| !used[*i] && (p.hz - last.1).abs() < tol)
+                .min_by(|a, b| (a.1.hz - last.1).abs().total_cmp(&(b.1.hz - last.1).abs()));
+            match best {
+                Some((i, p)) => {
+                    used[i] = true;
+                    t.pts.push((k, p.hz, p.db));
+                    t.missed = 0;
+                }
+                None => t.missed += 1,
+            }
+        }
+        let (keep, ended): (Vec<Track>, Vec<Track>) = live.into_iter().partition(|t| t.missed <= 2);
+        live = keep;
+        done.extend(ended);
+        for (i, p) in ps.iter().enumerate() {
+            if !used[i] {
+                live.push(Track {
+                    pts: vec![(k, p.hz, p.db)],
+                    missed: 0,
+                });
+            }
+        }
+    }
+    done.extend(live);
+    done.into_iter().map(|t| t.pts).filter(|p| p.len() >= min_frames).collect()
+}
+
+/// Keep only the points needed to redraw a path within tolerance.
+fn simplify(pts: &[[f32; 3]], hz_tol: f32, db_tol: f32) -> Vec<[f32; 3]> {
+    if pts.len() <= 2 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    let mut anchor = 0usize;
+    let mut j = 2usize;
+    while j < pts.len() {
+        let (a, b) = (pts[anchor], pts[j]);
+        let ok = (anchor + 1..j).all(|m| {
+            let p = pts[m];
+            let u = if b[0] > a[0] { (p[0] - a[0]) / (b[0] - a[0]) } else { 0.0 };
+            let hz = a[1] + (b[1] - a[1]) * u;
+            let db = a[2] + (b[2] - a[2]) * u;
+            (hz - p[1]).abs() <= p[1] * hz_tol && (db - p[2]).abs() <= db_tol
+        });
+        if !ok {
+            anchor = j - 1;
+            out.push(pts[anchor]);
+        }
+        j += 1;
+    }
+    out.push(pts[pts.len() - 1]);
+    out
+}
+
+fn render_song(song: &Song) -> Vec<f32> {
+    super::render(song).map(|r| r.samples).unwrap_or_default()
+}
+
+/// Write a recording (mono at [`RATE`]) as Hum and refine it.
+pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
+    let max = (super::MAX_SECONDS * SR) as usize;
+    let heard = super::compare::audible(&target[..target.len().min(max)]);
+    let x = &heard[..];
+    let seconds = x.len() as f32 / SR;
+    let hop = (o.hop * SR).round().max(1.0) as usize;
+    let frames = x.len() / hop + 1;
+
+    // Tones.
+    let pk = peaks(x, hop, frames, o.peak_fft, o.prominence);
+    let mut tracks = track(&pk, (0.04 / o.hop).ceil() as usize);
+    tracks.sort_by(|a, b| {
+        let e = |t: &Vec<(usize, f32, f32)>| t.iter().map(|p| 10f32.powf(p.2 / 10.0)).sum::<f32>();
+        e(b).total_cmp(&e(a))
+    });
+    tracks.truncate(o.max_tones);
+    let mut tones: Vec<Vec<[f32; 3]>> = tracks
+        .iter()
+        .map(|t| t.iter().map(|(k, hz, db)| [*k as f32 * o.hop, *hz, *db]).collect())
+        .collect();
+
+    // Noise: what the tones leave, written as one shape per layer (long
+    // frames for the lows, short ones for the highs).
+    let mut song = Song {
+        length: Some(seconds),
+        limit: false,
+        ..Song::default()
+    };
+    struct Layer {
+        lo: f32,
+        hi: f32,
+        bands: usize,
+        hop_s: f32,
+        hop: usize,
+        n: usize,
+        frames: usize,
+        edges: Vec<f32>,
+        target_db: Vec<Vec<f32>>,
+        rows: Vec<Vec<f32>>,
+        env: Option<Envelope>,
+    }
+    let mut layers: Vec<Layer> = o
+        .layers
+        .iter()
+        .map(|&(lo, hi, bands, hop_s)| {
+            let hop = (hop_s * SR).round().max(1.0) as usize;
+            let n = frame_len(hop);
+            let frames = x.len() / hop + 1;
+            let edges = band_edges(lo, hi, bands);
+            let tp = power_frames(x, n, hop, frames);
+            Layer {
+                lo,
+                hi,
+                bands,
+                hop_s,
+                hop,
+                n,
+                frames,
+                target_db: tp.iter().map(|p| band_db(p, n, &edges)).collect(),
+                rows: Vec::new(),
+                env: None,
+                edges,
+            }
+        })
+        .collect();
+    let set = |song: &mut Song, tones: &[Vec<[f32; 3]>], layers: &[Layer]| {
+        song.tones = tones
+            .iter()
+            .map(|t| Tone {
+                points: t.clone(),
+                line: 0,
+            })
+            .collect();
+        song.shapes = layers
+            .iter()
+            .filter(|l| !l.rows.is_empty())
+            .map(|l| Shape {
+                at: 0.0,
+                hop: l.hop_s,
+                lo: l.lo,
+                hi: l.hi,
+                bands: l.bands,
+                rows: l.rows.clone(),
+                envelope: l.env.clone(),
+                line: 0,
+            })
+            .collect();
+    };
+    set(&mut song, &tones, &layers);
+    let tone_only = if tones.is_empty() { vec![0.0; x.len()] } else { render_song(&song) };
+    for l in layers.iter_mut() {
+        let tp = power_frames(x, l.n, l.hop, l.frames);
+        let op = power_frames(&tone_only, l.n, l.hop, l.frames);
+        l.rows = (0..l.frames)
+            .map(|k| {
+                let r: Vec<f32> = tp[k].iter().zip(&op[k]).map(|(a, b)| (a - b).max(a * 0.01)).collect();
+                band_db(&r, l.n, &l.edges)
+            })
+            .collect();
+    }
+
+    // Render, measure, correct.
+    for pass in 0..o.passes {
+        set(&mut song, &tones, &layers);
+        let y = render_song(&song);
+        for l in layers.iter_mut() {
+            let gp = power_frames(&y, l.n, l.hop, l.frames);
+            for k in 0..l.frames {
+                let got = band_db(&gp[k], l.n, &l.edges);
+                for b in 0..l.bands {
+                    // Add or remove the power that is missing or extra
+                    // (in power, so tones under the noise are not
+                    // corrected twice).
+                    let (t, g) = (10f32.powf(l.target_db[k][b] / 10.0), 10f32.powf(got[b] / 10.0));
+                    let r = 10f32.powf(l.rows[k][b] / 10.0);
+                    let new = (r + 0.8 * (t - g)).max(r * 0.05).max(1e-14);
+                    l.rows[k][b] = (10.0 * new.log10()).clamp(-140.0, 20.0);
+                }
+            }
+        }
+        // Tones: match each point's level to the recording's peak.
+        if pass < 2 && !tones.is_empty() {
+            let gp = peaks(&y, hop, frames, o.peak_fft, o.prominence);
+            for t in tones.iter_mut() {
+                for p in t.iter_mut() {
+                    let k = ((p[0] / o.hop).round() as usize).min(frames - 1);
+                    let tol = (p[1] * 0.03).max(12.0);
+                    if let Some(g) = gp[k]
+                        .iter()
+                        .filter(|q| (q.hz - p[1]).abs() < tol)
+                        .max_by(|a, b| a.db.total_cmp(&b.db))
+                    {
+                        let want = pk[k]
+                            .iter()
+                            .filter(|q| (q.hz - p[1]).abs() < tol)
+                            .map(|q| q.db)
+                            .fold(f32::MIN, f32::max);
+                        if want > f32::MIN {
+                            p[2] += (want - g.db).clamp(-6.0, 6.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Round rows (0.5 dB) and floor silence.
+    for l in layers.iter_mut() {
+        for r in l.rows.iter_mut() {
+            for v in r.iter_mut() {
+                *v = if *v < -110.0 { -120.0 } else { (*v * 2.0).round() / 2.0 };
+            }
+        }
+    }
+    let tones: Vec<Vec<[f32; 3]>> = tones.iter().map(|t| simplify(t, 0.003, 0.75)).collect();
+    set(&mut song, &tones, &layers);
+    let mut rendered = render_song(&song);
+    let mut comparison = compare(x, &rendered);
+    // Loudness over time: the shapes blur hits over their frame, so each
+    // shape gets a fine gain curve that puts its hits and gaps back where
+    // the recording has them (in its own band). Kept only when the whole
+    // match gets closer.
+    if o.envelope_hop > 0.0 && !layers.is_empty() {
+        let hop = (o.envelope_hop * SR).round().max(1.0) as usize;
+        let env = |y: &[f32]| -> Vec<f32> {
+            (0..y.len().div_ceil(hop))
+                .map(|k| {
+                    let c = k * hop;
+                    let (a, b) = (c.saturating_sub(hop), (c + hop).min(y.len()));
+                    y[a..b].iter().map(|v| v * v).sum::<f32>() / (b - a).max(1) as f32
+                })
+                .collect()
+        };
+        let targets: Vec<Vec<f32>> = layers.iter().map(|l| env(&band_pass(x, l.lo, l.hi))).collect();
+        let mut trial = layers.iter().map(|l| l.env.clone()).collect::<Vec<_>>();
+        for (i, t) in targets.iter().enumerate() {
+            trial[i] = Some(Envelope {
+                hop: hop as f32 / SR,
+                db: vec![0.0; t.len()],
+                line: 0,
+            });
+        }
+        let saved: Vec<Option<Envelope>> = layers.iter().map(|l| l.env.clone()).collect();
+        for _ in 0..2 {
+            for (l, e) in layers.iter_mut().zip(&trial) {
+                l.env = e.clone();
+            }
+            set(&mut song, &tones, &layers);
+            let y = render_song(&song);
+            for (i, l) in layers.iter().enumerate() {
+                let ge = env(&band_pass(&y, l.lo, l.hi));
+                let te = &targets[i];
+                let top = te.iter().cloned().fold(0.0f32, f32::max).max(1e-12);
+                let e = trial[i].as_mut().expect("envelope");
+                for k in 0..te.len() {
+                    let (t, g) = (te[k].max(top * 1e-8), ge.get(k).copied().unwrap_or(0.0).max(top * 1e-10));
+                    e.db[k] = (e.db[k] + 10.0 * (t / g).log10()).clamp(-60.0, 12.0);
+                }
+            }
+        }
+        for (l, e) in layers.iter_mut().zip(trial) {
+            l.env = e.map(|mut e| {
+                e.db.iter_mut().for_each(|v| *v = (*v * 2.0).round() / 2.0);
+                e
+            });
+        }
+        set(&mut song, &tones, &layers);
+        let y = render_song(&song);
+        let c = compare(x, &y);
+        if c.similarity > comparison.similarity {
+            rendered = y;
+            comparison = c;
+        } else {
+            for (l, e) in layers.iter_mut().zip(saved) {
+                l.env = e;
+            }
+            set(&mut song, &tones, &layers);
+        }
+    }
+    // Then one gain curve over everything, kept if it helps too.
+    if o.envelope_hop > 0.0 {
+        let hop = (o.envelope_hop * SR).round().max(1.0) as usize;
+        let env = |y: &[f32]| -> Vec<f32> {
+            (0..y.len().div_ceil(hop))
+                .map(|k| {
+                    let c = k * hop;
+                    let (a, b) = (c.saturating_sub(hop), (c + hop).min(y.len()));
+                    y[a..b].iter().map(|v| v * v).sum::<f32>() / (b - a).max(1) as f32
+                })
+                .collect()
+        };
+        let te = env(x);
+        let top = te.iter().cloned().fold(0.0f32, f32::max).max(1e-12);
+        let mut e = Envelope {
+            hop: hop as f32 / SR,
+            db: vec![0.0; te.len()],
+            line: 0,
+        };
+        let mut trial = song.clone();
+        for _ in 0..2 {
+            trial.envelope = Some(e.clone());
+            let ge = env(&render_song(&trial));
+            for k in 0..te.len() {
+                let (t, g) = (te[k].max(top * 1e-8), ge.get(k).copied().unwrap_or(0.0).max(top * 1e-10));
+                e.db[k] = (e.db[k] + 10.0 * (t / g).log10()).clamp(-60.0, 12.0);
+            }
+        }
+        e.db.iter_mut().for_each(|v| *v = (*v * 2.0).round() / 2.0);
+        trial.envelope = Some(e);
+        let y = render_song(&trial);
+        let c = compare(x, &y);
+        if c.similarity > comparison.similarity {
+            song = trial;
+            rendered = y;
+            comparison = c;
+        }
+    }
+    let source = write(&song, &comparison);
+    Matched {
+        source,
+        tones: song.tones.len(),
+        song,
+        rendered,
+        comparison,
+    }
+}
+
+/// The song as Hum text.
+pub fn write(song: &Song, c: &Comparison) -> String {
+    let mut s = String::new();
+    s += &format!(
+        "// Written from a recording: {} tone(s) plus a noise shape. Match {:.0}/100 ({}).\n",
+        song.tones.len(),
+        c.similarity,
+        c.summary
+    );
+    if let Some(l) = song.length {
+        s += &format!("length {l:.3}\n");
+    }
+    if !song.limit {
+        s += "limit off\n";
+    }
+    if let Some(e) = &song.envelope {
+        write_envelope(&mut s, e);
+    }
+    for t in &song.tones {
+        s += "tone:";
+        for p in &t.points {
+            s += &format!(" {:.3}:{:.1}:{:.1}", p[0], p[1], p[2]);
+        }
+        s += "\n";
+    }
+    for sh in &song.shapes {
+        s += &format!(
+            "shape hop={}ms lo={} hi={} bands={} at={}\n",
+            (sh.hop * 1000.0).round(),
+            sh.lo,
+            sh.hi,
+            sh.bands,
+            sh.at
+        );
+        let mut prev: Option<&Vec<f32>> = None;
+        let mut rep = 0usize;
+        let flush = |s: &mut String, rep: &mut usize| {
+            if *rep > 0 {
+                *s += &format!("~= {rep}\n");
+                *rep = 0;
+            }
+        };
+        for r in &sh.rows {
+            if prev == Some(r) {
+                rep += 1;
+                continue;
+            }
+            flush(&mut s, &mut rep);
+            s += "~";
+            for v in r {
+                if v.fract() == 0.0 {
+                    s += &format!(" {v:.0}");
+                } else {
+                    s += &format!(" {v:.1}");
+                }
+            }
+            s += "\n";
+            prev = Some(r);
+        }
+        flush(&mut s, &mut rep);
+        if let Some(e) = &sh.envelope {
+            write_envelope(&mut s, e);
+        }
+    }
+    s
+}
+
+fn write_envelope(s: &mut String, e: &Envelope) {
+    *s += &format!("envelope hop={}ms\n", e.hop * 1000.0);
+    for row in e.db.chunks(40) {
+        *s += "~";
+        for v in row {
+            if v.fract() == 0.0 {
+                *s += &format!(" {v:.0}");
+            } else {
+                *s += &format!(" {v:.1}");
+            }
+        }
+        *s += "\n";
+    }
+}
