@@ -415,6 +415,10 @@ pub struct BotState {
     /// line each: `text "-12" on 5`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<String>,
+    /// Looping sounds it hears (`game.loop`), one line each: `weather:
+    /// rain (volume 0.40)`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -449,6 +453,10 @@ pub struct SoundLine {
     /// Who caused it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// A looping sound (`game.loop`) started in this slot (or crossfaded
+    /// to `name`); an empty `name`: the slot went silent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// A cutscene a bot's client started showing.
@@ -722,6 +730,9 @@ struct Bot {
     line: voxel_net::fast::Meter,
     arrived: bool,
     seen_messages: usize,
+    /// The looping sounds its client had last time: slot, name, place,
+    /// volume.
+    heard_loops: Vec<(String, String, Option<[f64; 3]>, f32)>,
 }
 
 pub struct PlaySession {
@@ -896,6 +907,7 @@ impl PlaySession {
                 line: Default::default(),
                 arrived: false,
                 seen_messages: 0,
+                heard_loops: Vec::new(),
             });
         }
         s.pump()?;
@@ -1013,7 +1025,47 @@ impl PlaySession {
                 volume: c.volume,
                 material: c.material,
                 by,
+                slot: None,
             });
+        }
+        // Looping sounds that changed for each bot.
+        for b in self.bots.iter_mut() {
+            let now: Vec<(String, String, Option<[f64; 3]>, f32)> = b
+                .client
+                .loops
+                .iter()
+                .map(|l| (l.slot.clone(), l.name.clone(), l.pos, l.volume))
+                .collect();
+            for (slot, name, pos, volume) in &now {
+                let before = b.heard_loops.iter().find(|x| &x.0 == slot).map(|x| x.1.as_str());
+                if before.unwrap_or("") != name.as_str() {
+                    self.sounds.push(SoundLine {
+                        tick,
+                        heard_by: b.name.clone(),
+                        name: name.clone(),
+                        pos: *pos,
+                        volume: *volume,
+                        material: None,
+                        by: None,
+                        slot: Some(slot.clone()),
+                    });
+                }
+            }
+            for (slot, name, ..) in &b.heard_loops {
+                if !name.is_empty() && !now.iter().any(|x| &x.0 == slot) {
+                    self.sounds.push(SoundLine {
+                        tick,
+                        heard_by: b.name.clone(),
+                        name: String::new(),
+                        pos: None,
+                        volume: 0.0,
+                        material: None,
+                        by: None,
+                        slot: Some(slot.clone()),
+                    });
+                }
+            }
+            b.heard_loops = now;
         }
         let n = self.sounds.len();
         if n > KEEP_LOG {
@@ -1737,6 +1789,7 @@ impl PlaySession {
                         seconds: c.seconds,
                     }),
                     marks: b.client.marks.iter().map(|m| m.describe()).collect(),
+                    loops: b.client.loops.iter().filter(|l| !l.name.is_empty()).map(|l| l.describe()).collect(),
                 }
             })
             .collect()

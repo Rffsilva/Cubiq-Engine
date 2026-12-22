@@ -173,6 +173,28 @@ end)
   silent WAV switches a sound off.
 - `game.sound_to(player, name, volume)`: a sound only that player hears
   (interface sounds).
+- `game.loop(slot, name, opts?)`: keep a sound playing over and over in a
+  named slot ("weather", "place", "music"): rain, birds by day, crickets
+  by night, a cave's drip, boss music. Putting another sound in the slot
+  crossfades to it; `name = nil` fades it out. `opts`: `volume` (0 to 4,
+  default 1), `fade` (seconds a change takes, 0 to 60, default 1), `at`
+  (a position: heard near it, within 80 m; or an entity id: it follows
+  the entity, a waterfall or a boss's hum) and `player` (only that player
+  hears it). Write the sound as a seamless loop (Hum's `loop`). At most 32
+  slots; calling it again with the same sound and settings changes
+  nothing, so it is safe to call every tick.
+- `game.loop_to(player, slot, name, opts?)`: the same for one player. It
+  stands in for everyone's slot of that name: a player who walks into a
+  cave gets `game.loop_to(p, "place", "cave_drip")` while everyone else
+  keeps hearing the birds, and `game.loop_to(p, "weather", nil)` silences
+  the rain for them alone.
+- `game.end_loop(slot, player?)`: forget a slot (one player's own: they
+  hear everyone's slot again). True if it was there.
+- `game.loops(player?)`: the slots (what that player hears, or all of
+  them): `{slot, name, volume, fade, pos?, entity?, player?}`.
+  Bots see the slots in `play_state` (`loops`) and `play_observe`
+  (`hearing weather: rain ...`), and each change in `play_step`'s
+  `sounds` with its `slot`.
 
 Players hear the world without scripts too: footsteps on the material
 underfoot, digging, building, landing, pieces breaking off and falling.

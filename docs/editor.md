@@ -450,7 +450,9 @@ editor follows along when an agent opens a workshop.
 The renderer can now draw voxel objects that move and rotate freely,
 separate from the world grid: crates, rocks, debris and later players,
 vehicles and the pieces that break off in destruction. Objects can use
-finer voxels than the world (the benchmark uses 3.125 cm). The Stamp
+finer voxels than the world, down to 4 mm. The renderer keeps coarser
+copies of every model and draws each object from the coarsest one whose
+voxels still fit in a pixel, so fine models stay cheap at a distance. The Stamp
 tool's preview already uses this: the prefab you are about to place is
 drawn as a real object, with shading and shadows.
 
@@ -462,7 +464,10 @@ It renders a scene with 0, 64, 256, 1024 and 4096 spinning objects and
 prints how much each count adds to the frame time. The target is
 **GO** when 256 objects add at most 15% GPU time and 1 ms CPU time.
 Results are saved to `bench-results/objects-<time>.json`; add
-`--image objects.png` to also save a picture.
+`--image objects.png` to also save a picture. To measure characters
+instead of crates, name a Clay text and how fine to make it:
+`--clay samurai.clay --detail 8 --range 2 30`; `--always-full` turns the
+coarser copies off, to see what they save.
 
 ## Entities: spawn points, triggers and props
 

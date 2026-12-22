@@ -114,6 +114,8 @@ pub struct ClientCore {
     pub marks: Vec<crate::marks::Mark>,
     /// Long jobs the game says it is doing (`game.busy`, `game.job`).
     pub busy: Vec<crate::proto::BusyLine>,
+    /// Looping sounds this player hears (`game.loop`).
+    pub loops: Vec<crate::loops::LoopView>,
     /// May this player dig and build with their clicks?
     pub digging: bool,
     /// The arm, held thing and block outline scripts gave this player.
@@ -205,6 +207,7 @@ impl ClientCore {
             light: None,
             marks: Vec::new(),
             busy: Vec::new(),
+            loops: Vec::new(),
             digging: true,
             first_person: Default::default(),
             held_sent: Default::default(),
@@ -464,6 +467,9 @@ impl ClientCore {
         }
         if let Some(b) = &s.busy {
             self.busy = b.clone();
+        }
+        if let Some(l) = &s.loops {
+            self.loops = l.clone();
         }
         if let Some(l) = &s.light {
             self.light = Some(l.clone());

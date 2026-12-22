@@ -25,6 +25,7 @@ pub mod core;
 pub mod fast;
 pub mod files;
 pub mod keys;
+pub mod loops;
 pub mod marks;
 pub mod platforms;
 pub mod players;
