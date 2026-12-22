@@ -6,8 +6,8 @@
 //! world can be a workshop too, so people and agents build models the same
 //! way they build levels.
 //!
-//! A model can be finer than the world: with `detail` 2 or 4, each world
-//! voxel of the workshop stands for one model voxel of 3.125 or 1.5625 cm,
+//! A model can be finer than the world: with `detail` 2 to 16, each world
+//! voxel of the workshop stands for one model voxel of 3.1 cm down to 4 mm,
 //! so the model is built at 2x or 4x its real size. Saving stores both the
 //! fine voxels (for moving objects) and a copy shrunk to world voxels (for
 //! stamping into a world).
@@ -21,8 +21,8 @@ use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
 use super::{Cancel, EditResult, Session};
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::limits::VOXEL;
-use crate::models::{self, FineModel};
+use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
+use crate::models;
 use crate::ops::{EditOp, ShapeSpec, StoredOp};
 use crate::prefabs::{PrefabInfo, check_description};
 use crate::query::Sampler;
@@ -47,8 +47,9 @@ pub struct WorkshopOpen {
     #[serde(default)]
     pub size: Option<[i32; 3]>,
     /// Model voxels per world voxel edge, for a new model: 1 (6.25 cm, the
-    /// world's own size), 2 (3.125 cm) or 4 (1.5625 cm). Default 1. Use 2
-    /// or 4 for small detailed things: tools, weapons, furniture, props.
+    /// world's own size), 2 (3.1 cm), 4 (1.6 cm), 8 (8 mm) or 16 (4 mm). Default 1.
+    /// Use 2 or 4 for small detailed things: tools, weapons, furniture,
+    /// props; 8 or 16 for faces, hands and jewellery.
     #[serde(default)]
     pub detail: Option<u8>,
 }
@@ -86,7 +87,7 @@ pub struct WorkshopInfo {
     /// The workshop world (now open).
     pub world: String,
     pub prefab: String,
-    /// Model voxels per world voxel edge (1, 2 or 4).
+    /// Model voxels per world voxel edge (1, 2, 4, 8 or 16).
     pub detail: u8,
     /// Build inside this box (metres in the workshop world). Everything
     /// solid in it is the model when you save.
@@ -293,9 +294,9 @@ impl Session {
         let world = workshop_world(&req.prefab)?;
         self.writable_project()?;
         if let Some(d) = req.detail
-            && ![1, 2, 4].contains(&d)
+            && !DETAILS.contains(&d)
         {
-            return Err(ApiError::invalid("detail", "must be 1, 2 or 4"));
+            return Err(ApiError::invalid("detail", DETAILS_HELP));
         }
         let exists = self.project()?.list_worlds()?.contains(&world);
         if exists {
@@ -360,7 +361,7 @@ impl Session {
         };
         let ws: Workshop =
             toml::from_str(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("worlds/{w}/{WORKSHOP_FILE}: {e}")))?;
-        if ![1, 2, 4].contains(&ws.detail) || check_box(ws.size).is_err() {
+        if !DETAILS.contains(&ws.detail) || check_box(ws.size).is_err() {
             return Err(ApiError::new(
                 ErrorCode::Corrupt,
                 format!("worlds/{w}/{WORKSHOP_FILE}: bad detail or size"),
@@ -440,22 +441,8 @@ impl Session {
         };
         let fine = models::crop(&full, l, h);
         let source = format!("built in the workshop '{}'", self.world()?.name);
-        if ws.detail == 1 {
-            return self.save_prefab(&name, fine, &description, source, true);
-        }
         cancel.check()?;
-        let small = downsample(&fine, ws.detail as i32);
-        let fs = fine.size();
-        let (hash, _) = self.models.put(fine)?;
-        self.save_prefab(&name, small, &description, source, true)?;
-        let mut p = self.models.prefab(&name)?;
-        p.fine = Some(FineModel {
-            model: hash,
-            size: fs.to_array(),
-            detail: ws.detail,
-        });
-        self.models.prefab_save(&name, &p)?;
-        Ok(crate::prefabs::info(&name, &p, self.materials()))
+        self.save_prefab_detail(&name, fine, ws.detail, &description, source, true)
     }
 
     /// Copy one half of the box onto the other half, mirrored, as one

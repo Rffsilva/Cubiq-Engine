@@ -11,7 +11,7 @@ use serde::Serialize;
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::limits::VOXEL;
+use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::materials;
 use crate::models::{self, Prefab};
 use crate::ops::Vec3m;
@@ -40,7 +40,7 @@ pub struct PrefabInfo {
     /// the prefab is later replaced or deleted.
     pub model: String,
     /// Model voxels per world voxel edge: 1 = world voxels (6.25 cm),
-    /// 2 = 3.125 cm, 4 = 1.5625 cm. Finer prefabs are stamped into the
+    /// 2 = 3.1 cm, 4 = 1.6 cm, 8 = 8 mm, 16 = 4 mm. Finer prefabs are stamped into the
     /// world at world size; moving objects use the fine voxels.
     pub detail: u8,
 }
@@ -475,7 +475,7 @@ impl Session {
     }
 
     /// [`Self::prefab_from_shapes`] with finer voxels: `detail` model
-    /// voxels per world voxel edge (1: 6.25 cm, 2: 3.125 cm, 4: 1.5625 cm).
+    /// voxels per world voxel edge (1: 6.25 cm, 2: 3.1 cm, 4: 1.6 cm, 8: 8 mm, 16: 4 mm).
     /// Finer prefabs keep their fine voxels for moving objects (rig parts,
     /// held things) and stamp a world-size copy.
     pub fn prefab_from_shapes_detail(
@@ -488,11 +488,8 @@ impl Session {
         cancel: &Cancel,
     ) -> ApiResult<PrefabInfo> {
         self.writable_check()?;
-        if ![1, 2, 4].contains(&detail) {
-            return Err(ApiError::invalid(
-                "detail",
-                "detail is 1 (6.25 cm voxels), 2 (3.125 cm) or 4 (1.5625 cm)",
-            ));
+        if !DETAILS.contains(&detail) {
+            return Err(ApiError::invalid("detail", DETAILS_HELP));
         }
         let vox = VOXEL / detail as f64;
         let max_side = if detail == 1 { MAX_SHAPES_SIDE } else { 8.0 / detail as f64 };
@@ -586,19 +583,29 @@ impl Session {
         }
         let model = VoxelModel::new(t, trimmed).ok_or_else(|| ApiError::invalid("parts", "the prefab is too big"))?;
         let source = format!("built from {} shape(s)", parts.len());
-        if detail == 1 {
+        self.save_prefab_detail(name, model, detail, description, source, overwrite)
+    }
+
+    /// Saves a model of `detail` voxels to a world voxel: moving objects show
+    /// those, the world gets them shrunk to its own size.
+    pub(crate) fn save_prefab_detail(
+        &mut self,
+        name: &str,
+        model: VoxelModel,
+        detail: u8,
+        description: &str,
+        source: String,
+        overwrite: bool,
+    ) -> ApiResult<PrefabInfo> {
+        if detail <= 1 {
             return self.save_prefab(name, model, description, source, overwrite);
         }
         let small = crate::session::workshop::downsample(&model, detail as i32);
-        let fs = model.size();
+        let size = model.size().to_array();
         let (hash, _) = self.models.put(model)?;
         self.save_prefab(name, small, description, source, overwrite)?;
         let mut p = self.models.prefab(name)?;
-        p.fine = Some(crate::models::FineModel {
-            model: hash,
-            size: fs.to_array(),
-            detail,
-        });
+        p.fine = Some(crate::models::FineModel { model: hash, size, detail });
         self.models.prefab_save(name, &p)?;
         Ok(info(name, &p, self.materials()))
     }

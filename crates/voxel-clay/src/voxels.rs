@@ -22,6 +22,12 @@ pub struct Voxels {
 
 /// Fills cells of `cell` metres. `paint` false leaves colours plain grey.
 pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
+    voxels_in(model, cell, finish, &[])
+}
+
+/// Like [`voxels`], but only cells with their middle in one of the boxes
+/// `within` (none: everywhere).
+pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]) -> Voxels {
     let f = Field::new(model);
     let lo = (f.lo / cell).floor().as_ivec3() - IVec3::ONE;
     let hi = (f.hi / cell).ceil().as_ivec3() + IVec3::ONE;
@@ -35,9 +41,23 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
             return out;
         }
         for z in 0..size.z {
+            let zz = (lo.z + z) as f32 * cell + cell * 0.5;
+            // The stretches of this row to fill.
+            let row: Vec<(f32, f32)> = within
+                .iter()
+                .filter(|b| b.0.y <= yy && yy <= b.1.y && b.0.z <= zz && zz <= b.1.z)
+                .map(|b| (b.0.x, b.1.x))
+                .collect();
+            if row.is_empty() && !within.is_empty() {
+                continue;
+            }
             let mut x = 0;
             while x < size.x {
-                let p = Vec3::new((lo.x + x) as f32, 0.0, (lo.z + z) as f32) * cell + Vec3::new(cell * 0.5, yy, cell * 0.5);
+                let p = Vec3::new((lo.x + x) as f32 * cell + cell * 0.5, yy, zz);
+                if !within.is_empty() && !row.iter().any(|r| r.0 <= p.x && p.x <= r.1) {
+                    x += 1;
+                    continue;
+                }
                 let mut best = (1e9f32, None);
                 for g in &here {
                     let away = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
@@ -53,7 +73,9 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
                     && d < 0.0
                 {
                     let (c, item) = f.block(g, p, cell);
-                    let c = if finish { f.finish(c, p, f.slope(g, p, cell * 0.5)) } else { c };
+                    // Deep inside nobody sees the finish.
+                    let seen = finish && d > -3.0 * cell;
+                    let c = if seen { f.finish(c, p, f.slope(g, p, cell * 0.5)) } else { c };
                     out.push((IVec3::new(x, y, z), c, model.items[item].part as u32));
                     x += 1;
                 } else {

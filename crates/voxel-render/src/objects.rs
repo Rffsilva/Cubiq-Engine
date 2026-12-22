@@ -133,8 +133,8 @@ pub fn encode_model(dims: IVec3, voxels: &[u16], base: u32) -> Vec<u32> {
     let bricks = || (0..bd.z).flat_map(move |z| (0..bd.y).flat_map(move |y| (0..bd.x).map(move |x| IVec3::new(x, y, z))));
     for b in bricks() {
         let (lo, hi) = (b * 8, b * 8 + 8);
-        full[at(b)] =
-            hi.cmple(dims).all() && (lo.z..hi.z).all(|z| (lo.y..hi.y).all(|y| voxels[row(y, z) + lo.x as usize..][..8].iter().all(|m| solid(*m))));
+        full[at(b)] = hi.cmple(dims).all()
+            && (lo.z..hi.z).all(|z| (lo.y..hi.y).all(|y| voxels[row(y, z) + lo.x as usize..][..8].iter().all(|m| solid(*m))));
     }
     for b in bricks() {
         let lo = b * 8;
@@ -189,7 +189,11 @@ pub fn halve_model(dims: IVec3, voxels: &[u16]) -> (IVec3, Vec<u16>) {
     let row = |y: i32, z: i32| (dims.x * (y + dims.y * z)) as usize;
     let mut any = false;
     // Voxels of a model smaller than two on every side stay.
-    let need = if voxels.iter().filter(|m| solid(**m)).take(2).count() < 2 { 1 } else { 2 };
+    let need = if voxels.iter().filter(|m| solid(**m)).take(2).count() < 2 {
+        1
+    } else {
+        2
+    };
     for z in 0..half.z {
         for y in 0..half.y {
             let mut rows = [0usize; 4];
@@ -247,11 +251,7 @@ pub fn halve_model(dims: IVec3, voxels: &[u16]) -> (IVec3, Vec<u16>) {
 /// `LEVEL_PIXELS` pixels at `distance`. `pixel` is a pixel's angle.
 pub fn level_for(voxel_size: f64, distance: f64, pixel: f64) -> u32 {
     let n = distance * pixel * LEVEL_PIXELS / voxel_size;
-    if n >= 2.0 {
-        (n.log2().floor() as u32).min(MAX_COARSER)
-    } else {
-        0
-    }
+    if n >= 2.0 { (n.log2().floor() as u32).min(MAX_COARSER) } else { 0 }
 }
 
 /// Bounding volume hierarchy over boxes: nodes in the layout above, and
