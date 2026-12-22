@@ -52,6 +52,7 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
                 continue;
             }
             let mut x = 0;
+            let mut last = None;
             while x < size.x {
                 let p = Vec3::new((lo.x + x) as f32 * cell + cell * 0.5, yy, zz);
                 if !within.is_empty() && !row.iter().any(|r| r.0 <= p.x && p.x <= r.1) {
@@ -63,19 +64,28 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
                     let away = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
                     if away < best.0 {
                         // Thin things may slip between the middles of cells.
-                        let d = f.at(g, p).d - if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
+                        let hit = f.at(g, p);
+                        let d = hit.d - if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
                         if d < best.0 {
-                            best = (d, Some(*g));
+                            best = (d, Some((*g, hit)));
                         }
                     }
                 }
-                if let (d, Some(g)) = best
+                if let (d, Some((g, hit))) = best
                     && d < 0.0
                 {
-                    let (c, item) = f.block(g, p, cell);
-                    // Deep inside nobody sees the finish.
-                    let seen = finish && d > -3.0 * cell;
-                    let c = if seen { f.finish(c, p, f.slope(g, p, cell * 0.5)) } else { c };
+                    // Deep inside nobody sees the colour: the last one does.
+                    let (c, item) = match last {
+                        Some(c) if d < -1.5 * cell => (c, hit.item),
+                        _ => {
+                            let (c, item) = f.block(g, p, cell);
+                            let e = cell * 0.5;
+                            let slope = |v: Vec3| f.at(g, p + v * e).d - hit.d;
+                            let n = || Vec3::new(slope(Vec3::X), slope(Vec3::Y), slope(Vec3::Z)).normalize_or(Vec3::Y);
+                            (if finish { f.finish(c, p, n()) } else { c }, item)
+                        }
+                    };
+                    last = Some(c);
                     out.push((IVec3::new(x, y, z), c, model.items[item].part as u32));
                     x += 1;
                 } else {
