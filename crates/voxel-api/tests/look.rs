@@ -88,7 +88,7 @@ fn lighting_and_materials() {
     assert!(again.metal && again.variation == 0.0 && again.id == gold.id);
     let g = s.palette()[gold.id as usize];
     assert_eq!(g.packed, voxel_core::materials::pack(51, 0, true, 0));
-    // Built-ins keep the default speckle.
+    // Built-ins with a texture have little speckle on top.
     let rock = s.palette()[voxel_core::materials::id::ROCK as usize];
-    assert_eq!(rock.packed >> 24, voxel_core::materials::DEFAULT_VARIATION as u32);
+    assert_eq!(rock.packed >> 24, voxel_core::materials::TEXTURED_VARIATION as u32);
 }

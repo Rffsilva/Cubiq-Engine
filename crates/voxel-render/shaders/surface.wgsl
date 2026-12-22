@@ -45,100 +45,129 @@ fn spot_dir(obj: u32, n: vec3<f32>) -> vec3<f32> {
 }
 
 // ROUND {
-// The 8x8x8 brick at brick coordinate `bc`: x = 0 empty, 1 solid, 2 mixed
-// with its bits from word y on.
-fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> vec2<u32> {
+// The last sector looked up: its brick coordinate / 8 and its reference.
+var<private> spot_sector_at: vec3<i32> = vec3<i32>(2147483647);
+var<private> spot_sector: u32 = 0u;
+
+// The 8x8x8 brick at brick coordinate `bc`: 0 empty, 1 solid, otherwise
+// 2 + the word its bits start at.
+fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> u32 {
     if (obj > 0u) {
         let b = obj_meta[3u] + (obj - 1u) * 16u;
         let dims = vec3<i32>(i32(obj_meta[b + 13u] & 0xffffu), i32(obj_meta[b + 13u] >> 16u), i32(obj_meta[b + 14u]));
         let bd = (dims + vec3<i32>(7)) / 8;
         if (any(bc < vec3<i32>(0)) || any(bc >= bd)) {
-            return vec2<u32>(0u);
+            return 0u;
         }
         let r = obj_vox[obj_meta[b + 12u] + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
-        return vec2<u32>(select(0u, 2u, r != 0u), r);
+        return select(0u, r + 2u, r != 0u);
     }
-    if (any(bc < vec3<i32>(0)) || any(bc >= vec3<i32>(frame.levels[level].box_chunks * (CHUNK_VOXELS / 8)))) {
-        return vec2<u32>(0u);
+    let at = bc >> vec3<u32>(3u);
+    if (any(at != spot_sector_at)) {
+        spot_sector_at = at;
+        spot_sector = 0u;
+        if (all(bc >= vec3<i32>(0)) && all(bc < vec3<i32>(frame.levels[level].box_chunks * (CHUNK_VOXELS / 8)))) {
+            let e = clip_entry(level, bc >> vec3<u32>(5u));
+            if (e != CLIP_NOT_LOADED && e != CLIP_EMPTY) {
+                spot_sector = SOLID_BIT;
+                if ((e & SOLID_BIT) == 0u) {
+                    spot_sector = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64(at & vec3<i32>(3))];
+                }
+            }
+        }
     }
-    let e = clip_entry(level, bc >> vec3<u32>(5u));
-    if (e == CLIP_NOT_LOADED || e == CLIP_EMPTY) {
-        return vec2<u32>(0u);
+    var r = spot_sector;
+    if (!ref_is_empty(r) && (r & SOLID_BIT) == 0u) {
+        r = sectors[ref_index(r) * SECTOR_WORDS + 16u + cell512(bc & vec3<i32>(7))];
     }
-    if ((e & SOLID_BIT) != 0u) {
-        return vec2<u32>(1u, 0u);
+    if (ref_is_empty(r)) {
+        return 0u;
     }
-    let sr = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64((bc >> vec3<u32>(3u)) & vec3<i32>(3))];
-    if (ref_is_empty(sr)) {
-        return vec2<u32>(0u);
+    if ((r & SOLID_BIT) != 0u) {
+        return 1u;
     }
-    if ((sr & SOLID_BIT) != 0u) {
-        return vec2<u32>(1u, 0u);
+    return ref_index(r) * BRICK_WORDS + 2u;
+}
+
+// Four rows of voxels of a brick, a byte each: slice z, rows from 4 * half.
+fn spot_rows(obj: u32, brick: u32, z: i32, half: i32) -> u32 {
+    if (brick < 2u) {
+        return select(0u, 0xffffffffu, brick == 1u);
     }
-    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512(bc & vec3<i32>(7))];
-    if (ref_is_empty(br)) {
-        return vec2<u32>(0u);
+    let w = brick - 2u + u32(z * 2 + half);
+    if (obj > 0u) {
+        return obj_vox[w];
     }
-    if ((br & SOLID_BIT) != 0u) {
-        return vec2<u32>(1u, 0u);
-    }
-    return vec2<u32>(2u, ref_index(br) * BRICK_WORDS);
+    return bricks[w];
 }
 
 // Which way is out, from the 5x5x5 voxels around the one in front of the
-// face (so a thin wall has an outside too). Reads whole rows of voxels at
-// once: about 20 words instead of 125 lookups.
+// face (so a thin wall has an outside too), weighted 1 2 3 2 1 across.
+// Works on 32 voxels at a time: about 15 words read instead of 125
+// lookups, and no branch per voxel.
 fn round_normal(level: u32, obj: u32, s: Spot) -> vec3<f32> {
     let lo = s.voxel + vec3<i32>(s.face) - 2;
-    let hi = lo + 4;
-    var g = vec3<i32>(0);
     let b0 = lo >> vec3<u32>(3u);
-    let b1 = hi >> vec3<u32>(3u);
-    for (var bz = b0.z; bz <= b1.z; bz++) {
-        for (var by = b0.y; by <= b1.y; by++) {
-            for (var bx = b0.x; bx <= b1.x; bx++) {
-                let brick = spot_brick(level, obj, vec3<i32>(bx, by, bz));
-                if (brick.x == 0u) {
-                    continue;
-                }
-                let y0 = max(lo.y, by * 8);
-                let y1 = min(hi.y, by * 8 + 7);
-                let z1 = min(hi.z, bz * 8 + 7);
-                let shift = bx * 8 - lo.x;
-                for (var z = max(lo.z, bz * 8); z <= z1; z++) {
-                    let dz = z - lo.z - 2;
-                    var key = -1;
-                    var word = 0xffffffffu;
-                    for (var y = y0; y <= y1; y++) {
-                        let iy = y & 7;
-                        if (brick.x == 2u && (iy >> 2u) != key) {
-                            key = iy >> 2u;
-                            let w = brick.y + u32((z & 7) * 2 + key);
-                            if (obj > 0u) {
-                                word = obj_vox[w];
-                            } else {
-                                word = bricks[w];
-                            }
-                        }
-                        var row = (word >> u32((iy & 3) * 8)) & 0xffu;
-                        if (shift >= 0) {
-                            row = (row << u32(shift)) & 31u;
-                        } else {
-                            row = (row >> u32(-shift)) & 31u;
-                        }
-                        if (row == 0u) {
-                            continue;
-                        }
-                        // Weights 1 2 3 2 1 across, -2 -1 0 1 2 along.
-                        let dy = y - lo.y - 2;
-                        let sum = i32(countOneBits(row) + countOneBits(row & 14u) + ((row >> 2u) & 1u));
-                        let lean = i32(countOneBits(row & 24u) + (row >> 4u)) - i32(countOneBits(row & 3u) + (row & 1u));
-                        let wy = 3 - abs(dy);
-                        let wz = 3 - abs(dz);
-                        g -= vec3<i32>(lean * wy * wz, sum * dy * wz, sum * dz * wy);
-                    }
-                }
+    let at = lo & vec3<i32>(7);
+    let two = at > vec3<i32>(3); // the window reaches into the next brick
+    let half = at.y >> 2u;
+    let sx = u32(at.x);
+    let keep = (0xffu >> sx) * 0x01010101u; // bits a byte has from the first brick
+    let sy = u32(at.y & 3) * 8u;
+    var g = vec3<i32>(0);
+    var first = at.z;
+    for (var k = 0; k < 2; k++) {
+        let end = min(at.z + 4 - k * 8, 7);
+        if (k == 1) {
+            if (!two.z) {
+                break;
             }
+            first = 0;
+        }
+        // The up to four bricks this part of the window touches.
+        let bz = b0 + vec3<i32>(0, 0, k);
+        let b00 = spot_brick(level, obj, bz);
+        var b10 = 0u;
+        var b01 = b00;
+        var b11 = 0u;
+        if (two.x) {
+            b10 = spot_brick(level, obj, bz + vec3<i32>(1, 0, 0));
+        }
+        b11 = b10;
+        if (two.y) {
+            b01 = spot_brick(level, obj, bz + vec3<i32>(0, 1, 0));
+            if (two.x) {
+                b11 = spot_brick(level, obj, bz + vec3<i32>(1, 1, 0));
+            }
+        }
+        if ((b00 | b10 | b01 | b11) == 0u) {
+            continue;
+        }
+        for (var z = first; z <= end; z++) {
+            // Rows 0 to 3 and 4 to 7, with the window's x at bit 0.
+            var u0 = (spot_rows(obj, b00, z, half) >> sx) & keep;
+            var u1 = (spot_rows(obj, b01, z, 1 - half) >> sx) & keep;
+            if (two.x) {
+                u0 |= (spot_rows(obj, b10, z, half) << (8u - sx)) & ~keep;
+                u1 |= (spot_rows(obj, b11, z, 1 - half) << (8u - sx)) & ~keep;
+            }
+            // Then the window's five rows: a holds 0 to 3, b holds 4.
+            let a = (u0 >> sy) | select(0u, u1 << ((32u - sy) & 31u), sy > 0u);
+            let b = (u1 >> sy) & 0xffu;
+            // Per row: weighted count, and the lean to +x and to -x.
+            let sa = (a & 0x03030303u) + ((a >> 1u) & 0x02020202u) + ((a >> 2u) & 0x03030303u) + ((a >> 4u) & 0x01010101u);
+            let sb = (b & 3u) + ((b >> 1u) & 2u) + ((b >> 2u) & 3u) + ((b >> 4u) & 1u);
+            let ra = (a >> 3u) & 0x03030303u;
+            let la = ((a >> 1u) & 0x01010101u) + ((a & 0x01010101u) << 1u);
+            // The top byte of these products is the sum of the four rows
+            // times 1 2 3 2.
+            let w = 0x01020302u;
+            let sum = i32(((sa * w) >> 24u) + sb);
+            let lean = i32(((ra * w) >> 24u) + ((b >> 3u) & 3u)) - i32(((la * w) >> 24u) + ((b >> 1u) & 1u) + ((b & 1u) << 1u));
+            let rise = i32((sa >> 24u) + 2u * sb) - i32(2u * (sa & 0xffu) + ((sa >> 8u) & 0xffu));
+            let dz = z + k * 8 - at.z - 2;
+            let wz = 3 - abs(dz);
+            g -= vec3<i32>(lean * wz, rise * wz, sum * dz);
         }
     }
     let v = vec3<f32>(g);
