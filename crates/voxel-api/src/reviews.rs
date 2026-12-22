@@ -152,7 +152,8 @@ pub struct ReviewAnswer {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
-    /// The label of the version they liked best, when there were several.
+    /// The label of the version they liked best, when there were several;
+    /// "" when they liked none of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pick: Option<String>,
 }
@@ -508,6 +509,7 @@ impl ReviewDesk {
                 return Err(ApiError::invalid(field("tags"), "at most 40 tags of 60 characters"));
             }
             if let Some(p) = &a.answer.pick
+                && !p.is_empty()
                 && !item.show.iter().any(|m| m.label == *p)
             {
                 let have: Vec<&str> = item.show.iter().map(|m| m.label.as_str()).collect();
@@ -663,6 +665,20 @@ impl Session {
                     "'{id}': the engine's ears already give it {:.1} of 10 ({}); fix that first and save the person's time",
                     e.overall, e.verdict
                 ));
+            }
+            // A copy beside the wrong original wastes the person's answer.
+            if let Some((_, o)) = &original
+                && !o.samples.is_empty()
+            {
+                for (s, l) in &shown {
+                    let alike = voxel_audio::hum::compare::compare(&o.samples, &l.samples).similarity;
+                    if alike < 50.0 {
+                        notes.push(format!(
+                            "'{id}': '{}' measures only {alike:.0} of 100 like its original; check it is a copy of that very recording. If it is only the same kind of sound, leave the original out",
+                            s.label
+                        ));
+                    }
+                }
             }
             let before = self.review_before(&root, &a.name, &earlier, &id)?;
             let last: Vec<_> = before
@@ -833,21 +849,39 @@ impl Session {
             let v = verdict(&said);
             let mut do_next = Vec::new();
             let used: BTreeSet<&str> = said.iter().flat_map(|s| s.answer.tags.iter().map(String::as_str)).collect();
+            let used_none = used.is_empty() && said.iter().all(|s| s.answer.note.is_empty());
+            let quality = used.iter().any(|t| tags::means(&it.kind, t).is_some());
             for t in used {
                 if let Some(m) = tags::means(&it.kind, t) {
                     do_next.push(format!("{t}: {m}"));
                 }
             }
+            if used_none && matches!(v, "bad" | "mixed") {
+                do_next.push(
+                    "no reason given: do not guess at one fix; ask them, or show 2 to 4 clearly different directions next round".into(),
+                );
+            }
             // With several versions the ears' word is about the one picked.
-            let picked: BTreeSet<&str> = said.iter().filter_map(|s| s.answer.pick.as_deref()).collect();
+            let picked: BTreeSet<&str> = said
+                .iter()
+                .filter_map(|s| s.answer.pick.as_deref())
+                .filter(|p| !p.is_empty())
+                .collect();
             let judged = match (it.show.len(), picked.len()) {
                 (1, _) => it.show.first(),
                 (_, 1) => it.show.iter().find(|m| picked.contains(m.label.as_str())),
+                // None was good enough: the one the ears liked least.
+                (_, 0) if v == "bad" => it.show.iter().filter(|m| m.ears.is_some()).min_by(|a, b| {
+                    let o = |m: &SavedMedia| m.ears.as_ref().map_or(10.0, |e| e.overall);
+                    o(a).total_cmp(&o(b))
+                }),
                 _ => None,
             };
             let ears = judged.and_then(|m| m.ears.clone());
+            // Next to an original, "bad" means different, which is no word on
+            // the sound itself unless a problem tag says so.
             let ears_wrong = match (&ears, v, &it.original) {
-                (Some(e), "bad", None) if e.overall >= 8.0 => Some(format!(
+                (Some(e), "bad", o) if e.overall >= 8.0 && (o.is_none() || quality) => Some(format!(
                     "the ears gave it {:.1} of 10 but people call it bad: trust the people, and do not count on the ears for this kind of sound",
                     e.overall
                 )),

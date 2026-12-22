@@ -146,6 +146,18 @@ async fn a_person_judges_and_the_agent_reads_it() {
     let r = ok(&mut c, "review_read", json!({"name": "first"})).await;
     assert_eq!(item(&r, "pickup")["changed_since"], true);
 
+    // None of the versions, and no reason: the agent is told not to guess.
+    ok(
+        &mut c,
+        "review_rate",
+        json!({"name": "first", "answers": [{"item": "hop", "rating": "bad", "pick": ""}]}),
+    )
+    .await;
+    let r = ok(&mut c, "review_read", json!({"name": "first"})).await;
+    let hop = item(&r, "hop");
+    assert_eq!(hop["said"][0]["pick"], "");
+    assert!(hop["do_next"][0].as_str().unwrap().starts_with("no reason given"), "{hop}");
+
     // Next round: the page and the results remember the last answer.
     let open = ok(
         &mut c,
@@ -185,6 +197,40 @@ async fn a_person_judges_and_the_agent_reads_it() {
     let served = voxel_mcp::serve_review(&tmp.path().join("game"), None, None, false).await.unwrap();
     assert_eq!((served.name.as_str(), served.round, served.rated), ("first", 2, 1));
     assert_eq!(http(&served.url, "GET", "", "").await.0, 200);
+}
+
+/// Movements written in Kata are clips like any other, on the jointed
+/// person too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kata_moves_can_be_judged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    ok(
+        &mut c,
+        "motion_write",
+        json!({"name": "my_kick", "source": "meant kick\nbase front_kick\nspeed 1.2"}),
+    )
+    .await;
+    let open = ok(
+        &mut c,
+        "review_open",
+        json!({"name": "moves", "items": [
+            {"meant": "quick front kick", "show": [{"rig": "human", "clip": "my_kick"}]},
+            {"meant": "a coin, beside the wrong original", "show": [{"sound": "coin"}], "original": {"sound": "land"}},
+        ]}),
+    )
+    .await;
+    let notes = open["notes"].to_string();
+    assert!(notes.contains("like its original"), "{notes}");
+    let page = std::fs::read_to_string(tmp.path().join("game").join(open["page_file"].as_str().unwrap())).unwrap();
+    let from = page.find("{\"review\":").unwrap();
+    let data: Value = serde_json::from_str(page[from..].split("</script>").next().unwrap()).unwrap();
+    let m = &data["items"][0]["show"][0];
+    let (parts, frames) = (m["parts"].as_array().unwrap().len(), m["frames"].as_u64().unwrap() as usize);
+    assert!(parts >= 15 && frames > 10, "{parts} parts, {frames} frames");
+    assert_eq!(m["poses"].as_array().unwrap().len(), parts * frames * 7);
+    let r = ok(&mut c, "review_read", json!({"name": "moves"})).await;
+    assert_eq!(item(&r, "my_kick")["changed_since"], false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -180,7 +180,7 @@ function ending(all = items.every(i => answers[i.id]?.rating)) {
     : (all ? 'All done, thank you. Copy your answers and paste them to your AI.' : 'When you are finished, copy your answers and paste them to your AI.');
 }
 $('copy').addEventListener('click', async () => {
-  const text = JSON.stringify({review: R.name, round: R.round, by: by.value || undefined, answers: list(items.map(i => i.id)).filter(a => a.rating || a.tags.length || a.note || a.pick)});
+  const text = JSON.stringify({review: R.name, round: R.round, by: by.value || undefined, answers: list(items.map(i => i.id)).filter(a => a.rating || a.tags.length || a.note || a.pick !== undefined)});
   let ok = true;
   try { await navigator.clipboard.writeText(text); } catch { ok = false; }
   const out = $('out'); out.value = text; out.hidden = false;
@@ -381,7 +381,7 @@ function choice(box, attr, get, set) {
     e.preventDefault(); e.stopPropagation();
     const all = [...box.querySelectorAll('button')], b = all[(all.indexOf(document.activeElement) + d + all.length) % all.length]; b.focus(); set(b.dataset[attr]);
   });
-  return () => { const v = get(); box.querySelectorAll('button').forEach((b, i) => { const on = b.dataset[attr] === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on || (!v && i === 0) ? 0 : -1; }); };
+  return () => { const v = get(); box.querySelectorAll('button').forEach((b, i) => { const on = b.dataset[attr] === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on || (v === undefined && i === 0) ? 0 : -1; }); };
 }
 items.forEach((it, k) => {
   const many = it.show.length > 1, orig = it.original;
@@ -399,8 +399,9 @@ items.forEach((it, k) => {
   else { const s = stage(it, media); players = [s]; box.append(s.box); }
   const redraw = [];
   if (many) {
-    const p = el('div', {class: 'row pick', role: 'radiogroup', 'aria-label': 'Best version'}, ...it.show.map(m => el('button', {type: 'button', role: 'radio', 'data-p': m.label}, m.label)));
-    redraw.push(choice(p, 'p', () => answers[it.id]?.pick, v => { answerOf(it.id).pick = v; draw(); changed(it.id); }));
+    const p = el('div', {class: 'row pick', role: 'radiogroup', 'aria-label': 'Best version'}, ...it.show.map(m => el('button', {type: 'button', role: 'radio', 'data-p': m.label}, m.label)),
+      el('button', {type: 'button', role: 'radio', 'data-p': ''}, 'None of them'));
+    redraw.push(choice(p, 'p', () => answers[it.id]?.pick, v => { const a = answerOf(it.id); a.pick = v; if (v === '') a.rating = 'bad'; draw(); changed(it.id); }));
     box.append(el('fieldset', {}, el('legend', {}, 'Which one is best?'), p));
   }
   const words = orig ? ['Same', 'Close', 'Different'] : ['Good', 'Okay', 'Bad'];
@@ -424,6 +425,7 @@ items.forEach((it, k) => {
     more.hidden = !(a.rating || a.tags.length || a.note);
     // The likelier list first: what is wrong, or what is right.
     if (a.rating === 'good' ? more.firstChild !== fg : a.rating && more.firstChild !== fb) more.prepend(a.rating === 'good' ? fg : fb);
+    note.placeholder = a.rating && a.rating !== 'good' && !a.tags.length ? 'What would make it better? One word is enough' : 'In your own words (helps most)';
     more.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', String(a.tags.includes(b.dataset.t))));
     if (document.activeElement !== note) note.value = a.note || '';
   }

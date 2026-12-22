@@ -514,7 +514,8 @@ a note, and you read the answers as data.
      down, and the sound lands with the hit;
    - 2 to 4 of them, each with a `label`: the person also picks the best.
    `original` (a real recording or movement) plays next to a copy on the
-   same clock, and the question becomes same, close or different. 10 to
+   same clock, and the question becomes same, close or different. Use it
+   only for a copy of that very thing, not for another of its kind. 10 to
    20 items is a comfortable sitting. Offer your own words with
    `problem_tags` and `praise_tags`, or ask your own `question`.
 3. Give the person the `url`. It works at the computer the engine runs
