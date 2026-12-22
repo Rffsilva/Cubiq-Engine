@@ -97,7 +97,7 @@ pub(crate) fn check_description(d: &str) -> ApiResult<()> {
 }
 
 impl Session {
-    pub(crate) fn writable_check(&self) -> ApiResult<()> {
+    pub fn writable_check(&self) -> ApiResult<()> {
         if !self.project_info()?.writable {
             return Err(ApiError::new(ErrorCode::ReadOnly, "the project is open read-only"));
         }

@@ -140,6 +140,10 @@ for f in sorted(glob.glob(D + "targets/**/*.target", recursive=True)):
     ok = np.abs(d).max(1) > 0 if len(i) else ok[:0]
     i, d = i[ok], d[ok]
     if not len(i):
+        # The base itself is one of the mixes: it moves nothing, but is asked for.
+        if n.startswith("macrodetails"):
+            print("empty:", n)
+            targets.append(["macrodetails", n.split("/")[-1], 0])
         continue
     o = np.argsort(i)
     i, d = i[o], d[o]
@@ -322,8 +326,32 @@ for part, l in lists.items():
     print(part, len(l))
     levels = [l] + ([[]] * 3 if not any(WANT[part]) else coarser(l, [w for w in WANT[part] if w]))
     levels += [[]] * (4 - len(levels))
+    if part == "skin":
+        skins = levels
     head["parts"].append([part, [len(x) for x in levels]])
     body.append(np.array([k for x in levels for t in x for k in t], "<u2").tobytes())
+# ---- the skin that shows when the tights are worn: head, neck, hands
+tri = np.array([[points[p][0] for p in t] for t in lists["tights"]])
+w = np.array([(a, b, 6 - a - b) for a in range(7) for b in range(7 - a)]) / 6
+cloth = np.einsum("kj,tjc->tkc", w, mean[tri]).reshape(-1, 3)
+sides = {}
+for t in tri:
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        e = tuple(sorted((t[a], t[b])))
+        sides[e] = sides.get(e, 0) + 1
+hem = np.array([mean[a] * k + mean[b] * (1 - k) for (a, b), n in sides.items() if n == 1 for k in (0, 0.25, 0.5, 0.75)])
+far = lambda p, q: np.sqrt(((p[:, None] - q[None]) ** 2).sum(2).min(1))
+open_ = [i for i, n in enumerate(names) if n.startswith(("head", "jaw", "eye", "hand", *FINGERS))]
+under = {}
+vs = np.unique([points[p][0] for t in lists["skin"] for p in t])
+for k in range(0, len(vs), 200):
+    p = mean[vs[k : k + 200]]
+    for v, a, b in zip(vs[k : k + 200], far(p, cloth), far(p, hem)):
+        under[v] = a < 0.35 and b > 0.22 and W[v, open_].sum() < 0.3
+bare = [[t for t in l if not all(under[points[p][0]] for p in t)] for l in skins]
+head["parts"].append(["bare", [len(x) for x in bare]])
+print("bare", [len(x) for x in bare])
+body.append(np.array([k for x in bare for t in x for k in t], "<u2").tobytes())
 assert len(points) < 65536
 head["points"] = len(points)
 for (n, up, _), c, t in zip(J, cubes, tips):

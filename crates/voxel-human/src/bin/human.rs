@@ -1,4 +1,4 @@
-//! `human make WORDS.. OUT.glb [still] [parts=skin,eye]` and `human changes`.
+//! `human make WORDS.. OUT.glb [still] [parts=skin,eye]` `human check WORDS..` and `human changes`.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,6 +30,29 @@ fn run(args: &[String]) -> Result<(), String> {
             let f = voxel_human::Figure::new(&p);
             std::fs::write(out, voxel_human::glb::glb(&f, still, &parts)).map_err(|e| e.to_string())
         }
-        _ => Err("human make WORDS.. OUT.glb [still] [parts=skin,eye]\nhuman changes".into()),
+        Some("check") => {
+            let c = voxel_human::check(&voxel_human::Figure::new(&voxel_human::parse(&args[1..].join(" "))?));
+            println!("{:.2} m, {:.1} heads", c.height, c.heads);
+            for m in &c.measures {
+                println!(
+                    "  {:34} {:5.1} cm  {:.3}  ({} to {})",
+                    m.name,
+                    m.metres * 100.0,
+                    m.share,
+                    m.low,
+                    m.high
+                );
+            }
+            println!(
+                "{}",
+                if c.problems.is_empty() {
+                    "built like a real person".into()
+                } else {
+                    c.problems.join("\n")
+                }
+            );
+            Ok(())
+        }
+        _ => Err("human make WORDS.. OUT.glb [still] [parts=skin,eye]\nhuman check WORDS..\nhuman changes".into()),
     }
 }
