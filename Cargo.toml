@@ -24,6 +24,7 @@ members = [
     "crates/voxel-library",
     "crates/voxel-brain",
     "crates/voxel-clay",
+    "crates/voxel-human",
 ]
 
 [workspace.package]
@@ -50,6 +51,7 @@ log = "0.4"
 env_logger = "0.11"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 png = "0.18"
+flate2 = "1"
 crossbeam-channel = "0.5"
 toml = "1.2"
 schemars = "1.2"
@@ -84,6 +86,7 @@ voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
 voxel-library = { path = "crates/voxel-library" }
 voxel-clay = { path = "crates/voxel-clay" }
+voxel-human = { path = "crates/voxel-human" }
 voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
