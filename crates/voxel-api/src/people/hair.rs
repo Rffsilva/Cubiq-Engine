@@ -444,7 +444,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                 let axis = (to + Vec3::new(dice.both(), dice.both(), dice.both()) * 0.75).normalize_or(to);
                 let x = axis.any_orthonormal_vector();
                 let z = axis.cross(x);
-                let (from, sweep) = (dice.roll() * 6.28, 3.2 + 1.6 * dice.roll());
+                let (from, sweep) = (dice.roll() * std::f32::consts::TAU, 3.2 + 1.6 * dice.roll());
                 let tilt = dice.both() * 0.55;
                 let r = big * (0.80 + 0.20 * layer);
                 let path: Vec<Vec3> = (0..=14)
