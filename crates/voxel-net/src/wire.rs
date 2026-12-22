@@ -1,5 +1,6 @@
-//! Frames: `[u32 header length][JSON header][u32 blob length][blob]`,
-//! little-endian. The blob carries file contents and model voxels.
+//! Frames: `[u32 header length][header][u32 blob length][blob]`,
+//! little-endian. The header is JSON, or one of the frequent messages in
+//! the compact format (see [`crate::compact`]). The blob carries file contents and model voxels.
 
 use std::io::{Read, Write};
 
@@ -11,13 +12,17 @@ pub const MAX_BLOB: u32 = 600 << 20;
 
 /// Encode a frame (for counting bytes, or writing later).
 pub fn encode<T: Serialize>(m: &T, blob: &[u8]) -> std::io::Result<Vec<u8>> {
-    let h = serde_json::to_vec(m).map_err(std::io::Error::other)?;
+    Ok(frame(&serde_json::to_vec(m).map_err(std::io::Error::other)?, blob))
+}
+
+/// A frame around a finished header.
+pub fn frame(h: &[u8], blob: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(8 + h.len() + blob.len());
     buf.extend((h.len() as u32).to_le_bytes());
-    buf.extend(&h);
+    buf.extend(h);
     buf.extend((blob.len() as u32).to_le_bytes());
     buf.extend(blob);
-    Ok(buf)
+    buf
 }
 
 /// Write one frame; returns the bytes written.
@@ -28,8 +33,16 @@ pub fn write<T: Serialize>(w: &mut impl Write, m: &T, blob: &[u8]) -> std::io::R
     Ok(buf.len())
 }
 
-/// Read one frame; returns the message, its blob and the bytes read.
+/// Read one JSON frame; returns the message, its blob and the bytes read.
 pub fn read<T: DeserializeOwned>(r: &mut impl Read) -> std::io::Result<(T, Vec<u8>, usize)> {
+    let (h, b) = read_frame(r)?;
+    let m = serde_json::from_slice(&h).map_err(std::io::Error::other)?;
+    let n = 8 + h.len() + b.len();
+    Ok((m, b, n))
+}
+
+/// Read one frame: its header and its blob.
+pub fn read_frame(r: &mut impl Read) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
     let mut n = [0u8; 4];
     r.read_exact(&mut n)?;
     let hl = u32::from_le_bytes(n);
@@ -45,8 +58,7 @@ pub fn read<T: DeserializeOwned>(r: &mut impl Read) -> std::io::Result<(T, Vec<u
     }
     let mut b = vec![0; bl as usize];
     r.read_exact(&mut b)?;
-    let m = serde_json::from_slice(&h).map_err(std::io::Error::other)?;
-    Ok((m, b, 8 + hl as usize + bl as usize))
+    Ok((h, b))
 }
 
 #[cfg(test)]

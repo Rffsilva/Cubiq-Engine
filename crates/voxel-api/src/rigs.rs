@@ -4,7 +4,9 @@
 //! file of the same name replaces a built-in rig.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use glam::{DQuat, DVec3, IVec3};
 use schemars::JsonSchema;
@@ -22,11 +24,12 @@ pub const MAX_RIG_BYTES: usize = 8 * 1024 * 1024;
 /// Most rigs a project may hold.
 pub const MAX_RIGS: usize = 200;
 
-/// Rig files read before: when each was written, its length and the rig.
-type RigFiles = HashMap<std::path::PathBuf, ((std::time::SystemTime, u64), Arc<Rig>)>;
-static RIG_FILES: std::sync::LazyLock<std::sync::Mutex<RigFiles>> = std::sync::LazyLock::new(Default::default);
-/// Rigs kept in memory at once (all projects of this process together).
-const MAX_RIG_FILES: usize = MAX_RIGS;
+/// How old a rig file must be before it is kept in memory: past the coarsest
+/// file clock (2 s on FAT), so a second write is never missed.
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// Rig files already read, by path, with the change time and length they had.
+pub(crate) type RigCache = Mutex<HashMap<PathBuf, ((SystemTime, u64), Arc<Rig>)>>;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RigInfo {
@@ -120,9 +123,9 @@ impl Session {
         self.rig_shared(name).map(|r| (*r).clone())
     }
 
-    /// [`Self::rig_get`] without a copy. The file is only read again when
-    /// it changed: a rig with many clips takes milliseconds to read, and
-    /// a game looks one up at every `game.play`.
+    /// [`Self::rig_get`] without a copy. The project's file is read again
+    /// only after it changed: a rig with many clips takes tens of
+    /// milliseconds to read, too long for a game that looks it up in a tick.
     pub fn rig_shared(&self, name: &str) -> ApiResult<Arc<Rig>> {
         voxel_project::validate_name("rig", name)?;
         let p = self.rigs_dir()?.join(format!("{name}.toml"));
@@ -136,25 +139,17 @@ impl Session {
             }
             Err(e) => return Err(io(e)),
         };
-        let cache = |f: &mut dyn FnMut(&mut RigFiles)| f(&mut RIG_FILES.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut kept = None;
-        cache(&mut |c| kept = c.get(&p).filter(|(at, _)| *at == stamp).map(|(_, r)| r.clone()));
-        if let Some(r) = kept {
-            return Ok(r);
+        if let Some((seen, rig)) = self.rigs.lock().expect("rig cache").get(&p)
+            && *seen == stamp
+        {
+            return Ok(rig.clone());
         }
         let text = std::fs::read_to_string(&p).map_err(io)?;
-        let rig = voxel_anim::parse(&text)
-            .map(Arc::new)
-            .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
-        // A file written this very moment can be written again within the
-        // clock's step and look unchanged: keep it once it has settled.
-        if stamp.0.elapsed().is_ok_and(|t| t.as_millis() > 100) {
-            cache(&mut |c| {
-                if c.len() >= MAX_RIG_FILES {
-                    c.clear();
-                }
-                c.insert(p.clone(), (stamp, rig.clone()));
-            });
+        let rig = Arc::new(voxel_anim::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?);
+        // A file written a moment ago can change again within the clock's
+        // step, so it is not kept yet.
+        if stamp.0.elapsed().is_ok_and(|age| age > SETTLED) {
+            self.rigs.lock().expect("rig cache").insert(p, (stamp, rig.clone()));
         }
         Ok(rig)
     }
@@ -197,6 +192,7 @@ impl Session {
         }
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        self.rigs.lock().expect("rig cache").remove(&p);
         Ok(RigInfo::of(name, rig, false))
     }
 
@@ -315,7 +311,7 @@ fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(Voxel
                         if c.min_element() < 0 || c.x >= ms.x || c.y >= ms.y || c.z >= ms.z {
                             continue;
                         }
-                        let mat = m.get(c).unwrap_or(0);
+                        let mat = m.voxels()[(c.x + ms.x * (c.y + ms.y * c.z)) as usize];
                         if mat != 0 && mat != voxel_gen::MODEL_KEEP {
                             voxels[(x + size.x * (y + size.y * z)) as usize] = mat;
                         }

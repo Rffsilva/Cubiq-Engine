@@ -178,7 +178,13 @@ struct OpenWorld {
     source: Arc<dyn ChunkSource>,
     journal: Journal<Record>,
     history: History,
+    /// The newest entries this session wrote, so that games can pass them
+    /// on without reading the journal back (see `journal_since`).
+    recent: std::collections::VecDeque<Entry<Record>>,
 }
+
+/// Entries kept in [`OpenWorld::recent`].
+const RECENT_ENTRIES: usize = 512;
 
 pub struct Session {
     config: SessionConfig,
@@ -186,6 +192,8 @@ pub struct Session {
     world: Option<OpenWorld>,
     listeners: Vec<Sender<Event>>,
     pub(crate) models: ModelStore,
+    /// Project rigs already read, so a game can look one up every tick.
+    pub(crate) rigs: rigs::RigCache,
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
     palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
@@ -432,6 +440,7 @@ impl Session {
             world: None,
             listeners: Vec::new(),
             models: ModelStore::default(),
+            rigs: Default::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::table()),
             replica: None,
@@ -776,6 +785,7 @@ impl Session {
             source,
             journal,
             history,
+            recent: Default::default(),
         });
         self.emit(Event::WorldOpened { world: name.to_string() });
         let mut info = self.world_info("")?;
@@ -1061,6 +1071,10 @@ impl Session {
             let name = w.name.clone();
             self.world_open(&name)?;
             return Err(ApiError::internal(format!("history refused a new entry: {e}")));
+        }
+        w.recent.push_back(entry.clone());
+        if w.recent.len() > RECENT_ENTRIES {
+            w.recent.pop_front();
         }
         Ok(entry)
     }

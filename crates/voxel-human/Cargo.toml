@@ -1,0 +1,16 @@
+[package]
+name = "voxel-human"
+description = "Real people from words: one human base (MakeHuman's, CC0) with its shape changes, joints, skin weights and checks. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+
+[[bin]]
+name = "human"
+path = "src/bin/human.rs"

@@ -303,12 +303,22 @@ impl Play {
         self.rigs.get(name, |n| session.rig_get(n).ok())
     }
 
+    /// The entities in view, and in third person the player's own figure.
+    fn drawn(&self, now: f64) -> Vec<voxel_net::proto::EntityView> {
+        let core = &self.client.core;
+        let mut out = core.view(now);
+        if core.first_person.camera.third_person {
+            out.extend(core.own_view());
+        }
+        out
+    }
+
     /// Model names the entities in view need (their own and their rigs'
     /// parts), to upload before [`Play::objects`].
     pub fn model_names(&mut self) -> Vec<String> {
         let now = self.now();
         let mut out = Vec::new();
-        for e in self.client.core.view(now) {
+        for e in self.drawn(now) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
             match e.rig.as_deref().and_then(|r| self.rig(r)) {
                 Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
@@ -328,14 +338,7 @@ impl Play {
         let t = self.client.core.view_time(now).unwrap_or(now);
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let mut views = self.client.core.view(now);
-        // In third person the player sees their own figure.
-        if self.client.core.first_person.camera.third_person
-            && let Some(me) = self.client.core.own_view()
-        {
-            views.push(me);
-        }
-        for e in views {
+        for e in self.drawn(now) {
             // Hidden by a script (`game.hide`).
             if e.hidden {
                 continue;

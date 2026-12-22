@@ -726,6 +726,8 @@ struct Bot {
     name: String,
     id: u64,
     client: ClientCore,
+    /// Writes what it is sent as the network would, to count the bytes.
+    line: voxel_net::fast::Meter,
     arrived: bool,
     seen_messages: usize,
     /// The looping sounds its client had last time: slot, name, place,
@@ -902,6 +904,7 @@ impl PlaySession {
                 name: name.clone(),
                 id: i as u64 + 1,
                 client,
+                line: Default::default(),
                 arrived: false,
                 seen_messages: 0,
                 heard_loops: Vec::new(),
@@ -929,7 +932,7 @@ impl PlaySession {
                 for m in b.client.take_out() {
                     any = true;
                     if self.count_bytes {
-                        self.bytes_up += 8 + serde_json::to_vec(&m).map_or(0, |v| v.len() as u64);
+                        self.bytes_up += b.line.up(&m).map_or(0, |n| n as u64);
                     }
                     match m {
                         ClientMsg::Hello { version, name, .. } => {
@@ -944,7 +947,10 @@ impl PlaySession {
             for o in self.core.take_outgoing() {
                 any = true;
                 if self.count_bytes {
-                    self.bytes_down += 8 + serde_json::to_vec(&o.msg).map_or(0, |v| v.len() as u64) + o.blob.len() as u64;
+                    // Counted as sent to a client over the network.
+                    if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {
+                        self.bytes_down += b.line.down(o.msg.clone(), &o.blob).map_or(0, |n| n as u64);
+                    }
                 }
                 if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {
                     b.client.receive(o.msg, o.blob, self.now).map_err(err)?;

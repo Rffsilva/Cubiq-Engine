@@ -401,9 +401,12 @@ use these for anything that must last.
   characters) or true/false; `nil` removes it. A player holds at most
   4096 values by default (`game.set_limits`); keys are at most 64
   characters.
-- `game.set_limits{saved_values = n, screen_values = n}`: how many saved
-  values (up to 65536) and screen values (`game.ui_set`, up to 16384)
-  each player may hold; `game.limits()` reads them.
+- `game.set_limits{players = n, saved_values = n, screen_values = n}`:
+  how many players may be in the game at once (64 unless changed, up to
+  256; lowering it sends nobody away), and how many saved values (up to
+  65536) and screen values (`game.ui_set`, up to 16384) each player may
+  hold; `game.limits()` reads them. The tool `play_load_test` says how
+  many players the game holds.
 - `game.give(player, item, count?)`: give `count` (default 1) of an
   item. Returns how many they have now. A player holds at most 64
   different items.
@@ -952,7 +955,8 @@ Scripts may make 64 voxel edit calls per tick (`game.edits` counts as
 one). Voxel changes made by scripts are sent to every player like any
 edit. When a dig (by a player or a script) leaves a piece of the world
 with nothing holding it up, the piece breaks off and falls as a
-`"debris"` entity, and the `"break"` event fires. Pieces bigger than
+`"debris"` entity, and the `"break"` event fires; a tall tree or pole cut
+near its foot counts too, up to 32 m above the cut. Pieces bigger than
 128 cubic metres stay where they are, and the game log says so ("may be
 hanging in the air"); `game.set_fall_limit(cubic_metres)` changes the
 limit (0 to 1024; 0: nothing falls).

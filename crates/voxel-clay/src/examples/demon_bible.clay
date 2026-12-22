@@ -1,79 +1,103 @@
 model demon_biblical "a fallen seraph from the Bible: six feathered wings full of eyes (two raised, two spread, two over the feet), three arms, a burning wheel of eyes behind the head"
-style painted heads=7.4 hands=1.1 feet=1 limbs=1 shoulders=1.05 bold=1 round=0 shade=0.7 light=0.25 edges=0.5 sat=1
-color skin #b5713f to=#8a4626 along=down rough=0.38 metal=0.25
-color feather #7c1420 to=#1d0a12 along=tip rough=0.7
-color feather2 #d8963a to=#8a1f22 along=tip rough=0.6
-color linen #d9cbb0 to=#8b6a58 along=down rough=0.9
-color gold #e0a83a rough=0.3 metal=0.8
-color fire #ff9a2a to=#ffe27a along=tip glow=1
-color ember #ffc21e glow=0.8
-color lid #4a1218
-color hair #17100f rough=0.5
-color iron #cfd2da rough=0.25 metal=0.7
+style realistic heads=8 shade=0.7 light=0.12 edges=0.25 grain=0.05 sat=1.05
+color skin #a8683f rough=0.42 surface=pores
+color bronze #6f3a22 rough=0.45 surface=pores
+color feather #8a1e28 to=#1d0a10 along=tip rough=0.6
+color feather_mid #a8322a rough=0.6
+color feather_small #d8923a rough=0.6
+color linen #cfc0a4 to=#8a6f58 along=down rough=0.85 surface=cloth size=0.005 depth=0.0004
+color gold #d9a03a rough=0.28 metal=0.9 surface=worn
+color fire #ffcf5a to=#e2501a along=tip glow=1
+color flame #ffe48a glow=1
+color ember #ffc21e rough=0.08 glow=0.7
+color lid #4a1218 rough=0.5 surface=pores
+color hair #1d1310 surface=hair size=0.0012 rough=0.6
+color hair_light #35221a surface=hair size=0.0012 rough=0.55
+color pupil #0b0808 rough=0.1
+color iron #b9bdc4 rough=0.25 metal=0.9 surface=worn
+color ivory #ddd3bd rough=0.35
 meant wing=6 arm=3 horn=2 head=1 wheel=2
 
-body human height=2.2 muscle=0.7 build=0.92 eyes=ember claws=0.6 top=skin bottom=linen
-// the robe: from the waist to the floor, in folds
-bare leg
-bare knee
-bare foot
-bare toe
-to hips
-  tube 0,0.17,0 0.0,-0.1,0 0.02,-0.6,0 0.0,-1.04,0 r=0.15x0.17,0.17x0.21,0.22x0.26,0.3x0.36 flat wide=front color=linen
-  tube 0.14*cos(i*24),0.12,0.17*sin(i*24) 0.2*cos(i*24+5),-0.45,0.25*sin(i*24+5) 0.3*cos(i*24),-1.05,0.37*sin(i*24) r=0.012,0.028,0.05 copies=15 blend=0.04 color=linen
-  cut box at=0,-1.24,0 size=2,0.4,2 color=linen
-  ring r=0.165 thick=0.03,0.07 at=0,0.15,0 color=gold
-  tube 0.17,0.14,0.03 0.2,-0.3,0.05 0.27,-0.75,0.04 r=0.04x0.01,0.045x0.01,0.05x0.01 color=gold
-to chest
-  // a cloth over one shoulder
-  tube 0.13,-0.25,0.16 0.17,0.05,0.02 0.12,0.29,-0.16 0,0.35,-0.2 -0.13,0.2,-0.12 -0.15,-0.2,0.08 r=0.075x0.02 wide=up blend=0.01 color=linen
+body titan height=2.25 bulk=0.92 skin=skin bottom=linen
+
+to head care=6
+  let hs = head_size*1.14
+  use head_real size=hs skin=skin eyes=ember brows=hair lips=lips age=0.45 thin=0.5 open=1
 to head
-  // long hair, and a third eye
-  ball at=-0.045,head_size*0.6,0 size=head_size*0.85,head_size*0.9,head_size*0.8 blend=0.005 color=hair
-  tube -0.05,head_size*0.7,0.09 -0.07,0.05,0.12 -0.03,-0.2,0.14 0.02,-0.42,0.12 r=0.05,0.045,0.035,0.008 pair color=hair
-  tube -0.1,head_size*0.7,0 -0.15,0,0 -0.16,-0.45,0 r=0.09,0.09,0.02 color=hair
-  use eye at=head_size*0.36,head_size*0.72,0 size=0.034 iris=ember lid=lid turn=90,0,0
-  ring r=head_size*0.4 thick=0.012,0.022 at=-0.01,head_size*0.76,0 color=gold
-  cut box at=head_size*0.55,head_size*0.42,0 size=head_size*0.5,head_size*0.5,head_size*0.02 blend=0 color=skin
-  tube head_size*0.36,head_size*0.5,0 head_size*0.44,head_size*0.33,0 r=0.008,0.016 blend=0.02 color=skin
+  ring r=hs*0.4 thick=hs*0.03,hs*0.07 at=-hs*0.055,hs*0.80,0 turn=0,0,14 color=gold
+  ball at=hs*0.325,hs*0.88,0 size=hs*0.06,hs*0.13,hs*0.10 color=ember
+part locks on head care=0.6
+  use hair_real size=hs locks=500 long=1.1
+  // long hair falling behind and over the shoulders
+  tube -hs*0.06-hs*0.36*sin(i*3.0),hs*(0.70+0.12*rnd(i*3)),hs*0.31*cos(i*3.0) -hs*0.10-hs*0.40*sin(i*3.0),hs*(0.32+0.05*rnd(i*7)),hs*0.40*cos(i*3.0) -hs*0.16-hs*0.36*sin(i*3.0)+hs*0.05*rnd(i*5),-hs*(0.10+0.05*rnd(i)),hs*(0.46+0.08*rnd(i*13))*cos(i*3.0) -hs*0.22-hs*0.34*sin(i*3.0),-hs*(0.55+0.3*rnd(i*11)),hs*(0.50+0.12*rnd(i*13))*cos(i*3.0) r=hs*0.022,hs*0.032,hs*0.026,hs*0.004 copies=61 color=hair
+  tube -hs*0.06-hs*0.38*sin(i*3.1),hs*(0.66+0.12*rnd(i*3)),hs*0.33*cos(i*3.1) -hs*0.10-hs*0.42*sin(i*3.1),hs*(0.30+0.05*rnd(i*7)),hs*0.43*cos(i*3.1) -hs*0.16-hs*0.39*sin(i*3.1)-hs*0.05*rnd(i*5),-hs*(0.10+0.05*rnd(i)),hs*(0.48+0.08*rnd(i*17))*cos(i*3.1) -hs*0.22-hs*0.37*sin(i*3.1),-hs*(0.35+0.4*rnd(i*19)),hs*(0.52+0.14*rnd(i*17))*cos(i*3.1) r=hs*0.012,hs*0.017,hs*0.014,hs*0.002 copies=59 color=hair_light
+part horn on head at=hs*0.06,hs*0.90,hs*0.22 pair detail=1.5
+  tube 0,-hs*0.05,0 -hs*0.02,hs*0.22,hs*0.20 -hs*0.12,hs*0.62,hs*0.36 -hs*0.10,hs*1.0,hs*0.22 hs*0.02,hs*1.2,hs*0.06 r=hs*0.085,hs*0.075,hs*0.055,hs*0.03,hs*0.003 color=gold
 
-part arm3 on chest at=-0.05,chest_up*0.7,shoulder*0.7 melt=0.05 is=human_arm size=body_unit thick=arm_thick muscle=0.7 claws=0.6
-part sword on hand3 at=0.02,-0.12,0 aim=0.15,0,-1
-  cyl 0,-0.13,0 0,0.1,0 r=0.018 color=gold
-  ball at=0,-0.15,0 size=0.055 color=gold
-  tube 0,0.12,-0.15 0,0.1,0 0,0.12,0.15 r=0.01,0.02,0.01 color=gold
-  hull 0.012,0.1,0 -0.012,0.1,0 0,0.1,0.04 0,0.1,-0.04 0,1.0,0.035 0,1.0,-0.035 0.008,1.0,0 -0.008,1.0,0 0,1.15,0 color=iron
-  tube 0,0.2+0.13*i,0.03*(1-2*(i%2)) 0.02,0.3+0.13*i,0.1*(1-2*(i%2)) 0,0.46+0.13*i,0.07*(1-2*(i%2)) r=0.035,0.03,0.001 copies=7 color=fire
-part horn on head at=0.0,head_size*0.86,head_size*0.26 pair
-  tube 0,-0.02,0 -0.02,0.1,0.1 -0.06,0.26,0.15 -0.06,0.4,0.08 r=0.034,0.03,0.02,0.002 color=gold
+to hips
+  let u = unit
+  // the robe: a column of cloth, folds deep at the hem
+  tube 0,u*0.62,0 0,u*0.1,0 u*0.04,-u*1.8,0 0,-u*4.1,0 r=u*0.44x0.56*u,u*0.50x0.66*u,u*0.56x0.80*u,u*0.78x1.05*u flat wide=front color=linen
+  tube u*0.44*cos(i*13.85+4*rnd(i)),u*0.55,u*0.55*sin(i*13.85+4*rnd(i)) u*0.52*cos(i*13.85+7*rnd(i*3)),-u*0.6,u*0.68*sin(i*13.85+7*rnd(i*3)) u*0.62*cos(i*13.85+9*rnd(i*5)),-u*2.2,u*0.86*sin(i*13.85+9*rnd(i*5)) u*0.86*cos(i*13.85+7*rnd(i*7)),-u*4.1,u*1.14*sin(i*13.85+7*rnd(i*7)) r=u*0.03,u*(0.05+0.03*rnd(i*11)),u*(0.075+0.03*rnd(i*11)),u*(0.11+0.05*rnd(i*13)) copies=26 blend=u*0.07 color=linen
+  // slack loops of cloth across the hips
+  tube u*0.42,u*0.45,-u*0.42 u*0.60,u*(0.12-0.22*i),-u*0.10 u*0.58,u*(-0.05-0.26*i),u*0.25 u*0.2,u*(0.1-0.2*i),u*0.70 r=u*0.03,u*0.06,u*0.06,u*0.03 copies=4 blend=u*0.05 color=linen
+  // one knee pushes forward
+  ball at=u*0.32,-u*1.7,u*0.36 size=u*0.75,u*1.7,u*0.62 blend=u*0.25 color=linen
+  cut box at=0,-u*4.65,0 size=u*4,u*1.0,u*4 color=linen
+  paint box at=0,-u*3.95,0 size=u*4,u*0.12,u*4 color=gold
+  paint box at=0,-u*3.72,0 size=u*4,u*0.04,u*4 color=gold
+  ring r=u*0.50 thick=u*0.05,u*0.20 at=0,u*0.58,0 color=gold
+  ball at=u*0.52,u*0.58,0 size=u*0.12,u*0.34,u*0.34 color=gold
+  ball at=u*0.58,u*0.58,0 size=u*0.10,u*0.17,u*0.17 color=ember
+  tube u*0.56,u*0.45,u*(0.10-0.2*i) u*0.62,-u*0.8,u*(0.13-0.24*i) u*0.70,-u*(2.4-0.5*i),u*(0.12-0.22*i) r=u*0.09x0.022*u,u*0.11x0.022*u,u*0.13x0.022*u wide=out copies=2 color=gold
+part sash on chest at=0,0,0 care=1.2
+  // the cloth over one shoulder, in folds
+  tube u*(0.50-0.02*i),-u*0.80,u*(0.60-0.15*i) u*(0.66-0.02*i),u*0.0,u*(0.24-0.13*i) u*(0.56-0.03*i),u*0.70,-u*(0.30+0.11*i) u*0.10,u*1.34,-u*(0.46+0.10*i) -u*0.42,u*0.95,-u*(0.44+0.08*i) -u*0.62,-u*0.1,-u*(0.1+0.10*i) -u*0.42,-u*0.9,u*(0.2-0.10*i) r=u*0.075,u*0.085,u*0.09,u*0.085,u*0.08,u*0.08,u*0.07 copies=5 blend=u*0.035 color=linen
+to elbow
+  cyl u*0.02,-u*0.55,0 u*0.02,-u*1.0,0 r=u*0.185,u*0.14 round=0.006 color=gold
+  ring r=u*0.18-0.012*i thick=0.008,0.014 at=u*0.02,-u*0.58-u*0.13*i,0 copies=4 color=gold
 
-// Isaiah 6: six wings, two up, two to fly, two over the feet
-part wing1 on chest at=chest_back*0.8,chest_up*0.85,0.08 pair turn=0,-48,10 is=wing_feather span=1.5 color=feather under=feather2
-part wing2 on chest at=chest_back*0.9,chest_up*0.5,0.09 pair turn=0,2,14 is=wing_feather span=1.5 color=feather under=feather2
-part wing3 on hips at=-0.13,0.22,0.1 pair turn=0,78,-26 is=wing_feather span=1.15 color=feather under=feather2
-to wing1
-  use eye at=0.06,0.13+0.105*i,0.11+0.15*i size=0.075-0.006*i iris=ember lid=lid copies=4
-  use eye at=0.04,-0.09-0.02*i,0.16+0.17*i size=0.06 iris=ember lid=lid copies=4
-to wing2
-  use eye at=0.06,0.13+0.105*i,0.11+0.15*i size=0.075-0.006*i iris=ember lid=lid copies=4
-  use eye at=0.04,-0.09-0.02*i,0.16+0.17*i size=0.06 iris=ember lid=lid copies=4
-to wing3
-  use eye at=0.05,0.1+0.08*i,0.1+0.13*i size=0.06 iris=ember lid=lid copies=4
+part arm3 on chest care=1.5 at=-u*0.12,u*0.42,u*0.8 melt=0.05 is=titan_arm size=u*0.92 grip=1
+part sword on hand3 at=0,-u*0.4,-u*0.09 aim=0.96,-0.1,0
+  cyl 0,-0.16,0 0,0.1,0 r=0.016 color=gold
+  ball at=0,-0.18,0 size=0.055 color=gold
+  tube 0,0.17,-0.17 0,0.12,-0.10 0,0.105,0 0,0.12,0.10 0,0.17,0.17 r=0.006,0.014,0.021,0.014,0.006 color=gold
+  hull 0.009,0.1,0.012 -0.009,0.1,0.012 0.009,0.1,-0.012 -0.009,0.1,-0.012 0,0.1,0.045 0,0.1,-0.045 0.007,1.0,0.008 -0.007,1.0,0.008 0.007,1.0,-0.008 -0.007,1.0,-0.008 0,1.0,0.034 0,1.0,-0.034 0,1.2,0 color=iron
+  tube 0.012*cos(i*137),0.14+0.045*i,0.045*cos(i*180) 0.05*cos(i*137),0.24+0.045*i,0.085*cos(i*180) 0.03*cos(i*137+50),0.34+0.045*i,0.06*cos(i*180) 0.05*cos(i*137+50),0.44+0.045*i,0.08*cos(i*180) r=0.012,0.02,0.013,0.001 copies=20 color=fire
+
+part wing1 on chest at=-u*0.36,u*0.9,u*0.25 pair turn=0,-52,12 care=0.5 is=wing_angel span=1.5
+part wing2 on chest at=-u*0.40,u*0.45,u*0.28 pair turn=0,-2,12 care=0.5 is=wing_angel span=1.4
+part wing3 on hips at=-u*0.36,u*0.75,u*0.35 pair turn=0,76,-24 care=0.5 is=wing_angel span=1.15
 
 // Ezekiel 1: wheels with rims full of eyes
-part wheel1 on chest at=-0.17,0.66,0 aim=front
-  ring r=0.62 thick=0.05,0.03 color=gold
-  ring r=0.5 thick=0.012 color=gold
-  tube 0.64*cos(i*12),0,0.64*sin(i*12) 0.74*cos(i*12+5),0,0.74*sin(i*12+5) 0.9*cos(i*12+1),0,0.9*sin(i*12+1) r=0.028,0.022,0.001 copies=30 color=fire
-  ball at=0.62*cos(i*22.5),0.03,0.62*sin(i*22.5) size=0.1,0.05,0.1 copies=16 color=linen
-  ball at=0.62*cos(i*22.5),0.045,0.62*sin(i*22.5) size=0.055,0.04,0.055 copies=16 color=ember
-  ball at=0.62*cos(i*22.5),0.058,0.62*sin(i*22.5) size=0.025,0.03,0.025 copies=16 color=hair
-part wheel2 on chest at=-0.17,0.66,0 aim=1,0.42,0
-  ring r=0.52 thick=0.03,0.02 color=gold
-  cyl 0,0,0 0.5*cos(i*45),0,0.5*sin(i*45) r=0.01 copies=8 color=gold
+part wheel1 on chest at=-u*0.75,u*2.0,0 aim=front
+  ring r=0.60 thick=0.035,0.045 color=gold
+  ring r=0.545 thick=0.012 color=gold
+  ring r=0.655 thick=0.012 color=gold
+  tube 0.65*cos(i*4),0.01*(i%3),0.65*sin(i*4) (0.72+0.02*rnd(i*3))*cos(i*4+2),0,(0.72+0.02*rnd(i*3))*sin(i*4+2) (0.78+0.08*rnd(i*7))*cos(i*4+2+3*rnd(i)),0,(0.78+0.08*rnd(i*7))*sin(i*4+2+3*rnd(i)) (0.86+0.26*rnd(i*7))*cos(i*4+6*rnd(i*5)),0,(0.86+0.26*rnd(i*7))*sin(i*4+6*rnd(i*5)) r=0.013,0.017,0.011,0.0008 copies=90 color=fire
+  tube 0.65*cos(i*4+2),0.01*(i%3),0.65*sin(i*4+2) (0.69+0.01*rnd(i*13))*cos(i*4+2+2),0,(0.69+0.01*rnd(i*13))*sin(i*4+2+2) (0.73+0.05*rnd(i*17))*cos(i*4+2+2+3*rnd(i)),0,(0.73+0.05*rnd(i*17))*sin(i*4+2+2+3*rnd(i)) (0.76+0.14*rnd(i*17))*cos(i*4+2+6*rnd(i*5)),0,(0.76+0.14*rnd(i*17))*sin(i*4+2+6*rnd(i*5)) r=0.013,0.017,0.011,0.0008 copies=90 color=flame
+  ball at=0.60*cos(i*18),0.030,0.60*sin(i*18) size=0.085,0.05,0.085 copies=20 color=ivory
+  ball at=0.60*cos(i*18),0.046,0.60*sin(i*18) size=0.050,0.03,0.050 copies=20 color=ember
+  ball at=0.60*cos(i*18),0.056,0.60*sin(i*18) size=0.022,0.018,0.022 copies=20 color=pupil
+part wheel2 on chest at=-u*0.75,u*2.0,0 aim=1,0.5,0.25
+  ring r=0.48 thick=0.022,0.018 color=gold
+  cyl 0,0,0 0.48*cos(i*30),0,0.48*sin(i*30) r=0.007 copies=12 color=gold
 
-pose arm swing=25 spread=38
-pose elbow bend=50
-pose arm3 swing=140 spread=35
-pose elbow3 bend=25
-pose head bend=8
+to wing1
+  use eye at=0.045,0.05+0.085*i-0.006*i*i,0.10+0.135*i size=0.07 iris=ember lid=lid copies=4
+  use eye at=0.030,-0.13+0.03*i,0.13+0.145*i size=0.055 iris=ember lid=lid copies=4
+to wing2
+  use eye at=0.045,0.05+0.085*i-0.006*i*i,0.10+0.135*i size=0.07 iris=ember lid=lid copies=4
+  use eye at=0.030,-0.13+0.03*i,0.13+0.145*i size=0.055 iris=ember lid=lid copies=4
+to wing3
+  use eye at=0.04,0.04+0.07*i,0.10+0.12*i size=0.06 iris=ember lid=lid copies=4
+
+pose chest bend=2 twist=-6
+pose neck bend=4
+pose head bend=6 twist=8
+pose arm_r swing=20 spread=42
+pose elbow_r bend=40
+pose arm_l swing=30 spread=40
+pose elbow_l bend=55
+pose arm3 swing=128 spread=42
+pose elbow3 bend=40

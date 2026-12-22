@@ -402,7 +402,8 @@ and ears that answer in words. Read `sound_language` once: the whole
 reference plus every built-in voice (piano, pluck, pad, strings, lead,
 flute, bell, organ, choir, brass, marimba, harp, bass, sub, chip,
 chipbass, kick, snare, hat, openhat, clap, tom, shaker, crash, boom,
-whoosh, zap, blip, rumble).
+whoosh, zap, blip, growl (creatures: growls, roars), rumble). For
+animals and monsters, `meant creature` (or monster, roar, growl...).
 
 - `sound_write {"name": "theme", "source": "..."}` renders a Hum source
   (voices + bars of notes, or timed events for an effect), saves it as a
@@ -625,6 +626,23 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   one and build it with `prefab_from_shapes`. Look with `prefab_preview`
   before placing it; make a few seeds for a forest that is not all one
   tree.
+
+## Real people from words
+
+A realistic human is never sculpted from nothing: it starts from one real
+human base that everybody shares, and words change it.
+
+- `person_words` lists the words: `man` or `woman`, `athletic`, `slim`,
+  `strong`, `heavy`, `age`, `height` in metres, origin, and about 190
+  changes such as `nose_width`, `lips`, `cheekbones`, `hand_size`.
+- `person_look {"words": "woman athletic age=30 height=1.68"}` shows the
+  body, the face and a hand, and measures them against real adults.
+- `person_write {"name": "akemi", "words": "..."}` saves
+  `assets/people/akemi.glb`: a smooth mesh with finger joints and skin
+  weights on Kata's joints, and coarser copies for distance. It refuses a
+  body real people do not have and names the measure that is off.
+- Keep changes within 0.6 either way, and change a few things rather than
+  many. Clay is for creatures, stylised figures, props and clothes.
 
 ## Models you can write: Clay, the 3D model language
 
@@ -1646,6 +1664,38 @@ after every larger change.
   as a player quitting and coming back: what the game saves (players'
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
+
+## How many players does it hold?
+
+- `play_load_test` fills the real game server, with the game's scripts,
+  with fake players and measures it:
+  `{"players": [32, 64, 128], "digs_per_s": 0.5}`. They walk about at
+  random, press attack (`presses_per_s`, default 1) and dig. Each number
+  of players gets a fresh game; the running test game is left alone.
+- `summary` says in words how many players keep up. Per number of
+  players: `tick_avg_ms`, `tick_p95_ms` and `tick_max_ms` (a tick has
+  33.3 ms; `keeps_up` is true when 95% of ticks take at most 20),
+  `down_kb_per_s_per_player` (sent to each player) and `upload_mbit_per_s` (the upload the server's connection
+  needs). Script errors are listed too.
+- The times are this machine's: run it on the computer that will be the
+  server (`cubiq tool play_load_test '{...}'` works there without an MCP
+  client), with a release build. It measures the server's work, not the
+  internet between players.
+- Bad connections: `cubiq serve` the game, then
+  `cubiq bots 127.0.0.1:7800 --key <key> --count 16 --loss 5 --delay 50
+  --jitter 20` plays it with 5% of the packets lost, 50 ms delay each way
+  and up to 20 ms more. It prints the ping, how often a player's own
+  movement was corrected and the longest wait for news.
+- Connections are encrypted and use UDP: a server on the internet needs
+  its UDP port (7800 by default) open. Keep the random join key: a short
+  one can be guessed.
+- Too slow? `play_profile` shows which script takes the time. Otherwise
+  fewer moving entities near each other, or fewer digs.
+- A game takes 64 players unless its scripts say otherwise:
+  `game.set_limits{players = 128}` (up to 256), or
+  `cubiq serve <project> --max-players 128` when the scripts leave it.
+- Update the server and its players together: a player whose engine
+  speaks another protocol version is refused with a message saying so.
 
 ## Games that change their world (mining, building)
 
