@@ -11,7 +11,7 @@ fn main() {
     if (frame.num_levels > 0u) {
         mat = material_at(0u, vec3<i32>(floor(frame.levels[0].cam_local)));
     }
-    if (mat != 0u && ((bitcast<u32>(mat_table[mat].w) >> 18u) & 63u) == 0u) {
+    if (mat != 0u && ((bitcast<u32>(mat_table[mat].base.w) >> 18u) & 63u) == 0u) {
         mat = 0u;
     }
     let groups = (vec2<u32>(frame.width, frame.height) + vec2<u32>(7u)) / 8u;

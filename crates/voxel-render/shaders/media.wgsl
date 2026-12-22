@@ -16,7 +16,7 @@ fn mat_clear(packed: u32) -> f32 {
 }
 
 fn is_clear(material: u32) -> bool {
-    return ((bitcast<u32>(mat_table[material].w) >> 18u) & 63u) != 0u;
+    return ((bitcast<u32>(mat_table[material].base.w) >> 18u) & 63u) != 0u;
 }
 
 // The material's colour with its brightest channel at 1.
@@ -68,4 +68,31 @@ fn same_block(brick: u32, vc: vec3<i32>) -> i32 {
 fn solid_reach(br: u32, side: u32) -> vec3<i32> {
     let s = vec3<u32>(16u, 20u, 24u) + side * 2u;
     return ((vec3<i32>(1) << ((vec3<u32>(br) >> s) & vec3<u32>(3u))) - vec3<i32>(1)) * 8;
+}
+
+// What of a brick reference (not an empty one) is see-through: 0 nothing,
+// 1 all of it, 2 some of it, with something else (not told for the rare
+// bricks of more than 16 materials).
+fn clear_part(br: u32) -> u32 {
+    if ((br & SOLID_BIT) != 0u) {
+        return select(0u, 1u, is_clear(br & 0xffffu));
+    }
+    let r = brick_mats[ref_index(br)];
+    let kind = r >> 30u;
+    let idx = r & 0x3fffffffu;
+    if (kind == 0u) {
+        return select(0u, 1u, is_clear(idx & 0xffffu));
+    }
+    if (kind == 3u) {
+        return 0u;
+    }
+    let small = kind == 1u;
+    let at = select(frame.mat_base.y + idx * 72u, frame.mat_base.x + idx * 34u, small);
+    for (var i = 0u; i < select(8u, 2u, small); i++) {
+        let two = materials[at + i];
+        if (is_clear(two & 0xffffu) || is_clear(two >> 16u)) {
+            return 2u;
+        }
+    }
+    return 0u;
 }

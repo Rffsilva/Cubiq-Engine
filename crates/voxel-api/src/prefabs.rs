@@ -248,6 +248,7 @@ impl Session {
                     let mname = format!("{base}_{k}");
                     let x = extras.get(rgb).copied().unwrap_or_default();
                     mats.define_full(&crate::materials::MaterialSpec {
+                        surface: None,
                         name: mname,
                         color: format!("#{rgb:06x}"),
                         roughness: if x.glass {

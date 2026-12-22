@@ -1,0 +1,5 @@
+texture scales "reptile scales in rows"
+size 0.5
+shade 0.5
+scales cell=0.042x0.031 height=0.004 low=0.4 high=1.12 vary=0.12
+noise cell=0.12 octaves=3 low=0.85 high=1.15

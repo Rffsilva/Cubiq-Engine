@@ -3,7 +3,7 @@
 // materials are drawn (shaders.rs).
 
 // medium.wgsl: word 6 = the material the camera is in, 0 = none.
-@group(1) @binding(6) var<storage, read> medium: array<u32>;
+@group(1) @binding(9) var<storage, read> medium: array<u32>;
 
 // Light on the body of a medium: dim, because it absorbs most of it.
 fn medium_light(sun: f32, ao: f32) -> vec3<f32> {
@@ -14,7 +14,7 @@ fn medium_light(sun: f32, ao: f32) -> vec3<f32> {
 // submerged primary pass leaves the medium's end in the low half of the
 // steps image (half float).
 fn under(col: vec3<f32>, d: vec3<f32>, t: f32, steps_obj: u32) -> vec3<f32> {
-    let m = mat_table[medium[6]];
+    let m = mat_table[medium[6]].base;
     let exit = unpack2x16float(steps_obj & 0xffffu).x;
     let body = m.xyz * medium_light(max(frame.sun.y, 0.0), 1.0);
     var far = col;

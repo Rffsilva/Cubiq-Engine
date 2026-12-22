@@ -108,6 +108,14 @@ and writes `bench-results/<date>-<machine>-<preset>-<commit>.json`.
   constant ambient, with a jitter the temporal pass smooths out. About
   9 MB; `--gi 0` turns it off, F9 toggles it in the viewer, debug view
   9 shows it alone.
+- **Surfaces** (`surface.wgsl`). A material can carry a texture and a
+  roundness. Textures are Grain texts (crate `voxel-grain`), baked on the
+  CPU into two texture arrays (tint with roughness, slope) the first time
+  a material uses them; a voxel face needs one look-up of each, with the
+  mip level from the pixel's cone. Rounded light takes the normal from
+  the 5x5x5 voxels in front of the face, read as bit rows. `--textures 0`
+  and `--no-round` cut them out of the shader; the profile variants
+  `no-textures`, `no-round` and `flat` measure them.
 - **Streaming.** Worker threads generate chunks nearest the predicted camera
   first, finest level first on ties. The main thread uploads within a
   per-frame budget and writes a chunk's table entry last, so the GPU never

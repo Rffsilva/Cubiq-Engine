@@ -1,0 +1,5 @@
+texture worn_metal "used metal: scratches, dents, dull patches"
+size 0.64
+shade 0.2
+noise cell=0.16 octaves=4 height=0.0012 low=0.88 high=1.08 rough=0.18
+strokes length=0.12 width=0.0015 angle=20 spread=70 cover=0.12 height=-0.0006 low=1 high=1.35 vary=0.2

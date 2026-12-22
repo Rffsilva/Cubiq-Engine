@@ -11,6 +11,7 @@ pub const BEAM: &str = include_str!("../shaders/beam.wgsl");
 pub const PRIMARY: &str = include_str!("../shaders/primary.wgsl");
 pub const SHADOW: &str = include_str!("../shaders/shadow.wgsl");
 pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
+pub const SURFACE: &str = include_str!("../shaders/surface.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
@@ -236,8 +237,12 @@ pub fn shadow(see_through: bool) -> String {
 
 /// Full source of the clear pass: shade.wgsl's functions with clear.wgsl's
 /// main.
-pub fn clear(water_quality: u32, gi_quality: u32) -> String {
-    let body = shade_body(water_quality.min(1), gi_quality);
+pub fn clear(settings: &voxel_core::Settings) -> String {
+    let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
+    let body = shade_body(&voxel_core::Settings {
+        water_quality: water_quality.min(1),
+        ..settings.clone()
+    });
     let mut c = CLEAR.replace(
         "const CLEAR_REFLECT: bool = true;",
         &format!("const CLEAR_REFLECT: bool = {};", water_quality >= 2),
@@ -245,9 +250,41 @@ pub fn clear(water_quality: u32, gi_quality: u32) -> String {
     if gi_quality == 0 {
         c = swap_all(&c, "// GI {", "// GI }", "");
     }
-    let body = swap_block(&body, "// MAIN {", "// MAIN }", &c);
+    let body = round_past_clear(settings, &swap_block(&body, "// MAIN {", "// MAIN }", &c));
     let ao = fill(AO, &[AO_MARK]);
     source(&through_world(), &format!("{MATERIAL_AT}\n{ao}\n{UNDER}\n{body}"))
+}
+
+/// Water and glass do not round the ground next to them (surface.wgsl);
+/// where a brick holds both, faces there stay flat.
+fn round_past_clear(settings: &voxel_core::Settings, body: &str) -> String {
+    if !settings.round_light {
+        return body.to_string();
+    }
+    let s = fill(
+        body,
+        &[
+            (
+                "// CLEAR SPOT",
+                "let part = clear_part(r);
+    if (part == 1u) {
+        return 0u;
+    }
+    spot_flat = spot_flat || part == 2u;",
+            ),
+            // Start afresh for the next spot (clear.wgsl looks up two, which
+            // may be on different levels).
+            (
+                "// CLEAR FLAT",
+                "spot_sector_at = vec3<i32>(2147483647);
+    if (spot_flat) {
+        spot_flat = false;
+        return s.face;
+    }",
+            ),
+        ],
+    );
+    format!("var<private> spot_flat: bool = false;\n{s}")
 }
 
 /// Every `start`..`end` block replaced by `with`.
@@ -289,12 +326,16 @@ pub fn gi_taps(gi_quality: u32) -> u32 {
 /// quality 1 all water shading, and at GI quality 0 the light cache are
 /// cut out of the text so they cost nothing when off. With `see_through`
 /// liquids and see-through solids are left to the clear pass.
-pub fn shade(water_quality: u32, gi_quality: u32, see_through: bool) -> String {
-    if !see_through {
-        return with_world(&format!("{MEDIA}\n{}", shade_body(water_quality, gi_quality)));
+pub fn shade(settings: &voxel_core::Settings) -> String {
+    if !settings.see_through {
+        return with_world(&format!("{MEDIA}\n{}", shade_body(settings)));
     }
+    let settings = &voxel_core::Settings {
+        water_quality: 0,
+        ..settings.clone()
+    };
     let body = fill(
-        &shade_body(0, gi_quality),
+        &round_past_clear(settings, &shade_body(settings)),
         &[
             (
                 "// SEE-THROUGH SKIP",
@@ -309,7 +350,9 @@ pub fn shade(water_quality: u32, gi_quality: u32, see_through: bool) -> String {
     with_world(&format!("{MEDIA}\n{UNDER}\n{body}"))
 }
 
-fn shade_body(water_quality: u32, gi_quality: u32) -> String {
+/// The surface library (surface.wgsl), light and shade.wgsl.
+fn shade_body(settings: &voxel_core::Settings) -> String {
+    let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
     let mut s = SHADE.replace(
         "const WATER_ON: bool = true;",
         &format!("const WATER_ON: bool = {};", water_quality >= 1),
@@ -317,7 +360,7 @@ fn shade_body(water_quality: u32, gi_quality: u32) -> String {
     if water_quality < 2 {
         s = swap_block(&s, "// WATER TRACE {", "// WATER TRACE }", "");
     }
-    let mut out = String::from(LIGHT);
+    let mut out = format!("{LIGHT}\n{}\n", surface(settings));
     if gi_quality == 0 {
         s = swap_all(&s, "// GI {", "// GI }", "");
         // gi_ambient is still used by the debug view.
@@ -337,6 +380,19 @@ fn shade_body(water_quality: u32, gi_quality: u32) -> String {
 /// bindings in group 2.
 fn gi_lib_ambient_only() -> String {
     "fn gi_ambient(n: vec3<f32>) -> vec3<f32> {\n    return light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);\n}\nfn gi_rand3(a: u32, b: u32, seed: u32) -> vec3<f32> {\n    return vec3<f32>(0.5);\n}\n".to_string()
+}
+
+/// The surface library (surface.wgsl): `surface_at`, with textures and
+/// rounded light cut out of the text when the settings turn them off.
+pub fn surface(settings: &voxel_core::Settings) -> String {
+    let mut s = SURFACE.to_string();
+    if settings.texture_size == 0 {
+        s = swap_all(&s, "// TEX {", "// TEX }", "");
+    }
+    if !settings.round_light {
+        s = swap_all(&s, "// ROUND {", "// ROUND }", "");
+    }
+    s
 }
 
 /// Full source of the light cache update pass (gi_update.wgsl) for a GI
@@ -365,7 +421,7 @@ pub fn gi_update(gi_quality: u32, see_through: bool) -> String {
             ),
             (
                 "// CLEAR GI PIXEL",
-                "let m1 = bitcast<u32>(mat_table[material].w);
+                "let m1 = bitcast<u32>(mat_table[material].base.w);
     // The cache learns the surface behind; a glowing pane counts as the
     // lamp it is.
     if (is_clear(material) && ((m1 >> 8u) & 255u) == 0u) {
@@ -416,6 +472,15 @@ pub const GI_EMIT_LIST: u32 = 1024;
 /// Every module by name and its full source, for validation tests and the
 /// Metal translation check.
 pub fn all() -> Vec<(&'static str, String)> {
+    let with = |water_quality, gi_quality| voxel_core::Settings {
+        water_quality,
+        gi_quality,
+        ..voxel_core::Settings::preset(voxel_core::settings::Preset::M1)
+    };
+    let solid = |water_quality, gi_quality| voxel_core::Settings {
+        see_through: false,
+        ..with(water_quality, gi_quality)
+    };
     let mut v = vec![
         ("volume_init", with_common(VOLUME_INIT)),
         ("calibrate", with_common(CALIBRATE)),
@@ -429,19 +494,27 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("shadow through", shadow(true)));
     v.push(("medium", medium()));
     v.push(("primary submerged", primary_submerged()));
-    v.push(("clear 1", clear(1, 1)));
-    v.push(("clear 2", clear(2, 2)));
-    v.push(("clear gi 0", clear(2, 0)));
-    v.push(("shade see-through", shade(2, 2, true)));
-    v.push(("shade see-through gi 0", shade(1, 0, true)));
+    v.push(("clear 1", clear(&with(1, 1))));
+    v.push(("clear 2", clear(&with(2, 2))));
+    v.push(("clear gi 0", clear(&with(2, 0))));
+    v.push(("shade see-through", shade(&with(2, 2))));
+    v.push(("shade see-through gi 0", shade(&with(1, 0))));
     v.push(("gi update through", gi_update(1, true)));
     v.push(("primary", with_world(&primary_variant(false))));
     v.push(("primary reuse", with_world(&primary_variant(true))));
     for q in 0..3 {
-        v.push((["shade water 0", "shade water 1", "shade water 2"][q as usize], shade(q, 1, false)));
+        v.push((["shade water 0", "shade water 1", "shade water 2"][q as usize], shade(&solid(q, 1))));
     }
-    v.push(("shade gi 0", shade(1, 0, false)));
-    v.push(("shade gi 2", shade(2, 2, false)));
+    v.push(("shade gi 0", shade(&solid(1, 0))));
+    v.push(("shade gi 2", shade(&solid(2, 2))));
+    v.push((
+        "shade plain surfaces",
+        shade(&voxel_core::Settings {
+            texture_size: 0,
+            round_light: false,
+            ..solid(1, 1)
+        }),
+    ));
     v.push(("gi update", gi_update(1, false)));
     v.push(("gi resolve", with_world(&gi_resolve())));
     v.push(("gi emitters", with_world(&gi_emitters())));

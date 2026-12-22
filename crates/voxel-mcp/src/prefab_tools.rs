@@ -229,7 +229,7 @@ impl VoxelServer {
         &self,
         ct: CancellationToken,
         model: Arc<voxel_gen::VoxelModel>,
-        palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+        palette: Arc<voxel_core::materials::Palette>,
         label: &str,
         view: DebugView,
         (tw, th): (u32, u32),

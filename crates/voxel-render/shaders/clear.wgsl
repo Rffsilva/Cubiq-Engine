@@ -37,11 +37,13 @@ struct Look {
     hit: bool,
     // Where, and the edge and level of the voxel there.
     p: vec3<f32>,
-    n: vec3<f32>,
+    face: vec3<f32>,
     vs: f32,
     level: u32,
     // Metres from the camera, along the ray's way.
     dist: f32,
+    // The direction light sees (surface.wgsl).
+    n: vec3<f32>,
     albedo: vec3<f32>,
     emission: f32,
     // Light from the sky and off other surfaces, and how much of that is
@@ -78,30 +80,28 @@ fn look(o: vec3<f32>, dir: vec3<f32>, dist: f32, level: u32, full: bool, r: vec3
     s.p = o + dir * t;
     s.dist = dist + t;
     s.ao = 1.0;
-    var mat: u32;
-    var variation: u32;
+    var id: u32;
+    var obj = 0u;
     if (h.hit) {
         let l = frame.levels[h.level];
-        s.n = face_normal(h.face);
+        s.face = face_normal(h.face);
         s.vs = l.voxel_size;
         s.level = h.level;
-        mat = h.material;
         let v = h.voxel + l.box_min * CHUNK_VOXELS;
-        variation = hash3(v.x, v.y, v.z, 17u) & 15u;
+        id = pack_id(h.face, h.level, h.material, 15u, hash3(v.x, v.y, v.z, 17u) & 15u, false);
         if (full && (frame.flags & FLAG_AO) != 0u) {
             s.ao = face_ao(h, l.cam_local + s.p / s.vs);
         }
     } else {
-        s.n = obj_normal(oh.index, oh.face);
+        s.face = obj_normal(oh.index, oh.face);
         s.vs = obj_voxel_size(oh.index);
-        mat = oh.material;
-        variation = hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u;
+        id = pack_id(oh.face, 0u, oh.material, 15u, hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u, false);
+        obj = oh.index + 1u;
     }
-    let m = mat_table[mat];
-    let packed = bitcast<u32>(m.w);
-    let speckle = f32(packed >> 24u) / 255.0;
-    s.albedo = m.xyz * (1.0 - 0.5 * speckle + speckle * f32(variation) / 15.0);
-    s.emission = f32((packed >> 8u) & 255u) / 255.0;
+    let k = surface_at(id, obj, s.p, dir, s.dist);
+    s.n = k.normal;
+    s.albedo = k.albedo;
+    s.emission = f32((bitcast<u32>(mat_table[id_material(id)].base.w) >> 8u) & 255u) / 255.0;
     s.amb = light.ambient_sky * (0.65 + 0.35 * s.n.y) + light.ambient_ground * (0.5 - 0.5 * s.n.y);
     if (full) {
 // GI {
@@ -190,7 +190,7 @@ fn pane_at(gid: vec2<u32>, out: ptr<function, Pane>) -> bool {
     if (face >= 6u) {
         return false;
     }
-    let packed = bitcast<u32>(mat_table[id_material(id)].w);
+    let packed = bitcast<u32>(mat_table[id_material(id)].base.w);
     if ((packed & MAT_SEE_THROUGH) == 0u) {
         return false;
     }
@@ -231,7 +231,7 @@ fn pane_at(gid: vec2<u32>, out: ptr<function, Pane>) -> bool {
 
 fn finish(gid: vec2<u32>, q: Pane, seen: Look, sun: vec4<f32>, rnd: vec3<f32>) {
     let c = vec2<i32>(gid);
-    let m = mat_table[q.material];
+    let m = mat_table[q.material].base;
     let packed = bitcast<u32>(m.w);
     let liquid = (packed & MAT_LIQUID) != 0u;
     let rough = f32(packed & 255u) / 255.0;
@@ -287,12 +287,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     let rnd = gi_rand3(gid.x, gid.y, 53u);
     var key = 0u;
     if (on) {
-        let m = mat_table[pane.material];
+        let m = mat_table[pane.material].base;
         if (mat_clear(bitcast<u32>(m.w)) > 0.0) {
             seen = look(pane.d * pane.t, pane.dir, pane.t, pane.level, true, rnd);
-            if (seen.hit && dot(seen.n, frame.sun) > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {
-                ask_at[li] = vec4<f32>(seen.p + seen.n * (0.5 * seen.vs), 0.0);
-                key = (pack4x8snorm(vec4<f32>(seen.n, 0.0)) & 0xffffffu) | ((seen.level + 1u) << 24u);
+            if (seen.hit && dot(seen.face, frame.sun) > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {
+                ask_at[li] = vec4<f32>(seen.p + seen.face * (0.5 * seen.vs), 0.0);
+                key = (pack4x8snorm(vec4<f32>(seen.face, 0.0)) & 0xffffffu) | ((seen.level + 1u) << 24u);
             }
         } else {
             seen.body = m.xyz;
@@ -307,7 +307,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     if (key != 0u) {
         if (ask_key[lead] == key) {
             let off = ask_at[lead].xyz - ask_at[li].xyz;
-            if (abs(dot(off, seen.n)) < 0.1 * seen.vs && dot(off, off) < 4.0 * seen.vs * seen.vs) {
+            if (abs(dot(off, seen.face)) < 0.1 * seen.vs && dot(off, off) < 4.0 * seen.vs * seen.vs) {
                 source = lead;
             }
         }
@@ -322,7 +322,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     }
     workgroupBarrier();
     if (on) {
-        var sun = vec4<f32>(1.0, 1.0, 1.0, 0.0);
+        // A face turned away from the sun gets none.
+        var sun = vec4<f32>(vec3<f32>(select(1.0, 0.0, (frame.flags & FLAG_SHADOWS) != 0u)), 0.0);
         if (key != 0u) {
             sun = answers[source];
         }

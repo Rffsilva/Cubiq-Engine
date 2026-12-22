@@ -276,6 +276,7 @@ fn project_materials_can_be_liquid() {
     let mut s = pit(&d);
     let lava = s
         .material_define_full(&MaterialSpec {
+            surface: None,
             name: "lava".into(),
             color: "#ff5a1f".into(),
             roughness: 0.4,
@@ -355,6 +356,7 @@ fn glass_stops_bodies_but_not_eyes() {
         variation: 0.0,
         liquid: false,
         transparency,
+        surface: None,
         description: String::new(),
     };
     s.material_define_full(&spec("green_glass", 0.7)).unwrap();

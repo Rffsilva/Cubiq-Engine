@@ -675,6 +675,36 @@ exactly that, and the engine counts whether it is so.
 
 For a quick plain prop from a few words, `model_design` is enough.
 
+## Surface textures: Grain
+
+A material is a colour; a texture gives its surface detail finer than a
+voxel, with relief that catches the light. The built-in materials have
+one already. The world, stamped models and moving characters all show them.
+
+- `texture_list` shows what there is: turf, rock, bark, brick, planks,
+  stone_blocks, roof_tiles, skin, leather, fur, scales, cloth, worn_metal
+  and more. Look at one with `texture_look {"name": "bark"}`.
+- `material_texture {"materials": ["demon_*"], "texture": "leather",
+  "round": 1}` gives it to materials; the name may end in `*`,
+  `"!demon_7"` leaves one out (a sword among skin; `material_list` marks
+  a model's metal and glowing colours), and
+  built-in materials (`rock`, `brick`) can change too. `size` is metres
+  per tile, `relief` how strong it looks (0 to 4), `"texture": "none"`
+  takes it off. `material_define` takes the same as `surface`.
+- `round` is how light falls: 1 follows the shape (bodies, rocks, hills),
+  0 keeps every cube sharp (walls, furniture, a blocky style). Models made
+  with Clay are round from the start, and colours with `surface=skin`,
+  `leather`, `fur`, `bark`, `horn`, `cloth` or `worn` get a texture too. The outline stays made of voxels.
+- `texture_language` is the whole language and `texture_source` the text
+  of any texture. `texture_write {"name": "old_brick", "source": "..."}`
+  saves yours and answers with a picture and a report; read its notes and
+  write again. `picture file=...` in the text uses a photo or painting
+  from the project (check its licence).
+- Judge it in place: `render_view` from 2 to 3 m and again from 20 m.
+  Detail smaller than a pixel fades out on its own.
+- The person's quality preset sets how sharp textures are; a game never
+  needs them to be playable.
+
 ## Prefabs: build once, place many
 
 - Build a thing once (a house, tree, lamp post, wall segment), then

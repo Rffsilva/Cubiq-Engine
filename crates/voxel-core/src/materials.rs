@@ -1,4 +1,6 @@
-//! The global material table: 16 bytes per material id on the GPU.
+//! The global material table: 32 bytes per material id on the GPU.
+
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -11,7 +13,82 @@ pub struct MaterialGpu {
     /// transparency, 24-31 variation (per-voxel brightness speckle). See
     /// [`pack`] and [`clear_bits`].
     pub packed: u32,
+    /// Texture and rounded light: see [`surface`].
+    pub surface: [f32; 4],
 }
+
+impl MaterialGpu {
+    /// A plain material: no texture, cube faces lit flat.
+    pub const fn plain(albedo: [f32; 3], packed: u32) -> Self {
+        Self {
+            albedo,
+            packed,
+            surface: [0.0; 4],
+        }
+    }
+}
+
+/// [`MaterialGpu::surface`]: texture layer + 1 (0 none), tiles per metre,
+/// how strong the relief is, how round the light falls (0 cube faces, 1
+/// smoothed over the voxels around).
+pub fn surface(layer: Option<usize>, tile_m: f32, relief: f32, round: f32) -> [f32; 4] {
+    [layer.map_or(0.0, |l| l as f32 + 1.0), 1.0 / tile_m.max(0.01), relief, round]
+}
+
+/// The material table with the textures its layers point at (the built-in
+/// ones first). Reads like the list of materials.
+#[derive(Clone, Debug)]
+pub struct Palette {
+    pub list: Vec<MaterialGpu>,
+    pub textures: Vec<Arc<voxel_grain::Recipe>>,
+}
+
+impl Palette {
+    /// Materials that use no textures but the built-in ones.
+    pub fn new(list: Vec<MaterialGpu>) -> Self {
+        Self {
+            list,
+            textures: voxel_grain::builtin().to_vec(),
+        }
+    }
+}
+
+impl std::ops::Deref for Palette {
+    type Target = Vec<MaterialGpu>;
+    fn deref(&self) -> &Vec<MaterialGpu> {
+        &self.list
+    }
+}
+
+/// Texture (a built-in one's name) and rounded light a built-in material
+/// starts with. A game can change both (`material_texture`).
+pub fn default_look(i: u16) -> (Option<&'static str>, f32) {
+    use id::*;
+    match i {
+        GRASS | UNDERGROWTH => (Some("turf"), 1.0),
+        DIRT => (Some("soil"), 1.0),
+        ROCK => (Some("rock"), 1.0),
+        SNOW => (Some("snow"), 1.0),
+        SAND => (Some("sand"), 1.0),
+        BARK => (Some("bark"), 1.0),
+        LEAVES | LEAVES_DARK => (Some("foliage"), 1.0),
+        MOSS_ROCK => (Some("mossy_rock"), 1.0),
+        CONCRETE => (Some("concrete"), 0.0),
+        ASPHALT => (Some("asphalt"), 0.0),
+        BRICK_RED => (Some("brick"), 0.0),
+        ROOF => (Some("roof_tiles"), 0.0),
+        _ => (None, 0.0),
+    }
+}
+
+/// Place of a built-in texture in [`Palette::textures`].
+pub fn builtin_layer(name: &str) -> Option<usize> {
+    voxel_grain::BUILTIN.iter().position(|b| b.0 == name)
+}
+
+/// Speckle of a built-in material that has a texture: the texture brings
+/// the detail, and strong speckle would show the voxel grid through it.
+pub const TEXTURED_VARIATION: u8 = 15;
 
 /// Default per-voxel brightness variation, 0..255 (0.2).
 pub const DEFAULT_VARIATION: u8 = 51;
@@ -84,26 +161,21 @@ pub const PROJECT_BASE: u16 = 256;
 
 /// sRGB `0xrrggbb` to the GPU's linear colour.
 pub fn from_srgb(rgb: u32, roughness: u8, emission: u8) -> MaterialGpu {
-    MaterialGpu {
-        albedo: srgb(rgb),
-        packed: pack(roughness, emission, false, DEFAULT_VARIATION),
-    }
+    MaterialGpu::plain(srgb(rgb), pack(roughness, emission, false, DEFAULT_VARIATION))
 }
 
 pub fn table() -> Vec<MaterialGpu> {
     use id::*;
-    let mut t = vec![
-        MaterialGpu {
-            albedo: [1.0, 0.0, 1.0],
-            packed: 0
-        };
-        COUNT
-    ];
+    let mut t = vec![MaterialGpu::plain([1.0, 0.0, 1.0], 0); COUNT];
     let mut set = |i: u16, rgb: u32, rough: u32, emit: u32| {
-        t[i as usize] = MaterialGpu {
-            albedo: srgb(rgb),
-            packed: rough | emit << 8 | (DEFAULT_VARIATION as u32) << 24,
-        };
+        let (texture, round) = default_look(i);
+        let layer = texture.and_then(builtin_layer);
+        let speckle = if layer.is_some() { TEXTURED_VARIATION } else { DEFAULT_VARIATION };
+        let mut m = MaterialGpu::plain(srgb(rgb), pack(rough as u8, emit as u8, false, speckle));
+        if let Some(l) = layer {
+            m.surface = surface(layer, voxel_grain::builtin()[l].size, 1.0, round);
+        }
+        t[i as usize] = m;
     };
     set(GRASS, 0x5a8a3a, 220, 0);
     set(DIRT, 0x7a5a3c, 240, 0);
@@ -126,14 +198,8 @@ pub fn table() -> Vec<MaterialGpu> {
     // Water: smooth (sharp sky highlights) and almost free of speckle, so
     // a pond reads as one calm surface. Three quarters of the light gets
     // through a metre of it: a pond shows its bed, a lake does not.
-    t[WATER as usize] = MaterialGpu {
-        albedo: srgb(0x2b6f9e),
-        packed: pack(26, 0, false, 10) | FLAG_LIQUID | clear_bits(0.75),
-    };
-    t[GLASS as usize] = MaterialGpu {
-        albedo: srgb(0xe2f0f2),
-        packed: pack(8, 0, false, 0) | clear_bits(0.9),
-    };
+    t[WATER as usize] = MaterialGpu::plain(srgb(0x2b6f9e), pack(26, 0, false, 10) | FLAG_LIQUID | clear_bits(0.75));
+    t[GLASS as usize] = MaterialGpu::plain(srgb(0xe2f0f2), pack(8, 0, false, 0) | clear_bits(0.9));
     t
 }
 

@@ -1229,6 +1229,7 @@ impl Session {
         for m in self.materials().project() {
             if used_materials.contains(&m.id) {
                 let spec = MaterialSpec {
+                    surface: m.surface.clone(),
                     name: m.name.clone(),
                     color: m.color.clone(),
                     roughness: m.roughness,

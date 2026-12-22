@@ -10,13 +10,14 @@ use std::collections::HashMap;
 use glam::IVec3;
 use schemars::JsonSchema;
 use serde::Serialize;
+use voxel_clay::model::Surface;
 use voxel_clay::report::{Report, report};
 use voxel_clay::{Field, Fine, Mesh, Model, Paint};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
-use crate::materials::MaterialSpec;
+use crate::materials::{MaterialSpec, ProjectMaterial};
 use crate::mesh_import::reduce_colours;
 use crate::models::FineModel;
 use crate::prefabs::{PrefabInfo, check_description};
@@ -263,8 +264,30 @@ fn joints(m: &Model, cells: Vec<(IVec3, Paint, u32)>, cell: f32) -> Vec<RigPart>
 }
 
 /// Matt, metal or glowing.
+/// Textures for the surfaces Clay can name, where the voxels do not
+/// already show the pattern themselves.
+const TEXTURES: [Option<&str>; 7] = [
+    None,
+    Some("skin"),
+    Some("leather"),
+    Some("fur"),
+    Some("bark"),
+    Some("cloth"),
+    Some("worn_metal"),
+];
+
+/// Plain, metal or glowing, for each of the textures.
 fn kind(p: &Paint) -> usize {
-    if p.glow > 0.25 { 2 } else { (p.metal > 0.5) as usize }
+    let texture = match p.surface {
+        Surface::Skin | Surface::Pores => 1,
+        Surface::Leather => 2,
+        Surface::Fur | Surface::Hair => 3,
+        Surface::Bark | Surface::Horn => 4,
+        Surface::Cloth => 5,
+        Surface::Worn | Surface::Hammered => 6,
+        _ => 0,
+    };
+    texture * 3 + if p.glow > 0.25 { 2 } else { (p.metal > 0.5) as usize }
 }
 
 fn rgb(p: &Paint) -> [u8; 3] {
@@ -411,8 +434,8 @@ impl Session {
     /// A project material for each colour, reduced to about `most`.
     #[allow(clippy::type_complexity)]
     fn clay_materials(&mut self, name: &str, cells: &[(IVec3, Paint)], most: usize) -> ApiResult<(HashMap<(usize, [u8; 3]), u16>, usize)> {
-        let mut hist: [HashMap<[u8; 3], u64>; 3] = Default::default();
-        let mut rough = [(0.0f64, 0u64); 3];
+        let mut hist: [HashMap<[u8; 3], u64>; 3 * TEXTURES.len()] = Default::default();
+        let mut rough = [(0.0f64, 0u64); 3 * TEXTURES.len()];
         for (_, p) in cells {
             let k = kind(p);
             *hist[k].entry(rgb(p)).or_default() += 1;
@@ -420,6 +443,9 @@ impl Session {
             rough[k].1 += 1;
         }
         let kinds = hist.iter().filter(|h| !h.is_empty()).count();
+        // Plain colours share by how much of the model they cover.
+        let plain: u64 = rough.iter().step_by(3).map(|r| r.1).sum();
+        let mut used = std::collections::HashSet::new();
         let mut mats = self.materials().clone();
         let mut map = HashMap::new();
         let base: String = name.chars().take(56).collect();
@@ -428,12 +454,16 @@ impl Session {
             // Metal and light need few shades.
             let share = if kinds == 1 {
                 most
-            } else if k == 0 {
-                (most * 3).div_ceil(4)
+            } else if k % 3 == 0 {
+                ((most * 3 * rough[k].1 as usize).div_ceil(4 * plain.max(1) as usize)).max(2)
             } else {
                 (most / 8).max(1)
             };
-            let (metal, glow) = (k == 1, if k == 2 { 0.8f32 } else { 0.0 });
+            let (metal, glow) = (k % 3 == 1, if k % 3 == 2 { 0.8f32 } else { 0.0 });
+            let look = crate::textures::Surface {
+                texture: TEXTURES[k / 3].map(String::from),
+                ..crate::textures::Surface::rounded()
+            };
             let mut ids: HashMap<[u8; 3], u16> = HashMap::new();
             let less = reduce_colours(h, share);
             let mut order: Vec<_> = less.iter().collect();
@@ -443,13 +473,24 @@ impl Session {
                     Some(i) => *i,
                     None => {
                         let color = format!("#{:02x}{:02x}{:02x}", to[0], to[1], to[2]);
-                        let have = mats
-                            .project()
+                        // The model's own colours keep the texture they were
+                        // given; others only fit when they look the same.
+                        let own = |n: &str| n.strip_prefix(&base).is_some_and(|r| r.starts_with('_'));
+                        let same = |m: &&ProjectMaterial| {
+                            m.color == color && m.metal == metal && (m.emission > 0.0) == (glow > 0.0) && !m.liquid && !used.contains(&m.id)
+                        };
+                        let all = mats.project();
+                        let have = all
                             .iter()
-                            .find(|m| {
-                                m.color == color && m.metal == metal && (m.emission > 0.0) == (k == 2) && !m.liquid && m.transparency == 0.0
-                            })
-                            .map(|m| m.id);
+                            .filter(same)
+                            .find(|m| m.surface.as_ref() == Some(&look))
+                            .or_else(|| all.iter().filter(same).find(|m| own(&m.name)))
+                            .map(|m| (m.id, m.name.clone(), m.surface.is_none()));
+                        if let Some((_, n, true)) = &have {
+                            mats.set_surface(n, look.clone());
+                            made += 1;
+                        }
+                        let have = have.map(|h| h.0);
                         match have {
                             Some(i) => i,
                             None => {
@@ -458,6 +499,7 @@ impl Session {
                                 }
                                 made += 1;
                                 mats.define_full(&MaterialSpec {
+                                    surface: Some(look.clone()),
                                     name: format!("{base}_{n}"),
                                     color,
                                     roughness: ((rough[k].0 / rough[k].1.max(1) as f64) as f32).clamp(0.05, 1.0),
@@ -466,13 +508,14 @@ impl Session {
                                     variation: 0.06,
                                     liquid: false,
                                     transparency: 0.0,
-                                    description: format!("a colour of the model {name}"),
+                                    description: format!("a {}colour of the model {name}", ["", "metal ", "glowing "][k % 3]),
                                 })?
                             }
                         }
                     }
                 };
                 ids.insert(*to, id);
+                used.insert(id);
                 map.insert((k, *from), id);
             }
         }

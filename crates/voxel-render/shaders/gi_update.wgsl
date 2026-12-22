@@ -122,7 +122,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let r = gi_rand3(px.x, px.y, 43u + salt);
     let p_in = p - n * (0.5 * vs);
     // A glowing surface seen on screen is an emitter too.
-    let m0 = mat_table[material];
+    let m0 = mat_table[material].base;
     let glow0 = f32((bitcast<u32>(m0.w) >> 8u) & 255u) / 255.0;
     if (glow0 > 0.0) {
         let l = frame.levels[level];
@@ -150,7 +150,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let q = o + dir * h.t;
         let nq = face_normal(h.face);
         let vq = frame.levels[h.level].voxel_size;
-        let m = mat_table[h.material];
+        let m = mat_table[h.material].base;
         let packed = bitcast<u32>(m.w);
         let emission = f32((packed >> 8u) & 255u) / 255.0;
         var sun = 0.0;

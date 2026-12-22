@@ -33,7 +33,7 @@ fn clear_enter(mat: u32, t: f32) {
         return;
     }
     if (cl_mat != 0u) {
-        let m = mat_table[cl_mat];
+        let m = mat_table[cl_mat].base;
         if ((bitcast<u32>(m.w) & MAT_LIQUID) != 0u) {
             clear_add(m, liquid_pass(m, t - cl_enter));
             cl_wet = true;
@@ -42,7 +42,7 @@ fn clear_enter(mat: u32, t: f32) {
     cl_mat = mat;
     cl_enter = t;
     if (mat != 0u) {
-        let m = mat_table[mat];
+        let m = mat_table[mat].base;
         if ((bitcast<u32>(m.w) & MAT_LIQUID) == 0u) {
             clear_add(m, pane_pass(m));
         }
