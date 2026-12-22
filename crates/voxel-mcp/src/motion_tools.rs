@@ -21,6 +21,7 @@ use voxel_api::{ApiError, ApiResult, ErrorCode, Session};
 use voxel_kata::Motion;
 use voxel_kata::compare::{Comparison, compare};
 use voxel_kata::eyes::{self, Seen};
+use voxel_kata::motion::heading;
 
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 
@@ -94,6 +95,11 @@ pub struct MotionPick {
     /// Frames to skip at the start of a recording (many begin with a T-pose).
     #[serde(default)]
     pub skip: usize,
+    /// Leave a recording where it stood in its scene, instead of starting
+    /// it at the origin facing forward: for two people recorded together,
+    /// or a take that belongs somewhere.
+    #[serde(default)]
+    pub keep_place: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -152,6 +158,9 @@ pub struct MotionMatched {
     /// How close the copy is to the recording.
     pub comparison: Comparison,
     pub seconds: f64,
+    /// Where the copy begins: metres forward and right of the origin, and
+    /// the way it faces, degrees to the right.
+    pub begins: [f64; 3],
     pub keys: usize,
     pub source_bytes: usize,
     /// The first lines of the source (motion_source gives all of it).
@@ -197,6 +206,7 @@ fn load(s: &Session, p: &MotionPick) -> ApiResult<(Motion, Option<String>)> {
             to: p.to,
             fps: p.fps,
             skip: p.skip,
+            in_place: p.keep_place,
         };
         return Ok((s.motion_recording(f, &r)?, None));
     }
@@ -244,6 +254,9 @@ fn play_it(c: &MotionClip) -> String {
         out += "  -- characters with this rig play it by themselves";
     } else if !c.looping {
         out += &format!("\ngame.after({:.2}, function() game.play(id, nil) end)", c.seconds);
+    }
+    for h in &c.held {
+        out += &format!("\n{h}");
     }
     if c.travel[0].hypot(c.travel[1]) > 0.15 {
         out += &format!(
@@ -304,6 +317,10 @@ fn matched(s: &Session, a: &MotionMatchArgs) -> ApiResult<MotionMatched> {
     Ok(MotionMatched {
         comparison: r.comparison,
         seconds: (m.length() * 100.0).round() / 100.0,
+        begins: {
+            let turn = m.turns.first().map_or(0.0, |q| heading(*q).to_degrees());
+            [m.root[0].x * 100.0, m.root[0].z * 100.0, turn * 100.0].map(|v| v.round() / 100.0 + 0.0)
+        },
         keys: r.keys,
         source_bytes: source.len(),
         source_start: start,
