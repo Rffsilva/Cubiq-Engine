@@ -84,6 +84,13 @@ jobs:
             { echo '```'; cat after1.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             "$GITHUB_WORKSPACE/speed-switches.sh" ./after switches
           fi
+      - name: Smooth people
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          ./after speed --scenes terrain --scales 1 --people 0,1,8,64 --no-calibration \
+            --out people.json | tee people.txt
+          { echo '```'; cat people.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
