@@ -1,0 +1,737 @@
+//! Reading Kata: text to a [`Kata`], with every mistake reported by line.
+
+use std::collections::BTreeMap;
+
+use glam::{DQuat, DVec3};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::body::{Body, Bone, channel, other_side};
+use crate::curve::{EASES, Ease};
+use crate::play;
+
+/// Longest movement, seconds.
+pub const MAX_LENGTH: f64 = 120.0;
+/// Largest source.
+pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Problem {
+    /// Line in the source, from 1.
+    pub line: usize,
+    pub message: String,
+}
+
+/// What a pose says about one bone or the hips' place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pose {
+    /// Three numbers (degrees) per bone index.
+    pub turns: BTreeMap<usize, DVec3>,
+    /// Which way the hips face (degrees, right is +, may pass 360).
+    pub facing: Option<f64>,
+    /// Hips from their standing place: forward, up, right (metres).
+    pub fwd: Option<f64>,
+    pub up: Option<f64>,
+    pub right: Option<f64>,
+    /// Hands and feet put at a place: forward, up from the floor, right of
+    /// the point on the floor under the hips, the way the hips face.
+    pub reach: BTreeMap<usize, DVec3>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beat {
+    pub t: f64,
+    pub pose: Pose,
+    pub ease: Ease,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exact {
+    pub t: f64,
+    pub v: DVec3,
+    /// Hips only: facing, degrees.
+    pub facing: f64,
+    pub ease: Ease,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wave {
+    pub bone: usize,
+    pub size: DVec3,
+    pub every: f64,
+    pub phase: f64,
+    pub span: Option<(f64, f64)>,
+}
+
+/// What the movement is for, and the checks that go with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meant {
+    pub what: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kata {
+    pub body: Body,
+    pub length: Option<f64>,
+    pub looped: bool,
+    pub in_place: bool,
+    pub mirror: bool,
+    pub speed: f64,
+    pub lag: f64,
+    pub meant: Option<Meant>,
+    pub beats: Vec<Beat>,
+    /// Exact turns per bone.
+    pub tracks: BTreeMap<usize, Vec<Exact>>,
+    /// Exact hips place (from the standing place).
+    pub path: Vec<Exact>,
+    pub waves: Vec<Wave>,
+    pub airs: Vec<(f64, f64)>,
+    pub plants: Vec<(usize, f64, f64)>,
+    pub events: Vec<(f64, String)>,
+    pub base: Option<Base>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Base {
+    pub kata: Box<Kata>,
+    pub from: f64,
+    pub to: Option<f64>,
+}
+
+/// Finds another movement by name, for `base NAME`.
+pub type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+struct Reader<'a> {
+    k: Kata,
+    poses: BTreeMap<String, Pose>,
+    problems: Vec<Problem>,
+    line: usize,
+    lookup: Lookup<'a>,
+    depth: usize,
+}
+
+pub fn parse(src: &str) -> Result<Kata, Vec<Problem>> {
+    parse_with(src, &|n| crate::moves::source(n).map(str::to_string))
+}
+
+pub fn parse_with(src: &str, lookup: Lookup) -> Result<Kata, Vec<Problem>> {
+    parse_deep(src, lookup, 0)
+}
+
+fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Problem>> {
+    if src.len() > MAX_BYTES {
+        return Err(vec![Problem {
+            line: 1,
+            message: format!("the source is over {} MB", MAX_BYTES / 1024 / 1024),
+        }]);
+    }
+    let mut r = Reader {
+        k: Kata {
+            body: Body::human(1.75),
+            length: None,
+            looped: false,
+            in_place: false,
+            mirror: false,
+            speed: 1.0,
+            lag: 0.0,
+            meant: None,
+            beats: Vec::new(),
+            tracks: BTreeMap::new(),
+            path: Vec::new(),
+            waves: Vec::new(),
+            airs: Vec::new(),
+            plants: Vec::new(),
+            events: Vec::new(),
+            base: None,
+        },
+        poses: BTreeMap::new(),
+        problems: Vec::new(),
+        line: 0,
+        lookup,
+        depth,
+    };
+    r.poses.insert("stand".into(), Pose::default());
+    for (n, line, indented) in join(src) {
+        r.line = n;
+        r.statement(&line, indented);
+    }
+    r.finish()
+}
+
+/// Lines without comments; indented lines continue the one above.
+fn join(src: &str) -> Vec<(usize, String, bool)> {
+    let mut out: Vec<(usize, String, bool)> = Vec::new();
+    for (i, raw) in src.lines().enumerate() {
+        let l = raw.split("//").next().unwrap_or("");
+        if l.trim().is_empty() {
+            continue;
+        }
+        let indented = l.starts_with([' ', '\t']);
+        out.push((i + 1, l.trim().to_string(), indented));
+    }
+    out
+}
+
+fn num(s: &str) -> Option<f64> {
+    let v: f64 = match s.strip_suffix("ms") {
+        Some(m) => m.parse::<f64>().ok()? / 1000.0,
+        None => s.strip_suffix('s').unwrap_or(s).parse().ok()?,
+    };
+    (v.is_finite() && v.abs() < 1e6).then_some(v)
+}
+
+fn triple(s: &str) -> Option<DVec3> {
+    let p: Vec<f64> = s.split(',').map(num).collect::<Option<_>>()?;
+    (p.len() == 3).then(|| DVec3::new(p[0], p[1], p[2]))
+}
+
+fn span(s: &str) -> Option<(f64, f64)> {
+    let (a, b) = s.split_once('-')?;
+    let (a, b) = (num(a)?, num(b)?);
+    (b > a).then_some((a, b))
+}
+
+/// The nearest of `all` to a misspelt word.
+fn nearest<'a>(w: &str, all: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    all.map(|a| (distance(w, a), a)).filter(|d| d.0 <= 2).min().map(|d| d.1)
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, c) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let d = prev + usize::from(c != b[j]);
+            prev = row[j + 1];
+            row[j + 1] = d.min(row[j] + 1).min(prev + 1);
+        }
+    }
+    row[b.len()]
+}
+
+const STATEMENTS: &str = "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, event";
+
+/// Directions for `point=`, in the parent's frame.
+fn direction(s: &str, name: &str) -> Option<DVec3> {
+    let out = match crate::body::side(name) {
+        crate::body::Side::Left => -DVec3::Z,
+        _ => DVec3::Z,
+    };
+    let mut d = DVec3::ZERO;
+    for w in s.split('+') {
+        d += match w {
+            "front" | "forward" => DVec3::X,
+            "back" => -DVec3::X,
+            "up" => DVec3::Y,
+            "down" => -DVec3::Y,
+            "side" | "out" => out,
+            "across" | "in" => -out,
+            "left" => -DVec3::Z,
+            "right" => DVec3::Z,
+            _ => return None,
+        };
+    }
+    d.try_normalize()
+}
+
+impl Reader<'_> {
+    fn bad(&mut self, m: impl Into<String>) {
+        if self.problems.len() < 40 {
+            self.problems.push(Problem {
+                line: self.line,
+                message: m.into(),
+            });
+        }
+    }
+
+    fn time(&mut self, s: &str, what: &str) -> Option<f64> {
+        match num(s) {
+            Some(t) if (0.0..=MAX_LENGTH).contains(&t) => Some(t),
+            _ => {
+                self.bad(format!("{what}: '{s}' is not a time in seconds (0 to {MAX_LENGTH})"));
+                None
+            }
+        }
+    }
+
+    /// Bones a word names: one, or a pair ("arms", "knees", "feet").
+    fn bones(&mut self, w: &str) -> Vec<usize> {
+        if let Some(i) = self.k.body.index(w) {
+            return vec![i];
+        }
+        let single = match w {
+            "feet" => "foot",
+            _ => w.strip_suffix('s').unwrap_or(w),
+        };
+        let pair: Vec<usize> = ["_l", "_r"].iter().filter_map(|s| self.k.body.index(&format!("{single}{s}"))).collect();
+        if pair.len() == 2 {
+            return pair;
+        }
+        let names: Vec<String> = self.k.body.bones.iter().map(|b| b.name.clone()).collect();
+        let hint = nearest(w, names.iter().map(String::as_str)).map_or(String::new(), |n| format!(", did you mean '{n}'?"));
+        let list = if names.len() > 40 { String::new() } else { format!(" (bones: {}; pairs: arms, elbows, hands, legs, knees, feet)", names.join(" ")) };
+        self.bad(format!("there is no bone '{w}'{hint}{list}"));
+        Vec::new()
+    }
+
+    fn statement(&mut self, line: &str, indented: bool) {
+        // Indented lines belong to the pose or beat above.
+        let first = line.split([' ', ':']).next().unwrap_or("");
+        if indented && !STATEMENTS.split(", ").any(|s| s == first) {
+            self.bad(format!("'{first}': an indented line must follow a pose or an at line"));
+            return;
+        }
+        let rest = line[first.len()..].trim();
+        match first {
+            "body" => self.body(rest),
+            "bone" => self.bone(rest),
+            "length" => self.k.length = self.time(rest, "length").filter(|t| *t > 0.0),
+            "loop" => self.k.looped = true,
+            "in_place" => self.k.in_place = true,
+            "mirror" => self.k.mirror = true,
+            "speed" => match num(rest) {
+                Some(s) if (0.05..=20.0).contains(&s) => self.k.speed = s,
+                _ => self.bad("speed is a factor from 0.05 to 20: 1.2 is a fifth faster"),
+            },
+            "lag" => match num(rest) {
+                Some(s) if (0.0..=0.2).contains(&s) => self.k.lag = s,
+                _ => self.bad("lag is seconds per joint, 0 to 0.2 (0.03 is natural)"),
+            },
+            "meant" => {
+                if rest.is_empty() {
+                    self.bad("meant needs a word for what the movement is: meant kick");
+                } else {
+                    self.k.meant = Some(Meant { what: rest.to_lowercase() });
+                }
+            }
+            "base" => self.base(rest),
+            "pose" => self.pose(rest),
+            "at" => self.at(rest),
+            "track" => self.track(rest),
+            "path" => self.path(rest),
+            "wave" => self.wave(rest),
+            "air" => match span(rest) {
+                Some(s) => self.k.airs.push(s),
+                None => self.bad("air needs a span in seconds: air 0.3-0.7"),
+            },
+            "plant" => {
+                let mut w = rest.split_whitespace();
+                let (b, s) = (w.next().unwrap_or(""), w.next().and_then(span));
+                let bones = self.bones(b);
+                match s {
+                    Some((a, z)) => self.k.plants.extend(bones.into_iter().map(|b| (b, a, z))),
+                    None => self.bad("plant needs a hand or foot and a span: plant foot_l 0-0.4"),
+                }
+            }
+            "event" => {
+                let mut w = rest.split_whitespace();
+                match (w.next().and_then(num), w.next()) {
+                    (Some(t), Some(n)) => self.k.events.push((t, n.to_string())),
+                    _ => self.bad("event needs a time and a name: event 0.42 hit"),
+                }
+            }
+            _ => {
+                let hint = nearest(first, STATEMENTS.split(", ")).map_or(String::new(), |n| format!(", did you mean '{n}'?"));
+                self.bad(format!("'{first}' is not a statement{hint} (statements: {STATEMENTS})"));
+            }
+        }
+    }
+
+    fn body(&mut self, rest: &str) {
+        let mut w = rest.split_whitespace();
+        let kind = w.next().unwrap_or("human").to_string();
+        let mut height = None;
+        let mut person = false;
+        for a in w {
+            match a.split_once('=') {
+                None if kind == "custom" && a == "human" => person = true,
+                Some(("height", v)) => match num(v) {
+                    Some(h) if (0.02..=50.0).contains(&h) => height = Some(h),
+                    _ => self.bad("height is metres, 0.02 to 50"),
+                },
+                _ => self.bad(format!("body: '{a}' is not a setting (height=1.75)")),
+            }
+        }
+        match Body::named(&kind, height) {
+            Some(b) => {
+                self.k.body = b;
+                if person {
+                    self.k.body.kind = "human".into();
+                }
+            }
+            None => self.bad(format!("there is no body '{kind}': human, dog, or custom with your own bone lines")),
+        }
+    }
+
+    fn bone(&mut self, rest: &str) {
+        let mut w = rest.split_whitespace();
+        let Some(name) = w.next() else {
+            self.bad("bone needs a name: bone tail parent=hips at=-0.1,0,0 tip=-0.3,0,0");
+            return;
+        };
+        let was = self.k.body.index(name);
+        let mut b = match was {
+            Some(i) => self.k.body.bones[i].clone(),
+            None => Bone {
+                name: name.into(),
+                parent: None,
+                at: DVec3::ZERO,
+                tip: None,
+            },
+        };
+        for a in w {
+            match a.split_once('=') {
+                Some(("parent", p)) => match self.k.body.index(p) {
+                    Some(i) if was.is_none_or(|w| i < w) => b.parent = Some(i),
+                    _ => self.bad(format!("bone '{name}': the parent '{p}' must come before it")),
+                },
+                Some(("at", v)) => match triple(v) {
+                    Some(v) => b.at = v,
+                    None => self.bad("at is forward,up,right in metres: at=0,-0.4,0"),
+                },
+                Some(("tip", v)) => match triple(v) {
+                    Some(v) => b.tip = Some(v),
+                    None => self.bad("tip is forward,up,right in metres"),
+                },
+                _ => self.bad(format!("bone: '{a}' is not a setting (parent=, at=, tip=)")),
+            }
+        }
+        match was {
+            Some(i) => self.k.body.bones[i] = b,
+            None => self.k.body.bones.push(b),
+        }
+    }
+
+    fn base(&mut self, rest: &str) {
+        let mut w = rest.split_whitespace();
+        let name = w.next().unwrap_or("").to_string();
+        let (mut from, mut to) = (0.0, None);
+        for a in w {
+            match a.split_once('=') {
+                Some(("from", v)) => from = self.time(v, "from").unwrap_or(0.0),
+                Some(("to", v)) => to = self.time(v, "to"),
+                _ => self.bad(format!("base: '{a}' is not a setting (from=, to= seconds)")),
+            }
+        }
+        if self.depth > 3 {
+            self.bad("movements may be based on each other at most 3 deep");
+            return;
+        }
+        match (self.lookup)(&name) {
+            Some(src) => match parse_deep(&src, self.lookup, self.depth + 1) {
+                Ok(k) => {
+                    self.k.body = k.body.clone();
+                    self.k.looped |= k.looped && to.is_none() && from == 0.0;
+                    self.k.base = Some(Base {
+                        kata: Box::new(k),
+                        from,
+                        to,
+                    });
+                }
+                Err(e) => self.bad(format!("base '{name}' has problems of its own: {}", e[0].message)),
+            },
+            None => self.bad(format!("there is no movement '{name}' (motion_language lists the built-in ones)")),
+        }
+    }
+
+    /// `NAME [= OTHER]: settings` with settings separated by `;`.
+    fn pose(&mut self, rest: &str) {
+        let (head, body) = rest.split_once(':').unwrap_or((rest, ""));
+        let (name, from) = match head.split_once('=') {
+            Some((a, b)) => (a.trim(), Some(b.trim())),
+            None => (head.trim(), None),
+        };
+        if name.is_empty() || name.contains(' ') {
+            self.bad("a pose needs one name: pose guard: knees bend=20; elbows bend=100");
+            return;
+        }
+        let (from, flip) = match from.and_then(|f| f.strip_prefix("mirror ")) {
+            Some(f) => (Some(f.trim()), true),
+            None => (from, false),
+        };
+        let mut p = match from {
+            None => Pose::default(),
+            Some(f) => match self.poses.get(f) {
+                Some(p) => p.clone(),
+                None => {
+                    self.bad(format!("there is no pose '{f}' above this line"));
+                    Pose::default()
+                }
+            },
+        };
+        if flip {
+            p = mirrored(&self.k.body, &p);
+        }
+        self.settings(body, &mut p);
+        self.poses.insert(name.to_string(), p);
+    }
+
+    fn settings(&mut self, text: &str, p: &mut Pose) {
+        for part in text.split(';') {
+            let mut w = part.split_whitespace();
+            let Some(who) = w.next() else { continue };
+            let bones = self.bones(who);
+            for a in w {
+                let Some((k, v)) = a.split_once('=') else {
+                    self.bad(format!("'{who} {a}': settings look like bend=30"));
+                    continue;
+                };
+                for &b in &bones {
+                    self.setting(p, b, k, v);
+                }
+            }
+        }
+    }
+
+    fn setting(&mut self, p: &mut Pose, b: usize, k: &str, v: &str) {
+        let name = self.k.body.bones[b].name.clone();
+        let hips = b == 0;
+        if let Some(c) = channel(k) {
+            match num(v) {
+                Some(x) => p.turns.entry(b).or_default()[c] = x,
+                None => self.bad(format!("{name} {k}: '{v}' is not a number of degrees")),
+            }
+            p.reach.retain(|&r, _| !self.k.body.under(r, b));
+            return;
+        }
+        match k {
+            "turn" | "fwd" | "up" | "right" if hips => {
+                let Some(x) = num(v) else {
+                    self.bad(format!("hips {k}: '{v}' is not a number"));
+                    return;
+                };
+                *match k {
+                    "turn" => &mut p.facing,
+                    "fwd" => &mut p.fwd,
+                    "up" => &mut p.up,
+                    _ => &mut p.right,
+                } = Some(x);
+            }
+            "to" => match direction(v, &name) {
+                Some(d) => {
+                    // Shortest turn from where the bone points at rest.
+                    let rest = self.rest_direction(b);
+                    let q = arc(rest, d, DVec3::Z);
+                    p.turns.insert(b, crate::body::numbers(&name, q));
+                    p.reach.retain(|&r, _| !self.k.body.under(r, b));
+                }
+                None => self.bad(format!("{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up)")),
+            },
+            "at" => match triple(v) {
+                Some(x) if play::limb(&self.k.body, b).is_some() => {
+                    p.reach.insert(b, x);
+                }
+                Some(_) => self.bad(format!("only hands and feet can be put at a place, not {name}")),
+                None => self.bad(format!("{name} at= needs forward,up,right in metres, up from the floor: at=0.5,1.3,0.1")),
+            },
+            _ => {
+                let w = crate::body::words(&name);
+                let extra = if hips { ", turn, fwd, up, right" } else { ", to, at (hands and feet)" };
+                self.bad(format!("{name} has no '{k}': use {}, {}, {}{extra}", w[0], w[1], w[2]));
+            }
+        }
+    }
+
+    fn rest_direction(&self, b: usize) -> DVec3 {
+        let body = &self.k.body;
+        let end = body.bones[b].tip.or_else(|| body.children(b).next().map(|c| body.bones[c].at));
+        end.and_then(DVec3::try_normalize).unwrap_or(DVec3::Y)
+    }
+
+    /// `T [POSE] [ease]: changes`.
+    fn at(&mut self, rest: &str) {
+        let (head, body) = rest.split_once(':').unwrap_or((rest, ""));
+        let mut w = head.split_whitespace();
+        let ts = w.next().unwrap_or("");
+        let last = self.k.beats.last().map_or(0.0, |b| b.t);
+        let t = match ts.strip_prefix('+') {
+            Some(d) => self.time(d, "at").map(|d| last + d),
+            None => self.time(ts, "at"),
+        };
+        let mut name = String::new();
+        let mut ease = Ease::Flow;
+        for x in w {
+            if let Some(e) = Ease::parse(x) {
+                ease = e;
+            } else {
+                name = x.to_string();
+            }
+        }
+        let mut pose = if name.is_empty() || name == "same" {
+            self.k.beats.last().map(|b| b.pose.clone()).unwrap_or_default()
+        } else if let Some(p) = self.poses.get(&name) {
+            let mut p = p.clone();
+            // Where the hips are and face carries on when the pose does
+            // not say.
+            if let Some(b) = self.k.beats.last() {
+                p.fwd = p.fwd.or(b.pose.fwd);
+                p.right = p.right.or(b.pose.right);
+                p.facing = p.facing.or(b.pose.facing);
+            }
+            p
+        } else {
+            let all: Vec<String> = self.poses.keys().cloned().chain(EASES.iter().map(|e| e.0.to_string())).collect();
+            let hint = nearest(&name, all.iter().map(String::as_str)).map_or(String::new(), |n| format!(", did you mean '{n}'?"));
+            self.bad(format!("'{name}' is neither a pose above this line nor an ease{hint} (eases: flow stop snap out linear overshoot cut)"));
+            Pose::default()
+        };
+        self.settings(body, &mut pose);
+        if let Some(t) = t {
+            if t < last && !self.k.beats.is_empty() {
+                self.bad(format!("at {t}: beats must be in time order (the one above is at {last})"));
+                return;
+            }
+            self.k.beats.push(Beat { t, pose, ease, name });
+        }
+    }
+
+    fn keys(&mut self, text: &str, hips: bool) -> Vec<Exact> {
+        let mut out: Vec<Exact> = Vec::new();
+        for k in text.split_whitespace() {
+            let parsed = (|| {
+                let (t, v) = k.split_once(':')?;
+                let (v, ease) = match v.split_once('/') {
+                    Some((v, e)) => (v, Ease::parse(e)?),
+                    None => (v, Ease::Flow),
+                };
+                let n: Vec<f64> = v.split(',').map(num).collect::<Option<_>>()?;
+                if n.is_empty() || n.len() > if hips { 4 } else { 3 } {
+                    return None;
+                }
+                let g = |i: usize| n.get(i).copied().unwrap_or(0.0);
+                Some(Exact {
+                    t: num(t).filter(|t| (0.0..=MAX_LENGTH).contains(t))?,
+                    v: DVec3::new(g(0), g(1), g(2)),
+                    facing: g(3),
+                    ease,
+                })
+            })();
+            match parsed {
+                Some(k) if out.last().is_none_or(|l| l.t < k.t) => out.push(k),
+                Some(_) => self.bad(format!("key '{k}' is not after the one before it")),
+                None => self.bad(format!("'{k}' is not a key: TIME:A,B,C, for example 0.25:40,0,10 or 0.3:90/snap")),
+            }
+        }
+        out
+    }
+
+    fn track(&mut self, rest: &str) {
+        let Some((who, keys)) = rest.split_once(' ') else {
+            self.bad("track needs a bone and keys: track elbow_r 0:90 0.3:10/snap");
+            return;
+        };
+        let who = who.trim_end_matches(':');
+        for b in self.bones(who) {
+            let k = self.keys(keys, b == 0);
+            self.k.tracks.entry(b).or_default().extend(k);
+        }
+    }
+
+    fn path(&mut self, rest: &str) {
+        let k = self.keys(rest, false);
+        self.k.path.extend(k);
+    }
+
+    fn wave(&mut self, rest: &str) {
+        let mut w = rest.split_whitespace();
+        let bones = match w.next() {
+            Some(b) => self.bones(b),
+            None => Vec::new(),
+        };
+        let (mut size, mut every, mut phase, mut on) = (DVec3::ZERO, 1.0, 0.0, None);
+        for a in w {
+            match a.split_once('=') {
+                Some(("every", v)) => every = num(v).filter(|e| *e >= 0.02).unwrap_or(1.0),
+                Some(("phase", v)) => phase = num(v).unwrap_or(0.0),
+                Some(("on", v)) => on = span(v),
+                Some((c, v)) if channel(c).is_some() => size[channel(c).unwrap_or(0)] = num(v).unwrap_or(0.0),
+                _ => self.bad(format!("wave: '{a}' is not a setting (bend= lean= twist= degrees, every= seconds, phase= 0-1, on=0.2-1.5)")),
+            }
+        }
+        for bone in bones {
+            self.k.waves.push(Wave {
+                bone,
+                size,
+                every,
+                phase,
+                span: on,
+            });
+        }
+    }
+
+    fn finish(mut self) -> Result<Kata, Vec<Problem>> {
+        self.line = 1;
+        for p in self.k.body.check() {
+            self.bad(p);
+        }
+        let k = &self.k;
+        let still = k.beats.is_empty() && k.tracks.is_empty() && k.path.is_empty() && k.base.is_none() && k.waves.is_empty();
+        let len = k.seconds();
+        if still {
+            self.bad("nothing moves yet: add poses and `at` lines (at 0 stand)");
+        }
+        if len > MAX_LENGTH {
+            self.bad(format!("the movement is {len:.0} s long; the most is {MAX_LENGTH} s"));
+        }
+        for (b, _, _) in self.k.plants.clone() {
+            if play::limb(&self.k.body, b).is_none() {
+                self.bad(format!("only hands and feet can be planted, not {}", self.k.body.bones[b].name));
+            }
+        }
+        if self.problems.is_empty() { Ok(self.k) } else { Err(self.problems) }
+    }
+}
+
+impl Kata {
+    /// Seconds before `speed` is applied.
+    pub fn seconds(&self) -> f64 {
+        if let Some(l) = self.length {
+            return l;
+        }
+        let mut t: f64 = 0.0;
+        for b in &self.beats {
+            t = t.max(b.t);
+        }
+        for k in self.tracks.values().chain(std::iter::once(&self.path)) {
+            t = t.max(k.last().map_or(0.0, |k| k.t));
+        }
+        if let Some(b) = &self.base {
+            t = t.max(b.to.unwrap_or(b.kata.seconds() / b.kata.speed) - b.from);
+        }
+        if t <= 0.0 {
+            t = self.waves.iter().map(|w| w.every).fold(0.0, f64::max);
+        }
+        t.max(0.05)
+    }
+}
+
+/// The shortest turn taking direction `a` to `b`; for opposite directions
+/// about `axis`.
+pub fn arc(a: DVec3, b: DVec3, axis: DVec3) -> DQuat {
+    let (a, b) = (a.normalize_or_zero(), b.normalize_or_zero());
+    if a.dot(b) < -0.999_999 {
+        return DQuat::from_axis_angle(axis, std::f64::consts::PI);
+    }
+    DQuat::from_rotation_arc(a, b)
+}
+
+/// The pose with left and right swapped.
+pub fn mirrored(body: &Body, p: &Pose) -> Pose {
+    let flip = |b: usize| body.index(&other_side(&body.bones[b].name)).unwrap_or(b);
+    let middle = |b: usize| flip(b) == b;
+    Pose {
+        turns: p
+            .turns
+            .iter()
+            .map(|(&b, v)| (flip(b), if middle(b) { DVec3::new(v.x, -v.y, -v.z) } else { *v }))
+            .collect(),
+        facing: p.facing.map(|x| -x),
+        fwd: p.fwd,
+        up: p.up,
+        right: p.right.map(|x| -x),
+        reach: p.reach.iter().map(|(&b, v)| (flip(b), DVec3::new(v.x, v.y, -v.z))).collect(),
+    }
+}

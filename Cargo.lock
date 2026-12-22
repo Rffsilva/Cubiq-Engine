@@ -4776,6 +4776,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-kata"
+version = "0.3.0"
+dependencies = [
+ "glam",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "voxel-library"
 version = "0.3.0"
 dependencies = [

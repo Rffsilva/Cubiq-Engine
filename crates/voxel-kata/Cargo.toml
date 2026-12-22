@@ -1,0 +1,16 @@
+[package]
+name = "voxel-kata"
+description = "Kata, a text language for animation: write movement, match recorded movement, and read any movement as words and numbers. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+schemars.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "kata"
+path = "src/bin/kata.rs"
