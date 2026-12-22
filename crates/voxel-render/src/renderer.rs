@@ -556,7 +556,7 @@ impl Renderer {
             && self
                 .strands
                 .as_mut()
-                .is_some_and(|s| s.prepare(&self.ctx, &self.world, &self.objects, &self.passes, self.wind, history_valid));
+                .is_some_and(|s| s.prepare(&self.ctx, &self.world, &self.objects, &self.passes, self.wind, history_valid, size));
         let strands_drawn = [strands_on, std::mem::replace(&mut self.strands_drawn, strands_on)];
 
         let mut enc = self

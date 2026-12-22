@@ -9,7 +9,8 @@
 @group(1) @binding(1) var<uniform> sp: StrandParams;
 @group(1) @binding(2) var<storage, read> strand_mats: array<StrandMat>;
 // Counters: [0] bricks, [1] tufts, [2] strands wanted, [3] density scale
-// (f32 bits), see strands_args.wgsl.
+// (f32 bits), see strands_args.wgsl; from FAR_AT on the farthest distance
+// (f32 bits) the rays reached in each 8x8 pixel tile.
 @group(1) @binding(3) var<storage, read_write> ctl: array<atomic<u32>>;
 // Bricks of the world: x = brick coordinate in level 0's box (10 bits per
 // axis), y = its reference.
@@ -23,6 +24,7 @@
 // This frame's sun shadows at half resolution: lit + 2 * age, distance.
 @group(1) @binding(9) var shadow_in: texture_2d<f32>;
 
+const FAR_AT: u32 = 4u;
 const NO_OBJ: u32 = 0xffffffffu;
 
 fn has_strands(material: u32) -> bool {
@@ -42,6 +44,54 @@ fn ball_in_view(c: vec3<f32>, r: f32) -> bool {
     let x = abs(dot(c, frame.right)) * ir;
     let y = abs(dot(c, frame.up)) * iu;
     return z - x >= -r * sqrt(1.0 + ir) && z - y >= -r * sqrt(1.0 + iu);
+}
+
+var<workgroup> tile_max: atomic<u32>;
+
+@compute @workgroup_size(8, 8)
+fn tile_far(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    if (gid.x < frame.width && gid.y < frame.height) {
+        // Distances are positive: their bits order as they do.
+        atomicMax(&tile_max, bitcast<u32>(max(textureLoad(depth_in, vec2<i32>(gid.xy), 0).x, 0.0)));
+    }
+    workgroupBarrier();
+    if (li == 0u && all(wid.xy < sp.tiles)) {
+        atomicStore(&ctl[FAR_AT + wid.y * sp.tiles.x + wid.x], atomicLoad(&tile_max));
+    }
+}
+
+// Is a ball wholly behind what the rays hit? `c`: metres from the camera;
+// `reach`: strands stick out of it by this much, which counts sideways
+// (over a ridge) but not towards the camera.
+fn ball_hidden(c: vec3<f32>, ball: f32, reach: f32) -> bool {
+    let r = ball + reach;
+    let z = dot(c, frame.forward);
+    // Near ones cover much of the picture and are few.
+    if (z < 3.0 * r) {
+        return false;
+    }
+    let size = vec2<f32>(f32(frame.width), f32(frame.height));
+    let len = vec2<f32>(length(frame.right), length(frame.up));
+    let mid = vec2<f32>(dot(c, frame.right), -dot(c, frame.up)) / (len * len * z);
+    // A little more than the ball's outline, seen from the side too.
+    let half = r / (len * (z - r)) * (1.0 + abs(mid) * len) * 1.05;
+    let a = vec2<i32>(floor(((mid - half) * 0.5 + 0.5) * size / 8.0));
+    let b = vec2<i32>(floor(((mid + half) * 0.5 + 0.5) * size / 8.0));
+    let last = vec2<i32>(sp.tiles) - 1;
+    let lo = clamp(a, vec2<i32>(0), last);
+    let hi = clamp(b, vec2<i32>(0), last);
+    if (any(hi - lo > vec2<i32>(7))) {
+        return false;
+    }
+    let front = length(c) - ball;
+    for (var y = lo.y; y <= hi.y; y++) {
+        for (var x = lo.x; x <= hi.x; x++) {
+            if (bitcast<f32>(atomicLoad(&ctl[FAR_AT + u32(y) * sp.tiles.x + u32(x)])) > front) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 fn note_brick(cell: vec3<i32>, r: u32) {
@@ -75,6 +125,21 @@ fn brick_may(r: u32) -> bool {
     return false;
 }
 
+// A solid brick between six solid ones of its sector has no open face.
+fn buried(sbase: u32, bc: vec3<i32>, r: u32) -> bool {
+    if ((r & SOLID_BIT) == 0u || any(bc < vec3<i32>(1)) || any(bc > vec3<i32>(6))) {
+        return false;
+    }
+    let at = sbase + 16u + cell512(bc);
+    let x = vec2<u32>(sectors[at - 1u], sectors[at + 1u]);
+    let y = vec2<u32>(sectors[at - 8u], sectors[at + 8u]);
+    let z = vec2<u32>(sectors[at - 64u], sectors[at + 64u]);
+    // Empty bricks with a hint (HINT_BITS) have the solid bit too.
+    let lo = min(x, min(y, z));
+    let hi = max(x, max(y, z));
+    return min(lo.x, lo.y) >= SOLID_BIT && max(hi.x, hi.y) < HINT_BITS;
+}
+
 // One 4 m sector per thread, in a cube round the camera.
 @compute @workgroup_size(4, 4, 4)
 fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -89,7 +154,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let sc = (vec3<f32>(s) * 64.0 + 32.0 - l.cam_local) * vs;
     let sr = 32.0 * vs * 1.7321;
-    if (length(sc) > sp.range + sr || !ball_in_view(sc, sr + 0.5)) {
+    if (length(sc) > sp.range + sr || !ball_in_view(sc, sr + sp.longest)) {
         return;
     }
     let e = clip_entry(0u, s >> vec3<u32>(2u));
@@ -105,6 +170,9 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let solid = (r & SOLID_BIT) != 0u;
     if (solid && !has_strands(r & 0xffffu)) {
+        return;
+    }
+    if (ball_hidden(sc, sr, sp.longest)) {
         return;
     }
     let sbase = ref_index(r) * SECTOR_WORDS;
@@ -124,14 +192,14 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             let cell = s * 8 + bc;
             let c = (vec3<f32>(cell) * 8.0 + 4.0 - l.cam_local) * vs;
-            if (length(c) > sp.range + br || !ball_in_view(c, br + 0.5)) {
+            if (length(c) > sp.range + br || !ball_in_view(c, br + sp.longest) || ball_hidden(c, br, sp.longest)) {
                 continue;
             }
             var ref_w = r;
             if (!solid) {
                 ref_w = sectors[sbase + 16u + i];
             }
-            if (brick_may(ref_w)) {
+            if (brick_may(ref_w) && !(!solid && buried(sbase, bc, ref_w))) {
                 note_brick(cell, ref_w);
             }
         }
@@ -373,7 +441,7 @@ fn visit(p: Place, v: vec3<i32>, open_all: u32) {
     if (strand_fade(dist, sp.range) <= 0.0 || !ball_in_view(c, m.length + p.vs)) {
         return;
     }
-    let scale = bitcast<f32>(atomicLoad(&ctl[3])) * sp.density;
+    let scale = bitcast<f32>(atomicLoad(&ctl[3]));
     let want = min(strand_count(m, p.vs, dist, scale) * faces, STRANDS_MAX);
     // A share below one: that many of the voxels get a strand.
     let luck = strand_rand(seed, 77u).x;
@@ -409,11 +477,12 @@ fn visit(p: Place, v: vec3<i32>, open_all: u32) {
         let b = obj_meta[3u] + p.obj * 16u;
         n = normalize(obj_row(b).xyz * n.x + obj_row(b + 4u).xyz * n.y + obj_row(b + 8u).xyz * n.z);
     }
-    // Fur on the far side of a body cannot be seen.
-    if (m.kind == KIND_FUR && dot(n, c) > 0.5 * dist) {
+    // The far side of a body or a crown cannot be seen.
+    if (m.kind != KIND_GRASS && dot(n, c) > 0.5 * dist) {
         return;
     }
-    let slack = 0.1 + 1.5 * p.vs + 0.02 * dist;
+    // Ground seen at a flat angle drops away quickly within a pixel.
+    let slack = select(0.05 + 1.5 * p.vs + 0.004 * dist, 0.1 + 1.5 * p.vs + 0.02 * dist, m.kind == KIND_GRASS);
     if (hidden(c + n * (0.5 * p.vs), slack) && hidden(c + n * (0.5 * p.vs + m.length), slack)) {
         return;
     }
@@ -516,7 +585,7 @@ fn light_tufts(@builtin(global_invocation_id) gid: vec3<u32>) {
             lit = seen_shadow(t.pos + n * (0.5 * vs));
         }
         // Round leaves and fur a dark pixel may be a side turned away.
-        if (lit < 0.0 || (lit == 0.0 && m.kind != KIND_GRASS)) {
+        if (lit < 0.0 || (lit == 0.0 && m.kind != KIND_GRASS && dist < 8.0)) {
             lit = sun_reaches(t.pos + n * (vs * 0.9 + 0.3 * m.length) + frame.sun * (0.25 * vs), dist);
         }
     }

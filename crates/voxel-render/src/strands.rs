@@ -20,6 +20,8 @@ const MAX_PUSHERS: usize = 24;
 const MAX_OBJECT_BRICKS: usize = 16_384;
 /// The wind pattern repeats every this many metres (as the water's).
 const WIND_PERIOD: f32 = 1024.0;
+/// 8x8 pixel tiles of the largest picture (8192 x 8192).
+const MAX_TILES: u64 = 1024 * 1024;
 /// Bytes of a `Tuft`.
 const TUFT_BYTES: u64 = 48;
 
@@ -58,6 +60,9 @@ struct Params {
     pushers: u32,
     reset: u32,
     density: f32,
+    longest: f32,
+    _pad0: u32,
+    tiles: [u32; 2],
     push: [[f32; 4]; MAX_PUSHERS],
 }
 
@@ -78,17 +83,17 @@ impl Budget {
         match quality {
             0 => None,
             1 => Some(Self {
-                range: 24.0,
-                strands: 180_000,
-                tufts: 90_000,
-                bricks: 12_000,
-                density: 0.8,
+                range: 16.0,
+                strands: 50_000,
+                tufts: 22_000,
+                bricks: 6_000,
+                density: 0.7,
             }),
             _ => Some(Self {
-                range: 40.0,
-                strands: 400_000,
-                tufts: 200_000,
-                bricks: 32_000,
+                range: 32.0,
+                strands: 240_000,
+                tufts: 110_000,
+                bricks: 20_000,
                 density: 1.0,
             }),
         }
@@ -100,6 +105,7 @@ struct Compute {
     gather: wgpu::ComputePipeline,
     gather_objects: wgpu::ComputePipeline,
     light: wgpu::ComputePipeline,
+    tile_far: wgpu::ComputePipeline,
     begin: wgpu::ComputePipeline,
     size_gather: wgpu::ComputePipeline,
     size_rest: wgpu::ComputePipeline,
@@ -130,6 +136,8 @@ pub struct StrandPass {
     model_bricks: std::collections::HashMap<(u64, u32), Vec<u32>>,
     table_version: u64,
     was_on: bool,
+    /// 8x8 pixel tiles of this frame.
+    tiles: [u32; 2],
     /// Cull workgroups per axis, object bricks.
     groups: (u32, u32),
 }
@@ -203,7 +211,7 @@ impl StrandPass {
             })
         };
         let params = buf("strand params", std::mem::size_of::<Params>() as u64, U::UNIFORM | U::COPY_DST);
-        let ctl = buf("strand counters", 16, U::STORAGE | U::COPY_SRC);
+        let ctl = buf("strand counters", 16 + MAX_TILES * 4, U::STORAGE | U::COPY_SRC);
         let args = buf("strand indirect", 48, U::STORAGE | U::INDIRECT);
         let cands = buf("strand bricks", budget.bricks as u64 * 8, U::STORAGE);
         let tufts = buf("strand tufts", budget.tufts as u64 * TUFT_BYTES, U::STORAGE);
@@ -294,6 +302,7 @@ impl StrandPass {
             gather: cp(&gather_pl, &gather_mod, "gather"),
             gather_objects: cp(&gather_pl, &gather_mod, "gather_objects"),
             light: cp(&gather_pl, &gather_mod, "light_tufts"),
+            tile_far: cp(&gather_pl, &gather_mod, "tile_far"),
             begin: cp(&args_pl, &args_mod, "begin"),
             size_gather: cp(&args_pl, &args_mod, "size_gather"),
             size_rest: cp(&args_pl, &args_mod, "size_rest"),
@@ -394,6 +403,7 @@ impl StrandPass {
             model_bricks: Default::default(),
             table_version: 0,
             was_on: false,
+            tiles: [0, 0],
             groups: (0, 0),
         })
     }
@@ -494,6 +504,7 @@ impl StrandPass {
         passes: &WorldPasses,
         wind: Wind,
         history: bool,
+        size: (u32, u32),
     ) -> bool {
         if !world.strand_mats.contains(&true) {
             self.was_on = false;
@@ -521,10 +532,14 @@ impl StrandPass {
             pushers: push.len() as u32,
             reset: (!history || !self.was_on) as u32,
             density: self.budget.density,
+            longest: world.strand_longest,
+            _pad0: 0,
+            tiles: [size.0.div_ceil(8), size.1.div_ceil(8)],
             push: [[0.0; 4]; MAX_PUSHERS],
         };
         p.push[..push.len()].copy_from_slice(&push);
         ctx.queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
+        self.tiles = p.tiles;
         self.groups = (p.grid.div_ceil(4), bricks.len() as u32);
         self.was_on = true;
         true
@@ -558,6 +573,8 @@ impl StrandPass {
         };
         let (g, bricks) = self.groups;
         args(&mut cp, &c.begin);
+        world(&mut cp, &c.tile_far);
+        cp.dispatch_workgroups(self.tiles[0], self.tiles[1], 1);
         world(&mut cp, &c.cull);
         cp.dispatch_workgroups(g, g, g);
         args(&mut cp, &c.size_gather);
@@ -669,9 +686,9 @@ mod tests {
 
     #[test]
     fn params_match_the_shader() {
-        assert_eq!(std::mem::offset_of!(Params, push), 64);
+        assert_eq!(std::mem::offset_of!(Params, push), 80);
         assert_eq!(std::mem::offset_of!(Params, grid), 48);
-        assert_eq!(std::mem::size_of::<Params>(), 64 + 16 * MAX_PUSHERS);
+        assert_eq!(std::mem::size_of::<Params>(), 80 + 16 * MAX_PUSHERS);
     }
 
     #[test]

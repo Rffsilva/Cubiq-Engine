@@ -31,6 +31,8 @@ pub struct WorldGpu {
     pub strand_table: wgpu::Buffer,
     /// Which materials have strands, by id.
     pub strand_mats: Vec<bool>,
+    /// How far strands of any material may reach, metres.
+    pub strand_longest: f32,
     /// Goes up with every new material table.
     pub strand_version: u64,
     clip_mirror: Vec<u32>,
@@ -92,6 +94,7 @@ impl WorldGpu {
     pub fn set_materials(&mut self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
         let n = table.len().min(materials::TABLE_SIZE);
         self.strand_mats = strand_flags(&table[..n]);
+        self.strand_longest = table[..n].iter().filter_map(|m| m.strands).fold(0.0, |a, s| a.max(s.reach()));
         self.strand_version += 1;
         let rows: Vec<[u32; 4]> = table[..n].iter().map(MaterialGpu::row).collect();
         queue.write_buffer(&self.mat_table, 0, bytemuck::cast_slice(&rows));
@@ -125,6 +128,7 @@ impl WorldGpu {
             mat_table,
             strand_table,
             strand_mats: Vec::new(),
+            strand_longest: 0.0,
             strand_version: 0,
             clip,
             layout,

@@ -32,6 +32,12 @@ pub struct Strands {
 }
 
 impl Strands {
+    /// The longest one strand can be drawn (strands_draw.wgsl): lengths vary
+    /// by a third, and far leaves are up to twice as big.
+    pub fn reach(&self) -> f32 {
+        self.length * if self.kind == StrandKind::Leaves { 2.7 } else { 1.35 }
+    }
+
     /// Sensible sizes for a kind.
     pub const fn of(kind: StrandKind) -> Self {
         let (length, width, density, bend) = match kind {

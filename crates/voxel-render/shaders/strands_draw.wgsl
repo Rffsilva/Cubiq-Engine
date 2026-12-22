@@ -79,12 +79,13 @@ fn vs_strand(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let root = tuft.pos + turned(tuft.obj, on_face) * vs;
 
     // The last strand of a voxel grows in as its count passes it.
-    let scale = bitcast<f32>(strand_ctl[3]) * sp.density;
+    let scale = bitcast<f32>(strand_ctl[3]);
     let want = min(strand_count(m, vs, dist, scale) * f32(faces), STRANDS_MAX);
     let luck = strand_rand(tuft.seed, 77u).x;
     let grow = clamp((want - luck - f32(k)) * 2.0, 0.0, 1.0);
-    let len = m.length * (0.65 + 0.7 * r.z) * grow * strand_fade(dist, sp.range);
-    let width = m.width * strand_merge(m, dist) * (0.75 + 0.5 * r2.x);
+    let widen = strand_widen(m, dist, scale);
+    let len = m.length * select(1.0, min(widen, 2.0), m.kind == KIND_LEAVES) * (0.65 + 0.7 * r.z) * grow * strand_fade(dist, sp.range);
+    let width = m.width * widen * (0.75 + 0.5 * r2.x);
 
     // Which way it stands.
     let ang = r.w * 6.2831853;

@@ -107,8 +107,8 @@ pub struct Settings {
     /// constant sky ambient), 1 = one cache ray per 8x8 pixels per frame,
     /// 2 = one per 4x4.
     pub gi_quality: u32,
-    /// Grass blades, leaves and fur: 0 = off, 1 = up to 24 m away, 2 = up
-    /// to 40 m and more of them.
+    /// Grass blades, leaves and fur: 0 = off, 1 = up to 16 m away, 2 = up
+    /// to 32 m and more of them.
     pub strand_quality: u32,
 }
 

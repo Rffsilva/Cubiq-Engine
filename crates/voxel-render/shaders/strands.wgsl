@@ -28,6 +28,10 @@ struct StrandParams {
     reset: u32,
     // Multiplies every material's density (Settings).
     density: f32,
+    // Longest strand of any material, metres.
+    longest: f32,
+    // Edge of the tile_far grid in tiles.
+    tiles: vec2<u32>,
     // Bodies that press strands down: centre (metres from the camera), radius.
     push: array<vec4<f32>, 24>,
 }
@@ -70,16 +74,29 @@ const KIND_FUR: u32 = 3u;
 const STRANDS_MAX: f32 = 63.0;
 
 // How many times wider and fewer strands get at distance t, so that none is
-// much thinner than a pixel.
+// much thinner than a pixel. Leaves merge sooner: a crown needs a rough
+// edge, not single leaves.
 fn strand_merge(m: StrandMat, t: f32) -> f32 {
-    return max(1.0, frame.cone_slope * t * 0.9 / m.width);
+    return max(1.0, frame.cone_slope * t * select(0.9, 2.5, m.kind == KIND_LEAVES) / m.width);
+}
+
+// The share of strands kept at distance t when `scale` of all would fit the
+// buffers: far ones go first, those at one's feet stay.
+fn strand_thin(t: f32, scale: f32) -> f32 {
+    return mix(1.0, scale, smoothstep(4.0, 14.0, t));
 }
 
 // Strands on one open face of a voxel of edge vs at distance t (a fraction:
 // the last strand grows in as one comes closer).
 fn strand_count(m: StrandMat, vs: f32, t: f32, scale: f32) -> f32 {
     let merge = strand_merge(m, t);
-    return m.density * vs * vs * scale / (merge * sqrt(merge));
+    return m.density * sp.density * vs * vs * strand_thin(t, scale) / (merge * sqrt(merge));
+}
+
+// Strands are this many times wider at distance t: they stand for the
+// merged and the thinned ones.
+fn strand_widen(m: StrandMat, t: f32, scale: f32) -> f32 {
+    return strand_merge(m, t) * min(1.0 / sqrt(strand_thin(t, scale)), 2.5);
 }
 
 // Strands shrink into the surface before the range ends.
