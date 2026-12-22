@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use glam::{Vec2, Vec3};
 
-use crate::field::{Field, Paint};
+use crate::field::{Around, Field, Paint};
 use crate::mesh::{Fine, Mesh, fewer_with_care, mesh, spread};
 use crate::model::Model;
 use crate::original::weld;
@@ -238,6 +238,25 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
         crease: vec![48.0; tri.len()],
     };
     let normals = low.normals();
+    // What stands around each corner, felt once for all the faces it is in.
+    let mut corner = vec![[0usize; 3]; tri.len()];
+    let mut spots: Vec<(Vec3, Vec3)> = Vec::new();
+    let mut known: HashMap<(u32, [u32; 3]), usize> = HashMap::new();
+    for t in 0..tri.len() {
+        for k in 0..3 {
+            let n = normals[t][k];
+            corner[t][k] = *known.entry((tri[t][k], n.to_array().map(f32::to_bits))).or_insert_with(|| {
+                spots.push((at[tri[t][k] as usize], n));
+                spots.len() - 1
+            });
+        }
+    }
+    let round: Vec<Around> = spread(spots.chunks(200).collect(), |c| {
+        c.iter()
+            .map(|(p, n)| f.around(&f.near(*p, dot * 2.0), *p, n.normalize_or(Vec3::Y)))
+            .collect::<Vec<_>>()
+    })
+    .concat();
     let place = |c: &Chart, p: Vec3| {
         let q = (Vec2::new(p.dot(c.u), p.dot(c.v)) - c.lo) * k + Vec2::splat(0.5);
         q + Vec2::new(c.at.0 as f32, c.at.1 as f32)
@@ -262,6 +281,52 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
         let b = q[0].max(q[1]).max(q[2]).ceil();
         let mid = (p[0] + p[1] + p[2]) / 3.0;
         let near = f.near(mid, p.iter().map(|q| (*q - mid).length()).fold(0.0, f32::max) + dot * 2.0);
+        // What stands around is felt on a net over the face, and spread from there.
+        let long = (0..3).map(|k| (p[k] - p[(k + 1) % 3]).length()).fold(0.0, f32::max);
+        let own = corner[t].map(|i| round[i]);
+        let apart = |v: fn(&Around) -> f32| {
+            let v = [v(&own[0]), v(&own[1]), v(&own[2])];
+            v[0].max(v[1]).max(v[2]) - v[0].min(v[1]).min(v[2])
+        };
+        // Where it changes fast, as beside something that goes in, the net is close.
+        let step = if apart(|a| a.hid).max(apart(|a| a.corner)) > 0.25 {
+            0.002
+        } else {
+            0.012
+        };
+        let parts = (long / (f.size * step)).ceil().clamp(1.0, 64.0);
+        let mut net: HashMap<(u32, u32), Around> = HashMap::new();
+        let way = |w: [f32; 3]| (normals[t][0] * w[0] + normals[t][1] * w[1] + normals[t][2] * w[2]).normalize_or(Vec3::Y);
+        let mut around = |w: [f32; 3]| {
+            let (u, v) = (w[1].clamp(0.0, 1.0) * parts, w[2].clamp(0.0, 1.0) * parts);
+            let (i, j) = (u.floor().min(parts - 1.0), v.floor().min(parts - 1.0));
+            let (u, v) = (u - i, v - j);
+            let (i, j) = (i as u32, j as u32);
+            // The lower or the upper half of a small square.
+            let (c, w) = if u + v <= 1.0 {
+                ([(i, j), (i + 1, j), (i, j + 1)], [1.0 - u - v, u, v])
+            } else {
+                ([(i + 1, j + 1), (i, j + 1), (i + 1, j)], [u + v - 1.0, 1.0 - u, 1.0 - v])
+            };
+            let all = c.map(|c| {
+                let last = parts as u32;
+                let mine = match c {
+                    (0, 0) => Some(0),
+                    (i, 0) if i == last => Some(1),
+                    (0, j) if j == last => Some(2),
+                    _ => None,
+                };
+                if let Some(k) = mine {
+                    return own[k];
+                }
+                *net.entry(c).or_insert_with(|| {
+                    let (u, v) = (c.0 as f32 / parts, c.1 as f32 / parts);
+                    let w = [1.0 - u - v, u, v];
+                    f.around(&near, p[0] * w[0] + p[1] * w[1] + p[2] * w[2], way(w))
+                })
+            });
+            Around::mix(all, w)
+        };
         let mut v = Vec::new();
         for y in a.y as i32..b.y as i32 {
             for x in a.x as i32..b.x as i32 {
@@ -272,8 +337,8 @@ pub fn bake(model: &Model, fine: Fine, faces: usize, size: usize) -> Baked {
                 if w.iter().any(|w| *w < -1e-4) || x < 0 || y < 0 || x >= size as i32 || y >= size as i32 {
                     continue;
                 }
-                let n = (normals[t][0] * w[0] + normals[t][1] * w[1] + normals[t][2] * w[2]).normalize_or(Vec3::Y);
-                let (paint, n, hid) = f.dot(&near, p[0] * w[0] + p[1] * w[1] + p[2] * w[2], n, dot);
+                let n = way(w);
+                let (paint, n, hid) = f.dot(&near, p[0] * w[0] + p[1] * w[1] + p[2] * w[2], n, dot, around(w));
                 let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                 let m = n * 0.5 + Vec3::splat(0.5);
                 v.push((
