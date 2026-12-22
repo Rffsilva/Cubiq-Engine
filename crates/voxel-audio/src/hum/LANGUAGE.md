@@ -173,6 +173,8 @@ also write or edit them yourself.
     limit off                    // keep levels exact (no limiter)
     tone: 0:640:-30 0.12:690:-24 0.4:650:-40    // TIME:HZ:DB ... a sine
                                  // following the path (smooth, no clicks)
+    ring: 0.012:180:-12:40:90 0.012:410:-20:15  // a hit: struck modes,
+                                 // SECONDS:HZ:DB:MS[:DEGREES] each
     shape hop=4ms lo=400 hi=22000 bands=64 at=0 // noise, per band over time
     ~ -60 -58 -61 ...            // one row per hop: dB of each band
     ~= 12                        // the previous row 12 more times
@@ -181,6 +183,11 @@ also write or edit them yourself.
 
 - `tone:` points are time (s), frequency (Hz) and level (dB, 0 = full
   scale sine). Pitch and level glide between points.
+- `ring:` points are struck modes: a sine that starts at once at time
+  (s), frequency (Hz) and level (dB), falls 60 dB in MS milliseconds
+  (exponentially) and starts at a phase (degrees of a cosine, default
+  0). Clicks, knocks, wood and drum hits are a few of these per hit;
+  they keep the hit's exact waveform, which noise cannot.
 - `shape`: noise whose level per band follows the rows. Bands are
   log-spaced from `lo` to `hi`; a level of 0 dB is white noise at full
   scale in that band. Use long hops (10-20 ms) for lows and short ones

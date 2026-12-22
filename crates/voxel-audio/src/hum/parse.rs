@@ -220,6 +220,7 @@ impl Parser {
             }
             "part" => self.part(ln, rest),
             "tone" | "tone:" => self.tone(ln, rest),
+            "ring" | "ring:" => self.ring(ln, rest),
             "shape" => self.shape(ln, rest),
             "at" => self.at(ln, rest),
             _ => {
@@ -545,6 +546,41 @@ impl Parser {
             return;
         }
         self.song.tones.push(Tone { points, line: ln });
+    }
+
+    fn ring(&mut self, ln: usize, rest: &str) {
+        // ring: T:HZ:DB:MS:DEG ...
+        let mut points = Vec::new();
+        for tok in rest.trim_start_matches(':').split_whitespace() {
+            let v: Vec<Option<f32>> = tok.split(':').map(num).collect();
+            match v.as_slice() {
+                [Some(t), Some(hz), Some(d), Some(ms), rest @ ..]
+                    if *t >= 0.0 && *hz > 0.0 && *hz < 24000.0 && *ms > 0.0 && *ms <= 60000.0 && rest.len() <= 1 =>
+                {
+                    let deg = match rest {
+                        [Some(p)] => *p,
+                        [] => 0.0,
+                        _ => {
+                            self.err(ln, format!("ring point '{tok}' has a bad phase"));
+                            return;
+                        }
+                    };
+                    points.push([*t, *hz, *d, *ms, deg]);
+                }
+                _ => {
+                    self.err(
+                        ln,
+                        format!("ring point '{tok}' should be SECONDS:HZ:DB:MS[:DEGREES], like 0.01:180:-12:40:90"),
+                    );
+                    return;
+                }
+            }
+        }
+        if points.is_empty() {
+            self.err(ln, "a ring needs points: 'ring: 0:180:-12:40 0:410:-20:15:90'");
+            return;
+        }
+        self.song.rings.push(Ring { points, line: ln });
     }
 
     fn shape(&mut self, ln: usize, rest: &str) {

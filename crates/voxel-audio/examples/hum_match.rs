@@ -25,6 +25,24 @@ fn main() {
     if let Ok(v) = std::env::var("HUM_PROM") {
         o.prominence = v.parse().unwrap();
     }
+    if let Ok(v) = std::env::var("HUM_HITS") {
+        o.max_hits = v.parse().unwrap();
+    }
+    if let Ok(v) = std::env::var("HUM_MODES") {
+        o.hit_modes = v.parse().unwrap();
+    }
+    if let Ok(v) = std::env::var("HUM_REACH") {
+        o.hit_reach = v.parse().unwrap();
+    }
+    if let Ok(v) = std::env::var("HUM_EXPL") {
+        o.hit_explained = v.parse().unwrap();
+    }
+    if let Ok(v) = std::env::var("HUM_SPLITS") {
+        o.hit_splits = v.parse().unwrap();
+    }
+    if let Ok(v) = std::env::var("HUM_HITWIN") {
+        o.hit_window = v.parse().unwrap();
+    }
     if let Ok(v) = std::env::var("HUM_LAYERS") {
         // "lo,hi,bands,hop;lo,hi,bands,hop"
         o.layers = v

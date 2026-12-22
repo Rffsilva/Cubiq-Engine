@@ -3,10 +3,10 @@
 //! and the noisy rest (a spectrum per frame), then the Hum is rendered,
 //! measured against the recording and corrected until they match.
 
-use super::ast::{Envelope, Shape, Song, Tone, band_edges};
+use super::ast::{Envelope, Ring, Shape, Song, Tone, band_edges};
 use super::compare::{Comparison, Reference};
 use super::fft::fft;
-use super::spectral::{band_db, band_pass, frame_len, power_frames};
+use super::spectral::{band_db, band_pass, frame_len, power_frames, ring_wave};
 use crate::RATE;
 
 const SR: f32 = RATE as f32;
@@ -35,6 +35,18 @@ pub struct MatchOptions {
     pub settle: usize,
     /// How far (dB) a peak must stand over its neighbourhood to be a tone.
     pub prominence: f32,
+    /// Most hits written as struck modes (`ring:` lines; 0 = off).
+    pub max_hits: usize,
+    /// Most struck modes per hit.
+    pub hit_modes: usize,
+    /// Seconds after a hit that its modes are fitted over.
+    pub hit_window: f32,
+    /// Longest ring (60 dB fall) as a multiple of the window.
+    pub hit_reach: f32,
+    /// Share of a hit's energy its modes must explain to be written.
+    pub hit_explained: f32,
+    /// How many of the closest layer splits are tried again with hits.
+    pub hit_splits: usize,
 }
 
 impl Default for MatchOptions {
@@ -53,6 +65,12 @@ impl Default for MatchOptions {
             low_hz: 0.0,
             settle: 2,
             prominence: 10.0,
+            max_hits: 24,
+            hit_modes: 8,
+            hit_window: 0.04,
+            hit_reach: 2.5,
+            hit_explained: 0.4,
+            hit_splits: 2,
         }
     }
 }
@@ -241,19 +259,231 @@ fn render_song(song: &Song) -> Vec<f32> {
 /// Write a recording (mono at [`RATE`]) as Hum and refine it, trying
 /// each layer split and keeping the closest.
 pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
-    let mut best = match_once(target, o);
-    for layers in &o.also_try {
+    let plain = MatchOptions { max_hits: 0, ..o.clone() };
+    let mut tried: Vec<(f32, Vec<(f32, f32, usize, f32)>)> = Vec::new();
+    let mut best: Option<Matched> = None;
+    for layers in std::iter::once(&o.layers).chain(&o.also_try) {
         let alt = MatchOptions {
             layers: layers.clone(),
             also_try: Vec::new(),
-            ..o.clone()
+            ..plain.clone()
         };
         let m = match_once(target, &alt);
-        if m.comparison.similarity > best.comparison.similarity {
-            best = m;
+        tried.push((m.comparison.similarity, layers.clone()));
+        if best.as_ref().is_none_or(|b| m.comparison.similarity > b.comparison.similarity) {
+            best = Some(m);
+        }
+    }
+    let mut best = best.expect("one layer split at least");
+    // Hits written as struck modes, on the closest layer splits: kept
+    // only when closer than without.
+    if o.max_hits > 0 {
+        tried.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, layers) in tried.into_iter().take(o.hit_splits) {
+            let hits = MatchOptions {
+                layers,
+                also_try: Vec::new(),
+                ..o.clone()
+            };
+            let m = match_once(target, &hits);
+            if m.song.rings.is_empty() {
+                break;
+            }
+            if m.comparison.similarity > best.comparison.similarity {
+                best = m;
+            }
         }
     }
     best
+}
+
+/// Where hits start (sample): a jump of 10 dB in 1 ms energy over the
+/// quietest of the 3 ms before, within 40 dB of the loudest moment.
+fn hit_starts(x: &[f32], most: usize) -> Vec<usize> {
+    const F: usize = 48;
+    let e: Vec<f32> = x.chunks(F).map(|c| c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).collect();
+    let top = e.iter().cloned().fold(0.0f32, f32::max);
+    if top <= 0.0 {
+        return Vec::new();
+    }
+    let mut found: Vec<(usize, f32)> = Vec::new();
+    let mut last: Option<usize> = None;
+    for k in 0..e.len() {
+        let now = e[k].max(e.get(k + 1).copied().unwrap_or(0.0));
+        let before = e[k.saturating_sub(3)..k].iter().cloned().fold(f32::MAX, f32::min);
+        let before = if k == 0 { 0.0 } else { before };
+        if now < top * 1e-4 || now < 10.0 * before || last.is_some_and(|l| k < l + 5) {
+            continue;
+        }
+        // The first sample that reaches a quarter of the hit's peak.
+        let a = (k * F).saturating_sub(F);
+        let b = (k * F + 5 * F).min(x.len());
+        let peak = x[a..b].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let s = (a..b).find(|&i| x[i].abs() >= 0.25 * peak).unwrap_or(a);
+        found.push((s.saturating_sub(1), now));
+        last = Some(k);
+    }
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    found.truncate(most);
+    let mut s: Vec<usize> = found.into_iter().map(|f| f.0).collect();
+    s.sort_unstable();
+    s
+}
+
+/// The damped sine that removes the most energy from `seg` (its start):
+/// (energy removed, Hz, ms to fall 60 dB, cos coef, sin coef).
+fn best_mode(seg: &[f32], decays: &[f32]) -> (f32, f32, f32, f32, f32) {
+    let l = seg.len();
+    let nfft = (l * 4).next_power_of_two().max(4096);
+    let bin_hz = SR / nfft as f32;
+    let mut re = vec![0.0f32; nfft];
+    let mut im = vec![0.0f32; nfft];
+    re[..l].copy_from_slice(seg);
+    fft(&mut re, &mut im);
+    let mag: Vec<f32> = (0..nfft / 2).map(|b| re[b] * re[b] + im[b] * im[b]).collect();
+    let mut cand: Vec<(f32, f32)> = (2..nfft / 2 - 1)
+        .filter(|&b| b as f32 * bin_hz >= 25.0 && mag[b] >= mag[b - 1] && mag[b] > mag[b + 1])
+        .map(|b| {
+            let (a, v, g) = (mag[b - 1].max(1e-30).ln(), mag[b].max(1e-30).ln(), mag[b + 1].max(1e-30).ln());
+            let den = a - 2.0 * v + g;
+            let d = if den.abs() > 1e-9 {
+                (0.5 * (a - g) / den).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            };
+            ((b as f32 + d) * bin_hz, mag[b])
+        })
+        .collect();
+    cand.sort_by(|a, b| b.1.total_cmp(&a.1));
+    cand.truncate(4);
+    let damp: Vec<Vec<f32>> = decays
+        .iter()
+        .map(|ms| {
+            let k = (-1000f32.ln() / (ms * 0.001 * SR)).exp();
+            let mut a = 1.0f32;
+            (0..l)
+                .map(|_| {
+                    let v = a;
+                    a *= k;
+                    v
+                })
+                .collect()
+        })
+        .collect();
+    let mut best = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    for &(f0, _) in &cand {
+        for df in [-0.3f32, 0.0, 0.3] {
+            let hz = f0 + df * bin_hz;
+            if hz <= 20.0 {
+                continue;
+            }
+            let w = std::f32::consts::TAU * hz / SR;
+            let (cs, sn): (Vec<f32>, Vec<f32>) = (0..l).map(|i| ((w * i as f32).cos(), (w * i as f32).sin())).unzip();
+            let xc: Vec<f32> = seg.iter().zip(&cs).map(|(x, c)| x * c).collect();
+            let xs: Vec<f32> = seg.iter().zip(&sn).map(|(x, c)| x * c).collect();
+            let c2: Vec<f32> = cs.iter().map(|c| c * c).collect();
+            let s2: Vec<f32> = sn.iter().map(|c| c * c).collect();
+            let csv: Vec<f32> = cs.iter().zip(&sn).map(|(c, s)| c * s).collect();
+            for (di, d) in damp.iter().enumerate().take(decays.len()) {
+                let (mut cc, mut ss, mut csx, mut pc, mut ps) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                for i in 0..l {
+                    let (e, e2) = (d[i], d[i] * d[i]);
+                    cc += e2 * c2[i];
+                    ss += e2 * s2[i];
+                    csx += e2 * csv[i];
+                    pc += e * xc[i];
+                    ps += e * xs[i];
+                }
+                let det = cc * ss - csx * csx;
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let a = (pc * ss - ps * csx) / det;
+                let b = (ps * cc - pc * csx) / det;
+                let gain = a * pc + b * ps;
+                if gain > best.0 {
+                    best = (gain, hz, decays[di], a, b);
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Fit struck modes to the hits of `r` (greedy over all hits: the damped
+/// sine that removes the most energy, again and again), subtracting them
+/// from `r`. One point list per hit, already rounded as written.
+fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
+    let starts = hit_starts(r, o.max_hits);
+    let win = (o.hit_window * SR) as usize;
+    let decays: Vec<f32> = (0..16)
+        .map(|i| (1.5 * 2f32.powf(i as f32 / 2.0) * 10.0).round() / 10.0)
+        .filter(|d| *d <= o.hit_window * 1000.0 * o.hit_reach)
+        .collect();
+    let n = r.len();
+    let span = |t0: usize| (t0, (t0 + win).min(n));
+    let e0: Vec<f32> = starts
+        .iter()
+        .map(|&t0| {
+            let (a, b) = span(t0);
+            r[a..b].iter().map(|v| v * v).sum::<f32>()
+        })
+        .collect();
+    let mut pts: Vec<Vec<[f32; 5]>> = vec![Vec::new(); starts.len()];
+    let mut cache: Vec<Option<(f32, f32, f32, f32, f32)>> = starts
+        .iter()
+        .map(|&t0| {
+            let (a, b) = span(t0);
+            (b - a >= 96).then(|| best_mode(&r[a..b], &decays))
+        })
+        .collect();
+    loop {
+        let Some((h, m)) = cache
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.map(|c| (i, c)))
+            .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
+        else {
+            break;
+        };
+        if m.0 < 0.02 * e0[h] || pts[h].len() >= o.hit_modes {
+            cache[h] = None;
+            continue;
+        }
+        let (_, hz, ms, a, b) = m;
+        // a cos + b sin = amp cos(wt - phi), phi = atan2(b, a).
+        let amp = (a * a + b * b).sqrt();
+        let p = [
+            (starts[h] as f32 / SR * 1e5).round() / 1e5,
+            (hz * 100.0).round() / 100.0,
+            (20.0 * amp.max(1e-9).log10() * 10.0).round() / 10.0,
+            ms,
+            (-b.atan2(a).to_degrees()).round(),
+        ];
+        let s0 = (p[0] * SR).round() as usize;
+        let wave = ring_wave(p[1], 10f32.powf(p[2] / 20.0), p[3], p[4], r.len() - s0);
+        let s1 = s0 + wave.len();
+        for (v, w) in r[s0..].iter_mut().zip(wave) {
+            *v -= w;
+        }
+        pts[h].push(p);
+        for (i, &t0) in starts.iter().enumerate() {
+            let (a, b) = span(t0);
+            if cache[i].is_some() && a < s1 && b > s0 {
+                cache[i] = Some(best_mode(&r[a..b], &decays));
+            }
+        }
+    }
+    // A hit the modes explain only in part is noise: the shapes keep it.
+    let mut kept = Vec::new();
+    for (h, p) in pts.into_iter().enumerate() {
+        let (a, b) = span(starts[h]);
+        let left: f32 = r[a..b].iter().map(|v| v * v).sum();
+        if !p.is_empty() && left <= (1.0 - o.hit_explained) * e0[h] {
+            kept.push(p);
+        }
+    }
+    kept
 }
 
 fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
@@ -266,7 +496,19 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let frames = x.len() / hop + 1;
 
     // Tones.
-    let pk = all_peaks(x, hop, frames, o);
+    // Hits first: struck modes keep the waveform, and the tones and the
+    // noise are fitted to what they leave, sample by sample.
+    let mut rings = Vec::new();
+    let mut struck = vec![0.0f32; x.len()];
+    if o.max_hits > 0 {
+        let mut r = x.to_vec();
+        rings = fit_rings(&mut r, o).into_iter().map(|points| Ring { points, line: 0 }).collect();
+        for ring in &rings {
+            super::spectral::render_ring(ring, &mut struck);
+        }
+    }
+    let left: Vec<f32> = x.iter().zip(&struck).map(|(a, b)| a - b).collect();
+    let pk = all_peaks(&left, hop, frames, o);
     let mut tracks = track(&pk, (0.04 / o.hop).ceil() as usize);
     tracks.sort_by(|a, b| {
         let e = |t: &Vec<(usize, f32, f32)>| t.iter().map(|p| 10f32.powf(p.2 / 10.0)).sum::<f32>();
@@ -347,8 +589,9 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     };
     set(&mut song, &tones, &layers);
     let tone_only = if tones.is_empty() { vec![0.0; x.len()] } else { render_song(&song) };
+    song.rings = rings;
     for l in layers.iter_mut() {
-        let tp = power_frames(x, l.n, l.hop, l.frames);
+        let tp = power_frames(&left, l.n, l.hop, l.frames);
         let op = power_frames(&tone_only, l.n, l.hop, l.frames);
         l.rows = (0..l.frames)
             .map(|k| {
@@ -379,6 +622,7 @@ fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
         }
         // Tones: match each point's level to the recording's peak.
         if pass < 2 && !tones.is_empty() {
+            let y: Vec<f32> = y.iter().zip(&struck).map(|(a, b)| a - b).collect();
             let gp = all_peaks(&y, hop, frames, o);
             for t in tones.iter_mut() {
                 for p in t.iter_mut() {
@@ -581,6 +825,13 @@ pub fn write(song: &Song, c: &Comparison) -> String {
         }
         s += "\n";
     }
+    for r in &song.rings {
+        s += "ring:";
+        for p in &r.points {
+            s += &format!(" {:.5}:{:.2}:{:.1}:{}:{:.0}", p[0], p[1], p[2], p[3], p[4]);
+        }
+        s += "\n";
+    }
     for sh in &song.shapes {
         s += &format!(
             "shape hop={}ms lo={} hi={} bands={} at={}\n",
@@ -671,6 +922,27 @@ mod tests {
         let song = crate::hum::parse(&m.source).expect("the written source parses");
         let again = render_song(&song);
         let c = crate::hum::compare::compare(&m.rendered, &again);
+        assert!(c.similarity > 97.0, "{}", c.summary);
+    }
+
+    #[test]
+    fn a_knock_is_found_as_struck_modes_and_ring_lines_render_it() {
+        let mut x = vec![0.0f32; (0.3 * SR) as usize];
+        let s0 = (0.05 * SR) as usize;
+        let w = super::super::spectral::ring_wave(180.0, 0.4, 40.0, 30.0, x.len() - s0);
+        x[s0..].iter_mut().zip(&w).for_each(|(o, v)| *o += v);
+        let e: f32 = x.iter().map(|v| v * v).sum();
+        let mut r = x.clone();
+        let hits = fit_rings(&mut r, &MatchOptions::default());
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!((hits[0][0][1] - 180.0).abs() < 3.0, "{hits:?}");
+        let left: f32 = r.iter().map(|v| v * v).sum();
+        assert!(left < 0.1 * e, "{left} of {e}");
+        // The written line renders the same knock.
+        let song = crate::hum::parse("length 0.3\nlimit off\nring: 0.05:180:-7.96:40:30\n").expect("parses");
+        assert_eq!(song.rings.len(), 1);
+        let y = render_song(&song);
+        let c = crate::hum::compare::compare(&x, &y);
         assert!(c.similarity > 97.0, "{}", c.summary);
     }
 
