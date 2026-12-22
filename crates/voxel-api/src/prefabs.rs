@@ -586,20 +586,6 @@ impl Session {
         }
         let model = VoxelModel::new(t, trimmed).ok_or_else(|| ApiError::invalid("parts", "the prefab is too big"))?;
         let source = format!("built from {} shape(s)", parts.len());
-        if detail == 1 {
-            return self.save_prefab(name, model, description, source, overwrite);
-        }
-        let small = crate::session::workshop::downsample(&model, detail as i32);
-        let fs = model.size();
-        let (hash, _) = self.models.put(model)?;
-        self.save_prefab(name, small, description, source, overwrite)?;
-        let mut p = self.models.prefab(name)?;
-        p.fine = Some(crate::models::FineModel {
-            model: hash,
-            size: fs.to_array(),
-            detail,
-        });
-        self.models.prefab_save(name, &p)?;
-        Ok(info(name, &p, self.materials()))
+        self.save_prefab_detail(name, model, detail, description, source, overwrite)
     }
 }

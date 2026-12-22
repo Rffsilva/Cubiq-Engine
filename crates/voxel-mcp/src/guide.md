@@ -710,6 +710,33 @@ For a quick plain prop from a few words, `model_design` is enough.
   like any edit, and a placed copy never changes if the prefab is later
   replaced or deleted.
 
+## Voxels from your own program
+
+Some things are easier to compute than to describe with shapes: an island
+from a height formula, a cave system, a castle generated wall by wall.
+Write a program (Python with NumPy, or anything that writes `.npy` files)
+that fills an array of material numbers, save it inside the project and
+hand it over with `voxels_import`:
+
+```python
+import numpy as np
+a = np.zeros((256, 128, 256), np.uint8)   # x, y (up), z: 16 x 8 x 16 m
+a[:, :40] = 2                              # 2.5 m of rock
+a[:, 40:44] = 3                            # grass on it
+a[100:120, 10:40, :] = 1                   # a tunnel through it
+np.save("assets/import/piece.npy", a)
+```
+
+`voxels_import {"path": "assets/import/piece.npy", "materials": ["keep",
+"air", "rock", "grass"], "at": [0, 0, 0]}` puts it in the open world with
+its low corner at `at`: number 0 leaves the world alone ("keep"), 1
+empties it ("air"). One undo step, up to 134 million voxels a file; build
+bigger worlds from several files side by side. Water is a material here
+like any other. With `"prefab": "statue"` instead of `at` the array
+becomes a prefab, with `"detail": 4` one of 1.6 cm voxels for props, held
+things and rig parts. Delete the `.npy` files afterwards: the world keeps
+its own copy.
+
 ## Making it a game
 
 - Entities are the things in a level that are not voxels:

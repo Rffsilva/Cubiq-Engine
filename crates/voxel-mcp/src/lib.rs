@@ -62,6 +62,7 @@ mod telemetry_tools;
 mod test_tools;
 mod timetravel_tools;
 mod tools;
+mod voxels_tools;
 mod water_tools;
 mod workshop_tools;
 mod world_tools;
