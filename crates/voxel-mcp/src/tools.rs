@@ -279,8 +279,23 @@ pub struct MaterialDefineArgs {
     /// "round": 1}. Left out: unchanged. See material_texture.
     #[serde(default)]
     pub surface: Option<voxel_api::textures::Surface>,
+    /// Grass blades, leaves or fur growing on it, moved by the wind:
+    /// {"kind": "fur"}. Left out: unchanged (none for a new material).
+    #[serde(default)]
+    pub strands: Option<voxel_api::strands::StrandSpec>,
     #[serde(default)]
     pub description: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MaterialStrandsArgs {
+    /// A material's name or id; built-in ones too ("grass", "leaves").
+    pub material: voxel_api::materials::MaterialRef,
+    /// What grows on it. {"kind": "none"} takes it away. Left out: back to
+    /// how the material comes (built-in grass has blades, leaves have
+    /// leaves; a project's own material has nothing).
+    #[serde(default)]
+    pub strands: Option<voxel_api::strands::StrandSpec>,
 }
 
 fn default_roughness() -> f32 {
@@ -625,7 +640,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. `surface` gives it a texture and rounded light (see material_texture). Check the look with material_preview.",
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). strands grows grass blades, leaves or fur on it (see material_strands). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. `surface` gives it a texture and rounded light (see material_texture). Check the look with material_preview.",
         annotations(idempotent_hint = true)
     )]
     async fn material_define(
@@ -634,7 +649,7 @@ impl VoxelServer {
         Parameters(a): Parameters<MaterialDefineArgs>,
     ) -> Result<Json<MaterialInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            if a.metal.is_none() && a.variation.is_none() && a.liquid.is_none() && a.surface.is_none() {
+            if a.metal.is_none() && a.variation.is_none() && a.liquid.is_none() && a.surface.is_none() && a.strands.is_none() {
                 return s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description);
             }
             let old = s.materials().project().iter().find(|m| m.name == a.name).cloned();
@@ -649,8 +664,24 @@ impl VoxelServer {
                     .variation
                     .unwrap_or_else(|| old.as_ref().map_or_else(voxel_api::materials::default_variation, |m| m.variation)),
                 liquid: a.liquid.unwrap_or(old.as_ref().is_some_and(|m| m.liquid)),
+                strands: a.strands.or_else(|| old.as_ref().and_then(|m| m.strands.clone())),
                 description: a.description,
             })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Grow real grass blades, leaves or fur on a material, change them, or take them away; works on built-in materials too. They move in the wind (lighting_set: wind, wind_heading), bend under characters, take the material's colour, and are only a look: nothing collides with them. Examples: a wheat field {\"material\": \"wheat\", \"strands\": {\"kind\": \"grass\", \"length\": 0.7, \"density\": 0.6, \"tip_color\": \"#e8cf7a\"}}; a shaggy bear {\"material\": \"bear_brown\", \"strands\": {\"kind\": \"fur\", \"length\": 0.09, \"bend\": 0.8}}; a mown lawn {\"material\": \"grass\", \"strands\": {\"kind\": \"grass\", \"length\": 0.05}}; plain voxels {\"material\": \"leaves\", \"strands\": {\"kind\": \"none\"}}. kind: grass stands on top faces, leaves and fur grow on every open face. Drawn up to 16 m away (32 m on fast computers). Changes every world of the project. Look with render_view close up or material_preview.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn material_strands(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<MaterialStrandsArgs>,
+    ) -> Result<Json<MaterialInfo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.material_strands(&a.material, a.strands.as_ref())
         })
         .await
     }

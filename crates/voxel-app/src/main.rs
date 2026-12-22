@@ -118,6 +118,10 @@ pub struct Common {
     /// things only (m1), 2 the world too (m4). Default: the preset's.
     #[arg(long, global = true)]
     pub round: Option<u32>,
+    /// Grass, leaves and fur: 0 off, 1 near the camera (m1), 2 further and
+    /// denser (m4). Default: the preset's.
+    #[arg(long, global = true)]
+    pub strands: Option<u32>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -737,6 +741,9 @@ impl Common {
         }
         if let Some(q) = self.round {
             s.round_light = q.min(2);
+        }
+        if let Some(q) = self.strands {
+            s.strand_quality = q.min(2);
         }
         s
     }

@@ -194,6 +194,51 @@ always takes the shortest way round between keys (keep them under 180
 degrees apart). A forearm's fourth number is its roll. `motion_match` writes these lines from a recording (a
 BVH file) and says how close the copy is.
 
+## From a flat video
+
+`motion_from_video` takes where a person's joints are in each picture and
+gives back the whole movement in space, as Kata. It needs a JSON file in
+the project:
+
+    {"size": [1280, 720], "fps": 30, "height": 1.75, "joints": "coco",
+     "frames": [[[612, 140, 0.98], [620, 131, 0.95], ...], ...]}
+
+- `size`: the picture's width and height; places are pixels, x right, y
+  down, and a third number, 0-1, says how sure it is.
+- `joints`: `coco` (17, also YOLO and MoveNet), `openpose` (25) or
+  `mediapipe` (33) for the order those programs write, or your own list of
+  names. A frame may also be an object, with only what you see:
+  `{"t": 0.4, "right_wrist": [610, 300], "left_knee": [580, 520]}`. Names:
+  Kata's bones, or left_/right_ shoulder elbow wrist hip knee ankle heel
+  big_toe ear eye, nose, head_top, mid_shoulder, mid_hip. A joint that is
+  hidden is left out or null: do not guess it.
+- `height`: the person's, metres (default 1.75); it sets all sizes.
+- `fov`: the camera's view up and down, degrees (default 45; a phone held
+  sideways about 40, upright about 65, a film lens 25).
+- `camera`: `{"pos": [0, 1.4, 0], "yaw_deg": 0, "pitch_deg": -5}`, or
+  `{"keys": [{"t": 0, "pos": ...}, ...]}` for one that moves. At yaw 0 it
+  looks along +x; right and up are +; with `pos` the floor is at y 0 (or
+  give `floor`). Left out: one that stands still, its tilt is found. A
+  camera that moves must be given, or the person seems to move instead.
+- `hints`: `[{"t": 2.0, "to": 2.4, "joint": "hand_r", "nearer_than":
+  "chest", "by": 0.25}]` (or `farther_than`), for what you see in the
+  pictures and flat joints do not say.
+
+The engine does not look at the video: a pose program finds the joints, or
+you mark them yourself on a few pictures a second (ten marks a second are
+enough for calm movement, 25 for a kick). One person, one shot without a
+cut, up to 60 s.
+
+A flat picture does not say how far away anything is. The engine knows how
+people move from real recordings, and tells you where that was not enough
+(`unsure`: joint, from, to, how many cm): look at the video there, and
+send `hints`. Measured on 162 recordings of people it never learned from,
+filmed by made-up cameras with the errors pose programs make: joints are
+5.6 cm from the truth in the middle, under 10 cm in 97 of 100 takes, and
+about the same when the camera's tilt is not given. The farther joints of
+crossed arms are the hardest. Fingers and the turn of the wrist are not
+found.
+
 ## Comparing two movements
 
 `motion_compare` (and every `motion_match`) scores how alike two
