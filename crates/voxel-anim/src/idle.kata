@@ -1,0 +1,16 @@
+// Standing at ease: breathing, the weight moving from one leg to the other.
+body human height=1.75
+loop
+in_place
+length 6
+lag 0.05
+pose left: hips right=-0.018 lean=-1.5 turn=2; spine lean=1.5 bend=2; chest lean=0.5 bend=1; neck bend=2; head twist=-5; arms swing=2 spread=6; elbows bend=16; arm_l swing=4; foot_l at=0.03,0,-0.10; foot_r at=-0.02,0,0.12; hands swing=6
+pose right: hips right=0.018 lean=1.5 turn=-1; spine lean=-1.5 bend=2; chest lean=-0.5 bend=1; neck bend=2; head twist=6; arms swing=3 spread=6; elbows bend=19; arm_r swing=5; foot_l on=0.03,0,-0.10; foot_r on=-0.02,0,0.12; hands swing=8
+at 0 left: foot_l on=0.03,0,-0.10; foot_r on=-0.02,0,0.12
+at 2.4 left: foot_l on=0.03,0,-0.10; foot_r on=-0.02,0,0.12; head twist=-2
+at 3.4 right
+at 5.2 right: head twist=2
+at 6 left: foot_l on=0.03,0,-0.10; foot_r on=-0.02,0,0.12
+wave chest bend=1.4 every=3
+wave arms spread=1 every=3 phase=0.1
+wave elbows bend=1.5 every=3 phase=0.2

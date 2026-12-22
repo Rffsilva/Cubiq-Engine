@@ -151,6 +151,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                             looping: false,
                             tracks: Default::default(),
                             events: Vec::new(),
+                            speed: None,
                         },
                     );
                     a.clip = Some(a.new_clip.clone());

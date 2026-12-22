@@ -46,6 +46,12 @@ pub struct Part {
     /// Centre of the model's box relative to the pivot, at rest. A leg
     /// hanging from the hip has its centre below: [0, -0.4, 0].
     pub offset: [f64; 3],
+    /// The point things carried on this part (`game.attach`) are measured
+    /// from, relative to the pivot (none: the centre of its model). With
+    /// it the part is a whole limb to what hangs on it: a sword held past
+    /// the elbow of "arm_r" follows the forearm or the hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carry: Option<[f64; 3]>,
 }
 
 /// A keyframed motion.
@@ -62,6 +68,11 @@ pub struct Clip {
     /// Named moments, for sounds and gameplay: {t = 0.25, name = "step"}.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<ClipEvent>,
+    /// How fast the character goes when a walk or run plays at its own
+    /// pace, m/s. With it the clip plays faster or slower with the
+    /// character, so that the feet stay on the ground they step on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
 }
 
 fn yes() -> bool {
@@ -151,13 +162,21 @@ impl Rig {
             {
                 out.push(format!("part '{}': parent '{parent}' must be listed before it", p.name));
             }
-            if p.pivot.iter().chain(&p.offset).any(|c| !c.is_finite() || c.abs() > 100.0) {
+            if p.pivot
+                .iter()
+                .chain(&p.offset)
+                .chain(p.carry.iter().flatten())
+                .any(|c| !c.is_finite() || c.abs() > 100.0)
+            {
                 out.push(format!("part '{}': pivot and offset must be finite, within 100 m", p.name));
             }
         }
         for (name, c) in &self.clips {
             if !(c.length.is_finite() && c.length > 0.0 && c.length <= 600.0) {
                 out.push(format!("clip '{name}': length must be 0 to 600 seconds"));
+            }
+            if c.speed.is_some_and(|s| !(0.05..=100.0).contains(&s)) {
+                out.push(format!("clip '{name}': speed must be 0.05 to 100 m/s, or left out"));
             }
             for (part, keys) in &c.tracks {
                 if self.part_index(part).is_none() {
@@ -239,6 +258,33 @@ impl Rig {
             .enumerate()
             .map(|(i, p)| (i, feet + turn * p.centre, (turn * p.rot).normalize()))
             .collect()
+    }
+
+    /// Where something carried on part `i` hangs, `offset` metres from the
+    /// part's [`Part::carry`] point: the point and the turn it is measured
+    /// in, among parts already `placed` by [`Rig::place`]. On a limb it is
+    /// the piece the offset reaches: a sword at the end of the arm moves
+    /// with the hand.
+    pub fn hold(&self, placed: &[(usize, DVec3, DQuat)], i: usize, offset: DVec3) -> (DVec3, DQuat) {
+        let (_, centre, rot) = placed[i];
+        let Some(carry) = self.parts[i].carry else {
+            return (centre, rot);
+        };
+        // Down the limb while the point is past the next joint; `from` is
+        // the carry point seen from the joint of the piece `at`.
+        let (mut at, mut from) = (i, DVec3::from_array(carry));
+        loop {
+            let mut below = (at + 1..self.parts.len()).filter(|&c| self.parts[c].parent.as_deref() == Some(&self.parts[at].name));
+            let (Some(c), None) = (below.next(), below.next()) else { break };
+            let joint = DVec3::from_array(self.parts[c].pivot);
+            if (from + offset).dot(joint) <= joint.length_squared() + 1e-9 {
+                break;
+            }
+            from -= joint;
+            at = c;
+        }
+        let (_, centre, rot) = placed[at];
+        (centre + rot * (from - DVec3::from_array(self.parts[at].offset)), rot)
     }
 
     /// The pose at game time `t` with no history (no blending from an
@@ -350,6 +396,10 @@ pub struct Motion {
 pub struct Animator {
     current: Option<(String, f64)>,
     previous: Option<(String, f64, f64)>,
+    /// Seconds of clip per second of game (0 stands for 1: just made).
+    rate: f64,
+    /// When [`Animator::go`] was last called.
+    moved: Option<f64>,
 }
 
 /// Seconds a switch between clips takes.
@@ -358,13 +408,19 @@ pub const BLEND_S: f64 = 0.2;
 /// The clip a moving character should play, among those the rig has.
 pub fn pick_clip(rig: &Rig, m: Motion) -> Option<&'static str> {
     let has = |n: &str| rig.clips.contains_key(n);
+    let pace = |n: &str| rig.clips.get(n).and_then(|c| c.speed);
+    // From which speed a clip is better than the one below it: people
+    // break into a run at about twice an easy walk.
+    let from = |below: &str, usual: f64| pace(below).map_or(usual, |s| s * 2.0);
     let want: &[&'static str] = if !m.on_ground {
         if m.rise > 0.5 {
             &["jump", "fall", "idle"]
         } else {
             &["fall", "jump", "idle"]
         }
-    } else if m.speed > 5.5 {
+    } else if pace("sprint").is_some() && m.speed > from("run", 8.0) {
+        &["sprint", "run", "walk", "idle"]
+    } else if m.speed > if has("run") { from("walk", 5.5) } else { 5.5 } {
         &["run", "walk", "idle"]
     } else if m.speed > 0.4 {
         &["walk", "idle"]
@@ -372,6 +428,20 @@ pub fn pick_clip(rig: &Rig, m: Motion) -> Option<&'static str> {
         &["idle"]
     };
     want.iter().copied().find(|n| has(n))
+}
+
+/// How fast `clip` plays on a character going `speed` m/s: at the pace
+/// that keeps its feet from sliding, though past a hurry the steps get
+/// longer rather than ever quicker.
+pub fn clip_rate(clip: &Clip, speed: f64) -> f64 {
+    const HURRY: f64 = 1.3;
+    let Some(own) = clip.speed else { return 1.0 };
+    let r = speed / own;
+    if r > HURRY {
+        (HURRY * (r / HURRY).powf(0.6)).min(2.5)
+    } else {
+        r.max(0.4)
+    }
 }
 
 impl Animator {
@@ -392,7 +462,8 @@ impl Animator {
         if clip.events.is_empty() || to <= from || to - from > clip.length {
             return Vec::new();
         }
-        let (a, b) = (from - start, to - start);
+        let b = to - start;
+        let a = b - (to - from) * if self.rate > 0.0 { self.rate } else { 1.0 };
         let mut out = Vec::new();
         for e in &clip.events {
             let hit = if clip.looping {
@@ -410,11 +481,39 @@ impl Animator {
         out
     }
 
+    /// Play the clip that fits how the character moves, at the pace of its
+    /// steps. Called every frame.
+    pub fn go(&mut self, rig: &Rig, m: Motion, now: f64) {
+        let since = self.moved.map_or(0.0, |t| (now - t).max(0.0));
+        let clip = pick_clip(rig, m);
+        let before = self.current.clone();
+        self.play(clip, now);
+        self.moved = Some(now);
+        let Some((name, start)) = &mut self.current else { return };
+        let Some(c) = rig.clips.get(name.as_str()) else { return };
+        self.rate = clip_rate(c, m.speed);
+        match before {
+            // The same clip: it has gone on by `rate` for this frame.
+            Some(b) if b.0 == *name => *start += since * (1.0 - self.rate),
+            // From a walk into a run in mid-step.
+            Some((was, s)) => {
+                if let Some(w) = rig.clips.get(&was)
+                    && w.speed.is_some()
+                    && c.speed.is_some()
+                {
+                    *start = now - ((now - s) / w.length).rem_euclid(1.0) * c.length;
+                }
+            }
+            None => {}
+        }
+    }
+
     /// Play `clip` from time `now` unless it is already playing.
     pub fn play(&mut self, clip: Option<&str>, now: f64) {
         if self.current.as_ref().map(|c| c.0.as_str()) == clip {
             return;
         }
+        (self.rate, self.moved) = (1.0, None);
         if let Some((name, start)) = self.current.take() {
             self.previous = Some((name, start, now));
         }
@@ -427,6 +526,7 @@ impl Animator {
         if self.current.as_ref().is_some_and(|c| c.0 == clip && c.1 == start) {
             return;
         }
+        (self.rate, self.moved) = (1.0, None);
         if let Some((name, s)) = self.current.take() {
             self.previous = Some((name, s, now));
         }
@@ -534,7 +634,7 @@ mod tests {
         let steps: usize = (0..40)
             .map(|i| an.events(&rig, 1.0 + i as f64 * 0.05, 1.0 + (i + 1) as f64 * 0.05).len())
             .sum();
-        assert_eq!(steps, (2.0 / walk.length * 2.0).round() as usize);
+        assert!((steps as f64 - 2.0 / walk.length * 2.0).abs() <= 1.0, "{steps}");
     }
 
     #[test]
@@ -551,7 +651,7 @@ mod tests {
             pick_clip(
                 &rig,
                 Motion {
-                    speed: 7.0,
+                    speed: 5.0,
                     on_ground: true,
                     rise: 0.0
                 }

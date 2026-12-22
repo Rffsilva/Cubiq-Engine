@@ -631,13 +631,13 @@ computer only learns about it from the server.
 ![The Animation tab playing a wave on the built-in person](images/editor-animation.png)
 
 Characters move like action figures: a **rig** is a set of rigid voxel
-parts (head, torso, arms, legs), each a prefab hanging from a pivot
-(neck, shoulders, hips). A **clip** turns parts over time with keys:
+parts (head, trunk, upper arms, forearms, hands, thighs, shins, feet),
+each a prefab hanging from a pivot (neck, shoulders, elbows, knees). A **clip** turns parts over time with keys:
 "at 0.4 s the left leg is 28 degrees forward". Between keys the motion
 eases in and out, and switching clips blends over 0.2 s.
 
 Every player uses the built-in rig "player", a simple person with the
-clips idle, walk, run, jump and fall. They play by themselves from how
+clips idle, walk, run, sprint, jump and fall. They play by themselves from how
 the character moves, on every player's screen. Other entities get a rig
 in the entity panel (Rig) or from a script (`game.spawn{..., rig =
 "player"}`), and scripts play any clip with `game.play(id, "wave")`;

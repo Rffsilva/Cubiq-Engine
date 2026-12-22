@@ -13,7 +13,7 @@ pub const MOVES: &[(&str, &str, &str)] = &[
         "Standing, shifting the weight a little; a loop",
         include_str!("moves/idle.kata"),
     ),
-    ("walk", "An even walk at 1.1 m/s; a loop", include_str!("moves/walk.kata")),
+    ("walk", "A relaxed walk at 1.3 m/s; a loop", include_str!("moves/walk.kata")),
     ("run", "A run at 3.2 m/s; a loop", include_str!("moves/run.kata")),
     ("walk_back", "Walking backward; a loop", include_str!("moves/walk_back.kata")),
     (
