@@ -52,7 +52,7 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
                 if let (d, Some(g)) = best
                     && d < 0.0
                 {
-                    let (c, item) = f.paint(g, p);
+                    let (c, item) = f.block(g, p, cell);
                     let c = if finish { f.finish(c, p, f.slope(g, p, cell * 0.5)) } else { c };
                     out.push((IVec3::new(x, y, z), c, model.items[item].part as u32));
                     x += 1;

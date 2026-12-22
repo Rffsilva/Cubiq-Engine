@@ -3,6 +3,7 @@
 use glam::{DQuat, DVec3};
 
 use crate::body::{Body, exp, log, side, stem};
+use crate::held::Held;
 use crate::motion::Motion;
 use crate::play::{face, reach};
 
@@ -28,6 +29,12 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
         .collect();
     let tall = m.body.height();
     let rest = (body.rest(), m.body.rest());
+    let mut body = body.clone();
+    if body.held.is_empty() {
+        // What it holds goes along, in hands of the new size.
+        body.held = held_by(m, &body);
+    }
+    let body = &body;
     let mut out = Motion {
         body: body.clone(),
         fps: m.fps,
@@ -72,7 +79,36 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
         out.root.push(root);
         out.turns.extend(turns);
     }
+    // Other arms, another reach: both hands stay on what they hold.
+    crate::held::other_hands(&mut out);
     out
+}
+
+fn held_by(m: &Motion, body: &Body) -> Vec<Held> {
+    let to = |i: usize| body.index(&m.body.bones[i].name);
+    let size = |i: usize, j: usize| body.bones[j].at.length() / m.body.bones[i].at.length().max(1e-6);
+    m.body
+        .held
+        .iter()
+        .filter_map(|h| {
+            let hand = to(h.hand)?;
+            let mut h = h.clone();
+            h.grasp.palm *= size(h.hand, hand);
+            h.hand = hand;
+            h.also = h
+                .also
+                .iter()
+                .filter_map(|o| {
+                    let hand = to(o.hand)?;
+                    let mut o = *o;
+                    o.grasp.palm *= size(o.hand, hand);
+                    o.hand = hand;
+                    Some(o)
+                })
+                .collect();
+            Some(h)
+        })
+        .collect()
 }
 
 /// The stretch of a repeating movement (a walk) that joins up best, closed

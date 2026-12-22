@@ -1,5 +1,7 @@
 //! A model packed small, for web pages that turn it around.
 
+use std::collections::HashMap;
+
 use glam::Vec3;
 
 use crate::compare::as_skin;
@@ -96,4 +98,38 @@ pub fn pack(m: &Mesh, want: usize) -> (String, usize) {
         base64(&s)
     );
     (j, m.faces.len())
+}
+
+/// The same for a baked model: places, normals and picture places, each
+/// corner once, and the faces; the pictures go beside it.
+pub fn pack_baked(b: &crate::bake::Baked) -> String {
+    let m = &b.mesh;
+    let (lo, hi) = m.bounds();
+    let size = (hi - lo).max_element().max(1e-9);
+    let (mut p, mut s, mut u, mut faces) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut known: HashMap<([u16; 3], [i8; 3], [u16; 2]), u32> = HashMap::new();
+    for (f, c) in m.faces.iter().enumerate() {
+        for k in 0..3 {
+            let at = ((m.at[c[k] as usize] - lo) / size * 65535.0).to_array().map(|v| v.round() as u16);
+            let n = b.normals[f][k].to_array().map(|v| (v * 127.0).round() as i8);
+            let t = b.uv[f][k].to_array().map(|v| (v * 65535.0).round() as u16);
+            let next = known.len() as u32;
+            let id = *known.entry((at, n, t)).or_insert_with(|| {
+                p.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+                s.extend(n.map(|v| v as u8));
+                s.push(0);
+                u.extend(t.iter().flat_map(|v| v.to_le_bytes()));
+                next
+            });
+            faces.extend(id.to_le_bytes());
+        }
+    }
+    format!(
+        r#"{{"size":{size},"n":{},"p":"{}","m":"{}","u":"{}","f":"{}"}}"#,
+        m.faces.len(),
+        base64(&p),
+        base64(&s),
+        base64(&u),
+        base64(&faces)
+    )
 }

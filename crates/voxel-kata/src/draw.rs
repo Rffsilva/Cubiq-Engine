@@ -105,6 +105,15 @@ fn limbs(body: &Body, p: &Placed, look: &Look) -> Vec<Limb> {
             });
         }
     }
+    for t in &body.held {
+        out.push(Limb {
+            a: t.end(p),
+            b: t.tip(p),
+            ra: 0.008 * h,
+            rb: 0.004 * h,
+            c: [0.86, 0.88, 0.92],
+        });
+    }
     out
 }
 
@@ -292,6 +301,11 @@ pub fn cameras(m: &Motion, aspect: f64) -> Vec<Camera> {
     for (p, c) in placed.iter().zip(&mid) {
         for i in 0..m.body.bones.len() {
             let e = p.end(&m.body, i);
+            wide = wide.max(DVec2::new(e.x - c.x, e.z - c.z).length());
+            top = top.max(e.y);
+        }
+        for t in &m.body.held {
+            let e = t.tip(p);
             wide = wide.max(DVec2::new(e.x - c.x, e.z - c.z).length());
             top = top.max(e.y);
         }

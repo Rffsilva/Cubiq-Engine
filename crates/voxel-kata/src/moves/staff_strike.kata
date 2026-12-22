@@ -1,0 +1,17 @@
+// A long staff held in both hands: it comes over from the back and strikes down in front, written by hand.
+body human height=1.75
+meant strike
+hold staff hand_r length=1.2 butt=0.40
+grip hand_l staff at=-0.32
+lag 0.02
+pose guard: spine bend=6 twist=8; chest twist=6; neck twist=-12; hand_r at=0.48,1.16,0.12; staff to=1,0.6,0; foot_l on=0.20,0,-0.12; foot_r on=-0.20,0,0.14
+pose back: spine bend=0 twist=16; chest twist=14; neck twist=-28; hand_r at=0.30,1.50,0.12; staff to=-0.3,1,0; foot_l on=0.20,0,-0.12; foot_r on=-0.20,0,0.14
+pose down: spine bend=14 twist=-4; chest bend=6 twist=-4; neck bend=-10 twist=8; hand_r at=0.60,1.14,0.10; staff to=1,0.08,0.2; foot_l on=0.20,0,-0.12; foot_r on=0.62,0,0.12
+at 0 guard: hips turn=8
+at 0.40 back: hips turn=14 fwd=0.05
+at 0.52 back: hips turn=10 fwd=0.13; foot_r on=0.20,0.07,0.13
+at 0.62 back: hips turn=4 fwd=0.26; spine bend=6 twist=6; chest twist=6; neck twist=-12; hand_r at=0.44,1.44,0.10; staff to=0.45,1,0; foot_r on=0.44,0.06,0.12
+at 0.80 down out: hips turn=-4 fwd=0.40
+at 0.94 down: hips fwd=0.42
+at 1.6 down stop: staff to=1,0.4,0.15; hips fwd=0.40; spine bend=6; hand_r at=0.52,1.14,0.12
+event 0.76 hit
