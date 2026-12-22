@@ -675,7 +675,7 @@ pub fn rods(f: &Figure, joints: &[Mat4]) -> Vec<Rod> {
     }
     if let Some(i) = f.find("head") {
         let b = f.joints[i].bound;
-        let up = f.joints[i].end.map_or(b + Vec3::Y * 0.1 * tall, |e| e);
+        let up = f.joints[i].end.unwrap_or(b + Vec3::Y * 0.1 * tall);
         out.push(Rod {
             a: place(i, b + Vec3::new(0.01, 0.035, 0.0) * tall),
             b: place(i, b.lerp(up, 0.55) + Vec3::new(0.008, 0.0, 0.0) * tall),

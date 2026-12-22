@@ -213,7 +213,7 @@ impl Hang {
             };
             let mut line = side(&mut p.iter().copied());
             line.extend(side(&mut p.iter().rev().copied()));
-            for a in 0..HANG {
+            for (a, out) in h.out[i].iter_mut().enumerate() {
                 let t = a as f32 * std::f32::consts::TAU / HANG as f32;
                 let d = Vec2::new(t.cos(), t.sin());
                 for k in 0..line.len() {
@@ -223,7 +223,7 @@ impl Hang {
                         let far = q.perp_dot(e) / w;
                         let on = q.perp_dot(d) / w;
                         if far > 0.0 && (-1e-3..=1.001).contains(&on) {
-                            h.out[i][a] = h.out[i][a].max(far);
+                            *out = out.max(far);
                         }
                     }
                 }
