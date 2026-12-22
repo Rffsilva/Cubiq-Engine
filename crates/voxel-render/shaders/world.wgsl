@@ -115,6 +115,10 @@ const MISS_T: f32 = 1.0e9;
 // Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
 // None changes what a ray hits, only how it gets there.
 const OPT_WORD_CACHE: bool = false;
+// Off for speed comparisons only: what moving objects and ambient
+// occlusion cost by being in the shaders at all, used or not.
+const OPT_OBJECTS: bool = true;
+const OPT_AO: bool = true;
 const OPT_PAIR_SKIP: bool = true;
 // Largest aligned skip size (voxels) at which the walk reads the empty
 // cell's box hint and leaves through the box's faces instead of the cell's:
@@ -842,7 +846,7 @@ fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjH
 // Nearest object hit before t_max (any hit with `any_hit`, for shadows).
 fn trace_objects(o: vec3<f32>, d: vec3<f32>, t_max: f32, any_hit: bool) -> ObjHit {
     var best = obj_miss(t_max);
-    if (obj_meta[0u] == 0u) {
+    if (!OPT_OBJECTS || obj_meta[0u] == 0u) {
         return best;
     }
     let inv = vec3<f32>(1.0) / safe_dir(d);

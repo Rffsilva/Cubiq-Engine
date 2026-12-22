@@ -164,7 +164,11 @@ pub fn surface(settings: &voxel_core::Settings) -> String {
     if settings.texture_size == 0 {
         s = swap_all(&s, "// TEX {", "// TEX }", "");
     }
-    if !settings.round_light {
+    if settings.round_light < 2 {
+        s = swap_all(&s, "// ROUND WORLD {", "// ROUND WORLD }", "    return 0u;");
+        s = s.replace("const ROUND_WORLD: bool = true;", "const ROUND_WORLD: bool = false;");
+    }
+    if settings.round_light == 0 {
         s = swap_all(&s, "// ROUND {", "// ROUND }", "");
     }
     s
@@ -224,10 +228,17 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("shade gi 0", with_world(&shade(&with(1, 0)))));
     v.push(("shade gi 2", with_world(&shade(&with(2, 2)))));
     v.push((
+        "shade round world",
+        with_world(&shade(&voxel_core::Settings {
+            round_light: 2,
+            ..with(1, 1)
+        })),
+    ));
+    v.push((
         "shade plain surfaces",
         with_world(&shade(&voxel_core::Settings {
             texture_size: 0,
-            round_light: false,
+            round_light: 0,
             ..with(1, 1)
         })),
     ));
@@ -290,18 +301,37 @@ pub fn with_world(body: &str) -> String {
     s
 }
 
-pub fn module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+/// Safety code wgpu adds to every shader: index clamps, loop counters and
+/// division guards. VOXEL_SHADER_CHECKS=bounds keeps only the clamps, =none
+/// drops all, for speed comparisons.
+fn runtime_checks() -> wgpu::ShaderRuntimeChecks {
+    match std::env::var("VOXEL_SHADER_CHECKS").as_deref() {
+        Ok("none") => wgpu::ShaderRuntimeChecks::unchecked(),
+        Ok("bounds") => wgpu::ShaderRuntimeChecks {
+            bounds_checks: true,
+            ..wgpu::ShaderRuntimeChecks::unchecked()
+        },
+        _ => wgpu::ShaderRuntimeChecks::checked(),
+    }
+}
+
+fn build(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModule {
+    let desc = wgpu::ShaderModuleDescriptor {
         label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(with_common(body).into()),
-    })
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    };
+    // SAFETY: only the engine's own shaders come through here. Every loop
+    // in them ends (step limits, fixed counts) and every index comes from
+    // data the engine wrote.
+    unsafe { device.create_shader_module_trusted(desc, runtime_checks()) }
+}
+
+pub fn module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
+    build(device, label, with_common(body))
 }
 
 pub fn world_module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(with_world(body).into()),
-    })
+    build(device, label, with_world(body))
 }
 
 #[cfg(test)]
