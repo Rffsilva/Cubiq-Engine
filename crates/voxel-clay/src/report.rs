@@ -532,7 +532,12 @@ fn contrast(r: &mut Report, m: &Model) {
     let light = |c: Vec3| lab(c).x;
     let ls: Vec<(f32, f32)> = r.colours.iter().map(|c| (light(c.0), c.1)).collect();
     let (lo, hi) = ls.iter().fold((f32::MAX, f32::MIN), |(a, b), c| (a.min(c.0), b.max(c.0)));
-    if r.colours.len() > 1 && hi - lo < 14.0 {
+    // A thing of one colour is meant to be so.
+    let many = r
+        .colours
+        .iter()
+        .any(|a| r.colours.iter().any(|b| (lab(a.0) - lab(b.0)).length() > 18.0));
+    if many && hi - lo < 14.0 {
         let text = format!(
             "all colours are about as light as each other ({lo:.0} to {hi:.0} of 100): it will read as one blob. Make one main colour much lighter or darker."
         );
