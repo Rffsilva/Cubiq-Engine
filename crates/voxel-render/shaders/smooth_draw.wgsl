@@ -48,19 +48,13 @@ struct Posed {
 }
 
 fn posed(v: In) -> Posed {
-    var a = vec4<f32>(0.0);
-    var b = vec4<f32>(0.0);
-    var c = vec4<f32>(0.0);
-    let base = people.figures[v.who].joints;
-    for (var k = 0; k < 4; k++) {
-        let w = v.weight[k];
-        if (w > 0.0) {
-            let j = (base + v.joint[k]) * 3u;
-            a += joints[j] * w;
-            b += joints[j + 1u] * w;
-            c += joints[j + 2u] * w;
-        }
-    }
+    // No branch on the weight: software drivers read through a null buffer
+    // for corners that skip it.
+    let j = (vec4<u32>(people.figures[v.who].joints) + v.joint) * 3u;
+    let w = v.weight;
+    let a = joints[j.x] * w.x + joints[j.y] * w.y + joints[j.z] * w.z + joints[j.w] * w.w;
+    let b = joints[j.x + 1u] * w.x + joints[j.y + 1u] * w.y + joints[j.z + 1u] * w.z + joints[j.w + 1u] * w.w;
+    let c = joints[j.x + 2u] * w.x + joints[j.y + 2u] * w.y + joints[j.z + 2u] * w.z + joints[j.w + 2u] * w.w;
     let p = vec4<f32>(v.at, 1.0);
     let t = v.tangent.xyz;
     var o: Posed;

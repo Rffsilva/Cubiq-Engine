@@ -35,38 +35,29 @@ fn ray_params(t: f32) -> RayParams {
     return p;
 }
 
-// Does a ray meet a rod of the figure? `skip`: rods the point is on.
-fn meets_rods(f: Figure, o: vec3<f32>, d: vec3<f32>) -> bool {
-    for (var i = 0u; i < f.rods.y; i++) {
-        let a = rods[(f.rods.x + i) * 2u];
-        let b = rods[(f.rods.x + i) * 2u + 1u].xyz;
+// Does a ray meet a rod of figure `who`? Rods the point is on say nothing:
+// the shape is finer there. (No early way out: software drivers read
+// through a null buffer after one.)
+fn meets_rods(who: i32, o: vec3<f32>, d: vec3<f32>) -> bool {
+    let f = people.figures[u32(max(who, 0))].rods;
+    var met = false;
+    for (var i = 0u; i < f.y; i++) {
+        let a = rods[(f.x + i) * 2u];
+        let b = rods[(f.x + i) * 2u + 1u].xyz;
         let r = a.w * 0.85;
-        // The point's own rod says nothing: the shape is finer there.
         let ab = b - a.xyz;
         let ao = o - a.xyz;
-        let h = clamp(dot(ao, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
-        let near = ao - ab * h;
-        if (dot(near, near) < a.w * a.w * 1.9) {
-            continue;
-        }
+        let e = max(dot(ab, ab), 1e-8);
+        let near = ao - ab * clamp(dot(ao, ab) / e, 0.0, 1.0);
         // Closest approach of the ray to the rod's line.
         let dd = dot(d, ab);
-        let e = dot(ab, ab);
-        let k = e - dd * dd;
-        var s = 0.0;
-        if (k > 1e-8) {
-            s = clamp((dot(ao, ab) - dot(ao, d) * dd) / k, 0.0, 1.0);
-        }
+        let s = clamp((dot(ao, ab) - dot(ao, d) * dd) / max(e - dd * dd, 1e-8), 0.0, 1.0);
         let c = a.xyz + ab * s - o;
         let t = dot(c, d);
-        if (t > 0.0) {
-            let m = c - d * t;
-            if (dot(m, m) < r * r) {
-                return true;
-            }
-        }
+        let m = c - d * t;
+        met = met || (dot(near, near) >= a.w * a.w * 1.9 && t > 0.0 && dot(m, m) < r * r);
     }
-    return false;
+    return met && who >= 0;
 }
 
 // Light that comes to a point from round about: one ray of the sky or of
@@ -76,7 +67,7 @@ fn around(o: vec3<f32>, n: vec3<f32>, t: f32, who: i32, r: vec2<f32>) -> vec3<f3
     let z = 1.0 - 2.0 * r.y;
     let s = sqrt(max(1.0 - z * z, 0.0));
     let d = normalize(n * 1.001 + vec3<f32>(cos(a) * s, sin(a) * s, z));
-    if (who >= 0 && meets_rods(people.figures[who], o, d)) {
+    if (meets_rods(who, o, d)) {
         // Light through and off the body.
         return gi_ambient(n) * vec3<f32>(0.24, 0.16, 0.13);
     }
@@ -139,12 +130,12 @@ fn strand(t: vec3<f32>, h: vec3<f32>, power: f32) -> f32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    if (gid.x >= frame.width || gid.y >= frame.height) {
-        return;
-    }
     let c = vec2<i32>(gid.xy);
     let t = textureLoad(g_far, c, 0).x;
-    if (t <= 0.0) {
+    // Both buffers are read before the way out: software drivers read
+    // through a null buffer where the first read is behind a branch.
+    let nothing = people.count == 0u || people.figures[0].ball.w < 0.0 || rods[0].w < 0.0;
+    if (gid.x >= frame.width || gid.y >= frame.height || t <= 0.0 || nothing) {
         return;
     }
     let seen = textureLoad(g_colour, c, 0);

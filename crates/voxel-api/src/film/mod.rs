@@ -450,7 +450,7 @@ impl Set {
                 None => None,
             };
             let body = if a.clay.is_empty() && person.is_some() {
-                Model::default()
+                voxel_clay::parse("model none\nball size=0.01").map_err(|e| ApiError::internal(e.to_string()))?
             } else {
                 clay(&a.clay, &field)?
             };
