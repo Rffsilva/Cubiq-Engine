@@ -23,6 +23,8 @@ bar clashes with which). Write, read the verdict, fix, write again.
     gain -3            // master level, dB
     reverb 0.15        // master room, 0-1
     length 1.5         // fixed length in seconds (else from the score)
+    band 40 9000       // only this band is heard (Hz; 24 dB/octave each
+                       // side, 0 = no high-pass): trims rumble and hiss
 
     meant footstep     // what it is for: the ears check it fits (below)
 
@@ -33,12 +35,13 @@ are listed).
 
     voice NAME = PRESET            // start from a built-in voice
     voice NAME = PRESET: mod; mod  // and change it on one line
+    voice NAME = OTHER: mod; mod   // or from a voice defined above
     voice NAME                     // build from nothing, modules below
       osc saw unison=3 detune=12
       filter lp cut=1800 res=0.2 env=2 d=0.3
       amp 0.01 0.2 0.6 0.3
 
-Under a preset, a new `osc`/`noise` line replaces all the preset's
+Under a preset (or another voice), a new `osc`/`noise` line replaces all the preset's
 sources, a new `filter` its filters, a new effect its effects; `amp`,
 `pitch`, `level` and `note` change just what they set.
 
@@ -67,6 +70,9 @@ Modules (values take units: `2k` = 2000, `20ms`, `-6db`):
   mix), `chorus 0.3`, `reverb 0.3 0.7` (amount, size), `tremolo 6 0.3`
   (rate, depth), `eq low=+3 mid=0 high=-2` (dB around 250 Hz / 4 kHz).
 - `level -6`: the voice's loudness, dB. `note C2`: what an `x` hit plays.
+- `curve 0:-30 2:0 5:-6`: the voice's loudness over the sound's time
+  (seconds from the start : dB, joined in between, held past the ends),
+  on top of `level`: a bed that swells in, strings that fade out.
 
 Built-in voices (all balanced to similar loudness): see `sound_language`
 for each one's modules. Pitched: piano, pluck, pad, strings, lead, flute,
@@ -155,6 +161,8 @@ players expect and report `doesnt_fit` (bad) with the reason:
 | laser, zap, blaster | heard 0.18 s or more (time to hear it fall) |
 | explosion, boom, blast | heard 0.35 s or more, 60%+ noise |
 | blip, click, select | heard 0.25 s at most |
+| ambience, ambient, atmosphere, air, room, wind, courtyard, forest, night | heard 2 s or more, 50%+ noise |
+| tension, suspense, dread, drone, riser, build, film | heard 1.5 s or more, at most 70% noise (held tones) |
 | music: stealth, sneak, tense | 50-95 bpm |
 | music: boss, battle, fight, combat, chase | 130-220 bpm |
 | music: calm, sad, peaceful, lullaby, sleep, rain | 50-110 bpm |
@@ -221,6 +229,12 @@ crossings, pitch accuracy (YIN: share of pitched moments within half a
 semitone), harmony (chroma), onsets (F-measure at 50 ms) and length.
 For scale: a 64 kbps Ogg copy of a recording scores about 90, a 32 kbps
 MP3 about 75, and another five seconds of the same recording about 40.
+
+It also lists `fixes`: what to change in the second sound to come closer
+to the first, largest first: where and in which of five bands it is too
+loud or too quiet ("1.1-1.6 s, over 8 kHz: 20 dB too quiet"), hits it
+misses or adds (in seconds), and whether it is too noisy or too tonal.
+Writing a recording by hand: write, compare, apply the fixes, repeat.
 
 ## Reading what the engine hears
 

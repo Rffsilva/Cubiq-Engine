@@ -169,6 +169,13 @@ impl Parser {
                 _ => self.err(ln, "swing is 0 to 0.5 (0.33 = triplet feel): 'swing 0.2'"),
             },
             "envelope" => self.envelope(ln, rest),
+            "band" => {
+                let v: Vec<Option<f32>> = rest.split_whitespace().map(num).collect();
+                match v[..] {
+                    [Some(lo), Some(hi)] if (0.0..hi).contains(&lo) && hi <= 24000.0 => self.song.band = Some((lo, hi)),
+                    _ => self.err(ln, "band is the lowest and highest Hz heard: 'band 40 9000' (0 = no high-pass)"),
+                }
+            }
             "limit" => match rest {
                 "" | "on" | "yes" | "true" => {
                     self.song.limit = true;
@@ -261,7 +268,7 @@ impl Parser {
                 self.err(
                     ln,
                     format!(
-                        "unknown statement '{head}'. Statements: tempo, meter, key, swing, loop, gain, reverb, length, voice, section, song, part, at, or 'VOICE: | bars |'"
+                        "unknown statement '{head}'. Statements: tempo, meter, key, swing, loop, gain, reverb, band, length, voice, section, song, part, at, or 'VOICE: | bars |'"
                     ),
                 );
             }
@@ -287,14 +294,21 @@ impl Parser {
             return;
         }
         let mut v = match preset {
-            Some(p) => match presets::voice(p) {
+            // An earlier voice of this sound first, then a built-in.
+            Some(p) => match self.song.voice(p).cloned().or_else(|| presets::voice(p)) {
                 Some(mut pv) => {
                     pv.name = name.to_string();
                     pv.preset = Some(p.to_string());
                     pv
                 }
                 None => {
-                    self.err(ln, format!("no built-in voice '{p}'; built-ins: {}", presets::names().join(", ")));
+                    self.err(
+                        ln,
+                        format!(
+                            "no voice '{p}' defined above and no built-in voice '{p}'; built-ins: {}",
+                            presets::names().join(", ")
+                        ),
+                    );
                     Voice::new(name)
                 }
             },
@@ -1031,13 +1045,33 @@ pub(crate) fn module_into(v: &mut Voice, text: &str) -> Result<(), String> {
             v.level_db = x;
             Ok(())
         }
+        "curve" => {
+            // curve 0:-30 2:0 5:-6  (seconds of the sound : dB)
+            let mut pts = Vec::new();
+            for t in &pos {
+                let (a, b) = t.split_once(':').ok_or("curve is TIME:DB points: 'curve 0:-30 2:0 5:-6'")?;
+                let (a, b) = (n(a, "curve time")?, n(b, "curve dB")?);
+                if pts.last().is_some_and(|(p, _): &(f32, f32)| a < *p) || a < 0.0 {
+                    return Err("curve times must start at 0 or later and not go back".into());
+                }
+                if !(-90.0..=24.0).contains(&b) {
+                    return Err("curve levels are -90 to 24 dB".into());
+                }
+                pts.push((a, b));
+            }
+            if pts.is_empty() {
+                return Err("curve is TIME:DB points: 'curve 0:-30 2:0 5:-6'".into());
+            }
+            v.curve = pts;
+            Ok(())
+        }
         "note" => {
             let s = pos.first().ok_or("note takes the note an x hit plays: 'note C2'")?;
             v.note = parse_note(s, 4).ok_or_else(|| format!("'{s}' is not a note like C2 or F#3"))?;
             Ok(())
         }
         _ => Err(format!(
-            "unknown voice module '{head}'. Modules: osc, noise, filter, amp, pitch, drive, crush, delay, chorus, reverb, tremolo, eq, level, note"
+            "unknown voice module '{head}'. Modules: osc, noise, filter, amp, pitch, drive, crush, delay, chorus, reverb, tremolo, eq, level, curve, note"
         )),
     }
 }

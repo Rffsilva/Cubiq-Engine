@@ -448,7 +448,15 @@ whoosh, zap, blip, rumble).
   measures how alike two sounds are (names, files or Hum sources): loudness, loudness
   over time, mel spectrum, timbre, brightness, roll-off, noisiness, zero
   crossings, pitch accuracy, harmony, onsets and length, each with both
-  values and a score.
+  values and a score, plus `fixes`: what to change in b to come closer
+  to a, in words ("1.1-1.6 s, over 8 kHz: 20 dB too quiet", "hits
+  missing at 0.12, 2.43 s", "too noisy: the first is mostly clear
+  tones"). To recreate a recording by hand, write Hum, compare it with
+  the recording, apply the fixes, repeat. Tools for that in Hum: `band
+  40 9000` (only that band is heard), `curve 0:-30 2:0 5:-6` in a voice
+  (its level over the sound's time: swells and fades), `voice b = a:
+  ...` (start from a voice defined above and change it), and `meant
+  ambience` / `meant film tension`.
   `sound_design` and `music_compose` also write Hum: their answer has
   the `source` and a `verdict`, so you can start from words and refine
   the text.

@@ -92,6 +92,32 @@ pub fn table() -> Vec<Expect> {
             ..e(&["blip", "click", "select"], "a tiny short tone")
         },
         Expect {
+            heard_s: Some((2.0, 20.0)),
+            noise: Some((0.5, 1.0)),
+            ..e(
+                &[
+                    "ambience",
+                    "ambient",
+                    "atmosphere",
+                    "air",
+                    "room",
+                    "wind",
+                    "courtyard",
+                    "forest",
+                    "night",
+                ],
+                "a steady bed of noise that lasts (2 s or more): air, room, wind, not a tune",
+            )
+        },
+        Expect {
+            heard_s: Some((1.5, 20.0)),
+            noise: Some((0.0, 0.7)),
+            ..e(
+                &["tension", "suspense", "dread", "drone", "riser", "build", "film"],
+                "held tones that last (1.5 s or more) and swell; more tone than noise",
+            )
+        },
+        Expect {
             music: true,
             tempo: Some((50.0, 95.0)),
             ..e(
@@ -243,4 +269,17 @@ pub fn check(meant: &str, f: &Facts, tempo: Option<f32>) -> Vec<Problem> {
         ),
         fix: fix.join("; "),
     }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn film_tension_and_ambience_have_expectations() {
+        let t = expect_for("film tension", false).expect("tension is known");
+        assert_eq!(t.heard_s, Some((1.5, 20.0)));
+        let a = expect_for("night courtyard ambience", false).expect("ambience is known");
+        assert_eq!(a.noise, Some((0.5, 1.0)));
+    }
 }
