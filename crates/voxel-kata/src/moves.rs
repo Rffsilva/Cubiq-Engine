@@ -126,6 +126,21 @@ pub const MOVES: &[(&str, &str, &str)] = &[
         include_str!("moves/sword_cut.kata"),
     ),
     (
+        "sword_slash",
+        "A one-handed sword slash from the right across to the left, stepping in",
+        include_str!("moves/sword_slash.kata"),
+    ),
+    (
+        "sword_thrust",
+        "A lunge with the sword point first, one-handed",
+        include_str!("moves/sword_thrust.kata"),
+    ),
+    (
+        "staff_strike",
+        "A long staff in both hands comes over from the back and strikes down in front",
+        include_str!("moves/staff_strike.kata"),
+    ),
+    (
         "tai_chi_mane",
         "Tai chi opening (arms float up, open, press down), then hold the ball, step out and part the wild horse's mane to the left",
         include_str!("moves/tai_chi_mane.kata"),

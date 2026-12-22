@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use glam::{DVec3, IVec3};
+use glam::{DQuat, DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::Serialize;
 use voxel_anim::{Clip, LocalPose, Rig};
@@ -195,18 +195,52 @@ impl Session {
         }
         pose_model(rig, local, &parts)
     }
+
+    /// [`Session::rig_pose_model`] with the models it carries, as
+    /// `game.attach` puts them.
+    pub fn rig_pose_carrying(&self, rig: &Rig, local: &LocalPose, carry: &[voxel_sim::Attachment]) -> ApiResult<(VoxelModel, f64, DVec3)> {
+        let mut parts = Vec::with_capacity(rig.parts.len() + carry.len());
+        for (p, at) in rig.parts.iter().zip(rig.pose(local)) {
+            let (_, m, vs) = self.prefab_object(&p.model).map_err(|e| e.with_field("rig"))?;
+            parts.push((m, vs, at.centre, at.rot));
+        }
+        let placed = rig.place(local, DVec3::ZERO, 0.0);
+        for a in carry {
+            let i = rig.part_index(&a.part).ok_or_else(|| {
+                let have: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();
+                ApiError::invalid("carry", format!("the rig has no part '{}' (it has: {})", a.part, have.join(", ")))
+            })?;
+            if a.offset.iter().chain(&a.turn).flatten().any(|v| !v.is_finite()) || !(0.05..=10.0).contains(&a.scale.unwrap_or(1.0)) {
+                return Err(ApiError::invalid("carry", "scale is 0.05 to 10, offset and turn are numbers"));
+            }
+            let (_, m, vs) = self.prefab_object(&a.model).map_err(|e| e.with_field("carry"))?;
+            let (at, rot) = rig.hold(&placed, i, DVec3::from_array(a.offset.unwrap_or([0.0; 3])));
+            let (centre, rot, scale) = a.place(at, rot, DVec3::ZERO, 1.0);
+            parts.push((m, vs * scale, centre, rot));
+        }
+        one_model(&parts)
+    }
 }
 
 /// A rig posed into one model from its part models (voxels and voxel
 /// size, in the rig's part order): see [`Session::rig_pose_model`].
 pub fn pose_model(rig: &Rig, local: &LocalPose, parts: &[(Arc<VoxelModel>, f64)]) -> ApiResult<(VoxelModel, f64, DVec3)> {
+    let placed: Vec<_> = parts
+        .iter()
+        .zip(rig.pose(local))
+        .map(|((m, vs), p)| (m.clone(), *vs, p.centre, p.rot))
+        .collect();
+    one_model(&placed)
+}
+
+/// Models (with voxel size, centre and turn) resampled into one grid.
+fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(VoxelModel, f64, DVec3)> {
     {
-        let poses = rig.pose(local);
         let Some(v) = parts.iter().map(|p| p.1).reduce(f64::min) else {
             return Err(ApiError::invalid("rig", "the rig has no parts"));
         };
         let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
-        for ((m, vs), pose) in parts.iter().zip(&poses) {
+        for (m, vs, centre, rot) in parts {
             let e = m.size().as_dvec3() * *vs * 0.5;
             for i in 0..8 {
                 let c = DVec3::new(
@@ -214,7 +248,7 @@ pub fn pose_model(rig: &Rig, local: &LocalPose, parts: &[(Arc<VoxelModel>, f64)]
                     if i & 2 == 0 { -e.y } else { e.y },
                     if i & 4 == 0 { -e.z } else { e.z },
                 );
-                let w = pose.centre + pose.rot * c;
+                let w = *centre + *rot * c;
                 lo = lo.min(w);
                 hi = hi.max(w);
             }
@@ -228,18 +262,18 @@ pub fn pose_model(rig: &Rig, local: &LocalPose, parts: &[(Arc<VoxelModel>, f64)]
             ));
         }
         let mut voxels = vec![0u16; (size.x * size.y * size.z) as usize];
-        for ((m, vs), pose) in parts.iter().zip(&poses) {
+        for (m, vs, centre, rot) in parts {
             let ms = m.size();
             let e = ms.as_dvec3() * *vs * 0.5;
-            let inv = pose.rot.inverse();
+            let inv = rot.inverse();
             let r = e.length();
-            let a = (((pose.centre - r - lo) / v).floor().as_ivec3()).max(IVec3::ZERO);
-            let b = (((pose.centre + r - lo) / v).ceil().as_ivec3()).min(size);
+            let a = (((*centre - r - lo) / v).floor().as_ivec3()).max(IVec3::ZERO);
+            let b = (((*centre + r - lo) / v).ceil().as_ivec3()).min(size);
             for z in a.z..b.z {
                 for y in a.y..b.y {
                     for x in a.x..b.x {
                         let w = lo + (IVec3::new(x, y, z).as_dvec3() + 0.5) * v;
-                        let l = (inv * (w - pose.centre) + e) / *vs;
+                        let l = (inv * (w - *centre) + e) / *vs;
                         let c = l.floor().as_ivec3();
                         if c.min_element() < 0 || c.x >= ms.x || c.y >= ms.y || c.z >= ms.z {
                             continue;

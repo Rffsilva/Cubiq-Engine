@@ -19,6 +19,7 @@ pub mod compare;
 pub mod curve;
 pub mod draw;
 pub mod eyes;
+pub mod held;
 pub mod known;
 pub mod lang;
 pub mod matcher;
