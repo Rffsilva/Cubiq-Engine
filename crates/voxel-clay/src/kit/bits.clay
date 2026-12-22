@@ -134,3 +134,54 @@ def shield "a round shield facing front" r=0.35 face=wood rim=steel
   ball at=0.02,0,0 size=0.14,0.2,0.2 color=rim
   ball at=0.02,r,0 size=0.03 ring=8 axis=front color=rim
 end
+
+def wing_real "a big bat's wing with muscle, jointed fingers and thin skin; joints wing, wing_tip" span=1 bone=skin skin=membrane fingers=5 torn=0
+  color membrane #7a3526 to=#3f1a18 along=tip rough=0.6 surface=leather
+  color claw #191210 rough=0.3
+  let s = span
+  let k = s*0.02
+  tube -s*0.0,-s*0.02,-s*0.02 -s*0.03,s*0.17,s*0.13 -s*0.02,s*0.22,s*0.3 r=s*0.05,s*0.04,s*0.03 color=bone
+  tube s*0.025,s*0.02,s*0.02 s*0.012,s*0.14,s*0.14 s*0.005,s*0.21,s*0.27 r=s*0.02,s*0.03,s*0.012 blend=k color=bone
+  tube -s*0.03,s*0.0,s*0.03 -s*0.045,s*0.1,s*0.13 -s*0.035,s*0.19,s*0.28 r=s*0.02,s*0.032,s*0.012 blend=k color=bone
+  ball at=-s*0.022,s*0.222,s*0.305 size=s*0.07 blend=k color=bone
+  tube -s*0.02,s*0.22,s*0.3 -s*0.05,s*0.38,s*0.355 -s*0.03,s*0.55,s*0.46 r=s*0.03,s*0.022,s*0.02 blend=k color=bone
+  tube -s*0.0,s*0.22,s*0.31 -s*0.02,s*0.33,s*0.35 -s*0.03,s*0.47,s*0.41 r=s*0.014,s*0.024,s*0.008 blend=k color=bone
+  tube -s*0.02,s*0.22,s*0.3 -s*0.055,s*0.3,s*0.24 -s*0.03,s*0.55,s*0.46 r=s*0.012,s*0.005,s*0.012 color=bone
+  tube -s*0.03,s*0.21,s*0.29 -s*0.075,s*0.02,s*0.27 -s*0.045,-s*0.2,s*0.27 r=s*0.008,s*0.005,s*0.002 blend=s*0.01 color=bone
+  part fold at=0,0,0
+    // the skin behind the arm, down to the body
+    plate 0,0 0.12*s,0.15*s 0.29*s,0.21*s 0.35*s,0.38*s 0.46*s,0.55*s 0.44*s,0.3*s 0.4*s,0.08*s 0.37*s,-0.12*s 0.32*s,-0.29*s 0.28*s,-0.17*s 0.22*s,-0.09*s 0.15*s,-0.045*s 0.07*s,-0.04*s 0.01*s,-0.07*s plane=front thick=s*0.009 curve=-s*0.05 at=-s*0.025,0,0 color=skin
+  part tip at=-s*0.03,s*0.55,s*0.46 melt=k
+    let n = fingers
+    ball at=0,0,0 size=s*0.06,s*0.065,s*0.065 color=bone
+    for f 1..n
+      let a = 16-(f-1)*(114/(n-1))
+      let b = 16-f*(114/(n-1))
+      let r = s*(0.66+0.07*sin((f-1)*180/(n-1))+0.1*(f/n))
+      let r2 = s*(0.66+0.07*sin(f*180/(n-1))+0.1*((f+1)/n))
+      tube 0,0,0 s*0.03,r*0.3*sin(a+6),r*0.3*cos(a+6) s*0.03,r*0.46*sin(a+7),r*0.46*cos(a+7) s*0.005,r*0.75*sin(a+4),r*0.75*cos(a+4) -s*0.05,r*sin(a),r*cos(a) r=s*0.016,s*0.0095,s*0.014,s*0.007,s*0.002 blend=s*0.01 color=bone
+      ball at=s*0.007,r*0.74*sin(a+4),r*0.74*cos(a+4) size=s*0.022 blend=s*0.008 color=bone
+    end
+    tube 0,0,0 s*0.04,s*0.06,-s*0.01 s*0.05,s*0.13,-s*0.02 s*0.02,s*0.19,-s*0.02 r=s*0.024,s*0.021,s*0.013,s*0.001 blend=s*0.008 color=claw
+    part web on tip at=0,0,0
+    for f 1..n
+      let a = 16-(f-1)*(114/(n-1))
+      let b = 16-f*(114/(n-1))
+      let r = s*(0.66+0.07*sin((f-1)*180/(n-1))+0.1*(f/n))
+      let r2 = s*(0.66+0.07*sin(f*180/(n-1))+0.1*((f+1)/n))
+      if f<n
+        let d = b-a
+        // the free edge hangs in a bow between two finger tips
+        let q1 = r*0.88
+        let q2 = r*0.78
+        let q3 = (r+r2)*0.5*0.735
+        let q4 = r2*0.78
+        let q5 = r2*0.88
+        let j = 0.04*torn
+        plate 0,0 r*0.46*cos(a+7),r*0.46*sin(a+7) r*0.75*cos(a+4),r*0.75*sin(a+4) r*cos(a),r*sin(a) \
+          q1*(1+j*sin(f*50))*cos(a+d*0.09),q1*(1+j*sin(f*50))*sin(a+d*0.09) q2*(1-j)*cos(a+d*0.24),q2*(1-j)*sin(a+d*0.24) q2*(1+j*0.6)*cos(a+d*0.31),q2*(1+j*0.6)*sin(a+d*0.31) \
+          q3*(1-j*1.6*(f%2))*cos(a+d*0.47),q3*(1-j*1.6*(f%2))*sin(a+d*0.47) q3*(1+j)*cos(a+d*0.56),q3*(1+j)*sin(a+d*0.56) q4*(1-j)*cos(a+d*0.73),q4*(1-j)*sin(a+d*0.73) q4*(1+j)*cos(a+d*0.8),q4*(1+j)*sin(a+d*0.8) q5*cos(a+d*0.92),q5*sin(a+d*0.92) \
+          r2*cos(b),r2*sin(b) r2*0.75*cos(b+4),r2*0.75*sin(b+4) r2*0.46*cos(b+7),r2*0.46*sin(b+7) plane=front thick=s*0.008 curve=-s*0.045 at=s*0.002,0,0 color=skin
+      end
+    end
+end

@@ -1,0 +1,14 @@
+model cherry "an old cherry tree in flower on a small hill"
+style realistic
+color grass #55703a surface=rough size=0.3 depth=0.02
+color bark #4a3630 surface=bark size=0.1 depth=0.012
+color blade #6f8f42
+part hill
+  ball at=0,-1.2,0 size=9,3.2,9 color=grass
+part tree on hill at=0,0.32,0
+  use tree_real height=5 wide=6 r=0.27 twigs=240 gnarl=0.6 droop=0.15 seed=3
+part flowers on tree
+  use blossom copies=2600 over=twigs vary=0.35 scale=1.7
+part fallen
+  use blossom size=0.09 at=0,1.2,0 over=8,0,8 round land copies=120 wild=30
+  plate -0.02,0 0,0.25 0.02,0 plane=side thick=0.004 at=0,1.2,0 over=8.6,0,8.6 round land copies=2000 vary=0.4 wild=25 color=blade

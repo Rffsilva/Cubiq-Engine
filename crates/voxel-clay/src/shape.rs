@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
 
 use crate::skin::Skin;
 
@@ -179,7 +179,14 @@ impl Shape {
                 }
                 (k0 - 1.0) * wide.min(*tall)
             }
-            Shape::Hull { planes, round, .. } => planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round,
+            Shape::Hull { planes, round, .. } => {
+                let flat = |p: Vec3| planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max);
+                let d = flat(p);
+                if *round <= 0.0 || d <= 0.0 {
+                    return d - round;
+                }
+                (p - nearest_inside(planes, p)).length().max(d) - round
+            }
             Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
             Shape::Skin(s) => s.distance(p),
         }
@@ -272,9 +279,15 @@ fn tube(p: Vec3, stops: &[Stop], flat: bool) -> f32 {
         if len2 < 1e-14 {
             continue;
         }
+        let pa = p - a.at;
+        // Too far off to matter, even at its thickest.
+        let far = (pa - e * (pa.dot(e) / len2).clamp(0.0, 1.0)).length_squared();
+        let reach = best + a.wide.max(a.thin).max(b.wide).max(b.thin);
+        if reach < 0.0 || far > reach * reach {
+            continue;
+        }
         let len = len2.sqrt();
         let dir = e / len;
-        let pa = p - a.at;
         let y = pa.dot(dir);
         let raw = y / len;
         let x = (pa - dir * y).length();
@@ -377,17 +390,28 @@ pub fn hull(points: &[Vec3]) -> Option<Vec<[usize; 3]>> {
     if (points[d] - points[a]).dot(n).abs() < eps * 10.0 {
         return None;
     }
-    let mid = (points[a] + points[b] + points[c] + points[d]) * 0.25;
-    let normal = |f: &[usize; 3]| (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]);
+    // Moved by less than anyone can see, so that no four lie in one plane:
+    // flat sides with many corners would otherwise tear.
+    let nudge = |i: usize, k: u32| {
+        let h = (i as u32 * 3 + k + 1).wrapping_mul(0x9E37_79B1);
+        ((h ^ (h >> 15)).wrapping_mul(0x85EB_CA77) as f64 / u32::MAX as f64 - 0.5) * size as f64 * 2e-6
+    };
+    let pts: Vec<DVec3> = (0..points.len())
+        .map(|i| points[i].as_dvec3() + DVec3::new(nudge(i, 0), nudge(i, 1), nudge(i, 2)))
+        .collect();
+    let mid = (pts[a] + pts[b] + pts[c] + pts[d]) * 0.25;
+    let normal = |f: &[usize; 3]| (pts[f[1]] - pts[f[0]]).cross(pts[f[2]] - pts[f[0]]);
     let mut faces: Vec<[usize; 3]> = vec![[a, b, c], [a, b, d], [a, c, d], [b, c, d]];
     for f in &mut faces {
-        if normal(f).dot(points[f[0]] - mid) < 0.0 {
+        if normal(f).dot(pts[f[0]] - mid) < 0.0 {
             f.swap(1, 2);
         }
     }
-    for (i, p) in points.iter().enumerate() {
-        let sees = |f: &[usize; 3]| normal(f).normalize_or_zero().dot(*p - points[f[0]]) > eps;
-        let (gone, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) = faces.iter().copied().partition(|f| sees(f));
+    for (i, p) in pts.iter().enumerate() {
+        if [a, b, c, d].contains(&i) {
+            continue;
+        }
+        let (gone, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) = faces.iter().copied().partition(|f| normal(f).dot(*p - pts[f[0]]) > 0.0);
         if gone.is_empty() {
             continue;
         }
@@ -406,23 +430,107 @@ pub fn hull(points: &[Vec3]) -> Option<Vec<[usize; 3]>> {
     Some(faces)
 }
 
+/// The place nearest to `p` behind all planes, closely enough: stepping onto
+/// one plane after the other, minding the way each step took before.
+fn nearest_inside(planes: &[(Vec3, f32)], p: Vec3) -> Vec3 {
+    let mut q = p;
+    let mut back = [0.0f32; 64];
+    for _ in 0..12 {
+        let was = q;
+        for ((n, d), b) in planes.iter().zip(&mut back) {
+            let over = (n.dot(q) - d + *b).max(0.0);
+            q += *n * (*b - over);
+            *b = over;
+        }
+        if (q - was).length_squared() < 1e-12 {
+            break;
+        }
+    }
+    q
+}
+
 pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
     let faces = hull(&points)?;
+    // Rounder than it is thick would leave nothing.
+    let mid = points.iter().sum::<Vec3>() / points.len() as f32;
+    let deep = faces
+        .iter()
+        .filter_map(|f| {
+            let [a, b, c] = f.map(|i| points[i]);
+            let n = (b - a).cross(c - a).try_normalize()?;
+            Some(n.dot(a - mid))
+        })
+        .fold(f32::MAX, f32::min);
+    let round = round.min(deep * 0.8).max(0.0);
+    let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let slack = (hi - lo).max_element() as f64 * 2e-5;
     let mut planes: Vec<(Vec3, f32)> = Vec::new();
     for f in &faces {
-        let n = (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]).normalize_or_zero();
-        if n == Vec3::ZERO {
+        let p = f.map(|i| points[i].as_dvec3());
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        // A sliver's own direction means nothing; its neighbours tell.
+        if n == DVec3::ZERO || points.iter().any(|q| n.dot(q.as_dvec3() - p[0]) > slack) {
             continue;
         }
-        let d = n.dot(points[f[0]]) - round;
+        let d = n.dot(p[0]) as f32 - round;
+        let n = n.as_vec3();
         if !planes.iter().any(|(m, e)| m.dot(n) > 0.99999 && (e - d).abs() < 1e-5) {
             planes.push((n, d));
         }
+    }
+    // Its own box too: no place is nearer to the hull than to that.
+    for n in [Vec3::X, Vec3::Y, Vec3::Z] {
+        planes.push((n, n.dot(hi) - round));
+        planes.push((-n, -n.dot(lo) - round));
     }
     Some(Shape::Hull { planes, points, round })
 }
 
 impl Shape {
+    /// Half thickness of a tube at the place on it nearest to `p`.
+    pub fn thickness(&self, p: Vec3) -> f32 {
+        let Shape::Tube { stops, .. } = self else {
+            return self.thinnest() * 0.5;
+        };
+        let mut best = (f32::MAX, 0.0);
+        for w in stops.windows(2) {
+            let v = w[1].at - w[0].at;
+            let t = ((p - w[0].at).dot(v) / v.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            let far = (p - w[0].at - v * t).length_squared();
+            if far < best.0 {
+                let (a, b) = (w[0].wide.min(w[0].thin), w[1].wide.min(w[1].thin));
+                best = (far, a + (b - a) * t);
+            }
+        }
+        best.1
+    }
+
+    /// How far along a tube or cylinder a place is, and how far around.
+    pub fn along(&self, p: Vec3) -> (f32, f32) {
+        match self {
+            Shape::Tube { stops, .. } => {
+                let (mut best, mut run, mut out) = (f32::MAX, 0.0, (0.0, 0.0));
+                for w in stops.windows(2) {
+                    let v = w[1].at - w[0].at;
+                    let len = v.length().max(1e-9);
+                    let t = ((p - w[0].at).dot(v) / (len * len)).clamp(0.0, 1.0);
+                    let q = p - w[0].at - v * t;
+                    if q.length_squared() < best {
+                        best = q.length_squared();
+                        let side = w[0].side.cross(v).normalize_or(Vec3::X);
+                        let up = side.cross(v).normalize_or(Vec3::Y);
+                        let r = w[0].wide + (w[1].wide - w[0].wide) * t;
+                        out = (run + len * t, q.dot(up).atan2(q.dot(side)) * r.max(1e-3));
+                    }
+                    run += len;
+                }
+                out
+            }
+            Shape::Cyl { r0, r1, .. } => (p.y, p.z.atan2(p.x) * r0.max(*r1)),
+            _ => (p.y, p.z.atan2(p.x) * 0.05),
+        }
+    }
+
     /// The same ball, cylinder or tube with only this many flat sides, for
     /// low-poly models. None for the other shapes.
     pub fn with_sides(&self, sides: usize) -> Option<Shape> {
@@ -508,6 +616,28 @@ mod tests {
             arc: 180.0,
         };
         assert!(r.distance(Vec3::X) < 0.0 && r.distance(-Vec3::X) > 0.5);
+    }
+
+    #[test]
+    fn a_hull_holds_all_its_points_and_no_more() {
+        // Rings with flat ends and flat sides, as real models have them.
+        for n in 3..24 {
+            let ring = |r: f32, y: f32| {
+                (0..n).map(move |k| {
+                    let (s, c) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+                    Vec3::new(r * c, y, r * s * 1.6)
+                })
+            };
+            let p: Vec<Vec3> = ring(0.09, 0.12).chain(ring(0.13, 0.07)).chain(ring(0.09, 0.02)).collect();
+            let s = hull_shape(p.clone(), 0.0).unwrap();
+            for q in &p {
+                assert!(s.distance(*q).abs() < 1e-4, "{n}: a corner is {} off", s.distance(*q));
+            }
+            assert!(
+                (s.distance(Vec3::new(0.0, 0.07, 0.0)) + 0.05).abs() < 1e-3,
+                "{n}: a side is missing"
+            );
+        }
     }
 
     #[test]

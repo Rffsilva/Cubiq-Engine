@@ -54,6 +54,12 @@ How shapes meet in a part:
 - `cut ball ...` takes away, `keep box ...` leaves only what is inside.
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
+- `raise tube ...` and `dent tube ...` work the skin that is there, like a
+  finger in clay: veins, wrinkles, scars, folds, the line between two
+  muscles. `r=` is how wide the stroke is, `by=` how high or deep. The
+  stroke slides onto the nearest skin by itself, so rough places will do.
+  A `ball` raises a lump or dents a hollow. This is what tells a face from
+  a mask: press in the fold beside the nose, the lines of a frown.
 - `hollow=0.02` leaves a wall that thick.
 - `sides=6` on a ball, cyl or tube gives it that many flat sides, with a
   corner at every place of the tube: clean low-poly forms.
@@ -62,6 +68,27 @@ Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
 `pair` a mirrored one on the other side. `i` is 0, 1, 2... in each copy:
 `r=0.05-0.01*i`.
+
+Strewn about, for leaves, petals, grass, stones, rivets, crowds (up to 5000
+copies of a shape, a kit piece or a part):
+
+    plate ... copies=800 over=4,0,4 round land vary=0.3 wild=20
+    use leaf_twig copies=2000 over=twigs
+
+`over=` is the room they fill around `at` (forward,up,right); `round` keeps
+them in a ball or disc of that size, `shell` puts them on its outside,
+growing outward. `land` lets each fall straight down onto what is there
+already. `vary=0.3` makes them up to 30% larger or smaller, `wild=20` tilts
+them up to 20 degrees (`bend,lean,twist` for each; they always face any
+way round), `seed=` strews them anew. Thousands of one shape cost little,
+as it is worked out once.
+
+`branches height=5 crown=6,3,6 r=0.27 color=bark` grows a tree: trunk, roots,
+boughs and twigs that fill an egg of size `crown` under the top. `twigs=130`
+how many, `gnarl=0` straight to `1` an old olive, `droop=0.5` hanging (below
+0 reaching up), `lean=0.5,0,0` moves the crown, `sides=5` low-poly, `seed=`.
+After it `over=twigs` puts things on its thin ends, growing outward. It is
+also good for antlers, coral, roots and lightning.
 
 ## Parts: names, joints, counts
 
@@ -80,7 +107,8 @@ Good to know: without `on` a part stands on the model itself, whatever is
 indented under it (indenting is only for the eye; the body made by `body`
 is the exception: say `on chest`). Shapes before any `part` go in a part
 called `main`. `scale=0.8` makes a part and all on it smaller, `detail=2`
-works it out twice as fine (small faces, jewels). A name with an index
+works it out twice as fine (small faces, jewels). `care=2` gives a part
+and all on it more of the fine detail when pictures are baked (heads, hands). A name with an index
 before the side reads `arm2_r`; the parts of an extra arm `arm3` are
 `elbow3` and `hand3`. On a left part (`_l`) "right" points outward too, so
 one `pair` line serves both sides. Positive `turn` bends forward, leans to
@@ -105,7 +133,13 @@ twist swing spread`), without changing the model at rest.
 
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock scales fur bark planks bricks hammered cloth, with
-`size` of one bump and `depth`. `spots stripes patches` with `every` and
+`size` of one bump and `depth`.
+Six more are finer than any face or voxel: `pores` (a person's skin), `skin`
+(a beast's: thick, creased, blotched),
+`leather` (a net of veins, for wings too), `horn` (growth rings), `hair`
+(strands, down the part) and `worn` (scratched, dented, rusty metal). Seen
+from afar and in voxels they give a natural mottle; `model_look` with
+`"fine": true` shows them up close. `spots stripes patches` with `every` and
 `amount`. Pick 3 to 5 main colours: one large and quiet, one second, one
 small and strong.
 
@@ -172,4 +206,12 @@ letter pictures show which part is where.
    Things that touch in life must touch here; sink them in a little.
 5. Break the evenness: lean, curve, vary size. Straight tubes and perfect
    balls look like a toy unless the style is one.
-6. Look at the picture from three sides, read the report, fix, look again.
+6. For `style realistic`, do not stop there. Start from `head_real` with
+   `hair_real` for a person (example `man`), `tree_real` for a tree (example
+   `cherry`), `body titan` and `head_fiend` for a monster, or lay muscles as tubes that swell in the middle and blend
+   over a few centimetres. Then `dent` the folds and `raise` the veins, give
+   every colour its fine surface, and `paint` with a wide `blend` to darken
+   hands, back and eye hollows: living things are never one colour. Put it
+   in a pose with weight in it. Expect several rounds, looking at the head
+   on its own each time.
+7. Look at the picture from three sides, read the report, fix, look again.

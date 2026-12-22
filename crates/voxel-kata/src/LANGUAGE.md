@@ -76,6 +76,54 @@ Instead of angles, say where:
   knee.
 - `arm_r to=front+up`: point a bone (front, back, up, down, out, in,
   left, right, joined with `+`).
+- `elbow_r roll=60`: roll the forearm about its own length, + palm down,
+  - palm up (a bent elbow at 0 has the thumb up). It comes after `bend`
+  and does not disturb it; `twist` turns both into one slanted turn.
+
+## Things in the hand: swords, staffs, torches
+
+    hold sword hand_r length=0.75 butt=0.2 blade   // before the poses
+    grip hand_l sword at=-0.15                     // the other hand holds it too
+    pose high: hand_r at=0.2,1.7,0.1; sword to=back+up edge=up
+    pose cut: hand_r at=0.6,1.15,0; sword to=1,0.05,0 edge=down
+
+`hold NAME HAND` puts a thing in the hand: `length` metres from the fist to
+the tip, `butt` from the fist to the other end, `blade` when it cuts (the
+edge is then checked), `angle` degrees between it and the straight fingers
+(75; 90 is square across, 35-55 a loose grip for a thrust or a long
+sword), `reverse` when it comes out at the little finger (a dagger held
+to stab down). Then the thing itself is posed, and the engine works out the
+wrist, the forearm and, for a hand put `at` a place, the elbow:
+
+- `sword to=front+up` or `sword to=1,0.6,-0.2` (forward,up,right): where
+  it points, the way the hips face. `to_on=` is the same counted from the
+  way the body faced at the start, like `on=`: a point kept on a target.
+- `sword aim=1.5,1.4,0` (`aim_on=`): point it at a place.
+- `edge=down`: which way the edge faces, as near as the direction allows.
+  A cut goes edge first: `edge=` the way the tip travels.
+- `sword to=free`: let it go with the hand again. So does turning the hand
+  or rolling the forearm yourself.
+
+It points there at each beat. Between two beats that point it nearly the
+same way it stays on the line between them; a big swing goes the way the
+arm takes it, so give it a beat in the middle when it must pass somewhere.
+On a `base` it is pointed at every moment: `base walk`, `hold torch
+hand_r`, `at 0: torch to=up` walks with a torch upright.
+`track sword 0:1,0,0 0.3:0,1,0.2` sets exact directions over time (counted
+from the start, like `to_on`), for example read from a video.
+
+`grip HAND THING at=-0.15` holds it with another hand, `at` metres from
+the first hand towards the tip (- towards the butt); it takes `angle`,
+`reverse` and a span. That hand needs no pose of its own. In the report,
+`held` says where the thing points and how fast its tip goes, and there
+are problems for a thing that goes through the body or the floor, a wrist
+bent too far (`beyond_joint`), a hand that cannot reach (`lost_grip`) and
+a blade that hits with its flat (`edge_off`).
+
+`motion_write` answers with the `game.attach` line that puts a model in
+the rig's hand exactly so. Name the thing like your prefab (`hold sword`
+with a prefab `sword`) and the line fits that model: which end is its tip,
+where its edge is, how long it is. Check it with `rig_preview` and `carry`.
 
 ## Beats: when
 
@@ -143,7 +191,7 @@ name. `base walk` + `at 0: arm_r to=up` walks with an arm raised.
 
 A track moves one bone along its own keys, over what the poses say, and
 always takes the shortest way round between keys (keep them under 180
-degrees apart). `motion_match` writes these lines from a recording (a
+degrees apart). A forearm's fourth number is its roll. `motion_match` writes these lines from a recording (a
 BVH file) and says how close the copy is.
 
 ## Comparing two movements
@@ -174,7 +222,7 @@ nothing, 38 were nearer to a real take of that move than to any of the
 - `scores`: body (joints people have), weight (feet, balance, falling),
   flow (moves that lead into each other), job (`meant`).
 - `looks_like`: the nearest real movements by name, with how sure.
-- `problems`: `beyond_joint`, `through_body`, `too_fast`, `in_the_floor`,
+- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `edge_off`, `too_fast`, `in_the_floor`,
   `jolt` (the whole body changes speed at once), `floating` (does not fall at the speed of gravity), `hovering`,
   `sliding_feet`, `off_balance`, `shaking`, `pop`, `dead_parts` (parts
   that never move), `robotic` (everything peaks at once), `loop_seam`,
@@ -185,8 +233,9 @@ nothing, 38 were nearer to a real take of that move than to any of the
   stretch: a standing foot is at 0.
 - `timeline`: stretch by stretch, what moves where and how fast, and how
   the body stands at the end.
+- `held`: what is in the hands: where it points, its tip, how it cuts.
 - `figures`: the key moments as text, from the side and the front: `O`
-  head, `#` trunk, `l`/`r` left and right limbs, `L`/`R` hands, `=` floor.
+  head, `*` what it holds, `#` trunk, `l`/`r` left and right limbs, `L`/`R` hands, `=` floor.
 
 The names in `looks_like` are learned from recordings: backflip, climb,
 crawl or roll on the floor, dance, front flip, jump, kick, punch, run,
@@ -232,6 +281,7 @@ MOVES_LIST
   `fwd`, `right`, `turn`, and `up` in a climb, carry on round the loop.
 - A trunk that leans sideways: `spine lean=`; `hips lean=` tips the legs
   with it.
-- A thing held in two hands: put one hand at a place, `grip` the other.
+- A thing held in two hands: `hold` it, put that hand at a place, `grip`
+  it with the other.
 - Loops: make the last beat lead back into the first; do not repeat the
   first pose at the end unless you want it held.
