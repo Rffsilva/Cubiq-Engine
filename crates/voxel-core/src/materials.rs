@@ -7,9 +7,9 @@ use bytemuck::{Pod, Zeroable};
 pub struct MaterialGpu {
     /// Linear albedo.
     pub albedo: [f32; 3],
-    /// Bits 0-7 roughness, 8-15 emission, 16 metal, 17 liquid, 24-31
-    /// variation
-    /// (per-voxel brightness speckle). See [`pack`].
+    /// Bits 0-7 roughness, 8-15 emission, 16 metal, 17 liquid, 18-23
+    /// transparency, 24-31 variation (per-voxel brightness speckle). See
+    /// [`pack`] and [`clear_bits`].
     pub packed: u32,
 }
 
@@ -18,6 +18,22 @@ pub const DEFAULT_VARIATION: u8 = 51;
 pub const FLAG_METAL: u32 = 1 << 16;
 /// Liquid surface: the renderer draws it as water (waves, reflections).
 pub const FLAG_LIQUID: u32 = 1 << 17;
+
+/// Transparency 0 (solid) to 1 (clear) as bits of the `packed` word. Of a
+/// solid it is the share of light that gets through one pane, of a liquid
+/// the share that gets through one metre.
+pub fn clear_bits(transparency: f32) -> u32 {
+    ((transparency.clamp(0.0, 1.0) * 63.0).round() as u32) << 18
+}
+
+/// The transparency in a `packed` word, 0 to 1.
+pub fn transparency(packed: u32) -> f32 {
+    (packed >> 18 & 63) as f32 / 63.0
+}
+
+/// Solids this transparent or more do not hide what is behind them from
+/// characters' eyes ([`Liquids::clear`]).
+pub const SEE_THROUGH: f32 = 0.25;
 
 /// The `packed` word: roughness and emission 0..255, metal, variation
 /// 0..255.
@@ -47,7 +63,9 @@ pub mod id {
     pub const PLACED: u16 = 18;
     /// The built-in liquid: drawn as voxels, but nothing collides with it.
     pub const WATER: u16 = 19;
-    pub const COUNT: usize = 20;
+    /// Clear window glass: solid, but one sees through it.
+    pub const GLASS: u16 = 20;
+    pub const COUNT: usize = 21;
 }
 
 fn srgb(c: u32) -> [f32; 3] {
@@ -106,26 +124,32 @@ pub fn table() -> Vec<MaterialGpu> {
     set(MOSS_ROCK, 0x5f6e4c, 220, 0);
     set(PLACED, 0xd8c040, 150, 0);
     // Water: smooth (sharp sky highlights) and almost free of speckle, so
-    // a pond reads as one calm surface. It is opaque: the renderer has no
-    // transparency.
+    // a pond reads as one calm surface. Three quarters of the light gets
+    // through a metre of it: a pond shows its bed, a lake does not.
     t[WATER as usize] = MaterialGpu {
         albedo: srgb(0x2b6f9e),
-        packed: pack(26, 0, false, 10) | FLAG_LIQUID,
+        packed: pack(26, 0, false, 10) | FLAG_LIQUID | clear_bits(0.75),
+    };
+    t[GLASS as usize] = MaterialGpu {
+        albedo: srgb(0xe2f0f2),
+        packed: pack(8, 0, false, 0) | clear_bits(0.9),
     };
     t
 }
 
 /// Which material ids are liquids: voxels that are drawn but that
 /// characters, bodies, rays and ground queries pass through. One bit per
-/// slot of the material table.
+/// slot of the material table. Also knows the see-through solids (glass),
+/// which stop everything but sight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Liquids([u64; TABLE_SIZE / 64]);
+pub struct Liquids([u64; TABLE_SIZE / 64], [u64; TABLE_SIZE / 64]);
 
 impl Default for Liquids {
-    /// Just the built-in water.
+    /// Just the built-in water (and glass, see-through).
     fn default() -> Self {
-        let mut l = Self([0; TABLE_SIZE / 64]);
+        let mut l = Self([0; TABLE_SIZE / 64], [0; TABLE_SIZE / 64]);
         l.set(id::WATER);
+        l.set_clear(id::GLASS);
         l
     }
 }
@@ -135,6 +159,19 @@ impl Liquids {
         if (id as usize) < TABLE_SIZE {
             self.0[id as usize / 64] |= 1 << (id % 64);
         }
+    }
+
+    /// Mark a see-through solid.
+    pub fn set_clear(&mut self, id: u16) {
+        if (id as usize) < TABLE_SIZE {
+            self.1[id as usize / 64] |= 1 << (id % 64);
+        }
+    }
+
+    /// True for a solid one can see through (glass).
+    #[inline]
+    pub fn clear(&self, id: u16) -> bool {
+        (id as usize) < TABLE_SIZE && self.1[id as usize / 64] & (1 << (id % 64)) != 0
     }
 
     /// True for a liquid material (never for air).

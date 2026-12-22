@@ -215,6 +215,18 @@ struct Pass {
     gi: bool,
 }
 
+/// What see-through materials need besides the usual passes.
+struct SeeThrough {
+    /// Draws the pixels whose first surface is see-through (clear.wgsl).
+    clear: Pass,
+    /// Finds out whether the camera is inside such a material.
+    medium: Pass,
+    /// Primary for a camera that is.
+    submerged: wgpu::ComputePipeline,
+    /// medium.wgsl's answer: which primary pipeline runs, and the material.
+    args: wgpu::Buffer,
+}
+
 /// The light cache's buffers (shaders/gi.wgsl): a hash table of
 /// `shaders::GI_SLOTS` cell faces.
 pub struct GiCache {
@@ -296,6 +308,8 @@ pub struct WorldPasses {
     primary: Pass,
     shadow: Pass,
     shade: Pass,
+    /// Water and glass (Settings::see_through).
+    see: Option<SeeThrough>,
     gi_update: Pass,
     gi_resolve: Pass,
     gi_emitters: Pass,
@@ -308,13 +322,13 @@ pub struct WorldPasses {
 fn pipeline(
     ctx: &GpuContext,
     name: &str,
-    body: &str,
+    source: String,
     world: &wgpu::BindGroupLayout,
     layout1: &wgpu::BindGroupLayout,
     gi: Option<&wgpu::BindGroupLayout>,
 ) -> wgpu::ComputePipeline {
     let device = &ctx.device;
-    let module = shaders::world_module(device, name, body);
+    let module = shaders::full_module(device, name, source);
     let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(name),
         bind_group_layouts: &[Some(world), Some(layout1), gi],
@@ -336,9 +350,9 @@ impl WorldPasses {
         world: &WorldGpu,
         objects: &ObjectsGpu,
         (alloc, output): ((u32, u32), (u32, u32)),
-        water_quality: u32,
-        gi_quality: u32,
+        settings: &voxel_core::Settings,
     ) -> Self {
+        let (water_quality, gi_quality, see_through) = (settings.water_quality, settings.gi_quality, settings.see_through);
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
@@ -398,16 +412,16 @@ impl WorldPasses {
         let float = T::Float { filterable: false };
         let float_f = T::Float { filterable: true };
         let gi = GiCache::new(device, gi_quality);
-        let mk_gi = |name: &str, body: &str, slots: &[Slot], with_gi: bool| {
+        let mk_gi = |name: &str, source: String, slots: &[Slot], with_gi: bool| {
             let layout1 = layout(device, name, slots);
             Pass {
-                pipeline: pipeline(ctx, name, body, &world_layout, &layout1, with_gi.then_some(&gi.layout)),
+                pipeline: pipeline(ctx, name, source, &world_layout, &layout1, with_gi.then_some(&gi.layout)),
                 layout1,
                 binds: Vec::new(),
                 gi: with_gi,
             }
         };
-        let mk = |name: &str, body: &str, slots: &[Slot]| mk_gi(name, body, slots, false);
+        let mk = |name: &str, body: &str, slots: &[Slot]| mk_gi(name, shaders::with_world(body), slots, false);
         let beam = mk("beam", shaders::BEAM, &[Slot::StoreTex(F::R32Float)]);
         let primary = mk(
             "primary",
@@ -422,9 +436,9 @@ impl WorldPasses {
                 Slot::Tex(T::Uint),
             ],
         );
-        let shadow = mk(
+        let shadow = mk_gi(
             "shadow",
-            shaders::SHADOW,
+            shaders::shadow(see_through),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
@@ -432,30 +446,54 @@ impl WorldPasses {
                 Slot::Tex(T::Uint),
                 Slot::Tex(float),
             ],
+            false,
         );
+        let mut shade_slots = vec![
+            Slot::Tex(float),
+            Slot::Tex(T::Uint),
+            Slot::Tex(T::Uint),
+            Slot::Tex(float),
+            Slot::StoreTex(F::Rgba16Float),
+            Slot::Uniform,
+        ];
+        if see_through {
+            shade_slots.push(Slot::Storage);
+        }
         let shade = mk_gi(
             "shade",
-            &shaders::shade(water_quality, gi_quality),
-            &[
-                Slot::Tex(float),
-                Slot::Tex(T::Uint),
-                Slot::Tex(T::Uint),
-                Slot::Tex(float),
-                Slot::StoreTex(F::Rgba16Float),
-                Slot::Uniform,
-            ],
+            shaders::shade(water_quality, gi_quality, see_through),
+            &shade_slots,
             gi_quality > 0,
         );
+        let see = see_through.then(|| SeeThrough {
+            // Same bindings as shade's.
+            clear: mk_gi("clear", shaders::clear(water_quality, gi_quality), &shade_slots, gi_quality > 0),
+            medium: mk_gi("medium", shaders::medium(), &[Slot::StorageRw], false),
+            submerged: pipeline(
+                ctx,
+                "primary submerged",
+                shaders::primary_submerged(),
+                &world_layout,
+                &primary.layout1,
+                None,
+            ),
+            args: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("medium"),
+                size: 32,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+        });
         // With GI off these two never run; build them anyway (cheap) so the
         // struct stays simple.
         let gi_update = mk_gi(
             "gi update",
-            &shaders::gi_update(gi_quality.max(1)),
+            shaders::gi_update(gi_quality.max(1), see_through),
             &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::Tex(T::Uint), Slot::Uniform],
             true,
         );
-        let gi_resolve = mk_gi("gi resolve", &shaders::gi_resolve(), &[Slot::Uniform], true);
-        let gi_emitters = mk_gi("gi emitters", &shaders::gi_emitters(), &[Slot::Uniform], true);
+        let gi_resolve = mk_gi("gi resolve", shaders::with_world(&shaders::gi_resolve()), &[Slot::Uniform], true);
+        let gi_emitters = mk_gi("gi emitters", shaders::with_world(&shaders::gi_emitters()), &[Slot::Uniform], true);
         let temporal = mk(
             "temporal",
             &shaders::temporal(),
@@ -478,6 +516,7 @@ impl WorldPasses {
             primary,
             shadow,
             shade,
+            see,
             gi_update,
             gi_resolve,
             gi_emitters,
@@ -540,23 +579,27 @@ impl WorldPasses {
                 )
             })
             .collect();
-        self.shade.binds = (0..2)
-            .map(|i| {
-                bind(
-                    d,
-                    "shade",
-                    &self.shade.layout1,
-                    &[
+        let shade_binds = |layout: &wgpu::BindGroupLayout, args: Option<&wgpu::Buffer>| -> Vec<wgpu::BindGroup> {
+            (0..2)
+                .map(|i| {
+                    let mut res = vec![
                         V(&im.depth[i].view),
                         V(&im.id.view),
                         V(&im.steps.view),
                         V(&im.shadow[i].view),
                         V(&im.colour.view),
                         self.light_buffer.as_entire_binding(),
-                    ],
-                )
-            })
-            .collect();
+                    ];
+                    res.extend(args.map(|a| a.as_entire_binding()));
+                    bind(d, "shade", layout, &res)
+                })
+                .collect()
+        };
+        self.shade.binds = shade_binds(&self.shade.layout1, self.see.as_ref().map(|s| &s.args));
+        if let Some(s) = &mut self.see {
+            s.clear.binds = shade_binds(&s.clear.layout1, Some(&s.args));
+            s.medium.binds = vec![bind(d, "medium", &s.medium.layout1, &[s.args.as_entire_binding()])];
+        }
         self.gi_update.binds = (0..2)
             .map(|i| {
                 bind(
@@ -682,14 +725,41 @@ impl WorldPasses {
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        self.run(
-            enc,
-            &self.primary,
-            parity + 2 * reach,
-            (size.0.div_ceil(8), size.1.div_ceil(8)),
-            "primary",
-            tw,
-        );
+        let Some(see) = &self.see else {
+            self.run(
+                enc,
+                &self.primary,
+                parity + 2 * reach,
+                (size.0.div_ceil(8), size.1.div_ceil(8)),
+                "primary",
+                tw,
+            );
+            return;
+        };
+        // medium.wgsl sizes the two dispatches: one of them is empty.
+        self.run(enc, &see.medium, 0, (1, 1), "medium", None);
+        let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("primary"),
+            timestamp_writes: tw,
+        });
+        cp.set_bind_group(0, &self.world_bind, &[]);
+        cp.set_bind_group(1, &self.primary.binds[parity + 2 * reach], &[]);
+        for (pipeline, offset) in [(&self.primary.pipeline, 0), (&see.submerged, 12)] {
+            cp.set_pipeline(pipeline);
+            cp.dispatch_workgroups_indirect(&see.args, offset);
+        }
+    }
+
+    /// Whether [`Self::clear`] has anything to do (Settings::see_through).
+    pub fn see_through(&self) -> bool {
+        self.see.is_some()
+    }
+
+    /// Water, glass and what lies behind them, after shade.
+    pub fn clear(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+        if let Some(see) = &self.see {
+            self.run(enc, &see.clear, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "clear", tw);
+        }
     }
 
     /// Upload the change mask for a frame of `size` pixels: one byte per

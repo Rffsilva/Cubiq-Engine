@@ -1,0 +1,109 @@
+// Ambient occlusion of a voxel face from its neighbours. Prepended to
+// primary and clear (shaders.rs).
+
+// Per-vertex ambient occlusion (0 = fully occluded corner, 1 = open),
+// interpolated across the face.
+fn face_ao(h: Hit, hit_local: vec3<f32>) -> f32 {
+    let axis = h.face / 2u;
+    let n = vec3<i32>(face_normal(h.face));
+    let u_axis = (axis + 1u) % 3u;
+    let v_axis = (axis + 2u) % 3u;
+    var eu = vec3<i32>(0);
+    eu[u_axis] = 1;
+    var ev = vec3<i32>(0);
+    ev[v_axis] = 1;
+    let base = h.voxel + n;
+    let f = hit_local - vec3<f32>(h.voxel);
+    let fu = clamp(f[u_axis], 0.0, 1.0);
+    let fv = clamp(f[v_axis], 0.0, 1.0);
+    // All nine samples lie in the plane next to the face; most share the
+    // brick of `base`, so look that brick up once and only descend again for
+    // samples that fall into a neighbouring brick.
+    let bc = brick_ref_at(h.level, base);
+    let s_u0 = ao_solid(h.level, bc, base - eu);
+    let s_u1 = ao_solid(h.level, bc, base + eu);
+    let s_v0 = ao_solid(h.level, bc, base - ev);
+    let s_v1 = ao_solid(h.level, bc, base + ev);
+    let c00 = ao_solid(h.level, bc, base - eu - ev);
+    let c10 = ao_solid(h.level, bc, base + eu - ev);
+    let c01 = ao_solid(h.level, bc, base - eu + ev);
+    let c11 = ao_solid(h.level, bc, base + eu + ev);
+    let a00 = corner_ao(s_u0, s_v0, c00);
+    let a10 = corner_ao(s_u1, s_v0, c10);
+    let a01 = corner_ao(s_u0, s_v1, c01);
+    let a11 = corner_ao(s_u1, s_v1, c11);
+    // Also darken by the side faces' own distance so edges read clearly.
+    let edge = min(min(mix(1.0, 0.6, s_u0 * (1.0 - fu)), mix(1.0, 0.6, s_u1 * fu)), min(mix(1.0, 0.6, s_v0 * (1.0 - fv)), mix(1.0, 0.6, s_v1 * fv)));
+    return mix(mix(a00, a10, fu), mix(a01, a11, fu), fv) * edge;
+}
+
+struct BrickRef {
+    cell: vec3<i32>, // brick coordinate (voxel >> 3)
+    state: u32,      // 0 empty, 1 solid, 2 mixed (index valid), 3 unknown
+    index: u32,
+}
+
+// The brick holding voxel `ip`, resolved once.
+fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
+    var r: BrickRef;
+    r.cell = ip >> vec3<u32>(3u);
+    r.state = 3u;
+    r.index = 0u;
+    let l = frame.levels[level];
+    let bv = l.box_chunks * CHUNK_VOXELS;
+    if (any(ip < vec3<i32>(0)) || any(ip >= vec3<i32>(bv))) {
+        return r;
+    }
+    let e = clip_entry(level, ip >> vec3<u32>(8u));
+    if (e == CLIP_NOT_LOADED || e == CLIP_EMPTY) {
+        r.state = 0u;
+        return r;
+    }
+    if ((e & SOLID_BIT) != 0u) {
+        r.state = 1u;
+        return r;
+    }
+    let sr = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3))];
+    if (ref_is_empty(sr)) {
+        r.state = 0u;
+        return r;
+    }
+    if ((sr & SOLID_BIT) != 0u) {
+        r.state = 1u;
+        return r;
+    }
+    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7))];
+    if (ref_is_empty(br)) {
+        r.state = 0u;
+    } else if ((br & SOLID_BIT) != 0u) {
+        r.state = 1u;
+    } else {
+        r.state = 2u;
+        r.index = ref_index(br);
+    }
+    return r;
+}
+
+// Same answer as solid_at, using the cached brick when `ip` lies in it.
+fn ao_solid(level: u32, b: BrickRef, ip: vec3<i32>) -> f32 {
+    var s = false;
+    if (b.state != 3u && all((ip >> vec3<u32>(3u)) == b.cell)) {
+        if (b.state == 2u) {
+            let vi = cell512(ip & vec3<i32>(7));
+            s = ((bricks[b.index * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+        } else {
+            s = b.state == 1u;
+        }
+    } else {
+        s = solid_at(level, ip);
+    }
+    // CLEAR AO
+    return select(0.0, 1.0, s);
+}
+
+fn corner_ao(s1: f32, s2: f32, c: f32) -> f32 {
+    if (s1 > 0.5 && s2 > 0.5) {
+        return 0.25;
+    }
+    return 1.0 - (s1 + s2 + c) * 0.25;
+}

@@ -446,7 +446,9 @@ impl Session {
                         let have = mats
                             .project()
                             .iter()
-                            .find(|m| m.color == color && m.metal == metal && (m.emission > 0.0) == (k == 2) && !m.liquid)
+                            .find(|m| {
+                                m.color == color && m.metal == metal && (m.emission > 0.0) == (k == 2) && !m.liquid && m.transparency == 0.0
+                            })
                             .map(|m| m.id);
                         match have {
                             Some(i) => i,
@@ -463,6 +465,7 @@ impl Session {
                                     metal,
                                     variation: 0.06,
                                     liquid: false,
+                                    transparency: 0.0,
                                     description: format!("a colour of the model {name}"),
                                 })?
                             }

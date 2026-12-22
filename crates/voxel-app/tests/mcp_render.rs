@@ -478,3 +478,45 @@ fn figures_and_digging_in_pictures() {
     c.ok("play_stop", json!({}));
     println!("total: {:?}", t0.elapsed());
 }
+
+/// A thing on the bed of a pond or behind a pane shows in the picture, also
+/// with the camera under water; behind a solid wall it does not.
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn water_and_glass_are_see_through() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    let cube = |min: [f64; 3], max: [f64; 3], material: &str| json!({"op": "fill", "shape": {"kind": "box", "min": min, "max": max}, "material": material});
+    c.ok(
+        "edit",
+        json!({"ops": [
+            {"op": "carve", "shape": {"kind": "box", "min": [-4, -2, -4], "max": [4, 0, 4]}},
+            {"op": "fill_water", "at": [0, -1, 0], "level": -0.25},
+            cube([10.0, 0.0, -3.0], [10.25, 3.0, 0.0], "glass"),
+            cube([10.0, 0.0, 0.0], [10.25, 3.0, 3.0], "rock"),
+        ]}),
+    );
+    let views = [
+        ("over", json!({"position": [0, 3, -5], "look_at": [0, -2, 0]}), true),
+        ("under", json!({"position": [0, -1, -3], "look_at": [0, -1.75, 0]}), true),
+        ("glass", json!({"position": [6, 1.5, -1.5], "look_at": [14, 1, -1.5]}), true),
+        ("rock", json!({"position": [9, 1.5, 1.5], "look_at": [14, 1, 1.5]}), false),
+    ];
+    for (name, cam, _) in &views {
+        c.ok("golden_check", json!({"name": name, "camera": cam, "width": 128, "height": 96}));
+    }
+    c.ok(
+        "edit",
+        json!({"ops": [
+            cube([-0.75, -2.0, -0.75], [0.75, -1.5, 0.75], "brick_red"),
+            cube([13.0, 0.0, -2.5], [14.0, 2.0, -0.5], "brick_red"),
+            cube([13.0, 0.0, 0.5], [14.0, 2.0, 2.5], "brick_red"),
+        ]}),
+    );
+    for (name, _, shows) in &views {
+        let (g, _) = c.ok("golden_check", json!({"name": name}));
+        assert_eq!(g["outcome"] == "differs", *shows, "{name}: {g}");
+    }
+}

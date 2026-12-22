@@ -259,7 +259,17 @@ go back to if they do not like the result.
 - Materials can shine (`roughness` under 0.5), be `metal` (gold, copper,
   steel), glow (`emission`, also lights up at night) and have per-voxel
   `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
-  (swum in, never solid: see *Water*). Always look with
+  (swum in, never solid: see *Water*).
+- See-through: `glass` is built in (clear panes for windows, solid to
+  walk into). For another kind give `transparency` (0 solid, 1 clear) to
+  a material: `{"name": "green_glass", "color": "#7fd08a", "roughness":
+  0.05, "variation": 0, "transparency": 0.7}`. For a solid it is the
+  share of light one pane lets through, whatever its thickness; for a
+  liquid the share one metre lets through. The colour tints what is
+  behind and the sunlight that falls through. Characters and
+  `game.can_see` look through glass; shots and blasts are stopped. The
+  old `window` material is solid.
+- Always look with
   `material_preview` (a ball and a block per material) before using one.
 - Day and night in a game: scripts set the hour with
   `game.set_time_of_day(6, 20)` (dawn, then a whole day every 20 real
@@ -970,10 +980,14 @@ For a quick plain prop from a few words, `model_design` is enough.
   `"material": "lava"`. They behave exactly like water; hurting the
   player in lava is a script (`game.in_water` cannot tell liquids apart,
   use `game.voxel(pos)`).
-- Limits to know: water is **opaque** (the renderer has no transparency:
-  you cannot see the bed through it, and under water the view is not
-  tinted), it has no waves, and it **does not flow**: dig a hole in a
-  bank and the water stays where it is, like a block of blue glass.
+- One sees **into** water: a pond shows its bed and what swims in it, a
+  few metres down it fades to the water's colour, and a camera under
+  water sees everything through it. How far is the material's
+  `transparency` (water 0.75: the share of light left after one metre;
+  a swamp 0.2, a mountain spring 0.95). A liquid without it (lava) is
+  solid to the eye.
+- Limits to know: water **does not flow**: dig a hole in a bank and the
+  water stays where it is.
   Refill after changing the land (`undo` the old fill or `fill_water`
   again: it only adds what is missing). The `fill`, `paint` and
   `replace` ops accept `water` too, for exact shapes such as a pool or a

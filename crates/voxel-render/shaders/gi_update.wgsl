@@ -49,6 +49,7 @@ fn sun_visible(o: vec3<f32>, level: u32, cone0: f32) -> f32 {
     p.beam = false;
     p.bias = 1.5;
     let h = trace(o, frame.sun, 0.0, 2000.0, level, p);
+    // CLEAR GI SUN
     return select(1.0, 0.0, h.hit);
 }
 
@@ -87,6 +88,7 @@ fn emitter_light(o: vec3<f32>, n: vec3<f32>, level: u32, cone0: f32, r: vec3<f32
     // A glowing cube of half-size `radius` seen from `dist` shows about
     // 4.8 r^2 of area: solid angle 4.8 r^2 / d^2 (capped near it), and the
     // cache holds E / pi.
+    // CLEAR GI EMITTER
     let d2 = max(dist * dist, 4.0 * e.radius * e.radius);
     return e.glow * (1.5 * e.radius * e.radius / d2 * cosn * e.weight);
 }
@@ -102,23 +104,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let r0 = hash3(i32(gid.x), i32(gid.y), i32(frame.frame_index * 64u + gid.z), 41u);
     let px = min(gid.xy * GI_TILE + vec2<u32>(r0 % GI_TILE, (r0 >> 8u) % GI_TILE), size - 1u);
     let c = vec2<i32>(px);
-    let t = textureLoad(depth_in, c, 0).x;
+    var t = textureLoad(depth_in, c, 0).x;
     let id = textureLoad(id_in, c, 0).x;
-    let face = id_face(id);
+    var face = id_face(id);
     // Sky, and moving objects (they read the world's cells but do not
     // feed them).
     if (face >= 6u || (textureLoad(steps_in, c, 0).x >> 16u) != 0u) {
         return;
     }
-    let level = id_level(id);
+    var level = id_level(id);
+    var material = id_material(id);
+    let d = camera_dir(vec2<f32>(px) + 0.5 + frame.jitter, vec2<f32>(size));
+    // CLEAR GI PIXEL
     let vs = frame.levels[level].voxel_size;
     let n = face_normal(face);
-    let d = camera_dir(vec2<f32>(px) + 0.5 + frame.jitter, vec2<f32>(size));
     let p = d * t;
     let r = gi_rand3(px.x, px.y, 43u + salt);
     let p_in = p - n * (0.5 * vs);
     // A glowing surface seen on screen is an emitter too.
-    let m0 = mat_table[id_material(id)];
+    let m0 = mat_table[material];
     let glow0 = f32((bitcast<u32>(m0.w) >> 8u) & 255u) / 255.0;
     if (glow0 > 0.0) {
         let l = frame.levels[level];
@@ -140,6 +144,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     rp.beam = false;
     rp.bias = 1.5;
     let h = trace(o, dir, 0.0, GI_RANGE, level, rp);
+    // CLEAR GI RAY
     var radiance = gi_sky(dir);
     if (h.hit) {
         let q = o + dir * h.t;
@@ -163,6 +168,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             gi_emit_note(h.level, h.voxel, m.xyz * (emission * GLOW_SCALE * light.glow));
         }
     }
+    // CLEAR GI THROUGH
     radiance += emitter_light(o, n, level, rp.cone0, gi_rand3(px.x, px.y, 59u + salt));
     radiance = min(radiance, vec3<f32>(GI_MAX_RADIANCE));
     let dither = f32(r0 >> 24u) / 256.0;

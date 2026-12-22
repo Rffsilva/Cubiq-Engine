@@ -269,7 +269,7 @@ impl Renderer {
         let (dynres, alloc, start) = dynres_for(&settings, output);
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
-        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality, settings.gi_quality);
+        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), &settings);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
         {
@@ -566,6 +566,10 @@ impl Renderer {
         }
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        if p.see_through() {
+            let t = self.timers.pass("clear");
+            p.clear(&mut enc, parity, size, self.timers.compute_writes(t));
+        }
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));
         if bloom_on {

@@ -1236,6 +1236,7 @@ impl Session {
                     metal: m.metal,
                     variation: m.variation,
                     liquid: m.liquid,
+                    transparency: m.transparency,
                     description: m.description.clone(),
                 };
                 steps.push(with_op("material", to_value(&spec)));

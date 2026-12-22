@@ -78,6 +78,7 @@ fn lighting_and_materials() {
             emission: 0.0,
             metal: true,
             liquid: false,
+            transparency: 0.0,
             variation: 0.0,
             description: String::new(),
         })

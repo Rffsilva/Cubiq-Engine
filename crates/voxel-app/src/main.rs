@@ -109,6 +109,9 @@ pub struct Common {
     /// preset's.
     #[arg(long, global = true)]
     pub gi: Option<u32>,
+    /// Draw water and glass solid (faster; to compare).
+    #[arg(long, global = true)]
+    pub no_see_through: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -713,6 +716,9 @@ impl Common {
         self.apply_dynres_tuning(&mut s);
         if let Some(q) = self.gi {
             s.gi_quality = q.min(2);
+        }
+        if self.no_see_through {
+            s.see_through = false;
         }
         s
     }

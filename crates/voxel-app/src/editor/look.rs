@@ -222,6 +222,7 @@ fn spec_of(m: &MaterialInfo) -> MaterialSpec {
         metal: m.metal,
         variation: m.variation,
         liquid: m.liquid,
+        transparency: m.transparency,
         description: m.description.clone(),
     }
 }
@@ -276,6 +277,7 @@ fn materials(ui: &mut egui::Ui, st: &mut EditorState) {
             metal: false,
             variation: voxel_api::materials::default_variation(),
             liquid: false,
+            transparency: 0.0,
             description: String::new(),
         });
     }
@@ -301,8 +303,13 @@ fn materials(ui: &mut egui::Ui, st: &mut EditorState) {
         .on_hover_text("Lights itself: lamps, lava, screens. Shows at night too.");
     ui.add(egui::Slider::new(&mut m.variation, 0.0..=1.0).text("speckle"))
         .on_hover_text("Brightness differs a little per voxel: 0 looks like plastic, 0.2 like stone, higher like gravel");
-    ui.checkbox(&mut m.liquid, "Liquid")
-        .on_hover_text("Characters swim in it and nothing collides with it: lava, swamp, acid. It still looks solid (no transparency). Pour it with the Water brush or an agent's fill_water.");
+    ui.add(egui::Slider::new(&mut m.transparency, 0.0..=1.0).text("see-through"))
+        .on_hover_text(
+            "0 is solid, 1 is clear. Glass: how much light gets through a pane. Liquids: how much gets through a metre. Not for metal.",
+        );
+    ui.checkbox(&mut m.liquid, "Liquid").on_hover_text(
+        "Characters swim in it and nothing collides with it: lava, swamp, acid. Pour it with the Water brush or an agent's fill_water.",
+    );
     ui.horizontal(|ui| {
         ui.label("Notes");
         ui.text_edit_singleline(&mut m.description);
