@@ -18,6 +18,9 @@ pub struct MatchOptions {
     pub hop: f32,
     /// Noise layers: (lo Hz, hi Hz, bands, seconds between frames).
     pub layers: Vec<(f32, f32, usize, f32)>,
+    /// Other layer splits to try (the closest result wins): finer time
+    /// steps in the highs suit hits and clicks, the default suits the rest.
+    pub also_try: Vec<Vec<(f32, f32, usize, f32)>>,
     /// Most tones followed.
     pub max_tones: usize,
     /// Render-measure-correct passes.
@@ -37,6 +40,10 @@ impl Default for MatchOptions {
         Self {
             hop: 0.005,
             layers: vec![(20.0, 400.0, 20, 0.02), (400.0, 22000.0, 64, 0.004)],
+            also_try: vec![
+                vec![(20.0, 300.0, 16, 0.02), (300.0, 2500.0, 32, 0.005), (2500.0, 22000.0, 32, 0.0015)],
+                vec![(20.0, 200.0, 12, 0.008), (200.0, 1500.0, 24, 0.003), (1500.0, 22000.0, 40, 0.001)],
+            ],
             max_tones: 24,
             passes: 4,
             envelope_hop: 0.0025,
@@ -214,8 +221,25 @@ fn render_song(song: &Song) -> Vec<f32> {
     super::render(song).map(|r| r.samples).unwrap_or_default()
 }
 
-/// Write a recording (mono at [`RATE`]) as Hum and refine it.
+/// Write a recording (mono at [`RATE`]) as Hum and refine it, trying
+/// each layer split and keeping the closest.
 pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
+    let mut best = match_once(target, o);
+    for layers in &o.also_try {
+        let alt = MatchOptions {
+            layers: layers.clone(),
+            also_try: Vec::new(),
+            ..o.clone()
+        };
+        let m = match_once(target, &alt);
+        if m.comparison.similarity > best.comparison.similarity {
+            best = m;
+        }
+    }
+    best
+}
+
+fn match_once(target: &[f32], o: &MatchOptions) -> Matched {
     let max = (super::MAX_SECONDS * SR) as usize;
     let heard = super::compare::audible(&target[..target.len().min(max)]);
     let x = &heard[..];
