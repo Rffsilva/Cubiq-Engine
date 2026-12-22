@@ -1,13 +1,14 @@
 //! `kata`: the language on the command line.
 //!
 //!   kata match IN.bvh OUT.kata [--within MM] [--from S] [--to S] [--keep-place]
+//!   kata flat JOINTS.json OUT.kata [--within MM]   (joints seen in a flat video)
 //!   kata bvh IN.kata OUT.bvh
-//!   kata compare A B            (each a .kata or .bvh)
+//!   kata compare A B            (each a .kata, a .bvh, or a .json of flat joints)
 //!   kata video A B OUT.rgb W H FPS   (raw RGB frames, A left, B right)
 
 use std::io::Write;
 
-use voxel_kata::{Motion, bvh, change, compare, draw, eyes, known, matcher, parse};
+use voxel_kata::{Motion, bvh, change, compare, draw, eyes, flat, known, matcher, parse};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -26,6 +27,9 @@ fn load(path: &str, a: &[String]) -> Res<Motion> {
                 .join("\n")
         })?;
         return Ok(k.motion(60.0));
+    }
+    if path.ends_with(".json") {
+        return Ok(flat::lift(&flat::Flat::read(&text)?)?.motion);
     }
     let o = bvh::Options {
         skip: arg(a, "--skip").unwrap_or(0.0) as usize,
@@ -160,6 +164,31 @@ fn main() -> Res<()> {
             );
             for x in &r.comparison.measures {
                 println!("  {:14} {:6.1}  {} {}", x.name, x.score, x.error, x.unit);
+            }
+        }
+        "flat" => {
+            let l = flat::lift(&flat::Flat::read(&std::fs::read_to_string(s(1)?)?)?)?;
+            let o = matcher::MatchOptions {
+                within: arg(&a, "--within").unwrap_or(10.0) / 1000.0,
+                aim: 0.0,
+            };
+            std::fs::write(s(2)?, matcher::match_motion(&l.motion, &o)?.source)?;
+            println!(
+                "{:.2} s; joints {:.1} cm from where they were seen, worst {:.1} cm at {:.2} s; camera tilted {:.0} degrees",
+                l.motion.length(),
+                l.off * 100.0,
+                l.worst.0 * 100.0,
+                l.worst.1,
+                l.eye.pitch
+            );
+            for u in &l.unsure {
+                println!(
+                    "  {} {:.2}-{:.2} s: how far away it is may be {:.0} cm off",
+                    u.joint,
+                    u.from,
+                    u.to,
+                    u.by * 100.0
+                );
             }
         }
         "bvh" => std::fs::write(s(2)?, bvh::write(&load(s(1)?, &a)?))?,

@@ -3,7 +3,7 @@
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use voxel_kata::{Body, Kata, Motion, bvh, change, matcher, moves};
+use voxel_kata::{Body, Kata, Motion, bvh, change, flat, matcher, moves};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::session::Session;
@@ -83,6 +83,26 @@ fn stands(m: &voxel_gen::VoxelModel) -> (bool, bool) {
     let widest = (0..slices.len()).max_by_key(|&y| slices[y]).unwrap_or(0);
     let at = (widest as f64 + 0.5) / slices.len().max(1) as f64;
     ((0.55..0.9).contains(&at), s.z * 10 > s.x * 12)
+}
+
+/// The stretch asked for, starting where it should.
+pub fn cut(m: Motion, r: &Recording) -> ApiResult<Motion> {
+    let frame = |t: f64| (t * m.fps).round().max(0.0) as usize;
+    let (a, b) = (r.from.map_or(0, frame), r.to.map_or(m.frames(), |t| frame(t) + 1).min(m.frames()));
+    if a + 3 > b {
+        return Err(ApiError::invalid(
+            "from",
+            format!("nothing between those times: the recording is {:.2} s long", m.length()),
+        ));
+    }
+    if (b - a) as f64 / m.fps > voxel_kata::lang::MAX_LENGTH {
+        return Err(ApiError::invalid(
+            "to",
+            format!("take at most {:.0} s at a time", voxel_kata::lang::MAX_LENGTH),
+        ));
+    }
+    let m = m.cut(a, b);
+    Ok(if r.in_place { m } else { m.from_origin().on_floor() })
 }
 
 impl Session {
@@ -273,8 +293,27 @@ impl Session {
         })
     }
 
-    /// A recorded movement (BVH) in the project.
+    /// The movement of someone seen in a flat video, from where their joints
+    /// are in the picture (a JSON file in the project).
+    pub fn motion_from_flat(&self, path: &str, more: &[serde_json::Value]) -> ApiResult<(flat::Flat, flat::Lifted)> {
+        let file = self.import_path(path).map_err(|e| e.with_field("file"))?;
+        let text = std::fs::read_to_string(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")).with_field("file"))?;
+        let wrong =
+            |e: String| ApiError::invalid("file", format!("{path}: {e}")).with_hint("motion_language, 'From a flat video', shows the file");
+        let mut seen = flat::Flat::read(&text).map_err(wrong)?;
+        seen.hint(more).map_err(|e| {
+            ApiError::invalid("hints", e).with_hint("{\"t\": 2.0, \"joint\": \"hand_r\", \"nearer_than\": \"chest\", \"by\": 0.25}")
+        })?;
+        let l = flat::lift(&seen).map_err(wrong)?;
+        Ok((seen, l))
+    }
+
+    /// A recorded movement in the project: BVH, or the joints of a flat
+    /// video (JSON).
     pub fn motion_recording(&self, path: &str, r: &Recording) -> ApiResult<Motion> {
+        if path.to_lowercase().ends_with(".json") {
+            return cut(self.motion_from_flat(path, &[])?.1.motion, r);
+        }
         let file = self.import_path(path).map_err(|e| e.with_field("file"))?;
         let text = std::fs::read_to_string(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")).with_field("file"))?;
         if r.fps.is_some_and(|f| !(1.0..=1000.0).contains(&f)) {
@@ -292,22 +331,7 @@ impl Session {
         .map_err(|e| {
             ApiError::invalid("file", format!("{path}: {e}")).with_hint("BVH motion capture files work; export others (FBX, glTF) as BVH")
         })?;
-        let frame = |t: f64| (t * m.fps).round().max(0.0) as usize;
-        let (a, b) = (r.from.map_or(0, frame), r.to.map_or(m.frames(), |t| frame(t) + 1).min(m.frames()));
-        if a + 3 > b {
-            return Err(ApiError::invalid(
-                "from",
-                format!("nothing between those times: the recording is {:.2} s long", m.length()),
-            ));
-        }
-        if (b - a) as f64 / m.fps > voxel_kata::lang::MAX_LENGTH {
-            return Err(ApiError::invalid(
-                "to",
-                format!("take at most {:.0} s at a time", voxel_kata::lang::MAX_LENGTH),
-            ));
-        }
-        let m = m.cut(a, b);
-        Ok(if r.in_place { m } else { m.from_origin().on_floor() })
+        cut(m, r)
     }
 
     /// Write a movement as Kata, as close as asked. Returns what was copied

@@ -194,3 +194,58 @@ async fn copy_a_recording() {
     let e = c.call("motion_match", json!({"file": "refs/none.bvh"})).await.unwrap();
     assert!(!e.ok);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flat_video_becomes_a_clip() {
+    use voxel_kata::flat;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+    let m = voxel_kata::parse(voxel_kata::moves::source("wave").unwrap()).unwrap().motion(15.0);
+    let m = m.cut(0, 20);
+    let eye = flat::Eye {
+        t: 0.0,
+        at: glam::DVec3::new(4.5, 1.3, 0.5),
+        yaw: 180.0,
+        pitch: -4.0,
+        roll: 0.0,
+    };
+    let names = [
+        "left_shoulder",
+        "right_shoulder",
+        "left_elbow",
+        "right_elbow",
+        "left_wrist",
+        "right_wrist",
+        "left_hip",
+        "right_hip",
+        "left_knee",
+        "right_knee",
+        "left_ankle",
+        "right_ankle",
+        "tail_tip",
+    ];
+    let mut v = flat::filmed(&m, &eye, glam::DVec2::new(1920.0, 1080.0), 45.0, &names);
+    v["frames"][3]["tail_tip"] = json!([5, 5]);
+    std::fs::create_dir_all(tmp.path().join("game/refs")).unwrap();
+    std::fs::write(tmp.path().join("game/refs/wave.json"), v.to_string()).unwrap();
+    let r = ok(
+        &mut c,
+        "motion_from_video",
+        json!({"file": "refs/wave.json", "onto_height": 1.75, "save_as": "hello",
+            "hints": [{"t": 0.5, "joint": "hand_r", "nearer_than": "head", "by": 0.0}]}),
+    )
+    .await;
+    assert!(r["off_the_picture_cm"].as_f64().unwrap() < 4.0, "{r}");
+    assert_eq!(r["unknown_joints"], json!(["tail_tip"]));
+    assert_eq!(r["camera"]["given"], json!(false));
+    assert_eq!(r["movement"]["clip"]["clip"], json!("hello"));
+    assert!(tmp.path().join("game/assets/motions/hello.kata").exists());
+    let e = c.call("motion_from_video", json!({"file": "refs/none.json"})).await.unwrap();
+    assert!(!e.ok);
+}
