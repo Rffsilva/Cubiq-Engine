@@ -28,9 +28,9 @@ impl Layer {
             .zip(&self.bias)
             .map(|(w, b)| {
                 let mut s = [0.0f32; 16];
-                let (cw, cx) = (w.chunks_exact(16), x.chunks_exact(16));
-                let rest: f32 = cw.remainder().iter().zip(cx.remainder()).map(|(a, b)| a * b).sum();
-                for (a, c) in cw.zip(cx) {
+                let ((cw, rw), (cx, rx)) = (w.as_chunks::<16>(), x.as_chunks::<16>());
+                let rest: f32 = rw.iter().zip(rx).map(|(a, b)| a * b).sum();
+                for (a, c) in cw.iter().zip(cx) {
                     for k in 0..16 {
                         s[k] += a[k] * c[k];
                     }
@@ -56,7 +56,7 @@ fn layers() -> &'static [Layer] {
             let (size, _) = take(8);
             let outs = u32::from_le_bytes(word(size)) as usize;
             let ins = u32::from_le_bytes(word(&size[4..])) as usize;
-            let mut floats = || -> Vec<f32> { take(4 * outs).0.chunks_exact(4).map(|c| f32::from_le_bytes(word(c))).collect() };
+            let mut floats = || -> Vec<f32> { take(4 * outs).0.as_chunks().0.iter().map(|c| f32::from_le_bytes(*c)).collect() };
             let (scale, bias) = (floats(), floats());
             let (w, last) = take(outs * ins);
             let weights = w.iter().enumerate().map(|(i, x)| *x as i8 as f32 * scale[i / ins]).collect();
@@ -128,7 +128,7 @@ pub fn ask(seen: &[[Option<DVec3>; MARKS]; WINDOW], level: bool) -> Option<Said>
     let l = layers();
     let relu = |v: &[f32]| -> Vec<f32> { v.iter().map(|x| x.max(0.0)).collect() };
     let mut h = relu(&l[0].run(&x));
-    for b in l[1..l.len() - 1].chunks_exact(2) {
+    for b in l[1..l.len() - 1].as_chunks::<2>().0 {
         let more = b[1].run(&relu(&b[0].run(&h)));
         h.iter_mut().zip(more).for_each(|(h, m)| *h += m);
     }
