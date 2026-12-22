@@ -38,6 +38,7 @@ pub use style::{Style, style, styles};
 
 /// Whole models to learn from: name, text.
 pub const EXAMPLES: &[(&str, &str)] = &[
+    ("athlete", include_str!("examples/athlete.clay")),
     ("cherry", include_str!("examples/cherry.clay")),
     ("demon", include_str!("examples/demon.clay")),
     ("demon_real", include_str!("examples/demon_real.clay")),

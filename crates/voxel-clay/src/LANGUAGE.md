@@ -207,7 +207,9 @@ letter pictures show which part is where.
 5. Break the evenness: lean, curve, vary size. Straight tubes and perfect
    balls look like a toy unless the style is one.
 6. For `style realistic`, do not stop there. Start from `head_real` with
-   `hair_real` for a person (example `man`), `tree_real` for a tree (example
+   `hair_real` for a person (example `man`); a whole one from neck to bare
+   toes is `body titan bulk=0.75 legs=1` (example `athlete`), and `hand_real`,
+   `leg_real` also go on any other body. Then `tree_real` for a tree (example
    `cherry`), `body titan` and `head_fiend` for a monster, `wing_angel` for
    feathers (example `demon_bible`), or lay muscles as tubes that swell in
    the middle and blend over a few centimetres. Hair, feathers and flames
