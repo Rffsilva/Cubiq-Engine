@@ -461,7 +461,7 @@ impl Materials {
 
     pub(crate) fn set_surface(&mut self, name: &str, s: Surface) {
         if let Some(m) = self.project.iter_mut().find(|m| m.name == name) {
-            m.surface = (s != Surface::default()).then_some(s);
+            m.surface = Some(s);
             return;
         }
         let usual = BUILTIN

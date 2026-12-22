@@ -414,6 +414,7 @@ impl VoxelServer {
                 + Self::soundcheck_router()
                 + Self::hum_router()
                 + Self::clay_router()
+                + Self::texture_router()
                 + Self::motion_router()
                 + Self::review_router(),
         }
@@ -622,7 +623,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. Check the look with material_preview.",
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. `surface` gives it a texture and rounded light (see material_texture). Check the look with material_preview.",
         annotations(idempotent_hint = true)
     )]
     async fn material_define(

@@ -14,7 +14,7 @@ mod report;
 
 pub use bake::{Baked, bake};
 pub use builtin::{BUILTIN, builtin};
-pub use lang::{Fault, LANGUAGE, Op, Pattern, Recipe, Tint, parse, parse_with};
+pub use lang::{Fault, LANGUAGE, Op, Pattern, Recipe, Tint, linear, parse, parse_with};
 pub use report::{Report, picture, report};
 
 /// Tints are stored as sqrt(tint / TINT_MAX), so 1 sits in the middle.

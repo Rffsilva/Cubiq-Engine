@@ -39,6 +39,7 @@ glam.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 
 [dev-dependencies]
+image.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }

@@ -4807,7 +4807,7 @@ dependencies = [
 
 [[package]]
 name = "voxel-grain"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "image",
  "schemars",
@@ -4841,6 +4841,7 @@ dependencies = [
  "base64 0.23.1",
  "crossbeam-channel",
  "glam",
+ "image",
  "log",
  "png",
  "rmcp",

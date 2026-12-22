@@ -216,6 +216,7 @@ impl Session {
             );
         }
         let (recipe, pictures) = read_in(&self.project_root()?, source)?;
+        std::fs::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         // Pictures are kept beside the text, so that joining players and
         // packaged games have them.
         let mut text = source.to_string();

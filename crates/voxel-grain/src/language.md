@@ -43,7 +43,7 @@ is 0 to 1 at every place: 0 in gaps and hollows, 1 where it stands out.
   how far they stray from it (180 every way), `cover` how often the
   surface is covered (0.1 a few scratches, 4 thick fur).
 - `weave`: over and under threads.
-- `picture file=assets/import/oak.jpg`: a photo or painting. Its colours
+- `picture file=assets/import/oak.jpg`: a photo or painting (no spaces in the path). Its colours
   become tints, its light places stand out by `height`. Use pictures that
   repeat, and only ones you may ship (CC0).
 - `flat`: everywhere 1. With `in=high` or `in=low` it colours only the

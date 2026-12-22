@@ -114,6 +114,8 @@ pub struct Recipe {
     pub size: f32,
     /// How much hollows darken, 0 to 1.
     pub shade: f32,
+    /// Linear colour of the material it is made for.
+    pub base: Option<[f32; 3]>,
     /// Keep the average colour equal to the material's.
     pub level: bool,
     pub ops: Vec<Op>,
@@ -245,10 +247,10 @@ pub fn parse_with(text: &str, open: &mut dyn FnMut(&str) -> Result<Vec<u8>, Stri
         about: String::new(),
         size: 1.0,
         shade: 0.4,
+        base: None,
         level: true,
         ops: Vec::new(),
     };
-    let mut base = None;
     let mut sized = false;
     if text.len() > 20_000 {
         return fault(0, "the text is over 20,000 characters", "a texture is at most 32 pattern lines");
@@ -274,7 +276,7 @@ pub fn parse_with(text: &str, open: &mut dyn FnMut(&str) -> Result<Vec<u8>, Stri
                 r.size = number(line, "size", rest, 0.05, 16.0)?;
                 sized = true;
             }
-            "base" => base = Some(hex(line, rest)?),
+            "base" => r.base = Some(hex(line, rest)?),
             "shade" => r.shade = number(line, "shade", rest, 0.0, 1.0)?,
             "level" => {
                 r.level = match rest {
@@ -302,7 +304,7 @@ pub fn parse_with(text: &str, open: &mut dyn FnMut(&str) -> Result<Vec<u8>, Stri
                     pattern: word,
                     words,
                 };
-                r.ops.push(op(&a, base, r.size, r.ops.len() as u32, open)?);
+                r.ops.push(op(&a, r.base, r.size, r.ops.len() as u32, open)?);
                 if r.ops.len() > MAX_OPS {
                     return fault(
                         line,

@@ -443,11 +443,26 @@ impl Session {
                     Some(i) => *i,
                     None => {
                         let color = format!("#{:02x}{:02x}{:02x}", to[0], to[1], to[2]);
+                        // The model's own colours keep the texture they were
+                        // given; others only fit when they have none.
+                        let round = crate::textures::Surface::rounded();
+                        let own = |n: &str| n.strip_prefix(&base).is_some_and(|r| r.starts_with('_'));
                         let have = mats
                             .project()
                             .iter()
-                            .find(|m| m.color == color && m.metal == metal && (m.emission > 0.0) == (k == 2) && !m.liquid)
-                            .map(|m| m.id);
+                            .find(|m| {
+                                m.color == color
+                                    && m.metal == metal
+                                    && (m.emission > 0.0) == (k == 2)
+                                    && !m.liquid
+                                    && (own(&m.name) || m.surface.as_ref() == Some(&round))
+                            })
+                            .map(|m| (m.id, m.name.clone(), m.surface.is_none()));
+                        if let Some((_, n, true)) = &have {
+                            mats.set_surface(n, round);
+                            made += 1;
+                        }
+                        let have = have.map(|h| h.0);
                         match have {
                             Some(i) => i,
                             None => {
