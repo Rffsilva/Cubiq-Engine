@@ -195,6 +195,12 @@ also write or edit them yourself.
   the exact thump of a kick, the glide of an 808, the push of a boom.
   `sound_match` writes everything under about 250 Hz this way (rate
   1000). Gain curves do not touch it.
+- `limit fit` instead of `limit off`: levels stay exact, but where the
+  sum goes over full scale the peaks are folded back while every moment
+  keeps its spectrum (clip, then restore each frame's spectrum, a few
+  times), the way a loud, dense recording (distorted guitar, shouted
+  voice) fits under full scale. `limit off` clips such peaks hard,
+  which adds hiss and buzz. The matcher writes `fit` when it is closer.
 - Mix with everything else: a matched recording can get a voice or a
   `meant` line on top.
 

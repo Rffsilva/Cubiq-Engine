@@ -39,6 +39,9 @@ pub struct MatchOptions {
     /// sample (fading out to 1.5 times it): kicks, sub bass and booms keep
     /// their exact shape in time (0 = off).
     pub wave_hz: f32,
+    /// Write `limit fit`: peaks over full scale fold back keeping the
+    /// spectrum (loud, dense recordings) instead of clipping.
+    pub fit: bool,
 }
 
 impl Default for MatchOptions {
@@ -58,6 +61,7 @@ impl Default for MatchOptions {
             settle: 2,
             prominence: 10.0,
             wave_hz: 250.0,
+            fit: true,
         }
     }
 }
@@ -379,6 +383,7 @@ fn match_once(target: &[f32], o: &MatchOptions, hear: bool) -> Matched {
         length: Some(seconds),
         limit: false,
         waves: wave.map(|w| vec![w.0]).unwrap_or_default(),
+        fit: o.fit,
         ..Song::default()
     };
     struct Layer {
@@ -646,6 +651,19 @@ fn match_once(target: &[f32], o: &MatchOptions, hear: bool) -> Matched {
             comparison = c;
         }
     }
+    // Folding peaks back (`limit fit`) only matters when the copy goes
+    // over full scale; keep whichever way of fitting is closer.
+    if o.fit {
+        let mut trial = song.clone();
+        trial.fit = false;
+        let y = render_song(&trial);
+        let c = reference.compare(&y);
+        if c.similarity > comparison.similarity {
+            song = trial;
+            rendered = y;
+            comparison = c;
+        }
+    }
     let source = write(&song, &comparison);
     Matched {
         source,
@@ -669,7 +687,7 @@ pub fn write(song: &Song, c: &Comparison) -> String {
         s += &format!("length {l:.3}\n");
     }
     if !song.limit {
-        s += "limit off\n";
+        s += if song.fit { "limit fit\n" } else { "limit off\n" };
     }
     if let Some(e) = &song.envelope {
         write_envelope(&mut s, e);

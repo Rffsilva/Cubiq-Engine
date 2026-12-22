@@ -434,7 +434,9 @@ whoosh, zap, blip, rumble).
   as exact Hum: the deep part (under about 250 Hz: kicks, sub bass,
   booms) as a `wave` written sample by sample, tone paths for what has
   pitch, a noise shape per band for the rest and gain curves for the
-  hits. It says how close the copy
+  hits (`limit fit` when the copy is loud enough to go over full scale:
+  peaks fold back keeping each moment's spectrum instead of clipping).
+  It says how close the copy
   is (0-100 over twelve measures; about 90 is as close as a 64 kbps Ogg
   copy). Use it to start from a real sound and edit the text, or to
   learn how a sound is built before writing your own.

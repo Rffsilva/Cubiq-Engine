@@ -384,6 +384,10 @@ pub struct Song {
     /// Pull peaks under the ceiling (on by default; `limit off` keeps a
     /// written recording exact).
     pub limit: bool,
+    /// With `limit fit` (and the limiter off): peaks over full scale are
+    /// folded back while every moment keeps its spectrum, the way a loud,
+    /// dense recording fits under full scale, instead of clipping harshly.
+    pub fit: bool,
     /// Loudness over time for the whole sound (`envelope hop=2.5ms` and
     /// `~` rows of dB): sharpens hits that the noise shapes blur.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -419,6 +423,7 @@ impl Default for Song {
             shapes: Vec::new(),
             waves: Vec::new(),
             limit: true,
+            fit: false,
         }
     }
 }
