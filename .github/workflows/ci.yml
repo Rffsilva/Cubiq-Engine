@@ -5,6 +5,12 @@ on:
     branches: [main, master]
   pull_request:
 
+concurrency:
+  # A newer commit on a pull request replaces the run for the older one.
+  # Every other run (main, releases) is a group of its own: never cancelled.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
