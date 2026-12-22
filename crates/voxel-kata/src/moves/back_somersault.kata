@@ -1,0 +1,20 @@
+// A standing backflip, written by hand: read it to see how a flip is made.
+body human height=1.75
+meant backflip
+lag 0.03
+pose stand0: arms swing=8 spread=6; elbows bend=15; knees bend=4; legs swing=2
+pose crouch: hips bend=32; legs swing=84; knees bend=92; feet point=-32; arms swing=-45 spread=8; elbows bend=12; spine bend=10; neck bend=-20
+pose launch: hips bend=-14; legs swing=-10; knees bend=8; feet point=36; arms swing=165 spread=6; elbows bend=12; spine bend=-10; chest bend=-8; neck bend=-18
+pose tuck: hips bend=-175; legs swing=110; knees bend=125; feet point=20; arms swing=70 spread=8; elbows bend=50; spine bend=22; neck bend=12
+pose open: hips bend=-300; legs swing=55; knees bend=60; feet point=0; arms swing=60 spread=12; elbows bend=25; spine bend=10
+pose land: hips bend=-328; legs swing=84; knees bend=92; feet point=-28; arms swing=60 spread=14; elbows bend=20; spine bend=14; neck bend=-5
+pose end: hips bend=-360; arms swing=8 spread=6; elbows bend=15; knees bend=4; legs swing=2
+at 0 stand0
+at 0.50 crouch
+at 0.80 launch: hips fwd=-0.06
+at 1.12 tuck: hips fwd=-0.25; arms swing=80
+at 1.38 open: hips fwd=-0.42
+at 1.56 land: hips fwd=-0.48
+at 1.70 land: hips fwd=-0.48; legs swing=96; knees bend=108; arms swing=45
+at 2.3 end stop: hips fwd=-0.46
+air 0.82-1.50

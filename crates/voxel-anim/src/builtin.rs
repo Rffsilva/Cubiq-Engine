@@ -42,16 +42,19 @@ pub const LOOKS: &[(&str, &str, [u16; 4])] = &[
 
 /// Is this a built-in rig or model name?
 pub fn is_builtin(name: &str) -> bool {
-    name.starts_with('@') || LOOKS.iter().any(|l| l.0 == name)
+    name.starts_with('@') || name == crate::human::HUMAN_RIG || LOOKS.iter().any(|l| l.0 == name)
 }
 
 /// Names of the built-in rigs.
 pub fn builtin_rig_names() -> impl Iterator<Item = &'static str> {
-    LOOKS.iter().map(|l| l.0)
+    LOOKS.iter().map(|l| l.0).chain([crate::human::HUMAN_RIG])
 }
 
 /// A built-in rig by name.
 pub fn builtin_rig(name: &str) -> Option<Rig> {
+    if name == crate::human::HUMAN_RIG {
+        return Some(crate::human::rig());
+    }
     let look = LOOKS.iter().find(|l| l.0 == name)?;
     let mut rig = player();
     if name != PLAYER_RIG {
@@ -66,7 +69,11 @@ pub fn builtin_rig(name: &str) -> Option<Rig> {
 /// All built-in part models: name, size in fine voxels, voxels (x
 /// fastest, then y, then z; 0 is air).
 pub fn builtin_models() -> Vec<(String, IVec3, Vec<u16>)> {
-    LOOKS.iter().flat_map(|(name, _, m)| person_models(name, *m)).collect()
+    LOOKS
+        .iter()
+        .flat_map(|(name, _, m)| person_models(name, *m))
+        .chain(crate::human::models())
+        .collect()
 }
 
 /// The six part models of one built-in look.
@@ -103,7 +110,7 @@ fn person_models(rig: &str, [shirt, pants, hair, skin]: [u16; 4]) -> Vec<(String
     ]
 }
 
-fn model(name: &str, size: IVec3, f: impl Fn(i32, i32, i32, IVec3) -> u16) -> (String, IVec3, Vec<u16>) {
+pub(crate) fn model(name: &str, size: IVec3, f: impl Fn(i32, i32, i32, IVec3) -> u16) -> (String, IVec3, Vec<u16>) {
     let mut v = Vec::with_capacity((size.x * size.y * size.z) as usize);
     for z in 0..size.z {
         for y in 0..size.y {
@@ -289,12 +296,12 @@ mod tests {
         }
         assert!(is_builtin("@player_head") && is_builtin(PLAYER_RIG) && !is_builtin("knight"));
         // Every look has all its parts, and they differ from the player's.
-        for name in builtin_rig_names() {
+        for (name, ..) in LOOKS {
             let rig = builtin_rig(name).unwrap();
             for p in &rig.parts {
                 assert!(models.iter().any(|m| m.0 == p.model), "{name}: {}", p.model);
             }
-            if name != PLAYER_RIG {
+            if *name != PLAYER_RIG {
                 let torso = |r: &str| models.iter().find(|m| m.0 == format!("@{r}_torso")).unwrap().2.clone();
                 assert_ne!(torso(name), torso(PLAYER_RIG), "{name}");
             }

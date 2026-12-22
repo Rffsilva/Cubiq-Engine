@@ -1,0 +1,158 @@
+//! The "human" rig: a person with elbows, knees, wrists, ankles and a
+//! back that bends, for movements written in Kata. Its parts have the
+//! names of Kata's bones and the proportions of its 1.75 m body, so a
+//! movement fits it exactly.
+
+use std::sync::OnceLock;
+
+use glam::{DVec3, IVec3};
+use voxel_kata::Body;
+
+use crate::builtin::{BUILTIN_VOXEL_M, model};
+use crate::{Part, Rig};
+
+pub const HUMAN_RIG: &str = "human";
+pub const HUMAN_HEIGHT: f64 = 1.75;
+
+const SKIN: u16 = 5; // sand
+const DARK: u16 = 6; // bark
+const PANTS: u16 = 10; // concrete
+const SHIRT: u16 = 12; // blue-grey
+
+/// Part, size in voxels of 3.125 cm, and the centre of its box from the
+/// joint in voxels (forward, up, right).
+const PARTS: &[(&str, [i32; 3], [f64; 3])] = &[
+    ("hips", [6, 6, 10], [0.0, 0.5, 0.0]),
+    ("spine", [6, 7, 9], [0.0, 2.8, 0.0]),
+    ("chest", [7, 10, 11], [0.0, 4.4, 0.0]),
+    ("neck", [4, 5, 4], [0.0, 1.0, 0.0]),
+    ("head", [8, 9, 8], [0.5, 3.6, 0.0]),
+    ("arm", [4, 11, 4], [0.0, -4.0, 0.0]),
+    ("elbow", [4, 10, 4], [0.0, -3.6, 0.0]),
+    ("hand", [4, 5, 3], [0.0, -2.2, 0.0]),
+    ("leg", [5, 15, 5], [0.0, -5.9, 0.0]),
+    ("knee", [4, 15, 5], [0.0, -6.2, 0.0]),
+    ("foot", [8, 4, 4], [2.0, -0.2, 0.0]),
+];
+
+fn paint(part: &str, x: i32, y: i32, z: i32, s: IVec3) -> u16 {
+    // Rounded corners along the bone.
+    let round = |a: i32, n: i32| a == 0 || a == n - 1;
+    match part {
+        "hips" => {
+            if y >= s.y - 2 {
+                DARK // belt
+            } else {
+                PANTS
+            }
+        }
+        "chest" if y >= s.y - 1 && (z < 2 || z > s.z - 3) => 0,
+        "chest" | "spine" => {
+            if round(x, s.x) && round(z, s.z) {
+                0
+            } else {
+                SHIRT
+            }
+        }
+        "neck" => SKIN,
+        "head" => {
+            let eye = x == s.x - 1 && y == 5 && (z == 2 || z == 5);
+            if round(x, s.x) && round(z, s.z) {
+                0
+            } else if eye || y >= s.y - 2 || (x <= 1 && y >= 3) {
+                DARK
+            } else {
+                SKIN
+            }
+        }
+        "arm" => SHIRT,
+        "elbow" | "hand" => SKIN,
+        "leg" => PANTS,
+        "knee" => PANTS,
+        _ => DARK,
+    }
+}
+
+/// Part names with their kind ("arm_l", "arm").
+fn names() -> Vec<(String, &'static str, usize)> {
+    let mut out = Vec::new();
+    for (k, (p, ..)) in PARTS.iter().enumerate() {
+        if k < 5 {
+            out.push((p.to_string(), *p, k));
+        }
+    }
+    for s in ["_l", "_r"] {
+        for (k, (p, ..)) in PARTS.iter().enumerate().skip(5) {
+            out.push((format!("{p}{s}"), *p, k));
+        }
+    }
+    out
+}
+
+pub(crate) fn models() -> Vec<(String, IVec3, Vec<u16>)> {
+    names()
+        .into_iter()
+        .map(|(n, p, k)| {
+            model(&format!("@human_{n}"), IVec3::from_array(PARTS[k].1), |x, y, z, s| {
+                paint(p, x, y, z, s)
+            })
+        })
+        .collect()
+}
+
+/// The parts, without clips.
+pub fn bare() -> Rig {
+    let body = Body::human(HUMAN_HEIGHT);
+    let rest = body.rest();
+    let at = |n: &str| body.index(n).map_or(DVec3::ZERO, |i| rest[i]);
+    let parts = names()
+        .into_iter()
+        .map(|(n, _, k)| {
+            let side = if n.ends_with("_l") { "_l" } else { "_r" };
+            let parent = match PARTS[k].0 {
+                "hips" => None,
+                "spine" => Some("hips".to_string()),
+                "chest" => Some("spine".into()),
+                "neck" => Some("chest".into()),
+                "head" => Some("neck".into()),
+                "arm" => Some("chest".into()),
+                "leg" => Some("hips".into()),
+                "elbow" => Some(format!("arm{side}")),
+                "hand" => Some(format!("elbow{side}")),
+                "knee" => Some(format!("leg{side}")),
+                _ => Some(format!("knee{side}")),
+            };
+            let pivot = at(&n) - parent.as_deref().map_or(DVec3::ZERO, at);
+            let r = |x: f64| (x * 1e5).round() / 1e5;
+            Part {
+                model: format!("@human_{n}"),
+                name: n,
+                parent,
+                pivot: pivot.to_array().map(r),
+                offset: PARTS[k].2.map(|v| r(v * BUILTIN_VOXEL_M)),
+            }
+        })
+        .collect();
+    Rig {
+        description: "A person with elbows, knees, wrists, ankles and a bending back, 1.75 m, facing +x: for movements written in Kata. Built into the engine.".into(),
+        parts,
+        clips: Default::default(),
+    }
+}
+
+/// The rig with the clips characters play by themselves, made from
+/// recorded movements that come with Kata.
+pub fn rig() -> Rig {
+    static R: OnceLock<Rig> = OnceLock::new();
+    R.get_or_init(|| {
+        let mut rig = bare();
+        for name in ["idle", "walk", "run", "jump", "fall"] {
+            let kata = voxel_kata::moves::source(name).and_then(|s| voxel_kata::parse(s).ok());
+            if let Some(k) = kata {
+                rig.clips.insert(name.into(), crate::kata::clip(&rig, &k, true).0);
+            }
+        }
+        rig
+    })
+    .clone()
+}

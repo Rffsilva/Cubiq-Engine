@@ -1,0 +1,15 @@
+// One deep bodyweight squat, hands loose in front for balance, written by hand.
+body human height=1.75
+lag 0.03
+pose up: hips bend=2; spine bend=2; arms swing=2 spread=12; elbows bend=28; foot_l at=0,0,-0.17; foot_r at=0,0,0.17
+pose half: hips bend=16; spine bend=8; chest bend=2; neck bend=-6; arms swing=26 spread=16; elbows bend=34; foot_l at=0.05,0,-0.17; foot_r at=0.05,0,0.17
+pose low: hips bend=24; spine bend=14; chest bend=4; neck bend=-12; head bend=-6; arms swing=48 spread=20; elbows bend=32; foot_l at=0.12,0,-0.17; foot_r at=0.12,0,0.17
+at 0 up
+at 0.25 up
+at 0.72 half: hips fwd=-0.05 up=-0.24
+at 1.14 low: hips fwd=-0.12 up=-0.52
+at 1.30 low: hips fwd=-0.12 up=-0.53
+at 1.74 half: hips fwd=-0.05 up=-0.20
+at 2.25 up stop: hips fwd=0
+plant foot_l 0-2.25
+plant foot_r 0-2.25

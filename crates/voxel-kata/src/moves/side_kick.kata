@@ -1,0 +1,19 @@
+// A right side kick (yoko geri) to the front, written by hand.
+body human height=1.78
+meant kick
+lag 0.03
+// The hips turn left until the right side faces the target; the trunk tips
+// away and a little forward, the knee comes up folded, then the heel drives out.
+pose guard: hips turn=25 bend=3; spine bend=7; head twist=-20; arms spread=14; hand_l at=0.32,1.28,-0.18; hand_r at=0.24,1.24,0.06; foot_l at=0.18,0,-0.14; foot_r at=-0.28,0,0.16
+pose chamber: hips turn=-58 bend=10 lean=-20; spine bend=10 lean=-6; chest twist=8; neck lean=8; head twist=48; leg_r swing=70 spread=25; knee_r bend=125; foot_r point=-15; arm_l swing=35 spread=10; elbow_l bend=100; arm_r swing=30 spread=25; elbow_r bend=85; foot_l at=0,0,-0.05
+pose strike: hips turn=-92 bend=20 lean=-42; spine bend=8 lean=-8; chest twist=10; neck lean=15; head twist=62 lean=12; leg_r swing=22 spread=68; knee_r bend=6; foot_r point=-15; arm_l swing=45 spread=0; elbow_l bend=95; arm_r swing=20 spread=45; elbow_r bend=40; foot_l at=0.02,0,-0.02
+pose back: hips turn=-70 bend=14 lean=-26; spine bend=10 lean=-6; chest twist=8; neck lean=10; head twist=52; leg_r swing=62 spread=36; knee_r bend=120; foot_r point=-10; arm_l swing=35 spread=8; elbow_l bend=90; arm_r swing=15 spread=30; elbow_r bend=70; foot_l at=0,0,-0.05
+at 0 guard: hips up=-0.05
+at 0.22 guard: hips turn=15 fwd=0.08 up=-0.08
+at 0.58 chamber: hips fwd=0.18
+at 0.82 strike snap: hips fwd=0.21
+at 0.88 strike
+at 1.12 back: hips fwd=0.18
+at 1.5 guard: hips fwd=0.06 up=-0.08
+at 1.85 guard stop: hips fwd=0.02 up=-0.05
+event 0.82 hit

@@ -1,0 +1,23 @@
+// Run up, jump over a knee-high thing with both knees pulled up, land and run on, written by hand.
+body human height=1.75
+meant jump
+lag 0.02
+pose runr: hips bend=8 twist=-8; spine bend=4 twist=10; arm_l swing=40 spread=10; elbow_l bend=80; arm_r swing=-38 spread=14; elbow_r bend=75; neck bend=-8
+pose over: hips bend=14; spine bend=14; chest bend=6; neck bend=-10; leg_r swing=112 spread=8; knee_r bend=84; foot_r point=-5; leg_l swing=80 spread=12; knee_l bend=112; foot_l point=20; arm_l swing=85 spread=55; arm_r swing=60 spread=70; elbows bend=45
+at 0 runr: hips fwd=0; foot_r at=0.26,0,0.06; foot_l point=20 at=-0.42,0.32,-0.08
+at 0.14 runr: hips fwd=0.44 twist=0; foot_r at=-0.18,0,0.05; leg_l swing=42; knee_l bend=92; arm_l swing=5; arm_r swing=5
+at 0.25 mirror runr: hips fwd=0.80; foot_r point=20 at=-0.50,0.08,0.05; leg_l swing=52; knee_l bend=48; foot_l point=-8
+at 0.35 mirror runr: hips fwd=1.10 up=-0.06; foot_l at=0.40,0.02,-0.05; leg_r swing=-15; knee_r bend=72; foot_r point=30; arms swing=-30 spread=22
+at 0.48 runr: hips fwd=1.46; foot_l at=0.04,0,-0.05; leg_r swing=48; knee_r bend=95; arms swing=10 spread=28
+at 0.60 over: hips fwd=1.78 bend=4; spine bend=0; foot_l point=8 at=-0.30,0.12,-0.05; leg_r swing=82; knee_r bend=80; arms swing=75 spread=30; elbows bend=60
+at 0.85 over: hips fwd=2.50
+at 1.05 over: hips fwd=3.08 bend=6; leg_r swing=48; knee_r bend=30; foot_r point=10; leg_l swing=45; knee_l bend=95; arms swing=45 spread=50
+at 1.15 over: hips fwd=3.36 bend=8; foot_r at=0.22,0,0.05; leg_l swing=32; knee_l bend=88; spine bend=8; arms swing=35 spread=48
+at 1.30 runr: hips fwd=3.74 up=-0.13; foot_r at=-0.15,0,0.05; leg_l swing=48; knee_l bend=90; arms swing=10 spread=35
+at 1.46 mirror runr: hips fwd=4.18; foot_r point=20 at=-0.50,0.10,0.05; leg_l swing=48; knee_l bend=40; foot_l point=-8
+at 1.58 mirror runr: hips fwd=4.56; foot_l at=0.26,0,-0.06; foot_r point=20 at=-0.42,0.32,0.08
+air 0.25-0.35
+air 0.61-1.14
+plant foot_r 0-0.18
+plant foot_l 0.36-0.52
+plant foot_r 1.16-1.35

@@ -1,0 +1,20 @@
+// A spinning back kick with the right foot, turning right all the way round, written by hand.
+body human height=1.78
+meant kick
+lag 0.03
+// The head turns first and finds the target over the right shoulder; the heel goes out straight behind.
+pose guard: hips turn=25 bend=3; spine bend=6; head twist=-20; arms swing=35 spread=10; elbows bend=100; foot_l at=0.18,0,-0.14; foot_r at=-0.28,0,0.16
+pose wind: hips turn=80 bend=6; spine bend=8 twist=15; chest twist=15; neck twist=15; head twist=25; arms swing=25 spread=8; elbows bend=100; foot_l at=0.06,0,-0.14; foot_r at=-0.10,0,0.20
+pose chamber: hips turn=162 bend=30; spine bend=8 twist=10; chest twist=12; neck twist=15; head twist=50; leg_r swing=95; knee_r bend=125; foot_r point=-15; arm_l swing=40 spread=8; elbow_l bend=100; arm_r swing=20 spread=20; elbow_r bend=90; foot_l at=0,0,-0.05
+pose strike: hips turn=188 bend=60; spine bend=-6 twist=8; chest bend=-6 twist=12; neck bend=-10 twist=20; head twist=45; leg_r swing=-28; knee_r bend=6; foot_r point=-15; arm_l swing=55 spread=5; elbow_l bend=90; arm_r swing=5 spread=20; elbow_r bend=55; foot_l at=0.03,0,-0.02
+pose down: hips turn=295 bend=14; spine bend=8 twist=8; head twist=25; leg_r swing=42 spread=8; knee_r bend=80; arms swing=30 spread=18; elbows bend=90; foot_l at=0.0,0,-0.06
+at 0 guard: hips up=-0.05
+at 0.30 wind: hips fwd=0.10 up=-0.09
+at 0.56 chamber: hips fwd=0.18
+at 0.72 strike snap: hips fwd=0.22
+at 0.79 strike
+at 0.98 chamber: hips turn=215 fwd=0.20
+at 1.22 down: hips fwd=0.12
+at 1.52 guard: hips turn=385 fwd=0.05 up=-0.08
+at 1.9 guard stop: hips turn=385 fwd=0.05 up=-0.05
+event 0.72 hit

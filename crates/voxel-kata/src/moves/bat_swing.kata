@@ -1,0 +1,21 @@
+// A right-handed baseball swing (home plate in front, the pitcher to the left), written by hand.
+body human height=1.75
+lag 0.018
+pose stance: hips turn=0 bend=12; spine bend=10 twist=6; chest bend=5 twist=8; neck twist=-42; head twist=-34; arms spread=30; foot_l at=0,0,-0.24; foot_r at=0,0,0.26; hand_l at=0.34,1.24,0.06; hand_r at=0.26,1.32,0.16
+pose load: hips turn=14 bend=14; spine bend=10 twist=8; chest bend=5 twist=18; neck twist=-52; head twist=-42; arms spread=30; foot_l at=0.12,0.11,-0.22; foot_r at=-0.06,0,0.24; hand_l at=0.36,1.32,0.08; hand_r at=0.29,1.39,0.18
+pose stride: hips turn=2 bend=12; spine bend=9 twist=12; chest bend=5 twist=24; neck twist=-44; head twist=-38; arms spread=30; foot_l at=0,0,-0.36; foot_r at=0,0,0.34; hand_l at=0.26,1.26,0.22; hand_r at=0.18,1.34,0.30
+pose hit: hips turn=-60 bend=0 lean=8; spine bend=4 twist=4 lean=4; chest bend=4 twist=2; neck bend=8 twist=6; head bend=12 twist=8; arms spread=30; foot_l at=-0.20,0,-0.02; hand_l at=0.42,1.08,0.20; hand_r at=0.40,1.08,0.27; leg_r swing=4 spread=14; knee_r bend=50; foot_r point=20
+pose through: hips turn=-78 bend=-2 lean=6; spine bend=0 twist=-10 lean=4; chest twist=-14; neck twist=12; head bend=8 twist=12; arms spread=30; foot_l at=-0.18,0,0.06; hand_l at=0.46,1.24,-0.12; hand_r at=0.47,1.26,-0.04; leg_r swing=-6 spread=12; knee_r bend=50; foot_r point=30
+pose finish: hips turn=-104 bend=2; spine bend=2 twist=-12; chest bend=2 twist=-20; neck twist=20; head twist=16; arms spread=30; foot_l at=-0.12,0,0.14; hand_l at=0.16,1.32,-0.22; hand_r at=0.18,1.36,-0.14; leg_r swing=-14 spread=8; knee_r bend=34; foot_r point=40
+at 0 stance
+at 0.35 stance: hips right=0.03
+at 0.72 load: hips right=0.05
+at 1.02 stride: hips right=-0.03
+at 1.12 stride: hips right=-0.09 turn=-16
+at 1.26 hit: hips right=-0.18
+at 1.36 through: hips right=-0.22
+at 1.62 finish: hips right=-0.26
+at 2.0 finish stop
+plant foot_r 0-1.10
+plant foot_l 1.02-2.0
+event 1.26 hit

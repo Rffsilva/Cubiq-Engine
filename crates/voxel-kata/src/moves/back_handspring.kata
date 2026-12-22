@@ -1,0 +1,32 @@
+// Sit back, throw the arms, jump back onto the hands, snap the feet down, written by hand.
+body human height=1.7
+meant backflip
+lag 0.015
+pose stand0: arms swing=8 spread=7; elbows bend=14; knees bend=4; legs swing=2
+pose sit: hips bend=30; arms swing=-35 spread=10; elbows bend=10; spine bend=12; neck bend=-14
+pose drive: hips bend=-42; legs swing=-22; knees bend=14; feet point=28; arms swing=160 spread=10; elbows bend=10; spine bend=-14; chest bend=-14; neck bend=-25; head bend=-15
+pose arch: hips bend=-95; legs swing=-18; knees bend=38; feet point=38; arms swing=176 spread=10; elbows bend=6; hands swing=50; spine bend=-18; chest bend=-18; neck bend=-28; head bend=-15
+pose hand: hips bend=-138; legs swing=-22; knees bend=36; feet point=38; arms swing=174 spread=8; hands swing=80; spine bend=-14; chest bend=-14; neck bend=-25
+pose snap1: hips bend=-232; legs swing=30; knees bend=12; feet point=30; arms swing=172 spread=8; hands swing=70; spine bend=12; chest bend=8; neck bend=-10
+pose land: hips bend=-326; legs swing=62; knees bend=48; feet point=-20; arms swing=120 spread=10; elbows bend=10; spine bend=14; chest bend=8; neck bend=-12
+at 0 stand0
+at 0.28 stand0: arms swing=95; legs swing=4; elbows bend=8
+at 0.52 sit: hips fwd=-0.26; foot_l at=0.26,0,-0.10; foot_r at=0.26,0,0.10
+at 0.72 sit: hips fwd=-0.33 bend=4; foot_l at=0.33,0,-0.10; foot_r at=0.33,0,0.10; spine bend=0; arms swing=95; elbows bend=40
+at 0.88 drive: hips fwd=-0.46; foot_l point=42 at=0.46,0.03,-0.09; foot_r point=42 at=0.46,0.03,0.09; arms swing=150; elbows bend=35
+at 1.02 arch: hips fwd=-0.86; arms swing=168; elbows bend=20
+at 1.16 hand: hips fwd=-1.20 up=0.04; hand_l at=-0.42,0.05,-0.18; hand_r at=-0.42,0.05,0.18
+at 1.30 hand: hips fwd=-1.54 bend=-184 up=0.16; legs swing=-8; knees bend=20; hand_l at=-0.08,0.05,-0.18; hand_r at=-0.08,0.05,0.18
+at 1.44 snap1: hips fwd=-1.82 up=0.10; hand_l at=0.20,0.05,-0.18; hand_r at=0.20,0.05,0.18
+at 1.62 land: hips fwd=-2.04
+at 1.82 land: hips fwd=-2.06 bend=-335; legs swing=66; knees bend=66; feet point=-25; arms swing=95
+at 2.20 stand0: hips fwd=-1.98 bend=-360; arms swing=60
+at 2.65 stand0 stop: hips fwd=-1.97 bend=-360
+air 0.90-1.16
+air 1.46-1.61
+plant foot_l 0-0.76
+plant foot_r 0-0.76
+plant hand_l 1.18-1.45
+plant hand_r 1.18-1.45
+plant foot_l 1.64-2.65
+plant foot_r 1.64-2.65

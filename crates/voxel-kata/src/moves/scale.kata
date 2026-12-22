@@ -1,0 +1,20 @@
+// Stand on the left leg, tip forward with the right leg up behind and the arms out, hold, come back, written by hand.
+body human height=1.68
+meant balance
+lag 0.03
+pose stand0: arms swing=6 spread=8; elbows bend=14; foot_l at=0,0,-0.09; foot_r at=0,0,0.09
+pose open: arms spread=88 swing=5; elbows bend=6; spine bend=-3; foot_l at=0,0,-0.02; leg_r swing=-14; knee_r bend=6; foot_r point=32
+pose scale0: hips bend=62; spine bend=-14; chest bend=-14; neck bend=-22; head bend=-12; foot_l at=0,0,-0.02; leg_r swing=-38 spread=3; knee_r bend=5; foot_r point=36; arms spread=96 swing=22; elbows bend=7
+at 0 stand0
+at 0.50 stand0: hips right=-0.05; arms spread=50; foot_l at=0,0,-0.04; foot_r at=0,0,0.14
+at 0.95 open: hips right=-0.07 bend=8
+at 1.75 scale0: hips fwd=-0.12 right=-0.075; foot_l at=0.12,0,-0.015
+at 2.30 scale0: hips fwd=-0.13 right=-0.07 bend=65 lean=2; foot_l at=0.13,0,-0.02; arms spread=98 swing=26
+at 2.90 scale0: hips fwd=-0.12 right=-0.08 bend=63 lean=-2; foot_l at=0.12,0,-0.01; leg_r swing=-40; arms spread=92 swing=20
+at 3.45 scale0: hips fwd=-0.125 right=-0.072 bend=64; foot_l at=0.125,0,-0.018
+at 4.30 open: hips fwd=0 right=-0.07 bend=8
+at 4.75 stand0: hips fwd=0 right=-0.03; arms spread=40; foot_l at=0,0,-0.06; foot_r at=0,0,0.12
+at 5.20 stand0 stop: hips right=0 fwd=0
+plant foot_l 0-5.2
+plant foot_r 4.76-5.2
+wave spine bend=1.2 every=2.6

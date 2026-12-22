@@ -1,0 +1,46 @@
+// Four beaks, four wing flaps, four tail wiggles going down, four claps, written by hand.
+body human height=1.75
+loop
+length 7.2
+lag 0.04
+pose ready: spine bend=4; foot_l at=0,0,-0.15; foot_r at=0,0,0.15
+pose beak_open = ready: hips up=-0.02; arms swing=40 spread=35; elbows bend=125; hands swing=-20
+pose beak_shut = ready: hips up=-0.05; arms swing=36 spread=30; elbows bend=135; hands swing=35
+pose wing_up = ready: hips up=-0.02; arms swing=10 spread=80; elbows bend=135; hands swing=30
+pose wing_down = ready: hips up=-0.05; arms swing=0 spread=18; elbows bend=130; hands swing=30
+pose tail = ready: hips bend=15 lean=10 twist=14; spine bend=10 lean=-10 twist=-10; arms swing=15 spread=28; elbows bend=100; neck bend=-10; foot_l at=0,0,-0.15; foot_r at=0,0,0.15
+pose apart = ready: hips up=-0.02; arms swing=48 spread=26; elbows bend=88
+pose clap = ready: hips up=-0.05; hand_l at=0.33,1.24,-0.03; hand_r at=0.33,1.24,0.03
+at 0 beak_open
+at 0.22 beak_shut
+at 0.45 beak_open
+at 0.67 beak_shut
+at 0.9 beak_open
+at 1.12 beak_shut
+at 1.35 beak_open
+at 1.57 beak_shut
+at 1.8 wing_up
+at 2.02 wing_down
+at 2.25 wing_up
+at 2.47 wing_down
+at 2.7 wing_up
+at 2.92 wing_down
+at 3.15 wing_up
+at 3.37 wing_down
+at 3.65 tail: hips up=-0.10
+at 3.87 mirror tail: hips up=-0.13
+at 4.10 tail: hips up=-0.17
+at 4.32 mirror tail: hips up=-0.2
+at 4.55 tail: hips up=-0.21
+at 4.77 mirror tail: hips up=-0.18
+at 5.0 tail: hips up=-0.14
+at 5.3 apart
+at 5.45 clap
+at 5.7 apart
+at 5.88 clap
+at 6.13 apart
+at 6.31 clap
+at 6.56 apart
+at 6.72 clap
+at 6.95 apart: arms spread=36; elbows bend=108
+wave head bend=3 every=0.9

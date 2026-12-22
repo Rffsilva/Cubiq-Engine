@@ -17,8 +17,8 @@ use crate::limits::VOXEL;
 use crate::models;
 use crate::session::Session;
 
-/// Largest rig file.
-pub const MAX_RIG_BYTES: usize = 512 * 1024;
+/// Largest rig file. Clips made from recordings carry many keys.
+pub const MAX_RIG_BYTES: usize = 8 * 1024 * 1024;
 /// Most rigs a project may hold.
 pub const MAX_RIGS: usize = 200;
 

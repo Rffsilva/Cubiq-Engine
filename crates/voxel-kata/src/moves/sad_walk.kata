@@ -1,0 +1,20 @@
+// A slow, heavy walk with the head hanging and the arms loose, 0.7 m/s, a loop, written by hand.
+body human height=1.75
+meant walk
+loop
+lag 0.04
+pose contact: hips bend=2 twist=-4; spine bend=8 twist=3; chest bend=9 twist=2; neck bend=20; head bend=18; collars swing=8; arm_l swing=7 spread=5; elbow_l bend=16; arm_r swing=-7 spread=6; elbow_r bend=9; foot_r point=0 at=0.25,0.01,0.09; foot_l point=-3 at=-0.25,0.05,-0.09; toe_l bend=22
+pose down: hips bend=3 lean=-3 twist=-2; spine bend=9; chest bend=10 lean=3; neck bend=22; head bend=19; collars swing=8; arm_l swing=6 spread=5; elbow_l bend=16; arm_r swing=-7 spread=6; elbow_r bend=9; foot_r at=0.123,0,0.09; foot_l point=-4 at=-0.23,0.125,-0.09
+pose pass: hips bend=2 lean=-2; spine bend=8; chest bend=9 lean=2; neck bend=20; head bend=18; collars swing=8; arms swing=0 spread=6; elbows bend=12; foot_r at=-0.036,0,0.09; foot_l point=-12 at=0,0.11,-0.09
+pose reach: hips bend=2 twist=3; spine bend=8 twist=-2; chest bend=9 twist=-2; neck bend=19; head bend=17; collars swing=8; arm_l swing=-6 spread=6; elbow_l bend=9; arm_r swing=6 spread=5; elbow_r bend=15; foot_r at=-0.185,0,0.09; foot_l point=-3 at=0.215,0.045,-0.09
+at 0 contact: hips fwd=0 right=0 up=-0.045
+at 0.18 down: hips fwd=0.127 right=0.03 up=-0.045
+at 0.41 pass: hips fwd=0.286 right=0.04 up=-0.022
+at 0.61 reach: hips fwd=0.435 right=0.03 up=-0.022
+at 0.75 mirror contact: hips fwd=0.53 right=0 up=-0.045
+at 0.93 mirror down: hips fwd=0.657 right=-0.03 up=-0.045
+at 1.16 mirror pass: hips fwd=0.816 right=-0.04 up=-0.022
+at 1.36 mirror reach: hips fwd=0.965 right=-0.03 up=-0.022
+at 1.5 contact: hips fwd=1.06 right=0 up=-0.045
+plant foot_r 0.18-0.61
+plant foot_l 0.93-1.36

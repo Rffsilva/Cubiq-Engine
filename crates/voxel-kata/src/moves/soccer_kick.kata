@@ -1,0 +1,31 @@
+// A short curved run-up and a right instep kick of a ball on the ground, written by hand.
+body human height=1.75
+meant kick
+lag 0.02
+pose start: hips bend=10; spine bend=8; leg_r swing=30; knee_r bend=20; foot_r point=-8; leg_l swing=-8; knee_l bend=40; foot_l point=24; arm_l swing=12 spread=14; elbow_l bend=35; arm_r swing=-10 spread=12; elbow_r bend=35; head bend=16
+pose pass_l: hips bend=11; spine bend=8; leg_r swing=12; knee_r bend=22; foot_r point=-14; leg_l swing=26; knee_l bend=70; foot_l point=8; arms swing=0 spread=16; elbows bend=35; head bend=18
+pose step_l: hips bend=12 twist=-8; spine bend=8 twist=8; leg_l swing=34; knee_l bend=24; foot_l point=-6; leg_r swing=-14; knee_r bend=34; foot_r point=28; arm_l swing=-16 spread=22; elbow_l bend=30; arm_r swing=16 spread=14; elbow_r bend=42; head bend=18
+pose pass_r: hips bend=11; spine bend=8; leg_l swing=10; knee_l bend=26; foot_l point=-14; leg_r swing=26; knee_r bend=72; foot_r point=8; arm_l swing=-8 spread=26; elbow_l bend=30; arm_r swing=4 spread=18; elbow_r bend=40; head bend=20
+pose step_r: hips bend=10 twist=8; spine bend=6 twist=-8; leg_r swing=30; knee_r bend=24; foot_r point=-6; leg_l swing=-14; knee_l bend=44; foot_l point=26; arm_l swing=0 spread=42; elbow_l bend=30; arm_r swing=-20 spread=22; elbow_r bend=32; head bend=22
+pose drive: hips bend=4 twist=14; spine bend=6 twist=-12; leg_r swing=-6; knee_r bend=22; foot_r point=6; leg_l swing=44; knee_l bend=62; foot_l point=0; arm_l swing=-10 spread=70; elbow_l bend=25; arm_r swing=-26 spread=30; elbow_r bend=30; head bend=24
+pose planted: hips bend=-2 lean=-10 twist=12; spine bend=8 twist=-12; chest bend=2 twist=-10; leg_l swing=36; knee_l bend=34; foot_l point=-4; leg_r swing=-24 spread=10; knee_r bend=78; foot_r point=32; arm_l swing=-4 spread=78; elbow_l bend=22; arm_r swing=-34 spread=34; elbow_r bend=26; head bend=28
+pose hit: hips bend=0 lean=-12; spine bend=14 twist=4; chest bend=6 twist=4; leg_l swing=16; knee_l bend=46; foot_l point=-28; leg_r swing=24 spread=6; knee_r bend=52; foot_r point=32; arm_l swing=22 spread=56; elbow_l bend=30; arm_r swing=-34 spread=36; elbow_r bend=24; head bend=28
+pose follow: hips bend=-4 lean=-8; spine bend=14 twist=8; chest bend=6 twist=8; leg_l swing=2; knee_l bend=36; foot_l point=-20; leg_r swing=52 spread=-10; knee_r bend=26; foot_r point=26; arm_l swing=40 spread=16; elbow_l bend=48; arm_r swing=-38 spread=30; elbow_r bend=24; head bend=22
+pose down: hips bend=6; spine bend=10; leg_l swing=-14; knee_l bend=40; foot_l point=22; leg_r swing=24; knee_r bend=30; foot_r point=-6; arm_l swing=24 spread=14; elbow_l bend=66; arm_r swing=-14 spread=26; elbow_r bend=30; head bend=14
+pose settle: hips bend=5; spine bend=7; legs swing=8; knees bend=18; feet point=-6; arm_l swing=8 spread=20; elbow_l bend=40; arm_r swing=6 spread=20; elbow_r bend=42; head bend=10
+at 0 start
+at 0.10 pass_l: hips fwd=0.18
+at 0.26 step_l: hips fwd=0.46
+at 0.38 pass_r: hips fwd=0.68
+at 0.53 step_r: hips fwd=0.98 right=-0.02
+at 0.68 drive: hips fwd=1.36 right=-0.06 turn=2
+at 0.84 planted: hips fwd=1.74 right=-0.12 turn=-4
+at 0.96 hit: hips fwd=1.96 right=-0.20 turn=-22
+at 1.09 follow: hips fwd=2.12 right=-0.32 turn=-46
+at 1.34 down: hips fwd=2.26 right=-0.56 turn=-66
+at 1.80 settle stop: hips fwd=2.30 right=-0.70 turn=-70
+plant foot_r 0-0.14
+plant foot_l 0.26-0.42
+plant foot_r 0.53-0.70
+plant foot_l 0.84-1.10
+event 0.96 hit

@@ -1,0 +1,19 @@
+// Lifts a flask in the right hand, takes a sip with the head back, lowers it, written by hand.
+body human height=1.75
+lag 0.03
+pose hang: hips lean=1; arm_l swing=2 spread=6; elbow_l bend=14; arm_r swing=2 spread=7; elbow_r bend=16; spine bend=2; neck bend=4; head bend=3
+pose waist: hips lean=1; arm_l swing=1 spread=6; elbow_l bend=15; arm_r swing=22 spread=6; elbow_r bend=66; spine bend=5; chest bend=3; neck bend=9; head bend=9
+pose sip: hips lean=-1 bend=-1; arm_l swing=0 spread=7; elbow_l bend=18; arm_r swing=50 spread=22 twist=18; elbow_r bend=128; hand_r swing=12; collar_r spread=5; spine bend=1; neck bend=1; head bend=-1
+at 0 hang: hips right=0.02; foot_l at=0.02,0,-0.12; foot_r at=0,0,0.10
+at 0.35 hang: arm_r swing=0 spread=8; elbow_r bend=20; neck bend=7; head bend=7; hips right=0.02; foot_l at=0.02,0,-0.12; foot_r at=0,0,0.10
+at 0.95 waist: hips right=0.02; foot_l at=0.02,0,-0.12; foot_r at=0,0,0.10
+at 1.6 sip: hips right=0; foot_l at=0.02,0,-0.10; foot_r at=0,0,0.12
+at 2.05 sip: arm_r swing=60 spread=28 twist=20; hand_r swing=22; neck bend=-9; head bend=-12; chest bend=-3; spine bend=-2; hips right=-0.015; foot_l at=0.02,0,-0.085; foot_r at=0,0,0.135
+at 2.6 sip: arm_r swing=65 spread=30 twist=20; hand_r swing=27; neck bend=-13; head bend=-17; chest bend=-4; spine bend=-3; hips right=-0.02; foot_l at=0.02,0,-0.08; foot_r at=0,0,0.14
+at 2.95 sip: neck bend=2; head bend=2; hips right=-0.01; foot_l at=0.02,0,-0.09; foot_r at=0,0,0.13
+at 3.55 waist: arm_r swing=16 spread=8; elbow_r bend=80; hips right=0.01; foot_l at=0.02,0,-0.11; foot_r at=0,0,0.11
+at 4.1 hang: hips right=0.015; foot_l at=0.02,0,-0.115; foot_r at=0,0,0.105
+at 4.4 hang stop: elbow_r bend=14; hips right=0.015; foot_l at=0.02,0,-0.115; foot_r at=0,0,0.105
+plant foot_l 0-4.4
+plant foot_r 0-4.4
+wave chest bend=1.5 every=3.5

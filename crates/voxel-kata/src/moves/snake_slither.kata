@@ -1,0 +1,44 @@
+// A 1.4 m snake slithers; one wave runs from head to tail and the body follows its own track; a loop, written by hand.
+body custom
+// The root sits behind the head; twelve joints of 10 cm follow it.
+bone hips at=0,0.025,0
+bone head parent=hips at=0.05,0,0 tip=0.08,0.005,0
+bone body1 parent=hips at=-0.1,0,0
+bone body2 parent=body1 at=-0.1,0,0
+bone body3 parent=body2 at=-0.1,0,0
+bone body4 parent=body3 at=-0.1,0,0
+bone body5 parent=body4 at=-0.1,0,0
+bone body6 parent=body5 at=-0.1,0,0
+bone body7 parent=body6 at=-0.1,0,0
+bone body8 parent=body7 at=-0.1,0,0
+bone body9 parent=body8 at=-0.1,0,0
+bone body10 parent=body9 at=-0.1,0,0
+bone body11 parent=body10 at=-0.1,0,0
+bone body12 parent=body11 at=-0.1,0,0 tip=-0.12,-0.01,0
+meant slither
+loop
+// Wave length 0.65 m along the body, one a second. Every joint is 0.154 of a wave after the one before it,
+// and the hips sway and move on as fast as the wave runs back, so nothing skids sideways.
+at 0 stand: hips fwd=0.000 right=-0.083 up=0
+at 0.125 stand: hips fwd=0.076 right=-0.057 up=0
+at 0.25 stand: hips fwd=0.133 right=0 up=0
+at 0.375 stand: hips fwd=0.190 right=0.057 up=0
+at 0.5 stand: hips fwd=0.266 right=0.083 up=0
+at 0.625 stand: hips fwd=0.342 right=0.057 up=0
+at 0.75 stand: hips fwd=0.399 right=0.000 up=0
+at 0.875 stand: hips fwd=0.456 right=-0.057 up=0
+at 1 stand: hips fwd=0.532 right=-0.083 up=0
+wave hips twist=50 every=1 phase=-0.077
+wave head twist=32 every=1 phase=0.5
+wave body1 twist=46 every=1 phase=-0.404
+wave body2 twist=46 every=1 phase=-0.558
+wave body3 twist=46 every=1 phase=-0.712
+wave body4 twist=46 every=1 phase=-0.865
+wave body5 twist=46 every=1 phase=-1.019
+wave body6 twist=46 every=1 phase=-1.173
+wave body7 twist=46 every=1 phase=-1.327
+wave body8 twist=46 every=1 phase=-1.481
+wave body9 twist=46 every=1 phase=-1.635
+wave body10 twist=46 every=1 phase=-1.788
+wave body11 twist=46 every=1 phase=-1.942
+wave body12 twist=46 every=1 phase=-2.096

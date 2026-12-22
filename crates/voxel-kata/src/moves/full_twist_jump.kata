@@ -1,0 +1,24 @@
+// Jump up and turn once round to the right with a straight body, written by hand.
+body human height=1.72
+meant jump
+lag 0.025
+pose stand0: arms swing=8 spread=7; elbows bend=14; knees bend=4; legs swing=2
+pose dip: hips bend=24; legs swing=62; knees bend=74; feet point=-26; spine bend=10 twist=-16; chest twist=-18; neck bend=-14 twist=20; arm_r swing=20 spread=55; arm_l swing=25 spread=40; elbow_r bend=45; elbow_l bend=30
+pose launch: hips bend=2; legs swing=0; knees bend=6; feet point=38; spine twist=16; chest twist=18; neck twist=25; arm_l swing=120 spread=25 ; arm_r swing=95 spread=45; elbows bend=40
+pose spin: hips bend=2; legs swing=4 spread=-2; knees bend=7; feet point=34; spine twist=6; chest twist=6; neck twist=22; arms swing=42 spread=8; elbows bend=112
+pose land: hips bend=32; legs swing=76 spread=5; knees bend=82; spine bend=10 twist=-4; neck bend=-10; arms swing=45 spread=55; elbows bend=30
+at 0 stand0
+at 0.45 dip
+at 0.58 dip: hips turn=22 bend=16; legs swing=40; knees bend=48; feet point=-10; chest twist=0; spine twist=0; arm_l swing=60 spread=35; arm_r swing=50 spread=55
+at 0.70 launch: hips turn=62
+at 0.92 spin: hips turn=190
+at 1.14 spin: hips turn=308; neck twist=5; legs swing=12; knees bend=20; feet point=22; arms swing=45 spread=20; elbows bend=90
+at 1.26 land: hips turn=350 bend=10; legs swing=22; knees bend=26; feet point=12; arms swing=45 spread=42
+at 1.44 land: hips turn=360 up=-0.24; foot_l at=0.02,0,-0.13; foot_r at=0.02,0,0.13
+at 1.95 stand0: hips turn=360; arms swing=18 spread=25
+at 2.40 stand0 stop: hips turn=360
+air 0.71-1.26
+plant foot_l 0-0.42
+plant foot_r 0-0.42
+plant foot_l 1.44-2.4
+plant foot_r 1.44-2.4

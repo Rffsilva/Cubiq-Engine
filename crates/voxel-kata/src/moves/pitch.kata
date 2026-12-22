@@ -1,0 +1,25 @@
+// A right-handed baseball pitch with a leg lift and a stride, thrown forward, written by hand.
+body human height=1.75
+meant throw
+lag 0.012
+pose set: hips turn=50 bend=2; spine bend=5; chest twist=-4; neck twist=-22; head twist=-22 bend=4; foot_l at=-0.04,0,-0.14; foot_r at=0.08,0,0.09; arms spread=20; hand_l at=0.31,1.12,-0.12; hand_r at=0.28,1.08,0.04
+pose lift: hips turn=78 bend=-8; spine bend=8 twist=4; leg_l swing=72 twist=6; knee_l bend=85; foot_l point=16; leg_r swing=-4; knee_r bend=14; foot_r point=0; neck twist=-38; head twist=-38; arms spread=20; hand_l at=0.36,1.22,-0.16; hand_r at=0.35,1.18,0.08
+pose reach: hips turn=80 lean=-4; spine bend=6 lean=2; leg_l swing=46 spread=34; knee_l bend=34; foot_l point=-4; leg_r swing=22 spread=6; knee_r bend=44; foot_r point=-18; arm_l swing=32 spread=58; elbow_l bend=42; arm_r swing=-8 spread=32; elbow_r bend=50; neck twist=-38; head twist=-38
+pose land: hips turn=68 bend=4; spine bend=4 twist=8; chest bend=-2 twist=8; arm_l swing=12 spread=86; elbow_l bend=18; arm_r swing=-18 spread=62 twist=-30; elbow_r bend=52; neck twist=-40; head twist=-36; foot_l at=0.15,0,-0.51; foot_r at=-0.05,0,0.45
+pose cocked: hips turn=38 bend=8 lean=4; spine bend=4 twist=16; chest bend=-6 twist=18; arm_l swing=25 spread=60; elbow_l bend=45; arm_r swing=-8 spread=84 twist=-80; elbow_r bend=78; neck twist=-32; head twist=-26; foot_l at=0.28,0,-0.29; foot_r point=20; foot_r at=-0.32,0.10,0.40
+pose release: hips turn=-8 bend=22 lean=8; spine bend=14 twist=2; chest bend=10 twist=-4; arm_l swing=0 spread=34; elbow_l bend=60; arm_r swing=95 spread=48; elbow_r bend=30; hand_r swing=10; neck bend=-16; head bend=-10; foot_l at=0.23,0,-0.02; foot_r point=36; foot_r at=-0.52,0.20,0.08
+pose follow: hips turn=-32 bend=28 lean=2; spine bend=20 twist=-10; chest bend=10 twist=-14; leg_r swing=-4 spread=16; knee_r bend=54; foot_r point=34; arm_l swing=-14 spread=34; elbow_l bend=62; arm_r swing=62 spread=-18; elbow_r bend=30; neck bend=-20; head bend=-16; foot_l at=0.10,0,0.06
+pose end: hips turn=-26 bend=12; spine bend=10; arm_l swing=12 spread=20; elbow_l bend=55; arm_r swing=26 spread=14; elbow_r bend=65; neck bend=-6; foot_l at=0.09,0,-0.07; foot_r at=-0.14,0,0.24
+at 0 set
+at 0.12 set
+at 0.50 lift: hips fwd=-0.03
+at 0.72 reach: hips fwd=0.10
+at 1.05 land: hips fwd=0.42
+at 1.32 cocked: hips fwd=0.55
+at 1.56 release: hips fwd=0.72
+at 1.74 follow: hips fwd=0.80 right=0.02
+at 2.25 end: hips fwd=0.86 right=0.05
+at 2.6 end stop
+plant foot_r 0-1.10
+plant foot_l 1.05-2.6
+event 1.56 release

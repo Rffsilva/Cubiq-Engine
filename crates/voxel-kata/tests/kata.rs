@@ -1,0 +1,296 @@
+//! The language from text to verdict, and recordings from file to text.
+
+use voxel_kata::{Body, Motion, bvh, change, compare::compare, eyes, matcher, moves, parse};
+
+fn made(source: &str) -> Motion {
+    parse(source).unwrap_or_else(|e| panic!("{source}\n{e:?}")).motion(60.0)
+}
+
+fn ready(name: &str) -> Motion {
+    made(moves::source(name).unwrap_or_else(|| panic!("no move {name}")))
+}
+
+#[test]
+fn every_move_that_comes_with_it_is_good() {
+    for (name, _, source) in moves::MOVES {
+        let kata = parse(source).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let seen = eyes::look(&kata.motion(60.0), kata.meant.as_ref().map(|m| m.what.as_str()));
+        assert!(seen.scores.overall >= 8.0, "{name}: {}", seen.verdict);
+        assert!(!seen.timeline.is_empty() && !seen.figures.is_empty());
+    }
+}
+
+#[test]
+fn moves_are_recognised() {
+    for (name, what) in [
+        ("walk", "walk"),
+        ("run", "run"),
+        ("front_kick", "kick"),
+        ("roundhouse", "kick"),
+        ("punches", "punch"),
+        ("back_somersault", "backflip"),
+        ("backflip", "backflip"),
+        ("front_flip", "front flip"),
+        ("cartwheel", "cartwheel"),
+        ("jump", "jump"),
+        ("dance", "dance"),
+        ("idle", "stand and wait"),
+    ] {
+        let seen = eyes::look(&ready(name), None);
+        assert_eq!(seen.looks_like[0].what, what, "{name}: {:?}", seen.looks_like);
+    }
+}
+
+#[test]
+fn the_same_number_means_the_same_left_and_right() {
+    let m = made("pose a: arms swing=40 spread=30 twist=20; elbows bend=50; legs swing=30 spread=15; knees bend=60\nat 0 a\nat 1 a");
+    let p = m.placed(0);
+    let at = |n: &str| p.at[m.body.index(n).unwrap()];
+    for (l, r) in [("hand_l", "hand_r"), ("foot_l", "foot_r"), ("knee_l", "knee_r")] {
+        let (l, r) = (at(l), at(r));
+        assert!(
+            (l.x - r.x).abs() < 1e-9 && (l.y - r.y).abs() < 1e-9 && (l.z + r.z).abs() < 1e-9,
+            "{l} {r}"
+        );
+    }
+    assert!(at("hand_r").x > 0.2 && at("hand_r").z > 0.2, "forward and out: {}", at("hand_r"));
+}
+
+#[test]
+fn a_hand_goes_where_it_is_told() {
+    let m = made("pose a: hand_r at=0.4,1.3,0.1; foot_l at=0.25,0,-0.12; foot_r at=-0.1,0,0.12\nat 0 a\nat 0.5 a");
+    let p = m.placed(10);
+    let hand = p.at[m.body.index("hand_r").unwrap()];
+    assert!(hand.distance(glam::DVec3::new(0.4, 1.3, 0.1)) < 0.01, "{hand}");
+    assert!(p.end(&m.body, m.body.index("toe_l").unwrap()).y.abs() < 0.02);
+}
+
+#[test]
+fn a_jump_falls_as_things_fall() {
+    let source = |air: &str| {
+        format!(
+            "pose dip: legs swing=50; knees bend=80; feet point=-30; arms swing=-30\npose up: feet point=30; arms swing=150\nat 0 dip\nat 0.25 up\nat 0.75 up\nat 1 dip\n{air}"
+        )
+    };
+    let seen = eyes::look(&made(&source("air 0.25-0.75")), Some("jump"));
+    assert!((0.18..0.33).contains(&seen.facts.jump_height), "{:?}", seen.facts);
+    assert!(!seen.problems.iter().any(|p| p.kind == "floating"), "{:?}", seen.problems);
+    // Without it nothing leaves the floor, and the job is not done.
+    let seen = eyes::look(&made(&source("")), Some("jump"));
+    assert!(
+        seen.problems.iter().any(|p| p.kind == "doesnt_fit" && p.level == "bad"),
+        "{:?}",
+        seen.problems
+    );
+}
+
+#[test]
+fn planted_feet_stay() {
+    let m = made("at 0 stand\nat 0.5: hips fwd=0.12 bend=20; knees bend=30; legs swing=30\nat 1 stand: hips fwd=0\nplant foot_l 0-1");
+    let i = m.body.index("toe_l").unwrap();
+    let first = m.placed(0).at[i];
+    for f in 0..m.frames() {
+        assert!(
+            m.placed(f).at[i].distance(first) < 0.01,
+            "frame {f}: {} from {first}",
+            m.placed(f).at[i]
+        );
+    }
+}
+
+#[test]
+fn broken_movement_is_called_out() {
+    for (source, kind) in [
+        ("pose a: knee_l bend=-80\nat 0 stand\nat 0.5 a\nat 1 stand", "beyond_joint"),
+        ("at 0 stand\nat 1 stand: hips fwd=2\nat 2 stand: hips fwd=2", "sliding_feet"),
+        ("at 0 stand: hips up=0.5\nat 2 stand: hips up=0.5 fwd=0.01", "hovering"),
+        ("at 0 stand: arms swing=0\nat 0.5: arms swing=60\nat 1: arms swing=0", "dead_parts"),
+        (
+            "pose a: arms swing=150; elbows bend=20\nat 0 stand\nat 0.5 stand\nat 0.51 a\nat 1 a",
+            "pop",
+        ),
+    ] {
+        let seen = eyes::look(&made(source), None);
+        assert!(seen.problems.iter().any(|p| p.kind == kind), "{kind}: {:?}", seen.problems);
+        assert!(seen.scores.overall < 9.0, "{kind}: {}", seen.verdict);
+    }
+}
+
+#[test]
+fn mistakes_name_their_line_and_a_fix() {
+    let e = parse("body human\npose a: elbos bend=20\nat 0 a\nat 0.5 snpa\nkick 3").unwrap_err();
+    assert_eq!(e.iter().map(|p| p.line).collect::<Vec<_>>(), [2, 4, 5], "{e:?}");
+    assert!(e[0].message.contains("elbows"), "{}", e[0].message);
+    assert!(e[1].message.contains("snap"), "{}", e[1].message);
+    // Never a panic, whatever comes.
+    for s in [
+        "",
+        "at",
+        "at x y: z",
+        "pose",
+        "track hips 0:",
+        "track nobody 0:1",
+        "path 1",
+        "body dragon",
+        "at 0 stand\nat 1e9 stand",
+        "loop\nlength 0",
+        "bone",
+    ] {
+        let _ = parse(s).map(|k| k.motion(30.0));
+    }
+}
+
+#[test]
+fn a_recording_survives_the_whole_way_round() {
+    // Motion to BVH, back, to Kata, and compared with where it began.
+    let m = ready("roundhouse");
+    let read = bvh::read(&bvh::write(&m), &bvh::Options::default()).unwrap();
+    let c = compare(&m, &read);
+    assert!(c.similarity > 97.0, "bvh: {} {:?}", c.similarity, c.measures);
+    let r = matcher::match_motion(&read, &Default::default()).unwrap();
+    assert!(
+        r.comparison.similarity > 95.0,
+        "{} {}",
+        r.comparison.similarity,
+        r.comparison.weakest
+    );
+    assert!(compare(&m, &made(&r.source)).similarity > 93.0);
+}
+
+#[test]
+fn compare_tells_a_copy_from_another_move() {
+    let (walk, run) = (ready("walk"), ready("run"));
+    assert!(compare(&walk, &walk).similarity > 99.9);
+    assert!(compare(&walk, &run).similarity < 45.0);
+}
+
+#[test]
+fn other_bodies_do_the_same_move_on_the_floor() {
+    let m = ready("cartwheel");
+    for h in [1.1, 2.3] {
+        let small = change::onto(&m, &Body::human(h));
+        let seen = eyes::look(&small, Some("cartwheel"));
+        assert_eq!(seen.looks_like[0].what, "cartwheel");
+        assert!(
+            !seen.problems.iter().any(|p| p.kind == "in_the_floor" && p.level == "bad"),
+            "{h}: {:?}",
+            seen.problems
+        );
+    }
+}
+
+/// Where a joint is at a time.
+fn at(m: &Motion, name: &str, t: f64) -> glam::DVec3 {
+    m.placed((t * m.fps).round() as usize).at[m.body.index(name).unwrap()]
+}
+
+#[test]
+fn places_win_whatever_the_order() {
+    let a = made("at 0 stand\nat 1: foot_r at=0.35,0,0.1; hips bend=5; foot_r point=20; hand_l at=0.4,1.2,-0.1; chest lean=4");
+    let b = made("at 0 stand\nat 1: hips bend=5; chest lean=4; hand_l at=0.4,1.2,-0.1; foot_r point=20 at=0.35,0,0.1");
+    assert_eq!(a, b);
+    assert!(at(&a, "hand_l", 1.0).distance(glam::DVec3::new(0.4, 1.2, -0.1)) < 0.01);
+    // A pose made from another keeps its places when only the trunk
+    // changes, and lets go of a limb that is moved by its angles.
+    let m = made("pose a: foot_l at=0.3,0,-0.1; foot_r at=-0.3,0,0.1\nat 0 a\nat 1 a: hips lean=2 bend=8\nat 2 a: leg_r swing=80");
+    assert!(at(&m, "foot_l", 1.0).distance(at(&m, "foot_l", 0.0)) < 0.01);
+    assert!(at(&m, "foot_r", 2.0).y > 0.4);
+    // The heel comes up and the ball of the foot stays.
+    let m = made("at 0: foot_l at=0,0,-0.1; foot_r at=0,0,0.1\nat 1: foot_l at=0,0,-0.1; foot_r at=0,0,0.1; foot_r point=35");
+    assert!(at(&m, "foot_r", 1.0).y > at(&m, "foot_r", 0.0).y + 0.04);
+    assert!(at(&m, "toe_r", 1.0).distance(at(&m, "toe_r", 0.0)) < 0.01);
+}
+
+#[test]
+fn a_place_in_the_world_holds_while_the_body_moves() {
+    let m = made(
+        "at 0: foot_l on=0.2,0,-0.1; foot_r on=-0.2,0,0.1; hand_l on=0.5,1.2,-0.2\nat 1: hips fwd=0.25 turn=15; foot_l on=0.2,0,-0.1; foot_r on=-0.2,0,0.1; hand_l on=0.5,1.2,-0.2",
+    );
+    for (name, most) in [("toe_l", 0.015), ("hand_l", 0.01)] {
+        for t in [0.25, 0.5, 0.75, 1.0] {
+            let d = at(&m, name, t).distance(at(&m, name, 0.0));
+            // Toes swing with the body's turn a little.
+            assert!(d < most + if name == "toe_l" { 0.04 } else { 0.0 }, "{name} {t}: {d}");
+        }
+    }
+    // Two hands on one thing.
+    let m = made("at 0: hand_r at=0.4,1.1,0.05; hand_l at=0.4,1.0,-0.02\nat 0.5: arm_r swing=150; elbow_r bend=40\ngrip hand_l hand_r");
+    let gap = |t| at(&m, "hand_l", t).distance(at(&m, "hand_r", t));
+    assert!((gap(0.5) - gap(0.0)).abs() < 0.03, "{} {}", gap(0.0), gap(0.5));
+    // Hands carry a body that is upside down.
+    let m = made("at 0: hips bend=180; arms swing=178; hand_l at=0,0.05,-0.17; hand_r at=0,0.05,0.17\nat 1 same");
+    assert!(at(&m, "hips", 0.5).y > 0.95, "{}", at(&m, "hips", 0.5));
+}
+
+#[test]
+fn loops_climb_and_turn_back() {
+    let m = made("loop\nat 0: hips up=0.5\nat 1: hips up=0.8\nat 2: hips up=1.1");
+    assert!(at(&m, "hips", 1.95).y > at(&m, "hips", 1.0).y + 0.2);
+    let m = made("loop\nlength 0.8\npose a: hips turn=28\nat 0 a\nat 0.4 mirror a");
+    let seen = eyes::look(&m, None);
+    assert!(!seen.problems.iter().any(|p| p.kind == "loop_seam"), "{:?}", seen.problems);
+}
+
+#[test]
+fn slips_of_the_pen_are_told() {
+    let told = |src: &str, word: &str| {
+        let e = parse(src).unwrap_err();
+        assert!(e.iter().any(|p| p.message.contains(word)), "{e:?}");
+    };
+    told("pose cut: arm_r swing=90\nat 0 cut", "cannot be called");
+    told("at 0 stand\nat 1 stand\nair 0.3-1", "on a beat");
+    told("at 0 stand\nat 1 stand\ngrip hand_l", "two hands");
+}
+
+#[test]
+fn the_eyes_catch_skating_and_jolts() {
+    let kinds = |src: &str| eyes::look(&made(src), None).problems.iter().map(|p| p.kind).collect::<Vec<_>>();
+    let jolt =
+        "at 0 stand\nat 0.5: hips fwd=0.1; knees bend=30; legs swing=15\nat 0.55: hips fwd=0.7; knees bend=30; legs swing=15\nat 1 same";
+    assert!(kinds(jolt).contains(&"jolt"), "{:?}", kinds(jolt));
+    let dog = "body dog\nat 0 stand\nat 1: hips fwd=3";
+    assert!(kinds(dog).contains(&"sliding_feet"), "{:?}", kinds(dog));
+    let seen = eyes::look(&made(dog), None);
+    assert!(seen.verdict.contains("Not a person"));
+    assert!(!seen.heights.is_empty());
+}
+
+#[test]
+fn comparing_looks_past_the_skeleton_and_the_cut() {
+    let kick = made(moves::source("front_kick").unwrap());
+    // The same move by a taller body that starts a little later, elsewhere.
+    let tall = change::onto(&kick, &voxel_kata::Body::human(1.95));
+    let n = tall.frames();
+    let mut late = tall.cut(8, n);
+    late.root.iter_mut().for_each(|p| p.x += 2.0);
+    let same = compare(&kick, &late);
+    let other = compare(&kick, &made(moves::source("sit_stand").unwrap()));
+    assert!(same.similarity > 80.0, "{same:?}");
+    assert!(other.similarity < 45.0 && other.standing_still.is_some(), "{other:?}");
+}
+
+#[test]
+fn a_dog_moves_too() {
+    let m = made(
+        "body dog\nloop\nlength 0.8\npose a: arm_l swing=22; leg_r swing=22; arm_r swing=-22; leg_l swing=-22; tail lean=12\nat 0 a\nat 0.4 mirror a: tail lean=-12",
+    );
+    let seen = eyes::look(&m, None);
+    assert!(seen.scores.overall > 5.0, "{}", seen.verdict);
+    assert!(seen.looks_like.is_empty(), "the names are for people");
+}
+
+#[test]
+fn the_guide_is_whole_and_its_examples_work() {
+    let g = voxel_kata::language();
+    for gone in ["JOBS_TABLE", "MOVES_LIST", "SCALE_LINE"] {
+        assert!(!g.contains(gone));
+    }
+    for (name, ..) in moves::MOVES {
+        assert!(g.contains(&format!("- `{name}`:")), "{name}");
+    }
+    let poses = "pose guard: hips turn=25; spine bend=6; arms swing=35; elbows bend=105\npose low = guard: knees bend=60; legs swing=50\npose other = mirror guard\npose strike = guard: arm_r swing=90; elbow_r bend=5";
+    assert!(g.contains("pose low = guard: knees bend=60; legs swing=50"));
+    parse(&format!("{poses}\nat 0 guard\nat 0.16 guard: hips fwd=0.06 up=-0.09\nat 0.50 strike snap: hips fwd=0.20\nat +0.07 same\nat 1.4 guard stop\nat 2 mirror guard\nlag 0.03\nplant foot_l 0-0.5\nair 1.4-2\nwave chest bend=2 every=3\nwave head twist=3 every=4 phase=0.25 on=0-2\nevent 0.50 hit")).unwrap();
+    parse("base walk\nat 0: arm_r to=up").unwrap();
+    parse("body custom\nbone root at=0,0.5,0\nbone tail parent=root at=-0.1,0,0 tip=-0.3,0,0\ntrack tail 0:0 1:30").unwrap();
+}

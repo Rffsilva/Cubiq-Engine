@@ -1,0 +1,20 @@
+// Karate rising block with the left arm (age uke) stepping in, then a right reverse punch, written by hand.
+body human height=1.72
+meant punch
+lag 0.03
+pose ready: hips bend=3; spine bend=4; arms spread=22; hand_l at=0.22,0.92,-0.15; hand_r at=0.22,0.92,0.15; foot_l at=0,0,-0.15; foot_r at=0,0,0.15
+pose cross: hips turn=10 bend=5; spine bend=6; head twist=-8; arms spread=25; hand_l at=0.24,0.96,0.0; hand_r at=0.38,1.34,-0.02; foot_l at=0.08,0.06,-0.08; foot_r at=-0.18,0,0.10
+pose block: hips turn=38 bend=2; spine bend=3; chest twist=4; head twist=-40; arm_l swing=90 spread=50; arm_r swing=-40 spread=15; hand_l at=0.22,1.66,-0.10; hand_r at=0.02,1.00,0.24; foot_l at=0.30,0,-0.38; foot_r at=-0.36,0,0.40
+pose punch: hips turn=-2 bend=3; spine bend=3; chest twist=-12; head twist=14; arm_l swing=-40 spread=15; hand_l at=0.0,1.00,-0.24; hand_r at=0.62,1.28,0.02; foot_l at=0.46,0,-0.16; foot_r at=-0.52,0,0.18
+at 0 ready
+at 0.35 cross: hips fwd=0.16 up=-0.10
+at 0.68 block snap: hips fwd=0.50 up=-0.19
+at 0.95 block
+at 1.18 punch snap: hips fwd=0.55 up=-0.20
+at 1.55 punch
+at 2.0 ready: hips turn=0 fwd=0.95 up=-0.06; foot_r at=-0.08,0.05,0.15
+at 2.35 ready stop: hips turn=0 fwd=1.0
+plant foot_l 0.70-2.35
+plant foot_r 0-1.6
+event 0.68 block
+event 1.18 hit

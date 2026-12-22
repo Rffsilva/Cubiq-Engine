@@ -1,0 +1,24 @@
+// A double turn to the right on the left leg from fourth position, written by hand.
+body human height=1.7
+lag 0.025
+pose fourth: spine bend=3; arm_r swing=65 spread=20; elbow_r bend=40; arm_l spread=72 swing=5; elbow_l bend=22; neck bend=-4; foot_l at=0.15,0,-0.05; foot_r at=-0.22,0,0.05
+pose passe: leg_l swing=0 spread=-3; knee_l bend=4; foot_l point=42; leg_r swing=58 spread=42 twist=-30; knee_r bend=118; foot_r point=45; arms swing=58 spread=20 twist=20; elbows bend=62; spine bend=3; neck bend=-5
+// a deep fourth, the arms wind the other way, then the front arm opens and throws the turn
+at 0 fourth: hips up=-0.05
+at 0.32 fourth: hips up=-0.12 turn=-4; spine twist=-6; foot_l at=0.15,0,-0.05; foot_r at=-0.22,0,0.05
+at 0.55 fourth: hips up=-0.17 turn=-14; spine twist=-16; chest twist=-10; arm_r swing=80 spread=0; elbow_r bend=60; arm_l swing=-15 spread=70
+at 0.72 fourth: hips up=-0.10 turn=25 fwd=0.08; spine twist=16; chest twist=8; arm_r swing=40 spread=70; elbow_r bend=20; arm_l swing=25 spread=65; foot_r point=30; foot_l at=0.07,0,-0.05; foot_r at=-0.28,0.08,0.08
+at 0.90 passe: hips turn=105 fwd=0.13; leg_r swing=40; knee_r bend=92; arms swing=60 spread=40; elbows bend=45; spine twist=6; head twist=-45
+at 1.05 passe: hips turn=195 fwd=0.14; head twist=-62
+at 1.16 passe: hips turn=270 fwd=0.14; head twist=45
+at 1.34 passe: hips turn=385 fwd=0.14; head twist=-22
+at 1.54 passe: hips turn=510 fwd=0.14; head twist=-62
+at 1.68 passe: hips turn=595 fwd=0.14; head twist=45
+at 1.90 passe: hips turn=690 fwd=0.12; leg_r swing=35; knee_r bend=85; head twist=10; arms spread=45; elbows bend=35
+at 2.14 fourth: hips turn=720 fwd=0.05 up=-0.13; spine bend=8; arm_r swing=55 spread=45; arm_l swing=20 spread=60; elbows bend=25
+at 2.45 fourth: hips turn=720 fwd=0.03 up=-0.15; spine bend=9 lean=-4; arm_r swing=85 spread=30; arm_l swing=5 spread=50
+at 3.0 fourth stop: hips turn=720 up=-0.06 fwd=0.02; arm_r swing=95 spread=25; elbow_r bend=30; arm_l swing=0 spread=45
+plant foot_l 0-0.6
+plant foot_r 0-0.6
+plant foot_l 2.14-3.0
+plant foot_r 2.16-3.0
