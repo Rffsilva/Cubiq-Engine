@@ -37,6 +37,11 @@ pub struct MotionClip {
     /// part they hang from. Name parts like Kata's bones to move them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub still_parts: Vec<String>,
+    /// What the movement holds (`hold`), as script lines that put a model
+    /// in the hand just so. A prefab named like the thing is measured, so
+    /// the line fits it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
 }
 
 /// Which stretch of a recording to read, and how.
@@ -48,6 +53,9 @@ pub struct Recording {
     pub fps: Option<f64>,
     /// Frames to skip at the start (a T-pose).
     pub skip: usize,
+    /// Leave it where it was recorded, instead of starting it at the origin
+    /// facing forward: for people who meet, or a scene.
+    pub in_place: bool,
 }
 
 /// What to do with a recording before it is written as Kata.
@@ -59,6 +67,22 @@ pub struct Copying {
     pub looped: Option<(f64, f64)>,
     /// Put it on the standard person of this height.
     pub onto: Option<f64>,
+}
+
+/// How a weapon's model stands: on its tip (its guard, the widest slice, is
+/// nearer the top than the middle, and not the very top like a torch's
+/// flame), and with its edge to the side (wider in z than in x).
+fn stands(m: &voxel_gen::VoxelModel) -> (bool, bool) {
+    let s = m.size();
+    let mut slices = vec![0usize; s.y as usize];
+    for (i, v) in m.voxels().iter().enumerate() {
+        if *v != 0 && *v != voxel_gen::MODEL_KEEP {
+            slices[i / s.x as usize % s.y as usize] += 1;
+        }
+    }
+    let widest = (0..slices.len()).max_by_key(|&y| slices[y]).unwrap_or(0);
+    let at = (widest as f64 + 0.5) / slices.len().max(1) as f64;
+    ((0.55..0.9).contains(&at), s.z * 10 > s.x * 12)
 }
 
 impl Session {
@@ -120,7 +144,20 @@ impl Session {
     /// Read a Kata source; `base NAME` finds the project's movements too.
     /// Mistakes come back together, each with its line.
     pub fn motion_read(&self, source: &str) -> ApiResult<Kata> {
-        voxel_kata::parse_with(source, &|n| self.motion_source(n).ok()).map_err(|errs| {
+        // A project's own `walk` made with `base walk` means the built-in one.
+        let itself = |n: &str, s: &str| {
+            s.lines()
+                .any(|l| l.split("//").next().is_some_and(|l| l.split_whitespace().take(2).eq(["base", n])))
+        };
+        let find = |n: &str| {
+            let s = self.motion_source(n).ok()?;
+            if itself(n, &s) {
+                moves::source(n).map(str::to_string)
+            } else {
+                Some(s)
+            }
+        };
+        voxel_kata::parse_with(source, &find).map_err(|errs| {
             let list: Vec<String> = errs.iter().map(|e| format!("line {}: {}", e.line, e.message)).collect();
             ApiError::invalid("source", list.join("\n"))
                 .with_hint("motion_language shows the language; fix every line listed and send it again")
@@ -163,6 +200,10 @@ impl Session {
             return Err(ApiError::invalid("rig", format!("no part of rig '{rig_name}' is named like the movement's bones"))
                 .with_hint("name parts hips, spine, chest, neck, head, arm_l, elbow_l, hand_l, leg_l, knee_l, foot_l (and _r), or use rig \"human\""));
         }
+        let held = voxel_anim::kata::carried(&rig, &kata.body)
+            .iter()
+            .map(|c| self.attach_line(c))
+            .collect();
         let moved = if keep {
             let m = kata.motion(30.0);
             let d = m.root[m.frames() - 1] - m.root[0];
@@ -181,9 +222,44 @@ impl Session {
                 looping: clip.looping,
                 travel: moved,
                 still_parts,
+                held,
             },
             kata,
         ))
+    }
+
+    /// The script line that puts a model in the hand. A prefab of the
+    /// thing's name is looked at: which end is the tip, where its edge is,
+    /// how long it is.
+    fn attach_line(&self, c: &voxel_anim::kata::Carried) -> String {
+        let three = |v: [f64; 3]| format!("{{{}, {}, {}}}", v[0], v[1], v[2]);
+        let line = |turn: [f64; 3], scale: &str| {
+            format!(
+                "game.attach(id, \"{}\", \"{}\", {{offset = {}, turn = {}{scale}}})",
+                c.part,
+                c.what,
+                three(c.offset),
+                three(turn)
+            )
+        };
+        match self.prefab_object(&c.what) {
+            Ok((_, m, vs)) => {
+                let (tip_down, edge_side) = stands(&m);
+                let scale = (c.long / (m.size().y as f64 * vs)).clamp(0.05, 10.0);
+                let scale = if (scale - 1.0).abs() < 0.03 {
+                    String::new()
+                } else {
+                    format!(", scale = {}", (scale * 100.0).round() / 100.0)
+                };
+                line(c.turn(tip_down, edge_side), &scale)
+            }
+            Err(_) => format!(
+                "{}  -- for a model {} m long that stands tip up, edge to the front (x); one that stands on its tip: turn = {}",
+                line(c.turn(false, false), ""),
+                c.long,
+                three(c.turn(true, false))
+            ),
+        }
     }
 
     /// Delete a movement's source; clips made from it stay on their rigs.
@@ -230,7 +306,8 @@ impl Session {
                 format!("take at most {:.0} s at a time", voxel_kata::lang::MAX_LENGTH),
             ));
         }
-        Ok(m.cut(a, b).from_origin().on_floor())
+        let m = m.cut(a, b);
+        Ok(if r.in_place { m } else { m.from_origin().on_floor() })
     }
 
     /// Write a movement as Kata, as close as asked. Returns what was copied

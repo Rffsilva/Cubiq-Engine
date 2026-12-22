@@ -5,6 +5,8 @@
 
 use glam::{DQuat, DVec3};
 
+use crate::held::Held;
+
 /// One bone: the joint it turns at, and where it ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bone {
@@ -21,6 +23,8 @@ pub struct Body {
     /// "human", "dog" or "custom".
     pub kind: String,
     pub bones: Vec<Bone>,
+    /// What it holds in its hands.
+    pub held: Vec<Held>,
 }
 
 /// Which way round a paired bone is.
@@ -188,6 +192,7 @@ impl Body {
         Body {
             kind: "human".into(),
             bones: b,
+            held: Vec::new(),
         }
     }
 
@@ -234,6 +239,7 @@ impl Body {
         Body {
             kind: "dog".into(),
             bones: b,
+            held: Vec::new(),
         }
     }
 
@@ -244,6 +250,7 @@ impl Body {
             "custom" => Some(Body {
                 kind: "custom".into(),
                 bones: Vec::new(),
+                held: Vec::new(),
             }),
             _ => None,
         }
