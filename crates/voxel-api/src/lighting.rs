@@ -48,6 +48,10 @@ pub struct Lighting {
     /// Multiplies the soft light from the sky (shadows get lighter).
     #[serde(default = "one")]
     pub ambient: f64,
+    /// Colour of the soft light from the sky, "#rrggbb", replacing the
+    /// time-of-day colour (its brightness stays; `ambient` changes that).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambient_colour: Option<String>,
     /// Bounced light: sunlight reflected off the ground onto surfaces
     /// facing down or sideways (under roofs, overhangs). 0 = none.
     #[serde(default = "one")]
@@ -123,6 +127,7 @@ impl Default for Lighting {
             sky_colour: None,
             horizon_colour: None,
             ambient: 1.0,
+            ambient_colour: None,
             bounce: 1.0,
             ground_colour: None,
             fog_m: CLASSIC_FOG,
@@ -298,6 +303,7 @@ impl Lighting {
             ("sky_colour", &self.sky_colour),
             ("horizon_colour", &self.horizon_colour),
             ("ground_colour", &self.ground_colour),
+            ("ambient_colour", &self.ambient_colour),
         ] {
             if let Some(c) = c {
                 parse_color(f, c)?;
@@ -359,6 +365,12 @@ impl Lighting {
             p.horizon = linear("horizon_colour", c)?;
         }
         p.sun_colour = mul(p.sun_colour, self.sun_strength as f32);
+        if let Some(c) = &self.ambient_colour {
+            let lum = |v: C3| v[0] * 0.3 + v[1] * 0.5 + v[2] * 0.2;
+            let k = lum(p.ambient_sky);
+            let c = linear("ambient_colour", c)?;
+            p.ambient_sky = mul(c, k / lum(c).max(1e-4));
+        }
         p.ambient_sky = mul(p.ambient_sky, self.ambient as f32);
         if self.time.is_none() && self.ground_colour.is_none() {
             p.ambient_ground = mul(p.ambient_ground, self.bounce as f32);
