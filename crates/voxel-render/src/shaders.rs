@@ -176,7 +176,20 @@ fn submerged_world() -> String {
 }
 
 /// See-through voxels do not darken the corners next to them.
-const AO_MARK: (&str, &str) = ("// CLEAR AO", "s = s && !is_clear(material_at(level, ip));");
+const AO_MARK: (&str, &str) = (
+    "// CLEAR AO",
+    "if (s) {
+        var m = 0u;
+        if (b.state == 3u || any((ip >> vec3<u32>(3u)) != b.cell)) {
+            m = material_at(level, ip);
+        } else if (b.state == 2u) {
+            m = material_of(b.index, cell512(ip & vec3<i32>(7)));
+        } else {
+            m = b.index;
+        }
+        s = !is_clear(m);
+    }",
+);
 
 /// Full source of the primary pass for a submerged camera.
 pub fn primary_submerged() -> String {
