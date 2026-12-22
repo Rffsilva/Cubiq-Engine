@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3};
 
+use crate::body::Body;
 use crate::expr::{Env, Val, number, numbers, split};
 use crate::model::*;
 use crate::shape::{Plane, Shape, Stop, hull_shape, smooth_line};
@@ -775,6 +776,7 @@ impl Reader {
             side,
             parent,
             frame,
+            cling: false,
             melt: 0.0,
             detail: 1.0,
             care: parent.map_or(1.0, |p| self.model.parts[p].care),
@@ -875,7 +877,8 @@ impl Reader {
                 (Some(p), _) => self.model.parts[*p].frame,
                 (None, _) => scope.frame,
             };
-            let known = ["is", "on", "melt", "detail", "care"];
+            let cling = a.flag("cling");
+            let known = ["is", "on", "melt", "detail", "care", "cling"];
             let (mut places, count) = placing_each(&l, 2, &env, &known, &self.twigs_in(base))?;
             if a.flag("land") {
                 self.land(base, &mut places);
@@ -899,6 +902,7 @@ impl Reader {
                 ix.push_str(&extra);
                 let id = self.add_part(line, &stem, ix, sd, *parent, base * c.frame)?;
                 self.model.parts[id].melt = melt;
+                self.model.parts[id].cling = cling || parent.is_some_and(|p| self.model.parts[p].cling);
                 self.model.parts[id].detail = detail;
                 if care > 0.0 {
                     self.model.parts[id].care = care;
@@ -1214,6 +1218,14 @@ impl Reader {
                 r.map_err(|e| if e.line == 0 && !l.kit { Fault { line: l.n, ..e } } else { e })?;
                 *here = h;
             }
+            "person" => self.person(l, env, scope, here)?,
+            "output" => {
+                self.model.smooth = match l.words.get(1).map(String::as_str) {
+                    Some("smooth") => true,
+                    Some("voxels") => false,
+                    _ => return fault(l, "output is `smooth` or `voxels`", "for example: output smooth"),
+                }
+            }
             "part" => *here = self.part(l, env, scope)?,
             "to" => {
                 // More shapes for parts there are already.
@@ -1329,7 +1341,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style color let part to use body pose meant for if def cut paint raise dent branches, or a shape: {}",
+                        "lines start with: model style output color let part to use body person pose meant for if def cut paint raise dent branches, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -1343,6 +1355,100 @@ impl Reader {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// `person woman athletic age=30`: a real body, with its joints as parts.
+    fn person(&mut self, l: &Line, env: &mut Env, scope: &Scope, here: &mut Vec<Here>) -> Res<()> {
+        if self.model.body.is_some() {
+            return fault(l, "there already is a person", "write each person as a model of their own");
+        }
+        if scope.base.is_some() || scope.frame != Affine3A::IDENTITY {
+            return fault(
+                l,
+                "a person stands on the model itself",
+                "write the line outside of parts and pieces",
+            );
+        }
+        let mut words = Vec::new();
+        for w in &l.words[1..] {
+            words.push(match w.split_once('=') {
+                Some((k, v)) => format!("{k}={}", number(v, env).or_else(|e| fault(l, format!("{k}: {e}"), ""))?),
+                None => w.clone(),
+            });
+        }
+        let words = words.join(" ");
+        let (words, unreal) = (words.replace("unreal", ""), words.contains("unreal"));
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let person = voxel_human::parse(&words).or_else(|e| fault(l, e, "model_language {\"example\": \"person\"} lists every word"))?;
+        let figure = voxel_human::Figure::new(&person);
+        let check = voxel_human::check(&figure);
+        if !check.problems.is_empty() && !unreal {
+            return fault(
+                l,
+                format!("real people are not built like this: {}", check.problems.join("; ")),
+                "make those changes smaller, or add the word unreal if it is meant",
+            );
+        }
+        // The text's own skin, suit and eyes, else the usual ones.
+        let colours = crate::body::usual(&person).map(|c| match self.model.colours.iter().position(|x| x.name == c.name) {
+            Some(i) => i,
+            None => {
+                self.model.colours.push(c);
+                self.model.colours.len() - 1
+            }
+        });
+        let m = figure.pose(|_| Quat::IDENTITY, Vec3::ZERO);
+        let mut part = Vec::new();
+        for (j, k) in figure.joints.iter().enumerate() {
+            let at = m[j].transform_point3(k.bound);
+            let (stem, side) = match (k.name.strip_suffix("_l"), k.name.strip_suffix("_r")) {
+                (Some(s), _) => (s, "l"),
+                (_, Some(s)) => (s, "r"),
+                _ => (k.name.as_str(), ""),
+            };
+            let mut frame = Affine3A::from_translation(at);
+            if side == "l" {
+                frame *= mirror();
+            }
+            let up = k.parent.and_then(|p| part.get(p).copied().flatten());
+            let id = self.add_part(l, stem, String::new(), side, up, frame)?;
+            part.push(Some(id));
+        }
+        let pieces = crate::body::pieces(&figure, colours.map(|c| self.model.colours[c].rgb));
+        let solid: Vec<usize> = pieces.iter().map(|p| p.0).collect();
+        for (j, colour, shape) in pieces {
+            let mut item = Item {
+                part: part[j].unwrap_or(0),
+                op: Op::Add,
+                shape,
+                word: crate::body::WORD,
+                frame: Affine3A::IDENTITY,
+                back: Affine3A::IDENTITY,
+                stretch: 1.0,
+                blend: 0.0,
+                hollow: 0.0,
+                colour: colours[colour],
+                within: self.within.clone(),
+                line: l.n,
+            };
+            item.place(Affine3A::from_translation(m[j].transform_point3(figure.joints[j].bound)));
+            self.model.items.push(item);
+        }
+        for (k, v) in crate::body::numbers(&figure) {
+            self.globals.insert(k.into(), Val::Num(v));
+            env.insert(k.into(), Val::Num(v));
+        }
+        let with = crate::body::with(&figure, &solid);
+        self.model.body = Some(Body {
+            words,
+            figure: std::sync::Arc::new(figure),
+            check: std::sync::Arc::new(check),
+            part,
+            colours,
+            with,
+        });
+        here.clear();
         Ok(())
     }
 
@@ -1387,6 +1493,9 @@ impl Reader {
         });
         for p in &mut m.parts {
             p.parent = p.parent.map(|x| map[x]);
+        }
+        for p in m.body.iter_mut().flat_map(|b| &mut b.part) {
+            *p = p.filter(|p| !dead[*p]).map(|p| map[p]);
         }
         m.poses.retain(|p| !dead[p.0]);
         for p in &mut m.poses {
@@ -1993,6 +2102,8 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
             meant: vec![],
             poses: vec![],
             notes: vec![],
+            body: None,
+            smooth: false,
         },
         defs: kit().iter().map(|d| (d.name.clone(), d.clone())).collect(),
         globals: Env::new(),
@@ -2038,6 +2149,23 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         env.extend(r.globals.clone());
     }
     r.run(&rest, &mut env, &scope, &mut vec![])?;
+    if r.model.body.is_some() {
+        let on_body = |i: &&Item| {
+            i.word != crate::body::WORD
+                && (matches!(i.op, Op::Cut | Op::Keep) || i.op == Op::Add && i.blend > 0.0)
+                && r.model
+                    .items
+                    .iter()
+                    .find(|x| x.part == i.part && x.op == Op::Add)
+                    .is_some_and(|x| x.word == crate::body::WORD)
+        };
+        if let Some(i) = r.model.items.iter().find(on_body) {
+            r.model.notes.push(format!(
+                "line {}: `cut`, `keep` and `blend` do not change a person's own body; `raise`, `dent` and `paint` do. Put the shape in a part of its own",
+                i.line
+            ));
+        }
+    }
     if !r.model.items.iter().any(|i| i.op == Op::Add) {
         return Err(Fault {
             line: 0,

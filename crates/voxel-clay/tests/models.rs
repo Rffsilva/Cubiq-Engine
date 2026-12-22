@@ -5,7 +5,9 @@ use voxel_clay::compare::{Ready, compare};
 use voxel_clay::matcher::{Options, copy};
 use voxel_clay::model::Model;
 use voxel_clay::report::report;
-use voxel_clay::{EXAMPLES, Fine, Mesh, glb, lang, mesh, original, parse, parse_with, styles};
+use voxel_clay::{EXAMPLES, Field, Fine, Mesh, glb, lang, mesh, original, parse, parse_with, smooth, styles};
+
+use glam::Vec3;
 
 fn quick(m: &Model) -> Mesh {
     mesh(
@@ -304,4 +306,80 @@ fn a_rounded_hull_is_round() {
     // 6 sides of 0.4, 12 quarter edges and a ball's worth of corners.
     let want = 6.0 * 0.16 + 12.0 * 0.4 * 0.3 * std::f32::consts::FRAC_PI_2 + 4.0 * std::f32::consts::PI * 0.09;
     assert!((sharp - 6.0).abs() < 0.1 && (soft - want).abs() < 0.15, "{sharp} {soft} {want}");
+}
+
+/// A dressed person: the same text as cubes and as one skin that bends.
+#[test]
+fn a_person_wears_what_the_text_puts_on() {
+    let m = read(EXAMPLES.iter().find(|e| e.0 == "ranger").unwrap().1);
+    let body = m.body.as_ref().unwrap();
+    assert!(m.smooth && body.check.problems.is_empty());
+    let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
+    let r = report(&quick(&m), &names, Some(&m));
+    assert_eq!(r.wrong(), 0, "{}", r.text(false, false));
+
+    // Every joint of the body is a part, where the figure has it.
+    for (j, p) in body.figure.joints.iter().zip(&body.part) {
+        assert_eq!(m.parts[p.unwrap()].name, j.name);
+    }
+    // The body in cubes is solid, and its joints lie inside.
+    let f = Field::new(&m);
+    let deep = body.depths(&m);
+    for (n, up) in [("chest", 0.06), ("head", 0.06), ("leg_l", -0.1), ("elbow_r", -0.06)] {
+        let i = m.parts.iter().position(|p| p.name == n).unwrap();
+        assert!(f.whole(m.parts[i].joint() + Vec3::Y * up, 1.0) < -0.01, "{n} is hollow");
+        assert!(deep[i] > 0.005, "{n}: {}", deep[i]);
+    }
+
+    let care = smooth::Care { faces: 4000, dots: 256 };
+    let s = smooth::smooth(&m, care).unwrap();
+    assert_eq!(s.joints.len(), m.parts.len());
+    for c in &s.corners {
+        assert!((c.weight.iter().sum::<f32>() - 1.0).abs() < 1e-3);
+    }
+    // At rest every corner is where Clay made it; the skirt goes with a leg.
+    let rest = s.posed(&s.moves(&m, &m));
+    let made = mesh(&m, Fine::default()).bounds();
+    assert!(
+        rest.iter()
+            .all(|(p, _)| p.cmpge(made.0 - 0.03).all() && p.cmple(made.1 + 0.03).all())
+    );
+    let mut kick = m.clone();
+    let leg = m.parts.iter().position(|p| p.name == "leg_r").unwrap();
+    kick.poses.push((leg, glam::Affine3A::from_rotation_z(1.0)));
+    let kicked = s.posed(&s.moves(&m, &kick.posed()));
+    let far = |a: &[(Vec3, Vec3)], side: f32| {
+        rest.iter()
+            .zip(a)
+            .filter(|(r, _)| r.0.y > 0.5 && r.0.y < 0.75 && r.0.z * side > 0.08)
+            .map(|(r, k)| r.0.distance(k.0))
+            .fold(0.0, f32::max)
+    };
+    assert!(far(&kicked, 1.0) > 0.15, "{}", far(&kicked, 1.0));
+    assert!(far(&kicked, -1.0) < 0.12, "{}", far(&kicked, -1.0));
+
+    // The file for other programs opens and has it all.
+    let bytes = smooth::glb(&m, &s);
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("a.glb");
+    std::fs::write(&p, bytes).unwrap();
+    let o = original::load(&p).unwrap();
+    assert!(o.faces > 10_000, "{}", o.faces);
+}
+
+#[test]
+fn a_body_nobody_has_is_refused() {
+    let e = parse("person man hand_size=1").unwrap_err().to_string();
+    assert!(e.contains("line 1") && e.contains("hand"), "{e}");
+    assert!(parse("person man hand_size=1 unreal").is_ok());
+    let e = parse("person man nose=1").unwrap_err().to_string();
+    assert!(e.contains("nose_width"), "{e}");
+    assert!(parse("person man\nperson woman").is_err());
+    // A leg taken off is gone, with all below it.
+    let m = read("person man\ndrop leg_l\npart peg on hips at=0,-0.05,-0.1\n  cyl 0,0,0 0,-0.85,0 r=0.03");
+    let lo = mesh(&m, Fine::default());
+    let left = (0..lo.faces.len())
+        .filter(|f| lo.part[*f] < m.parts.len() as u32 - 1)
+        .flat_map(|f| lo.corners(f));
+    assert!(left.filter(|p| p.z < -0.02).all(|p| p.y > 0.5));
 }

@@ -417,7 +417,11 @@ fn floating(r: &mut Report, mesh: &Mesh, m: &Model, big: f32) {
 
 fn hidden(r: &mut Report, m: &Model) {
     for (i, p) in m.parts.iter().enumerate() {
-        let has = m.items.iter().any(|t| t.part == i && t.op == Op::Add);
+        // A real body's own pieces are where they belong.
+        let has = m
+            .items
+            .iter()
+            .any(|t| t.part == i && t.op == Op::Add && t.word != crate::body::WORD);
         if has && r.parts[i].share <= 0.0 {
             let text = format!(
                 "'{}' cannot be seen from anywhere: it is inside something, or cut away. Move it out or make it bigger.",
