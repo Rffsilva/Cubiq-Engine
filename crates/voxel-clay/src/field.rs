@@ -133,6 +133,28 @@ enum Step {
     Out(f32),
 }
 
+/// What stands around a place, each from 0 to 1.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Around {
+    /// Light kept away, near and far.
+    pub hid: f32,
+    /// Deep in a corner.
+    pub corner: f32,
+    /// Out on a ridge.
+    pub ridge: f32,
+}
+
+impl Around {
+    pub fn mix(all: [Around; 3], w: [f32; 3]) -> Around {
+        let f = |v: fn(&Around) -> f32| all.iter().zip(w).map(|(a, w)| v(a) * w).sum::<f32>();
+        Around {
+            hid: f(|a| a.hid),
+            corner: f(|a| a.corner),
+            ridge: f(|a| a.ridge),
+        }
+    }
+}
+
 pub struct Field<'a> {
     pub model: &'a Model,
     pub groups: Vec<Group>,
@@ -887,11 +909,21 @@ impl<'a> Field<'a> {
     /// One dot of a picture laid on the model: `p` lies near the surface,
     /// `n` points out there, `dot` is its size. Gives the paint, the way
     /// the finest surface faces, and how open the place is.
-    pub fn dot(&self, near: &[usize], p: Vec3, n: Vec3, dot: f32) -> (Paint, Vec3, f32) {
+    pub fn dot(&self, near: &[usize], p: Vec3, n: Vec3, dot: f32, round: Around) -> (Paint, Vec3, f32) {
         let felt = |p: Vec3| {
-            near.iter()
-                .map(|g| (self.at(&self.groups[*g], p), *g))
-                .min_by(|a, b| a.0.d.total_cmp(&b.0.d))
+            let mut best: Option<(Hit, usize)> = None;
+            for &i in near {
+                let g = &self.groups[i];
+                let far = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
+                if best.as_ref().is_some_and(|b| far > b.0.d.max(0.0)) {
+                    continue;
+                }
+                let hit = self.at(g, p);
+                if best.as_ref().is_none_or(|b| hit.d < b.0.d) {
+                    best = Some((hit, i));
+                }
+            }
+            best
         };
         let Some((hit, g)) = felt(p) else {
             return (Paint::default(), n, 1.0);
@@ -924,16 +956,8 @@ impl<'a> Field<'a> {
             m = (m - (up - m * up.dot(m))).normalize_or(m);
             rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint));
         }
-        // Light that comes in from all around, near and far.
-        let (mut hid, mut w, mut all) = (0.0, 1.0, 0.0);
-        for k in [0.004f32, 0.012, 0.03, 0.07] {
-            let h = self.size * k;
-            hid += w * (1.0 - (self.whole(p + n * h, h) / h).clamp(0.0, 1.0));
-            all += w;
-            w *= 0.8;
-        }
-        let open = (1.0 - hid / all * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
-        let mut out = self.finish(paint, p, n);
+        let open = (1.0 - round.hid * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
+        let mut out = self.finish_with(paint, p, n, round);
         out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
         (out, m, open)
     }
@@ -1037,6 +1061,62 @@ impl<'a> Field<'a> {
 
     /// Colour with the style laid over it. `n` points out of the surface.
     pub fn finish(&self, paint: Paint, p: Vec3, n: Vec3) -> Paint {
+        self.finish_with(paint, p, n, self.corners(p, n))
+    }
+
+    /// What stands around a place on the surface of the groups `near`. It
+    /// changes slowly along the surface, so pictures feel it here and there.
+    pub fn around(&self, near: &[usize], p: Vec3, n: Vec3) -> Around {
+        let d = near.iter().map(|g| self.at(&self.groups[*g], p).d).fold(f32::MAX, f32::min);
+        let far = self.size * 0.02;
+        let p = if d == f32::MAX { p } else { p - n * d.clamp(-far, far) };
+        // Light that comes in from all around, near and far.
+        let (mut hid, mut w, mut all) = (0.0, 1.0, 0.0);
+        for k in [0.004f32, 0.012, 0.03, 0.07] {
+            let h = self.size * k;
+            hid += w * (1.0 - (self.whole(p + n * h, h) / h).clamp(0.0, 1.0));
+            all += w;
+            w *= 0.8;
+        }
+        Around {
+            hid: hid / all,
+            ..self.corners(p, n)
+        }
+    }
+
+    /// Corners to darken and ridges to brighten, as far as the style asks.
+    fn corners(&self, p: Vec3, n: Vec3) -> Around {
+        let s = &self.model.style;
+        let k = self.size;
+        let mut o = Around::default();
+        if s.get("shade") > 0.0 {
+            // How open the place is: what is met going straight out.
+            let mut w = 0.5;
+            for i in 1..=4 {
+                let h = k * 0.011 * i as f32 * i as f32;
+                let d = self.whole(p + n * h, h);
+                o.corner += w * (1.0 - (d / h).clamp(0.0, 1.0));
+                w *= 0.75;
+            }
+        }
+        if s.get("edges") > 0.0 {
+            let h = k * 0.006;
+            let d = self.whole(p - n * h, h);
+            // On a ridge the way in is short on all sides.
+            let e = ((h + d) / h).clamp(0.0, 1.0);
+            let side = n.any_orthonormal_vector();
+            let up = n.cross(side);
+            let ridge: f32 = [side, -side, up, -up]
+                .iter()
+                .map(|v| (self.whole(p + *v * h * 1.4 - n * h * 0.25, h * 2.0) / h).clamp(0.0, 1.0))
+                .sum::<f32>()
+                * 0.4;
+            o.ridge = (ridge + e * 0.3).clamp(0.0, 1.0);
+        }
+        o
+    }
+
+    fn finish_with(&self, paint: Paint, p: Vec3, n: Vec3, round: Around) -> Paint {
         let s = &self.model.style;
         let mut o = paint;
         let k = self.size;
@@ -1078,31 +1158,12 @@ impl<'a> Field<'a> {
         let shade = s.get("shade");
         let edges = s.get("edges");
         if shade > 0.0 {
-            // How open the place is: what is met going straight out.
-            let (mut hid, mut w) = (0.0, 0.5);
-            for i in 1..=4 {
-                let h = k * 0.011 * i as f32 * i as f32;
-                let d = self.whole(p + n * h, h);
-                hid += w * (1.0 - (d / h).clamp(0.0, 1.0));
-                w *= 0.75;
-            }
-            let hid = (hid * 0.95).min(1.0);
+            let hid = (round.corner * 0.95).min(1.0);
             // Shadows lean to a cooler, deeper colour, as painters do.
             c = c.lerp(c * Vec3::new(0.36, 0.28, 0.4), hid * shade.min(1.0));
         }
         if edges > 0.0 {
-            let h = k * 0.006;
-            let d = self.whole(p - n * h, h);
-            // On a ridge the way in is short on all sides.
-            let e = ((h + d) / h).clamp(0.0, 1.0);
-            let side = n.any_orthonormal_vector();
-            let up = n.cross(side);
-            let ridge: f32 = [side, -side, up, -up]
-                .iter()
-                .map(|v| (self.whole(p + *v * h * 1.4 - n * h * 0.25, h * 2.0) / h).clamp(0.0, 1.0))
-                .sum::<f32>()
-                * 0.4;
-            let r = (ridge + e * 0.3).clamp(0.0, 1.0) * edges;
+            let r = round.ridge * edges;
             c = c.lerp((c * 1.45 + Vec3::splat(0.07)).min(Vec3::ONE), r);
         }
         let steps = s.get("steps");

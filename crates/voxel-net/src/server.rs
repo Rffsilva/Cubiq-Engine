@@ -1,10 +1,9 @@
-//! The TCP game server: accepts players and ticks [`ServerCore`] in real
+//! The game server: takes players (see [`crate::quic`]) and ticks [`ServerCore`] in real
 //! time, 30 times a second.
 
 use std::collections::HashMap;
-use std::io::BufReader;
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -13,11 +12,18 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::core::{ClientId, LogLine, ServerCore};
 use crate::proto::{ClientMsg, ServerMsg};
-use crate::wire;
+use crate::{compact, fast, quic, wire};
 
 /// A client whose outgoing queue grows past this is dropped (it stopped
 /// reading).
 const MAX_BACKLOG: usize = 600;
+/// Largest hello, and largest message from a player, bytes.
+const MAX_HELLO: u32 = 4 << 10;
+const MAX_FROM_CLIENT: u32 = 1 << 20;
+/// Threads that write and encrypt messages.
+const NET_THREADS: usize = 3;
+/// Waiting messages go out in one write up to about this many bytes.
+const WRITE_TOGETHER: usize = 64 << 10;
 
 #[derive(Clone, Debug, Default)]
 pub struct ServerStats {
@@ -45,6 +51,25 @@ pub struct GameServer {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     control: Sender<In>,
+    stop_net: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// A message on its way to a client, encoded by the thread that writes to
+/// it (so the game's tick does not wait for that).
+type Out = (ServerMsg, Vec<u8>);
+
+/// Where the game puts messages for one player.
+struct OutTx {
+    tx: tokio::sync::mpsc::UnboundedSender<Out>,
+    /// Messages not sent yet.
+    waiting: Arc<AtomicUsize>,
+}
+
+impl OutTx {
+    fn send(&self, o: Out) {
+        self.waiting.fetch_add(1, Ordering::Relaxed);
+        let _ = self.tx.send(o);
+    }
 }
 
 enum In {
@@ -52,8 +77,8 @@ enum In {
         id: ClientId,
         version: u32,
         name: String,
-        key: String,
-        out: Sender<Vec<u8>>,
+        key_ok: bool,
+        out: OutTx,
     },
     Msg(ClientId, ClientMsg, usize),
     Gone(ClientId),
@@ -63,56 +88,66 @@ enum In {
 impl GameServer {
     /// Start serving `core`.
     pub fn start(mut core: ServerCore, cfg: ServerConfig) -> Result<Self, String> {
-        let listener = TcpListener::bind(&cfg.bind).map_err(|e| format!("cannot listen on {}: {e}", cfg.bind))?;
-        let addr = listener.local_addr().map_err(|e| e.to_string())?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let stop = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(Mutex::new(ServerStats::default()));
         let (in_tx, in_rx) = unbounded::<In>();
         let control = in_tx.clone();
         let (log_tx, log) = unbounded();
         let mut threads = Vec::new();
+        let sent = Arc::new(AtomicU64::new(0));
 
-        // Accept: read the hello, then a reader and a writer per client.
-        {
-            let stop = stop.clone();
-            threads.push(
-                std::thread::Builder::new()
-                    .name("game-accept".into())
-                    .spawn(move || {
-                        let mut next_id: ClientId = 1;
-                        while !stop.load(Ordering::Relaxed) {
-                            match listener.accept() {
-                                Ok((s, _)) => {
-                                    let id = next_id;
-                                    next_id += 1;
-                                    let in_tx = in_tx.clone();
-                                    let _ = std::thread::Builder::new()
-                                        .name("game-conn".into())
-                                        .spawn(move || serve_conn(id, s, in_tx));
-                                }
-                                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                                    std::thread::sleep(Duration::from_millis(30));
-                                }
-                                Err(_) => std::thread::sleep(Duration::from_millis(100)),
-                            }
+        // The network: its own threads, taking players and serving them.
+        let bind: SocketAddr = cfg.bind.parse().map_err(|e| format!("cannot listen on {}: {e}", cfg.bind))?;
+        let (stop_net, stopped) = tokio::sync::oneshot::channel();
+        let (up, started) = crossbeam_channel::bounded(1);
+        let net = Net {
+            game: in_tx,
+            key: cfg.key.clone(),
+            sent: sent.clone(),
+        };
+        threads.push(
+            std::thread::Builder::new()
+                .name("game-net".into())
+                .spawn(move || {
+                    let start = || {
+                        let rt = tokio::runtime::Builder::new_multi_thread()
+                            .worker_threads(NET_THREADS)
+                            .thread_name("game-net")
+                            .enable_all()
+                            .build()?;
+                        let endpoint = {
+                            let _in = rt.enter();
+                            quinn::Endpoint::server(quic::server_config()?, bind)?
+                        };
+                        let addr = endpoint.local_addr()?;
+                        Ok::<_, Error>((rt, endpoint, addr))
+                    };
+                    match start() {
+                        Ok((rt, endpoint, addr)) => {
+                            let _ = up.send(Ok(addr));
+                            rt.block_on(accept(endpoint, net, stopped));
+                            rt.shutdown_background();
                         }
-                    })
-                    .map_err(|e| e.to_string())?,
-            );
-        }
+                        Err(e) => {
+                            let _ = up.send(Err(format!("cannot listen on {bind}: {e}")));
+                        }
+                    }
+                })
+                .map_err(|e| e.to_string())?,
+        );
+        let addr = started.recv().map_err(|e| e.to_string())??;
 
         // Tick.
         {
-            let (stop, stats, key) = (stop.clone(), stats.clone(), cfg.key.clone());
+            let (stop, stats) = (stop.clone(), stats.clone());
             threads.push(
                 std::thread::Builder::new()
                     .name("game-tick".into())
                     .spawn(move || {
                         let dt = Duration::from_secs_f64(voxel_sim::DT);
                         let mut next = Instant::now();
-                        let mut outs: HashMap<ClientId, Sender<Vec<u8>>> = HashMap::new();
-                        let (mut win_start, mut bin, mut bout, mut ticks, mut tick_sum) = (Instant::now(), 0u64, 0u64, 0u32, 0.0);
+                        let mut outs: HashMap<ClientId, OutTx> = HashMap::new();
+                        let (mut win_start, mut bin, mut ticks, mut tick_sum) = (Instant::now(), 0u64, 0u32, 0.0);
                         while !stop.load(Ordering::Relaxed) {
                             for m in in_rx.try_iter() {
                                 match m {
@@ -120,15 +155,12 @@ impl GameServer {
                                         id,
                                         version,
                                         name,
-                                        key: k,
+                                        key_ok,
                                         out,
                                     } => {
-                                        let ok = key.as_ref().is_none_or(|want| *want == k);
                                         outs.insert(id, out);
-                                        if let Err(reason) = core.connect(id, version, &name, ok) {
-                                            if let Ok(b) = wire::encode(&ServerMsg::Refused { reason: reason.clone() }, &[]) {
-                                                let _ = outs[&id].send(b);
-                                            }
+                                        if let Err(reason) = core.connect(id, version, &name, key_ok) {
+                                            outs[&id].send((ServerMsg::Refused { reason: reason.clone() }, Vec::new()));
                                             outs.remove(&id);
                                             let _ = log_tx.send(LogLine::Info(format!("refused {name}: {reason}")));
                                         }
@@ -147,15 +179,12 @@ impl GameServer {
                             core.tick();
                             for o in core.take_outgoing() {
                                 let Some(tx) = outs.get(&o.to) else { continue };
-                                if tx.len() > MAX_BACKLOG {
+                                if tx.waiting.load(Ordering::Relaxed) > MAX_BACKLOG {
                                     outs.remove(&o.to);
                                     core.disconnect(o.to);
                                     continue;
                                 }
-                                if let Ok(b) = wire::encode(&o.msg, &o.blob) {
-                                    bout += b.len() as u64;
-                                    let _ = tx.send(b);
-                                }
+                                tx.send((o.msg, o.blob));
                             }
                             for l in core.log.drain(..) {
                                 let _ = log_tx.send(l);
@@ -169,8 +198,8 @@ impl GameServer {
                                 s.players = core.clients.values().map(|c| c.name.clone()).collect();
                                 s.tick_ms = tick_sum / ticks as f64;
                                 s.bytes_in_per_s = bin as f64 / el;
-                                s.bytes_out_per_s = bout as f64 / el;
-                                (win_start, bin, bout, ticks, tick_sum) = (Instant::now(), 0, 0, 0, 0.0);
+                                s.bytes_out_per_s = sent.swap(0, Ordering::Relaxed) as f64 / el;
+                                (win_start, bin, ticks, tick_sum) = (Instant::now(), 0, 0, 0.0);
                             }
                             next += dt;
                             let now = Instant::now();
@@ -193,6 +222,7 @@ impl GameServer {
             stop,
             threads,
             control,
+            stop_net: Some(stop_net),
         })
     }
 
@@ -204,6 +234,9 @@ impl GameServer {
 
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(s) = self.stop_net.take() {
+            let _ = s.send(());
+        }
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
@@ -216,48 +249,158 @@ impl Drop for GameServer {
     }
 }
 
-fn serve_conn(id: ClientId, s: TcpStream, in_tx: Sender<In>) {
-    s.set_nonblocking(false).ok();
-    s.set_nodelay(true).ok();
-    s.set_read_timeout(Some(Duration::from_secs(5))).ok();
-    let mut r = BufReader::new(match s.try_clone() {
-        Ok(c) => c,
-        Err(_) => return,
-    });
-    let Ok((ClientMsg::Hello { version, name, key }, _, _)) = wire::read::<ClientMsg>(&mut r) else {
-        return;
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// What the connections share.
+#[derive(Clone)]
+struct Net {
+    game: Sender<In>,
+    key: Option<String>,
+    /// Bytes sent.
+    sent: Arc<AtomicU64>,
+}
+
+impl Net {
+    fn tell(&self, m: In) -> Result<(), Error> {
+        self.game.send(m).map_err(|_| "the game ended".into())
+    }
+}
+
+/// Take players until told to stop.
+async fn accept(endpoint: quinn::Endpoint, net: Net, stop: tokio::sync::oneshot::Receiver<()>) {
+    let take = async {
+        let mut next_id: ClientId = 1;
+        while let Some(c) = endpoint.accept().await {
+            let (id, net) = (next_id, net.clone());
+            next_id += 1;
+            tokio::spawn(async move {
+                if let Ok(conn) = c.await {
+                    if let Err(e) = serve_conn(id, &conn, &net).await {
+                        log::info!("connection {id} ended: {e}");
+                    }
+                    let _ = net.game.send(In::Gone(id));
+                    conn.close(0u8.into(), b"");
+                }
+            });
+        }
     };
-    s.set_read_timeout(None).ok();
-    let (out_tx, out_rx) = unbounded::<Vec<u8>>();
-    let mut w = match s.try_clone() {
-        Ok(c) => c,
-        Err(_) => return,
+    tokio::select! { _ = take => {}, _ = stop => {} }
+    endpoint.close(0u8.into(), b"the server stopped");
+    let _ = tokio::time::timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
+}
+
+async fn serve_conn(id: ClientId, conn: &quinn::Connection, net: &Net) -> Result<(), Error> {
+    let hello = async {
+        let (w, mut r) = conn.accept_bi().await?;
+        let (h, _) = quic::read_frame(&mut r, MAX_HELLO, 0).await?;
+        Ok::<_, Error>((w, r, serde_json::from_slice::<ClientMsg>(&h)?))
     };
-    let _ = std::thread::Builder::new().name("game-write".into()).spawn(move || {
-        use std::io::Write;
-        for b in out_rx {
-            if w.write_all(&b).and_then(|_| w.flush()).is_err() {
-                break;
+    let (mut w, mut r, hello) = tokio::time::timeout(Duration::from_secs(5), hello).await??;
+    let ClientMsg::Hello { version, name, key: proof } = hello else {
+        return Err("no hello".into());
+    };
+    let key_ok = net.key.as_ref().is_none_or(|k| quic::proves(conn, k, quic::End::Player, &proof));
+    if key_ok {
+        // The player's turn to check that this is the right server.
+        let p = quic::proof(conn, net.key.as_deref().unwrap_or_default(), quic::End::Server)?;
+        w.write_all(&wire::encode(&serde_json::json!({ "proof": p }), &[])?).await?;
+    }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let out = OutTx {
+        tx,
+        waiting: waiting.clone(),
+    };
+    net.tell(In::Join {
+        id,
+        version,
+        name,
+        key_ok,
+        out,
+    })?;
+    let fast = Mutex::new(fast::Sender::default());
+    let write = send_all(conn, w, rx, &fast, &waiting, &net.sent);
+    let read = async {
+        loop {
+            let (h, _) = quic::read_frame(&mut r, MAX_FROM_CLIENT, 0).await?;
+            let n = 8 + h.len();
+            net.tell(In::Msg(id, serde_json::from_slice(&h)?, n))?;
+        }
+    };
+    let inputs = async {
+        loop {
+            let b = conn.read_datagram().await?;
+            // Nonsense in a datagram is ignored: it says nothing about
+            // the next one.
+            let Ok((acks, inputs)) = fast::decode_inputs(&b) else { continue };
+            fast.lock().unwrap().got(acks);
+            let mut n = b.len();
+            for i in inputs {
+                // The game skips the ones it already had.
+                net.tell(In::Msg(id, ClientMsg::Input(i), std::mem::take(&mut n)))?;
             }
         }
-        let _ = w.shutdown(std::net::Shutdown::Both);
-    });
-    if in_tx
-        .send(In::Join {
-            id,
-            version,
-            name,
-            key,
-            out: out_tx,
-        })
-        .is_err()
-    {
-        return;
-    }
-    while let Ok((m, _, n)) = wire::read::<ClientMsg>(&mut r) {
-        if in_tx.send(In::Msg(id, m, n)).is_err() {
-            break;
+    };
+    tokio::select! { e = write => e, e = read => e, e = inputs => e }
+}
+
+/// Send a player everything the game has for them, until it has no more:
+/// movement at once in datagrams, the rest in order over the stream.
+async fn send_all(
+    conn: &quinn::Connection,
+    mut w: quinn::SendStream,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<Out>,
+    fast: &Mutex<fast::Sender>,
+    waiting: &AtomicUsize,
+    sent: &AtomicU64,
+) -> Result<(), Error> {
+    let (tx, mut slow) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    let split = async {
+        while let Some((m, blob)) = rx.recv().await {
+            let m = match m {
+                ServerMsg::State(s) => {
+                    let max = conn.max_datagram_size().unwrap_or(1100);
+                    let (datagrams, rest) = fast.lock().unwrap().split(s, max);
+                    for d in datagrams {
+                        sent.fetch_add(d.len() as u64, Ordering::Relaxed);
+                        // One that cannot go is as good as lost.
+                        let _ = conn.send_datagram(d.into());
+                    }
+                    match rest {
+                        Some(s) => ServerMsg::State(s),
+                        None => {
+                            waiting.fetch_sub(1, Ordering::Relaxed);
+                            continue;
+                        }
+                    }
+                }
+                m => m,
+            };
+            tx.send((m, blob))?;
         }
-    }
-    let _ = in_tx.send(In::Gone(id));
+        drop(tx);
+        Ok::<_, Error>(())
+    };
+    let write = async {
+        let mut encoder = compact::Encoder::default();
+        while let Some(first) = slow.recv().await {
+            // Whatever else is waiting goes in the same write.
+            let (mut b, mut count) = (Vec::new(), 0);
+            let mut next = Some(first);
+            while let Some((m, blob)) = next {
+                b.extend(encoder.encode(m, &blob)?);
+                count += 1;
+                next = if b.len() < WRITE_TOGETHER { slow.try_recv().ok() } else { None };
+            }
+            sent.fetch_add(b.len() as u64, Ordering::Relaxed);
+            w.write_all(&b).await?;
+            waiting.fetch_sub(count, Ordering::Relaxed);
+        }
+        // The last words (why a player is refused) should arrive.
+        w.finish()?;
+        let _ = tokio::time::timeout(Duration::from_secs(2), w.stopped()).await;
+        Ok::<_, Error>(())
+    };
+    tokio::try_join!(split, write)?;
+    Ok(())
 }

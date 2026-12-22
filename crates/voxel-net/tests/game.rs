@@ -373,3 +373,20 @@ fn actions_are_rate_limited_and_projectiles_fly_on_clients_without_updates() {
     assert_eq!(r.hits.len(), 10);
     assert!(r.hits.iter().all(|t| t.is_none()), "all hit the ground: {:?}", r.hits);
 }
+
+/// The game's limit on players counts, and another engine version is told
+/// what to do.
+#[test]
+fn full_servers_and_other_versions_say_so() {
+    let d = tempfile::tempdir().unwrap();
+    let (world, files) = project(d.path());
+    let mut core = ServerCore::new(&d.path().join("server"), &world, files, "test").unwrap();
+    core.limits.players = 1;
+    let old = core.connect(1, voxel_net::VERSION - 1, "ana", true).unwrap_err();
+    assert!(old.contains("same engine version"), "{old}");
+    core.connect(1, voxel_net::VERSION, "ana", true).unwrap();
+    let full = core.connect(2, voxel_net::VERSION, "ben", true).unwrap_err();
+    assert!(full.contains("full (1 players)"), "{full}");
+    core.limits.players = 100;
+    core.connect(2, voxel_net::VERSION, "ben", true).unwrap();
+}

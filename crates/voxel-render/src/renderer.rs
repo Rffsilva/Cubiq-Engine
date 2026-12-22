@@ -478,7 +478,7 @@ impl Renderer {
         self.objects.prepare(&self.ctx.queue, input.camera.to_metres(), pixel_angle as f64);
         let clear = &self.world.clear;
         self.passes
-            .set_all_solid(!self.world.seen.meets(clear) && !self.objects.seen.meets(clear));
+            .set_all_solid(&self.ctx.queue, !self.world.seen.meets(clear) && !self.objects.seen.meets(clear));
         let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
         let prev = self.prev.as_ref();
         let prev_delta = prev

@@ -230,7 +230,8 @@ struct SeeThrough {
     medium: Pass,
     /// Primary for a camera that is.
     submerged: wgpu::ComputePipeline,
-    /// Shadow and light cache update for scenes without any.
+    /// The passes for scenes without any (primary has one anyway).
+    plain_shade: wgpu::ComputePipeline,
     plain_shadow: wgpu::ComputePipeline,
     plain_gi: wgpu::ComputePipeline,
     /// medium.wgsl's answer: which primary pipeline runs, and the material.
@@ -504,6 +505,18 @@ impl WorldPasses {
                 &primary.layout1,
                 None,
             ),
+            plain_shade: pipeline(
+                ctx,
+                "shade",
+                shaders::shade(&voxel_core::Settings {
+                    see_through: false,
+                    water_quality: 0,
+                    ..settings.clone()
+                }),
+                &world_layout,
+                &shade.layout1,
+                (gi_quality > 0).then_some(&gi.layout),
+            ),
             plain_shadow: pipeline(ctx, "shadow", shaders::shadow(false), &world_layout, &shadow.layout1, None),
             plain_gi: pipeline(
                 ctx,
@@ -516,7 +529,10 @@ impl WorldPasses {
             args: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("medium"),
                 size: 48,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::INDIRECT
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
         });
@@ -721,7 +737,14 @@ impl WorldPasses {
 
     /// Set before a frame when nothing see-through is loaded, so that no
     /// ray needs to look for any.
-    pub fn set_all_solid(&mut self, solid: bool) {
+    pub fn set_all_solid(&mut self, queue: &wgpu::Queue, solid: bool) {
+        if let Some(see) = &self.see
+            && solid
+            && !self.all_solid
+        {
+            // The camera is in no medium, and none was in view.
+            queue.write_buffer(&see.args, 0, &[0; 48]);
+        }
         self.all_solid = solid;
     }
 
@@ -775,7 +798,7 @@ impl WorldPasses {
         size: (u32, u32),
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
-        let Some(see) = &self.see else {
+        let Some(see) = self.see.as_ref().filter(|_| !self.all_solid) else {
             self.run(
                 enc,
                 &self.primary,
@@ -800,9 +823,9 @@ impl WorldPasses {
         }
     }
 
-    /// Whether [`Self::clear`] has anything to do (Settings::see_through).
+    /// Whether [`Self::clear`] may have anything to do.
     pub fn see_through(&self) -> bool {
-        self.see.is_some()
+        self.see.is_some() && !self.all_solid
     }
 
     /// Water, glass and what lies behind them, after shade.
@@ -866,7 +889,9 @@ impl WorldPasses {
     }
 
     pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
-        self.run(enc, &self.shade, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "shade", tw);
+        let pipeline = self.plain().map_or(&self.shade.pipeline, |s| &s.plain_shade);
+        let groups = (size.0.div_ceil(8), size.1.div_ceil(8), 1);
+        self.run_layers(enc, (&self.shade, pipeline), parity, groups, "shade", tw);
     }
 
     pub fn temporal(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {

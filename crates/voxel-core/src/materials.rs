@@ -230,10 +230,15 @@ impl MaterialSet {
     }
 }
 
-/// The materials of a table that light passes through.
+/// The materials of a table that the renderer draws as see-through: any
+/// that light passes through, and every liquid.
 pub fn see_through(table: &[MaterialGpu]) -> MaterialSet {
     let mut s = MaterialSet::default();
-    for (i, m) in table.iter().enumerate().filter(|(_, m)| transparency(m.packed) > 0.0) {
+    for (i, m) in table
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| transparency(m.packed) > 0.0 || m.packed & FLAG_LIQUID != 0)
+    {
         debug_assert!(i < TABLE_SIZE, "{m:?}");
         s.add(i as u16);
     }

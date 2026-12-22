@@ -1539,6 +1539,117 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             Ok(())
         })?,
     )?;
+    // Looping sounds in named slots (rain, birds, music).
+    let set_loop = move |call: &str, player: Option<u32>, slot: String, name: Option<String>, opts: Option<Table>| -> mlua::Result<()> {
+        let ok = !slot.is_empty() && slot.len() <= 40 && slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !ok {
+            return Err(rt_err(format!(
+                "{call}: the slot is 1 to 40 letters, digits, '_' or '-' (like \"weather\" or \"music\")"
+            )));
+        }
+        let mut a = ac.borrow_mut();
+        let name = name.unwrap_or_default();
+        if !name.is_empty() && !a.session.sound_exists(&name) {
+            return Err(rt_err(format!(
+                "{call}: there is no sound '{name}' (built in: {})",
+                voxel_audio_names()
+            )));
+        }
+        let mut view = voxel_net::loops::LoopView {
+            slot,
+            name,
+            volume: 1.0,
+            fade: 1.0,
+            pos: None,
+            entity: None,
+            player,
+        };
+        if let Some(t) = opts {
+            for pair in t.pairs::<String, Value>() {
+                let (k, v) = pair?;
+                let num = |v: &Value| match v {
+                    Value::Integer(n) => Some(*n as f64),
+                    Value::Number(n) => Some(*n),
+                    _ => None,
+                };
+                match k.as_str() {
+                    "volume" => match num(&v) {
+                        Some(x) if (0.0..=4.0).contains(&x) => view.volume = x as f32,
+                        _ => return Err(rt_err(format!("{call}: volume is a number from 0 to 4"))),
+                    },
+                    "fade" => match num(&v) {
+                        Some(x) if (0.0..=voxel_net::loops::MAX_FADE as f64).contains(&x) => view.fade = x as f32,
+                        _ => return Err(rt_err(format!("{call}: fade is seconds from 0 to 60"))),
+                    },
+                    "player" => match num(&v) {
+                        Some(x) if x >= 0.0 => view.player = Some(x as u32),
+                        _ => return Err(rt_err(format!("{call}: player is a player's id"))),
+                    },
+                    "at" => match &v {
+                        Value::Integer(_) | Value::Number(_) => {
+                            let id = num(&v).unwrap_or(-1.0);
+                            if id < 0.0 || !a.sim.entities.contains_key(&EntityId(id as u32)) {
+                                return Err(rt_err(format!("{call}: at: there is no entity {id}")));
+                            }
+                            view.entity = Some(id as u32);
+                        }
+                        _ => view.pos = Some(vec3(&v, &format!("{call}: at"))?.to_array()),
+                    },
+                    _ => {
+                        return Err(rt_err(format!("{call}: unknown option '{k}' (options: volume, fade, at, player)")));
+                    }
+                }
+            }
+        }
+        a.loops
+            .set(view)
+            .map_err(|e| rt_err(format!("{call}: {e}; end one with game.end_loop(slot)")))
+    };
+    set(
+        "loop",
+        scope.create_function(move |_, (slot, name, opts): (String, Option<String>, Option<Table>)| {
+            set_loop("game.loop", None, slot, name, opts)
+        })?,
+    )?;
+    set(
+        "loop_to",
+        scope.create_function(move |_, (player, slot, name, opts): (u32, String, Option<String>, Option<Table>)| {
+            set_loop("game.loop_to", Some(player), slot, name, opts)
+        })?,
+    )?;
+    set(
+        "end_loop",
+        scope.create_function(move |_, (slot, player): (String, Option<u32>)| Ok(ac.borrow_mut().loops.remove(&slot, player)))?,
+    )?;
+    set(
+        "loops",
+        scope.create_function(move |lua, player: Option<u32>| {
+            let a = ac.borrow();
+            let list = match player {
+                Some(p) => a.loops.for_player(EntityId(p)),
+                None => a.loops.list.clone(),
+            };
+            let out = lua.create_table()?;
+            for (i, l) in list.iter().enumerate() {
+                let t = lua.create_table()?;
+                t.set("slot", l.slot.as_str())?;
+                t.set("name", l.name.as_str())?;
+                t.set("volume", l.volume)?;
+                t.set("fade", l.fade)?;
+                if let Some(p) = l.player {
+                    t.set("player", p)?;
+                }
+                if let Some(e) = l.entity {
+                    t.set("entity", e)?;
+                }
+                if let Some(p) = l.pos {
+                    t.set("pos", pos_table(lua, p)?)?;
+                }
+                out.set(i + 1, t)?;
+            }
+            Ok(out)
+        })?,
+    )?;
     set(
         "effect",
         scope.create_function(move |_, (name, pos, dir, material): (String, Value, Value, Option<String>)| {
@@ -1661,7 +1772,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 return Err(rt_err(format!("game.spawn: there is no prefab '{m}'")));
             }
             if let Some(r) = &rig
-                && a.session.rig_get(r).is_err()
+                && a.session.rig_shared(r).is_err()
             {
                 return Err(rt_err(format!("game.spawn: there is no rig '{r}'")));
             }
@@ -1881,7 +1992,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             };
             if let Some(c) = &clip {
                 let r = rig.ok_or_else(|| rt_err(format!("game.play: entity {id} has no rig (game.rig sets one)")))?;
-                let rig = a.session.rig_get(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
+                let rig = a.session.rig_shared(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
                 if !rig.clips.contains_key(c) {
                     let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
                     return Err(rt_err(format!(
@@ -1900,7 +2011,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, name): (u32, Option<String>)| {
             let mut a = ac.borrow_mut();
             if let Some(r) = &name
-                && let Err(e) = a.session.rig_get(r)
+                && let Err(e) = a.session.rig_shared(r)
             {
                 return Err(rt_err(format!("game.rig: {}", e.message)));
             }
@@ -2226,9 +2337,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 let (field, max) = match k.as_str() {
                     "saved_values" => (&mut l.saved_values, voxel_net::players::MAX_KEYS_CEILING),
                     "screen_values" => (&mut l.screen_values, voxel_net::core::MAX_SCREEN_VALUES_CEILING),
+                    "players" => (&mut l.players, voxel_net::MAX_PLAYERS_CEILING),
                     _ => {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are saved_values and screen_values"
+                            "{W}: unknown setting '{k}'; settings are players, saved_values and screen_values"
                         )));
                     }
                 };
@@ -2249,6 +2361,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |lua, ()| {
             let l = *ac.borrow().limits;
             let t = lua.create_table()?;
+            t.raw_set("players", l.players)?;
             t.raw_set("saved_values", l.saved_values)?;
             t.raw_set("screen_values", l.screen_values)?;
             Ok(t)

@@ -10,6 +10,7 @@
 pub mod brain;
 mod diagnose;
 pub mod kit;
+pub mod loadtest;
 mod runtime;
 mod trace;
 
@@ -39,6 +40,10 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "hud",
     "sound",
     "sound_to",
+    "loop",
+    "loop_to",
+    "end_loop",
+    "loops",
     "ask",
     "track",
     "effect",

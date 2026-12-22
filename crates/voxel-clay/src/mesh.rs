@@ -147,16 +147,27 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
     let felt = spread(live.chunks(16).collect(), |live| {
         let mut out = Vec::new();
         for b in live {
-            for i in 0..(B + 1) * (B + 1) * (B + 1) {
-                let o = IVec3::new(i % (B + 1), i / (B + 1) % (B + 1), i / (B + 1) / (B + 1));
-                // The far sides belong to the next block, where there is one.
-                let next = o / B;
-                if next != IVec3::ZERO && on.contains(&(*b + next)) {
-                    continue;
+            // Eight corners at a time: where the surface is far, one look in
+            // their middle says on which side of it they all are.
+            const H: i32 = (B + 2) / 2;
+            for h in 0..H * H * H {
+                let h = IVec3::new(h % H, h / H % H, h / H / H) * 2;
+                let mid = f.at(g, at(*b * B + h) + turn * (cell * 0.5)).d;
+                let far = mid.abs() > cell.length() * 0.5 * 1.35 + cell.max_element() * 1.35;
+                for i in 0..8 {
+                    let o = h + IVec3::new(i & 1, i >> 1 & 1, i >> 2);
+                    if o.max_element() > B {
+                        continue;
+                    }
+                    // The far sides belong to the next block, where there is one.
+                    let next = o / B;
+                    if next != IVec3::ZERO && on.contains(&(*b + next)) {
+                        continue;
+                    }
+                    let c = *b * B + o;
+                    let d = if far { mid } else { f.at(g, at(c)).d };
+                    out.push((c, if d == 0.0 { 1e-9 } else { d }));
                 }
-                let c = *b * B + o;
-                let d = f.at(g, at(c)).d;
-                out.push((c, if d == 0.0 { 1e-9 } else { d }));
             }
         }
         out
