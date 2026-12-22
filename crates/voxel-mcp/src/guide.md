@@ -505,6 +505,15 @@ a dog's gaits, a bird, a snake, an insect...).
   keeps its six stiff parts and its clips. Delete
   `assets/rigs/player.toml` (its own clips go with it, so save them
   first) or add the library character again to get the joints.
+- A sword, staff or torch in the hand: `hold sword hand_r length=0.75
+  blade`, then in the poses `sword to=front+up edge=down` (or a direction
+  `to=1,0.2,0`, or `aim=` at a place). The engine works out wrist, forearm
+  and elbow; `grip hand_l sword at=-0.15` puts the other hand on it too.
+  The report's `held` says where it points, how fast the tip goes and if
+  the edge leads, and `play_it` has the `game.attach` line that puts your
+  model in the hand exactly so (name the thing like your prefab); look
+  at it with `rig_preview` and `carry`. Ready ones: `sword_cut`, `sword_slash`,
+  `sword_thrust`, `staff_strike`.
 - Another rig: `"rig": "player"`. Parts are matched by name; joints a rig
   does not have are folded into the ones it has, and the answer lists
   what was left out.
@@ -515,7 +524,9 @@ a dog's gaits, a bird, a snake, an insect...).
 - `motion_match {"file": "refs/walk.bvh", "loop_seconds": [0.8, 1.5],
   "onto_height": 1.75, "save_as": "walk"}` writes a real recording as
   Kata and says how close it is (0-100 over twelve measures; 97 and up is
-  under 2 mm). `within_mm: 30` gives a short sketch to edit.
+  under 2 mm). `within_mm: 30` gives a short sketch to edit. A take starts
+  at the origin facing forward; `keep_place: true` leaves it where it
+  stood in its scene (two people recorded together).
 - `motion_compare {"a": {"file": "refs/kick.bvh"}, "b": {"name":
   "my-kick"}}` measures how alike two movements are.
 - `motion_source` gives the Kata of a movement; `motion_delete` removes
@@ -626,8 +637,14 @@ exactly that, and the engine counts whether it is so.
   `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
   then look at the picture for taste.
 - `model_look {"name": "demon", "part": "head"}` looks closer without
-  saving; `"style": "stone"` tries another style; `"file":
+  saving; `"fine": true` shows pores, veins and scratches up close (a
+  realistic model needs several rounds: see `demon_real` and `man` in the examples,
+  and `raise` and `dent` in the language); `"style": "stone"` tries
+  another style; `"file":
   "assets/import/fox.glb"` studies a model file the same way.
+- Trees, grass, petals, crowds: `branches` grows a tree, and one line with
+  `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
+  twigs or ground (see `{"example": "cherry"}`).
 - `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
   to paste, how it is drawn, how wide the thing is at each height, its
   outline in letters. Then write the model, and
@@ -1034,6 +1051,50 @@ For a quick plain prop from a few words, `model_design` is enough.
   players see them), fix framing, save again.
 - A script plays it: `game.cutscene(player, name)` (nil = everyone).
   Players' characters stand still while they watch.
+
+## Films: a scene, its actors and its sound as one file
+
+A cutscene moves the camera through a game's world. A film is made for the
+picture alone: one JSON file with models written in Clay, actors moved by
+Kata, cloth, falling petals, light, camera and a sound. An actor is worked
+out anew for every picture, so skin and cloth bend; this is too slow for
+play and not usable in a game.
+
+- Write the file into the project, for example `films/duel.json`. File
+  names in it count from its own folder.
+- `film_look {"file": "films/duel.json", "times": [0, 1.5, 3]}` shows
+  moments of it. Fix what looks wrong, look again.
+- `cubiq film films/duel.json --video duel.mp4` draws all of it (the
+  video needs ffmpeg). `--from 40 --to 80 --step 10` draws a few pictures
+  only, `--size 416,416` small ones, `--join` makes the video from
+  pictures that are there already, so that several runs can share the work.
+
+```json
+{"seconds": 2, "fps": 24, "width": 960, "height": 540,
+ "light": {"time": 0, "ambient": 4, "bloom": 0.3},
+ "camera": {"fov": 45, "keys": [{"t": 0, "pos": [4, 1, 0], "look_at": [0, 1, 0]},
+                                {"t": 2, "pos": [5, 1, 1], "look_at": [0, 1, 0]}]},
+ "models": {"lamp": {"clay": "lamp.clay", "voxel": 0.02, "glow": 1.5},
+            "petal": {"clay": "petal.clay", "voxel": 0.004}},
+ "props": [{"model": "lamp", "pos": [-2, 0, 1], "yaw": 30}],
+ "actors": [{"clay": "hero.clay", "motion": "bow.kata", "voxel": 0.01,
+             "finer": {"head": 0.004},
+             "cloth": [{"kind": "skirt", "bone": "hips", "colour": "#98242e", "length": 0.8,
+                        "top": [0.125, 0.15], "hem": [0.3, 0.5], "pleats": 16, "pleat_depth": 0.03, "pleat_line": 0.3},
+                       {"kind": "sleeve", "bone": "arm_r", "colour": "#e9e7e4", "length": 0.55,
+                        "top": [0.05, 0.05], "hem": [0.06, 0.4]}]}],
+ "falling": [{"model": "petal", "count": 40, "min": [-3, 0, -3], "max": [3, 4, 3],
+              "velocity": [0.2, -0.45, 0.3], "to": 2}],
+ "sound": "bow.wav"}
+```
+
+An actor's Clay body needs joints named as Kata's (`body human` has them)
+and about the height of the Kata body. `props` may have `from` (seconds)
+and `with_camera` (a moon that keeps its place in the picture). `blur`
+[{from, to, samples: 6, shutter: 0.7}] draws fast moments with motion
+blur. `held` puts a model in a hand; `aim` [{t, up, front}] says where it
+points when the hand's own turn is not enough. A second skirt with an
+`arc` ([30, 330]: open in front) lies over the first.
 
 ## Game screens (HUD and menus)
 

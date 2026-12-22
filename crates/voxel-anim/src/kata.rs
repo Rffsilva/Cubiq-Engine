@@ -72,6 +72,7 @@ pub fn body_of(rig: &Rig) -> Option<Body> {
     Some(Body {
         kind: "human".into(),
         bones,
+        held: Vec::new(),
     })
 }
 
@@ -175,6 +176,59 @@ pub fn airborne(rig: &Rig, kata: &Kata) -> Clip {
         })
         .collect();
     motion_clip(rig, &m, events).0
+}
+
+/// How a model goes in the hand of a rig that a movement put something in:
+/// what `game.attach` needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carried {
+    pub what: String,
+    pub part: String,
+    /// Metres from the part's centre to the middle of the thing.
+    pub offset: [f64; 3],
+    /// The turn of a model that stands with its tip up (y) and its edge to
+    /// the front (x), in the part's own.
+    pub rot: DQuat,
+    /// Metres from end to end.
+    pub long: f64,
+}
+
+impl Carried {
+    /// Yaw, pitch and roll for `game.attach`, of a model that may stand on
+    /// its tip, or have its edge to the side (z).
+    pub fn turn(&self, tip_down: bool, edge_side: bool) -> [f64; 3] {
+        let mut q = self.rot;
+        if tip_down {
+            q *= DQuat::from_rotation_x(std::f64::consts::PI);
+        }
+        if edge_side {
+            q *= DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        }
+        let (yaw, pitch, roll) = q.to_euler(glam::EulerRot::YZX);
+        [-yaw, pitch, roll].map(|a| (a.to_degrees() * 10.0).round() / 10.0 + 0.0)
+    }
+}
+
+/// Everything `body` holds, on `rig` (whose hand must be a part of its own).
+pub fn carried(rig: &Rig, body: &Body) -> Vec<Carried> {
+    body.held
+        .iter()
+        .filter_map(|h| {
+            let part = rig.parts.iter().find(|p| bone_of(rig, body, &p.name) == Some(h.hand))?;
+            let size = DVec3::from_array(part.pivot).length() / body.bones[h.hand].at.length().max(1e-6);
+            let g = &h.grasp;
+            let middle = g.palm * size + g.along * ((h.length - h.butt) / 2.0) - DVec3::from_array(part.offset);
+            let turn = DQuat::from_mat3(&glam::DMat3::from_cols(g.edge, g.along, g.edge.cross(g.along)));
+            let neat = |v: f64, k: f64| (v * k).round() / k + 0.0;
+            Some(Carried {
+                what: h.name.clone(),
+                part: part.name.clone(),
+                offset: middle.to_array().map(|v| neat(v, 1000.0)),
+                rot: turn,
+                long: neat(h.length + h.butt, 1000.0),
+            })
+        })
+        .collect()
 }
 
 /// The speed of a loop that went `way` metres on `body`, on `rig`.
@@ -370,6 +424,7 @@ pub fn motion_of(rig: &Rig, clip: &Clip) -> Motion {
         body: Body {
             kind: if person { "human" } else { "custom" }.into(),
             bones,
+            held: Vec::new(),
         },
         fps,
         root: Vec::with_capacity(count),

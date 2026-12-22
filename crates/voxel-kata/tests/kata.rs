@@ -1,5 +1,6 @@
 //! The language from text to verdict, and recordings from file to text.
 
+use glam::DVec3;
 use voxel_kata::{Body, Motion, bvh, change, compare::compare, eyes, matcher, moves, parse};
 
 fn made(source: &str) -> Motion {
@@ -293,4 +294,122 @@ fn the_guide_is_whole_and_its_examples_work() {
     parse(&format!("{poses}\nat 0 guard\nat 0.16 guard: hips fwd=0.06 up=-0.09\nat 0.50 strike snap: hips fwd=0.20\nat +0.07 same\nat 1.4 guard stop\nat 2 mirror guard\nlag 0.03\nplant foot_l 0-0.5\nair 1.4-2\nwave chest bend=2 every=3\nwave head twist=3 every=4 phase=0.25 on=0-2\nevent 0.50 hit")).unwrap();
     parse("base walk\nat 0: arm_r to=up").unwrap();
     parse("body custom\nbone root at=0,0.5,0\nbone tail parent=root at=-0.1,0,0 tip=-0.3,0,0\ntrack tail 0:0 1:30").unwrap();
+}
+
+/// How far the first held thing is off a direction at `t`, degrees.
+fn off(m: &Motion, t: f64, to: DVec3) -> f64 {
+    let p = m.placed((t * m.fps).round() as usize);
+    m.body.held[0].way(&p).angle_between(to).to_degrees()
+}
+
+#[test]
+fn a_held_thing_points_where_it_is_told() {
+    let ways = [
+        ("front+up", DVec3::new(1.0, 1.0, 0.0)),
+        ("back+up", DVec3::new(-1.0, 1.0, 0.0)),
+        ("up", DVec3::Y),
+        // Just against the way it lies in the hanging hand.
+        ("-0.9659258,0.2588190,0", DVec3::new(-0.9659258, 0.258819, 0.0)),
+        ("1,-0.3,-0.5", DVec3::new(1.0, -0.3, -0.5)),
+        ("left", -DVec3::Z),
+        ("across", -DVec3::Z),
+    ];
+    for hand in ["at=0.4,1.2,0.1", "at=0.16,1.75,0.05", "swing=60"] {
+        for (way, to) in ways {
+            for lag in ["", "\nlag 0.02"] {
+                let m = made(&format!(
+                    "hold sword hand_r length=0.8 blade{lag}\npose a: spine bend=10 twist=20; arm_r spread=5; {} {hand}; sword to={way}\nat 0 a\nat 0.5 a: hips turn=0\nat 1 a",
+                    if hand.starts_with("at") { "hand_r" } else { "arm_r" }
+                ));
+                assert!(off(&m, 0.5, to) < 0.5, "{hand} {way}: {:.1} degrees off", off(&m, 0.5, to));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_thrust_keeps_its_point_on_the_target() {
+    let m = made(
+        "hold sword hand_r length=0.8 angle=40 blade\npose a: hand_r at=0.2,1.1,0.2; sword to_on=front\npose b: hips turn=-30; spine bend=20; hand_r at=0.6,1.3,0.1; sword to_on=front\nat 0 a\nat 0.4 b snap",
+    );
+    for f in 0..m.frames() {
+        assert!(off(&m, f as f64 / m.fps, DVec3::X) < 1.0, "{f}");
+    }
+}
+
+#[test]
+fn both_hands_stay_on_the_sword() {
+    let m = made(moves::source("sword_cut").unwrap());
+    let h = &m.body.held[0];
+    let o = h.also[0];
+    for f in 0..m.frames() {
+        let p = m.placed(f);
+        let fist = p.at[o.hand] + p.rot[o.hand] * o.grasp.palm;
+        assert!(fist.distance(h.fist(&p) + h.way(&p) * o.at) < 0.01, "{f}");
+    }
+    // Mirrored it is a left-handed cut.
+    let mut k = parse(moves::source("sword_cut").unwrap()).unwrap();
+    k.mirror = true;
+    let l = k.motion(60.0);
+    let (a, b) = (m.placed(40), l.placed(40));
+    let (x, y) = (h.tip(&a), l.body.held[0].tip(&b));
+    assert!(x.distance(DVec3::new(y.x, y.y, -y.z)) < 1e-6);
+    assert_eq!(l.body.bones[l.body.held[0].hand].name, "hand_l");
+}
+
+#[test]
+fn a_torch_stays_upright_on_a_walk() {
+    let m = made("base walk\nhold torch hand_r length=0.4\nat 0: torch to=up");
+    for f in 0..m.frames() {
+        assert!(off(&m, f as f64 / m.fps, DVec3::Y) < 0.1);
+    }
+}
+
+#[test]
+fn a_track_gives_exact_directions() {
+    let m = made("hold sword hand_r\nat 0: arm_r swing=60\nat 1: arm_r swing=90\ntrack sword 0:1,0,0 1:0,1,0");
+    assert!(off(&m, 0.0, DVec3::X) < 0.1 && off(&m, 1.0, DVec3::Y) < 0.1);
+}
+
+#[test]
+fn a_forearm_rolls_without_changing_the_bend() {
+    let m = made("at 0: elbow_r bend=90 roll=70; elbow_l bend=90 roll=70\nat 1 same");
+    let p = m.placed(10);
+    for s in ["_l", "_r"] {
+        let i = |n: &str| m.body.index(&format!("{n}{s}")).unwrap();
+        let fore = p.at[i("hand")] - p.at[i("elbow")];
+        assert!(fore.normalize().distance(DVec3::X) < 1e-6);
+        // The palm, which faces in at rest, is nearly down.
+        let inward = if s == "_r" { -DVec3::Z } else { DVec3::Z };
+        assert!((p.rot[i("hand")] * inward).y < -0.9);
+    }
+}
+
+#[test]
+fn eyes_see_what_a_blade_does_wrong() {
+    let kinds = |src: &str| -> Vec<&'static str> { eyes::look(&made(src), None).problems.iter().map(|p| p.kind).collect() };
+    let cut = |edge: &str, low: &str| {
+        format!(
+            "hold sword hand_r length=0.8 blade\npose a: hand_r at=0.2,1.7,0.2; sword to=-0.3,1,0 edge=up\npose b: hand_r at=0.6,1.1,0.2; sword to={low} edge={edge}\nat 0 a\nat 0.3 a\nat 0.45 b linear\nat 1 b"
+        )
+    };
+    assert!(!kinds(&cut("down", "1,0,0")).contains(&"edge_off"));
+    assert!(kinds(&cut("right", "1,0,0")).contains(&"edge_off"));
+    assert!(kinds(&cut("down", "0.1,-1,0").replace("length=0.8", "length=1.3")).contains(&"in_the_floor"));
+    assert!(kinds("hold staff hand_r length=0.8\nat 0: hand_r at=0.5,1.2,0; staff to=back\nat 1 same").contains(&"through_body"));
+    let far = "hold bar hand_r length=1\ngrip hand_l bar at=0.9\nat 0: arm_r spread=90; bar to=right\nat 1 same";
+    assert!(kinds(far).contains(&"lost_grip"));
+}
+
+#[test]
+fn mistakes_about_held_things_say_what_to_write() {
+    let told = |src: &str, word: &str| {
+        let e = parse(src).unwrap_err();
+        assert!(e.iter().any(|p| p.message.contains(word)), "{e:?}");
+    };
+    told("hold sword foot_r\nat 0 stand", "a name and a hand");
+    told("hold sword hand_r\nat 0: sword to=sideways", "to=front+up");
+    told("hold sword hand_r\nat 0: sword edge=down", "where it points first");
+    told("hold sword hand_r\ngrip hand_r sword\nat 0 stand", "holds it already");
+    told("hold head hand_r\nat 0 stand", "already the name");
 }

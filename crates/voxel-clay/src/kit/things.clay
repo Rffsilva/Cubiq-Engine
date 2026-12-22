@@ -17,6 +17,26 @@ def tree "a leafy tree" height=4 crown=1 trunk=bark leaves=leaves seed=1
     end
 end
 
+def leaf_twig "a sprig of three leaves growing up, to strew over branches" size=0.12 color=leaves
+  color leaves #3f7a2c to=#86b04a along=up
+  let s = size
+  plate 0,0 s*0.3,s*0.28 s*0.2,s*0.7 0,s -s*0.2,s*0.7 -s*0.3,s*0.28 plane=side thick=s*0.05 color=color
+  plate 0,0 s*0.3,s*0.28 s*0.2,s*0.7 0,s -s*0.2,s*0.7 -s*0.3,s*0.28 plane=side thick=s*0.05 turn=60,20,60 at=0,s*0.15,0 color=color
+  plate 0,0 s*0.3,s*0.28 s*0.2,s*0.7 0,s -s*0.2,s*0.7 -s*0.3,s*0.28 plane=side thick=s*0.05 turn=60,0,200 at=0,s*0.25,0 color=color
+end
+
+def blossom "a small flower opening up, to strew over branches" size=0.1 color=petals heart=petals
+  color petals #f3c3d2 to=#e892b0 along=up
+  let s = size
+  plate 0,0 s*0.2,s*0.17 s*0.42,s*0.15 s*0.5,0 s*0.42,-s*0.15 s*0.2,-s*0.17 plane=top thick=s*0.05 turn=-28,0,0 ring=5 color=color
+  ball size=s*0.18 at=0,s*0.05,0 color=heart
+end
+
+def tree_real "a real tree with branches, twigs and roots; put leaves on it with: use leaf_twig copies=2000 over=twigs" height=6 wide=5 r=0.22 twigs=130 gnarl=0.3 droop=0 seed=1 trunk=bark
+  color bark #6b5444 surface=bark size=0.1 depth=0.012
+  branches height=height crown=wide,height*0.7,wide r=r twigs=twigs gnarl=gnarl droop=droop seed=seed color=trunk
+end
+
 def pine "a pointed evergreen tree" height=5 trunk=bark leaves=needles layers=5
   color bark #6b4a30 surface=bark size=0.12 depth=0.02
   color needles #2f5d3a to=#4d8052 along=up surface=rough size=0.18 depth=0.05

@@ -95,6 +95,18 @@ async fn write_and_see_movement_in_kata() {
     let what = fast["seen"]["facts"]["fastest_foot"]["what"].as_str().unwrap();
     assert_eq!(what, "left foot", "{fast}");
 
+    // A sword in the hand: where it points, and the line that puts a model there.
+    let cut = ok(&mut c, "motion_write", json!({"name": "cut", "source": "base sword_cut"})).await;
+    assert_eq!(cut["seen"]["held"][0]["what"], json!("sword"), "{cut}");
+    let line = "game.attach(id, \"hand_r\", \"sword\", {offset = {";
+    assert!(cut["play_it"].as_str().unwrap().contains(line), "{}", cut["play_it"]);
+
+    // A project's own version of a ready movement can start from it, twice.
+    for _ in 0..2 {
+        let own = json!({"name": "bow", "source": "base bow\nspeed 1.1", "overwrite": true});
+        ok(&mut c, "motion_write", own).await;
+    }
+
     // Mistakes come all together, with their lines, and nothing is saved.
     let bad = c
         .call("motion_write", json!({"name": "bad", "source": "pose a: kne_l bend=9\nat 0 b"}))
@@ -160,6 +172,17 @@ async fn copy_a_recording() {
     assert_eq!(r["clip"]["looping"], json!(true), "{r}");
     assert_eq!(r["clip"]["travel"], json!([0.0, 0.0]), "a loop stays in place");
     assert_eq!(r["comparison"]["measures"].as_array().unwrap().len(), 12);
+
+    // Taken from its middle it starts at the origin, or stays where it was.
+    let take = json!({"file": "refs/walk.bvh", "from": 2.0, "to": 3.0});
+    let r = ok(&mut c, "motion_match", take.clone()).await;
+    assert!(r["begins"][0].as_f64().unwrap().abs() < 0.02, "{}", r["begins"]);
+    let mut there = take;
+    there["keep_place"] = json!(true);
+    let r = ok(&mut c, "motion_match", there).await;
+    let was = m.root[120].x;
+    assert!((r["begins"][0].as_f64().unwrap() - was).abs() < 0.05, "{} {was}", r["begins"]);
+    assert!(r["comparison"]["similarity"].as_f64().unwrap() > 90.0, "{}", r["comparison"]);
 
     let far = ok(
         &mut c,
