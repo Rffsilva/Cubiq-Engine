@@ -221,6 +221,7 @@ impl State {
         self.engine_for(world, output)?;
         self.sync_edits(world);
         self.set_objects(&world.objects);
+        self.set_people(&world.people);
         Ok(self.engine.as_mut().expect("made above"))
     }
 
@@ -251,6 +252,41 @@ impl State {
             }
         }
         self.seen_edits = Some((id, version, now));
+    }
+
+    /// Draw these smooth people from now on.
+    fn set_people(&mut self, people: &[voxel_api::people::ScenePerson]) {
+        let Some(eng) = self.engine.as_mut() else { return };
+        let r = &mut eng.renderer;
+        // Pictures are looked at closely: less noise in the light.
+        r.smooth.sky_rays = 4;
+        let figures = people
+            .iter()
+            .map(|p| {
+                for q in &p.pictures {
+                    if !r.smooth.has_picture(q.key)
+                        && let Err(e) = r.smooth.set_picture(&r.ctx, q.key, q.is.size, &q.is.rgba, q.is.colour)
+                    {
+                        log::warn!("render: a person's picture: {e}");
+                    }
+                }
+                for m in &p.meshes {
+                    if !r.smooth.has_mesh(m.key)
+                        && let Err(e) = r.smooth.set_mesh(&r.ctx, m.key, &m.is)
+                    {
+                        log::warn!("render: a person's mesh: {e}");
+                    }
+                }
+                voxel_render::smooth::SmoothFigure {
+                    meshes: p.meshes.iter().map(|m| m.key).collect(),
+                    place: p.place,
+                    joints: p.joints.clone(),
+                    rods: p.rods.clone(),
+                    ball: p.ball,
+                }
+            })
+            .collect();
+        r.smooth.set_figures(figures);
     }
 
     /// Draw `objects` from now on, uploading models the GPU lacks. When the

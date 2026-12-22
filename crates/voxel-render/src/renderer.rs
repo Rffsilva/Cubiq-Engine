@@ -152,12 +152,15 @@ pub struct Renderer {
     pub world: WorldGpu,
     /// Moving voxel objects drawn with the world.
     pub objects: ObjectsGpu,
+    /// Smooth, jointed figures: people, clothes, hair.
+    pub smooth: crate::smooth::SmoothGpu,
     pub passes: WorldPasses,
     pub present: PresentPass,
     pub bloom: BloomPass,
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
+    smooth_bound: bool,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
     /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
@@ -270,6 +273,7 @@ impl Renderer {
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
         let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality, settings.gi_quality);
+        let smooth = crate::smooth::SmoothGpu::new(&ctx);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
         {
@@ -289,11 +293,13 @@ impl Renderer {
             settings,
             world,
             objects,
+            smooth,
             passes,
             present,
             bloom,
             grade: Grade::default(),
             timers,
+            smooth_bound: false,
             output_format,
             frame_index: 0,
             light: Default::default(),
@@ -330,6 +336,7 @@ impl Renderer {
         self.dynres = dynres;
         self.scale = start;
         self.passes.resize(&self.ctx, alloc, output);
+        self.smooth_bound = false;
         let h = &self.passes.images.history;
         self.bloom.set_sources(&self.ctx, output, [&h[0].view, &h[1].view]);
         self.present.set_sources(
@@ -536,6 +543,17 @@ impl Renderer {
             vignette: grade.vignette,
         };
 
+        let people = self.smooth.active();
+        if people {
+            let sun = input.sun.normalize();
+            let camera = input.camera.to_metres();
+            self.smooth
+                .prepare(&self.ctx, camera, (forward, right, up), sun, size, jitter, self.frame_index);
+            if self.smooth.fit(&self.ctx, alloc) || !self.smooth_bound {
+                self.passes.bind_smooth(&self.ctx, &self.smooth);
+                self.smooth_bound = true;
+            }
+        }
         let mut enc = self
             .ctx
             .device
@@ -548,8 +566,11 @@ impl Renderer {
         }
         let t = self.timers.pass("primary");
         p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
+        if people {
+            self.smooth.cast(&mut enc);
+        }
         let t = self.timers.pass("shadow");
-        p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        p.shadow(&mut enc, parity, size, people, self.timers.compute_writes(t));
         let gi_on = input.toggles.gi && p.gi.quality > 0;
         if gi_on {
             // Pictures that start from scratch (teleports, MCP renders)
@@ -566,6 +587,11 @@ impl Renderer {
         }
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        if people {
+            self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size);
+            let t = self.timers.pass("smooth");
+            p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
+        }
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));
         if bloom_on {

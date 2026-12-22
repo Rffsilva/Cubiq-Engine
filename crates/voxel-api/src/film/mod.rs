@@ -139,7 +139,11 @@ pub struct Prop {
 #[serde(deny_unknown_fields)]
 pub struct Actor {
     /// Clay text of the body, its joints named as in Kata.
+    #[serde(default)]
     pub clay: String,
+    /// A smooth person instead of a body of voxels.
+    #[serde(default)]
+    pub person: Option<crate::people::Person>,
     /// Kata text of the movement.
     pub motion: String,
     #[serde(default = "fine")]
@@ -226,6 +230,7 @@ struct Player {
     moved_by: Vec<Option<usize>>,
     wardrobe: Wardrobe,
     drapes: Vec<Drape>,
+    person: Option<Arc<crate::people::Made>>,
 }
 
 /// A film with its models built and its cloth worked out.
@@ -435,8 +440,20 @@ impl Set {
                 let all: Vec<String> = p.iter().map(|p| format!("line {}: {}", p.line, p.message)).collect();
                 ApiError::invalid(format!("{field}.motion"), all.join("; "))
             })?;
-            let motion = kata.motion(DRAPES);
-            let body = clay(&a.clay, &field)?;
+            let mut motion = kata.motion(DRAPES);
+            let person = match &a.person {
+                Some(p) => {
+                    let made = crate::people::make(p).map_err(|e| ApiError::invalid(format!("{field}.person"), e))?;
+                    fit(&mut motion, &made.figure);
+                    Some(Arc::new(made))
+                }
+                None => None,
+            };
+            let body = if a.clay.is_empty() && person.is_some() {
+                Model::default()
+            } else {
+                clay(&a.clay, &field)?
+            };
             let turns = vec![DQuat::IDENTITY; motion.body.bones.len()];
             let root = motion.body.bones.first().map_or(DVec3::ZERO, |b| b.at);
             let rest = voxel_kata::motion::place(&motion.body, root, &turns);
@@ -462,6 +479,7 @@ impl Set {
                 moved_by,
                 wardrobe,
                 drapes,
+                person,
             });
         }
         let edits = Arc::new(EditList::default());
@@ -547,7 +565,7 @@ impl Set {
             .players
             .iter()
             .zip(&self.film.actors)
-            .map(|(p, a)| player(p, a, t, &mut table))
+            .map(|(p, a)| if p.person.is_some() { Ok((Vec::new(), placed(p, t))) } else { player(p, a, t, &mut table) })
             .collect();
         self.table = table;
         let bodies = bodies?;
@@ -592,6 +610,14 @@ impl Set {
                 out.push(self.put(&self.shapes[&f.model], p, rot, f.scale * size));
             }
         }
+        let mut people = Vec::new();
+        for (a, p) in self.film.actors.iter().zip(&self.players) {
+            let Some(made) = &p.person else { continue };
+            let (root, turns) = p.motion.at(t);
+            let turn = |n: &str| p.motion.body.index(n).map(|i| turns[i].as_quat());
+            let step = root - p.motion.body.bones[0].at;
+            people.push(made.posed(turn, step.as_vec3(), glam::DAffine3::from_translation(DVec3::from_array(a.pos))));
+        }
         for ((body, placed), (a, p)) in bodies.iter().zip(self.film.actors.iter().zip(&self.players)) {
             let shift = DVec3::from_array(a.pos);
             for b in body {
@@ -612,8 +638,34 @@ impl Set {
             palette: self.table.table(),
             light: self.light,
             objects: Arc::new(out),
+            people: Arc::new(people),
         })
     }
+}
+
+fn placed(p: &Player, t: f64) -> Placed {
+    let (root, turns) = p.motion.at(t);
+    voxel_kata::motion::place(&p.motion.body, root, &turns)
+}
+
+/// Gives a movement the lengths of a person's bones, so that feet stay on
+/// the floor and everything that hangs on the bones fits.
+fn fit(m: &mut Motion, f: &voxel_human::Figure) {
+    let before = m.body.bones[0].at.y;
+    for b in &mut m.body.bones {
+        if let Some(i) = f.find(&b.name) {
+            // Joints between two of Kata's bones belong to the lower one.
+            let mut at = f.joints[i].at.as_dvec3();
+            let mut up = f.joints[i].parent;
+            while let Some(u) = up.filter(|u| b.parent.is_some() && f.joints[*u].name.contains("twist")) {
+                at += f.joints[u].at.as_dvec3();
+                up = f.joints[u].parent;
+            }
+            b.at = at;
+        }
+    }
+    let k = m.body.bones[0].at.y / before.max(1e-6);
+    m.root.iter_mut().for_each(|r| *r *= k);
 }
 
 /// How a held thing is turned: its up side along `up`, its front `front`.

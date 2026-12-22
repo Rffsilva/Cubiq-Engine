@@ -1,0 +1,484 @@
+//! Pictures for people, painted from numbers: skin, eyes, brows, strands of
+//! hair and the fine relief of skin and cloth. Skin is painted by where a
+//! place is on the body, so it fits every person.
+
+use std::sync::OnceLock;
+
+use glam::{Vec2, Vec3};
+use voxel_human::Figure;
+
+/// RGBA, 8 bits, rows from the top.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub size: (u32, u32),
+    pub rgba: Vec<u8>,
+    /// Colours (sRGB), or plain numbers.
+    pub colour: bool,
+}
+
+fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
+    let mut h = seed.wrapping_mul(0x9e37_79b9) ^ (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    h as f32 / u32::MAX as f32
+}
+
+/// Smooth noise, 0 to 1, about one bump a unit.
+pub fn noise(p: Vec3, seed: u32) -> f32 {
+    let f = p.floor();
+    let u = p - f;
+    let u = u * u * (Vec3::splat(3.0) - 2.0 * u);
+    let (x, y, z) = (f.x as i32, f.y as i32, f.z as i32);
+    let g = |a: i32, b: i32, c: i32| hash(x + a, y + b, z + c, seed);
+    let l = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    l(
+        l(l(g(0, 0, 0), g(1, 0, 0), u.x), l(g(0, 1, 0), g(1, 1, 0), u.x), u.y),
+        l(l(g(0, 0, 1), g(1, 0, 1), u.x), l(g(0, 1, 1), g(1, 1, 1), u.x), u.y),
+        u.z,
+    )
+}
+
+/// Noise with finer noise on it.
+pub fn rough(p: Vec3, seed: u32) -> f32 {
+    (0..4).map(|i| noise(p * (1 << i) as f32, seed + i) * 0.5f32.powi(i as i32 + 1)).sum::<f32>() / 0.9375
+}
+
+pub fn linear(c: [u8; 3]) -> Vec3 {
+    Vec3::from(c.map(|v| (v as f32 / 255.0).powf(2.2)))
+}
+
+fn bytes(c: Vec3) -> [u8; 3] {
+    c.to_array().map(|v| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8)
+}
+
+fn near(p: Vec3, c: Vec3, r: f32) -> f32 {
+    (-(p - c).length_squared() / (r * r)).exp()
+}
+
+fn masks() -> &'static image::RgbImage {
+    static M: OnceLock<image::RgbImage> = OnceLock::new();
+    // MakeHuman's own (CC0): lips, nails, ears in its texture layout.
+    M.get_or_init(|| image::load_from_memory(include_bytes!("masks.png")).expect("masks").to_rgb8())
+}
+
+fn mask(uv: Vec2) -> Vec3 {
+    let m = masks();
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    let q = Vec2::new(uv.x * w - 0.5, uv.y * h - 0.5).clamp(Vec2::ZERO, Vec2::new(w - 2.0, h - 2.0));
+    let (f, i) = (q.fract(), q.floor());
+    let g = |x: u32, y: u32| Vec3::from(m.get_pixel(i.x as u32 + x, i.y as u32 + y).0.map(|v| v as f32 / 255.0));
+    g(0, 0).lerp(g(1, 0), f.x).lerp(g(0, 1).lerp(g(1, 1), f.x), f.y)
+}
+
+pub struct Tone {
+    pub skin: Vec3,
+    pub lips: Vec3,
+    pub hair: Vec3,
+    /// 0 to 1: shadow of a shaved beard.
+    pub stubble: f32,
+    pub freckles: f32,
+    /// Where hair grows: 1 on the scalp.
+    pub scalp: Box<dyn Fn(Vec3) -> f32 + Sync>,
+}
+
+pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
+    let find = |n: &str| f.find(n).map(|i| f.joints[i].bound).unwrap_or(Vec3::ZERO);
+    let (el, er, jaw, head) = (find("eye_l"), find("eye_r"), find("jaw"), find("head"));
+    let eye = (el + er) * 0.5;
+    let part = f.part("skin").expect("skin");
+    // The nose: what sticks out most in the middle under the eyes.
+    let nose = part.levels[0]
+        .iter()
+        .flatten()
+        .map(|i| f.at[*i as usize])
+        .filter(|p| p.y < eye.y && p.y > jaw.y && (p.z - eye.z).abs() < 0.015)
+        .fold(eye, |a, b| if b.x > a.x { b } else { a });
+    let mut joints: Vec<(Vec3, f32, f32)> = Vec::new();
+    for j in &f.joints {
+        let stem = j.name.trim_end_matches("_l").trim_end_matches("_r");
+        let k = match stem {
+            "thumb2" | "index" | "index2" | "middle" | "middle2" | "ring" | "ring2" | "little" | "little2" => (0.009, 0.22),
+            "thumb3" | "index3" | "middle3" | "ring3" | "little3" => (0.013, 0.25),
+            "elbow" => (0.035, 0.22),
+            "knee" => (0.05, 0.2),
+            "toe" => (0.03, 0.2),
+            _ => continue,
+        };
+        joints.push((j.bound, k.0, k.1));
+        if stem.ends_with('3')
+            && let Some(e) = j.end
+        {
+            joints.push((e, 0.011, 0.35));
+        }
+    }
+    let mut colour = vec![Vec3::ZERO; (side * side) as usize];
+    let mut there = vec![false; colour.len()];
+    let deep = 1.0 - tone.skin.dot(Vec3::splat(0.333)).sqrt();
+    let blood = Vec3::new(1.12, 0.80, 0.78);
+    let paint = |p: Vec3, n: Vec3, uv: Vec2| -> Vec3 {
+        let mut c = tone.skin;
+        let m = mask(uv);
+        // Uneven: broad patches, then fine mottling.
+        let broad = rough(p * 14.0, 3) - 0.5;
+        let fine = rough(p * 95.0, 11) - 0.5;
+        let dots = rough(p * 420.0, 23) - 0.5;
+        c *= 1.0 + broad * 0.16 + fine * 0.13 + dots * 0.10;
+        let mut red = 0.18 + broad * 0.5 + fine * 0.35;
+        for s in [-1.0, 1.0] {
+            let e = if s < 0.0 { el } else { er };
+            red += 0.55 * near(p, Vec3::new(nose.x - 0.028, nose.y + 0.004, eye.z + s * 0.043), 0.024);
+            // Under and over the eyes.
+            let under = near(p, e + Vec3::new(0.012, -0.0155, 0.0), 0.011);
+            c *= Vec3::ONE - under * Vec3::new(0.10, 0.14, 0.09);
+            let lid = near(p, e + Vec3::new(0.010, 0.010, 0.0), 0.011);
+            c *= Vec3::ONE - lid * Vec3::new(0.07, 0.13, 0.13);
+        }
+        red += 0.65 * near(p, nose, 0.014) + 0.5 * m.z;
+        for (q, r, k) in &joints {
+            red += k * near(p, *q, *r) * 1.6;
+        }
+        c *= Vec3::ONE.lerp(blood, (red * (0.55 + 0.45 * (1.0 - deep))).clamp(0.0, 1.0));
+        // The soft inside of the hands and feet is lighter.
+        if tone.freckles > 0.0 {
+            let g = (noise(p * 330.0, 41) - 0.80).max(0.0) * 5.0;
+            let on = tone.freckles * (near(p, nose, 0.055) + 0.12);
+            c *= Vec3::ONE - Vec3::new(0.30, 0.45, 0.55) * (g * on).min(1.0);
+        }
+        // A few moles.
+        let cell = (p * 16.0).floor();
+        let (x, y, z) = (cell.x as i32, cell.y as i32, cell.z as i32);
+        if hash(x, y, z, 77) > 0.86 {
+            let o = Vec3::new(hash(x, y, z, 78), hash(x, y, z, 79), hash(x, y, z, 80));
+            let far = (p * 16.0 - cell - o).length() / 16.0;
+            c = c.lerp(tone.skin * Vec3::new(0.35, 0.24, 0.2), (1.0 - far / 0.0011).clamp(0.0, 1.0) * 0.7);
+        }
+        // Shaved beard.
+        if tone.stubble > 0.0 && p.y < nose.y + 0.002 {
+            let mouth = Vec3::new(nose.x - 0.012, nose.y - 0.036, eye.z);
+            let low = ((nose.y - 0.008 - p.y) / 0.02).clamp(0.0, 1.0);
+            let side = (p.z - eye.z).abs();
+            let line = nose.y - 0.018 - 0.35 * (side - 0.045).max(0.0) + (eye.x - 0.055 - p.x).max(0.0) * 0.25;
+            let cheek = ((line + if side < 0.02 { 0.012 } else { 0.0 } - p.y) / 0.02).clamp(0.0, 1.0);
+            let neck = ((p.y - (jaw.y - 0.075)) / 0.035).clamp(0.0, 1.0);
+            let front = ((p.x - (head.x - 0.005)) / 0.025).clamp(0.0, 1.0);
+            let bare = near(p, mouth, 0.012);
+            let k = tone.stubble * low * cheek * neck * front * (1.0 - bare) * (0.62 + 0.5 * noise(p * 1500.0, 5));
+            c = c.lerp(tone.hair * 0.5 + tone.skin * Vec3::new(0.22, 0.25, 0.27), k * 0.55);
+        }
+        // Lips, darker where they meet.
+        let l = ((m.x - 0.12) * 1.35).clamp(0.0, 1.0);
+        let lines = noise(Vec3::new(p.z * 1500.0, p.y * 180.0, 1.0), 9);
+        c = c.lerp(tone.lips * (0.86 + 0.22 * lines + fine * 0.2), l * 0.85);
+        // Nails.
+        c = c.lerp(tone.skin * Vec3::new(1.10, 0.92, 0.88) + 0.02, m.y * 0.75);
+        // Hair roots under the hair.
+        let s = (tone.scalp)(p).clamp(0.0, 1.0);
+        c = c.lerp(tone.hair * 0.7 + tone.skin * 0.05, s * (0.75 + 0.25 * noise(p * 900.0, 14)));
+        let _ = n;
+        c
+    };
+    // Every triangle's dots, a little over its edges.
+    let tri = &part.levels[0];
+    let k = side as f32;
+    let jobs = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
+    let lists: Vec<Vec<(usize, Vec3)>> = std::thread::scope(|s| {
+        let runs: Vec<_> = tri
+            .chunks(tri.len().div_ceil(jobs))
+            .map(|some| {
+                let paint = &paint;
+                s.spawn(move || {
+                    let mut out = Vec::new();
+                    for t in some {
+                        let i = t.map(|i| i as usize);
+                        let q = i.map(|i| f.uv[i] * k);
+                        let lo = q[0].min(q[1]).min(q[2]).floor().max(Vec2::ZERO);
+                        let hi = q[0].max(q[1]).max(q[2]).ceil().min(Vec2::splat(k - 1.0));
+                        let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+                        if area.abs() < 1e-9 {
+                            continue;
+                        }
+                        for y in lo.y as u32..=hi.y as u32 {
+                            for x in lo.x as u32..=hi.x as u32 {
+                                let c = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                                let w1 = (c - q[0]).perp_dot(q[2] - q[0]) / area;
+                                let w2 = (q[1] - q[0]).perp_dot(c - q[0]) / area;
+                                let w0 = 1.0 - w1 - w2;
+                                if w0.min(w1).min(w2) < -1e-4 {
+                                    continue;
+                                }
+                                let mix = |v: &[Vec3]| v[i[0]] * w0 + v[i[1]] * w1 + v[i[2]] * w2;
+                                out.push(((y * side + x) as usize, paint(mix(&f.at), mix(&f.normal), c / k)));
+                            }
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        runs.into_iter().map(|r| r.join().expect("paint")).collect()
+    });
+    for (i, c) in lists.into_iter().flatten() {
+        colour[i] = c;
+        there[i] = true;
+    }
+    // Grow over the seams so that blending does not catch the empty part.
+    let n = side as i32;
+    for _ in 0..10 {
+        let old = there.clone();
+        for y in 0..n {
+            for x in 0..n {
+                let i = (y * n + x) as usize;
+                if old[i] {
+                    continue;
+                }
+                let (mut sum, mut many) = (Vec3::ZERO, 0.0);
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (a, b) = (x + dx, y + dy);
+                    if a >= 0 && b >= 0 && a < n && b < n && old[(b * n + a) as usize] {
+                        sum += colour[(b * n + a) as usize];
+                        many += 1.0;
+                    }
+                }
+                if many > 0.0 {
+                    colour[i] = sum / many;
+                    there[i] = true;
+                }
+            }
+        }
+    }
+    let rgba = colour
+        .iter()
+        .zip(&there)
+        .flat_map(|(c, t)| {
+            let [r, g, b] = bytes(if *t { *c } else { tone.skin });
+            [r, g, b, 255]
+        })
+        .collect();
+    Picture {
+        size: (side, side),
+        rgba,
+        colour: true,
+    }
+}
+
+/// An eye seen from the front: the white, the coloured ring, the pupil.
+/// The middle of the picture looks straight ahead; its side is the ball's
+/// width.
+pub fn eye(iris: Vec3) -> Picture {
+    let n = 512u32;
+    let mut rgba = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let r = p.length();
+            let a = p.y.atan2(p.x);
+            let ring = 0.485;
+            let white = {
+                let v = rough(Vec3::new(p.x * 9.0, p.y * 9.0, 2.0), 31);
+                let vein = (1.0 - ((v - 0.5).abs() * 26.0).min(1.0)) * ((r - 0.55) / 0.4).clamp(0.0, 1.0) * 0.35;
+                Vec3::new(0.72, 0.67, 0.63).lerp(Vec3::new(0.62, 0.30, 0.26), vein) * (1.0 - 0.25 * ((r - 0.6) / 0.4).clamp(0.0, 1.0))
+            };
+            let q = r / ring;
+            let hair = |k: f32, s: u32| {
+                let w = a / std::f32::consts::TAU * k;
+                let f = |w: f32| noise(Vec3::new(w.rem_euclid(k), q * 2.2, s as f32), s);
+                // The same at both ends of the turn.
+                let t = (a / std::f32::consts::TAU).rem_euclid(1.0);
+                f(w) * (1.0 - t) + f(w + k * 0.5) * t
+            };
+            let fibre = hair(90.0, 5) * 0.55 + hair(34.0, 6) * 0.45;
+            let mut c = iris * (0.45 + 1.25 * fibre);
+            // Lighter and warmer round the pupil, dark at the rim.
+            c = c.lerp(iris * Vec3::new(1.75, 1.4, 0.95) * (0.7 + 0.6 * fibre), ((0.68 - q) / 0.3).clamp(0.0, 1.0) * 0.6);
+            c *= 1.0 - 0.82 * ((q - 0.80) / 0.2).clamp(0.0, 1.0).powf(1.5);
+            let pupil = ((0.40 - q) / 0.035 + 0.5).clamp(0.0, 1.0);
+            c = c.lerp(Vec3::splat(0.004), pupil);
+            let out = ((q - 0.97) / 0.09).clamp(0.0, 1.0);
+            let [r8, g8, b8] = bytes(c.lerp(white, out * out * (3.0 - 2.0 * out)));
+            rgba.extend([r8, g8, b8, 255]);
+        }
+    }
+    Picture {
+        size: (n, n),
+        rgba,
+        colour: true,
+    }
+}
+
+/// Lays soft strokes over each other: (from, to, bend, half width, strength).
+fn strokes(size: (u32, u32), colour: Vec3, list: &[(Vec2, Vec2, Vec2, f32, f32)]) -> Picture {
+    let mut a = vec![0.0f32; (size.0 * size.1) as usize];
+    let mut bright = vec![1.0f32; a.len()];
+    for (i, (p, q, bend, wide, strong)) in list.iter().enumerate() {
+        let steps = ((*q - *p).length() * 1.6).ceil().max(2.0) as i32;
+        let light = 0.65 + 0.7 * hash(i as i32, 1, 2, 3);
+        for s in 0..=steps {
+            let t = s as f32 / steps as f32;
+            let c = p.lerp(*q, t) + *bend * (4.0 * t * (1.0 - t));
+            let w = wide * (1.0 - t * 0.85).max(0.12);
+            let r = w.ceil() as i32 + 1;
+            for y in -r..=r {
+                for x in -r..=r {
+                    let (u, v) = (c.x.floor() as i32 + x, c.y.floor() as i32 + y);
+                    if u < 0 || v < 0 || u >= size.0 as i32 || v >= size.1 as i32 {
+                        continue;
+                    }
+                    let d = (Vec2::new(u as f32 + 0.5, v as f32 + 0.5) - c).length();
+                    let k = ((w + 0.5 - d).clamp(0.0, 1.0)) * strong * (1.0 - t * 0.3);
+                    let j = (v as u32 * size.0 + u as u32) as usize;
+                    if k > 0.02 {
+                        bright[j] = bright[j] * (1.0 - k) + light * k;
+                    }
+                    a[j] = a[j].max(k);
+                }
+            }
+        }
+    }
+    let rgba = a
+        .iter()
+        .zip(&bright)
+        .flat_map(|(a, l)| {
+            let [r, g, b] = bytes(colour * *l);
+            [r, g, b, (a * 255.0) as u8]
+        })
+        .collect();
+    Picture { size, rgba, colour: true }
+}
+
+/// A brow: u from the nose outward, v from the bottom. `thick` 0 to 1.
+pub fn brow(colour: Vec3, thick: f32) -> Picture {
+    let (w, h) = (512.0f32, 256.0f32);
+    let mut list = Vec::new();
+    let n = (230.0 + 260.0 * thick) as i32;
+    for i in 0..n {
+        let r = |k| hash(i, k, 0, 91);
+        let u = r(0).powf(0.85);
+        // The body of the brow: full at the nose, thin at the end, arched.
+        let mid = 0.40 + 0.17 * (u * 2.6).min(1.6).sin();
+        let half = (0.10 + 0.13 * thick) * (1.0 - (u - 0.18).max(0.0) * 0.95) * (0.55 + 0.45 * (u / 0.12).min(1.0));
+        let v = mid + (r(1) - 0.5) * 2.0 * half;
+        let lean = (1.25 - 1.35 * u + (r(2) - 0.5) * 0.35) - (v - mid) / half.max(0.01) * 0.35;
+        let long = 0.075 + 0.045 * r(3);
+        let p = Vec2::new((0.05 + u * 0.88) * w, (1.0 - v) * h);
+        let q = p + Vec2::new(lean.cos(), -lean.sin()) * long * w;
+        list.push((p, q, Vec2::new(0.0, -2.0 + 4.0 * r(4)), 1.5 + r(5), 0.62 + 0.3 * r(6)));
+    }
+    strokes((w as u32, h as u32), colour, &list)
+}
+
+/// Strands along a ribbon: four kinds side by side, from full to loose; v
+/// runs from the root (0) to the tip.
+pub fn strands(colour: Vec3) -> Picture {
+    let (w, h) = (512.0f32, 512.0f32);
+    let mut list = Vec::new();
+    for kind in 0..4 {
+        let from = kind as f32 * 128.0;
+        let many = [95, 60, 34, 16][kind];
+        for i in 0..many {
+            let r = |k| hash(i, k, kind as i32, 57);
+            let x = from + 7.0 + 114.0 * r(0);
+            let end = if r(1) < 0.6 { 0.97 + 0.03 * r(2) } else { 0.62 + 0.35 * r(2) };
+            let gather = (from + 64.0 - x) * (0.25 * r(3));
+            list.push((
+                Vec2::new(x, -3.0),
+                Vec2::new((x + gather + (r(4) - 0.5) * 16.0).clamp(from + 3.0, from + 125.0), h * end),
+                Vec2::new((r(5) - 0.5) * 10.0, 0.0),
+                1.4 + 1.6 * r(6),
+                0.8 + 0.2 * r(7),
+            ));
+        }
+    }
+    let mut p = strokes((w as u32, h as u32), colour, &list);
+    // The full kind has no holes near the root.
+    for y in 0..h as u32 {
+        for x in 0..w as u32 {
+            let kind = x / 128;
+            let e = ((x % 128) as f32 - 64.0).abs() / 64.0;
+            let v = y as f32 / h;
+            let full = [0.95, 0.65, 0.0, 0.0][kind as usize] * (1.0 - v * 1.25).clamp(0.0, 1.0) * ((0.88 - e) / 0.2).clamp(0.0, 1.0);
+            let i = ((y * w as u32 + x) * 4) as usize;
+            if (p.rgba[i + 3] as f32) < full * 255.0 {
+                if p.rgba[i + 3] < 20 {
+                    let [r, g, b] = bytes(colour * 0.55);
+                    p.rgba[i..i + 3].copy_from_slice(&[r, g, b]);
+                }
+                p.rgba[i + 3] = (full * 255.0) as u8;
+            }
+        }
+    }
+    p
+}
+
+/// A repeating relief from heights: x and y of the normal, and how open a
+/// place is.
+fn relief(n: u32, deep: f32, high: impl Fn(u32, u32) -> f32) -> Picture {
+    let h: Vec<f32> = (0..n * n).map(|i| high(i % n, i / n)).collect();
+    let at = |x: i32, y: i32| h[(y.rem_euclid(n as i32) * n as i32 + x.rem_euclid(n as i32)) as usize];
+    let mut rgba = Vec::with_capacity(h.len() * 4);
+    for y in 0..n as i32 {
+        for x in 0..n as i32 {
+            let dx = (at(x + 1, y) - at(x - 1, y)) * deep;
+            let dy = (at(x, y + 1) - at(x, y - 1)) * deep;
+            let v = Vec3::new(-dx, -dy, 1.0).normalize();
+            let round = (at(x + 3, y) + at(x - 3, y) + at(x, y + 3) + at(x, y - 3)) * 0.25;
+            let open = (1.0 + (at(x, y) - round) * 1.6).clamp(0.45, 1.0);
+            rgba.extend([v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, open, 1.0].map(|v| (v * 255.0).round() as u8));
+        }
+    }
+    Picture {
+        size: (n, n),
+        rgba,
+        colour: false,
+    }
+}
+
+/// Distance to the nearest and the second nearest of scattered points, in
+/// cells, on a square that repeats after `cells`.
+fn spots(p: Vec2, cells: i32, seed: u32) -> (f32, f32) {
+    let c = p.floor();
+    let (mut a, mut b) = (9.0f32, 9.0f32);
+    for y in -1..=1 {
+        for x in -1..=1 {
+            let (i, j) = (c.x as i32 + x, c.y as i32 + y);
+            let (u, v) = (i.rem_euclid(cells), j.rem_euclid(cells));
+            let q = Vec2::new(i as f32 + hash(u, v, 0, seed), j as f32 + hash(u, v, 1, seed));
+            let d = (q - p).length();
+            if d < a {
+                (a, b) = (d, a);
+            } else if d < b {
+                b = d;
+            }
+        }
+    }
+    (a, b)
+}
+
+/// Skin close up: small fields with creases between them, and pores.
+pub fn pores() -> Picture {
+    let n = 512;
+    relief(n, 2.2, |x, y| {
+        let p = Vec2::new(x as f32, y as f32) / n as f32;
+        let (a, b) = spots(p * 44.0, 44, 1);
+        let crease = ((b - a) * 3.0).min(1.0);
+        let (c, d) = spots(p * 19.0, 19, 2);
+        let wide = ((d - c) * 2.2).min(1.0);
+        let (e, _) = spots(p * 26.0, 26, 3);
+        let pore = 1.0 - ((0.24 - e) / 0.16).clamp(0.0, 1.0);
+        0.30 * crease + 0.26 * wide + 0.34 * pore
+    })
+}
+
+/// Woven cloth.
+pub fn weave() -> Picture {
+    let n = 256;
+    relief(n, 1.1, |x, y| {
+        let t = std::f32::consts::TAU / 16.0;
+        let (a, b) = ((x as f32 * t).cos(), (y as f32 * t).cos());
+        let over = (x / 16 + y / 16) % 2 == 0;
+        let v = if over { 0.5 + 0.35 * a + 0.12 * b } else { 0.5 + 0.35 * b + 0.12 * a };
+        v + 0.18 * hash(x as i32, y as i32, 0, 8)
+    })
+}

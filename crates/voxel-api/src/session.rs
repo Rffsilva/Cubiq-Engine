@@ -951,6 +951,7 @@ impl Session {
     pub fn world_terrain_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let (name, source, edits) = self.world_source()?;
         Ok(crate::render::WorldRef {
+            people: Default::default(),
             name,
             source,
             edits,
