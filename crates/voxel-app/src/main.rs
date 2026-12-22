@@ -38,6 +38,7 @@ mod package;
 mod platform;
 mod player;
 mod results;
+mod review_cli;
 mod sign;
 mod stats;
 
@@ -268,6 +269,9 @@ enum Command {
     /// Bots play every world of a game to the end and every saved play
     /// test: PASS/FAIL table, exit code 1 when something fails.
     Check(check_cli::CheckArgs),
+    /// Judge sounds and animations an agent put up: opens the review page
+    /// in the browser and keeps the answers for the agent.
+    Review(review_cli::ReviewArgs),
     /// Play a game as a text stream, for AI players without MCP: writes
     /// what the player perceives, reads one turn per line (JSON, like
     /// {"go_to": "B"}), writes again. No window or GPU needed.
@@ -371,6 +375,7 @@ fn main() {
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
+        Command::Review(a) => review_cli::run(&a),
         Command::AiPlay(a) => ai_play_cli::run(&a),
         Command::New(a) => new_game::run(&a),
         Command::Play(a) => player::run(cli.common, &a),

@@ -56,6 +56,8 @@ pub mod playsave;
 pub mod quests;
 #[path = "replica.rs"]
 pub mod replica;
+#[path = "reviews.rs"]
+pub mod reviews;
 #[path = "rigs.rs"]
 pub mod rigs;
 #[path = "scene.rs"]

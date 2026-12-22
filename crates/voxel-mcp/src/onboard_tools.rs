@@ -152,6 +152,12 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         &["sound_", "audio_", "music_"],
     ),
     (
+        "review",
+        "People judge it",
+        "Put sounds and animations up for a person to play, rate and comment, and read their answers and taste.",
+        &["review_"],
+    ),
+    (
         "effects",
         "Effects",
         "Particle effects (fire, smoke, sparks): define and preview.",
