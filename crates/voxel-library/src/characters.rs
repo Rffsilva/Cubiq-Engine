@@ -849,8 +849,8 @@ fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
     clips.insert(aname.to_string(), a);
     let desc = LIST.iter().find(|l| l.0 == name).map_or("", |l| l.1);
     let rig = Rig {
-        smooth: None,
         description: format!("{desc} Facing +x. From the engine's starter library."),
+        smooth: None,
         parts: parts_list,
         clips,
     };
@@ -979,8 +979,8 @@ fn chicken(name: &str) -> CharacterAsset {
         (format!("{name}_leg_r"), leg),
     ];
     let rig = Rig {
-        smooth: None,
         description: "A chicken that bobs its head. Facing +x. From the engine's starter library.".into(),
+        smooth: None,
         parts: parts_list,
         clips,
     };
@@ -1058,8 +1058,8 @@ fn slime(name: &str) -> CharacterAsset {
         ),
     );
     let rig = Rig {
-        smooth: None,
         description: "A bouncing green slime. Facing +x. From the engine's starter library.".into(),
+        smooth: None,
         parts: parts_list,
         clips,
     };

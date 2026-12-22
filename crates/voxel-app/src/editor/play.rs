@@ -109,7 +109,7 @@ pub struct Play {
     scripts: Option<voxel_script::Watcher>,
     rigs: RigCache,
     /// Smooth people by the name in their rig, and those to draw now.
-    persons: std::collections::HashMap<String, Option<voxel_api::people::Person>>,
+    persons: std::collections::HashMap<String, Option<std::sync::Arc<voxel_api::people::Person>>>,
     pub people: Vec<voxel_api::people::ScenePerson>,
     animators: Animators,
     /// Clip events of figures since the sound last took them: (feet, name).
@@ -322,8 +322,8 @@ impl Play {
                     .map_err(|e| log::warn!("smooth person '{name}': {}", e.message))
                     .ok()
             })
-            .as_ref()?;
-        match voxel_api::people::rigged::soon(p, rig)? {
+            .clone()?;
+        match voxel_api::people::rigged::soon(&p, rig)? {
             Ok(r) => Some(r),
             Err(e) => {
                 log::warn!("smooth person '{name}': {e}");
@@ -333,12 +333,22 @@ impl Play {
         }
     }
 
+    /// The entities in view, and in third person the player's own figure.
+    fn drawn(&self, now: f64) -> Vec<voxel_net::proto::EntityView> {
+        let core = &self.client.core;
+        let mut out = core.view(now);
+        if core.first_person.camera.third_person {
+            out.extend(core.own_view());
+        }
+        out
+    }
+
     /// Model names the entities in view need (their own and their rigs'
     /// parts), to upload before [`Play::objects`].
     pub fn model_names(&mut self) -> Vec<String> {
         let now = self.now();
         let mut out = Vec::new();
-        for e in self.client.core.view(now) {
+        for e in self.drawn(now) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
             match e.rig.as_deref().and_then(|r| self.rig(r)) {
                 Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
@@ -359,14 +369,7 @@ impl Play {
         let mut out = Vec::new();
         self.people.clear();
         let mut seen = std::collections::HashSet::new();
-        let mut views = self.client.core.view(now);
-        // In third person the player sees their own figure.
-        if self.client.core.first_person.camera.third_person
-            && let Some(me) = self.client.core.own_view()
-        {
-            views.push(me);
-        }
-        for e in views {
+        for e in self.drawn(now) {
             // Hidden by a script (`game.hide`).
             if e.hidden {
                 continue;

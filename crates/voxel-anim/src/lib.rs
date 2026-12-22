@@ -26,8 +26,8 @@ pub struct Rig {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     /// A smooth person drawn in place of the parts: the name of a file
-    /// assets/people/NAME.json. The parts still take hits, carry things
-    /// and move it, joint by joint, by name ("arm_l", "knee_r").
+    /// assets/people/NAME.json (see person_save). The parts still take hits,
+    /// carry things and move it, joint by joint, by name ("arm_l", "knee_r").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<String>,
     /// Parents come before their children.

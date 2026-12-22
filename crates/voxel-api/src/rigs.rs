@@ -4,7 +4,9 @@
 //! file of the same name replaces a built-in rig.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use glam::{DQuat, DVec3, IVec3};
 use schemars::JsonSchema;
@@ -21,6 +23,13 @@ use crate::session::Session;
 pub const MAX_RIG_BYTES: usize = 8 * 1024 * 1024;
 /// Most rigs a project may hold.
 pub const MAX_RIGS: usize = 200;
+
+/// How old a rig file must be before it is kept in memory: past the coarsest
+/// file clock (2 s on FAT), so a second write is never missed.
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// Rig files already read, by path, with the change time and length they had.
+pub(crate) type RigCache = Mutex<HashMap<PathBuf, ((SystemTime, u64), Arc<Rig>)>>;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RigInfo {
@@ -111,35 +120,38 @@ impl Session {
 
     /// A rig by name: the project's file, else a built-in rig.
     pub fn rig_get(&self, name: &str) -> ApiResult<Rig> {
+        self.rig_shared(name).map(|r| (*r).clone())
+    }
+
+    /// [`Self::rig_get`] without a copy. The project's file is read again
+    /// only after it changed: a rig with many clips takes tens of
+    /// milliseconds to read, too long for a game that looks it up in a tick.
+    pub fn rig_shared(&self, name: &str) -> ApiResult<Arc<Rig>> {
         voxel_project::validate_name("rig", name)?;
         let p = self.rigs_dir()?.join(format!("{name}.toml"));
-        match std::fs::read_to_string(&p) {
-            Ok(text) => voxel_anim::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => voxel_anim::builtin_rig(name).ok_or_else(|| {
-                ApiError::new(ErrorCode::NotFound, format!("there is no rig '{name}'")).with_hint("rig_list shows the rigs")
-            }),
-            Err(e) => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+        let io = |e: std::io::Error| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()));
+        let stamp = match std::fs::metadata(&p) {
+            Ok(m) => (m.modified().map_err(io)?, m.len()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return voxel_anim::builtin_rig(name).map(Arc::new).ok_or_else(|| {
+                    ApiError::new(ErrorCode::NotFound, format!("there is no rig '{name}'")).with_hint("rig_list shows the rigs")
+                });
+            }
+            Err(e) => return Err(io(e)),
+        };
+        if let Some((seen, rig)) = self.rigs.lock().expect("rig cache").get(&p)
+            && *seen == stamp
+        {
+            return Ok(rig.clone());
         }
-    }
-
-    fn person_file(&self, name: &str) -> ApiResult<std::path::PathBuf> {
-        voxel_project::validate_name("person", name)?;
-        let rigs = self.rigs_dir()?;
-        Ok(rigs.parent().unwrap_or(&rigs).join("people").join(format!("{name}.json")))
-    }
-
-    /// A smooth person by name: assets/people/NAME.json.
-    pub fn person_get(&self, name: &str) -> ApiResult<crate::people::Person> {
-        let p = self.person_file(name)?;
-        let text = std::fs::read_to_string(&p).map_err(|e| {
-            let code = if e.kind() == std::io::ErrorKind::NotFound {
-                ErrorCode::NotFound
-            } else {
-                ErrorCode::Io
-            };
-            ApiError::new(code, format!("{}: {e}", p.display()))
-        })?;
-        serde_json::from_str(&text).map_err(|e| ApiError::invalid("person", format!("{}: {e}", p.display())))
+        let text = std::fs::read_to_string(&p).map_err(io)?;
+        let rig = Arc::new(voxel_anim::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?);
+        // A file written a moment ago can change again within the clock's
+        // step, so it is not kept yet.
+        if stamp.0.elapsed().is_ok_and(|age| age > SETTLED) {
+            self.rigs.lock().expect("rig cache").insert(p, (stamp, rig.clone()));
+        }
+        Ok(rig)
     }
 
     /// The smooth person a rig names, ready to be posed; none if it names
@@ -160,6 +172,9 @@ impl Session {
             if let Err(e) = self.prefab_object(&p.model) {
                 out.push(format!("part '{}': {}", p.name, e.message));
             }
+        }
+        if let Some(Err(e)) = rig.smooth.as_ref().map(|n| self.person_get(n)) {
+            out.push(format!("smooth: {}", e.message));
         }
         out
     }
@@ -190,6 +205,7 @@ impl Session {
         }
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        self.rigs.lock().expect("rig cache").remove(&p);
         Ok(RigInfo::of(name, rig, false))
     }
 
