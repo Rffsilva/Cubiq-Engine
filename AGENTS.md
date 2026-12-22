@@ -152,6 +152,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-api/src/film` | Films: a scene file with actors (Clay body, Kata movement), cloth simulation, camera, sound; drawn by `cubiq film` and `film_look` |
 | `voxel-ui` | Game screens (HUD, menus) |
 | `voxel-clay` | Clay, the 3D model language: text to model, report, drawing, copies of model files (no engine code in it) |
+| `voxel-human` | Real people from words: MakeHuman's CC0 base (packed by `tools/pack.py`), shape changes, joints, skin weights, checks against real adults; `human` binary (no engine code in it) |
 | `voxel-library` | The starter library: props, characters, sounds and effects made from code (no outside art) |
 | `voxel-egui` | egui painter for the pinned wgpu, winit input glue |
 

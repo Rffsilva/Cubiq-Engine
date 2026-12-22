@@ -166,13 +166,21 @@ pub fn parse(text: &str) -> Result<Person, String> {
                 "heavy" => (p.weight, p.muscle) = (0.82, 0.5),
                 "old" => p.age = 70.0,
                 "young" => p.age = 21.0,
-                _ => return Err(format!("'{w}' is no word I know: man, woman, slim, athletic, strong, heavy, young, old, or name=number")),
+                _ => {
+                    return Err(format!(
+                        "'{w}' is no word I know: man, woman, slim, athletic, strong, heavy, young, old, or name=number"
+                    ));
+                }
             }
             continue;
         };
         let v: f32 = v.parse().map_err(|_| format!("{key}: '{v}' is not a number"))?;
         let within = |lo: f32, hi: f32| {
-            if (lo..=hi).contains(&v) { Ok(v) } else { Err(format!("{key}={v}: must be {lo} to {hi}")) }
+            if (lo..=hi).contains(&v) {
+                Ok(v)
+            } else {
+                Err(format!("{key}={v}: must be {lo} to {hi}"))
+            }
         };
         match key {
             "female" => p.female = within(0.0, 1.0)?,
@@ -189,7 +197,11 @@ pub fn parse(text: &str) -> Result<Person, String> {
                 let name = full(key);
                 let Some(k) = changes().get(name) else {
                     let near = like(key);
-                    let near = if near.is_empty() { String::new() } else { format!("; near it: {}", near.join(", ")) };
+                    let near = if near.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; near it: {}", near.join(", "))
+                    };
                     return Err(format!("nothing to change is called '{key}'{near}"));
                 };
                 let lo = if k.down.is_empty() { 0.0 } else { -1.0 };
@@ -243,6 +255,10 @@ impl Person {
         for (m, k) in &mixes {
             b.change(&mut at, &format!("{m}-{kind}proportions"), k * ideal.abs());
         }
+        // The base's feet are small for a woman's height.
+        for side in ["l", "r"] {
+            b.change(&mut at, &format!("{side}-foot-scale-incr"), 0.35 * self.female);
+        }
         for (name, by) in &self.changes {
             let Some(k) = changes().get(name) else { continue };
             for t in if *by > 0.0 { &k.up } else { &k.down } {
@@ -259,7 +275,11 @@ impl Person {
             b.change(&mut far, &format!("{m}-{kind}height"), *k);
         }
         let reach = tall(&far) - now;
-        let t = if reach.abs() > 1.0 { ((want - now) / reach).clamp(0.0, 0.6) } else { 0.0 };
+        let t = if reach.abs() > 1.0 {
+            ((want - now) / reach).clamp(0.0, 0.6)
+        } else {
+            0.0
+        };
         for (a, f) in at.iter_mut().zip(&far) {
             *a = a.lerp(*f, t);
         }
@@ -273,10 +293,7 @@ impl Person {
     fn tall(b: &Base, at: &[Vec3]) -> f32 {
         let skin = &b.parts[0].levels[2];
         let y = |t: &[u32; 3]| t.map(|p| at[b.corner[p as usize] as usize].y);
-        let (lo, hi) = skin
-            .iter()
-            .flat_map(y)
-            .fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+        let (lo, hi) = skin.iter().flat_map(y).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
         hi - lo
     }
 }

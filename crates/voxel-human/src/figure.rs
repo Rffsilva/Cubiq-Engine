@@ -21,7 +21,8 @@ pub struct Joint {
 
 #[derive(Clone, Debug)]
 pub struct Part {
-    /// skin, eye, lashes, brows, teeth, tongue; tights, skirt and hair are
+    /// skin, or `bare`: only the skin that shows when the tights are worn;
+    /// eye, lashes, brows, teeth, tongue; tights, skirt and hair are
     /// shapes that follow the body, to cut clothes and hair from.
     pub name: String,
     /// Triangles, finest first: near, room, street, far. May be empty.
@@ -59,7 +60,11 @@ fn between(a: Vec3, b: Vec3, to_a: Vec3, to_b: Vec3) -> Quat {
 pub fn twist(q: Quat, axis: Vec3) -> Quat {
     let v = axis * Vec3::new(q.x, q.y, q.z).dot(axis);
     let t = Quat::from_xyzw(v.x, v.y, v.z, q.w);
-    if t.length_squared() < 1e-12 { Quat::IDENTITY } else { t.normalize() }
+    if t.length_squared() < 1e-12 {
+        Quat::IDENTITY
+    } else {
+        t.normalize()
+    }
 }
 
 impl Figure {
@@ -147,7 +152,7 @@ impl Figure {
 /// Smooth over every part by itself, across the seams of its texture.
 fn normals(b: &Base, at: &[Vec3]) -> Vec<Vec3> {
     let mut n = vec![Vec3::ZERO; at.len()];
-    for p in b.parts.iter().filter(|p| p.name != "brows") {
+    for p in b.parts.iter().filter(|p| !matches!(p.name.as_str(), "brows" | "bare")) {
         for t in &p.levels[0] {
             let c = t.map(|p| b.corner[p as usize] as usize);
             let [x, y, z] = c.map(|c| at[c]);
@@ -165,7 +170,7 @@ fn normals(b: &Base, at: &[Vec3]) -> Vec<Vec3> {
 fn tangents(at: &[Vec3], normal: &[Vec3], uv: &[Vec2], parts: &[Part]) -> Vec<Vec4> {
     let mut u = vec![Vec3::ZERO; at.len()];
     let mut v = vec![Vec3::ZERO; at.len()];
-    for t in parts.iter().flat_map(|p| &p.levels[0]) {
+    for t in parts.iter().filter(|p| p.name != "bare").flat_map(|p| &p.levels[0]) {
         let [a, b, c] = t.map(|i| i as usize);
         let (e, f) = (at[b] - at[a], at[c] - at[a]);
         let (g, h) = (uv[b] - uv[a], uv[c] - uv[a]);

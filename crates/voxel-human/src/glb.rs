@@ -14,6 +14,7 @@ fn turn(p: Vec3) -> Vec3 {
 /// Plain colours, for programs that bring no materials of their own.
 pub const COLOURS: &[(&str, [f32; 3], f32)] = &[
     ("skin", [0.56, 0.32, 0.22], 0.55),
+    ("bare", [0.56, 0.32, 0.22], 0.55),
     ("eye", [0.80, 0.77, 0.73], 0.1),
     ("lashes", [0.02, 0.014, 0.01], 0.6),
     ("brows", [0.04, 0.025, 0.018], 0.7),
@@ -119,8 +120,9 @@ pub fn glb(f: &Figure, still: bool, parts: &[&str]) -> Vec<u8> {
             if !still {
                 node["skin"] = 0.into();
             }
-            // The coarser copies are in the file, but not in the scene.
-            if l == 0 {
+            // The coarser copies are in the file, but not in the scene; nor is
+            // the skin twice.
+            if l == 0 && (p.name != "bare" || !parts.is_empty()) {
                 roots.push(nodes.len());
             }
             nodes.push(node);

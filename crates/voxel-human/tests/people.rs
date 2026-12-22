@@ -1,0 +1,162 @@
+use glam::{Quat, Vec3};
+use voxel_human::{Figure, base::base, changes, check, parse};
+
+fn make(words: &str) -> Figure {
+    Figure::new(&parse(words).unwrap_or_else(|e| panic!("{words}: {e}")))
+}
+
+#[test]
+fn people_are_built_like_people() {
+    for words in [
+        "man",
+        "woman",
+        "man athletic height=1.80",
+        "woman athletic height=1.68",
+        "man strong height=2.0",
+        "woman heavy height=1.5",
+        "man old slim",
+        "woman old heavy",
+        "man african=1",
+        "woman asian=1",
+        "man european=1 young",
+    ] {
+        let c = check(&make(words));
+        assert!(c.problems.is_empty(), "{words}: {:#?}", c.problems);
+        assert!((6.8..8.3).contains(&c.heads), "{words} is {} heads tall", c.heads);
+    }
+}
+
+#[test]
+fn a_wrong_body_is_caught() {
+    for (words, what) in [
+        ("man hand_size=1", "hand"),
+        ("man neck_length=1 face_length=1", "head"),
+        ("man upperlegs_height=1 lowerlegs_height=1", "hip joint above the floor"),
+        ("woman foot_size=-1", "foot"),
+    ] {
+        let c = check(&make(words));
+        assert!(c.problems.iter().any(|p| p.contains(what)), "{words}: {:?}", c.problems);
+    }
+}
+
+#[test]
+fn heights_are_kept() {
+    for h in [1.4, 1.68, 1.8, 2.1] {
+        let c = check(&make(&format!("woman height={h}")));
+        assert!((c.height - h).abs() < 0.01, "asked for {h}, got {}", c.height);
+    }
+}
+
+#[test]
+fn both_sides_are_alike_and_arms_hang_free() {
+    let f = make("woman athletic height=1.68");
+    let at = |n: &str| {
+        let mut p = Vec3::ZERO;
+        let mut j = f.find(n);
+        while let Some(i) = j {
+            p += f.joints[i].at;
+            j = f.joints[i].parent;
+        }
+        p
+    };
+    for n in ["arm", "elbow", "hand", "knee", "foot", "index3"] {
+        let (l, r) = (at(&format!("{n}_l")), at(&format!("{n}_r")));
+        assert!((l * Vec3::new(1.0, 1.0, -1.0)).distance(r) < 0.004, "{n}: {l} {r}");
+        assert!(r.z > 0.0, "+z is its right");
+    }
+    let (arm, hand, thumb) = (at("arm_r"), at("hand_r"), at("thumb3_r"));
+    assert!(hand.y < arm.y - 0.4 && (hand.x - arm.x).abs() < 0.03, "the arm hangs: {arm} {hand}");
+    assert!(thumb.x > hand.x + 0.02, "thumbs in front: {thumb} {hand}");
+    let (skin, _) = f.posed(&f.pose(|_| Quat::IDENTITY, Vec3::ZERO));
+    let low = skin.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    assert!(low.abs() < 0.015, "it stands on the floor: {low}");
+    assert!(at("toe_r").x > at("foot_r").x + 0.05, "toes forward");
+}
+
+#[test]
+fn katas_turns_bend_the_right_way() {
+    let f = make("man");
+    let bent = |joint: &str, q: Quat, tip: &str| {
+        let m = f.pose(|n| if n == joint { q } else { Quat::IDENTITY }, Vec3::ZERO);
+        let i = f.find(tip).unwrap();
+        m[i].transform_point3(f.joints[i].bound)
+    };
+    let quarter = std::f32::consts::FRAC_PI_2;
+    // About +z an elbow folds forward; the other way round a knee folds back.
+    let rest = bent("elbow_r", Quat::IDENTITY, "hand_r");
+    assert!(bent("elbow_r", Quat::from_rotation_z(quarter), "hand_r").x > rest.x + 0.2);
+    let rest = bent("knee_r", Quat::IDENTITY, "foot_r");
+    assert!(bent("knee_r", Quat::from_rotation_z(-quarter), "foot_r").x < rest.x - 0.3);
+}
+
+#[test]
+fn the_mesh_is_whole() {
+    let f = make("man");
+    let n = f.at.len();
+    assert!(
+        [f.normal.len(), f.tangent.len(), f.uv.len(), f.joint.len(), f.weight.len()]
+            .iter()
+            .all(|l| *l == n)
+    );
+    for (i, w) in f.weight.iter().enumerate() {
+        assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-3, "weights of {i}: {w:?}");
+        assert!(f.joint[i].iter().all(|j| (*j as usize) < f.joints.len()));
+    }
+    let skin = f.part("skin").unwrap();
+    let sizes: Vec<usize> = skin.levels.iter().map(Vec::len).collect();
+    assert!(
+        sizes[0] > 25_000 && sizes[1] <= 8000 && sizes[2] <= 2500 && sizes[3] <= 600 && sizes[3] > 0,
+        "{sizes:?}"
+    );
+    for l in &skin.levels {
+        // Coarser copies still look outward, and still fill the same space.
+        let volume: f32 = l
+            .iter()
+            .map(|t| t.map(|i| f.at[i as usize]))
+            .map(|[a, b, c]| a.dot(b.cross(c)) / 6.0)
+            .sum();
+        assert!((0.055..0.11).contains(&volume), "{} faces hold {volume} cubic metres", l.len());
+    }
+    assert!(
+        base()
+            .parts
+            .iter()
+            .flat_map(|p| &p.levels)
+            .flatten()
+            .flatten()
+            .all(|i| (*i as usize) < n)
+    );
+}
+
+#[test]
+fn every_change_changes_something() {
+    let plain = make("man").at;
+    for (name, k) in changes() {
+        for v in if k.down.is_empty() { vec!["1"] } else { vec!["1", "-1"] } {
+            let f = make(&format!("man {name}={v}"));
+            let far = f.at.iter().zip(&plain).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!(far > 0.0002, "{name}={v} moves nothing ({far})");
+            assert!(f.at.iter().all(|p| p.is_finite()));
+        }
+    }
+}
+
+#[test]
+fn short_names_and_mistakes() {
+    for (short, long) in voxel_human::person::SHORT {
+        assert!(changes().contains_key(*long), "{short} means '{long}', which is not there");
+    }
+    assert!(parse("man nose=1").unwrap_err().contains("nose_width"));
+    assert!(parse("man age=12").unwrap_err().contains("18"));
+    assert!(parse("giraffe").is_err());
+}
+
+#[test]
+fn the_file_holds_a_skin() {
+    let b = voxel_human::glb::glb(&make("woman"), false, &["skin", "eye"]);
+    assert_eq!(&b[..4], b"glTF");
+    let n = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
+    let j: serde_json::Value = serde_json::from_slice(&b[20..20 + n]).unwrap();
+    assert_eq!(j["skins"][0]["joints"].as_array().unwrap().len(), make("woman").joints.len());
+    assert!(j["meshes"].as_array().unwrap().iter().any(|m| m["name"] == "skin.3"));
+}
