@@ -261,9 +261,8 @@ fn simplify(pts: &[[f32; 3]], hz_tol: f32, db_tol: f32) -> Vec<[f32; 3]> {
     out
 }
 
-/// The lows of `x`: all under `hz`, fading out to 1.5 times it (with
-/// `hear`, at the level hearing gives them).
-fn low_part(x: &[f32], hz: f32, hear: bool) -> Vec<f32> {
+/// The lows of `x`: all under `hz`, fading out to 1.5 times it.
+fn low_part(x: &[f32], hz: f32) -> Vec<f32> {
     let n = x.len().next_power_of_two().max(2);
     let mut re = vec![0.0f32; n];
     let mut im = vec![0.0f32; n];
@@ -273,11 +272,7 @@ fn low_part(x: &[f32], hz: f32, hear: bool) -> Vec<f32> {
     for b in 0..n {
         let f = b.min(n - b) as f32 * bin_hz;
         let u = ((1.5 * hz - f) / (0.5 * hz)).clamp(0.0, 1.0);
-        let mut g = 0.5 - 0.5 * (std::f32::consts::PI * u).cos();
-        if hear {
-            let r = (f / 20.0).powi(2);
-            g *= r / (1.0 + r * r).sqrt();
-        }
+        let g = 0.5 - 0.5 * (std::f32::consts::PI * u).cos();
         re[b] *= g;
         im[b] *= g;
     }
@@ -287,17 +282,15 @@ fn low_part(x: &[f32], hz: f32, hear: bool) -> Vec<f32> {
 }
 
 /// The lows of `x` (all under `hz`, fading out to 1.5 times it) as a
-/// waveform at four times `hz`, and that waveform rendered.
-///
-/// With `hear`, the lows get the level hearing gives them (under 20 Hz
-/// removed) but keep the phase they have in `x`: a recording that only
-/// passes full scale once heard (a clipped bass that loses its DC) is
-/// copied from before, where it still fits.
-fn low_wave(x: &[f32], hz: f32, hear: bool) -> Option<(Waveform, Vec<f32>)> {
+/// waveform at four times `hz`, and that waveform rendered. Taken from
+/// the recording as it is (before hearing removes what is under 20 Hz),
+/// so the copy is heard the way the recording is and never passes full
+/// scale where the recording does not.
+fn low_wave(x: &[f32], hz: f32) -> Option<(Waveform, Vec<f32>)> {
     if hz <= 0.0 || x.is_empty() {
         return None;
     }
-    let re = low_part(x, hz, hear);
+    let re = low_part(x, hz);
     let rate = (4.0 * hz).round();
     let count = (x.len() as f32 * rate / SR).ceil() as usize + 1;
     let q = |v: f32| (v * 1e5).round() / 1e5;
@@ -331,34 +324,21 @@ fn render_song(song: &Song) -> Vec<f32> {
 /// Write a recording (mono at [`RATE`]) as Hum and refine it, trying
 /// each layer split and keeping the closest.
 pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
-    // A recording that passes full scale once heard (a clipped bass that
-    // loses its DC) cannot be copied sample by sample past the clip: its
-    // wave is written from before hearing, and from after as well.
-    let peak = super::compare::audible(target).iter().fold(0.0f32, |m, v| m.max(v.abs()));
-    let hear = peak > 1.0;
     let plain = MatchOptions { max_hits: 0, ..o.clone() };
-    let mut tried: Vec<(f32, Vec<(f32, f32, usize, f32)>, bool)> = Vec::new();
+    let mut tried: Vec<(f32, Vec<LayerSplit>)> = Vec::new();
     let mut best: Option<Matched> = None;
-    // Struck modes do not depend on the layer split: found once for each
-    // way of taking the wave.
-    let mut hits: [Option<Vec<Ring>>; 2] = [None, None];
-    let mut ways = vec![hear];
-    if o.wave_hz > 0.0 && hear {
-        ways.push(false);
-    }
-    for (w, layers) in std::iter::once(&o.layers).chain(&o.also_try).enumerate() {
+    // Struck modes do not depend on the layer split: found once.
+    let mut hits = None;
+    for layers in std::iter::once(&o.layers).chain(&o.also_try) {
         let alt = MatchOptions {
             layers: layers.clone(),
             also_try: Vec::new(),
             ..plain.clone()
         };
-        // The other way of taking the wave is tried on the first split only.
-        for &h in if w == 0 { &ways[..] } else { &ways[..1] } {
-            let m = match_once(target, &alt, h, &mut None);
-            tried.push((m.comparison.similarity, layers.clone(), h));
-            if best.as_ref().is_none_or(|b| m.comparison.similarity > b.comparison.similarity) {
-                best = Some(m);
-            }
+        let m = match_once(target, &alt, &mut None);
+        tried.push((m.comparison.similarity, layers.clone()));
+        if best.as_ref().is_none_or(|b| m.comparison.similarity > b.comparison.similarity) {
+            best = Some(m);
         }
     }
     let mut best = best.expect("one layer split at least");
@@ -366,13 +346,13 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
     // only when closer than without.
     if o.max_hits > 0 {
         tried.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, layers, h) in tried.into_iter().take(o.hit_splits) {
+        for (_, layers) in tried.into_iter().take(o.hit_splits) {
             let with_hits = MatchOptions {
                 layers,
                 also_try: Vec::new(),
                 ..o.clone()
             };
-            let m = match_once(target, &with_hits, h, &mut hits[h as usize]);
+            let m = match_once(target, &with_hits, &mut hits);
             if m.song.rings.is_empty() {
                 break;
             }
@@ -416,6 +396,13 @@ fn hit_starts(x: &[f32], most: usize) -> Vec<usize> {
     s.sort_unstable();
     s
 }
+
+/// A struck mode found: (energy removed, Hz, ms to fall 60 dB, cos coef,
+/// sin coef).
+type Mode = (f32, f32, f32, f32, f32);
+
+/// One noise layer: (lowest Hz, highest Hz, bands, hop seconds).
+type LayerSplit = (f32, f32, usize, f32);
 
 /// The damped sine that removes the most energy from `seg` (its start):
 /// (energy removed, Hz, ms to fall 60 dB, cos coef, sin coef).
@@ -517,7 +504,7 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
         })
         .collect();
     let mut pts: Vec<Vec<[f32; 5]>> = vec![Vec::new(); starts.len()];
-    let mut cache: Vec<Option<(f32, f32, f32, f32, f32)>> = starts
+    let mut cache: Vec<Option<Mode>> = starts
         .iter()
         .map(|&t0| {
             let (a, b) = span(t0);
@@ -527,15 +514,12 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
     // Lazy: a hit a new mode overlaps is measured again only when it
     // comes up as the best.
     let mut stale = vec![false; starts.len()];
-    loop {
-        let Some((h, m)) = cache
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| c.map(|c| (i, c)))
-            .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
-        else {
-            break;
-        };
+    while let Some((h, m)) = cache
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c.map(|c| (i, c)))
+        .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
+    {
         if stale[h] {
             let (a, b) = span(starts[h]);
             cache[h] = Some(best_mode(&r[a..b], &decays));
@@ -584,29 +568,28 @@ fn fit_rings(r: &mut [f32], o: &MatchOptions) -> Vec<Vec<[f32; 5]>> {
 
 /// `hits`: struck modes found on an earlier try (they do not depend on
 /// the layer split), filled in on the first.
-fn match_once(target: &[f32], o: &MatchOptions, hear: bool, hits: &mut Option<Vec<Ring>>) -> Matched {
+fn match_once(target: &[f32], o: &MatchOptions, hits: &mut Option<Vec<Ring>>) -> Matched {
     let max = (super::MAX_SECONDS * SR) as usize;
-    let heard = super::compare::audible(&target[..target.len().min(max)]);
+    let raw = &target[..target.len().min(max)];
+    let heard = super::compare::audible(raw);
     let x = &heard[..];
-    let reference = Reference::new(x);
+    // Scored against the recording as it is: the copy is heard the same
+    // way (under 20 Hz removed once, on both sides).
+    let reference = Reference::new(raw);
     let seconds = x.len() as f32 / SR;
     let hop = (o.hop * SR).round().max(1.0) as usize;
     let frames = x.len() / hop + 1;
 
-    // The lows, sample by sample; the rest is written from what they leave.
-    let wave = if hear {
-        low_wave(&target[..x.len()], o.wave_hz, true)
-    } else {
-        low_wave(x, o.wave_hz, false)
-    };
+    // The lows, sample by sample; the rest is written from what they leave
+    // once heard.
+    let wave = low_wave(raw, o.wave_hz);
     let wave_y = wave.as_ref().map(|w| w.1.clone()).unwrap_or_else(|| vec![0.0; x.len()]);
     let rest = |y: &[f32]| -> Vec<f32> { y.iter().zip(&wave_y).map(|(a, b)| a - b).collect() };
-    // What the wave leaves: from before hearing the wave holds the lows of
-    // `x` in level but not in phase, so take them out of `x` as they are.
-    let xr = if hear && wave.is_some() {
-        x.iter().zip(low_part(x, o.wave_hz, false)).map(|(a, b)| a - b).collect()
+    let xr: Vec<f32> = if wave.is_some() {
+        let wh = super::compare::audible(&wave_y);
+        x.iter().zip(&wh).map(|(a, b)| a - b).collect()
     } else {
-        rest(x)
+        x.to_vec()
     };
 
     // Tones.
