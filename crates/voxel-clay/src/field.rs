@@ -42,6 +42,16 @@ pub struct Group {
     /// Its thinnest shape.
     pub thin: f32,
     pub detail: f32,
+    steps: Vec<Step>,
+}
+
+/// A group's shapes in order, with kit pieces worked out on their own.
+#[derive(Clone, Debug)]
+enum Step {
+    Item(usize),
+    /// Start of a piece: its box, how it joins, and where it ends.
+    In(Vec3, Vec3, f32, usize),
+    Out(f32),
 }
 
 pub struct Field<'a> {
@@ -212,9 +222,55 @@ impl<'a> Field<'a> {
                 detail = detail.max(model.parts[it.part].detail);
             }
             let pad = Vec3::splat(pad + f.wobble * 1.5 + f.round.min(thin) * 0.4 + size * 1e-3);
-            f.groups.push(Group { items: g, lo: a - pad, hi: b + pad, thin, detail });
+            let steps = f.steps(&g);
+            f.groups.push(Group { items: g, lo: a - pad, hi: b + pad, thin, detail, steps });
         }
         f
+    }
+
+    fn steps(&self, items: &[usize]) -> Vec<Step> {
+        let m = self.model;
+        // Only pieces that cut or paint need to stand alone.
+        let mut sharp: Vec<u32> = items.iter().filter(|&&i| m.items[i].op != Op::Add).flat_map(|&i| m.items[i].within.clone()).collect();
+        sharp.sort_unstable();
+        sharp.dedup();
+        let mut out: Vec<Step> = Vec::new();
+        let mut open: Vec<(u32, usize)> = Vec::new();
+        let close = |out: &mut Vec<Step>, open: &mut Vec<(u32, usize)>| {
+            if let Some((_, at)) = open.pop() {
+                let end = out.len();
+                if let Step::In(_, _, k, e) = &mut out[at] {
+                    *e = end;
+                    let k = *k;
+                    out.push(Step::Out(k));
+                }
+            }
+        };
+        for &i in items {
+            let it = &m.items[i];
+            let path: Vec<u32> = it.within.iter().copied().filter(|w| sharp.binary_search(w).is_ok()).collect();
+            while open.len() > path.len() || open.iter().zip(&path).any(|(a, b)| a.0 != *b) {
+                close(&mut out, &mut open);
+            }
+            for w in &path[open.len()..] {
+                let k = it.blend.max(m.parts[it.part].melt);
+                open.push((*w, out.len()));
+                out.push(Step::In(Vec3::MAX, Vec3::MIN, k, 0));
+            }
+            if it.op == Op::Add {
+                for (_, at) in &open {
+                    if let Step::In(lo, hi, ..) = &mut out[*at] {
+                        *lo = lo.min(self.boxes[i].0);
+                        *hi = hi.max(self.boxes[i].1);
+                    }
+                }
+            }
+            out.push(Step::Item(i));
+        }
+        while !open.is_empty() {
+            close(&mut out, &mut open);
+        }
+        out
     }
 
     /// The box of a group of one shape, in a turned frame.
@@ -248,7 +304,36 @@ impl<'a> Field<'a> {
         let m = self.model;
         let mut d = 1e9f32;
         let mut item = g.items[0];
-        for &i in &g.items {
+        let mut outer: Vec<(f32, usize)> = Vec::new();
+        let mut at = 0;
+        while let Some(step) = g.steps.get(at) {
+            at += 1;
+            let i = match step {
+                Step::Item(i) => *i,
+                Step::In(lo, hi, k, end) => {
+                    if (*lo - q).max(q - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
+                        at = end + 1;
+                    } else {
+                        outer.push((std::mem::replace(&mut d, 1e9), item));
+                    }
+                    continue;
+                }
+                Step::Out(k) => {
+                    if let Some((e, was)) = outer.pop() {
+                        let k = k.max(soft * 1.5);
+                        if e < d {
+                            item = was;
+                        }
+                        d = if k > 0.0 && d < 1e8 && e < 1e8 {
+                            let h = (k - (d - e).abs()).max(0.0) / k;
+                            d.min(e) - h * h * k * 0.25
+                        } else {
+                            d.min(e)
+                        };
+                    }
+                    continue;
+                }
+            };
             let it = &m.items[i];
             if it.op == Op::Paint {
                 continue;
@@ -256,8 +341,7 @@ impl<'a> Field<'a> {
             let (lo, hi) = self.boxes[i];
             let far = (lo - q).max(q - hi).max(Vec3::ZERO).length();
             // Joints melt over the longer of the two distances.
-            let first_melt = m.parts[it.part].melt;
-            let k = it.blend.max(first_melt).max(soft * 1.5 * (it.op == Op::Add) as u8 as f32);
+            let k = it.blend.max(if it.op == Op::Add { m.parts[it.part].melt.max(soft * 1.5) } else { 0.0 });
             match it.op {
                 Op::Add => {
                     if far > d + k {
@@ -275,10 +359,11 @@ impl<'a> Field<'a> {
                     };
                 }
                 Op::Cut => {
-                    if -far + k < d {
+                    if d > 1e8 || far > 0.0 && k - far < d {
                         continue;
                     }
-                    let e = -it.distance(q);
+                    // The rounding added at the end must not fill the cut.
+                    let e = soft * 0.35 - it.distance(q);
                     let h = if k > 0.0 { (k - (d - e).abs()).max(0.0) / k } else { 0.0 };
                     if e > d {
                         item = if it.colour == m.items[item].colour { item } else { i };
@@ -286,7 +371,7 @@ impl<'a> Field<'a> {
                     d = d.max(e) + h * h * k * 0.25;
                 }
                 Op::Keep => {
-                    let e = it.distance(q);
+                    let e = it.distance(q) + soft * 0.35;
                     let h = if k > 0.0 { (k - (d - e).abs()).max(0.0) / k } else { 0.0 };
                     d = d.max(e) + h * h * k * 0.25;
                 }
@@ -380,7 +465,33 @@ impl<'a> Field<'a> {
         let mut d = 1e9f32;
         let mut out = Paint::default();
         let mut item = g.items[0];
-        for &i in &g.items {
+        let mut outer: Vec<(f32, Paint, usize)> = Vec::new();
+        let mut at = 0;
+        while let Some(step) = g.steps.get(at) {
+            at += 1;
+            let i = match step {
+                Step::Item(i) => *i,
+                Step::In(lo, hi, k, end) => {
+                    if (*lo - p).max(p - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
+                        at = end + 1;
+                    } else {
+                        outer.push((std::mem::replace(&mut d, 1e9), out, item));
+                    }
+                    continue;
+                }
+                Step::Out(k) => {
+                    if let Some((e, was, wi)) = outer.pop() {
+                        let kc = (k * 0.1).max(1e-6);
+                        let t = if e > 1e8 { 0.0 } else if d > 1e8 { 1.0 } else { ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0) };
+                        out = out.mix(was, t);
+                        if e < d {
+                            item = wi;
+                        }
+                        d = d.min(e);
+                    }
+                    continue;
+                }
+            };
             let it = &m.items[i];
             let (lo, hi) = self.boxes[i];
             let far = (lo - p).max(p - hi).max(Vec3::ZERO).length();
@@ -391,8 +502,8 @@ impl<'a> Field<'a> {
                         continue;
                     }
                     let e = it.distance(p);
-                    // Colours meet over a shorter way than shapes do.
-                    let kc = (k * 0.5).max(1e-6);
+                    // Colours meet over a much shorter way than shapes do.
+                    let kc = (k * 0.1).max(1e-6);
                     let t = ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0);
                     let t = if d > 1e8 { 1.0 } else { t };
                     if t > 0.0 {

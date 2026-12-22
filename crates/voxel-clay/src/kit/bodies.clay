@@ -52,7 +52,7 @@ def human "a person or person-like being: joints hips spine chest neck head, col
     if muscle>0.4
       tube -t*0.02,-tor*0.03,sh*0.45 -t*0.012,neck*0.9,t*0.022 r=t*0.022*(1+muscle),t*0.024 blend=k pair color=skin
     end
-  part head on neck at=0,tor*0.02+neck*1.0,0 melt=u*0.008
+  part head on neck at=0,tor*0.02+neck*1.0,0
     if face>0
       use head_human size=hh skin=skin female=female age=age eyes=eyes ears=ears brow=brow jaw=jaw nose=nose
     else
@@ -103,53 +103,60 @@ def human_arm "an arm hanging from the shoulder; joints arm elbow hand. For a bo
     use hand size=u*0.105*hands skin=skin fingers=fingers claws=claws
 end
 
-def head_human "a person's head with a face, from the chin up" size=0.24 skin=skin female=0 age=0 eyes=eye ears=1 nose=1 jaw=1 brow=1 mouth=1
+def head_human "a person's head with a face, from the chin up" size=0.24 skin=skin female=0 age=0 eyes=eye brows=hair lipc=lips ears=1 nose=1 jaw=1 brow=1 big=style_eyes mouth=1
   color skin #c68a63
   color eye #5a3a22
-  color eye #5a3a22
-  color lips #a45a4c
-  color white #f3efe6 rough=0.25
+  color lips #b5705c
+  color hair #3b2417
   color pupil #14100e rough=0.15
   let s = size
-  let j = jaw*(1-0.12*female)
-  let es = style_eyes
+  let j = jaw*(1-0.16*female)
+  let tall = 0.55+0.45*big
+  let ew = s*0.135*(0.72+0.28*big)
+  let ez = s*(0.135+0.012*big)
   ball at=-s*0.03,s*0.63,0 size=s*0.86,s*0.74,s*0.7 color=skin
-  ball at=s*0.1,s*0.36,0 size=s*0.6,s*0.6,s*0.56 blend=s*0.12 color=skin
-  ball at=s*0.2,s*0.13,0 size=s*0.34*j,s*0.24,s*0.34*j blend=s*0.12 color=skin
-  ball at=s*0.05,s*0.2,s*0.19*j size=s*0.36,s*0.26,s*0.14 blend=s*0.1 pair color=skin
-  // cheeks and brow
-  ball at=s*0.25,s*0.36,s*0.17 size=s*0.2,s*0.18,s*0.17 blend=s*0.08 pair color=skin
-  // eye sockets
-  cut ball at=s*0.42,s*0.485,s*0.145 size=s*0.15,s*0.13*es,s*0.2*(0.5+0.5*es) blend=s*0.06 pair color=skin
-  ball at=s*0.345,s*0.575,s*0.12 size=s*0.12,s*0.075*brow,s*0.24 blend=s*0.05 pair turn=0,-7,0 color=skin
+  ball at=s*0.1,s*0.36,0 size=s*0.6,s*0.6,s*0.58 blend=s*0.12 color=skin
+  ball at=s*0.21,s*0.12,0 size=s*0.3*j,s*0.22,s*0.3*j blend=s*0.12 color=skin
+  ball at=s*0.05,s*0.2,s*0.17*j size=s*0.36,s*0.26,s*0.16 blend=s*0.12 pair color=skin
+  ball at=s*0.24,s*0.35,s*0.16 size=s*0.2,s*0.2,s*0.18 blend=s*0.1 pair color=skin
+  // brow ridge, then hair of the brow
+  ball at=s*0.32,s*0.585+s*0.05*(tall-1),s*0.13 size=s*0.12,s*0.07*brow*(1-0.6*female)/big,s*0.24 blend=s*0.07 pair turn=0,-5,0 color=skin
   if nose>0
-    tube s*0.375,s*0.52,0 s*0.44,s*0.4,0 s*0.475,s*0.325,0 r=s*0.03,s*0.036,s*0.05*nose blend=s*0.05 color=skin
-    ball at=s*0.42,s*0.315,s*0.04 size=s*0.09,s*0.065,s*0.065 blend=s*0.03 pair color=skin
+    tube s*0.36,s*0.5,0 s*0.41,s*0.4,0 s*(0.42+0.035*nose),s*0.33,0 r=s*0.022,s*0.028*nose,s*0.036*nose blend=s*0.06 color=skin
+    ball at=s*0.405,s*0.315,s*0.032 size=s*0.08,s*0.05*nose,s*0.055*nose blend=s*0.03 pair color=skin
   end
   if mouth>0
-    ball at=s*0.37,s*0.215,0 size=s*0.1,s*0.045,s*0.2 blend=s*0.03 color=lips
-    ball at=s*0.365,s*0.175,0 size=s*0.1,s*0.05,s*0.16 blend=s*0.03 color=lips
-    cut box at=s*0.44,s*0.196,0 size=s*0.1,s*0.009,s*0.19 blend=s*0.01 color=lips
+  // lips: a wide flat pair with a thin line, not a pout
+  ball at=s*0.365,s*0.212,0 size=s*0.08,s*0.032,s*0.19-s*0.05*female blend=s*0.03 color=lipc
+  ball at=s*0.36,s*0.178,0 size=s*0.08,s*0.04,s*0.15-s*0.04*female blend=s*0.03 color=lipc
+  cut ball at=s*0.41,s*0.196,0 size=s*0.08,s*0.012,s*0.19-s*0.05*female blend=s*0.008 color=lipc
   end
   if ears>0
-    ball at=-s*0.02,s*0.45,s*0.345 size=s*0.13,s*0.22*ears,s*0.05 turn=-8,8,-22 blend=s*0.025 pair color=skin
-    cut ball at=s*0.0,s*0.46,s*0.375 size=s*0.07,s*0.13,s*0.03 turn=-8,8,-22 blend=s*0.02 pair color=skin
+    ball at=-s*0.02,s*0.45,s*0.335 size=s*0.13,s*0.2*ears,s*0.05 turn=-8,8,-22 blend=s*0.025 pair color=skin
+    cut ball at=s*0.0,s*0.46,s*0.365 size=s*0.07,s*0.12,s*0.03 turn=-8,8,-22 blend=s*0.02 pair color=skin
   end
-  use eye at=s*0.325,s*0.485,s*0.145 pair size=s*0.13*es iris=eyes lid=skin
+  if big+female>1.4
+    // a dark upper lash line is what makes big eyes read
+    tube s*0.34,s*0.47+ew*tall*0.2,ez-ew*0.56 s*0.375,s*0.47+ew*tall*0.5,ez s*0.33,s*0.47+ew*tall*0.24,ez+ew*0.66 r=s*0.006,s*0.013*big^0.5,s*0.006 pair color=pupil
+  end
+  tube s*0.385,s*0.565+s*0.075*(tall-1),s*0.05 s*0.395,s*0.6+s*0.08*(tall-1),s*0.13 s*0.32,s*0.575+s*0.07*(tall-1),s*0.235 r=s*0.014x0.022*s*brow,s*0.014x0.024*s*brow,s*0.006 wide=up pair color=brows
+  part ~eye at=s*0.31,s*0.47,ez turn=0,0,10 pair is=eye size=ew tall=tall iris=eyes lid=skin
 end
 
-def eye "an eyeball looking forward, with lids" size=0.03 iris=eye lid=skin open=1 glow=0
+def eye "an eyeball looking forward, with lids" size=0.03 iris=eye lid=skin open=1 tall=1
   color eye #5a3a22
   color white #f3efe6 rough=0.25
   color pupil #14100e rough=0.15
   let s = size
-  ball size=s color=white
-  paint ball at=s*0.5,0,0 size=s*0.5,s*0.56,s*0.56 color=iris
-  paint ball at=s*0.5,0,0 size=s*0.5,s*0.28,s*0.28 color=pupil
+  let h = size*tall
   if open<2
-    ball at=-s*0.02,s*0.04,0 size=s*1.18,s*1.2,s*1.32 color=lid
-    cut ball at=s*0.62,0,0 size=s*1.1,s*0.86*open,s*1.26 color=lid
+    ball at=-s*0.12,0,0 size=s*1.12,h*1.12,s*1.3 blend=s*0.2 color=lid
+    cut ball at=s*0.5,-h*0.03,0 size=s*1.1,h*0.78*open,s*1.16 blend=s*0.04 color=lid
   end
+  ball at=-s*0.06,0,0 size=s,h,s*1.08 color=white
+  paint ball at=s*0.42,-h*0.02,0 size=s*0.7,h*(0.44+0.2*tall),s*(0.42+0.24*tall) color=iris
+  paint ball at=s*0.42,-h*0.02,0 size=s*0.7,h*0.34,s*0.32 color=pupil
+  paint ball at=s*0.42,h*0.16,s*0.13 size=s*0.6,h*0.17,s*0.18 color=white
 end
 
 def hand "a hand hanging down, fingers slightly curled" size=0.19 skin=skin fingers=4 claws=0 curl=1
@@ -196,7 +203,8 @@ def beast "a four-legged animal: joints hips spine chest neck head, arm elbow ha
     if maw>0
       cut box at=s*(0.4+snout*0.7),-s*0.17,0 size=s*(snout+0.3),s*0.02,s*0.6 blend=s*0.02 color=nose
     end
-    use eye at=s*0.36,s*0.17,s*0.185 pair size=s*0.13*style_eyes lid=skin turn=0,0,38
+    part eye on head at=s*0.36,s*0.17,s*0.185 pair is=eye size=s*0.13*style_eyes lid=skin turn=0,0,38
+    to head
     if ears>0
       hull 0,0,-s*0.1 0,0,s*0.1 -s*0.07,0,0 0,h*ears,s*0.03 s*0.04,s*0.02,0 round=s*0.015 at=0,s*0.3,s*0.18 turn=-10,14,20 pair color=skin
     end

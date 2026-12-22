@@ -88,6 +88,9 @@ struct Reader {
     own: Vec<String>,
     steps: usize,
     depth: usize,
+    /// The kit pieces being carried out right now, numbered.
+    within: Vec<u32>,
+    pieces: u32,
 }
 
 type Res<T> = Result<T, Fault>;
@@ -468,6 +471,42 @@ fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
     Ok((out, count))
 }
 
+/// Like [`placing`], with `i` (from 0), `n` (from 1) and `side` worked out
+/// anew for every copy.
+fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str]) -> Res<(Vec<Copy>, usize)> {
+    let mut first = env.clone();
+    for (k, v) in [("i", 0.0), ("n", 1.0)] {
+        first.entry(k.into()).or_insert(Val::Num(v));
+    }
+    let a = Args::new(line, from, &first);
+    let (all, count) = placing(&a)?;
+    a.used.borrow_mut().extend(known.iter().map(|k| k.to_string()));
+    a.done(false)?;
+    let paired = all.iter().any(|c| c.side != 0.0);
+    if count < 2 && !paired {
+        return Ok((all, count));
+    }
+    let mut out = Vec::with_capacity(all.len());
+    for (at, c) in all.iter().enumerate() {
+        let mut e = env.clone();
+        if count > 1 {
+            e.insert("i".into(), Val::Num(c.n as f32 - 1.0));
+            e.insert("n".into(), Val::Num(c.n as f32));
+        } else {
+            e.entry("n".into()).or_insert(Val::Num(1.0));
+            e.entry("i".into()).or_insert(Val::Num(0.0));
+        }
+        if paired {
+            e.insert("side".into(), Val::Num(c.side));
+        }
+        let (v, _) = placing(&Args::new(line, from, &e))?;
+        if let Some(c) = v.into_iter().nth(at) {
+            out.push(c);
+        }
+    }
+    Ok((out, count))
+}
+
 const PLACE_KEYS: &[&str] = &["at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail"];
 
 pub const SHAPES: &[&str] = &["ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "skin"];
@@ -497,7 +536,8 @@ impl Reader {
         let Some(name) = line.words.get(1) else {
             return fault(line, "a color needs a name and a value", "for example: color skin #c98b6b");
         };
-        if line.kit && self.own.contains(name) {
+        // A piece's colours are only a proposal.
+        if (line.kit || self.depth > 0) && self.own.contains(name) {
             return Ok(());
         }
         let a = Args::new(line, 2, env);
@@ -592,10 +632,14 @@ impl Reader {
     }
 
     fn add_part(&mut self, line: &Line, stem: &str, index: String, side: &'static str, parent: Option<usize>, frame: Affine3A) -> Res<usize> {
-        let mut name = format!("{stem}{index}");
-        if !side.is_empty() {
-            name = format!("{name}_{side}");
+        let called = |index: &str| if side.is_empty() { format!("{stem}{index}") } else { format!("{stem}{index}_{side}") };
+        let taken = |n: &str| self.model.parts.iter().any(|p| p.name == n);
+        let mut index = index;
+        // The same kit piece used twice on a part: number the second.
+        if line.kit && self.depth > 0 && taken(&called(&index)) {
+            index = (2..).map(|k| if index.is_empty() { k.to_string() } else { format!("{index}_{k}") }).find(|i| !taken(&called(i))).unwrap_or(index);
         }
+        let name = called(&index);
         if self.model.parts.iter().any(|p| p.name == name) {
             return fault(
                 line,
@@ -675,13 +719,13 @@ impl Reader {
                 env.insert("n".into(), Val::Num(index.split('_').next_back().and_then(|s| s.parse().ok()).unwrap_or(1.0)));
                 env.insert("side".into(), Val::Num(match side { "r" => 1.0, "l" => -1.0, _ => 0.0 }));
             }
+            let (places, count) = placing_each(&l, 2, &env, &["is", "on", "melt", "detail"])?;
+            env.entry("n".into()).or_insert(Val::Num(1.0));
+            env.entry("i".into()).or_insert(Val::Num(0.0));
             let a = Args { env: &env, line: a.line, flags: a.flags.clone(), points: a.points.clone(), keys: a.keys.clone(), used: a.used.clone() };
-            let (places, count) = placing(&a)?;
             let melt = a.num("melt", 0.0)?;
             let detail = a.num("detail", 1.0)?.clamp(0.2, 8.0);
-            if pi == 0 {
-                a.done(false)?;
-            }
+            let _ = pi;
             let base = match (parent, scope.base) {
                 // On the piece itself: in the frame the piece was put in.
                 (p, b) if *p == b => scope.frame,
@@ -719,7 +763,10 @@ impl Reader {
         }
         if let Some(k) = kind {
             for h in &out {
-                let env = with_here(env, h);
+                let mut env = with_here(env, h);
+                if h.of > 1.0 {
+                    env.insert("i".into(), Val::Num(h.n - 1.0));
+                }
                 let params = self.params(line, &call, &k, &env)?;
                 self.call(line, &k, params, h.part, h.frame, stem.clone())?;
             }
@@ -776,6 +823,9 @@ impl Reader {
                 }
                 None => value(plain, &out),
             };
+            if matches!(k.as_str(), "n" | "of" | "side") {
+                out.insert(format!("let {k}"), Val::Num(1.0));
+            }
             out.insert(k.clone(), v);
         }
         Ok(out)
@@ -801,7 +851,10 @@ impl Reader {
         if let Some(Val::Num(s)) = env.get("n") {
             here[0].n = *s;
         }
+        self.pieces += 1;
+        self.within.push(self.pieces);
         let r = self.run(&def.body, &mut env, &scope, &mut here);
+        self.within.pop();
         self.depth -= 1;
         // Say where in the text it was called, not where in the kit.
         r.map_err(|e| if e.line == 0 && !line.kit { Fault { line: line.n, ..e } } else { e })
@@ -833,7 +886,15 @@ impl Reader {
                 }
                 Node::If(l, yes, no) => {
                     let text = l.words[1..].concat();
-                    let ok = condition(&text, env).or_else(|e| fault(l, e, "for example: if n>1"))?;
+                    let e;
+                    let env2 = match &here[..] {
+                        [h] => {
+                            e = with_here(env, h);
+                            &e
+                        }
+                        _ => &*env,
+                    };
+                    let ok = condition(&text, env2).or_else(|e| fault(l, e, "for example: if n>1"))?;
                     self.run(if ok { yes } else { no }, env, scope, here)?;
                 }
                 Node::Line(l) => self.line(l, env, scope, here)?,
@@ -876,6 +937,9 @@ impl Reader {
                     Err(e) => return fault(l, e, ""),
                 };
                 env.insert(k.into(), v.clone());
+                if matches!(k, "n" | "of" | "side") {
+                    env.insert(format!("let {k}"), Val::Num(1.0));
+                }
                 if !l.kit && scope.base.is_none() {
                     self.globals.insert(k.into(), v);
                 }
@@ -1011,7 +1075,7 @@ impl Reader {
                 let Some(name) = l.words.get(1) else {
                     return fault(l, "'use' needs a name from the kit", "for example: use eye at=0.1,0,0.04 pair");
                 };
-                self.spots(l, here)?;
+                self.start(l, scope, here)?;
                 let (mine, theirs): (Vec<String>, Vec<String>) = l.words[2..].iter().cloned().partition(|w| {
                     let k = w.split('=').next().unwrap_or("");
                     !w.contains('=') || PLACE_KEYS.contains(&k)
@@ -1020,9 +1084,7 @@ impl Reader {
                 let call = Line { words: theirs, ..l.clone() };
                 for h in here.clone() {
                     let e = with_here(env, &h);
-                    let a = Args::new(&place, 1, &e);
-                    let (places, of) = placing(&a)?;
-                    a.done(false)?;
+                    let (places, of) = placing_each(&place, 1, &e, &[])?;
                     for c in places {
                         let mut h2 = h.clone();
                         h2.n = c.n as f32;
@@ -1030,9 +1092,12 @@ impl Reader {
                         if c.side != 0.0 {
                             h2.side = c.side;
                         }
-                        let e = with_here(env, &h2);
+                        let mut e = with_here(env, &h2);
+                        if of > 1 {
+                            e.insert("i".into(), Val::Num(c.n as f32 - 1.0));
+                        }
                         let p = self.params(l, &call, name, &e)?;
-                        self.call(l, name, p, h.part, h.frame * c.frame, format!("{name}{}", self.model.parts.len()))?;
+                        self.call(l, name, p, h.part, h.frame * c.frame, self.model.parts[h.part].stem.clone())?;
                     }
                 }
             }
@@ -1053,14 +1118,7 @@ impl Reader {
                     }
                     return fault(l, format!("'{kind}' is not a word Clay knows"), hint);
                 };
-                if here.is_empty() && scope.base.is_none() {
-                    // Shapes before any part: the model itself.
-                    let id = match self.model.parts.iter().position(|p| p.name == "main") {
-                        Some(i) => i,
-                        None => self.add_part(l, "main", String::new(), "", None, scope.frame)?,
-                    };
-                    here.push(Here { part: id, frame: scope.frame, n: 1.0, of: 1.0, side: 0.0 });
-                }
+                self.start(l, scope, here)?;
                 for h in here.clone() {
                     self.shape(l, k + 1, op, word, env, &h)?;
                 }
@@ -1069,9 +1127,14 @@ impl Reader {
         Ok(())
     }
 
-    fn spots(&self, l: &Line, here: &[Here]) -> Res<()> {
-        if here.is_empty() {
-            return fault(l, "this belongs to no part", "start a part first: part head at=0,1.6,0");
+    /// Shapes before any part belong to the model itself: a part `main`.
+    fn start(&mut self, l: &Line, scope: &Scope, here: &mut Vec<Here>) -> Res<()> {
+        if here.is_empty() && scope.base.is_none() {
+            let id = match self.model.parts.iter().position(|p| p.name == "main") {
+                Some(i) => i,
+                None => self.add_part(l, "main", String::new(), "", None, scope.frame)?,
+            };
+            here.push(Here { part: id, frame: scope.frame, n: 1.0, of: 1.0, side: 0.0 });
         }
         Ok(())
     }
@@ -1153,6 +1216,7 @@ impl Reader {
                     blend,
                     hollow,
                     colour,
+                    within: self.within.clone(),
                     line: if l.kit { 0 } else { l.n },
                 };
                 item.place(h.frame * c.frame * own);
@@ -1185,9 +1249,12 @@ fn matches(p: &Part, name: &str) -> bool {
 
 fn with_here(env: &Env, h: &Here) -> Env {
     let mut e = env.clone();
-    e.insert("n".into(), Val::Num(h.n));
-    e.insert("of".into(), Val::Num(h.of));
-    e.insert("side".into(), Val::Num(h.side));
+    for (k, v) in [("n", h.n), ("of", h.of), ("side", h.side)] {
+        // The text's own `let n` comes first.
+        if !env.contains_key(&format!("let {k}")) {
+            e.insert(k.into(), Val::Num(v));
+        }
+    }
     e
 }
 
@@ -1485,6 +1552,8 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         own: vec![],
         steps: 0,
         depth: 0,
+        within: vec![],
+        pieces: 0,
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
     let plain = Line { n: 0, kit: true, words: vec!["style".into()] };

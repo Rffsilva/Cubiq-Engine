@@ -98,6 +98,9 @@ pub struct Item {
     pub blend: f32,
     pub hollow: f32,
     pub colour: usize,
+    /// The kit pieces it came out of, outermost first: what one cuts
+    /// away or paints is only its own.
+    pub within: Vec<u32>,
     pub line: usize,
 }
 

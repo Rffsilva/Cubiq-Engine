@@ -6,7 +6,7 @@ use voxel_clay::draw::{Picture, View, draw};
 use voxel_clay::*;
 
 const HELP: &str = "\
-clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [fine=88]
+clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [look=PART] [fine=88]
 clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
@@ -25,6 +25,22 @@ fn load(path: &str, args: &[String]) -> Result<Model, String> {
     parse_with(&text, s).map_err(|e| format!("{path}: {e}"))
 }
 
+/// `look=head`: the box of one part and all that hangs on it.
+fn near(m: &Model, me: &Mesh, args: &[String]) -> Result<Option<(glam::Vec3, glam::Vec3)>, String> {
+    let name = setting(args, "look", String::new());
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let mut on = vec![false; m.parts.len()];
+    for i in 0..on.len() {
+        let p = &m.parts[i];
+        on[i] = p.name == name || p.stem == name || p.parent.is_some_and(|p| on[p]);
+    }
+    let b = me.faces.iter().zip(&me.part).filter(|(_, p)| on.get(**p as usize).copied().unwrap_or(false)).flat_map(|(f, _)| f);
+    let b = b.fold((glam::Vec3::MAX, glam::Vec3::MIN), |(a, b), i| (a.min(me.at[*i as usize]), b.max(me.at[*i as usize])));
+    if b.0.x > b.1.x { Err(format!("no part '{name}'")) } else { Ok(Some(b)) }
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(|s| s.as_str()) {
         Some("draw") if args.len() >= 3 => {
@@ -35,7 +51,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let t1 = t.elapsed();
             let yaws: Vec<f32> = setting(args, "yaw", "32".to_string()).split(',').filter_map(|v| v.parse().ok()).collect();
             let size = setting(args, "size", 640usize);
-            let v = View { width: size, height: size, pitch: setting(args, "pitch", 14.0), ..View::default() };
+            let v = View { width: size, height: size, pitch: setting(args, "pitch", 14.0), frame: near(&m, &me, args)?, ..View::default() };
             let mut p = Picture::new(size * yaws.len(), size, [255; 3]);
             for (i, y) in yaws.iter().enumerate() {
                 p.put(&draw(&me, &View { yaw: *y, ..v }, &m.style), i * size, 0);

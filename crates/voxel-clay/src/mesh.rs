@@ -247,7 +247,7 @@ pub struct Fine {
 
 impl Default for Fine {
     fn default() -> Self {
-        Fine { cells: 88.0, most: 300.0, finish: true }
+        Fine { cells: 88.0, most: 360.0, finish: true }
     }
 }
 
@@ -295,7 +295,8 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         // Small things keep a few faces of their own.
         let side = facets.min(ext * 0.3);
         let want = (area / (side * side * 0.43)).max(16.0) as usize;
-        let few = fewer(&mesh.at, &mesh.faces, &|_, _| 0.0, want, f32::MAX);
+        let tint: Vec<Vec3> = tints(f, g, &mesh);
+        let few = fewer(&mesh.at, &mesh.faces, &|a, b| line(tint[a], tint[b]), want, f32::MAX);
         let mut o = Mesh::default();
         for t in &few.1 {
             let c = t.map(|i| few.0[i as usize]);
@@ -312,6 +313,17 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         }
         return o;
     }
+    // Flat and gently bent stretches need few faces, unless the colour has
+    // a pattern that lives on them.
+    let busy = g.items.iter().any(|&i| {
+        let c = &m.colours[m.items[i].colour];
+        c.marks.is_some() || c.surface != crate::model::Surface::Smooth && st.get("detail") > 0.0
+    });
+    if !busy {
+        let tint = if g.items.len() > 1 { tints(f, g, &mesh) } else { vec![Vec3::ZERO; mesh.faces.len()] };
+        let (p, t, _) = fewer_short(&mesh.at, &mesh.faces, &|a, b| line(tint[a], tint[b]), 12, f.size * 0.00025, f.size / 45.0);
+        (mesh.at, mesh.faces) = (p, t);
+    }
     let mut normal = vec![Vec3::ZERO; mesh.at.len()];
     for t in 0..mesh.faces.len() {
         let n = mesh.normal(t);
@@ -319,15 +331,81 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             normal[i as usize] += n;
         }
     }
-    let mut item = Vec::with_capacity(mesh.at.len());
-    for (p, n) in mesh.at.iter().zip(&normal) {
-        let (c, i) = f.paint(g, *p);
-        mesh.paint.push(if fine.finish { f.finish(c, *p, n.normalize_or(Vec3::Y)) } else { c });
-        item.push(m.items[i].part as u32);
+    let raw: Vec<(Paint, usize)> = mesh.at.iter().map(|p| f.paint(g, *p)).collect();
+    let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
+    mesh.paint = raw.iter().zip(&mesh.at).zip(&normal).map(|((p, a), n)| done(p.0, *a, *n)).collect();
+    // Where two colours meet inside a face, the face is cut along the line.
+    let faces = std::mem::take(&mut mesh.faces);
+    let mut cuts: HashMap<(u32, u32), Option<(Vec3, u32, u32)>> = HashMap::new();
+    let mut out = Vec::with_capacity(faces.len());
+    for t in &faces {
+        let c = t.map(|i| raw[i as usize].0.rgb);
+        let sharp = |a: usize, b: usize| line(c[a], c[b]) > 0.0;
+        // One corner on its own side of the line.
+        let lone = (0..3).find(|&k| sharp(k, (k + 1) % 3) && sharp(k, (k + 2) % 3) && !sharp((k + 1) % 3, (k + 2) % 3));
+        let Some(k) = lone else {
+            out.push(*t);
+            continue;
+        };
+        let (a, b, d) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let mut meet = |x: u32, y: u32| -> Option<(u32, u32)> {
+            let e = (x.min(y), x.max(y));
+            let got = *cuts.entry(e).or_insert_with(|| {
+                let (mut p, mut q) = (mesh.at[e.0 as usize], mesh.at[e.1 as usize]);
+                let (cp, cq) = (raw[e.0 as usize].0.rgb, raw[e.1 as usize].0.rgb);
+                let (mut lp, mut lq) = (cp, cq);
+                for _ in 0..6 {
+                    let mid = (p + q) * 0.5;
+                    let c = f.paint(g, mid).0.rgb;
+                    if (c - cp).length_squared() < (c - cq).length_squared() {
+                        (p, lp) = (mid, c);
+                    } else {
+                        (q, lq) = (mid, c);
+                    }
+                }
+                // A soft change of colour needs no cut.
+                if (lp - lq).length() < (cp - cq).length() * 0.6 {
+                    return None;
+                }
+                let mid = (p + q) * 0.5;
+                let n = normal[e.0 as usize].normalize_or_zero() + normal[e.1 as usize].normalize_or_zero();
+                let i = mesh.at.len() as u32;
+                mesh.at.extend([mid; 2]);
+                let mut one = raw[e.0 as usize].0;
+                one.rgb = lp;
+                let mut two = raw[e.1 as usize].0;
+                two.rgb = lq;
+                mesh.paint.extend([done(one, mid, n), done(two, mid, n)]);
+                Some((mid, i, i + 1))
+            });
+            got.map(|(_, i, j)| if x < y { (i, j) } else { (j, i) })
+        };
+        match (meet(a, b), meet(a, d)) {
+            (Some((ab, ba)), Some((ad, da))) => out.extend([[a, ab, ad], [ba, b, d], [ba, d, da]]),
+            _ => out.push(*t),
+        }
     }
-    mesh.part = mesh.faces.iter().map(|t| item[t[0] as usize]).collect();
-    mesh.crease = vec![42.0; mesh.faces.len()];
+    let item = |i: u32| raw.get(i as usize).map(|r| m.items[r.1].part as u32);
+    let first = m.items[g.items[0]].part as u32;
+    mesh.part = out.iter().map(|t| t.iter().find_map(|i| item(*i)).unwrap_or(first)).collect();
+    mesh.crease = vec![42.0; out.len()];
+    mesh.faces = out;
     mesh
+}
+
+/// How much two colours must be kept apart.
+fn line(a: Vec3, b: Vec3) -> f32 {
+    let d = (a - b).abs().max_element();
+    if d > 0.09 { 1.0 } else { 0.0 }
+}
+
+fn tints(f: &Field, g: &Group, m: &Mesh) -> Vec<Vec3> {
+    (0..m.faces.len())
+        .map(|t| {
+            let c = m.corners(t);
+            f.paint(g, (c[0] + c[1] + c[2]) / 3.0).0.rgb
+        })
+        .collect()
 }
 
 fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
@@ -470,6 +548,11 @@ impl Quad {
 /// than `far`. `border(face, face)` says how much the line between two
 /// faces must stay where it is (colours meet there).
 pub fn fewer(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize) -> f32, want: usize, far: f32) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+    fewer_short(at, faces, border, want, far, f32::MAX)
+}
+
+/// [`fewer`], making no side longer than `long`.
+pub fn fewer_short(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize) -> f32, want: usize, far: f32, long: f32) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
     let mut at = at.to_vec();
@@ -560,6 +643,14 @@ pub fn fewer(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize) -> f
                 n1.length() < 1e-14 || n0.normalize_or_zero().dot(n1.normalize_or_zero()) < 0.15
             })
         };
+        if long < f32::MAX
+            && near[a as usize]
+                .iter()
+                .chain(&near[b as usize])
+                .any(|&f| alive[f as usize] && faces[f as usize].iter().any(|&v| v != a && v != b && (at[v as usize] - p).length() > long))
+        {
+            continue;
+        }
         if bad(a, b) || bad(b, a) {
             continue;
         }
