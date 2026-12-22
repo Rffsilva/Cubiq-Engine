@@ -402,7 +402,6 @@ impl Renderer {
     pub fn render(&mut self, target: &wgpu::TextureView, output: (u32, u32), input: &FrameInput) {
         self.ensure_output(output);
         self.world.flush(&self.ctx.queue);
-        self.objects.prepare(&self.ctx.queue, input.camera.to_metres());
         let alloc = self.passes.images.alloc;
         let size = match (&self.dynres, self.fixed_scale) {
             // Controller sizes are already multiples of 8 and inside alloc.
@@ -421,6 +420,7 @@ impl Renderer {
         self.last_parity = parity;
         let (forward, right, up) = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
+        self.objects.prepare(&self.ctx.queue, input.camera.to_metres(), pixel_angle as f64);
         let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
         let prev = self.prev.as_ref();
         let prev_delta = prev

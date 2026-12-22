@@ -258,6 +258,20 @@ fn import_mesh() {
         .unwrap();
     assert_eq!(r.prefab.size, [16, 16, 32]);
 
+    // Finer than the world: 8 mm voxels for entities, 6.25 cm for stamps.
+    let r = s
+        .prefab_import_mesh(&req(
+            json!({"name": "fine", "path": "assets/import/box.obj", "size_m": 0.5, "detail": 8}),
+        ))
+        .unwrap();
+    assert_eq!((r.prefab.detail, r.prefab.size), (8, [4, 8, 4]));
+    let (_, m, v) = s.prefab_object("fine").unwrap();
+    assert_eq!((m.size().to_array(), v), ([32, 64, 32], 0.0078125));
+    let e = s
+        .prefab_import_mesh(&req(json!({"name": "odd", "path": "assets/import/box.obj", "detail": 3})))
+        .unwrap_err();
+    assert_eq!(e.field.as_deref(), Some("detail"));
+
     // Errors: too big, existing name, missing file.
     let e = s
         .prefab_import_mesh(&req(json!({"name": "huge", "path": "assets/import/box.obj", "size_m": 500.0})))
