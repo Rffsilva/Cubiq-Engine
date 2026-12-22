@@ -30,7 +30,9 @@ pub mod play;
 /// The language, written for the agents that use it (Markdown).
 pub fn language() -> String {
     let moves: String = moves::MOVES.iter().map(|m| format!("- `{}`: {}\n", m.0, m.1)).collect();
+    // A Windows checkout may end its lines with \r\n.
     include_str!("LANGUAGE.md")
+        .replace("\r\n", "\n")
         .replace("JOBS_TABLE\n", &norms::table())
         .replace("MOVES_LIST\n", &moves)
 }
