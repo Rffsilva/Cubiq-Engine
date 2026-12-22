@@ -10,6 +10,7 @@ voxel-core.workspace = true
 voxel-anim.workspace = true
 voxel-audio.workspace = true
 voxel-clay.workspace = true
+voxel-kata.workspace = true
 voxel-fx.workspace = true
 voxel-library.workspace = true
 voxel-cutscene.workspace = true

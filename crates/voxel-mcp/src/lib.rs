@@ -32,6 +32,7 @@ mod job_tools;
 mod kit_tools;
 mod library_tools;
 mod look_tools;
+mod motion_tools;
 mod nav_tools;
 mod npc_tools;
 mod onboard_tools;

@@ -1,0 +1,25 @@
+// Tai chi opening (arms float up, open, press down), then hold the ball, step out and part the wild horse's mane to the left, written by hand.
+body human height=1.72
+lag 0.05
+pose open: hips bend=2; spine bend=2; arms swing=6 spread=10; elbows bend=14; foot_l at=0,0,-0.18; foot_r at=0,0,0.18
+pose float: spine bend=2; arms spread=14; hand_l at=0.50,1.32,-0.18; hand_r at=0.50,1.32,0.18; foot_l at=0,0,-0.18; foot_r at=0,0,0.18
+pose wide: spine bend=1; arms spread=30; hand_l at=0.38,1.34,-0.36; hand_r at=0.38,1.34,0.36; foot_l at=0,0,-0.18; foot_r at=0,0,0.18
+pose press: spine bend=3; arms spread=18; hand_l at=0.28,0.92,-0.24; hand_r at=0.28,0.92,0.24; foot_l at=0,0,-0.18; foot_r at=0,0,0.18
+pose ball: hips turn=55 bend=4; spine bend=6; head twist=-6; arms spread=35; hand_r at=0.34,1.24,0.06; hand_l at=0.32,0.84,0.04; foot_l at=-0.22,0,-0.16; foot_r at=0.05,0,0.04
+pose step: hips turn=30 bend=4; spine bend=6; head twist=-16; arms spread=32; hand_r at=0.34,1.18,0.06; hand_l at=0.34,0.92,0.0; foot_l at=0.26,0,-0.61; foot_r at=0.0,0,0.08
+pose part: hips turn=-5 bend=3; spine bend=5 twist=-4; head twist=4; arm_l spread=20; arm_r spread=25; hand_l at=0.52,1.34,-0.10; hand_r at=0.10,0.88,0.32; foot_l at=0.25,0,-0.14; foot_r at=-0.36,0,0.27
+at 0 open
+at 0.4 open
+at 3.4 float
+at 5.8 wide
+at 8.4 press: hips up=-0.03
+at 11.2 open: hips up=-0.03
+at 15.0 ball: hips right=0.12 up=-0.13
+at 17.6 ball: hips fwd=0.02 right=0.13 up=-0.12
+at 19.6 step: hips fwd=0.05 right=0.12 up=-0.13
+at 24 part: hips fwd=0.34 right=-0.12 up=-0.13
+at 25 part stop
+plant foot_r 0-25
+plant foot_l 0-17.4
+plant foot_l 19.6-25
+wave chest bend=1.5 every=4

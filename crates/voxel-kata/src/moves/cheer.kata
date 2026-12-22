@@ -1,0 +1,17 @@
+// Both fists up with a small jump. Written by hand.
+body human height=1.75
+meant jump
+lag 0.03
+pose stand0: arms swing=6 spread=6; elbows bend=15; knees bend=4; legs swing=2
+pose dip: hips bend=14; legs swing=46; knees bend=62; feet point=-30; arms swing=-25 spread=12; elbows bend=70; spine bend=12; neck bend=-10
+pose up: legs swing=-4 spread=6; knees bend=10; feet point=32; arms swing=160 spread=22; elbows bend=25; spine bend=-6; chest bend=-6; neck bend=-14
+pose land: hips bend=10; legs swing=36; knees bend=50; feet point=-22; arms swing=140 spread=25; elbows bend=50; spine bend=8
+at 0 stand0
+at 0.32 dip
+at 0.52 up
+at 0.84 up: knees bend=30; legs swing=14; feet point=5
+at 1.02 land
+at 1.36 stand0: arms swing=130 spread=30; elbows bend=70
+at 1.95 stand0 stop
+air 0.53-0.95
+event 0.95 land

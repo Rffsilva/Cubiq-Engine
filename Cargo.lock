@@ -4635,6 +4635,7 @@ dependencies = [
  "schemars",
  "serde",
  "toml",
+ "voxel-kata",
 ]
 
 [[package]]
@@ -4659,6 +4660,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-kata",
  "voxel-library",
  "voxel-mesh",
  "voxel-project",
@@ -4802,6 +4804,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-kata"
+version = "0.4.0"
+dependencies = [
+ "glam",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "voxel-library"
 version = "0.4.0"
 dependencies = [
@@ -4837,6 +4849,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-kata",
  "voxel-library",
  "voxel-net",
  "voxel-project",

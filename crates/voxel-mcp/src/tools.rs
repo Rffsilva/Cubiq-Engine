@@ -409,6 +409,7 @@ impl VoxelServer {
                 + Self::soundcheck_router()
                 + Self::hum_router()
                 + Self::clay_router()
+                + Self::motion_router()
                 + Self::review_router(),
         }
     }

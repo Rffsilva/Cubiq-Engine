@@ -1,0 +1,29 @@
+// Step in, kick up to a handstand, hold it, come down one foot after the other, written by hand.
+body human height=1.7
+lag 0.015
+pose stand0: foot_l at=0.01,0,-0.10; foot_r at=0,0,0.10; arms swing=6 spread=7; elbows bend=14
+pose tall: foot_l at=0,0,-0.10; foot_r at=0,0,0.10; arms swing=165 spread=10; elbows bend=10; spine bend=-6; chest bend=-6; neck bend=-8
+pose lunge: hips bend=14; arms swing=165 spread=8; elbows bend=6; spine bend=6; chest bend=2; neck bend=-18
+pose touch: hips bend=98; spine bend=18; chest bend=12; neck bend=-25; head bend=-12; arms swing=150 spread=4; hands swing=75; leg_r swing=-2; knee_r bend=10; foot_r point=35
+pose kick: hips bend=146; spine bend=8; chest bend=4; neck bend=-22; head bend=-10; arms swing=170 spread=4; hands swing=80; leg_l swing=68; knee_l bend=30; foot_l point=30; leg_r swing=-20; knee_r bend=6; foot_r point=38
+pose hold: hips bend=178; spine bend=-3; chest bend=-3; neck bend=-20; head bend=-8; arms swing=178 spread=4; hands swing=88; legs swing=-3 spread=2; knees bend=4; feet point=38
+at 0 stand0
+at 0.50 tall
+at 0.70 tall: hips fwd=0.16 bend=4; foot_l at=0.16,0.10,-0.09; foot_r point=0 at=-0.16,0.06,0.10
+at 0.96 lunge: hips fwd=0.44; foot_l at=0.28,0,-0.08; foot_r point=0 at=-0.44,0.105,0.10
+at 1.42 touch: hips fwd=0.76 up=-0.05; hand_l at=0.54,0.05,-0.17; hand_r at=0.54,0.05,0.17; foot_l at=-0.04,0,-0.08
+at 1.74 kick: hips fwd=1.07 up=0.07; hand_l at=0.23,0.05,-0.17; hand_r at=0.23,0.05,0.17
+at 2.10 hold: hips fwd=1.32 up=0.15 bend=172; hand_l at=-0.02,0.05,-0.17; hand_r at=-0.02,0.05,0.17; leg_l swing=16
+at 2.35 hold: hips fwd=1.36 up=0.16 bend=182; hand_l at=-0.06,0.05,-0.17; hand_r at=-0.06,0.05,0.17; legs swing=2
+at 2.60 hold: hips fwd=1.33 up=0.16 bend=177; hand_l at=-0.03,0.05,-0.17; hand_r at=-0.03,0.05,0.17; legs swing=-5
+at 2.85 hold: hips fwd=1.345 up=0.16 bend=179; hand_l at=-0.045,0.05,-0.17; hand_r at=-0.045,0.05,0.17; leg_l swing=8
+at 3.22 kick: hips fwd=1.13 up=0.09; hand_l at=0.17,0.05,-0.17; hand_r at=0.17,0.05,0.17; leg_l swing=85
+at 3.62 touch: hips fwd=0.80 up=-0.05; hand_l at=0.50,0.05,-0.17; hand_r at=0.50,0.05,0.17; foot_l at=-0.08,0,-0.08
+at 4.08 lunge: hips fwd=0.44; arms swing=112 spread=14; elbows bend=25; foot_l at=0.28,0,-0.08; foot_r at=-0.27,0,0.10
+at 4.40 tall: hips fwd=0.22; arms swing=105 spread=35; elbows bend=18; foot_l at=0.18,0.07,-0.09; foot_r at=-0.05,0,0.10
+at 4.70 tall: hips fwd=0.19; foot_l at=0,0,-0.10; foot_r at=-0.01,0,0.10; arms swing=55 spread=38
+at 5.15 stand0 stop: hips fwd=0.18
+plant foot_l 0.96-1.44
+plant hand_l 1.48-3.60
+plant hand_r 1.48-3.60
+plant foot_l 3.64-4.14

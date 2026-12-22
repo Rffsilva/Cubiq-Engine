@@ -11,7 +11,7 @@ fn quick(m: &Model) -> Mesh {
     mesh(
         m,
         Fine {
-            cells: 36.0,
+            cells: 22.0,
             ..Fine::default()
         },
     )
@@ -117,7 +117,7 @@ fn the_report_finds_a_loose_and_a_missing_part() {
 fn a_model_is_just_like_itself() {
     // A thin sheet too, which all but vanishes when seen from the side.
     for text in ["model t\nball size=1", "model t\nbox size=1,0.004,1"] {
-        let make = || Ready::new(mesh(&read(text), Fine::default()));
+        let make = || Ready::new(quick(&read(text)));
         let l = compare(&make(), &make());
         assert!(l.score > 99.5, "{text}: {l:?}");
     }

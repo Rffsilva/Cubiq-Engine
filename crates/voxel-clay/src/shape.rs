@@ -461,7 +461,9 @@ impl Shape {
                     .map(|(i, s)| {
                         let way = |a: usize, b: usize| (stops[b].at - stops[a].at).normalize_or_zero();
                         let along = (way(i.saturating_sub(1), i) + way(i, (i + 1).min(last))).normalize_or(Vec3::Y);
-                        let side = (s.side - along * s.side.dot(along)).try_normalize().unwrap_or(along.any_orthonormal_vector());
+                        let side = (s.side - along * s.side.dot(along))
+                            .try_normalize()
+                            .unwrap_or(along.any_orthonormal_vector());
                         let up = side.cross(along);
                         (0..n)
                             .map(|k| {

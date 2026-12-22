@@ -16,6 +16,7 @@ members = [
     "crates/voxel-net",
     "crates/voxel-script",
     "crates/voxel-anim",
+    "crates/voxel-kata",
     "crates/voxel-audio",
     "crates/voxel-fx",
     "crates/voxel-cutscene",
@@ -78,6 +79,7 @@ voxel-sim = { path = "crates/voxel-sim" }
 voxel-net = { path = "crates/voxel-net" }
 voxel-script = { path = "crates/voxel-script" }
 voxel-anim = { path = "crates/voxel-anim" }
+voxel-kata = { path = "crates/voxel-kata" }
 voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
 voxel-library = { path = "crates/voxel-library" }

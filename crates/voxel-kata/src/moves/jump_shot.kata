@@ -1,0 +1,26 @@
+// A gather step into a right-handed basketball jump shot, written by hand.
+body human height=1.75
+meant jump
+lag 0.018
+pose gather: hips bend=18 lean=4; spine bend=14; chest bend=6; neck bend=-10; head bend=-6; leg_l swing=46; knee_l bend=50; foot_l point=-14; leg_r swing=14; knee_r bend=50; foot_r point=18; arm_r swing=6 spread=10; elbow_r bend=62; arm_l swing=24 spread=14; elbow_l bend=60
+pose step: hips bend=16; spine bend=12; chest bend=4; neck bend=-12; head bend=-8; leg_l swing=28; knee_l bend=52; foot_l point=-22; leg_r swing=52; knee_r bend=52; foot_r point=-4; arm_r swing=26 spread=8; elbow_r bend=84; arm_l swing=38 spread=12; elbow_l bend=72
+pose load: hips bend=12; spine bend=6; neck bend=-10; head bend=-8; legs swing=48 spread=4; knees bend=68; feet point=-28; arm_r swing=62 spread=8; elbow_r bend=108; hand_r swing=-25; arm_l swing=68 spread=14; elbow_l bend=80
+pose rise: hips bend=0; spine bend=0; neck bend=-8; head bend=-8; legs swing=4 spread=4; knees bend=14; feet point=30; arm_r swing=112 spread=8; elbow_r bend=96; hand_r swing=-50; arm_l swing=112 spread=16; elbow_l bend=62
+pose set: hips bend=-4; spine bend=-3; neck bend=-6; head bend=-8; legs swing=0 spread=4; knees bend=16; feet point=34; arm_r swing=134 spread=8; elbow_r bend=78; hand_r swing=-55; arm_l swing=132 spread=18; elbow_l bend=48
+pose shot: hips bend=-2; spine bend=0; neck bend=-6; head bend=-6; legs swing=3 spread=5; knees bend=12; feet point=30; arm_r swing=150 spread=10; elbow_r bend=16; hand_r swing=45; arm_l swing=136 spread=28; elbow_l bend=42
+pose land: hips bend=10; spine bend=6; head bend=-6; legs swing=34 spread=5; knees bend=46; feet point=-20; arm_r swing=108 spread=18; elbow_r bend=66; hand_r swing=30; arm_l swing=72 spread=32; elbow_l bend=66
+pose down: hips bend=14; spine bend=12; head bend=0; legs swing=26 spread=4; knees bend=28; feet point=-14; arm_r swing=52 spread=12; elbow_r bend=76; arm_l swing=32 spread=16; elbow_l bend=52
+pose end: hips bend=10; spine bend=12; chest bend=4; head bend=2; legs swing=16 spread=4; knees bend=18; feet point=-8; arm_r swing=14 spread=10; elbow_r bend=48; arm_l swing=16 spread=12; elbow_l bend=50
+at 0 gather
+at 0.24 step: hips fwd=0.24 turn=-10
+at 0.42 load: hips fwd=0.48 turn=-32
+at 0.60 rise: hips fwd=0.66 right=0.03 turn=-46
+at 0.74 set: hips fwd=0.76 right=0.07 turn=-50
+at 0.88 shot: hips fwd=0.86 right=0.12 turn=-50
+at 1.06 shot: hips fwd=0.92 right=0.16 turn=-50; feet point=20; knees bend=18; legs swing=9
+at 1.20 land: hips fwd=1.00 right=0.20 turn=-46
+at 1.50 down: hips fwd=1.04 right=0.22 turn=-38
+at 2.1 end stop: hips fwd=1.05 right=0.22 turn=-34
+plant foot_l 0-0.30
+air 0.60-1.06
+event 0.86 release

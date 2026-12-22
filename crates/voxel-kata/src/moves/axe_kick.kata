@@ -1,0 +1,17 @@
+// A right axe kick, the straight leg swung up high and dropped heel first, written by hand.
+body human height=1.75
+meant kick
+lag 0.03
+pose guard: hips turn=25 bend=3; spine bend=6; head twist=-20; arms swing=35 spread=10; elbows bend=100; foot_l at=0.18,0,-0.14; foot_r at=-0.28,0,0.16
+pose rise: hips turn=0 bend=-6; spine bend=10; leg_r swing=78 spread=14; knee_r bend=40; foot_r point=10; arm_l swing=50 spread=15; elbow_l bend=90; arm_r swing=5 spread=25; elbow_r bend=65; foot_l at=0,0,-0.08
+pose top: hips turn=-15 bend=-20; spine bend=14; chest bend=6; neck bend=6; head twist=8; leg_r swing=148 spread=8; knee_r bend=10; foot_r point=-5; arm_l swing=45 spread=20; elbow_l bend=95; arm_r swing=-12 spread=30; elbow_r bend=45; foot_l at=0,0,-0.06
+pose drop: hips turn=-14 bend=6; spine bend=14; chest bend=5; neck bend=-4; head twist=10; leg_r swing=58 spread=2; knee_r bend=8; foot_r point=8; arm_l swing=35 spread=12; elbow_l bend=100; arm_r swing=20 spread=20; elbow_r bend=80; foot_l at=-0.05,0,-0.07
+at 0 guard: hips up=-0.05
+at 0.22 guard: hips fwd=0.07 up=-0.09
+at 0.50 rise: hips fwd=0.18
+at 0.76 top: hips fwd=0.22
+at 0.84 top
+at 1.06 drop snap: hips fwd=0.30
+at 1.24 mirror guard: hips turn=-20 fwd=0.42 up=-0.10
+at 1.75 mirror guard stop: hips turn=-25 fwd=0.44 up=-0.05
+event 1.04 hit

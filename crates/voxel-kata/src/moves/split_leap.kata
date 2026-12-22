@@ -1,0 +1,23 @@
+// A running step, then a big leap in a split off the left foot, and run out, written by hand.
+body human height=1.65
+meant jump
+lag 0.015
+pose runr: hips bend=6 twist=-8; spine bend=2 twist=10; arm_l swing=40 spread=12; elbow_l bend=60; arm_r swing=-35 spread=14; elbow_r bend=55; neck bend=-5
+pose split: hips bend=12; spine bend=-12; chest bend=-10; neck bend=-6; leg_r swing=92; knee_r bend=4; foot_r point=35; leg_l swing=-50; knee_l bend=20; foot_l point=38; arm_l swing=112 spread=25; arm_r swing=20 spread=98; elbows bend=8
+at 0 runr: hips fwd=0; foot_r at=0.24,0,0.07; foot_l point=20 at=-0.42,0.34,-0.07
+at 0.14 runr: hips fwd=0.46 twist=0; foot_r at=-0.18,0,0.06; leg_l swing=40; knee_l bend=95; arm_l swing=5; arm_r swing=5
+at 0.25 mirror runr: hips fwd=0.80; foot_r point=20 at=-0.50,0.08,0.06; leg_l swing=52; knee_l bend=52; foot_l point=-5
+at 0.36 mirror runr: hips fwd=1.14 up=-0.04; foot_l at=0.36,0.02,-0.05; leg_r swing=-20; knee_r bend=70; foot_r point=30; arm_l swing=-30 spread=20; arm_r swing=-20 spread=25
+at 0.50 runr: hips fwd=1.50; foot_l at=0.0,0,-0.05; leg_r swing=42; knee_r bend=85; arm_l swing=20 spread=20; arm_r swing=20 spread=35
+at 0.62 split: hips fwd=1.86; spine bend=0; foot_l point=8 at=-0.36,0.11,-0.05; leg_r swing=88; knee_r bend=50; arm_l swing=70; arm_r swing=20 spread=70
+at 0.86 split: hips fwd=2.66
+at 1.02 split: hips fwd=3.18 bend=8; leg_l swing=-50; leg_r swing=62; foot_r point=15
+at 1.13 split: hips fwd=3.52 bend=14; spine bend=0; chest bend=0; foot_r at=0.26,0,0.05; leg_l swing=-38; knee_l bend=25; arm_l swing=70 spread=25
+at 1.28 runr: hips fwd=3.92; foot_r at=-0.14,0,0.05; leg_l swing=5; knee_l bend=80; arm_l swing=40 spread=35; arm_r swing=10 spread=50
+at 1.42 mirror runr: hips fwd=4.28; foot_r point=10 at=-0.48,0.10,0.06; leg_l swing=45; knee_l bend=40; foot_l point=-5
+at 1.52 mirror runr: hips fwd=4.52; foot_l at=0.24,0,-0.07; foot_r point=20 at=-0.42,0.34,0.07
+air 0.25-0.36
+air 0.63-1.12
+plant foot_r 0-0.18
+plant foot_l 0.37-0.55
+plant foot_r 1.14-1.34

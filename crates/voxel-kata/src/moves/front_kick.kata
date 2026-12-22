@@ -1,0 +1,17 @@
+// A right front kick from a guard, written by hand.
+body human height=1.8
+meant kick
+lag 0.02
+pose guard: hips turn=25; foot_l at=0.18,0,-0.14; foot_r at=-0.28,0,0.16; spine bend=6; arms swing=35 spread=8; elbows bend=105; head twist=-20
+pose chamber: hips turn=8 bend=-6; foot_l at=0,0,-0.1 ; leg_r swing=100; knee_r bend=118; foot_r point=20; spine bend=12; arms swing=30 spread=14; elbows bend=100; head twist=-6
+pose strike = chamber: hips turn=-14 bend=-20; leg_r swing=112; knee_r bend=4; foot_r point=-15; arm_r swing=-20; elbow_r bend=50; arm_l swing=48; elbow_l bend=112; spine bend=10 twist=10; head twist=6
+at 0 guard: hips up=-0.05
+at 0.16 guard: hips fwd=0.06 up=-0.09
+at 0.38 chamber: hips fwd=0.18
+at 0.50 strike snap: hips fwd=0.20
+at 0.57 strike: hips fwd=0.20
+at 0.76 chamber: hips fwd=0.18
+at 1.08 guard: hips fwd=0.04 up=-0.07
+at 1.4 guard stop: hips fwd=0 up=-0.05
+plant foot_l 0-1.4
+event 0.50 hit

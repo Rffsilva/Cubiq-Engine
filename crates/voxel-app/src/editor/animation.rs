@@ -254,7 +254,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                     egui::ComboBox::from_id_salt(("ease", i))
                         .selected_text(format!("{:?}", k.ease).to_lowercase())
                         .show_ui(ui, |ui| {
-                            for e in [Ease::Smooth, Ease::Linear, Ease::Step] {
+                            for e in [Ease::Smooth, Ease::Linear, Ease::Step, Ease::Flow] {
                                 ui.selectable_value(&mut k.ease, e, format!("{e:?}").to_lowercase());
                             }
                         });

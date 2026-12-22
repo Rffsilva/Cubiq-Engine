@@ -1,0 +1,25 @@
+// A boxer's jab, cross and left hook, stepping in and out, written by hand.
+body human height=1.78
+meant punch
+lag 0.03
+// Places (at=) come last in a pose, the way the hips face.
+pose guard: hips turn=30 bend=4; spine bend=8 twist=-4; chest bend=6; neck bend=4; head twist=-22; arms spread=14; hand_l at=0.30,1.42,-0.20; hand_r at=0.24,1.40,0.04; foot_l at=0.20,0,-0.20; foot_r at=-0.24,0,0.18
+pose jab: hips turn=38 bend=5; spine bend=8 twist=4; chest bend=6 twist=12; neck bend=4; head twist=-46; arms spread=14; hand_l at=0.64,1.48,-0.50; hand_r at=0.28,1.42,0.02; foot_l at=0.24,0,-0.24; foot_r at=-0.28,0.02,0.20
+pose cross: hips turn=-22 bend=6; spine bend=9 twist=-12; chest bend=6 twist=-14; neck bend=4; head twist=38; arms spread=16; hand_l at=0.26,1.42,-0.10; hand_r at=0.78,1.47,0.32; foot_l at=0.22,0,-0.04; foot_r at=-0.22,0.03,0.10
+pose load: hips turn=-26 bend=8; spine bend=10 twist=-12; chest bend=6 twist=-12; neck bend=4; head twist=44; arms spread=16; hand_r at=0.28,1.40,0.14; arm_l swing=55 spread=50; elbow_l bend=100; foot_l at=0.20,0,-0.04; foot_r at=-0.24,0.02,0.10
+pose hook: hips turn=42 bend=4; spine bend=6 twist=10; chest bend=5 twist=16; neck bend=4; head twist=-56; arm_l swing=70 spread=80; arm_r spread=14; hand_l at=0.44,1.46,-0.16; hand_r at=0.24,1.42,0.06; foot_l at=0.20,0.02,-0.20; foot_r at=-0.24,0,0.18
+at 0 guard: hips up=-0.05
+at 0.22 guard: hips fwd=0.02 up=-0.06; foot_l at=0.26,0.06,-0.22
+at 0.36 jab snap: hips fwd=0.12 up=-0.06
+at 0.40 jab
+at 0.70 cross snap: hips fwd=0.22 up=-0.06
+at 0.76 cross
+at 0.95 load: hips fwd=0.21 up=-0.08
+at 1.14 hook snap: hips fwd=0.20 up=-0.05
+at 1.20 hook
+at 1.45 guard: hips fwd=0.12 up=-0.05; foot_r at=-0.28,0.05,0.18
+at 1.65 guard: hips fwd=0.02 up=-0.06; foot_l at=0.24,0.03,-0.20
+at 1.85 guard stop: hips fwd=0 up=-0.05
+event 0.36 hit
+event 0.70 hit
+event 1.14 hit

@@ -1,0 +1,10 @@
+// A bow from the waist. Written by hand.
+body human height=1.75
+lag 0.04
+pose stand0: arms swing=4 spread=5; elbows bend=12
+pose down: hips bend=38; legs swing=36; spine bend=16; chest bend=8; neck bend=12; head bend=8; arms swing=32 spread=6; elbows bend=18
+at 0 stand0
+at 0.25 stand0: neck bend=6; chest bend=2
+at 0.95 down
+at 1.5 down stop: chest bend=10; head bend=10
+at 2.35 stand0 stop

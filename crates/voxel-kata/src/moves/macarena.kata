@@ -1,0 +1,42 @@
+// Arms out, palms over, hands to shoulders, head, hips and seat, then the hips roll, written by hand.
+body human height=1.7
+loop
+length 9.6
+mirror
+lag 0.05
+wave chest bend=2 every=2.4
+pose st: arms swing=5 spread=8; elbows bend=15; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose r1 = st: hips right=0.03 lean=4 up=-0.03; spine lean=-4; arm_r swing=70; elbow_r bend=28; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose l1 = r1: hips right=-0.03 lean=-4; spine lean=4; arm_l swing=70 spread=4; elbow_l bend=28; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose r2 = l1: hips right=0.03 lean=4; spine lean=-4; elbow_r bend=34 twist=-55; hand_r twist=-40; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose l2 = r2: hips right=-0.03 lean=-4; spine lean=4; elbow_l bend=34 twist=-55; hand_l twist=-40; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose r3 = l2: hips right=0.03 lean=4; spine lean=-4; arm_r swing=60 spread=5 twist=60; elbow_r twist=0; hand_r at=0.2,1.32,-0.13; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose l3 = r3: hips right=-0.03 lean=-4; spine lean=4; arm_l swing=60 spread=5 twist=60; elbow_l twist=0; hand_l at=0.24,1.37,0.14; foot_l at=0,0,-0.14; foot_r at=0,0,0.14; hand_r at=0.2,1.32,-0.13
+pose r4 = l3: hips right=0.03 lean=4; spine lean=-4; arm_r swing=60 spread=85 twist=0; elbow_r bend=135; foot_l at=0,0,-0.14; foot_r at=0,0,0.14; hand_l at=0.24,1.37,0.14
+pose l4 = r4: hips right=-0.03 lean=-4; spine lean=4; arm_l swing=60 spread=85 twist=0; elbow_l bend=135; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose r5 = l4: hips right=0.03 lean=4; spine lean=-4; arm_r swing=25 spread=24 twist=50; elbow_r bend=80; hand_r at=0.22,0.98,-0.10; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+pose l5 = r5: hips right=-0.03 lean=-4; spine lean=4; arm_l swing=25 spread=24 twist=50; elbow_l bend=80; hand_l at=0.24,1.0,0.15; foot_l at=0,0,-0.14; foot_r at=0,0,0.14; hand_r at=0.22,0.98,-0.10
+pose r6 = l5: hips right=0.03 lean=4; spine lean=-4; arm_r swing=-38 spread=26 twist=70; elbow_r bend=62; foot_l at=0,0,-0.14; foot_r at=0,0,0.14; hand_l at=0.24,1.0,0.15
+pose l6 = r6: hips right=-0.03 lean=-4; spine lean=4; arm_l swing=-38 spread=26 twist=70; elbow_l bend=62; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+at 0.00 r1
+at 0.57 l1
+at 1.15 r2
+at 1.73 l2
+at 2.31 r3
+at 2.88 l3
+at 3.45 r4
+at 4.03 l4
+at 4.37 l4: arm_r swing=62 spread=30 twist=10; elbow_r bend=85
+at 4.61 r5
+at 4.95 r5: arm_l swing=62 spread=30 twist=10; elbow_l bend=85
+at 5.19 l5
+at 5.49 l5: arm_r swing=10 spread=38 twist=20; elbow_r bend=75
+at 5.76 r6
+at 6.07 r6: arm_l swing=10 spread=38 twist=20; elbow_l bend=75
+at 6.33 l6
+at 6.81 l6: hips right=0.06 lean=12 up=-0.07; spine lean=-12; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+at 7.28 l6: hips right=-0.06 lean=-12 up=-0.09; spine lean=12; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+at 7.75 l6: hips right=0.06 lean=12 up=-0.07; spine lean=-12; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+at 8.22 l6: hips right=-0.05 lean=-10 up=-0.08; spine lean=10; foot_l at=0,0,-0.14; foot_r at=0,0,0.14
+at 8.79 st: hips up=-0.04
+at 9.21 st: hips up=-0.02; arm_r swing=25

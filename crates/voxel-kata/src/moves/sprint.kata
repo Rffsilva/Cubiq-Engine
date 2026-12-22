@@ -1,0 +1,21 @@
+// A fast run at 5 m/s, one stride (two steps), a loop, written by hand.
+body human height=1.75
+meant sprint
+loop
+length 0.64
+lag 0.012
+pose touch: hips bend=12 twist=-6; spine bend=9 twist=6; chest twist=4; leg_r swing=42; knee_r bend=26; foot_r point=-4; leg_l swing=0; knee_l bend=100; foot_l point=25; arm_l swing=18 spread=10; elbow_l bend=105; arm_r swing=-32 spread=14; elbow_r bend=85; head bend=-8
+pose mid: hips bend=13; spine bend=9; leg_r swing=20; knee_r bend=40; foot_r point=-22; leg_l swing=40; knee_l bend=106; foot_l point=10; arm_l swing=-8 spread=12; elbow_l bend=95; arm_r swing=0 spread=12; elbow_r bend=105; head bend=-8
+pose off: hips bend=14 twist=8; spine bend=9 twist=-8; chest twist=-5; leg_r swing=-14; knee_r bend=20; foot_r point=34; leg_l swing=66; knee_l bend=88; foot_l point=0; arm_l swing=-36 spread=14; elbow_l bend=80; arm_r swing=26 spread=8; elbow_r bend=125; head bend=-8
+pose fly: hips bend=13 twist=4; spine bend=9 twist=-4; leg_r swing=-14; knee_r bend=62; foot_r point=32; leg_l swing=62; knee_l bend=48; foot_l point=0; arm_l swing=-36 spread=14; elbow_l bend=85; arm_r swing=22 spread=10; elbow_r bend=115; head bend=-8
+at 0 touch
+at 0.09 mid: hips fwd=0.45
+at 0.19 off: hips fwd=0.95
+at 0.26 fly: hips fwd=1.31
+at 0.32 mirror touch: hips fwd=1.60
+at 0.41 mirror mid: hips fwd=2.05
+at 0.51 mirror off: hips fwd=2.55
+at 0.58 mirror fly: hips fwd=2.91
+at 0.64 touch: hips fwd=3.20
+air 0.19-0.32
+air 0.51-0.64

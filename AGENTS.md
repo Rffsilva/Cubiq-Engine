@@ -145,6 +145,7 @@ say nothing about real speed. No window needed at all for: `cubiq mcp`
 | `voxel-trace-cpu` | CPU reference tracer the GPU is tested against |
 | `voxel-mesh` | glTF/GLB/OBJ import and voxelizing |
 | `voxel-anim` | Rigs, clips and the character state machine |
+| `voxel-kata` | Kata, the animation language: parser and player, the "eyes" that describe movement in words, the BVH matcher and comparison, ready moves (`src/moves/*.kata`), reference (`src/LANGUAGE.md`); depends on no other crate; `kata` binary |
 | `voxel-audio` | Sounds, 3D mixer with occlusion |
 | `voxel-fx` | Particle effects |
 | `voxel-cutscene` | Camera cutscenes |

@@ -111,7 +111,7 @@ fn tile_h() -> u32 {
 #[tool_router(router = rig_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Rigs for animation: the project's (assets/rigs/<name>.toml) and the built-in \"player\" rig every player uses. A rig is parts (each a prefab on a pivot) and clips (keyframed turns).",
+        description = "Rigs for animation: the project's (assets/rigs/<name>.toml) and the built-in ones: \"player\", which every player uses, and \"human\", a person with elbows and knees. A rig is parts (each a prefab on a pivot) and clips (keyframed turns).",
         annotations(read_only_hint = true)
     )]
     async fn rig_list(&self, ct: CancellationToken) -> Result<Json<RigList>, ToolError> {
@@ -146,7 +146,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Add or replace one clip of a rig, keeping its parts and other clips. Scripts play it with game.play(id, name); idle, walk, run, jump and fall play by themselves on characters. Looping clips repeat; others hold their last pose. Keys: [{t, rot: [x, y, z] degrees, pos: [x, y, z] metres (optional), ease: smooth|linear|step}] per part name.",
+        description = "Add or replace one clip of a rig key by key (motion_write is easier: it writes a clip from movement in words and says how it looks), keeping its parts and other clips. Scripts play it with game.play(id, name); idle, walk, run, jump and fall play by themselves on characters. Looping clips repeat; others hold their last pose. Keys: [{t, rot: [x, y, z] degrees, pos: [x, y, z] metres (optional), ease: smooth|linear|step}] per part name.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn clip_save(&self, ct: CancellationToken, Parameters(a): Parameters<ClipSave>) -> Result<Json<RigSaved>, ToolError> {

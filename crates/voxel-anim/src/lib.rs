@@ -16,6 +16,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod builtin;
+pub mod human;
+pub mod kata;
 pub use builtin::{LOOKS, PLAYER_RIG, builtin_models, builtin_rig, builtin_rig_names, is_builtin};
 
 /// A rig: parts and clips. Saved as `assets/rigs/<name>.toml`.
@@ -96,6 +98,9 @@ pub enum Ease {
     Linear,
     /// Jump to the next key when it comes.
     Step,
+    /// Pass through without stopping: one smooth curve over the keys (what
+    /// movements written in Kata use).
+    Flow,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -252,6 +257,9 @@ impl Rig {
 pub const MAX_PARTS: usize = 64;
 
 fn sample_track(keys: &[Key], t: f64, length: f64, looping: bool) -> (DQuat, DVec3) {
+    if keys.len() > 1 && keys[0].ease == Ease::Flow {
+        return sample_flow(keys, t, length, looping);
+    }
     let at = |k: &Key| (euler(k.rot), DVec3::from_array(k.pos));
     if keys.is_empty() {
         return (DQuat::IDENTITY, DVec3::ZERO);
@@ -283,10 +291,37 @@ fn sample_track(keys: &[Key], t: f64, length: f64, looping: bool) -> (DQuat, DVe
         Ease::Linear => f,
         Ease::Smooth => f * f * (3.0 - 2.0 * f),
         Ease::Step => 0.0,
+        Ease::Flow => f,
     };
     let (ra, pa) = at(a);
     let (rb, pb) = at(b);
     (ra.slerp(rb, f), pa.lerp(pb, f))
+}
+
+/// The smooth curve through the keys around `t`.
+fn sample_flow(keys: &[Key], t: f64, length: f64, looping: bool) -> (DQuat, DVec3) {
+    use voxel_kata::curve::{Ease as E, Key as K, Track};
+    let n = keys.len() as isize;
+    let i = keys.partition_point(|k| k.t <= t) as isize - 1;
+    let (mut turns, mut shifts) = (Vec::with_capacity(4), Vec::with_capacity(4));
+    for j in i - 1..=i + 2 {
+        if !looping && !(0..n).contains(&j) {
+            continue;
+        }
+        let k = &keys[j.rem_euclid(n) as usize];
+        let t = k.t + length * j.div_euclid(n) as f64;
+        let ease = E::Flow;
+        turns.push(K { t, v: euler(k.rot), ease });
+        shifts.push(K {
+            t,
+            v: DVec3::from_array(k.pos),
+            ease,
+        });
+    }
+    (
+        Track::new(turns, None).at(t).unwrap_or(DQuat::IDENTITY),
+        Track::new(shifts, None).at(t).unwrap_or(DVec3::ZERO),
+    )
 }
 
 /// Mix two local poses: `w` = 0 gives `a`, 1 gives `b`.
@@ -418,6 +453,12 @@ impl Animator {
         let prev = sample(&Some((name, start)));
         blend(&prev, &cur, w)
     }
+}
+
+/// The turn as a key's three numbers (the inverse of [`euler`]).
+pub fn to_euler(q: DQuat) -> [f64; 3] {
+    let (z, y, x) = q.to_euler(EulerRot::ZYX);
+    [x.to_degrees(), y.to_degrees(), z.to_degrees()]
 }
 
 /// Parse a rig file.
