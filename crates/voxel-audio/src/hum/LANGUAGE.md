@@ -163,6 +163,45 @@ Set or change checks on the line: `meant hover car len=0.5-2 noise=0-0.3
 low=40 moves=-3-3 tempo=60-90` (seconds heard, noise share 0-1, most
 percent below 250 Hz, pitch move in semitones, beats per minute).
 
+## Exact sound: recordings written as Hum
+
+Any heard sound can be written exactly, as a recording would be. The
+`sound_match` tool writes these lines from a real recording; you can
+also write or edit them yourself.
+
+    length 1.8                   // seconds
+    limit off                    // keep levels exact (no limiter)
+    tone: 0:640:-30 0.12:690:-24 0.4:650:-40    // TIME:HZ:DB ... a sine
+                                 // following the path (smooth, no clicks)
+    shape hop=4ms lo=400 hi=22000 bands=64 at=0 // noise, per band over time
+    ~ -60 -58 -61 ...            // one row per hop: dB of each band
+    ~= 12                        // the previous row 12 more times
+    envelope hop=2.5ms           // right after a shape: its gain curve
+    ~ 0 0 -3 -12 ...             // dB every hop, joined smoothly
+
+- `tone:` points are time (s), frequency (Hz) and level (dB, 0 = full
+  scale sine). Pitch and level glide between points.
+- `shape`: noise whose level per band follows the rows. Bands are
+  log-spaced from `lo` to `hi`; a level of 0 dB is white noise at full
+  scale in that band. Use long hops (10-20 ms) for lows and short ones
+  (2-5 ms) for highs.
+- `envelope` after a shape shapes only that shape; on its own line
+  elsewhere it shapes the whole sound. It brings back sharp hits and
+  silent gaps that a shape's frames blur.
+- Mix with everything else: a matched recording can get a voice or a
+  `meant` line on top.
+
+## Comparing two sounds
+
+`sound_compare` (and every `sound_match`) scores how alike two sounds
+are, 0-100, on twelve measures used in audio research: loudness (dB),
+loudness over time, mel spectrogram, MFCC timbre, brightness (spectral
+centroid), roll-off (85%), noisiness (spectral flatness), zero
+crossings, pitch accuracy (YIN: share of pitched moments within half a
+semitone), harmony (chroma), onsets (F-measure at 50 ms) and length.
+For scale: a 64 kbps Ogg copy of a recording scores about 90, a 32 kbps
+MP3 about 75, and another five seconds of the same recording about 40.
+
 ## Reading what the engine hears
 
 Every render answers with `listening` and `score`:

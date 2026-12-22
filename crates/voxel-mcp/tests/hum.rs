@@ -118,3 +118,59 @@ async fn write_and_hear_sound_in_hum() {
     let again = ok(&mut c, "sound_source", json!({"name": "calm"})).await;
     assert_eq!(again["source"], m["source"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn match_a_recording_and_compare() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+    // A "recording": a decaying 660 Hz ring over a noise burst.
+    let rate = voxel_audio::RATE as f32;
+    let mut seed = 1u32;
+    let x: Vec<f32> = (0..(0.6 * rate) as usize)
+        .map(|i| {
+            let t = i as f32 / rate;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let n = (seed >> 9) as f32 / (1u32 << 23) as f32 - 1.0;
+            0.4 * (std::f32::consts::TAU * 660.0 * t).sin() * (-t * 6.0).exp() + 0.2 * n * (-t * 30.0).exp()
+        })
+        .collect();
+    std::fs::create_dir_all(tmp.path().join("game/refs")).unwrap();
+    let st: Vec<f32> = x.iter().flat_map(|v| [*v, *v]).collect();
+    voxel_audio::write_wav(&tmp.path().join("game/refs/ring.wav"), &st, voxel_audio::RATE).unwrap();
+
+    let m = ok(&mut c, "sound_match", json!({"file": "refs/ring.wav", "save_as": "ring"})).await;
+    let sim = m["comparison"]["similarity"].as_f64().unwrap();
+    assert!(sim > 75.0, "{m}");
+    assert!(m["tones"].as_u64().unwrap() >= 1, "{m}");
+    assert_eq!(m["comparison"]["measures"].as_array().unwrap().len(), 12);
+    assert!(tmp.path().join("game/assets/sounds/ring.hum").exists());
+    let src = ok(&mut c, "sound_source", json!({"name": "ring"})).await;
+    assert!(src["source"].as_str().unwrap().contains("tone:"));
+
+    let cmp = ok(
+        &mut c,
+        "sound_compare",
+        json!({"a": {"file": "refs/ring.wav"}, "b": {"name": "ring"}}),
+    )
+    .await;
+    assert!(cmp["similarity"].as_f64().unwrap() > 70.0, "{cmp}");
+    let other = ok(
+        &mut c,
+        "sound_compare",
+        json!({"a": {"file": "refs/ring.wav"}, "b": {"source": "voice z = zap\nat 0 z C3 0.5"}}),
+    )
+    .await;
+    assert!(
+        other["similarity"].as_f64().unwrap() < cmp["similarity"].as_f64().unwrap(),
+        "{other}"
+    );
+    // Outside the project is refused.
+    let bad = c.call("sound_match", json!({"file": "../../etc/passwd"})).await.unwrap();
+    assert!(!bad.ok);
+}

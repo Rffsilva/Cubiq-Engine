@@ -47,6 +47,8 @@ enum Ctx {
     Top,
     Voice(usize),
     Part(usize, usize),
+    Shape(usize),
+    Envelope(Option<usize>),
 }
 
 /// Cut a `//` comment.
@@ -96,6 +98,14 @@ impl Parser {
             }
             let indented = text.starts_with(' ') || text.starts_with('\t');
             let t = text.trim();
+            if let Some(row) = t.strip_prefix('~') {
+                match self.ctx {
+                    Ctx::Shape(s) => self.shape_row(ln, s, row),
+                    Ctx::Envelope(s) => self.envelope_row(ln, s, row),
+                    _ => self.err(ln, "rows ('~ -40 -38 ...') must follow a 'shape' or 'envelope' line"),
+                }
+                continue;
+            }
             if t.starts_with('|') {
                 match self.ctx {
                     Ctx::Part(s, p) => self.bars(ln, s, p, t),
@@ -152,6 +162,12 @@ impl Parser {
                 Some(v) if (0.0..=0.5).contains(&v) => self.song.swing = v,
                 _ => self.err(ln, "swing is 0 to 0.5 (0.33 = triplet feel): 'swing 0.2'"),
             },
+            "envelope" => self.envelope(ln, rest),
+            "limit" => match rest {
+                "" | "on" | "yes" | "true" => self.song.limit = true,
+                "off" | "no" | "false" => self.song.limit = false,
+                _ => self.err(ln, "'limit' or 'limit off'"),
+            },
             "loop" => match rest {
                 "" | "on" | "yes" | "true" => self.song.looped = true,
                 "off" | "no" | "false" => self.song.looped = false,
@@ -203,6 +219,8 @@ impl Parser {
                 self.order = Some((rest.split_whitespace().map(str::to_string).collect(), ln));
             }
             "part" => self.part(ln, rest),
+            "tone" | "tone:" => self.tone(ln, rest),
+            "shape" => self.shape(ln, rest),
             "at" => self.at(ln, rest),
             _ => {
                 // NAME: | bars |  or  NAME vol=-3: | bars |
@@ -499,6 +517,154 @@ impl Parser {
             vel,
             line: ln,
         });
+    }
+
+    fn tone(&mut self, ln: usize, rest: &str) {
+        // tone [NAME]: T:HZ:DB T:HZ:DB ...
+        let pts = match rest.split_once(": ") {
+            Some((h, p)) if !h.contains(':') => p,
+            _ => rest.trim_start_matches(':'),
+        };
+        let mut points = Vec::new();
+        for tok in pts.split_whitespace() {
+            let v: Vec<Option<f32>> = tok.split(':').map(num).collect();
+            match v.as_slice() {
+                [Some(t), Some(hz), Some(d)] if *t >= 0.0 && *hz > 0.0 && *hz < 24000.0 => points.push([*t, *hz, *d]),
+                _ => {
+                    self.err(ln, format!("tone point '{tok}' should be SECONDS:HZ:DB, like 0.05:440:-12"));
+                    return;
+                }
+            }
+        }
+        if points.is_empty() {
+            self.err(ln, "a tone needs points: 'tone: 0:440:-20 0.1:440:-12 0.5:430:-60'");
+            return;
+        }
+        if points.windows(2).any(|w| w[1][0] < w[0][0]) {
+            self.err(ln, "tone points must go forward in time");
+            return;
+        }
+        self.song.tones.push(Tone { points, line: ln });
+    }
+
+    fn shape(&mut self, ln: usize, rest: &str) {
+        // shape hop=5ms lo=30 hi=20000 bands=64 at=0
+        let mut s = Shape {
+            at: 0.0,
+            hop: 0.005,
+            lo: 30.0,
+            hi: 20000.0,
+            bands: 64,
+            rows: Vec::new(),
+            envelope: None,
+            line: ln,
+        };
+        for tok in rest.split_whitespace() {
+            let Some((k, v)) = tok.split_once('=') else {
+                self.err(ln, format!("shape: '{tok}' should be key=value (hop, lo, hi, bands, at)"));
+                return;
+            };
+            let Some(x) = num(v) else {
+                self.err(ln, format!("shape: '{v}' is not a number"));
+                return;
+            };
+            match k {
+                "hop" if (0.001..=0.1).contains(&x) => s.hop = x,
+                "lo" if (10.0..20000.0).contains(&x) => s.lo = x,
+                "hi" if (100.0..=24000.0).contains(&x) => s.hi = x,
+                "bands" if (1.0..=256.0).contains(&x) => s.bands = x as usize,
+                "at" if x >= 0.0 => s.at = x,
+                _ => {
+                    self.err(
+                        ln,
+                        format!("shape: {k}={v} is out of range (hop 1-100 ms, lo/hi Hz, bands 1-256, at >= 0)"),
+                    );
+                    return;
+                }
+            }
+        }
+        if s.hi <= s.lo {
+            self.err(ln, "shape: hi must be above lo");
+            return;
+        }
+        self.song.shapes.push(s);
+        self.ctx = Ctx::Shape(self.song.shapes.len() - 1);
+    }
+
+    fn envelope(&mut self, ln: usize, rest: &str) {
+        // envelope hop=2.5ms, then rows of dB.
+        let mut hop = 0.0025;
+        for tok in rest.split_whitespace() {
+            match tok.split_once('=') {
+                Some(("hop", v)) => match num(v) {
+                    Some(x) if (0.0005..=0.1).contains(&x) => hop = x,
+                    _ => {
+                        self.err(ln, "envelope: hop is 0.5 to 100 ms: 'envelope hop=2.5ms'");
+                        return;
+                    }
+                },
+                _ => {
+                    self.err(ln, format!("envelope: '{tok}' should be hop=..."));
+                    return;
+                }
+            }
+        }
+        // Right after a shape it shapes that shape; elsewhere the whole sound.
+        let e = Some(Envelope {
+            hop,
+            db: Vec::new(),
+            line: ln,
+        });
+        if let Ctx::Shape(s) = self.ctx {
+            self.song.shapes[s].envelope = e;
+            self.ctx = Ctx::Envelope(Some(s));
+        } else {
+            self.song.envelope = e;
+            self.ctx = Ctx::Envelope(None);
+        }
+    }
+
+    fn envelope_row(&mut self, ln: usize, s: Option<usize>, row: &str) {
+        let mut v = Vec::new();
+        for tok in row.split_whitespace() {
+            match num(tok) {
+                Some(x) if (-120.0..=40.0).contains(&x) => v.push(x),
+                _ => {
+                    self.err(ln, format!("envelope: '{tok}' is not a level in dB (-120 to 40)"));
+                    return;
+                }
+            }
+        }
+        let e = match s {
+            Some(s) => self.song.shapes[s].envelope.as_mut(),
+            None => self.song.envelope.as_mut(),
+        };
+        if let Some(e) = e {
+            e.db.extend(v);
+        }
+    }
+
+    fn shape_row(&mut self, ln: usize, s: usize, row: &str) {
+        let row = row.trim();
+        // "~= 3": the previous row three more times.
+        if let Some(n) = row.strip_prefix('=') {
+            let n = n.trim().parse::<usize>().unwrap_or(1);
+            if let Some(last) = self.song.shapes[s].rows.last().cloned() {
+                for _ in 0..n {
+                    self.song.shapes[s].rows.push(last.clone());
+                }
+            } else {
+                self.err(ln, "'~=' repeats the previous row, but there is none yet");
+            }
+            return;
+        }
+        let want = self.song.shapes[s].bands;
+        let v: Vec<f32> = row.split_whitespace().filter_map(num).collect();
+        if v.len() != want {
+            self.err(ln, format!("this shape has {want} bands, but the row has {} numbers", v.len()));
+            return;
+        }
+        self.song.shapes[s].rows.push(v);
     }
 
     fn finish(mut self) -> Song {

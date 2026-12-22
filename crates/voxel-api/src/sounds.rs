@@ -180,8 +180,10 @@ impl Session {
         &self,
         source: &str,
     ) -> ApiResult<(voxel_audio::hum::Song, voxel_audio::hum::Rendered, voxel_audio::hum::Heard)> {
-        if source.len() > 64 * 1024 {
-            return Err(ApiError::new(ErrorCode::LimitExceeded, "a Hum source is at most 64 KB").with_field("source"));
+        // Written by hand a source is small; a recording written as Hum
+        // (sound_match) carries its noise shape and runs to a few hundred KB.
+        if source.len() > 4 * 1024 * 1024 {
+            return Err(ApiError::new(ErrorCode::LimitExceeded, "a Hum source is at most 4 MB").with_field("source"));
         }
         voxel_audio::hum::hear(source).map_err(|errs| {
             let list: Vec<String> = errs.iter().map(|e| e.to_string()).collect();

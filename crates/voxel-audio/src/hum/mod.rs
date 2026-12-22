@@ -13,13 +13,16 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod ast;
+pub mod compare;
 pub mod critique;
 pub mod fft;
 pub mod fit;
 pub mod listen;
+pub mod matcher;
 pub mod parse;
 pub mod presets;
 pub mod render;
+pub mod spectral;
 pub mod theory;
 
 pub use ast::Song;
