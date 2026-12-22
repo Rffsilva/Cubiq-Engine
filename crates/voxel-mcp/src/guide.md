@@ -626,6 +626,23 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   before placing it; make a few seeds for a forest that is not all one
   tree.
 
+## Real people from words
+
+A realistic human is never sculpted from nothing: it starts from one real
+human base that everybody shares, and words change it.
+
+- `person_words` lists the words: `man` or `woman`, `athletic`, `slim`,
+  `strong`, `heavy`, `age`, `height` in metres, origin, and about 190
+  changes such as `nose_width`, `lips`, `cheekbones`, `hand_size`.
+- `person_look {"words": "woman athletic age=30 height=1.68"}` shows the
+  body, the face and a hand, and measures them against real adults.
+- `person_write {"name": "akemi", "words": "..."}` saves
+  `assets/people/akemi.glb`: a smooth mesh with finger joints and skin
+  weights on Kata's joints, and coarser copies for distance. It refuses a
+  body real people do not have and names the measure that is off.
+- Keep changes within 0.6 either way, and change a few things rather than
+  many. Clay is for creatures, stylised figures, props and clothes.
+
 ## Models you can write: Clay, the 3D model language
 
 You make 3D models as text and see them as words and pictures. A request

@@ -4804,6 +4804,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-human"
+version = "0.6.0"
+dependencies = [
+ "flate2",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "voxel-kata"
 version = "0.6.0"
 dependencies = [
@@ -4849,6 +4859,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-human",
  "voxel-kata",
  "voxel-library",
  "voxel-net",
