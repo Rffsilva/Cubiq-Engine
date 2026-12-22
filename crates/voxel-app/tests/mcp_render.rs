@@ -169,8 +169,8 @@ fn render_tools_see_edits() {
         let (r, _) = c.ok("render_view", edge.clone());
         let bytes = std::fs::read(d.path().join("g").join(r["path"].as_str().unwrap())).unwrap();
         let img = voxel_mcp::image::decode_png(&bytes).unwrap();
-        let green = |p: &&[u8]| p[1] as u32 > 2 * p[0].max(p[2]).max(8) as u32;
-        img.rgba.chunks_exact(4).filter(green).count()
+        let green = |p: &&[u8; 4]| p[1] as u32 > 2 * p[0].max(p[2]).max(8) as u32;
+        img.rgba.as_chunks::<4>().0.iter().filter(green).count()
     };
     let bare = greens(&mut c);
     let fur = json!({"kind": "fur", "length": 1.0, "width": 0.05, "bend": 0, "density": 0.2, "tip_color": "#00ff00"});

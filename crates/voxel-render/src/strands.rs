@@ -99,9 +99,10 @@ struct Compute {
     cull: wgpu::ComputePipeline,
     gather: wgpu::ComputePipeline,
     gather_objects: wgpu::ComputePipeline,
+    light: wgpu::ComputePipeline,
     begin: wgpu::ComputePipeline,
     size_gather: wgpu::ComputePipeline,
-    size_draw: wgpu::ComputePipeline,
+    size_rest: wgpu::ComputePipeline,
 }
 
 pub struct StrandPass {
@@ -203,7 +204,7 @@ impl StrandPass {
         };
         let params = buf("strand params", std::mem::size_of::<Params>() as u64, U::UNIFORM | U::COPY_DST);
         let ctl = buf("strand counters", 16, U::STORAGE | U::COPY_SRC);
-        let args = buf("strand indirect", 32, U::STORAGE | U::INDIRECT);
+        let args = buf("strand indirect", 48, U::STORAGE | U::INDIRECT);
         let cands = buf("strand bricks", budget.bricks as u64 * 8, U::STORAGE);
         let tufts = buf("strand tufts", budget.tufts as u64 * TUFT_BYTES, U::STORAGE);
         let strands = buf("strands", budget.strands as u64 * 4, U::STORAGE);
@@ -224,6 +225,7 @@ impl StrandPass {
                 Slot::StorageRw,
                 Slot::StorageRw,
                 Slot::Storage,
+                Slot::Tex(float),
                 Slot::Tex(float),
             ],
         );
@@ -291,9 +293,10 @@ impl StrandPass {
             cull: cp(&gather_pl, &gather_mod, "cull"),
             gather: cp(&gather_pl, &gather_mod, "gather"),
             gather_objects: cp(&gather_pl, &gather_mod, "gather_objects"),
+            light: cp(&gather_pl, &gather_mod, "light_tufts"),
             begin: cp(&args_pl, &args_mod, "begin"),
             size_gather: cp(&args_pl, &args_mod, "size_gather"),
-            size_draw: cp(&args_pl, &args_mod, "size_draw"),
+            size_rest: cp(&args_pl, &args_mod, "size_rest"),
         };
 
         let rp = |label: &str, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, entries: [&str; 2], strip: bool| {
@@ -436,6 +439,7 @@ impl StrandPass {
                         self.strands.as_entire_binding(),
                         self.obj_cands.as_entire_binding(),
                         view(i),
+                        wgpu::BindingResource::TextureView(&im.shadow[i].view),
                     ],
                 )
             })
@@ -563,7 +567,9 @@ impl StrandPass {
             world(&mut cp, &c.gather_objects);
             cp.dispatch_workgroups(bricks, 1, 1);
         }
-        args(&mut cp, &c.size_draw);
+        args(&mut cp, &c.size_rest);
+        world(&mut cp, &c.light);
+        cp.dispatch_workgroups_indirect(&self.args, 32);
     }
 
     /// Draw them into the shaded picture (just before temporal).

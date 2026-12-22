@@ -1,9 +1,9 @@
 // Counters and indirect arguments of the strand passes. `begin` clears the
 // counters and sets how dense strands may be so that they fit the buffers;
-// `size_gather` and `size_draw` turn counts into indirect arguments.
+// `size_gather` and `size_rest` turn counts into indirect arguments.
 
 @group(0) @binding(0) var<storage, read_write> ctl: array<u32>;
-// [0..3] gather dispatch, [4..8] draw.
+// [0..3] gather dispatch, [4..8] draw, [8..11] light dispatch.
 @group(0) @binding(1) var<storage, read_write> args: array<u32>;
 struct ArgParams {
     range: f32,
@@ -48,9 +48,12 @@ fn size_gather() {
 }
 
 @compute @workgroup_size(1)
-fn size_draw() {
+fn size_rest() {
     args[4] = 5u;
     args[5] = min(ctl[2], ap.strand_cap);
     args[6] = 0u;
     args[7] = 0u;
+    args[8] = (min(ctl[1], ap.tuft_cap) + 63u) / 64u;
+    args[9] = 1u;
+    args[10] = 1u;
 }

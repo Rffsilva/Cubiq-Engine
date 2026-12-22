@@ -1,7 +1,9 @@
 // Finds the voxels near the camera whose material has strands and lights
-// them. Three steps: `cull` lists the bricks that may hold some, `gather`
-// (the world) and `gather_objects` (moving objects) write tufts and
-// strands, one workgroup per brick.
+// them. `cull` lists the bricks that may hold some, `gather` (the world)
+// and `gather_objects` (moving objects) write tufts and strands, one
+// workgroup per brick, and `light_tufts` lights the tufts. Lighting has its
+// own dispatch because it traces rays: packed 64 to a group they run
+// together, while in a brick most lanes would wait for a few.
 
 @group(1) @binding(0) var<uniform> light: Light;
 @group(1) @binding(1) var<uniform> sp: StrandParams;
@@ -18,6 +20,8 @@
 // Bricks of moving objects: x = instance, y = brick cell (10 bits per axis).
 @group(1) @binding(7) var<storage, read> obj_cands: array<vec2<u32>>;
 @group(1) @binding(8) var depth_in: texture_2d<f32>;
+// This frame's sun shadows at half resolution: lit + 2 * age, distance.
+@group(1) @binding(9) var shadow_in: texture_2d<f32>;
 
 const NO_OBJ: u32 = 0xffffffffu;
 
@@ -146,22 +150,102 @@ struct Place {
     lo: vec3<i32>,
 }
 
-fn place_solid(p: Place, v: vec3<i32>) -> bool {
-    let inside = all(v >= p.lo) && all(v < p.lo + vec3<i32>(8));
-    let vi = cell512(v & vec3<i32>(7));
-    if (p.obj == NO_OBJ) {
-        if (inside) {
-            return (p.r & SOLID_BIT) != 0u || ((bricks[ref_index(p.r) * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
-        }
-        return solid_at(0u, v);
+// The brick and its 26 neighbours: 0 empty, 1 solid, else the first word of
+// their occupancy bits + 2.
+var<workgroup> near: array<u32, 27>;
+// Which voxels are solid in the brick and one voxel round it: columns
+// (x + 1) + 10 * (z + 1), bit y + 1.
+var<workgroup> cols: array<u32, 100>;
+
+fn world_brick(ip: vec3<i32>) -> u32 {
+    let l = frame.levels[0];
+    if (any(ip < vec3<i32>(0)) || any(ip >= vec3<i32>(l.box_chunks * CHUNK_VOXELS))) {
+        return 0u;
     }
+    let e = clip_entry(0u, ip >> vec3<u32>(8u));
+    if (e == CLIP_NOT_LOADED || e == CLIP_EMPTY) {
+        return 0u;
+    }
+    if ((e & SOLID_BIT) != 0u) {
+        return 1u;
+    }
+    let sr = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3))];
+    if (ref_is_empty(sr)) {
+        return 0u;
+    }
+    if ((sr & SOLID_BIT) != 0u) {
+        return 1u;
+    }
+    let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7))];
+    if (ref_is_empty(br)) {
+        return 0u;
+    }
+    if ((br & SOLID_BIT) != 0u) {
+        return 1u;
+    }
+    return ref_index(br) * BRICK_WORDS + 2u;
+}
+
+fn object_brick(p: Place, v: vec3<i32>) -> u32 {
     if (any(v < vec3<i32>(0)) || any(v >= p.dims)) {
-        return false;
+        return 0u;
     }
     let bd = (p.dims + vec3<i32>(7)) / 8;
     let bc = v >> vec3<u32>(3u);
     let b = obj_vox[p.model + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
-    return b != 0u && ((obj_vox[b + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+    return select(b + 2u, 0u, b == 0u);
+}
+
+fn load_near(p: Place, i: u32) {
+    if (i < 27u) {
+        let n = i32(i);
+        let v = p.lo + (vec3<i32>(n % 3, (n / 3) % 3, n / 9) - 1) * 8;
+        if (p.obj == NO_OBJ) {
+            near[i] = world_brick(v);
+        } else {
+            near[i] = object_brick(p, v);
+        }
+    }
+}
+
+fn load_column(p: Place, i: u32) {
+    let c = vec2<i32>(i32(i % 10u), i32(i / 10u)) - 1;
+    let b = (c >> vec2<u32>(3u)) + 1;
+    let l = vec2<u32>(c & vec2<i32>(7));
+    var col = 0u;
+    for (var h = 0u; h < 3u; h++) {
+        let r = near[u32(b.x) + 3u * h + 9u * u32(b.y)];
+        var y8 = select(0u, 255u, r == 1u);
+        if (r > 1u) {
+            // Rows y 0-3 and 4-7 of this column are one word each.
+            let a = r - 2u + l.y * 2u;
+            var w: vec2<u32>;
+            if (p.obj == NO_OBJ) {
+                w = vec2<u32>(bricks[a], bricks[a + 1u]);
+            } else {
+                w = vec2<u32>(obj_vox[a], obj_vox[a + 1u]);
+            }
+            w = ((((w >> vec2<u32>(l.x)) & vec2<u32>(0x01010101u)) * 0x01020408u) >> vec2<u32>(24u)) & vec2<u32>(15u);
+            y8 = w.x | (w.y << 4u);
+        }
+        // The brick below ends at bit 0, this one has 1-8, the next bit 9.
+        if (h == 0u) {
+            col = y8 >> 7u;
+        } else {
+            col |= y8 << (8u * h - 7u);
+        }
+    }
+    cols[i] = col & 1023u;
+}
+
+fn load_brick(p: Place, li: u32) {
+    load_near(p, li);
+    workgroupBarrier();
+    load_column(p, li);
+    if (li < 36u) {
+        load_column(p, li + 64u);
+    }
+    workgroupBarrier();
 }
 
 fn place_material(p: Place, v: vec3<i32>) -> u32 {
@@ -254,34 +338,19 @@ fn tuft_ambient(p: vec3<f32>, n: vec3<f32>, dist: f32, seed: u32) -> vec3<f32> {
     return amb;
 }
 
-fn visit(p: Place, v: vec3<i32>) {
-    if (!place_solid(p, v)) {
-        return;
-    }
+// One solid voxel `v` with open faces `open_all` (+x, -x, +y, -y, +z, -z).
+fn visit(p: Place, v: vec3<i32>, open_all: u32) {
     let material = place_material(p, v) & 0xfffu;
     let m = strand_mats[material];
     if (m.kind == 0u) {
         return;
     }
-    // Open faces: +x, -x, +y, -y, +z, -z.
-    var open = 0u;
-    var faces = 0.0;
-    var n = vec3<f32>(0.0);
-    for (var f = 0u; f < 6u; f++) {
-        // Grass stands on tops; leaves and fur grow all round.
-        if (m.kind == KIND_GRASS && f != 2u) {
-            continue;
-        }
-        let d = face_normal(f);
-        if (!place_solid(p, v + vec3<i32>(d))) {
-            open |= 1u << f;
-            faces += 1.0;
-            n += d;
-        }
-    }
+    // Grass stands on tops; leaves and fur grow all round.
+    let open = select(open_all, open_all & 4u, m.kind == KIND_GRASS);
     if (open == 0u) {
         return;
     }
+    let faces = f32(countOneBits(open));
     var c: vec3<f32>;
     var seed: u32;
     if (p.obj == NO_OBJ) {
@@ -301,8 +370,7 @@ fn visit(p: Place, v: vec3<i32>) {
         seed = hash3(v.x, v.y, v.z, 72u + p.model);
     }
     let dist = length(c);
-    let fade = strand_fade(dist, sp.range);
-    if (fade <= 0.0 || !ball_in_view(c, m.length + p.vs)) {
+    if (strand_fade(dist, sp.range) <= 0.0 || !ball_in_view(c, m.length + p.vs)) {
         return;
     }
     let scale = bitcast<f32>(atomicLoad(&ctl[3])) * sp.density;
@@ -313,23 +381,30 @@ fn visit(p: Place, v: vec3<i32>) {
     if (want <= luck || count == 0u) {
         return;
     }
+    var n = vec3<f32>(0.0, 1.0, 0.0);
     if (m.kind != KIND_GRASS) {
         // Round the surface off: every solid neighbour pushes the normal away.
         var s = vec3<f32>(0.0);
-        for (var i = 0; i < 27; i++) {
-            let d = vec3<i32>(i % 3, (i / 3) % 3, i / 9) - 1;
-            if (i != 13 && place_solid(p, v + d)) {
-                s -= vec3<f32>(d) / dot(vec3<f32>(d), vec3<f32>(d));
+        let at = v - p.lo + 1;
+        for (var i = 0; i < 9; i++) {
+            let d = vec2<i32>(i % 3, i / 3) - 1;
+            let col = cols[u32(at.x + d.x + 10 * (at.z + d.y))] >> u32(at.y - 1);
+            for (var y = -1; y < 2; y++) {
+                let e = vec3<f32>(f32(d.x), f32(y), f32(d.y));
+                if (((col >> u32(y + 1)) & 1u) != 0u) {
+                    s -= e / max(dot(e, e), 1.0);
+                }
+            }
+        }
+        if (dot(s, s) <= 0.01) {
+            for (var f = 0u; f < 6u; f++) {
+                s += face_normal(f) * f32((open >> f) & 1u);
             }
         }
         if (dot(s, s) > 0.01) {
-            n = s;
+            n = normalize(s);
         }
     }
-    if (dot(n, n) < 0.01) {
-        n = vec3<f32>(0.0, 1.0, 0.0);
-    }
-    n = normalize(n);
     if (p.obj != NO_OBJ) {
         let b = obj_meta[3u] + p.obj * 16u;
         n = normalize(obj_row(b).xyz * n.x + obj_row(b + 4u).xyz * n.y + obj_row(b + 8u).xyz * n.z);
@@ -358,35 +433,103 @@ fn visit(p: Place, v: vec3<i32>) {
         }
         return;
     }
-    var t: Tuft;
-    t.pos = c;
-    t.lit = 0.0;
-    let o = c + n * (p.vs * 0.9 + 0.3 * m.length) + frame.sun * (0.25 * p.vs);
-    // Faces turned from the sun get none; strands reach a little round.
-    if (dot(n, frame.sun) > -0.35) {
-        t.lit = sun_reaches(o, dist);
-    }
-    t.ambient = pack_history(tuft_ambient(c, n, dist, seed), 0u, 0.5);
     var variation = seed & 15u;
     if (p.obj == NO_OBJ) {
         let a = v + frame.levels[0].box_min * CHUNK_VOXELS;
         variation = hash3(a.x, a.y, a.z, 17u) & 15u;
     }
+    var t: Tuft;
+    t.pos = c;
     t.what = material | (variation << 12u) | (open << 16u);
     t.seed = seed;
     t.normal = pack4x8snorm(vec4<f32>(n, 0.0));
-    var push = wind_push(c.xz + light.water_origin);
-    if (p.obj == NO_OBJ) {
-        push += body_push(c, m.length);
-    } else {
-        push *= 0.5;
-    }
-    t.push = push;
     t.obj = p.obj + 1u;
     tufts[ti] = t;
     for (var i = 0u; i < count; i++) {
         strands[first + i] = ti | (i << 26u);
     }
+}
+
+// The solid voxels of column `li` that have an open face.
+fn visit_column(p: Place, li: u32) {
+    let x = li & 7u;
+    let z = li >> 3u;
+    let i = (x + 1u) + 10u * (z + 1u);
+    let col = cols[i];
+    let open = array<u32, 6>(~cols[i + 1u], ~cols[i - 1u], ~(col >> 1u), ~(col << 1u), ~cols[i + 10u], ~cols[i - 10u]);
+    var todo = col & (open[0] | open[1] | open[2] | open[3] | open[4] | open[5]) & 0x1feu;
+    while (todo != 0u) {
+        let b = firstTrailingBit(todo);
+        todo &= todo - 1u;
+        var faces = 0u;
+        for (var f = 0u; f < 6u; f++) {
+            faces |= ((open[f] >> b) & 1u) << f;
+        }
+        visit(p, p.lo + vec3<i32>(i32(x), i32(b) - 1, i32(z)), faces);
+    }
+}
+
+// Sunlight at a surface point from the frame's own shadow rays: the share
+// that reached it, or -1 where no ray met the surface here.
+fn seen_shadow(c: vec3<f32>) -> f32 {
+    let z = dot(c, frame.forward);
+    if (z < 0.05) {
+        return -1.0;
+    }
+    let x = dot(c, frame.right) / (z * dot(frame.right, frame.right));
+    let y = dot(c, frame.up) / (z * dot(frame.up, frame.up));
+    let half = (vec2<i32>(i32(frame.width), i32(frame.height)) + 1) / 2;
+    let base = vec2<i32>(floor(vec2<f32>(x * 0.5 + 0.5, 0.5 - y * 0.5) * vec2<f32>(half) - 0.5));
+    let t = length(c);
+    var sum = vec2<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let q = base + vec2<i32>(i & 1, i >> 1u);
+        if (any(q < vec2<i32>(0)) || any(q >= half)) {
+            continue;
+        }
+        let s = textureLoad(shadow_in, q, 0).xy;
+        if (abs(s.y - t) <= 0.02 * t + 0.06) {
+            sum += vec2<f32>(s.x - 2.0 * floor(s.x * 0.5), 1.0);
+        }
+    }
+    return select(-1.0, sum.x / max(sum.y, 1.0), sum.y > 0.0);
+}
+
+@compute @workgroup_size(64)
+fn light_tufts(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= min(atomicLoad(&ctl[1]), sp.tuft_cap)) {
+        return;
+    }
+    var t = tufts[gid.x];
+    let m = strand_mats[t.what & 0xfffu];
+    let n = normalize(unpack4x8snorm(t.normal).xyz);
+    let dist = length(t.pos);
+    var vs = frame.levels[0].voxel_size;
+    if (t.obj != 0u) {
+        vs = obj_voxel_size(t.obj - 1u);
+    }
+    // Faces turned from the sun get none; strands reach a little round.
+    var lit = 0.0;
+    if (dot(n, frame.sun) > -0.35) {
+        lit = -1.0;
+        if ((frame.flags & FLAG_SHADOWS) != 0u) {
+            lit = seen_shadow(t.pos + n * (0.5 * vs));
+        }
+        // Round leaves and fur a dark pixel may be a side turned away.
+        if (lit < 0.0 || (lit == 0.0 && m.kind != KIND_GRASS)) {
+            lit = sun_reaches(t.pos + n * (vs * 0.9 + 0.3 * m.length) + frame.sun * (0.25 * vs), dist);
+        }
+    }
+    t.lit = lit;
+    t.ambient = pack_history(tuft_ambient(t.pos, n, dist, t.seed), 0u, 0.5);
+    var push = wind_push(t.pos.xz + light.water_origin);
+    if (t.obj == 0u) {
+        push += body_push(t.pos, m.length);
+    } else {
+        push *= 0.5;
+    }
+    t.push = push;
+    tufts[gid.x] = t;
 }
 
 fn cell_of(w: u32) -> vec3<i32> {
@@ -401,16 +544,12 @@ fn gather(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index
     p.r = c.y;
     p.vs = frame.levels[0].voxel_size;
     p.lo = cell_of(c.x) * 8;
-    for (var y = 0; y < 8; y++) {
-        visit(p, p.lo + vec3<i32>(i32(li & 7u), y, i32(li >> 3u)));
-    }
+    load_brick(p, li);
+    visit_column(p, li);
 }
 
 @compute @workgroup_size(64)
 fn gather_objects(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    if (wid.x >= sp.obj_cands) {
-        return;
-    }
     let c = obj_cands[wid.x];
     let b = obj_meta[3u] + c.x * 16u;
     var p: Place;
@@ -421,11 +560,7 @@ fn gather_objects(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocati
     let cell = cell_of(c.y);
     let bd = (p.dims + vec3<i32>(7)) / 8;
     p.r = obj_vox[p.model + u32(cell.x + bd.x * (cell.y + bd.y * cell.z))];
-    if (p.r == 0u) {
-        return;
-    }
     p.lo = cell * 8;
-    for (var y = 0; y < 8; y++) {
-        visit(p, p.lo + vec3<i32>(i32(li & 7u), y, i32(li >> 3u)));
-    }
+    load_brick(p, li);
+    visit_column(p, li);
 }
