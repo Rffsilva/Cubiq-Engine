@@ -23,6 +23,7 @@ members = [
     "crates/voxel-ui",
     "crates/voxel-library",
     "crates/voxel-brain",
+    "crates/voxel-clay",
 ]
 
 [workspace.package]
@@ -47,6 +48,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 pollster = "1"
 log = "0.4"
 env_logger = "0.11"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 png = "0.18"
 crossbeam-channel = "0.5"
 toml = "1.2"
@@ -81,6 +83,7 @@ voxel-kata = { path = "crates/voxel-kata" }
 voxel-audio = { path = "crates/voxel-audio" }
 voxel-fx = { path = "crates/voxel-fx" }
 voxel-library = { path = "crates/voxel-library" }
+voxel-clay = { path = "crates/voxel-clay" }
 voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }
 voxel-ui = { path = "crates/voxel-ui" }
@@ -90,4 +93,8 @@ debug = 1
 codegen-units = 4
 
 [profile.dev.package."*"]
+opt-level = 2
+
+# Builds and draws models: far too slow without.
+[profile.dev.package.voxel-clay]
 opt-level = 2

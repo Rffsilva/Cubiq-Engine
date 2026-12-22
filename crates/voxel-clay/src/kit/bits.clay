@@ -1,0 +1,136 @@
+// Bits to put on things.
+
+def wing_bat "a bat or demon wing spreading to the right and up; joints wing, wing_tip" span=1 bone=skin skin=membrane fingers=4 claw=1 torn=0
+  color membrane #6b2a2a to=#3a1216 along=out rough=0.65
+  color claw #2b2320 rough=0.4
+  let s = span
+  tube 0,0,0 -s*0.03,s*0.16,s*0.14 -s*0.02,s*0.2,s*0.3 r=s*0.036,s*0.028,s*0.024 color=bone
+  tube -s*0.02,s*0.2,s*0.3 -s*0.05,s*0.36,s*0.36 -s*0.03,s*0.55,s*0.46 r=s*0.026,s*0.022,s*0.02 color=bone
+  plate 0,0 0.14*s,0.16*s 0.3*s,0.2*s 0.36*s,0.36*s 0.46*s,0.55*s 0.40*s,0.2*s 0.36*s,-0.12*s 0.3*s,-0.30*s 0.24*s,-0.17*s 0.13*s,-0.15*s 0.02*s,-0.2*s plane=front thick=s*0.008 at=-s*0.02,0,0 color=skin
+  part tip at=-s*0.03,s*0.55,s*0.46
+    // the fingers fan out from the wrist, skin between them
+    let n = fingers
+    for f 1..n
+      let a = 14-(f-1)*(112/(n-1))
+      let b = 14-f*(112/(n-1))
+      let r = s*(0.62+0.06*sin((f-1)*180/(n-1))+0.1*(f/n))
+      let r2 = s*(0.62+0.06*sin(f*180/(n-1))+0.1*((f+1)/n))
+      tube 0,0,0 s*0.02,r*0.5*sin(a+7),r*0.5*cos(a+7) -s*0.03,r*sin(a),r*cos(a) r=s*0.016,s*0.011,s*0.003 color=bone
+      if f<n
+        let m = (a+b)/2
+        plate 0,0 r*0.5*cos(a+7),r*0.5*sin(a+7) r*cos(a),r*sin(a) r*0.86*cos(a-8),r*0.86*sin(a-8) r*0.74*cos(m),r*0.74*sin(m) r2*0.86*cos(b+8),r2*0.86*sin(b+8) r2*cos(b),r2*sin(b) r2*0.5*cos(b+7),r2*0.5*sin(b+7) plane=front thick=s*0.007 at=-s*0.004,0,0 color=skin
+      end
+    end
+    if claw>0
+      tube 0,0,0 s*0.03,s*0.07,0 s*0.07,s*0.11,-s*0.01 r=s*0.02,s*0.014,0.001 color=claw
+    end
+end
+
+def wing_feather "a bird or angel wing spreading to the right and up; joints wing, wing_tip" span=1 color=feather under=feather bone=feather
+  color feather #ece8dd to=#c9c2b4 along=out
+  let s = span
+  tube 0,0,0 0,s*0.2,s*0.2 0,s*0.3,s*0.45 r=s*0.05,s*0.045,s*0.035 color=bone
+  tube 0,0,0 -s*0.01,-(0.2+0.012*i)*s,s*(0.03+0.012*i) -s*0.03,-(0.34+0.02*i)*s,s*(0.02+0.02*i) at=-s*0.012,s*(0.03+0.27*(i/8)^0.7),s*0.055*i r=s*0.03x0.004*s,s*0.036x0.004*s,s*0.012x0.003*s copies=9 color=color
+  tube 0,0,0 0,-s*0.1,s*0.01 0,-s*0.17,s*0.012 at=s*0.008,s*(0.05+0.27*(i/8)^0.7),s*0.055*i r=s*0.034x0.005*s,s*0.036x0.005*s,s*0.016x0.004*s copies=9 color=under
+  part tip at=0,s*0.3,s*0.45
+    tube 0,0,0 0,s*0.02,s*0.2 -s*0.01,-s*0.03,s*0.34 r=s*0.036,s*0.026,s*0.01 color=bone
+    for i 0..9
+      let a = -86+i*8.6
+      let r = s*(0.4+0.022*i)
+      let z = s*0.034*i
+      tube -s*0.012,0,z -s*0.02,r*0.5*sin(a),z+r*0.5*cos(a) -s*0.04,r*sin(a),z+r*cos(a) r=s*0.026x0.004*s,s*0.034x0.004*s,s*0.01x0.003*s wide=0,cos(a),-sin(a) color=color
+    end
+    tube s*0.008,s*0.01,s*0.045*i s*0.008,s*0.01-s*0.13*cos(i*9),s*0.045*i+s*0.13*sin(i*9) r=s*0.032x0.005*s,s*0.018x0.004*s wide=0,sin(i*9),cos(i*9) copies=8 color=under
+end
+
+def horn "a horn growing up, curling back" len=0.3 r=0.03 curl=0.6 out=0.2 color=horn ridges=1
+  color horn #3a3029 to=#8d7c66 along=tip rough=0.5
+  tube 0,0,0 -len*0.08*curl,len*0.35,len*out*0.6 -len*0.38*curl,len*0.7,len*out -len*0.75*curl,len*(1-0.15*curl),len*out*0.8 r=r,r*0.82,r*0.5,r*0.04 color=color
+  if ridges>0
+    ring r=r*(0.95-0.09*i) thick=r*0.22 at=-len*0.02*i*curl,len*0.05*(i+0.6),len*out*0.09*(i+0.4) copies=6 color=color
+  end
+end
+
+def horn_ram "a horn curling round beside the head" size=0.2 r=0.035 color=horn
+  color horn #3a3029 to=#8d7c66 along=tip rough=0.5
+  let s = size
+  tube 0,0,0 -s*0.3,s*0.32,s*0.14 -s*0.8,s*0.2,s*0.28 -s*0.92,-s*0.35,s*0.36 -s*0.5,-s*0.68,s*0.44 -s*0.1,-s*0.45,s*0.54 r=r,r*1.02,r*0.9,r*0.7,r*0.45,r*0.05 color=color
+end
+
+def tail_devil "a long thin tail with a spade tip; joints tail2 tail3" len=1 r=0.04 color=skin tip=claw
+  color claw #2b2320 rough=0.4
+  let l = len
+  tube 0,0,0 -l*0.17,-l*0.14,0 -l*0.24,-l*0.34,0 r=r,r*0.8,r*0.62 color=color
+  part 2 at=-l*0.24,-l*0.34,0 melt=r*0.6
+    tube 0,0,0 -l*0.06,-l*0.17,0 -l*0.26,-l*0.24,l*0.04 r=r*0.62,r*0.5,r*0.4 color=color
+  part 3 on=2 at=-l*0.26,-l*0.24,l*0.04 melt=r*0.4
+    tube 0,0,0 -l*0.14,l*0.02,l*0.03 -l*0.2,l*0.14,l*0.04 r=r*0.4,r*0.32,r*0.28 color=color
+    plate 0,0 -l*0.055,l*0.04 -l*0.02,l*0.065 -l*0.005,l*0.15 l*0.03,l*0.075 l*0.055,l*0.055 thick=r*0.5 bevel=r*0.2 at=-l*0.2,l*0.13,l*0.04 color=tip
+end
+
+def spikes "a row of spikes along the back, going down" n=6 len=0.1 r=0.02 gap=0.08 color=horn
+  color horn #3a3029 to=#8d7c66 along=tip rough=0.5
+  cyl r=r,0 height=len aim=-1,0.35,0 at=0,-gap*i,0 base copies=n color=color
+end
+
+def hair_short "short hair for a head of this size" size=0.24 color=hair
+  color hair #3b2417 surface=fur size=0.02 depth=0.002
+  let s = size
+  ball at=-s*0.06,s*0.7,0 size=s*0.9,s*0.72,s*0.77 color=color
+  cut hull s*0.6,s*0.74,-s 0.6*s,s*0.74,s 0.6*s,-s,-s 0.6*s,-s,s -s*0.02,s*0.55,-s -s*0.02,s*0.55,s -s*0.1,-s,-s -s*0.1,-s,s s*0.2,s*0.8,-s s*0.2,s*0.8,s color=color
+end
+
+def hair_long "hair falling to the shoulders, for a head of this size" size=0.24 color=hair len=1
+  color hair #3b2417 surface=fur size=0.02 depth=0.002
+  let s = size
+  use hair_short size=s*1.02 color=color
+  tube -s*0.2,s*0.75,0 -s*0.42,s*0.35,0 -s*0.42,-s*0.25*len,0 -s*0.36,-s*0.6*len,0 r=s*0.38x0.2*s,s*0.4x0.16*s,s*0.36x0.12*s,s*0.2x0.05*s blend=s*0.08 color=color
+  tube -s*0.02,s*0.8,s*0.22 s*0.02,s*0.45,s*0.38 -s*0.02,s*0.05,s*0.38 r=s*0.12,s*0.09x0.06*s,s*0.03 blend=s*0.06 pair color=color
+end
+
+def beard "a beard for a head of this size" size=0.24 len=0.5 color=hair
+  color hair #3b2417 surface=fur size=0.02 depth=0.002
+  let s = size
+  ball at=s*0.2,s*0.12,0 size=s*0.4,s*0.3,s*0.5 color=color
+  tube s*0.24,s*0.1,0 s*0.3,-s*len*0.5,0 s*0.24,-s*len,0 r=s*0.2x0.13*s,s*0.17x0.1*s,s*0.03 blend=s*0.1 color=color
+  tube s*0.38,s*0.26,0 s*0.38,s*0.24,s*0.1 s*0.3,s*0.14,s*0.2 r=s*0.035,s*0.04,s*0.02 blend=s*0.03 pair color=color
+end
+
+def fang "a sharp tooth pointing down" len=0.05 r=0.01 color=tooth
+  color tooth #efe6cf rough=0.35
+  tube 0,0,0 r*0.4,-len*0.6,0 0,-len,0 r=r,r*0.6,0.0006 color=color
+end
+
+def sword "a sword held at its grip, blade up" len=1 wide=0.07 blade=steel hilt=gold grip=leather
+  color steel #b9bec6 rough=0.3 metal=0.85
+  color gold #c99a3c rough=0.35 metal=0.8
+  color leather #4a2f20
+  let g = max(0.12,len*0.17)
+  let w = wide*style_bold
+  hull 0,g*0.5,-w*0.5 0,g*0.5,w*0.5 w*0.13,g*0.5,0 -w*0.13,g*0.5,0 0,len*0.84,-w*0.42 0,len*0.84,w*0.42 w*0.1,len*0.84,0 -w*0.1,len*0.84,0 0,len,0 color=blade
+  box at=0,g*0.5,0 size=w*0.55,w*0.4,w*3 round=w*0.12 color=hilt
+  cyl at=0,0,0 r=w*0.24,w*0.2 height=g color=grip
+  ring r=w*0.23 thick=w*0.07 at=0,-g*0.4+g*0.16*i,0 copies=6 color=grip
+  ball at=0,-g*0.58,0 size=w*0.75 color=hilt
+end
+
+def axe "an axe held at its grip, head up" len=0.9 size=0.3 blade=steel handle=wood double=0
+  color steel #b9bec6 rough=0.3 metal=0.85
+  color wood #7a5232 surface=planks size=0.05 depth=0.001
+  let s = size
+  tube 0,-len*0.25,0 0,len*0.75,0 r=0.018*style_bold,0.021*style_bold color=handle
+  plate s*0.05,-s*0.16 s*0.4,-s*0.22 s*0.62,-s*0.5 s*0.78,-s*0.2 s*0.82,s*0.06 s*0.74,s*0.32 s*0.58,s*0.5 s*0.38,s*0.2 s*0.05,s*0.16 thick=s*0.12 bevel=s*0.05 at=0,len*0.62,0 color=blade
+  if double>0
+    plate -s*0.05,-s*0.16 -s*0.4,-s*0.22 -s*0.62,-s*0.5 -s*0.78,-s*0.2 -s*0.82,s*0.06 -s*0.74,s*0.32 -s*0.58,s*0.5 -s*0.38,s*0.2 -s*0.05,s*0.16 thick=s*0.12 bevel=s*0.05 at=0,len*0.62,0 color=blade
+  end
+  box at=0,len*0.62,0 size=s*0.24,s*0.36,s*0.2 round=s*0.04 color=blade
+end
+
+def shield "a round shield facing front" r=0.35 face=wood rim=steel
+  color steel #b9bec6 rough=0.3 metal=0.85
+  color wood #7a5232 surface=planks size=0.09 depth=0.004
+  cyl at=0,0,0 r=r height=0.03 aim=front color=face
+  ring r=r thick=0.04*style_bold aim=front color=rim
+  ball at=0.02,0,0 size=0.14,0.2,0.2 color=rim
+  ball at=0.02,r,0 size=0.03 ring=8 axis=front color=rim
+end

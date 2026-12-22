@@ -1,0 +1,65 @@
+model clown_on_elephant "a clown with arms up on a circus elephant that lifts a front leg, trunk curled up"
+style painted grain=0.12 light=0.3 outline=1.2
+color hide #4a4433 to=#2b281f along=down rough=0.9 surface=rough size=0.05 depth=0.004 patches=#5f573c every=0.3 amount=0.35
+color nail #d8c8b0
+color tusk #e8dcc0
+color suit #e6e2dc spots=#17171b every=0.15 amount=0.32
+color ruff #1b1b20
+color white #f4f0ea
+color skin #e4cbb0
+color red #b03a24
+color tuft #d79a3a
+color eye #18120e
+meant leg=6 ear=2 trunk=1 clown_arm=2
+part body at=0,1.55,0
+  tube -0.95,-0.12,0 -0.5,0.1,0 0.1,0.05,0 0.6,0.1,0 r=0.55x0.5,0.72x0.62,0.7x0.6,0.52x0.45 wide=up color=hide
+part leg on body at=-0.75,-0.35,0.32 pair melt=0.12
+  tube 0,0.15,0 0.04,-0.45,0 -0.02,-0.95,0 0,-1.13,0 r=0.36,0.27,0.21,0.24 flat color=hide
+  paint ball at=0.2,-1.1,0.13*(i-1) size=0.14,0.13,0.12 copies=3 color=nail
+part leg2 on body at=0.45,-0.25,-0.3 melt=0.12
+  tube 0,0.15,0 0.03,-0.55,0 0,-1.05,0 0.02,-1.24,0 r=0.36,0.26,0.2,0.23 flat color=hide
+  paint ball at=0.21,-1.2,0.13*(i-1) size=0.14,0.13,0.12 copies=3 color=nail
+part leg3 on body at=0.55,-0.2,0.32 melt=0.12
+  tube -0.05,0.15,0 0.4,-0.12,0.05 0.72,-0.2,0.05 r=0.36,0.26,0.21 blend=0.05 color=hide
+  tube 0.72,-0.2,0.05 0.86,-0.5,0.05 0.92,-0.68,0.05 r=0.2,0.18,0.21 flat blend=0.08 color=hide
+  paint ball at=1.09,-0.62,0.05+0.12*(i-1) size=0.16,0.13,0.11 copies=3 color=nail
+part head on body at=0.85,0.42,0 melt=0.15
+  ball at=0.2,0.12,0 size=0.8,0.86,0.72 color=hide
+  ball at=0.12,0.38,0.14 size=0.5,0.4,0.36 pair blend=0.12 color=hide
+  tube 0.3,-0.12,0 0.52,-0.3,0 0.62,-0.4,0 r=0.17,0.1,0.05 blend=0.08 color=hide
+part trunk on head at=0.5,0.05,0 melt=0.12
+  tube -0.05,0.05,0 0.3,-0.08,0 0.65,0.05,0 0.85,0.32,0 0.78,0.58,0 0.55,0.6,0 0.42,0.5,0 r=0.25,0.19,0.15,0.12,0.1,0.085,0.075 color=hide
+part tusk on head at=0.45,-0.15,0.2 pair
+  tube 0,0.04,0 0.2,-0.08,0.03 0.38,-0.04,0.04 r=0.05,0.042,0.008 color=tusk
+part eyeball on head at=0.49,0.2,0.27 pair
+  ball size=0.07 color=eye
+  tube -0.06,0.03,0.0 0.0,0.05,0.02 0.05,0.02,0.0 r=0.02 color=hide
+part ear on head at=0.0,0.36,0.36 turn=0,0,-32 pair
+  plate 0.06,0.16 -0.28,0.2 -0.46,-0.12 -0.38,-0.55 -0.12,-0.72 0.06,-0.4 0.1,-0.05 plane=side smooth thick=0.06 bevel=0.02 color=hide
+part tail on body at=-1.3,0.1,0
+  tube 0.1,0.05,0 -0.12,-0.25,0 -0.16,-0.75,0 r=0.06,0.04,0.025 color=hide
+  tube -0.16,-0.72,0 -0.14,-0.95,0 r=0.05,0.01 color=ruff
+
+// the clown sits behind the head
+part clown on body at=0.55,0.72,0
+  tube 0,0.05,0 0,0.35,0 0,0.62,0 r=0.24,0.25,0.17 color=suit
+  ring r=0.19 thick=0.1,0.05 at=0,0.66,0 color=white
+  ring r=0.23 thick=0.03,0.04 at=0,0.63,0 color=ruff
+part clown_leg on clown at=0.05,0.08,0.15 pair
+  tube 0,0,0 0.3,0.02,0.3 0.34,-0.42,0.42 r=0.16,0.15,0.11 color=suit
+  ring r=0.1 thick=0.07,0.05 at=0.34,-0.45,0.42 color=white
+  tube 0.33,-0.5,0.42 0.36,-0.6,0.42 0.52,-0.63,0.44 r=0.06,0.08,0.06 color=ruff
+part clown_arm on clown at=0,0.55,0.16 pair
+  tube 0,0,0 0.03,0.06,0.25 0.05,0.3,0.45 r=0.1,0.105,0.09 color=suit
+  ring r=0.075 thick=0.05,0.06 at=0.05,0.31,0.46 aim=0,0.8,0.6 color=ruff
+  ball at=0.06,0.42,0.54 size=0.07,0.16,0.13 color=skin
+  tube 0.06,0.46,0.55 0.07,0.6,0.58+0.045*(i-1.5) r=0.024,0.017 copies=4 blend=0.015 color=skin
+  tube 0.06,0.4,0.5 0.1,0.5,0.44 r=0.026,0.018 blend=0.015 color=skin
+part face on clown at=0,0.7,0
+  ball at=0.01,0.2,0 size=0.31,0.38,0.29 color=white
+  ball at=-0.12,0.2,0.0 size=0.12,0.26,0.27 color=white
+  ball at=0.17,0.19,0 size=0.07 color=red
+  paint ball at=0.15,0.1,0 size=0.12,0.055,0.17 color=red
+  paint ball at=0.15,0.265,0.06 size=0.09,0.075,0.02 pair color=red
+  paint ball at=0.15,0.25,0.06 size=0.09,0.022,0.045 pair color=eye
+  tube 0.02*i-0.02,0.37,0.03*(i-1) 0.03*i-0.03,0.45,0.05*(i-1) r=0.03,0.006 copies=3 color=tuft

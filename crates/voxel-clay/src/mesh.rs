@@ -1,0 +1,768 @@
+//! From distances to faces, and faces made fewer.
+
+use std::collections::HashMap;
+
+use glam::{IVec3, Mat3, Vec3};
+
+use crate::field::{Field, Group, Paint};
+use crate::model::{Model, Op};
+use crate::shape::Shape;
+
+/// Coloured faces.
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    pub at: Vec<Vec3>,
+    pub paint: Vec<Paint>,
+    pub faces: Vec<[u32; 3]>,
+    /// The part each face belongs to.
+    pub part: Vec<u32>,
+    /// Look smooth over edges flatter than this, degrees, per face.
+    pub crease: Vec<f32>,
+}
+
+impl Mesh {
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        self.at.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)))
+    }
+
+    pub fn add(&mut self, m: &Mesh) {
+        let n = self.at.len() as u32;
+        self.at.extend(&m.at);
+        self.paint.extend(&m.paint);
+        self.faces.extend(m.faces.iter().map(|f| f.map(|i| i + n)));
+        self.part.extend(&m.part);
+        self.crease.extend(&m.crease);
+    }
+
+    pub fn corners(&self, f: usize) -> [Vec3; 3] {
+        self.faces[f].map(|i| self.at[i as usize])
+    }
+
+    pub fn normal(&self, f: usize) -> Vec3 {
+        let [a, b, c] = self.corners(f);
+        (b - a).cross(c - a)
+    }
+
+    /// A normal for each corner: smooth over gentle bends, sharp at edges.
+    pub fn normals(&self) -> Vec<[Vec3; 3]> {
+        let mut around: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+        let (lo, hi) = self.bounds();
+        let k = 1e5 / (hi - lo).max_element().max(1e-9);
+        let key = |i: u32| ((self.at[i as usize] - lo) * k).round().as_ivec3().to_array();
+        for (f, c) in self.faces.iter().enumerate() {
+            for i in c {
+                around.entry(key(*i)).or_default().push(f as u32);
+            }
+        }
+        let flat: Vec<Vec3> = (0..self.faces.len()).map(|f| self.normal(f)).collect();
+        let unit: Vec<Vec3> = flat.iter().map(|n| n.normalize_or_zero()).collect();
+        (0..self.faces.len())
+            .map(|f| {
+                let lim = self.crease[f].to_radians().cos();
+                self.faces[f].map(|i| {
+                    let mut n = Vec3::ZERO;
+                    for &g in &around[&key(i)] {
+                        if unit[g as usize].dot(unit[f]) >= lim {
+                            // Weighted by the corner's angle.
+                            let c = self.corners(g as usize);
+                            let at = self.at[i as usize];
+                            let k = (0..3)
+                                .min_by(|a, b| (c[*a] - at).length().total_cmp(&(c[*b] - at).length()))
+                                .unwrap_or(0);
+                            let (u, v) = (
+                                (c[(k + 1) % 3] - c[k]).normalize_or_zero(),
+                                (c[(k + 2) % 3] - c[k]).normalize_or_zero(),
+                            );
+                            n += unit[g as usize] * u.dot(v).clamp(-1.0, 1.0).acos();
+                        }
+                    }
+                    n.normalize_or(unit[f])
+                })
+            })
+            .collect()
+    }
+}
+
+fn solve(a: [[f32; 3]; 3], b: Vec3) -> Vec3 {
+    let m = glam::Mat3::from_cols_array_2d(&a);
+    m.inverse() * b
+}
+
+const B: i32 = 8;
+
+/// Faces of one group on a grid of `cell`, lined up with `turn`.
+fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
+    // The grid's own box around the group, tight when it is one shape.
+    let back = turn.transpose();
+    let (mut a, mut b) = (Vec3::MAX, Vec3::MIN);
+    for i in 0..8 {
+        let q = back * Vec3::new([g.lo.x, g.hi.x][i & 1], [g.lo.y, g.hi.y][i >> 1 & 1], [g.lo.z, g.hi.z][i >> 2]);
+        a = a.min(q);
+        b = b.max(q);
+    }
+    if let Some((x, y)) = f.tight(g, back) {
+        a = a.max(x);
+        b = b.min(y);
+    }
+    let lo = a - cell * 0.713;
+    let n = ((b - lo) / cell).ceil().as_ivec3() + IVec3::ONE;
+    let at = |c: IVec3| turn * (lo + c.as_vec3() * cell);
+    let small = cell.min_element();
+    // Corners near the surface, block by block.
+    let blocks = n / B + IVec3::ONE;
+    let reach = cell.length() * B as f32 * 0.5 + cell.length();
+    let mut near: HashMap<IVec3, f32> = HashMap::new();
+    let mut todo: Vec<(IVec3, i32)> = Vec::new();
+    // Coarse to fine, so empty space costs little.
+    let big = 4;
+    for z in 0..=blocks.z / big {
+        for y in 0..=blocks.y / big {
+            for x in 0..=blocks.x / big {
+                todo.push((IVec3::new(x, y, z) * big, big));
+            }
+        }
+    }
+    let mut live = Vec::new();
+    while let Some((b, s)) = todo.pop() {
+        let mid = at(b * B) + turn * (cell * (B * s) as f32 * 0.5);
+        let r = reach * s as f32;
+        if f.at(g, mid).d.abs() > r * 1.35 {
+            continue;
+        }
+        if s == 1 {
+            live.push(b);
+        } else {
+            let h = s / 2;
+            for i in 0..8 {
+                todo.push((b + IVec3::new(i & 1, i >> 1 & 1, i >> 2) * h, h));
+            }
+        }
+    }
+    for b in &live {
+        for z in 0..=B {
+            for y in 0..=B {
+                for x in 0..=B {
+                    let c = *b * B + IVec3::new(x, y, z);
+                    near.entry(c).or_insert_with(|| {
+                        let d = f.at(g, at(c)).d;
+                        if d == 0.0 { 1e-9 } else { d }
+                    });
+                }
+            }
+        }
+    }
+    // Where edges cross the surface, felt by the four cells around each.
+    struct Cell {
+        a: [[f32; 3]; 3],
+        b: Vec3,
+        sum: Vec3,
+        n: f32,
+    }
+    let mut cells: HashMap<IVec3, Cell> = HashMap::new();
+    let mut quads: Vec<([IVec3; 4], bool)> = Vec::new();
+    let axes = [IVec3::X, IVec3::Y, IVec3::Z];
+    let mut keys: Vec<IVec3> = near.keys().copied().collect();
+    keys.sort_unstable_by_key(|k| (k.z, k.y, k.x));
+    for c in keys {
+        let d0 = near[&c];
+        for k in 0..3 {
+            let Some(&d1) = near.get(&(c + axes[k])) else { continue };
+            if (d0 < 0.0) == (d1 < 0.0) {
+                continue;
+            }
+            let (mut a, mut b, mut da, mut db) = (at(c), at(c + axes[k]), d0, d1);
+            let mut p = a;
+            for _ in 0..5 {
+                let t = (da / (da - db)).clamp(0.05, 0.95);
+                p = a + (b - a) * t;
+                let d = f.at(g, p).d;
+                if d.abs() < small * 1e-4 {
+                    break;
+                }
+                if (d < 0.0) == (da < 0.0) {
+                    (a, da) = (p, d);
+                } else {
+                    (b, db) = (p, d);
+                }
+            }
+            let m = back * f.slope(g, p, small * 0.02);
+            let (u, v) = (axes[(k + 1) % 3], axes[(k + 2) % 3]);
+            let ring = [c, c - u, c - u - v, c - v];
+            for q in ring {
+                let e = cells.entry(q).or_insert(Cell {
+                    a: [[0.0; 3]; 3],
+                    b: Vec3::ZERO,
+                    sum: Vec3::ZERO,
+                    n: 0.0,
+                });
+                let o = back * (p - at(q));
+                for i in 0..3 {
+                    for j in 0..3 {
+                        e.a[i][j] += m[i] * m[j];
+                    }
+                }
+                e.b += m * m.dot(o);
+                e.sum += o;
+                e.n += 1.0;
+            }
+            quads.push((ring, d0 < 0.0));
+        }
+    }
+    let mut out = Mesh::default();
+    let mut id: HashMap<IVec3, u32> = HashMap::new();
+    let mut place = |c: IVec3, out: &mut Mesh| -> u32 {
+        *id.entry(c).or_insert_with(|| {
+            let e = &cells[&c];
+            let mid = e.sum / e.n;
+            let mut a = e.a;
+            let l = 0.03 * e.n;
+            for (i, r) in a.iter_mut().enumerate() {
+                r[i] += l;
+            }
+            let x = solve(a, e.b + mid * l);
+            let m = cell * 0.08;
+            let x = if x.is_finite() { x.clamp(-m, cell + m) } else { mid };
+            out.at.push(at(c) + turn * x);
+            out.at.len() as u32 - 1
+        })
+    };
+    for (r, inside) in quads {
+        let v = r.map(|c| place(c, &mut out));
+        let v = if inside { v } else { [v[0], v[3], v[2], v[1]] };
+        // The shorter diagonal bends less.
+        let p = v.map(|i| out.at[i as usize]);
+        let t = if (p[0] - p[2]).length() <= (p[1] - p[3]).length() {
+            [[v[0], v[1], v[2]], [v[0], v[2], v[3]]]
+        } else {
+            [[v[0], v[1], v[3]], [v[1], v[2], v[3]]]
+        };
+        for f in t {
+            if f[0] != f[1] && f[1] != f[2] && f[2] != f[0] {
+                out.faces.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// How fine a model is worked out.
+#[derive(Clone, Copy, Debug)]
+pub struct Fine {
+    /// Cells along a group's longest side.
+    pub cells: f32,
+    pub most: f32,
+    /// Lay the style's colours on (off for measuring).
+    pub finish: bool,
+}
+
+impl Default for Fine {
+    fn default() -> Self {
+        Fine {
+            cells: 88.0,
+            most: 360.0,
+            finish: true,
+        }
+    }
+}
+
+fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
+    let m = f.model;
+    let st = &m.style;
+    let ext = (g.hi - g.lo).max_element();
+    // Exact faces alone need no working out.
+    if let [i] = g.items[..]
+        && let Shape::Skin(s) = &m.items[i].shape
+        && st.get("facets") == 0.0
+        && st.get("wobble") == 0.0
+        && st.get("round") == 0.0
+        && m.items[i].hollow == 0.0
+    {
+        return skin(f, i, s, fine);
+    }
+    let share = (ext / f.size).clamp(0.0, 1.0);
+    // Small things get fewer cells: they are small in the picture too.
+    let cells = fine.cells * share.powf(0.35) * g.detail;
+    let mut cell = ext / cells;
+    cell = cell.min(g.thin / 1.7).max(ext / (fine.most * g.detail)).max(f.size / 1400.0);
+    let facets = st.get("facets") * f.size;
+    // The grid lies along the first shape, so its flat sides stay flat.
+    let first = &m.items[g.items[0]];
+    let turn = Mat3::from(first.frame.matrix3);
+    let turn = Mat3::from_cols(
+        turn.x_axis.normalize_or(Vec3::X),
+        turn.y_axis.normalize_or(Vec3::Y),
+        turn.z_axis.normalize_or(Vec3::Z),
+    );
+    let turn = if turn.determinant() < 0.0 {
+        Mat3::from_cols(turn.x_axis, turn.y_axis, -turn.z_axis)
+    } else {
+        turn
+    };
+    let square = turn.x_axis.dot(turn.y_axis).abs() + turn.y_axis.dot(turn.z_axis).abs() < 1e-3;
+    let turn = if square { turn } else { Mat3::IDENTITY };
+    let mut cells3 = Vec3::splat(cell);
+    if let (Shape::Plate { plane, .. }, [_]) = (&first.shape, &g.items[..])
+        && square
+    {
+        // Sheets are fine across and coarse along.
+        let wide = (ext / cells).max(cell);
+        cells3 = plane.back(glam::Vec2::splat(wide), cell);
+    }
+    let mut mesh = contour(f, g, cells3, turn);
+    if mesh.faces.is_empty() {
+        return mesh;
+    }
+    if facets > 0.0 {
+        let area: f32 = (0..mesh.faces.len()).map(|t| mesh.normal(t).length() * 0.5).sum();
+        // Small things keep a few faces of their own.
+        let side = facets.min(ext * 0.3);
+        let want = (area / (side * side * 0.43)).max(16.0) as usize;
+        let tint: Vec<Vec3> = tints(f, g, &mesh);
+        let few = fewer(&mesh.at, &mesh.faces, &|a, b| line(tint[a], tint[b]), want, f32::MAX);
+        let mut o = Mesh::default();
+        for t in &few.1 {
+            let c = t.map(|i| few.0[i as usize]);
+            let n = (c[1] - c[0]).cross(c[2] - c[0]).normalize_or(Vec3::Y);
+            let mid = (c[0] + c[1] + c[2]) / 3.0;
+            let (p, item) = f.paint(g, mid);
+            let p = if fine.finish { f.finish(p, mid, n) } else { p };
+            let k = o.at.len() as u32;
+            o.at.extend(c);
+            o.paint.extend([p; 3]);
+            o.faces.push([k, k + 1, k + 2]);
+            o.part.push(m.items[item].part as u32);
+            o.crease.push(1.0);
+        }
+        return o;
+    }
+    // Flat and gently bent stretches need few faces, unless the colour has
+    // a pattern that lives on them.
+    let busy = g.items.iter().any(|&i| {
+        let c = &m.colours[m.items[i].colour];
+        c.marks.is_some() || c.surface != crate::model::Surface::Smooth && st.get("detail") > 0.0
+    });
+    if !busy {
+        let tint = if g.items.len() > 1 {
+            tints(f, g, &mesh)
+        } else {
+            vec![Vec3::ZERO; mesh.faces.len()]
+        };
+        let (p, t, _) = fewer_short(
+            &mesh.at,
+            &mesh.faces,
+            &|a, b| line(tint[a], tint[b]),
+            12,
+            f.size * 0.00025,
+            f.size / 45.0,
+        );
+        (mesh.at, mesh.faces) = (p, t);
+    }
+    let mut normal = vec![Vec3::ZERO; mesh.at.len()];
+    for t in 0..mesh.faces.len() {
+        let n = mesh.normal(t);
+        for i in mesh.faces[t] {
+            normal[i as usize] += n;
+        }
+    }
+    let raw: Vec<(Paint, usize)> = mesh.at.iter().map(|p| f.paint(g, *p)).collect();
+    let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
+    mesh.paint = raw.iter().zip(&mesh.at).zip(&normal).map(|((p, a), n)| done(p.0, *a, *n)).collect();
+    // Where two colours meet inside a face, the face is cut along the line.
+    let faces = std::mem::take(&mut mesh.faces);
+    let mut cuts: HashMap<(u32, u32), Option<(Vec3, u32, u32)>> = HashMap::new();
+    let mut out = Vec::with_capacity(faces.len());
+    for t in &faces {
+        let c = t.map(|i| raw[i as usize].0.rgb);
+        let sharp = |a: usize, b: usize| line(c[a], c[b]) > 0.0;
+        // One corner on its own side of the line.
+        let lone = (0..3).find(|&k| sharp(k, (k + 1) % 3) && sharp(k, (k + 2) % 3) && !sharp((k + 1) % 3, (k + 2) % 3));
+        let Some(k) = lone else {
+            out.push(*t);
+            continue;
+        };
+        let (a, b, d) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let mut meet = |x: u32, y: u32| -> Option<(u32, u32)> {
+            let e = (x.min(y), x.max(y));
+            let got = *cuts.entry(e).or_insert_with(|| {
+                let (mut p, mut q) = (mesh.at[e.0 as usize], mesh.at[e.1 as usize]);
+                let (cp, cq) = (raw[e.0 as usize].0.rgb, raw[e.1 as usize].0.rgb);
+                let (mut lp, mut lq) = (cp, cq);
+                for _ in 0..6 {
+                    let mid = (p + q) * 0.5;
+                    let c = f.paint(g, mid).0.rgb;
+                    if (c - cp).length_squared() < (c - cq).length_squared() {
+                        (p, lp) = (mid, c);
+                    } else {
+                        (q, lq) = (mid, c);
+                    }
+                }
+                // A soft change of colour needs no cut.
+                if (lp - lq).length() < (cp - cq).length() * 0.6 {
+                    return None;
+                }
+                let mid = (p + q) * 0.5;
+                let n = normal[e.0 as usize].normalize_or_zero() + normal[e.1 as usize].normalize_or_zero();
+                let i = mesh.at.len() as u32;
+                mesh.at.extend([mid; 2]);
+                let mut one = raw[e.0 as usize].0;
+                one.rgb = lp;
+                let mut two = raw[e.1 as usize].0;
+                two.rgb = lq;
+                mesh.paint.extend([done(one, mid, n), done(two, mid, n)]);
+                Some((mid, i, i + 1))
+            });
+            got.map(|(_, i, j)| if x < y { (i, j) } else { (j, i) })
+        };
+        match (meet(a, b), meet(a, d)) {
+            (Some((ab, ba)), Some((ad, da))) => out.extend([[a, ab, ad], [ba, b, d], [ba, d, da]]),
+            _ => out.push(*t),
+        }
+    }
+    let item = |i: u32| raw.get(i as usize).map(|r| m.items[r.1].part as u32);
+    let first = m.items[g.items[0]].part as u32;
+    mesh.part = out.iter().map(|t| t.iter().find_map(|i| item(*i)).unwrap_or(first)).collect();
+    mesh.crease = vec![42.0; out.len()];
+    mesh.faces = out;
+    mesh
+}
+
+/// How much two colours must be kept apart.
+fn line(a: Vec3, b: Vec3) -> f32 {
+    let d = (a - b).abs().max_element();
+    if d > 0.09 { 1.0 } else { 0.0 }
+}
+
+fn tints(f: &Field, g: &Group, m: &Mesh) -> Vec<Vec3> {
+    (0..m.faces.len())
+        .map(|t| {
+            let c = m.corners(t);
+            f.paint(g, (c[0] + c[1] + c[2]) / 3.0).0.rgb
+        })
+        .collect()
+}
+
+fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
+    let it = &f.model.items[i];
+    let c = &f.model.colours[it.colour];
+    let flip = it.frame.matrix3.determinant() < 0.0;
+    let mut o = Mesh::default();
+    let mut seen: HashMap<(u32, u32), u32> = HashMap::new();
+    for t in &s.faces {
+        let mut v = t.map(|(p, col)| {
+            *seen.entry((p, col)).or_insert_with(|| {
+                o.at.push(it.frame.transform_point3(s.points[p as usize]));
+                let k = s.colours[col as usize];
+                o.paint.push(Paint {
+                    rgb: Vec3::new(k[0] as f32, k[1] as f32, k[2] as f32) / 255.0,
+                    rough: c.rough,
+                    metal: c.metal,
+                    glow: c.glow,
+                });
+                o.at.len() as u32 - 1
+            })
+        });
+        if flip {
+            v.swap(1, 2);
+        }
+        o.faces.push(v);
+        o.part.push(it.part as u32);
+        o.crease.push(s.crease);
+    }
+    let plain = crate::style::Style::default();
+    if fine.finish && f.model.style.values != plain.values {
+        let mut n = vec![Vec3::ZERO; o.at.len()];
+        for t in 0..o.faces.len() {
+            for i in o.faces[t] {
+                n[i as usize] += o.normal(t);
+            }
+        }
+        for k in 0..o.at.len() {
+            o.paint[k] = f.finish(o.paint[k], o.at[k], n[k].normalize_or(Vec3::Y));
+        }
+    }
+    o
+}
+
+/// Work shared over the machine's cores, answers in order.
+pub fn spread<T: Send, R: Send>(jobs: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get()).min(jobs.len().max(1));
+    if n == 1 {
+        return jobs.into_iter().map(work).collect();
+    }
+    let len = jobs.len();
+    let jobs: Vec<std::sync::Mutex<Option<T>>> = jobs.into_iter().map(|j| std::sync::Mutex::new(Some(j))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<(usize, R)> = std::thread::scope(|s| {
+        let hands: Vec<_> = (0..n)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= len {
+                            return mine;
+                        }
+                        let job = jobs[i].lock().ok().and_then(|mut j| j.take());
+                        if let Some(j) = job {
+                            mine.push((i, work(j)));
+                        }
+                    }
+                })
+            })
+            .collect();
+        hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    out.sort_by_key(|o| o.0);
+    out.into_iter().map(|o| o.1).collect()
+}
+
+/// The model as coloured faces.
+pub fn mesh(model: &Model, fine: Fine) -> Mesh {
+    let block = model.style.get("block");
+    if block > 0.0 {
+        let f = Field::new(model);
+        return crate::voxels::cubes(model, block * f.size, fine.finish);
+    }
+    let f = Field::new(model);
+    // Big ones first, so no core is left with one at the end.
+    let mut order: Vec<usize> = (0..f.groups.len()).collect();
+    let weight = |g: &Group| g.items.len() as f32 * (g.hi - g.lo).max_element();
+    order.sort_by(|a, b| weight(&f.groups[*b]).total_cmp(&weight(&f.groups[*a])));
+    let mut parts: Vec<(usize, Mesh)> = spread(order, |i| (i, one(&f, &f.groups[i], fine)));
+    parts.sort_by_key(|p| p.0);
+    let mut out = Mesh::default();
+    for (_, p) in &parts {
+        out.add(p);
+    }
+    out
+}
+
+/// Whether anything is added at all.
+pub fn is_empty(model: &Model) -> bool {
+    !model.items.iter().any(|i| i.op == Op::Add)
+}
+
+#[derive(Clone, Copy, Default)]
+struct Quad([f64; 10]);
+
+impl Quad {
+    fn plane(n: Vec3, p: Vec3, w: f64) -> Quad {
+        let (a, b, c) = (n.x as f64, n.y as f64, n.z as f64);
+        let d = -(n.as_dvec3().dot(p.as_dvec3()));
+        Quad([a * a, a * b, a * c, a * d, b * b, b * c, b * d, c * c, c * d, d * d].map(|v| v * w))
+    }
+
+    fn add(&mut self, o: &Quad) {
+        for i in 0..10 {
+            self.0[i] += o.0[i];
+        }
+    }
+
+    fn cost(&self, p: Vec3) -> f64 {
+        let q = &self.0;
+        let (x, y, z) = (p.x as f64, p.y as f64, p.z as f64);
+        q[0] * x * x
+            + 2.0 * q[1] * x * y
+            + 2.0 * q[2] * x * z
+            + 2.0 * q[3] * x
+            + q[4] * y * y
+            + 2.0 * q[5] * y * z
+            + 2.0 * q[6] * y
+            + q[7] * z * z
+            + 2.0 * q[8] * z
+            + q[9]
+    }
+
+    fn best(&self) -> Option<Vec3> {
+        let q = &self.0;
+        let m = glam::DMat3::from_cols_array(&[q[0], q[1], q[2], q[1], q[4], q[5], q[2], q[5], q[7]]);
+        let scale = q[0].abs().max(q[4].abs()).max(q[7].abs());
+        if m.determinant().abs() < 1e-7 * scale * scale * scale || scale == 0.0 {
+            return None;
+        }
+        let v = m.inverse() * glam::DVec3::new(-q[3], -q[6], -q[8]);
+        v.is_finite().then(|| v.as_vec3())
+    }
+}
+
+/// The same form with fewer faces: edges that matter least go first, until
+/// `want` faces are left or the next step would move the surface by more
+/// than `far`. `border(face, face)` says how much the line between two
+/// faces must stay where it is (colours meet there).
+pub fn fewer(
+    at: &[Vec3],
+    faces: &[[u32; 3]],
+    border: &dyn Fn(usize, usize) -> f32,
+    want: usize,
+    far: f32,
+) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+    fewer_short(at, faces, border, want, far, f32::MAX)
+}
+
+/// [`fewer`], making no side longer than `long`.
+pub fn fewer_short(
+    at: &[Vec3],
+    faces: &[[u32; 3]],
+    border: &dyn Fn(usize, usize) -> f32,
+    want: usize,
+    far: f32,
+    long: f32,
+) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut at = at.to_vec();
+    let mut faces: Vec<[u32; 3]> = faces.to_vec();
+    let mut alive = vec![true; faces.len()];
+    let mut quad = vec![Quad::default(); at.len()];
+    let mut area = vec![0.0f64; at.len()];
+    let mut near: Vec<Vec<u32>> = vec![Vec::new(); at.len()];
+    let mut edges: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+    for (i, f) in faces.iter().enumerate() {
+        let c = f.map(|v| at[v as usize]);
+        let n = (c[1] - c[0]).cross(c[2] - c[0]);
+        let w = n.length() as f64;
+        let q = Quad::plane(n.normalize_or_zero(), c[0], w);
+        for k in 0..3 {
+            quad[f[k] as usize].add(&q);
+            area[f[k] as usize] += w;
+            near[f[k] as usize].push(i as u32);
+            let (a, b) = (f[k], f[(k + 1) % 3]);
+            edges.entry((a.min(b), a.max(b))).or_default().push(i as u32);
+        }
+    }
+    for (&(a, b), fs) in &edges {
+        let keep = match fs[..] {
+            [_] => 1.0,
+            [x, y] => border(x as usize, y as usize),
+            _ => 1.0,
+        };
+        if keep <= 0.0 {
+            continue;
+        }
+        let (pa, pb) = (at[a as usize], at[b as usize]);
+        for &t in fs {
+            let c = faces[t as usize].map(|v| at[v as usize]);
+            let n = (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero();
+            let side = (pb - pa).cross(n).normalize_or_zero();
+            let q = Quad::plane(side, pa, (pb - pa).length_squared() as f64 * keep as f64 * 2.0);
+            quad[a as usize].add(&q);
+            quad[b as usize].add(&q);
+        }
+    }
+    let mut stamp = vec![0u32; at.len()];
+    let mut heap: BinaryHeap<Reverse<(u64, u32, u32, u32, u32)>> = BinaryHeap::new();
+    let target = |a: u32, b: u32, at: &[Vec3], quad: &[Quad], area: &[f64]| -> (u64, Vec3) {
+        let mut q = quad[a as usize];
+        q.add(&quad[b as usize]);
+        let (pa, pb) = (at[a as usize], at[b as usize]);
+        let len = (pa - pb).length();
+        let mut best = (f64::MAX, pa);
+        let mid = (pa + pb) * 0.5;
+        for p in [Some(pa), Some(pb), Some(mid), q.best().filter(|p| (*p - mid).length() < len * 1.5)]
+            .into_iter()
+            .flatten()
+        {
+            let c = q.cost(p).max(0.0);
+            if c < best.0 {
+                best = (c, p);
+            }
+        }
+        // As a distance: how far off, on average, over the faces around.
+        let w = (area[a as usize] + area[b as usize]).max(1e-30);
+        let d = (best.0 / w).sqrt() + len as f64 * 1e-4;
+        ((d * 1e12) as u64, best.1)
+    };
+    for &(a, b) in edges.keys() {
+        let (c, _) = target(a, b, &at, &quad, &area);
+        heap.push(Reverse((c, a, b, 0, 0)));
+    }
+    drop(edges);
+    let mut count = faces.len();
+    let far = if far == f32::MAX { u64::MAX } else { (far as f64 * 1e12) as u64 };
+    while count > want {
+        let Some(Reverse((c, a, b, sa, sb))) = heap.pop() else { break };
+        if stamp[a as usize] != sa || stamp[b as usize] != sb {
+            continue;
+        }
+        if c > far {
+            break;
+        }
+        let (_, p) = target(a, b, &at, &quad, &area);
+        // No face may turn over or fold flat.
+        let bad = |v: u32, o: u32| {
+            near[v as usize].iter().any(|&f| {
+                let t = faces[f as usize];
+                if !alive[f as usize] || t.contains(&o) {
+                    return false;
+                }
+                let old = t.map(|i| at[i as usize]);
+                let new = t.map(|i| if i == v { p } else { at[i as usize] });
+                let (n0, n1) = ((old[1] - old[0]).cross(old[2] - old[0]), (new[1] - new[0]).cross(new[2] - new[0]));
+                n1.length() < 1e-14 || n0.normalize_or_zero().dot(n1.normalize_or_zero()) < 0.15
+            })
+        };
+        if long < f32::MAX
+            && near[a as usize].iter().chain(&near[b as usize]).any(|&f| {
+                alive[f as usize]
+                    && faces[f as usize]
+                        .iter()
+                        .any(|&v| v != a && v != b && (at[v as usize] - p).length() > long)
+            })
+        {
+            continue;
+        }
+        if bad(a, b) || bad(b, a) {
+            continue;
+        }
+        at[a as usize] = p;
+        let q = quad[b as usize];
+        quad[a as usize].add(&q);
+        area[a as usize] += area[b as usize];
+        let moved = std::mem::take(&mut near[b as usize]);
+        for f in moved {
+            if !alive[f as usize] {
+                continue;
+            }
+            if faces[f as usize].contains(&a) {
+                alive[f as usize] = false;
+                count -= 1;
+            } else {
+                for v in &mut faces[f as usize] {
+                    if *v == b {
+                        *v = a;
+                    }
+                }
+                near[a as usize].push(f);
+            }
+        }
+        near[a as usize].retain(|f| alive[*f as usize]);
+        stamp[a as usize] += 1;
+        stamp[b as usize] = u32::MAX;
+        let mut others: Vec<u32> = near[a as usize]
+            .iter()
+            .flat_map(|f| faces[*f as usize])
+            .filter(|v| *v != a)
+            .collect();
+        others.sort_unstable();
+        others.dedup();
+        for o in others {
+            let (x, y) = (a.min(o), a.max(o));
+            let (c, _) = target(x, y, &at, &quad, &area);
+            heap.push(Reverse((c, x, y, stamp[x as usize], stamp[y as usize])));
+        }
+    }
+    let mut map = vec![u32::MAX; at.len()];
+    let mut out = (Vec::new(), Vec::new(), Vec::new());
+    for (i, f) in faces.iter().enumerate().filter(|(i, _)| alive[*i]) {
+        let t = f.map(|v| {
+            if map[v as usize] == u32::MAX {
+                map[v as usize] = out.0.len() as u32;
+                out.0.push(at[v as usize]);
+            }
+            map[v as usize]
+        });
+        out.1.push(t);
+        out.2.push(i);
+    }
+    out
+}

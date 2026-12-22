@@ -1,0 +1,22 @@
+[package]
+name = "voxel-clay"
+description = "Clay, a text language for 3D models: write a model, copy an existing one, and read any model as words and numbers. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+image.workspace = true
+png.workspace = true
+voxel-mesh.workspace = true
+
+[[bin]]
+name = "clay"
+path = "src/bin/clay.rs"
+
+[dev-dependencies]
+tempfile.workspace = true
