@@ -68,6 +68,7 @@ pub struct VoxelServer {
     live_view: Option<Arc<dyn LiveView>>,
     jobs: Arc<crate::job_tools::Jobs>,
     play: crate::play_tools::PlaySlot,
+    reviews: crate::review_server::ReviewServer,
     call_log: Option<Arc<crate::calllog::CallLog>>,
     /// Numbers the servers of this process (0 for the first), so each
     /// has its own play folder.
@@ -355,6 +356,7 @@ impl VoxelServer {
                     .join("bench-results"),
             ),
             play: crate::play_tools::PlaySlot::default(),
+            reviews: Default::default(),
             call_log: crate::calllog::CallLog::from_env().map(Arc::new),
             instance: next_instance(),
             tool_router: Self::tool_router()
@@ -405,7 +407,8 @@ impl VoxelServer {
                 + Self::team_router()
                 + Self::worldsave_router()
                 + Self::soundcheck_router()
-                + Self::hum_router(),
+                + Self::hum_router()
+                + Self::review_router(),
         }
     }
 
@@ -434,6 +437,10 @@ impl VoxelServer {
 
     pub(crate) fn play_slot(&self) -> &crate::play_tools::PlaySlot {
         &self.play
+    }
+
+    pub(crate) fn reviews(&self) -> &crate::review_server::ReviewServer {
+        &self.reviews
     }
 
     pub(crate) fn jobs(&self) -> &Arc<crate::job_tools::Jobs> {
