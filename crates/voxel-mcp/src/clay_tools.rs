@@ -64,10 +64,16 @@ pub struct ModelWriteArgs {
     pub name: String,
     /// The Clay text (see model_language). Example: "model cup\nstyle toy\nlathe 0.03,0 0.04,0.1 color=#c03028".
     pub source: String,
-    /// Voxels: 1 (6.25 cm), 2 (3.125 cm) or 4 (1.5625 cm). Left out: the
-    /// finest that fits.
+    /// Voxels: 1 (6.25 cm), 2 (3.1 cm), 4 (1.6 cm), 8 (8 mm) or 16 (4 mm).
+    /// Left out: 8 for a rig up to 4 m tall (coarser for giants), 4 for
+    /// anything without joints. They show on entities, props and rigs.
     #[serde(default)]
     pub detail: Option<u8>,
+    /// Voxels of the rig's heads and hands and what sits on them, the same
+    /// numbers. Left out: twice as fine as the rest (4 mm on a person), or
+    /// `detail` when you give that.
+    #[serde(default)]
+    pub close_detail: Option<u8>,
     /// Make a rig when the model has joints (default true).
     #[serde(default = "yes")]
     pub rig: bool,
@@ -409,7 +415,14 @@ impl VoxelServer {
             let (n, over) = (a.name.clone(), a.overwrite);
             self.session_call(move |s| s.clay_check(&n, over)).await?;
             let (built, img) = away(move || {
-                let b = clay::build(&a.source, a.detail, a.rig)?;
+                let b = clay::build(
+                    &a.source,
+                    clay::Fineness {
+                        detail: a.detail,
+                        close: a.close_detail,
+                    },
+                    a.rig,
+                )?;
                 let img = image(sides(&b.mesh, &b.model.style, &[30.0, 0.0, 90.0, 200.0], 12.0, None));
                 Ok((b, img))
             })
@@ -575,7 +588,11 @@ impl VoxelServer {
                 );
                 let m = clay::parse(&c.text, None)?;
                 let ours = voxel_clay::mesh(&m, Fine::default());
-                let built = if save_it { Some(clay::build(&c.text, None, true)?) } else { None };
+                let built = if save_it {
+                    Some(clay::build(&c.text, clay::Fineness::default(), true)?)
+                } else {
+                    None
+                };
                 let (x, y) = (compare::Ready::new(ours), compare::Ready::new(o.mesh));
                 let l = compare::compare(&x, &y);
                 let img = image(beside(&x.mesh, &m.style, &y.mesh, y.mesh.bounds()));

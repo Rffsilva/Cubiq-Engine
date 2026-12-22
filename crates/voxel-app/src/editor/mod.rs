@@ -1686,9 +1686,16 @@ impl EditorApp {
         };
         let id = crate::object_models::model_id(&hash);
         let r = &mut g.eng.renderer;
-        if let Err(e) = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, model.size(), model.voxels()) {
-            self.st.log(true, format!("object {name}: {e}"));
-            return None;
+        match crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, model.size(), model.voxels()) {
+            Ok(0) => {}
+            Ok(_) => self.st.log(
+                true,
+                format!("object {name}: the pool for moving models is full, so it is drawn coarser than it is up close"),
+            ),
+            Err(e) => {
+                self.st.log(true, format!("object {name}: {e}"));
+                return None;
+            }
         }
         let m = ObjModel {
             id,

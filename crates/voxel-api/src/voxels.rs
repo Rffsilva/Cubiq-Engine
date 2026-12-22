@@ -12,7 +12,7 @@ use voxel_gen::{MODEL_KEEP, VoxelModel};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
-use crate::models::{FineModel, Prepared};
+use crate::models::Prepared;
 use crate::ops::{StoredOp, Vec3m, finite3_pub};
 use crate::prefabs::PrefabInfo;
 use crate::session::{Cancel, EditResult, Session};
@@ -41,7 +41,7 @@ pub struct VoxelsImport {
     /// Instead of the world: save as a prefab of this name.
     #[serde(default)]
     pub prefab: Option<String>,
-    /// For a prefab: voxels per 6.25 cm, 1 (default), 2 or 4 (fine rig
+    /// For a prefab: voxels per 6.25 cm, 1 (default), 2, 4, 8 or 16 (fine rig
     /// parts, held things and props).
     #[serde(default)]
     pub detail: Option<u8>,
@@ -188,8 +188,8 @@ impl Session {
         }
         let as_prefab = a.prefab.is_some();
         let detail = a.detail.unwrap_or(1);
-        if ![1, 2, 4].contains(&detail) || (detail != 1 && !as_prefab) {
-            return Err(ApiError::invalid("detail", "detail is 1, 2 or 4, and only a prefab can have finer voxels than the world"));
+        if ![1, 2, 4, 8, 16].contains(&detail) || (detail != 1 && !as_prefab) {
+            return Err(ApiError::invalid("detail", "detail is 1, 2, 4, 8 or 16, and only a prefab can have finer voxels than the world"));
         }
         if a.materials.is_empty() {
             return Err(ApiError::invalid("materials", "name what each number in the array means")
@@ -280,29 +280,5 @@ impl Session {
         let n = ops.len();
         rep.edit = Some(self.commit_stored(author, a.label.as_deref().or(Some("voxels from an array")), ops, n)?);
         Ok(rep)
-    }
-
-    /// Save a model as a prefab, with its fine voxels kept when `detail`
-    /// is over 1.
-    pub(crate) fn save_prefab_detail(
-        &mut self,
-        name: &str,
-        model: VoxelModel,
-        detail: u8,
-        description: &str,
-        source: String,
-        overwrite: bool,
-    ) -> ApiResult<PrefabInfo> {
-        if detail == 1 {
-            return self.save_prefab(name, model, description, source, overwrite);
-        }
-        let small = crate::session::workshop::downsample(&model, detail as i32);
-        let size = model.size().to_array();
-        let (hash, _) = self.models.put(model)?;
-        self.save_prefab(name, small, description, source, overwrite)?;
-        let mut p = self.models.prefab(name)?;
-        p.fine = Some(FineModel { model: hash, size, detail });
-        self.models.prefab_save(name, &p)?;
-        self.prefab_info(name)
     }
 }
