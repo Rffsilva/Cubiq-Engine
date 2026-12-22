@@ -98,6 +98,8 @@ pub struct ClientSlot {
     marks_seen: u64,
     /// The busy-list change (see [`ServerCore::busy`]) this client has.
     busy_seen: u64,
+    /// The sound-loop change (see [`ServerCore::loops`]) this client has.
+    loops_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
     /// The arm, held thing and block outline of this player.
@@ -341,6 +343,8 @@ pub struct CoreAccess<'a> {
     pub marks: &'a mut crate::marks::Marks,
     /// Long jobs shown to players (see [`ServerCore::busy`]).
     pub busy: &'a mut Busy,
+    /// Looping sounds in named slots (see [`ServerCore::loops`]).
+    pub loops: &'a mut crate::loops::Loops,
     /// How much each player may hold (see [`ServerCore::limits`]).
     pub limits: &'a mut Limits,
 }
@@ -657,6 +661,9 @@ pub struct ServerCore {
     /// Long jobs the scripts say they are doing (`game.busy`), shown to
     /// every player.
     pub busy: Busy,
+    /// Looping sounds scripts keep playing (`game.loop`): rain, birds,
+    /// music, each in a named slot.
+    pub loops: crate::loops::Loops,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -745,6 +752,7 @@ impl ServerCore {
             light: Light::default(),
             marks: Default::default(),
             busy: Busy::default(),
+            loops: Default::default(),
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
             world_save,
@@ -867,6 +875,7 @@ impl ServerCore {
                 own_light_seen: 0,
                 marks_seen: 0,
                 busy_seen: 0,
+                loops_seen: 0,
                 digging_sent: None,
                 first_person: Default::default(),
                 first_person_dirty: false,
@@ -1349,6 +1358,7 @@ impl ServerCore {
             fall_limit: &mut self.fall_limit,
             marks: &mut self.marks,
             busy: &mut self.busy,
+            loops: &mut self.loops,
             limits: &mut self.limits,
         };
         f(&mut acc)
@@ -1420,6 +1430,17 @@ impl ServerCore {
         } else {
             None
         };
+        // Loops on entities that are gone stop.
+        let gone: Vec<u32> = self
+            .loops
+            .list
+            .iter()
+            .filter_map(|l| l.entity)
+            .filter(|e| !self.sim.entities.contains_key(&EntityId(*e)))
+            .collect();
+        for e in gone {
+            self.loops.forget_entity(e);
+        }
         for (cue, only) in self.marks.step(&self.sim) {
             queue_effect(&mut self.clients, &self.sim, &cue, only);
         }
@@ -1685,6 +1706,7 @@ impl ServerCore {
             params: (slot.params_sent.as_ref() != Some(&params)).then(|| params.clone()),
             marks: (slot.marks_seen != self.marks.changes).then(|| self.marks.for_player(slot.entity)),
             busy: (slot.busy_seen != self.busy.changes).then(|| self.busy.list.clone()),
+            loops: (slot.loops_seen != self.loops.changes).then(|| self.loops.for_player(slot.entity)),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
@@ -1694,6 +1716,7 @@ impl ServerCore {
             s.own_light_seen = s.own_light_changes;
             s.marks_seen = self.marks.changes;
             s.busy_seen = self.busy.changes;
+            s.loops_seen = self.loops.changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;
             s.params_sent = Some(params);

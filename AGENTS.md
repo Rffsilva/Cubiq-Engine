@@ -99,6 +99,11 @@ feature an agent should use, consider a task for it.
 New behaviour needs new tests. Prefer tests through the public surface: a
 `Session` call, an MCP tool call, or the `cubiq` program.
 
+Changing the renderer? The workflow "Speed on an M1" times your pull
+request against its base on a real M1 and puts a table in the run's summary
+(`cubiq speed`, see "Measuring on a real M1" in `docs/engine.md`). The
+minimum spec is an M1 at 60 fps, so read it before you merge.
+
 ## Running the editor and the game without a screen (Linux)
 
 Cloud machines have no display and no GPU. Install a virtual display and

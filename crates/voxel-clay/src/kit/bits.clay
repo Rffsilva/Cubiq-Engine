@@ -185,3 +185,67 @@ def wing_real "a big bat's wing with muscle, jointed fingers and thin skin; join
       end
     end
 end
+
+def wing_angel "a great angel's wing, feather over feather, spreading to the right and up; joints wing, wing_tip; feathers=0.5 has half the small ones" span=1 feathers=1 color=feather mid=feather_mid small=feather_small
+  color feather #ece6d8 to=#b9ae9c along=tip rough=0.65
+  color feather_mid #f1ecdf rough=0.65
+  color feather_small #f6f2e8 rough=0.7
+  let s = span
+  let n = max(3,round(15*feathers))
+  let m = max(4,round(24*feathers))
+  let o = max(3,round(11*feathers))
+  // arm of the wing, thick at the root
+  tube 0,0,0 -s*0.01,s*0.13,s*0.10 0,s*0.24,s*0.26 0,s*0.30,s*0.45 r=s*0.042,s*0.038,s*0.032,s*0.026 color=small
+  for i 0..13
+    // long feathers hanging from the arm, fanning outward
+    let t = i/13
+    let y = s*(0.02+0.27*t^0.75)
+    let z = s*(0.02+0.42*t)
+    let a = -100+16*t+3*rnd(i*3)
+    let l = s*(0.36+0.05*t+0.02*rnd(i*7))
+    let x = -s*(0.012+0.004*(i%2))
+    tube x,y,z x-s*0.014,y+0.35*l*sin(a),z+0.35*l*cos(a) x-s*0.024,y+0.8*l*sin(a+2),z+0.8*l*cos(a+2) x-s*0.022,y+l*sin(a+4),z+l*cos(a+4) r=s*0.012x0.003*s,s*0.026x0.0035*s,s*0.030x0.003*s,s*0.007x0.002*s wide=0,cos(a),-sin(a) color=color
+    tube x+s*0.003,y,z x-s*0.010,y+0.35*l*sin(a),z+0.35*l*cos(a) x-s*0.021,y+0.8*l*sin(a+2),z+0.8*l*cos(a+2) r=s*0.0026,s*0.0022,s*0.0008 color=mid
+  end
+  for j 0..3
+    for i 0..n
+      let t = (i+0.5*(j%2))/(n+0.5)
+      let y = s*(0.045+0.275*t^0.75-0.0*j)
+      let z = s*(0.015+0.43*t)
+      let a = -98+18*t+9*(rnd(i*3+j*31)-0.5)
+      let l = s*(0.235-0.052*j+0.02*rnd(i*7+j*5))
+      let x = s*(0.002+0.007*j+0.004*(i%2))
+      tube x,y,z x+s*0.006,y+0.5*l*sin(a),z+0.5*l*cos(a) x-s*0.002,y+l*sin(a+3),z+l*cos(a+3) r=s*0.013x0.004*s,s*0.024x0.0045*s,s*0.009x0.003*s wide=0,cos(a),-sin(a) color=mid
+      tube x+s*0.004,y,z x+s*0.0105,y+0.5*l*sin(a),z+0.5*l*cos(a) x+s*0.004,y+0.85*l*sin(a+3),z+0.85*l*cos(a+3) r=s*0.0018,s*0.0016,s*0.0007 color=mid
+    end
+  end
+  // small feathers over the arm, row over row, from below upward
+  for j 0..8
+    let q = 150-28*j
+    tube 0,0,0 s*0.010*sin(q-40),s*0.010*cos(q-40)-s*0.030,s*0.012 s*0.012*sin(q),-s*(0.075-0.005*j),s*0.022 r=s*0.009x0.004*s,s*0.017x0.005*s,s*0.005x0.003*s at=s*(0.050-0.013*(i+0.5*(j%2))/m)*sin(q),s*(0.32*((i+0.5*(j%2)+0.6)/(m+1))^0.72-0.012)+s*0.044*cos(q),s*0.455*(i+0.5*(j%2)+0.6)/(m+1) turn=0,0,14*(rnd(i*11+j*7)-0.5) copies=m color=small
+  end
+  part tip at=0,s*0.3,s*0.45 melt=s*0.01
+    tube 0,0,0 0,s*0.03,s*0.14 -s*0.005,s*0.0,s*0.30 r=s*0.027,s*0.020,s*0.006 color=small
+    for i 0..11
+      let a = -84+8.2*i
+      let l = s*(0.42+0.024*i-0.0012*i*i)
+      let z = s*0.027*i
+      let x = -s*(0.010+0.004*(i%2))
+      let y = s*0.012
+      tube x,y,z x-s*0.016,y+0.35*l*sin(a),z+0.35*l*cos(a) x-s*0.034,y+0.8*l*sin(a-2),z+0.8*l*cos(a-2) x-s*0.044,y+l*sin(a-5),z+l*cos(a-5) r=s*0.012x0.003*s,s*0.031x0.0035*s,s*0.034x0.003*s,s*0.005x0.002*s wide=0,cos(a),-sin(a) color=color
+      tube x+s*0.003,y,z x-s*0.012,y+0.35*l*sin(a),z+0.35*l*cos(a) x-s*0.031,y+0.8*l*sin(a-2),z+0.8*l*cos(a-2) r=s*0.0026,s*0.0022,s*0.0008 color=mid
+    end
+    for j 0..2
+      for i 0..o
+        let a = -84+88*i/o+8*(rnd(i*3+j*31)-0.5)
+        let l = s*(0.25-0.065*j+0.04*rnd(i*7+j*5))
+        let z = s*0.286*(i+0.4*(j%2))/o
+        let x = s*(0.002+0.007*j+0.006*(i%2))
+        tube x,s*0.018,z x+s*0.006,s*0.018+0.5*l*sin(a),z+0.5*l*cos(a) x-s*0.004,s*0.018+l*sin(a),z+l*cos(a) r=s*0.013x0.004*s,s*0.024x0.0045*s,s*0.009x0.003*s wide=0,cos(a),-sin(a) color=mid
+      end
+    end
+    for j 0..6
+      let q = 130-34*j
+      tube 0,0,0 s*0.006,-s*0.022,s*0.026 s*0.004,-s*0.040,s*0.052 r=s*0.008x0.004*s,s*0.014x0.005*s,s*0.004x0.003*s at=s*0.026*(1-0.7*i/m)*sin(q),s*(0.03*sin(180*i/m))+s*0.022*(1-0.7*i/m)*cos(q),s*0.3*(i+0.5*(j%2))/m copies=m color=small
+    end
+end

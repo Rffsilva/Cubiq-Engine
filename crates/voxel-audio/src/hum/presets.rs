@@ -149,6 +149,11 @@ pub const PRESETS: &[(&str, &str, &str)] = &[
         "osc square pw=0.3; osc sine oct=1 level=0.3; pitch from=7 time=0.03; filter lp cut=2500 env=1.5 d=0.05; amp 0.004 0.08 0 0.05; reverb 0.12 0.3; level +14",
     ),
     (
+        "growl",
+        "creature voice: growls, roars, snarls (play it low, E2-E3; pitch slide for a roar)",
+        "osc saw; noise 0.6 color=pink; filter bp cut=1100 res=0.35; filter lp cut=3000; amp 0.05 0.4 0.7 0.25; pitch vib=6/0.3; tremolo 18 0.35; drive 0.2; level +4",
+    ),
+    (
         "rumble",
         "low steady rumble: engines, earthquakes",
         "osc brown lp=300; osc sine fixed=40 level=0.4; amp 0.3 1 0.8 0.6; tremolo 7 0.3; level +5",
