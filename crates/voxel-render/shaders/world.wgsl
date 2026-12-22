@@ -113,10 +113,9 @@ const MISS_T: f32 = 1.0e9;
 // Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
 // None changes what a ray hits, only how it gets there.
 const OPT_WORD_CACHE: bool = false;
-// Off for speed comparisons only: what moving objects and ambient
-// occlusion cost by being in the shaders at all, used or not.
+// Off for speed comparisons only: what moving objects cost by being in the
+// shaders at all, used or not.
 const OPT_OBJECTS: bool = true;
-const OPT_AO: bool = true;
 const OPT_PAIR_SKIP: bool = true;
 // Largest aligned skip size (voxels) at which the walk reads the empty
 // cell's box hint and leaves through the box's faces instead of the cell's:
@@ -692,14 +691,13 @@ fn face_normal(face: u32) -> vec3<f32> {
 }
 
 // Surface id packing shared by primary, shadow and shade.
-fn pack_id(face: u32, level: u32, material: u32, ao: u32, variation: u32, fallback: bool) -> u32 {
-    return (face & 7u) | ((level & 7u) << 3u) | ((material & 0xfffu) << 6u) | ((ao & 15u) << 18u) | ((variation & 15u) << 22u) | (select(0u, 1u, fallback) << 26u);
+fn pack_id(face: u32, level: u32, material: u32, variation: u32, fallback: bool) -> u32 {
+    return (face & 7u) | ((level & 7u) << 3u) | ((material & 0xfffu) << 6u) | ((variation & 15u) << 22u) | (select(0u, 1u, fallback) << 26u);
 }
 
 fn id_face(id: u32) -> u32 { return id & 7u; }
 fn id_level(id: u32) -> u32 { return (id >> 3u) & 7u; }
 fn id_material(id: u32) -> u32 { return (id >> 6u) & 0xfffu; }
-fn id_ao(id: u32) -> f32 { return f32((id >> 18u) & 15u) / 15.0; }
 fn id_variation(id: u32) -> f32 { return f32((id >> 22u) & 15u) / 15.0; }
 fn id_fallback(id: u32) -> bool { return ((id >> 26u) & 1u) != 0u; }
 
