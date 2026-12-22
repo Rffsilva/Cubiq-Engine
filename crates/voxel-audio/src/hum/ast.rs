@@ -265,6 +265,17 @@ pub struct Tone {
     pub line: usize,
 }
 
+/// Struck modes: each point is a sine that starts at once and dies away
+/// exponentially, written (seconds, Hz, dB, ms to fall 60 dB, start
+/// phase in degrees, as a cosine). The exact way to write a click, a
+/// knock or a drum hit, whose waveform the noise shapes cannot keep.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Ring {
+    pub points: Vec<[f32; 5]>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
 /// Noise whose spectrum is written frame by frame: `bands` log-spaced
 /// bands from `lo` to `hi` Hz, one row of dB levels every `hop` seconds
 /// from `at`. The exact way to write the noisy part of a recording.
@@ -291,6 +302,26 @@ impl Shape {
     }
     pub fn seconds(&self) -> f32 {
         self.at + self.rows.len() as f32 * self.hop
+    }
+}
+
+/// A low waveform written sample by sample (`rate` samples a second from
+/// `at`, amplitude 1 = full scale), joined smoothly (band-limited to half
+/// the rate). The exact way to write the deep part of a recording (kick
+/// drums, sub bass, booms), whose shape in time no band can hold.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Waveform {
+    pub at: f32,
+    pub rate: f32,
+    #[serde(skip)]
+    pub samples: Vec<f32>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
+impl Waveform {
+    pub fn seconds(&self) -> f32 {
+        self.at + self.samples.len() as f32 / self.rate
     }
 }
 
@@ -358,10 +389,17 @@ pub struct Song {
     pub events: Vec<At>,
     /// Exact layers (recordings written as Hum): tones and noise shapes.
     pub tones: Vec<Tone>,
+    pub rings: Vec<Ring>,
     pub shapes: Vec<Shape>,
+    /// Low waveforms written sample by sample.
+    pub waves: Vec<Waveform>,
     /// Pull peaks under the ceiling (on by default; `limit off` keeps a
     /// written recording exact).
     pub limit: bool,
+    /// With `limit fit` (and the limiter off): peaks over full scale are
+    /// folded back while every moment keeps its spectrum, the way a loud,
+    /// dense recording fits under full scale, instead of clipping harshly.
+    pub fit: bool,
     /// Loudness over time for the whole sound (`envelope hop=2.5ms` and
     /// `~` rows of dB): sharpens hits that the noise shapes blur.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -394,8 +432,11 @@ impl Default for Song {
             order: Vec::new(),
             events: Vec::new(),
             tones: Vec::new(),
+            rings: Vec::new(),
             shapes: Vec::new(),
+            waves: Vec::new(),
             limit: true,
+            fit: false,
         }
     }
 }
@@ -426,6 +467,13 @@ impl Song {
             .map(|p| p[0] as f64)
             .fold(0.0, f64::max);
         let shapes = self.shapes.iter().map(|s| s.seconds() as f64).fold(0.0, f64::max);
-        bars.max(ev).max(tones).max(shapes)
+        let rings = self
+            .rings
+            .iter()
+            .flat_map(|r| r.points.iter())
+            .map(|p| (p[0] + p[3] * 0.001) as f64)
+            .fold(0.0, f64::max);
+        let waves = self.waves.iter().map(|w| w.seconds() as f64).fold(0.0, f64::max);
+        bars.max(ev).max(tones).max(shapes).max(rings).max(waves)
     }
 }

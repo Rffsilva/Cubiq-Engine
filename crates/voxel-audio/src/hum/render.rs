@@ -248,6 +248,9 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     for t in &song.tones {
         super::spectral::render_tone(t, &mut mix);
     }
+    for r in &song.rings {
+        super::spectral::render_ring(r, &mut mix);
+    }
     for (i, s) in song.shapes.iter().enumerate() {
         match &s.envelope {
             None => super::spectral::render_shape(s, i as u64 + 1, &mut mix),
@@ -264,6 +267,10 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     }
     if let Some(e) = &song.envelope {
         super::spectral::apply_envelope(e, &mut mix);
+    }
+    // Waves are written exactly: no gain curve changes them.
+    for w in &song.waves {
+        super::spectral::render_wave(w, &mut mix);
     }
     if song.reverb > 0.0 {
         apply_fx(
@@ -317,6 +324,9 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     let limited_db = if song.limit {
         limit(&mut out)
     } else {
+        if song.fit {
+            super::spectral::fit_peaks(&mut out, 1.0);
+        }
         for v in out.iter_mut() {
             *v = v.clamp(-1.0, 1.0);
         }
