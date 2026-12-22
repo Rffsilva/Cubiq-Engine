@@ -1,7 +1,7 @@
 //! Generated chunks must stay bit-identical across generator optimisations.
 //! Set `GOLDEN_PRINT=1` to print the table when regenerating the constants.
 use std::sync::Arc;
-use voxel_core::format::ChunkData;
+use voxel_core::format::{ChunkData, SECTOR_WORDS, is_solid_ref, solid_material, solid_ref};
 use voxel_core::{ChunkCoord, WorldPos};
 use voxel_gen::{EditList, Scene, make_source};
 
@@ -27,7 +27,14 @@ fn scene_hash(scene: Scene, level: i8) -> u64 {
                     ChunkData::Mixed(p) => {
                         fnv(&mut h, &[0x3]);
                         fnv(&mut h, &p.chunk);
-                        fnv(&mut h, &p.sectors);
+                        // Box hints of solid bricks (hints.rs) are extras, not content.
+                        let mut sectors = p.sectors.clone();
+                        for r in sectors.chunks_mut(SECTOR_WORDS).flat_map(|s| &mut s[16..]) {
+                            if is_solid_ref(*r) {
+                                *r = solid_ref(solid_material(*r));
+                            }
+                        }
+                        fnv(&mut h, &sectors);
                         fnv(&mut h, &p.bricks);
                         fnv(&mut h, &p.brick_mats);
                         for b in &p.mat_blocks {

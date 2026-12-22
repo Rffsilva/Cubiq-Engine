@@ -104,13 +104,22 @@ fn fill(src: &str, marks: &[(&str, &str)]) -> String {
 }
 
 /// The walk's steps through a see-through cell: each kind of solid cell
-/// notes its size, so the walk can cross it like an empty one.
-const CELL_MARKS: [(&str, &str); 5] = [
-    ("// CLEAR VARS", "var csize = 1;"),
+/// notes its size (and a brick its box hint), so the walk can cross it like
+/// an empty one.
+const CELL_MARKS: [(&str, &str); 6] = [
+    ("// CLEAR VARS", "var csize = 1;\nvar cbox = 0u;"),
     ("// CLEAR SIZE 256", "csize = 256;"),
     ("// CLEAR SIZE 64", "csize = 64;"),
-    ("// CLEAR SIZE 8", "csize = 8;"),
-    ("// CLEAR SIZE 1\n", "csize = 1;\n"),
+    ("// CLEAR SIZE 8", "csize = 8;\ncbox = br;"),
+    ("// CLEAR SIZE 1\n", "csize = same_block(brick, vc);\n"),
+    (
+        "// CLEAR BOX",
+        "if (cbox != 0u) {
+            lo -= solid_reach(cbox, 1u);
+            hi += solid_reach(cbox, 0u);
+            cbox = 0u;
+        }",
+    ),
 ];
 
 /// world.wgsl with rays that pass through see-through materials, gathering

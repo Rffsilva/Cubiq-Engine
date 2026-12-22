@@ -7,7 +7,8 @@
 //! References (`u32`):
 //! - `0`: empty child.
 //! - top two bits `10`: uniformly solid child, material id in the low 16
-//!   bits.
+//!   bits; a solid brick's bits 16..27 hint at the box of the same material
+//!   around it (hints.rs).
 //! - top two bits `11`: empty child with a box hint (hints.rs): a box of
 //!   empty space around it that a ray may cross in one step.
 //! - anything else: pool index plus one in the low 23 bits, and in bits

@@ -758,7 +758,7 @@ impl WorldPasses {
     /// Water, glass and what lies behind them, after shade.
     pub fn clear(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         if let Some(see) = &self.see {
-            self.run(enc, &see.clear, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "clear", tw);
+            self.run(enc, &see.clear, parity, (size.0.div_ceil(16), size.1.div_ceil(16)), "clear", tw);
         }
     }
 

@@ -535,8 +535,9 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                 } else if (((brick_word(bbase + (vi >> 5u), &c_bw_key, &c_bw) >> (vi & 31u)) & 1u) == 0u) {
                                     size = 1;
                                 } else {
-                                    solid = true; // CLEAR SIZE 1
+                                    solid = true;
                                     mat = material_of(brick, vi);
+                                    // CLEAR SIZE 1
                                 }
                             }
                         }
@@ -556,6 +557,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         // Leave the empty cell.
         var lo = ip & vec3<i32>(~(size - 1));
         var hi = lo + vec3<i32>(size);
+        // CLEAR BOX
         var ex = cell_exit(lo, hi, o, inv, pos);
         if (BOX_HINT_MAX > 0 && hint >= HINT_BITS) {
             var blo = lo;
