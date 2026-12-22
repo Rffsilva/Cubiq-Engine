@@ -126,8 +126,8 @@ pub struct StrandPass {
     seed_binds: Vec<wgpu::BindGroup>,
     depth: Option<wgpu::TextureView>,
     sized: (u32, u32),
-    /// Bricks with strands of each model, for one material table.
-    model_bricks: std::collections::HashMap<u64, Vec<u32>>,
+    /// Bricks with strands of each model and level, for one material table.
+    model_bricks: std::collections::HashMap<(u64, u32), Vec<u32>>,
     table_version: u64,
     was_on: bool,
     /// Cull workgroups per axis, object bricks.
@@ -453,7 +453,7 @@ impl StrandPass {
             self.table_version = world.strand_version;
             self.model_bricks.clear();
         }
-        self.model_bricks.retain(|id, _| objects.has_model(*id));
+        self.model_bricks.retain(|k, _| objects.has_model(k.0));
         let mut near: Vec<(f32, usize)> = objects
             .placed()
             .iter()
@@ -465,11 +465,11 @@ impl StrandPass {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut out = Vec::new();
         for (_, i) in near {
-            let id = objects.placed()[i].model;
-            let cells = self.model_bricks.entry(id).or_insert_with(|| {
+            let Placed { model, level, .. } = objects.placed()[i];
+            let cells = self.model_bricks.entry((model, level)).or_insert_with(|| {
                 let hairy = |m: &u16| world.strand_mats.get(*m as usize).copied().unwrap_or(false);
                 objects
-                    .model_bricks(id)
+                    .model_bricks(model, level)
                     .iter()
                     .filter(|b| b.1.iter().any(hairy))
                     .map(|b| b.0)
@@ -644,6 +644,7 @@ mod tests {
     fn placed(c: Vec3, half: Vec3) -> Placed {
         Placed {
             model: 1,
+            level: 0,
             lo: c - half,
             hi: c + half,
         }

@@ -7,6 +7,11 @@ use serde::Serialize;
 
 /// Level-0 voxel edge, metres.
 pub const VOXEL: f64 = voxel_core::coords::VOXEL_SIZE_L0;
+/// How many model voxels a prefab may have along one world voxel. Models
+/// finer than the world are drawn that fine as entities, props and rig parts.
+pub const DETAILS: [u8; 5] = [1, 2, 4, 8, 16];
+pub const DETAILS_HELP: &str =
+    "detail is 1 (6.25 cm voxels, the world's own), 2 (3.1 cm), 4 (1.6 cm), 8 (8 mm: faces, hands) or 16 (4 mm: a face seen very close)";
 /// Coordinates beyond this (metres, any axis) are refused.
 pub const MAX_COORD: f64 = 100_000.0;
 /// Largest edit shape, metres along any axis of its bounding box.

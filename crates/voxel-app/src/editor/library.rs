@@ -159,6 +159,7 @@ pub fn import_action(f: &ImportForm) -> Action {
             name: f.name.clone(),
             path: f.path.clone(),
             size_m: (!f.keep_size).then_some(f.size_m),
+            detail: 1,
             up: if f.up_z { MeshUp::Z } else { MeshUp::Y },
             solid: f.solid,
             exact_colours: true,

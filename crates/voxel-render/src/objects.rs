@@ -9,12 +9,18 @@
 //! (camera-relative, so f32 is precise near the camera) and one record per
 //! instance holding its world-to-voxel transform.
 //!
+//! Every model is kept at several sizes ("levels"): the full one, then
+//! copies with voxels twice, four times... as big. Each frame an instance is
+//! drawn from the coarsest level whose voxels still fit in a pixel, so a
+//! character with 4 mm voxels shows them close up and costs no more than a
+//! coarse one across the street. The levels share the grid's first corner.
+//!
 //! `obj_meta` layout, in u32 words: `[0]` node count, `[1]` instance
 //! count, `[2]` node base, `[3]` instance base. A node is 8 words: min xyz
 //! (f32), first, max xyz (f32), count; count 0 means an interior node whose
 //! children are `first` and `first + 1`. An instance is 16 words: three rows
 //! of the 3x4 world-to-voxel matrix (f32), model base, dims x | y << 16,
-//! dims z, flags.
+//! dims z, level (0 = full detail).
 
 use std::collections::HashMap;
 
@@ -29,6 +35,10 @@ pub const BRICK_WORDS: usize = 16 + 256;
 pub const MAX_INSTANCES: usize = 8192;
 /// Longest model side, voxels.
 pub const MAX_EDGE: i32 = 1024;
+/// Coarser copies kept of a model at most.
+pub const MAX_COARSER: u32 = 7;
+/// A coarser copy is drawn once its voxels are at most this many pixels.
+pub const LEVEL_PIXELS: f64 = 0.7;
 
 /// One object to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,8 +51,11 @@ pub struct ObjectInstance {
     pub voxel_size: f64,
 }
 
+/// One size of a model in the pool.
 #[derive(Clone, Copy, Debug)]
-struct ModelSlot {
+struct LevelSlot {
+    /// Voxels are `1 << level` of the full model's.
+    level: u32,
     base: u32,
     words: u32,
     dims: IVec3,
@@ -52,20 +65,28 @@ struct ModelSlot {
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
     pub model: u64,
+    /// Which of the model's sizes is drawn (0 = full detail).
+    pub level: u32,
     /// Its box, metres from the camera.
     pub lo: Vec3,
     pub hi: Vec3,
 }
 
-/// The materials in each stored brick of an encoded model: brick cell
-/// (10 bits per axis) and the distinct materials.
-fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<(u32, Vec<u16>)> {
+/// A brick's cell in its model (10 bits per axis) and its materials.
+pub type BrickMaterials = (u32, Vec<u16>);
+
+/// The materials in each brick of a model encoded with base 0. Of the inner bricks that
+/// share one copy only the first is listed; nothing shows there.
+fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<BrickMaterials> {
     let bd = (dims + 7) / 8;
     let table = (bd.x * bd.y * bd.z) as usize;
     let mut out = Vec::with_capacity((data.len() - table) / BRICK_WORDS);
-    // Bricks are stored in table order.
-    for (stored, i) in (0..table).filter(|&i| data[i] != 0).enumerate() {
-        let at = table + stored * BRICK_WORDS + 16;
+    let mut seen = std::collections::HashSet::new();
+    for i in (0..table).filter(|&i| data[i] != 0) {
+        if !seen.insert(data[i]) {
+            continue;
+        }
+        let at = data[i] as usize + 16;
         let mut mats: Vec<u16> = Vec::new();
         for m in data[at..at + 256].iter().flat_map(|w| [*w as u16, (w >> 16) as u16]) {
             if m != 0 && mats.last() != Some(&m) && !mats.contains(&m) {
@@ -77,6 +98,14 @@ fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<(u32, Vec<u16>)> {
         out.push((cell as u32, mats));
     }
     out
+}
+
+#[derive(Clone, Debug)]
+struct ModelSlot {
+    /// The full model's size, voxels.
+    dims: IVec3,
+    /// Finest first; the finest are missing when the pool had no room.
+    levels: Vec<LevelSlot>,
 }
 
 /// First-fit allocator over word ranges.
@@ -123,44 +152,143 @@ impl Ranges {
     }
 }
 
+fn solid(m: u16) -> bool {
+    m != 0 && m != u16::MAX
+}
+
 /// Encode a dense model (x fastest, then y, then z; 0 = empty) as a brick
-/// table plus bricks, with brick references relative to `base`.
+/// table plus bricks, with brick references relative to `base`. Bricks no
+/// ray can reach from outside (full, behind full neighbours) share one copy
+/// per material, so a solid body costs little more than its skin.
 pub fn encode_model(dims: IVec3, voxels: &[u16], base: u32) -> Vec<u32> {
     let bd = (dims + 7) / 8;
     let nb = (bd.x * bd.y * bd.z) as usize;
     let mut out = vec![0u32; nb];
-    for bz in 0..bd.z {
-        for by in 0..bd.y {
-            for bx in 0..bd.x {
-                let mut brick = vec![0u32; BRICK_WORDS];
-                let mut any = false;
-                for z in 0..8 {
-                    for y in 0..8 {
-                        for x in 0..8 {
-                            let v = IVec3::new(bx * 8 + x, by * 8 + y, bz * 8 + z);
-                            if v.cmpge(dims).any() {
-                                continue;
-                            }
-                            let m = voxels[(v.x + dims.x * (v.y + dims.y * v.z)) as usize];
-                            if m == 0 || m == u16::MAX {
-                                continue;
-                            }
-                            any = true;
-                            let vi = (x + 8 * y + 64 * z) as usize;
-                            brick[vi >> 5] |= 1 << (vi & 31);
-                            brick[16 + (vi >> 1)] |= (m as u32) << ((vi & 1) * 16);
+    let row = |y: i32, z: i32| (dims.x * (y + dims.y * z)) as usize;
+    let mut inside: HashMap<u16, u32> = HashMap::new();
+    let mut brick = [0u32; BRICK_WORDS];
+    let mut full = vec![false; nb];
+    let at = |b: IVec3| (b.x + bd.x * (b.y + bd.y * b.z)) as usize;
+    let bricks = || (0..bd.z).flat_map(move |z| (0..bd.y).flat_map(move |y| (0..bd.x).map(move |x| IVec3::new(x, y, z))));
+    for b in bricks() {
+        let (lo, hi) = (b * 8, b * 8 + 8);
+        full[at(b)] = hi.cmple(dims).all()
+            && (lo.z..hi.z).all(|z| (lo.y..hi.y).all(|y| voxels[row(y, z) + lo.x as usize..][..8].iter().all(|m| solid(*m))));
+    }
+    for b in bricks() {
+        let lo = b * 8;
+        let hi = (lo + 8).min(dims);
+        let hidden = full[at(b)]
+            && b.cmpgt(IVec3::ZERO).all()
+            && (b + 1).cmplt(bd).all()
+            && [IVec3::X, IVec3::Y, IVec3::Z].iter().all(|d| full[at(b - *d)] && full[at(b + *d)]);
+        if hidden {
+            let m = voxels[row(lo.y, lo.z) + lo.x as usize];
+            let r = *inside.entry(m).or_insert_with(|| {
+                let r = out.len() as u32;
+                out.extend([u32::MAX; 16]);
+                out.extend([m as u32 * 0x1_0001; 256]);
+                r
+            });
+            out[at(b)] = base + r;
+            continue;
+        }
+        let mut any = false;
+        for z in lo.z..hi.z {
+            for y in lo.y..hi.y {
+                let r = row(y, z);
+                for (x, &m) in voxels[r + lo.x as usize..r + hi.x as usize].iter().enumerate() {
+                    if !solid(m) {
+                        continue;
+                    }
+                    if !any {
+                        any = true;
+                        brick.fill(0);
+                    }
+                    let vi = x + 8 * (y - lo.y) as usize + 64 * (z - lo.z) as usize;
+                    brick[vi >> 5] |= 1 << (vi & 31);
+                    brick[16 + (vi >> 1)] |= (m as u32) << ((vi & 1) * 16);
+                }
+            }
+        }
+        if any {
+            out[at(b)] = base + out.len() as u32;
+            out.extend(brick);
+        }
+    }
+    out
+}
+
+/// The same model with voxels twice as big, from the same corner. A cell is
+/// filled when half of its eight voxels are, so that a body keeps its size;
+/// one with fewer (a spear one voxel thick, a lone spark) stays when no cell
+/// beside it is filled, so that thin things do not vanish. It takes the most
+/// common material (ties: the lower id).
+pub fn halve_model(dims: IVec3, voxels: &[u16]) -> (IVec3, Vec<u16>) {
+    let half = (dims + 1) / 2;
+    let n = (half.x * half.y * half.z) as usize;
+    let mut out = vec![0u16; n];
+    let mut count = vec![0u8; n];
+    let row = |y: i32, z: i32| (dims.x * (y + dims.y * z)) as usize;
+    let at = |c: IVec3| (c.x + half.x * (c.y + half.y * c.z)) as usize;
+    let mut few = Vec::new();
+    for z in 0..half.z {
+        for y in 0..half.y {
+            let mut rows = [0usize; 4];
+            let mut n = 0;
+            for zz in z * 2..(z * 2 + 2).min(dims.z) {
+                for yy in y * 2..(y * 2 + 2).min(dims.y) {
+                    rows[n] = row(yy, zz);
+                    n += 1;
+                }
+            }
+            for x in 0..half.x {
+                let mut found = [0u16; 8];
+                let mut k = 0;
+                for r in &rows[..n] {
+                    for xx in x * 2..(x * 2 + 2).min(dims.x) {
+                        let m = voxels[r + xx as usize];
+                        if solid(m) {
+                            found[k] = m;
+                            k += 1;
                         }
                     }
                 }
-                if any {
-                    let bi = (bx + bd.x * (by + bd.y * bz)) as usize;
-                    out[bi] = base + out.len() as u32;
-                    out.extend(brick);
+                if k == 0 {
+                    continue;
+                }
+                let f = &found[..k];
+                let often = |m: u16| f.iter().filter(|o| **o == m).count();
+                let c = IVec3::new(x, y, z);
+                count[at(c)] = k as u8;
+                out[at(c)] = if f.iter().all(|m| *m == f[0]) {
+                    f[0]
+                } else {
+                    f.iter().copied().max_by_key(|m| (often(*m), std::cmp::Reverse(*m))).unwrap_or(f[0])
+                };
+                if k < 4 {
+                    few.push(c);
                 }
             }
         }
     }
-    out
+    for c in few {
+        let beside = [IVec3::X, IVec3::Y, IVec3::Z]
+            .into_iter()
+            .flat_map(|d| [c - d, c + d])
+            .any(|q| q.cmpge(IVec3::ZERO).all() && q.cmplt(half).all() && count[at(q)] >= 4);
+        if beside {
+            out[at(c)] = 0;
+        }
+    }
+    (half, out)
+}
+
+/// The level to draw a model at: the coarsest whose voxels still fit in
+/// `LEVEL_PIXELS` pixels at `distance`. `pixel` is a pixel's angle.
+pub fn level_for(voxel_size: f64, distance: f64, pixel: f64) -> u32 {
+    let n = distance * pixel * LEVEL_PIXELS / voxel_size;
+    if n >= 2.0 { (n.log2().floor() as u32).min(MAX_COARSER) } else { 0 }
 }
 
 /// Bounding volume hierarchy over boxes: nodes in the layout above, and
@@ -222,13 +350,15 @@ pub fn build_bvh(boxes: &[(Vec3, Vec3)]) -> (Vec<u32>, Vec<usize>) {
     (nodes.into_iter().flatten().collect(), order)
 }
 
-/// The 3x4 matrix taking camera-relative metres to the instance's voxel
-/// coordinates, and the instance's camera-relative world box.
-pub fn instance_transform(inst: &ObjectInstance, dims: IVec3, camera: DVec3) -> ([f32; 12], (Vec3, Vec3)) {
+/// The 3x4 matrix taking camera-relative metres to voxel coordinates of the
+/// instance's `level`, and the instance's camera-relative world box. `dims`
+/// is the full model's size.
+pub fn instance_transform(inst: &ObjectInstance, dims: IVec3, level: u32, camera: DVec3) -> ([f32; 12], (Vec3, Vec3)) {
     let r = DMat3::from_quat(inst.rotation.normalize());
-    let a = r.transpose() * (1.0 / inst.voxel_size);
+    let step = (1i64 << level) as f64;
+    let a = r.transpose() * (1.0 / (inst.voxel_size * step));
     let half = dims.as_dvec3() * 0.5;
-    let b = a * (camera - inst.position) + half;
+    let b = a * (camera - inst.position) + half / step;
     let mut m = [0f32; 12];
     for row in 0..3 {
         let rr = a.row(row);
@@ -237,10 +367,12 @@ pub fn instance_transform(inst: &ObjectInstance, dims: IVec3, camera: DVec3) -> 
         m[row * 4 + 2] = rr.z as f32;
         m[row * 4 + 3] = b[row] as f32;
     }
-    let he = half * inst.voxel_size;
+    // A coarser copy may stick out past the last corner by part of a voxel.
+    let whole = (dims.as_dvec3() / step).ceil() * step;
+    let he = whole * 0.5 * inst.voxel_size;
     let ext = DVec3::new(r.row(0).abs().dot(he), r.row(1).abs().dot(he), r.row(2).abs().dot(he));
-    let c = inst.position - camera;
-    ((m), ((c - ext).as_vec3(), (c + ext).as_vec3()))
+    let c = inst.position - camera + r * ((whole * 0.5 - half) * inst.voxel_size);
+    (m, ((c - ext).as_vec3(), (c + ext).as_vec3()))
 }
 
 pub struct ObjectsGpu {
@@ -250,9 +382,12 @@ pub struct ObjectsGpu {
     ranges: Ranges,
     models: HashMap<u64, ModelSlot>,
     instances: Vec<ObjectInstance>,
-    bricks: HashMap<u64, Vec<(u32, Vec<u16>)>>,
+    /// By model and level.
+    bricks: HashMap<(u64, u32), Vec<BrickMaterials>>,
     placed: Vec<Placed>,
     dirty: bool,
+    /// Draw coarser copies at a distance (off only to measure what they save).
+    pub coarser: bool,
     /// Instances drawn in the last frame.
     pub drawn: usize,
 }
@@ -284,13 +419,25 @@ impl ObjectsGpu {
             bricks: HashMap::new(),
             placed: Vec::new(),
             dirty: true,
+            coarser: true,
             drawn: 0,
         }
     }
 
-    /// Upload a model under `id` (replacing one with that id). `voxels`
-    /// are dense, x fastest; 0 and u16::MAX are empty.
+    /// Upload a model under `id` (replacing one with that id), with its
+    /// coarser copies. `voxels` are dense, x fastest; 0 and u16::MAX are
+    /// empty. Fails when the pool has no room for all of it.
     pub fn set_model(&mut self, queue: &wgpu::Queue, id: u64, dims: IVec3, voxels: &[u16]) -> Result<(), String> {
+        self.put_model(queue, id, dims, voxels, false).map(|_| ())
+    }
+
+    /// Like [`Self::set_model`], but leaves out the finest sizes a full pool
+    /// has no room for. Answers how many were left out.
+    pub fn set_model_that_fits(&mut self, queue: &wgpu::Queue, id: u64, dims: IVec3, voxels: &[u16]) -> Result<u32, String> {
+        self.put_model(queue, id, dims, voxels, true)
+    }
+
+    fn put_model(&mut self, queue: &wgpu::Queue, id: u64, dims: IVec3, voxels: &[u16], partly: bool) -> Result<u32, String> {
         if dims.min_element() < 1 || dims.max_element() > MAX_EDGE {
             return Err(format!("model size {dims} is out of range"));
         }
@@ -298,18 +445,51 @@ impl ObjectsGpu {
             return Err("model voxel count does not match its size".into());
         }
         self.remove_model(id);
-        let probe = encode_model(dims, voxels, 0);
-        let words = probe.len() as u32;
-        let base = self
-            .ranges
-            .alloc(words)
-            .ok_or_else(|| format!("the object model pool is full ({} MB)", self.vox_words >> 18))?;
-        let data = encode_model(dims, voxels, base);
-        queue.write_buffer(&self.vox, base as u64 * 4, bytemuck::cast_slice(&data));
-        self.models.insert(id, ModelSlot { base, words, dims });
-        self.bricks.insert(id, brick_materials(dims, &data));
+        let mut levels: Vec<LevelSlot> = Vec::new();
+        let mut left_out = 0;
+        let mut now = (dims, std::borrow::Cow::Borrowed(voxels));
+        for level in 0..=MAX_COARSER {
+            let mut data = encode_model(now.0, &now.1, 0);
+            let words = data.len() as u32;
+            match self.ranges.alloc(words) {
+                Some(base) => {
+                    let table = ((now.0 + 7) / 8).element_product() as usize;
+                    self.bricks.insert((id, level), brick_materials(now.0, &data));
+                    data[..table].iter_mut().filter(|r| **r != 0).for_each(|r| *r += base);
+                    queue.write_buffer(&self.vox, base as u64 * 4, bytemuck::cast_slice(&data));
+                    levels.push(LevelSlot {
+                        level,
+                        base,
+                        words,
+                        dims: now.0,
+                    });
+                }
+                None if partly => left_out += 1,
+                None => {
+                    for l in levels {
+                        self.bricks.remove(&(id, l.level));
+                        self.ranges.release(l.base, l.words);
+                    }
+                    return Err(self.full());
+                }
+            }
+            // One brick is as cheap as it gets.
+            if now.0.max_element() <= 8 {
+                break;
+            }
+            let (d, v) = halve_model(now.0, &now.1);
+            now = (d, v.into());
+        }
+        if levels.is_empty() {
+            return Err(self.full());
+        }
+        self.models.insert(id, ModelSlot { dims, levels });
         self.dirty = true;
-        Ok(())
+        Ok(left_out)
+    }
+
+    fn full(&self) -> String {
+        format!("the object model pool is full ({} MB)", self.vox_words >> 18)
     }
 
     pub fn has_model(&self, id: u64) -> bool {
@@ -318,8 +498,10 @@ impl ObjectsGpu {
 
     pub fn remove_model(&mut self, id: u64) {
         if let Some(s) = self.models.remove(&id) {
-            self.ranges.release(s.base, s.words);
-            self.bricks.remove(&id);
+            for l in s.levels {
+                self.bricks.remove(&(id, l.level));
+                self.ranges.release(l.base, l.words);
+            }
             self.dirty = true;
         }
     }
@@ -342,9 +524,9 @@ impl ObjectsGpu {
         &self.placed
     }
 
-    /// Materials in each stored brick of a model.
-    pub fn model_bricks(&self, id: u64) -> &[(u32, Vec<u16>)] {
-        self.bricks.get(&id).map_or(&[], |v| v)
+    /// Materials in each brick of one of a model's sizes.
+    pub fn model_bricks(&self, id: u64, level: u32) -> &[BrickMaterials] {
+        self.bricks.get(&(id, level)).map_or(&[], |v| v)
     }
 
     /// Model pool use: (used, total) bytes.
@@ -355,17 +537,18 @@ impl ObjectsGpu {
 
     /// Build this frame's hierarchy relative to `camera` and upload it.
     /// Call once per frame before the passes run (the camera moves, so it
-    /// is rebuilt whenever there are instances).
-    pub fn prepare(&mut self, queue: &wgpu::Queue, camera: DVec3) {
+    /// is rebuilt whenever there are instances). `pixel` is the angle a
+    /// pixel covers, radians: it picks how coarse a copy is enough.
+    pub fn prepare(&mut self, queue: &wgpu::Queue, camera: DVec3, pixel: f64) {
         if self.instances.is_empty() && !self.dirty {
             return;
         }
         self.dirty = false;
-        let mut list: Vec<(f64, &ObjectInstance, ModelSlot)> = self
+        let mut list: Vec<(f64, &ObjectInstance, &ModelSlot)> = self
             .instances
             .iter()
             .filter_map(|i| {
-                let s = *self.models.get(&i.model)?;
+                let s = self.models.get(&i.model)?;
                 (i.voxel_size > 0.0 && i.voxel_size.is_finite()).then_some(((i.position - camera).length_squared(), i, s))
             })
             .collect();
@@ -376,8 +559,16 @@ impl ObjectsGpu {
         let mut recs = Vec::with_capacity(list.len());
         let mut boxes = Vec::with_capacity(list.len());
         for (_, inst, slot) in &list {
-            let (m, b) = instance_transform(inst, slot.dims, camera);
-            recs.push((m, *slot));
+            let want = if self.coarser {
+                // To the nearest point of the ball around it.
+                let r = slot.dims.as_dvec3().length() * 0.5 * inst.voxel_size;
+                level_for(inst.voxel_size, (inst.position - camera).length() - r, pixel)
+            } else {
+                0
+            };
+            let l = slot.levels.iter().rfind(|l| l.level <= want).unwrap_or(&slot.levels[0]);
+            let (m, b) = instance_transform(inst, slot.dims, l.level, camera);
+            recs.push((m, *l));
             boxes.push(b);
         }
         let (nodes, order) = build_bvh(&boxes);
@@ -390,13 +581,14 @@ impl ObjectsGpu {
         for &i in &order {
             let (m, s) = recs[i];
             data.extend(m.map(f32::to_bits));
-            data.extend([s.base, s.dims.x as u32 | (s.dims.y as u32) << 16, s.dims.z as u32, 0]);
+            data.extend([s.base, s.dims.x as u32 | (s.dims.y as u32) << 16, s.dims.z as u32, s.level]);
         }
         queue.write_buffer(&self.meta, 0, bytemuck::cast_slice(&data));
         self.placed = order
             .iter()
             .map(|&i| Placed {
                 model: list[i].1.model,
+                level: recs[i].1.level,
                 lo: boxes[i].0,
                 hi: boxes[i].1,
             })
@@ -452,7 +644,7 @@ mod tests {
         v[1] = 5;
         v[2] = 3;
         v[8 + 9 * 8] = 7;
-        let e = encode_model(dims, &v, 1);
+        let e = encode_model(dims, &v, 0);
         assert_eq!(brick_materials(dims, &e), vec![(0, vec![3, 5]), (1 | 1 << 10, vec![7])]);
     }
 
@@ -495,7 +687,7 @@ mod tests {
         };
         let dims = IVec3::new(4, 2, 2);
         let cam = DVec3::new(1.0, 1.0, 1.0);
-        let (m, (lo, hi)) = instance_transform(&inst, dims, cam);
+        let (m, (lo, hi)) = instance_transform(&inst, dims, 0, cam);
         let apply = |p: DVec3| {
             let p = (p - cam).as_vec3();
             Vec3::new(
@@ -508,5 +700,91 @@ mod tests {
         assert!((apply(inst.position) - Vec3::new(2.0, 1.0, 1.0)).length() < 1e-4);
         // Turned 90 degrees about y: the 2 m long x side lies along z.
         assert!(((hi - lo) - Vec3::new(1.0, 1.0, 2.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn coarser_levels_keep_the_corner() {
+        let inst = ObjectInstance {
+            model: 1,
+            position: DVec3::new(3.0, 0.0, -2.0),
+            rotation: DQuat::from_rotation_z(0.7) * DQuat::from_rotation_y(0.3),
+            voxel_size: 0.1,
+        };
+        let dims = IVec3::new(9, 6, 13);
+        let cam = DVec3::new(0.5, 0.2, 0.1);
+        let to = |m: &[f32; 12], p: Vec3| {
+            Vec3::new(
+                m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3],
+                m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
+                m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11],
+            )
+        };
+        // Where a voxel corner of the full model is, seen from the camera.
+        let at = |v: DVec3| (inst.position + inst.rotation * ((v - dims.as_dvec3() * 0.5) * 0.1) - cam).as_vec3();
+        for level in 0..4 {
+            let (m, (lo, hi)) = instance_transform(&inst, dims, level, cam);
+            for v in [DVec3::ZERO, DVec3::new(9.0, 0.0, 13.0), DVec3::new(4.0, 6.0, 2.0)] {
+                let want = (v / (1 << level) as f64).as_vec3();
+                assert!((to(&m, at(v)) - want).length() < 1e-4, "level {level}");
+            }
+            // The box holds the whole coarse grid.
+            let coarse = (dims + (1 << level) - 1) / (1 << level);
+            for c in 0..8 {
+                let k = IVec3::new(c & 1, c >> 1 & 1, c >> 2);
+                let p = at((coarse * k * (1 << level)).as_dvec3());
+                assert!(p.cmpge(lo - 1e-4).all() && p.cmple(hi + 1e-4).all());
+            }
+        }
+    }
+
+    #[test]
+    fn levels_follow_the_distance() {
+        let pixel = 0.001;
+        // An 8 mm voxel is LEVEL_PIXELS of a pixel at 5.6 m.
+        let level_for = |v: f64, d: f64, p: f64| super::level_for(v, d / LEVEL_PIXELS, p);
+        assert_eq!(level_for(0.004, 0.0, pixel), 0);
+        assert_eq!(level_for(0.004, -1.0, pixel), 0);
+        assert_eq!(level_for(0.004, 7.9, pixel), 0);
+        assert_eq!(level_for(0.004, 8.1, pixel), 1);
+        assert_eq!(level_for(0.004, 16.5, pixel), 2);
+        assert_eq!(level_for(0.004, 1e9, pixel), MAX_COARSER);
+    }
+
+    #[test]
+    fn halving_keeps_thin_things_and_sizes() {
+        // A rod one voxel thick along x stays.
+        let d = IVec3::new(9, 4, 4);
+        let mut v = vec![0u16; 9 * 16];
+        v[..9].fill(5);
+        let (h, o) = halve_model(d, &v);
+        assert_eq!(h, IVec3::new(5, 2, 2));
+        assert_eq!(&o[..5], &[5; 5]);
+        assert!(o[5..].iter().all(|m| *m == 0));
+        // A ball keeps its volume, twice over.
+        let ball = |p: IVec3| (p.as_vec3() + 0.5 - 20.0).length() < 17.0;
+        let d = IVec3::splat(40);
+        let mut v: Vec<u16> = (0..64_000)
+            .map(|i| ball(IVec3::new(i % 40, i / 40 % 40, i / 1600)) as u16)
+            .collect();
+        let full = v.iter().filter(|m| **m != 0).count() as f64;
+        let mut d = d;
+        for k in 1..=2 {
+            (d, v) = halve_model(d, &v);
+            let now = v.iter().filter(|m| **m != 0).count() as f64 * 8f64.powi(k);
+            assert!((now / full - 1.0).abs() < 0.08, "{k}: {}", now / full);
+        }
+    }
+
+    #[test]
+    fn insides_are_stored_once() {
+        // 5 x 5 x 5 full bricks: 27 are inside, and share one.
+        let d = IVec3::splat(40);
+        let e = encode_model(d, &vec![3; 64_000], 0);
+        assert_eq!(e.len(), 125 + (125 - 27 + 1) * BRICK_WORDS);
+        assert!(e[..125].iter().all(|r| *r != 0));
+        let mid = e[62] as usize;
+        assert_eq!(mid as u32, e[31]);
+        assert!(e[mid..mid + 16].iter().all(|w| *w == u32::MAX));
+        assert_eq!(e[mid + 16], 0x0003_0003);
     }
 }
