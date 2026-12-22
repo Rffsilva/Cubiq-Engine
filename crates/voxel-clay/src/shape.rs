@@ -47,6 +47,8 @@ pub enum Shape {
         points: Vec<Vec3>,
         round: f32,
     },
+    /// Several as one: a tube with few sides is a row of hulls.
+    Many(Vec<Shape>),
     /// Exact faces.
     Skin(Arc<Skin>),
 }
@@ -178,6 +180,7 @@ impl Shape {
                 (k0 - 1.0) * wide.min(*tall)
             }
             Shape::Hull { planes, round, .. } => planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round,
+            Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
             Shape::Skin(s) => s.distance(p),
         }
     }
@@ -219,6 +222,10 @@ impl Shape {
                 let (a, b) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
                 (a - Vec3::splat(*round), b + Vec3::splat(*round))
             }
+            Shape::Many(all) => all
+                .iter()
+                .map(Shape::bounds)
+                .fold((Vec3::MAX, Vec3::MIN), |(a, b), (c, d)| (a.min(c), b.max(d))),
             Shape::Skin(s) => s.bounds,
         }
     }
@@ -234,6 +241,7 @@ impl Shape {
                 v.sort_by(f32::total_cmp);
                 v[v.len() / 4].max(v[v.len() - 1] * 0.2)
             }
+            Shape::Many(s) => s.iter().map(Shape::thinnest).fold(0.0, f32::max),
             Shape::Plate { half, .. } => 2.0 * half,
             Shape::Ring { wide, tall, .. } => 2.0 * wide.min(*tall),
             Shape::Lathe { line } => {
@@ -412,6 +420,63 @@ pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
         }
     }
     Some(Shape::Hull { planes, points, round })
+}
+
+impl Shape {
+    /// The same ball, cylinder or tube with only this many flat sides, for
+    /// low-poly models. None for the other shapes.
+    pub fn with_sides(&self, sides: usize) -> Option<Shape> {
+        let n = sides.clamp(3, 24);
+        let turn = |k: usize, half: f32| ((k as f32 + half) / n as f32 * std::f32::consts::TAU).sin_cos();
+        match self {
+            Shape::Ball { r } => {
+                // Rows of corners, each turned half a step from the last.
+                let rows = (n / 2).max(2);
+                let mut p = vec![Vec3::new(0.0, r.y, 0.0), Vec3::new(0.0, -r.y, 0.0)];
+                for row in 1..rows {
+                    let (out, up) = (std::f32::consts::PI * row as f32 / rows as f32).sin_cos();
+                    p.extend((0..n).map(|k| {
+                        let (s, c) = turn(k, (row % 2) as f32 * 0.5);
+                        Vec3::new(r.x * out * c, r.y * up, r.z * out * s)
+                    }));
+                }
+                hull_shape(p, 0.0)
+            }
+            Shape::Cyl { r0, r1, h, .. } => {
+                let ring = |r: f32, y: f32| {
+                    (0..if r > 1e-6 { n } else { 1 })
+                        .map(|k| {
+                            let (s, c) = turn(k, 0.5);
+                            Vec3::new(r * c, y, r * s)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                hull_shape([ring(*r0, 0.0), ring(*r1, *h)].concat(), 0.0)
+            }
+            Shape::Tube { stops, .. } => {
+                let last = stops.len() - 1;
+                let rings: Vec<Vec<Vec3>> = stops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        let way = |a: usize, b: usize| (stops[b].at - stops[a].at).normalize_or_zero();
+                        let along = (way(i.saturating_sub(1), i) + way(i, (i + 1).min(last))).normalize_or(Vec3::Y);
+                        let side = (s.side - along * s.side.dot(along)).try_normalize().unwrap_or(along.any_orthonormal_vector());
+                        let up = side.cross(along);
+                        (0..n)
+                            .map(|k| {
+                                let (a, b) = turn(k, 0.5);
+                                s.at + side * (s.wide * b) + up * (s.thin * a)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let all: Vec<Shape> = rings.windows(2).filter_map(|w| hull_shape(w.concat(), 0.0)).collect();
+                (!all.is_empty()).then_some(Shape::Many(all))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

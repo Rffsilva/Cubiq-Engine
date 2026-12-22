@@ -1336,7 +1336,14 @@ impl Reader {
             };
             let blend = a.num("blend", 0.0)?.max(0.0);
             let hollow = a.num("hollow", 0.0)?.max(0.0);
-            let (shape, own) = build(&a, word)?;
+            let (mut shape, own) = build(&a, word)?;
+            let sides = a.num("sides", 0.0)?;
+            if sides >= 1.0 {
+                shape = match shape.with_sides(sides as usize) {
+                    Some(s) => s,
+                    None => return a.bad("sides", "only a ball, cyl or tube can have flat sides".into()),
+                };
+            }
             a.done(true)?;
             for c in places.into_iter().filter(|c| c.n == i + 1) {
                 if self.model.items.len() >= MAX_ITEMS {
@@ -1528,7 +1535,8 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             }
             let side = direction(a, "wide")?.unwrap_or(Vec3::Z);
             let closed = a.flag("closed");
-            let straight = a.flag("straight");
+            // With few sides every place is a corner.
+            let straight = a.flag("straight") || a.num("sides", 0.0)? >= 1.0;
             let line = if straight {
                 let mut v: Vec<(Vec3, f32)> = pts.iter().enumerate().map(|(i, p)| (*p, i as f32)).collect();
                 if closed {

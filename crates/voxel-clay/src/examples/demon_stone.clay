@@ -1,0 +1,52 @@
+model demon_gargoyle "the six-winged, three-armed demon as a cathedral gargoyle: crouched on a corner stone, worn and cracked"
+style stone shade=0.8 edges=0.6 grain=0.14
+color skin #8e8a80 rough=0.95 surface=rough size=0.05 depth=0.003
+color block #7d786e rough=0.95 surface=rough size=0.08 depth=0.007
+color deep #4c4a45
+meant wing=6 arm=3 leg=2 horn=2 head=1
+
+body human height=2.1 heads=6.2 muscle=0.95 build=1.12 face=0 claws=1.3 hands=1.3 feet=1.35 shoulders=1.1
+to head
+  let s = head_size
+  ball at=-0.02,s*0.6,0 size=s*0.85,s*0.7,s*0.72 color=skin
+  ball at=s*0.32,s*0.36,0 size=s*0.62,s*0.42,s*0.52 blend=0.05 color=skin
+  ball at=s*0.2,s*0.1,0 size=s*0.62,s*0.24,s*0.46 blend=0.04 color=skin
+  tube s*0.52,s*0.58,0.01 s*0.42,s*0.76,s*0.2 s*0.12,s*0.78,s*0.38 r=0.028,0.038,0.014 blend=0.02 pair color=skin
+  ball at=s*0.62,s*0.45,0 size=0.075,0.065,0.11 blend=0.02 color=skin
+  cut ball at=s*0.72,s*0.43,0.028 size=0.05,0.025,0.026 pair color=deep
+  cut hull s*0.9,s*0.32,-s*0.3 s*0.9,s*0.32,s*0.3 s*0.9,s*0.08,-s*0.3 s*0.9,s*0.08,s*0.3 s*0.05,s*0.24,-s*0.3 s*0.05,s*0.24,s*0.3 s*0.05,s*0.2,-s*0.3 s*0.05,s*0.2,s*0.3 blend=0.01 color=deep
+  ball at=s*0.2,s*0.2,0 size=s*0.6,s*0.18,s*0.34 color=deep
+  cyl s*0.56-0.012*i*i,s*0.31,0.018+0.027*i s*0.58-0.012*i*i,s*0.17,0.018+0.027*i r=0.014,0.001 copies=4 pair color=skin
+  cyl s*0.46-0.01*i*i,s*0.1,0.02+0.027*i s*0.48-0.01*i*i,s*0.21,0.02+0.027*i r=0.013,0.001 copies=4 pair color=skin
+  cut ball at=s*0.44,s*0.58,s*0.19 size=0.09,0.055,0.07 pair color=deep
+  ball at=s*0.36,s*0.57,s*0.19 size=0.05 pair color=skin
+  hull 0,s*0.35,s*0.32 0,s*0.68,s*0.32 0.05,s*0.5,s*0.34 -0.05,s*0.5,s*0.3 -0.09,s*0.85,s*0.95 round=0.008 pair color=skin
+part horn on head at=0.0,head_size*0.85,head_size*0.24 pair
+  tube 0,-0.03,0 -0.05,0.12,0.05 -0.2,0.2,0.09 -0.34,0.12,0.12 r=0.05,0.045,0.032,0.006 color=skin
+  ring r=0.043 thick=0.012 at=-0.008-0.012*i*i,0.02+0.03*i,0.01+0.012*i aim=-0.25*i,1,0.3 copies=5 color=skin
+part arm3 on chest at=-0.07,chest_up*0.66,shoulder*0.7 melt=0.06 is=human_arm size=body_unit thick=arm_thick muscle=0.95 claws=1.3 hands=1.3
+part wing on chest at=chest_back*0.7,chest_up*0.7,0.08 pair copies=3 step=-0.03,-0.16,-0.01 spin=0,30,0 grow=0.84 turn=0,-16,46 is=wing_bat span=1.15 bone=skin skin=skin torn=0
+part tail on hips at=-0.13,0.0,0 melt=0.04
+  tube 0,0.05,0 -0.18,-0.15,0.05 -0.2,-0.42,0.2 0.0,-0.56,0.42 0.22,-0.72,0.42 0.26,-0.95,0.38 r=0.075,0.06,0.05,0.042,0.032,0.024 color=skin
+  hull 0.0,0,-0.09 0.0,0,0.09 0.02,-0.2,0 0.04,-0.03,0 -0.03,-0.03,0 at=0.265,-0.93,0.38 round=0.01 color=skin
+// the corner stone it sits on
+part plinth
+  box at=0.06,0.32,0 size=0.86,0.34,0.94 round=0.015 color=block
+  box at=0.06,0.51,0 size=0.96,0.08,1.04 round=0.02 color=block
+  box at=0.06,0.08,0 size=1.02,0.17,1.1 round=0.02 color=block
+  cut tube 0.5,0.52,0.2 0.51,0.35,0.13 0.5,0.22,0.24 r=0.012,0.016,0.004 color=deep
+  cut ball at=0.54,0.56,-0.52 size=0.2,0.16,0.24 color=block
+  // a carved pointed arch
+  cut plate -0.2,0.0 0.2,0.0 0.2,0.1 0.12,0.2 0,0.27 -0.12,0.2 -0.2,0.1 plane=front thick=0.06 at=0.49,0.19,0 color=deep
+pose hips bend=6
+pose leg swing=98 spread=34
+pose knee bend=112
+pose foot bend=-6
+pose spine bend=22
+pose chest bend=14
+pose neck bend=-14
+pose head bend=-12 twist=12
+pose arm swing=42 spread=22
+pose elbow bend=22
+pose arm3 swing=150 spread=42
+pose elbow3 bend=50

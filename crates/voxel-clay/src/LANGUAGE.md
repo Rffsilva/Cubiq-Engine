@@ -55,6 +55,8 @@ How shapes meet in a part:
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
 - `hollow=0.02` leaves a wall that thick.
+- `sides=6` on a ball, cyl or tube gives it that many flat sides, with a
+  corner at every place of the tube: clean low-poly forms.
 
 Many at once: `copies=5 step=0,0.1,0` (also `spin=0,10,0` more turn each,
 `grow=0.9` smaller each), `ring=8` around the part's middle (`axis=front`),
@@ -118,6 +120,14 @@ Bodies from the kit take their proportions from it (`heads`, `hands`,
 STYLES_TABLE
 
 Settings: STYLE_KEYS
+
+A style word changes proportions, colour and light. It does not redesign.
+For a style people know at once, design again for it: low-poly from `hull`,
+`plate` and `sides=5`; a cartoon as one round body with a huge head; real
+as an animal with goat legs, cords and veins; blocks from `box` alone; a
+statue in the pose a sculptor would pick. The examples `demon_real`,
+`demon_low`, `demon_bible`, `demon_toon`, `demon_stone` and `demon_block`
+are one idea ("six wings, three arms") designed six times.
 
 ## The kit
 
