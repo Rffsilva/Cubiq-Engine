@@ -82,7 +82,11 @@ fn peaks(x: &[f32], hop: usize, frames: usize, win: usize, prominence: f32) -> V
         im.iter_mut().for_each(|v| *v = 0.0);
         for i in 0..win {
             let j = c + i as isize;
-            re[i] = if j >= 0 && (j as usize) < x.len() { x[j as usize] * w[i] } else { 0.0 };
+            re[i] = if j >= 0 && (j as usize) < x.len() {
+                x[j as usize] * w[i]
+            } else {
+                0.0
+            };
         }
         fft(&mut re, &mut im);
         let db: Vec<f32> = (0..n / 2)
