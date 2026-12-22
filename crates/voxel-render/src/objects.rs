@@ -73,7 +73,7 @@ fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<(u32, Vec<u16>)> {
             }
         }
         let i = i as i32;
-        let cell = i % bd.x | (i / bd.x % bd.y) << 10 | (i / (bd.x * bd.y)) << 20;
+        let cell = (i % bd.x) | ((i / bd.x % bd.y) << 10) | ((i / (bd.x * bd.y)) << 20);
         out.push((cell as u32, mats));
     }
     out
