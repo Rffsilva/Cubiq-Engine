@@ -86,7 +86,8 @@ pub struct TextureDeleted {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MaterialTextureArgs {
     /// Materials to change, project or built-in; `*` at the end takes all
-    /// that start so: ["rock", "demon_*"].
+    /// that start so, `!` before a name leaves it out: ["demon_*",
+    /// "!demon_7"].
     pub materials: Vec<String>,
     /// A texture's name (texture_list), or "none".
     #[serde(default)]

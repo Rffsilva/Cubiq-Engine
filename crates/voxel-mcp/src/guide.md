@@ -669,7 +669,9 @@ one already. The world, stamped models and moving characters all show them.
   stone_blocks, roof_tiles, skin, leather, fur, scales, cloth, worn_metal
   and more. Look at one with `texture_look {"name": "bark"}`.
 - `material_texture {"materials": ["demon_*"], "texture": "leather",
-  "round": 1}` gives it to materials; the name may end in `*`, and
+  "round": 1}` gives it to materials; the name may end in `*`,
+  `"!demon_7"` leaves one out (a sword among skin; `material_list` marks
+  a model's metal and glowing colours), and
   built-in materials (`rock`, `brick`) can change too. `size` is metres
   per tile, `relief` how strong it looks (0 to 4), `"texture": "none"`
   takes it off. `material_define` takes the same as `surface`.

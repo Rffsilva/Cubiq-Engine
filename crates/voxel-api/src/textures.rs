@@ -141,9 +141,12 @@ fn from_fault(e: voxel_grain::Fault) -> ApiError {
     ApiError::invalid("source", e.to_string()).with_hint(format!("{}. texture_language has the whole language; nothing was saved", e.hint))
 }
 
+/// Pictures a text names, as it names them, with their bytes.
+type Pictures = Vec<(String, Vec<u8>)>;
+
 /// Reads a text whose pictures are anywhere in the project. Also gives
 /// the pictures it names.
-fn read_in(root: &Path, source: &str) -> ApiResult<(Recipe, Vec<(String, Vec<u8>)>)> {
+fn read_in(root: &Path, source: &str) -> ApiResult<(Recipe, Pictures)> {
     let top = root.canonicalize().map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
     let mut seen = Vec::new();
     let r = voxel_grain::parse_with(source, &mut |f| {
@@ -287,7 +290,7 @@ impl Session {
     }
 
     /// Changes texture and light of materials, built-in ones too. A name
-    /// may end in `*`: `demon_*`.
+    /// may end in `*`: `demon_*`; one that starts with `!` is left out.
     pub fn material_texture(&mut self, materials: &[String], change: &SurfaceChange) -> ApiResult<Vec<MaterialInfo>> {
         let mut m = self.materials().clone();
         let names = m.matching(materials)?;
@@ -349,7 +352,11 @@ impl Materials {
         }
         let all: Vec<String> = self.list().into_iter().map(|i| i.name).collect();
         let mut out: Vec<String> = Vec::new();
-        for (i, w) in wanted.iter().enumerate() {
+        // Names that start with '!' are left out again, wherever they stand.
+        let (without, with): (Vec<_>, Vec<_>) = wanted.iter().enumerate().partition(|(_, w)| w.starts_with('!'));
+        let without: Vec<&str> = without.iter().map(|(_, w)| w[1..].trim()).collect();
+        let left_out = |n: &str| without.iter().any(|w| w.strip_suffix('*').map_or(n == *w, |s| n.starts_with(s)));
+        for (i, w) in with {
             let field = format!("materials[{i}]");
             let hits: Vec<&String> = match w.strip_suffix('*') {
                 Some(start) => all.iter().filter(|n| n.starts_with(start)).collect(),
@@ -363,10 +370,13 @@ impl Materials {
                 return Err(ApiError::invalid(field, format!("no material matches '{w}'")).with_hint("material_list shows them"));
             }
             for h in hits {
-                if !out.contains(h) {
+                if !out.contains(h) && !left_out(h) {
                     out.push(h.clone());
                 }
             }
+        }
+        if out.is_empty() {
+            return Err(ApiError::invalid("materials", "no material is left to change"));
         }
         Ok(out)
     }

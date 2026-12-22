@@ -479,7 +479,7 @@ impl Session {
                                     metal,
                                     variation: 0.06,
                                     liquid: false,
-                                    description: format!("a colour of the model {name}"),
+                                    description: format!("a {}colour of the model {name}", ["", "metal ", "glowing "][k]),
                                 })?
                             }
                         }

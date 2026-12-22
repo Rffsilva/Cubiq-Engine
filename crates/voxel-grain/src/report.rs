@@ -126,8 +126,8 @@ pub fn picture(b: &Baked, rgb: [f32; 3], side: u32) -> Vec<u8> {
             let s = [b.slope[0][i * 2], b.slope[0][i * 2 + 1]].map(|s| s as f32 / 127.0 * crate::SLOPE_MAX);
             let l = (1.0 + s[0] * s[0] + s[1] * s[1]).sqrt();
             let sunny = ((-s[0] * sun[0] - s[1] * sun[1] + sun[2]) / l).max(0.0);
-            for c in 0..3 {
-                let v = rgb[c] * b.tint[i][c] * (sunny * 1.15 + 0.25);
+            for (c, base) in rgb.iter().enumerate() {
+                let v = base * b.tint[i][c] * (sunny * 1.15 + 0.25);
                 let v = if v <= 0.003_130_8 {
                     v * 12.92
                 } else {

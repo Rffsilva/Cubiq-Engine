@@ -79,6 +79,8 @@ async fn a_texture_from_text_goes_on_materials_and_is_kept() {
     ok(&mut c, "material_define", json!({"name": "hide_a", "color": "#904030"})).await;
     assert_eq!(surface(&mut c, "hide_a").await["texture"], "mud");
 
+    let t = ok(&mut c, "material_texture", json!({"materials": ["hide_*", "!hide_a"], "relief": 2})).await;
+    assert_eq!(t["materials"].as_array().unwrap().len(), 1);
     let e = refused(&mut c, "material_texture", json!({"materials": ["rock"], "texture": "mudd"})).await;
     assert!(e.contains("mud"), "{e}");
     refused(&mut c, "material_texture", json!({"materials": ["nothing_*"], "texture": "mud"})).await;
