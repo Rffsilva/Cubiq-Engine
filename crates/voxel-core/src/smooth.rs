@@ -39,6 +39,8 @@ pub struct SmoothLook {
     pub colour: [f32; 3],
     pub rough: f32,
     pub metal: f32,
+    /// Light of its own, as a material's: 1 is a lamp.
+    pub glow: f32,
     /// Picture ids given to the renderer.
     pub picture: Option<u64>,
     /// Fine relief: x and y of the normal in red and green, dents in blue.
@@ -58,6 +60,7 @@ impl Default for SmoothLook {
             colour: [0.8; 3],
             rough: 0.6,
             metal: 0.0,
+            glow: 0.0,
             picture: None,
             relief: None,
             relief_repeat: 1.0,

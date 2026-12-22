@@ -303,6 +303,7 @@ pub struct WorldPasses {
     shadow: Pass,
     /// The shadow pass and the lighting for smooth figures.
     shadow_people: Pass,
+    smooth_probe: Pass,
     smooth_light: Pass,
     shade: Pass,
     gi_update: Pass,
@@ -455,9 +456,15 @@ impl WorldPasses {
                 Slot::Storage,
             ],
         );
-        let smooth_light = mk_gi(
+        let smooth_probe = mk_gi(
+            "smooth probe",
+            &shaders::smooth_probe(gi_quality),
+            &[Slot::Storage, Slot::Uniform, Slot::StorageRw],
+            gi_quality > 0,
+        );
+        let smooth_light = mk(
             "smooth light",
-            &shaders::smooth_light(gi_quality),
+            &shaders::smooth_light(),
             &[
                 Slot::Tex(float),
                 Slot::Tex(float),
@@ -469,8 +476,8 @@ impl WorldPasses {
                 Slot::Uniform,
                 Slot::StoreTex(F::Rgba16Float),
                 Slot::StoreTex(F::R32Float),
+                Slot::Storage,
             ],
-            gi_quality > 0,
         );
         let shade = mk_gi(
             "shade",
@@ -517,6 +524,7 @@ impl WorldPasses {
             primary,
             shadow,
             shadow_people,
+            smooth_probe,
             smooth_light,
             shade,
             gi_update,
@@ -668,6 +676,16 @@ impl WorldPasses {
                 )
             })
             .collect();
+        self.smooth_probe.binds = vec![bind(
+            d,
+            "smooth probe",
+            &self.smooth_probe.layout1,
+            &[
+                s.people.as_entire_binding(),
+                self.light_buffer.as_entire_binding(),
+                s.probes.as_entire_binding(),
+            ],
+        )];
         self.smooth_light.binds = (0..2)
             .map(|i| {
                 bind(
@@ -685,10 +703,16 @@ impl WorldPasses {
                         self.light_buffer.as_entire_binding(),
                         V(&im.colour.view),
                         V(&im.depth[i].view),
+                        s.probes.as_entire_binding(),
                     ],
                 )
             })
             .collect();
+    }
+
+    /// Gathers the light round about `figures` smooth figures.
+    pub fn smooth_probe(&self, enc: &mut wgpu::CommandEncoder, figures: u32, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+        self.run(enc, &self.smooth_probe, 0, (figures, 3), "smooth probe", tw);
     }
 
     /// Lights the smooth figures over the shaded world.

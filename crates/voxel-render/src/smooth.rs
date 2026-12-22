@@ -61,7 +61,8 @@ struct LookUniform {
     relief_depth: f32,
     cut: u32,
     has_relief: u32,
-    pad: [u32; 2],
+    glow: f32,
+    pad: u32,
 }
 
 #[repr(C)]
@@ -93,7 +94,7 @@ struct FigureGpu {
     tile: [f32; 4],
     rods: [u32; 2],
     joints: u32,
-    pad: u32,
+    probe: u32,
 }
 
 /// Figures ahead of the array in the people buffer: count, 3 spare.
@@ -123,6 +124,12 @@ pub struct SmoothGpu {
     joints: wgpu::Buffer,
     pub(crate) people: wgpu::Buffer,
     pub(crate) rods: wgpu::Buffer,
+    /// Light round about each figure, kept from frame to frame.
+    pub(crate) probes: wgpu::Buffer,
+    /// Who has which probes: the first mesh and the last place.
+    homes: Vec<Option<(u64, DVec3)>>,
+    /// Figures of the last frame.
+    pub(crate) drawn: u32,
     view: wgpu::Buffer,
     pub(crate) shadow: wgpu::TextureView,
     look_layout: wgpu::BindGroupLayout,
@@ -137,7 +144,7 @@ pub struct SmoothGpu {
     list: Vec<Draw>,
     /// Triangles drawn in the last frame, shadows not counted.
     pub triangles: u64,
-    /// Rays for sky light for each pixel and frame.
+    /// Times 64 rays for the light round each figure, each frame.
     pub sky_rays: u32,
 }
 
@@ -310,6 +317,7 @@ impl SmoothGpu {
             U::STORAGE,
         );
         let rods = buffer(ctx, "smooth rods", 32 * 24 * MAX_FIGURES, U::STORAGE);
+        let probes = buffer(ctx, "smooth probes", 16 * 18 * MAX_FIGURES, U::STORAGE);
         let view = buffer(ctx, "smooth view", std::mem::size_of::<ViewUniform>(), U::UNIFORM);
         let shadow = view_of(
             ctx,
@@ -338,6 +346,9 @@ impl SmoothGpu {
             joints,
             people,
             rods,
+            probes,
+            homes: vec![None; MAX_FIGURES],
+            drawn: 0,
             view,
             shadow,
             look_layout,
@@ -426,7 +437,8 @@ impl SmoothGpu {
                     relief_depth: l.relief_depth,
                     cut: l.cut as u32,
                     has_relief: l.relief.is_some() as u32,
-                    pad: [0; 2],
+                    glow: l.glow,
+                    pad: 0,
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
@@ -510,6 +522,46 @@ impl SmoothGpu {
         true
     }
 
+    /// Probes for each figure drawn: its own of the last frame, or free
+    /// ones, marked as new.
+    fn probes_for(&mut self, order: &[(f32, usize, Mat4)]) -> Vec<u32> {
+        let mut taken = [false; MAX_FIGURES];
+        let who: Vec<(u64, DVec3)> = order
+            .iter()
+            .map(|(_, i, _)| {
+                let f = &self.figures[*i];
+                (
+                    f.meshes.first().copied().unwrap_or(0),
+                    f.place.transform_point3(f.ball.0.as_dvec3()),
+                )
+            })
+            .collect();
+        let mut out: Vec<Option<u32>> = who
+            .iter()
+            .map(|(mesh, at)| {
+                let near = |h: &Option<(u64, DVec3)>| h.filter(|h| h.0 == *mesh).map(|h| (h.1 - *at).length());
+                let best = (0..MAX_FIGURES)
+                    .filter(|k| !taken[*k])
+                    .filter_map(|k| near(&self.homes[k]).map(|d| (d, k)))
+                    .filter(|d| d.0 < 1.5)
+                    .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                taken[best.1] = true;
+                Some(best.1 as u32)
+            })
+            .collect();
+        for o in out.iter_mut().filter(|o| o.is_none()) {
+            let k = taken.iter().position(|t| !t).unwrap_or(0);
+            taken[k] = true;
+            *o = Some(k as u32 | 1 << 16);
+        }
+        let out: Vec<u32> = out.into_iter().flatten().collect();
+        self.homes.fill(None);
+        for (k, w) in out.iter().zip(who) {
+            self.homes[(k & 0xffff) as usize] = Some(w);
+        }
+        out
+    }
+
     /// Works out what is drawn this frame and uploads poses, shadow squares
     /// and rods.
     #[allow(clippy::too_many_arguments)]
@@ -551,6 +603,8 @@ impl SmoothGpu {
             .collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
         order.truncate(MAX_FIGURES);
+        let probe = self.probes_for(&order);
+        self.drawn = order.len() as u32;
         let tiles = order.len().min(MAX_TILES);
         let across = (1..).find(|n| n * n >= tiles.max(1)).unwrap_or(1);
         let side = 1.0 / across as f32;
@@ -581,7 +635,7 @@ impl SmoothGpu {
                 tile: [0.0, 0.0, 0.0, r],
                 rods: [rods_from, f.rods.len() as u32],
                 joints: joints.len() as u32,
-                pad: 0,
+                probe: probe[slot],
             };
             if slot < tiles {
                 g.tile = [

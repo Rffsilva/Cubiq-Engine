@@ -636,12 +636,15 @@ impl Renderer {
         }
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
+        split.cut(&mut enc, "shade");
         if people {
+            let t = self.timers.pass("smooth probe");
+            p.smooth_probe(&mut enc, self.smooth.drawn, self.timers.compute_writes(t));
             self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size);
             let t = self.timers.pass("smooth");
             p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
+            split.cut(&mut enc, "smooth");
         }
-        split.cut(&mut enc, "shade");
         let t = self.timers.pass("temporal");
         p.temporal(&mut enc, parity, self.timers.compute_writes(t));
         split.cut(&mut enc, "temporal");

@@ -11,6 +11,7 @@
 @group(1) @binding(7) var<uniform> light: Light;
 @group(1) @binding(8) var colour_out: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(9) var depth_out: texture_storage_2d<r32float, write>;
+@group(1) @binding(10) var<storage, read> probes: array<vec4<f32>>;
 
 const PI: f32 = 3.14159265;
 
@@ -35,68 +36,32 @@ fn ray_params(t: f32) -> RayParams {
     return p;
 }
 
-// Does a ray meet a rod of figure `who`? Rods the point is on say nothing:
-// the shape is finer there. (No early way out: software drivers read
-// through a null buffer after one.)
-fn meets_rods(who: i32, o: vec3<f32>, d: vec3<f32>) -> bool {
-    let f = people.figures[u32(max(who, 0))].rods;
-    var met = false;
-    for (var i = 0u; i < f.y; i++) {
-        let a = rods[(f.x + i) * 2u];
-        let b = rods[(f.x + i) * 2u + 1u].xyz;
-        let r = a.w * 0.85;
-        let ab = b - a.xyz;
-        let ao = o - a.xyz;
-        let e = max(dot(ab, ab), 1e-8);
-        let near = ao - ab * clamp(dot(ao, ab) / e, 0.0, 1.0);
-        // Closest approach of the ray to the rod's line.
-        let dd = dot(d, ab);
-        let s = clamp((dot(ao, ab) - dot(ao, d) * dd) / max(e - dd * dd, 1e-8), 0.0, 1.0);
-        let c = a.xyz + ab * s - o;
-        let t = dot(c, d);
-        let m = c - d * t;
-        met = met || (dot(near, near) >= a.w * a.w * 1.9 && t > 0.0 && dot(m, m) < r * r);
+// Light that comes to figure `who` from round about, for a surface facing
+// n at height p (smooth_probe.wgsl).
+fn around(p: vec3<f32>, n: vec3<f32>, who: i32) -> vec3<f32> {
+    let f = people.figures[u32(max(who, 0))];
+    let h = clamp((p.y - f.ball.y) / (PROBE_STEP * f.ball.w), -1.0, 1.0) + 1.0;
+    let k = min(u32(h), 1u);
+    let base = (f.probe & 0xffffu) * 18u + k * 6u;
+    let side = select(vec3<u32>(0u), vec3<u32>(1u), n < vec3<f32>(0.0)) + vec3<u32>(0u, 2u, 4u);
+    let w = n * n;
+    let low = probes[base + side.x].xyz * w.x + probes[base + side.y].xyz * w.y + probes[base + side.z].xyz * w.z;
+    let high = probes[base + 6u + side.x].xyz * w.x + probes[base + 6u + side.y].xyz * w.y + probes[base + 6u + side.z].xyz * w.z;
+    let g = select(gi_ambient(n), mix(low, high, h - f32(k)), who >= 0);
+    // What the body keeps off itself, from its rods; those the point is on
+    // say nothing: the shape is finer there.
+    var free = 1.0;
+    for (var i = 0u; i < f.rods.y; i++) {
+        let a = rods[(f.rods.x + i) * 2u];
+        let ab = rods[(f.rods.x + i) * 2u + 1u].xyz - a.xyz;
+        let c = a.xyz + ab * clamp(dot(p - a.xyz, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0) - p;
+        let far = max(length(c), 1e-4);
+        let near = smoothstep(1.25, 2.1, far / a.w);
+        let solid = a.w * a.w / (far * far) * 1.5 * clamp(dot(c, n) / far * 0.8 + 0.2, 0.0, 1.0);
+        free *= 1.0 - min(solid, 0.85) * near;
     }
-    return met && who >= 0;
-}
-
-// Light that comes to a point from round about: one ray of the sky or of
-// what stands in front of it.
-fn around(o: vec3<f32>, n: vec3<f32>, t: f32, who: i32, r: vec2<f32>) -> vec3<f32> {
-    let a = 6.2831853 * r.x;
-    let z = 1.0 - 2.0 * r.y;
-    let s = sqrt(max(1.0 - z * z, 0.0));
-    let d = normalize(n * 1.001 + vec3<f32>(cos(a) * s, sin(a) * s, z));
-    if (meets_rods(who, o, d)) {
-        // Light through and off the body.
-        return gi_ambient(n) * vec3<f32>(0.24, 0.16, 0.13);
-    }
-    var p = ray_params(t);
-    p.max_steps = 64u;
-    let h = trace(o, d, 0.0, 60.0, 0u, p);
-    if (!h.hit) {
-        return ambient_sky(d);
-    }
-    let hn = face_normal(h.face);
-    let m = mat_table[h.material];
-    let glow = f32((bitcast<u32>(m.w) >> 8u) & 255u) / 255.0;
-// GI {
-    if ((frame.flags & FLAG_GI) != 0u) {
-        let vs = frame.levels[h.level].voxel_size;
-        let at = o + d * h.t;
-        let g = gi_light(at - hn * (0.5 * vs), hn, length(at), vec3<f32>(r, 0.5));
-        let sun = light.sun_colour * max(dot(hn, frame.sun), 0.0) * 0.5;
-        return m.xyz * (mix(gi_ambient(hn), g.xyz, g.w) + sun + glow * GLOW_SCALE * light.glow);
-    }
-// GI }
-    return m.xyz * (gi_ambient(hn) + light.sun_colour * max(dot(hn, frame.sun), 0.0) * 0.4 + glow * GLOW_SCALE * light.glow);
-}
-
-fn ambient_sky(d: vec3<f32>) -> vec3<f32> {
-    if (d.y >= 0.0) {
-        return light.ambient_sky * (0.5 + 0.75 * d.y);
-    }
-    return light.ambient_ground * 2.0;
+    // Light through and off the body.
+    return g * mix(vec3<f32>(0.24, 0.16, 0.13), vec3<f32>(1.0), free);
 }
 
 // Reflected highlight (GGX) times pi, for a light colour that already holds
@@ -142,7 +107,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ns = textureLoad(g_normal, c, 0);
     let ex = textureLoad(g_extra, c, 0);
     let surface = u32(ex.x + 0.5) - 1u;
-    let metal = ex.y;
+    // Metal, and light of its own in steps of an eighth above it.
+    let own = floor(ex.y * 0.5) * 0.125;
+    let metal = ex.y - floor(ex.y * 0.5) * 2.0;
     let open = ex.z;
     let dent = ex.w;
     let albedo = seen.rgb;
@@ -190,18 +157,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
     // From round about.
-    var amb = vec3<f32>(0.0);
-    let rays = max(people.sky_rays, 1u);
-    for (var i = 0u; i < rays; i++) {
-        let q = gi_random(gid.x, gid.y, 131u + i);
-        amb += around(p + ng * 0.02, normalize(mix(ng, n, 0.6)), t, who, q.xy);
-    }
-    amb = amb / f32(rays) * open * mix(1.0, dent, 0.7);
+    let amb = around(p, normalize(mix(ng, n, 0.6)), who) * open * mix(1.0, dent, 0.7);
     let nl = dot(n, sun);
     let nv = max(dot(n, v), 0.0);
     let bounce = reflect(d, n);
     // The sky seen in it, dimmed where the way out is blocked.
-    let mirror = mix(sky(bounce), gi_ambient(bounce) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
+    let mirror = mix(sky(bounce), around(p, bounce, who) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
     var col = vec3<f32>(0.0);
     if (surface == 1u) {
         let albedo = pow(seen.rgb, vec3<f32>(1.0, 1.10, 1.16)) * 0.84;
@@ -258,6 +219,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             col += mirror * sheen_all(f0, rough, nv) * dent;
         }
     }
+    col += albedo * (own * GLOW_SCALE * light.glow);
     let fog = fog_amount(t, d);
     col = mix(col, fog_colour(d, fog.y), fog.x);
     switch frame.debug_view {

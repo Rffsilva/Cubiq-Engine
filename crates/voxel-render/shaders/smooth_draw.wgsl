@@ -19,7 +19,8 @@ struct Look {
     relief_depth: f32,
     cut: u32,
     has_relief: u32,
-    _pad: vec2<u32>,
+    glow: f32,
+    _pad: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -142,7 +143,7 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     var o: Seen;
     o.colour = vec4<f32>(c.rgb * look.colour * v.tint.rgb, look.rough);
     o.normal = vec4<f32>(oct(m), oct(select(n, t, look.surface == 2u)));
-    o.extra = vec4<f32>(f32(look.surface) + 1.0, look.metal, v.tint.a, dent);
+    o.extra = vec4<f32>(f32(look.surface) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, dent);
     o.far = far;
     return o;
 }

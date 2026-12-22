@@ -18,11 +18,11 @@ pub fn solid(m: &Model, cells: f32) -> SmoothMesh {
         },
     );
     let normals = mesh.normals();
-    // One look for each roughness and metal.
-    let mut looks: Vec<((u8, bool), Vec<Corner>)> = Vec::new();
+    // One look for each roughness, metal and glow.
+    let mut looks: Vec<((u8, bool, u8), Vec<Corner>)> = Vec::new();
     for (f, n) in mesh.faces.iter().zip(&normals) {
         let p = mesh.paint[f[0] as usize];
-        let key = ((p.rough * 16.0) as u8, p.metal > 0.5);
+        let key = ((p.rough * 16.0) as u8, p.metal > 0.5, (p.glow * 8.0).round().clamp(0.0, 64.0) as u8);
         let i = looks.iter().position(|l| l.0 == key).unwrap_or_else(|| {
             looks.push((key, Vec::new()));
             looks.len() - 1
@@ -46,7 +46,7 @@ pub fn solid(m: &Model, cells: f32) -> SmoothMesh {
         }
     }
     let mut out = SmoothMesh::default();
-    for ((rough, metal), corners) in looks {
+    for ((rough, metal, glow), corners) in looks {
         let from = out.vertices.len() as u32;
         out.vertices.extend(corners.iter().map(Corner::packed));
         let faces: Vec<[u32; 3]> = (0..corners.len() as u32 / 3).map(|i| [0, 1, 2].map(|k| from + i * 3 + k)).collect();
@@ -56,6 +56,7 @@ pub fn solid(m: &Model, cells: f32) -> SmoothMesh {
                 colour: [1.0; 3],
                 rough: (rough as f32 + 0.5) / 16.0,
                 metal: metal as u8 as f32,
+                glow: glow as f32 / 8.0,
                 two_sided: true,
                 ..Default::default()
             },

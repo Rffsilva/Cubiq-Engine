@@ -9,8 +9,13 @@ struct Figure {
     tile: vec4<f32>,
     rods: vec2<u32>,
     joints: u32,
-    _pad: u32,
+    // Its place in the light probes; 65536 more in its first frame.
+    probe: u32,
 }
+
+// The middle probe is in the ball's middle, the others this share of its
+// radius under and over it.
+const PROBE_STEP: f32 = 0.5;
 
 struct People {
     count: u32,

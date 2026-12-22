@@ -23,6 +23,7 @@ const SMOOTH_PEOPLE: &str = include_str!("../shaders/smooth_people.wgsl");
 const SMOOTH_SHADOW: &str = include_str!("../shaders/smooth_shadow.wgsl");
 const SMOOTH_DRAW: &str = include_str!("../shaders/smooth_draw.wgsl");
 const SMOOTH_CAST: &str = include_str!("../shaders/smooth_cast.wgsl");
+const SMOOTH_PROBE: &str = include_str!("../shaders/smooth_probe.wgsl");
 const SMOOTH_LIGHT: &str = include_str!("../shaders/smooth_light.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
@@ -114,16 +115,25 @@ pub fn smooth_cast() -> String {
 }
 
 /// Lights smooth figures.
-pub fn smooth_light(gi_quality: u32) -> String {
+pub fn smooth_light() -> String {
     let from = SHADE.find("// SKY {").expect("sky start");
     let to = SHADE.find("// SKY }").expect("sky end");
     let sky = &SHADE[from..to];
+    let gi = gi_lib_ambient_only();
+    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}\n{SMOOTH_LIGHT}")
+}
+
+/// Light round about each smooth figure.
+pub fn smooth_probe(gi_quality: u32) -> String {
     let (gi, body) = if gi_quality == 0 {
-        (gi_lib_ambient_only(), swap_all(SMOOTH_LIGHT, "// GI {", "// GI }", ""))
+        let from = GI.find("fn gi_sky(").expect("gi sky");
+        let to = from + GI[from..].find("\n}").expect("its end") + 2;
+        let lib = format!("{}\n{}", gi_lib_ambient_only(), &GI[from..to]);
+        (lib, swap_all(SMOOTH_PROBE, "// GI {", "// GI }", ""))
     } else {
-        (gi_lib(), SMOOTH_LIGHT.to_string())
+        (gi_lib(), SMOOTH_PROBE.to_string())
     };
-    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}\n{body}")
+    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{body}")
 }
 
 /// Every `start`..`end` block replaced by `with`.
@@ -234,8 +244,9 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("shadow with figures", with_world(&shadow(true))));
     v.push(("smooth draw", smooth_draw()));
     v.push(("smooth cast", smooth_cast()));
-    v.push(("smooth light", with_world(&smooth_light(1))));
-    v.push(("smooth light gi 0", with_world(&smooth_light(0))));
+    v.push(("smooth light", with_world(&smooth_light())));
+    v.push(("smooth probe", with_world(&smooth_probe(1))));
+    v.push(("smooth probe gi 0", with_world(&smooth_probe(0))));
     v.push(("primary", with_world(&primary_variant(false))));
     v.push(("primary reuse", with_world(&primary_variant(true))));
     for q in 0..3 {

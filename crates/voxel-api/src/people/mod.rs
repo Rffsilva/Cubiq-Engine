@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use glam::{DAffine3, Mat4, Quat, Vec3};
+use glam::{DAffine3, IVec3, Mat4, Quat, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, Surface};
@@ -413,9 +413,10 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         });
     }
     for mut q in pieces {
-        for (l, s) in q.shell.iter_mut().enumerate() {
-            rays.open(&mut s.corners, [0.0012, 0.006, 0.010, 0.014][l], 0.14, 32);
-        }
+        rays.open(&mut q.shell[0].corners, 0.0012, 0.14, 32);
+        // Coarser ones lie partly inside the finest: they take its light.
+        let (fine, rest) = q.shell.split_at_mut(1);
+        open_like(&fine[0].corners, rest);
         parts.push(SmoothPart {
             look: q.look,
             levels: q.shell.map(|s| add(&mut all, s)),
@@ -619,6 +620,27 @@ fn fist(name: &str) -> Quat {
         _ => return Quat::IDENTITY,
     };
     Quat::from_rotation_x(curl * side)
+}
+
+/// Gives coarser shells the openness of the nearest corner of the finest.
+fn open_like(fine: &[Corner], coarse: &mut [Shell]) {
+    const CELL: f32 = 0.025;
+    let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
+    let mut grid: std::collections::HashMap<IVec3, Vec<u32>> = Default::default();
+    for (i, c) in fine.iter().enumerate() {
+        grid.entry(cell(c.at)).or_default().push(i as u32);
+    }
+    for c in coarse.iter_mut().flat_map(|s| &mut s.corners) {
+        let at = cell(c.at);
+        let near = (0..27)
+            .filter_map(|k| grid.get(&(at + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))))
+            .flatten()
+            .map(|i| &fine[*i as usize])
+            // The same side of the cloth.
+            .filter(|f| f.normal.dot(c.normal) > 0.2)
+            .min_by(|a, b| (a.at - c.at).length_squared().total_cmp(&(b.at - c.at).length_squared()));
+        c.open = near.map_or(1.0, |f| f.open);
+    }
 }
 
 /// The simple body: one rod for each bone, as thick as the skin there.
