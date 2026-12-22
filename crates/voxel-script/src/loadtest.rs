@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use voxel_net::compact::{self, Encoder};
 use voxel_net::core::{LogLine, ServerCore};
+use voxel_net::fast::Meter;
 use voxel_net::proto::{Action, ClientMsg};
 use voxel_net::{MAX_PLAYERS_CEILING, VERSION};
 use voxel_sim::{ActionKind, Input, TICK_HZ};
@@ -48,7 +48,8 @@ pub struct Load {
     pub tick_p95_ms: f64,
     pub tick_max_ms: f64,
     /// Writing the messages, milliseconds per tick for all players
-    /// together (a real server does it beside the tick, on other cores).
+    /// together (a real server does it beside the tick, on other cores,
+    /// and encrypts them, which is not counted).
     pub encode_ms: f64,
     /// Sent to each player, kB (1000 bytes) a second.
     pub down_kb_per_s_per_player: f64,
@@ -125,15 +126,14 @@ fn play(
             }
         }
     };
-    // A client's connection as the server has it: its encoder.
-    let mut lines: Vec<Encoder> = (0..players).map(|_| Encoder::default()).collect();
+    let mut lines: Vec<Meter> = (0..players).map(|_| Meter::default()).collect();
     let mut walks: Vec<(Walk, f64)> = (0..players as u64).map(|i| (Walk(0x9E37_79B9_7F4A_7C15 ^ i), 0.0)).collect();
     for i in 0..players {
         // The game's own limit is not what is measured.
         core.limits.players = MAX_PLAYERS_CEILING;
         core.connect(i as u64, VERSION, &format!("load{}", i + 1), true)?;
         for o in core.take_outgoing() {
-            lines[o.to as usize].encode(o.msg, &[]).map_err(|e| e.to_string())?;
+            lines[o.to as usize].down(o.msg, &[]).map_err(|e| e.to_string())?;
         }
         if stopped() {
             return Err("cancelled".into());
@@ -181,8 +181,8 @@ fn play(
             }
         }
         if t >= warm {
-            for (_, m) in &msgs {
-                up += compact::encode_client(m).map_err(|e| e.to_string())?.len();
+            for (id, m) in &msgs {
+                up += lines[*id as usize].up(m).map_err(|e| e.to_string())?;
             }
         }
         let t0 = Instant::now();
@@ -195,7 +195,7 @@ fn play(
         note(&mut core);
         if t < warm {
             for o in out {
-                lines[o.to as usize].encode(o.msg, &[]).map_err(|e| e.to_string())?;
+                lines[o.to as usize].down(o.msg, &[]).map_err(|e| e.to_string())?;
             }
             continue;
         }
@@ -204,7 +204,7 @@ fn play(
         down += blobs;
         let t0 = Instant::now();
         for o in out {
-            down += lines[o.to as usize].encode(o.msg, &[]).map_err(|e| e.to_string())?.len();
+            down += lines[o.to as usize].down(o.msg, &[]).map_err(|e| e.to_string())?;
         }
         encode_ms += t0.elapsed().as_secs_f64() * 1000.0;
     }

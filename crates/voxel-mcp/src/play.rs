@@ -719,7 +719,7 @@ struct Bot {
     id: u64,
     client: ClientCore,
     /// Writes what it is sent as the network would, to count the bytes.
-    line: voxel_net::compact::Encoder,
+    line: voxel_net::fast::Meter,
     arrived: bool,
     seen_messages: usize,
 }
@@ -893,7 +893,7 @@ impl PlaySession {
                 name: name.clone(),
                 id: i as u64 + 1,
                 client,
-                line: voxel_net::compact::Encoder::default(),
+                line: Default::default(),
                 arrived: false,
                 seen_messages: 0,
             });
@@ -920,7 +920,7 @@ impl PlaySession {
                 for m in b.client.take_out() {
                     any = true;
                     if self.count_bytes {
-                        self.bytes_up += voxel_net::compact::encode_client(&m).map_or(0, |f| f.len() as u64);
+                        self.bytes_up += b.line.up(&m).map_or(0, |n| n as u64);
                     }
                     match m {
                         ClientMsg::Hello { version, name, .. } => {
@@ -937,7 +937,7 @@ impl PlaySession {
                 if self.count_bytes {
                     // Counted as sent to a client over the network.
                     if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {
-                        self.bytes_down += b.line.encode(o.msg.clone(), &o.blob).map_or(0, |f| f.len() as u64);
+                        self.bytes_down += b.line.down(o.msg.clone(), &o.blob).map_or(0, |n| n as u64);
                     }
                 }
                 if let Some(b) = self.bots.iter_mut().find(|b| b.id == o.to) {

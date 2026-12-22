@@ -17,10 +17,11 @@ pub struct ServeArgs {
     /// World to play (default: the project's default world).
     #[arg(long)]
     pub world: Option<String>,
-    /// Port to listen on, on every network interface.
+    /// UDP port to listen on, on every network interface.
     #[arg(long, default_value_t = voxel_net::DEFAULT_PORT)]
     pub port: u16,
-    /// Join key players must give (default: a new random key).
+    /// Join key players must give (default: a new random key). Over the
+    /// internet keep the random one: short keys can be guessed.
     #[arg(long)]
     pub key: Option<String>,
     /// Most players at once, 1 to 256 (default 64, or what the game's
@@ -48,6 +49,15 @@ pub struct BotsArgs {
     pub key: String,
     #[arg(long, default_value_t = 60.0)]
     pub seconds: f64,
+    /// Play over a bad connection: percent of packets lost each way...
+    #[arg(long, default_value_t = 0.0)]
+    pub loss: f64,
+    /// ...milliseconds each packet takes, each way...
+    #[arg(long, default_value_t = 0.0)]
+    pub delay: f64,
+    /// ...and up to how much longer some take.
+    #[arg(long, default_value_t = 0.0)]
+    pub jitter: f64,
     /// Times a second each bot digs a hole.
     #[arg(long, default_value_t = 0.0)]
     pub digs: f64,
@@ -205,9 +215,31 @@ impl Walk {
 pub fn bots(a: &BotsArgs) -> i32 {
     let base = std::env::temp_dir().join(format!("voxel-bots-{}", std::process::id()));
     let mut bots = Vec::new();
+    let mut addr = a.addr.clone();
+    let mut bad = None;
+    if a.loss + a.delay + a.jitter > 0.0 {
+        use std::net::ToSocketAddrs;
+        let w = voxel_net::badnet::Weather {
+            loss: a.loss / 100.0,
+            delay_ms: a.delay,
+            jitter_ms: a.jitter,
+        };
+        let to = a.addr.to_socket_addrs().ok().and_then(|mut l| l.next());
+        match to.map(|to| voxel_net::badnet::BadNet::start(to, w)) {
+            Some(Ok(b)) => {
+                addr = b.addr.to_string();
+                bad = Some(b);
+            }
+            Some(Err(e)) => eprintln!("{e}"),
+            None => eprintln!("{}: no address", a.addr),
+        }
+        if bad.is_none() {
+            return 1;
+        }
+    }
     for i in 0..a.count {
         let name = format!("bot{}", i + 1);
-        match GameClient::connect(&a.addr, &name, &a.key, &base.join(&name)) {
+        match GameClient::connect(&addr, &name, &a.key, &base.join(&name)) {
             Ok(c) => bots.push((
                 c,
                 Walk {
@@ -267,15 +299,17 @@ pub fn bots(a: &BotsArgs) -> i32 {
             let corr: u64 = bots.iter().map(|b| b.0.core.stats.corrections).sum();
             let kin: u64 = bots.iter().map(|b| b.0.core.stats.bytes_in).sum();
             println!(
-                "{:.0} s: {} bots, ping {rtt:.0} ms, corrections {corr}, received {:.1} KB/s per bot",
+                "{:.0} s: {} bots, ping {rtt:.0} ms, corrections {corr}, received {:.1} KB/s per bot, longest wait for news {:.0} ms",
                 now,
                 bots.len(),
-                kin as f64 / 1024.0 / now / n
+                kin as f64 / 1024.0 / now / n,
+                bots.iter().map(|b| b.0.core.stats.longest_gap_ms).fold(0.0, f64::max)
             );
         }
         std::thread::sleep(Duration::from_millis(16));
     }
     drop(bots);
+    drop(bad);
     let _ = std::fs::remove_dir_all(&base);
     code
 }

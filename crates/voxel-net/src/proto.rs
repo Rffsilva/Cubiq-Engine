@@ -13,6 +13,8 @@ pub enum ClientMsg {
     Hello {
         version: u32,
         name: String,
+        /// The join key; over a connection the proof of knowing it
+        /// instead (see [`crate::quic::proof`]).
         key: String,
     },
     /// This tick's controls (one per client tick, 30 per second).
@@ -285,6 +287,36 @@ pub struct State {
     /// them, sent when they change; empty: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<Vec<BusyLine>>,
+}
+
+impl State {
+    /// A state that says nothing but its tick.
+    pub fn at(tick: u64) -> Self {
+        Self {
+            tick,
+            ack: 0,
+            you: None,
+            entities: Vec::new(),
+            moves: Vec::new(),
+            turns: Vec::new(),
+            gone: Vec::new(),
+            platforms: Vec::new(),
+            sounds: Vec::new(),
+            effects: Vec::new(),
+            hud: None,
+            cutscene: None,
+            ui: None,
+            dialogue: None,
+            items: None,
+            quests: None,
+            light: None,
+            digging: None,
+            first_person: None,
+            params: None,
+            marks: None,
+            busy: None,
+        }
+    }
 }
 
 /// A long job the game's scripts are doing, shown to players so the game

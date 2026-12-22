@@ -1592,6 +1592,14 @@ after every larger change.
   server (`cubiq tool play_load_test '{...}'` works there without an MCP
   client), with a release build. It measures the server's work, not the
   internet between players.
+- Bad connections: `cubiq serve` the game, then
+  `cubiq bots 127.0.0.1:7800 --key <key> --count 16 --loss 5 --delay 50
+  --jitter 20` plays it with 5% of the packets lost, 50 ms delay each way
+  and up to 20 ms more. It prints the ping, how often a player's own
+  movement was corrected and the longest wait for news.
+- Connections are encrypted and use UDP: a server on the internet needs
+  its UDP port (7800 by default) open. Keep the random join key: a short
+  one can be guessed.
 - Too slow? `play_profile` shows which script takes the time. Otherwise
   fewer moving entities near each other, or fewer digs.
 - A game takes 64 players unless its scripts say otherwise:
