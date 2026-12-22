@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use voxel_anim::builtin::{PERSON, cut_model, person as person_rig};
 use voxel_anim::{Clip, ClipEvent, Ease, Key, Part, Rig};
 
 use crate::CharacterAsset;
@@ -300,6 +301,7 @@ fn clip(length: f64, looping: bool, tracks: Vec<(&str, Vec<Key>)>, events: Vec<(
         looping,
         tracks: tracks.into_iter().map(|(n, k)| (n.to_string(), k)).collect(),
         events: events.into_iter().map(|(t, n)| ClipEvent { t, name: n.into() }).collect(),
+        speed: None,
     }
 }
 
@@ -310,6 +312,7 @@ fn part(rig: &str, name: &str, parent: Option<&str>, pivot: [f64; 3], offset: [f
         parent: parent.map(Into::into),
         pivot,
         offset,
+        carry: None,
     }
 }
 
@@ -380,20 +383,23 @@ impl Default for Outfit {
 }
 
 fn person(name: &str, o: Outfit, action: Action) -> CharacterAsset {
-    let mut rig = voxel_anim::builtin_rig(voxel_anim::PLAYER_RIG).expect("the engine's person rig");
-    for p in &mut rig.parts {
-        p.model = format!("{name}_{}", p.name);
-    }
+    let mut rig = person_rig(|part| format!("{name}_{part}"));
     let desc = LIST.iter().find(|l| l.0 == name).map_or("", |l| l.1);
     rig.description = format!("{desc} 1.75 m, facing +x. From the engine's starter library.");
-    let mut parts = vec![
-        (format!("{name}_torso"), torso(&o)),
-        (format!("{name}_head"), head(&o)),
-        (format!("{name}_arm_l"), arm(&o)),
-        (format!("{name}_arm_r"), arm(&o)),
-        (format!("{name}_leg_l"), leg(&o)),
-        (format!("{name}_leg_r"), leg(&o)),
-    ];
+    let mut parts = vec![(format!("{name}_head"), head(&o))];
+    for c in &PERSON {
+        let (whole, sides): (Grid, &[&str]) = match c.whole {
+            "torso" => (torso(&o), &[""]),
+            "arm" => (arm(&o), &["_l", "_r"]),
+            _ => (leg(&o), &["_l", "_r"]),
+        };
+        let (size, voxels) = cut_model(c, whole.size, &whole.voxels);
+        for side in sides {
+            let mut g = Grid::new(size.x, size.y, size.z);
+            g.voxels.clone_from(&voxels);
+            parts.push((format!("{name}_{}{side}", c.part), g));
+        }
+    }
     // The head is 9 voxels, its centre 0.15 m above the neck.
     let head_top = 0.15 + m(9) / 2.0;
     let hat = match o.hat {
@@ -561,85 +567,13 @@ fn leg(o: &Outfit) -> Grid {
 }
 
 fn add_action(rig: &mut Rig, action: Action) {
-    let (name, c) = match action {
-        Action::Wave => (
-            "wave",
-            clip(
-                1.6,
-                false,
-                vec![(
-                    "arm_r",
-                    vec![
-                        key(0.0, [0.0; 3]),
-                        key(0.3, [-150.0, 0.0, 10.0]),
-                        key(0.6, [-120.0, 0.0, 10.0]),
-                        key(0.9, [-150.0, 0.0, 10.0]),
-                        key(1.2, [-120.0, 0.0, 10.0]),
-                        key(1.6, [0.0; 3]),
-                    ],
-                )],
-                vec![],
-            ),
-        ),
-        Action::Attack => (
-            "attack",
-            clip(
-                0.6,
-                false,
-                vec![
-                    (
-                        "arm_r",
-                        vec![
-                            key(0.0, [0.0; 3]),
-                            key(0.2, [0.0, 0.0, 150.0]),
-                            key(0.35, [0.0, 0.0, -40.0]),
-                            key(0.6, [0.0; 3]),
-                        ],
-                    ),
-                    (
-                        "torso",
-                        vec![
-                            key(0.0, [0.0; 3]),
-                            key(0.2, [0.0, 15.0, 0.0]),
-                            key(0.35, [0.0, -20.0, -8.0]),
-                            key(0.6, [0.0; 3]),
-                        ],
-                    ),
-                ],
-                vec![(0.33, "hit")],
-            ),
-        ),
-        Action::Cast => (
-            "cast",
-            clip(
-                1.2,
-                false,
-                vec![
-                    (
-                        "arm_l",
-                        vec![
-                            key(0.0, [0.0; 3]),
-                            key(0.4, [20.0, 0.0, 160.0]),
-                            key(0.8, [20.0, 0.0, 100.0]),
-                            key(1.2, [0.0; 3]),
-                        ],
-                    ),
-                    (
-                        "arm_r",
-                        vec![
-                            key(0.0, [0.0; 3]),
-                            key(0.4, [-20.0, 0.0, 160.0]),
-                            key(0.8, [-20.0, 0.0, 100.0]),
-                            key(1.2, [0.0; 3]),
-                        ],
-                    ),
-                    ("head", vec![key(0.0, [0.0; 3]), key(0.4, [0.0, 0.0, 15.0]), key(1.2, [0.0; 3])]),
-                ],
-                vec![(0.75, "cast")],
-            ),
-        ),
+    let (name, source) = match action {
+        Action::Wave => ("wave", include_str!("moves/wave.kata")),
+        Action::Attack => ("attack", include_str!("moves/attack.kata")),
+        Action::Cast => ("cast", include_str!("moves/cast.kata")),
         Action::Bite | Action::Eat => unreachable!("people do not bite"),
     };
+    let c = voxel_anim::kata::from_source(rig, source).expect("a library movement");
     rig.clips.insert(name.into(), c);
 }
 

@@ -1,0 +1,13 @@
+// Off the ground and up: one knee drives up, the arms swing up and out.
+// Held until the character comes down. The game moves the body.
+body human height=1.75
+in_place
+length 0.4
+lag 0.03
+pose push: hips bend=8; spine bend=4; neck bend=-6; legs swing=4; knees bend=14; feet point=38; arms swing=-15 spread=14; elbows bend=45
+pose rise: hips bend=10; spine bend=4; chest bend=-4; neck bend=-8; leg_r swing=72; knee_r bend=88; foot_r point=10; leg_l swing=4; knee_l bend=34; foot_l point=32; arm_l swing=100 spread=28; elbow_l bend=50; arm_r swing=35 spread=48; elbow_r bend=70
+at 0 push
+at 0.14 rise: arm_l swing=60 spread=20; arm_r swing=10 spread=30; elbow_r bend=60
+at 0.24 rise
+at 0.4 rise stop: leg_r swing=64; knee_r bend=80; arm_l swing=90 spread=36
+event 0 jump

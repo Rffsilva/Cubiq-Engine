@@ -1,0 +1,14 @@
+// A spell: both hands gather overhead, then push it out ahead.
+body human height=1.75
+length 1.2
+lag 0.02
+pose stand: hips bend=2; legs swing=6; knees bend=12; foot_l on=0.12,0,-0.14; foot_r on=-0.10,0,0.15; arms swing=10 spread=8; elbows bend=25
+pose gather = stand: hips bend=-3; spine bend=-6; chest bend=-8; neck bend=-8; arms swing=150 spread=24; elbows bend=62; hands swing=-20
+pose throw = stand: hips bend=8; spine bend=8; chest bend=6; neck bend=-12; arms swing=88 spread=4; elbows bend=8; hands swing=60
+at 0 stand: hips fwd=0
+at 0.42 gather: hips fwd=-0.04
+at 0.58 gather: hips fwd=-0.05; elbows bend=80
+at 0.75 throw snap: hips fwd=0.08
+at 0.90 throw: hips fwd=0.08
+at 1.2 stand stop: hips fwd=0
+event 0.75 cast
