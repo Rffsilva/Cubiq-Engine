@@ -526,6 +526,31 @@ a dog's gaits, a bird, a snake, an insect...).
   under 2 mm). `within_mm: 30` gives a short sketch to edit. A take starts
   at the origin facing forward; `keep_place: true` leaves it where it
   stood in its scene (two people recorded together).
+- `motion_from_video {"file": "refs/dance.json", "onto_height": 1.75,
+  "save_as": "dance"}` starts a movement from a flat video. The file holds
+  where the person's joints are in each picture, as any pose program
+  writes them (`coco`, `openpose`, `mediapipe`) or as you marked them;
+  `motion_language`, "From a flat video", shows it. The engine finds the
+  third dimension, keeps standing feet still and says in `unsure` where it
+  had to guess how far away a joint is: look at the video there and add
+  `hints` (`{"t": 2.0, "joint": "hand_r", "nearer_than": "chest"}`). It
+  does not find the joints in the video itself. A program that does, tried
+  with this (Python; `pip install mediapipe`, and the model from
+  `storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task`):
+
+      import sys, json, cv2, mediapipe as mp
+      from mediapipe.tasks.python import vision, BaseOptions
+      find = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
+          base_options=BaseOptions(model_asset_path="pose_landmarker_heavy.task"),
+          running_mode=vision.RunningMode.VIDEO))
+      video = cv2.VideoCapture(sys.argv[1]); fps = video.get(cv2.CAP_PROP_FPS)
+      frames = []
+      while (got := video.read())[0]:
+          h, w = got[1].shape[:2]
+          image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(got[1], cv2.COLOR_BGR2RGB))
+          body = find.detect_for_video(image, int(len(frames) * 1000 / fps)).pose_landmarks
+          frames.append([[p.x * w, p.y * h, p.visibility] for p in body[0]] if body else None)
+      json.dump({"size": [w, h], "fps": fps, "joints": "mediapipe", "frames": frames}, open(sys.argv[2], "w"))
 - `motion_compare {"a": {"file": "refs/kick.bvh"}, "b": {"name":
   "my-kick"}}` measures how alike two movements are.
 - `motion_source` gives the Kata of a movement; `motion_delete` removes
