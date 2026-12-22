@@ -1,0 +1,160 @@
+model temple "a ruined moon temple on a floating rock, a glowing crystal in the middle"
+style storybook round=0 wobble=0.002
+color rock #b3a5c4 to=#7f74a8 along=down surface=rock size=0.7 depth=0.07 rough=0.95
+color grass #7fa650 to=#5f8f4a along=down surface=rough size=0.3 depth=0.03 rough=0.95
+color marble #e6dcc6 to=#c3b4a6 along=down surface=rough size=0.35 depth=0.012 rough=0.85
+color paving #b9adb4 surface=rough size=0.4 depth=0.01 rough=0.9
+color moon #f2c95c glow=0.35 rough=0.4
+color crystal #46d3f2 to=#8f7bf0 along=down glow=0.55 rough=0.15
+color ivy #4f8248 surface=rough size=0.12 depth=0.03
+color facet #c9f7ff glow=0.8
+color rune #7feaff glow=1
+color bloom #f4a6c0
+
+// a rough hanging stone: wide top, one low point
+def fang_rock r=1 deep=2 lean=0 seed=1 c=rock
+  hull r*(0.85+0.2*rnd(seed)),0,0 r*0.5,0.05,r*0.85 -r*0.45,0,r*0.95 -r*(0.9+0.15*rnd(seed+1)),0,r*0.05 -r*0.5,0,-r*0.85 r*0.5,0,-r*0.9 r*0.7,-deep*0.35,r*0.25 -r*0.1,-deep*0.4,r*0.72 -r*0.72,-deep*0.32,-r*0.1 r*0.1,-deep*0.38,-r*0.7 lean+r*0.16,-deep*0.85,0 lean-r*0.1,-deep*0.9,r*0.12 lean,-deep,-r*0.08 round=r*0.05 color=c
+end
+
+// a fluted pillar; whole=1 has its cap, otherwise the top is snapped at a slant
+def pillar h=3.4 r=0.3 whole=1 slant=25
+  cyl r=r*0.98,r*0.86 height=h base color=marble
+  cut cyl r=r*0.13 height=h-0.75 base at=r*0.98,0.42,0 ring=10 color=paving
+  box size=r*3,0.16,r*3 base round=0.03 color=marble
+  cyl r=r*1.35,r*1.12 height=0.2 base at=0,0.15,0 round=0.04 color=marble
+  if whole>0
+    cyl r=r*0.9,r*1.4 height=0.22 base at=0,h-0.3,0 round=0.03 color=marble
+    box size=r*3.1,0.15,r*3.1 base at=0,h-0.1,0 round=0.03 color=marble
+  else
+    cut box size=2,1,2 at=0.08,h+0.33,0 turn=slant,slant*0.6,0 color=paving
+    cut box size=1,1,1 at=-0.42,h+0.1,0.3 turn=-35,20,30 color=paving
+  end
+end
+
+// ---- the floating rock ----
+part isle at=0,5.6,0
+  use fang_rock r=4.7 deep=4 lean=0.2 seed=3
+  use fang_rock r=2.9 deep=5.2 lean=-0.2 seed=8 at=-0.5,-0.4,0.3
+  use fang_rock r=1.7 deep=3.9 lean=0.3 seed=5 at=2.1,-0.5,-1.5
+  use fang_rock r=1.6 deep=3.9 lean=0 seed=11 at=1.5,-0.5,2.2
+  use fang_rock r=1.5 deep=3.6 lean=-0.2 seed=14 at=-2.5,-0.4,-1.7
+  use fang_rock r=1.3 deep=3 lean=0 seed=17 at=-2.4,-0.4,2.4
+part turf on isle at=0,0,0
+  hull 4.95,0,0.5 4.2,0,2.9 2.2,0,4.4 -0.3,0,4.75 -2.7,0,4.2 -4.6,0,2.1 -4.9,0,-0.7 -3.6,0,-3.4 -1.1,0,-4.8 1.7,0,-4.7 4,0,-3.1 4.3,0.28,0.4 2,0.3,3.8 -2.3,0.33,3.7 -4.2,0.33,0 -2.4,0.34,-3.6 1.8,0.3,-3.9 2,-0.2,2 -2,-0.2,2 -2,-0.2,-2 2,-0.2,-2 round=0.1 color=grass
+  for i 1..22
+    let a = i*16.4
+    ball at=(4.45+0.25*rnd(i))*cos(a),-0.12,(4.35+0.25*rnd(i))*sin(a) size=0.9,0.5+0.9*rnd(i+40),1 blend=0.2 color=grass
+  end
+
+// ---- floor and stairs ----
+part floor on isle at=-0.5,0.25,0
+  cyl r=3.45,3.35 height=0.5 base round=0.05 color=marble
+  cyl r=3.05,3 height=0.55 base at=0,0.45,0 round=0.04 color=marble
+  cyl r=2.75 height=0.06 base at=0,0.97,0 color=paving
+  ring r=1.75 thick=0.09,0.05 at=0,1.03,0 color=moon
+  box size=0.7,0.05,0.05 at=2.25,1.02,0 ring=16 color=marble
+part stairs on floor at=2.7,0,0
+  box size=2.1-0.29*i,0.17*(i+1),1.7 base at=(2.1-0.29*i)/2,-0.02,0 copies=6 round=0.015 color=marble
+  box size=2.1,0.45,0.32 base at=1.05,-0.05,1 pair round=0.04 color=marble
+  hull 0,0,0.86 0,0,1.14 1.9,0,0.86 1.9,0,1.14 0,1.25,0.86 0,1.25,1.14 0.35,1.25,0.86 0.35,1.25,1.14 1.9,0.55,0.86 1.9,0.55,1.14 pair round=0.03 color=marble
+  box size=0.44,0.75,0.44 base at=2,0,1 pair round=0.04 color=marble
+part orb on stairs at=2,0.98,1 pair
+  ball size=0.42 color=moon
+
+// ---- pillars: three whole at the back, the rest broken ----
+part pillar1 on floor at=2.4*cos(150),1,2.4*sin(150)
+  use pillar h=3.5
+part pillar2 on floor at=-2.4,1,0
+  use pillar h=3.5
+part pillar3 on floor at=2.4*cos(210),1,2.4*sin(210)
+  use pillar h=3.5
+part pillar4 on floor at=2.4*cos(105),1,2.4*sin(105) turn=0,0,80
+  use pillar h=2.5 whole=0
+part pillar5 on floor at=2.4*cos(255),1,2.4*sin(255) turn=0,0,200
+  use pillar h=1.5 whole=0 slant=18
+part pillar6 on floor at=2.4*cos(48),1,2.4*sin(48) turn=0,0,150
+  use pillar h=1 whole=0 slant=20
+part pillar7 on floor at=2.4*cos(312),1,2.4*sin(312) turn=0,0,-60
+  use pillar h=2.9 whole=0 slant=28
+meant pillar=7 orb=2 crystal=1 moon=1
+
+// ---- the beam over the back pillars and the moon on it ----
+part lintel on floor at=0,4.55,0
+  hull -2.4-0.27,0,0 -2.4+0.27,0,0 -2.4-0.27,0.36,0 -2.4+0.27,0.36,0 2.67*cos(150),0,2.67*sin(150) 2.13*cos(150),0,2.13*sin(150) 2.67*cos(150),0.36,2.67*sin(150) 2.13*cos(150),0.36,2.13*sin(150) pair round=0.03 color=marble
+  hull -2.75,0.33,0 -2.05,0.33,0 -2.75,0.5,0 -2.05,0.5,0 2.75*cos(150),0.33,2.75*sin(150) 2.05*cos(150),0.33,2.05*sin(150) 2.75*cos(150),0.5,2.75*sin(150) 2.05*cos(150),0.5,2.05*sin(150) pair round=0.03 color=marble
+part moon on lintel at=-2.4,1.5,0
+  cyl r=1.15 height=0.26 aim=front round=0.05 color=moon
+  cut cyl r=0.93 height=1 aim=front at=0,0.4,0.14 color=moon
+  box size=0.5,0.3,0.7 at=0,-1.05,0 round=0.04 color=marble
+
+// ---- crystal ----
+part altar on floor at=0,1,0
+  cyl r=0.85,0.8 height=0.2 base round=0.03 color=marble
+  cyl r=0.55,0.42 height=0.45 base at=0,0.18,0 round=0.03 color=marble
+  cyl r=0.45,0.62 height=0.16 base at=0,0.6,0 round=0.03 color=marble
+  box size=0.04,0.2,0.05 at=0.49,0.4,0 ring=8 color=rune
+part crystal on altar at=0,2.1,0 turn=4,7,0 scale=1.25
+  hull 0,1.15,0 0.4,0.35,0 0.2,0.35,0.35 -0.2,0.35,0.35 -0.4,0.35,0 -0.2,0.35,-0.35 0.2,0.35,-0.35 0.34,-0.25,0 0.17,-0.25,0.3 -0.17,-0.25,0.3 -0.34,-0.25,0 -0.17,-0.25,-0.3 0.17,-0.25,-0.3 0,-1,0 color=crystal
+  paint hull 0,1.2,0 0.42,0.35,0 0.21,0.35,0.37 0.35,-0.25,0 0.18,-0.25,0.31 0,-1.05,0 color=facet
+  paint hull 0,1.2,0 -0.42,0.35,0 -0.21,0.35,-0.37 -0.35,-0.25,0 -0.18,-0.25,-0.31 0,-1.05,0 color=facet
+part shard on altar at=0.8,1.5,0.2 turn=15,20,0
+  hull 0,0.32,0 0.1,0.05,0 -0.05,0.05,0.09 -0.05,0.05,-0.09 0,-0.25,0 color=crystal
+  hull -0.9,0.92,0.75 -0.8,0.65,0.75 -0.95,0.65,0.84 -0.95,0.65,0.66 -0.9,0.35,0.75 color=crystal
+  hull -0.8,0.42,-0.95 -0.7,0.15,-0.95 -0.85,0.15,-0.86 -0.85,0.15,-1.04 -0.8,-0.15,-0.95 color=crystal
+
+// ---- ruin on the ground ----
+part fallen on isle at=0.9,0.52,3.75 turn=0,0,20
+  cyl -0.8,0,0 0.75,0,0 r=0.24 color=marble
+  cut cyl -0.9,0,0 0.8,0,0 r=0.035 at=0,0.245*cos(i*36),0.245*sin(i*36) copies=10 color=paving
+  cyl 1,-0.02,0.1 1.5,-0.02,0.25 r=0.24 color=marble
+part rubble on isle at=0,0.3,0
+  for i 1..9
+    let a = i*41+15
+    use rock size=0.35+0.4*rnd(i) seed=i color=marble at=4*cos(a),-0.03,4*sin(a)
+  end
+part tree on isle at=-2.9,0.25,-3 turn=-8,-14,0
+  use tree height=3.4 crown=1.1
+part bushes on isle at=0,0.35,0
+  ball at=3.1,0.05,2.3 size=0.7,0.5,0.8 color=ivy
+  ball at=2.8,0.05,2.75 size=0.5,0.4,0.5 color=ivy
+  ball at=3.2,0.05,-2.3 size=0.8,0.55,0.7 color=ivy
+  ball at=3.2+0.3*cos(i*70),0.3-0.03*i,-2.3+0.3*sin(i*70) size=0.11 copies=6 color=bloom
+  ball at=3.1+0.3*cos(i*70),0.27-0.03*i,2.3+0.32*sin(i*70) size=0.11 copies=6 color=bloom
+
+// ---- stones that lead up out of the air ----
+part step_stone on isle at=6.2,-0.55,0.35
+  use fang_rock r=0.75 deep=1.3 seed=21
+  ball size=1.45,0.24,1.4 color=grass
+part step_stone_low on isle at=7.7,-1.35,-0.35
+  use fang_rock r=0.55 deep=0.95 seed=25
+  ball size=1.05,0.2,1.05 color=grass
+part islet on isle at=-1,-2.2,6
+  use fang_rock r=0.9 deep=1.7 seed=31
+  ball size=1.75,0.3,1.7 color=grass
+
+// ivy climbing two of the pillars and hanging over the edge
+def ivy_climb h=2 r=0.31
+  tube r*cos(0),0.1,r*sin(0) r*cos(70),h*0.25,r*sin(70) r*cos(150),h*0.5,r*sin(150) r*cos(230),h*0.75,r*sin(230) r*cos(300),h,r*sin(300) r=0.05,0.03 color=ivy
+  for i 0..26
+    let a = i*11.5+40*(rnd(i)-0.5)
+    ball at=(r+0.02)*cos(a),0.05+h*i/26+0.25*(rnd(i+50)-0.5),(r+0.02)*sin(a) size=(0.17+0.2*rnd(i))*(1.15-0.02*i) blend=0.03 color=ivy
+  end
+end
+part ivy1 on pillar1
+  use ivy_climb h=2.6
+part ivy7 on pillar7
+  use ivy_climb h=1.7
+part vines on isle
+  for i 1..9
+    let a = i*39+20
+    let d = 1.1+1.6*rnd(i+3)
+    tube 4.6*cos(a),-0.1,4.5*sin(a) 4.75*cos(a),-0.3-d*0.4,4.65*sin(a) 4.5*cos(a+3),-0.3-d,4.4*sin(a+3) r=0.07,0.05,0.015 color=ivy
+    for k 0..6
+      let f = k/6
+      ball at=(4.73-0.18*f)*cos(a+3*f+3*(rnd(k+i*7)-0.5)),-0.25-d*(0.1+0.85*f),(4.63-0.18*f)*sin(a+3*f+3*(rnd(k+i*7)-0.5)) size=(0.36-0.2*f)*(0.8+0.5*rnd(k*3+i)),0.3-0.1*f,0.3-0.14*f blend=0.04 color=ivy
+    end
+  end
+part ivy4 on pillar4
+  use ivy_climb h=0.9
+part ivy_steps on stairs at=1.2,0.75,1
+  ball at=-0.35+0.16*i,0.34-0.17*i,0.16+0.05*rnd(i) size=0.24+0.14*rnd(i+4) copies=6 blend=0.04 color=ivy

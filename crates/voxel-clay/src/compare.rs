@@ -40,7 +40,11 @@ pub struct Ready {
 }
 
 pub fn as_skin(m: &Mesh) -> Skin {
-    let colours = m.paint.iter().map(|p| (p.rgb * 255.0).round().to_array().map(|v| v.clamp(0.0, 255.0) as u8)).collect();
+    let colours = m
+        .paint
+        .iter()
+        .map(|p| (p.rgb * 255.0).round().to_array().map(|v| v.clamp(0.0, 255.0) as u8))
+        .collect();
     let faces = m.faces.iter().map(|f| f.map(|i| (i, i))).collect();
     Skin::new(m.at.clone(), faces, colours, 0.0, 40.0)
 }
@@ -79,7 +83,15 @@ impl Ready {
         let skin = as_skin(&mesh);
         let (lo, hi) = mesh.bounds();
         let area = (0..mesh.faces.len()).map(|f| mesh.normal(f).length() * 0.5).sum();
-        Ready { spots: strew(&mesh, SPOTS), skin, lo, hi, area, fill: None, mesh }
+        Ready {
+            spots: strew(&mesh, SPOTS),
+            skin,
+            lo,
+            hi,
+            area,
+            fill: None,
+            mesh,
+        }
     }
 
     /// Which cells of a grid over `lo..hi` are inside.
@@ -123,7 +135,9 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
         spread(a.spots.chunks(500).collect(), |c| {
             c.iter()
                 .map(|(p, n, col)| {
-                    let Some((d, f, w)) = b.skin.nearest(*p) else { return (1.0, 90.0, 100.0) };
+                    let Some((d, f, w)) = b.skin.nearest(*p) else {
+                        return (1.0, 90.0, 100.0);
+                    };
                     let m = b.mesh.normal(f).normalize_or_zero();
                     // Faces seen from both sides count the same either way.
                     let turn = n.dot(m).abs().min(1.0).acos().to_degrees();
@@ -151,9 +165,25 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
     // From eight sides, both in the same frame.
     let lo = real.lo.min(ours.lo);
     let hi = real.hi.max(ours.hi);
-    let views: Vec<(f32, f32)> = vec![(0.0, 0.0), (90.0, 0.0), (180.0, 0.0), (270.0, 0.0), (35.0, 20.0), (145.0, 20.0), (0.0, 85.0), (215.0, -20.0)];
+    let views: Vec<(f32, f32)> = vec![
+        (0.0, 0.0),
+        (90.0, 0.0),
+        (180.0, 0.0),
+        (270.0, 0.0),
+        (35.0, 20.0),
+        (145.0, 20.0),
+        (0.0, 85.0),
+        (215.0, -20.0),
+    ];
     let seen = spread(views, |(yaw, pitch)| {
-        let v = View { yaw, pitch, width: 160, height: 160, frame: Some((lo, hi)), ..View::default() };
+        let v = View {
+            yaw,
+            pitch,
+            width: 160,
+            height: 160,
+            frame: Some((lo, hi)),
+            ..View::default()
+        };
         let (a, b) = (plain(&ours.mesh, &v), plain(&real.mesh, &v));
         let (mut both, mut any, mut deep, mut lines, mut nl) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
         let edge = |m: &[Option<(Vec3, Vec3, f32)>], i: usize| -> Option<f32> {
@@ -202,7 +232,8 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
         let mut h = vec![0.0f32; 8 * 8 * 8];
         for (_, _, c) in &r.spots {
             let l = lab(*c);
-            let q = [(l.x / 100.0, 8.0), ((l.y + 80.0) / 160.0, 8.0), ((l.z + 80.0) / 160.0, 8.0)].map(|(v, n)| ((v * n) as i32).clamp(0, 7) as usize);
+            let q = [(l.x / 100.0, 8.0), ((l.y + 80.0) / 160.0, 8.0), ((l.z + 80.0) / 160.0, 8.0)]
+                .map(|(v, n)| ((v * n) as i32).clamp(0, 7) as usize);
             // Shared with the next bins, so a hair's difference is no jump.
             h[q[0] * 64 + q[1] * 8 + q[2]] += 1.0 / r.spots.len() as f32;
         }
@@ -215,20 +246,65 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
     let area = (ours.area / real.area.max(1e-12)).max(1e-3).ln().abs();
 
     let mut m = vec![
-        ("distance", fall(both(0), 1.0), 2.0, format!("surfaces {:.2}% of the size apart on average", both(0))),
+        (
+            "distance",
+            fall(both(0), 1.0),
+            2.0,
+            format!("surfaces {:.2}% of the size apart on average", both(0)),
+        ),
         ("coverage", f1 * 100.0, 1.5, format!("{:.0}% of the surface within 1%", f1 * 100.0)),
         ("worst", fall(worst, 3.0), 1.0, format!("95% of the surface within {worst:.2}%")),
-        ("directions", fall(both(1), 28.0), 1.0, format!("surfaces face {:.0} degrees apart on average", both(1))),
-        ("outline", outline * 100.0, 1.5, format!("outlines overlap {:.0}% over 8 views", outline * 100.0)),
-        ("depth", fall(depth, 2.5), 1.0, format!("{depth:.2}% nearer or farther on average, as seen")),
-        ("edges", 100.0 * (1.0 - lines).max(0.0), 0.7, format!("{:.0}% of edges and creases where they should be", 100.0 * (1.0 - lines))),
+        (
+            "directions",
+            fall(both(1), 28.0),
+            1.0,
+            format!("surfaces face {:.0} degrees apart on average", both(1)),
+        ),
+        (
+            "outline",
+            outline * 100.0,
+            1.5,
+            format!("outlines overlap {:.0}% over 8 views", outline * 100.0),
+        ),
+        (
+            "depth",
+            fall(depth, 2.5),
+            1.0,
+            format!("{depth:.2}% nearer or farther on average, as seen"),
+        ),
+        (
+            "edges",
+            100.0 * (1.0 - lines).max(0.0),
+            0.7,
+            format!("{:.0}% of edges and creases where they should be", 100.0 * (1.0 - lines)),
+        ),
         ("size", fall(sizes, 5.0), 1.0, format!("box off by {sizes:.1}%")),
-        ("area", fall(area, 0.35), 0.5, format!("{:.0}% of the surface area", ours.area / real.area.max(1e-12) * 100.0)),
-        ("colour", fall(both(2), 18.0), 2.0, format!("colours {:.1} apart (2 can just be seen, 20 is another colour)", both(2))),
-        ("palette", 100.0 * (1.0 - palette), 1.0, format!("{:.0}% of the colours shared", 100.0 * (1.0 - palette))),
+        (
+            "area",
+            fall(area, 0.35),
+            0.5,
+            format!("{:.0}% of the surface area", ours.area / real.area.max(1e-12) * 100.0),
+        ),
+        (
+            "colour",
+            fall(both(2), 18.0),
+            2.0,
+            format!("colours {:.1} apart (2 can just be seen, 20 is another colour)", both(2)),
+        ),
+        (
+            "palette",
+            100.0 * (1.0 - palette),
+            1.0,
+            format!("{:.0}% of the colours shared", 100.0 * (1.0 - palette)),
+        ),
     ];
     match (solid, volume) {
-        (Some(s), Some(v)) => m.push(("solid", 100.0 * s.powf(0.7) * (0.5 + fall(v, 0.35) / 200.0), 1.5, format!("insides overlap {:.0}%", s * 100.0))),
+        (Some(s), Some(v)) => m.push((
+            "solid",
+            100.0 * s.powf(0.7) * (0.5 + fall(v, 0.35) / 200.0),
+            1.5,
+            format!("insides overlap {:.0}%", s * 100.0),
+        )),
         _ => m.push(("solid", 100.0, 0.0, "only thin sheets: nothing inside to compare".into())),
     }
     let sum = |f: &dyn Fn(&str) -> bool| {
@@ -240,7 +316,10 @@ pub fn compare(ours: &Ready, real: &Ready) -> Likeness {
         score: sum(&|_| true),
         form: sum(&|n| !tint(n)),
         colour: sum(&tint),
-        measures: m.into_iter().map(|(name, score, _, measured)| Measure { name, score, measured }).collect(),
+        measures: m
+            .into_iter()
+            .map(|(name, score, _, measured)| Measure { name, score, measured })
+            .collect(),
     }
 }
 

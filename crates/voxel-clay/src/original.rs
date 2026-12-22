@@ -53,14 +53,20 @@ pub fn load(path: &Path) -> Result<Original, String> {
         return Err("no faces with a size".into());
     }
     let faces = tris.len();
-    let (lo, hi) = tris.iter().flat_map(|t| t.p).fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+    let (lo, hi) = tris
+        .iter()
+        .flat_map(|t| t.p)
+        .fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
     let size = (hi - lo).max_element();
     let look = |t: &Tri, w: Vec3| -> (Vec3, f32) {
         let c = t.c[0] * w.x + t.c[1] * w.y + t.c[2] * w.z;
         match (t.tex, t.uv) {
             (Some(i), Some(uv)) => {
                 let s = src.textures[i].sample(uv[0] * w.x + uv[1] * w.y + uv[2] * w.z);
-                (c * Vec3::new(s[0] as f32, s[1] as f32, s[2] as f32) / 255.0, t.a * s[3] as f32 / 255.0)
+                (
+                    c * Vec3::new(s[0] as f32, s[1] as f32, s[2] as f32) / 255.0,
+                    t.a * s[3] as f32 / 255.0,
+                )
             }
             _ => (c, t.a),
         }
@@ -88,7 +94,11 @@ pub fn load(path: &Path) -> Result<Original, String> {
             let s = spots.map(|w| look(t, w).0);
             // What the corners alone would show there.
             let off = (3..7)
-                .map(|i| (s[0] * spots[i].x + s[1] * spots[i].y + s[2] * spots[i].z - s[i]).abs().max_element())
+                .map(|i| {
+                    (s[0] * spots[i].x + s[1] * spots[i].y + s[2] * spots[i].z - s[i])
+                        .abs()
+                        .max_element()
+                })
                 .fold(0.0, f32::max);
             if off < 0.07 {
                 continue;
@@ -124,7 +134,10 @@ pub fn load(path: &Path) -> Result<Original, String> {
             let mut w = Vec3::splat(0.05);
             w[k] = 0.9;
             mesh.at.push(*p);
-            mesh.paint.push(Paint { rgb: look(t, w).0, ..Default::default() });
+            mesh.paint.push(Paint {
+                rgb: look(t, w).0,
+                ..Default::default()
+            });
         }
         mesh.faces.push([n, n + 1, n + 2]);
         mesh.part.push(t.part);
@@ -133,7 +146,11 @@ pub fn load(path: &Path) -> Result<Original, String> {
     if mesh.faces.is_empty() {
         return Err("everything in it is see-through".into());
     }
-    Ok(Original { mesh, names: src.parts, faces })
+    Ok(Original {
+        mesh,
+        names: src.parts,
+        faces,
+    })
 }
 
 fn cut(t: &Tri, out: &mut Vec<Tri>, split: &dyn Fn(Vec3, Vec3) -> bool) {
@@ -179,15 +196,14 @@ pub fn weld(m: &Mesh) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let k = 4e5 / (hi - lo).max_element().max(1e-9);
     let mut ids: HashMap<[i32; 3], u32> = HashMap::new();
     let mut at = Vec::new();
-    let map: Vec<u32> = m
-        .at
-        .iter()
-        .map(|p| {
-            *ids.entry(((*p - lo) * k).round().as_ivec3().to_array()).or_insert_with(|| {
-                at.push(*p);
-                at.len() as u32 - 1
+    let map: Vec<u32> =
+        m.at.iter()
+            .map(|p| {
+                *ids.entry(((*p - lo) * k).round().as_ivec3().to_array()).or_insert_with(|| {
+                    at.push(*p);
+                    at.len() as u32 - 1
+                })
             })
-        })
-        .collect();
+            .collect();
     (at, m.faces.iter().map(|f| f.map(|i| map[i as usize])).collect())
 }

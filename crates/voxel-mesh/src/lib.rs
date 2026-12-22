@@ -146,9 +146,7 @@ pub fn load_gltf(path: &Path) -> Result<Mesh, String> {
                 .unwrap_or_default();
             s.joints()
                 .enumerate()
-                .map(|(i, j)| {
-                    world.get(&j.index()).copied().unwrap_or(Mat4::IDENTITY) * inverse.get(i).copied().unwrap_or(Mat4::IDENTITY)
-                })
+                .map(|(i, j)| world.get(&j.index()).copied().unwrap_or(Mat4::IDENTITY) * inverse.get(i).copied().unwrap_or(Mat4::IDENTITY))
                 .collect()
         });
         for prim in gmesh.primitives() {

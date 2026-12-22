@@ -74,6 +74,16 @@ and `aim` are already done). `pair` makes `_r` and `_l`; `copies=3` makes
 three pairs is six wings: wing1_r wing1_l ... wing3_l. `n` is a part's
 number, `side` is 1 right, -1 left.
 
+Good to know: without `on` a part stands on the model itself, whatever is
+indented under it (indenting is only for the eye; the body made by `body`
+is the exception: say `on chest`). Shapes before any `part` go in a part
+called `main`. `scale=0.8` makes a part and all on it smaller, `detail=2`
+works it out twice as fine (small faces, jewels). A name with an index
+before the side reads `arm2_r`; the parts of an extra arm `arm3` are
+`elbow3` and `hand3`. On a left part (`_l`) "right" points outward too, so
+one `pair` line serves both sides. Positive `turn` bends forward, leans to
+the right and twists to the right.
+
 `melt=0.05` lets a part flow into its parent without a seam (shoulders,
 necks). `to NAME` goes back to add more to a part; `bare NAME` removes its
 shapes but keeps the joint; `drop NAME` removes it.
@@ -124,6 +134,21 @@ the top of the head is `head_size` up, the eyes at half.
 
 Your own pieces: `def NAME a=1 b=0.5` ... `end`. Inside, `for i 1..6` ...
 `end` and `if a>1` ... `else` ... `end`.
+
+For clothes and armour: put them in a part of their own on the joint they
+move with, and size them from `head_size`, `body_unit` and `arm_thick`, not
+in metres, so that they still fit when the style changes the body. Do not
+write `heads=` on a body unless the character needs it: the style sets it.
+For a low-poly look, `style lowpoly` with `hull`, `plate` and `cyl` gives
+cleaner faces than many small `ball`s.
+
+## Reading the report
+
+`WRONG count`: `meant` and the model differ. `floating`: a part touches
+nothing. `hidden`: nobody can see it. `thin`: it will break up in voxels.
+`clash`: it runs through a part it does not hang on. `flat colours`: all
+colours are as light as each other. `balance`: it would fall over. The
+letter pictures show which part is where.
 
 ## From words or a picture to a model
 

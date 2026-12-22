@@ -64,7 +64,12 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
         out
     });
     let cells: Vec<_> = rows.into_iter().flatten().collect();
-    Voxels { cell, origin: lo.as_vec3() * cell, size, cells }
+    Voxels {
+        cell,
+        origin: lo.as_vec3() * cell,
+        size,
+        cells,
+    }
 }
 
 /// The model as visible cubes.

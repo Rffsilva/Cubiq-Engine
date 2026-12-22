@@ -13,15 +13,27 @@ pub struct Style {
 
 /// Every setting of a style: name, plain value, what it does.
 pub const KEYS: &[(&str, f32, &str)] = &[
-    ("heads", 7.0, "how many heads tall a body is (8 heroic, 7 real, 4 cartoon, 2.5 chibi)"),
+    (
+        "heads",
+        7.0,
+        "how many heads tall a body is (8 heroic, 7 real, 4 cartoon, 2.5 chibi)",
+    ),
     ("limbs", 1.0, "thickness of arms and legs"),
     ("hands", 1.0, "size of hands"),
     ("feet", 1.0, "size of feet"),
     ("eyes", 1.0, "size of eyes"),
     ("shoulders", 1.0, "width of the shoulders"),
     ("bold", 1.0, "thickness of small things: buttons, horns, handles"),
-    ("round", 0.0, "how far edges are rounded off, as a share of the model's size (0.01 soft, 0.03 toy)"),
-    ("facets", 0.0, "size of flat faces as a share of the model's size (0.05 low-poly, 0 smooth)"),
+    (
+        "round",
+        0.0,
+        "how far edges are rounded off, as a share of the model's size (0.01 soft, 0.03 toy)",
+    ),
+    (
+        "facets",
+        0.0,
+        "size of flat faces as a share of the model's size (0.05 low-poly, 0 smooth)",
+    ),
     ("wobble", 0.0, "uneven, made by hand (0.01 a little)"),
     ("detail", 1.0, "how strong surfaces such as scales and bark are (0 none)"),
     ("shade", 0.25, "darkness painted into corners (0 none, 1 strong)"),
@@ -35,9 +47,21 @@ pub const KEYS: &[(&str, f32, &str)] = &[
     ("warm", 0.0, "shift to warm (+) or cold (-) colours"),
     ("gloss", 0.0, "shinier (+) or duller (-) than the colours say"),
     ("outline", 0.0, "dark line around things in pictures (1 thin, 3 thick)"),
-    ("bands", 0.0, "light falls in this many steps in pictures (0 smooth, 2 or 3 cartoon)"),
-    ("mono", 0.0, "one material for all: 1 stone, 2 bronze, 3 clay, 4 wood, 5 ink on paper, 6 gold, 7 ice"),
-    ("block", 0.0, "made of cubes this big, as a share of the model's size (0.03 chunky, 0 none)"),
+    (
+        "bands",
+        0.0,
+        "light falls in this many steps in pictures (0 smooth, 2 or 3 cartoon)",
+    ),
+    (
+        "mono",
+        0.0,
+        "one material for all: 1 stone, 2 bronze, 3 clay, 4 wood, 5 ink on paper, 6 gold, 7 ice",
+    ),
+    (
+        "block",
+        0.0,
+        "made of cubes this big, as a share of the model's size (0.03 chunky, 0 none)",
+    ),
 ];
 
 const TABLE: &str = include_str!("kit/styles.txt");

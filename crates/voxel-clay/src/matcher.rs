@@ -24,7 +24,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { off: 0.0025, faces: 6000, shapes: true }
+        Options {
+            off: 0.0025,
+            faces: 6000,
+            shapes: true,
+        }
     }
 }
 
@@ -67,7 +71,11 @@ fn pieces(m: &Mesh, at: &[Vec3], tri: &[[u32; 3]]) -> Vec<Piece> {
     for (i, t) in tri.iter().enumerate() {
         let k = (find(&mut root, t[0]), m.part[i]);
         let id = *ids.entry(k).or_insert_with(|| {
-            out.push(Piece { faces: vec![], part: m.part[i], area: 0.0 });
+            out.push(Piece {
+                faces: vec![],
+                part: m.part[i],
+                area: 0.0,
+            });
             out.len() - 1
         });
         out[id].faces.push(i);
@@ -126,7 +134,10 @@ fn axes(pts: &[Vec3], normals: &[(Vec3, f32)]) -> Vec<Mat3> {
         let mut set = [a, b, c];
         let mut cols = [Vec3::X, Vec3::Y, Vec3::Z];
         for col in &mut cols {
-            let k = (0..3).filter(|k| set[*k] != Vec3::ZERO).max_by(|i, j| set[*i].dot(*col).abs().total_cmp(&set[*j].dot(*col).abs())).unwrap_or(0);
+            let k = (0..3)
+                .filter(|k| set[*k] != Vec3::ZERO)
+                .max_by(|i, j| set[*i].dot(*col).abs().total_cmp(&set[*j].dot(*col).abs()))
+                .unwrap_or(0);
             let v = set[k];
             set[k] = Vec3::ZERO;
             *col = if v.dot(*col) < 0.0 { -v } else { v };
@@ -139,7 +150,11 @@ fn axes(pts: &[Vec3], normals: &[(Vec3, f32)]) -> Vec<Mat3> {
     }
     // The long way of the points.
     let mid = pts.iter().sum::<Vec3>() / pts.len() as f32;
-    let far = pts.iter().map(|p| *p - mid).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec3::Y);
+    let far = pts
+        .iter()
+        .map(|p| *p - mid)
+        .max_by(|a, b| a.length().total_cmp(&b.length()))
+        .unwrap_or(Vec3::Y);
     let mut v = far.normalize_or(Vec3::Y);
     for _ in 0..12 {
         v = pts.iter().map(|p| (*p - mid) * (*p - mid).dot(v)).sum::<Vec3>().normalize_or(v);
@@ -157,7 +172,14 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
     if pts.len() < 4 || pts.len() > 6000 {
         return None;
     }
-    let mut normals: Vec<(Vec3, f32)> = p.faces.iter().map(|f| { let n = m.normal(*f); (n.normalize_or_zero(), n.length()) }).collect();
+    let mut normals: Vec<(Vec3, f32)> = p
+        .faces
+        .iter()
+        .map(|f| {
+            let n = m.normal(*f);
+            (n.normalize_or_zero(), n.length())
+        })
+        .collect();
     normals.sort_by(|a, b| b.1.total_cmp(&a.1));
     // Where the piece's surface is: middles of faces and of their sides.
     let mut feel: Vec<(Vec3, f32)> = Vec::new();
@@ -178,7 +200,15 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
     let lim = (off * size * 1.6).min(own * 0.035);
     // Signed volume of the piece, to tell a full shape from an open one.
     let mid = (lo + hi) * 0.5;
-    let volume: f32 = p.faces.iter().map(|f| { let c = tri[*f].map(|i| at[i as usize] - mid); c[0].dot(c[1].cross(c[2])) / 6.0 }).sum::<f32>().abs();
+    let volume: f32 = p
+        .faces
+        .iter()
+        .map(|f| {
+            let c = tri[*f].map(|i| at[i as usize] - mid);
+            c[0].dot(c[1].cross(c[2])) / 6.0
+        })
+        .sum::<f32>()
+        .abs();
     let good = |s: &Shape, back: &Affine3A, vol: f32| -> bool {
         if (vol / volume.max(1e-20)).ln().abs() > 0.16 {
             return false;
@@ -205,30 +235,53 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
         let frame = Affine3A::from_mat3_translation(turn, at0);
         let back = frame.inverse();
         let t = turned(turn);
-        let place = if t.length() < 0.05 { format!("at={}", n3(at0)) } else { format!("at={} turn={}", n3(at0), n3(t)) };
+        let place = if t.length() < 0.05 {
+            format!("at={}", n3(at0))
+        } else {
+            format!("at={} turn={}", n3(at0), n3(t))
+        };
         // A box, or one with a smaller top.
         let top = |up: bool| {
-            let v: Vec<Vec3> = local.iter().filter(|p| if up { p.y > b.y - h.y * 0.02 } else { p.y < a.y + h.y * 0.02 }).copied().collect();
+            let v: Vec<Vec3> = local
+                .iter()
+                .filter(|p| if up { p.y > b.y - h.y * 0.02 } else { p.y < a.y + h.y * 0.02 })
+                .copied()
+                .collect();
             let (a, b) = v.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
             (b - a) * 0.5
         };
         let (tu, td) = (top(true), top(false));
         if td.x > 1e-9 && td.z > 1e-9 {
             let r = Vec2::new(tu.x / td.x, tu.z / td.z);
-            let r = Vec2::new(if (r.x - 1.0).abs() < 0.01 { 1.0 } else { r.x }, if (r.y - 1.0).abs() < 0.01 { 1.0 } else { r.y });
+            let r = Vec2::new(
+                if (r.x - 1.0).abs() < 0.01 { 1.0 } else { r.x },
+                if (r.y - 1.0).abs() < 0.01 { 1.0 } else { r.y },
+            );
             if r.x <= 4.0 && r.y <= 4.0 {
                 let hh = Vec3::new(td.x, h.y, td.z);
                 let s = Shape::Box { h: hh, round: 0.0, top: r };
                 let vol = 8.0 * hh.x * hh.y * hh.z * (2.0 + r.x + r.y + 2.0 * r.x * r.y) / 6.0;
                 if good(&s, &back, vol) {
-                    let tops = if r == Vec2::ONE { String::new() } else { format!(" top={},{}", num(r.x), num(r.y)) };
-                    return Some(Fit { text: format!("box size={}{tops} {place}", n3(hh * 2.0)), back, shape: s });
+                    let tops = if r == Vec2::ONE {
+                        String::new()
+                    } else {
+                        format!(" top={},{}", num(r.x), num(r.y))
+                    };
+                    return Some(Fit {
+                        text: format!("box size={}{tops} {place}", n3(hh * 2.0)),
+                        back,
+                        shape: s,
+                    });
                 }
             }
         }
         let s = Shape::Ball { r: h };
         if good(&s, &back, 4.0 / 3.0 * pi * h.x * h.y * h.z) {
-            return Some(Fit { text: format!("ball size={} {place}", n3(h * 2.0)), back, shape: s });
+            return Some(Fit {
+                text: format!("ball size={} {place}", n3(h * 2.0)),
+                back,
+                shape: s,
+            });
         }
         // Turned around an axis: radius by height.
         for k in 0..3 {
@@ -236,7 +289,10 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
             if (h[u] - h[w]).abs() > 0.06 * h[u].max(h[w]) {
                 continue;
             }
-            let mut prof: Vec<(f32, f32)> = local.iter().map(|p| (p[k] - mid[k], Vec2::new(p[u] - mid[u], p[w] - mid[w]).length())).collect();
+            let mut prof: Vec<(f32, f32)> = local
+                .iter()
+                .map(|p| (p[k] - mid[k], Vec2::new(p[u] - mid[u], p[w] - mid[w]).length()))
+                .collect();
             prof.sort_by(|a, b| a.0.total_cmp(&b.0));
             // One radius at each height, or it is not turned (or hollow).
             let mut rows: Vec<(f32, f32, f32)> = Vec::new();
@@ -258,15 +314,30 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
             let b2 = f2.inverse();
             // Sides are flat between corners: the middle way is nearest.
             let line: Vec<Vec2> = rows.iter().map(|r| Vec2::new(r.1 * 0.985, r.0)).collect();
-            let vol: f32 = line.windows(2).map(|s| pi / 3.0 * (s[1].y - s[0].y) * (s[0].x * s[0].x + s[0].x * s[1].x + s[1].x * s[1].x)).sum();
-            let aim = if up.dot(Vec3::Y) > 0.9999 { String::new() } else { format!(" aim={}", n3(up)) };
+            let vol: f32 = line
+                .windows(2)
+                .map(|s| pi / 3.0 * (s[1].y - s[0].y) * (s[0].x * s[0].x + s[0].x * s[1].x + s[1].x * s[1].x))
+                .sum();
+            let aim = if up.dot(Vec3::Y) > 0.9999 {
+                String::new()
+            } else {
+                format!(" aim={}", n3(up))
+            };
             if line.len() == 2 {
                 let (r0, r1, hh) = (line[0].x, line[1].x, line[1].y - line[0].y);
                 let f3 = f2 * Affine3A::from_translation(Vec3::Y * line[0].y);
                 let s = Shape::Cyl { r0, r1, h: hh, round: 0.0 };
                 if good(&s, &f3.inverse(), vol) {
-                    let r = if (r0 - r1).abs() < r0.max(r1) * 0.01 { num(r0) } else { format!("{},{}", num(r0), num(r1)) };
-                    return Some(Fit { text: format!("cyl r={r} height={} at={}{aim}", num(hh), n3(at0)), back: f3.inverse(), shape: s });
+                    let r = if (r0 - r1).abs() < r0.max(r1) * 0.01 {
+                        num(r0)
+                    } else {
+                        format!("{},{}", num(r0), num(r1))
+                    };
+                    return Some(Fit {
+                        text: format!("cyl r={r} height={} at={}{aim}", num(hh), n3(at0)),
+                        back: f3.inverse(),
+                        shape: s,
+                    });
                 }
                 continue;
             }
@@ -280,7 +351,11 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
             let s = Shape::Lathe { line: closed };
             if good(&s, &b2, vol) {
                 let p: Vec<String> = line.iter().map(|p| format!("{},{}", num(p.x), num(p.y))).collect();
-                return Some(Fit { text: format!("lathe {} at={}{aim}", p.join(" "), n3(at0)), back: b2, shape: s });
+                return Some(Fit {
+                    text: format!("lathe {} at={}{aim}", p.join(" "), n3(at0)),
+                    back: b2,
+                    shape: s,
+                });
             }
         }
     }
@@ -292,11 +367,22 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
         used.dedup();
         if used.len() <= 40 {
             let hp: Vec<Vec3> = used.iter().map(|i| pts[*i]).collect();
-            let vol: f32 = faces.iter().map(|f| { let c = f.map(|i| pts[i] - mid); c[0].dot(c[1].cross(c[2])) / 6.0 }).sum::<f32>().abs();
+            let vol: f32 = faces
+                .iter()
+                .map(|f| {
+                    let c = f.map(|i| pts[i] - mid);
+                    c[0].dot(c[1].cross(c[2])) / 6.0
+                })
+                .sum::<f32>()
+                .abs();
             let s = hull_shape(hp.clone(), 0.0)?;
             if good(&s, &Affine3A::IDENTITY, vol) {
                 let t: Vec<String> = hp.iter().map(|p| n3(*p)).collect();
-                return Some(Fit { text: format!("hull {}", t.join(" ")), back: Affine3A::IDENTITY, shape: s });
+                return Some(Fit {
+                    text: format!("hull {}", t.join(" ")),
+                    back: Affine3A::IDENTITY,
+                    shape: s,
+                });
             }
         }
     }
@@ -325,7 +411,17 @@ impl Palette {
 
 /// Writes exact faces as a `skin` line.
 #[allow(clippy::too_many_arguments)]
-fn skin_line(out: &mut String, m: &Mesh, look: &Skin, at: &[Vec3], tri: &[[u32; 3]], faces: &[usize], want: usize, off: f32, size: f32) -> usize {
+fn skin_line(
+    out: &mut String,
+    m: &Mesh,
+    look: &Skin,
+    at: &[Vec3],
+    tri: &[[u32; 3]],
+    faces: &[usize],
+    want: usize,
+    off: f32,
+    size: f32,
+) -> usize {
     // Renumbered to this piece.
     let mut map: HashMap<u32, u32> = HashMap::new();
     let mut pts = Vec::new();
@@ -341,9 +437,14 @@ fn skin_line(out: &mut String, m: &Mesh, look: &Skin, at: &[Vec3], tri: &[[u32; 
         })
         .collect();
     let t: Vec<[u32; 3]> = t.into_iter().filter(|f| f[0] != f[1] && f[1] != f[2] && f[2] != f[0]).collect();
-    let tint: Vec<Vec3> = faces.iter().map(|f| m.faces[*f].iter().map(|i| m.paint[*i as usize].rgb).sum::<Vec3>() / 3.0).collect();
+    let tint: Vec<Vec3> = faces
+        .iter()
+        .map(|f| m.faces[*f].iter().map(|i| m.paint[*i as usize].rgb).sum::<Vec3>() / 3.0)
+        .collect();
     let border = |a: usize, b: usize| {
-        let d = (tint.get(a).copied().unwrap_or_default() - tint.get(b).copied().unwrap_or_default()).abs().max_element();
+        let d = (tint.get(a).copied().unwrap_or_default() - tint.get(b).copied().unwrap_or_default())
+            .abs()
+            .max_element();
         if d > 0.05 { (d * 1.2).min(1.0) } else { 0.0 }
     };
     let (p, f, _) = fewer(&pts, &t, &border, want, off * size);
@@ -378,19 +479,39 @@ fn skin_line(out: &mut String, m: &Mesh, look: &Skin, at: &[Vec3], tri: &[[u32; 
             }
         }
     }
-    let vt: Vec<String> = p.iter().map(|p| { let q = (*p / unit).round(); format!("{},{},{}", q.x as i32, q.y as i32, q.z as i32) }).collect();
+    let vt: Vec<String> = p
+        .iter()
+        .map(|p| {
+            let q = (*p / unit).round();
+            format!("{},{},{}", q.x as i32, q.y as i32, q.z as i32)
+        })
+        .collect();
     let ct: Vec<String> = cols.iter().map(|c| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])).collect();
-    let _ = writeln!(out, "  skin unit={unit:.7} half={:.6} v={} c={} f={ft}", size * 0.0008, vt.join(","), ct.join(","));
+    let _ = writeln!(
+        out,
+        "  skin unit={unit:.7} half={:.6} v={} c={} f={ft}",
+        size * 0.0008,
+        vt.join(","),
+        ct.join(",")
+    );
     f.len()
 }
 
 fn clean(name: &str, seen: &mut HashMap<String, usize>) -> String {
-    let mut s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let mut s: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
     while s.contains("__") {
         s = s.replace("__", "_");
     }
     let s = s.trim_matches('_').chars().take(28).collect::<String>();
-    let s = if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) { format!("p{s}") } else { s };
+    let s = if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("p{s}")
+    } else {
+        s
+    };
     let n = seen.entry(s.clone()).or_default();
     *n += 1;
     if *n > 1 { format!("{s}_{n}") } else { s }
@@ -419,7 +540,12 @@ pub fn copy(o: &Original, name: &str, opt: Options) -> Copy {
         let off: f32 = p
             .faces
             .iter()
-            .map(|f| (m.faces[*f].iter().map(|i| m.paint[*i as usize].rgb).sum::<Vec3>() / 3.0 - c).abs().max_element() * m.normal(*f).length())
+            .map(|f| {
+                (m.faces[*f].iter().map(|i| m.paint[*i as usize].rgb).sum::<Vec3>() / 3.0 - c)
+                    .abs()
+                    .max_element()
+                    * m.normal(*f).length()
+            })
             .sum::<f32>()
             / w.max(1e-20);
         if off > 0.06 {
@@ -427,9 +553,15 @@ pub fn copy(o: &Original, name: &str, opt: Options) -> Copy {
         }
         fit(m, p, &at, &tri, size, opt.off).map(|f| (f, c))
     });
-    let mut pal = Palette { names: HashMap::new(), lines: String::new() };
+    let mut pal = Palette {
+        names: HashMap::new(),
+        lines: String::new(),
+    };
     let mut by_part: std::collections::BTreeMap<u32, (String, Vec<usize>)> = Default::default();
-    let mut out = Copy { pieces: all.len(), ..Default::default() };
+    let mut out = Copy {
+        pieces: all.len(),
+        ..Default::default()
+    };
     let mut covered = 0.0;
     for (p, f) in all.iter().zip(&fits) {
         let e = by_part.entry(p.part).or_default();

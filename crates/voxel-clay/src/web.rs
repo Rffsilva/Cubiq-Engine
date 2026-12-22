@@ -12,7 +12,11 @@ pub fn base64(b: &[u8]) -> String {
     for c in b.chunks(3) {
         let v = (c[0] as u32) << 16 | (c.get(1).copied().unwrap_or(0) as u32) << 8 | c.get(2).copied().unwrap_or(0) as u32;
         for k in 0..4 {
-            s.push(if k <= c.len() { A[(v >> (18 - 6 * k) & 63) as usize] as char } else { '=' });
+            s.push(if k <= c.len() {
+                A[(v >> (18 - 6 * k) & 63) as usize] as char
+            } else {
+                '='
+            });
         }
     }
     s
@@ -25,13 +29,24 @@ pub fn pack(m: &Mesh, want: usize) -> (String, usize) {
     let mut out;
     let m = if m.faces.len() > want {
         let (at, tri) = weld(m);
-        let keep: Vec<usize> = (0..tri.len()).filter(|i| tri[*i][0] != tri[*i][1] && tri[*i][1] != tri[*i][2] && tri[*i][2] != tri[*i][0]).collect();
+        let keep: Vec<usize> = (0..tri.len())
+            .filter(|i| tri[*i][0] != tri[*i][1] && tri[*i][1] != tri[*i][2] && tri[*i][2] != tri[*i][0])
+            .collect();
         let tri: Vec<[u32; 3]> = keep.iter().map(|i| tri[*i]).collect();
-        let tint: Vec<Vec3> = keep.iter().map(|f| m.faces[*f].iter().map(|i| m.paint[*i as usize].rgb).sum::<Vec3>() / 3.0).collect();
-        let (p, f, from) = fewer(&at, &tri, &|a, b| {
-            let d = (tint[a] - tint[b]).abs().max_element();
-            if d > 0.04 { d * 1.5 } else { 0.0 }
-        }, want, f32::MAX);
+        let tint: Vec<Vec3> = keep
+            .iter()
+            .map(|f| m.faces[*f].iter().map(|i| m.paint[*i as usize].rgb).sum::<Vec3>() / 3.0)
+            .collect();
+        let (p, f, from) = fewer(
+            &at,
+            &tri,
+            &|a, b| {
+                let d = (tint[a] - tint[b]).abs().max_element();
+                if d > 0.04 { d * 1.5 } else { 0.0 }
+            },
+            want,
+            f32::MAX,
+        );
         let look = as_skin(m);
         out = Mesh::default();
         for (t, o) in f.iter().zip(&from) {
@@ -72,7 +87,13 @@ pub fn pack(m: &Mesh, want: usize) -> (String, usize) {
     }
     let j = format!(
         r#"{{"lo":[{},{},{}],"size":{size},"n":{},"p":"{}","c":"{}","m":"{}"}}"#,
-        lo.x, lo.y, lo.z, m.faces.len(), base64(&p), base64(&c), base64(&s)
+        lo.x,
+        lo.y,
+        lo.z,
+        m.faces.len(),
+        base64(&p),
+        base64(&c),
+        base64(&s)
     );
     (j, m.faces.len())
 }

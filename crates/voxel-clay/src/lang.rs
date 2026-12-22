@@ -360,7 +360,12 @@ impl<'a> Args<'a> {
         let mut known: Vec<&str> = used.iter().map(|s| s.as_str()).collect();
         known.sort_unstable();
         known.dedup();
-        let left = self.keys.iter().map(|k| k.0).chain(self.flags.iter().copied()).find(|k| !known.contains(k));
+        let left = self
+            .keys
+            .iter()
+            .map(|k| k.0)
+            .chain(self.flags.iter().copied())
+            .find(|k| !known.contains(k));
         if let Some(k) = left {
             return fault(
                 self.line,
@@ -369,7 +374,11 @@ impl<'a> Args<'a> {
             );
         }
         if !points && !self.points.is_empty() {
-            return fault(self.line, format!("'{}' has no use for the place {}", self.line.words[0], self.points[0]), "name it: at=...");
+            return fault(
+                self.line,
+                format!("'{}' has no use for the place {}", self.line.words[0], self.points[0]),
+                "name it: at=...",
+            );
         }
         Ok(())
     }
@@ -401,11 +410,9 @@ fn direction(a: &Args, key: &str) -> Res<Option<Vec3>> {
             "right" | "out" => Vec3::Z,
             "left" | "in" => -Vec3::Z,
             _ => {
-                return a.bad(key, format!("'{d}' is not a direction")).or_else(|e: Fault| {
-                    Err(Fault {
-                        hint: "use front back up down out in (joined with +), or three numbers".into(),
-                        ..e
-                    })
+                return a.bad(key, format!("'{d}' is not a direction")).map_err(|e: Fault| Fault {
+                    hint: "use front back up down out in (joined with +), or three numbers".into(),
+                    ..e
                 });
             }
         };
@@ -462,10 +469,22 @@ fn placing(a: &Args) -> Res<(Vec<Copy>, usize)> {
             Affine3A::from_scale_rotation_translation(scale * grow.max(0.01).powf(k), turned, at + step * k)
         };
         if pair {
-            out.push(Copy { frame: f, n: i + 1, side: 1.0 });
-            out.push(Copy { frame: mirror() * f, n: i + 1, side: -1.0 });
+            out.push(Copy {
+                frame: f,
+                n: i + 1,
+                side: 1.0,
+            });
+            out.push(Copy {
+                frame: mirror() * f,
+                n: i + 1,
+                side: -1.0,
+            });
         } else {
-            out.push(Copy { frame: f, n: i + 1, side: 0.0 });
+            out.push(Copy {
+                frame: f,
+                n: i + 1,
+                side: 0.0,
+            });
         }
     }
     Ok((out, count))
@@ -507,7 +526,9 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str]) -> Res<(Vec
     Ok((out, count))
 }
 
-const PLACE_KEYS: &[&str] = &["at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail"];
+const PLACE_KEYS: &[&str] = &[
+    "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail",
+];
 
 pub const SHAPES: &[&str] = &["ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "skin"];
 
@@ -585,7 +606,12 @@ impl Reader {
         c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
         for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
             if let Some(m) = a.word(word) {
-                c.marks = Some((kind, get(&m)?, a.num("every", 0.1)?.max(1e-3), a.num("amount", 0.4)?.clamp(0.0, 1.0)));
+                c.marks = Some((
+                    kind,
+                    get(&m)?,
+                    a.num("every", 0.1)?.max(1e-3),
+                    a.num("amount", 0.4)?.clamp(0.0, 1.0),
+                ));
             }
         }
         a.done(false)?;
@@ -601,7 +627,11 @@ impl Reader {
         if let Some(n) = a.flags.first() {
             let Some(s) = style::style(n) else {
                 let all: Vec<&str> = style::styles().iter().map(|s| s.name.as_str()).collect();
-                return fault(line, format!("there is no style '{n}'"), format!("there are: {}; or set one yourself: style heads=4 round=0.02", all.join(" ")));
+                return fault(
+                    line,
+                    format!("there is no style '{n}'"),
+                    format!("there are: {}; or set one yourself: style heads=4 round=0.02", all.join(" ")),
+                );
             };
             self.model.style = s.clone();
         }
@@ -631,13 +661,30 @@ impl Reader {
         (0..parts.len()).filter(|&i| matches(&parts[i], name)).collect()
     }
 
-    fn add_part(&mut self, line: &Line, stem: &str, index: String, side: &'static str, parent: Option<usize>, frame: Affine3A) -> Res<usize> {
-        let called = |index: &str| if side.is_empty() { format!("{stem}{index}") } else { format!("{stem}{index}_{side}") };
+    fn add_part(
+        &mut self,
+        line: &Line,
+        stem: &str,
+        index: String,
+        side: &'static str,
+        parent: Option<usize>,
+        frame: Affine3A,
+    ) -> Res<usize> {
+        let called = |index: &str| {
+            if side.is_empty() {
+                format!("{stem}{index}")
+            } else {
+                format!("{stem}{index}_{side}")
+            }
+        };
         let taken = |n: &str| self.model.parts.iter().any(|p| p.name == n);
         let mut index = index;
         // The same kit piece used twice on a part: number the second.
         if line.kit && self.depth > 0 && taken(&called(&index)) {
-            index = (2..).map(|k| if index.is_empty() { k.to_string() } else { format!("{index}_{k}") }).find(|i| !taken(&called(i))).unwrap_or(index);
+            index = (2..)
+                .map(|k| if index.is_empty() { k.to_string() } else { format!("{index}_{k}") })
+                .find(|i| !taken(&called(i)))
+                .unwrap_or(index);
         }
         let name = called(&index);
         if self.model.parts.iter().any(|p| p.name == name) {
@@ -681,7 +728,10 @@ impl Reader {
         }
         let kind = l.words.iter().find_map(|w| w.strip_prefix("is=")).map(str::to_string);
         // Settings for the kit piece go to it.
-        let mut call = Line { words: vec![], ..l.clone() };
+        let mut call = Line {
+            words: vec![],
+            ..l.clone()
+        };
         if let Some(k) = &kind {
             let def = self.def(&l, k)?;
             let takes: Vec<&str> = def.params.iter().map(|p| p.0.as_str()).collect();
@@ -701,7 +751,11 @@ impl Reader {
                 if v.is_empty() {
                     let mut all: Vec<&str> = self.model.parts.iter().map(|p| p.name.as_str()).collect();
                     all.truncate(60);
-                    return fault(line, format!("there is no part '{p}' to put '{name}' on"), format!("parts so far: {}", all.join(" ")));
+                    return fault(
+                        line,
+                        format!("there is no part '{p}' to put '{name}' on"),
+                        format!("parts so far: {}", all.join(" ")),
+                    );
                 }
                 v.into_iter().map(Some).collect()
             }
@@ -716,13 +770,30 @@ impl Reader {
                 let p = &self.model.parts[*p];
                 index = p.index.clone();
                 side = p.side;
-                env.insert("n".into(), Val::Num(index.split('_').next_back().and_then(|s| s.parse().ok()).unwrap_or(1.0)));
-                env.insert("side".into(), Val::Num(match side { "r" => 1.0, "l" => -1.0, _ => 0.0 }));
+                env.insert(
+                    "n".into(),
+                    Val::Num(index.split('_').next_back().and_then(|s| s.parse().ok()).unwrap_or(1.0)),
+                );
+                env.insert(
+                    "side".into(),
+                    Val::Num(match side {
+                        "r" => 1.0,
+                        "l" => -1.0,
+                        _ => 0.0,
+                    }),
+                );
             }
             let (places, count) = placing_each(&l, 2, &env, &["is", "on", "melt", "detail"])?;
             env.entry("n".into()).or_insert(Val::Num(1.0));
             env.entry("i".into()).or_insert(Val::Num(0.0));
-            let a = Args { env: &env, line: a.line, flags: a.flags.clone(), points: a.points.clone(), keys: a.keys.clone(), used: a.used.clone() };
+            let a = Args {
+                env: &env,
+                line: a.line,
+                flags: a.flags.clone(),
+                points: a.points.clone(),
+                keys: a.keys.clone(),
+                used: a.used.clone(),
+            };
             let melt = a.num("melt", 0.0)?;
             let detail = a.num("detail", 1.0)?.clamp(0.2, 8.0);
             let _ = pi;
@@ -757,7 +828,15 @@ impl Reader {
                     frame: base * c.frame,
                     n: c.n as f32,
                     of: count as f32,
-                    side: if c.side != 0.0 { c.side } else { match sd { "r" => 1.0, "l" => -1.0, _ => 0.0 } },
+                    side: if c.side != 0.0 {
+                        c.side
+                    } else {
+                        match sd {
+                            "r" => 1.0,
+                            "l" => -1.0,
+                            _ => 0.0,
+                        }
+                    },
                 });
             }
         }
@@ -780,7 +859,11 @@ impl Reader {
         }
         let mut all: Vec<&str> = self.defs.keys().map(|s| s.as_str()).collect();
         all.sort_unstable();
-        fault(line, format!("there is no '{name}' in the kit or in this text"), format!("there are: {}", all.join(" ")))
+        fault(
+            line,
+            format!("there is no '{name}' in the kit or in this text"),
+            format!("there are: {}", all.join(" ")),
+        )
     }
 
     fn params(&self, line: &Line, call: &Line, name: &str, env: &Env) -> Res<Env> {
@@ -797,7 +880,11 @@ impl Reader {
         }
         if let Some((k, _)) = given.iter().find(|g| !def.params.iter().any(|p| p.0 == g.0)) {
             let all: Vec<String> = def.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            return fault(line, format!("'{name}' does not know '{k}'"), format!("it takes: {}", all.join(" ")));
+            return fault(
+                line,
+                format!("'{name}' does not know '{k}'"),
+                format!("it takes: {}", all.join(" ")),
+            );
         }
         let value = |v: &str, env: &Env| -> Val {
             match number(v, env) {
@@ -844,7 +931,13 @@ impl Reader {
             since: self.model.parts.len(),
         };
         let mut env = env;
-        let mut here = vec![Here { part, frame, n: 1.0, of: 1.0, side: 0.0 }];
+        let mut here = vec![Here {
+            part,
+            frame,
+            n: 1.0,
+            of: 1.0,
+            side: 0.0,
+        }];
         if let Some(Val::Num(s)) = env.get("side") {
             here[0].side = *s;
         }
@@ -961,11 +1054,25 @@ impl Reader {
                 let v = self.find(&l.words[1], scope);
                 if v.is_empty() {
                     let all: Vec<&str> = self.model.parts.iter().map(|p| p.name.as_str()).take(60).collect();
-                    return fault(l, format!("there is no part '{}'", l.words[1]), format!("parts so far: {}", all.join(" ")));
+                    return fault(
+                        l,
+                        format!("there is no part '{}'", l.words[1]),
+                        format!("parts so far: {}", all.join(" ")),
+                    );
                 }
                 for i in v {
-                    let side = match self.model.parts[i].side { "r" => 1.0, "l" => -1.0, _ => 0.0 };
-                    let h = Here { part: i, frame: Affine3A::IDENTITY, n: 1.0, of: 1.0, side };
+                    let side = match self.model.parts[i].side {
+                        "r" => 1.0,
+                        "l" => -1.0,
+                        _ => 0.0,
+                    };
+                    let h = Here {
+                        part: i,
+                        frame: Affine3A::IDENTITY,
+                        n: 1.0,
+                        of: 1.0,
+                        side,
+                    };
                     let e = with_here(env, &h);
                     let a = Args::new(l, 2, &e);
                     let mut q = Quat::IDENTITY;
@@ -1001,7 +1108,10 @@ impl Reader {
                 let Some(name) = l.words.get(1) else {
                     return fault(l, "a body needs a kind", "for example: body human height=1.8");
                 };
-                let call = Line { words: l.words[2..].to_vec(), ..l.clone() };
+                let call = Line {
+                    words: l.words[2..].to_vec(),
+                    ..l.clone()
+                };
                 let e = self.params(l, &call, name, env)?;
                 // Its parts keep their own names: hips, chest, arm_l.
                 let def = self.def(l, name)?;
@@ -1044,9 +1154,18 @@ impl Reader {
                         Here {
                             part: p,
                             frame: part.frame,
-                            n: part.index.split('_').next_back().and_then(|s| s.parse().ok()).unwrap_or(i as f32 + 1.0),
+                            n: part
+                                .index
+                                .split('_')
+                                .next_back()
+                                .and_then(|s| s.parse().ok())
+                                .unwrap_or(i as f32 + 1.0),
                             of,
-                            side: match part.side { "r" => 1.0, "l" => -1.0, _ => 0.0 },
+                            side: match part.side {
+                                "r" => 1.0,
+                                "l" => -1.0,
+                                _ => 0.0,
+                            },
                         }
                     })
                     .collect();
@@ -1080,8 +1199,14 @@ impl Reader {
                     let k = w.split('=').next().unwrap_or("");
                     !w.contains('=') || PLACE_KEYS.contains(&k)
                 });
-                let place = Line { words: [vec!["use".into()], mine].concat(), ..l.clone() };
-                let call = Line { words: theirs, ..l.clone() };
+                let place = Line {
+                    words: [vec!["use".into()], mine].concat(),
+                    ..l.clone()
+                };
+                let call = Line {
+                    words: theirs,
+                    ..l.clone()
+                };
                 for h in here.clone() {
                     let e = with_here(env, &h);
                     let (places, of) = placing_each(&place, 1, &e, &[])?;
@@ -1112,7 +1237,10 @@ impl Reader {
                     return fault(l, format!("'{w}' needs a shape"), format!("shapes: {}", SHAPES.join(" ")));
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
-                    let mut hint = format!("lines start with: model style color let part to use body pose meant for if def cut paint, or a shape: {}", SHAPES.join(" "));
+                    let mut hint = format!(
+                        "lines start with: model style color let part to use body pose meant for if def cut paint, or a shape: {}",
+                        SHAPES.join(" ")
+                    );
                     if self.defs.contains_key(kind) {
                         hint = format!("'{kind}' is in the kit: use {kind} ... or part NAME is={kind}");
                     }
@@ -1134,7 +1262,13 @@ impl Reader {
                 Some(i) => i,
                 None => self.add_part(l, "main", String::new(), "", None, scope.frame)?,
             };
-            here.push(Here { part: id, frame: scope.frame, n: 1.0, of: 1.0, side: 0.0 });
+            here.push(Here {
+                part: id,
+                frame: scope.frame,
+                n: 1.0,
+                of: 1.0,
+                side: 0.0,
+            });
         }
         Ok(())
     }
@@ -1191,7 +1325,10 @@ impl Reader {
                 Some(c) => self.colour(l, c, &ei)?,
                 None => match self.model.items.iter().rev().find(|x| x.part == h.part && x.op == Op::Add) {
                     Some(x) => x.colour,
-                    None => match self.model.parts[h.part].parent.and_then(|p| self.model.items.iter().rev().find(|x| x.part == p)) {
+                    None => match self.model.parts[h.part]
+                        .parent
+                        .and_then(|p| self.model.items.iter().rev().find(|x| x.part == p))
+                    {
                         Some(x) if op != Op::Paint => x.colour,
                         _ => self.colour(l, "#b0a89c", &ei)?,
                     },
@@ -1242,9 +1379,8 @@ fn matches(p: &Part, name: &str) -> bool {
         return true;
     }
     // "wing2" both sides, "wing_r" all on the right.
-    name.strip_prefix(p.stem.as_str()).is_some_and(|rest| {
-        rest == p.index || !p.side.is_empty() && rest.strip_prefix('_') == Some(p.side)
-    })
+    name.strip_prefix(p.stem.as_str())
+        .is_some_and(|rest| rest == p.index || !p.side.is_empty() && rest.strip_prefix('_') == Some(p.side))
 }
 
 fn with_here(env: &Env, h: &Here) -> Env {
@@ -1291,9 +1427,7 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
     let none = Affine3A::IDENTITY;
     let shift = |v: Vec3| Affine3A::from_translation(v);
     let need = |key: &str, what: &str| fault::<f32>(a.line, format!("a {word} needs {key}"), what.to_string());
-    let positive = |key: &str, v: f32| -> Res<f32> {
-        if v > 0.0 { Ok(v) } else { a.bad(key, "must be more than 0".into()) }
-    };
+    let positive = |key: &str, v: f32| -> Res<f32> { if v > 0.0 { Ok(v) } else { a.bad(key, "must be more than 0".into()) } };
     // `base`: the middle of the underside instead of the middle.
     match word {
         "ball" => {
@@ -1314,11 +1448,23 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 None => Vec2::ONE,
                 Some(v) if v.len() == 1 => Vec2::splat(v[0]),
                 Some(v) if v.len() == 2 => Vec2::new(v[0], v[1]),
-                Some(_) => return a.bad("top", "one or two numbers: how big the top is, 1 = same, 0 = a point or ridge".into()),
+                Some(_) => {
+                    return a.bad(
+                        "top",
+                        "one or two numbers: how big the top is, 1 = same, 0 = a point or ridge".into(),
+                    );
+                }
             };
             let up = if a.flag("base") { s.y * 0.5 } else { 0.0 };
             let round = a.num("round", 0.0)?.max(0.0);
-            Ok((Shape::Box { h: s * 0.5, round, top: top.max(Vec2::ZERO) }, shift(Vec3::Y * up)))
+            Ok((
+                Shape::Box {
+                    h: s * 0.5,
+                    round,
+                    top: top.max(Vec2::ZERO),
+                },
+                shift(Vec3::Y * up),
+            ))
         }
         "cyl" => {
             let r = match a.nums("r")? {
@@ -1341,7 +1487,15 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 (h, shift(Vec3::Y * if a.flag("base") { 0.0 } else { -h * 0.5 }))
             };
             positive("height", h)?;
-            Ok((Shape::Cyl { r0: r.0.max(0.0), r1: r.1.max(0.0), h, round }, own))
+            Ok((
+                Shape::Cyl {
+                    r0: r.0.max(0.0),
+                    r1: r.1.max(0.0),
+                    h,
+                    round,
+                },
+                own,
+            ))
         }
         "tube" => {
             if a.points.len() < 2 {
@@ -1349,7 +1503,11 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             }
             let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
             let Some(r) = a.raw("r") else {
-                return need("r", "how thick: r=0.1, or r=0.1,0.02 from start to end, or 0.1x0.03 for wide and thin").map(|_| unreachable());
+                return need(
+                    "r",
+                    "how thick: r=0.1, or r=0.1,0.02 from start to end, or 0.1x0.03 for wide and thin",
+                )
+                .map(|_| unreachable());
             };
             let mut rs = Vec::new();
             for t in split(r, ',') {
@@ -1390,13 +1548,20 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             if line.len() == 2 && rs.len() > 2 {
                 let (p, q) = (line[0].0, line[1].0);
                 let k = (rs.len() - 1) * 3;
-                line = (0..=k).map(|i| (p + (q - p) * (i as f32 / k as f32), i as f32 / k as f32)).collect();
+                line = (0..=k)
+                    .map(|i| (p + (q - p) * (i as f32 / k as f32), i as f32 / k as f32))
+                    .collect();
             }
             let stops = line
                 .iter()
                 .map(|(p, t)| {
                     let (w, th) = spread_radius(&rs, t / end);
-                    Stop { at: *p, wide: w.max(1e-4), thin: th.max(1e-4), side }
+                    Stop {
+                        at: *p,
+                        wide: w.max(1e-4),
+                        thin: th.max(1e-4),
+                        side,
+                    }
                 })
                 .collect();
             let flat = a.flag("flat");
@@ -1411,7 +1576,10 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 return a.bad("lathe", "a radius cannot be below 0 (points are radius,height)".into());
             }
             if a.flag("smooth") {
-                line = smooth_line(&line, 6, false).into_iter().map(|p| Vec2::new(p.0.x.max(0.0), p.0.y)).collect();
+                line = smooth_line(&line, 6, false)
+                    .into_iter()
+                    .map(|p| Vec2::new(p.0.x.max(0.0), p.0.y))
+                    .collect();
             }
             // Close it along the middle, unless it already comes back.
             let (first, last) = (line[0], line[line.len() - 1]);
@@ -1436,7 +1604,12 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
                 None | Some("side") => Plane::Side,
                 Some("front") => Plane::Front,
                 Some("top") => Plane::Top,
-                Some(w) => return a.bad("plane", format!("'{w}' is not one: side (forward,up), front (right,up) or top (forward,right)")),
+                Some(w) => {
+                    return a.bad(
+                        "plane",
+                        format!("'{w}' is not one: side (forward,up), front (right,up) or top (forward,right)"),
+                    );
+                }
             };
             let thick = positive("thick", a.num("thick", 0.02)?)?;
             if a.flag("smooth") {
@@ -1463,7 +1636,15 @@ fn build(a: &Args, word: &str) -> Res<(Shape, Affine3A)> {
             let (w, h) = (t[0] * 0.5, t.get(1).copied().unwrap_or(t[0]) * 0.5);
             positive("thick", w.min(h))?;
             let arc = a.num("arc", 360.0)?.clamp(1.0, 360.0);
-            Ok((Shape::Ring { big, wide: w, tall: h, arc }, none))
+            Ok((
+                Shape::Ring {
+                    big,
+                    wide: w,
+                    tall: h,
+                    arc,
+                },
+                none,
+            ))
         }
         "hull" => {
             let pts = a.points.iter().map(|p| a.point(p)).collect::<Res<Vec<_>>>()?;
@@ -1488,10 +1669,17 @@ fn skin(a: &Args) -> Res<Shape> {
         let Some(t) = a.raw(key) else {
             return fault(a.line, format!("a skin needs {key}="), "skins are written by the matcher");
         };
-        t.split(',').map(|v| v.parse().or_else(|_| a.bad(key, format!("'{v}' is not a whole number")))).collect()
+        t.split(',')
+            .map(|v| v.parse().or_else(|_| a.bad(key, format!("'{v}' is not a whole number"))))
+            .collect()
     };
     let v = ints("v")?;
-    let points: Vec<Vec3> = v.as_chunks::<3>().0.iter().map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * unit).collect();
+    let points: Vec<Vec3> = v
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * unit)
+        .collect();
     let colours: Vec<[u8; 3]> = a
         .raw("c")
         .unwrap_or("#b0a89c")
@@ -1524,13 +1712,23 @@ fn skin(a: &Args) -> Res<Shape> {
         return a.bad("f", "no faces".into());
     }
     let half = a.num("half", 0.004)?;
-    Ok(Shape::Skin(std::sync::Arc::new(Skin::new(points, faces, colours, half, a.num("crease", 40.0)?))))
+    Ok(Shape::Skin(std::sync::Arc::new(Skin::new(
+        points,
+        faces,
+        colours,
+        half,
+        a.num("crease", 40.0)?,
+    ))))
 }
 
 /// Works a text out into a model. `style` replaces the text's own style.
 pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
     if text.len() > 12_000_000 {
-        return Err(Fault { line: 0, message: "the text is longer than 12 MB".into(), hint: String::new() });
+        return Err(Fault {
+            line: 0,
+            message: "the text is longer than 12 MB".into(),
+            hint: String::new(),
+        });
     }
     let all = lines(text, false);
     let mut defs = Vec::new();
@@ -1556,10 +1754,19 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
         pieces: 0,
     };
     r.defs.extend(defs.into_iter().map(|d| (d.name.clone(), d)));
-    let plain = Line { n: 0, kit: true, words: vec!["style".into()] };
+    let plain = Line {
+        n: 0,
+        kit: true,
+        words: vec!["style".into()],
+    };
     r.set_style(&plain, &Env::new())?;
     let mut env = r.globals.clone();
-    let scope = Scope { prefix: String::new(), base: None, frame: Affine3A::IDENTITY, since: 0 };
+    let scope = Scope {
+        prefix: String::new(),
+        base: None,
+        frame: Affine3A::IDENTITY,
+        since: 0,
+    };
     // Style and colours first, wherever they stand.
     let mut rest = Vec::new();
     for n in nodes {

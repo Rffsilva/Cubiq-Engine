@@ -66,8 +66,13 @@ impl Mesh {
                             // Weighted by the corner's angle.
                             let c = self.corners(g as usize);
                             let at = self.at[i as usize];
-                            let k = (0..3).min_by(|a, b| (c[*a] - at).length().total_cmp(&(c[*b] - at).length())).unwrap_or(0);
-                            let (u, v) = ((c[(k + 1) % 3] - c[k]).normalize_or_zero(), (c[(k + 2) % 3] - c[k]).normalize_or_zero());
+                            let k = (0..3)
+                                .min_by(|a, b| (c[*a] - at).length().total_cmp(&(c[*b] - at).length()))
+                                .unwrap_or(0);
+                            let (u, v) = (
+                                (c[(k + 1) % 3] - c[k]).normalize_or_zero(),
+                                (c[(k + 2) % 3] - c[k]).normalize_or_zero(),
+                            );
                             n += unit[g as usize] * u.dot(v).clamp(-1.0, 1.0).acos();
                         }
                     }
@@ -184,7 +189,12 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
             let (u, v) = (axes[(k + 1) % 3], axes[(k + 2) % 3]);
             let ring = [c, c - u, c - u - v, c - v];
             for q in ring {
-                let e = cells.entry(q).or_insert(Cell { a: [[0.0; 3]; 3], b: Vec3::ZERO, sum: Vec3::ZERO, n: 0.0 });
+                let e = cells.entry(q).or_insert(Cell {
+                    a: [[0.0; 3]; 3],
+                    b: Vec3::ZERO,
+                    sum: Vec3::ZERO,
+                    n: 0.0,
+                });
                 let o = back * (p - at(q));
                 for i in 0..3 {
                     for j in 0..3 {
@@ -247,7 +257,11 @@ pub struct Fine {
 
 impl Default for Fine {
     fn default() -> Self {
-        Fine { cells: 88.0, most: 360.0, finish: true }
+        Fine {
+            cells: 88.0,
+            most: 360.0,
+            finish: true,
+        }
     }
 }
 
@@ -274,8 +288,16 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     // The grid lies along the first shape, so its flat sides stay flat.
     let first = &m.items[g.items[0]];
     let turn = Mat3::from(first.frame.matrix3);
-    let turn = Mat3::from_cols(turn.x_axis.normalize_or(Vec3::X), turn.y_axis.normalize_or(Vec3::Y), turn.z_axis.normalize_or(Vec3::Z));
-    let turn = if turn.determinant() < 0.0 { Mat3::from_cols(turn.x_axis, turn.y_axis, -turn.z_axis) } else { turn };
+    let turn = Mat3::from_cols(
+        turn.x_axis.normalize_or(Vec3::X),
+        turn.y_axis.normalize_or(Vec3::Y),
+        turn.z_axis.normalize_or(Vec3::Z),
+    );
+    let turn = if turn.determinant() < 0.0 {
+        Mat3::from_cols(turn.x_axis, turn.y_axis, -turn.z_axis)
+    } else {
+        turn
+    };
     let square = turn.x_axis.dot(turn.y_axis).abs() + turn.y_axis.dot(turn.z_axis).abs() < 1e-3;
     let turn = if square { turn } else { Mat3::IDENTITY };
     let mut cells3 = Vec3::splat(cell);
@@ -320,8 +342,19 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         c.marks.is_some() || c.surface != crate::model::Surface::Smooth && st.get("detail") > 0.0
     });
     if !busy {
-        let tint = if g.items.len() > 1 { tints(f, g, &mesh) } else { vec![Vec3::ZERO; mesh.faces.len()] };
-        let (p, t, _) = fewer_short(&mesh.at, &mesh.faces, &|a, b| line(tint[a], tint[b]), 12, f.size * 0.00025, f.size / 45.0);
+        let tint = if g.items.len() > 1 {
+            tints(f, g, &mesh)
+        } else {
+            vec![Vec3::ZERO; mesh.faces.len()]
+        };
+        let (p, t, _) = fewer_short(
+            &mesh.at,
+            &mesh.faces,
+            &|a, b| line(tint[a], tint[b]),
+            12,
+            f.size * 0.00025,
+            f.size / 45.0,
+        );
         (mesh.at, mesh.faces) = (p, t);
     }
     let mut normal = vec![Vec3::ZERO; mesh.at.len()];
@@ -528,7 +561,16 @@ impl Quad {
     fn cost(&self, p: Vec3) -> f64 {
         let q = &self.0;
         let (x, y, z) = (p.x as f64, p.y as f64, p.z as f64);
-        q[0] * x * x + 2.0 * q[1] * x * y + 2.0 * q[2] * x * z + 2.0 * q[3] * x + q[4] * y * y + 2.0 * q[5] * y * z + 2.0 * q[6] * y + q[7] * z * z + 2.0 * q[8] * z + q[9]
+        q[0] * x * x
+            + 2.0 * q[1] * x * y
+            + 2.0 * q[2] * x * z
+            + 2.0 * q[3] * x
+            + q[4] * y * y
+            + 2.0 * q[5] * y * z
+            + 2.0 * q[6] * y
+            + q[7] * z * z
+            + 2.0 * q[8] * z
+            + q[9]
     }
 
     fn best(&self) -> Option<Vec3> {
@@ -547,12 +589,25 @@ impl Quad {
 /// `want` faces are left or the next step would move the surface by more
 /// than `far`. `border(face, face)` says how much the line between two
 /// faces must stay where it is (colours meet there).
-pub fn fewer(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize) -> f32, want: usize, far: f32) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+pub fn fewer(
+    at: &[Vec3],
+    faces: &[[u32; 3]],
+    border: &dyn Fn(usize, usize) -> f32,
+    want: usize,
+    far: f32,
+) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
     fewer_short(at, faces, border, want, far, f32::MAX)
 }
 
 /// [`fewer`], making no side longer than `long`.
-pub fn fewer_short(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize) -> f32, want: usize, far: f32, long: f32) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+pub fn fewer_short(
+    at: &[Vec3],
+    faces: &[[u32; 3]],
+    border: &dyn Fn(usize, usize) -> f32,
+    want: usize,
+    far: f32,
+    long: f32,
+) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
     let mut at = at.to_vec();
@@ -603,7 +658,10 @@ pub fn fewer_short(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize
         let len = (pa - pb).length();
         let mut best = (f64::MAX, pa);
         let mid = (pa + pb) * 0.5;
-        for p in [Some(pa), Some(pb), Some(mid), q.best().filter(|p| (*p - mid).length() < len * 1.5)].into_iter().flatten() {
+        for p in [Some(pa), Some(pb), Some(mid), q.best().filter(|p| (*p - mid).length() < len * 1.5)]
+            .into_iter()
+            .flatten()
+        {
             let c = q.cost(p).max(0.0);
             if c < best.0 {
                 best = (c, p);
@@ -644,10 +702,12 @@ pub fn fewer_short(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize
             })
         };
         if long < f32::MAX
-            && near[a as usize]
-                .iter()
-                .chain(&near[b as usize])
-                .any(|&f| alive[f as usize] && faces[f as usize].iter().any(|&v| v != a && v != b && (at[v as usize] - p).length() > long))
+            && near[a as usize].iter().chain(&near[b as usize]).any(|&f| {
+                alive[f as usize]
+                    && faces[f as usize]
+                        .iter()
+                        .any(|&v| v != a && v != b && (at[v as usize] - p).length() > long)
+            })
         {
             continue;
         }
@@ -678,7 +738,11 @@ pub fn fewer_short(at: &[Vec3], faces: &[[u32; 3]], border: &dyn Fn(usize, usize
         near[a as usize].retain(|f| alive[*f as usize]);
         stamp[a as usize] += 1;
         stamp[b as usize] = u32::MAX;
-        let mut others: Vec<u32> = near[a as usize].iter().flat_map(|f| faces[*f as usize]).filter(|v| *v != a).collect();
+        let mut others: Vec<u32> = near[a as usize]
+            .iter()
+            .flat_map(|f| faces[*f as usize])
+            .filter(|v| *v != a)
+            .collect();
         others.sort_unstable();
         others.dedup();
         for o in others {

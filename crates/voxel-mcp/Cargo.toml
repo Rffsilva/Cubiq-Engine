@@ -15,6 +15,7 @@ voxel-library.workspace = true
 voxel-cutscene.workspace = true
 voxel-ui.workspace = true
 voxel-audio.workspace = true
+voxel-clay.workspace = true
 voxel-gen.workspace = true
 voxel-core.workspace = true
 voxel-project.workspace = true

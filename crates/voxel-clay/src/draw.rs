@@ -82,7 +82,14 @@ fn camera(v: &View, m: &Mesh, w: usize, h: usize) -> Cam {
     let fov = 26f32.to_radians();
     let zoom = 1.0 / (fov * 0.5).tan();
     let eye = mid + out * r * zoom * 1.25;
-    let mut c = Cam { eye, right, up, ahead, zoom: 1.0, mid: Vec2::ZERO };
+    let mut c = Cam {
+        eye,
+        right,
+        up,
+        ahead,
+        zoom: 1.0,
+        mid: Vec2::ZERO,
+    };
     // Fit the corners of the frame, not the ball around it.
     let (mut a, mut b) = (Vec2::MAX, Vec2::MIN);
     for i in 0..8 {
@@ -111,7 +118,10 @@ fn fill(p: [Vec3; 3], w: usize, y0: usize, y1: usize, mut hit: impl FnMut(usize,
     }
     let ys = p.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(q.y), b.max(q.y)));
     let xs = p.iter().fold((f32::MAX, f32::MIN), |(a, b), q| (a.min(q.x), b.max(q.x)));
-    let (ya, yb) = ((ys.0.floor().max(y0 as f32)) as usize, (ys.1.ceil().min(y1 as f32).max(0.0)) as usize);
+    let (ya, yb) = (
+        (ys.0.floor().max(y0 as f32)) as usize,
+        (ys.1.ceil().min(y1 as f32).max(0.0)) as usize,
+    );
     let (xa, xb) = ((xs.0.floor().max(0.0)) as usize, (xs.1.ceil().min(w as f32).max(0.0)) as usize);
     let inv = 1.0 / area;
     for y in ya..yb {
@@ -136,12 +146,23 @@ fn raster(m: &Mesh, at: &(impl Fn(Vec3) -> Vec3 + Sync), w: usize, h: usize) -> 
     let step = h.div_ceil(bands);
     let rows = spread((0..bands).collect(), |b| {
         let (y0, y1) = ((b * step).min(h), ((b + 1) * step).min(h));
-        let mut out = vec![Px { depth: f32::MAX, face: u32::MAX, w: Vec2::ZERO }; w * (y1 - y0)];
+        let mut out = vec![
+            Px {
+                depth: f32::MAX,
+                face: u32::MAX,
+                w: Vec2::ZERO
+            };
+            w * (y1 - y0)
+        ];
         for (i, f) in m.faces.iter().enumerate() {
             fill(f.map(|v| pts[v as usize]), w, y0, y1, |x, y, d, bc| {
                 let q = &mut out[(y - y0) * w + x];
                 if d < q.depth {
-                    *q = Px { depth: d, face: i as u32, w: bc };
+                    *q = Px {
+                        depth: d,
+                        face: i as u32,
+                        w: bc,
+                    };
                 }
             });
         }
@@ -160,6 +181,12 @@ pub fn cover(m: &Mesh, v: &View) -> (Vec<bool>, Vec<f32>) {
     let c = camera(v, m, v.width, v.height);
     let p = raster(m, &|q| c.see(q), v.width, v.height);
     (p.iter().map(|p| p.face != u32::MAX).collect(), p.iter().map(|p| p.depth).collect())
+}
+
+/// The face each pixel shows, `u32::MAX` where there is none.
+pub fn seen(m: &Mesh, v: &View) -> Vec<u32> {
+    let c = camera(v, m, v.width, v.height);
+    raster(m, &|q| c.see(q), v.width, v.height).iter().map(|p| p.face).collect()
 }
 
 /// Colour, normal and cover without any light: for measuring.
@@ -231,7 +258,8 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
         for i in -2..=2 {
             for j in -2..=2 {
                 let (x, y) = (q.x + i as f32 * soft, q.y + j as f32 * soft);
-                let ok = x < 0.0 || y < 0.0 || x >= sw as f32 || y >= sw as f32 || shade[y as usize * sw + x as usize].depth > q.z - mr * 0.004;
+                let ok =
+                    x < 0.0 || y < 0.0 || x >= sw as f32 || y >= sw as f32 || shade[y as usize * sw + x as usize].depth > q.z - mr * 0.004;
                 sum += ok as u8 as f32;
             }
         }
@@ -241,7 +269,7 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
     let reach = size * 0.055;
     let open = |x: usize, y: usize, p: Vec3, n: Vec3, d: f32| -> f32 {
         let r = (reach * cam.zoom / d).max(2.0);
-        let turn = crate::noise::hash3(x as i32 % 4, y as i32 % 4, 0, 5) * 6.283;
+        let turn = crate::noise::hash3(x as i32 % 4, y as i32 % 4, 0, 5) * std::f32::consts::TAU;
         let mut hid = 0.0;
         let count = 14;
         for i in 0..count {
@@ -275,7 +303,8 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
                 continue;
             }
             let zk = q.depth / cam.zoom;
-            let p = cam.eye + cam.ahead * q.depth + cam.right * (x as f32 + 0.5 - cam.mid.x) * zk - cam.up * (y as f32 + 0.5 - cam.mid.y) * zk;
+            let p =
+                cam.eye + cam.ahead * q.depth + cam.right * (x as f32 + 0.5 - cam.mid.x) * zk - cam.up * (y as f32 + 0.5 - cam.mid.y) * zk;
             if q.face >= shown {
                 let s = lit(p, Vec3::Y);
                 let o = open(x, y, p, Vec3::Y, q.depth);
@@ -294,11 +323,20 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
             let mix = |g: fn(&crate::field::Paint) -> f32| g(&c[0]) * a + g(&c[1]) * q.w.x + g(&c[2]) * q.w.y;
             let rgb = lin(c[0].rgb * a + c[1].rgb * q.w.x + c[2].rgb * q.w.y);
             let (rough, metal, glow) = (mix(|p| p.rough).clamp(0.05, 1.0), mix(|p| p.metal), mix(|p| p.glow));
-            let mut s = n.dot(sun).max(0.0) * lit(p, n);
-            let mut o = open(x, y, p, n, q.depth);
+            let s = n.dot(sun).max(0.0) * lit(p, n);
+            let o = open(x, y, p, n, q.depth);
             if bands >= 1.0 {
-                s = (s * bands + 0.35).floor().min(bands) / bands;
-                o = 0.5 + o * 0.5;
+                // Cartoon light: a few even tones, cool in the shade.
+                let l = n.dot(sun) * 0.5 + 0.5;
+                let l = l.min(0.5 + 0.5 * s.max((lit(p, n) - 0.5) * 2.0));
+                let t = ((l * 1.12 - 0.12).max(0.0) * bands).round().min(bands) / bands;
+                let mut out = rgb * Vec3::new(0.34, 0.3, 0.46).lerp(Vec3::new(1.14, 1.1, 1.02), t);
+                let shine = n.dot((sun + eye).normalize()).max(0.0);
+                if shine > 0.975 + rough * 0.03 && t > 0.9 {
+                    out = (out * 1.35 + Vec3::splat(0.1)).min(Vec3::ONE);
+                }
+                row.push(out + rgb * glow * 1.2);
+                continue;
             }
             let base = rgb * (1.0 - metal);
             let mut out = base * (Vec3::new(1.0, 0.96, 0.9) * 1.25 * s + sky(n) * 0.72 * o);
@@ -319,9 +357,9 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
     });
     let mut img = rows.concat();
     if line > 0.0 {
-        let r = (line * 0.62 * k as f32 * (v.width.min(v.height) as f32 / 640.0)).max(0.5);
+        let r = (line * 1.15 * k as f32 * (v.width.min(v.height) as f32 / 640.0)).max(0.5);
         let ri = r.ceil() as i32;
-        let limit = size * 0.02;
+        let limit = size * 0.012;
         let ink: Vec<bool> = spread((0..h as i32).collect(), |y| {
             (0..w as i32)
                 .map(|x| {
@@ -371,12 +409,20 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
             rgb.extend([c.x.round() as u8, c.y.round() as u8, c.z.round() as u8]);
         }
     }
-    Picture { width: v.width, height: v.height, rgb }
+    Picture {
+        width: v.width,
+        height: v.height,
+        rgb,
+    }
 }
 
 impl Picture {
     pub fn new(width: usize, height: usize, c: [u8; 3]) -> Picture {
-        Picture { width, height, rgb: c.repeat(width * height) }
+        Picture {
+            width,
+            height,
+            rgb: c.repeat(width * height),
+        }
     }
 
     /// Puts another picture into this one.

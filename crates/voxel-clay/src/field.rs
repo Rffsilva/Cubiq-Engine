@@ -17,7 +17,12 @@ pub struct Paint {
 
 impl Default for Paint {
     fn default() -> Self {
-        Paint { rgb: Vec3::splat(0.7), rough: 0.75, metal: 0.0, glow: 0.0 }
+        Paint {
+            rgb: Vec3::splat(0.7),
+            rough: 0.75,
+            metal: 0.0,
+            glow: 0.0,
+        }
     }
 }
 
@@ -114,7 +119,10 @@ fn relief(s: Surface, p: Vec3, axes: (usize, usize)) -> (f32, f32) {
             let h = -(1.0 - (g * 7.0).min(1.0).min(end.min(1.0)));
             let mut grain = p * 5.0;
             grain[run] *= 0.08;
-            (h, h * 0.6 + (noise::hash1(row * 3.7 + q.floor()) - 0.5) * 0.35 + noise::smooth(grain, 41) * 0.12)
+            (
+                h,
+                h * 0.6 + (noise::hash1(row * 3.7 + q.floor()) - 0.5) * 0.35 + noise::smooth(grain, 41) * 0.12,
+            )
         }
         Surface::Bricks => {
             let row = (p.y * 2.0).floor();
@@ -171,7 +179,9 @@ impl<'a> Field<'a> {
                 root[i] = root[p];
             }
         }
-        let melted: Vec<bool> = (0..root.len()).map(|i| root.iter().enumerate().any(|(j, r)| j != i && *r == root[i])).collect();
+        let melted: Vec<bool> = (0..root.len())
+            .map(|i| root.iter().enumerate().any(|(j, r)| j != i && *r == root[i]))
+            .collect();
         for r in 0..model.parts.len() {
             let mine: Vec<usize> = (0..model.items.len()).filter(|&i| root[model.items[i].part] == r).collect();
             if mine.is_empty() {
@@ -180,7 +190,9 @@ impl<'a> Field<'a> {
             // Up to the last cut or paint everything belongs together.
             let last = mine.iter().rposition(|&i| model.items[i].op != Op::Add).map_or(0, |i| i + 1);
             let last = if melted[r] {
-                mine.iter().rposition(|&i| model.items[i].blend > 0.0 || model.parts[model.items[i].part].melt > 0.0).map_or(last, |i| last.max(i + 1))
+                mine.iter()
+                    .rposition(|&i| model.items[i].blend > 0.0 || model.parts[model.items[i].part].melt > 0.0)
+                    .map_or(last, |i| last.max(i + 1))
             } else {
                 last
             };
@@ -223,7 +235,14 @@ impl<'a> Field<'a> {
             }
             let pad = Vec3::splat(pad + f.wobble * 1.5 + f.round.min(thin) * 0.4 + size * 1e-3);
             let steps = f.steps(&g);
-            f.groups.push(Group { items: g, lo: a - pad, hi: b + pad, thin, detail, steps });
+            f.groups.push(Group {
+                items: g,
+                lo: a - pad,
+                hi: b + pad,
+                thin,
+                detail,
+                steps,
+            });
         }
         f
     }
@@ -231,7 +250,11 @@ impl<'a> Field<'a> {
     fn steps(&self, items: &[usize]) -> Vec<Step> {
         let m = self.model;
         // Only pieces that cut or paint need to stand alone.
-        let mut sharp: Vec<u32> = items.iter().filter(|&&i| m.items[i].op != Op::Add).flat_map(|&i| m.items[i].within.clone()).collect();
+        let mut sharp: Vec<u32> = items
+            .iter()
+            .filter(|&&i| m.items[i].op != Op::Add)
+            .flat_map(|&i| m.items[i].within.clone())
+            .collect();
         sharp.sort_unstable();
         sharp.dedup();
         let mut out: Vec<Step> = Vec::new();
@@ -281,7 +304,9 @@ impl<'a> Field<'a> {
         let pad = (g.hi - self.boxes[i].1).max_element();
         let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
         for k in 0..8 {
-            let q = back * it.frame.transform_point3(Vec3::new([a.x, b.x][k & 1], [a.y, b.y][k >> 1 & 1], [a.z, b.z][k >> 2]));
+            let q = back
+                * it.frame
+                    .transform_point3(Vec3::new([a.x, b.x][k & 1], [a.y, b.y][k >> 1 & 1], [a.z, b.z][k >> 2]));
             lo = lo.min(q);
             hi = hi.max(q);
         }
@@ -341,7 +366,11 @@ impl<'a> Field<'a> {
             let (lo, hi) = self.boxes[i];
             let far = (lo - q).max(q - hi).max(Vec3::ZERO).length();
             // Joints melt over the longer of the two distances.
-            let k = it.blend.max(if it.op == Op::Add { m.parts[it.part].melt.max(soft * 1.5) } else { 0.0 });
+            let k = it.blend.max(if it.op == Op::Add {
+                m.parts[it.part].melt.max(soft * 1.5)
+            } else {
+                0.0
+            });
             match it.op {
                 Op::Add => {
                     if far > d + k {
@@ -455,7 +484,12 @@ impl<'a> Field<'a> {
             let t = relief(c.surface, local / c.size, board_axes(it)).1 * self.detail.min(1.5);
             rgb *= 1.0 + t;
         }
-        Paint { rgb, rough: c.rough, metal: c.metal, glow: c.glow }
+        Paint {
+            rgb,
+            rough: c.rough,
+            metal: c.metal,
+            glow: c.glow,
+        }
     }
 
     /// The colour at a place on (or near) a group's surface.
@@ -482,7 +516,13 @@ impl<'a> Field<'a> {
                 Step::Out(k) => {
                     if let Some((e, was, wi)) = outer.pop() {
                         let kc = (k * 0.1).max(1e-6);
-                        let t = if e > 1e8 { 0.0 } else if d > 1e8 { 1.0 } else { ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0) };
+                        let t = if e > 1e8 {
+                            0.0
+                        } else if d > 1e8 {
+                            1.0
+                        } else {
+                            ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0)
+                        };
                         out = out.mix(was, t);
                         if e < d {
                             item = wi;
@@ -507,7 +547,11 @@ impl<'a> Field<'a> {
                     let t = ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0);
                     let t = if d > 1e8 { 1.0 } else { t };
                     if t > 0.0 {
-                        out = if t >= 1.0 { self.item_paint(i, p) } else { out.mix(self.item_paint(i, p), t) };
+                        out = if t >= 1.0 {
+                            self.item_paint(i, p)
+                        } else {
+                            out.mix(self.item_paint(i, p), t)
+                        };
                     }
                     if e < d {
                         item = i;
@@ -520,7 +564,11 @@ impl<'a> Field<'a> {
                         continue;
                     }
                     let e = it.distance(p);
-                    let t = if it.blend > 0.0 { (0.5 - e / it.blend).clamp(0.0, 1.0) } else { (e < 0.0) as u8 as f32 };
+                    let t = if it.blend > 0.0 {
+                        (0.5 - e / it.blend).clamp(0.0, 1.0)
+                    } else {
+                        (e < 0.0) as u8 as f32
+                    };
                     if t > 0.0 {
                         out = out.mix(self.item_paint(i, p), t);
                     }
@@ -612,7 +660,9 @@ impl<'a> Field<'a> {
         }
         let steps = s.get("steps");
         if steps >= 2.0 {
-            c = (c * steps).round() / steps;
+            // Steps of light, not of each colour: no odd hues between.
+            let l = c.max_element().max(1e-4);
+            c *= ((l * steps).round().max(0.35) / steps) / l;
         }
         o.rough = (o.rough - s.get("gloss")).clamp(0.05, 1.0);
         o.rgb = c.clamp(Vec3::ZERO, Vec3::ONE);

@@ -35,7 +35,7 @@ impl Model {
             let f = m.parts[i].frame;
             let mut own = Affine3A::IDENTITY;
             for (_, t) in m.poses.iter().filter(|p| p.0 == i) {
-                own = own * *t;
+                own *= *t;
             }
             moved[i] = from * f * own * f.inverse();
         }
@@ -119,7 +119,13 @@ impl Item {
     pub fn bounds(&self) -> (Vec3, Vec3) {
         // A tilted box would bound a tilted tube loosely: use the stops.
         if let Shape::Tube { stops, .. } = &self.shape {
-            let s = self.frame.matrix3.x_axis.length().max(self.frame.matrix3.y_axis.length()).max(self.frame.matrix3.z_axis.length());
+            let s = self
+                .frame
+                .matrix3
+                .x_axis
+                .length()
+                .max(self.frame.matrix3.y_axis.length())
+                .max(self.frame.matrix3.z_axis.length());
             return stops.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), t| {
                 let (q, r) = (self.frame.transform_point3(t.at), Vec3::splat(t.wide.max(t.thin) * s));
                 (a.min(q - r), b.max(q + r))
