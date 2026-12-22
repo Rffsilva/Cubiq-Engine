@@ -190,6 +190,163 @@ fn level_colour(l: u32) -> vec3<f32> {
     }
 }
 
+// ---------------------------------------------- surface texture prototype
+// Height and tint of a material's surface at a world point (metres), looked
+// up in the plane of the voxel face. A production version bakes these into
+// a texture array with mips; here they are worked out per pixel.
+struct Tex {
+    h: f32,          // height, metres
+    tint: vec3<f32>, // multiplies the albedo
+}
+
+fn vnoise(p: vec2<f32>, seed: u32) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = f32(hash2(i.x, i.y, seed) & 0xffffu) / 65535.0;
+    let b = f32(hash2(i.x + 1, i.y, seed) & 0xffffu) / 65535.0;
+    let c = f32(hash2(i.x, i.y + 1, seed) & 0xffffu) / 65535.0;
+    let d = f32(hash2(i.x + 1, i.y + 1, seed) & 0xffffu) / 65535.0;
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Octaves finer than `px` metres fade to their average.
+fn fbm(p: vec2<f32>, base: f32, octaves: u32, px: f32, seed: u32) -> f32 {
+    var sum = 0.0;
+    var amp = 0.5;
+    var size = base;
+    for (var k = 0u; k < octaves; k++) {
+        let keep = 1.0 - smoothstep(0.4, 1.0, px / size);
+        sum += amp * mix(0.5, vnoise(p / size, seed + k), keep);
+        amp *= 0.5;
+        size *= 0.5;
+    }
+    return sum;
+}
+
+// Distance to the nearest and second nearest cell point.
+fn cells(p: vec2<f32>, seed: u32) -> vec3<f32> {
+    let i = vec2<i32>(floor(p));
+    var a = 9.0;
+    var b = 9.0;
+    var id = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let r = hash2(i.x + x, i.y + y, seed);
+            let q = vec2<f32>(vec2<i32>(i.x + x, i.y + y)) + vec2<f32>(f32(r & 0xffu), f32((r >> 8u) & 0xffu)) / 255.0;
+            let d = distance(p, q);
+            if (d < a) {
+                b = a;
+                a = d;
+                id = f32((r >> 16u) & 0xffu) / 255.0;
+            } else if (d < b) {
+                b = d;
+            }
+        }
+    }
+    return vec3<f32>(a, b, id);
+}
+
+fn surface(mat: u32, p: vec2<f32>, px: f32) -> Tex {
+    if (mat >= 256u) { // a game's own materials: hide, for the demon test
+        let c = cells(p / 0.022, 41u);
+        let k = smoothstep(0.0, 0.25, c.y - c.x);
+        let g = fbm(p, 0.012, 3u, px, 8u);
+        let keep = 1.0 - smoothstep(0.4, 1.0, px / 0.022);
+        let m = fbm(p, 0.25, 3u, px, 9u);
+        return Tex(keep * (0.002 * k + 0.0025 * g), vec3<f32>(mix(1.0, mix(0.55, 0.85 + 0.3 * c.z, k), keep) * (0.8 + 0.4 * g) * (0.75 + 0.5 * m)));
+    }
+    switch mat {
+        case 1u, 9u: { // grass: blades
+            let b = fbm(p, 0.05, 4u, px, 5u);
+            let tuft = fbm(p, 0.8, 4u, px, 9u);
+            let t = mix(vec3<f32>(0.45, 0.5, 0.4), vec3<f32>(1.1, 1.1, 1.0), smoothstep(0.2, 0.65, b));
+            return Tex(0.018 * b, t * mix(vec3<f32>(0.6, 0.75, 0.6), vec3<f32>(1.25, 1.05, 1.0), smoothstep(0.25, 0.7, tuft)));
+        }
+        case 13u: { // brick wall: 24 x 8 cm bricks, mortar
+            let row = floor(p.y / 0.08);
+            let q = vec2<f32>(p.x / 0.24 + 0.5 * f32(i32(row) & 1), p.y / 0.08);
+            let f = fract(q);
+            let e = min(min(f.x, 1.0 - f.x) * 0.24, min(f.y, 1.0 - f.y) * 0.08);
+            let k = smoothstep(0.004, 0.008 + px, e);
+            let r = f32(hash2(i32(floor(q.x)), i32(row), 7u) & 0xffu) / 255.0;
+            let g = fbm(p, 0.03, 3u, px, 8u);
+            return Tex(0.006 * k + 0.004 * g, mix(vec3<f32>(1.5, 2.3, 2.4), vec3<f32>(0.75 + 0.5 * r) * (0.75 + 0.5 * g), k));
+        }
+        case 6u: { // bark: long ridges
+            let w = vec2<f32>(p.x + 0.03 * vnoise(p / 0.15, 2u), p.y * 0.18);
+            let c = cells(w / 0.035, 11u);
+            let r = smoothstep(0.02, 0.35, c.y - c.x);
+            let g = fbm(p, 0.02, 2u, px, 8u);
+            return Tex(0.014 * r + 0.004 * g, vec3<f32>(mix(0.4, 1.25, r) * (0.75 + 0.5 * g)));
+        }
+        case 7u, 8u: { // leaves
+            let c = cells(p / 0.045, 21u);
+            let k = smoothstep(0.0, 0.3, c.y - c.x);
+            return Tex(0.012 * k * (0.4 + c.z), vec3<f32>(mix(0.35, 0.75 + 0.6 * c.z, k)));
+        }
+        case 3u, 17u: { // rock: cracked slabs and grain
+            let w = p + 0.05 * vec2<f32>(vnoise(p / 0.12, 3u), vnoise(p / 0.12, 4u));
+            let c = cells(w / 0.33, 31u);
+            let k = smoothstep(0.0, 0.06, c.y - c.x);
+            let g = fbm(p, 0.16, 5u, px, 8u);
+            return Tex(0.015 * k + 0.035 * g, vec3<f32>(mix(0.5, 0.85 + 0.25 * c.z, k) * (0.6 + 0.8 * g)));
+        }
+        case 10u, 11u: { // concrete, asphalt: fine grain, stains
+            let g = fbm(p, 0.03, 4u, px, 8u);
+            let s = fbm(p, 0.9, 4u, px, 9u);
+            return Tex(0.0025 * g, vec3<f32>((0.75 + 0.5 * g) * (0.7 + 0.6 * s)));
+        }
+        case 0u, 12u, 19u: {
+            return Tex(0.0, vec3<f32>(1.0));
+        }
+        default: { // earth: grains and lumps
+            let g = fbm(p, 0.09, 5u, px, 8u);
+            return Tex(0.02 * g, vec3<f32>(0.55 + 0.9 * g));
+        }
+    }
+}
+
+// Rounded normal: which way is out, from the voxels around this one.
+fn obj_solid(index: u32, ip: vec3<i32>) -> bool {
+    let b = obj_meta[3u] + index * 16u;
+    let dims = vec3<i32>(i32(obj_meta[b + 13u] & 0xffffu), i32(obj_meta[b + 13u] >> 16u), i32(obj_meta[b + 14u]));
+    if (any(ip < vec3<i32>(0)) || any(ip >= dims)) {
+        return false;
+    }
+    let bd = (dims + vec3<i32>(7)) / 8;
+    let bc = ip >> vec3<u32>(3u);
+    let bref = obj_vox[obj_meta[b + 12u] + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
+    let vi = cell512(ip & vec3<i32>(7));
+    return bref != 0u && ((obj_vox[bref + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+}
+
+fn round_normal(level: u32, obj: u32, v: vec3<i32>, nf: vec3<f32>) -> vec3<f32> {
+    var g = vec3<f32>(0.0);
+    for (var z = -2; z <= 2; z++) {
+        for (var y = -2; y <= 2; y++) {
+            for (var x = -2; x <= 2; x++) {
+                let o = vec3<i32>(x, y, z);
+                var there = false;
+                if (obj > 0u) {
+                    there = obj_solid(obj - 1u, v + o);
+                } else {
+                    there = solid_at(level, v + o);
+                }
+                if (there) {
+                    let f = vec3<f32>(o);
+                    g -= f / max(dot(f, f), 1.0);
+                }
+            }
+        }
+    }
+    let l = length(g);
+    if (l < 0.5) {
+        return nf;
+    }
+    return normalize(g / l + 0.35 * nf);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= frame.width || gid.y >= frame.height) {
@@ -224,6 +381,63 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         emission = f32((packed >> 8u) & 255u) / 255.0;
         metal = (packed & MAT_METAL) != 0u;
         liquid = WATER_ON && (packed & MAT_LIQUID) != 0u;
+        if (TEX_MODE > 0u && !liquid) {
+            // Everything here is in the space of the voxel grid (the world
+            // level's, or the moving object's own).
+            let nl = face_normal(face);
+            var hl: vec3<f32>;
+            var vs: f32;
+            var v: vec3<i32>;
+            var w: vec3<f32>;
+            if (obj > 0u) {
+                let ob = obj_meta[3u] + (obj - 1u) * 16u;
+                let r0 = obj_row(ob);
+                let r1 = obj_row(ob + 4u);
+                let r2 = obj_row(ob + 8u);
+                let q = d * t;
+                hl = vec3<f32>(dot(r0.xyz, q) + r0.w, dot(r1.xyz, q) + r1.w, dot(r2.xyz, q) + r2.w);
+                vs = obj_voxel_size(obj - 1u);
+                v = vec3<i32>(floor(hl - 0.5 * nl));
+                w = hl * vs;
+            } else {
+                let l = frame.levels[id_level(id)];
+                hl = l.cam_local + d * (t / l.voxel_size);
+                vs = l.voxel_size;
+                v = vec3<i32>(floor(hl - 0.5 * nl));
+                // Wrapped every 4096 voxels to keep precision.
+                w = (vec3<f32>((v + l.box_min * CHUNK_VOXELS) & vec3<i32>(4095)) + (hl - vec3<f32>(v))) * vs;
+            }
+            // Cubes face along an axis, so one plane is enough.
+            var p = w.xz;
+            var tu = vec3<f32>(1.0, 0.0, 0.0);
+            var tv = vec3<f32>(0.0, 0.0, 1.0);
+            if (abs(nl.x) > 0.5) {
+                p = w.zy;
+                tu = vec3<f32>(0.0, 0.0, 1.0);
+                tv = vec3<f32>(0.0, 1.0, 0.0);
+            } else if (abs(nl.z) > 0.5) {
+                p = w.xy;
+                tv = vec3<f32>(0.0, 1.0, 0.0);
+            }
+            // Footprint of a pixel on the face (ray cone).
+            let px = t * frame.cone_slope / max(abs(dot(n, d)), 0.15);
+            let e = max(0.001, 0.7 * px);
+            let mt = id_material(id);
+            let a = surface(mt, p, px);
+            let b = surface(mt, p + vec2<f32>(e, 0.0), px);
+            let c2 = surface(mt, p + vec2<f32>(0.0, e), px);
+            albedo *= a.tint;
+            var m2 = nl;
+            if (TEX_MODE > 1u) {
+                m2 = round_normal(id_level(id), obj, v, nl);
+            }
+            m2 = normalize(m2 - (tu * (b.h - a.h) + tv * (c2.h - a.h)) / e);
+            n = m2;
+            if (obj > 0u) {
+                let ob = obj_meta[3u] + (obj - 1u) * 16u;
+                n = normalize(obj_row(ob).xyz * m2.x + obj_row(ob + 4u).xyz * m2.y + obj_row(ob + 8u).xyz * m2.z);
+            }
+        }
     }
     let ao = id_ao(id);
 

@@ -166,6 +166,9 @@ const SHADOW_COMPACT: bool = true;
 // same distance and is less than this many frames old, else trace.
 const SHADOW_REUSE_MAX_AGE: f32 = 2.0;
 // Beam prepass tile edge in pixels; replaced from passes::beam_tile().
+// Surface texture prototype: 0 off, 1 texture and relief, 2 also rounded
+// normals.
+const TEX_MODE: u32 = 0u;
 const BEAM_TILE: u32 = 8u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
