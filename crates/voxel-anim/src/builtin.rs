@@ -5,11 +5,11 @@
 //! voxels per world voxel, and named `@<rig>_<part>` so they never clash
 //! with a project's prefabs.
 
-use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use glam::IVec3;
 
-use crate::{Clip, ClipEvent, Ease, Key, Part, Rig};
+use crate::{Part, Rig};
 
 /// The rig every player uses unless a project gives them another.
 pub const PLAYER_RIG: &str = "player";
@@ -56,12 +56,9 @@ pub fn builtin_rig(name: &str) -> Option<Rig> {
         return Some(crate::human::rig());
     }
     let look = LOOKS.iter().find(|l| l.0 == name)?;
-    let mut rig = player();
+    let mut rig = person(|part| piece(name, part));
     if name != PLAYER_RIG {
-        for p in &mut rig.parts {
-            p.model = p.model.replacen("@player_", &format!("@{name}_"), 1);
-        }
-        rig.description = format!("A simple person, 1.75 m, facing +x ({}). Built into the engine.", look.1);
+        rig.description = format!("{} Dressed in: {}.", rig.description, look.1);
     }
     Some(rig)
 }
@@ -76,8 +73,163 @@ pub fn builtin_models() -> Vec<(String, IVec3, Vec<u16>)> {
         .collect()
 }
 
-/// The six part models of one built-in look.
-fn person_models(rig: &str, [shirt, pants, hair, skin]: [u16; 4]) -> Vec<(String, IVec3, Vec<u16>)> {
+/// One piece of a person's body, cut from a model of a whole limb or trunk.
+pub struct Cut {
+    pub part: &'static str,
+    /// The whole it is cut from: "torso", "arm" or "leg".
+    pub whole: &'static str,
+    /// Its layers, counted from the bottom of the whole. Neighbours share
+    /// one, so that a bent joint shows no gap.
+    pub layers: std::ops::Range<i32>,
+    /// Voxels added in front (a foot is longer than a leg is thick).
+    pub front: i32,
+    parent: Option<&'static str>,
+    /// The joint, metres above the floor and to the right.
+    joint: [f64; 2],
+}
+
+const fn cut(part: &'static str, whole: &'static str, layers: std::ops::Range<i32>, parent: Option<&'static str>, joint: [f64; 2]) -> Cut {
+    Cut {
+        part,
+        whole,
+        layers,
+        front: 0,
+        parent,
+        joint,
+    }
+}
+
+/// Where the whole trunk, arm and leg of a person sit: bottom, and middle to
+/// the right. The arm and leg are the right ones.
+const WHOLES: [(&str, f64, f64); 3] = [("torso", 0.823, 0.0), ("arm", 0.793, 0.28), ("leg", 0.004, 0.1)];
+
+/// The body of the built-in people: a trunk of three pieces, and arms and
+/// legs with elbows, wrists, knees and ankles. "arm", "leg" and what hangs
+/// on them stand for both sides.
+pub const PERSON: [Cut; 9] = [
+    cut("hips", "torso", 0..6, None, [HIP, 0.0]),
+    cut("belly", "torso", 5..11, Some("hips"), [0.98, 0.0]),
+    cut("torso", "torso", 10..19, Some("belly"), [1.15, 0.0]),
+    cut("arm", "arm", 10..19, Some("torso"), [1.37, 0.28]),
+    cut("elbow", "arm", 3..11, Some("arm"), [1.12, 0.28]),
+    cut("hand", "arm", 0..4, Some("elbow"), [0.918, 0.28]),
+    cut("leg", "leg", 13..26, Some("hips"), [HIP, 0.1]),
+    cut("knee", "leg", 3..14, Some("leg"), [0.426, 0.1]),
+    Cut {
+        front: 3,
+        ..cut("foot", "leg", 0..4, Some("knee"), [0.1, 0.1])
+    },
+];
+
+const HIP: f64 = 0.82;
+
+/// One piece cut from the voxels of its whole (x fastest, then y, then z).
+pub fn cut_model<T: Copy>(c: &Cut, size: IVec3, whole: &[T]) -> (IVec3, Vec<T>) {
+    let s = IVec3::new(size.x + c.front, c.layers.end - c.layers.start, size.z);
+    let mut out = Vec::with_capacity((s.x * s.y * s.z) as usize);
+    for z in 0..s.z {
+        for y in c.layers.clone() {
+            for x in 0..s.x {
+                out.push(whole[(x.min(size.x - 1) + size.x * (y + size.y * z)) as usize]);
+            }
+        }
+    }
+    (s, out)
+}
+
+/// The jointed person's rig, 1.75 m, facing +x (+z is their right), with
+/// parts named by `model` and the clips characters play by themselves.
+pub fn person(model: impl Fn(&str) -> String) -> Rig {
+    static BODY: OnceLock<Rig> = OnceLock::new();
+    let mut rig = BODY
+        .get_or_init(|| {
+            let round = |v: [f64; 3]| v.map(|x| (x * 1e4).round() / 1e4);
+            let mut parts: Vec<Part> = Vec::new();
+            let mut add = |c: &Cut, side: &str, z: f64| {
+                let (_, bottom, middle) = *WHOLES.iter().find(|w| w.0 == c.whole).unwrap();
+                let up = PERSON.iter().find(|p| Some(p.part) == c.parent);
+                let joint = [0.0, c.joint[0], c.joint[1] * z];
+                let from = up.map_or([0.0; 3], |p| [0.0, p.joint[0], p.joint[1] * z]);
+                let centre = [
+                    c.front as f64 / 2.0 * BUILTIN_VOXEL_M,
+                    bottom + (c.layers.start + c.layers.end) as f64 / 2.0 * BUILTIN_VOXEL_M,
+                    middle * z,
+                ];
+                let less = |a: [f64; 3], b: [f64; 3]| round([a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+                let name = format!("{}{side}", c.part);
+                let parent = c.parent.map(|p| {
+                    let one = up.is_some_and(|u| u.whole == "torso");
+                    if one { p.to_string() } else { format!("{p}{side}") }
+                });
+                parts.push(Part {
+                    model: String::new(),
+                    parent,
+                    pivot: less(joint, from),
+                    offset: less(centre, joint),
+                    carry: match c.part {
+                        // The middle of the whole trunk, as ever.
+                        "torso" => Some([0.0, round([1.12 - c.joint[0]; 3])[0], 0.0]),
+                        _ => crate::human::limb_carry(&name),
+                    },
+                    name,
+                });
+            };
+            for c in PERSON.iter().filter(|c| c.whole == "torso") {
+                add(c, "", 1.0);
+            }
+            for (side, z) in [("_l", -1.0), ("_r", 1.0)] {
+                for c in PERSON.iter().filter(|c| c.whole != "torso") {
+                    add(c, side, z);
+                }
+            }
+            parts.insert(
+                3,
+                Part {
+                    name: "head".into(),
+                    model: String::new(),
+                    parent: Some("torso".into()),
+                    pivot: [0.0, 0.258, 0.0],
+                    offset: [0.0, 0.15, 0.0],
+                    carry: None,
+                },
+            );
+            Rig {
+                description: "A simple person with elbows, knees, wrists and ankles, 1.75 m, facing +x. Built into the engine.".into(),
+                parts,
+                clips: crate::human::baked(include_str!("baked/person.toml")),
+            }
+        })
+        .clone();
+    for p in &mut rig.parts {
+        p.model = model(&p.name);
+    }
+    rig
+}
+
+/// The models of one built-in look: the pieces of its body, and the whole
+/// trunk, arms and legs that projects made before there were joints use.
+fn person_models(rig: &str, look: [u16; 4]) -> Vec<(String, IVec3, Vec<u16>)> {
+    let mut out = whole_models(rig, look);
+    for c in &PERSON {
+        let sides: &[&str] = if c.whole == "torso" { &[""] } else { &["_l", "_r"] };
+        for side in sides {
+            let (_, size, v) = out.iter().find(|m| m.0 == format!("@{rig}_{}{side}", c.whole)).unwrap();
+            let (size, v) = cut_model(c, *size, v);
+            out.push((piece(rig, &format!("{}{side}", c.part)), size, v));
+        }
+    }
+    out
+}
+
+/// The model of a part of a built-in look.
+fn piece(rig: &str, part: &str) -> String {
+    match part {
+        "head" => format!("@{rig}_head"),
+        _ => format!("@{rig}_{part}_piece"),
+    }
+}
+
+fn whole_models(rig: &str, [shirt, pants, hair, skin]: [u16; 4]) -> Vec<(String, IVec3, Vec<u16>)> {
     let n = |part: &str| format!("@{rig}_{part}");
     let arm = move |_x: i32, y: i32, _z: i32, _s: IVec3| if y < 4 { skin } else { shirt };
     let leg = move |x: i32, y: i32, _z: i32, s: IVec3| if y < 3 || (y < 5 && x == s.x - 1) { DARK } else { pants };
@@ -122,165 +274,6 @@ pub(crate) fn model(name: &str, size: IVec3, f: impl Fn(i32, i32, i32, IVec3) ->
     (name.to_string(), size, v)
 }
 
-fn part(name: &str, parent: Option<&str>, pivot: [f64; 3], offset: [f64; 3]) -> Part {
-    Part {
-        name: name.into(),
-        model: format!("@player_{name}"),
-        parent: parent.map(Into::into),
-        pivot,
-        offset,
-    }
-}
-
-fn key(t: f64, rot: [f64; 3]) -> Key {
-    Key {
-        t,
-        rot,
-        pos: [0.0; 3],
-        ease: Ease::Smooth,
-    }
-}
-
-fn key_at(t: f64, rot: [f64; 3], pos: [f64; 3]) -> Key {
-    Key {
-        t,
-        rot,
-        pos,
-        ease: Ease::Smooth,
-    }
-}
-
-/// Swing about z (forward is +): a then b, half a cycle apart.
-fn swing(length: f64, a: f64, b: f64) -> Vec<Key> {
-    vec![key(0.0, [0.0, 0.0, a]), key(length / 2.0, [0.0, 0.0, b])]
-}
-
-fn clip(length: f64, looping: bool, tracks: Vec<(&str, Vec<Key>)>, events: Vec<(f64, &str)>) -> Clip {
-    Clip {
-        length,
-        looping,
-        tracks: tracks.into_iter().map(|(n, k)| (n.to_string(), k)).collect(),
-        events: events.into_iter().map(|(t, n)| ClipEvent { t, name: n.into() }).collect(),
-    }
-}
-
-/// A 1.75 m person facing +x; +z is their right.
-fn player() -> Rig {
-    let hip = 0.82;
-    let parts = vec![
-        part("torso", None, [0.0, hip, 0.0], [0.0, 0.3, 0.0]),
-        part("head", Some("torso"), [0.0, 0.6, 0.0], [0.0, 0.15, 0.0]),
-        part("arm_l", Some("torso"), [0.0, 0.55, -0.28], [0.0, -0.28, 0.0]),
-        part("arm_r", Some("torso"), [0.0, 0.55, 0.28], [0.0, -0.28, 0.0]),
-        part("leg_l", None, [0.0, hip, -0.1], [0.0, -0.41, 0.0]),
-        part("leg_r", None, [0.0, hip, 0.1], [0.0, -0.41, 0.0]),
-    ];
-    let mut clips = BTreeMap::new();
-
-    // Breathing: a slow rise of the chest and a little arm sway.
-    clips.insert(
-        "idle".into(),
-        clip(
-            2.4,
-            true,
-            vec![
-                ("torso", vec![key(0.0, [0.0; 3]), key_at(1.2, [0.0, 0.0, 0.0], [0.0, 0.012, 0.0])]),
-                ("head", vec![key(0.0, [0.0, -3.0, 0.0]), key(1.2, [0.0, 3.0, 0.0])]),
-                ("arm_l", vec![key(0.0, [4.0, 0.0, 2.0]), key(1.2, [6.0, 0.0, -2.0])]),
-                ("arm_r", vec![key(0.0, [-4.0, 0.0, -2.0]), key(1.2, [-6.0, 0.0, 2.0])]),
-            ],
-            vec![],
-        ),
-    );
-
-    // Walking (about 4 m/s): legs and opposite arms swing, the body bobs
-    // twice per cycle.
-    let w = 0.8;
-    let bob = |l: f64, h: f64| {
-        vec![
-            key_at(0.0, [0.0; 3], [0.0, 0.0, 0.0]),
-            key_at(l / 4.0, [0.0; 3], [0.0, h, 0.0]),
-            key_at(l / 2.0, [0.0; 3], [0.0, 0.0, 0.0]),
-            key_at(l * 0.75, [0.0; 3], [0.0, h, 0.0]),
-        ]
-    };
-    clips.insert(
-        "walk".into(),
-        clip(
-            w,
-            true,
-            vec![
-                ("leg_l", swing(w, 28.0, -28.0)),
-                ("leg_r", swing(w, -28.0, 28.0)),
-                ("arm_l", swing(w, -22.0, 22.0)),
-                ("arm_r", swing(w, 22.0, -22.0)),
-                ("torso", bob(w, 0.03)),
-            ],
-            vec![(0.0, "step"), (w / 2.0, "step")],
-        ),
-    );
-
-    // Running: wider swings, leaning forward, bent arms held higher.
-    let r = 0.5;
-    let mut lean = bob(r, 0.06);
-    for k in &mut lean {
-        k.rot = [0.0, 0.0, -12.0];
-    }
-    clips.insert(
-        "run".into(),
-        clip(
-            r,
-            true,
-            vec![
-                ("leg_l", swing(r, 45.0, -45.0)),
-                ("leg_r", swing(r, -45.0, 45.0)),
-                ("arm_l", swing(r, -50.0, 40.0)),
-                ("arm_r", swing(r, 40.0, -50.0)),
-                ("torso", lean),
-            ],
-            vec![(0.0, "step"), (r / 2.0, "step")],
-        ),
-    );
-
-    // Take-off: one knee up, arms thrown up and out (held to the end).
-    clips.insert(
-        "jump".into(),
-        clip(
-            0.3,
-            false,
-            vec![
-                ("leg_l", vec![key(0.0, [0.0; 3]), key(0.3, [0.0, 0.0, 35.0])]),
-                ("leg_r", vec![key(0.0, [0.0; 3]), key(0.3, [0.0, 0.0, -10.0])]),
-                ("arm_l", vec![key(0.0, [0.0; 3]), key(0.3, [40.0, 0.0, 30.0])]),
-                ("arm_r", vec![key(0.0, [0.0; 3]), key(0.3, [-40.0, 0.0, 30.0])]),
-            ],
-            vec![(0.0, "jump")],
-        ),
-    );
-
-    // Falling: arms out for balance, legs paddling a little.
-    clips.insert(
-        "fall".into(),
-        clip(
-            0.8,
-            true,
-            vec![
-                ("arm_l", vec![key(0.0, [70.0, 0.0, 10.0]), key(0.4, [80.0, 0.0, -10.0])]),
-                ("arm_r", vec![key(0.0, [-70.0, 0.0, -10.0]), key(0.4, [-80.0, 0.0, 10.0])]),
-                ("leg_l", swing(0.8, 15.0, -5.0)),
-                ("leg_r", swing(0.8, -5.0, 15.0)),
-            ],
-            vec![],
-        ),
-    );
-
-    Rig {
-        description: "A simple person, 1.75 m, facing +x. Built into the engine.".into(),
-        parts,
-        clips,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,7 +295,7 @@ mod tests {
                 assert!(models.iter().any(|m| m.0 == p.model), "{name}: {}", p.model);
             }
             if *name != PLAYER_RIG {
-                let torso = |r: &str| models.iter().find(|m| m.0 == format!("@{r}_torso")).unwrap().2.clone();
+                let torso = |r: &str| models.iter().find(|m| m.0 == format!("@{r}_torso_piece")).unwrap().2.clone();
                 assert_ne!(torso(name), torso(PLAYER_RIG), "{name}");
             }
         }

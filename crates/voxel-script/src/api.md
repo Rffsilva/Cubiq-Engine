@@ -574,8 +574,13 @@ player's first active quest and its step) for a line on the HUD.
 - `game.attach(id, part, model, how?)`: carry a prefab on one part of the
   entity's rig, seen by every player and in bots' pictures: a weapon in
   the hand, a helmet on the head, armour on the chest. `part` is a part
-  of its rig (the built-in `player` rig has `torso`, `head`, `arm_l`,
-  `arm_r`, `leg_l`, `leg_r`); an entity without a rig has one part,
+  of its rig. The built-in people (`player`, `human`, the library's
+  knight and villagers) have `head`, `torso`, `belly`, `hips`, and for
+  each side `arm_l elbow_l hand_l leg_l knee_l foot_l` (`_r`; `human`
+  has `chest` and `spine` for `torso` and `belly`). What you put on an
+  `arm` or `leg` is measured from the middle of the whole limb and goes
+  with the piece it reaches: a sword at the end of `arm_r` follows the
+  hand when the elbow bends. An entity without a rig has one part,
   `"body"` (its feet, facing its way). `how` is `{scale, offset, turn}`:
   `scale` times the model's size (0.05 to 10, on top of the entity's
   own), `offset` metres from the part's centre in the part's own turn

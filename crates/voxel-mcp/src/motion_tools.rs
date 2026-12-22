@@ -240,7 +240,7 @@ fn looked(m: &Motion, meant: Option<&str>) -> Seen {
 fn play_it(c: &MotionClip) -> String {
     let rig = if c.rig == "human" { "game.rig(id, \"human\")\n" } else { "" };
     let mut out = format!("{rig}game.play(id, \"{}\")", c.clip);
-    if matches!(c.clip.as_str(), "idle" | "walk" | "run" | "jump" | "fall") {
+    if matches!(c.clip.as_str(), "idle" | "walk" | "run" | "sprint" | "jump" | "fall") {
         out += "  -- characters with this rig play it by themselves";
     } else if !c.looping {
         out += &format!("\ngame.after({:.2}, function() game.play(id, nil) end)", c.seconds);

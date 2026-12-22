@@ -54,9 +54,17 @@ pub const STILL: Motion = Motion {
 
 type Loaded = Option<(String, Arc<VoxelModel>, f64)>;
 
-/// The models `f` carries on `part`, placed at `centre` turned `rot`.
-fn carry(out: &mut Vec<SceneObject>, f: &Figure<'_>, part: &str, centre: DVec3, rot: DQuat, model: &mut impl FnMut(&str) -> Loaded) {
+/// The models `f` carries on `part`; `at` gives the point and the turn an
+/// offset is measured in.
+fn carry(
+    out: &mut Vec<SceneObject>,
+    f: &Figure<'_>,
+    part: &str,
+    model: &mut impl FnMut(&str) -> Loaded,
+    at: impl Fn(DVec3) -> (DVec3, DQuat),
+) {
     for a in f.attached.iter().filter(|a| a.part == part) {
+        let (centre, rot) = at(DVec3::from_array(a.offset.unwrap_or([0.0; 3])));
         if let Some((key, m, vs)) = model(&a.model) {
             let (position, rotation, scale) = a.place(centre, rot, f.pos, f.scale);
             out.push(SceneObject {
@@ -91,8 +99,9 @@ impl Session {
                 };
                 let clip = f.clip.or_else(|| pick_clip(rig, f.motion).map(|c| (c, 0.0)));
                 let local = rig.pose_at(clip, t);
-                for (i, position, rotation) in rig.place(&local, f.pos, f.yaw) {
-                    carry(&mut out, f, &rig.parts[i].name, position, rotation, &mut model);
+                let placed = rig.place(&local, f.pos, f.yaw);
+                for &(i, position, rotation) in &placed {
+                    carry(&mut out, f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
                     if let Some((key, m, vs)) = model(&rig.parts[i].model) {
                         // A bigger or smaller figure grows from its feet,
                         // as the game window draws it.
@@ -124,14 +133,8 @@ impl Session {
                     voxel_size: vs * f.scale,
                 });
                 let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
-                carry(
-                    &mut out,
-                    f,
-                    BODY_PART,
-                    f.pos,
-                    f.rot.map_or(turn, |q| DQuat::from_array(q).normalize()),
-                    &mut model,
-                );
+                let turn = f.rot.map_or(turn, |q| DQuat::from_array(q).normalize());
+                carry(&mut out, f, BODY_PART, &mut model, |_| (f.pos, turn));
             }
         }
         out

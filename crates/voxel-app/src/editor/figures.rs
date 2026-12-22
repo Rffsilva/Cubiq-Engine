@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::DVec3;
-use voxel_anim::{Animator, LocalPose, Motion, Rig, pick_clip};
+use voxel_anim::{Animator, LocalPose, Motion, Rig};
 use voxel_render::ObjectInstance;
 
 /// A drawable model: (renderer id, voxel size, height in metres).
@@ -36,8 +36,14 @@ pub fn figure_carrying(
     mut model: impl FnMut(&str) -> Option<ModelRef>,
 ) -> Vec<ObjectInstance> {
     let mut out = Vec::with_capacity(rig.parts.len());
-    for (i, position, rotation) in rig.place(local, feet, yaw_deg) {
-        carried(&mut out, attached, &rig.parts[i].name, position, rotation, feet, scale, &mut model);
+    let placed = rig.place(local, feet, yaw_deg);
+    for a in attached {
+        if let Some(i) = rig.part_index(&a.part) {
+            let (at, turn) = rig.hold(&placed, i, DVec3::from_array(a.offset.unwrap_or([0.0; 3])));
+            carried(&mut out, std::slice::from_ref(a), &a.part, at, turn, feet, scale, &mut model);
+        }
+    }
+    for (i, position, rotation) in placed {
         let Some((id, vs, _)) = model(&rig.parts[i].model) else {
             continue;
         };
@@ -141,7 +147,7 @@ impl Animators {
                     on_ground: tr.rise.abs() < 1.0,
                     rise: tr.rise,
                 };
-                tr.animator.play(pick_clip(rig, m), t);
+                tr.animator.go(rig, m, t);
             }
         }
         let events = match since {

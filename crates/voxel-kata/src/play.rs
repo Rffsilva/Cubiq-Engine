@@ -618,11 +618,11 @@ impl Kata {
 }
 
 /// Take out the travel, keeping the sway: for walks and runs the game
-/// moves itself.
-pub fn stay(m: &mut Motion) {
+/// moves itself. Says how far it went, along the floor.
+pub fn stay(m: &mut Motion) -> f64 {
     let n = m.frames();
     if n < 2 {
-        return;
+        return 0.0;
     }
     let (a, b) = (m.root[0], m.root[n - 1]);
     let whole = if m.looped { n as f64 / (n - 1) as f64 } else { 1.0 };
@@ -630,6 +630,7 @@ pub fn stay(m: &mut Motion) {
     for (i, p) in m.root.iter_mut().enumerate() {
         *p -= d * i as f64;
     }
+    d.length() * n as f64
 }
 
 /// Left and right swapped.

@@ -478,13 +478,24 @@ a dog's gaits, a bird, a snake, an insect...).
   `assets/motions/<name>.kata`.
 - The easy start: `base front_kick` as the first line starts from a ready
   movement; then change its `speed`, `mirror` it, or add beats. Alone, it
-  puts the ready movement on the rig as it is: "human" itself comes with
-  idle, walk, run, jump and fall only.
+  puts the ready movement on the rig as it is: "human" and the
+  other built-in people come with idle, walk, run, sprint, jump and fall
+  only.
 - Say what it is for with `meant kick`: it is then checked against real
   kicks (how fast, how high, how it stands).
 - Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. A
-  clip named idle, walk, run, jump or fall is played for characters by
-  itself. `event 0.5 hit` in the source is an event of the clip.
+  clip named idle, walk, run, sprint, jump or fall is played for
+  characters by itself. A looping walk or run written in Kata knows its
+  `speed` (m/s): the engine plays it faster or slower with the character
+  so that the feet do not slide, and goes over to `run` at about twice
+  the walk's speed. Set `speed` on a clip you make by hand to get the
+  same. `event 0.5 hit` in the source is an event of the clip.
+- Every built-in person ("player", "person_blue"..., the library's
+  knight, villagers, wizard) has the same joints: elbows, wrists, knees,
+  ankles and a back that bends. A rig file a project copied earlier
+  keeps its six stiff parts and its clips. Delete
+  `assets/rigs/player.toml` (its own clips go with it, so save them
+  first) or add the library character again to get the joints.
 - Another rig: `"rig": "player"`. Parts are matched by name; joints a rig
   does not have are folded into the ones it has, and the answer lists
   what was left out.

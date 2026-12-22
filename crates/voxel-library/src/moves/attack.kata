@@ -1,0 +1,13 @@
+// A quick cut from over the right shoulder, with a step of the hips.
+body human height=1.75
+length 0.8
+lag 0.012
+pose stand: hips turn=0 bend=4; legs swing=8; knees bend=16; foot_l on=0.16,0,-0.13; foot_r on=-0.12,0,0.15; arm_l swing=25 spread=14; elbow_l bend=60; arm_r swing=20 spread=12; elbow_r bend=50
+pose raise = stand: hips turn=18 bend=0; spine bend=-6 twist=8; chest bend=-6 twist=10; neck twist=-22; arm_r swing=165 spread=20; elbow_r bend=85; arm_l swing=55 spread=16; elbow_l bend=70
+pose slash = stand: hips turn=-14 bend=12; spine bend=12 twist=-8; chest bend=8 twist=-10; neck twist=22 bend=-14; arm_r swing=62 spread=2; elbow_r bend=8; arm_l swing=-20 spread=20; elbow_l bend=70
+at 0 stand: hips fwd=0
+at 0.2 raise: hips fwd=-0.03
+at 0.33 slash: hips fwd=0.09
+at 0.44 slash: arm_r swing=20 spread=-8; hips fwd=0.09
+at 0.8 stand stop: hips fwd=0
+event 0.33 hit
