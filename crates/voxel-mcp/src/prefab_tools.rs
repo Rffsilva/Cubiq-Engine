@@ -56,7 +56,8 @@ pub struct FromShapesArgs {
     #[serde(default)]
     pub overwrite: bool,
     /// Voxels per 6.25 cm world voxel edge: 1 (default, 6.25 cm), 2
-    /// (3.125 cm, up to 4 m a side) or 4 (1.5625 cm, up to 2 m). Finer
+    /// (3.1 cm, up to 4 m a side), 4 (1.6 cm, up to 2 m), 8 (8 mm, up to
+    /// 1 m) or 16 (4 mm, up to 0.5 m). Finer
     /// prefabs keep their fine voxels for rig parts, held things and
     /// moving objects; stamping into the world uses 6.25 cm.
     #[serde(default = "one")]
@@ -138,7 +139,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Build a small prefab (a coin, a heart, a crate, a lamp, a tree) from shapes in one call, without building it in a world first. Each part is a shape (\"kind\": box with min/max, sphere with center/radius, cylinder with base/height/radius, capsule with a/b/radius; metres) with a material, or `carve: true` to cut a hole. Later parts win; the result is trimmed to its solid voxels, so its bottom centre is where a stamp puts it. Up to 64 parts, 16 m a side; voxels are 6.25 cm, or finer with detail 2 (3.125 cm, 4 m a side) or 4 (1.5625 cm, 2 m), for rig parts and held things. Example, a yellow coin: {\"name\": \"coin\", \"parts\": [{\"shape\": {\"kind\": \"cylinder\", \"base\": [0, 0, 0], \"height\": 0.125, \"radius\": 0.3}, \"material\": \"placed\"}]}. Look at it with prefab_preview, place it with the edit tool's stamp op or as an entity's model."
+        description = "Build a small prefab (a coin, a heart, a crate, a lamp, a tree) from shapes in one call, without building it in a world first. Each part is a shape (\"kind\": box with min/max, sphere with center/radius, cylinder with base/height/radius, capsule with a/b/radius; metres) with a material, or `carve: true` to cut a hole. Later parts win; the result is trimmed to its solid voxels, so its bottom centre is where a stamp puts it. Up to 64 parts, 16 m a side; voxels are 6.25 cm, or finer with detail 2 (3.1 cm, 4 m a side), 4 (1.6 cm, 2 m), 8 (8 mm, 1 m) or 16 (4 mm, 0.5 m), for rig parts and held things. Example, a yellow coin: {\"name\": \"coin\", \"parts\": [{\"shape\": {\"kind\": \"cylinder\", \"base\": [0, 0, 0], \"height\": 0.125, \"radius\": 0.3}, \"material\": \"placed\"}]}. Look at it with prefab_preview, place it with the edit tool's stamp op or as an entity's model."
     )]
     async fn prefab_from_shapes(
         &self,

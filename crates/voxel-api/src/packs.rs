@@ -752,6 +752,7 @@ impl Session {
                     name: name.clone(),
                     path: path.clone(),
                     size_m: req.size_m,
+                    detail: 1,
                     up: MeshUp::default(),
                     solid: true,
                     exact_colours: req.exact_colours,

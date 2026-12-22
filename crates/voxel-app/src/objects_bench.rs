@@ -35,6 +35,18 @@ pub struct ObjectsBenchArgs {
     /// Object counts to measure, comma separated.
     #[arg(long, value_delimiter = ',', default_value = "0,64,256,1024,4096")]
     pub counts: Vec<usize>,
+    /// Measure copies of this Clay model (a .clay file) instead of crates.
+    #[arg(long)]
+    pub clay: Option<PathBuf>,
+    /// Its voxels to a world voxel: 1, 2, 4, 8 or 16.
+    #[arg(long, default_value_t = 4)]
+    pub detail: u8,
+    /// Where the copies stand, metres from the camera: nearest, farthest.
+    #[arg(long, num_args = 2, default_values_t = [8.0, 148.0])]
+    pub range: Vec<f64>,
+    /// Draw every copy at full detail, to see what the coarser ones save.
+    #[arg(long)]
+    pub always_full: bool,
     /// Frames measured per count.
     #[arg(long, default_value_t = 30)]
     pub frames: u32,
@@ -119,13 +131,23 @@ fn rnd(i: usize, k: u32) -> f64 {
 }
 
 /// `n` objects spread through the view, turning with `time`.
-fn instances(n: usize, cam: DVec3, yaw: f64, time: f64) -> Vec<ObjectInstance> {
+fn instances(n: usize, cam: DVec3, yaw: f64, time: f64, range: [f64; 2], figure: Option<f64>) -> Vec<ObjectInstance> {
     // The renderer's convention (voxel_render::renderer::camera_basis).
     let fwd = DVec3::new(yaw.cos(), 0.0, yaw.sin());
     let right = fwd.cross(DVec3::Y).normalize();
     (0..n)
         .map(|i| {
-            let dist = 8.0 + rnd(i, 1) * 140.0;
+            let dist = range[0] + rnd(i, 1) * (range[1] - range[0]);
+            if let Some(voxel_size) = figure {
+                // Standing in rows across the view, facing about.
+                let side = if n == 1 { 0.0 } else { (rnd(i, 2) - 0.5) * dist * 1.2 };
+                return ObjectInstance {
+                    model: 1,
+                    position: cam + fwd * dist + right * side,
+                    rotation: DQuat::from_rotation_y(-yaw + std::f64::consts::PI + (rnd(i, 7) - 0.5) + 0.2 * time.sin()),
+                    voxel_size,
+                };
+            }
             let side = (rnd(i, 2) - 0.5) * dist * 1.2;
             let up = (rnd(i, 3) - 0.7) * dist * 0.35;
             let axis = DVec3::new(rnd(i, 4) - 0.5, 1.0, rnd(i, 5) - 0.5).normalize();
@@ -139,7 +161,38 @@ fn instances(n: usize, cam: DVec3, yaw: f64, time: f64) -> Vec<ObjectInstance> {
         .collect()
 }
 
+/// A Clay model as voxels of one material, and their size in metres.
+fn clay_figure(file: &Path, detail: u8) -> Result<((IVec3, Vec<u16>), f64), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let fine = voxel_api::session::clay::Fineness {
+        detail: Some(detail),
+        close: None,
+    };
+    let b = voxel_api::session::clay::build(&text, fine, false).map_err(|e| e.to_string())?;
+    let (size, full) = b.filled();
+    let v = full.into_iter().map(|f| if f { id::SAND } else { 0 }).collect();
+    println!(
+        "{}: {} x {} x {} voxels of {:.1} mm",
+        file.display(),
+        size.x,
+        size.y,
+        size.z,
+        b.voxel_m() * 1000.0
+    );
+    Ok(((size, v), b.voxel_m()))
+}
+
 pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
+    let figure = match &a.clay {
+        None => None,
+        Some(p) => match clay_figure(p, a.detail) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                eprintln!("bench-objects: {}: {e}", p.display());
+                return 2;
+            }
+        },
+    };
     let ctx = match pollster::block_on(voxel_render::GpuContext::new(&voxel_render::GpuContext::instance(), None)) {
         Ok(c) => c,
         Err(e) => {
@@ -166,12 +219,19 @@ pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
     eng.renderer.fixed_scale = Some(1.0);
     {
         let r = &mut eng.renderer;
-        for (i, (dims, v)) in models().into_iter().enumerate() {
+        let list = match &figure {
+            Some((m, _)) => vec![m.clone()],
+            None => models(),
+        };
+        r.objects.coarser = !a.always_full;
+        for (i, (dims, v)) in list.into_iter().enumerate() {
             if let Err(e) = r.objects.set_model(&r.ctx.queue, i as u64 + 1, dims, &v) {
                 eprintln!("bench-objects: {e}");
                 return 1;
             }
         }
+        let (used, total) = r.objects.pool_bytes();
+        println!("models take {:.1} of {} MB", used as f64 / 1048576.0, total >> 20);
     }
     let target = eng.renderer.offscreen_target(size);
     let view = target.create_view(&Default::default());
@@ -183,9 +243,12 @@ pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
         let (mut gpu, mut pri, mut sha, mut shd, mut cpu, mut samples) = (0.0, 0.0, 0.0, 0.0, 0.0, 0u32);
         for f in 0..a.frames + 4 {
             let time = f as f64 / 30.0;
-            eng.renderer.objects.set_instances(instances(n, cam, yaw, time));
+            eng.renderer
+                .objects
+                .set_instances(instances(n, cam, yaw, time, [a.range[0], a.range[1]], figure.as_ref().map(|f| f.1)));
             let t0 = Instant::now();
-            eng.renderer.objects.prepare(&eng.renderer.ctx.queue, cam);
+            let pixel = 2.0 * (eng.camera.hfov as f64 * 0.5).tan() / a.width as f64;
+            eng.renderer.objects.prepare(&eng.renderer.ctx.queue, cam, pixel);
             let prep = t0.elapsed().as_secs_f64() * 1e3;
             let input = eng.frame_input(time as f32, false);
             eng.renderer.render(&view, size, &input);

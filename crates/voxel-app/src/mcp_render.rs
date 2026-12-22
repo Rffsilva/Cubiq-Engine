@@ -269,7 +269,11 @@ impl State {
                     r.objects.remove_model(*old);
                 }
                 self.object_models.retain(|m| wanted.contains(m));
-                up = crate::object_models::upload(&mut r.objects, &r.ctx.queue, id, size, voxels);
+                up = crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, size, voxels).map(|left_out| {
+                    if left_out > 0 {
+                        log::warn!("render: no room for the finest detail of object model {}", o.key);
+                    }
+                });
             }
             if let Err(e) = up {
                 log::warn!("render: object model {}: {e}", o.key);
