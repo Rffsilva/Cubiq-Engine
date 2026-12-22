@@ -527,7 +527,7 @@ fn placing_each(line: &Line, from: usize, env: &Env, known: &[&str]) -> Res<(Vec
 }
 
 const PLACE_KEYS: &[&str] = &[
-    "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail",
+    "at", "turn", "aim", "scale", "copies", "ring", "step", "spin", "grow", "axis", "melt", "detail", "care",
 ];
 
 pub const SHAPES: &[&str] = &["ball", "box", "cyl", "tube", "lathe", "plate", "ring", "hull", "skin"];
@@ -595,7 +595,6 @@ impl Reader {
         c.rough = a.num("rough", c.rough)?.clamp(0.0, 1.0);
         c.metal = a.num("metal", 0.0)?.clamp(0.0, 1.0);
         c.glow = a.num("glow", 0.0)?.clamp(0.0, 1.0);
-        c.size = a.num("size", 0.08)?.max(1e-3);
         if let Some(s) = a.word("surface") {
             let Some(k) = SURFACES.iter().find(|k| k.0 == s) else {
                 let all: Vec<&str> = SURFACES.iter().map(|k| k.0).collect();
@@ -603,6 +602,7 @@ impl Reader {
             };
             c.surface = k.1;
         }
+        c.size = a.num("size", c.surface.usual())?.max(2e-4);
         c.depth = a.num("depth", c.size * 0.12)?.max(0.0);
         for (word, kind) in [("spots", Marks::Spots), ("stripes", Marks::Stripes), ("patches", Marks::Patches)] {
             if let Some(m) = a.word(word) {
@@ -706,6 +706,7 @@ impl Reader {
             frame,
             melt: 0.0,
             detail: 1.0,
+            care: parent.map_or(1.0, |p| self.model.parts[p].care),
             line: if line.kit { 0 } else { line.n },
         });
         Ok(self.model.parts.len() - 1)
@@ -783,7 +784,7 @@ impl Reader {
                     }),
                 );
             }
-            let (places, count) = placing_each(&l, 2, &env, &["is", "on", "melt", "detail"])?;
+            let (places, count) = placing_each(&l, 2, &env, &["is", "on", "melt", "detail", "care"])?;
             env.entry("n".into()).or_insert(Val::Num(1.0));
             env.entry("i".into()).or_insert(Val::Num(0.0));
             let a = Args {
@@ -796,6 +797,7 @@ impl Reader {
             };
             let melt = a.num("melt", 0.0)?;
             let detail = a.num("detail", 1.0)?.clamp(0.2, 8.0);
+            let care = a.num("care", 0.0)?.clamp(0.0, 8.0);
             let _ = pi;
             let base = match (parent, scope.base) {
                 // On the piece itself: in the frame the piece was put in.
@@ -823,6 +825,9 @@ impl Reader {
                 let id = self.add_part(line, &stem, ix, sd, *parent, base * c.frame)?;
                 self.model.parts[id].melt = melt;
                 self.model.parts[id].detail = detail;
+                if care > 0.0 {
+                    self.model.parts[id].care = care;
+                }
                 out.push(Here {
                     part: id,
                     frame: base * c.frame,
@@ -1231,6 +1236,8 @@ impl Reader {
                     "cut" => (Op::Cut, 1),
                     "keep" => (Op::Keep, 1),
                     "paint" => (Op::Paint, 1),
+                    "raise" => (Op::Press(1.0), 1),
+                    "dent" => (Op::Press(-1.0), 1),
                     _ => (Op::Add, 0),
                 };
                 let Some(kind) = l.words.get(k) else {
@@ -1238,7 +1245,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style color let part to use body pose meant for if def cut paint, or a shape: {}",
+                        "lines start with: model style color let part to use body pose meant for if def cut paint raise dent, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -1343,6 +1350,12 @@ impl Reader {
                     Some(s) => s,
                     None => return a.bad("sides", "only a ball, cyl or tube can have flat sides".into()),
                 };
+            }
+            let mut op = op;
+            if let Op::Press(way) = op {
+                let by = a.num("by", 0.0)?;
+                let by = if by > 0.0 { by } else { shape.thinnest() * 0.22 };
+                op = Op::Press(by * way * h.frame.matrix3.x_axis.length());
             }
             a.done(true)?;
             for c in places.into_iter().filter(|c| c.n == i + 1) {

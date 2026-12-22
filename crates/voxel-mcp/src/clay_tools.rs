@@ -115,6 +115,11 @@ pub struct ModelLookArgs {
     /// Degrees above; default 12.
     #[serde(default)]
     pub pitch: Option<f32>,
+    /// Show the finest detail too: pores, veins, horn rings, scratches of
+    /// the surfaces skin, leather, horn, hair and worn. Takes up to half a
+    /// minute; for the last looks at a realistic model. Clay models only.
+    #[serde(default)]
+    pub fine: bool,
     /// List every part with its place, size, share and colour (default true).
     #[serde(default = "yes")]
     pub parts: bool,
@@ -441,7 +446,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "See a 3D model as a picture and in words, without saving anything: a saved Clay model (name), a Clay text (source), or a model file in the project (file: .glb, .gltf, .obj) to learn how it is built. The report gives a verdict, problems with fixes, how many there are of each part, size, colours with their share, every part with its place, size and colour, and the model drawn in letters from the front and side. `part` looks closely at one part, `style` shows it in another art style. Example: {\"name\": \"demon\", \"part\": \"head\", \"yaw\": [0, 40]}.",
+        description = "See a 3D model as a picture and in words, without saving anything: a saved Clay model (name), a Clay text (source), or a model file in the project (file: .glb, .gltf, .obj) to learn how it is built. The report gives a verdict, problems with fixes, how many there are of each part, size, colours with their share, every part with its place, size and colour, and the model drawn in letters from the front and side. `part` looks closely at one part, `fine: true` shows pores, veins and scratches (up to 3 sides, slower), `style` shows it in another art style. Example: {\"name\": \"demon\", \"part\": \"head\", \"yaw\": [0, 40]}.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<ModelLooked>()
     )]
@@ -461,6 +466,7 @@ impl VoxelServer {
             };
             let label = format!("clay-look-{}", a.name.as_deref().unwrap_or("model"));
             let (img, words) = away(move || {
+                let mut baked = None;
                 let (mesh, style, names, r) = match (&file, &text) {
                     (Some(f), _) => {
                         let o = original_of(f)?;
@@ -471,6 +477,9 @@ impl VoxelServer {
                     (_, text) => {
                         let m = clay::parse(text.as_deref().unwrap_or_default(), a.style.as_deref())?;
                         let (m, mesh, r) = clay::look(&m);
+                        if a.fine && !mesh.faces.is_empty() {
+                            baked = Some(voxel_clay::bake::bake(&m, Fine::default(), 90_000, 2048));
+                        }
                         let names = m.parts.iter().map(|p| (p.name.clone(), p.stem.clone(), p.parent)).collect();
                         (mesh, m.style, names, r)
                     }
@@ -486,6 +495,15 @@ impl VoxelServer {
                 };
                 let img = if mesh.faces.is_empty() {
                     Picture::new(8, 8, [255; 3])
+                } else if let Some(b) = &baked {
+                    let v = View {
+                        width: 720,
+                        height: 720,
+                        pitch: a.pitch.unwrap_or(12.0),
+                        frame,
+                        ..View::default()
+                    };
+                    voxel_clay::draw::sheet_baked(b, &yaws[..yaws.len().min(3)], &v, &style)
                 } else {
                     sides(&mesh, &style, &yaws, a.pitch.unwrap_or(12.0), frame)
                 };

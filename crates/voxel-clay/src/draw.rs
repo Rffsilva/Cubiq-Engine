@@ -206,6 +206,15 @@ pub fn plain(m: &Mesh, v: &View) -> Vec<Option<(Vec3, Vec3, f32)>> {
 }
 
 pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
+    draw_with(m, v, style, None)
+}
+
+/// A baked model, with all its fine detail.
+pub fn draw_baked(b: &crate::bake::Baked, v: &View, style: &Style) -> Picture {
+    draw_with(&b.mesh, v, style, Some(b))
+}
+
+fn draw_with(m: &Mesh, v: &View, style: &Style, baked: Option<&crate::bake::Baked>) -> Picture {
     let k = v.smooth.max(1);
     let (w, h) = (v.width * k, v.height * k);
     let (lo, hi) = v.frame.unwrap_or_else(|| m.bounds());
@@ -230,7 +239,7 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
     }
     let cam = camera(v, m, w, h);
     let px = raster(&all, &|p| cam.see(p), w, h);
-    let normals = m.normals();
+    let normals = baked.map_or_else(|| m.normals(), |b| b.normals.clone());
     // Light from the upper left of the viewer, a little in front.
     let sun = (-cam.ahead * 0.62 - cam.right * 0.62 + Vec3::Y * 0.95).normalize();
     // What the sun sees.
@@ -315,16 +324,23 @@ pub fn draw(m: &Mesh, v: &View, style: &Style) -> Picture {
             let a = 1.0 - q.w.x - q.w.y;
             let ns = normals[q.face as usize];
             let mut n = (ns[0] * a + ns[1] * q.w.x + ns[2] * q.w.y).normalize_or(Vec3::Y);
+            let deep = baked.map(|b| b.look(q.face as usize, [a, q.w.x, q.w.y]));
+            if let Some(d) = &deep {
+                n = d.1;
+            }
             let eye = (cam.eye - p).normalize();
             if n.dot(eye) < 0.0 && m.normal(q.face as usize).dot(eye) < 0.0 {
                 n = -n;
             }
-            let c = f.map(|i| m.paint[i as usize]);
+            let c = match &deep {
+                Some(d) => [d.0; 3],
+                None => f.map(|i| m.paint[i as usize]),
+            };
             let mix = |g: fn(&crate::field::Paint) -> f32| g(&c[0]) * a + g(&c[1]) * q.w.x + g(&c[2]) * q.w.y;
             let rgb = lin(c[0].rgb * a + c[1].rgb * q.w.x + c[2].rgb * q.w.y);
             let (rough, metal, glow) = (mix(|p| p.rough).clamp(0.05, 1.0), mix(|p| p.metal), mix(|p| p.glow));
             let s = n.dot(sun).max(0.0) * lit(p, n);
-            let o = open(x, y, p, n, q.depth);
+            let o = open(x, y, p, n, q.depth) * deep.map_or(1.0, |d| d.2);
             if bands >= 1.0 {
                 // Cartoon light: a few even tones, cool in the shade.
                 let l = n.dot(sun) * 0.5 + 0.5;
@@ -450,6 +466,15 @@ pub fn sheet(m: &Mesh, yaws: &[f32], v: &View, style: &Style) -> Picture {
     let mut out = Picture::new(v.width * yaws.len(), v.height, [255; 3]);
     for (i, y) in yaws.iter().enumerate() {
         out.put(&draw(m, &View { yaw: *y, ..*v }, style), i * v.width, 0);
+    }
+    out
+}
+
+/// [`sheet`] of a baked model.
+pub fn sheet_baked(b: &crate::bake::Baked, yaws: &[f32], v: &View, style: &Style) -> Picture {
+    let mut out = Picture::new(v.width * yaws.len(), v.height, [255; 3]);
+    for (i, y) in yaws.iter().enumerate() {
+        out.put(&draw_baked(b, &View { yaw: *y, ..*v }, style), i * v.width, 0);
     }
     out
 }

@@ -8,7 +8,9 @@
 // Many loops here walk several lists by one number: parts, corners, axes.
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
+pub mod bake;
 pub mod compare;
+pub mod deep;
 pub mod draw;
 pub mod expr;
 pub mod field;

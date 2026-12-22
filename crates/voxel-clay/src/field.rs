@@ -48,6 +48,68 @@ pub struct Group {
     pub thin: f32,
     pub detail: f32,
     steps: Vec<Step>,
+    grid: Option<Grid>,
+}
+
+/// Which steps can be felt in each cell of a grid over a big group.
+#[derive(Clone, Debug)]
+struct Grid {
+    lo: Vec3,
+    cell: Vec3,
+    n: usize,
+    lists: Vec<Vec<u32>>,
+}
+
+impl Group {
+    fn clone_steps(&self) -> Group {
+        Group {
+            grid: None,
+            ..self.clone()
+        }
+    }
+
+    fn near(&self, p: Vec3) -> Walk<'_> {
+        let list = self.grid.as_ref().and_then(|g| {
+            let c = ((p - g.lo) / g.cell).floor();
+            let n = g.n as f32;
+            (c.min_element() >= 0.0 && c.max_element() < n)
+                .then(|| g.lists[(c.z as usize * g.n + c.y as usize) * g.n + c.x as usize].as_slice())
+        });
+        Walk {
+            steps: &self.steps,
+            list,
+            at: 0,
+        }
+    }
+}
+
+struct Walk<'a> {
+    steps: &'a [Step],
+    list: Option<&'a [u32]>,
+    at: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn step(&mut self) -> Option<&'a Step> {
+        let i = match self.list {
+            Some(l) => *l.get(self.at)? as usize,
+            None => self.at,
+        };
+        self.at += 1;
+        self.steps.get(i)
+    }
+
+    /// Goes on after step `end`.
+    fn past(&mut self, end: usize) {
+        match self.list {
+            Some(l) => {
+                while l.get(self.at).is_some_and(|i| *i as usize <= end) {
+                    self.at += 1;
+                }
+            }
+            None => self.at = end + 1,
+        }
+    }
 }
 
 /// A group's shapes in order, with kit pieces worked out on their own.
@@ -71,6 +133,8 @@ pub struct Field<'a> {
     round: f32,
     wobble: f32,
     detail: f32,
+    /// Strokes laid onto the skin they press, by item.
+    laid: Vec<Option<Item>>,
 }
 
 /// Which way boards run on a shape, and which way they are split.
@@ -141,6 +205,7 @@ fn relief(s: Surface, p: Vec3, axes: (usize, usize)) -> (f32, f32) {
             let n = (p.x * 9.0).sin() * (p.y * 9.0).sin();
             (n * 0.5 + noise::smooth(p * 0.8, 51), n * 0.08 + noise::smooth(p, 52) * 0.1)
         }
+        deep => (0.0, crate::deep::broad(deep, p)),
     }
 }
 
@@ -216,6 +281,7 @@ impl<'a> Field<'a> {
             round: st.get("round") * size,
             wobble: st.get("wobble") * size,
             detail: st.get("detail"),
+            laid: vec![None; model.items.len()],
         };
         for g in groups {
             let adds = || g.iter().filter(|&&i| model.items[i].op == Op::Add);
@@ -233,6 +299,11 @@ impl<'a> Field<'a> {
                 pad = pad.max(it.blend * 0.3 + c.depth * f.detail);
                 detail = detail.max(model.parts[it.part].detail);
             }
+            for &i in &g {
+                if let Op::Press(by) = model.items[i].op {
+                    pad = pad.max(by);
+                }
+            }
             let pad = Vec3::splat(pad + f.wobble * 1.5 + f.round.min(thin) * 0.4 + size * 1e-3);
             let steps = f.steps(&g);
             f.groups.push(Group {
@@ -242,9 +313,187 @@ impl<'a> Field<'a> {
                 thin,
                 detail,
                 steps,
+                grid: None,
             });
+            f.lay();
+            f.divide();
         }
         f
+    }
+
+    /// Lists for each corner of the newest group what can be felt there, so
+    /// that hundreds of shapes cost no more than a few.
+    fn divide(&mut self) {
+        let g = &self.groups[self.groups.len() - 1];
+        if g.steps.len() < 24 {
+            return;
+        }
+        let soft = self.soften(g) * 1.5;
+        // How far each step joins, its piece's join counted in.
+        let mut reach = vec![0.0f32; g.steps.len()];
+        let mut open: Vec<f32> = Vec::new();
+        for (i, s) in g.steps.iter().enumerate() {
+            match s {
+                Step::In(_, _, k, _) => open.push(k.max(soft)),
+                Step::Out(_) => {
+                    open.pop();
+                }
+                Step::Item(j) => {
+                    let it = &self.model.items[*j];
+                    let k = it.blend.max(self.model.parts[it.part].melt).max(soft);
+                    reach[i] = open.iter().fold(k, |a, b| a.max(*b)) + self.size * 0.01;
+                }
+            }
+        }
+        let split = |lo: Vec3, cell: Vec3, n: usize, from: &(dyn Fn(usize, usize, usize) -> Vec<u32> + Sync)| {
+            let r = cell.length() * 0.5;
+            let rows: Vec<(usize, usize)> = (0..n * n).map(|i| (i / n, i % n)).collect();
+            crate::mesh::spread(rows.chunks(n).collect(), |row| {
+                let mut out = Vec::new();
+                for (z, y) in row {
+                    for x in 0..n {
+                        let mid = lo + (Vec3::new(x as f32, *y as f32, *z as f32) + 0.5) * cell;
+                        let all = from(x, *y, *z);
+                        let mut here = g.clone_steps();
+                        here.grid = Some(Grid {
+                            lo: mid - cell,
+                            cell: cell * 2.0,
+                            n: 1,
+                            lists: vec![all.clone()],
+                        });
+                        let d = self.at(&here, mid).d.max(0.0) * 1.15;
+                        out.push(
+                            all.into_iter()
+                                .filter(|i| {
+                                    let Step::Item(j) = &g.steps[*i as usize] else { return true };
+                                    let (a, b) = self.boxes[*j];
+                                    let far = (a - mid).max(mid - b).max(Vec3::ZERO).length();
+                                    match self.model.items[*j].op {
+                                        Op::Add => d > 1e6 || far < d + r * 2.3 + reach[*i as usize],
+                                        Op::Keep => true,
+                                        _ => far < r * 1.05 + reach[*i as usize],
+                                    }
+                                })
+                                .collect::<Vec<u32>>(),
+                        );
+                    }
+                }
+                out
+            })
+            .concat()
+        };
+        let size = g.hi - g.lo;
+        let every: Vec<u32> = (0..g.steps.len() as u32).collect();
+        let rough = split(g.lo, size / 8.0, 8, &|_, _, _| every.clone());
+        let lists = split(g.lo, size / 32.0, 32, &|x, y, z| rough[(z / 4 * 8 + y / 4) * 8 + x / 4].clone());
+        let grid = Grid {
+            lo: g.lo,
+            cell: size / 32.0,
+            n: 32,
+            lists,
+        };
+        let last = self.groups.len() - 1;
+        self.groups[last].grid = Some(grid);
+    }
+
+    /// Strokes that raise or dent need not be placed exactly: every bit of
+    /// them slides to the nearest skin of the newest group.
+    fn lay(&mut self) {
+        let g = self.groups[self.groups.len() - 1].clone();
+        let m = self.model;
+        let mut bare = g.clone();
+        bare.steps
+            .retain(|s| !matches!(s, Step::Item(i) if matches!(m.items[*i].op, Op::Press(_))));
+        if bare.steps.len() == g.steps.len() {
+            return;
+        }
+        // Leaving steps out moves the ends of the pieces.
+        let mut open = Vec::new();
+        for i in 0..bare.steps.len() {
+            match bare.steps[i] {
+                Step::In(..) => open.push(i),
+                Step::Out(_) => {
+                    if let Some(j) = open.pop()
+                        && let Step::In(_, _, _, e) = &mut bare.steps[j]
+                    {
+                        *e = i;
+                    }
+                }
+                Step::Item(_) => {}
+            }
+        }
+        let e = self.size * 2e-4;
+        let slide = |p: Vec3, far: f32| {
+            let mut q = p;
+            for _ in 0..5 {
+                let d = self.at(&bare, q).d;
+                if d.abs() > far {
+                    return p;
+                }
+                q -= self.slope(&bare, q, e) * d * 0.9;
+            }
+            if (q - p).length() < far { q } else { p }
+        };
+        let mut done = Vec::new();
+        for &i in &g.items {
+            let it = &m.items[i];
+            if !matches!(it.op, Op::Press(_)) {
+                continue;
+            }
+            let mut new = it.clone();
+            let far = (it.shape.thinnest() * it.stretch * 4.0).max(self.size * 0.03);
+            if let Shape::Tube { stops, .. } = &mut new.shape {
+                // How far each stop slid, evened out along the stroke.
+                let mut way: Vec<Vec3> = stops
+                    .iter()
+                    .map(|s| {
+                        let p = it.frame.transform_point3(s.at);
+                        slide(p, far) - p
+                    })
+                    .collect();
+                for _ in 0..4 {
+                    let old = way.clone();
+                    for i in 0..old.len() {
+                        let (a, b) = (old[i.saturating_sub(1)], old[(i + 1).min(old.len() - 1)]);
+                        way[i] = old[i] * 0.5 + (a + b) * 0.25;
+                    }
+                }
+                for (s, w) in stops.iter_mut().zip(way) {
+                    s.at = it.back.transform_point3(it.frame.transform_point3(s.at) + w);
+                }
+            } else {
+                let mid = it.frame.transform_point3(Vec3::ZERO);
+                let mut f = it.frame;
+                f.translation += glam::Vec3A::from(slide(mid, far) - mid);
+                new.place(f);
+            }
+            done.push((i, new));
+        }
+        for (i, new) in done {
+            self.boxes[i] = new.bounds();
+            self.laid[i] = Some(new);
+        }
+    }
+
+    /// How strongly a stroke is felt at a place, 0 to 1.
+    fn felt(&self, i: usize, p: Vec3) -> f32 {
+        let (lo, hi) = self.boxes[i];
+        if p.cmplt(lo).any() || p.cmpgt(hi).any() {
+            return 0.0;
+        }
+        let Some(it) = &self.laid[i] else { return 0.0 };
+        let (half, most) = match &it.shape {
+            // Its width just here: what the middle line would feel.
+            Shape::Tube { stops, .. } => (
+                it.shape.thickness(it.back.transform_point3(p)) * it.stretch,
+                stops.iter().map(|s| s.wide.min(s.thin)).fold(0.0, f32::max) * it.stretch,
+            ),
+            s => (s.thinnest() * 0.5 * it.stretch, 0.0),
+        };
+        let t = (-it.distance(p) / half.max(1e-6)).clamp(0.0, 1.0);
+        // Thin ends press less.
+        let weak = if most > 0.0 { half / most } else { 1.0 };
+        t * t * (3.0 - 2.0 * t) * weak
     }
 
     fn steps(&self, items: &[usize]) -> Vec<Step> {
@@ -330,14 +579,13 @@ impl<'a> Field<'a> {
         let mut d = 1e9f32;
         let mut item = g.items[0];
         let mut outer: Vec<(f32, usize)> = Vec::new();
-        let mut at = 0;
-        while let Some(step) = g.steps.get(at) {
-            at += 1;
+        let mut walk = g.near(q);
+        while let Some(step) = walk.step() {
             let i = match step {
                 Step::Item(i) => *i,
                 Step::In(lo, hi, k, end) => {
                     if (*lo - q).max(q - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
-                        at = end + 1;
+                        walk.past(*end);
                     } else {
                         outer.push((std::mem::replace(&mut d, 1e9), item));
                     }
@@ -405,12 +653,17 @@ impl<'a> Field<'a> {
                     d = d.max(e) + h * h * k * 0.25;
                 }
                 Op::Paint => {}
+                Op::Press(by) => {
+                    if d < 1e8 {
+                        d -= by * self.felt(i, q);
+                    }
+                }
             }
         }
         // Rounded: shrunk by the smooth joins, then grown back.
         d -= soft * 0.35;
         let c = &m.colours[m.items[item].colour];
-        if c.surface != Surface::Smooth && self.detail > 0.0 {
+        if c.surface != Surface::Smooth && !c.surface.is_deep() && self.detail > 0.0 {
             let depth = c.depth * self.detail;
             if d.abs() < depth * 3.0 {
                 let it = &m.items[item];
@@ -492,6 +745,107 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// Groups that come within `r` of a place.
+    pub fn near(&self, p: Vec3, r: f32) -> Vec<usize> {
+        let mut v: Vec<(f32, usize)> = (0..self.groups.len())
+            .filter_map(|i| {
+                let g = &self.groups[i];
+                let far = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
+                (far < r).then(|| (self.at(g, p).d, i))
+            })
+            .filter(|x| x.0 < r)
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v.into_iter().map(|x| x.1).collect()
+    }
+
+    /// The part a place on a group belongs to.
+    pub fn part_at(&self, g: usize, p: Vec3) -> usize {
+        self.model.items[self.at(&self.groups[g], p).item].part
+    }
+
+    /// Where a place is on a shape's fine surface.
+    fn spot(&self, i: usize, p: Vec3) -> crate::deep::Spot {
+        let it = &self.model.items[i];
+        let at = self.model.parts[it.part].frame.inverse().transform_point3(p);
+        let (along, around) = if self.model.colours[it.colour].surface == Surface::Horn {
+            it.shape.along(it.back.transform_point3(p))
+        } else {
+            (at.y, 0.0)
+        };
+        crate::deep::Spot {
+            at,
+            along: along * it.stretch,
+            around: around * it.stretch,
+        }
+    }
+
+    /// The colour of a whole voxel: fine patterns are drawn as large as a
+    /// voxel can show them.
+    pub fn block(&self, g: &Group, p: Vec3, cell: f32) -> (Paint, usize) {
+        let (mut paint, i) = self.paint(g, p);
+        let c = &self.model.colours[self.model.items[i].colour];
+        if c.surface.is_deep() && self.detail > 0.0 {
+            crate::deep::deep(c.surface, self.spot(i, p), c.size.max(cell * 0.7), Some(&mut paint));
+            paint.rgb = paint.rgb.clamp(Vec3::ZERO, Vec3::ONE);
+        }
+        (paint, i)
+    }
+
+    /// One dot of a picture laid on the model: `p` lies near the surface,
+    /// `n` points out there, `dot` is its size. Gives the paint, the way
+    /// the finest surface faces, and how open the place is.
+    pub fn dot(&self, near: &[usize], p: Vec3, n: Vec3, dot: f32) -> (Paint, Vec3, f32) {
+        let felt = |p: Vec3| {
+            near.iter()
+                .map(|g| (self.at(&self.groups[*g], p), *g))
+                .min_by(|a, b| a.0.d.total_cmp(&b.0.d))
+        };
+        let Some((hit, g)) = felt(p) else {
+            return (Paint::default(), n, 1.0);
+        };
+        let group = &self.groups[g];
+        // Four feelers in a corner-wise star tell the slope.
+        let star = [
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(-1.0, -1.0, 1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+            Vec3::new(1.0, 1.0, 1.0),
+        ];
+        let slope = |p: Vec3, e: f32| star.iter().map(|s| *s * self.at(group, p + *s * e).d).sum::<Vec3>();
+        let e = (dot * 0.6).max(self.size * 2e-5);
+        let far = self.size * 0.02;
+        let mut p = p - n * hit.d.clamp(-far, far);
+        let d = self.at(group, p).d;
+        p -= n * d.clamp(-far, far) * 0.8;
+        let s = slope(p, e).normalize_or(n);
+        // On a sheet's rim or in a fold the faces know better.
+        let mut m = if s.dot(n) > 0.1 { s } else { n };
+        let (mut paint, i) = self.paint(group, p);
+        let c = &self.model.colours[self.model.items[i].colour];
+        let mut rise = 0.0;
+        if c.surface.is_deep() && self.detail > 0.0 {
+            let spot = |p: Vec3| self.spot(i, p);
+            let depth = c.depth * self.detail;
+            let h = |p: Vec3| crate::deep::deep(c.surface, spot(p), c.size, None);
+            let up = star.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (depth / (4.0 * e));
+            m = (m - (up - m * up.dot(m))).normalize_or(m);
+            rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint));
+        }
+        // Light that comes in from all around, near and far.
+        let (mut hid, mut w, mut all) = (0.0, 1.0, 0.0);
+        for k in [0.004f32, 0.012, 0.03, 0.07] {
+            let h = self.size * k;
+            hid += w * (1.0 - (self.whole(p + n * h, h) / h).clamp(0.0, 1.0));
+            all += w;
+            w *= 0.8;
+        }
+        let open = (1.0 - hid / all * 0.95 + (rise * 0.04).clamp(-0.12, 0.0)).clamp(0.05, 1.0);
+        let mut out = self.finish(paint, p, n);
+        out.rgb = out.rgb.clamp(Vec3::ZERO, Vec3::ONE);
+        (out, m, open)
+    }
+
     /// The colour at a place on (or near) a group's surface.
     pub fn paint(&self, g: &Group, p: Vec3) -> (Paint, usize) {
         let m = self.model;
@@ -500,14 +854,13 @@ impl<'a> Field<'a> {
         let mut out = Paint::default();
         let mut item = g.items[0];
         let mut outer: Vec<(f32, Paint, usize)> = Vec::new();
-        let mut at = 0;
-        while let Some(step) = g.steps.get(at) {
-            at += 1;
+        let mut walk = g.near(p);
+        while let Some(step) = walk.step() {
             let i = match step {
                 Step::Item(i) => *i,
                 Step::In(lo, hi, k, end) => {
                     if (*lo - p).max(p - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
-                        at = end + 1;
+                        walk.past(*end);
                     } else {
                         outer.push((std::mem::replace(&mut d, 1e9), out, item));
                     }
@@ -584,6 +937,7 @@ impl<'a> Field<'a> {
                     d = d.max(e);
                 }
                 Op::Keep => d = d.max(it.distance(p)),
+                Op::Press(by) => d -= by * self.felt(i, p),
             }
         }
         (out, item)

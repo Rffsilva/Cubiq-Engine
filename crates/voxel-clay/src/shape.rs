@@ -423,6 +423,50 @@ pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
 }
 
 impl Shape {
+    /// Half thickness of a tube at the place on it nearest to `p`.
+    pub fn thickness(&self, p: Vec3) -> f32 {
+        let Shape::Tube { stops, .. } = self else {
+            return self.thinnest() * 0.5;
+        };
+        let mut best = (f32::MAX, 0.0);
+        for w in stops.windows(2) {
+            let v = w[1].at - w[0].at;
+            let t = ((p - w[0].at).dot(v) / v.length_squared().max(1e-12)).clamp(0.0, 1.0);
+            let far = (p - w[0].at - v * t).length_squared();
+            if far < best.0 {
+                let (a, b) = (w[0].wide.min(w[0].thin), w[1].wide.min(w[1].thin));
+                best = (far, a + (b - a) * t);
+            }
+        }
+        best.1
+    }
+
+    /// How far along a tube or cylinder a place is, and how far around.
+    pub fn along(&self, p: Vec3) -> (f32, f32) {
+        match self {
+            Shape::Tube { stops, .. } => {
+                let (mut best, mut run, mut out) = (f32::MAX, 0.0, (0.0, 0.0));
+                for w in stops.windows(2) {
+                    let v = w[1].at - w[0].at;
+                    let len = v.length().max(1e-9);
+                    let t = ((p - w[0].at).dot(v) / (len * len)).clamp(0.0, 1.0);
+                    let q = p - w[0].at - v * t;
+                    if q.length_squared() < best {
+                        best = q.length_squared();
+                        let side = w[0].side.cross(v).normalize_or(Vec3::X);
+                        let up = side.cross(v).normalize_or(Vec3::Y);
+                        let r = w[0].wide + (w[1].wide - w[0].wide) * t;
+                        out = (run + len * t, q.dot(up).atan2(q.dot(side)) * r.max(1e-3));
+                    }
+                    run += len;
+                }
+                out
+            }
+            Shape::Cyl { r0, r1, .. } => (p.y, p.z.atan2(p.x) * r0.max(*r1)),
+            _ => (p.y, p.z.atan2(p.x) * 0.05),
+        }
+    }
+
     /// The same ball, cylinder or tube with only this many flat sides, for
     /// low-poly models. None for the other shapes.
     pub fn with_sides(&self, sides: usize) -> Option<Shape> {

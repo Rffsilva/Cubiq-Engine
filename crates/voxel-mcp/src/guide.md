@@ -606,7 +606,10 @@ exactly that, and the engine counts whether it is so.
   `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
   then look at the picture for taste.
 - `model_look {"name": "demon", "part": "head"}` looks closer without
-  saving; `"style": "stone"` tries another style; `"file":
+  saving; `"fine": true` shows pores, veins and scratches up close (a
+  realistic model needs several rounds: see `demon_real` in the examples,
+  and `raise` and `dent` in the language); `"style": "stone"` tries
+  another style; `"file":
   "assets/import/fox.glb"` studies a model file the same way.
 - `model_picture {"file": "refs/art.png"}` reads a picture: colours ready
   to paste, how it is drawn, how wide the thing is at each height, its

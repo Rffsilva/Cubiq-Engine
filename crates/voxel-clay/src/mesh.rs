@@ -138,19 +138,25 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
             }
         }
     }
-    for b in &live {
-        for z in 0..=B {
-            for y in 0..=B {
-                for x in 0..=B {
-                    let c = *b * B + IVec3::new(x, y, z);
-                    near.entry(c).or_insert_with(|| {
-                        let d = f.at(g, at(c)).d;
-                        if d == 0.0 { 1e-9 } else { d }
-                    });
+    let on: std::collections::HashSet<IVec3> = live.iter().copied().collect();
+    let felt = spread(live.chunks(16).collect(), |live| {
+        let mut out = Vec::new();
+        for b in live {
+            for i in 0..(B + 1) * (B + 1) * (B + 1) {
+                let o = IVec3::new(i % (B + 1), i / (B + 1) % (B + 1), i / (B + 1) / (B + 1));
+                // The far sides belong to the next block, where there is one.
+                let next = o / B;
+                if next != IVec3::ZERO && on.contains(&(*b + next)) {
+                    continue;
                 }
+                let c = *b * B + o;
+                let d = f.at(g, at(c)).d;
+                out.push((c, if d == 0.0 { 1e-9 } else { d }));
             }
         }
-    }
+        out
+    });
+    near.extend(felt.into_iter().flatten());
     // Where edges cross the surface, felt by the four cells around each.
     struct Cell {
         a: [[f32; 3]; 3],
@@ -163,29 +169,37 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
     let axes = [IVec3::X, IVec3::Y, IVec3::Z];
     let mut keys: Vec<IVec3> = near.keys().copied().collect();
     keys.sort_unstable_by_key(|k| (k.z, k.y, k.x));
-    for c in keys {
-        let d0 = near[&c];
-        for k in 0..3 {
-            let Some(&d1) = near.get(&(c + axes[k])) else { continue };
-            if (d0 < 0.0) == (d1 < 0.0) {
-                continue;
-            }
-            let (mut a, mut b, mut da, mut db) = (at(c), at(c + axes[k]), d0, d1);
-            let mut p = a;
-            for _ in 0..5 {
-                let t = (da / (da - db)).clamp(0.05, 0.95);
-                p = a + (b - a) * t;
-                let d = f.at(g, p).d;
-                if d.abs() < small * 1e-4 {
-                    break;
+    let found = spread(keys.chunks(4096).collect(), |keys| {
+        let mut out = Vec::new();
+        for c in keys {
+            let d0 = near[c];
+            for k in 0..3 {
+                let Some(&d1) = near.get(&(*c + axes[k])) else { continue };
+                if (d0 < 0.0) == (d1 < 0.0) {
+                    continue;
                 }
-                if (d < 0.0) == (da < 0.0) {
-                    (a, da) = (p, d);
-                } else {
-                    (b, db) = (p, d);
+                let (mut a, mut b, mut da, mut db) = (at(*c), at(*c + axes[k]), d0, d1);
+                let mut p = a;
+                for _ in 0..5 {
+                    let t = (da / (da - db)).clamp(0.05, 0.95);
+                    p = a + (b - a) * t;
+                    let d = f.at(g, p).d;
+                    if d.abs() < small * 1e-4 {
+                        break;
+                    }
+                    if (d < 0.0) == (da < 0.0) {
+                        (a, da) = (p, d);
+                    } else {
+                        (b, db) = (p, d);
+                    }
                 }
+                out.push((*c, k, d0 < 0.0, p, back * f.slope(g, p, small * 0.02)));
             }
-            let m = back * f.slope(g, p, small * 0.02);
+        }
+        out
+    });
+    for (c, k, inside, p, m) in found.into_iter().flatten() {
+        {
             let (u, v) = (axes[(k + 1) % 3], axes[(k + 2) % 3]);
             let ring = [c, c - u, c - u - v, c - v];
             for q in ring {
@@ -205,7 +219,7 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
                 e.sum += o;
                 e.n += 1.0;
             }
-            quads.push((ring, d0 < 0.0));
+            quads.push((ring, inside));
         }
     }
     let mut out = Mesh::default();
@@ -364,9 +378,16 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             normal[i as usize] += n;
         }
     }
-    let raw: Vec<(Paint, usize)> = mesh.at.iter().map(|p| f.paint(g, *p)).collect();
+    let raw: Vec<(Paint, usize)> = spread(mesh.at.chunks(2000).collect(), |c| {
+        c.iter().map(|p| f.paint(g, *p)).collect::<Vec<_>>()
+    })
+    .concat();
     let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
-    mesh.paint = raw.iter().zip(&mesh.at).zip(&normal).map(|((p, a), n)| done(p.0, *a, *n)).collect();
+    let each: Vec<usize> = (0..raw.len()).collect();
+    mesh.paint = spread(each.chunks(2000).collect(), |c| {
+        c.iter().map(|i| done(raw[*i].0, mesh.at[*i], normal[*i])).collect::<Vec<_>>()
+    })
+    .concat();
     // Where two colours meet inside a face, the face is cut along the line.
     let faces = std::mem::take(&mut mesh.faces);
     let mut cuts: HashMap<(u32, u32), Option<(Vec3, u32, u32)>> = HashMap::new();
@@ -599,6 +620,11 @@ pub fn fewer(
     fewer_short(at, faces, border, want, far, f32::MAX)
 }
 
+/// [`fewer`], where faces with more `care` keep more of their form.
+pub fn fewer_with_care(at: &[Vec3], faces: &[[u32; 3]], care: &[f32], want: usize) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+    fewer_all(at, faces, &|_, _| 0.0, want, f32::MAX, f32::MAX, care)
+}
+
 /// [`fewer`], making no side longer than `long`.
 pub fn fewer_short(
     at: &[Vec3],
@@ -608,6 +634,24 @@ pub fn fewer_short(
     far: f32,
     long: f32,
 ) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+    fewer_all(at, faces, border, want, far, long, &[])
+}
+
+fn fewer_all(
+    at: &[Vec3],
+    faces: &[[u32; 3]],
+    border: &dyn Fn(usize, usize) -> f32,
+    want: usize,
+    far: f32,
+    long: f32,
+    care: &[f32],
+) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<usize>) {
+    let mut dear = vec![1.0f32; at.len()];
+    for (f, c) in faces.iter().zip(care) {
+        for i in f {
+            dear[*i as usize] = dear[*i as usize].max(*c);
+        }
+    }
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
     let mut at = at.to_vec();
@@ -670,6 +714,7 @@ pub fn fewer_short(
         // As a distance: how far off, on average, over the faces around.
         let w = (area[a as usize] + area[b as usize]).max(1e-30);
         let d = (best.0 / w).sqrt() + len as f64 * 1e-4;
+        let d = d * dear[a as usize].max(dear[b as usize]) as f64;
         ((d * 1e12) as u64, best.1)
     };
     for &(a, b) in edges.keys() {

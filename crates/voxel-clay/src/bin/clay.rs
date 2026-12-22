@@ -6,7 +6,7 @@ use voxel_clay::draw::{Picture, View, draw};
 use voxel_clay::*;
 
 const HELP: &str = "\
-clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [look=PART] [fine=88]
+clay draw IN.clay OUT.png [yaw=0,35,200] [pitch=14] [size=640] [style=NAME] [look=PART] [fine=88] [voxel=0.015625]
 clay look IN.clay|MODEL.glb [parts=true] [letters=true]    what it is, in words
 clay picture PICTURE                        a picture's colours, outline and style, in words
 clay like IN.clay PICTURE OUT.png           how like a picture a model looks (ours left)
@@ -14,6 +14,7 @@ clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
 clay glb IN.clay OUT.glb                    for other programs
+clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
 clay web IN.clay|MODEL.glb OUT.json [faces=30000]";
 
 fn setting<T: std::str::FromStr>(args: &[String], key: &str, plain: T) -> T {
@@ -69,7 +70,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 cells: setting(args, "fine", 88.0),
                 ..Fine::default()
             };
-            let me = mesh(&m, fine);
+            let cell = setting(args, "voxel", 0.0f32);
+            let me = if cell > 0.0 {
+                voxels::cubes(&m, cell, true)
+            } else {
+                mesh(&m, fine)
+            };
             let t1 = t.elapsed();
             let yaws: Vec<f32> = setting(args, "yaw", "32".to_string())
                 .split(',')
@@ -253,6 +259,51 @@ fn run(args: &[String]) -> Result<(), String> {
             let _ = st;
             println!("{} faces, {} KB", j.1, j.0.len() / 1000);
             std::fs::write(&args[2], j.0).map_err(|e| e.to_string())
+        }
+        Some("bake") if args.len() >= 3 => {
+            let t = std::time::Instant::now();
+            let m = load(&args[1], args)?.posed();
+            let fine = Fine {
+                cells: setting(args, "fine", 88.0),
+                ..Fine::default()
+            };
+            let b = bake::bake(&m, fine, setting(args, "faces", 60_000), setting(args, "size", 2048));
+            println!("{} faces, {:.2} mm a dot, {:.1?}", b.mesh.faces.len(), b.dot * 1000.0, t.elapsed());
+            let out = &args[2];
+            let save = |what: &str, rgb: &[u8]| {
+                let p = Picture {
+                    width: b.size,
+                    height: b.size,
+                    rgb: rgb.to_vec(),
+                };
+                std::fs::write(format!("{out}.{what}.png"), p.png()).map_err(|e| e.to_string())
+            };
+            save("colour", &b.colour)?;
+            save("normal", &b.normal)?;
+            save("shine", &b.shine)?;
+            std::fs::write(format!("{out}.json"), web::pack_baked(&b)).map_err(|e| e.to_string())?;
+            let see = setting(args, "see", String::new());
+            let see: Vec<&str> = see.split(',').filter(|s| !s.is_empty()).collect();
+            let size = setting(args, "view", 900usize);
+            let mut all = Picture::new(size * see.len(), size, [255; 3]);
+            for (i, s) in see.iter().enumerate() {
+                let (what, yaw) = s.split_once('@').unwrap_or((s, "25"));
+                let look = if what == "all" { vec![] } else { vec![format!("look={what}")] };
+                let v = View {
+                    width: size,
+                    height: size,
+                    pitch: setting(args, "pitch", 6.0),
+                    yaw: yaw.parse().unwrap_or(25.0),
+                    frame: near(&m, &b.mesh, &look)?,
+                    ..View::default()
+                };
+                all.put(&draw::draw_baked(&b, &v, &m.style), i * size, 0);
+            }
+            if !see.is_empty() {
+                std::fs::write(format!("{out}.png"), all.png()).map_err(|e| e.to_string())?;
+            }
+            println!("in all {:.1?}", t.elapsed());
+            Ok(())
         }
         _ => Err(HELP.into()),
     }

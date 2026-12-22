@@ -54,6 +54,12 @@ How shapes meet in a part:
 - `cut ball ...` takes away, `keep box ...` leaves only what is inside.
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
+- `raise tube ...` and `dent tube ...` work the skin that is there, like a
+  finger in clay: veins, wrinkles, scars, folds, the line between two
+  muscles. `r=` is how wide the stroke is, `by=` how high or deep. The
+  stroke slides onto the nearest skin by itself, so rough places will do.
+  A `ball` raises a lump or dents a hollow. This is what tells a face from
+  a mask: press in the fold beside the nose, the lines of a frown.
 - `hollow=0.02` leaves a wall that thick.
 - `sides=6` on a ball, cyl or tube gives it that many flat sides, with a
   corner at every place of the tube: clean low-poly forms.
@@ -80,7 +86,8 @@ Good to know: without `on` a part stands on the model itself, whatever is
 indented under it (indenting is only for the eye; the body made by `body`
 is the exception: say `on chest`). Shapes before any `part` go in a part
 called `main`. `scale=0.8` makes a part and all on it smaller, `detail=2`
-works it out twice as fine (small faces, jewels). A name with an index
+works it out twice as fine (small faces, jewels). `care=2` gives a part
+and all on it more of the fine detail when pictures are baked (heads, hands). A name with an index
 before the side reads `arm2_r`; the parts of an extra arm `arm3` are
 `elbow3` and `hand3`. On a left part (`_l`) "right" points outward too, so
 one `pair` line serves both sides. Positive `turn` bends forward, leans to
@@ -105,7 +112,12 @@ twist swing spread`), without changing the model at rest.
 
 `to` and `along` (up down front back out tip) fade over the part.
 `surface`: rough rock scales fur bark planks bricks hammered cloth, with
-`size` of one bump and `depth`. `spots stripes patches` with `every` and
+`size` of one bump and `depth`.
+Five more are finer than any face or voxel: `skin` (pores, creases, blotches),
+`leather` (a net of veins, for wings too), `horn` (growth rings), `hair`
+(strands, down the part) and `worn` (scratched, dented, rusty metal). Seen
+from afar and in voxels they give a natural mottle; `model_look` with
+`"fine": true` shows them up close. `spots stripes patches` with `every` and
 `amount`. Pick 3 to 5 main colours: one large and quiet, one second, one
 small and strong.
 
@@ -172,4 +184,11 @@ letter pictures show which part is where.
    Things that touch in life must touch here; sink them in a little.
 5. Break the evenness: lean, curve, vary size. Straight tubes and perfect
    balls look like a toy unless the style is one.
-6. Look at the picture from three sides, read the report, fix, look again.
+6. For `style realistic`, do not stop there. Start from `body titan` and
+   `head_fiend`, or lay muscles as tubes that swell in the middle and blend
+   over a few centimetres. Then `dent` the folds and `raise` the veins, give
+   every colour its fine surface, and `paint` with a wide `blend` to darken
+   hands, back and eye hollows: living things are never one colour. Put it
+   in a pose with weight in it. Expect several rounds, looking at the head
+   on its own each time.
+7. Look at the picture from three sides, read the report, fix, look again.

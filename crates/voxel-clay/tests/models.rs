@@ -122,3 +122,60 @@ fn a_model_is_just_like_itself() {
         assert!(l.score > 99.5, "{text}: {l:?}");
     }
 }
+
+#[test]
+fn a_stroke_lands_on_the_skin_and_works_it() {
+    // Placed 3 cm above the ball, it still raises or dents the top.
+    let top = |line: &str| {
+        let m = read(&format!("model t\nball size=1\n{line}"));
+        mesh(&m, Fine::default()).bounds().1.y
+    };
+    let plain = top("");
+    let stroke = "tube -0.2,0.5,0 0,0.53,0 0.2,0.5,0 r=0.06 by=0.02";
+    let up = top(&format!("raise {stroke}")) - plain;
+    assert!((up - 0.02).abs() < 0.005, "raised by {up}");
+    let m = read(&format!("model t\nball size=1\ndent {stroke}"));
+    let f = voxel_clay::field::Field::new(&m);
+    let d = f.whole(glam::Vec3::new(0.0, 0.49, 0.0), 1.0);
+    assert!((0.005..0.02).contains(&d), "dented to {d}");
+}
+
+#[test]
+fn many_shapes_feel_the_same_with_and_without_the_grid() {
+    // One group of 40 balls, against the same balls in pieces too small
+    // to get a grid.
+    let ball = |i: i32| format!("ball at={},{},0 size=0.2 blend=0", i % 8, i / 8);
+    let all: Vec<String> = (0..40).map(ball).collect();
+    let big = read(&format!("model t\n{}\npaint ball at=0,0,0 size=0.05", all.join("\n")));
+    let f = voxel_clay::field::Field::new(&big);
+    for i in 0..500 {
+        let p = glam::Vec3::new((i * 37 % 80) as f32 * 0.1 - 0.4, (i * 13 % 50) as f32 * 0.1 - 0.3, 0.03);
+        let near = (0..40)
+            .map(|i| (p - glam::Vec3::new((i % 8) as f32, (i / 8) as f32, 0.0)).length() - 0.1)
+            .fold(f32::MAX, f32::min);
+        let d = f.whole(p, 10.0);
+        assert!((d - near).abs() < 0.01, "{p}: {d} is not {near}");
+    }
+}
+
+#[test]
+fn a_baked_ball_faces_outward_everywhere() {
+    let m = read("model t\nstyle realistic\ncolor s #a05040 surface=skin\nball size=1 color=s");
+    let b = voxel_clay::bake::bake(
+        &m,
+        Fine {
+            cells: 24.0,
+            ..Fine::default()
+        },
+        600,
+        256,
+    );
+    assert!(b.mesh.faces.len() <= 600 && !b.mesh.faces.is_empty());
+    for f in 0..b.mesh.faces.len() {
+        let c = b.mesh.corners(f);
+        let mid = (c[0] + c[1] + c[2]) / 3.0;
+        let (paint, n, open) = b.look(f, [1.0 / 3.0; 3]);
+        assert!(n.dot(mid.normalize()) > 0.6, "face {f} looks {n}");
+        assert!(paint.rgb.x > 0.15 && open > 0.3, "face {f}: {paint:?} {open}");
+    }
+}
