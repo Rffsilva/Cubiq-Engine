@@ -4,6 +4,7 @@
 
 pub mod hair;
 pub mod paint;
+pub mod rigged;
 pub mod shape;
 pub mod solid;
 pub mod wear;
@@ -53,6 +54,36 @@ pub struct Person {
     /// Clothes, from the skin outward.
     #[serde(default = "clothes")]
     pub wear: Vec<Wear>,
+    /// Stiff things: swords, sheaths, hats, armour.
+    #[serde(default)]
+    pub things: Vec<Thing>,
+}
+
+/// A stiff thing on a joint, from Clay text.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Thing {
+    /// Clay text of the thing, its origin at the joint. Held in a hand:
+    /// the grip at the origin, a blade up (+y), its edge forward (+x).
+    pub clay: String,
+    /// The joint, or part of the rig, it is on: "head", "blade_r".
+    pub on: String,
+    /// Finer shapes from more cells along its longest side.
+    #[serde(default = "cells")]
+    pub cells: f32,
+}
+
+fn cells() -> f32 {
+    160.0
+}
+
+/// A joint that a rig has and a body has not: a skirt's panel, a sword.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Extra {
+    pub name: String,
+    pub parent: String,
+    /// From the parent's joint, as the body stands at rest.
+    pub at: Vec3,
 }
 
 /// What someone wears when nothing is said.
@@ -135,14 +166,34 @@ pub fn corners(f: &Figure) -> Vec<Corner> {
 }
 
 pub fn make(p: &Person) -> Result<Made, String> {
+    make_with(p, &[])
+}
+
+/// A person with more joints than a body has.
+pub fn make_with(p: &Person, extras: &[Extra]) -> Result<Made, String> {
     let body = voxel_human::parse(&p.body)?;
-    let f = Figure::new(&body);
+    let mut f = Figure::new(&body);
+    for e in extras {
+        let Some(up) = f.find(&e.parent) else { continue };
+        if f.joints.len() >= 250 {
+            return Err("a person has at most 250 joints".into());
+        }
+        let frame = f.joints[up].undo.inverse() * Mat4::from_translation(e.at);
+        f.joints.push(voxel_human::figure::Joint {
+            name: e.name.clone(),
+            parent: Some(up),
+            at: e.at,
+            undo: frame.inverse(),
+            bound: frame.w_axis.truncate(),
+            end: None,
+        });
+    }
     let (skin, iris, hair) = (colour(&p.skin)?, colour(&p.eyes)?, colour(&p.hair_colour)?);
     let lips = match &p.lips {
         Some(l) => colour(l)?,
         None => skin * Vec3::new(0.80, 0.46, 0.46),
     };
-    let id = serde_json::to_string(p).unwrap_or_default();
+    let id = format!("{}{extras:?}", serde_json::to_string(p).unwrap_or_default());
     let named = |what: &str, is: Picture| Named {
         key: key((&id, what)),
         is: Arc::new(is),
@@ -387,10 +438,30 @@ pub fn make(p: &Person) -> Result<Made, String> {
             levels: [0, 1, 2, 3].map(|l| add(&mut all, hair::grow(&f, &skull, p.hair, long, l))),
         });
     }
-    let mesh = SmoothMesh {
+    let mut mesh = SmoothMesh {
         vertices: all.iter().map(Corner::packed).collect(),
         parts,
     };
+    for t in &p.things {
+        let j = f.find(&t.on).ok_or(format!("things: there is no joint '{}'", t.on))?;
+        let model = voxel_clay::parse(&t.clay)
+            .map_err(|e| format!("things on '{}': {e}", t.on))?
+            .posed();
+        let own = solid::solid(&model, t.cells.clamp(20.0, 400.0));
+        let frame = f.joints[j].undo.inverse();
+        let from = mesh.vertices.len() as u32;
+        mesh.vertices.extend(own.vertices.iter().map(|v| {
+            let mut v = *v;
+            v.at = frame.transform_point3(v.at.into()).into();
+            v.normal = frame.transform_vector3(v.normal.into()).into();
+            v.joint = [j as u8, 0, 0, 0];
+            v
+        }));
+        mesh.parts.extend(own.parts.into_iter().map(|mut q| {
+            q.levels.iter_mut().flatten().flatten().for_each(|i| *i += from);
+            q
+        }));
+    }
     Ok(Made {
         figure: f,
         meshes: vec![Named {
@@ -457,6 +528,11 @@ fn lashes(f: &Figure, all: &mut [Corner]) {
 }
 
 impl Made {
+    /// From the floor to the crown, metres.
+    pub fn height(&self) -> f32 {
+        self.figure.at.iter().map(|p| p.y).fold(0.0, f32::max)
+    }
+
     /// The person with Kata's turns, its hips moved by `step` from where
     /// they rest.
     /// `grips`: the left and the right hand hold something.
@@ -482,21 +558,20 @@ impl Made {
     /// The middle of a closed hand and how the hand is turned, in the
     /// person's own space.
     pub fn grip(&self, joints: &[Mat4], bone: &str) -> Option<(Vec3, Quat)> {
-        let side = if bone.ends_with("_r") { 1.0 } else { -1.0 };
-        let end = if side > 0.0 { "_r" } else { "_l" };
-        let (h, m, l) = (
-            self.figure.find(bone)?,
-            self.figure.find(&format!("middle{end}"))?,
-            self.figure.find(&format!("ring{end}"))?,
-        );
-        let j = &self.figure.joints;
-        // Knuckles in the hand's own frame, then into the palm.
-        let own = |p: Vec3| j[h].undo.transform_point3(p);
-        let k = own((j[m].bound + j[l].bound) * 0.5) * 0.94;
-        let palm = k + Vec3::new(0.0, 0.0, -side) * 0.030 * (k.length() / 0.09);
-        let to = joints[h] * j[h].undo.inverse();
-        Some((to.transform_point3(palm), to.to_scale_rotation_translation().1))
+        let h = self.figure.find(bone)?;
+        let to = joints[h] * self.figure.joints[h].undo.inverse();
+        Some((to.transform_point3(palm(&self.figure, bone)?), to.to_scale_rotation_translation().1))
     }
+}
+
+/// The middle of a closed hand, in the hand's own frame.
+pub fn palm(f: &Figure, bone: &str) -> Option<Vec3> {
+    let side = if bone.ends_with("_r") { 1.0 } else { -1.0 };
+    let end = if side > 0.0 { "_r" } else { "_l" };
+    let (h, m, l) = (f.find(bone)?, f.find(&format!("middle{end}"))?, f.find(&format!("ring{end}"))?);
+    let own = |p: Vec3| f.joints[h].undo.transform_point3(p);
+    let k = own((f.joints[m].bound + f.joints[l].bound) * 0.5) * 0.94;
+    Some(k + Vec3::new(0.0, 0.0, -side) * 0.030 * (k.length() / 0.09))
 }
 
 /// How a hand hangs when nothing says how its fingers are.

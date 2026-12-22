@@ -36,11 +36,13 @@ mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;
+mod people_draw;
 mod platform;
 mod player;
 mod results;
 mod review_cli;
 mod sign;
+mod speed;
 mod stats;
 
 use clap::{Args, Parser, Subcommand};
@@ -205,6 +207,13 @@ enum Command {
         #[arg(long)]
         lighting: Option<String>,
     },
+    /// How fast this machine draws the game, for any GPU (also Macs without
+    /// GPU timers, like GitHub's): frame time, frames a second, the
+    /// resolution that holds 60 fps and the time per pass. No window.
+    Speed(speed::SpeedArgs),
+    /// Compare `cubiq speed` results: every before file against every after
+    /// file, best run of each.
+    SpeedCompare(speed::CompareArgs),
     /// Model Context Protocol server on stdin/stdout, so Claude and other
     /// agents can build and inspect game projects. Logs go to stderr.
     Mcp {
@@ -390,6 +399,8 @@ fn main() {
         Command::Gym(a) => gym_cli::run(&a),
         Command::Bench(b) if b.headless => headless::bench(&cli.common, &b),
         Command::Bench(b) => app::run(cli.common, Some(b)),
+        Command::Speed(a) => speed::run(&cli.common, &a),
+        Command::SpeedCompare(a) => speed::compare(&a),
         Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
         Command::Film(a) => film_cli::run(&cli.common, &a),

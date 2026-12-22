@@ -598,11 +598,21 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
             // A pitched sine/tri sweep inside a noise hit is a 'boing': a
             // tone where the ear expects a thud (deep bodies under 80 Hz
             // are felt, not heard as a note).
-            let noisy_layers = used
+            // Only for hits (short notes with a fast attack), and only when
+            // the tone is loud enough next to the noise to poke out.
+            let noise_osc = |o: &crate::hum::ast::Osc| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown);
+            let noise_db = used
                 .iter()
-                .any(|u| u.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown)));
-            if noisy_layers
-                && !v.oscs.iter().any(|o| matches!(o.wave, Wave::Noise | Wave::Pink | Wave::Brown))
+                .filter(|u| u.oscs.iter().any(|o| noise_osc(o) && o.level >= 0.3))
+                .map(|u| u.level_db)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let own_noise: f32 = v.oscs.iter().filter(|o| noise_osc(o)).map(|o| o.level).sum();
+            let own_tone: f32 = v.oscs.iter().filter(tonal).map(|o| o.level).sum();
+            if noise_db > f32::NEG_INFINITY
+                && v.level_db >= noise_db - 12.0
+                && own_noise < 0.3 * own_tone.max(1e-6)
+                && brief
+                && v.amp.a <= 0.02
                 && (v.pitch.from != 0.0 || v.pitch.slide != 0.0)
                 && v.oscs
                     .iter()
@@ -672,9 +682,28 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
                     .map(|f| f.cut)
                     .fold(f32::MAX, f32::min)
                     .min(if o.lp > 0.0 { o.lp } else { f32::MAX });
+                // What the filters let through: a band-pass passes about an
+                // octave each side of its cut-off.
+                let hp = v
+                    .filters
+                    .iter()
+                    .map(|f| match f.kind {
+                        crate::hum::ast::FilterKind::Hp => f.cut,
+                        crate::hum::ast::FilterKind::Bp => f.cut / 2.0,
+                        _ => 0.0,
+                    })
+                    .fold(o.hp.max(0.0), f32::max);
+                let lp_band = v
+                    .filters
+                    .iter()
+                    .filter(|f| f.kind == crate::hum::ast::FilterKind::Bp)
+                    .map(|f| f.cut * 2.0)
+                    .fold(lp, f32::min);
                 // A square or saw from 120 to 280 Hz puts its strongest
-                // harmonics in the boxy 250-600 Hz range.
-                if o.level >= 0.5 && hz.iter().any(|h| (120.0..280.0).contains(h)) {
+                // harmonics in the boxy 250-600 Hz range, unless the filters
+                // keep it out of that range (a growl through a narrow band).
+                let kept_out = hp >= 500.0 || lp_band <= 250.0;
+                if o.level >= 0.5 && !kept_out && hz.iter().any(|h| (120.0..280.0).contains(h)) {
                     issues.push(issue(
                         "bad",
                         "muddy",
@@ -775,5 +804,38 @@ pub fn critique(song: &Song, r: &Rendered) -> Critique {
         chords,
         parts,
         issues,
+    }
+}
+
+#[cfg(test)]
+mod issue_64 {
+    fn kinds(src: &str) -> Vec<String> {
+        let song = crate::hum::parse(src).unwrap();
+        let r = crate::hum::render(&song).unwrap();
+        super::critique(&song, &r).issues.iter().map(|i| i.kind.clone()).collect()
+    }
+
+    #[test]
+    fn a_growl_through_a_high_band_is_not_muddy() {
+        let k = kinds(
+            "voice g\n  osc saw\n  noise 0.9 color=pink\n  filter hp cut=700\n  filter bp cut=1500 res=0.4\n  amp 0.05 0.8 0.6 0.2\n  tremolo 24 0.5\nat 0 g E3 1.0\n",
+        );
+        assert!(!k.iter().any(|x| x == "muddy"), "{k:?}");
+        // The same saw open is still muddy.
+        let k = kinds("voice g\n  osc saw\n  amp 0.05 0.8 0.6 0.2\nat 0 g E3 1.0\n");
+        assert!(k.iter().any(|x| x == "muddy"), "{k:?}");
+    }
+
+    #[test]
+    fn a_quiet_slow_slide_over_noise_is_not_a_boing() {
+        let k = kinds(
+            "voice n\n  noise 1 color=pink lp=1500\n  amp 0.05 0.6 0.4 0.2\nvoice t\n  osc tri\n  level -30\n  pitch slide=-7\n  amp 0.04 0.6 0.4 0.2\nat 0 n x 0.8\nat 0 t A4 0.8\n",
+        );
+        assert!(!k.iter().any(|x| x == "boing"), "{k:?}");
+        // A loud, fast sine sweep inside a short noise hit still is.
+        let k = kinds(
+            "voice n\n  noise 1\n  amp 0.001 0.1 0 0.05\nvoice t\n  osc sine\n  pitch from=12 time=0.1\n  amp 0.002 0.15 0 0.05\nat 0 n x 0.15\nat 0 t A3 0.15\n",
+        );
+        assert!(k.iter().any(|x| x == "boing"), "{k:?}");
     }
 }
