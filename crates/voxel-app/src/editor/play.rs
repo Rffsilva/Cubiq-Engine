@@ -351,6 +351,8 @@ impl Play {
         for e in self.drawn(now) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
             match e.rig.as_deref().and_then(|r| self.rig(r)) {
+                // A smooth person is drawn instead of these.
+                Some(rig) if rig.smooth.is_some() => {}
                 Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
                 None => out.extend(e.model),
             }
