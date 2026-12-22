@@ -2,7 +2,7 @@
 //! whose spectrum is written frame by frame. This is how a recording is
 //! written as Hum (see `matcher`), and how an agent can draw any sound.
 
-use super::ast::{Shape, Tone, Waveform, band_edges};
+use super::ast::{Ring, Shape, Tone, Waveform, band_edges};
 use super::fft::fft;
 use crate::RATE;
 
@@ -259,6 +259,39 @@ pub fn render_wave(w: &Waveform, out: &mut [f32]) {
             }
         }
         *o += acc;
+    }
+}
+
+/// One struck mode as samples from its start: `amp * e^(-t/tau) *
+/// cos(2 pi hz t + phase)`, until it is 100 dB down or `max` samples.
+pub fn ring_wave(hz: f32, amp: f32, t60_ms: f32, deg: f32, max: usize) -> Vec<f32> {
+    // 60 dB is a factor 1000: e^(-t60/tau) = 1e-3.
+    let tau = (t60_ms * 0.001 / 1000f32.ln()).max(1e-6);
+    let n = ((tau * 100.0 / 20.0 * 10f32.ln() * SR) as usize).min(max);
+    let w = std::f64::consts::TAU * hz as f64 / SR as f64;
+    let ph = (deg as f64).to_radians();
+    let k = (-1.0 / (tau as f64 * SR as f64)).exp();
+    let mut a = amp as f64;
+    (0..n)
+        .map(|i| {
+            let v = a * (w * i as f64 + ph).cos();
+            a *= k;
+            v as f32
+        })
+        .collect()
+}
+
+/// Render a ring (struck modes) into `out` (added).
+pub fn render_ring(r: &Ring, out: &mut [f32]) {
+    for p in &r.points {
+        let s0 = (p[0] * SR).round() as usize;
+        if s0 >= out.len() {
+            continue;
+        }
+        let w = ring_wave(p[1], 10f32.powf(p[2] / 20.0), p[3], p[4], out.len() - s0);
+        for (o, v) in out[s0..].iter_mut().zip(w) {
+            *o += v;
+        }
     }
 }
 

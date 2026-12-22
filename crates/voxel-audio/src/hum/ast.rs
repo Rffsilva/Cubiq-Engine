@@ -265,6 +265,17 @@ pub struct Tone {
     pub line: usize,
 }
 
+/// Struck modes: each point is a sine that starts at once and dies away
+/// exponentially, written (seconds, Hz, dB, ms to fall 60 dB, start
+/// phase in degrees, as a cosine). The exact way to write a click, a
+/// knock or a drum hit, whose waveform the noise shapes cannot keep.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Ring {
+    pub points: Vec<[f32; 5]>,
+    #[serde(skip)]
+    pub line: usize,
+}
+
 /// Noise whose spectrum is written frame by frame: `bands` log-spaced
 /// bands from `lo` to `hi` Hz, one row of dB levels every `hop` seconds
 /// from `at`. The exact way to write the noisy part of a recording.
@@ -378,6 +389,7 @@ pub struct Song {
     pub events: Vec<At>,
     /// Exact layers (recordings written as Hum): tones and noise shapes.
     pub tones: Vec<Tone>,
+    pub rings: Vec<Ring>,
     pub shapes: Vec<Shape>,
     /// Low waveforms written sample by sample.
     pub waves: Vec<Waveform>,
@@ -420,6 +432,7 @@ impl Default for Song {
             order: Vec::new(),
             events: Vec::new(),
             tones: Vec::new(),
+            rings: Vec::new(),
             shapes: Vec::new(),
             waves: Vec::new(),
             limit: true,
@@ -454,7 +467,13 @@ impl Song {
             .map(|p| p[0] as f64)
             .fold(0.0, f64::max);
         let shapes = self.shapes.iter().map(|s| s.seconds() as f64).fold(0.0, f64::max);
+        let rings = self
+            .rings
+            .iter()
+            .flat_map(|r| r.points.iter())
+            .map(|p| (p[0] + p[3] * 0.001) as f64)
+            .fold(0.0, f64::max);
         let waves = self.waves.iter().map(|w| w.seconds() as f64).fold(0.0, f64::max);
-        bars.max(ev).max(tones).max(shapes).max(waves)
+        bars.max(ev).max(tones).max(shapes).max(rings).max(waves)
     }
 }

@@ -433,10 +433,14 @@ whoosh, zap, blip, rumble).
   real recording (WAV/OGG in the project, or a project sound by `name`)
   as exact Hum: the deep part (under about 250 Hz: kicks, sub bass,
   booms) as a `wave` written sample by sample, tone paths for what has
-  pitch, a noise shape per band for the rest and gain curves for the
+  pitch, `ring:` struck modes
+  (damped sines) for clicks, knocks and drum hits, a noise shape per band for the rest and gain curves for the
   hits (`limit fit` when the copy is loud enough to go over full scale:
   peaks fold back keeping each moment's spectrum instead of clipping).
-  It says how close the copy
+  You can write a ring yourself: `ring: 0:180:-12:40:90 0:410:-20:15`
+  is a knock at 0 s, a 180 Hz mode at -12 dB that falls 60 dB in 40 ms,
+  starting at 90 degrees, plus a fainter 410 Hz one. It says how close
+  the copy
   is (0-100 over twelve measures; about 90 is as close as a 64 kbps Ogg
   copy). Use it to start from a real sound and edit the text, or to
   learn how a sound is built before writing your own.

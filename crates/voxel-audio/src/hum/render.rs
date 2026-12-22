@@ -248,6 +248,9 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     for t in &song.tones {
         super::spectral::render_tone(t, &mut mix);
     }
+    for r in &song.rings {
+        super::spectral::render_ring(r, &mut mix);
+    }
     for (i, s) in song.shapes.iter().enumerate() {
         match &s.envelope {
             None => super::spectral::render_shape(s, i as u64 + 1, &mut mix),
