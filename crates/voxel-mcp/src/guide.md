@@ -448,7 +448,15 @@ whoosh, zap, blip, rumble).
   measures how alike two sounds are (names, files or Hum sources): loudness, loudness
   over time, mel spectrum, timbre, brightness, roll-off, noisiness, zero
   crossings, pitch accuracy, harmony, onsets and length, each with both
-  values and a score.
+  values and a score, plus `fixes`: what to change in b to come closer
+  to a, in words ("1.1-1.6 s, over 8 kHz: 20 dB too quiet", "hits
+  missing at 0.12, 2.43 s", "too noisy: the first is mostly clear
+  tones"). To recreate a recording by hand, write Hum, compare it with
+  the recording, apply the fixes, repeat. Tools for that in Hum: `band
+  40 9000` (only that band is heard), `curve 0:-30 2:0 5:-6` in a voice
+  (its level over the sound's time: swells and fades), `voice b = a:
+  ...` (start from a voice defined above and change it), and `meant
+  ambience` / `meant film tension`.
   `sound_design` and `music_compose` also write Hum: their answer has
   the `source` and a `verdict`, so you can start from words and refine
   the text.
@@ -478,13 +486,24 @@ a dog's gaits, a bird, a snake, an insect...).
   `assets/motions/<name>.kata`.
 - The easy start: `base front_kick` as the first line starts from a ready
   movement; then change its `speed`, `mirror` it, or add beats. Alone, it
-  puts the ready movement on the rig as it is: "human" itself comes with
-  idle, walk, run, jump and fall only.
+  puts the ready movement on the rig as it is: "human" and the
+  other built-in people come with idle, walk, run, sprint, jump and fall
+  only.
 - Say what it is for with `meant kick`: it is then checked against real
   kicks (how fast, how high, how it stands).
 - Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. A
-  clip named idle, walk, run, jump or fall is played for characters by
-  itself. `event 0.5 hit` in the source is an event of the clip.
+  clip named idle, walk, run, sprint, jump or fall is played for
+  characters by itself. A looping walk or run written in Kata knows its
+  `speed` (m/s): the engine plays it faster or slower with the character
+  so that the feet do not slide, and goes over to `run` at about twice
+  the walk's speed. Set `speed` on a clip you make by hand to get the
+  same. `event 0.5 hit` in the source is an event of the clip.
+- Every built-in person ("player", "person_blue"..., the library's
+  knight, villagers, wizard) has the same joints: elbows, wrists, knees,
+  ankles and a back that bends. A rig file a project copied earlier
+  keeps its six stiff parts and its clips. Delete
+  `assets/rigs/player.toml` (its own clips go with it, so save them
+  first) or add the library character again to get the joints.
 - Another rig: `"rig": "player"`. Parts are matched by name; joints a rig
   does not have are folded into the ones it has, and the answer lists
   what was left out.
@@ -1020,6 +1039,50 @@ For a quick plain prop from a few words, `model_design` is enough.
   players see them), fix framing, save again.
 - A script plays it: `game.cutscene(player, name)` (nil = everyone).
   Players' characters stand still while they watch.
+
+## Films: a scene, its actors and its sound as one file
+
+A cutscene moves the camera through a game's world. A film is made for the
+picture alone: one JSON file with models written in Clay, actors moved by
+Kata, cloth, falling petals, light, camera and a sound. An actor is worked
+out anew for every picture, so skin and cloth bend; this is too slow for
+play and not usable in a game.
+
+- Write the file into the project, for example `films/duel.json`. File
+  names in it count from its own folder.
+- `film_look {"file": "films/duel.json", "times": [0, 1.5, 3]}` shows
+  moments of it. Fix what looks wrong, look again.
+- `cubiq film films/duel.json --video duel.mp4` draws all of it (the
+  video needs ffmpeg). `--from 40 --to 80 --step 10` draws a few pictures
+  only, `--size 416,416` small ones, `--join` makes the video from
+  pictures that are there already, so that several runs can share the work.
+
+```json
+{"seconds": 2, "fps": 24, "width": 960, "height": 540,
+ "light": {"time": 0, "ambient": 4, "bloom": 0.3},
+ "camera": {"fov": 45, "keys": [{"t": 0, "pos": [4, 1, 0], "look_at": [0, 1, 0]},
+                                {"t": 2, "pos": [5, 1, 1], "look_at": [0, 1, 0]}]},
+ "models": {"lamp": {"clay": "lamp.clay", "voxel": 0.02, "glow": 1.5},
+            "petal": {"clay": "petal.clay", "voxel": 0.004}},
+ "props": [{"model": "lamp", "pos": [-2, 0, 1], "yaw": 30}],
+ "actors": [{"clay": "hero.clay", "motion": "bow.kata", "voxel": 0.01,
+             "finer": {"head": 0.004},
+             "cloth": [{"kind": "skirt", "bone": "hips", "colour": "#98242e", "length": 0.8,
+                        "top": [0.125, 0.15], "hem": [0.3, 0.5], "pleats": 16, "pleat_depth": 0.03, "pleat_line": 0.3},
+                       {"kind": "sleeve", "bone": "arm_r", "colour": "#e9e7e4", "length": 0.55,
+                        "top": [0.05, 0.05], "hem": [0.06, 0.4]}]}],
+ "falling": [{"model": "petal", "count": 40, "min": [-3, 0, -3], "max": [3, 4, 3],
+              "velocity": [0.2, -0.45, 0.3], "to": 2}],
+ "sound": "bow.wav"}
+```
+
+An actor's Clay body needs joints named as Kata's (`body human` has them)
+and about the height of the Kata body. `props` may have `from` (seconds)
+and `with_camera` (a moon that keeps its place in the picture). `blur`
+[{from, to, samples: 6, shutter: 0.7}] draws fast moments with motion
+blur. `held` puts a model in a hand; `aim` [{t, up, front}] says where it
+points when the hand's own turn is not enough. A second skirt with an
+`arc` ([30, 330]: open in front) lies over the first.
 
 ## Game screens (HUD and menus)
 

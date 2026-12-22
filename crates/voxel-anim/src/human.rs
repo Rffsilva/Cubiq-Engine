@@ -126,6 +126,7 @@ pub fn bare() -> Rig {
             let r = |x: f64| (x * 1e5).round() / 1e5;
             Part {
                 model: format!("@human_{n}"),
+                carry: limb_carry(&n),
                 name: n,
                 parent,
                 pivot: pivot.to_array().map(r),
@@ -140,18 +141,56 @@ pub fn bare() -> Rig {
     }
 }
 
-/// The rig with the clips characters play by themselves, made from
-/// recorded movements that come with Kata.
+/// Things carried on "arm_r" or "leg_l" are measured from the middle of
+/// the whole limb, on every built-in person.
+pub(crate) fn limb_carry(part: &str) -> Option<[f64; 3]> {
+    match part {
+        "arm_l" | "arm_r" => Some([0.0, -0.28, 0.0]),
+        "leg_l" | "leg_r" => Some([0.0, -0.41, 0.0]),
+        _ => None,
+    }
+}
+
+/// The clips characters play by themselves, for a rig with a person's
+/// joints: recorded walks and runs that come with Kata, a calm way to stand, and
+/// two short ones for the time in the air, where the game does the moving.
+pub fn everyday(rig: &mut Rig) {
+    for name in ["idle", "walk", "run", "sprint", "jump", "fall"] {
+        let source = match name {
+            "idle" => Some(include_str!("idle.kata")),
+            "jump" => Some(include_str!("jump.kata")),
+            _ => voxel_kata::moves::source(name),
+        };
+        let Some(kata) = source.and_then(|s| voxel_kata::parse(s).ok()) else {
+            continue;
+        };
+        let clip = match name {
+            "walk" | "run" | "sprint" => crate::kata::gait(rig, &kata),
+            "jump" | "fall" => crate::kata::airborne(rig, &kata),
+            _ => {
+                let mut m = kata.motion(60.0);
+                voxel_kata::play::stay(&mut m);
+                crate::kata::eyes_ahead(&mut m);
+                crate::kata::motion_clip(rig, &m, Vec::new()).0
+            }
+        };
+        rig.clips.insert(name.into(), clip);
+    }
+}
+
+/// [`everyday`] clips made beforehand: making them takes a tenth of a
+/// second, too long for the first moment of a game. The test
+/// `baked_clips_are_up_to_date` checks them and writes them anew.
+pub(crate) fn baked(text: &str) -> std::collections::BTreeMap<String, crate::Clip> {
+    toml::from_str(text).unwrap_or_default()
+}
+
+/// The rig with its [`everyday`] clips.
 pub fn rig() -> Rig {
     static R: OnceLock<Rig> = OnceLock::new();
     R.get_or_init(|| {
         let mut rig = bare();
-        for name in ["idle", "walk", "run", "jump", "fall"] {
-            let kata = voxel_kata::moves::source(name).and_then(|s| voxel_kata::parse(s).ok());
-            if let Some(k) = kata {
-                rig.clips.insert(name.into(), crate::kata::clip(&rig, &k, true).0);
-            }
-        }
+        rig.clips = baked(include_str!("baked/human.toml"));
         rig
     })
     .clone()

@@ -4,6 +4,7 @@ use glam::{DQuat, DVec3};
 use voxel_kata::body::{Body, Bone, stem};
 use voxel_kata::change::onto;
 use voxel_kata::curve::fit;
+use voxel_kata::eyes::Sight;
 use voxel_kata::lang::arc;
 use voxel_kata::motion::Motion;
 use voxel_kata::{Kata, play};
@@ -78,9 +79,7 @@ pub fn body_of(rig: &Rig) -> Option<Body> {
 /// `stays` the travel is taken out (the game moves the character).
 pub fn clip(rig: &Rig, kata: &Kata, stays: bool) -> (Clip, Vec<String>) {
     let mut m = kata.motion(60.0);
-    if stays {
-        play::stay(&mut m);
-    }
+    let way = if stays { play::stay(&mut m) } else { 0.0 };
     let speed = kata.speed;
     let events = kata
         .events
@@ -90,7 +89,109 @@ pub fn clip(rig: &Rig, kata: &Kata, stays: bool) -> (Clip, Vec<String>) {
             name: n.clone(),
         })
         .collect();
-    motion_clip(rig, &m, events)
+    let (mut clip, missed) = motion_clip(rig, &m, events);
+    if m.looped {
+        clip.speed = pace(rig, &m.body, way, clip.length);
+    }
+    (clip, missed)
+}
+
+/// A movement's text as a clip of `rig`, on the spot if it loops.
+pub fn from_source(rig: &Rig, source: &str) -> Result<Clip, String> {
+    let kata = voxel_kata::parse(source).map_err(|p| {
+        p.iter()
+            .map(|x| format!("line {}: {}", x.line, x.message))
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+    Ok(clip(rig, &kata, kata.looped).0)
+}
+
+/// A walk or run for a character the game moves: the feet stay where they
+/// step at [`Clip::speed`], it begins as the left foot lands (so one gait
+/// goes over into another in mid-step) and says "step" at each landing.
+pub fn gait(rig: &Rig, kata: &Kata) -> Clip {
+    let mut m = kata.motion(60.0);
+    let n = m.frames();
+    let landings = |m: &Motion| -> Vec<(usize, bool)> {
+        let s = Sight::new(m);
+        let mut out = Vec::new();
+        for (bone, on) in &s.feet {
+            let left = m.body.bones[*bone].name.ends_with("_l");
+            let ahead = |f: usize| (1..=3).all(|k| !on[(f + n - k) % n]);
+            out.extend((0..n.min(on.len())).filter(|&f| on[f] && ahead(f)).map(|f| (f, left)));
+        }
+        out.sort_unstable();
+        out
+    };
+    let way = play::stay(&mut m);
+    eyes_ahead(&mut m);
+    // Contacts need the travel; it is the same frame for frame.
+    let steps = landings(&kata.motion(60.0));
+    let first = steps.iter().find(|s| s.1).map_or(0, |s| s.0);
+    let bones = m.body.bones.len();
+    m.root.rotate_left(first);
+    m.turns.rotate_left(first * bones);
+    let events = steps
+        .iter()
+        .map(|(f, _)| ClipEvent {
+            t: ((f + n - first) % n) as f64 / 60.0,
+            name: "step".into(),
+        })
+        .collect();
+    let mut clip = motion_clip(rig, &m, events).0;
+    clip.events.sort_by(|a, b| a.t.total_cmp(&b.t));
+    clip.speed = pace(rig, &m.body, way, clip.length);
+    clip
+}
+
+/// The head held level on average, as it is on a face a game looks at:
+/// recordings differ in what they call straight ahead.
+pub fn eyes_ahead(m: &mut Motion) {
+    let Some(head) = m.body.index("head") else { return };
+    let n = m.frames();
+    let down = |v: DVec3| (-v.y).atan2(v.x.hypot(v.z));
+    let mean = m.all_placed().iter().map(|p| down(p.rot[head] * DVec3::X)).sum::<f64>() / n.max(1) as f64;
+    let up = DQuat::from_rotation_z(mean - 3f64.to_radians());
+    let bones = m.body.bones.len();
+    for f in 0..n {
+        let t = &mut m.turns[f * bones + head];
+        *t = (*t * up).normalize();
+    }
+}
+
+/// A movement in the air with its rise and travel taken out: the hips stay
+/// at standing height and the game moves the character.
+pub fn airborne(rig: &Rig, kata: &Kata) -> Clip {
+    let mut m = kata.motion(60.0);
+    let rest = m.body.rest()[0];
+    m.root.iter_mut().for_each(|p| *p = rest);
+    let events = kata
+        .events
+        .iter()
+        .map(|(t, n)| ClipEvent {
+            t: t / kata.speed,
+            name: n.clone(),
+        })
+        .collect();
+    motion_clip(rig, &m, events).0
+}
+
+/// The speed of a loop that went `way` metres on `body`, on `rig`.
+fn pace(rig: &Rig, body: &Body, way: f64, seconds: f64) -> Option<f64> {
+    let v = way * hip_height(rig, body) / body.bones[0].at.y.max(1e-6) / seconds;
+    (v > 0.2).then_some((v * 100.0).round() / 100.0)
+}
+
+/// How high the rig's hips (or its legs' joints) are.
+fn hip_height(rig: &Rig, body: &Body) -> f64 {
+    let mine = |p: &crate::Part| bone_of(rig, body, &p.name).map(|b| stem(&body.bones[b].name).to_string());
+    rig.parts
+        .iter()
+        .find(|p| p.parent.is_none() && matches!(mine(p).as_deref(), Some("hips" | "leg")))
+        .map(|p| p.pivot[1])
+        .filter(|y| *y > 0.0)
+        .unwrap_or(body.rest()[0].y)
 }
 
 /// Any movement as a clip of `rig`.
@@ -132,19 +233,8 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
         })
         .collect();
     let rest = body.rest();
-    // How big the rig is against the body, by the height of its hips.
-    let hip = |rig: &Rig| -> f64 {
-        let mut y = 0.0;
-        for (i, p) in rig.parts.iter().enumerate() {
-            let n = bones[i].map(|b| stem(&body.bones[b].name).to_string());
-            if parent[i].is_none() && matches!(n.as_deref(), Some("hips" | "leg")) {
-                y = p.pivot[1];
-                break;
-            }
-        }
-        if y > 0.0 { y } else { rest[0].y }
-    };
-    let hip = hip(rig);
+    // How big the rig is against the body.
+    let hip = hip_height(rig, body);
     let scale = hip / rest[0].y.max(1e-6);
     let n = rig.parts.len();
     let looped = m.looped;
@@ -185,6 +275,7 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
         looping: looped,
         tracks: Default::default(),
         events,
+        speed: None,
     };
     let round = |v: [f64; 3], k: f64| v.map(|x| (x * k).round() / k);
     for i in 0..n {

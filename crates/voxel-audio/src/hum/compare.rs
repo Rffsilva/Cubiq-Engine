@@ -34,6 +34,10 @@ pub struct Comparison {
     /// The weakest measures, in words.
     pub summary: String,
     pub measures: Vec<Measure>,
+    /// What to change in the second sound to come closer to the first, in
+    /// words, largest first: where and in which band it is too loud or too
+    /// quiet, hits it misses or adds, too noisy or too tonal.
+    pub fixes: Vec<String>,
 }
 
 struct Feat {
@@ -467,10 +471,90 @@ fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
         .map(|x| format!("{} {:.0}", x.name, x.score))
         .collect::<Vec<_>>()
         .join(", ");
+    let mut fixes = Vec::new();
+    if (fa.loud_db - fb.loud_db).abs() > 2.0 {
+        fixes.push(format!(
+            "overall {:.0} dB too {} (gain)",
+            (fa.loud_db - fb.loud_db).abs(),
+            if fb.loud_db > fa.loud_db { "loud" } else { "quiet" }
+        ));
+    }
+    // Where and in which band: five bands, about twelve stretches of time.
+    let (m0, m1) = (hz_mel(30.0), hz_mel(16000.0));
+    let centre = |m: usize| mel_hz(m0 + (m1 - m0) * (m + 1) as f32 / (MELS + 1) as f32);
+    const BANDS: [(f32, f32, &str); 5] = [
+        (0.0, 150.0, "under 150 Hz"),
+        (150.0, 600.0, "150-600 Hz"),
+        (600.0, 2500.0, "600 Hz-2.5 kHz"),
+        (2500.0, 8000.0, "2.5-8 kHz"),
+        (8000.0, 1e9, "over 8 kHz"),
+    ];
+    let span = (frames / 12).max((0.1 * SR) as usize / HOP).max(1);
+    let mut cells: Vec<(f32, String)> = Vec::new();
+    for k0 in (0..frames).step_by(span) {
+        let k1 = (k0 + span).min(frames);
+        for &(lo, hi, name) in &BANDS {
+            let mels: Vec<usize> = (0..MELS).filter(|&m| (lo..hi).contains(&centre(m))).collect();
+            if mels.is_empty() {
+                continue;
+            }
+            let pw = |s: &Vec<Vec<f32>>| -> f32 {
+                let p: f32 = (k0..k1)
+                    .flat_map(|k| mels.iter().map(move |&m| (k, m)))
+                    .map(|(k, m)| 10f32.powf(s[k][m].max(mfloor) / 10.0))
+                    .sum();
+                10.0 * (p / ((k1 - k0) * mels.len()) as f32).max(1e-20).log10()
+            };
+            let (x, y) = (pw(&sa), pw(&sb));
+            if x.max(y) < mtop - 45.0 {
+                continue;
+            }
+            let d = y - x;
+            if d.abs() >= 4.0 {
+                let (t0, t1) = (k0 as f32 * HOP as f32 / SR, k1 as f32 * HOP as f32 / SR);
+                cells.push((
+                    d.abs(),
+                    format!(
+                        "{t0:.2}-{t1:.2} s, {name}: {:.0} dB too {}",
+                        d.abs(),
+                        if d > 0.0 { "loud" } else { "quiet" }
+                    ),
+                ));
+            }
+        }
+    }
+    cells.sort_by(|a, b| b.0.total_cmp(&a.0));
+    fixes.extend(cells.into_iter().take(6).map(|c| c.1));
+    let near = |t: &f32, ys: &[f32]| ys.iter().any(|y| (t - y).abs() <= 0.05);
+    let list = |v: Vec<f32>| v.iter().take(8).map(|t| format!("{t:.2}")).collect::<Vec<_>>().join(", ");
+    let missed: Vec<f32> = fa.onsets.iter().filter(|t| !near(t, &fb.onsets)).cloned().collect();
+    let extra: Vec<f32> = fb.onsets.iter().filter(|t| !near(t, &fa.onsets)).cloned().collect();
+    if !missed.is_empty() {
+        fixes.push(format!("hits missing at {} s (start something sharply there)", list(missed)));
+    }
+    if !extra.is_empty() {
+        fixes.push(format!(
+            "hits the first has not, at {} s (soften the attack or move them)",
+            list(extra)
+        ));
+    }
+    if lb > la + 0.02 && lb > 2.0 * la {
+        fixes.push("too noisy: the first is mostly clear tones (less noise, more held notes)".into());
+    } else if la > lb + 0.02 && la > 2.0 * lb {
+        fixes.push("too tonal: the first is mostly noise (more noise, fewer clear notes)".into());
+    }
+    if voiced >= 5 && pe > 0.3 {
+        fixes.push(format!(
+            "pitch: the first holds a clear pitch around {:.0} Hz that is missed {:.0}% of the time",
+            med(ya),
+            pe * 100.0
+        ));
+    }
     Comparison {
         similarity: sim,
         summary: format!("weakest: {summary}"),
         measures: ms,
+        fixes,
     }
 }
 
@@ -551,4 +635,25 @@ pub fn yin_raw(x: &[f32]) -> Vec<Option<(f32, f32)>> {
         out.push(Some((SR / (t as f32 + off.clamp(-1.0, 1.0)), b)));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixes_say_where_and_what() {
+        // a: a tone with a click at 0.5 s; b: the tone 10 dB quieter, no click.
+        let n = SR as usize;
+        let tone = |g: f32| -> Vec<f32> { (0..n).map(|i| g * (std::f32::consts::TAU * 440.0 * i as f32 / SR).sin()).collect() };
+        let mut a = tone(0.3);
+        for (k, v) in a[n / 2..n / 2 + 200].iter_mut().enumerate() {
+            *v += 0.9 * (-(k as f32) / 30.0).exp() * if k % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        let b = tone(0.095);
+        let c = compare(&a, &b);
+        let all = c.fixes.join(" | ");
+        assert!(all.contains("too quiet"), "{all}");
+        assert!(all.contains("hits missing at 0.4"), "{all}");
+    }
 }

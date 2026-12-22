@@ -11,6 +11,7 @@ pub mod bake;
 pub mod checks;
 pub mod compact;
 pub mod error;
+pub mod film;
 pub mod generators;
 pub mod graph;
 pub mod handle;

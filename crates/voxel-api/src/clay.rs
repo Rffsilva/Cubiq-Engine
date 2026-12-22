@@ -364,6 +364,7 @@ impl Session {
                     parent: p.parent.map(|q| b.rig[q].name.chars().take(40).collect()),
                     pivot: ((p.joint - from).as_dvec3() * v).to_array(),
                     offset: ((mid - p.joint.as_dvec3()) * v).to_array(),
+                    carry: None,
                 });
             }
             // Moves made for it earlier stay, as far as its parts do.

@@ -1,0 +1,13 @@
+// A friendly wave: the right hand up, the forearm swings from the elbow.
+body human height=1.75
+length 1.6
+lag 0.03
+pose rest: arms swing=4 spread=6; elbows bend=14; knees bend=4; legs swing=2
+pose up = rest: hips lean=-2; chest lean=-4 twist=6; neck twist=-4; arm_l swing=9 spread=11; elbow_l bend=24; leg_l swing=5 spread=3; knee_l bend=10; arm_r swing=20 spread=118 twist=-70; elbow_r bend=78
+at 0 rest
+at 0.34 up: elbow_r bend=95
+at 0.55 up: hips right=0.02; chest lean=-6 twist=6; elbow_r bend=52; hand_r spread=14
+at 0.76 up: elbow_r bend=98; hand_r spread=-14
+at 0.97 up: hips right=0.02; chest lean=-6 twist=6; elbow_r bend=52; hand_r spread=14
+at 1.16 up: elbow_r bend=90; hand_r spread=-8
+at 1.6 rest stop: hips right=0

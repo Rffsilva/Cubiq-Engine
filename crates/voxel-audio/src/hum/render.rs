@@ -236,6 +236,7 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         for fx in &bus.voice.fx {
             apply_fx(fx, &mut buf, tempo_s, bi as u32);
         }
+        apply_curve(&bus.voice.curve, &mut buf);
         for x in buf.iter_mut() {
             *x *= bus.vol * 0.5;
         }
@@ -282,6 +283,9 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
             0.5,
             99,
         );
+    }
+    if let Some((lo, hi)) = song.band {
+        band_limit(&mut mix, lo, hi);
     }
     let g = db(song.gain_db);
     for x in mix.iter_mut() {
@@ -339,6 +343,60 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         limited_db,
         peak_before,
     })
+}
+
+/// A voice's loudness curve over the sound's time (dB, joined in dB).
+fn apply_curve(curve: &[(f32, f32)], x: &mut [f32]) {
+    if curve.is_empty() {
+        return;
+    }
+    for (i, v) in x.iter_mut().enumerate() {
+        let t = i as f32 / SR;
+        let k = curve.partition_point(|p| p.0 <= t);
+        let d = if k == 0 {
+            curve[0].1
+        } else if k == curve.len() {
+            curve[k - 1].1
+        } else {
+            let (a, b) = (curve[k - 1], curve[k]);
+            let f = if b.0 > a.0 { (t - a.0) / (b.0 - a.0) } else { 1.0 };
+            a.1 + (b.1 - a.1) * f
+        };
+        *v *= db(d);
+    }
+}
+
+/// Keep only `lo`..`hi` Hz: 24 dB an octave each side (two Butterworth
+/// sections), `lo` 0 = no high-pass.
+fn band_limit(x: &mut [f32], lo: f32, hi: f32) {
+    fn biquad(x: &mut [f32], b: [f32; 3], a: [f32; 2]) {
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for v in x.iter_mut() {
+            let y = b[0] * *v + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2;
+            x2 = x1;
+            x1 = *v;
+            y2 = y1;
+            y1 = y;
+            *v = y;
+        }
+    }
+    // Q of the two sections of a 4th-order Butterworth.
+    for q in [0.541_196_1f32, 1.306_563] {
+        if hi < SR * 0.49 {
+            let w = std::f32::consts::TAU * hi / SR;
+            let (c, al) = (w.cos(), w.sin() / (2.0 * q));
+            let a0 = 1.0 + al;
+            let b = (1.0 - c) / 2.0 / a0;
+            biquad(x, [b, 2.0 * b, b], [-2.0 * c / a0, (1.0 - al) / a0]);
+        }
+        if lo > 0.0 {
+            let w = std::f32::consts::TAU * lo / SR;
+            let (c, al) = (w.cos(), w.sin() / (2.0 * q));
+            let a0 = 1.0 + al;
+            let b = (1.0 + c) / 2.0 / a0;
+            biquad(x, [b, -2.0 * b, b], [-2.0 * c / a0, (1.0 - al) / a0]);
+        }
+    }
 }
 
 fn db(d: f32) -> f32 {
@@ -804,5 +862,39 @@ mod tests {
         let song = parse("tempo 120\n\nfoo: | C4 |\n").unwrap();
         let e = render(&song).unwrap_err();
         assert_eq!(e[0].line, 3);
+    }
+
+    fn rms(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+    }
+
+    #[test]
+    fn a_curve_swells_a_voice_over_time() {
+        let src = "limit off\nvoice bed\n  noise 1\n  amp 0.001 0.1 1 0.1\n  curve 0:-40 1:0\nat 0 bed x 1.2\n";
+        let r = render(&parse(src).unwrap()).unwrap();
+        let s = SR as usize;
+        let (early, late) = (rms(&r.samples[..s / 10]), rms(&r.samples[s * 9 / 10..s]));
+        assert!(late > 30.0 * early, "{early} {late}");
+    }
+
+    #[test]
+    fn a_voice_starts_from_one_defined_above() {
+        let song = parse("voice a\n  osc saw\n  filter lp cut=900\n  level -9\nvoice b = a: level -3\nat 0 b C4 0.2\n").unwrap();
+        let b = song.voice("b").unwrap();
+        assert_eq!(b.oscs.len(), 1);
+        assert_eq!(b.filters.len(), 1);
+        assert_eq!(b.level_db, -3.0);
+        assert_eq!(song.voice("a").unwrap().level_db, -9.0);
+    }
+
+    #[test]
+    fn band_keeps_only_its_band() {
+        let src = |b: &str| format!("limit off\n{b}\nvoice n\n  noise 1\n  amp 0.001 0.1 1 0.1\nat 0 n x 1\n");
+        let full = render(&parse(&src("")).unwrap()).unwrap().samples;
+        let cut = render(&parse(&src("band 500 1000")).unwrap()).unwrap().samples;
+        // White noise keeps about a fortieth of its power in 500-1000 Hz.
+        let r = rms(&cut) / rms(&full);
+        assert!((0.08..0.3).contains(&r), "{r}");
+        assert!(parse("band 900 100\n").is_err());
     }
 }
