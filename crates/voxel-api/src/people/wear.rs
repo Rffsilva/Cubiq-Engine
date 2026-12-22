@@ -571,7 +571,7 @@ pub fn band(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f
     plain.creases = 0.0;
     let wide = if w.neck == Neck::Crossed { 0.021 } else { 0.012 } * m.tall / 1.7;
     let n = w.neck;
-    plain.loose = Some(w.loose() + 0.0035);
+    plain.loose = Some(w.loose() + 0.0035 + 0.004 * w.creases);
     let mut s = cut(f, all, m, &plain, over, gap + 0.0018, level.max(1));
     if level == 0 {
         s.finer();

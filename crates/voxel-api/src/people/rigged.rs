@@ -55,6 +55,73 @@ fn along(hand: Quat, fore: Vec3, handle: Vec3) -> Quat {
     limit(Quat::from_rotation_arc(x, to), 0.6) * roll
 }
 
+/// Bends an arm so that its wrist comes to a place, and turns the hand there.
+fn reach<'a>(
+    rig: &'a Rig,
+    turns: &mut HashMap<&'a str, Quat>,
+    whole: &impl Fn(&HashMap<&str, Quat>, &str) -> Quat,
+    stand: &impl Fn(&HashMap<&str, Quat>, &str) -> Vec3,
+    hand: &str,
+    to: Vec3,
+    turn: Quat,
+) {
+    let name = |n: &str| rig.part_index(n).map(|i| rig.parts[i].name.as_str());
+    let end = &hand[hand.len() - 2..];
+    let Some(hand) = name(hand) else { return };
+    if let (Some(arm), Some(elbow)) = (name(&format!("arm{end}")), name(&format!("elbow{end}"))) {
+        let (s, e, w) = (stand(turns, arm), stand(turns, elbow), stand(turns, hand));
+        let (a, b) = ((e - s).length(), (w - e).length());
+        let far = (to - s).length().clamp((a - b).abs() + 0.02, a + b - 0.003);
+        let (upper, lower) = (whole(turns, arm), whole(turns, elbow));
+        let above = upper * turns[arm].inverse();
+        // The bend that makes the arm as long as it has to be.
+        let hinge = (e - s).cross(w - e).normalize_or(upper * Vec3::Z);
+        let bend = |d: f32| ((d * d - a * a - b * b) / (2.0 * a * b)).clamp(-1.0, 1.0).acos();
+        let lower = Quat::from_axis_angle(hinge, bend(far) - bend((w - s).length())) * lower;
+        let w = e + lower * (whole(turns, elbow).inverse() * (w - e));
+        let swing = Quat::from_rotation_arc((w - s).normalize_or(Vec3::X), (to - s).normalize_or(Vec3::X));
+        let (upper, lower) = (swing * upper, swing * lower);
+        // Round the trunk, not through it: the elbow swivels by as little
+        // as that takes.
+        let line = (to - s).normalize_or(Vec3::X);
+        let elbow_at = s + swing * (e - s);
+        let wrist_at = s + swing * (w - s);
+        let (low, high) = (stand(turns, "hips"), stand(turns, "neck"));
+        let trunk = whole(turns, if rig.part_index("chest").is_some() { "chest" } else { "spine" }).inverse();
+        let deep = |a: f32| {
+            let e = s + Quat::from_axis_angle(line, a) * (elbow_at - s);
+            (0..4)
+                .map(|i| {
+                    let p = e.lerp(wrist_at, i as f32 * 0.25);
+                    let k = ((p - low).dot(high - low) / (high - low).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                    let q = trunk * (p - low.lerp(high, k));
+                    (1.0 - Vec3::new(q.x / 0.145, 0.0, q.z / 0.175).length()).max(0.0)
+                })
+                .sum::<f32>()
+        };
+        let mut best = (deep(0.0), 0.0f32);
+        for i in 1..=18 {
+            if best.0 <= 0.0 {
+                break;
+            }
+            for a in [i as f32 * 0.1, i as f32 * -0.1] {
+                // Less inside is worth turning for, a hair less is not.
+                let d = deep(a) + 0.03 * a.abs();
+                if d < best.0 {
+                    best = (d, a);
+                }
+            }
+        }
+        let swivel = Quat::from_axis_angle(line, best.1);
+        let (upper, lower) = (swivel * upper, swivel * lower);
+        turns.insert(arm, (above.inverse() * upper).normalize());
+        turns.insert(elbow, (upper.inverse() * lower).normalize());
+    }
+    let up = rig.parts.iter().find(|p| p.name == hand).and_then(|p| p.parent.as_deref());
+    let above = up.map_or(Quat::IDENTITY, |u| whole(turns, u));
+    turns.insert(hand, (above.inverse() * turn).normalize());
+}
+
 /// Gives a body the shoulders and limbs of a rig, so that what the clips
 /// were made for (feet on the floor, two hands on one handle) still fits.
 /// `grip`: where a handle goes through a hand, in the rig's hand.
@@ -239,31 +306,57 @@ impl Rigged {
             let up = part(hand).and_then(|h| rig.parts[h].parent.as_deref()).unwrap_or(hand);
             whole(turns, up) * Vec3::NEG_Y
         };
+        // Where joints stand, and the middle of a fist, in the figure's space.
+        let stand = |turns: &HashMap<&str, Quat>, n: &str| {
+            let to = f.pose(|n| turns.get(n).copied().unwrap_or(Quat::IDENTITY), Vec3::ZERO);
+            f.find(n).map_or(Vec3::ZERO, |i| to[i].transform_point3(f.joints[i].bound))
+        };
+        let fist = |hand: &str| super::palm(f, hand).unwrap_or(Vec3::ZERO);
+        let placed = rig.pose(local);
+        let joint = |i: usize| placed[i].centre - placed[i].rot * glam::DVec3::from_array(rig.parts[i].offset);
         let mut grips = [false; 2];
         for (hand, thing) in &self.held {
-            let (Some(h), Some(b)) = (part(hand), part(thing)) else { continue };
+            let (Some(_), Some(b)) = (part(hand), part(thing)) else { continue };
             let blade = whole(&turns, thing);
             let axis = blade * Vec3::Y;
             let old = whole(&turns, hand);
-            let fix = along(old, fore(&turns, hand), axis);
-            // The hand's own turn, in its arm's frame; the blade stays.
-            let arm = old * turns[hand.as_str()].inverse();
-            turns.insert(rig.parts[h].name.as_str(), (arm.inverse() * fix * old).normalize());
-            turns.insert(rig.parts[b].name.as_str(), ((fix * old).inverse() * blade).normalize());
+            // Where the rig has it, so that it still fits its sheath.
+            let middle = match part("hips") {
+                Some(h) => stand(&turns, "hips") + (joint(b) - joint(h)).as_vec3(),
+                None => stand(&turns, hand) + old * fist(hand),
+            };
+            let new = along(old, fore(&turns, hand), axis) * old;
+            reach(rig, &mut turns, &whole, &stand, hand, middle - new * fist(hand), new);
+            // The blade keeps its own turn.
+            turns.insert(rig.parts[b].name.as_str(), (new.inverse() * blade).normalize());
             grips[hand.ends_with("_r") as usize] = true;
             // The other hand, when it is at the handle too.
             let other = if hand.ends_with("_r") { "hand_l" } else { "hand_r" };
-            let placed = rig.pose(local);
-            let Some(o) = part(other) else { continue };
-            let joint = |i: usize| placed[i].centre - placed[i].rot * glam::DVec3::from_array(rig.parts[i].offset);
-            let at = (joint(o) + placed[o].rot * glam::DVec3::new(0.01, -0.05, 0.0) - joint(b)).as_vec3();
-            let down = at.dot(axis);
-            if (at - axis * down).length() < 0.11 && (-0.34..0.12).contains(&down) {
-                let old = whole(&turns, other);
-                let fix = along(old, fore(&turns, other), axis);
-                let arm = old * turns[other].inverse();
-                turns.insert(rig.parts[o].name.as_str(), (arm.inverse() * fix * old).normalize());
-                grips[other.ends_with("_r") as usize] = true;
+            if part(other).is_none() {
+                continue;
+            }
+            let old = whole(&turns, other);
+            let from = stand(&turns, other) + old * fist(other);
+            let down = (from - middle).dot(axis);
+            let gap = (from - middle - axis * down).length();
+            let share =
+                ((0.17 - gap) / 0.05).clamp(0.0, 1.0) * ((down + 0.36) / 0.06).clamp(0.0, 1.0) * ((0.10 - down) / 0.05).clamp(0.0, 1.0);
+            if share > 0.0 {
+                let new = along(old, fore(&turns, other), axis) * old;
+                let new = old.slerp(new, share);
+                // Below the first hand, on the handle.
+                let to = from.lerp(middle + axis * down.clamp(-0.13, -0.088), share);
+                reach(rig, &mut turns, &whole, &stand, other, to - new * fist(other), new);
+                grips[other.ends_with("_r") as usize] = share > 0.4;
+            }
+        }
+        // A tail does not swing through the head.
+        if let Some(m) = part("mane") {
+            let q = turns["mane"];
+            let d = q * Vec3::NEG_Y;
+            if d.x > 0.05 {
+                let to = Vec3::new(0.05, d.y, d.z).normalize_or(Vec3::Y);
+                turns.insert(rig.parts[m].name.as_str(), (Quat::from_rotation_arc(d, to) * q).normalize());
             }
         }
         let step = match (part("hips"), f.find("hips")) {
