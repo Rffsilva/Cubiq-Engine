@@ -261,50 +261,9 @@ impl State {
     /// Draw these smooth people from now on.
     fn set_people(&mut self, people: &[voxel_api::people::ScenePerson]) {
         let Some(eng) = self.engine.as_mut() else { return };
-        let r = &mut eng.renderer;
         // Pictures are looked at closely: less noise in the light.
-        r.smooth.sky_rays = 8;
-        let figures = people
-            .iter()
-            .map(|p| {
-                for q in &p.pictures {
-                    if !r.smooth.has_picture(q.key)
-                        && let Err(e) = r.smooth.set_picture(&r.ctx, q.key, q.is.size, &q.is.rgba, q.is.colour)
-                    {
-                        log::warn!("render: a person's picture: {e}");
-                    }
-                }
-                for m in &p.meshes {
-                    if !r.smooth.has_mesh(m.key)
-                        && let Err(e) = r.smooth.set_mesh(&r.ctx, m.key, &m.is)
-                    {
-                        log::warn!("render: a person's mesh: {e}");
-                    }
-                }
-                voxel_render::smooth::SmoothFigure {
-                    meshes: p.meshes.iter().map(|m| m.key).collect(),
-                    place: p.place,
-                    joints: p.joints.clone(),
-                    rods: p.rods.clone(),
-                    ball: p.ball,
-                }
-            })
-            .collect();
-        r.smooth.set_figures(figures);
-        // Cloth is a new mesh each moment: only the last few stay.
-        for m in people.iter().flat_map(|p| &p.meshes) {
-            if !self.people_meshes.contains(&m.key) {
-                self.people_meshes.push(m.key);
-            }
-        }
-        while self.people_meshes.len() > 64 {
-            let old = self.people_meshes.remove(0);
-            if people.iter().flat_map(|p| &p.meshes).any(|m| m.key == old) {
-                self.people_meshes.push(old);
-                break;
-            }
-            r.smooth.remove_mesh(old);
-        }
+        eng.renderer.smooth.sky_rays = 8;
+        crate::people_draw::show(&mut eng.renderer, people, &mut self.people_meshes);
     }
 
     /// Draw `objects` from now on, uploading models the GPU lacks. When the

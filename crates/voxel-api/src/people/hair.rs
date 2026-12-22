@@ -157,6 +157,8 @@ struct Maker<'a> {
     head: u8,
     neck: u8,
     chest: u8,
+    /// A joint of the rig that swings the hair that hangs, and its height.
+    mane: Option<(u8, f32)>,
     neck_y: f32,
     chest_y: f32,
     out: Shell,
@@ -212,6 +214,10 @@ impl Maker<'_> {
     }
 
     fn weights(&self, y: f32) -> ([u8; 4], [f32; 4]) {
+        if let Some((j, top)) = self.mane {
+            let k = ((top - y) / 0.05).clamp(0.0, 1.0);
+            return ([self.head, j, 0, 0], [1.0 - k, k, 0.0, 0.0]);
+        }
         let low = self.skull.mid.y - 0.10 * self.skull.size;
         let a = ((low - y) / (low - self.neck_y).max(0.01)).clamp(0.0, 1.0);
         let b = ((self.neck_y - y) / (self.neck_y - self.chest_y).max(0.01) * 3.0).clamp(0.0, 1.0);
@@ -323,6 +329,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         head: id("head"),
         neck: id("neck"),
         chest: id("chest"),
+        mane: None,
         neck_y: y("neck"),
         chest_y: y("chest"),
         out: Shell::default(),
@@ -382,6 +389,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             m.ribbon(&path, |_| 0.006 * wider * k, 3, 0.9, (0.9, 0.9), round, dice.roll() < 0.5);
         }
         if style == Hair::Ponytail {
+            m.mane = f.find("mane").map(|j| (j as u8, knot.y));
             for i in 0..count(150.0) {
                 let v = Vec3::new(dice.both(), dice.both(), dice.both()).normalize_or(Vec3::Z);
                 let from = knot + to * 0.012 * k + v * 0.009 * k;
@@ -433,6 +441,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                 );
             }
         }
+        m.mane = None;
         // Locks loose in front of the ears.
         if style != Hair::Topknot {
             for side in [-1.0f32, 1.0] {

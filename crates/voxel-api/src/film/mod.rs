@@ -692,15 +692,9 @@ fn person(
         let (Some(q), Some(i)) = (aim(&h.aim, t), bones.index(&h.bone)) else {
             continue;
         };
-        let (x, down) = ((q * DVec3::Y).as_vec3(), (q * DVec3::X).as_vec3());
-        let want = glam::Quat::from_mat3(&glam::Mat3::from_cols(x, -down, x.cross(-down)));
         let arm = bones.bones[i].parent.map_or(glam::Quat::IDENTITY, |u| still.rot[u].as_quat());
-        let turn = (arm.inverse() * want).normalize();
-        let turn = if turn.w < 0.0 { -turn } else { turn };
-        let far = turn.to_axis_angle().1;
-        let most = 1.5f32;
         if let Some(b) = own.get_mut(h.bone.as_str()) {
-            *b = glam::Quat::IDENTITY.slerp(turn, (most / far.max(1e-3)).min(1.0));
+            *b = crate::people::rigged::wrist(arm, q.as_quat());
         }
     }
     let mut one = made.posed(|n| own.get(n).copied(), step, place, grips);

@@ -509,6 +509,7 @@ impl Session {
                 }
             }
             let made = voxel_anim::Rig {
+                smooth: None,
                 description: about.clone(),
                 parts,
                 clips,

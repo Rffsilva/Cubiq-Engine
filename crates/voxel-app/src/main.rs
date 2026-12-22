@@ -36,6 +36,7 @@ mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;
+mod people_draw;
 mod platform;
 mod player;
 mod results;

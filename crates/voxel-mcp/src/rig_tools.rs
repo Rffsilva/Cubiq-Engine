@@ -188,7 +188,7 @@ impl VoxelServer {
             }
             let (name, clip, frames, carry) = (a.name.clone(), a.clip.clone(), a.frames, a.carry.clone());
             // Each frame posed into one model, all standing in a row along z.
-            let (models, palette, times, scale) = self
+            let (models, palette, times, scale, smooth) = self
                 .session_call(move |s| {
                     let rig = s.rig_get(&name)?;
                     let mut times = Vec::new();
@@ -215,6 +215,10 @@ impl VoxelServer {
                             poses.push(rig.rest());
                         }
                     }
+                    let person = s.rig_person(&rig)?;
+                    if let Some(p) = person {
+                        return Ok((Vec::new(), s.palette(), times, 1.0, Some((p, rig, poses))));
+                    }
                     let mut models = Vec::new();
                     let mut scale = 1.0;
                     for p in &poses {
@@ -222,11 +226,14 @@ impl VoxelServer {
                         scale = VOXEL / v;
                         models.push((Arc::new(m), feet));
                     }
-                    Ok((models, s.palette(), times, scale))
+                    Ok((models, s.palette(), times, scale, None))
                 })
                 .await?;
             let edits = Arc::new(EditList::default());
-            let height = models.iter().map(|(m, _)| m.size().y as f64 * VOXEL).fold(0.0, f64::max);
+            let height = match &smooth {
+                Some((p, _, _)) => p.made.height() as f64,
+                None => models.iter().map(|(m, _)| m.size().y as f64 * VOXEL).fold(0.0, f64::max),
+            };
             let width = models
                 .iter()
                 .map(|(m, _)| m.size().x.max(m.size().z) as f64 * VOXEL)
@@ -257,6 +264,14 @@ impl VoxelServer {
                 });
                 centres.push(base.as_dvec3() * VOXEL);
             }
+            let mut people = Vec::new();
+            if let Some((p, rig, poses)) = &smooth {
+                for (i, pose) in poses.iter().enumerate() {
+                    let at = (across * (i as i32 * spacing)).as_dvec3() * VOXEL;
+                    people.push(p.posed(rig, pose, glam::DAffine3::from_translation(at)));
+                    centres.push(at);
+                }
+            }
             let ground = Generator::Flat(Flat {
                 height: 0.0,
                 top: voxel_core::materials::id::GRASS,
@@ -264,7 +279,7 @@ impl VoxelServer {
                 top_depth: 0.25,
             });
             let world = WorldRef {
-                people: Default::default(),
+                people: Arc::new(people),
                 name: format!("rig preview {}", a.name),
                 source: ground.source(1, edits.clone()),
                 edits,

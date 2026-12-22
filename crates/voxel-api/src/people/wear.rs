@@ -20,6 +20,51 @@ pub enum Kind {
     Belt,
     Socks,
     Shoes,
+    /// Hangs round the hips, see `hang`: skirts, wide trousers, coat tails.
+    Skirt,
+    /// Two wide sleeves that hang open under the forearms, see `hang`.
+    Sleeves,
+}
+
+/// The shape of cloth that hangs. Sizes in metres.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Drop {
+    /// Skirt: how far above the hip joints it starts.
+    pub up: f32,
+    /// Skirt: from its upper edge down. Sleeves: how far they reach past
+    /// the wrist.
+    pub length: f32,
+    /// Skirt: half depth and half width of the upper edge. Sleeves: how
+    /// thick they are at the elbow and the wrist.
+    pub top: [f32; 2],
+    /// Skirt: the same of the lower edge. Sleeves: how far they hang under
+    /// the arm at the elbow and the wrist.
+    pub hem: [f32; 2],
+    /// Skirt: the part of the way round it covers, degrees: 0 front, 90
+    /// right, 180 back.
+    pub arc: [f32; 2],
+    pub pleats: u32,
+    pub pleat_depth: f32,
+    /// Joints of the rig that move it, by the start of their names, one for
+    /// each row from the top: ["skirt", "hem"]; for sleeves ["sleeve"].
+    /// Without them a skirt goes with the legs.
+    pub joints: Vec<String>,
+}
+
+impl Default for Drop {
+    fn default() -> Self {
+        Drop {
+            up: 0.055,
+            length: 0.79,
+            top: [0.135, 0.158],
+            hem: [0.27, 0.32],
+            arc: [0.0, 360.0],
+            pleats: 0,
+            pleat_depth: 0.02,
+            joints: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -74,6 +119,9 @@ pub struct Wear {
     /// Colour of the collar's band, or a shoe's sole.
     #[serde(default)]
     pub trim: Option<String>,
+    /// A skirt's or sleeves' shape.
+    #[serde(default)]
+    pub hang: Option<Drop>,
 }
 
 fn one() -> f32 {
@@ -91,6 +139,7 @@ impl Wear {
             Kind::Belt => 0.010,
             Kind::Socks => 0.002,
             Kind::Shoes => 0.007,
+            Kind::Skirt | Kind::Sleeves => 0.0,
         })
     }
     fn legs(&self) -> f32 {
@@ -336,6 +385,7 @@ impl Map {
                     up.min(low)
                 }
             }
+            Kind::Skirt | Kind::Sleeves => -1.0,
             _ if self.arm_share(c) > 0.3 => -1.0,
             Kind::Trousers => (self.waist + 0.012 * self.tall - p.y).min(p.y - leg(w.legs())),
             Kind::Belt => {
@@ -388,6 +438,9 @@ impl Map {
 /// Cuts and shapes one piece. `gap`: least distance from the body.
 /// `level` 0 has the finest triangles.
 pub fn cut(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f32, level: usize) -> Shell {
+    if matches!(w.kind, Kind::Skirt | Kind::Sleeves) {
+        return hung(f, w, level);
+    }
     let mut s = Shell {
         corners: all.to_vec(),
         faces: f.part("tights").map(|p| p.levels[level].clone()).unwrap_or_default(),
@@ -560,4 +613,224 @@ pub fn sole(shoe: &Shell) -> Shell {
     }
     s.normals();
     s
+}
+
+/// Where joints stand among the corners, for cloth laid out as a body
+/// stands at rest, arms hanging.
+struct Lay {
+    /// From the corners' space to the standing body, for each joint.
+    to: Vec<glam::Mat4>,
+    back: Vec<glam::Mat4>,
+}
+
+impl Lay {
+    fn new(f: &Figure) -> Lay {
+        let to = f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO);
+        Lay {
+            back: to.iter().map(|m| m.inverse()).collect(),
+            to,
+        }
+    }
+    fn joint(&self, f: &Figure, i: usize) -> Vec3 {
+        self.to[i].transform_point3(f.joints[i].bound)
+    }
+    /// A corner at a place of the standing body.
+    fn corner(&self, p: Vec3, uv: Vec2, mut on: Vec<(usize, f32)>) -> Corner {
+        on.sort_by(|a, b| b.1.total_cmp(&a.1));
+        on.truncate(4);
+        let sum: f32 = on.iter().map(|o| o.1).sum::<f32>().max(1e-6);
+        let mut c = Corner {
+            uv,
+            tint: Vec3::ONE,
+            open: 1.0,
+            tangent: Vec3::X.extend(1.0),
+            normal: Vec3::Y,
+            ..Default::default()
+        };
+        for (k, (j, w)) in on.iter().enumerate() {
+            c.joint[k] = *j as u8;
+            c.weight[k] = w / sum;
+            c.at += self.back[*j].transform_point3(p) * (w / sum);
+        }
+        c
+    }
+}
+
+fn soft(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    v * v * (3.0 - 2.0 * v)
+}
+
+/// A net of corners as cloth, with hems.
+fn net(corners: Vec<Corner>, cols: usize, rows: usize, closed: bool, thick: f32) -> Shell {
+    let mut s = Shell {
+        corners,
+        faces: Vec::new(),
+    };
+    for r in 0..rows - 1 {
+        for c in 0..if closed { cols } else { cols - 1 } {
+            let id = |c: usize, r: usize| (r * cols + c % cols) as u32;
+            let q = [id(c, r), id(c + 1, r), id(c + 1, r + 1), id(c, r + 1)];
+            s.faces.extend([[q[0], q[2], q[1]], [q[0], q[3], q[2]]]);
+        }
+    }
+    s.normals();
+    let mid = s.corners.iter().map(|c| c.at).sum::<Vec3>() / s.corners.len().max(1) as f32;
+    let out: f32 = s.corners.iter().map(|c| (c.at - mid).dot(c.normal)).sum();
+    if out < 0.0 {
+        s.faces.iter_mut().for_each(|f| f.swap(1, 2));
+        s.normals();
+    }
+    s.hem(thick, 0.010);
+    s
+}
+
+/// Cloth that hangs: a skirt, or both sleeves.
+pub fn hung(f: &Figure, w: &Wear, level: usize) -> Shell {
+    let d = w.hang.clone().unwrap_or_default();
+    let lay = Lay::new(f);
+    let fine = [1, 1, 2, 4][level];
+    if w.kind == Kind::Skirt {
+        skirt(f, &lay, &d, w.creases, fine)
+    } else {
+        let mut s = sleeve(f, &lay, w, &d, "_r", fine);
+        s.join(sleeve(f, &lay, w, &d, "_l", fine));
+        s
+    }
+}
+
+fn skirt(f: &Figure, lay: &Lay, d: &Drop, creases: f32, fine: usize) -> Shell {
+    let Some(hips) = f.find("hips") else { return Shell::default() };
+    let mid = lay.joint(f, hips) - Vec3::X * 0.012;
+    let rows_of: Vec<Vec<(usize, f32, f32)>> = d
+        .joints
+        .iter()
+        .map(|start| {
+            let mut l: Vec<(usize, f32, f32)> = (0..f.joints.len())
+                .filter(|i| f.joints[*i].name.starts_with(start.as_str()))
+                .map(|i| {
+                    let p = lay.joint(f, i) - mid;
+                    (i, p.z.atan2(p.x).rem_euclid(std::f32::consts::TAU), p.y)
+                })
+                .collect();
+            l.sort_by(|a, b| a.1.total_cmp(&b.1));
+            l
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    let share = (d.arc[1] - d.arc[0]).abs() / 360.0;
+    let closed = share > 0.997;
+    let per = (d.pleats.max(12) as f32 * 8.0).clamp(96.0, 200.0);
+    let cols = ((per * share) as usize / fine).max(8);
+    let rows = (40 / fine).max(6);
+    let mut out = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        let t = r as f32 / (rows - 1) as f32;
+        let y = d.up - d.length * t;
+        for c in 0..cols {
+            let k = c as f32 / if closed { cols } else { cols - 1 } as f32;
+            let a = (d.arc[0] + (d.arc[1] - d.arc[0]) * k).to_radians();
+            let turn = a.rem_euclid(std::f32::consts::TAU);
+            let wave = (a * d.pleats as f32).cos();
+            // Pressed folds: flat outside, a sharp line inside.
+            let fold = (1.0 - (0.5 - 0.5 * wave).powi(3) * 2.0) * d.pleat_depth * soft(t * 1.4 + 0.12);
+            let free = (rough(Vec3::new(a.cos() * 2.2, t * 1.2, a.sin() * 2.2), 91) - 0.5) * 0.05 * creases * t;
+            let size = |i: usize| d.top[i] + (d.hem[i] - d.top[i]) * t.powf(0.9) + fold + free;
+            let p = mid + Vec3::new(size(0) * a.cos(), y, size(1) * a.sin());
+            // Which panels hold it: the two beside it, of the rows by it.
+            let mut on: Vec<(usize, f32)> = Vec::new();
+            let mut add = |j: usize, w: f32| {
+                if w > 0.0 {
+                    match on.iter_mut().find(|o| o.0 == j) {
+                        Some(o) => o.1 += w,
+                        None => on.push((j, w)),
+                    }
+                }
+            };
+            if rows_of.is_empty() {
+                let side = soft(0.5 + 0.8 * a.sin());
+                let low = soft((-y - 0.05) / 0.35) * 0.75;
+                let (l, r) = (f.find("leg_l").unwrap_or(hips), f.find("leg_r").unwrap_or(hips));
+                add(hips, 1.0 - low);
+                add(r, low * side);
+                add(l, low * (1.0 - side));
+            } else {
+                let belt = 1.0 - soft((d.up - y) / 0.07);
+                add(hips, belt);
+                // Rows change over round the joint of the next one.
+                let mut left = 1.0 - belt;
+                for (k, row) in rows_of.iter().enumerate() {
+                    let share = match rows_of.get(k + 1) {
+                        Some(next) => left * (1.0 - soft((next[0].2 - y) / 0.16 + 0.5)),
+                        None => left,
+                    };
+                    left -= share;
+                    let n = row.len();
+                    let i = row.partition_point(|q| q.1 <= turn);
+                    let (a, b) = (row[(i + n - 1) % n], row[i % n]);
+                    let wide = (b.1 - a.1).rem_euclid(std::f32::consts::TAU).max(1e-3);
+                    let u = soft((turn - a.1).rem_euclid(std::f32::consts::TAU) / wide);
+                    add(a.0, share * (1.0 - u));
+                    add(b.0, share * u);
+                }
+            }
+            let mut c = lay.corner(p, Vec2::new(a * 0.25, y), on);
+            c.tint = Vec3::splat(1.0 - 0.45 * (0.5 - 0.5 * wave).powi(6) * soft(t * 3.0 + 0.3) * (d.pleats > 0) as u8 as f32);
+            out.push(c);
+        }
+    }
+    net(out, cols, rows, closed, 0.003)
+}
+
+fn sleeve(f: &Figure, lay: &Lay, w: &Wear, d: &Drop, end: &str, fine: usize) -> Shell {
+    let find = |n: &str| f.find(&format!("{n}{end}"));
+    let (Some(arm), Some(elbow), Some(hand)) = (find("arm"), find("elbow"), find("hand")) else {
+        return Shell::default();
+    };
+    let own = d.joints.first().and_then(|s| {
+        f.joints
+            .iter()
+            .position(|j| j.name.starts_with(s.as_str()) && j.name.ends_with(end))
+    });
+    let (s, e, h) = (lay.joint(f, arm), lay.joint(f, elbow), lay.joint(f, hand));
+    let (cols, rows) = (48 / fine, 30 / fine);
+    let upper = (s - e) * 0.62;
+    let whole = upper.length() + (h - e).length() + d.length;
+    let mut out = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        let t = r as f32 / (rows - 1) as f32;
+        // From the upper arm over the elbow and past the wrist.
+        let far = whole * t - upper.length();
+        let mid = if far < 0.0 {
+            e + upper.normalize() * -far
+        } else {
+            e + (h - e).normalize() * far
+        };
+        let low = soft((far + 0.05) / 0.20);
+        let thick = d.top[0] + (d.top[1] - d.top[0]) * t;
+        let drop = d.hem[0] * low + (d.hem[1] - d.hem[0]) * soft(far / (whole - upper.length()));
+        for c in 0..cols {
+            let a = c as f32 / cols as f32 * std::f32::consts::TAU;
+            // A loop: round over the arm, a flat bag under it. At rest
+            // under is behind.
+            let under = 0.5 - 0.5 * a.cos();
+            let bag = under * under;
+            let x = thick * a.cos() - drop * bag;
+            let flat = 1.0 - 0.72 * soft(bag * 1.6) * low;
+            let wave = (rough(Vec3::new(x * 9.0, far * 7.0, a.sin().signum() * 2.0), 93) - 0.5) * 0.045 * w.creases * bag * low;
+            let z = thick * a.sin() * flat + wave;
+            let p = mid + Vec3::new(x, 0.0, z);
+            let loose = soft((-x - thick * 0.6) / 0.12) * low;
+            let fore = soft(far / 0.07 + 0.5);
+            let wrist = soft((far - (h - e).length()) / 0.10 + 0.5) * 0.5;
+            let mut on = vec![(arm, 1.0 - fore), (elbow, fore * (1.0 - wrist)), (hand, fore * wrist)];
+            if let Some(j) = own {
+                on.iter_mut().for_each(|o| o.1 *= 1.0 - loose);
+                on.push((j, loose));
+            }
+            on.retain(|o| o.1 > 0.0);
+            out.push(lay.corner(p, Vec2::new(a * 0.12 + x, far), on));
+        }
+    }
+    net(out, cols, rows, true, 0.0025)
 }
