@@ -110,6 +110,16 @@ pub fn table() -> Vec<Expect> {
             )
         },
         Expect {
+            heard_s: Some((0.25, 6.0)),
+            noise: Some((0.15, 0.9)),
+            ..e(
+                &[
+                    "creature", "monster", "animal", "beast", "growl", "roar", "snarl", "howl", "grunt", "hiss",
+                ],
+                "a voiced, rough sound that lasts (0.25 s or more): a buzzy tone through a narrow band with breath noise, roughened (tremolo, drive) and moving in pitch",
+            )
+        },
+        Expect {
             heard_s: Some((1.5, 20.0)),
             noise: Some((0.0, 0.7)),
             ..e(
