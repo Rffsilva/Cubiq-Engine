@@ -4,7 +4,7 @@
 //! measured against the recording and corrected until they match.
 
 use super::ast::{Envelope, Shape, Song, Tone, band_edges};
-use super::compare::{Comparison, compare};
+use super::compare::{Comparison, Reference};
 use super::fft::fft;
 use super::spectral::{band_db, band_pass, frame_len, power_frames};
 use crate::RATE;
@@ -202,6 +202,7 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
     let max = (super::MAX_SECONDS * SR) as usize;
     let heard = super::compare::audible(&target[..target.len().min(max)]);
     let x = &heard[..];
+    let reference = Reference::new(x);
     let seconds = x.len() as f32 / SR;
     let hop = (o.hop * SR).round().max(1.0) as usize;
     let frames = x.len() / hop + 1;
@@ -354,7 +355,7 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
     let tones: Vec<Vec<[f32; 3]>> = tones.iter().map(|t| simplify(t, 0.003, 0.75)).collect();
     set(&mut song, &tones, &layers);
     let mut rendered = render_song(&song);
-    let mut comparison = compare(x, &rendered);
+    let mut comparison = reference.compare(&rendered);
     // Loudness over time: the shapes blur hits over their frame, so each
     // shape gets a fine gain curve that puts its hits and gaps back where
     // the recording has them (in its own band). Kept only when the whole
@@ -405,7 +406,7 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
         }
         set(&mut song, &tones, &layers);
         let y = render_song(&song);
-        let c = compare(x, &y);
+        let c = reference.compare(&y);
         if c.similarity > comparison.similarity {
             rendered = y;
             comparison = c;
@@ -447,7 +448,7 @@ pub fn match_audio(target: &[f32], o: &MatchOptions) -> Matched {
         e.db.iter_mut().for_each(|v| *v = (*v * 2.0).round() / 2.0);
         trial.envelope = Some(e);
         let y = render_song(&trial);
-        let c = compare(x, &y);
+        let c = reference.compare(&y);
         if c.similarity > comparison.similarity {
             song = trial;
             rendered = y;

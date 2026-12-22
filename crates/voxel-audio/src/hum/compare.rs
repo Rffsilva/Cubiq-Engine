@@ -281,10 +281,39 @@ pub fn audible(x: &[f32]) -> Vec<f32> {
 
 /// Compare `a` (the reference) with `b`, as heard (under 20 Hz removed).
 pub fn compare(a: &[f32], b: &[f32]) -> Comparison {
-    let (a, b) = (&audible(a)[..], &audible(b)[..]);
-    let len = a.len().max(b.len());
-    let frames = len / HOP + 1;
-    let fa = features(a, frames);
+    Reference::with_frames(a, a.len().max(b.len()) / HOP + 1).compare(b)
+}
+
+/// A reference measured once, to compare many tries against.
+pub struct Reference {
+    frames: usize,
+    fa: Feat,
+    ya: Vec<Option<f32>>,
+}
+
+impl Reference {
+    pub fn new(a: &[f32]) -> Self {
+        Self::with_frames(a, a.len() / HOP + 1)
+    }
+
+    fn with_frames(a: &[f32], frames: usize) -> Self {
+        let a = audible(a);
+        Self {
+            frames,
+            fa: features(&a, frames),
+            ya: yin_track(&a),
+        }
+    }
+
+    pub fn compare(&self, b: &[f32]) -> Comparison {
+        compare_to(self, b)
+    }
+}
+
+fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
+    let b = &audible(b)[..];
+    let frames = r.frames;
+    let fa = &r.fa;
     let fb = features(b, frames);
     let top = fa.rms_db.iter().cloned().fold(-120.0f32, f32::max);
     // Frames that matter: either sound within 50 dB of the reference peak.
@@ -366,7 +395,7 @@ pub fn compare(a: &[f32], b: &[f32]) -> Comparison {
     // Pitch as music research scores it (raw pitch accuracy): of the
     // moments the recording has a clear pitch (YIN), how many the copy
     // plays within half a semitone.
-    let (ya, yb) = (yin_track(a), yin_track(b));
+    let (ya, yb) = (&r.ya, yin_track(b));
     let mut voiced = 0usize;
     let mut right = 0usize;
     for k in 0..frames.min(ya.len()) {
@@ -388,7 +417,7 @@ pub fn compare(a: &[f32], b: &[f32]) -> Comparison {
         f.sort_by(f32::total_cmp);
         f.get(f.len() / 2).copied().unwrap_or(0.0)
     };
-    ms.push(m("main pitch", "share of pitched moments missed", med(&ya), med(&yb), pe, 0.25));
+    ms.push(m("main pitch", "share of pitched moments missed", med(ya), med(&yb), pe, 0.25));
     let norm = |c: &[f32; 12]| {
         let s = c.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-20);
         c.map(|v| v / s)
