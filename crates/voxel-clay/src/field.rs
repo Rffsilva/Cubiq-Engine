@@ -545,8 +545,9 @@ impl<'a> Field<'a> {
         out
     }
 
-    /// The box of a group of one shape, in a turned frame.
-    pub fn tight(&self, g: &Group, back: glam::Mat3) -> Option<(Vec3, Vec3)> {
+    /// The box of a group of one shape, in a turned frame, and how much of it
+    /// is room around the shape.
+    pub fn tight(&self, g: &Group, back: glam::Mat3) -> Option<(Vec3, Vec3, f32)> {
         let [i] = g.items[..] else { return None };
         let it = &self.model.items[i];
         let (a, b) = it.shape.bounds();
@@ -559,7 +560,7 @@ impl<'a> Field<'a> {
             lo = lo.min(q);
             hi = hi.max(q);
         }
-        Some((lo - Vec3::splat(pad), hi + Vec3::splat(pad)))
+        Some((lo - Vec3::splat(pad), hi + Vec3::splat(pad), pad))
     }
 
     /// Rounding grows small things a little too: that is what makes them bold.

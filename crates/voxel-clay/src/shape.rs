@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
 
 use crate::skin::Skin;
 
@@ -377,17 +377,28 @@ pub fn hull(points: &[Vec3]) -> Option<Vec<[usize; 3]>> {
     if (points[d] - points[a]).dot(n).abs() < eps * 10.0 {
         return None;
     }
-    let mid = (points[a] + points[b] + points[c] + points[d]) * 0.25;
-    let normal = |f: &[usize; 3]| (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]);
+    // Moved by less than anyone can see, so that no four lie in one plane:
+    // flat sides with many corners would otherwise tear.
+    let nudge = |i: usize, k: u32| {
+        let h = (i as u32 * 3 + k + 1).wrapping_mul(0x9E37_79B1);
+        ((h ^ (h >> 15)).wrapping_mul(0x85EB_CA77) as f64 / u32::MAX as f64 - 0.5) * size as f64 * 2e-6
+    };
+    let pts: Vec<DVec3> = (0..points.len())
+        .map(|i| points[i].as_dvec3() + DVec3::new(nudge(i, 0), nudge(i, 1), nudge(i, 2)))
+        .collect();
+    let mid = (pts[a] + pts[b] + pts[c] + pts[d]) * 0.25;
+    let normal = |f: &[usize; 3]| (pts[f[1]] - pts[f[0]]).cross(pts[f[2]] - pts[f[0]]);
     let mut faces: Vec<[usize; 3]> = vec![[a, b, c], [a, b, d], [a, c, d], [b, c, d]];
     for f in &mut faces {
-        if normal(f).dot(points[f[0]] - mid) < 0.0 {
+        if normal(f).dot(pts[f[0]] - mid) < 0.0 {
             f.swap(1, 2);
         }
     }
-    for (i, p) in points.iter().enumerate() {
-        let sees = |f: &[usize; 3]| normal(f).normalize_or_zero().dot(*p - points[f[0]]) > eps;
-        let (gone, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) = faces.iter().copied().partition(|f| sees(f));
+    for (i, p) in pts.iter().enumerate() {
+        if [a, b, c, d].contains(&i) {
+            continue;
+        }
+        let (gone, kept): (Vec<[usize; 3]>, Vec<[usize; 3]>) = faces.iter().copied().partition(|f| normal(f).dot(*p - pts[f[0]]) > 0.0);
         if gone.is_empty() {
             continue;
         }
@@ -408,13 +419,18 @@ pub fn hull(points: &[Vec3]) -> Option<Vec<[usize; 3]>> {
 
 pub fn hull_shape(points: Vec<Vec3>, round: f32) -> Option<Shape> {
     let faces = hull(&points)?;
+    let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let slack = (hi - lo).max_element() as f64 * 2e-5;
     let mut planes: Vec<(Vec3, f32)> = Vec::new();
     for f in &faces {
-        let n = (points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]).normalize_or_zero();
-        if n == Vec3::ZERO {
+        let p = f.map(|i| points[i].as_dvec3());
+        let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        // A sliver's own direction means nothing; its neighbours tell.
+        if n == DVec3::ZERO || points.iter().any(|q| n.dot(q.as_dvec3() - p[0]) > slack) {
             continue;
         }
-        let d = n.dot(points[f[0]]) - round;
+        let d = n.dot(p[0]) as f32 - round;
+        let n = n.as_vec3();
         if !planes.iter().any(|(m, e)| m.dot(n) > 0.99999 && (e - d).abs() < 1e-5) {
             planes.push((n, d));
         }
@@ -552,6 +568,28 @@ mod tests {
             arc: 180.0,
         };
         assert!(r.distance(Vec3::X) < 0.0 && r.distance(-Vec3::X) > 0.5);
+    }
+
+    #[test]
+    fn a_hull_holds_all_its_points_and_no_more() {
+        // Rings with flat ends and flat sides, as real models have them.
+        for n in 3..24 {
+            let ring = |r: f32, y: f32| {
+                (0..n).map(move |k| {
+                    let (s, c) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+                    Vec3::new(r * c, y, r * s * 1.6)
+                })
+            };
+            let p: Vec<Vec3> = ring(0.09, 0.12).chain(ring(0.13, 0.07)).chain(ring(0.09, 0.02)).collect();
+            let s = hull_shape(p.clone(), 0.0).unwrap();
+            for q in &p {
+                assert!(s.distance(*q).abs() < 1e-4, "{n}: a corner is {} off", s.distance(*q));
+            }
+            assert!(
+                (s.distance(Vec3::new(0.0, 0.07, 0.0)) + 0.05).abs() < 1e-3,
+                "{n}: a side is missing"
+            );
+        }
     }
 
     #[test]

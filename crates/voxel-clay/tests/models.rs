@@ -179,3 +179,43 @@ fn a_baked_ball_faces_outward_everywhere() {
         assert!(paint.rgb.x > 0.15 && open > 0.3, "face {f}: {paint:?} {open}");
     }
 }
+
+#[test]
+fn a_wide_thin_floor_does_not_vanish() {
+    // It once fell between two rows of the grid it is felt on.
+    let me = quick(&read("model lot\nbox size=36,0.02,36 at=0,0.24,0"));
+    let area: f32 = (0..me.faces.len()).map(|f| me.normal(f).length() * 0.5).sum();
+    assert!((area - 2.0 * 36.0 * 36.0).abs() < 30.0, "{area}");
+}
+
+#[test]
+fn a_copy_does_not_close_what_is_open() {
+    // A flat ring is no disc, a tray without a bottom no box.
+    let square = |s: f32| [[-s, -s], [-s, s], [s, s], [s, -s]];
+    let mut ring = Mesh::default();
+    for s in [1.0, 0.8] {
+        for y in [0.0, 0.05] {
+            ring.at.extend(square(s).map(|p| glam::Vec3::new(p[0], y, p[1])));
+        }
+    }
+    for k in 0..4u32 {
+        let j = (k + 1) % 4;
+        let mut quad = |a: u32, b: u32, c: u32, d: u32| ring.faces.extend([[a, b, c], [a, c, d]]);
+        quad(4 + k, 4 + j, 12 + j, 12 + k); // top
+        quad(j, k, 8 + k, 8 + j); // bottom
+        quad(k, j, 4 + j, 4 + k); // outside
+        quad(8 + j, 8 + k, 12 + k, 12 + j); // inside
+    }
+    ring.paint = vec![Default::default(); ring.at.len()];
+    ring.part = vec![0; ring.faces.len()];
+    ring.crease = vec![1.0; ring.faces.len()];
+    let area = |m: &Mesh| (0..m.faces.len()).map(|f| m.normal(f).length() * 0.5).sum::<f32>();
+    let o = original::Original {
+        faces: ring.faces.len(),
+        mesh: ring,
+        names: vec!["ring".into()],
+    };
+    let c = copy(&o, "ring", Options::default());
+    let k = area(&mesh(&read(&c.text), Fine::default())) / area(&o.mesh);
+    assert!((k - 1.0).abs() < 0.05, "{k}\n{}", c.text);
+}

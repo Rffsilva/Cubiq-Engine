@@ -100,9 +100,14 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
         a = a.min(q);
         b = b.max(q);
     }
-    if let Some((x, y)) = f.tight(g, back) {
+    let mut cell = cell;
+    if let Some((x, y, pad)) = f.tight(g, back) {
         a = a.max(x);
         b = b.min(y);
+        // A shape on its own is felt finely enough across its thin sides,
+        // however wide it is: a floor does not vanish.
+        let full = y - x - 2.0 * pad;
+        cell = cell.min((full / 2.3).max(Vec3::splat(full.max_element() * 1e-5)));
     }
     let lo = a - cell * 0.713;
     let n = ((b - lo) / cell).ceil().as_ivec3() + IVec3::ONE;
@@ -674,9 +679,16 @@ fn fewer_all(
             edges.entry((a.min(b), a.max(b))).or_default().push(i as u32);
         }
     }
+    let way = |f: u32| {
+        let c = faces[f as usize].map(|v| at[v as usize]);
+        (c[1] - c[0]).cross(c[2] - c[0]).normalize_or_zero()
+    };
+    let folded = |x: u32, y: u32| way(x).dot(way(y)) < -0.98;
     for (&(a, b), fs) in &edges {
         let keep = match fs[..] {
             [_] => 1.0,
+            // The rim of a sheet with a front and a back is a rim too.
+            [x, y] if folded(x, y) => 1.0,
             [x, y] => border(x as usize, y as usize),
             _ => 1.0,
         };

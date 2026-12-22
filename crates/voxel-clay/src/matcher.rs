@@ -209,8 +209,10 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
         })
         .sum::<f32>()
         .abs();
-    let good = |s: &Shape, back: &Affine3A, vol: f32| -> bool {
-        if (vol / volume.max(1e-20)).ln().abs() > 0.16 {
+    // `skin` is the shape's surface: a ring is not a disc, and a tray without
+    // a bottom is not a box.
+    let good = |s: &Shape, back: &Affine3A, vol: f32, skin: f32| -> bool {
+        if (vol / volume.max(1e-20)).ln().abs() > 0.16 || (skin / p.area.max(1e-20)).ln().abs() > 0.22 {
             return false;
         }
         let mut sum = 0.0;
@@ -261,7 +263,11 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
                 let hh = Vec3::new(td.x, h.y, td.z);
                 let s = Shape::Box { h: hh, round: 0.0, top: r };
                 let vol = 8.0 * hh.x * hh.y * hh.z * (2.0 + r.x + r.y + 2.0 * r.x * r.y) / 6.0;
-                if good(&s, &back, vol) {
+                let (x, z) = (hh.x * r.x, hh.z * r.y);
+                let skin = 4.0 * (hh.x * hh.z + x * z)
+                    + 2.0 * (hh.x + x) * (2.0 * h.y).hypot(hh.z - z)
+                    + 2.0 * (hh.z + z) * (2.0 * h.y).hypot(hh.x - x);
+                if good(&s, &back, vol, skin) {
                     let tops = if r == Vec2::ONE {
                         String::new()
                     } else {
@@ -276,7 +282,10 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
             }
         }
         let s = Shape::Ball { r: h };
-        if good(&s, &back, 4.0 / 3.0 * pi * h.x * h.y * h.z) {
+        let k = 1.6075;
+        let (x, y, z) = (h.x.powf(k), h.y.powf(k), h.z.powf(k));
+        let skin = 4.0 * pi * ((x * y + y * z + z * x) / 3.0).powf(1.0 / k);
+        if good(&s, &back, 4.0 / 3.0 * pi * h.x * h.y * h.z, skin) {
             return Some(Fit {
                 text: format!("ball size={} {place}", n3(h * 2.0)),
                 back,
@@ -318,6 +327,12 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
                 .windows(2)
                 .map(|s| pi / 3.0 * (s[1].y - s[0].y) * (s[0].x * s[0].x + s[0].x * s[1].x + s[1].x * s[1].x))
                 .sum();
+            let (first, last) = (line[0].x, line[line.len() - 1].x);
+            let skin: f32 = pi * (first * first + last * last)
+                + line
+                    .windows(2)
+                    .map(|s| pi * (s[0].x + s[1].x) * (s[1] - s[0]).length())
+                    .sum::<f32>();
             let aim = if up.dot(Vec3::Y) > 0.9999 {
                 String::new()
             } else {
@@ -327,7 +342,7 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
                 let (r0, r1, hh) = (line[0].x, line[1].x, line[1].y - line[0].y);
                 let f3 = f2 * Affine3A::from_translation(Vec3::Y * line[0].y);
                 let s = Shape::Cyl { r0, r1, h: hh, round: 0.0 };
-                if good(&s, &f3.inverse(), vol) {
+                if good(&s, &f3.inverse(), vol, skin) {
                     let r = if (r0 - r1).abs() < r0.max(r1) * 0.01 {
                         num(r0)
                     } else {
@@ -349,7 +364,7 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
                 closed.push(Vec2::new(0.0, closed[closed.len() - 1].y));
             }
             let s = Shape::Lathe { line: closed };
-            if good(&s, &b2, vol) {
+            if good(&s, &b2, vol, skin) {
                 let p: Vec<String> = line.iter().map(|p| format!("{},{}", num(p.x), num(p.y))).collect();
                 return Some(Fit {
                     text: format!("lathe {} at={}{aim}", p.join(" "), n3(at0)),
@@ -375,8 +390,15 @@ fn fit(m: &Mesh, p: &Piece, at: &[Vec3], tri: &[[u32; 3]], size: f32, off: f32) 
                 })
                 .sum::<f32>()
                 .abs();
+            let skin: f32 = faces
+                .iter()
+                .map(|f| {
+                    let c = f.map(|i| pts[i]);
+                    (c[1] - c[0]).cross(c[2] - c[0]).length() * 0.5
+                })
+                .sum();
             let s = hull_shape(hp.clone(), 0.0)?;
-            if good(&s, &Affine3A::IDENTITY, vol) {
+            if good(&s, &Affine3A::IDENTITY, vol, skin) {
                 let t: Vec<String> = hp.iter().map(|p| n3(*p)).collect();
                 return Some(Fit {
                     text: format!("hull {}", t.join(" ")),
