@@ -268,6 +268,23 @@ go back to if they do not like the result.
   `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
   (swum in, never solid: see *Water*). Always look with
   `material_preview` (a ball and a block per material) before using one.
+- **Grass, leaves and fur** are real strands, not a pattern: built-in
+  `grass`, `undergrowth` and `leaves` grow them already, and
+  `material_strands` gives them to any material, changes them or takes
+  them away: `{"material": "bear_brown", "strands": {"kind": "fur",
+  "length": 0.09, "bend": 0.8}}`. `kind` is `grass` (blades on top
+  faces: lawns, wheat, reeds), `leaves` (every open face: trees, hedges,
+  ivy) or `fur` (hair lying down the surface: animals, beards, rugs);
+  `length` and `width` in metres, `density` (1 = usual), `bend` (0 stiff
+  to 1 limp) and `tip_color` are optional. `material_define` takes the
+  same `strands`. They take the material's colour, sway with the world's
+  `wind` (`lighting_set`: 0 still, 1 breeze, 3 storm; `wind_heading`) and
+  bend away from characters walking through. They are only a look: they
+  collide with nothing, `raycast` and `ground_height` ignore them, and
+  they are drawn near the camera only (16 m, 32 m on fast computers), so
+  a player cannot hide in them unless a script says so. Characters get
+  fur too: use the material on the model's voxels. For a mown path, paint
+  the ground with a material without strands.
 - Day and night in a game: scripts set the hour with
   `game.set_time_of_day(6, 20)` (dawn, then a whole day every 20 real
   minutes) and change fog, sky and the rest with `game.set_lighting{...}`

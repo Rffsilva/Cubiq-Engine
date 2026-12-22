@@ -160,6 +160,13 @@ fn ensure_material(mats: &mut Materials, lib: &voxel_library::LibMaterial, creat
         metal: lib.metal,
         variation: 0.15,
         liquid: false,
+        strands: voxel_library::strands(lib.name).map(|s| crate::strands::StrandSpec {
+            length: Some(s.length),
+            width: Some(s.width),
+            density: Some(s.density),
+            bend: Some(s.bend),
+            ..crate::strands::StrandSpec::of(s.kind)
+        }),
         description: format!("{} (starter library)", lib.description),
     })?;
     created.push(lib.name.to_string());
