@@ -595,20 +595,27 @@ fn rest(name: &str) -> Quat {
     Quat::from_rotation_x(curl * side)
 }
 
-/// Fingers closed round a handle.
+/// Fingers closed round a handle 3 cm thick, the thumb laid over them.
 fn fist(name: &str) -> Quat {
     let side = if name.ends_with("_r") { 1.0 } else { -1.0 };
     let stem = name.trim_end_matches("_l").trim_end_matches("_r");
+    let bend = |x: f32, y: f32, z: f32| Quat::from_euler(glam::EulerRot::XYZ, x * side, y * side, z);
     let curl: f32 = match stem {
-        "index" => 1.05,
-        "middle" => 1.12,
-        "ring" => 1.18,
-        "little" => 1.2,
-        "index2" | "middle2" | "ring2" | "little2" => 1.45,
-        "index3" | "middle3" | "ring3" | "little3" => 0.75,
-        "thumb" => return Quat::from_rotation_y(0.35 * side) * Quat::from_rotation_x(0.35 * side),
-        "thumb2" => return Quat::from_rotation_x(0.45 * side) * Quat::from_rotation_z(-0.25),
-        "thumb3" => return Quat::from_rotation_x(0.55 * side),
+        "index" => 0.49,
+        "index2" => 0.66,
+        "index3" => 0.90,
+        "middle" => 0.62,
+        "middle2" => 0.84,
+        "middle3" => 1.04,
+        "ring" => 0.54,
+        "ring2" => 0.68,
+        "ring3" => 1.04,
+        "little" => 0.15,
+        "little2" => 0.55,
+        "little3" => 0.80,
+        "thumb" => return bend(0.02, 0.46, -0.29),
+        "thumb2" => return bend(0.05, 0.23, 0.0),
+        "thumb3" => return bend(-0.15, 0.12, 0.0),
         _ => return Quat::IDENTITY,
     };
     Quat::from_rotation_x(curl * side)

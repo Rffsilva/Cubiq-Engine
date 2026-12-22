@@ -828,7 +828,7 @@ fn sleeve(f: &Figure, lay: &Lay, w: &Wear, d: &Drop, end: &str, fine: usize) -> 
         };
         let low = soft((far + 0.05) / 0.20);
         // Its upper end closes in on the arm, under what covers the shoulder.
-        let thick = (d.top[0] + (d.top[1] - d.top[0]) * t) * (0.62 + 0.38 * soft((far + upper.length()) / 0.05));
+        let thick = (d.top[0] + (d.top[1] - d.top[0]) * t) * (0.70 + 0.30 * soft((far + upper.length()) / 0.17));
         let drop = d.hem[0] * low + (d.hem[1] - d.hem[0]) * soft(far / (whole - upper.length()));
         for c in 0..cols {
             let a = c as f32 / cols as f32 * std::f32::consts::TAU;

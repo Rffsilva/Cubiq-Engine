@@ -39,12 +39,20 @@ fn limit(turn: Quat, most: f32) -> Quat {
     Quat::IDENTITY.slerp(turn, (most / far.max(1e-3)).min(1.0)).normalize()
 }
 
-/// The least turn (in the world) that lays a hand along a handle, whichever
-/// way the handle points, and at most `most`.
-fn along(hand: Quat, handle: Vec3, most: f32) -> Quat {
-    let x = hand * Vec3::X;
+/// The turn (in the world) that lays a hand along a handle with the blade
+/// out at the thumb. First the forearm rolls, as far as arms can, then the
+/// wrist bends a little. `fore`: down the forearm.
+fn along(hand: Quat, fore: Vec3, handle: Vec3) -> Quat {
+    let flat = |v: Vec3| v - fore * v.dot(fore);
+    let (x, to) = (flat(hand * Vec3::X), flat(handle));
+    let far = fore.dot(x.cross(to)).atan2(x.dot(to));
+    // Held the other way round where an arm cannot roll to it, and nothing
+    // jumps on the way there.
+    let share = ((std::f32::consts::PI - far.abs()) / 0.6).clamp(0.0, 1.0) * (to.length() / 0.35).min(1.0);
+    let roll = Quat::from_axis_angle(fore, far.clamp(-2.0, 2.0) * share);
+    let x = roll * hand * Vec3::X;
     let to = if x.dot(handle) < 0.0 { -handle } else { handle };
-    limit(Quat::from_rotation_arc(x, to), most)
+    limit(Quat::from_rotation_arc(x, to), 0.6) * roll
 }
 
 /// Gives a body the shoulders and limbs of a rig, so that what the clips
@@ -187,9 +195,11 @@ impl Rigged {
         let mut held = Vec::new();
         let extras: Vec<Extra> = bones(rig)
             .filter(|(n, _, _)| plain.find(n).is_none())
-            .map(|(name, parent, at)| {
+            .map(|(name, parent, mut at)| {
                 if parent.starts_with("hand_") && p.things.iter().any(|t| t.on == name) {
                     held.push((parent.to_string(), name.to_string()));
+                    // The hand was moved so that its fist is at the handle.
+                    at = super::palm(&plain, parent).unwrap_or(at);
                 }
                 Extra {
                     name: name.into(),
@@ -225,13 +235,17 @@ impl Rigged {
             }
             q
         };
+        let fore = |turns: &HashMap<&str, Quat>, hand: &str| {
+            let up = part(hand).and_then(|h| rig.parts[h].parent.as_deref()).unwrap_or(hand);
+            whole(turns, up) * Vec3::NEG_Y
+        };
         let mut grips = [false; 2];
         for (hand, thing) in &self.held {
             let (Some(h), Some(b)) = (part(hand), part(thing)) else { continue };
             let blade = whole(&turns, thing);
             let axis = blade * Vec3::Y;
             let old = whole(&turns, hand);
-            let fix = along(old, axis, 0.7);
+            let fix = along(old, fore(&turns, hand), axis);
             // The hand's own turn, in its arm's frame; the blade stays.
             let arm = old * turns[hand.as_str()].inverse();
             turns.insert(rig.parts[h].name.as_str(), (arm.inverse() * fix * old).normalize());
@@ -244,9 +258,9 @@ impl Rigged {
             let joint = |i: usize| placed[i].centre - placed[i].rot * glam::DVec3::from_array(rig.parts[i].offset);
             let at = (joint(o) + placed[o].rot * glam::DVec3::new(0.01, -0.05, 0.0) - joint(b)).as_vec3();
             let down = at.dot(axis);
-            if (at - axis * down).length() < 0.085 && (-0.32..0.12).contains(&down) {
+            if (at - axis * down).length() < 0.11 && (-0.34..0.12).contains(&down) {
                 let old = whole(&turns, other);
-                let fix = along(old, axis, 0.7);
+                let fix = along(old, fore(&turns, other), axis);
                 let arm = old * turns[other].inverse();
                 turns.insert(rig.parts[o].name.as_str(), (arm.inverse() * fix * old).normalize());
                 grips[other.ends_with("_r") as usize] = true;
