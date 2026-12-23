@@ -1,0 +1,5 @@
+texture skin "living skin: fine creases, pores, uneven colour"
+size 0.32
+shade 0.35
+cells cell=0.009 gap=0.4 height=0.0007 low=0.82 high=1.02 vary=0.06 warp=0.004 warp_cell=0.02
+noise cell=0.08 octaves=4 height=0.001 low=0.88,0.84,0.84 high=1.1,1.06,1.06

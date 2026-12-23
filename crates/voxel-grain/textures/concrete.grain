@@ -1,0 +1,6 @@
+texture concrete "cast concrete: fine pores, faint stains"
+size 2
+shade 0.4
+noise cell=0.6 octaves=5 low=0.86 high=1.12 warp=0.1
+noise cell=0.03 octaves=3 height=0.002 low=0.93 high=1.07
+dots cell=0.14 fill=0.09 height=-0.004 low=1 high=0.7

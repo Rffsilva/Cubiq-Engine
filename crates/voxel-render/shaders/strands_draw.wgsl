@@ -134,7 +134,7 @@ fn vs_strand(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let rel = p + side * (width * 0.5 * shape * select(-1.0, 1.0, (vi & 1u) == 1u));
 
     // Colour: the voxel's own, darker at the root, the tip colour on top.
-    let g = mat_table[material];
+    let g = mat_table[material].base;
     let packed = bitcast<u32>(g.w);
     let speck = f32(packed >> 24u) / 255.0;
     let variation = f32((tuft.what >> 12u) & 15u) / 15.0;

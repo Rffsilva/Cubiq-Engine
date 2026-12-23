@@ -1,0 +1,11 @@
+[package]
+name = "voxel-grain"
+description = "Grain, a text language for surface textures: write a texture, bake it to relief and colour, and read any texture as words and numbers. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+schemars.workspace = true
+image.workspace = true

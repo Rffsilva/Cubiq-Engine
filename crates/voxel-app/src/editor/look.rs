@@ -215,6 +215,7 @@ fn lighting(ui: &mut egui::Ui, st: &mut EditorState) {
 
 fn spec_of(m: &MaterialInfo) -> MaterialSpec {
     MaterialSpec {
+        surface: m.surface.clone(),
         name: if m.project { m.name.clone() } else { format!("my_{}", m.name) },
         color: m.color.clone(),
         roughness: m.roughness,
@@ -270,6 +271,7 @@ fn materials(ui: &mut egui::Ui, st: &mut EditorState) {
     }
     if ui.button("New material").clicked() {
         st.look.mat = Some(MaterialSpec {
+            surface: None,
             name: "new_material".into(),
             color: "#8a7f72".into(),
             roughness: 0.8,

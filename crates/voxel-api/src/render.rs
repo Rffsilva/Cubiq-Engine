@@ -207,7 +207,7 @@ pub struct WorldRef {
     pub edits: Arc<EditList>,
     /// Material table (built-ins plus the project's), indexed by id. A new
     /// Arc means the materials changed: upload it before drawing.
-    pub palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    pub palette: Arc<voxel_core::materials::Palette>,
     /// The world's light (see `Session::lighting`).
     pub light: crate::lighting::LightParams,
     /// Moving voxel objects drawn over the world: props, debris and

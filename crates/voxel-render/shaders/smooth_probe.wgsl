@@ -53,7 +53,7 @@ fn sun_reaches(o: vec3<f32>) -> f32 {
 fn light_of(h: Hit, at: vec3<f32>, r: vec3<f32>) -> vec3<f32> {
     let hn = face_normal(h.face);
     let vs = frame.levels[h.level].voxel_size;
-    let m = mat_table[h.material];
+    let m = mat_table[h.material].base;
     let ndl = dot(hn, frame.sun);
     var sun = max(ndl, 0.0);
     if (ndl > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {

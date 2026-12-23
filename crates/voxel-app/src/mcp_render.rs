@@ -55,7 +55,7 @@ struct State {
     current: Option<(String, usize)>,
     /// Material table last uploaded. Held so its address can't be reused
     /// by a newer table.
-    palette: Option<Arc<Vec<voxel_core::materials::MaterialGpu>>>,
+    palette: Option<Arc<voxel_core::materials::Palette>>,
     settings: Settings,
     pool_scale: f64,
     workers: usize,
@@ -339,7 +339,7 @@ impl State {
         // Project materials: colours are looked up while shading, so a new
         // table needs only an upload.
         if !self.palette.as_ref().is_some_and(|p| Arc::ptr_eq(p, &world.palette)) {
-            eng.renderer.world.set_materials(&eng.renderer.ctx.queue, &world.palette);
+            eng.renderer.set_palette(&world.palette);
             self.palette = Some(world.palette.clone());
         }
         eng.set_light(&world.light);

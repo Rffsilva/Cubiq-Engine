@@ -1,0 +1,6 @@
+texture turf "short grass seen from above: blades every way, darker between them, lighter patches"
+size 1.6
+shade 0.5
+noise cell=0.05 octaves=3 height=0.006 low=0.55 high=0.85
+strokes length=0.09 width=0.007 angle=90 spread=180 cover=2.6 height=0.022 low=0.75 high=1.35 vary=0.3
+noise cell=0.4 octaves=3 low=0.85,0.9,0.8 high=1.15,1.08,1.1
