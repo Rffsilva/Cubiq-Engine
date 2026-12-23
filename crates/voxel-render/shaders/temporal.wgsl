@@ -80,7 +80,15 @@ fn resolve(p: vec2<u32>, cur: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>, t: f32) -
             let pp = clamp(vec2<i32>(pr.xy * vec2<f32>(frame.prev_size)), vec2<i32>(0), vec2<i32>(frame.prev_size) - 1);
             let pt = textureLoad(prev_depth_in, pp, 0).x;
             let expect = length(rel);
-            let ok = t >= 1.0e8 || abs(pt - expect) <= 0.04 * expect + 0.25;
+            var ok = t >= 1.0e8 || abs(pt - expect) <= 0.04 * expect + 0.25;
+            if (!ok && (frame.flags & FLAG_PEOPLE) != 0u) {
+                // Hair: a hole last frame, a strand beside it.
+                for (var k = 0; k < 4; k++) {
+                    let o = vec2<i32>(select(0, select(-1, 1, k == 0), k < 2), select(0, select(-1, 1, k == 2), k >= 2));
+                    let q = clamp(pp + o, vec2<i32>(0), vec2<i32>(frame.prev_size) - 1);
+                    ok = ok || abs(textureLoad(prev_depth_in, q, 0).x - expect) <= 0.04 * expect + 0.25;
+                }
+            }
             if (ok) {
                 let h = history_sample(pr.xy);
                 let age = min(h.a + 1.0, MAX_AGE);

@@ -136,6 +136,7 @@ pub fn bare() -> Rig {
         .collect();
     Rig {
         description: "A person with elbows, knees, wrists, ankles and a bending back, 1.75 m, facing +x: for movements written in Kata. Built into the engine.".into(),
+        smooth: None,
         parts,
         clips: Default::default(),
     }

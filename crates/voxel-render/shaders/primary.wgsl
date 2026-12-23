@@ -1,5 +1,5 @@
 // Primary visibility: one ray per internal pixel. Writes hit distance,
-// a packed surface id (face, level, material, AO, variation, fallback) and
+// a packed surface id (face, level, material, variation, fallback) and
 // the step count, plus, per 8x8 tile, how far the tile's rays are known to
 // be clear ("reach"), which next frame's rays use to start further along.
 
@@ -279,21 +279,15 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
         limit = MISS_T;
         resume = -1.0;
     }
-    var id = pack_id(7u, 7u, 0u, 15u, 0u, h.fallback);
+    var id = pack_id(7u, 7u, 0u, 0u, h.fallback);
     var t = MISS_T;
     var reach = MISS_T;
     if (h.hit) {
         t = h.t;
         reach = h.t;
-        let l = frame.levels[h.level];
-        var ao = 1.0;
-        if (OPT_AO && (frame.flags & FLAG_AO) != 0u) {
-            let hit_local = l.cam_local + d * (h.t / l.voxel_size);
-            ao = face_ao(h, hit_local);
-        }
-        let abs_voxel = h.voxel + l.box_min * CHUNK_VOXELS;
+        let abs_voxel = h.voxel + frame.levels[h.level].box_min * CHUNK_VOXELS;
         let variation = hash3(abs_voxel.x, abs_voxel.y, abs_voxel.z, 17u) & 15u;
-        id = pack_id(h.face, h.level, h.material, u32(round(ao * 15.0)), variation, h.fallback);
+        id = pack_id(h.face, h.level, h.material, variation, h.fallback);
     } else if (h.steps >= p.max_steps) {
         // Out of steps: clear only as far as the ray got.
         reach = h.t;
@@ -306,7 +300,7 @@ fn shade_pixel(px_i: vec2<u32>) -> vec2<f32> {
     if (oh.hit) {
         t = oh.t;
         let variation = hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u;
-        id = pack_id(oh.face, 0u, oh.material, 15u, variation, false);
+        id = pack_id(oh.face, 0u, oh.material, variation, false);
         steps = steps | ((oh.index + 1u) << 16u);
     }
     textureStore(depth_out, vec2<i32>(px_i), vec4<f32>(t, 0.0, 0.0, 1.0));

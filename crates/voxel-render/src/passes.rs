@@ -28,6 +28,7 @@ pub(crate) enum Slot {
     Storage,
     StorageRw,
     Tex(wgpu::TextureSampleType),
+    Depth,
     StoreTex(wgpu::TextureFormat),
     Sampler,
     TexArray,
@@ -77,6 +78,11 @@ pub(crate) fn layout_for(device: &wgpu::Device, label: &str, visibility: wgpu::S
                 Slot::TexArray => wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                Slot::Depth => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
                 Slot::StoreTex(format) => wgpu::BindingType::StorageTexture {
@@ -250,6 +256,8 @@ struct Pass {
 struct SeeThrough {
     /// Draws the pixels whose first surface is see-through (clear.wgsl).
     clear: Pass,
+    /// The same with smooth figures.
+    clear_people: Pass,
     /// Finds out whether the camera is inside such a material.
     medium: Pass,
     /// Primary for a camera that is.
@@ -257,6 +265,9 @@ struct SeeThrough {
     /// The passes for scenes without any (primary has one anyway).
     plain_shade: wgpu::ComputePipeline,
     plain_shadow: wgpu::ComputePipeline,
+    plain_shadow_people: wgpu::ComputePipeline,
+    plain_smooth_probe: wgpu::ComputePipeline,
+    plain_smooth_light: wgpu::ComputePipeline,
     plain_gi: wgpu::ComputePipeline,
     /// medium.wgsl's answer: which primary pipeline runs, and the material.
     args: wgpu::Buffer,
@@ -344,6 +355,10 @@ pub struct WorldPasses {
     beam: Pass,
     primary: Pass,
     shadow: Pass,
+    /// The shadow pass and the lighting for smooth figures.
+    shadow_people: Pass,
+    smooth_probe: Pass,
+    smooth_light: Pass,
     shade: Pass,
     /// Water and glass (Settings::see_through).
     see: Option<SeeThrough>,
@@ -484,7 +499,7 @@ impl WorldPasses {
         );
         let shadow = mk_gi(
             "shadow",
-            shaders::shadow(see_through),
+            shaders::shadow(see_through, false),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
@@ -494,6 +509,48 @@ impl WorldPasses {
             ],
             false,
         );
+        let shadow_people = mk_gi(
+            "shadow with figures",
+            shaders::shadow(see_through, true),
+            &[
+                Slot::Tex(float),
+                Slot::Tex(T::Uint),
+                Slot::StoreTex(F::Rg32Float),
+                Slot::Tex(T::Uint),
+                Slot::Tex(float),
+                Slot::Depth,
+                Slot::Storage,
+            ],
+            false,
+        );
+        let smooth_probe = mk_gi(
+            "smooth probe",
+            shaders::smooth_probe(gi_quality, see_through),
+            &[Slot::Storage, Slot::Uniform, Slot::StorageRw],
+            gi_quality > 0,
+        );
+        let mut light_slots = vec![
+            Slot::Tex(float),
+            Slot::Tex(float),
+            Slot::Tex(float),
+            Slot::Tex(float),
+            Slot::Depth,
+            Slot::Storage,
+            Slot::Storage,
+            Slot::Uniform,
+            Slot::StoreTex(F::Rgba16Float),
+            Slot::StoreTex(F::R32Float),
+            Slot::Storage,
+        ];
+        if see_through {
+            light_slots.extend([
+                Slot::Tex(T::Uint),
+                Slot::Tex(T::Uint),
+                Slot::StoreTex(F::Rgba16Float),
+                Slot::Storage,
+            ]);
+        }
+        let smooth_light = mk_gi("smooth light", shaders::smooth_light(see_through), &light_slots, false);
         let mut shade_slots = vec![
             Slot::Tex(float),
             Slot::Tex(T::Uint),
@@ -521,7 +578,13 @@ impl WorldPasses {
             true,
         );
         let see = see_through.then(|| SeeThrough {
-            clear: mk_gi("clear", shaders::clear(settings), &clear_slots, gi_quality > 0),
+            clear: mk_gi("clear", shaders::clear(settings, false), &clear_slots, gi_quality > 0),
+            clear_people: mk_gi(
+                "clear",
+                shaders::clear(settings, true),
+                &[clear_slots.as_slice(), &[Slot::Tex(float), Slot::Depth, Slot::Storage]].concat(),
+                gi_quality > 0,
+            ),
             medium: mk_gi("medium", shaders::medium(), &[Slot::StorageRw], false),
             submerged: pipeline(
                 ctx,
@@ -543,7 +606,31 @@ impl WorldPasses {
                 &shade.layout1,
                 (gi_quality > 0).then_some(&gi.layout),
             ),
-            plain_shadow: pipeline(ctx, "shadow", shaders::shadow(false), &world_layout, &shadow.layout1, None),
+            plain_shadow: pipeline(ctx, "shadow", shaders::shadow(false, false), &world_layout, &shadow.layout1, None),
+            plain_shadow_people: pipeline(
+                ctx,
+                "shadow with figures",
+                shaders::shadow(false, true),
+                &world_layout,
+                &shadow_people.layout1,
+                None,
+            ),
+            plain_smooth_probe: pipeline(
+                ctx,
+                "smooth probe",
+                shaders::smooth_probe(gi_quality, false),
+                &world_layout,
+                &smooth_probe.layout1,
+                (gi_quality > 0).then_some(&gi.layout),
+            ),
+            plain_smooth_light: pipeline(
+                ctx,
+                "smooth light",
+                shaders::smooth_light(false),
+                &world_layout,
+                &smooth_light.layout1,
+                None,
+            ),
             plain_gi: pipeline(
                 ctx,
                 "gi update",
@@ -586,6 +673,9 @@ impl WorldPasses {
             beam,
             primary,
             shadow,
+            shadow_people,
+            smooth_probe,
+            smooth_light,
             shade,
             see,
             all_solid: false,
@@ -657,28 +747,16 @@ impl WorldPasses {
                 )
             })
             .collect();
-        let shade_binds = |layout: &wgpu::BindGroupLayout, args: Option<&wgpu::Buffer>| -> Vec<wgpu::BindGroup> {
+        let shade_binds = |layout: &wgpu::BindGroupLayout| {
             (0..2)
-                .map(|i| {
-                    let mut res = vec![
-                        V(&im.depth[i].view),
-                        V(&im.id.view),
-                        V(&im.steps.view),
-                        V(&im.shadow[i].view),
-                        V(&im.colour.view),
-                        self.light_buffer.as_entire_binding(),
-                        V(&self.textures.0[0]),
-                        V(&self.textures.0[1]),
-                        Sampler(&self.textures.1),
-                    ];
-                    res.extend(args.map(|a| a.as_entire_binding()));
-                    bind(d, "shade", layout, &res)
-                })
-                .collect()
+                .map(|i| bind(d, "shade", layout, &self.shade_resources(i)))
+                .collect::<Vec<_>>()
         };
-        self.shade.binds = shade_binds(&self.shade.layout1, self.see.as_ref().map(|s| &s.args));
+        let binds = shade_binds(&self.shade.layout1);
+        let clear_binds = self.see.as_ref().map(|s| shade_binds(&s.clear.layout1));
+        self.shade.binds = binds;
         if let Some(s) = &mut self.see {
-            s.clear.binds = shade_binds(&s.clear.layout1, Some(&s.args));
+            s.clear.binds = clear_binds.unwrap_or_default();
             s.medium.binds = vec![bind(d, "medium", &s.medium.layout1, &[s.args.as_entire_binding()])];
         }
         self.gi_update.binds = (0..2)
@@ -730,6 +808,113 @@ impl WorldPasses {
                 )
             })
             .collect();
+    }
+
+    /// What shade and clear read and write, by frame parity.
+    fn shade_resources(&self, i: usize) -> Vec<wgpu::BindingResource<'_>> {
+        use wgpu::BindingResource::{Sampler, TextureView as V};
+        let im = &self.images;
+        let mut res = vec![
+            V(&im.depth[i].view),
+            V(&im.id.view),
+            V(&im.steps.view),
+            V(&im.shadow[i].view),
+            V(&im.colour.view),
+            self.light_buffer.as_entire_binding(),
+            V(&self.textures.0[0]),
+            V(&self.textures.0[1]),
+            Sampler(&self.textures.1),
+        ];
+        res.extend(self.medium_buffer().map(|a| a.as_entire_binding()));
+        res
+    }
+
+    /// Bind the figures' pictures and buffers: after any resize, and when
+    /// the figures' own pictures are new.
+    pub fn bind_smooth(&mut self, ctx: &GpuContext, s: &crate::smooth::SmoothGpu) {
+        use wgpu::BindingResource::TextureView as V;
+        let Some(g) = s.targets() else { return };
+        let (d, im) = (&ctx.device, &self.images);
+        self.shadow_people.binds = (0..2)
+            .map(|i| {
+                bind(
+                    d,
+                    "shadow with figures",
+                    &self.shadow_people.layout1,
+                    &[
+                        V(&im.depth[i].view),
+                        V(&im.id.view),
+                        V(&im.shadow[i].view),
+                        V(&im.steps.view),
+                        V(&im.shadow[1 - i].view),
+                        V(&s.shadow),
+                        s.people.as_entire_binding(),
+                    ],
+                )
+            })
+            .collect();
+        self.smooth_probe.binds = vec![bind(
+            d,
+            "smooth probe",
+            &self.smooth_probe.layout1,
+            &[
+                s.people.as_entire_binding(),
+                self.light_buffer.as_entire_binding(),
+                s.probes.as_entire_binding(),
+            ],
+        )];
+        self.smooth_light.binds = (0..2)
+            .map(|i| {
+                let mut list = vec![
+                    V(&g.colour),
+                    V(&g.normal),
+                    V(&g.extra),
+                    V(&g.distance),
+                    V(&s.shadow),
+                    s.people.as_entire_binding(),
+                    s.rods.as_entire_binding(),
+                    self.light_buffer.as_entire_binding(),
+                    V(&im.colour.view),
+                    V(&im.depth[i].view),
+                    s.probes.as_entire_binding(),
+                ];
+                if let Some(see) = &self.see {
+                    list.extend([V(&im.id.view), V(&im.steps.view), V(&g.behind), see.args.as_entire_binding()]);
+                }
+                bind(d, "smooth light", &self.smooth_light.layout1, &list)
+            })
+            .collect();
+        let clear = self.see.as_ref().map(|see| {
+            (0..2)
+                .map(|i| {
+                    let mut list = self.shade_resources(i);
+                    list.extend([V(&g.behind), V(&s.shadow), s.people.as_entire_binding()]);
+                    bind(d, "clear", &see.clear_people.layout1, &list)
+                })
+                .collect()
+        });
+        if let (Some(see), Some(binds)) = (&mut self.see, clear) {
+            see.clear_people.binds = binds;
+        }
+    }
+
+    /// Gathers the light round about `figures` smooth figures.
+    pub fn smooth_probe(&self, enc: &mut wgpu::CommandEncoder, figures: u32, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+        let pipeline = self.plain().map_or(&self.smooth_probe.pipeline, |s| &s.plain_smooth_probe);
+        self.run_layers(enc, (&self.smooth_probe, pipeline), 0, (figures, 3, 1), "smooth probe", tw);
+    }
+
+    /// Lights the smooth figures over the shaded world.
+    pub fn smooth_light(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        parity: usize,
+        size: (u32, u32),
+        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        let pipeline = self.plain().map_or(&self.smooth_light.pipeline, |s| &s.plain_smooth_light);
+        let groups = (size.0.div_ceil(8), size.1.div_ceil(8), 1);
+        self.run_layers(enc, (&self.smooth_light, pipeline), parity, groups, "smooth light", tw);
     }
 
     fn run(
@@ -865,17 +1050,19 @@ impl WorldPasses {
         self.see.is_some() && !self.all_solid
     }
 
-    /// Water, glass and what lies behind them, after shade.
-    pub fn clear(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+    /// Water, glass and what lies behind them, after shade and, with
+    /// `people`, after the smooth figures.
+    pub fn clear(&self, enc: &mut wgpu::CommandEncoder, parity: usize, people: bool, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
         if let Some(see) = &self.see {
+            let pass = if people { &see.clear_people } else { &see.clear };
             let mut cp = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("clear"),
                 timestamp_writes: tw,
             });
-            cp.set_pipeline(&see.clear.pipeline);
+            cp.set_pipeline(&pass.pipeline);
             cp.set_bind_group(0, &self.world_bind, &[]);
-            cp.set_bind_group(1, &see.clear.binds[parity], &[]);
-            if see.clear.gi {
+            cp.set_bind_group(1, &pass.binds[parity], &[]);
+            if pass.gi {
                 cp.set_bind_group(2, &self.gi.bind, &[]);
             }
             // Empty unless shade met a see-through pixel (medium.wgsl).
@@ -916,13 +1103,17 @@ impl WorldPasses {
         enc: &mut wgpu::CommandEncoder,
         parity: usize,
         size: (u32, u32),
+        people: bool,
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
         // One thread per 2x2 pixel block.
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
-        let pipeline = self.plain().map_or(&self.shadow.pipeline, |s| &s.plain_shadow);
+        let pass = if people { &self.shadow_people } else { &self.shadow };
+        let pipeline = self
+            .plain()
+            .map_or(&pass.pipeline, |s| if people { &s.plain_shadow_people } else { &s.plain_shadow });
         let groups = (half.0.div_ceil(8), half.1.div_ceil(8), 1);
-        self.run_layers(enc, (&self.shadow, pipeline), parity, groups, "shadow", tw);
+        self.run_layers(enc, (pass, pipeline), parity, groups, "shadow", tw);
     }
 
     pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {

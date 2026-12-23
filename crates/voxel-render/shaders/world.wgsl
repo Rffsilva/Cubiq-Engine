@@ -59,6 +59,7 @@ const FLAG_SHADOW_REUSE: u32 = 128u;
 const FLAG_GI: u32 = 256u;
 const FLAG_TEXTURES: u32 = 512u;
 const FLAG_ROUND: u32 = 1024u;
+const FLAG_PEOPLE: u32 = 4096u;
 
 const CHUNK_VOXELS: i32 = 256;
 const CHUNK_WORDS: u32 = 66u;
@@ -115,10 +116,9 @@ const MISS_T: f32 = 1.0e9;
 // Optimisation switches for A/B profiling (VOXEL_WGSL_CONSTS, shaders.rs).
 // None changes what a ray hits, only how it gets there.
 const OPT_WORD_CACHE: bool = false;
-// Off for speed comparisons only: what moving objects and ambient
-// occlusion cost by being in the shaders at all, used or not.
+// Off for speed comparisons only: what moving objects cost by being in the
+// shaders at all, used or not.
 const OPT_OBJECTS: bool = true;
-const OPT_AO: bool = true;
 const OPT_PAIR_SKIP: bool = true;
 // Largest aligned skip size (voxels) at which the walk reads the empty
 // cell's box hint and leaves through the box's faces instead of the cell's:
@@ -127,10 +127,12 @@ const BOX_HINT_MAX: i32 = 128;
 // Smallest skip size that reads the hint: smaller empty cells (mostly next
 // to surfaces, where boxes are small) skip the extra memory read. 8 = all.
 const BOX_HINT_MIN: i32 = 8;
-// Box steps never move the point where a ray changes level: hits are those
-// of the walk without hints, bit for bit. false lets a box step overshoot
-// the level's reach (fewer steps; a few LOD-boundary pixels change).
-const BOX_HINT_EXACT: bool = true;
+// true: box steps never move the point where a ray changes level, so hits
+// are those of the walk without hints, bit for bit. false lets a box step
+// overshoot the level's reach, through space the finer level knows is empty:
+// about 2 in 100,000 pixels change, and the check it saves cost an M1 2 to
+// 3 ms a frame (13 ms in lattice).
+const BOX_HINT_EXACT: bool = false;
 // Temporal clamp over the 5-pixel cross instead of the full 3x3.
 const OPT_TEMPORAL_CROSS: bool = false;
 // Temporal pass takes hit distances from colour.a (half float, written by
@@ -707,14 +709,13 @@ fn face_normal(face: u32) -> vec3<f32> {
 }
 
 // Surface id packing shared by primary, shadow and shade.
-fn pack_id(face: u32, level: u32, material: u32, ao: u32, variation: u32, fallback: bool) -> u32 {
-    return (face & 7u) | ((level & 7u) << 3u) | ((material & 0xfffu) << 6u) | ((ao & 15u) << 18u) | ((variation & 15u) << 22u) | (select(0u, 1u, fallback) << 26u);
+fn pack_id(face: u32, level: u32, material: u32, variation: u32, fallback: bool) -> u32 {
+    return (face & 7u) | ((level & 7u) << 3u) | ((material & 0xfffu) << 6u) | ((variation & 15u) << 22u) | (select(0u, 1u, fallback) << 26u);
 }
 
 fn id_face(id: u32) -> u32 { return id & 7u; }
 fn id_level(id: u32) -> u32 { return (id >> 3u) & 7u; }
 fn id_material(id: u32) -> u32 { return (id >> 6u) & 0xfffu; }
-fn id_ao(id: u32) -> f32 { return f32((id >> 18u) & 15u) / 15.0; }
 fn id_variation(id: u32) -> f32 { return f32((id >> 22u) & 15u) / 15.0; }
 fn id_fallback(id: u32) -> bool { return ((id >> 26u) & 1u) != 0u; }
 

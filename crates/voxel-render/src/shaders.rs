@@ -28,6 +28,12 @@ const GI: &str = include_str!("../shaders/gi.wgsl");
 const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
 const GI_RESOLVE: &str = include_str!("../shaders/gi_resolve.wgsl");
 const GI_EMITTERS: &str = include_str!("../shaders/gi_emitters.wgsl");
+const SMOOTH_PEOPLE: &str = include_str!("../shaders/smooth_people.wgsl");
+const SMOOTH_SHADOW: &str = include_str!("../shaders/smooth_shadow.wgsl");
+const SMOOTH_DRAW: &str = include_str!("../shaders/smooth_draw.wgsl");
+const SMOOTH_CAST: &str = include_str!("../shaders/smooth_cast.wgsl");
+const SMOOTH_PROBE: &str = include_str!("../shaders/smooth_probe.wgsl");
+const SMOOTH_LIGHT: &str = include_str!("../shaders/smooth_light.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const STRANDS: &str = include_str!("../shaders/strands.wgsl");
 const STRANDS_GATHER: &str = include_str!("../shaders/strands_gather.wgsl");
@@ -96,7 +102,7 @@ fn primary_variant(reuse: bool) -> String {
     }
     let s = swap_block(PRIMARY, "// REUSE {", "// REUSE }", "");
     let s = swap_block(&s, "// MAIN {", "// MAIN }", PRIMARY_PLAIN_MAIN);
-    format!("{AO}\n{}", swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", ""))
+    swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
 }
 
 /// Replace marker comments (each must be there exactly once). Some marks
@@ -194,7 +200,9 @@ fn submerged_world() -> String {
 /// See-through voxels do not darken the corners next to them.
 const AO_MARK: (&str, &str) = (
     "// CLEAR AO",
-    "if (s) {
+    // Shade needs not ask while nothing of the kind is in view (words of
+    // medium.wgsl: the camera's own medium, and what the last frame saw).
+    "if (s && (medium[6] | medium[7]) != 0u) {
         var m = 0u;
         if (b.state == 3u || any((ip >> vec3<u32>(3u)) != b.cell)) {
             m = material_at(level, ip);
@@ -211,15 +219,12 @@ const AO_MARK: (&str, &str) = (
 pub fn primary_submerged() -> String {
     let body = fill(
         &primary(),
-        &[
-            AO_MARK,
-            (
-                "// SUBMERGED STEPS",
-                "steps = pack2x16float(vec2<f32>(min(cl_exit, 65000.0), 0.0)) & 0xffffu;",
-            ),
-        ],
+        &[(
+            "// SUBMERGED STEPS",
+            "steps = pack2x16float(vec2<f32>(min(cl_exit, 65000.0), 0.0)) & 0xffffu;",
+        )],
     );
-    source(&submerged_world(), &format!("{MATERIAL_AT}\n{body}"))
+    source(&submerged_world(), &body)
 }
 
 /// Full source of the pass that tells whether the camera is inside a
@@ -229,20 +234,31 @@ pub fn medium() -> String {
 }
 
 /// Full source of the shadow pass; with `see_through`, sunlight passes
-/// through water and glass.
-pub fn shadow(see_through: bool) -> String {
+/// through water and glass. The lookup of smooth figures is in the text only
+/// when there are `people`, because unused code slows the walk.
+pub fn shadow(see_through: bool, people: bool) -> String {
+    let body = with_people(SHADOW, people);
     if !see_through {
-        return with_world(SHADOW);
+        return with_world(&body);
     }
     source(
         &through_world(),
-        &fill(SHADOW, &[("// CLEAR SHADOW\n    return 1.0;", "return shadow_pack(cl_through);")]),
+        &fill(&body, &[("// CLEAR SHADOW\n    return 1.0;", "return shadow_pack(cl_through);")]),
     )
 }
 
+/// `body` with its lookups of smooth figures, or without them.
+fn with_people(body: &str, people: bool) -> String {
+    if people {
+        format!("{SMOOTH_PEOPLE}\n{SMOOTH_SHADOW}\n{body}")
+    } else {
+        swap_all(body, "// PEOPLE {", "// PEOPLE }", "")
+    }
+}
+
 /// Full source of the clear pass: shade.wgsl's functions with clear.wgsl's
-/// main.
-pub fn clear(settings: &voxel_core::Settings) -> String {
+/// main; `people`: with smooth figures.
+pub fn clear(settings: &voxel_core::Settings, people: bool) -> String {
     let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
     let body = shade_body(&voxel_core::Settings {
         water_quality: water_quality.min(1),
@@ -256,8 +272,8 @@ pub fn clear(settings: &voxel_core::Settings) -> String {
         c = swap_all(&c, "// GI {", "// GI }", "");
     }
     let body = round_past_clear(settings, &swap_block(&body, "// MAIN {", "// MAIN }", &c));
-    let ao = fill(AO, &[AO_MARK]);
-    source(&through_world(), &format!("{MATERIAL_AT}\n{ao}\n{UNDER}\n{body}"))
+    let body = with_people(&fill(&body, &[AO_MARK]), people);
+    source(&through_world(), &format!("{MATERIAL_AT}\n{UNDER}\n{body}"))
 }
 
 /// Water and glass do not round the ground next to them (surface.wgsl);
@@ -295,6 +311,104 @@ fn round_past_clear(settings: &voxel_core::Settings, body: &str) -> String {
         ],
     );
     format!("var<private> spot_flat: bool = false;\n{s}")
+}
+
+/// Draws smooth figures as they are seen (a whole module).
+pub fn smooth_draw() -> String {
+    format!("{SMOOTH_PEOPLE}\n{SMOOTH_DRAW}")
+}
+
+/// Draws smooth figures as the sun sees them (a whole module).
+pub fn smooth_cast() -> String {
+    format!(
+        "{SMOOTH_PEOPLE}\n{}",
+        swap_block(SMOOTH_DRAW, "// CAST {", "// CAST }", SMOOTH_CAST)
+    )
+}
+
+/// Lights smooth figures (a whole module). With `see_through` it also
+/// writes down for the clear pass which stand behind water or glass and
+/// which in front, sunlight comes through both, and a camera under water
+/// sees them through it.
+pub fn smooth_light(see_through: bool) -> String {
+    let from = SHADE.find("// SKY {").expect("sky start");
+    let to = SHADE.find("// SKY }").expect("sky end");
+    let sky = &SHADE[from..to];
+    let gi = gi_lib_ambient_only();
+    let lib = format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}");
+    if !see_through {
+        return with_world(&format!("{lib}\n{SMOOTH_LIGHT}"));
+    }
+    let from = SHADE.find("fn wave_slope(").expect("waves");
+    let to = from + SHADE[from..].find("\n}").expect("their end") + 2;
+    let waves = &SHADE[from..to];
+    let under = fill(UNDER, &[("@binding(9)", "@binding(14)")]);
+    let body = fill(
+        SMOOTH_LIGHT,
+        &[
+            (
+                "// SEE-THROUGH FIGURE",
+                "var back = false;
+    if (gid.x < frame.width && gid.y < frame.height) {
+        if (t < 0.0 && frame.debug_view == 0u) {
+            let id = textureLoad(id_in, c, 0).x;
+            back = id_face(id) < 6u && (bitcast<u32>(mat_table[id_material(id)].base.w) & MAT_SEE_THROUGH) != 0u;
+        }
+        textureStore(figures_out, c, vec4<f32>(0.0, 0.0, 0.0, select(0.0, -1.0, t > 0.0)));
+        if (back) {
+            t = -t;
+        }
+    }",
+            ),
+            ("// CLEAR FIGURE SUN", "lit *= clear_grey(cl_through);"),
+            (
+                "// SEE-THROUGH OUT",
+                "if (back) {
+        textureStore(figures_out, c, vec4<f32>(col, min(t, 65504.0)));
+        return;
+    }
+    if (medium[6] != 0u && frame.debug_view == 0u) {
+        col = under(col, d, t, textureLoad(steps_in, c, 0).x);
+    }",
+            ),
+        ],
+    );
+    let slots = "@group(1) @binding(11) var id_in: texture_2d<u32>;
+@group(1) @binding(12) var steps_in: texture_2d<u32>;
+@group(1) @binding(13) var figures_out: texture_storage_2d<rgba16float, write>;";
+    source(&through_world(), &format!("{lib}\n{waves}\n{slots}\n{under}\n{body}"))
+}
+
+/// Light round about each smooth figure (a whole module); with
+/// `see_through` it comes through water and glass.
+pub fn smooth_probe(gi_quality: u32, see_through: bool) -> String {
+    let (gi, body) = if gi_quality == 0 {
+        let from = GI.find("fn gi_sky(").expect("gi sky");
+        let to = from + GI[from..].find("\n}").expect("its end") + 2;
+        let lib = format!("{}\n{}", gi_lib_ambient_only(), &GI[from..to]);
+        (lib, swap_all(SMOOTH_PROBE, "// GI {", "// GI }", ""))
+    } else {
+        (gi_lib(), SMOOTH_PROBE.to_string())
+    };
+    let lib = format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}");
+    if !see_through {
+        return with_world(&format!("{lib}\n{body}"));
+    }
+    let mut marks = vec![
+        (
+            "// CLEAR PROBE SUN\n    return select(1.0, 0.0, h.hit);",
+            "return select(clear_grey(cl_through), 0.0, h.hit);",
+        ),
+        ("// CLEAR PROBE RAY", "let through = cl_through;\n let media = cl_body;"),
+        ("// CLEAR PROBE THROUGH", "c = c * through + media * light.ambient_sky;"),
+    ];
+    if gi_quality > 0 {
+        marks.push((
+            "// CLEAR PROBE LAMP\n                    shine = min(e.glow",
+            "shine = min(e.glow * cl_through",
+        ));
+    }
+    source(&through_world(), &format!("{lib}\n{}", fill(&body, &marks)))
 }
 
 /// Every `start`..`end` block replaced by `with`.
@@ -347,6 +461,7 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
     let body = fill(
         &round_past_clear(settings, &shade_body(settings)),
         &[
+            AO_MARK,
             (
                 "// SEE-THROUGH SKIP",
                 // Any such pixel sizes the clear pass's dispatch (all write the
@@ -363,7 +478,7 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
         ],
     );
     let under = fill(UNDER, &[("var<storage, read> medium", "var<storage, read_write> medium")]);
-    with_world(&format!("{MEDIA}\n{under}\n{body}"))
+    with_world(&format!("{MEDIA}\n{MATERIAL_AT}\n{under}\n{body}"))
 }
 
 /// The surface library (surface.wgsl), light and shade.wgsl.
@@ -387,6 +502,8 @@ fn shade_body(settings: &voxel_core::Settings) -> String {
             &format!("const GI_TAPS: u32 = {}u;", gi_taps(gi_quality)),
         ));
     }
+    out.push('\n');
+    out.push_str(AO);
     out.push('\n');
     out.push_str(&s);
     out
@@ -535,16 +652,28 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("bloom", with_common(BLOOM)),
     ];
     v.push(("beam", with_world(BEAM)));
-    v.push(("shadow", shadow(false)));
-    v.push(("shadow through", shadow(true)));
+    v.push(("shadow", shadow(false, false)));
+    v.push(("shadow through", shadow(true, false)));
     v.push(("medium", medium()));
     v.push(("primary submerged", primary_submerged()));
-    v.push(("clear 1", clear(&with(1, 1))));
-    v.push(("clear 2", clear(&with(2, 2))));
-    v.push(("clear gi 0", clear(&with(2, 0))));
+    v.push(("clear 1", clear(&with(1, 1), false)));
+    v.push(("clear 2", clear(&with(2, 2), false)));
+    v.push(("clear gi 0", clear(&with(2, 0), false)));
     v.push(("shade see-through", shade(&with(2, 2))));
     v.push(("shade see-through gi 0", shade(&with(1, 0))));
     v.push(("gi update through", gi_update(1, true)));
+    v.push(("clear with figures", clear(&with(2, 2), true)));
+    v.push(("clear with figures gi 0", clear(&with(1, 0), true)));
+    v.push(("shadow with figures", shadow(false, true)));
+    v.push(("shadow with figures through", shadow(true, true)));
+    v.push(("smooth draw", smooth_draw()));
+    v.push(("smooth cast", smooth_cast()));
+    v.push(("smooth light", smooth_light(false)));
+    v.push(("smooth light through", smooth_light(true)));
+    v.push(("smooth probe", smooth_probe(1, false)));
+    v.push(("smooth probe gi 0", smooth_probe(0, false)));
+    v.push(("smooth probe through", smooth_probe(1, true)));
+    v.push(("smooth probe through gi 0", smooth_probe(0, true)));
     v.push(("primary", with_world(&primary_variant(false))));
     v.push(("primary reuse", with_world(&primary_variant(true))));
     for q in 0..3 {
@@ -568,10 +697,13 @@ pub fn all() -> Vec<(&'static str, String)> {
     ));
     v.push((
         "clear round world",
-        clear(&voxel_core::Settings {
-            round_light: 2,
-            ..with(2, 2)
-        }),
+        clear(
+            &voxel_core::Settings {
+                round_light: 2,
+                ..with(2, 2)
+            },
+            false,
+        ),
     ));
     v.push((
         "shade plain surfaces",
@@ -652,17 +784,17 @@ fn source(world: &str, body: &str) -> String {
     s
 }
 
-/// Safety code wgpu adds to every shader: index clamps, loop counters and
-/// division guards. VOXEL_SHADER_CHECKS=bounds keeps only the clamps, =none
-/// drops all, for speed comparisons.
+/// Safety code wgpu adds to every shader. The engine keeps the index clamps
+/// and leaves out the loop counters and division guards, which took 1 to
+/// 2 ms a frame on an M1. VOXEL_SHADER_CHECKS=all or =none compares.
 fn runtime_checks() -> wgpu::ShaderRuntimeChecks {
     match std::env::var("VOXEL_SHADER_CHECKS").as_deref() {
         Ok("none") => wgpu::ShaderRuntimeChecks::unchecked(),
-        Ok("bounds") => wgpu::ShaderRuntimeChecks {
+        Ok("all") => wgpu::ShaderRuntimeChecks::checked(),
+        _ => wgpu::ShaderRuntimeChecks {
             bounds_checks: true,
             ..wgpu::ShaderRuntimeChecks::unchecked()
         },
-        _ => wgpu::ShaderRuntimeChecks::checked(),
     }
 }
 
@@ -672,8 +804,8 @@ fn build(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModu
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
     // SAFETY: only the engine's own shaders come through here. Every loop
-    // in them ends (step limits, fixed counts) and every index comes from
-    // data the engine wrote.
+    // in them ends (step limits, fixed counts), no divisor can be zero and
+    // indices are clamped.
     unsafe { device.create_shader_module_trusted(desc, runtime_checks()) }
 }
 

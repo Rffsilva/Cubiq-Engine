@@ -10,6 +10,16 @@
 const CLEAR_REFLECT: bool = true;
 const IOR_WATER: f32 = 1.33;
 
+// PEOPLE {
+// Left out of the text when no smooth figure is drawn (shaders::clear).
+// smooth_light.wgsl's note on each pixel: w < 0, a figure stands in front of
+// everything; w > 0, one stands w metres away behind a see-through surface,
+// in the colour xyz; 0, none.
+@group(1) @binding(10) var figures_in: texture_2d<f32>;
+@group(1) @binding(11) var smooth_shadow_map: texture_depth_2d;
+@group(1) @binding(12) var<storage, read> people: People;
+// PEOPLE }
+
 fn ray_params(cone0: f32) -> RayParams {
     var p: RayParams;
     p.cone0 = cone0;
@@ -59,10 +69,11 @@ struct Look {
 
 // The world and the moving objects from o (metres from the camera) along
 // dir, through anything see-through. `dist`: distance from the camera to o;
-// `full`: occlusion and bounced light too (reflections do without).
-fn look(o: vec3<f32>, dir: vec3<f32>, dist: f32, level: u32, full: bool, r: vec3<f32>) -> Look {
+// `full`: occlusion and bounced light too (reflections do without); no
+// farther than `end` metres.
+fn look(o: vec3<f32>, dir: vec3<f32>, dist: f32, end: f32, level: u32, full: bool, r: vec3<f32>) -> Look {
     clear_start();
-    let oh = trace_objects(o, dir, MISS_T, false);
+    let oh = trace_objects(o, dir, end, false);
     let obj_panes = cl_through.y < 1.0;
     let h = trace(o, dir, 0.0, oh.t, level, ray_params(frame.cone0 + frame.cone_slope * dist));
     let t = select(oh.t, h.t, h.hit);
@@ -88,14 +99,14 @@ fn look(o: vec3<f32>, dir: vec3<f32>, dist: f32, level: u32, full: bool, r: vec3
         s.vs = l.voxel_size;
         s.level = h.level;
         let v = h.voxel + l.box_min * CHUNK_VOXELS;
-        id = pack_id(h.face, h.level, h.material, 15u, hash3(v.x, v.y, v.z, 17u) & 15u, false);
+        id = pack_id(h.face, h.level, h.material, hash3(v.x, v.y, v.z, 17u) & 15u, false);
         if (full && (frame.flags & FLAG_AO) != 0u) {
-            s.ao = face_ao(h, l.cam_local + s.p / s.vs);
+            s.ao = face_ao(h.level, h.face, l.cam_local + s.p / s.vs);
         }
     } else {
         s.face = obj_normal(oh.index, oh.face);
         s.vs = obj_voxel_size(oh.index);
-        id = pack_id(oh.face, 0u, oh.material, 15u, hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u, false);
+        id = pack_id(oh.face, 0u, oh.material, hash3(oh.voxel.x, oh.voxel.y, oh.voxel.z, 31u + oh.index) & 15u, false);
         obj = oh.index + 1u;
     }
     let k = surface_at(id, obj, s.p, dir, s.dist);
@@ -128,7 +139,11 @@ fn sun_at(so: vec3<f32>, level: u32) -> vec4<f32> {
     if (h.hit || trace_objects(so, frame.sun, 4000.0, true).hit) {
         return vec4<f32>(0.0, 0.0, 0.0, wet);
     }
-    return vec4<f32>(cl_through, wet);
+    var sun = cl_through;
+// PEOPLE {
+    sun *= smooth_sun(so, fract(f32(frame.frame_index) * 0.618034), 0.008);
+// PEOPLE }
+    return vec4<f32>(sun, wet);
 }
 
 // The colour of what a ray along dir saw, in sunlight `sun` (sun_at).
@@ -185,6 +200,11 @@ fn pane_at(gid: vec2<u32>, out: ptr<function, Pane>) -> bool {
         return false;
     }
     let c = vec2<i32>(gid);
+// PEOPLE {
+    if (textureLoad(figures_in, c, 0).w < 0.0) {
+        return false;
+    }
+// PEOPLE }
     let id = textureLoad(id_in, c, 0).x;
     let face = id_face(id);
     if (face >= 6u) {
@@ -237,7 +257,12 @@ fn finish(gid: vec2<u32>, q: Pane, seen: Look, sun: vec4<f32>, rnd: vec3<f32>) {
     let rough = f32(packed & 255u) / 255.0;
     let sunlight = shadow_at(c, q.t);
     let lit = max(sunlight.x, max(sunlight.y, sunlight.z));
-    let ao = id_ao(textureLoad(id_in, c, 0).x);
+    // Of a pane; on water it hardly shows.
+    var ao = 1.0;
+    if (!liquid && (frame.flags & FLAG_AO) != 0u && (textureLoad(steps_in, c, 0).x >> 16u) == 0u) {
+        let l = frame.levels[q.level];
+        ao = face_ao(q.level, id_face(textureLoad(id_in, c, 0).x), l.cam_local + q.d * (q.t / l.voxel_size));
+    }
     let fres = q.fres;
 
     // Off the surface.
@@ -248,7 +273,7 @@ fn finish(gid: vec2<u32>, q: Pane, seen: Look, sun: vec4<f32>, rnd: vec3<f32>) {
             r = normalize(vec3<f32>(r.x, max(r.y, 0.02), r.z));
         }
         if (CLEAR_REFLECT) {
-            let rs = look(q.d * q.t + q.n * (0.25 * q.vs), r, q.t, q.level, false, rnd);
+            let rs = look(q.d * q.t + q.n * (0.25 * q.vs), r, q.t, MISS_T, q.level, false, rnd);
             refl = light_up(rs, r, vec4<f32>(1.0, 1.0, 1.0, 0.0)) * rs.through + rs.body * medium_light(max(frame.sun.y, 0.0), 1.0);
         } else {
             // A pane indoors has less sky to mirror.
@@ -270,7 +295,14 @@ fn finish(gid: vec2<u32>, q: Pane, seen: Look, sun: vec4<f32>, rnd: vec3<f32>) {
     let fog = fog_amount(q.t, q.d);
     var col = surface * (1.0 - fog.x) + fog_colour(q.d, fog.y) * (fog.x * (vec3<f32>(1.0) - share));
     if (any(share > vec3<f32>(0.0))) {
-        col += light_up(seen, q.dir, sun) * share;
+        var behind = light_up(seen, q.dir, sun);
+// PEOPLE {
+        let figure = textureLoad(figures_in, c, 0);
+        if (figure.w > 0.0 && !seen.hit) {
+            behind = figure.xyz;
+        }
+// PEOPLE }
+        col += behind * share;
     }
     if (medium[6] != 0u) {
         col = under(col, q.d, q.t, textureLoad(steps_in, c, 0).x);
@@ -294,7 +326,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     if (on) {
         let m = mat_table[pane.material].base;
         if (mat_clear(bitcast<u32>(m.w)) > 0.0) {
-            seen = look(pane.d * pane.t, pane.dir, pane.t, pane.level, true, rnd);
+            var end = MISS_T;
+// PEOPLE {
+            let figure = textureLoad(figures_in, vec2<i32>(gid.xy), 0);
+            if (figure.w > 0.0) {
+                end = figure.w - pane.t;
+                // Figures are drawn as if water did not bend light: as deep
+                // along the bent ray, so that feet stay on the bed.
+                if (any(pane.dir != pane.d)) {
+                    end *= abs(pane.d.y) / max(abs(pane.dir.y), 0.01);
+                }
+            }
+// PEOPLE }
+            seen = look(pane.d * pane.t, pane.dir, pane.t, end, pane.level, true, rnd);
             if (seen.hit && dot(seen.face, frame.sun) > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {
                 ask_at[li] = vec4<f32>(seen.p + seen.face * (0.5 * seen.vs), 0.0);
                 key = (pack4x8snorm(vec4<f32>(seen.face, 0.0)) & 0xffffffu) | ((seen.level + 1u) << 24u);

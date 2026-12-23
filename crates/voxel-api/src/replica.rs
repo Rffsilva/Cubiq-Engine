@@ -149,6 +149,12 @@ impl Session {
         read_dir_files(&root, &root.join("assets").join("models"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("prefabs"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("rigs"), &mut out, &mut total)?;
+        for name in self.person_list()? {
+            let f = format!("assets/people/{name}.json");
+            let b = std::fs::read(root.join(&f)).map_err(|e| ApiError::new(ErrorCode::Io, format!("{f}: {e}")))?;
+            total += b.len() as u64;
+            out.push((f, b));
+        }
         read_dir_files(&root, &root.join("assets").join("sounds"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("effects"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("cutscenes"), &mut out, &mut total)?;
