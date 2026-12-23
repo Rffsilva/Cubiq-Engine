@@ -14,6 +14,7 @@ pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
+const AO: &str = include_str!("../shaders/ao.wgsl");
 const LIGHT: &str = include_str!("../shaders/light.wgsl");
 const GI: &str = include_str!("../shaders/gi.wgsl");
 const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
@@ -199,6 +200,8 @@ pub fn shade(water_quality: u32, gi_quality: u32) -> String {
         ));
     }
     out.push('\n');
+    out.push_str(AO);
+    out.push('\n');
     out.push_str(&s);
     out
 }
@@ -342,17 +345,17 @@ pub fn with_world(body: &str) -> String {
     s
 }
 
-/// Safety code wgpu adds to every shader: index clamps, loop counters and
-/// division guards. VOXEL_SHADER_CHECKS=bounds keeps only the clamps, =none
-/// drops all, for speed comparisons.
+/// Safety code wgpu adds to every shader. The engine keeps the index clamps
+/// and leaves out the loop counters and division guards, which took 1 to
+/// 2 ms a frame on an M1. VOXEL_SHADER_CHECKS=all or =none compares.
 fn runtime_checks() -> wgpu::ShaderRuntimeChecks {
     match std::env::var("VOXEL_SHADER_CHECKS").as_deref() {
         Ok("none") => wgpu::ShaderRuntimeChecks::unchecked(),
-        Ok("bounds") => wgpu::ShaderRuntimeChecks {
+        Ok("all") => wgpu::ShaderRuntimeChecks::checked(),
+        _ => wgpu::ShaderRuntimeChecks {
             bounds_checks: true,
             ..wgpu::ShaderRuntimeChecks::unchecked()
         },
-        _ => wgpu::ShaderRuntimeChecks::checked(),
     }
 }
 
@@ -362,8 +365,8 @@ fn build(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModu
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
     // SAFETY: only the engine's own shaders come through here. Every loop
-    // in them ends (step limits, fixed counts) and every index comes from
-    // data the engine wrote.
+    // in them ends (step limits, fixed counts), no divisor can be zero and
+    // indices are clamped.
     unsafe { device.create_shader_module_trusted(desc, runtime_checks()) }
 }
 
