@@ -524,9 +524,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if let Some(t) = settings {
                 for pair in t.clone().pairs::<String, Value>() {
                     let (k, _) = pair?;
-                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at", "ease"].contains(&k.as_str()) {
+                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at", "ease", "walls"].contains(&k.as_str()) {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions), ease (seconds)"
+                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions), ease (seconds), walls (\"pull\" or \"ignore\")"
                         )));
                     }
                 }
@@ -560,6 +560,15 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 cam.at = place("at")?;
                 cam.look_at = place("look_at")?;
                 cam.ease = num("ease", 0.0, 10.0)?;
+                cam.through_walls = match t.raw_get::<Option<String>>("walls")?.as_deref() {
+                    None | Some("pull") => false,
+                    Some("ignore") => true,
+                    Some(o) => {
+                        return Err(rt_err(format!(
+                            "{W}: walls '{o}' is not known; use \"pull\" (walls pull the camera in, the default) or \"ignore\" (it stays, for views from above)"
+                        )));
+                    }
+                };
             }
             ac.borrow_mut().first_person(player.map(EntityId), |f| f.camera = cam.clone());
             Ok(())
@@ -592,6 +601,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 t.set("look_at", pos_table(lua, p)?)?;
             }
             t.set("ease", cam.ease)?;
+            t.set("walls", if cam.through_walls { "ignore" } else { "pull" })?;
             Ok(t)
         })?,
     )?;

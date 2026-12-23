@@ -440,7 +440,12 @@ the person confirms another licence.
   grouped objects; hidden objects and layers left out), uses MagicaVoxel's
   default palette when a file has none, and keeps metal, glass and glow
   settings. `separate: true` makes one prefab per object.
-- `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
+- `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files. An Ogg
+  file stays Ogg in `assets/sounds/` (several times smaller than WAV, good
+  for long music); a `.wav` of the same name wins. The window reads big
+  sounds (256 KB and up) on a thread of its own: a long piece starts a
+  moment later instead of stopping the picture, and a loop starts as soon
+  as it is read.
 
 ## Sound you can hear: Hum, the sound language
 
@@ -1915,7 +1920,10 @@ Games where players dig, build and shape the world need three things:
    players their own figure (left out while a wall pulls the camera
    into its head, `hide_within`); `fov` and `tilt` change the view; `pitch`,
    `yaw`, `at` and `look_at` fix the camera (a strategy view from
-   above); `ease` (seconds) moves it there smoothly. `game.set_pointer{free = true, events = true, world_clicks =
+   above); `ease` (seconds) moves it there smoothly. `walls = "ignore"`
+   keeps the camera at its distance when a roof or wall stands between it
+   and the player (a view from above over houses); the default `"pull"`
+   brings it in front of the wall. `game.set_pointer{free = true, events = true, world_clicks =
    true}` keeps the mouse free, sends the `"pointer"` event (moves,
    presses, drags, releases with screen and world position, Shift, Ctrl,
    Alt and held controls) and lets clicks reach the world with a screen

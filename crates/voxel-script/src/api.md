@@ -917,7 +917,10 @@ play`), and everything a block game needs:
   player: `{view = "third", distance = 20, pitch = -60, yaw = 90}`
   (walking keys move along the ground, relative to the camera; with
   `game.set_motion{mode = "fly"}` the character can be the invisible
-  camera rig). `ease` (seconds, 0 to 10): the window moves the camera
+  camera rig). `walls = "ignore"` keeps a third-person camera where it
+  is when a roof, a lamp or a tree crown stands between it and the
+  player (for views from above; the default `"pull"` brings it in front
+  of the wall, as a shooter's camera wants). `ease` (seconds, 0 to 10): the window moves the camera
   from where it was to the new settings (place, look, `fov`, `tilt`)
   over that time, smoothly; without it a change takes one tick, so it
   never jumps (call it every tick with `ease = 0` for a camera the script

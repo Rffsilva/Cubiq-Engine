@@ -40,6 +40,12 @@ impl Session {
         Ok(self.project_root()?.join("assets").join("sounds"))
     }
 
+    /// The project's sounds folder, for reading sounds off the session's
+    /// thread ([`takes_in`]).
+    pub fn sounds_folder(&self) -> ApiResult<std::path::PathBuf> {
+        self.sounds_dir()
+    }
+
     /// Built-in sounds, then the project's.
     pub fn sound_list(&self) -> ApiResult<Vec<SoundInfo>> {
         let material = |n: &str| !["coin", "beep", "goal", "hurt", "whoosh"].contains(&n);
@@ -57,9 +63,15 @@ impl Session {
         if let Ok(rd) = std::fs::read_dir(self.sounds_dir()?) {
             for e in rd.flatten() {
                 let p = e.path();
-                let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".wav")) else {
+                let file = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                let ogg = file.ends_with(".ogg");
+                let Some(name) = file.strip_suffix(".wav").or_else(|| file.strip_suffix(".ogg")) else {
                     continue;
                 };
+                // A WAV of the same name is the one that plays.
+                if ogg && p.with_extension("wav").is_file() {
+                    continue;
+                }
                 if voxel_project::validate_name("sound", name).is_err() {
                     continue;
                 }
@@ -67,12 +79,16 @@ impl Session {
                     b.description.push_str(" (this project's own recording)");
                     continue;
                 }
-                let seconds = hound::WavReader::open(&p)
-                    .ok()
-                    .map(|r| r.duration() as f32 / r.spec().sample_rate as f32);
+                let seconds = if ogg {
+                    ogg_seconds(&p)
+                } else {
+                    hound::WavReader::open(&p)
+                        .ok()
+                        .map(|r| r.duration() as f32 / r.spec().sample_rate as f32)
+                };
                 own.push(SoundInfo {
                     name: name.to_string(),
-                    description: "project sound".into(),
+                    description: if ogg { "project sound (Ogg Vorbis)" } else { "project sound" }.into(),
                     builtin: false,
                     uses_material: false,
                     seconds,
@@ -87,37 +103,22 @@ impl Session {
     /// Is there a sound of this name (built-in or the project's)?
     pub fn sound_exists(&self, name: &str) -> bool {
         voxel_audio::synth::is_builtin(name)
-            || (voxel_project::validate_name("sound", name).is_ok()
-                && self.sounds_dir().is_ok_and(|d| d.join(format!("{name}.wav")).is_file()))
+            || (voxel_project::validate_name("sound", name).is_ok() && self.sounds_dir().is_ok_and(|d| sound_file(&d, name).is_some()))
     }
 
     /// The project's takes of a sound: `<name>_<surface>` if it has that,
     /// else `<name>`, each with its `_1` to `_9`. Empty: the project has
     /// none (the built-in sound then plays).
     pub fn sound_takes(&self, name: &str, surface: &str) -> Vec<Arc<[f32]>> {
-        for base in [format!("{name}_{surface}"), name.to_string()] {
-            let Ok(first) = self.sound_samples(&base) else {
-                continue;
-            };
-            let more = (1..=MAX_TAKES).map_while(|i| self.sound_samples(&format!("{base}_{i}")).ok());
-            return std::iter::once(first).chain(more).collect();
+        match self.sounds_dir() {
+            Ok(d) => takes_in(&d, name, surface),
+            Err(_) => Vec::new(),
         }
-        Vec::new()
     }
 
     /// A project sound's samples (mono, 48 kHz).
     pub fn sound_samples(&self, name: &str) -> ApiResult<Arc<[f32]>> {
-        voxel_project::validate_name("sound", name)?;
-        let p = self.sounds_dir()?.join(format!("{name}.wav"));
-        let bytes = std::fs::read(&p).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                ApiError::new(ErrorCode::NotFound, format!("there is no sound '{name}'")).with_hint("sound_list shows the sounds")
-            }
-            _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
-        })?;
-        voxel_audio::decode_wav(&bytes)
-            .map(Into::into)
-            .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))
+        samples_in(&self.sounds_dir()?, name)
     }
 
     /// Bring a WAV or Ogg Vorbis file into the project as a sound (channels are mixed
@@ -128,7 +129,38 @@ impl Session {
         let file = self.import_path(path)?;
         let bytes = std::fs::read(&file).map_err(|e| ApiError::new(ErrorCode::Io, format!("{path}: {e}")))?;
         let mono = voxel_audio::decode_audio(&bytes).map_err(|e| ApiError::invalid("path", e))?;
+        if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("ogg")) {
+            // Kept as it is: Ogg Vorbis is several times smaller than the
+            // same sound as WAV, and games read it just as well.
+            return self.sound_save_ogg(name, &bytes, mono.len(), overwrite);
+        }
         self.sound_save_samples(name, &mono, overwrite)
+    }
+
+    fn sound_save_ogg(&self, name: &str, bytes: &[u8], samples: usize, overwrite: bool) -> ApiResult<SoundInfo> {
+        let dir = self.sounds_dir()?;
+        let dest = dir.join(format!("{name}.ogg"));
+        let had = sound_file(&dir, name).is_some();
+        if had && !overwrite {
+            return Err(ApiError::new(ErrorCode::AlreadyExists, format!("a sound '{name}' exists")).with_hint("pass overwrite: true"));
+        }
+        if !had && self.sound_list()?.iter().filter(|s| !s.builtin).count() >= MAX_SOUNDS {
+            return Err(ApiError::new(
+                ErrorCode::LimitExceeded,
+                format!("a project holds at most {MAX_SOUNDS} sounds"),
+            ));
+        }
+        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        voxel_project::fsutil::atomic_write(&dest, bytes).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        let _ = std::fs::remove_file(dir.join(format!("{name}.wav")));
+        let _ = std::fs::remove_file(dir.join(format!("{name}.hum")));
+        Ok(SoundInfo {
+            name: name.to_string(),
+            description: "project sound (Ogg Vorbis)".into(),
+            builtin: false,
+            uses_material: false,
+            seconds: Some(samples as f32 / voxel_audio::RATE as f32),
+        })
     }
 
     /// Save samples (mono, 48 kHz, -1..1) as a project sound.
@@ -137,10 +169,10 @@ impl Session {
         voxel_project::validate_name("sound", name).map_err(|e| ApiError::from(e).with_field("name"))?;
         let dir = self.sounds_dir()?;
         let dest = dir.join(format!("{name}.wav"));
-        if dest.exists() && !overwrite {
+        if sound_file(&dir, name).is_some() && !overwrite {
             return Err(ApiError::new(ErrorCode::AlreadyExists, format!("a sound '{name}' exists")).with_hint("pass overwrite: true"));
         }
-        if !dest.exists() && self.sound_list()?.iter().filter(|s| !s.builtin).count() >= MAX_SOUNDS {
+        if sound_file(&dir, name).is_none() && self.sound_list()?.iter().filter(|s| !s.builtin).count() >= MAX_SOUNDS {
             return Err(ApiError::new(
                 ErrorCode::LimitExceeded,
                 format!("a project holds at most {MAX_SOUNDS} sounds"),
@@ -149,8 +181,9 @@ impl Session {
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         let bytes = wav_bytes(mono).map_err(|e| ApiError::new(ErrorCode::Internal, e))?;
         voxel_project::fsutil::atomic_write(&dest, &bytes).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
-        // A Hum source no longer describes these samples.
+        // A Hum source (or an older Ogg) no longer describes these samples.
         let _ = std::fs::remove_file(dir.join(format!("{name}.hum")));
+        let _ = std::fs::remove_file(dir.join(format!("{name}.ogg")));
         Ok(SoundInfo {
             name: name.to_string(),
             description: "project sound".into(),
@@ -212,8 +245,12 @@ impl Session {
     pub fn sound_delete(&self, name: &str) -> ApiResult<()> {
         self.writable_root()?;
         voxel_project::validate_name("sound", name)?;
-        let _ = std::fs::remove_file(self.sounds_dir()?.join(format!("{name}.hum")));
-        let p = self.sounds_dir()?.join(format!("{name}.wav"));
+        let dir = self.sounds_dir()?;
+        let _ = std::fs::remove_file(dir.join(format!("{name}.hum")));
+        let p = sound_file(&dir, name).unwrap_or_else(|| dir.join(format!("{name}.wav")));
+        if p.extension().is_some_and(|e| e == "wav") {
+            let _ = std::fs::remove_file(dir.join(format!("{name}.ogg")));
+        }
         std::fs::remove_file(&p).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("there is no project sound '{name}'")),
             _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
@@ -301,4 +338,65 @@ pub fn render_missing_hum_sounds(root: &std::path::Path) -> (usize, Vec<String>)
         }
     }
     (made, problems)
+}
+
+/// A sound's file in `dir`: `<name>.wav`, else `<name>.ogg` (a game's own
+/// long music can stay Ogg Vorbis, several times smaller).
+pub fn sound_file(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    ["wav", "ogg"].iter().map(|e| dir.join(format!("{name}.{e}"))).find(|p| p.is_file())
+}
+
+/// [`Session::sound_takes`] for a sounds folder: callable on any thread
+/// (the window reads long music off its drawing thread).
+pub fn takes_in(dir: &std::path::Path, name: &str, surface: &str) -> Vec<Arc<[f32]>> {
+    for base in [format!("{name}_{surface}"), name.to_string()] {
+        let Ok(first) = samples_in(dir, &base) else {
+            continue;
+        };
+        let more = (1..=MAX_TAKES).map_while(|i| samples_in(dir, &format!("{base}_{i}")).ok());
+        return std::iter::once(first).chain(more).collect();
+    }
+    Vec::new()
+}
+
+/// [`Session::sound_samples`] for a sounds folder.
+pub fn samples_in(dir: &std::path::Path, name: &str) -> ApiResult<Arc<[f32]>> {
+    voxel_project::validate_name("sound", name)?;
+    let Some(p) = sound_file(dir, name) else {
+        return Err(ApiError::new(ErrorCode::NotFound, format!("there is no sound '{name}'")).with_hint("sound_list shows the sounds"));
+    };
+    let bytes = std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
+    let decoded = if p.extension().is_some_and(|e| e == "ogg") {
+        voxel_audio::decode_ogg(&bytes)
+    } else {
+        voxel_audio::decode_wav(&bytes)
+    };
+    decoded
+        .map(Into::into)
+        .map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))
+}
+
+/// Bytes of a sound's files (the plain take and `<name>_<surface>`), to
+/// tell a short sound (read at once) from long music (read off the
+/// drawing thread).
+pub fn sound_size(dir: &std::path::Path, name: &str, surface: &str) -> u64 {
+    [format!("{name}_{surface}"), name.to_string()]
+        .iter()
+        .filter_map(|b| sound_file(dir, b))
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// An Ogg Vorbis file's length, from its last page's sample count.
+fn ogg_seconds(p: &std::path::Path) -> Option<f32> {
+    let bytes = std::fs::read(p).ok()?;
+    let r = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(&bytes)).ok()?;
+    let rate = r.ident_hdr.audio_sample_rate.max(1);
+    // The granule position of the last page ("OggS" at its start) counts
+    // the samples up to its end.
+    let at = bytes.windows(4).rposition(|w| w == b"OggS")?;
+    let g = u64::from_le_bytes(bytes.get(at + 6..at + 14)?.try_into().ok()?);
+    Some(g as f32 / rate as f32)
 }

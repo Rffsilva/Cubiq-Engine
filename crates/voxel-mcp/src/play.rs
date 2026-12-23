@@ -802,6 +802,11 @@ pub struct PlaySession {
     dir: PathBuf,
     core: ServerCore,
     bots: Vec<Bot>,
+    /// Rigged entities that neither walk nor are characters (a script
+    /// moves them with game.move): where each was last tick, and how fast
+    /// it went then (along the ground, up), so pictures pose them walking
+    /// as the game window does (dev team issue #150).
+    moved: std::collections::HashMap<u32, (DVec3, f64, f64)>,
     events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
     messages: Vec<MessageLine>,
     sounds: Vec<SoundLine>,
@@ -946,6 +951,7 @@ impl PlaySession {
             effects: Vec::new(),
             cutscenes: Vec::new(),
             log: Vec::new(),
+            moved: Default::default(),
             errors: 0,
             now: 0.0,
             count_bytes: false,
@@ -1517,6 +1523,7 @@ impl PlaySession {
             if let Some(h) = self.history.last_mut() {
                 h.ticks = ran;
             }
+            self.track_moved();
             let tick = self.core.sim.tick;
             for (b, p) in self.bots.iter_mut().zip(&plan) {
                 let pressed = ran == 1 && p.as_ref().is_some_and(|p| p.act == Some(voxel_sim::ActionKind::Primary));
@@ -1961,6 +1968,28 @@ impl PlaySession {
         Ok(w)
     }
 
+    /// After a tick: how far each rigged entity a script moves went.
+    fn track_moved(&mut self) {
+        let mut now = std::collections::HashMap::new();
+        for e in self.core.sim.entities.values() {
+            if e.rig.is_none() || e.character.is_some() || e.walk.as_ref().is_some_and(|w| !w.arrived) {
+                continue;
+            }
+            let pos = e.pos();
+            let (speed, rise) = match self.moved.get(&e.id.0) {
+                Some((p, ..)) => {
+                    let v = (pos - *p) / voxel_sim::DT;
+                    let flat = DVec3::new(v.x, 0.0, v.z).length();
+                    // Teleports are not running.
+                    if flat > 40.0 || v.y.abs() > 60.0 { (0.0, 0.0) } else { (flat, v.y) }
+                }
+                None => (0.0, 0.0),
+            };
+            now.insert(e.id.0, (pos, speed, rise));
+        }
+        self.moved = now;
+    }
+
     /// The game's entities to draw at this tick (see [`Self::world_ref`]).
     fn scene(&self, skip: Option<u32>) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
         use voxel_api::session::figures::{Figure, STILL, playing};
@@ -1982,7 +2011,15 @@ impl PlaySession {
                         speed: if w.run { 6.0 } else { 2.0 },
                         ..STILL
                     },
-                    _ => STILL,
+                    // Moved by a script: the way it went last tick.
+                    _ => match self.moved.get(&e.id.0) {
+                        Some(&(_, speed, rise)) => voxel_anim::Motion {
+                            speed,
+                            on_ground: rise.abs() < 1.0,
+                            rise,
+                        },
+                        None => STILL,
+                    },
                 };
                 Figure {
                     scale: e.scale.unwrap_or(1.0),

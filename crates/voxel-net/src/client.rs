@@ -678,7 +678,7 @@ impl ClientCore {
             let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
             let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
             let want = cam.wanted(eye, fwd);
-            let clear = match self.world.as_mut() {
+            let clear = match self.world.as_mut().filter(|_| !cam.through_walls) {
                 Some(w) => camera_clear(w, eye, want),
                 None => want,
             };
@@ -738,7 +738,9 @@ impl ClientCore {
         let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
         let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
         let want = cam.wanted(eye, fwd);
-        let Some(w) = self.world.as_mut() else { return want };
+        let Some(w) = self.world.as_mut().filter(|_| !cam.through_walls) else {
+            return want;
+        };
         camera_clear(w, eye, want)
     }
 
