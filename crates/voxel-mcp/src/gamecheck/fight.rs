@@ -114,7 +114,7 @@ pub(super) fn fight(s: &mut PlaySession, w: &mut Watch, plan: &CheckPlan, limit:
             w.check_win(s, win);
         }
         let now = s.tick();
-        if w.won.is_some() || now >= deadline || now >= start + QUIET_TICKS && now >= last_seen + QUIET_TICKS {
+        if w.won.is_some() || w.out_of_time() || now >= deadline || now >= start + QUIET_TICKS && now >= last_seen + QUIET_TICKS {
             break;
         }
         let list = foes(s, &players);

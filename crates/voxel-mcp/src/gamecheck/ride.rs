@@ -142,8 +142,8 @@ pub(super) enum RideStep {
 
 /// The best ride from `from` towards `goal`, if any gets nearer than
 /// `left` metres (how close walking gets): the ride and the path to its
-/// boarding place.
-pub(super) fn plan(s: &PlaySession, from: DVec3, goal: DVec3, left: f64) -> Option<(Ride, Vec<Waypoint>)> {
+/// boarding place. Stops looking at `end`, with the best so far.
+pub(super) fn plan(s: &mut PlaySession, from: DVec3, goal: DVec3, left: f64, end: std::time::Instant) -> Option<(Ride, Vec<Waypoint>)> {
     let mut best: Option<(f64, Ride, Vec<Waypoint>)> = None;
     for r in routes(s) {
         let n = r.stops.len();
@@ -152,6 +152,9 @@ pub(super) fn plan(s: &PlaySession, from: DVec3, goal: DVec3, left: f64) -> Opti
             legs.push((n - 1, 0));
         }
         for (i, j) in legs {
+            if std::time::Instant::now() >= end {
+                break;
+            }
             let (a, b) = (r.stops[i], r.stops[j]);
             // Board: the first firm place next to stop a that the bot can
             // walk to.

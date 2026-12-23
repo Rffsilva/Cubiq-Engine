@@ -18,6 +18,11 @@ pub struct CheckArgs {
     /// settings, else 90).
     #[arg(long)]
     pub time_limit: Option<f64>,
+    /// Real minutes allowed per world (default: each world's saved
+    /// settings, else 5). When they are up the check reports what it saw
+    /// so far.
+    #[arg(long)]
+    pub max_minutes: Option<f64>,
     /// Also write the whole result as JSON to this file.
     #[arg(long)]
     pub json: Option<PathBuf>,
@@ -47,6 +52,7 @@ pub fn check(a: &CheckArgs) -> i32 {
         name.to_string_lossy().into_owned(),
         a.players,
         a.time_limit,
+        a.max_minutes,
     ));
     let all = match r {
         Ok(all) => all,

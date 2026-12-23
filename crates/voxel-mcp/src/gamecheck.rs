@@ -47,7 +47,7 @@ const NAV_NODES_MAX: usize = 80_000;
 struct PathCache(BTreeMap<([i64; 3], [i64; 3]), Result<NavPath, String>>);
 
 impl PathCache {
-    fn get(&mut self, s: &PlaySession, from: DVec3, to: DVec3) -> Result<NavPath, String> {
+    fn get(&mut self, s: &mut PlaySession, from: DVec3, to: DVec3) -> Result<NavPath, String> {
         let key = |p: DVec3| {
             [
                 (p.x * 100.0).round() as i64,
@@ -205,6 +205,9 @@ pub struct CheckPlan {
     pub win: Option<WinCondition>,
     /// Per goal, ticks.
     pub time_limit: u64,
+    /// Real time the whole check may take. Then it stops where it is and
+    /// judges what it saw.
+    pub max_real: std::time::Duration,
     pub run: bool,
     pub skill: Skill,
 }
@@ -265,11 +268,20 @@ pub struct GoalResult {
     /// caught by a kill zone, a respawn at a checkpoint, a teleport).
     #[serde(skip_serializing_if = "is_zero")]
     pub respawns: u32,
+    /// Not tried, or not tried to the end: the check's real time
+    /// (`max_minutes`) was up. Says nothing about whether it can be
+    /// reached.
+    #[serde(skip_serializing_if = "is_false")]
+    pub out_of_time: bool,
     pub detail: String,
 }
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -361,6 +373,8 @@ pub struct Run {
     /// The bots' inputs, for a saved play test.
     pub steps: Vec<StepSpec>,
     pub real_ms: f64,
+    /// The check stopped early: its real time was up.
+    pub out_of_time: bool,
     /// What the bots did when they fought the game's enemies.
     pub fight: Option<FightResult>,
     /// How a bot did with the project's quests.
@@ -432,14 +446,20 @@ const MAX_RIDES: u32 = 12;
 /// The way to `goal` from `pos`: a path, and when walking cannot get
 /// there, a moving platform ride that gets nearer (the path then leads to
 /// its boarding place).
-fn route(s: &PlaySession, pos: DVec3, goal: DVec3, walk: Result<NavPath, String>) -> (Vec<Waypoint>, Option<ride::Ride>) {
+fn route(
+    s: &mut PlaySession,
+    pos: DVec3,
+    goal: DVec3,
+    walk: Result<NavPath, String>,
+    end: std::time::Instant,
+) -> (Vec<Waypoint>, Option<ride::Ride>) {
     match walk {
         Ok(p) if !p.complete => {
             let left = p
                 .points
                 .last()
                 .map_or(f64::INFINITY, |e| (DVec3::from_array(e.pos) - goal).length());
-            match ride::plan(s, pos, goal, left) {
+            match ride::plan(s, pos, goal, left, end) {
                 Some((r, path)) => (path, Some(r)),
                 None => (p.points, None),
             }
@@ -605,9 +625,16 @@ struct Watch {
     steps: Vec<StepSpec>,
     won: Option<(u64, String, String)>,
     messages: Vec<(u64, String, String)>,
+    /// When the check's real time is up.
+    end: std::time::Instant,
 }
 
 impl Watch {
+    /// Is the check's real time up?
+    fn out_of_time(&self) -> bool {
+        std::time::Instant::now() >= self.end
+    }
+
     /// Run `ticks` ticks with these inputs, recording what happened.
     fn advance(&mut self, s: &mut PlaySession, inputs: Vec<BotInput>, ticks: u64, cancel: &Cancel) -> ApiResult<()> {
         let spec = StepSpec {
@@ -793,6 +820,7 @@ fn drive(
         stuck_at: None,
         closest_m: None,
         respawns: 0,
+        out_of_time: false,
         detail: String::new(),
     };
     if let Some((t, who)) = goal_met(s, w, g) {
@@ -807,7 +835,8 @@ fn drive(
         .iter()
         .map(|b| {
             let pos = DVec3::from_array(b.pos);
-            let (path, ride) = route(s, pos, g.at, paths.get(s, pos, g.at));
+            let walk = paths.get(s, pos, g.at);
+            let (path, ride) = route(s, pos, g.at, walk, w.end);
             Driver {
                 next: 1.min(path.len()),
                 path,
@@ -838,6 +867,10 @@ fn drive(
             break;
         }
         let now = s.tick();
+        if w.out_of_time() {
+            out.out_of_time = true;
+            break;
+        }
         if now >= deadline || drivers.iter().all(|d| d.gave_up.is_some()) {
             break;
         }
@@ -864,7 +897,7 @@ fn drive(
             }
             if teleported && d.ride.as_ref().is_none_or(|r| r.stage == ride::Stage::ToBoard) {
                 let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
-                let (path, ride) = route(s, pos, g.at, walk);
+                let (path, ride) = route(s, pos, g.at, walk, w.end);
                 d.path = path;
                 d.next = 1.min(d.path.len());
                 d.ride = if d.rides < MAX_RIDES { ride } else { None };
@@ -910,7 +943,7 @@ fn drive(
                         d.ride = None;
                         d.rides += 1;
                         let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
-                        let (path, ride) = route(s, pos, g.at, walk);
+                        let (path, ride) = route(s, pos, g.at, walk, w.end);
                         d.path = path;
                         d.next = 1.min(d.path.len());
                         d.ride = if d.rides < MAX_RIDES { ride } else { None };
@@ -932,7 +965,7 @@ fn drive(
                         2 | 3 => {
                             let walk = s.nav_path(pos, g.at, nav_nodes(pos, g.at));
                             if walk.is_ok() {
-                                let (path, ride) = route(s, pos, g.at, walk);
+                                let (path, ride) = route(s, pos, g.at, walk, w.end);
                                 d.path = path;
                                 d.next = 1.min(d.path.len());
                                 d.ride = if d.rides < MAX_RIDES { ride } else { None };
@@ -1075,7 +1108,9 @@ fn drive(
             out.closest_m = Some(round2((p - g.at).length()));
         }
         out.seconds = round2(s.tick().saturating_sub(start_tick) as f64 / TICK_HZ as f64);
-        let why = if drivers.iter().all(|d| d.gave_up.is_some()) {
+        let why = if out.out_of_time {
+            "the check's real time was up (max_minutes)"
+        } else if drivers.iter().all(|d| d.gave_up.is_some()) {
             "every player got stuck"
         } else {
             "time ran out"
@@ -1157,6 +1192,7 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
         steps: Vec::new(),
         won: None,
         messages: Vec::new(),
+        end: t0 + plan.max_real,
     };
     // Triggers entered while joining (a spawn inside a goal) count.
     for e in s.events_from(0) {
@@ -1181,7 +1217,25 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
                 stuck_at: None,
                 closest_m: None,
                 respawns: 0,
+                out_of_time: false,
                 detail: format!("no trigger or entity named '{}' in this world", g.name),
+            }
+        } else if w.out_of_time() {
+            GoalResult {
+                name: g.name.clone(),
+                kind: g.kind.clone(),
+                at: r3(g.at),
+                auto: g.auto,
+                reached: false,
+                by: None,
+                tick: None,
+                seconds: 0.0,
+                paths: Vec::new(),
+                stuck_at: None,
+                closest_m: None,
+                respawns: 0,
+                out_of_time: true,
+                detail: "not tried: the check's real time was up (max_minutes)".into(),
             }
         } else if s.tick() >= MAX_TOTAL_TICKS {
             GoalResult {
@@ -1197,12 +1251,13 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
                 stuck_at: None,
                 closest_m: None,
                 respawns: 0,
+                out_of_time: false,
                 detail: "not tried: the check used its 20 minutes of game time".into(),
             }
         } else {
             drive(s, &mut w, &mut paths, plan, g, fall_y, cancel)?
         };
-        if !g.missing {
+        if !g.missing && !w.out_of_time() {
             r.paths = spawns
                 .iter()
                 .map(|sp| match paths.get(s, *sp, g.at) {
@@ -1224,12 +1279,16 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
     // Quests (a role-playing game): a bot talks to the characters and
     // does the steps.
     let mut quested = None;
-    if w.won.is_none() && quests::wanted(s) && s.tick() < MAX_TOTAL_TICKS {
+    if w.won.is_none() && quests::wanted(s) && !w.out_of_time() && s.tick() < MAX_TOTAL_TICKS {
         let limit = (plan.time_limit * 4).max(240 * TICK_HZ as u64).min(MAX_TOTAL_TICKS - s.tick());
         quested = Some(quests::play(s, &mut w, plan, limit, cancel)?);
     }
     let mut fought = None;
-    if (goals.is_empty() && quested.is_none() || plan.win.is_some() && w.won.is_none()) && fight::wanted(s) && s.tick() < MAX_TOTAL_TICKS {
+    if (goals.is_empty() && quested.is_none() || plan.win.is_some() && w.won.is_none())
+        && fight::wanted(s)
+        && !w.out_of_time()
+        && s.tick() < MAX_TOTAL_TICKS
+    {
         let limit = plan.time_limit.max(60 * TICK_HZ as u64).min(MAX_TOTAL_TICKS - s.tick());
         fought = Some(fight::fight(s, &mut w, plan, limit, cancel)?);
     }
@@ -1237,13 +1296,16 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
     // game running until it shows or the time limit is up.
     if let Some(win) = &plan.win {
         let until = (s.tick() + plan.time_limit).min(MAX_TOTAL_TICKS);
-        while w.won.is_none() && s.tick() < until {
+        while w.won.is_none() && s.tick() < until && !w.out_of_time() {
             cancel.check()?;
             let n = (CHUNK * 6).min(until - s.tick());
             w.advance(s, Vec::new(), n, cancel)?;
             w.check_win(s, win);
         }
     }
+    let out_of_time = w.out_of_time()
+        && (results.iter().any(|g| g.out_of_time)
+            || w.won.is_none() && (plan.win.is_some() || quests::wanted(s) && quested.is_none() || goals.is_empty() && fight::wanted(s)));
     // Let scripts react (a win screen a second after the goal), and give a
     // game with nothing to drive some time to show its errors.
     let settle = if goals.is_empty() && fought.is_none() && quested.is_none() {
@@ -1378,6 +1440,7 @@ pub fn run(s: &mut PlaySession, plan: &CheckPlan, cancel: &Cancel) -> ApiResult<
         ticks: s.tick(),
         goals_note,
         fall_y,
+        out_of_time,
         steps: w.steps,
         real_ms: real_s * 1000.0,
         perf,
@@ -1538,17 +1601,20 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
             .filter(|g| !g.reached)
             .map(|g| format!("'{}' {}", g.name, g.detail))
             .collect();
+        // Goals the check found by itself and had no time for are not
+        // known to be broken; goals the author named must be reached.
+        let only_untried = goals.iter().all(|g| g.reached || g.auto && g.out_of_time);
         checks.push(line(
             "beatable",
             reached == goals.len(),
-            "error",
+            if only_untried { "warning" } else { "error" },
             if missed.is_empty() {
                 format!("a player reached every goal ({reached} of {})", goals.len())
             } else {
                 format!("{reached} of {} goals reached; {}", goals.len(), missed.join("; "))
             },
         ));
-        for g in goals.iter().filter(|g| !g.reached) {
+        for g in goals.iter().filter(|g| !g.reached && !g.out_of_time) {
             if g.kind == "missing" {
                 sug.push(format!(
                     "There is no trigger or entity named '{}': check the name with entity_list.",
@@ -1573,6 +1639,18 @@ pub fn judge(world: &str, plan: &CheckPlan, run: Run) -> GameReport {
                 ));
             }
         }
+    }
+    if run.out_of_time {
+        let minutes = round2(plan.max_real.as_secs_f64() / 60.0);
+        checks.push(line(
+            "finished in time",
+            false,
+            "warning",
+            format!("the check stopped after its {minutes} minute(s) of real time; what it had not tried by then is not judged"),
+        ));
+        sug.push(format!(
+            "The check ran out of its {minutes} minute(s): give it more (max_minutes; `cubiq check --max-minutes`), or name the few `goals` and the `win` that matter in this world. `remember: true` keeps either for later checks."
+        ));
     }
     if let Some(q) = &run.quests {
         let all = q.done == q.quests;

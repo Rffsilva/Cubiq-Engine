@@ -90,7 +90,7 @@ struct Walk {
 impl Walk {
     /// The point to steer to now and whether to jump; `None` once it is
     /// hopeless (stuck too long).
-    fn steer(&mut self, s: &PlaySession, b: &BotState, to: DVec3, now: u64) -> Option<(DVec3, bool)> {
+    fn steer(&mut self, s: &mut PlaySession, b: &BotState, to: DVec3, now: u64) -> Option<(DVec3, bool)> {
         let pos = DVec3::from_array(b.pos);
         if self.to.is_none_or(|t| (t - to).length() > 1.0) {
             *self = Walk {
@@ -407,7 +407,7 @@ pub(super) fn play(s: &mut PlaySession, w: &mut Watch, plan: &CheckPlan, limit: 
         };
         out.started = b.quests.len();
         out.done = b.quests.iter().filter(|q| q.done).count();
-        if w.won.is_some() || now >= deadline || out.done == quests.len() {
+        if w.won.is_some() || w.out_of_time() || now >= deadline || out.done == quests.len() {
             break;
         }
         let pos = DVec3::from_array(b.pos);
