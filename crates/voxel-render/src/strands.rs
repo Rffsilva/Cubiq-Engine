@@ -239,6 +239,8 @@ pub struct StrandPass {
     found: Found,
     /// Nothing to draw this frame.
     idle: bool,
+    /// Idle frames in a row.
+    idle_frames: u32,
     /// 8x8 pixel tiles of this frame.
     tiles: [u32; 2],
     /// Cull workgroups per axis, object bricks.
@@ -510,6 +512,7 @@ impl StrandPass {
             was_on: false,
             found: Found::new(device),
             idle: false,
+            idle_frames: 0,
             tiles: [0, 0],
             groups: (0, 0),
         })
@@ -601,7 +604,8 @@ impl StrandPass {
         out
     }
 
-    /// Upload this frame's parameters. False when no material has strands:
+    /// Upload this frame's parameters. False when no material has strands, or
+    /// none were found lately and this frame need not look again:
     /// there is nothing to encode.
     pub fn prepare(&mut self, ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, passes: &WorldPasses, now: StrandFrame) -> bool {
         let StrandFrame { wind, history, size } = now;
@@ -649,7 +653,9 @@ impl StrandPass {
             self.found.restart();
         }
         self.idle = history && bricks.is_empty() && self.found.none;
-        true
+        self.idle_frames = if self.idle { self.idle_frames + 1 } else { 0 };
+        // With none about, looking every fourth frame is enough.
+        self.idle_frames.is_multiple_of(4)
     }
 
     /// Find and light the strands (after shadow and the light cache).
