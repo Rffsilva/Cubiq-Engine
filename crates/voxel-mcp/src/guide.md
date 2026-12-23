@@ -479,9 +479,13 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   tones"). To recreate a recording by hand, write Hum, compare it with
   the recording, apply the fixes, repeat. Tools for that in Hum: `band
   40 9000` (only that band is heard), `curve 0:-30 2:0 5:-6` in a voice
-  (its level over the sound's time: swells and fades), `voice b = a:
+  (its level over the sound's time: swells and fades); for the whole
+  mix `curve 0:-12 4:0`, `bright 0:-12 8:0` (brightness over time) and
+  `eq low=+2 high=-3`; `voice b = a:
   ...` (start from a voice defined above and change it), and `meant
   ambience` / `meant film tension`.
+  If the answer has "squashed", the limiter is holding a too-loud mix
+  down: lower `gain` by the dB it names.
   `sound_design` and `music_compose` also write Hum: their answer has
   the `source` and a `verdict`, so you can start from words and refine
   the text.
