@@ -425,6 +425,7 @@ impl Build<'_> {
             size,
             text: text.into(),
             font,
+            align: Default::default(),
             color: "#FFFFFF".into(),
             background: None,
             value: String::new(),

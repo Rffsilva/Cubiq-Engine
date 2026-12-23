@@ -8,9 +8,12 @@
 //!
 //! `.vxm` layout (little endian): magic `VXM1`, size x, y, z (u32), run
 //! count (u32), then runs of (length u32, material u16), x fastest, then y,
-//! then z.
+//! then z. Files over 64 KB are packed: magic `VXMZ`, then the whole `VXM1`
+//! file deflated. The content hash is always that of the `VXM1` bytes.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
@@ -23,11 +26,17 @@ use voxel_project::fsutil;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 
 const MAGIC: &[u8; 4] = b"VXM1";
+/// Magic of a packed model file: this, then the `VXM1` file deflated.
+const PACKED: &[u8; 4] = b"VXMZ";
+/// Files larger than this are packed when that makes them smaller.
+const PACK_FROM: usize = 1 << 16;
+/// Largest `VXM1` file: a run for every voxel.
+const MAX_FILE: u64 = 20 + 6 * MAX_MODEL_VOXELS as u64;
 const PREFAB_FORMAT: u32 = 1;
 
 pub fn encode(m: &VoxelModel) -> Vec<u8> {
     let mut runs: Vec<(u32, u16)> = Vec::new();
-    for &v in m.voxels() {
+    for &v in m.voxels().iter() {
         match runs.last_mut() {
             Some((n, mat)) if *mat == v => *n += 1,
             _ => runs.push((1, v)),
@@ -47,7 +56,40 @@ pub fn encode(m: &VoxelModel) -> Vec<u8> {
     out
 }
 
+/// A model file's bytes as stored on disk: large ones packed.
+fn pack(bytes: Vec<u8>) -> Vec<u8> {
+    use std::io::Write;
+    if bytes.len() < PACK_FROM {
+        return bytes;
+    }
+    let mut z = flate2::write::DeflateEncoder::new(PACKED.to_vec(), flate2::Compression::new(4));
+    match z.write_all(&bytes).and_then(|()| z.finish()) {
+        Ok(p) if p.len() < bytes.len() => p,
+        _ => bytes,
+    }
+}
+
+/// A model file's `VXM1` bytes.
+fn unpack(b: &[u8]) -> Result<Cow<'_, [u8]>, String> {
+    let Some(z) = b.strip_prefix(PACKED) else {
+        return Ok(b.into());
+    };
+    let mut out = Vec::new();
+    let n = flate2::read::DeflateDecoder::new(z)
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("damaged packed model: {e}"))?;
+    if n as u64 > MAX_FILE {
+        return Err("too many voxels".into());
+    }
+    Ok(out.into())
+}
+
 pub fn decode(b: &[u8]) -> Result<VoxelModel, String> {
+    decode_plain(&unpack(b)?)
+}
+
+fn decode_plain(b: &[u8]) -> Result<VoxelModel, String> {
     let u32_at = |i: usize| -> Result<u32, String> {
         b.get(i..i + 4)
             .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
@@ -83,7 +125,11 @@ pub fn decode(b: &[u8]) -> Result<VoxelModel, String> {
 
 /// Content hash of a model, as stored in journals.
 pub fn hash(m: &VoxelModel) -> String {
-    blake3::hash(&encode(m)).to_hex()[..32].to_string()
+    hash_bytes(&encode(m))
+}
+
+fn hash_bytes(plain: &[u8]) -> String {
+    blake3::hash(plain).to_hex()[..32].to_string()
 }
 
 /// A model with its file bytes and content hash: everything
@@ -97,8 +143,12 @@ pub struct Prepared {
 impl Prepared {
     pub fn new(model: VoxelModel) -> Self {
         let bytes = encode(&model);
-        let hash = blake3::hash(&bytes).to_hex()[..32].to_string();
-        Self { model, hash, bytes }
+        let hash = hash_bytes(&bytes);
+        Self {
+            model,
+            hash,
+            bytes: pack(bytes),
+        }
     }
 }
 
@@ -171,8 +221,12 @@ impl ModelStore {
         }
         let bytes =
             std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("model {hash} is missing: {}: {e}", p.display())))?;
-        let m = decode(&bytes).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
-        if self::hash(&m) != hash {
+        let bad = |e: String| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()));
+        let plain = unpack(&bytes).map_err(bad)?;
+        let m = decode_plain(&plain).map_err(bad)?;
+        // The hash is that of the file's plain bytes; one written with
+        // other runs than ours is told by packing the model again.
+        if hash_bytes(&plain) != hash && self::hash(&m) != hash {
             return Err(ApiError::new(
                 ErrorCode::Corrupt,
                 format!("{} does not match its hash", p.display()),
@@ -181,6 +235,14 @@ impl ModelStore {
         let m = share(hash, m);
         self.cache.lock().unwrap().insert(hash.to_string(), m.clone());
         Ok(m)
+    }
+
+    /// Load these models into memory on several threads, so that using
+    /// them next is quick. Missing ones are reported when they are used.
+    pub fn load(&self, hashes: &[&str]) {
+        crate::par::map(hashes.len(), |i| {
+            let _ = self.get(hashes[i]);
+        });
     }
 
     /// Store a model (once per content) and return its hash.
@@ -294,7 +356,7 @@ pub struct FineModel {
 impl Prefab {
     pub fn describe(model: &VoxelModel, hash: String, description: &str, source: String) -> Self {
         let mut counts: HashMap<u16, u64> = HashMap::new();
-        for &v in model.voxels() {
+        for &v in model.voxels().iter() {
             if v != 0 {
                 *counts.entry(v).or_default() += 1;
             }
@@ -431,6 +493,34 @@ pub fn vox_to_model(v: &VoxFile, materials: &[(u16, [u8; 3])]) -> Result<(VoxelM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn big_models_are_kept_in_blocks_and_packed_on_disk() {
+        // Over the size kept in one piece, in every kind of block: empty,
+        // one material, and mixed; the far edges are no whole blocks.
+        let size = IVec3::new(70, 45, 90);
+        let mut v = Vec::new();
+        for x in 0..size.x {
+            for y in 0..size.y {
+                for z in 0..size.z {
+                    v.push(match (x / 16, y) {
+                        (0, _) => 0,
+                        (1, _) => 7,
+                        (_, 30..) => 0,
+                        _ => 1 + ((x * 31 + y * 17 + z * 7) % 300) as u16,
+                    });
+                }
+            }
+        }
+        let m = VoxelModel::new(size, v.clone()).unwrap();
+        assert_eq!(m.voxels().as_ref(), &v[..]);
+        let plain = encode(&m);
+        assert_eq!(hash(&m), hash(&decode_plain(&plain).unwrap()));
+        let packed = pack(plain.clone());
+        assert!(packed.starts_with(PACKED) && packed.len() < plain.len());
+        assert_eq!(decode(&packed).unwrap().voxels().as_ref(), &v[..]);
+        assert!(decode(&packed[..packed.len() / 2]).is_err());
+    }
 
     #[test]
     fn vxm_round_trip_and_damage() {

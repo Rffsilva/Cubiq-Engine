@@ -180,6 +180,8 @@ pub struct Renderer {
     /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
     /// sun's direction comes with each [`FrameInput`].
     pub light: crate::frame::LightUniform,
+    /// Lamps that light what is near them; the nearest few are shaded.
+    pub lamps: Vec<crate::frame::Lamp>,
     /// Wind over grass, leaves and fur (the world's lighting settings).
     pub wind: Wind,
     /// Grass, leaves and fur; none when the quality is 0.
@@ -358,6 +360,7 @@ impl Renderer {
             output_format,
             frame_index: 0,
             light: Default::default(),
+            lamps: Vec::new(),
             wind: Wind::default(),
             strands,
             strands_drawn: false,
@@ -582,6 +585,7 @@ impl Renderer {
         let mut light = self.light;
         let cam = input.camera.to_metres();
         light.camera_y = cam.y as f32;
+        (light.lamps, light.lamp_count) = crate::frame::nearest_lamps(&self.lamps, cam);
         light.water_origin = [cam.x.rem_euclid(WATER_PERIOD_M) as f32, cam.z.rem_euclid(WATER_PERIOD_M) as f32];
         if !self.settings.height_fog {
             light.fog_height = 0.0;

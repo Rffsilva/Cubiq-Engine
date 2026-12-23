@@ -71,6 +71,24 @@ fn fog_colour(d: vec3<f32>, layer: f32) -> vec3<f32> {
     return c;
 }
 
+// Light of the lamps (game.light) on a surface at p (metres from the
+// camera) facing n. A little wraps round edges, so cubes do not turn black
+// on their far faces; the edge of the radius is smooth.
+fn lamp_light(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < light.lamp_count; i++) {
+        let l = light.lamps[i];
+        let v = l.at - p;
+        let d2 = dot(v, v) / (l.radius * l.radius);
+        if (d2 >= 1.0) {
+            continue;
+        }
+        let w = 1.0 - d2;
+        let ndl = max(dot(n, v) / max(length(v), 0.05) * 0.85 + 0.15, 0.0);
+        sum += l.colour * (ndl * w * w / (1.0 + 10.0 * d2));
+    }
+    return sum * GLOW_SCALE;
+}
 // SKY }
 
 // Slope (dh/dx, dh/dz) of four travelling waves at world x, z (wrapped to
@@ -140,7 +158,7 @@ fn shade_water(d: vec3<f32>, t: f32, nf: vec3<f32>, albedo: vec3<f32>, lit: f32,
     let refl = water_reflection(o, r, 0.5 * vs, frame.cone0 + frame.cone_slope * t);
     let ndl = max(dot(nf, frame.sun), 0.0);
     // Water absorbs: its body is darker than an opaque surface of its colour.
-    let body = albedo * (light.sun_colour * (ndl * lit * 0.2) + light.ambient_sky * (ao * 0.4));
+    let body = albedo * (light.sun_colour * (ndl * lit * 0.2) + light.ambient_sky * (ao * 0.4) + lamp_light(d * t, nf) * 0.4);
     let h = normalize(frame.sun - d);
     let glint = pow(max(dot(n, h), 0.0), 800.0) * (808.0 / 25.0) * lit;
     return mix(body, refl, fres) + light.sun_colour * (glint * fres);
@@ -305,7 +323,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     amb = mix(sky_amb, g.xyz, g.w);
                 }
 // GI }
-                col += diffuse * (light.sun_colour * sunlight * ndl + amb * ao);
+                col += diffuse * (light.sun_colour * sunlight * ndl + amb * ao + lamp_light(d * t, n) * (0.5 + 0.5 * ao));
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);

@@ -1,6 +1,6 @@
 //! Marks over the world, for scripts: name labels (`game.label`), rising
 //! text such as damage numbers (`game.float_text`), beams (`game.beam`),
-//! rings (`game.ring`), removing one (`game.unmark`), and particle effects
+//! rings (`game.ring`), lights (`game.light`), removing one (`game.unmark`), and particle effects
 //! that follow an entity (`game.effect` with an entity and `seconds`).
 
 use std::cell::RefCell;
@@ -57,9 +57,14 @@ struct Opts {
     to_radius: Option<f64>,
     only: Option<u32>,
     every: f64,
+    /// Lights: how bright, and how much they waver.
+    strength: f64,
+    flicker: f64,
+    /// Lights on an entity: this far ahead of where it faces.
+    ahead: Option<f64>,
     /// Beams: start at the hand of the entity they come from.
     from_hand: bool,
-    /// Beams: start this far to the right of where that entity faces.
+    /// Beams and lights: start this far to the right of where that entity faces.
     side: Option<f64>,
 }
 
@@ -73,6 +78,9 @@ fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> m
         to_radius: None,
         only: None,
         every: 0.2,
+        strength: 1.0,
+        flicker: 0.0,
+        ahead: None,
         from_hand: false,
         side: None,
     };
@@ -103,6 +111,9 @@ fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> m
             "height" => o.height = Some(num(-100.0, 100.0)?),
             "to_radius" => o.to_radius = Some(num(0.0, 500.0)?),
             "every" => o.every = num(1.0 / TICK_HZ as f64, 10.0)?,
+            "strength" => o.strength = num(0.0, 50.0)?,
+            "flicker" => o.flicker = num(0.0, 1.0)?,
+            "ahead" => o.ahead = Some(num(-20.0, 20.0)?),
             "from_hand" => o.from_hand = matches!(v, Value::Boolean(true)),
             "side" => o.side = Some(num(-20.0, 20.0)?),
             "player" => {
@@ -115,7 +126,7 @@ fn opts(t: Option<Table>, what: &str, size: f32, seconds: f64, color: &str) -> m
             }
             _ => {
                 return Err(rt_err(format!(
-                    "{what}: unknown option '{k}' (options: color, size, seconds, rise, height, to_radius, every, player, from_hand, side)"
+                    "{what}: unknown option '{k}' (options: color, size, seconds, rise, height, to_radius, every, player, from_hand, side, ahead, strength, flicker)"
                 )));
             }
         }
@@ -135,6 +146,7 @@ fn mark(kind: MarkKind, at: Anchor, o: &Opts, tick: u64) -> Mark {
         radius: 0.0,
         to_radius: o.to_radius,
         rise: 0.0,
+        flicker: 0.0,
         start: tick,
         seconds: o.seconds,
         only: o.only,
@@ -224,6 +236,27 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             let mut m = mark(MarkKind::Ring, anchor(&a, &at, DVec3::Y * h, "game.ring")?, &o, a.sim.tick);
             m.radius = radius;
             a.marks.add(m).map_err(|e| rt_err(format!("game.ring: {e}")))
+        })?,
+    )?;
+    set(
+        "light",
+        scope.create_function(move |_, (at, radius, t): (Value, Option<f64>, Option<Table>)| {
+            let radius = radius.unwrap_or(8.0);
+            if !(radius.is_finite() && (0.0..=100.0).contains(&radius)) {
+                return Err(rt_err("game.light: radius must be 0 to 100 metres"));
+            }
+            let mut a = ac.borrow_mut();
+            let o = opts(t, "game.light", 1.0, 0.0, "#ffc080")?;
+            let h = o.height.unwrap_or_else(|| height(&a, &at) * 0.6);
+            let mut place = anchor(&a, &at, DVec3::Y * h, "game.light")?;
+            if place.entity.is_some() && (o.side.is_some() || o.ahead.is_some()) {
+                place.facing = Some([o.side.unwrap_or(0.0), 0.0, o.ahead.unwrap_or(0.0)]);
+            }
+            let mut m = mark(MarkKind::Light, place, &o, a.sim.tick);
+            m.radius = radius;
+            m.size = o.strength as f32;
+            m.flicker = o.flicker;
+            a.marks.add(m).map_err(|e| rt_err(format!("game.light: {e}")))
         })?,
     )?;
     set(

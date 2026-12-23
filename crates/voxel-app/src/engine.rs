@@ -316,6 +316,16 @@ impl Engine {
 }
 
 impl Engine {
+    /// Lamps that light what is near them, from now on.
+    pub fn set_lamps(&mut self, lamps: impl IntoIterator<Item = voxel_api::render::Lamp>) {
+        self.renderer.lamps.clear();
+        self.renderer.lamps.extend(lamps.into_iter().map(|l| voxel_render::frame::Lamp {
+            at: l.at,
+            radius: l.radius,
+            colour: l.colour,
+        }));
+    }
+
     /// Use a world's light: sun direction, colours and exposure.
     pub fn set_light(&mut self, p: &voxel_api::lighting::LightParams) {
         self.sun = Vec3::from_array(p.sun_dir);

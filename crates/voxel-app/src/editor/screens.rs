@@ -571,16 +571,21 @@ pub fn draw(
             let font = egui::FontId::proportional((p.font as f32).max(1.0));
             let shadow = (p.font as f32 * 0.06).max(1.0);
             // Lines break at "\n" (also written as the two characters \ n)
-            // and wrap to the element's width, each line centred.
+            // and wrap to the element's width.
             let text = p.text.replace("\\n", "\n");
             let width = (r.width() - 4.0).max(8.0);
+            let (align, x) = match p.align {
+                voxel_ui::Align::Left => (egui::Align::Min, r.left() + 2.0),
+                voxel_ui::Align::Center => (egui::Align::Center, r.center().x),
+                voxel_ui::Align::Right => (egui::Align::Max, r.right() - 2.0),
+            };
             let lay = |c: Color32| {
                 let mut job = egui::text::LayoutJob::simple(text.clone(), font.clone(), c, width);
-                job.halign = egui::Align::Center;
+                job.halign = align;
                 painter.layout_job(job)
             };
             let g = lay(text_col);
-            let at = egui::pos2(r.center().x, r.center().y - g.size().y * 0.5);
+            let at = egui::pos2(x, r.center().y - g.size().y * 0.5);
             painter.galley(at + egui::vec2(shadow, shadow), lay(Color32::from_black_alpha(170)), Color32::BLACK);
             painter.galley(at, g, text_col);
         }

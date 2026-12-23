@@ -162,7 +162,7 @@ fn light_up(s: Look, dir: vec3<f32>, sun: vec4<f32>) -> vec3<f32> {
             direct *= mix(1.0, 0.55 + 1.1 * caustic(light.water_origin + s.p.xz, frame.time), min(light.water_waves * 0.7, 1.0) * fade);
         }
     }
-    let col = s.albedo * (light.sun_colour * direct + amb * s.ao + s.emission * GLOW_SCALE * light.glow);
+    let col = s.albedo * (light.sun_colour * direct + amb * s.ao + lamp_light(s.p, s.n) * (0.5 + 0.5 * s.ao) + s.emission * GLOW_SCALE * light.glow);
     let fog = fog_amount(s.dist, dir);
     return mix(col, fog_colour(dir, fog.y), fog.x);
 }

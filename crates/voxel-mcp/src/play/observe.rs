@@ -26,6 +26,10 @@ use voxel_sim::{EntityId, SimEvent, TICK_HZ, VoxelWorld};
 
 use super::{BotInput, PlaySession, StepReport, StepSpec, Until};
 
+/// How long a way that was found is followed before looking again, in
+/// ticks (doors open, bridges fall).
+const ROUTE_TICKS: u64 = 300;
+
 /// Most things listed in one observation (they are tagged A to Z).
 pub const MAX_THINGS: usize = 26;
 /// Most map cells from the bot to the map's edge.
@@ -390,7 +394,9 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
         out.push(format!("{k}: {v}"));
     }
     // Labels, damage numbers, beams and rings the game draws over the world.
-    out.extend(st.marks.iter().take(12).map(|m| format!("shown: {m}")));
+    // Lights last: they say least.
+    let (lights, marks): (Vec<_>, Vec<_>) = st.marks.iter().partition(|m| m.starts_with("light "));
+    out.extend(marks.iter().chain(&lights).take(12).map(|m| format!("shown: {m}")));
     out
 }
 
@@ -1284,31 +1290,81 @@ impl PlaySession {
         let mut path: Vec<voxel_sim::nav::Waypoint> = Vec::new();
         let mut path_tick = 0;
         let mut next = 0usize;
+        let mut no_path: Option<String> = None;
+        // The path only leads near the goal.
+        let mut short = false;
+        let mut still_since = 0;
+        // Stuck on a post or a corner: this many tries to step round it.
+        let mut nudges = 0u32;
+        let mut nudge = false;
+        let mut still_at = DVec3::splat(f64::MAX);
+        let mut found = self.tick();
+        if let Some(r) = self.bots[b].route.take()
+            && (r.goal - goal).length() < 0.3
+            && found < r.found + ROUTE_TICKS
+        {
+            (path, next, short, nudges, found) = (r.path, r.next, r.short, r.nudges, r.found);
+        }
         while ran < t.ticks {
             let pos = DVec3::from_array(self.bot_states()[b].pos);
             let flat = |a: DVec3, b: DVec3| glam::DVec2::new(a.x - b.x, a.z - b.z).length();
+            let on_floor = self.bot_states()[b].on_ground;
+            if flat(pos, still_at) > 0.5 {
+                (still_at, still_since) = (pos, ran);
+            }
             if flat(pos, goal) < 0.6 && (pos.y - goal.y).abs() < 1.5 {
                 stopped = Some("arrived".to_string());
                 break;
             }
-            if path.is_empty() || ran >= path_tick + 30 {
-                path = self.nav_path(pos, goal, 40_000).map(|p| p.points).unwrap_or_else(|_| {
-                    vec![voxel_sim::nav::Waypoint {
-                        pos: goal.to_array(),
-                        jump: false,
-                        leap: false,
-                    }]
-                });
+            // Off the path (pushed, fell, or the goal's way changed)?
+            let lost = path.get(next).is_none_or(|q| {
+                let to = DVec3::from_array(q.pos);
+                let from = DVec3::from_array(path[next.saturating_sub(1)].pos);
+                let leg = to - from;
+                let t = ((pos - from).dot(leg) / leg.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                on_floor && ((from + leg * t) - pos).length() > 1.5
+            });
+            let still = ran >= still_since + 20;
+            if path.is_empty() || ((lost || still) && ran >= path_tick + 20) || ran >= path_tick + 300 {
+                nudge = still && !path.is_empty();
+                still_since = ran;
+                path = self
+                    .nav_path_again(pos, goal, 40_000)
+                    .map(|p| {
+                        short = !p.complete;
+                        p.points
+                    })
+                    .unwrap_or_else(|e| {
+                        no_path = Some(e);
+                        vec![voxel_sim::nav::Waypoint {
+                            pos: goal.to_array(),
+                            jump: false,
+                            leap: false,
+                        }]
+                    });
                 path_tick = ran;
+                found = self.tick();
                 next = 1.min(path.len().saturating_sub(1));
             }
             while next + 1 < path.len() {
                 let q = DVec3::from_array(path[next].pos);
-                if flat(q, pos) < 0.45 && (q.y - pos.y).abs() < 1.0 {
+                // After a jump that failed (a door post in the way), it
+                // starts from the very spot the path says.
+                let exact = nudges > 0 && path[next + 1].leap;
+                if flat(q, pos) < if exact { 0.15 } else { 0.45 } && (q.y - pos.y).abs() < 1.0 {
                     next += 1;
                 } else {
                     break;
                 }
+            }
+            if short && next + 1 >= path.len() && path.last().is_some_and(|q| flat(DVec3::from_array(q.pos), pos) < 0.45) {
+                stopped = Some(format!(
+                    "as near as there is a way: {:.1} m from it, {:.1} m {}",
+                    flat(pos, goal),
+                    (goal.y - pos.y).abs(),
+                    if goal.y >= pos.y { "below it" } else { "above it" }
+                ));
+                break;
             }
             let wp = path.get(next).cloned().unwrap_or(voxel_sim::nav::Waypoint {
                 pos: goal.to_array(),
@@ -1326,7 +1382,16 @@ impl PlaySession {
                     ..Default::default()
                 }
             };
-            let leg = if wp.leap {
+            let leg = if std::mem::take(&mut nudge) {
+                // To one side, then the other, hopping.
+                let d = glam::DVec2::new(target.x - pos.x, target.z - pos.z).normalize_or(glam::DVec2::X);
+                let side = if nudges.is_multiple_of(2) { 1.0 } else { -1.0 };
+                nudges += 1;
+                let m = (d * 0.3 + glam::DVec2::new(-d.y, d.x) * side).normalize();
+                step_input.r#move = Some([m.x, m.y]);
+                step_input.jump = on_ground;
+                10
+            } else if wp.leap {
                 let d = glam::DVec2::new(target.x - pos.x, target.z - pos.z).normalize_or_zero();
                 step_input.r#move = Some([d.x, d.y]);
                 step_input.run = true;
@@ -1335,7 +1400,11 @@ impl PlaySession {
             } else {
                 step_input.toward = Some(target.to_array());
                 step_input.jump = wp.jump && on_ground && flat(target, pos) < 1.5 && target.y > pos.y + 0.3;
-                if path.get(next + 1).is_some_and(|w| w.leap) { 2 } else { 6 }
+                let leap_next = path.get(next + 1).is_some_and(|w| w.leap);
+                if leap_next && nudges > 0 && flat(target, pos) < 1.0 {
+                    step_input.run = false;
+                }
+                if leap_next { 2 } else { 6 }
             };
             let mut legs = vec![step_input];
             if first {
@@ -1375,6 +1444,16 @@ impl PlaySession {
                 break;
             }
         }
+        if no_path.is_none() && stopped.as_deref() != Some("arrived") {
+            self.bots[b].route = Some(super::Route {
+                goal,
+                path,
+                next,
+                short,
+                nudges,
+                found,
+            });
+        }
         let mut rep = match report {
             Some(r) => r,
             None => StepReport {
@@ -1392,6 +1471,10 @@ impl PlaySession {
             },
         };
         rep.stopped_because = stopped;
+        if let Some(e) = no_path {
+            rep.log
+                .push(format!("go_to found no path ({e}), so {} walked straight towards it", t.bot));
+        }
         Ok(rep)
     }
 }

@@ -171,6 +171,22 @@ fn hundred() -> String {
     "100".into()
 }
 
+/// Where text sits in its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+impl Align {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// One thing on screen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Element {
@@ -194,6 +210,9 @@ pub struct Element {
     /// Text size, units (default 32).
     #[serde(default = "font")]
     pub font: f64,
+    /// Where the text sits in the box: left, center (default) or right.
+    #[serde(default, skip_serializing_if = "Align::is_default")]
+    pub align: Align,
     /// Text colour, or the bar's fill, "#RRGGBB" or "#RRGGBBAA", or
     /// "{name}": the colour a value holds (scripts change it with
     /// game.ui_set, as "#RRGGBB"; white while it has none).
@@ -254,6 +273,7 @@ pub struct Placed {
     pub text: String,
     /// Pixels.
     pub font: f64,
+    pub align: Align,
     pub color: [u8; 4],
     pub background: Option<[u8; 4]>,
     /// Bars: how full, 0..1.
@@ -405,6 +425,7 @@ impl Layout {
                 rect: e.rect(width, height),
                 text: fill(&e.text, values),
                 font: e.font * s,
+                align: e.align,
                 color: colour_with(&e.color, values).unwrap_or([255; 4]),
                 background: e.background.as_deref().and_then(|b| colour_with(b, values)),
                 fill: fill_frac,
@@ -543,6 +564,7 @@ impl Layout {
             size,
             text: text.into(),
             font: 32.0,
+            align: Default::default(),
             color: if kind == Kind::Bar { "#D83A3A".into() } else { white() },
             background: bg.map(String::from),
             value: value.into(),
@@ -586,6 +608,7 @@ pub fn example() -> Layout {
         size,
         text: text.into(),
         font: 32.0,
+        align: Default::default(),
         color: white(),
         background: None,
         value: String::new(),

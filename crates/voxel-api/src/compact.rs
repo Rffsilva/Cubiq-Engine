@@ -267,7 +267,7 @@ impl Session {
                 Baked::Uniform(m) => got.iter().position(|g| g != m),
                 Baked::Model(h) => {
                     let want = self.models.get(h)?;
-                    got.iter().zip(want.voxels()).position(|(g, w)| g != w)
+                    got.iter().zip(want.voxels().iter()).position(|(g, w)| g != w)
                 }
             };
             if let Some(i) = bad {
