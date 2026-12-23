@@ -1,0 +1,29 @@
+name: Site
+
+# The website, cubiqengine.com. A change that only touches site/ runs this
+# and not the engine's build and tests (see paths-ignore in ci.yml).
+on:
+  push:
+    branches: [main, master]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  pull_request:
+    paths: ["site/**", ".github/workflows/site.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: Site links, scripts and downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Links, scripts and downloads
+        run: node site/check.mjs
+      - name: Cloudflare setup
+        working-directory: site
+        run: npx --yes wrangler@4 deploy --dry-run

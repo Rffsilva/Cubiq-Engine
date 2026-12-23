@@ -7,6 +7,8 @@ The landing page: plain HTML, CSS and one script, with no build step. Look at it
   When the page changes anyway, raise the fixed version in `index.html` too.
 - `demos.html` offers the games of Rffsilva/Cubiq-game-studio. `demos.js` moves each link to the game's newest
   release there (tag `<game>-v<version>`, files ending in `-mac.zip` and `-windows.zip`). A new game needs an entry by hand.
+- `node site/check.mjs` checks links, scripts and downloads. A pull request that only touches `site/` runs that
+  (`.github/workflows/site.yml`) instead of the engine's tests.
 - Every number on the page comes from a measurement or a real run. Check it before changing it.
 - `llms.txt` is the page for agents. `_headers` sets the response headers, `wrangler.jsonc` the Cloudflare setup.
 - Cloudflare publishes this folder when a change to it reaches `main` (Worker `cubiq-engine`, root directory `site`).
