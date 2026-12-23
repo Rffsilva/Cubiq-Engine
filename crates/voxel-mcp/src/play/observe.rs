@@ -1219,7 +1219,7 @@ impl PlaySession {
     }
 
     /// The start of a path from `from` to `to`.
-    fn way(&self, from: DVec3, to: DVec3) -> Option<Way> {
+    fn way(&mut self, from: DVec3, to: DVec3) -> Option<Way> {
         let p = self.nav_path(from, to, WAY_NODES).ok()?;
         if p.points.is_empty() {
             return None;
@@ -1357,7 +1357,7 @@ impl PlaySession {
                 }
                 still_since = ran;
                 path = self
-                    .nav_path_again(pos, goal, 40_000)
+                    .nav_path(pos, goal, 40_000)
                     .map(|p| {
                         short = !p.complete;
                         p.points

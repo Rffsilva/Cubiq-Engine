@@ -537,3 +537,38 @@ fn water_and_glass_are_see_through() {
         assert_eq!(g["outcome"] == "differs", *shows, "{name}: {g}");
     }
 }
+
+/// In a closed room no sky light shows along the corners: a light lookup
+/// that lands past the edge of a wall uses the light the wall has.
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn dark_rooms_have_no_bright_edges() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat"}));
+    c.ok(
+        "edit",
+        json!({"ops": [
+            {"op": "fill", "shape": {"kind": "box", "min": [230, 60, 0], "max": [242, 66, 10]}, "material": "concrete"},
+            {"op": "carve", "shape": {"kind": "box", "min": [231, 61, 1], "max": [241, 65, 9]}}
+        ]}),
+    );
+    let (r, _) = c.ok(
+        "render_view",
+        json!({"camera": {"position": [240, 63.5, 2], "look_at": [232, 62.5, 8.5]}, "width": 640, "height": 400, "view": "bounced_light"}),
+    );
+    let img = picture(&d.path().join("g"), &r);
+    // Both side walls, their corner and their edges at floor and ceiling:
+    // the bands were grainy and far brighter than any wall.
+    let mut bright = 0;
+    for y in 90..300 {
+        for x in 60..600 {
+            let i = ((y * img.width + x) * 4) as usize;
+            bright += (img.rgba[i..i + 3].iter().map(|c| *c as u32).sum::<u32>() > 3 * 118) as u32;
+        }
+    }
+    let share = bright as f32 / (210.0 * 540.0);
+    println!("bright share {share}");
+    assert!(share < 0.005, "{share} of the walls shines");
+}

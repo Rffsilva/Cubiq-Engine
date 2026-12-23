@@ -86,12 +86,13 @@ pub async fn check_project(
     project: String,
     players: Option<usize>,
     time_limit_s: Option<f64>,
+    max_minutes: Option<f64>,
 ) -> Result<GameCheckAll, String> {
     let (server, thread) = VoxelServer::new(ServerOptions {
         projects_root: Some(projects_root),
         ..Default::default()
     });
-    let r = server.check_all_direct(project, players, time_limit_s).await;
+    let r = server.check_all_direct(project, players, time_limit_s, max_minutes).await;
     drop(server);
     drop(thread);
     r.map_err(|e| match e.hint {

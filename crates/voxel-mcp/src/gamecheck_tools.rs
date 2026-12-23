@@ -17,8 +17,11 @@ use crate::play::{play_test_names, play_test_path};
 use crate::render_tools::rel;
 use crate::tools::{ToolError, VoxelServer};
 
-/// Real time one check may take.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
+/// Real minutes one world's check may take when nobody says.
+const MAX_MINUTES: f64 = 5.0;
+/// Time past `max_minutes` for a check to end what it is doing (a path
+/// search, the last ticks) before it is cut off without a result.
+const CHECK_GRACE: Duration = Duration::from_secs(180);
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +45,12 @@ pub struct GameCheckArgs {
     /// Game seconds allowed per goal (default 90, 5 to 600).
     #[serde(default)]
     pub time_limit_s: Option<f64>,
+    /// Real minutes the check may take (default 5, 0.01 to 600). When they
+    /// are up it stops where it is and reports what it saw; goals it had
+    /// no time for are marked `out_of_time`. Large worlds with many goals
+    /// need more, or `goals` that name the few that matter.
+    #[serde(default)]
+    pub max_minutes: Option<f64>,
     /// Bots run instead of walk.
     #[serde(default)]
     pub run: bool,
@@ -50,7 +59,7 @@ pub struct GameCheckArgs {
     /// no errors).
     #[serde(default)]
     pub save_as: Option<String>,
-    /// Keep `goals`, `win`, `time_limit_s` and `run` as this world's
+    /// Keep `goals`, `win`, `time_limit_s`, `max_minutes` and `run` as this world's
     /// check settings (tests/checks/<world>.json): later game_check calls
     /// without goals or win, game_check_all and `cubiq check` use them.
     #[serde(default)]
@@ -76,6 +85,10 @@ pub struct GameCheckAllArgs {
     /// settings, else 90).
     #[serde(default)]
     pub time_limit_s: Option<f64>,
+    /// Real minutes allowed per world (default: each world's saved check
+    /// settings, else 5).
+    #[serde(default)]
+    pub max_minutes: Option<f64>,
     /// Skip the saved play tests.
     #[serde(default)]
     pub skip_tests: bool,
@@ -122,6 +135,8 @@ pub struct SavedCheck {
     pub win: Option<WinCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_limit_s: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_minutes: Option<f64>,
     #[serde(default)]
     pub run: bool,
 }
@@ -153,6 +168,10 @@ fn plan_from(a: &GameCheckArgs) -> ApiResult<CheckPlan> {
     if !(limit.is_finite() && (5.0..=600.0).contains(&limit)) {
         return Err(ApiError::invalid("time_limit_s", "5 to 600 seconds"));
     }
+    let minutes = a.max_minutes.unwrap_or(MAX_MINUTES);
+    if !(minutes.is_finite() && (0.01..=600.0).contains(&minutes)) {
+        return Err(ApiError::invalid("max_minutes", "0.01 to 600 minutes"));
+    }
     if let Some(w) = &a.win {
         w.validate()?;
     }
@@ -168,6 +187,7 @@ fn plan_from(a: &GameCheckArgs) -> ApiResult<CheckPlan> {
         goals,
         win: a.win.clone(),
         time_limit: (limit * voxel_sim::TICK_HZ as f64).round() as u64,
+        max_real: Duration::from_secs_f64(minutes * 60.0),
         run: a.run && !matches!(a.skill, Some(gamecheck::Skill::Casual | gamecheck::Skill::Novice)),
         skill: a.skill.unwrap_or_default(),
     })
@@ -208,11 +228,13 @@ impl VoxelServer {
         project: String,
         players: Option<usize>,
         time_limit_s: Option<f64>,
+        max_minutes: Option<f64>,
     ) -> ApiResult<GameCheckAll> {
         self.session_call(move |s| s.project_open(&project).map(|_| ())).await?;
         let args = GameCheckAllArgs {
             players,
             time_limit_s,
+            max_minutes,
             skip_tests: false,
         };
         self.game_check_all(CancellationToken::new(), Parameters(args))
@@ -236,6 +258,7 @@ impl VoxelServer {
                 goals: a.goals.clone(),
                 win: a.win.clone(),
                 time_limit_s: a.time_limit_s,
+                max_minutes: a.max_minutes,
                 run: a.run,
             };
             let path = saved_check_path(&root, &world_for_settings);
@@ -250,6 +273,7 @@ impl VoxelServer {
             a.goals = saved.goals;
             a.win = saved.win;
             a.time_limit_s = a.time_limit_s.or(saved.time_limit_s);
+            a.max_minutes = a.max_minutes.or(saved.max_minutes);
             a.run |= saved.run;
             used_saved = true;
         }
@@ -275,7 +299,7 @@ impl VoxelServer {
             Err(e) if e.code == ErrorCode::InvalidArgument || e.code == ErrorCode::NotFound => return Err(e),
             Err(e) => return Ok(gamecheck::not_started(&world_name, &e)),
         };
-        let cancel = Cancel::new(Some(CHECK_TIMEOUT));
+        let cancel = Cancel::new(Some(plan.max_real + CHECK_GRACE));
         let c2 = cancel.clone();
         let watcher = tokio::spawn(async move {
             ct.cancelled().await;
@@ -393,7 +417,7 @@ impl VoxelServer {
 #[tool_router(router = gamecheck_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Is this game OK? Plays the open world's game (or `world`) headlessly to the end with bot players (default 2) and returns pass/fail with a plain-English summary. It finds the goals (triggers or entities named goal, finish, exit, coin, ...; or pass `goals`), checks the path finder can reach each from every spawn, then really drives the bots there through the game server, re-planning when stuck, and reports per goal: reached, time, path length, jumps, and where a player got stuck if not. It also checks the `win` condition (e.g. {\"hud_contains\": \"you win\"}), that nothing falls out of the world, script errors (with script:line), runaway entity counts, server tick time p50/p95/max against the 33 ms budget (measured on this machine), multiplayer sync and bandwidth per player. Gives suggestions for every failure. `save_as` saves the run as a play test for play_test_run. Stops any running game. Example: {\"win\": {\"hud_contains\": \"you win\"}, \"save_as\": \"beat-level-1\"}.",
+        description = "Is this game OK? Plays the open world's game (or `world`) headlessly to the end with bot players (default 2) and returns pass/fail with a plain-English summary. It finds the goals (triggers or entities named goal, finish, exit, coin, ...; or pass `goals`), checks the path finder can reach each from every spawn, then really drives the bots there through the game server, re-planning when stuck, and reports per goal: reached, time, path length, jumps, and where a player got stuck if not. It also checks the `win` condition (e.g. {\"hud_contains\": \"you win\"}), that nothing falls out of the world, script errors (with script:line), runaway entity counts, server tick time p50/p95/max against the 33 ms budget (measured on this machine), multiplayer sync and bandwidth per player. Gives suggestions for every failure. `max_minutes` (default 5) is the real time it may take: then it stops and reports what it saw. `save_as` saves the run as a play test for play_test_run. Stops any running game. Example: {\"win\": {\"hud_contains\": \"you win\"}, \"save_as\": \"beat-level-1\"}.",
         annotations(read_only_hint = false)
     )]
     async fn game_check(&self, ct: CancellationToken, Parameters(a): Parameters<GameCheckArgs>) -> Result<Json<GameReport>, ToolError> {
@@ -425,6 +449,7 @@ impl VoxelServer {
                     world: Some(w.name.clone()),
                     players: a.players,
                     time_limit_s: a.time_limit_s,
+                    max_minutes: a.max_minutes,
                     ..Default::default()
                 };
                 match self.game_check_inner(ct.clone(), args).await {

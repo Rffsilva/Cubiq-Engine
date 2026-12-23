@@ -817,7 +817,7 @@ impl PlaySession {
 
     /// A point on ground not walked yet, with a path to it: the nearest
     /// such cell centre 1 to 3 cells away (in direction `toward` first).
-    fn explore_goal(&self, me: DVec3, visited: &BTreeSet<(i32, i32)>, toward: Option<&str>) -> ApiResult<Option<DVec3>> {
+    fn explore_goal(&mut self, me: DVec3, visited: &BTreeSet<(i32, i32)>, toward: Option<&str>) -> ApiResult<Option<DVec3>> {
         let dirs = [
             ("N", 0, -1),
             ("NE", 1, -1),
