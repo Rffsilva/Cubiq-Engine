@@ -4,7 +4,7 @@ use glam::{DQuat, DVec3};
 
 use crate::body::{Body, exp, log, side, stem};
 use crate::held::Held;
-use crate::motion::Motion;
+use crate::motion::{Motion, Placed};
 use crate::play::{face, reach};
 
 /// The same movement on another body: every bone it shares by name is
@@ -22,6 +22,7 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
     let feet: Vec<(usize, usize)> = (0..n)
         .filter(|&i| stem(&body.bones[i].name) == "foot" && side(&body.bones[i].name) != crate::body::Side::Middle)
         .filter_map(|i| Some((i, map[i]?)))
+        .filter(|_| m.body.kind == "human")
         .collect();
     let hands: Vec<(usize, usize)> = (0..n)
         .filter(|&i| m.body.kind == "human" && stem(&body.bones[i].name) == "hand")
@@ -29,10 +30,13 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
         .collect();
     let tall = m.body.height();
     let rest = (body.rest(), m.body.rest());
+    let paws = if m.body.kind == "human" { Vec::new() } else { paws(m, body) };
+    // Animals' hips are not over the middle, and not equally far from it.
+    let aside = (rest.0[0] - rest.1[0] * scale) * DVec3::new(1.0, 0.0, 1.0);
     let mut body = body.clone();
     if body.held.is_empty() {
         // What it holds goes along, in hands of the new size.
-        body.held = held_by(m, &body);
+        body.held = held_by(&m.body, &body);
     }
     let body = &body;
     let mut out = Motion {
@@ -44,19 +48,25 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
     };
     for f in 0..m.frames() {
         let p = m.placed(f);
-        let root = p.at[0] * scale;
+        let root = p.at[0] * scale + aside;
         let mut world: Vec<DQuat> = Vec::with_capacity(n);
         let mut turns: Vec<DQuat> = Vec::with_capacity(n);
         for (i, b) in body.bones.iter().enumerate() {
             let parent = b.parent.map_or(DQuat::IDENTITY, |j| world[j]);
             // A bone the recording lacks goes with its parent.
             let w = map[i].map_or(parent, |j| p.rot[j]);
+            let w = paws.iter().find(|x| x.0 == i).map_or(w, |x| p.rot[x.1]);
             world.push(w);
             turns.push((parent.inverse() * w).normalize());
         }
+        for &(i, j) in &paws {
+            // As far from where it rests as in the movement.
+            reach(body, root, &mut turns, i, rest.0[i] + (p.at[j] - rest.1[j]) * scale);
+            face(body, root, &mut turns, i, world[i]);
+        }
         for &(i, j) in &feet {
             // The ankle where it was, scaled, over its own resting height.
-            let at = p.at[j] * scale + DVec3::Y * (rest.0[i].y - rest.1[j].y * scale);
+            let at = p.at[j] * scale + aside + DVec3::Y * (rest.0[i].y - rest.1[j].y * scale);
             reach(body, root, &mut turns, i, at);
             face(body, root, &mut turns, i, world[i]);
         }
@@ -69,7 +79,7 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
                 continue;
             }
             let now = crate::motion::place(body, root, &turns);
-            let mut at = now.at[i].lerp(p.at[j] * scale, near * near * (3.0 - 2.0 * near));
+            let mut at = now.at[i].lerp(p.at[j] * scale + aside, near * near * (3.0 - 2.0 * near));
             // The palm hangs from the wrist: keep its tip out of the floor.
             let hang = (now.at[i].y - now.end(body, i).y).max(0.0);
             at.y = at.y.max(hang);
@@ -84,11 +94,83 @@ pub fn onto(m: &Motion, body: &Body) -> Motion {
     out
 }
 
-fn held_by(m: &Motion, body: &Body) -> Vec<Held> {
-    let to = |i: usize| body.index(&m.body.bones[i].name);
-    let size = |i: usize, j: usize| body.bones[j].at.length() / m.body.bones[i].at.length().max(1e-6);
-    m.body
-        .held
+/// The ends an animal stands on, front and back, with the joint of `m` each
+/// goes by: a foot in one piece goes by the toes of one that has them.
+fn paws(m: &Motion, body: &Body) -> Vec<(usize, usize)> {
+    let toe = |b: &Body, i: usize| b.children(i).find(|&c| stem(&b.bones[c].name) == "toe");
+    let (rest, tall) = (m.body.rest(), m.body.height());
+    (0..body.bones.len())
+        .filter(|&i| side(&body.bones[i].name) != crate::body::Side::Middle && matches!(stem(&body.bones[i].name), "foot" | "hand"))
+        .filter_map(|i| {
+            let j = m.body.index(&body.bones[i].name)?;
+            let j = toe(&m.body, j).filter(|_| toe(body, i).is_none()).unwrap_or(j);
+            (rest[j].y < 0.3 * tall).then_some((i, j))
+        })
+        .collect()
+}
+
+/// How big the parts of a body are around its bones: the middle of each
+/// from its joint, and half its size, for those that are known.
+pub type Bulk = Vec<Option<(DVec3, DVec3)>>;
+
+/// An animal's trunk and tail kept over the floor on a body of flesh: a
+/// thick one comes to rest higher than its bones say. The paws stay where
+/// they are.
+pub fn clear_floor(m: &mut Motion, bulk: &Bulk) {
+    let n = m.body.bones.len();
+    let rest = m.body.rest();
+    // The lowest point of a rounded part.
+    let low = |p: &Placed, i: usize| -> Option<f64> {
+        let (mid, half) = (*bulk.get(i)?)?;
+        let up = p.rot[i].inverse() * DVec3::Y;
+        Some((p.at[i] + p.rot[i] * mid).y - (up * half).length())
+    };
+    let trunk: Vec<usize> = (0..n)
+        .filter(|&i| matches!(stem(&m.body.bones[i].name), "hips" | "spine" | "chest"))
+        .collect();
+    let paws: Vec<usize> = (0..n)
+        .filter(|&i| matches!(stem(&m.body.bones[i].name), "foot" | "hand") && rest[i].y < 0.3 * m.body.height())
+        .collect();
+    let tails: Vec<usize> = (0..n).filter(|&i| stem(&m.body.bones[i].name).starts_with("tail")).collect();
+    for f in 0..m.frames() {
+        let p = m.placed(f);
+        let deep = trunk.iter().filter_map(|&i| low(&p, i)).fold(0.0, f64::min);
+        if deep < 0.0 {
+            m.root[f].y -= deep;
+            let (root, turns) = (m.root[f], &mut m.turns[f * n..(f + 1) * n]);
+            for &i in &paws {
+                reach(&m.body, root, turns, i, p.at[i]);
+                face(&m.body, root, turns, i, p.rot[i]);
+            }
+        }
+        // A tail that would go through the floor lies on it.
+        for &i in &tails {
+            let p = m.placed(f);
+            let (mid, half) = bulk.get(i).copied().flatten().unwrap_or_default();
+            let end = m
+                .body
+                .children(i)
+                .next()
+                .map_or(m.body.bones[i].tip.unwrap_or(mid * 2.0), |c| m.body.bones[c].at);
+            let thick = half.min_element();
+            let (from, to) = (p.at[i], p.at[i] + p.rot[i] * end);
+            if to.y >= thick || end.length() < 1e-6 {
+                continue;
+            }
+            let flat = (to - from) * DVec3::new(1.0, 0.0, 1.0);
+            let drop = (from.y - thick).clamp(-end.length(), end.length());
+            let along = flat.normalize_or(p.rot[0] * -DVec3::X * DVec3::new(1.0, 0.0, 1.0));
+            let aim = along * (end.length_squared() - drop * drop).max(0.0).sqrt() - DVec3::Y * drop;
+            let turn = DQuat::from_rotation_arc((to - from).normalize(), aim.normalize_or(DVec3::X)) * p.rot[i];
+            face(&m.body, m.root[f], &mut m.turns[f * n..(f + 1) * n], i, turn);
+        }
+    }
+}
+
+pub(crate) fn held_by(from: &Body, body: &Body) -> Vec<Held> {
+    let to = |i: usize| body.index(&from.bones[i].name);
+    let size = |i: usize, j: usize| body.bones[j].at.length() / from.bones[i].at.length().max(1e-6);
+    from.held
         .iter()
         .filter_map(|h| {
             let hand = to(h.hand)?;

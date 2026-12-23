@@ -2,7 +2,7 @@
 
 use glam::{DQuat, DVec3};
 use voxel_kata::body::{Body, Bone, stem};
-use voxel_kata::change::onto;
+use voxel_kata::change::{clear_floor, onto};
 use voxel_kata::curve::fit;
 use voxel_kata::eyes::Sight;
 use voxel_kata::lang::arc;
@@ -79,7 +79,17 @@ pub fn body_of(rig: &Rig) -> Option<Body> {
 /// `kata` as a clip of `rig`, and the parts that nothing moves. With
 /// `stays` the travel is taken out (the game moves the character).
 pub fn clip(rig: &Rig, kata: &Kata, stays: bool) -> (Clip, Vec<String>) {
+    clip_sized(rig, kata, stays, &|_| None)
+}
+
+/// [`clip`] for a rig whose parts' sizes are known (metres, by the part's
+/// place in the rig): an animal's belly then lies on the floor, not in it.
+pub fn clip_sized(rig: &Rig, kata: &Kata, stays: bool, size: &dyn Fn(usize) -> Option<DVec3>) -> (Clip, Vec<String>) {
     let mut m = kata.motion(60.0);
+    play::settle(&mut m);
+    if stays {
+        play::ahead(&mut m);
+    }
     let way = if stays { play::stay(&mut m) } else { 0.0 };
     let speed = kata.speed;
     let events = kata
@@ -90,7 +100,7 @@ pub fn clip(rig: &Rig, kata: &Kata, stays: bool) -> (Clip, Vec<String>) {
             name: n.clone(),
         })
         .collect();
-    let (mut clip, missed) = motion_clip(rig, &m, events);
+    let (mut clip, missed) = sized(rig, &m, events, size);
     if m.looped {
         clip.speed = pace(rig, &m.body, way, clip.length);
     }
@@ -113,6 +123,8 @@ pub fn from_source(rig: &Rig, source: &str) -> Result<Clip, String> {
 /// goes over into another in mid-step) and says "step" at each landing.
 pub fn gait(rig: &Rig, kata: &Kata) -> Clip {
     let mut m = kata.motion(60.0);
+    play::settle(&mut m);
+    play::ahead(&mut m);
     let n = m.frames();
     let landings = |m: &Motion| -> Vec<(usize, bool)> {
         let s = Sight::new(m);
@@ -234,7 +246,7 @@ pub fn carried(rig: &Rig, body: &Body) -> Vec<Carried> {
 /// The speed of a loop that went `way` metres on `body`, on `rig`.
 fn pace(rig: &Rig, body: &Body, way: f64, seconds: f64) -> Option<f64> {
     let v = way * hip_height(rig, body) / body.bones[0].at.y.max(1e-6) / seconds;
-    (v > 0.2).then_some((v * 100.0).round() / 100.0)
+    (v > 0.2).then_some((v * 1000.0).round() / 1000.0)
 }
 
 /// How high the rig's hips (or its legs' joints) are.
@@ -250,17 +262,33 @@ fn hip_height(rig: &Rig, body: &Body) -> f64 {
 
 /// Any movement as a clip of `rig`.
 pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<String>) {
-    let m = match body_of(rig) {
-        Some(b)
+    sized(rig, m, events, &|_| None)
+}
+
+fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> Option<DVec3>) -> (Clip, Vec<String>) {
+    let own = body_of(rig);
+    let animal = own.is_some() && m.body.kind != "human";
+    let mut m = match own {
+        Some(mut b)
             if b.bones
                 .iter()
                 .map(|b| (&b.name, b.at))
                 .ne(m.body.bones.iter().map(|b| (&b.name, b.at))) =>
         {
+            b.kind = m.body.kind.clone();
             onto(m, &b)
         }
         _ => m.clone(),
     };
+    if animal {
+        let mut bulk = vec![None; m.body.bones.len()];
+        for (i, p) in rig.parts.iter().enumerate() {
+            if let Some(b) = bone_of(rig, &m.body, &p.name) {
+                bulk[b] = size(i).map(|s| (DVec3::from_array(p.offset), s / 2.0));
+            }
+        }
+        clear_floor(&mut m, &bulk);
+    }
     let body = &m.body;
     let bones: Vec<Option<usize>> = rig.parts.iter().map(|p| bone_of(rig, body, &p.name)).collect();
     let parent: Vec<Option<usize>> = rig
@@ -290,6 +318,10 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
     // How big the rig is against the body.
     let hip = hip_height(rig, body);
     let scale = hip / rest[0].y.max(1e-6);
+    // What the whole turns about: an animal's hips are far behind its middle.
+    let hips = (0..rig.parts.len())
+        .find(|&i| parent[i].is_none() && bones[i] == Some(0))
+        .map_or(DVec3::Y * hip, |i| DVec3::from_array(rig.parts[i].pivot));
     let n = rig.parts.len();
     let looped = m.looped;
     let frames = m.frames() + usize::from(looped);
@@ -316,7 +348,6 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
             shifts[i].push(if parent[i].is_none() {
                 // Parts that hang from nothing go where the hips take them.
                 let at = DVec3::from_array(rig.parts[i].pivot);
-                let hips = DVec3::new(0.0, hip, 0.0);
                 hips + moved + p.rot[0] * (at - hips) - at
             } else {
                 DVec3::ZERO
@@ -338,8 +369,11 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
         if still {
             continue;
         }
-        let a = fit(&turns[i], 60.0, 0.6f64.to_radians(), 2.4, q);
-        let b = fit(&shifts[i], 60.0, 0.003, 10.0, |v| v);
+        // A leg's small errors add up to a foot that creeps.
+        let stands = bones[i].is_some_and(|b| b == 0 || matches!(stem(&body.bones[b].name), "leg" | "knee" | "foot"));
+        let close = if looped && stands { 0.25f64 } else { 0.6 };
+        let a = fit(&turns[i], 60.0, close.to_radians(), 2.4, q);
+        let b = fit(&shifts[i], 60.0, if looped { 0.0015 } else { 0.003 }, 10.0, |v| v);
         // Both on the same keys: a key holds a turn and a shift.
         let mut at: Vec<usize> = a
             .iter()
@@ -383,6 +417,18 @@ pub fn motion_clip(rig: &Rig, m: &Motion, events: Vec<ClipEvent>) -> (Clip, Vec<
     (out, missed)
 }
 
+/// [`motion_of`] a clip the way a game shows it: one with a speed goes
+/// ahead at it, so that its feet are seen to stand or slide.
+pub fn going(rig: &Rig, clip: &Clip) -> Motion {
+    let mut m = motion_of(rig, clip);
+    if let Some(v) = clip.speed.filter(|_| clip.looping) {
+        for (f, p) in m.root.iter_mut().enumerate() {
+            p.x += v * f as f64 / m.fps;
+        }
+    }
+    m
+}
+
 /// A rig's clip as a movement, for the eyes and the compare. The rig needs
 /// parts named like bones; others are kept under their own names.
 pub fn motion_of(rig: &Rig, clip: &Clip) -> Motion {
@@ -419,13 +465,22 @@ pub fn motion_of(rig: &Rig, clip: &Clip) -> Motion {
         });
     }
     let all = ["knee_l", "knee_r", "foot_l", "foot_r", "elbow_l", "elbow_r", "hips"];
-    let person = all.iter().all(|n| bones.iter().any(|b| b.name == *n));
+    let mut body = Body {
+        kind: "custom".into(),
+        bones,
+        held: Vec::new(),
+    };
+    // An animal's rig has the same names, but it stands on its arms too.
+    let rest = body.rest();
+    let hips = body.index("hips").map_or(0.0, |i| rest[i].y);
+    let paws = ["elbow_l", "elbow_r"]
+        .iter()
+        .any(|n| body.index(n).is_some_and(|i| rest[i].y < 0.75 * hips));
+    if !paws && all.iter().all(|n| body.index(n).is_some()) {
+        body.kind = "human".into();
+    }
     let mut m = Motion {
-        body: Body {
-            kind: if person { "human" } else { "custom" }.into(),
-            bones,
-            held: Vec::new(),
-        },
+        body,
         fps,
         root: Vec::with_capacity(count),
         turns: Vec::new(),
