@@ -285,6 +285,7 @@ fn project_materials_can_be_liquid() {
             variation: 0.2,
             liquid: true,
             transparency: 0.0,
+            strands: None,
             description: String::new(),
         })
         .unwrap()
@@ -356,6 +357,7 @@ fn glass_stops_bodies_but_not_eyes() {
         variation: 0.0,
         liquid: false,
         transparency,
+        strands: None,
         surface: None,
         description: String::new(),
     };

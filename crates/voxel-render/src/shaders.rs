@@ -29,6 +29,11 @@ const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
 const GI_RESOLVE: &str = include_str!("../shaders/gi_resolve.wgsl");
 const GI_EMITTERS: &str = include_str!("../shaders/gi_emitters.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
+const STRANDS: &str = include_str!("../shaders/strands.wgsl");
+const STRANDS_GATHER: &str = include_str!("../shaders/strands_gather.wgsl");
+pub const STRANDS_ARGS: &str = include_str!("../shaders/strands_args.wgsl");
+const STRANDS_DRAW: &str = include_str!("../shaders/strands_draw.wgsl");
+pub const STRANDS_SEED: &str = include_str!("../shaders/strands_seed.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
 /// OPT_TEMPORAL_PACKED_HISTORY: the temporal history is one u32 per pixel
@@ -479,6 +484,31 @@ pub fn gi_emitters() -> String {
     format!("{LIGHT}\n{}\n{GI_EMITTERS}", gi_lib())
 }
 
+/// Finding and lighting strands (strands_gather.wgsl) for a GI quality.
+pub fn strands_gather(gi_quality: u32) -> String {
+    if gi_quality == 0 {
+        let body = swap_all(STRANDS_GATHER, "// GI {", "// GI }", "");
+        return format!("{LIGHT}\n{STRANDS}\n{body}");
+    }
+    format!("{LIGHT}\n{}\n{STRANDS}\n{STRANDS_GATHER}", gi_lib())
+}
+
+/// [`strands_gather`] with sunlight that passes through water and glass.
+pub fn strands_gather_through(gi_quality: u32) -> String {
+    let body = fill(
+        &strands_gather(gi_quality),
+        &[("// CLEAR STRANDS\n    return 1.0;", "return clear_grey(cl_through);")],
+    );
+    source(&through_world(), &body)
+}
+
+/// Drawing strands (strands_draw.wgsl), with the sky and fog of shade.wgsl.
+pub fn strands_draw() -> String {
+    let a = SHADE.find("// SKY {").expect("sky block");
+    let b = SHADE.find("// SKY }").expect("sky block end");
+    format!("{LIGHT}\n{}\n{STRANDS}\n{STRANDS_DRAW}", &SHADE[a..b])
+}
+
 /// Emitter table slots and list capacity (gi.wgsl GI_EMIT_SLOTS,
 /// GI_EMIT_LIST), for the buffer sizes.
 pub const GI_EMIT_SLOTS: u32 = 4096;
@@ -554,6 +584,13 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("gi update", gi_update(1, false)));
     v.push(("gi resolve", with_world(&gi_resolve())));
     v.push(("gi emitters", with_world(&gi_emitters())));
+    v.push(("strands gather", with_world(&strands_gather(1))));
+    v.push(("strands gather gi 0", with_world(&strands_gather(0))));
+    v.push(("strands gather through", strands_gather_through(1)));
+    v.push(("strands gather through gi 0", strands_gather_through(0)));
+    v.push(("strands args", with_common(STRANDS_ARGS)));
+    v.push(("strands draw", with_world(&strands_draw())));
+    v.push(("strands seed", with_world(STRANDS_SEED)));
     v.push(("temporal", with_world(&temporal_variant(false))));
     v.push(("temporal packed", with_world(&temporal_variant(true))));
     v

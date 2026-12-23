@@ -155,6 +155,11 @@ pub const PALETTE: &[LibMaterial] = &[
     mat("lib_orange", 0xe07b28, 0.8, 0.0, false, "orange: beaks, carrots"),
     mat("lib_snow", 0xf4f8fb, 0.9, 0.0, false, "snow"),
     mat("lib_spark", 0xfff2b0, 0.5, 1.0, false, "bright sparkle, glows"),
+    mat("lib_wool", 0xefeae0, 0.95, 0.0, false, "sheep's wool"),
+    mat("lib_fur_white", 0xe6e2da, 0.95, 0.0, false, "white fur: bellies, muzzles"),
+    mat("lib_fur_dark", 0x3a3836, 0.95, 0.0, false, "dark grey fur"),
+    mat("lib_leaf_red", 0xb03a22, 0.85, 0.0, false, "red autumn leaves"),
+    mat("lib_leaf_yellow", 0xd9a92c, 0.85, 0.0, false, "yellow autumn leaves"),
 ];
 
 /// Colour numbers, for readable model code.
@@ -208,11 +213,53 @@ pub mod c {
     pub const ORANGE: u8 = 47;
     pub const SNOW: u8 = 48;
     pub const SPARK: u8 = 49;
+    pub const WOOL: u8 = 50;
+    pub const FUR_W: u8 = 51;
+    pub const FUR_D: u8 = 52;
+    pub const LEAF_R: u8 = 53;
+    pub const LEAF_Y: u8 = 54;
 }
 
 /// A library colour by number.
 pub fn colour(n: u8) -> Option<&'static LibMaterial> {
     PALETTE.get((n as usize).checked_sub(1)?)
+}
+
+/// Leaves, fur and hair growing on a library colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LibStrands {
+    /// "grass", "leaves" or "fur".
+    pub kind: &'static str,
+    /// Metres.
+    pub length: f64,
+    pub width: f64,
+    /// 1 = the kind's usual.
+    pub density: f64,
+    /// 0 stiff to 1 limp.
+    pub bend: f64,
+}
+
+/// What grows on a library colour, by material name.
+pub fn strands(name: &str) -> Option<LibStrands> {
+    let s = |kind, length, width, density, bend| {
+        Some(LibStrands {
+            kind,
+            length,
+            width,
+            density,
+            bend,
+        })
+    };
+    match name {
+        "lib_leaf" | "lib_leaf_autumn" | "lib_leaf_light" | "lib_leaf_red" | "lib_leaf_yellow" => s("leaves", 0.1, 0.05, 1.0, 0.4),
+        "lib_leaf_dark" => s("leaves", 0.12, 0.03, 1.4, 0.3),
+        "lib_wool" => s("fur", 0.03, 0.006, 0.8, 0.2),
+        "lib_fur_grey" | "lib_fur_brown" | "lib_fur_white" | "lib_fur_dark" => s("fur", 0.03, 0.0028, 1.2, 0.8),
+        "lib_hair" | "lib_hair_blond" => s("fur", 0.05, 0.0025, 1.2, 0.9),
+        "lib_hay" => s("fur", 0.07, 0.005, 0.25, 0.3),
+        "lib_moss" => s("fur", 0.02, 0.005, 0.5, 0.3),
+        _ => None,
+    }
 }
 
 /// A library colour by material name.

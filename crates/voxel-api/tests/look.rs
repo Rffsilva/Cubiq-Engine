@@ -80,6 +80,7 @@ fn lighting_and_materials() {
             metal: true,
             liquid: false,
             transparency: 0.0,
+            strands: None,
             variation: 0.0,
             description: String::new(),
         })

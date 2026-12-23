@@ -12,6 +12,7 @@ use voxel_core::materials::{
 };
 
 use crate::error::{ApiError, ApiResult};
+use crate::strands::StrandSpec;
 use crate::textures::Surface;
 
 /// A material given by name (`"rock"`) or numeric id (`3`).
@@ -92,12 +93,15 @@ pub struct MaterialInfo {
     /// Texture and rounded light, when it has any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
+    /// Grass blades, leaves or fur growing on it, sizes in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strands: Option<StrandSpec>,
     /// True for the project's own materials, false for built-ins.
     #[serde(default)]
     pub project: bool,
 }
 
-fn to_srgb(x: f32) -> u8 {
+pub(crate) fn to_srgb(x: f32) -> u8 {
     let s = if x <= 0.003_130_8 {
         x * 12.92
     } else {
@@ -130,6 +134,7 @@ pub fn list() -> Vec<MaterialInfo> {
                 liquid: i == id::WATER,
                 transparency: voxel_core::materials::transparency(m.packed),
                 surface: default_surface(i),
+                strands: m.strands.as_ref().map(StrandSpec::describe),
                 project: false,
             }
         })
@@ -215,6 +220,10 @@ pub struct ProjectMaterial {
     /// Texture and rounded light.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
+    /// Grass blades, leaves or fur growing on it, moved by the wind. Left
+    /// out: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strands: Option<StrandSpec>,
 }
 
 fn is_zero(x: &f32) -> bool {
@@ -264,6 +273,10 @@ pub struct MaterialSpec {
     /// unchanged for one that exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
+    /// Grass blades, leaves or fur growing on it, moved by the wind. Left
+    /// out: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strands: Option<StrandSpec>,
     #[serde(default)]
     pub description: String,
 }
@@ -281,6 +294,17 @@ struct MaterialsFile {
     look: BTreeMap<String, Surface>,
     #[serde(default, rename = "material")]
     materials: Vec<ProjectMaterial>,
+    /// Built-in materials whose strands this project changed.
+    #[serde(default, rename = "builtin_strands", skip_serializing_if = "Vec::is_empty")]
+    builtin: Vec<BuiltinStrands>,
+}
+
+/// A built-in material's strands as a project wants them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuiltinStrands {
+    material: String,
+    strands: StrandSpec,
 }
 
 pub fn parse_color(field: &str, c: &str) -> ApiResult<u32> {
@@ -291,6 +315,11 @@ pub fn parse_color(field: &str, c: &str) -> ApiResult<u32> {
     Ok(u32::from_str_radix(h, 16).unwrap())
 }
 
+/// Strands as saved, which were checked before (none if they are bad).
+fn built(s: &Option<StrandSpec>) -> Option<voxel_core::strands::Strands> {
+    s.as_ref().and_then(|s| s.build().ok().flatten())
+}
+
 /// Built-in materials plus one project's own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Materials {
@@ -299,6 +328,7 @@ pub struct Materials {
     look: BTreeMap<String, Surface>,
     /// The project's own textures.
     pub(crate) textures: BTreeMap<String, Arc<voxel_grain::Recipe>>,
+    builtin: Vec<BuiltinStrands>,
 }
 
 impl Materials {
@@ -324,6 +354,7 @@ impl Materials {
             project: f.materials,
             look: f.look,
             textures: crate::textures::load(project_root),
+            builtin: f.builtin,
         };
         m.check()
             .map_err(|e| ApiError::new(crate::ErrorCode::Corrupt, format!("{}: {e}", p.display())))?;
@@ -355,6 +386,15 @@ impl Materials {
         for (n, s) in &self.look {
             s.check().map_err(|e| format!("look '{n}': {e}"))?;
         }
+        for m in &self.project {
+            if let Some(s) = &m.strands {
+                s.build().map_err(|e| format!("material '{}': {}", m.name, e.message))?;
+            }
+        }
+        for b in &self.builtin {
+            resolve("material", &b.material.as_str().into()).map_err(|e| e.message)?;
+            b.strands.build().map_err(|e| format!("material '{}': {}", b.material, e.message))?;
+        }
         Ok(())
     }
 
@@ -367,6 +407,7 @@ impl Materials {
             },
             look: self.look.clone(),
             materials: self.project.clone(),
+            builtin: self.builtin.clone(),
         };
         let text = format!(
             "# Project materials: ids are permanent, names and colours can change.\n{}",
@@ -381,7 +422,7 @@ impl Materials {
     }
 
     /// Create a material, or change the one with that name. Returns its id.
-    /// A changed material keeps its metal, variation, liquid and transparency
+    /// A changed material keeps its metal, variation, liquid, transparency and strands
     /// settings.
     pub fn define(&mut self, name: &str, color: &str, roughness: f32, emission: f32, description: &str) -> ApiResult<u16> {
         let old = self.project.iter().find(|m| m.name == name);
@@ -395,6 +436,7 @@ impl Materials {
             liquid: old.is_some_and(|m| m.liquid),
             transparency: old.map_or(0.0, |m| m.transparency),
             surface: None,
+            strands: old.and_then(|m| m.strands.clone()),
             description: description.into(),
         };
         self.define_full(&spec)
@@ -412,6 +454,7 @@ impl Materials {
             liquid,
             transparency,
             surface,
+            strands,
             description,
         } = spec;
         let (name, color, roughness, emission, metal, variation, liquid) =
@@ -458,6 +501,11 @@ impl Materials {
         if description.chars().count() > 200 {
             return Err(ApiError::invalid("description", "at most 200 characters"));
         }
+        // "none" is the same as not having any.
+        let strands = match strands {
+            Some(s) if s.build()?.is_some() => Some(s.clone()),
+            _ => None,
+        };
         let color = format!("#{:06x}", parse_color("color", color)?);
         if let Some(m) = self.project.iter_mut().find(|m| m.name == name) {
             m.color = color;
@@ -470,6 +518,7 @@ impl Materials {
             if surface.is_some() {
                 m.surface = surface.clone();
             }
+            m.strands = strands;
             m.description = description.as_str().into();
             return Ok(m.id);
         }
@@ -498,6 +547,7 @@ impl Materials {
             liquid,
             transparency,
             surface: surface.clone(),
+            strands,
         });
         Ok(id)
     }
@@ -526,6 +576,38 @@ impl Materials {
         } else {
             self.look.insert(name.to_string(), s);
         }
+    }
+
+    /// Give a material strands, change them, or take them away (kind
+    /// "none"); built-in materials too. `None` puts a built-in material
+    /// back as it comes and takes a project material's strands away.
+    pub fn set_strands(&mut self, field: &str, material: &MaterialRef, strands: Option<&StrandSpec>) -> ApiResult<u16> {
+        let id = self.resolve(field, material)?;
+        let none = match strands {
+            Some(s) => s.build()?.is_none(),
+            None => true,
+        };
+        if let Some(m) = self.project.iter_mut().find(|m| m.id == id) {
+            m.strands = strands.filter(|_| !none).cloned();
+            return Ok(id);
+        }
+        let name = name_of(id).expect("resolved").to_string();
+        self.builtin.retain(|b| b.material != name);
+        if let Some(s) = strands {
+            self.builtin.push(BuiltinStrands {
+                material: name,
+                strands: s.clone(),
+            });
+        }
+        Ok(id)
+    }
+
+    /// A built-in material's strands in this project, if it changed them.
+    fn builtin_strands(&self) -> impl Iterator<Item = (u16, Option<voxel_core::strands::Strands>)> {
+        self.builtin.iter().filter_map(|b| {
+            let id = BUILTIN.iter().find(|m| m.1 == b.material)?.0;
+            Some((id, b.strands.build().ok()?))
+        })
     }
 
     /// Whether a project material has this name.
@@ -580,6 +662,11 @@ impl Materials {
                 i.surface = Some(l.clone());
             }
         }
+        for (id, s) in self.builtin_strands() {
+            if let Some(m) = v.iter_mut().find(|m| m.id == id) {
+                m.strands = s.as_ref().map(StrandSpec::describe);
+            }
+        }
         v.extend(self.project.iter().map(|m| MaterialInfo {
             surface: m.surface.clone(),
             id: m.id,
@@ -593,6 +680,7 @@ impl Materials {
             variation: m.variation,
             liquid: m.liquid || m.name == "water",
             transparency: m.transparency,
+            strands: built(&m.strands).as_ref().map(StrandSpec::describe),
             project: true,
         }));
         v
@@ -647,6 +735,9 @@ impl Materials {
                 m.packed = m.packed & 0x00ff_ffff | (speckle as u32) << 24;
             }
         }
+        for (id, s) in self.builtin_strands() {
+            t[id as usize].strands = s;
+        }
         for m in &self.project {
             let rgb = parse_color("color", &m.color).unwrap_or(0xff00ff);
             let mut g = from_srgb(rgb, (m.roughness * 255.0).round() as u8, (m.emission * 255.0).round() as u8);
@@ -663,6 +754,7 @@ impl Materials {
             if let Some(s) = &m.surface {
                 g.surface = gpu(s).1;
             }
+            g.strands = built(&m.strands);
             t[m.id as usize] = g;
         }
         p
@@ -703,6 +795,15 @@ mod tests {
         assert!(m.define("x", "red", 0.5, 0.0, "").is_err());
         assert_eq!(m.by_color(0x108080), Some(b));
         assert_eq!(m.gpu_table().len(), b as usize + 1);
+        // Strands: on a project's material, off a built-in one.
+        m.set_strands("m", &"teal_tile".into(), Some(&StrandSpec::of("fur"))).unwrap();
+        m.set_strands("m", &"grass".into(), Some(&StrandSpec::of("none"))).unwrap();
+        let t = m.gpu_table();
+        assert!(t[b as usize].strands.is_some() && t[id::GRASS as usize].strands.is_none());
+        assert!(t[id::LEAVES as usize].strands.is_some());
+        // A new colour keeps them.
+        m.define("teal_tile", "#108080", 0.4, 0.0, "").unwrap();
+        assert!(m.gpu_table()[b as usize].strands.is_some());
         m.save(d.path()).unwrap();
         assert_eq!(Materials::load(d.path()).unwrap(), m);
         assert_eq!(m.list().len(), 22);

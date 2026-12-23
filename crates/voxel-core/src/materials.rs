@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use bytemuck::{Pod, Zeroable};
+use crate::strands::{Strands, StrandsGpu, builtin};
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+/// One material as the renderer needs it.
+#[derive(Clone, Copy, Debug)]
 pub struct MaterialGpu {
     /// Linear albedo.
     pub albedo: [f32; 3],
@@ -15,15 +15,29 @@ pub struct MaterialGpu {
     pub packed: u32,
     /// Texture and rounded light: see [`surface`].
     pub surface: [f32; 4],
+    /// Grass blades, leaves or fur growing on it.
+    pub strands: Option<Strands>,
 }
 
 impl MaterialGpu {
-    /// A plain material: no texture, cube faces lit flat.
+    /// The shading table's row: linear albedo, the packed word, surface.
+    pub fn row(&self) -> [u32; 8] {
+        let a = self.albedo.map(f32::to_bits);
+        let s = self.surface.map(f32::to_bits);
+        [a[0], a[1], a[2], self.packed, s[0], s[1], s[2], s[3]]
+    }
+
+    pub fn strands_row(&self) -> StrandsGpu {
+        StrandsGpu::new(self.strands.as_ref(), self.albedo)
+    }
+
+    /// A plain material: no texture, cube faces lit flat, nothing growing.
     pub const fn plain(albedo: [f32; 3], packed: u32) -> Self {
         Self {
             albedo,
             packed,
             surface: [0.0; 4],
+            strands: None,
         }
     }
 }
@@ -175,6 +189,7 @@ pub fn table() -> Vec<MaterialGpu> {
         if let Some(l) = layer {
             m.surface = surface(layer, voxel_grain::builtin()[l].size, 1.0, round);
         }
+        m.strands = builtin(i);
         t[i as usize] = m;
     };
     set(GRASS, 0x5a8a3a, 220, 0);

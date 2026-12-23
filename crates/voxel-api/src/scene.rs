@@ -1238,6 +1238,7 @@ impl Session {
                     variation: m.variation,
                     liquid: m.liquid,
                     transparency: m.transparency,
+                    strands: m.strands.clone(),
                     description: m.description.clone(),
                 };
                 steps.push(with_op("material", to_value(&spec)));

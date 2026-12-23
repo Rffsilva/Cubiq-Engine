@@ -224,6 +224,7 @@ fn spec_of(m: &MaterialInfo) -> MaterialSpec {
         variation: m.variation,
         liquid: m.liquid,
         transparency: m.transparency,
+        strands: m.strands.clone(),
         description: m.description.clone(),
     }
 }
@@ -280,6 +281,7 @@ fn materials(ui: &mut egui::Ui, st: &mut EditorState) {
             variation: voxel_api::materials::default_variation(),
             liquid: false,
             transparency: 0.0,
+            strands: None,
             description: String::new(),
         });
     }

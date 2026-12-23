@@ -62,6 +62,45 @@ struct LevelSlot {
     dims: IVec3,
 }
 
+/// An instance as last uploaded, in `obj_meta` order.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub model: u64,
+    /// Which of the model's sizes is drawn (0 = full detail).
+    pub level: u32,
+    /// Its box, metres from the camera.
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+/// A brick's cell in its model (10 bits per axis) and its materials.
+pub type BrickMaterials = (u32, Vec<u16>);
+
+/// The materials in each brick of a model encoded with base 0. Of the inner bricks that
+/// share one copy only the first is listed; nothing shows there.
+fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<BrickMaterials> {
+    let bd = (dims + 7) / 8;
+    let table = (bd.x * bd.y * bd.z) as usize;
+    let mut out = Vec::with_capacity((data.len() - table) / BRICK_WORDS);
+    let mut seen = std::collections::HashSet::new();
+    for i in (0..table).filter(|&i| data[i] != 0) {
+        if !seen.insert(data[i]) {
+            continue;
+        }
+        let at = data[i] as usize + 16;
+        let mut mats: Vec<u16> = Vec::new();
+        for m in data[at..at + 256].iter().flat_map(|w| [*w as u16, (w >> 16) as u16]) {
+            if m != 0 && mats.last() != Some(&m) && !mats.contains(&m) {
+                mats.push(m);
+            }
+        }
+        let i = i as i32;
+        let cell = (i % bd.x) | ((i / bd.x % bd.y) << 10) | ((i / (bd.x * bd.y)) << 20);
+        out.push((cell as u32, mats));
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 struct ModelSlot {
     /// The full model's size, voxels.
@@ -344,6 +383,9 @@ pub struct ObjectsGpu {
     ranges: Ranges,
     models: HashMap<u64, ModelSlot>,
     instances: Vec<ObjectInstance>,
+    /// By model and level.
+    bricks: HashMap<(u64, u32), Vec<BrickMaterials>>,
+    placed: Vec<Placed>,
     dirty: bool,
     /// Materials of every model uploaded so far.
     pub(crate) seen: MaterialSet,
@@ -377,6 +419,8 @@ impl ObjectsGpu {
             ranges: Ranges::new(vox_words),
             models: HashMap::new(),
             instances: Vec::new(),
+            bricks: HashMap::new(),
+            placed: Vec::new(),
             dirty: true,
             seen: MaterialSet::default(),
             coarser: true,
@@ -415,6 +459,7 @@ impl ObjectsGpu {
             match self.ranges.alloc(words) {
                 Some(base) => {
                     let table = ((now.0 + 7) / 8).element_product() as usize;
+                    self.bricks.insert((id, level), brick_materials(now.0, &data));
                     data[..table].iter_mut().filter(|r| **r != 0).for_each(|r| *r += base);
                     queue.write_buffer(&self.vox, base as u64 * 4, bytemuck::cast_slice(&data));
                     levels.push(LevelSlot {
@@ -427,6 +472,7 @@ impl ObjectsGpu {
                 None if partly => left_out += 1,
                 None => {
                     for l in levels {
+                        self.bricks.remove(&(id, l.level));
                         self.ranges.release(l.base, l.words);
                     }
                     return Err(self.full());
@@ -458,6 +504,7 @@ impl ObjectsGpu {
     pub fn remove_model(&mut self, id: u64) {
         if let Some(s) = self.models.remove(&id) {
             for l in s.levels {
+                self.bricks.remove(&(id, l.level));
                 self.ranges.release(l.base, l.words);
             }
             self.dirty = true;
@@ -474,6 +521,17 @@ impl ObjectsGpu {
 
     pub fn instances(&self) -> &[ObjectInstance] {
         &self.instances
+    }
+
+    /// The instances as last uploaded; an index here is their index on the
+    /// GPU.
+    pub fn placed(&self) -> &[Placed] {
+        &self.placed
+    }
+
+    /// Materials in each brick of one of a model's sizes.
+    pub fn model_bricks(&self, id: u64, level: u32) -> &[BrickMaterials] {
+        self.bricks.get(&(id, level)).map_or(&[], |v| v)
     }
 
     /// Model pool use: (used, total) bytes.
@@ -531,6 +589,15 @@ impl ObjectsGpu {
             data.extend([s.base, s.dims.x as u32 | (s.dims.y as u32) << 16, s.dims.z as u32, s.level]);
         }
         queue.write_buffer(&self.meta, 0, bytemuck::cast_slice(&data));
+        self.placed = order
+            .iter()
+            .map(|&i| Placed {
+                model: list[i].1.model,
+                level: recs[i].1.level,
+                lo: boxes[i].0,
+                hi: boxes[i].1,
+            })
+            .collect();
         self.drawn = order.len();
     }
 }
@@ -572,6 +639,18 @@ mod tests {
         assert_eq!(e[b1 + 16] & 0xffff, 7);
         // Empty bricks get no storage.
         assert_eq!(encode_model(IVec3::new(16, 8, 8), &vec![0; 16 * 64], 5), vec![0, 0]);
+    }
+
+    #[test]
+    fn brick_materials_name_the_cell_and_every_material() {
+        let dims = IVec3::new(9, 9, 1);
+        let mut v = vec![0u16; 81];
+        v[0] = 3;
+        v[1] = 5;
+        v[2] = 3;
+        v[8 + 9 * 8] = 7;
+        let e = encode_model(dims, &v, 0);
+        assert_eq!(brick_materials(dims, &e), vec![(0, vec![3, 5]), (1 | 1 << 10, vec![7])]);
     }
 
     #[test]
