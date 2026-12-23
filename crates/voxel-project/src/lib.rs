@@ -29,6 +29,6 @@ pub mod project;
 pub use error::{ProjectError, ProjectErrorKind};
 pub use journal::{Journal, OpenReport};
 pub use names::validate_name;
-pub use project::{Bookmark, Cameras, Manifest, Project, WorldConfig};
+pub use project::{Bookmark, Cameras, Look, Manifest, Project, WorldConfig};
 
 pub type Result<T> = std::result::Result<T, ProjectError>;

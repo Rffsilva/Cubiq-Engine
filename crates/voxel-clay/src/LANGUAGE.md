@@ -141,8 +141,9 @@ words, `ranger` is a whole text). Its joints are parts to put clothes,
 armour and horns on. Use it for every realistic human; build other bodies,
 creatures and stylised figures from shapes and the kit.
 
-`output` says how the model is shown. `voxels`, when nothing is said: cubes
-like the world's. `smooth`: one skin with fine pictures on it that bends at
+`output` says how the model is shown; without it the game's look decides
+(tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
+world's. `smooth`: one skin with fine pictures on it that bends at
 the joints, for people and other things that move and are seen up close.
 The rest of the text is the same for both. In a smooth model parts that
 `melt` bend softly where they meet, others turn stiffly; `cling` on a part

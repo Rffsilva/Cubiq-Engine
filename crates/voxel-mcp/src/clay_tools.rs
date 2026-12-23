@@ -52,6 +52,14 @@ pub struct ModelLanguageArgs {
     pub example: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LookArgs {
+    /// voxels, smooth_characters or smooth. Leave out to only look.
+    #[serde(default)]
+    pub look: Option<clay::Look>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ModelLanguage {
     /// The whole language (Markdown): shapes, parts, colours, styles, kit;
@@ -408,20 +416,26 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a 3D model from a Clay text (see model_language): a character, creature, prop, building, vehicle, anything, in any of 20 art styles. A line `person woman athletic age=30 height=1.68` starts from a real human body with a face and hands, and lines `skin #c99474`, `hair ponytail #5a2f1a`, `wear top #35503a neck=high` dress it; a line `output smooth` also saves the model as one smooth skin that bends at its joints (assets/clay/<name>.glb). Saves the text (assets/clay/<name>.clay), a prefab with its own materials, and a rig when it has joints. Answers with a picture from four sides and a report in words: whether the counts asked for with `meant wing=6 arm=3` are right, parts that float, hide, clash or are too thin, sizes, proportions, colours, letter pictures. Fix what it names and write again. A mistake in the text comes back with its line and saves nothing. Example: {\"name\": \"demon\", \"source\": \"model demon\\nstyle painted\\nmeant wing=6 arm=3\\nbody human height=2.3 muscle=1\\npart arm3 on chest at=-0.06,chest_up*0.6,shoulder*0.7 is=human_arm size=body_unit thick=arm_thick\\npart wing on chest at=chest_back,chest_up*0.7,0.09 pair copies=3 step=0,-0.16,0 spin=0,34,0 is=wing_bat\"}.",
+        description = "Make a 3D model from a Clay text (see model_language): a character, creature, prop, building, vehicle, anything, in any of 20 art styles. A line `person woman athletic age=30 height=1.68` starts from a real human body with a face and hands, and lines `skin #c99474`, `hair ponytail #5a2f1a`, `wear top #35503a neck=high` dress it; it is shown in voxels, unless a line `output smooth` (or the game's look, see project_look) makes it one smooth skin that bends at its joints (assets/clay/<name>.glb). Saves the text (assets/clay/<name>.clay), a prefab with its own materials, and a rig when it has joints. Answers with a picture from four sides and a report in words: whether the counts asked for with `meant wing=6 arm=3` are right, parts that float, hide, clash or are too thin, sizes, proportions, colours, letter pictures. Fix what it names and write again. A mistake in the text comes back with its line and saves nothing. Example: {\"name\": \"demon\", \"source\": \"model demon\\nstyle painted\\nmeant wing=6 arm=3\\nbody human height=2.3 muscle=1\\npart arm3 on chest at=-0.06,chest_up*0.6,shoulder*0.7 is=human_arm size=body_unit thick=arm_thick\\npart wing on chest at=chest_back,chest_up*0.7,0.09 pair copies=3 step=0,-0.16,0 spin=0,34,0 is=wing_bat\"}.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<ModelWritten>()
     )]
     async fn model_write(&self, Parameters(a): Parameters<ModelWriteArgs>) -> Result<CallToolResult, ToolError> {
         let go = async {
             let (n, over) = (a.name.clone(), a.overwrite);
-            self.session_call(move |s| s.clay_check(&n, over)).await?;
+            let look = self
+                .session_call(move |s| {
+                    s.clay_check(&n, over)?;
+                    Ok(s.project_info()?.look)
+                })
+                .await?;
             let (built, img) = away(move || {
                 let b = clay::build(
                     &a.source,
                     clay::Fineness {
                         detail: a.detail,
                         close: a.close_detail,
+                        look,
                     },
                     a.rig,
                 )?;
@@ -458,6 +472,44 @@ impl VoxelServer {
         };
         let (img, data): (Image, ModelWritten) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
+    }
+
+    #[tool(
+        description = "The game's look: whether its models are shown in voxels or smooth. `voxels` (the usual): everything in voxels, characters too. `smooth_characters`: people and creatures (a `person`, or joints and a `head`) as smooth skins that bend, things in voxels. `smooth`: things too. The world itself is always voxels. A line `output voxels` or `output smooth` in a model's text goes before the look. Without `look` it says what the game has and which models are shown how; with it, it changes the look and shows the saved models that way, for up to about a minute: when `left` names some, call it again. Example: {\"look\": \"smooth_characters\"}.",
+        annotations(destructive_hint = false, idempotent_hint = true)
+    )]
+    async fn project_look(&self, Parameters(a): Parameters<LookArgs>) -> Result<Json<clay::Looks>, ToolError> {
+        let go = async {
+            let mut out = self.session_call(move |s| s.project_look(a.look)).await?;
+            if a.look.is_none() {
+                return Ok(out);
+            }
+            let start = std::time::Instant::now();
+            let mut notes = Vec::new();
+            for n in std::mem::take(&mut out.left) {
+                if start.elapsed().as_secs() > 50 {
+                    break;
+                }
+                let (name, look) = (n.clone(), out.look);
+                let (text, rig) = self
+                    .session_call(move |s| Ok((s.clay_source(&name)?, s.rig_get(&name).is_ok())))
+                    .await?;
+                let fine = clay::Fineness {
+                    look,
+                    ..Default::default()
+                };
+                let b = away(move || clay::build(&text, fine, rig)).await?;
+                if let Some(e) = &b.why {
+                    notes.push(format!("{n} stays in voxels: {e}"));
+                    continue;
+                }
+                self.session_call(move |s| s.clay_reshow(&n, &b)).await?;
+            }
+            out = self.session_call(|s| s.project_look(None)).await?;
+            out.notes.extend(notes);
+            Ok(out)
+        };
+        go.await.map(Json).map_err(ToolError)
     }
 
     #[tool(
@@ -702,8 +754,10 @@ impl VoxelServer {
     async fn model_export(&self, Parameters(a): Parameters<ModelExportArgs>) -> Result<Json<ModelExported>, ToolError> {
         let go = async {
             let text = self.clay_text(Some(a.name.clone()), None).await?;
+            let look = self.session_call(|s| Ok(s.project_info()?.look)).await?;
             let (bytes, parts, faces) = away(move || {
-                let m = clay::parse(&text, None)?;
+                let mut m = clay::parse(&text, None)?;
+                clay::follow(&mut m, look);
                 if m.smooth || m.body.is_some() {
                     let (bytes, faces) = clay::smooth_glb(&m, None)?;
                     return Ok((bytes, m.parts.len(), faces));

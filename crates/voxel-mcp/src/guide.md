@@ -763,11 +763,14 @@ exactly that, and the engine counts whether it is so.
   `model_write` saves who it is as `assets/people/<name>.json` and the
   rig's `smooth` names it; the text stays the source, so change the text,
   not that file. As voxels it wears the same clothes in cubes.
-- Everything is voxels unless its text says otherwise, characters too; both
-  looks are fine for a game, so keep to the one it is going for.
-  `output smooth` in the text also saves the model as one smooth skin that
+- Voxels or smooth is the game's choice, made once: `project_look`
+  `{"look": "voxels"}` (the usual: everything, characters too),
+  `"smooth_characters"` (people and creatures smooth, things voxels) or
+  `"smooth"` (things too). The world is always voxels. It also changes the
+  models there are. A line in one model's text goes before it.
+- `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
-  `output voxels`, or nothing, keeps to voxels. The text is the same for
+  `output voxels` keeps to voxels. The text is the same for
   both. The game then draws it smooth: `model_write` puts
   `"smooth": "clay/ranger"` in the rig, and every entity with that rig, in
   play, `rig_preview` and `play_view`, is the smooth model moved by the

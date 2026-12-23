@@ -17,6 +17,19 @@ pub const WORLD_FORMAT: u32 = 1;
 pub const CAMERAS_FORMAT: u32 = 1;
 pub const MATERIALS_FORMAT: u32 = 1;
 
+/// How a game shows its models, unless a model's own text says so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    /// All of it in voxels, characters too.
+    #[default]
+    Voxels,
+    /// People and creatures smooth, things in voxels.
+    SmoothCharacters,
+    /// Characters and things smooth, in a world of voxels.
+    Smooth,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -28,7 +41,13 @@ pub struct Manifest {
     pub engine: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_world: Option<String>,
+    #[serde(default, skip_serializing_if = "is_voxels")]
+    pub look: Look,
     pub created: String,
+}
+
+fn is_voxels(l: &Look) -> bool {
+    *l == Look::Voxels
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,6 +217,7 @@ impl Project {
             description: description.to_string(),
             engine: engine_version.to_string(),
             default_world: None,
+            look: Look::default(),
             created: now_rfc3339(),
         };
         // The manifest goes last: a folder without one is not a project, so
@@ -259,6 +279,15 @@ impl Project {
         } else {
             Err(ProjectError::new(ProjectErrorKind::Locked, "the project is open read-only"))
         }
+    }
+
+    pub fn set_look(&mut self, look: Look) -> Result<()> {
+        self.check_writable()?;
+        let mut m = self.manifest.clone();
+        m.look = look;
+        save_toml(&self.root.join(MANIFEST_FILE), &m)?;
+        self.manifest = m;
+        Ok(())
     }
 
     pub fn set_default_world(&mut self, world: Option<&str>) -> Result<()> {

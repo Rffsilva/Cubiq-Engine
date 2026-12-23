@@ -166,7 +166,7 @@ fn clay_figure(file: &Path, detail: u8) -> Result<((IVec3, Vec<u16>), f64), Stri
     let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let fine = voxel_api::session::clay::Fineness {
         detail: Some(detail),
-        close: None,
+        ..Default::default()
     };
     let b = voxel_api::session::clay::build(&text, fine, false).map_err(|e| e.to_string())?;
     let (size, full) = b.filled();

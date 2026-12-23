@@ -206,3 +206,35 @@ async fn drafts_leave_nothing_behind() {
     let list = ok(&mut c, "material_list", json!({})).await.to_string();
     assert!(!list.contains("\"later\"") && list.contains("\"ball_0\""));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_game_chooses_voxels_or_smooth() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    let cat = "model cat\npart body at=0,0.3,0\n  ball size=0.4\npart head on body at=0.2,0.1,0\n  ball size=0.2";
+    let cube = cat.replace("model cat", "model cube\noutput voxels");
+    for (name, text) in [("cat", cat), ("cube", &cube), ("cup", "model cup\ncyl r=0.1 height=0.2")] {
+        let w = ok(&mut c, "model_write", json!({"name": name, "source": text, "detail": 2})).await;
+        assert!(w["saved"]["smooth"].is_null(), "voxels unless asked: {name}");
+    }
+    let is = ok(&mut c, "project_look", json!({})).await;
+    assert_eq!((&is["look"], &is["smooth"]), (&json!("voxels"), &json!([])));
+
+    let is = ok(&mut c, "project_look", json!({"look": "smooth_characters"})).await;
+    assert_eq!((&is["smooth"], &is["own"]), (&json!(["cat"]), &json!(["cube"])), "{is}");
+    assert!(is["left"].is_null());
+    let rig = ok(&mut c, "rig_get", json!({"name": "cat"})).await;
+    assert_eq!(rig["rig"]["smooth"], "clay/cat");
+    // Models written later follow it, and the game remembers.
+    let dog = cat.replace("model cat", "model dog");
+    let w = ok(&mut c, "model_write", json!({"name": "dog", "source": dog, "detail": 2})).await;
+    assert_eq!(w["saved"]["smooth"], "assets/clay/dog.glb");
+    assert_eq!(ok(&mut c, "project_info", json!({})).await["look"], "smooth_characters");
+
+    let is = ok(&mut c, "project_look", json!({"look": "smooth"})).await;
+    assert_eq!(is["smooth"], json!(["cat", "cup", "dog"]));
+    let is = ok(&mut c, "project_look", json!({"look": "voxels"})).await;
+    assert_eq!((&is["smooth"], &is["left"]), (&json!([]), &json!(null)));
+    let rig = ok(&mut c, "rig_get", json!({"name": "cat"})).await;
+    assert!(rig["rig"]["smooth"].is_null() && !tmp.path().join("game/assets/clay/cat.glb").exists());
+}

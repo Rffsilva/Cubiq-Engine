@@ -1223,6 +1223,7 @@ impl Reader {
             // A `skin` with corners is the faces of a traced model.
             "skin" | "eyes" | "hair" | "wear" if !l.words.iter().any(|w| w.starts_with("v=")) => self.dress(l, env)?,
             "output" => {
+                self.model.told = true;
                 self.model.smooth = match l.words.get(1).map(String::as_str) {
                     Some("smooth") => true,
                     Some("voxels") => false,
@@ -2213,6 +2214,7 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
             body: None,
             dress: None,
             smooth: false,
+            told: false,
         },
         defs: kit().iter().map(|d| (d.name.clone(), d.clone())).collect(),
         globals: Env::new(),

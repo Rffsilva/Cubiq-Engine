@@ -243,6 +243,8 @@ pub struct ProjectInfo {
     pub writable: bool,
     pub worlds: Vec<String>,
     pub default_world: Option<String>,
+    /// How its models are shown (`project_look`).
+    pub look: voxel_project::Look,
     pub open_world: Option<String>,
     pub created: String,
     pub engine_version_on_disk: String,
@@ -633,6 +635,7 @@ impl Session {
             writable: p.writable() && self.replica.is_none(),
             worlds: p.list_worlds()?,
             default_world: m.default_world.clone(),
+            look: m.look,
             open_world: self.world.as_ref().map(|w| w.name.clone()),
             created: m.created.clone(),
             engine_version_on_disk: m.engine.clone(),

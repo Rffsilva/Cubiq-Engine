@@ -14,6 +14,7 @@ use voxel_clay::model::Surface;
 use voxel_clay::report::{Report, report};
 use voxel_clay::{Field, Fine, Mesh, Model, Paint};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
+pub use voxel_project::Look;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
@@ -63,6 +64,8 @@ pub struct Built {
     /// Who it is, when the text says hair, clothes or skin: `smooth` is then
     /// only what else they wear.
     person: Option<Person>,
+    /// Why it is in voxels although the game's look is smooth.
+    pub why: Option<String>,
 }
 
 impl Built {
@@ -105,6 +108,32 @@ pub struct ClaySaved {
     /// only the other shapes, worn on the same joints.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
+}
+
+/// The files of a smooth model, and what its rig is drawn as.
+#[derive(Default)]
+struct Shown {
+    smooth: Option<String>,
+    person: Option<String>,
+    skin: Option<String>,
+}
+
+/// How a game shows its Clay models.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Looks {
+    pub look: Look,
+    /// Models shown smooth now.
+    pub smooth: Vec<String>,
+    /// Models shown in voxels now.
+    pub voxels: Vec<String>,
+    /// Those whose own text says how (`output smooth` or `output voxels`);
+    /// the game's look leaves them alone.
+    pub own: Vec<String>,
+    /// Those that do not follow the look yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// What the last version of a model had, and what the rest of the project
@@ -290,6 +319,19 @@ pub struct Fineness {
     /// Heads and hands of a rig. None: twice as fine as the rest of it when
     /// that was left out too, otherwise the same.
     pub close: Option<u8>,
+    /// The game's, for a text that does not say how to show the model.
+    pub look: Look,
+}
+
+/// Shows a model as the game does, unless its text says how.
+pub fn follow(m: &mut Model, look: Look) {
+    if !m.told {
+        m.smooth = match look {
+            Look::Voxels => false,
+            Look::SmoothCharacters => m.alive(),
+            Look::Smooth => true,
+        };
+    }
 }
 
 /// Works a text out. `rig`: also cut it at its joints.
@@ -299,7 +341,8 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
             return Err(ApiError::invalid(field, DETAILS_HELP));
         }
     }
-    let model = parse(source, None)?;
+    let mut model = parse(source, None)?;
+    follow(&mut model, fine.look);
     if voxel_clay::mesh::is_empty(&model) {
         return Err(ApiError::invalid("source", "the model has no shapes").with_hint("add one, for example: ball size=0.5"));
     }
@@ -394,14 +437,27 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     }
     let (_, mesh, report) = look(&model);
     let middle = (whole.lo.as_vec3() + whole.size.as_vec3() * 0.5) * cell;
-    let (person, smooth) = match if rig { dressed(&model)? } else { None } {
-        Some((p, worn)) => (Some(p), worn),
-        None if model.smooth => (None, Some(smooth_glb(&model, Some(middle))?.0)),
-        None => (None, None),
+    let mut why = None;
+    let made = || -> ApiResult<(Option<Person>, Option<Vec<u8>>)> {
+        Ok(match if rig { dressed(&model)? } else { None } {
+            Some((p, worn)) => (Some(p), worn),
+            None if model.smooth => (None, Some(smooth_glb(&model, Some(middle))?.0)),
+            None => (None, None),
+        })
+    };
+    let (person, smooth) = match made() {
+        // The text did not ask for smooth: voxels it is, and the answer
+        // says so.
+        Err(e) if !model.told => {
+            why = Some(e.message);
+            (None, None)
+        }
+        r => r?,
     };
     Ok(Built {
         smooth,
         person,
+        why,
         source: source.into(),
         model,
         mesh,
@@ -656,19 +712,8 @@ impl Session {
         let was = std::fs::read_to_string(dir.join(format!("{name}.clay"))).unwrap_or_default();
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
         voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
-        let glb = dir.join(format!("{name}.glb"));
-        let smooth = match &b.smooth {
-            Some(bytes) => {
-                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| io(e.to_string()))?;
-                Some(format!("assets/clay/{name}.glb"))
-            }
-            None => {
-                // One saved before, when the text still said smooth.
-                let _ = std::fs::remove_file(&glb);
-                None
-            }
-        };
-        let (mut rig, mut person) = (None, None);
+        let shown = self.clay_show(name, b, &was)?;
+        let mut rig = None;
         let mut saved = HashSet::from([name.to_string()]);
         if !b.rig.is_empty() {
             let mut parts = Vec::new();
@@ -700,31 +745,15 @@ impl Session {
             }
             // Moves made for it earlier stay, as far as its parts do.
             let mut clips = std::collections::BTreeMap::new();
-            // A dressed person chosen for it stays too, unless the text said
-            // before who it was, or says so now.
-            let ours = |s: &String| s.starts_with(CLAY) || s == name && voxel_clay::parse(&was).is_ok_and(|m| m.dress.is_some());
-            let mut skin = smooth.as_ref().map(|_| format!("{CLAY}{name}"));
             if let Ok(old) = self.rig_get(name) {
-                if old.smooth.as_ref() == Some(&name.to_string()) && ours(&name.to_string()) && b.person.is_none() {
-                    self.person_forget(name)?;
-                }
-                skin = old.smooth.filter(|s| !ours(s)).or(skin);
                 for (n, mut c) in old.clips {
                     c.tracks.retain(|t, _| parts.iter().any(|p| p.name == *t));
                     clips.insert(n, c);
                 }
             }
-            if let Some(p) = &b.person {
-                let p = Person {
-                    clay: smooth.as_ref().map(|_| name.to_string()),
-                    ..p.clone()
-                };
-                person = Some(self.person_save(name, &p)?);
-                skin = Some(name.to_string());
-            }
             let made = voxel_anim::Rig {
                 description: about.clone(),
-                smooth: skin,
+                smooth: shown.skin,
                 parts,
                 clips,
             };
@@ -761,6 +790,9 @@ impl Session {
                 mm(1)
             ));
         }
+        if let Some(e) = &b.why {
+            notes.push(format!("in voxels, though the game's look is smooth: {e}"));
+        }
         self.clay_forget(&old, &saved, &made.left)?;
         Ok(ClaySaved {
             file: format!("assets/clay/{name}.clay"),
@@ -768,9 +800,103 @@ impl Session {
             rig,
             new_materials: made.new,
             notes,
-            smooth,
-            person,
+            smooth: shown.smooth,
+            person: shown.person,
         })
+    }
+
+    /// Saves how a built model is shown when it is not in voxels, or
+    /// removes that. `was`: the text it had before.
+    fn clay_show(&self, name: &str, b: &Built, was: &str) -> ApiResult<Shown> {
+        let glb = self.clay_dir()?.join(format!("{name}.glb"));
+        let mut out = Shown::default();
+        match &b.smooth {
+            Some(bytes) => {
+                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+                out.smooth = Some(format!("assets/clay/{name}.glb"));
+                out.skin = Some(format!("{CLAY}{name}"));
+            }
+            // One saved before, when it still was smooth.
+            None => drop(std::fs::remove_file(&glb)),
+        }
+        if b.rig.is_empty() {
+            return Ok(out);
+        }
+        // A dressed person chosen for the rig stays, unless the text said
+        // before who it was, or says so now.
+        let ours = |s: &str| s.starts_with(CLAY) || s == name && voxel_clay::parse(was).is_ok_and(|m| m.dress.is_some());
+        if let Some(old) = self.rig_get(name).ok().and_then(|r| r.smooth) {
+            if !ours(&old) {
+                out.skin = Some(old);
+            } else if old == name && b.person.is_none() {
+                self.person_forget(name)?;
+            }
+        }
+        if let Some(p) = &b.person {
+            let p = Person {
+                clay: out.smooth.as_ref().map(|_| name.to_string()),
+                ..p.clone()
+            };
+            out.person = Some(self.person_save(name, &p)?);
+            out.skin = Some(name.to_string());
+        }
+        Ok(out)
+    }
+
+    /// Whether a saved model is shown smooth, and what the game's look and
+    /// its text ask for: (is, should, the text says so itself).
+    fn clay_look(&self, name: &str) -> ApiResult<(bool, bool, bool)> {
+        let text = self.clay_source(name)?;
+        let mut m = voxel_clay::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{name}: {e}")))?;
+        follow(&mut m, self.project()?.manifest().look);
+        let glb = self.clay_dir()?.join(format!("{name}.glb")).exists();
+        let person = m.dress.is_some() && self.rig_get(name).is_ok_and(|r| r.smooth.as_deref() == Some(name));
+        Ok((glb || person, m.smooth, m.told))
+    }
+
+    /// How the game shows its models; `look` changes it first.
+    pub fn project_look(&mut self, look: Option<Look>) -> ApiResult<Looks> {
+        if let Some(l) = look {
+            self.writable_check()?;
+            self.project.as_mut().expect("open").set_look(l)?;
+        }
+        let mut out = Looks {
+            look: self.project()?.manifest().look,
+            smooth: vec![],
+            voxels: vec![],
+            own: vec![],
+            left: vec![],
+            notes: vec![],
+        };
+        for n in self.clay_list()? {
+            match self.clay_look(&n) {
+                Ok((is, should, own)) => {
+                    if is != should {
+                        out.left.push(n.clone());
+                    }
+                    if own {
+                        out.own.push(n.clone());
+                    }
+                    if is { &mut out.smooth } else { &mut out.voxels }.push(n);
+                }
+                Err(e) => out.notes.push(e.message),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Shows a saved model as `b`, built again from its text, says; its
+    /// voxels, colours and clips stay.
+    pub fn clay_reshow(&mut self, name: &str, b: &Built) -> ApiResult<()> {
+        self.writable_check()?;
+        let shown = self.clay_show(name, b, &b.source)?;
+        if !b.rig.is_empty()
+            && let Ok(mut rig) = self.rig_get(name)
+        {
+            rig.smooth = shown.skin;
+            self.rig_save(name, &rig)?;
+        }
+        Ok(())
     }
 
     /// What the last version of a model left in the project.
