@@ -170,6 +170,7 @@ pub const EVENTS: &[&str] = &[
     "stuck",
     "no_way",
     "ui_click",
+    "ui_input",
     "chat",
     "choice",
     "talk_end",

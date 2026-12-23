@@ -114,6 +114,10 @@ pub struct BotInput {
     /// With `click`: hold Shift.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shift: bool,
+    /// Type into inputs of the game screen and press Enter, once, at the
+    /// start of the step: input id -> text. Scripts get "ui_input".
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub type_in: BTreeMap<String, String>,
     /// Test shortcuts, done once at the start of the step, for test games
     /// only (players never can): give or take items, move the bot, set
     /// its saved data or props, set the time of day. Saved play tests and
@@ -246,7 +250,8 @@ pub enum Expect {
         /// "chat" (a player typed a chat line), "track" (a script called
         /// game.track; `trigger` is the name it gave),
         /// "ui_click" (a player clicked a screen button; `trigger` is the
-        /// button's id), "dialogue_choice" (a player picked an answer in a
+        /// button's id), "ui_input" (a player typed into a screen input;
+        /// `trigger` is its id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
         /// both, `trigger` is the dialogue's name. "action" (a player
         /// pressed an action button; `trigger` is "primary", "secondary",
@@ -405,6 +410,10 @@ pub struct BotState {
     /// with play_step's `click`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<ButtonView>,
+    /// The inputs its screen shows now, with their starting text: type
+    /// into one with play_step's `type_in`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<ButtonView>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -1412,6 +1421,27 @@ impl PlaySession {
                         .with_hint("play_state lists each bot's screen and buttons; a script shows a screen with game.ui"));
                 }
             }
+            if !inp.type_in.is_empty() {
+                let shown = self.inputs(&self.bots[b].client);
+                for (id, text) in &inp.type_in {
+                    if !shown.iter().any(|x| &x.id == id) {
+                        let list = shown.iter().map(|x| format!("'{}'", x.id)).collect::<Vec<_>>().join(", ");
+                        let what = if shown.is_empty() {
+                            format!("bot '{}' is shown no input now", inp.bot)
+                        } else {
+                            format!("no input '{id}' shows now; it shows {list}")
+                        };
+                        return Err(ApiError::invalid(format!("{f}.type_in"), what)
+                            .with_hint("play_state lists each bot's inputs; a screen element of kind \"input\" is one"));
+                    }
+                    if text.chars().count() > voxel_ui::MAX_INPUT {
+                        return Err(ApiError::invalid(
+                            format!("{f}.type_in"),
+                            format!("at most {} letters", voxel_ui::MAX_INPUT),
+                        ));
+                    }
+                }
+            }
             let mut inp = inp.clone();
             // Aiming somewhere turns the bot to face it, unless told
             // otherwise; without `act` it only looks there.
@@ -1492,6 +1522,9 @@ impl PlaySession {
                 }
                 if let Some(id) = &p.click {
                     b.client.ui_click(id, p.right, p.shift);
+                }
+                for (id, text) in &p.type_in {
+                    b.client.ui_input(id, text);
                 }
             }
         }
@@ -1728,6 +1761,7 @@ impl PlaySession {
                     | SimEvent::EnterWater { entity }
                     | SimEvent::LeaveWater { entity }
                     | SimEvent::UiClick { entity, .. }
+                    | SimEvent::UiInput { entity, .. }
                     | SimEvent::Chat { entity, .. }
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
@@ -1829,6 +1863,21 @@ impl PlaySession {
             .collect()
     }
 
+    /// The inputs a client's game screen shows now, with their starting
+    /// text.
+    fn inputs(&self, client: &voxel_net::client::ClientCore) -> Vec<ButtonView> {
+        let Some(screen) = &client.ui.screen else { return Vec::new() };
+        let Ok(layout) = self.core.session.ui_get(screen) else {
+            return Vec::new();
+        };
+        layout
+            .place(1920.0, 1080.0, &client.ui.values)
+            .into_iter()
+            .filter(|p| p.kind == voxel_ui::Kind::Input)
+            .map(|p| ButtonView { id: p.id, text: p.text })
+            .collect()
+    }
+
     /// Where script time went (see [`voxel_net::core::GameRules::profile`]),
     /// then optionally start counting again.
     pub fn profile(&mut self, reset: bool) -> voxel_net::core::Profile {
@@ -1865,6 +1914,7 @@ impl PlaySession {
                     screen: b.client.ui.screen.clone(),
                     screen_values: b.client.ui.values.clone(),
                     buttons: self.buttons(&b.client),
+                    inputs: self.inputs(&b.client),
                     arrived: b.arrived,
                     watching: b.client.cutscene.as_ref().map(|c| Watching {
                         name: c.name.clone(),
@@ -2231,6 +2281,7 @@ impl PlaySession {
             SimEvent::EnterWater { entity } => ("enter_water", None, *entity),
             SimEvent::LeaveWater { entity } => ("leave_water", None, *entity),
             SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
+            SimEvent::UiInput { element, entity, .. } => ("ui_input", Some(element.as_str()), *entity),
             SimEvent::Chat { entity, .. } => ("chat", None, *entity),
             SimEvent::Track { entity, name, .. } => ("track", Some(name.as_str()), entity.unwrap_or(voxel_sim::EntityId(0))),
             SimEvent::DialogueChoice { dialogue, entity, .. } => ("dialogue_choice", Some(dialogue.as_str()), *entity),
@@ -2253,7 +2304,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 19] = [
+        const EVENTS: [&str; 20] = [
             "action",
             "chat",
             "track",
@@ -2271,6 +2322,7 @@ impl PlaySession {
             "enter_water",
             "leave_water",
             "ui_click",
+            "ui_input",
             "dialogue_choice",
             "dialogue_end",
         ];

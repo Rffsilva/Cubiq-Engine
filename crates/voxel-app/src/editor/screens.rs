@@ -170,6 +170,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                     ("Add panel", Kind::Panel),
                     ("Add button", Kind::Button),
                     ("Add item slot", Kind::Slot),
+                    ("Add input field", Kind::Input),
                 ] {
                     if ui.button(label).clicked() {
                         c.add(kind);
@@ -516,9 +517,34 @@ pub fn draw(
                     egui::StrokeKind::Inside,
                 );
             }
+            Kind::Input => {
+                let bg = p.background.map_or(Color32::from_black_alpha(170), col);
+                painter.rect_filled(r, round(0.15), bg);
+                painter.rect_stroke(
+                    r,
+                    round(0.15),
+                    Stroke::new(1.0, Color32::from_white_alpha(120)),
+                    egui::StrokeKind::Inside,
+                );
+                // While playing, the field itself draws the letters
+                // (play_input); in the editor the hint shows while empty.
+                if edit.is_some() && p.text.is_empty() && !p.hint.is_empty() {
+                    painter.text(
+                        egui::pos2(r.left() + 8.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &p.hint,
+                        egui::FontId::proportional((p.font as f32).max(1.0)),
+                        Color32::from_white_alpha(110),
+                    );
+                }
+            }
             Kind::Slot => {
                 let item = p.item.clone().unwrap_or_default();
-                if let Some(bg) = p.background.filter(|_| !p.follow) {
+                if !p.frame
+                    && let Some(bg) = p.background.filter(|_| !p.follow)
+                {
+                    painter.rect_filled(r, 0.0, col(bg));
+                } else if let Some(bg) = p.background.filter(|_| !p.follow) {
                     // Sunk into the panel: dark top left, light bottom right.
                     painter.rect_filled(r, 0.0, col(bg));
                     let w = (r.height() * 0.045).max(1.0);
@@ -564,7 +590,7 @@ pub fn draw(
         let words = match p.kind {
             Kind::Panel => false,
             Kind::Slot => empty_slot,
-            Kind::Icon => edit.is_some(),
+            Kind::Icon | Kind::Input => edit.is_some(),
             _ => true,
         };
         if !p.text.is_empty() && words {
@@ -729,4 +755,66 @@ mod tests {
         assert!(!frame(&ctx, &mut c, vec![button(empty, true), button(empty, false)]));
         assert_eq!(c.selected, None);
     }
+}
+
+/// What players type into the inputs of the game screen.
+#[derive(Clone, Debug, Default)]
+pub struct Typing {
+    /// Input id -> (the starting text it was given, what it holds now,
+    /// what was last sent).
+    fields: std::collections::HashMap<String, (String, String, String)>,
+}
+
+/// Draw the inputs of the game screen as fields players type into.
+/// Returns (id, text) of the fields finished this frame: Enter pressed,
+/// or the field left after a change.
+pub fn play_inputs(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    layout: &Layout,
+    values: &BTreeMap<String, serde_json::Value>,
+    typing: &mut Typing,
+) -> Vec<(String, String)> {
+    let placed: Vec<Placed> = layout
+        .place(rect.width() as f64, rect.height() as f64, values)
+        .into_iter()
+        .filter(|p| p.kind == Kind::Input)
+        .collect();
+    typing.fields.retain(|id, _| placed.iter().any(|p| &p.id == id));
+    let mut done = Vec::new();
+    for p in &placed {
+        let r = screen_rect(rect, p).shrink2(egui::vec2(6.0, 2.0));
+        let field = typing
+            .fields
+            .entry(p.id.clone())
+            .or_insert_with(|| (p.text.clone(), p.text.clone(), p.text.clone()));
+        // A script gave it a new starting text.
+        if field.0 != p.text {
+            *field = (p.text.clone(), p.text.clone(), p.text.clone());
+        }
+        let font = egui::FontId::proportional((p.font as f32).max(1.0));
+        let align = match p.align {
+            voxel_ui::Align::Left => egui::Align2::LEFT_CENTER,
+            voxel_ui::Align::Center => egui::Align2::CENTER_CENTER,
+            voxel_ui::Align::Right => egui::Align2::RIGHT_CENTER,
+        };
+        let resp = ui.put(
+            r,
+            egui::TextEdit::singleline(&mut field.1)
+                .id_salt(("game_input", &p.id))
+                .font(font)
+                .text_color(col(p.color))
+                .hint_text(egui::RichText::new(&p.hint).color(Color32::from_white_alpha(110)))
+                .char_limit(p.letters.max(1))
+                .align(align)
+                .frame(egui::Frame::NONE)
+                .desired_width(r.width()),
+        );
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if enter || (resp.lost_focus() && field.1 != field.2) {
+            done.push((p.id.clone(), field.1.clone()));
+            field.2 = field.1.clone();
+        }
+    }
+    done
 }

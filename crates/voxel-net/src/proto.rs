@@ -40,6 +40,12 @@ pub enum ClientMsg {
         #[serde(default)]
         shift: bool,
     },
+    /// The player finished typing into an input of their screen (Enter,
+    /// or they left the field).
+    UiInput {
+        element: String,
+        text: String,
+    },
     /// The player pressed an action button: attack or use, the other
     /// mouse button, or interact. Scripts decide what it does; the server
     /// drops presses that come faster than [`crate::ACTIONS_PER_SECOND`].

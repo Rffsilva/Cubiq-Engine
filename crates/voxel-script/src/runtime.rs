@@ -1049,6 +1049,22 @@ impl ScriptRules {
                         );
                     }
                 }
+                SimEvent::UiInput {
+                    entity,
+                    screen,
+                    element,
+                    text,
+                } => {
+                    for (s, f) in self.handlers("ui_input") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, element.as_str(), text.as_str(), screen.as_str()),
+                            &format!("'ui_input' on '{element}' of screen '{screen}'"),
+                        );
+                    }
+                }
                 SimEvent::DialogueChoice {
                     entity,
                     dialogue,

@@ -1034,6 +1034,29 @@ impl ServerCore {
                     });
                 }
             }
+            ClientMsg::UiInput { element, text } => {
+                let Some(screen) = self.clients.get(&id).and_then(|c| c.ui.screen.clone()) else {
+                    return;
+                };
+                let letters = self.session.ui_get(&screen).ok().and_then(|l| {
+                    l.elements
+                        .iter()
+                        .find(|e| e.id == element && e.kind == voxel_ui::Kind::Input)
+                        .map(|e| e.letters())
+                });
+                if let Some(n) = letters
+                    && self.pending_events.len() < 256
+                {
+                    // No line breaks or control letters; at most its letters.
+                    let text: String = text.chars().filter(|c| !c.is_control()).take(n).collect();
+                    self.pending_events.push(SimEvent::UiInput {
+                        entity,
+                        screen,
+                        element,
+                        text,
+                    });
+                }
+            }
             ClientMsg::DialogueChoose { node, index } => self.dialogue_choose(id, &node, index as usize),
             ClientMsg::Resync => {
                 if let Err(e) = self.send_snapshot(id) {

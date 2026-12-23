@@ -325,6 +325,14 @@ impl ClientCore {
         });
     }
 
+    /// Send what was typed into an input of the game screen.
+    pub fn ui_input(&mut self, element: &str, text: &str) {
+        self.out.push(ClientMsg::UiInput {
+            element: element.into(),
+            text: text.into(),
+        });
+    }
+
     /// Pick an answer (counted from 0) in the conversation being shown.
     pub fn dialogue_choose(&mut self, index: u32) {
         if let Some(d) = &self.dialogue {

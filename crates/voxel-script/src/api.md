@@ -138,6 +138,7 @@ end)
 | `"enter_water"` | who | a character (player or walking character) or a physics body (debris) went into water or another liquid: at least a quarter of it is under, about knee deep for a person |
 | `"leave_water"` | who | it came out again (not sent for something removed while in the water) |
 | `"chat"` | player, text | a player typed a chat line (everyone sees it too); with `game.ask` characters can answer |
+| `"ui_input"` | player, id, text, screen | a player finished typing into an input of their screen (Enter, or they left the field after a change); `text` is at most the input's `max` letters, without line breaks |
 | `"ui_click"` | player, id, screen, button, shift | a player clicked a button or clickable slot of the game screen they are shown (`id` is the element's id); `button` is `"left"` or `"right"`, `shift` is true with Shift held |
 | `"choice"` | player, dialogue, node, index | a player picked an answer in a conversation: `node` is the node it belongs to, `index` its place in that node's choices counted from 1 (0: the "Continue" of a node without choices) |
 | `"talk_end"` | player, dialogue | a player's conversation ended (they reached an "end", or `game.end_talk`) |
@@ -317,6 +318,10 @@ sees at most one screen at a time.
   `"right"`, and whether Shift was held. While a screen has buttons or
   clickable slots the mouse points and the character stands still; Esc
   clicks the button with the id `close`, if there is one.
+- An element of kind `input` is a field players type into; `"ui_input"`
+  runs with the player, its id, the text and the screen's name. Set its
+  starting text through a value (`text = "{name}"`, then
+  `game.ui_set(p, "name", "Ana")`).
 - An inventory is slots, a table per player in your script, and a slot
   with `follow = true` for the stack on the mouse.
 

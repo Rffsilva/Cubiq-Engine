@@ -1092,6 +1092,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         draw_marks(&ui.painter_at(rect), &cam, ppp, rect, &p.marks);
         if let Some((l, v)) = &p.screen {
             super::screens::draw(ui, rect, l, v, None, hover.filter(|_| pointer), &p.icons);
+            let done = super::screens::play_inputs(ui, rect, l, v, &mut p.typing);
+            p.ui_inputs.extend(done);
         }
         // I opens and closes the inventory and quest log, drawn over the
         // game's own screen.
@@ -1110,10 +1112,11 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // Player mode: the mouse points (instead of looking) while the game
         // screen has buttons, a conversation is open or the inventory shows.
         if let Some(pl) = &mut st.player {
-            let buttons = p
-                .screen
-                .as_ref()
-                .is_some_and(|(l, v)| l.place(rect.width() as f64, rect.height() as f64, v).iter().any(|e| e.click));
+            let buttons = p.screen.as_ref().is_some_and(|(l, v)| {
+                l.place(rect.width() as f64, rect.height() as f64, v)
+                    .iter()
+                    .any(|e| e.click || e.kind == voxel_ui::Kind::Input)
+            });
             let talking = p.dialogue.is_some() || p.inventory.is_some();
             pl.pointer = talking || p.first_person.pointer.free || buttons;
             pl.holds = talking || (buttons && !p.first_person.pointer.world_clicks);

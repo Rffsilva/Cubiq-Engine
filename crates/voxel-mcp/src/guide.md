@@ -1369,6 +1369,16 @@ points when the hand's own turn is not enough. A second skirt with an
   button, screen) ... end)` hears button clicks. Up to 1024 values per
   player (`game.set_limits{screen_values = n}` raises it; saved values:
   4096, `saved_values = n`).
+- Inputs: an element of kind `input` is a field players type into (a
+  name, an amount, an address, a search): `text` is its starting text
+  (`"{name}"` works), `hint` shows while it is empty, `max` is how many
+  letters it takes (default 100). Scripts hear `game.on("ui_input",
+  function(p, id, text, screen) ... end)` on Enter or when the field is
+  left after a change; the game's keys rest while it has the focus, and
+  a screen with an input frees the mouse. Bots: `play_state` lists each
+  bot's `inputs`, and `play_step` `{"bot": "ana", "type_in": {"name":
+  "Ana"}}` types and presses Enter.
+- Slots draw a sunk edge; `"frame": false` draws them flat.
 - Icons: an element of kind `icon` draws an item's picture (a prefab or
   library prop by name) in its box: `"text": "pickaxe"`, or
   `"text": "{slot1}"` for a hotbar slot a script fills with
