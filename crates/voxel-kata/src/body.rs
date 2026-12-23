@@ -309,6 +309,18 @@ impl Body {
             .fold(0.1, f64::max)
     }
 
+    /// How tall it is for how it steps: an animal's feelers or long neck
+    /// do not make its feet stand any higher.
+    pub fn stance(&self) -> f64 {
+        let h = self.height();
+        let hips = self.bones.first().map_or(h, |b| b.at.y);
+        if self.kind == "human" || hips <= 0.0 {
+            h
+        } else {
+            h.min(1.9 * hips)
+        }
+    }
+
     /// Bones that touch the ground at rest: feet, or paws.
     pub fn feet(&self) -> Vec<usize> {
         let r = self.rest();

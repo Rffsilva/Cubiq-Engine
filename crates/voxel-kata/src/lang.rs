@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::body::{Body, Bone, channel, other_side};
+use crate::change::held_by;
 use crate::curve::{EASES, Ease};
 use crate::held::{ANGLE, Also, Grasp, Held};
 use crate::play;
@@ -154,6 +155,8 @@ struct Reader<'a> {
     line: usize,
     lookup: Lookup<'a>,
     depth: usize,
+    /// The text says whose body it is.
+    body_said: bool,
 }
 
 pub fn parse(src: &str) -> Result<Kata, Vec<Problem>> {
@@ -197,6 +200,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
         line: 0,
         lookup,
         depth,
+        body_said: false,
     };
     r.poses.insert("stand".into(), Pose::default());
     for (n, line, indented) in join(src) {
@@ -445,6 +449,7 @@ impl Reader<'_> {
         match Body::named(&kind, height) {
             Some(b) => {
                 self.k.body = b;
+                self.body_said = true;
                 if person {
                     self.k.body.kind = "human".into();
                 }
@@ -593,7 +598,14 @@ impl Reader<'_> {
         match (self.lookup)(&name) {
             Some(src) => match parse_deep(&src, self.lookup, self.depth + 1) {
                 Ok(k) => {
-                    let mine = std::mem::replace(&mut self.k.body, k.body.clone()).held;
+                    let mut body = k.body.clone();
+                    let shared = self.k.body.bones.iter().filter(|b| body.index(&b.name).is_some()).count();
+                    if self.body_said && shared * 2 >= body.bones.len() {
+                        // The movement is put on the body the text names.
+                        body = self.k.body.clone();
+                        body.held = held_by(&k.body, &body);
+                    }
+                    let mine = std::mem::replace(&mut self.k.body, body).held;
                     // Its hands hold on at its own times.
                     for o in self.k.body.held.iter_mut().flat_map(|h| &mut h.also) {
                         o.span = o.span.map(|(a, b)| (a / k.speed - from, b / k.speed - from));

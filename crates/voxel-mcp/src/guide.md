@@ -541,7 +541,9 @@ a dog's gaits, a bird, a snake, an insect...).
   `speed` (m/s): the engine plays it faster or slower with the character
   so that the feet do not slide, and goes over to `run` at about twice
   the walk's speed. Set `speed` on a clip you make by hand to get the
-  same. `event 0.5 hit` in the source is an event of the clip.
+  same (`motion_look` then judges its feet as in the game: going ahead at
+  that speed). Feet that creep a little while they stand are held still in
+  the clip. `event 0.5 hit` in the source is an event of the clip.
 - Every built-in person ("player", "person_blue"..., the library's
   knight, villagers, wizard) has the same joints: elbows, wrists, knees,
   ankles and a back that bends. A rig file a project copied earlier
@@ -559,7 +561,9 @@ a dog's gaits, a bird, a snake, an insect...).
   `sword_thrust`, `staff_strike`.
 - Another rig: `"rig": "player"`. Parts are matched by name; joints a rig
   does not have are folded into the ones it has, and the answer lists
-  what was left out.
+  what was left out. A dog's movements fit any animal with the same part
+  names (`arm_l`, `elbow_l`, `hand_l` are its front leg), from a cat to a
+  horse: paws, belly and tail stay over the floor.
 - `motion_look` gives the same report for anything that moves: a
   movement, a draft `source`, a clip of any rig (`{"rig": "player",
   "clip": "walk", "meant": "walk"}`, also ones made with `clip_save`), or
