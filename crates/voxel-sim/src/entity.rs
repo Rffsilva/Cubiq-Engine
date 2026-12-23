@@ -89,9 +89,51 @@ pub struct Anim {
     /// Seconds it takes to come in and to go (none: the usual).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade: Option<f64>,
-    /// Game tick it ends on by itself.
+    /// Game tick it ends on by itself (none while it is held).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<u64>,
+    /// The second of the clip it ends at by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// Seconds of clip per second of game (none: 1; 0: held).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
+    /// Second of the clip shown at the tick `since`, from which `speed`
+    /// counts (none: its beginning).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+    /// None: `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+}
+
+impl Anim {
+    /// The second of the clip shown at `tick` (a looping clip counts on).
+    pub fn time(&self, tick: u64) -> f64 {
+        let ticks = tick.saturating_sub(self.since());
+        self.at.unwrap_or(0.0) + ticks as f64 * crate::DT * self.speed()
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed.unwrap_or(1.0)
+    }
+
+    /// The tick its speed counts from.
+    pub fn since(&self) -> u64 {
+        self.since.unwrap_or(self.start)
+    }
+
+    /// Go on at `speed` from what shows at `tick`; 0 holds it.
+    pub fn set_speed(&mut self, speed: f64, tick: u64) {
+        let at = self.time(tick);
+        (self.at, self.since) = (Some(at), Some(tick));
+        self.speed = (speed != 1.0).then_some(speed);
+        self.until = self.end.filter(|_| speed > 0.0).map(|end| {
+            // A hair less, so that sums of ticks do not add one.
+            let ticks = ((end - at) / speed / crate::DT - 1e-6).ceil();
+            tick + ticks.max(1.0) as u64
+        });
+    }
 }
 
 /// An entity while the game runs.

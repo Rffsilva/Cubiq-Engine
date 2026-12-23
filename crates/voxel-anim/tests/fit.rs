@@ -3,7 +3,7 @@
 
 use glam::DVec3;
 use voxel_anim::kata::{clip, clip_sized, going};
-use voxel_anim::{Animator, Clip, LocalPose, Motion, Part, Playing, Rig, builtin_rig};
+use voxel_anim::{Animator, Clip, LocalPose, Motion, Pace, Part, Playing, Rig, builtin_rig};
 use voxel_kata::eyes::{Sight, gauges};
 use voxel_kata::moves;
 
@@ -206,7 +206,7 @@ fn a_swing_over_the_torso_leaves_the_legs_running() {
     let start = 2.0;
     let cut = Playing {
         over: Some("torso"),
-        until: Some(start + long),
+        end: Some(long),
         ..Playing::new("slash", start)
     };
     let (mut plain, mut both) = (Animator::default(), Animator::default());
@@ -271,4 +271,91 @@ fn rig_files_keep_their_numbers_together() {
     // Words that look like numbers in a file stay as they are.
     rig.description = "odd = [\n1.0,\n]\nwords".into();
     assert_eq!(voxel_anim::parse(&voxel_anim::to_text(&rig).unwrap()).unwrap(), rig);
+}
+
+/// Held, slowed and let go, a clip stays the same clip: no jump, no second
+/// start, no event lost or heard twice.
+#[test]
+fn a_clip_is_held_and_goes_on() {
+    let mut rig = builtin_rig("human").unwrap();
+    let mut c = rig.clips["run"].clone();
+    c.looping = false;
+    let hit = 0.6 * c.length;
+    c.events = vec![voxel_anim::ClipEvent {
+        t: hit,
+        name: "hit".into(),
+    }];
+    rig.clips.insert("blow".into(), c);
+    let still = Motion {
+        speed: 0.0,
+        on_ground: true,
+        rise: 0.0,
+    };
+    for over in [None, Some("torso")] {
+        let mut a = Animator::default();
+        let (mut last, mut heard, mut held) = (0.0, 0, None::<LocalPose>);
+        for f in 0..180 {
+            let t = f as f64 / 60.0;
+            // Half as fast from the start, held right on its hit for half
+            // a second, then on at its own speed.
+            let on = 1.0 + hit / 0.5;
+            let pace = match t {
+                t if t < on => Pace {
+                    since: 1.0,
+                    at: 0.0,
+                    speed: 0.5,
+                },
+                t if t < on + 0.5 => Pace {
+                    since: on,
+                    at: hit,
+                    speed: 0.0,
+                },
+                _ => Pace {
+                    since: on + 0.5,
+                    at: hit,
+                    speed: 1.0,
+                },
+            };
+            let p = (t >= 1.0).then_some(Playing {
+                over,
+                pace,
+                ..Playing::new("blow", 1.0)
+            });
+            a.play_over(p, t);
+            match p.filter(|_| over.is_none()) {
+                Some(p) => a.play_whole(&p, t),
+                None => a.go(&rig, still, t),
+            }
+            heard += a.events(&rig, last, t).iter().filter(|e| **e == "hit").count();
+            last = t;
+            let pose = a.local_pose(&rig, t);
+            if pace.speed == 0.0 {
+                let arm = rig.part_index("arm_r").unwrap();
+                let was = held.get_or_insert_with(|| pose.clone());
+                assert!(was.0[arm].0.angle_between(pose.0[arm].0) < 1e-6, "{over:?} moved at {t}");
+            }
+        }
+        assert!(held.is_some());
+        assert_eq!(heard, 1, "{over:?}");
+    }
+    // The automatic clip of the same name does not stay held.
+    let mut a = Animator::default();
+    let hold = Pace {
+        since: 0.0,
+        at: 0.1,
+        speed: 0.0,
+    };
+    let run = Motion { speed: 5.0, ..still };
+    a.play_whole(
+        &Playing {
+            pace: hold,
+            ..Playing::new("run", 0.0)
+        },
+        0.0,
+    );
+    let (one, two) = (a.local_pose(&rig, 1.0), a.local_pose(&rig, 1.2));
+    assert_eq!(one, two);
+    a.go(&rig, run, 1.2);
+    a.go(&rig, run, 1.3);
+    assert_ne!(a.local_pose(&rig, 1.3), two);
 }

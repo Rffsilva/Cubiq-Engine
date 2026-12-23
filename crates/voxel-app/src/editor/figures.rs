@@ -145,7 +145,7 @@ impl Animators {
             tr.animator.fade(p.fade);
         }
         match whole {
-            Some(p) => tr.animator.play_from(p.clip, p.start, t),
+            Some(p) => tr.animator.play_whole(&p, t),
             None => {
                 let m = Motion {
                     speed: tr.speed,

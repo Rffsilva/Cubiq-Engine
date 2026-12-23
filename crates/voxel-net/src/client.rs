@@ -716,7 +716,39 @@ impl ClientCore {
             _ => target,
         };
         self.shown.last = Some(out.clone());
-        out
+        self.shake(out, now)
+    }
+
+    /// The camera with the game's shakes (`game.shake`) on it.
+    fn shake(&mut self, mut cam: DrawnCamera, now: f64) -> DrawnCamera {
+        let s = &mut self.shown;
+        if s.shake != self.first_person.shake {
+            s.shake = self.first_person.shake;
+            match s.shake {
+                Some(k) if k.strength > 0.0 => s.shakes.push((now, k)),
+                _ => s.shakes.clear(),
+            }
+        }
+        s.shakes.retain(|(began, k)| now - began < k.seconds);
+        if s.shakes.is_empty() {
+            return cam;
+        }
+        let mut sum = DVec3::ZERO;
+        for (began, k) in &s.shakes {
+            sum += DVec3::from_array(k.offset(now - began));
+        }
+        let (yaw, pitch) = cam.look.unwrap_or(self.look);
+        let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+        let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
+        let right = DVec3::new(-yaw.sin(), 0.0, yaw.cos());
+        let to = cam.pos + right * sum.x + right.cross(fwd) * sum.y;
+        // Not through a wall.
+        cam.pos = match self.world.as_mut() {
+            Some(w) => camera_clear(w, cam.pos, to),
+            None => to,
+        };
+        cam.tilt += sum.z;
+        cam
     }
 
     pub fn eye(&self) -> DVec3 {
@@ -794,9 +826,14 @@ impl ClientCore {
     }
 
     /// The own player as others see it, where the prediction has it (for
-    /// drawing it in third person).
-    pub fn own_view(&self) -> Option<crate::proto::EntityView> {
+    /// drawing it in third person). `now`: as for [`Self::view`].
+    pub fn own_view(&self, now: f64) -> Option<crate::proto::EntityView> {
         let mut v = self.snaps.back()?.entities.iter().find(|e| e.id == self.entity)?.clone();
+        // Its clip as it was at the time the clips are drawn at.
+        if let Some(t) = self.view_time(now) {
+            let mine = |s: &Snap| s.entities.iter().find(|e| e.id == self.entity).and_then(|e| e.anim.clone());
+            v.anim = self.snaps.iter().rev().map(mine).find(|a| began(a, t)).flatten();
+        }
         v.pos = self.drawn_feet().to_array();
         v.yaw = self.look.0;
         v.pitch = self.look.1;
@@ -866,6 +903,10 @@ impl ClientCore {
                                 let dy = (eb.yaw - ea.yaw + 540.0).rem_euclid(360.0) - 180.0;
                                 v.yaw = ea.yaw + dy * f;
                                 v.pitch = ea.pitch + (eb.pitch - ea.pitch) * f;
+                                // A clip put on, held or let go in between.
+                                if !began(&eb.anim, t) {
+                                    v.anim = ea.anim.clone();
+                                }
                                 v
                             }
                             _ => fly(eb.clone()),
@@ -1243,6 +1284,16 @@ struct ShownCamera {
     out: Option<f64>,
     /// When the last frame was shown, seconds.
     at: Option<f64>,
+    /// The last shake the game asked for, and those still going with when
+    /// each began, seconds.
+    shake: Option<crate::proto::Shake>,
+    shakes: Vec<(f64, crate::proto::Shake)>,
+}
+
+/// Whether a clip is on, as it is here, at `t` seconds of game time (no
+/// clip: yes).
+fn began(a: &Option<voxel_sim::entity::Anim>, t: f64) -> bool {
+    a.as_ref().is_none_or(|a| a.since() as f64 * DT <= t)
 }
 
 /// The furthest point from `eye` towards `want` a small camera box gets
@@ -1270,6 +1321,45 @@ pub fn camera_clear(w: &mut dyn VoxelWorld, eye: DVec3, want: DVec3) -> DVec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shake moves the view every frame, never far, dies down and leaves
+    /// the camera where it was; two add up; strength 0 ends them.
+    #[test]
+    fn the_view_shakes_and_settles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = ClientCore::new(&dir.path().join("game"), "A");
+        c.first_person.camera.at = Some([5.0, 5.0, 5.0]);
+        let rest = c.drawn_camera(0.0);
+        let shake = |tick, strength| crate::proto::Shake {
+            tick,
+            strength,
+            seconds: 0.5,
+            rate: crate::proto::Shake::RATE,
+        };
+        c.first_person.shake = Some(shake(1, 1.0));
+        let (mut last, mut early, mut late) = (rest.clone(), 0.0f64, 0.0f64);
+        for f in 0..60 {
+            let d = c.drawn_camera(1.0 + f as f64 / 120.0);
+            assert_ne!(d, last, "frame {f}");
+            let off = d.pos.distance(rest.pos);
+            assert!(off < 0.15 && d.tilt.abs() <= 1.5, "{off} {}", d.tilt);
+            if f < 15 {
+                early = early.max(off)
+            } else if f >= 45 {
+                late = late.max(off)
+            }
+            last = d;
+        }
+        assert!(early > 0.04 && late < early / 4.0, "{early} {late}");
+        assert_eq!(c.drawn_camera(1.6), rest);
+        c.first_person.shake = Some(shake(2, 1.0));
+        c.drawn_camera(2.0);
+        c.first_person.shake = Some(shake(3, 1.0));
+        c.drawn_camera(2.1);
+        assert_eq!(c.shown.shakes.len(), 2);
+        c.first_person.shake = Some(shake(4, 0.0));
+        assert_eq!(c.drawn_camera(2.2), rest);
+    }
 
     /// The own figure is drawn from outside only, and not while the camera
     /// is pulled into its head, unless the game wants that.

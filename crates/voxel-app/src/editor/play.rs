@@ -385,7 +385,7 @@ impl Play {
         let core = &mut self.client.core;
         let mut out = core.view(now);
         if core.first_person.camera.third_person && core.own_figure_shown() {
-            out.extend(core.own_view());
+            out.extend(core.own_view(now));
         }
         out
     }
