@@ -469,7 +469,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models; other entities are also labelled unless mark_entities is false. Use it to see what a player sees: is the goal visible, is the path blocked.",
+        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models, and through a bot's eyes its own first-person arm and held model (game.hold, swinging as in the game window); other entities are also labelled unless mark_entities is false. Use it to see what a player sees: is the goal visible, is the path blocked.",
         annotations(read_only_hint = true),
         output_schema = rmcp::handler::server::tool::schema_for_output::<PlayView>()
     )]
@@ -501,7 +501,16 @@ impl VoxelServer {
                     };
                     let markers = entity_markers(&st, me);
                     let overlay = p.overlay(me);
-                    Ok((p.world_ref(me)?, camera, (markers, overlay), p.tick()))
+                    let mut world = p.world_ref(me)?;
+                    // Through a bot's eyes: its own arm and what it holds.
+                    if fixed.is_none()
+                        && let Some(bot) = &bot
+                    {
+                        let eye = glam::DVec3::from_array(camera.position);
+                        let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
+                        std::sync::Arc::make_mut(&mut world.objects).extend(hand);
+                    }
+                    Ok((world, camera, (markers, overlay), p.tick()))
                 })
                 .await?;
             let (markers, (overlay, holding)) = markers;
