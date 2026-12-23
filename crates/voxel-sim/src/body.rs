@@ -13,7 +13,13 @@ use crate::collide::VoxelWorld;
 /// Pull on bodies, m/s² (a little above real, so debris feels weighty at
 /// voxel scale).
 pub const BODY_GRAVITY: f64 = 14.0;
-pub const SUBSTEPS: u32 = 4;
+/// Ticks the pieces of a broken thing pass through each other, and through
+/// what is left standing of it.
+pub const YOUNG: u8 = 14;
+/// Voxels a buried point looks for a way out.
+const BURIED: i32 = 8;
+const YOUNG_FIXED: u8 = 5;
+const SUBSTEPS: u32 = 4;
 /// Bounciness of contacts.
 pub const RESTITUTION: f64 = 0.15;
 /// Coulomb friction coefficient.
@@ -55,6 +61,14 @@ pub struct Body {
     /// floats, above it sinks (stone, the default, sinks). Does not
     /// change its mass.
     pub density: f64,
+    /// It stands still whatever happens to it (until this is taken back).
+    pub fixed: bool,
+    /// Pieces of one thing that broke have the same number (0: none). Just
+    /// broken, they do not touch each other: they fit together so tightly
+    /// that they would jam instead of falling.
+    pub kin: u64,
+    /// Ticks left of that.
+    pub young: u8,
     /// Share of the body in liquid after the last step, 0 to 1.
     pub wet: f64,
 }
@@ -88,7 +102,8 @@ impl Body {
         };
         // Corners of exposed voxels.
         let mut corners: Vec<IVec3> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let (row, layer) = (size.x as usize + 1, (size.x as usize + 1) * (size.y as usize + 1));
+        let mut seen = vec![false; layer * (size.z as usize + 1)];
         for z in 0..size.z {
             for y in 0..size.y {
                 for x in 0..size.x {
@@ -104,7 +119,8 @@ impl Body {
                     }
                     for c in 0..8 {
                         let k = v + IVec3::new(c & 1, (c >> 1) & 1, (c >> 2) & 1);
-                        if seen.insert(k) {
+                        let was = &mut seen[k.x as usize + row * k.y as usize + layer * k.z as usize];
+                        if !std::mem::replace(was, true) {
                             corners.push(k);
                         }
                     }
@@ -119,9 +135,21 @@ impl Body {
             p - p.signum() * inset
         };
         // Support points in 26 directions, then an even spread of the rest.
+        // The outermost in any direction is an end of its row along x.
+        let mut ends = vec![(i32::MAX, i32::MIN); (size.y as usize + 1) * (size.z as usize + 1)];
+        let row_of = |k: &IVec3| k.y as usize + (size.y as usize + 1) * k.z as usize;
+        for k in &corners {
+            let e = &mut ends[row_of(k)];
+            *e = (e.0.min(k.x), e.1.max(k.x));
+        }
+        let outer: Vec<IVec3> = corners
+            .iter()
+            .copied()
+            .filter(|k| k.x == ends[row_of(k)].0 || k.x == ends[row_of(k)].1)
+            .collect();
         let mut points: Vec<DVec3> = Vec::new();
         for d in directions() {
-            let best = corners
+            let best = outer
                 .iter()
                 .map(|k| local(*k))
                 .max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))
@@ -159,6 +187,9 @@ impl Body {
             sleeping: false,
             still: 0,
             density: DENSITY,
+            fixed: false,
+            kin: 0,
+            young: 0,
             wet: 0.0,
         })
     }
@@ -167,13 +198,71 @@ impl Body {
         1.0 / self.inv_mass
     }
 
+    /// Solid voxels in it.
+    pub fn count(&self) -> usize {
+        self.solid.iter().filter(|s| **s).count()
+    }
+
+    /// The place in its solid voxels nearest to a point (the middle of a
+    /// voxel, or the point itself when it is inside one).
+    pub fn nearest(&self, p: DVec3) -> Option<DVec3> {
+        if self.contains(p) {
+            return Some(p);
+        }
+        let half = self.size.as_dvec3() * 0.5;
+        let l = self.rot.inverse() * (p - self.pos) / self.voxel_size + half;
+        let mut best: Option<(f64, DVec3)> = None;
+        let mut i = 0;
+        for z in 0..self.size.z {
+            for y in 0..self.size.y {
+                for x in 0..self.size.x {
+                    if self.solid[i] {
+                        let c = DVec3::new(x as f64, y as f64, z as f64) + DVec3::splat(0.5);
+                        let d = c.distance_squared(l);
+                        if best.is_none_or(|b| d < b.0) {
+                            best = Some((d, c));
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+        best.map(|(_, c)| self.pos + self.rot * ((c - half) * self.voxel_size))
+    }
+
+    /// How far along a ray (length 1) it meets a solid voxel, up to `range`.
+    pub fn ray(&self, from: DVec3, dir: DVec3, range: f64) -> Option<f64> {
+        let to = self.pos - from;
+        let along = to.dot(dir);
+        let reach = self.radius + self.voxel_size;
+        if (to - dir * along).length_squared() > reach * reach {
+            return None;
+        }
+        let step = self.voxel_size * 0.4;
+        let mut t = (along - reach).max(0.0);
+        let end = (along + reach).min(range);
+        while t <= end {
+            if self.contains(from + dir * t) {
+                return Some(t);
+            }
+            t += step;
+        }
+        None
+    }
+
     pub fn wake(&mut self) {
+        if self.fixed {
+            return;
+        }
         self.sleeping = false;
         self.still = 0;
     }
 
     /// Push it: change of momentum, kg·m/s, through its centre.
     pub fn impulse(&mut self, j: DVec3) {
+        if self.fixed {
+            return;
+        }
         self.wake();
         self.vel += j * self.inv_mass;
     }
@@ -205,12 +294,25 @@ impl Body {
     /// One tick against the world and other bodies (`others` are not
     /// moved here; pairs push each other through their own steps).
     pub fn step(&mut self, w: &mut dyn VoxelWorld, others: &[&Body], dt: f64) {
-        if self.sleeping {
+        if self.sleeping || self.fixed {
             return;
         }
         let h = dt / SUBSTEPS as f64;
         let vs = w.voxel_size();
         let (pos0, rot0) = (self.pos, self.rot);
+        // Only those it can touch this tick.
+        let far = self.radius + (self.vel.length() + 5.0) * dt + 0.25;
+        let apart = |o: &Body| {
+            let ticks = if o.fixed { YOUNG - YOUNG_FIXED } else { 0 };
+            self.kin == 0 || o.kin != self.kin || self.young <= ticks
+        };
+        let others: Vec<&Body> = others
+            .iter()
+            .copied()
+            .filter(|o| apart(o))
+            .filter(|o| (o.pos - pos0).length_squared() < (far + o.radius + o.voxel_size).powi(2))
+            .collect();
+        self.young = self.young.saturating_sub(1);
         for _ in 0..SUBSTEPS {
             self.vel.y -= BODY_GRAVITY * h;
             // Liquid: lift by the share of the body in it, and drag.
@@ -243,7 +345,7 @@ impl Body {
                     self.resolve(p, n, depth * vs);
                     continue;
                 }
-                for o in others {
+                for o in &others {
                     if o.contains(p) {
                         let motion = self.vel + self.ang.cross(p - self.pos) - o.vel - o.ang.cross(p - o.pos);
                         let (n, depth) = o.local_contact(p, motion);
@@ -304,7 +406,8 @@ impl Body {
 
 /// Normal (towards free space) and depth, in voxels, of a point `p` (in
 /// voxel units) inside solid voxel `v` of a grid: the nearest face of the
-/// voxel that has free space behind it. A buried voxel pushes up.
+/// voxel that has free space behind it. A buried voxel pushes the shortest
+/// way out, or up when none is near.
 ///
 /// A point moving fast (`motion`, in the grid's axes) came in through the
 /// face it was moving against, so that face wins over a nearer side face.
@@ -346,6 +449,13 @@ fn grid_contact(mut solid: impl FnMut(IVec3) -> bool, v: IVec3, p: DVec3, motion
         }
     }
     if best.1 == f64::MAX {
+        // Buried: out by the shortest way, so a chunk pushed into a wall
+        // comes back out of it instead of climbing up inside.
+        for k in 2..=BURIED {
+            if let Some((d, depth)) = faces.iter().find(|(d, _)| !solid(v + *d * k)) {
+                return (d.as_dvec3(), *depth);
+            }
+        }
         return (DVec3::Y, 1.0 - f.y);
     }
     (best.0, best.1.clamp(0.0, 1.0))

@@ -236,7 +236,8 @@ pub enum Expect {
     /// An event happened (since the session started).
     Event {
         /// "trigger_enter", "trigger_leave", "player_joined", "player_left",
-        /// "broke_off" (a loose piece fell off as debris), "fell_out" (an
+        /// "broke_off" (a loose piece fell off as debris), "broken" (a blow
+        /// broke an object; `trigger` is its name), "fell_out" (an
         /// entity fell out of the world), "impact" (a falling piece hit
         /// something hard), "arrived" (a walking character got where a
         /// script sent it), "stuck" (it could not get further),
@@ -1709,7 +1710,11 @@ impl PlaySession {
                 let who = match e {
                     SimEvent::PlayerJoined { name, .. } | SimEvent::PlayerLeft { name, .. } => name.clone(),
                     SimEvent::TriggerEnter { entity, .. } | SimEvent::TriggerLeave { entity, .. } => self.entity_name(entity.0),
-                    SimEvent::BrokeOff { entity, .. } | SimEvent::FellOut { entity } | SimEvent::Impact { entity, .. } => {
+                    SimEvent::Broken { name, .. } if !name.is_empty() => name.clone(),
+                    SimEvent::Broken { entity, .. }
+                    | SimEvent::BrokeOff { entity, .. }
+                    | SimEvent::FellOut { entity }
+                    | SimEvent::Impact { entity, .. } => {
                         format!("#{}", entity.0)
                     }
                     SimEvent::Arrived { entity }
@@ -2180,6 +2185,7 @@ impl PlaySession {
             SimEvent::TriggerEnter { trigger_name, entity, .. } => ("trigger_enter", Some(trigger_name.as_str()), *entity),
             SimEvent::TriggerLeave { trigger_name, entity, .. } => ("trigger_leave", Some(trigger_name.as_str()), *entity),
             SimEvent::BrokeOff { entity, .. } => ("broke_off", None, *entity),
+            SimEvent::Broken { entity, name, .. } => ("broken", Some(name.as_str()), *entity),
             SimEvent::FellOut { entity } => ("fell_out", None, *entity),
             SimEvent::Impact { entity, .. } => ("impact", None, *entity),
             SimEvent::Arrived { entity } => ("arrived", None, *entity),
@@ -2210,7 +2216,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 18] = [
+        const EVENTS: [&str; 19] = [
             "action",
             "chat",
             "track",
@@ -2220,6 +2226,7 @@ impl PlaySession {
             "player_joined",
             "player_left",
             "broke_off",
+            "broken",
             "fell_out",
             "impact",
             "arrived",

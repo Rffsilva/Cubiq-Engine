@@ -95,6 +95,8 @@ a tool's answer, a template or the guide, run the replay; when you add a
 feature an agent should use, consider a task for it.
 `examples/games` holds three small games built only through MCP tools
 (coin hunt, arena, quest village); keep them passing.
+`examples/demos/breakers-yard` shows what blows break and what never
+breaks: `cubiq play examples/demos/breakers-yard`.
 
 New behaviour needs new tests. Prefer tests through the public surface: a
 `Session` call, an MCP tool call, or the `cubiq` program.

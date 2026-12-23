@@ -22,6 +22,7 @@ use glam::{DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_api::{ApiError, ApiResult, Cancel};
+use voxel_net::breaking::Breaks;
 use voxel_sim::{EntityId, SimEvent, TICK_HZ, VoxelWorld};
 
 use super::{BotInput, PlaySession, StepReport, StepSpec, Until};
@@ -407,6 +408,14 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
 /// Empty when nothing does.
 pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(b) = e.props.get(voxel_net::breaking::BREAKS).and_then(|v| Breaks::read(v).ok()) {
+        let cracked = e.props.get(voxel_net::breaking::CRACKED).and_then(num).unwrap_or(0.0);
+        out.push(match b.strength.value() {
+            Some(s) if s.is_finite() && cracked > 0.0 => format!("breakable (strength {s}, {:.0}% cracked)", cracked * 100.0),
+            Some(s) if s.is_finite() => format!("breakable (strength {s})"),
+            _ => "unbreakable".into(),
+        });
+    }
     if e.character.is_some() {
         let base = sim.params.height;
         let h = sim.params_of(e.id).height;
@@ -998,6 +1007,14 @@ impl PlaySession {
                 SimEvent::TriggerEnter { trigger_name, entity, .. } if me_is(entity) => Some(format!("you entered zone {trigger_name}")),
                 SimEvent::TriggerLeave { trigger_name, entity, .. } if me_is(entity) => Some(format!("you left zone {trigger_name}")),
                 SimEvent::FellOut { entity } if me_is(entity) => Some("you fell out of the world".into()),
+                SimEvent::Broken {
+                    name, pieces, gone, by, ..
+                } => {
+                    let what = if name.is_empty() { "something" } else { name.as_str() };
+                    let who = if by.as_ref().is_some_and(me_is) { "you broke" } else { "broken:" };
+                    let left = if *gone { "nothing of it stands" } else { "part of it still stands" };
+                    Some(format!("{who} {what} into {pieces} pieces, {left}"))
+                }
                 SimEvent::BrokeOff { voxels, .. } => Some(format!("a piece of the world broke off ({voxels} voxels)")),
                 SimEvent::ProjectileHit { owner, target, damage, .. } => {
                     let by_me = owner.as_ref().is_some_and(me_is);

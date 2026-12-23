@@ -1,0 +1,11 @@
+model pillar "a fluted stone pillar"
+style realistic
+color stone #b9b2a2 to=#a39b8a along=up
+color shade #8d8676
+box base at=0,0,0 size=0.62,0.14,0.62 round=0.015 color=stone
+cyl base at=0,0.14,0 r=0.28 height=0.1 round=0.04 color=stone
+cyl base at=0,0.22,0 r=0.225,0.2 height=1.86 color=stone
+dent tube 0.225,0.3,0 0.2,2.0,0 r=0.022 by=0.016 ring=14 color=shade
+cyl base at=0,2.06,0 r=0.23 height=0.07 round=0.03 color=stone
+cyl base at=0,2.12,0 r=0.22,0.29 height=0.12 color=stone
+box base at=0,2.24,0 size=0.62,0.14,0.62 round=0.015 color=stone

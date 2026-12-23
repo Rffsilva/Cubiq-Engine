@@ -396,7 +396,15 @@ impl Sim {
                 continue;
             }
             let Some(b) = hit_box(e, &self.params) else { continue };
-            if let Some((t, n)) = ray_box(from, dir, reach, &b)
+            // Things with a body are hit where they are solid: a shot goes
+            // past a statue's neck.
+            let found = match &e.body {
+                Some(body) => body
+                    .ray(from, dir, reach)
+                    .map(|t| (t, ray_box(from, dir, reach, &b).map_or(-dir, |h| h.1))),
+                None => ray_box(from, dir, reach, &b),
+            };
+            if let Some((t, n)) = found
                 && best.is_none_or(|b| t < b.distance)
             {
                 best = Some(Hit {
