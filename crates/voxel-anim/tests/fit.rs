@@ -60,7 +60,6 @@ fn cat() -> (Rig, Vec<DVec3>) {
     }
     let rig = Rig {
         description: String::new(),
-        smooth: None,
         parts,
         clips: Default::default(),
         smooth: None,
@@ -150,7 +149,6 @@ fn many_legs_on_the_spot_are_not_called_sliding() {
         parts.push(part("mast", "chest", [0.0; 3], [0.0, 0.4 * size, 0.0]));
         let rig = Rig {
             description: String::new(),
-            smooth: None,
             parts,
             clips: Default::default(),
             smooth: None,
