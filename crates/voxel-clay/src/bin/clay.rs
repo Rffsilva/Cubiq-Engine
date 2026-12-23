@@ -258,7 +258,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 dots: setting(args, "size", care.dots),
             };
             let s = smooth::smooth(&m, care)?;
-            let bytes = smooth::glb(&m, &s);
+            let bytes = smooth::glb(&m, &s, None);
             println!(
                 "{} joints, {} corners, {} pieces, {} KB, {:.1?}",
                 s.joints.len(),

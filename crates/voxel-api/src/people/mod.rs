@@ -3,6 +3,7 @@
 //! body of rods that goes with it is what the rest of the engine uses.
 
 pub mod hair;
+pub mod mould;
 pub mod paint;
 pub mod rigged;
 pub mod shape;
@@ -125,6 +126,57 @@ pub struct ScenePerson {
     pub joints: Vec<Mat4>,
     pub rods: Vec<Rod>,
     pub ball: (Vec3, f32),
+}
+
+/// What a rig's `smooth` names, or a smooth thing: where to get it from.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Person(Arc<Person>),
+    Clay(mould::Saved),
+}
+
+/// The same made ready, to be moved by a rig.
+#[derive(Clone)]
+pub enum Moved {
+    Person(Arc<rigged::Rigged>),
+    Clay(Arc<mould::Mould>),
+}
+
+impl Source {
+    /// Waits until it is ready: a second or two.
+    pub fn get(&self, rig: &voxel_anim::Rig) -> Result<Moved, String> {
+        match self {
+            Source::Person(p) => rigged::get(p, rig).map(Moved::Person),
+            Source::Clay(s) => mould::get(s).map(Moved::Clay),
+        }
+    }
+
+    /// None while it is made ready in the background.
+    pub fn soon(&self, rig: &voxel_anim::Rig) -> Option<Result<Moved, String>> {
+        match self {
+            Source::Person(p) => rigged::soon(p, rig).map(|r| r.map(Moved::Person)),
+            Source::Clay(s) => mould::soon(s).map(|r| r.map(Moved::Clay)),
+        }
+    }
+}
+
+impl Moved {
+    /// Metres from the floor to the top.
+    pub fn height(&self) -> f32 {
+        match self {
+            Moved::Person(p) => p.made.height(),
+            Moved::Clay(m) => m.height(),
+        }
+    }
+
+    /// `place`: from the figure's space (feet at the origin, facing +x) to
+    /// the world.
+    pub fn posed(&self, rig: &voxel_anim::Rig, local: &voxel_anim::LocalPose, place: DAffine3) -> ScenePerson {
+        match self {
+            Moved::Person(p) => p.posed(rig, local, place),
+            Moved::Clay(m) => m.posed(rig, local, place),
+        }
+    }
 }
 
 /// A person made ready once, to be posed many times.

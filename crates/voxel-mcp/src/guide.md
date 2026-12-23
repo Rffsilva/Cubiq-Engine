@@ -676,7 +676,8 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
   clothes from the skin outward. `person_file` shows the saved ones.
 - Put `"smooth": "ronin"` in a rig with `rig_save`. Every entity with that
-  rig is then drawn as this person instead of the rig's voxel parts, moved
+  rig is then drawn as this person instead of the rig's voxel parts (a
+  smooth Clay model is named `"clay/NAME"` there instead), moved
   by the same clips. Scripts change nothing: `game.rig`, `game.play` and
   `game.attach` work as before.
 - The parts stay as the simple figure underneath: hits, carried things and
@@ -717,8 +718,15 @@ exactly that, and the engine counts whether it is so.
 - `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
   `output voxels`, or nothing, keeps to voxels. The text is the same for
-  both. The engine itself still shows the voxel rig of a Clay model; a
-  dressed person made with `person_save` is drawn smooth.
+  both. The game then draws it smooth: `model_write` puts
+  `"smooth": "clay/ranger"` in the rig, and every entity with that rig, in
+  play, `rig_preview` and `play_view`, is the smooth model moved by the
+  same clips. Scripts change nothing. The rig's voxel parts stay
+  underneath for hits and carried things; take `smooth` out with
+  `rig_save` to see them again. A thing without joints (a sword, a cup)
+  is drawn smooth wherever an entity shows or carries it; stamped into the
+  world it is voxels. Use it for what moves and is seen up close, not for
+  hundreds of props: at most 256 smooth figures are drawn at once.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).

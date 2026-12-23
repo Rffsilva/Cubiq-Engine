@@ -154,12 +154,12 @@ impl Session {
         Ok(rig)
     }
 
-    /// The smooth person a rig names, ready to be posed; none if it names
-    /// none.
-    pub fn rig_person(&self, rig: &Rig) -> ApiResult<Option<std::sync::Arc<crate::people::rigged::Rigged>>> {
+    /// The smooth person or Clay model a rig names, ready to be posed; none
+    /// if it names none.
+    pub fn rig_person(&self, rig: &Rig) -> ApiResult<Option<crate::people::Moved>> {
         let Some(name) = &rig.smooth else { return Ok(None) };
-        let p = self.person_get(name)?;
-        crate::people::rigged::get(&p, rig)
+        self.smooth_source(name)?
+            .get(rig)
             .map(Some)
             .map_err(|e| ApiError::invalid("smooth", format!("{name}: {e}")))
     }
@@ -173,7 +173,7 @@ impl Session {
                 out.push(format!("part '{}': {}", p.name, e.message));
             }
         }
-        if let Some(Err(e)) = rig.smooth.as_ref().map(|n| self.person_get(n)) {
+        if let Some(Err(e)) = rig.smooth.as_ref().map(|n| self.smooth_source(n)) {
             out.push(format!("smooth: {}", e.message));
         }
         out

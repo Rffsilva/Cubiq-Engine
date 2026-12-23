@@ -438,8 +438,22 @@ impl Body {
                 })
                 .collect::<Vec<_>>()
         });
+        // Corners at one place stay together, or a seam would open there: all
+        // go with the one that is moved the farthest.
+        let key = |p: Vec3| p.to_array().map(|v| (v * 1e5).round() as i32);
+        let mut goes: HashMap<[i32; 3], (f32, Vec3)> = HashMap::new();
         for (i, p) in new.into_iter().flatten() {
-            mesh.at[i as usize] = p;
+            let was = mesh.at[i as usize];
+            let far = p.distance(was);
+            let e = goes.entry(key(was)).or_insert((far, p));
+            if far > e.0 {
+                *e = (far, p);
+            }
+        }
+        for p in &mut mesh.at {
+            if let Some((_, to)) = goes.get(&key(*p)) {
+                *p = *to;
+            }
         }
         true
     }

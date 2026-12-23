@@ -146,7 +146,8 @@ like the world's. `smooth`: one skin with fine pictures on it that bends at
 the joints, for people and other things that move and are seen up close.
 The rest of the text is the same for both. In a smooth model parts that
 `melt` bend softly where they meet, others turn stiffly; `cling` on a part
-makes it bend with a `person`'s body under it, as cloth does.
+makes it bend with a `person`'s body under it, as cloth does. Arms that hang
+against the body are worked out held away from it, so they do not stick.
 
 ## Colours
 

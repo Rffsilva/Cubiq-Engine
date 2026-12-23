@@ -705,7 +705,7 @@ impl VoxelServer {
             let (bytes, parts, faces) = away(move || {
                 let m = clay::parse(&text, None)?;
                 if m.smooth || m.body.is_some() {
-                    let (bytes, faces) = clay::smooth_glb(&m)?;
+                    let (bytes, faces) = clay::smooth_glb(&m, None)?;
                     return Ok((bytes, m.parts.len(), faces));
                 }
                 let mesh = voxel_clay::mesh(&m, Fine::default());

@@ -11,11 +11,11 @@ color brass #b98d3c rough=0.4 metal=0.8
 
 // The skirt hangs from the hips and bends with the legs. A body is wider
 // than it is deep: scale= makes the round outline oval.
-part skirt on hips at=-0.012,0,0 cling
-  lathe 0.158,0.115 0.182,0.02 0.196,-0.1 0.21,-0.3 0.205,-0.3 0.19,-0.1 0.176,0.02 0.152,0.115 smooth scale=0.8,1,1 color=cloth
-part belt on hips at=-0.012,0.105,0 cling
-  ring at=0,0,0 r=0.158 thick=0.014,0.04 scale=0.8,1,1 color=hide
-part buckle on belt at=0.133,0,0
+part skirt on hips at=-0.004,0,0 cling
+  lathe 0.146,0.115 0.178,0.02 0.196,-0.1 0.21,-0.3 0.205,-0.3 0.19,-0.1 0.172,0.02 0.14,0.115 smooth scale=0.8,1,1 color=cloth
+part belt on hips at=-0.004,0.105,0 cling
+  ring at=0,0,0 r=0.147 thick=0.014,0.04 scale=0.8,1,1 color=hide
+part buckle on belt at=0.128,0,0
   box size=0.012,0.046,0.05 round=0.005 color=brass
 
 // Stiff things: each on the joint it moves with.

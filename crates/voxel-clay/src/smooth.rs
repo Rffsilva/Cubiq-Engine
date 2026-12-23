@@ -9,7 +9,6 @@ use glam::{Affine3A, Mat4, Vec2, Vec3, Vec4};
 use serde_json::{Value, json};
 
 use crate::bake::{Baked, bake};
-use crate::field::Paint;
 use crate::mesh::Fine;
 use crate::model::Model;
 use crate::original::weld;
@@ -81,6 +80,18 @@ pub struct Care {
 impl Default for Care {
     fn default() -> Self {
         Care { faces: 24_000, dots: 2048 }
+    }
+}
+
+impl Care {
+    /// Enough for this model: a cup needs less than a dragon.
+    pub fn fit(m: &Model) -> Self {
+        let f = crate::field::Field::new(m);
+        if m.parts.len() < 3 && (f.hi - f.lo).max_element() < 0.8 {
+            Care { faces: 8_000, dots: 1024 }
+        } else {
+            Care::default()
+        }
     }
 }
 
@@ -184,8 +195,8 @@ fn apart(at: Vec<Vec3>, tri: Vec<[u32; 3]>, part: impl Fn(usize) -> usize, m: &M
 
 /// Which joints each corner of `b` bends with. Faces that hang together
 /// share their joints over a stretch about as long as the limb is thick;
-/// what only touches stays stiff.
-fn bind(b: &Baked, m: &Model, own: &[usize]) -> Vec<[Bound; 3]> {
+/// what only touches stays stiff. `cloth`: what clings goes with the skin.
+fn bind(b: &Baked, m: &Model, own: &[usize], cloth: bool) -> Vec<[Bound; 3]> {
     let (at, tri) = weld(&b.mesh);
     let (at, tri) = apart(at, tri, |t| own[b.mesh.part[t] as usize], m);
     let mut shares: Vec<Vec<(usize, f32)>> = vec![Vec::new(); at.len()];
@@ -234,7 +245,7 @@ fn bind(b: &Baked, m: &Model, own: &[usize]) -> Vec<[Bound; 3]> {
     let todo: Vec<usize> = (0..at.len()).filter(|i| reach[*i] > 0.0).collect();
     even(&mut shares, &beside, &todo, steps.ceil().clamp(0.0, 120.0) as usize);
     // Cloth on a body bends as the skin under it does.
-    if let Some(body) = m.body.as_ref().filter(|_| m.parts.iter().any(|p| p.cling)) {
+    if let Some(body) = m.body.as_ref().filter(|_| cloth && m.parts.iter().any(|p| p.cling)) {
         let f = &body.figure;
         let rest = f.posed(&f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO)).0;
         let skins = body.skins(m, &rest);
@@ -394,8 +405,112 @@ fn lean(b: &Baked, frames: &[[Vec4; 3]]) -> Vec<u8> {
     out
 }
 
-fn look(p: &Paint) -> (u8, bool, bool) {
-    ((p.rough.clamp(0.0, 0.99) * 12.0) as u8, p.metal > 0.5, p.glow > 0.25)
+/// Rough, metal, glowing.
+type Kind = (u8, bool, bool);
+
+/// A piece of face `t`: its corners as shares of the face's.
+type Cut = ([Vec3; 3], Kind);
+
+/// Cuts a face up where metal or light begins in the middle of it, as each
+/// piece of a model has one kind of surface.
+fn pieces(b: &Baked, t: usize, at: [Vec3; 3], deep: u32, out: &mut Vec<Cut>) {
+    let mid = |i: usize, j: usize| (at[i] + at[j]) * 0.5;
+    let all = (at[0] + at[1] + at[2]) / 3.0;
+    let spots = [all, mid(0, 1), mid(1, 2), mid(2, 0)]
+        .into_iter()
+        .chain(at)
+        // Dots on an edge may be a neighbour's.
+        .map(|w| b.look(t, (w * 0.94 + all * 0.06).to_array()).0);
+    let (mut rough, mut metal, mut glow, mut n) = (0.0, 0, 0, 0);
+    for p in spots {
+        rough += p.rough;
+        metal += (p.metal > 0.5) as usize;
+        glow += (p.glow > 0.25) as usize;
+        n += 1;
+    }
+    let long = {
+        let q = at.map(|w| b.uv[t][0] * w.x + b.uv[t][1] * w.y + b.uv[t][2] * w.z);
+        (0..3).map(|k| q[k].distance(q[(k + 1) % 3])).fold(0.0, f32::max) * b.size as f32
+    };
+    let mixed = |k: usize| k != 0 && k != n;
+    if deep > 0 && long > 6.0 && (mixed(metal) || mixed(glow)) {
+        let (p, q, r) = (mid(0, 1), mid(1, 2), mid(2, 0));
+        for at in [[at[0], p, r], [p, at[1], q], [r, q, at[2]], [p, q, r]] {
+            pieces(b, t, at, deep - 1, out);
+        }
+        return;
+    }
+    let kind = ((rough / n as f32).clamp(0.0, 0.99) * 12.0) as u8;
+    out.push((at, (kind, metal * 2 > n, glow * 2 > n)));
+}
+
+/// Is `p` this part, or does it hang on it?
+fn on(m: &Model, mut p: usize, part: usize) -> bool {
+    while p != part {
+        match m.parts[p].parent {
+            Some(u) => p = u,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// What a part is, however it is written: "arm" for "arm_r" and "arm3_l".
+fn kind(p: &crate::model::Part) -> &str {
+    let s = p.stem.as_str();
+    s.strip_suffix("_l")
+        .or(s.strip_suffix("_r"))
+        .unwrap_or(s)
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+/// What lies against something else has no surface there, and a hole when it
+/// moves away. So arms that hang down are worked out held away from the
+/// body: for each part, how it is moved for that. None without such arms.
+fn lift(rest: &Model) -> Option<Vec<Affine3A>> {
+    let mut out = vec![Affine3A::IDENTITY; rest.parts.len()];
+    let arms: Vec<usize> = (0..rest.parts.len())
+        .filter(|a| {
+            let p = &rest.parts[*a];
+            let low = (0..rest.parts.len())
+                .find(|i| rest.parts[*i].parent == Some(*a) && matches!(kind(&rest.parts[*i]), "elbow" | "hand" | "arm_twist"));
+            let way = low.map_or(Vec3::ZERO, |l| (rest.parts[l].joint() - p.joint()).normalize_or_zero());
+            kind(p) == "arm" && way.y < -0.7
+        })
+        .collect();
+    if arms.is_empty() {
+        return None;
+    }
+    for side in [1.0, -1.0] {
+        let mut arms: Vec<usize> = arms
+            .iter()
+            .copied()
+            .filter(|a| (rest.parts[*a].joint().z < 0.0) == (side > 0.0))
+            .collect();
+        // More arms on a side are fanned out, the highest the farthest.
+        arms.sort_by(|a, b| rest.parts[*a].joint().y.total_cmp(&rest.parts[*b].joint().y));
+        for (n, a) in arms.into_iter().enumerate() {
+            let j = rest.parts[a].joint();
+            let turn =
+                Affine3A::from_translation(j) * Affine3A::from_rotation_x(side * (0.7 + 0.5 * n as f32)) * Affine3A::from_translation(-j);
+            for i in (0..out.len()).filter(|i| on(rest, *i, a)) {
+                out[i] = turn;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Moves each part of a model.
+fn moved(m: &Model, by: &[Affine3A]) -> Model {
+    let mut m = m.clone();
+    for i in &mut m.items {
+        i.place(by[i.part] * i.frame);
+    }
+    for (p, t) in m.parts.iter_mut().zip(by) {
+        p.frame = *t * p.frame;
+    }
+    m
 }
 
 /// Works the model out at rest. Takes seconds to a minute.
@@ -412,10 +527,15 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
     let mut rest = crate::body::without(&m);
     // People look at heads and hands: these get more faces and more dots.
     for i in 0..rest.parts.len() {
-        let own = matches!(rest.parts[i].stem.as_str(), "head" | "hand");
+        let own = matches!(kind(&rest.parts[i]), "head" | "hand");
         let up = rest.parts[i].parent.map_or(1.0, |p| rest.parts[p].care);
         if rest.parts[i].care == 1.0 {
             rest.parts[i].care = if own { up.max(3.0) } else { up };
+        }
+        // Cloth is thin, and its hem is a line people see.
+        if rest.parts[i].cling && rest.parts[i].detail == 1.0 {
+            rest.parts[i].detail = 2.5;
+            rest.parts[i].care = rest.parts[i].care.max(1.6);
         }
     }
     if crate::mesh::is_empty(&rest) {
@@ -434,7 +554,9 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
     (out.width, out.height) = (n, n + n / 2);
     let size = out.width * out.height * 3;
     (out.colour, out.lean, out.shine) = (vec![0; size], vec![128; size], vec![255; size]);
-    let mut looks: Vec<((u8, bool, bool), usize)> = Vec::new();
+    let mut looks: Vec<(Kind, usize)> = Vec::new();
+    let lifted = lift(&rest);
+    let shape = lifted.as_ref().map_or(rest.clone(), |by| moved(&rest, by));
     let mut from_x = 0;
     for level in 0..4 {
         let dots = n >> level;
@@ -444,18 +566,35 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
             cells: [88.0, 88.0, 60.0, 40.0][level],
             ..Fine::default()
         };
-        let mut b = bake(&rest, fine, faces.max(12), dots);
+        let mut b = bake(&shape, fine, faces.max(12), dots);
+        let mut frames: Vec<[Vec4; 3]> = (0..b.mesh.faces.len()).map(|t| frame(&b, t)).collect();
+        let leans = lean(&b, &frames);
+        if let Some(by) = &lifted {
+            let bound = bind(&b, &shape, &own, false);
+            let by: Vec<Mat4> = by.iter().map(|m| Mat4::from(*m)).collect();
+            for t in 0..b.mesh.faces.len() {
+                for k in 0..3 {
+                    let (joint, weight) = bound[t][k];
+                    let back = (0..4).fold(Mat4::ZERO, |s, a| s + by[joint[a] as usize] * weight[a]).inverse();
+                    let at = &mut b.mesh.at[b.mesh.faces[t][k] as usize];
+                    *at = back.transform_point3(*at);
+                    let n = &mut b.normals[t][k];
+                    *n = back.transform_vector3(*n).normalize_or(Vec3::Y);
+                    let f = &mut frames[t][k];
+                    *f = back.transform_vector3(f.truncate()).normalize_or(Vec3::X).extend(f.w);
+                }
+            }
+        }
         if let Some(body) = &m.body
             && body.fit(&m, &mut b.mesh)
         {
             b.normals = b.mesh.normals();
+            frames = (0..b.mesh.faces.len()).map(|t| frame(&b, t)).collect();
         }
         let (x0, y0) = if level == 0 { (0, 0) } else { (from_x, n) };
         if level > 0 {
             from_x += dots;
         }
-        let frames: Vec<[Vec4; 3]> = (0..b.mesh.faces.len()).map(|t| frame(&b, t)).collect();
-        let leans = lean(&b, &frames);
         for y in 0..dots {
             let to = ((y0 + y) * n + x0) * 3;
             let row = y * dots * 3..(y + 1) * dots * 3;
@@ -463,57 +602,77 @@ pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
                 a[to..to + dots * 3].copy_from_slice(&v[row.clone()]);
             }
         }
-        let bound = bind(&b, &m, &own);
+        let bound = bind(&b, &m, &own, true);
         let mut known: HashMap<[u32; 13], u32> = HashMap::new();
+        let mut cuts = Vec::new();
         for t in 0..b.mesh.faces.len() {
-            let v = [0, 1, 2].map(|k| {
-                let (joint, weight) = bound[t][k];
-                // To where the body's corners are bound: arms half raised.
-                let back = (0..4).fold(Mat4::ZERO, |s, a| s + forth[joint[a] as usize] * weight[a]).inverse();
-                let uv = (b.uv[t][k] * dots as f32 + Vec2::new(x0 as f32, y0 as f32)) / Vec2::new(n as f32, out.height as f32);
-                let (at, normal, tangent) = (b.mesh.corners(t)[k], b.normals[t][k], frames[t][k]);
-                let mut id = [0u32; 13];
-                for (i, v) in at
-                    .to_array()
-                    .into_iter()
-                    .chain(normal.to_array())
-                    .chain(uv.to_array())
-                    .chain(weight)
-                    .enumerate()
-                {
-                    id[i] = v.to_bits();
-                }
-                id[12] = u32::from_le_bytes(joint);
-                *known.entry(id).or_insert_with(|| {
-                    out.corners.push(Corner {
-                        at: back.transform_point3(at),
-                        normal: back.transform_vector3(normal).normalize_or(Vec3::Y),
-                        tangent: back.transform_vector3(tangent.truncate()).normalize_or(Vec3::X).extend(tangent.w),
-                        uv,
-                        joint,
-                        weight,
-                    });
-                    out.corners.len() as u32 - 1
-                })
-            });
-            let p = &b.mesh.paint[b.mesh.faces[t][0] as usize];
-            let key = look(p);
-            let i = match looks.iter().find(|l| l.0 == key) {
-                Some(l) => l.1,
-                None => {
-                    out.pieces.push(Piece {
-                        look: Look {
-                            rough: (key.0 as f32 + 0.5) / 12.0,
-                            metal: key.1 as u8 as f32,
-                            glow: key.2 as u8 as f32,
-                        },
-                        levels: Default::default(),
-                    });
-                    looks.push((key, out.pieces.len() - 1));
-                    out.pieces.len() - 1
-                }
-            };
-            out.pieces[i].levels[level].push(v);
+            cuts.clear();
+            pieces(&b, t, [Vec3::X, Vec3::Y, Vec3::Z], 4, &mut cuts);
+            for (at, kind) in &cuts {
+                let v = at.map(|w| {
+                    let w = w.to_array();
+                    let (joint, weight) = match w.iter().position(|w| *w == 1.0) {
+                        Some(k) => bound[t][k],
+                        None => {
+                            let mut all: Vec<(usize, f32)> = Vec::new();
+                            for (b, w) in bound[t].iter().zip(w) {
+                                for a in 0..4 {
+                                    match all.iter_mut().find(|x| x.0 == b.0[a] as usize) {
+                                        Some(x) => x.1 += b.1[a] * w,
+                                        None => all.push((b.0[a] as usize, b.1[a] * w)),
+                                    }
+                                }
+                            }
+                            strongest(all)
+                        }
+                    };
+                    let mix = |v: [Vec3; 3]| v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+                    let uv = b.uv[t][0] * w[0] + b.uv[t][1] * w[1] + b.uv[t][2] * w[2];
+                    let uv = (uv * dots as f32 + Vec2::new(x0 as f32, y0 as f32)) / Vec2::new(n as f32, out.height as f32);
+                    let (at, normal) = (mix(b.mesh.corners(t)), mix(b.normals[t]).normalize_or(Vec3::Y));
+                    let tangent = mix(frames[t].map(|f| f.truncate())).extend(frames[t][0].w);
+                    // To where the body's corners are bound: arms half raised.
+                    let back = (0..4).fold(Mat4::ZERO, |s, a| s + forth[joint[a] as usize] * weight[a]).inverse();
+                    let mut id = [0u32; 13];
+                    let own = at
+                        .to_array()
+                        .into_iter()
+                        .chain(normal.to_array())
+                        .chain(uv.to_array())
+                        .chain(weight);
+                    for (i, v) in own.enumerate() {
+                        id[i] = v.to_bits();
+                    }
+                    id[12] = u32::from_le_bytes(joint);
+                    *known.entry(id).or_insert_with(|| {
+                        out.corners.push(Corner {
+                            at: back.transform_point3(at),
+                            normal: back.transform_vector3(normal).normalize_or(Vec3::Y),
+                            tangent: back.transform_vector3(tangent.truncate()).normalize_or(Vec3::X).extend(tangent.w),
+                            uv,
+                            joint,
+                            weight,
+                        });
+                        out.corners.len() as u32 - 1
+                    })
+                });
+                let i = match looks.iter().find(|l| l.0 == *kind) {
+                    Some(l) => l.1,
+                    None => {
+                        out.pieces.push(Piece {
+                            look: Look {
+                                rough: (kind.0 as f32 + 0.5) / 12.0,
+                                metal: kind.1 as u8 as f32,
+                                glow: kind.2 as u8 as f32,
+                            },
+                            levels: Default::default(),
+                        });
+                        looks.push((*kind, out.pieces.len() - 1));
+                        out.pieces.len() - 1
+                    }
+                };
+                out.pieces[i].levels[level].push(v);
+            }
         }
     }
     Ok(out)
@@ -554,7 +713,9 @@ fn png(width: usize, height: usize, rgb: Vec<u8>) -> Vec<u8> {
 
 /// All of a smooth model as one jointed GLB file, the body too: a mesh for
 /// each piece, the coarser copies as `NAME.1` to `NAME.3` outside the scene.
-pub fn glb(m: &Model, s: &Smooth) -> Vec<u8> {
+/// `middle`: of the box that stands for the model elsewhere. It is written
+/// as a note, with how the joints stand when the model takes its own pose.
+pub fn glb(m: &Model, s: &Smooth, middle: Option<Vec3>) -> Vec<u8> {
     use voxel_human::glb::{File, turn};
     let mut o = File::default();
     let list = |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
@@ -642,6 +803,7 @@ pub fn glb(m: &Model, s: &Smooth) -> Vec<u8> {
         }
         for (i, p) in s.pieces.iter().enumerate() {
             materials.push(json!({"name": format!("clay{i}"),
+                "extras": {"rough": p.look.rough, "metal": p.look.metal},
                 "emissiveFactor": [p.look.glow, p.look.glow, p.look.glow], "emissiveTexture": {"index": 0},
                 "normalTexture": {"index": 1}, "occlusionTexture": {"index": 2},
                 "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}}}));
@@ -655,6 +817,8 @@ pub fn glb(m: &Model, s: &Smooth) -> Vec<u8> {
         "scene": 0, "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": meshes, "materials": materials,
         "skins": [{"joints": all, "inverseBindMatrices": undo}],
     });
+    let stand: Vec<[f32; 16]> = s.moves(m, &m.posed()).iter().map(|m| m.to_cols_array()).collect();
+    j["asset"]["extras"] = json!({"stand": stand, "middle": middle.map(|v| v.to_array())});
     if m.body.is_some() {
         j["asset"]["copyright"] = "Base human: MakeHuman, CC0".into();
     }

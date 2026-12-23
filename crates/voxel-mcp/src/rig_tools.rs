@@ -248,7 +248,7 @@ impl VoxelServer {
             let scale = models.iter().map(|m| m.1).fold(1.0, f64::max);
             let edits = Arc::new(EditList::default());
             let height = match &smooth {
-                Some((p, _, _)) => p.made.height() as f64,
+                Some((p, _, _)) => p.height() as f64,
                 None => models.iter().map(|(m, ..)| m.size().y as f64 * VOXEL).fold(0.0, f64::max),
             };
             let width = models
@@ -352,9 +352,11 @@ impl VoxelServer {
                 None => format!("rig-{}", a.name),
             };
             let path = save(&dir, &label, &sheet)?;
-            let mut notes = vec![format!(
-                "drawn {scale:.0}x life size so the parts' fine voxels show; the figure faces +x (FRONT), +z is its right"
-            )];
+            let how = match &smooth {
+                Some(_) => "drawn smooth, as the rig's `smooth` says".to_string(),
+                None => format!("drawn {scale:.0}x life size so the parts' fine voxels show"),
+            };
+            let mut notes = vec![format!("{how}; the figure faces +x (FRONT), +z is its right")];
             if info.software {
                 notes.push("rendered on a software GPU: correct but slow".into());
             }

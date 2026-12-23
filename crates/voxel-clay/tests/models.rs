@@ -359,7 +359,7 @@ fn a_person_wears_what_the_text_puts_on() {
     assert!(far(&kicked, -1.0) < 0.12, "{}", far(&kicked, -1.0));
 
     // The file for other programs opens and has it all.
-    let bytes = smooth::glb(&m, &s);
+    let bytes = smooth::glb(&m, &s, None);
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("a.glb");
     std::fs::write(&p, bytes).unwrap();
@@ -469,4 +469,48 @@ fn paint_follows_a_curved_plate() {
     let f = Field::new(&m);
     let red = |z: f32| f.paint(&f.groups[0], Vec3::new(0.3 * (1.0 - 4.0 * z * z) + 0.02, 0.5, z)).0.rgb.y < 0.1;
     assert!(red(0.16) && red(0.25) && red(0.34) && !red(0.1) && !red(0.4));
+}
+
+#[test]
+fn an_arm_that_lies_on_the_hip_comes_off_whole() {
+    let text = "model t\noutput smooth\ncolor a #808080\npart hips at=0,0.9,0\n  box size=0.3,0.5,0.4 round=0.03 color=a\n  box at=0,0.1,0 size=0.14,0.2,0.6 round=0.01 color=a\npart arm_r on hips at=0,0.45,0.29\n  tube 0,0,0 0,-0.25,0 r=0.05 color=a\npart elbow_r on arm_r at=0,-0.25,0\n  tube 0,0,0 0,-0.3,0 r=0.05 color=a";
+    // How much skin the arm has.
+    let area = |text: &str| {
+        let m = read(text);
+        let s = smooth::smooth(&m, smooth::Care { faces: 6000, dots: 256 }).unwrap();
+        let arm = |i: u32| m.parts[s.corners[i as usize].joint[0] as usize].name != "hips";
+        s.pieces
+            .iter()
+            .flat_map(|p| &p.levels[0])
+            .filter(|f| f.iter().all(|i| arm(*i)))
+            .map(|f| {
+                let p = f.map(|i| s.corners[i as usize].at);
+                (p[1] - p[0]).cross(p[2] - p[0]).length() / 2.0
+            })
+            .sum::<f32>()
+    };
+    let (lies, free) = (area(text), area(&text.replace("0,0.45,0.29", "0,0.45,0.6")));
+    assert!((lies / free - 1.0).abs() < 0.03, "{lies} m2 of {free}");
+}
+
+#[test]
+fn light_in_the_middle_of_a_wide_face_stays_there() {
+    let m = read(
+        "model t\noutput smooth\ncolor a #808080\ncolor lamp #ffcc44 glow=1\nplate -1,-1 -1,1 1,1 1,-1 plane=side thick=0.1 color=a\npaint ball size=0.6,0.6,1 color=lamp",
+    );
+    let s = smooth::smooth(&m, smooth::Care { faces: 200, dots: 512 }).unwrap();
+    let area = |glow: bool| {
+        s.pieces
+            .iter()
+            .filter(|p| (p.look.glow > 0.5) == glow)
+            .flat_map(|p| &p.levels[0])
+            .map(|f| {
+                let p = f.map(|i| s.corners[i as usize].at);
+                (p[1] - p[0]).cross(p[2] - p[0]).length() / 2.0
+            })
+            .sum::<f32>()
+    };
+    // Two round spots, 0.6 m across.
+    assert!((0.4..0.75).contains(&area(true)), "{}", area(true));
+    assert!(area(false) > 7.5, "{}", area(false));
 }

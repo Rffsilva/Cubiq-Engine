@@ -23,6 +23,8 @@ use crate::session::rigs::RigInfo;
 
 /// Largest text: a copy of a detailed model runs to a few MB.
 const MAX_SOURCE: usize = 16 << 20;
+/// A rig whose `smooth` starts so is drawn as that smooth Clay model.
+pub const CLAY: &str = "clay/";
 /// Most parts a rig made from a model gets; small ones join their parent.
 const RIG_PARTS: usize = 48;
 
@@ -145,8 +147,9 @@ fn few_colours(hist: &HashMap<[u8; 3], u64>, k: usize) -> HashMap<[u8; 3], [u8; 
 }
 
 /// A model as one smooth jointed skin in a GLB file, and its faces.
-pub fn smooth_glb(m: &Model) -> ApiResult<(Vec<u8>, usize)> {
-    let s = voxel_clay::smooth::smooth(m, Default::default()).map_err(|e| ApiError::invalid("source", e))?;
+/// `middle`: of the voxel model that stands for it.
+pub fn smooth_glb(m: &Model, middle: Option<glam::Vec3>) -> ApiResult<(Vec<u8>, usize)> {
+    let s = voxel_clay::smooth::smooth(m, voxel_clay::smooth::Care::fit(m)).map_err(|e| ApiError::invalid("source", e))?;
     let own: usize = s.pieces.iter().map(|p| p.levels[0].len()).sum();
     let body = m.body.as_ref().map_or(0, |b| {
         let shown = b.shown(m);
@@ -155,7 +158,7 @@ pub fn smooth_glb(m: &Model) -> ApiResult<(Vec<u8>, usize)> {
             .map(|n| b.faces(&shown, n, 0).len())
             .sum()
     });
-    Ok((voxel_clay::smooth::glb(m, &s), own + body))
+    Ok((voxel_clay::smooth::glb(m, &s, middle), own + body))
 }
 
 /// Reads a text; mistakes name their line.
@@ -328,7 +331,12 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
         }
     }
     let (_, mesh, report) = look(&model);
-    let smooth = if model.smooth { Some(smooth_glb(&model)?.0) } else { None };
+    let middle = (whole.lo.as_vec3() + whole.size.as_vec3() * 0.5) * cell;
+    let smooth = if model.smooth {
+        Some(smooth_glb(&model, Some(middle))?.0)
+    } else {
+        None
+    };
     Ok(Built {
         smooth,
         source: source.into(),
@@ -556,6 +564,22 @@ impl Session {
         let mut notes = Vec::new();
         let source = format!("written in Clay (assets/clay/{name}.clay)");
         let prefab = self.clay_prefab(name, &b.whole, &map, b.detail, &about, source, overwrite)?;
+        let dir = self.clay_dir()?;
+        let io = |e: String| ApiError::new(ErrorCode::Io, e);
+        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
+        voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
+        let glb = dir.join(format!("{name}.glb"));
+        let smooth = match &b.smooth {
+            Some(bytes) => {
+                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| io(e.to_string()))?;
+                Some(format!("assets/clay/{name}.glb"))
+            }
+            None => {
+                // One saved before, when the text still said smooth.
+                let _ = std::fs::remove_file(&glb);
+                None
+            }
+        };
         let mut rig = None;
         if !b.rig.is_empty() {
             let mut parts = Vec::new();
@@ -586,9 +610,10 @@ impl Session {
             }
             // Moves made for it earlier stay, as far as its parts do.
             let mut clips = std::collections::BTreeMap::new();
-            let mut smooth = None;
+            // A dressed person chosen for it stays too.
+            let mut skin = smooth.as_ref().map(|_| format!("{CLAY}{name}"));
             if let Ok(old) = self.rig_get(name) {
-                smooth = old.smooth;
+                skin = old.smooth.filter(|s| !s.starts_with(CLAY)).or(skin);
                 for (n, mut c) in old.clips {
                     c.tracks.retain(|t, _| parts.iter().any(|p| p.name == *t));
                     clips.insert(n, c);
@@ -596,7 +621,7 @@ impl Session {
             }
             let made = voxel_anim::Rig {
                 description: about.clone(),
-                smooth,
+                smooth: skin,
                 parts,
                 clips,
             };
@@ -633,22 +658,6 @@ impl Session {
                 mm(1)
             ));
         }
-        let dir = self.clay_dir()?;
-        let io = |e: String| ApiError::new(ErrorCode::Io, e);
-        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
-        voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
-        let glb = dir.join(format!("{name}.glb"));
-        let smooth = match &b.smooth {
-            Some(bytes) => {
-                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| io(e.to_string()))?;
-                Some(format!("assets/clay/{name}.glb"))
-            }
-            None => {
-                // One saved before, when the text still said smooth.
-                let _ = std::fs::remove_file(&glb);
-                None
-            }
-        };
         Ok(ClaySaved {
             file: format!("assets/clay/{name}.clay"),
             prefab,

@@ -1720,6 +1720,9 @@ impl EditorApp {
             self.objects_stale = false;
             self.object_missing.clear();
             self.rigs.clear();
+            if let Some(g) = &mut self.game {
+                g.forget_smooth();
+            }
             let old = std::mem::take(&mut self.object_models);
             let keep: Vec<String> = old.keys().cloned().collect();
             for n in keep {
@@ -1744,6 +1747,8 @@ impl EditorApp {
             }
             let mut inst = self.game.as_mut().unwrap().objects(|n| found.get(n).copied());
             inst.extend(self.hand_objects());
+            let models = self.object_models.iter().map(|(n, m)| (n, m.id, m.voxel_size));
+            self.game.as_mut().unwrap().smooth_things(&mut inst, models);
             inst.extend(self.particle_objects());
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
