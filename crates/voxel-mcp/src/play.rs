@@ -787,6 +787,8 @@ struct Route {
     /// It only leads near the goal.
     short: bool,
     nudges: u32,
+    /// In the air on a leap of the path.
+    leaping: bool,
     /// Tick it was found on.
     found: u64,
 }
