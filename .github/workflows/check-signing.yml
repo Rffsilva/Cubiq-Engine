@@ -1,0 +1,40 @@
+name: Check Mac signing
+
+# Signs and notarizes a tiny program with the release's own script and
+# secrets, and publishes nothing. Run it by hand before a release, or after
+# renewing a secret; it also runs when the script changes.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/sign-macos.sh
+      - .github/workflows/check-signing.yml
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    name: Sign a test program
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a test program
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          echo 'int main(void) { return 0; }' > "$RUNNER_TEMP/probe/probe.c"
+          cc -o "$RUNNER_TEMP/probe/probe" "$RUNNER_TEMP/probe/probe.c"
+      - name: Sign and notarize
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: scripts/sign-macos.sh "$RUNNER_TEMP/probe/probe"
+      - name: Require a Developer ID signature
+        # Without any secrets the script succeeds and signs nothing.
+        run: |
+          codesign -dvv "$RUNNER_TEMP/probe/probe" 2>&1 | tee "$RUNNER_TEMP/signature.txt"
+          grep -q "Authority=Developer ID Application" "$RUNNER_TEMP/signature.txt"
