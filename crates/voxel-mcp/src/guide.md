@@ -695,6 +695,11 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   after `person` in Clay: `model_language {"example": "person"}`), `skin`, `eyes`,
   `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
   clothes from the skin outward. `person_file` shows the saved ones.
+- `things` are stiff objects made of Clay text (`{"on": "pole_r", "clay":
+  "..."}`): a hat on `head`, a sword or a pole on a rig part whose parent is
+  a hand. The fist closes round what it holds, along the way the thing
+  points at rest, and the second hand joins it when the clip brings it
+  near. Give a pole's track `pos` keys and it slides through the hand.
 - Put `"smooth": "ronin"` in a rig with `rig_save`. Every entity with that
   rig is then drawn as this person instead of the rig's voxel parts, moved
   by the same clips. Scripts change nothing: `game.rig`, `game.play` and

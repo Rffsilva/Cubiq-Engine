@@ -14,8 +14,33 @@ use super::{Extra, Made, Person, ScenePerson, make_with};
 
 pub struct Rigged {
     pub made: Made,
-    /// Hands that hold something: the hand, and what is in it.
-    held: Vec<(String, String)>,
+    held: Vec<Held>,
+}
+
+/// Something in a hand.
+struct Held {
+    hand: String,
+    thing: String,
+    /// The way its shaft points at rest, from the fist to the far end.
+    shaft: Vec3,
+    /// How far the shaft goes on behind the fist and before it.
+    ends: [f32; 2],
+    /// Where the rig's own hand closes round it, in that hand.
+    fist: Vec3,
+}
+
+/// Which way a held thing points at rest and how far it goes both ways.
+/// Swords stand up; a pole or a spear may lie any way in its rig. What is
+/// not long and thin (a mug, a lantern) counts as standing up.
+fn shaft(at: impl Iterator<Item = Vec3> + Clone) -> (Vec3, [f32; 2]) {
+    let far = at.clone().max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
+    let mut way = far.unwrap_or(Vec3::Y).normalize_or(Vec3::Y);
+    let wide = at.clone().map(|p| (p - way * p.dot(way)).length()).fold(0.0, f32::max);
+    if way.y > 0.95 || wide > 0.4 * far.map_or(0.0, Vec3::length) {
+        way = Vec3::Y;
+    }
+    let ends = at.fold([0.0f32; 2], |e, p| [e[0].max(-p.dot(way)), e[1].max(p.dot(way))]);
+    (way, ends)
 }
 
 fn bones(rig: &Rig) -> impl Iterator<Item = (&str, &str, Vec3)> {
@@ -267,7 +292,7 @@ impl Rigged {
             .filter(|(n, _, _)| plain.find(n).is_none())
             .map(|(name, parent, mut at)| {
                 if parent.starts_with("hand_") && p.things.iter().any(|t| t.on == name) {
-                    held.push((parent.to_string(), name.to_string()));
+                    held.push((parent.to_string(), name.to_string(), Vec3::new(at.x, at.y, 0.0)));
                     // The hand was moved so that its fist is at the handle.
                     at = super::palm(&plain, parent).unwrap_or(at);
                 }
@@ -278,10 +303,25 @@ impl Rigged {
                 }
             })
             .collect();
-        Ok(Rigged {
-            made: make_with(p, plain, &extras)?,
-            held,
-        })
+        let made = make_with(p, plain, &extras)?;
+        let held = held
+            .into_iter()
+            .map(|(hand, thing, fist)| {
+                let j = made.figure.find(&thing);
+                let own = j.map_or(Mat4::IDENTITY, |j| made.figure.joints[j].undo);
+                let its = made.meshes.iter().flat_map(|m| &m.is.vertices);
+                let its = its.filter(|v| v.weight[0] == 255 && Some(v.joint[0] as usize) == j);
+                let (shaft, ends) = shaft(its.map(|v| own.transform_point3(v.at.into())));
+                Held {
+                    hand,
+                    thing,
+                    shaft,
+                    ends,
+                    fist,
+                }
+            })
+            .collect();
+        Ok(Rigged { made, held })
     }
 
     /// `place`: from the figure's space (feet at the origin, facing +x) to
@@ -318,16 +358,35 @@ impl Rigged {
         let placed = rig.pose(local);
         let joint = |i: usize| placed[i].centre - placed[i].rot * glam::DVec3::from_array(rig.parts[i].offset);
         let mut grips = [false; 2];
-        for (hand, thing) in &self.held {
-            let (Some(_), Some(b)) = (part(hand), part(thing)) else { continue };
+        let mut slid = Vec::new();
+        for Held {
+            hand,
+            thing,
+            shaft,
+            ends,
+            fist: own_fist,
+        } in &self.held
+        {
+            let (Some(a), Some(b)) = (part(hand), part(thing)) else { continue };
             let blade = whole(&turns, thing);
-            let axis = blade * Vec3::Y;
+            let axis = blade * *shaft;
             let old = whole(&turns, hand);
             // Where the rig has it, so that it still fits its sheath.
             let middle = match part("hips") {
                 Some(h) => stand(&turns, "hips") + (joint(b) - joint(h)).as_vec3(),
                 None => stand(&turns, hand) + old * fist(hand),
             };
+            // A clip that moves a pole lets it slide through the hand: the
+            // fist stays where the rig's hand is and the pole goes on.
+            let slide = if local.0.get(b).is_some_and(|l| l.1.length() > 1e-3) {
+                (joint(a) + placed[a].rot * own_fist.as_dvec3() - joint(b)).as_vec3().dot(axis)
+            } else {
+                0.0
+            };
+            let middle = middle + axis * slide;
+            if slide != 0.0 {
+                slid.push((thing.as_str(), axis * -slide));
+            }
             let new = along(old, fore(&turns, hand), axis) * old;
             reach(rig, &mut turns, &whole, &stand, hand, middle - new * fist(hand), new);
             // The blade keeps its own turn.
@@ -342,13 +401,21 @@ impl Rigged {
             let from = stand(&turns, other) + old * fist(other);
             let down = (from - middle).dot(axis);
             let gap = (from - middle - axis * down).length();
+            // On a long shaft anywhere, on a sword only at its handle.
+            let (behind, before) = (ends[0] + slide, ends[1] - slide);
+            let long = ends[0] > 0.4;
+            let (low, high) = if long { (behind + 0.05, before) } else { (0.36, 0.10) };
             let share =
-                ((0.17 - gap) / 0.05).clamp(0.0, 1.0) * ((down + 0.36) / 0.06).clamp(0.0, 1.0) * ((0.10 - down) / 0.05).clamp(0.0, 1.0);
+                ((0.17 - gap) / 0.05).clamp(0.0, 1.0) * ((down + low) / 0.06).clamp(0.0, 1.0) * ((high - down) / 0.05).clamp(0.0, 1.0);
             if share > 0.0 {
                 let new = along(old, fore(&turns, other), axis) * old;
                 let new = old.slerp(new, share);
-                // Below the first hand, on the handle.
-                let to = from.lerp(middle + axis * down.clamp(-0.13, -0.088), share);
+                // Beside the first hand: below it on a sword.
+                let down = match long {
+                    true => down.abs().max(0.088).copysign(down).max(0.03 - behind),
+                    false => down.clamp(-0.13, -0.088),
+                };
+                let to = from.lerp(middle + axis * down, share);
                 reach(rig, &mut turns, &whole, &stand, other, to - new * fist(other), new);
                 grips[other.ends_with("_r") as usize] = share > 0.4;
             }
@@ -376,7 +443,19 @@ impl Rigged {
             }
             _ => Vec3::ZERO,
         };
-        self.made.posed(|n| turns.get(n).copied(), step, place, grips)
+        let mut out = self.made.posed(|n| turns.get(n).copied(), step, place, grips);
+        for (thing, by) in slid {
+            let Some(first) = f.find(thing) else { continue };
+            // With what hangs from it; parents come before their children.
+            let mut goes = vec![false; f.joints.len()];
+            for i in first..f.joints.len() {
+                goes[i] = i == first || f.joints[i].parent.is_some_and(|u| goes[u]);
+                if goes[i] {
+                    out.joints[i] = Mat4::from_translation(by) * out.joints[i];
+                }
+            }
+        }
+        out
     }
 }
 
@@ -492,6 +571,34 @@ mod tests {
             // Arms bend, they do not stretch.
             let l = (at(&r, &s, "arm_r") - at(&r, &s, "elbow_r")).length();
             assert!((l - 0.30).abs() < 0.004, "the upper arm became {l}");
+        }
+    }
+
+    #[test]
+    fn a_pole_that_lies_forward_slides_through_the_fist() {
+        // The pole points ahead at rest and hangs beside the hand.
+        let mut rig = rig();
+        let b = rig.part_index("blade").unwrap();
+        rig.parts[b].pivot = [0.0, -0.08, 0.2];
+        let person: Person = serde_json::from_value(serde_json::json!({
+            "body": "woman athletic height=1.66",
+            "things": [{"on": "blade", "clay": "model pole\nbox size=1.7,0.04,0.04 at=0.25,0,0\n"}]
+        }))
+        .unwrap();
+        let r = Rigged::new(&person, &rig).unwrap();
+        assert!(r.held[0].shaft.x > 0.99 && (r.held[0].ends[0] - 0.6).abs() < 0.03);
+        let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()]);
+        for (bend, slide) in [(40.0f64, 0.0f64), (70.0, 0.25), (90.0, -0.3)] {
+            local.0[rig.part_index("elbow_r").unwrap()].0 = DQuat::from_rotation_z(bend.to_radians());
+            // Into the hand, and on along itself.
+            local.0[b].1 = DVec3::new(-slide, 0.0, -0.2);
+            let s = r.posed(&rig, &local, DAffine3::IDENTITY);
+            let (fist, _) = r.made.grip(&s.joints, "hand_r").unwrap();
+            let k = r.made.figure.find("blade").unwrap();
+            let own = (s.joints[k] * r.made.figure.joints[k].undo.inverse())
+                .inverse()
+                .transform_point3(fist);
+            assert!((own - Vec3::X * slide as f32).length() < 0.02, "slid {slide}: the fist is at {own}");
         }
     }
 
