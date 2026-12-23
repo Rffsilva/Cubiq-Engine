@@ -221,6 +221,10 @@ function enemy.stuck(self)
 end
 
 function enemy.tick(self)
+    -- A slow moment can cut a script's step short: finish setting up.
+    if not self.timer then
+        enemy.init(self)
+    end
     local e = game.entity(self.id)
     if e == nil or busy(self.id) then
         return

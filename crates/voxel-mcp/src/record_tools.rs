@@ -665,7 +665,7 @@ impl VoxelServer {
                 // The last picture and what it showed: a frame showing the
                 // same thing from the same camera is not rendered again.
                 let mut last: Option<(u64, Image)> = None;
-                let mut snap = |p: &crate::play::PlaySession, ran: u64, cancel: &Cancel| -> ApiResult<Snap> {
+                let mut snap = |p: &mut crate::play::PlaySession, ran: u64, cancel: &Cancel| -> ApiResult<Snap> {
                     let st = p.state();
                     let (camera, skip) = match &cam {
                         RecordCamera::Bot { bot } => {

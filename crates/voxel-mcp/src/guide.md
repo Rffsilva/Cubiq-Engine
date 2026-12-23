@@ -1845,7 +1845,8 @@ Games where players dig, build and shape the world need three things:
    `touching_wall` and the walking direction. Keys of the game's own:
    `game.set_keys{controls = {reload = "R"}}` and the `"control"`
    event (player, name, down). `game.set_camera{view = "third"}` shows
-   players their own figure; `fov` and `tilt` change the view; `pitch`,
+   players their own figure (left out while a wall pulls the camera
+   into its head, `hide_within`); `fov` and `tilt` change the view; `pitch`,
    `yaw`, `at` and `look_at` fix the camera (a strategy view from
    above). `game.set_pointer{free = true, events = true, world_clicks =
    true}` keeps the mouse free, sends the `"pointer"` event (moves,

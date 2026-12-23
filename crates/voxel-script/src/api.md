@@ -818,7 +818,10 @@ play`), and everything a block game needs:
   `view = "third"` puts it behind the character so the player sees
   their own figure (`distance` metres behind, default 4, pulled in
   before walls; `height` above the eyes, 0.4; `side` to the right, 0,
-  for over the shoulder); `view = "first"` (default) at the eyes.
+  for over the shoulder; when a wall behind pulls the camera nearer to
+  the eyes than `hide_within` metres, about 0.65, the figure is not
+  drawn, so the view is never from inside its head; 0: always drawn);
+  `view = "first"` (default) at the eyes.
   `fov` (degrees across the screen, 10 to 170; nil: the player's own)
   and `tilt` (degrees round the view direction: leaning, a hit, a
   drunk sway). `pitch` (-90 to 90, negative looks down) and `yaw`

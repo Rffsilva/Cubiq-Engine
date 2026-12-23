@@ -334,10 +334,10 @@ impl Play {
     }
 
     /// The entities in view, and in third person the player's own figure.
-    fn drawn(&self, now: f64) -> Vec<voxel_net::proto::EntityView> {
-        let core = &self.client.core;
+    fn drawn(&mut self, now: f64) -> Vec<voxel_net::proto::EntityView> {
+        let core = &mut self.client.core;
         let mut out = core.view(now);
-        if core.first_person.camera.third_person {
+        if core.first_person.camera.third_person && core.own_figure_shown() {
             out.extend(core.own_view());
         }
         out
