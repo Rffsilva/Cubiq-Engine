@@ -29,7 +29,7 @@ impl From<&str> for MaterialRef {
     }
 }
 
-const BUILTIN: [(u16, &str, &str); 20] = [
+const BUILTIN: [(u16, &str, &str); 37] = [
     (id::GRASS, "grass", "grass turf"),
     (id::DIRT, "dirt", "soil under grass"),
     (id::ROCK, "rock", "grey stone"),
@@ -62,6 +62,23 @@ const BUILTIN: [(u16, &str, &str); 20] = [
         "glass",
         "clear window glass: solid, but one sees (and characters look) through it",
     ),
+    (id::FIGURE_SKIN, "figure_skin", "skin of the built-in people"),
+    (id::FIGURE_HAIR, "figure_hair", "brown hair"),
+    (id::FIGURE_HAIR_DARK, "figure_hair_dark", "dark hair"),
+    (id::FIGURE_HAIR_WHITE, "figure_hair_white", "white hair"),
+    (id::FIGURE_DARK, "figure_dark", "eyes and other near-black details"),
+    (id::FIGURE_LEATHER, "figure_leather", "belts and boots"),
+    (id::FIGURE_CLOTH_RED, "figure_cloth_red", "red cloth"),
+    (id::FIGURE_CLOTH_GREY, "figure_cloth_grey", "grey cloth"),
+    (id::FIGURE_CLOTH_GREEN, "figure_cloth_green", "dark green cloth"),
+    (id::FIGURE_CLOTH_BROWN, "figure_cloth_brown", "brown cloth"),
+    (id::FIGURE_CLOTH_BLACK, "figure_cloth_black", "black cloth"),
+    (id::FIGURE_CLOTH_ORANGE, "figure_cloth_orange", "orange cloth"),
+    (id::FIGURE_CLOTH_BLUE, "figure_cloth_blue", "blue-grey cloth"),
+    (id::FIGURE_CLOTH_SAND, "figure_cloth_sand", "sand-coloured cloth"),
+    (id::FIGURE_FUR_GREY, "figure_fur_grey", "grey fur"),
+    (id::FIGURE_FUR_DARK, "figure_fur_dark", "dark grey fur"),
+    (id::FIGURE_FUR_BROWN, "figure_fur_brown", "brown fur"),
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -232,7 +249,9 @@ fn is_zero(x: &f32) -> bool {
 
 /// Built-in names a project may have used for its own material before they
 /// were built in: the project's keeps working and wins by name.
-const LATE_BUILTIN: [&str; 2] = ["water", "glass"];
+fn late_builtin(name: &str) -> bool {
+    BUILTIN.iter().any(|b| b.1 == name && b.0 >= id::WATER)
+}
 
 pub fn default_variation() -> f32 {
     voxel_core::materials::DEFAULT_VARIATION as f32 / 255.0
@@ -368,7 +387,7 @@ impl Materials {
             if m.id < PROJECT_BASE || m.id as usize >= TABLE_SIZE || !ids.insert(m.id) {
                 return Err(format!("material '{}' has a bad or repeated id {}", m.name, m.id));
             }
-            let builtin = BUILTIN.iter().any(|b| b.1 == m.name) && !LATE_BUILTIN.contains(&m.name.as_str());
+            let builtin = BUILTIN.iter().any(|b| b.1 == m.name) && !late_builtin(&m.name);
             if voxel_project::validate_name("material", &m.name).is_err() || builtin || !names.insert(&m.name) {
                 return Err(format!("bad or repeated material name '{}'", m.name));
             }
@@ -472,7 +491,7 @@ impl Materials {
             );
         }
         voxel_project::validate_name("material", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let own_late = LATE_BUILTIN.contains(&name) && self.project.iter().any(|m| m.name == name);
+        let own_late = late_builtin(name) && self.project.iter().any(|m| m.name == name);
         if (BUILTIN.iter().any(|b| b.1 == name) || name == "air") && !own_late {
             let hint = if name == "water" {
                 "water is built in; for a different liquid define another name with liquid = true (for example \"lava\" or \"swamp_water\")"
@@ -774,7 +793,7 @@ mod tests {
         let e = resolve("ops[0].material", &"lava".into()).unwrap_err();
         assert_eq!(e.field.as_deref(), Some("ops[0].material"));
         assert!(e.hint.unwrap().contains("grass"));
-        assert_eq!(list().len(), 20);
+        assert_eq!(list().len(), id::COUNT - 1);
         assert_eq!(list()[0].color, "#5a8a3a");
     }
 
@@ -806,6 +825,20 @@ mod tests {
         assert!(m.gpu_table()[b as usize].strands.is_some());
         m.save(d.path()).unwrap();
         assert_eq!(Materials::load(d.path()).unwrap(), m);
-        assert_eq!(m.list().len(), 22);
+        assert_eq!(m.list().len(), id::COUNT - 1 + 2);
+    }
+
+    /// A game that named a material before the engine did keeps its own.
+    #[test]
+    fn older_games_keep_their_names() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = Materials::default();
+        let own = m.define("my_skin", "#112233", 0.5, 0.0, "").unwrap();
+        m.project[0].name = "figure_skin".into();
+        m.save(d.path()).unwrap();
+        let mut m = Materials::load(d.path()).unwrap();
+        assert_eq!(m.resolve("m", &"figure_skin".into()).unwrap(), own);
+        assert_eq!(m.define("figure_skin", "#445566", 0.5, 0.0, "").unwrap(), own);
+        assert!(m.define("figure_hair", "#445566", 0.5, 0.0, "").is_err());
     }
 }

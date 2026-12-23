@@ -158,3 +158,34 @@ fn a_rig_is_read_once_until_its_file_changes() {
     s.rig_delete("hero").unwrap();
     assert!(s.rig_shared("hero").is_err(), "gone with its file");
 }
+
+/// Coats grow no leaves and are not laid with roof tiles: built-in figures
+/// use the materials made for them, and none of the world's.
+#[test]
+fn built_in_figures_wear_no_terrain() {
+    use voxel_core::materials::{id, is_figure, table};
+    let t = table();
+    for (name, _, voxels) in voxel_anim::builtin_models() {
+        for m in voxels.into_iter().filter(|m| *m != id::AIR) {
+            assert!(is_figure(m), "{name} uses material {m}");
+            assert!(t[m as usize].strands.is_none(), "{name}: something grows on material {m}");
+        }
+    }
+    let names: Vec<String> = voxel_api::materials::list()
+        .into_iter()
+        .filter(|m| is_figure(m.id))
+        .map(|m| m.name)
+        .collect();
+    assert_eq!(names.len(), voxel_core::materials::FIGURES.len());
+    assert!(names.iter().all(|n| n.starts_with("figure_")), "{names:?}");
+    // The colours are what the looks say.
+    let main = |rig: &str| {
+        let part = format!("@{rig}_torso_piece");
+        let v = voxel_anim::builtin_models().into_iter().find(|m| m.0 == part).unwrap().2;
+        voxel_api::materials::name_of(v[0]).unwrap()
+    };
+    assert_eq!(main("player"), "figure_cloth_red");
+    assert_eq!(main("person_orange"), "figure_cloth_orange");
+    assert_eq!(main("person_green"), "figure_cloth_green");
+    assert_eq!(main("beast_grey"), "figure_fur_grey");
+}

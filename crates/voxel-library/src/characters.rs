@@ -82,8 +82,8 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
             name,
             Outfit {
                 shirt: GREEN,
-                trim: LEAF_D,
-                pants: FUR_B,
+                trim: GREEN_D,
+                pants: BROWN,
                 hair: HAIR,
                 hat: Hat::Straw,
                 ..Outfit::default()
@@ -998,7 +998,7 @@ fn slime(name: &str) -> CharacterAsset {
         if eye || mouth {
             BLACK
         } else if y > 11 && noise(x, y, z, 2) < 0.2 {
-            LEAF_L
+            SLIME_L
         } else {
             c
         }

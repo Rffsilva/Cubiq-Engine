@@ -91,8 +91,39 @@ pub fn default_look(i: u16) -> (Option<&'static str>, f32) {
         ASPHALT => (Some("asphalt"), 0.0),
         BRICK_RED => (Some("brick"), 0.0),
         ROOF => (Some("roof_tiles"), 0.0),
+        _ if is_figure(i) => (FIGURES[(i - FIGURE_SKIN) as usize].3, 0.0),
         _ => (None, 0.0),
     }
+}
+
+/// What the built-in people and beasts are made of: id, sRGB colour,
+/// roughness and texture. They are apart from the world's materials, so
+/// that a coat grows no leaves and is not laid with tiles, whatever a game
+/// does to its trees and roofs. Skin and cloth are plain, each voxel a
+/// little lighter or darker, and light falls on the cubes as they are.
+pub const FIGURES: [(u16, u32, u8, Option<&str>); id::COUNT - id::FIGURE_SKIN as usize] = [
+    (id::FIGURE_SKIN, 0xd9a983, 190, None),
+    (id::FIGURE_HAIR, 0x5b4330, 210, Some("fur")),
+    (id::FIGURE_HAIR_DARK, 0x33271f, 200, Some("fur")),
+    (id::FIGURE_HAIR_WHITE, 0xe4e2dc, 200, Some("fur")),
+    (id::FIGURE_DARK, 0x241c17, 120, None),
+    (id::FIGURE_LEATHER, 0x54392a, 170, None),
+    (id::FIGURE_CLOTH_RED, 0x9a4036, 230, None),
+    (id::FIGURE_CLOTH_GREY, 0x8b8a88, 230, None),
+    (id::FIGURE_CLOTH_GREEN, 0x35602c, 230, None),
+    (id::FIGURE_CLOTH_BROWN, 0x6b4d35, 230, None),
+    (id::FIGURE_CLOTH_BLACK, 0x323236, 230, None),
+    (id::FIGURE_CLOTH_ORANGE, 0xc8702c, 230, None),
+    (id::FIGURE_CLOTH_BLUE, 0x6f8ea6, 230, None),
+    (id::FIGURE_CLOTH_SAND, 0xc4ae84, 230, None),
+    (id::FIGURE_FUR_GREY, 0x7d7a76, 230, Some("fur")),
+    (id::FIGURE_FUR_DARK, 0x4c4a48, 230, Some("fur")),
+    (id::FIGURE_FUR_BROWN, 0x7a5a3c, 230, Some("fur")),
+];
+
+/// Is this a built-in material for figures, not for the world?
+pub fn is_figure(i: u16) -> bool {
+    (id::FIGURE_SKIN..id::COUNT as u16).contains(&i)
 }
 
 /// Place of a built-in texture in [`Palette::textures`].
@@ -156,7 +187,25 @@ pub mod id {
     pub const WATER: u16 = 19;
     /// Clear window glass: solid, but one sees through it.
     pub const GLASS: u16 = 20;
-    pub const COUNT: usize = 21;
+    /// First of what the built-in figures are made of ([`super::FIGURES`]).
+    pub const FIGURE_SKIN: u16 = 21;
+    pub const FIGURE_HAIR: u16 = 22;
+    pub const FIGURE_HAIR_DARK: u16 = 23;
+    pub const FIGURE_HAIR_WHITE: u16 = 24;
+    pub const FIGURE_DARK: u16 = 25;
+    pub const FIGURE_LEATHER: u16 = 26;
+    pub const FIGURE_CLOTH_RED: u16 = 27;
+    pub const FIGURE_CLOTH_GREY: u16 = 28;
+    pub const FIGURE_CLOTH_GREEN: u16 = 29;
+    pub const FIGURE_CLOTH_BROWN: u16 = 30;
+    pub const FIGURE_CLOTH_BLACK: u16 = 31;
+    pub const FIGURE_CLOTH_ORANGE: u16 = 32;
+    pub const FIGURE_CLOTH_BLUE: u16 = 33;
+    pub const FIGURE_CLOTH_SAND: u16 = 34;
+    pub const FIGURE_FUR_GREY: u16 = 35;
+    pub const FIGURE_FUR_DARK: u16 = 36;
+    pub const FIGURE_FUR_BROWN: u16 = 37;
+    pub const COUNT: usize = 38;
 }
 
 fn srgb(c: u32) -> [f32; 3] {
@@ -210,6 +259,9 @@ pub fn table() -> Vec<MaterialGpu> {
     set(LATTICE_B, 0x3a8ad0, 160, 0);
     set(MOSS_ROCK, 0x5f6e4c, 220, 0);
     set(PLACED, 0xd8c040, 150, 0);
+    for (i, rgb, rough, _) in FIGURES {
+        set(i, rgb, rough as u32, 0);
+    }
     // Water: smooth (sharp sky highlights) and almost free of speckle, so
     // a pond reads as one calm surface. Three quarters of the light gets
     // through a metre of it: a pond shows its bed, a lake does not.

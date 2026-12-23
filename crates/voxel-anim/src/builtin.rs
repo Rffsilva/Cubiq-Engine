@@ -21,23 +21,86 @@ pub const BUILTIN_DETAIL: u8 = 2;
 /// Edge of one built-in model voxel, metres.
 pub const BUILTIN_VOXEL_M: f64 = 0.0625 / BUILTIN_DETAIL as f64;
 
-// Materials (voxel-core's built-in ids; kept as numbers so this crate
-// needs no engine dependency).
-const SKIN: u16 = 5; // sand
-const DARK: u16 = 6; // bark
-const PANTS: u16 = 10; // concrete
-const SHIRT: u16 = 13; // brick_red
+/// Materials made for figures (voxel-core's built-in `FIGURE_*` ids; kept
+/// as numbers so this crate needs no engine dependency). Never use the
+/// world's: grass, leaves and roof tiles look like what they are.
+pub(crate) mod mat {
+    pub const SKIN: u16 = 21;
+    pub const HAIR: u16 = 22;
+    pub const HAIR_DARK: u16 = 23;
+    pub const HAIR_WHITE: u16 = 24;
+    pub const EYES: u16 = 25;
+    pub const LEATHER: u16 = 26;
+    pub const RED: u16 = 27;
+    pub const GREY: u16 = 28;
+    pub const GREEN: u16 = 29;
+    pub const BROWN: u16 = 30;
+    pub const BLACK: u16 = 31;
+    pub const ORANGE: u16 = 32;
+    pub const BLUE: u16 = 33;
+    pub const SAND: u16 = 34;
+    pub const FUR: u16 = 35;
+    pub const FUR_DARK: u16 = 36;
+}
+use mat::*;
+
+/// What a built-in look wears.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub shirt: u16,
+    pub trousers: u16,
+    pub hair: u16,
+    pub skin: u16,
+    /// Belt and boots.
+    pub leather: u16,
+}
+
+const fn look(shirt: u16, trousers: u16, hair: u16) -> Look {
+    Look {
+        shirt,
+        trousers,
+        hair,
+        skin: SKIN,
+        leather: LEATHER,
+    }
+}
 
 /// Built-in people: the same body and clips as "player", dressed
 /// differently, so a crowd is not all one person. Rig name, what they
-/// look like, then shirt, trousers, hair and skin materials.
-pub const LOOKS: &[(&str, &str, [u16; 4])] = &[
-    (PLAYER_RIG, "red shirt, grey trousers, brown hair", [SHIRT, PANTS, DARK, SKIN]),
-    ("person_green", "dark green coat, brown trousers, white hair", [8, 6, 4, SKIN]),
-    ("person_dark", "black work shirt, brown trousers, dark hair", [11, 6, 6, SKIN]),
-    ("person_orange", "orange coat, earth-brown trousers, green hat", [14, 2, 9, SKIN]),
-    ("person_blue", "blue-grey shirt, sand trousers, dark hair", [12, 5, 6, SKIN]),
-    ("beast_grey", "grey all over, for animals and monsters", [3, 3, 17, 3]),
+/// look like, and what they are made of.
+pub const LOOKS: &[(&str, &str, Look)] = &[
+    (PLAYER_RIG, "red shirt, grey trousers, brown hair", look(RED, GREY, HAIR)),
+    (
+        "person_green",
+        "dark green coat, brown trousers, white hair",
+        look(GREEN, BROWN, HAIR_WHITE),
+    ),
+    (
+        "person_dark",
+        "black work shirt, brown trousers, dark hair",
+        look(BLACK, BROWN, HAIR_DARK),
+    ),
+    (
+        "person_orange",
+        "orange coat, earth-brown trousers, green hat",
+        look(ORANGE, BROWN, GREEN),
+    ),
+    (
+        "person_blue",
+        "blue-grey shirt, sand trousers, dark hair",
+        look(BLUE, SAND, HAIR_DARK),
+    ),
+    (
+        "beast_grey",
+        "grey fur all over, for animals and monsters",
+        Look {
+            shirt: FUR,
+            trousers: FUR,
+            hair: FUR_DARK,
+            skin: FUR,
+            leather: FUR_DARK,
+        },
+    ),
 ];
 
 /// Is this a built-in rig or model name?
@@ -209,7 +272,7 @@ pub fn person(model: impl Fn(&str) -> String) -> Rig {
 
 /// The models of one built-in look: the pieces of its body, and the whole
 /// trunk, arms and legs that projects made before there were joints use.
-fn person_models(rig: &str, look: [u16; 4]) -> Vec<(String, IVec3, Vec<u16>)> {
+fn person_models(rig: &str, look: Look) -> Vec<(String, IVec3, Vec<u16>)> {
     let mut out = whole_models(rig, look);
     for c in &PERSON {
         let sides: &[&str] = if c.whole == "torso" { &[""] } else { &["_l", "_r"] };
@@ -230,15 +293,22 @@ fn piece(rig: &str, part: &str) -> String {
     }
 }
 
-fn whole_models(rig: &str, [shirt, pants, hair, skin]: [u16; 4]) -> Vec<(String, IVec3, Vec<u16>)> {
+fn whole_models(rig: &str, look: Look) -> Vec<(String, IVec3, Vec<u16>)> {
+    let Look {
+        shirt,
+        trousers,
+        hair,
+        skin,
+        leather,
+    } = look;
     let n = |part: &str| format!("@{rig}_{part}");
     let arm = move |_x: i32, y: i32, _z: i32, _s: IVec3| if y < 4 { skin } else { shirt };
-    let leg = move |x: i32, y: i32, _z: i32, s: IVec3| if y < 3 || (y < 5 && x == s.x - 1) { DARK } else { pants };
+    let leg = move |x: i32, y: i32, _z: i32, s: IVec3| if y < 3 || (y < 5 && x == s.x - 1) { leather } else { trousers };
     // Sizes in voxels of BUILTIN_VOXEL_M (3.125 cm).
     vec![
         model(&n("torso"), IVec3::new(7, 19, 13), |x, y, _z, s| {
             if y < 2 {
-                DARK // belt
+                leather // belt
             } else if y >= s.y - 2 && x > 0 && x < s.x - 1 {
                 skin // neck line
             } else {
@@ -249,7 +319,7 @@ fn whole_models(rig: &str, [shirt, pants, hair, skin]: [u16; 4]) -> Vec<(String,
             // Eyes on the front (+x) face, hair on top and at the back.
             let eye = x == s.x - 1 && y == 5 && (z == 2 || z == 6);
             if eye {
-                DARK
+                EYES
             } else if y >= s.y - 2 || (x == 0 && y >= 3) {
                 hair
             } else {

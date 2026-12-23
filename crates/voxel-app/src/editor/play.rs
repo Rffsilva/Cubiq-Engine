@@ -471,7 +471,12 @@ pub const PLAYER_SIZE: IVec3 = IVec3::new(6, 28, 10);
 /// legs, body, arms, head with hair and eyes. Built-in materials.
 pub fn player_model() -> (IVec3, Vec<u16>) {
     let id = |n: &str| voxel_api::materials::resolve("m", &n.into()).unwrap_or(1);
-    let (legs, body, skin, hair) = (id("concrete"), id("brick_red"), id("sand"), id("bark"));
+    let (legs, body, skin, hair) = (
+        id("figure_cloth_grey"),
+        id("figure_cloth_red"),
+        id("figure_skin"),
+        id("figure_hair"),
+    );
     let s = PLAYER_SIZE;
     let mut v = vec![0u16; (s.x * s.y * s.z) as usize];
     for y in 0..s.y {
