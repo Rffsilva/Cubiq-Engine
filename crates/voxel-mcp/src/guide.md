@@ -759,25 +759,24 @@ exactly that, and the engine counts whether it is so.
   `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
   each piece in the order it is put on (`wear trousers #4a4438`,
   `wear top #35503a neck=high`, `wear skirt ...`). Armour, hats and swords
-  are ordinary shapes in parts on the joints. `model_write` saves who it is as `assets/people/<name>.json` and the
+  are ordinary shapes in parts on the joints. With `output smooth`,
+  `model_write` saves who it is as `assets/people/<name>.json` and the
   rig's `smooth` names it; the text stays the source, so change the text,
   not that file. As voxels it wears the same clothes in cubes.
-- Characters are smooth, the world is voxels. A model with a `person`, or
-  with joints and a part named `head`, is saved as one smooth skin that
+- Everything is voxels unless its text says otherwise, characters too; both
+  looks are fine for a game, so keep to the one it is going for.
+  `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
-  every other model (houses, furniture, rocks, props) is voxels. Keep it
-  so. `output voxels` or `output smooth` in the text says otherwise; the
-  rest of the text is the same for both. `model_write` puts
+  `output voxels`, or nothing, keeps to voxels. The text is the same for
+  both. The game then draws it smooth: `model_write` puts
   `"smooth": "clay/ranger"` in the rig, and every entity with that rig, in
   play, `rig_preview` and `play_view`, is the smooth model moved by the
   same clips. Scripts change nothing. The rig's voxel parts stay
-  underneath for hits and carried things. Smooth characters bend and take
-  damage from scripts, but never break: digging and blasts only break the
-  world.
-- A creature without a head (a slime) needs `output smooth` in its text, and
-  so does what a character holds or wears as a model of its own (a sword):
-  it is then smooth wherever an entity shows or carries it. At most 256
-  smooth figures are drawn at once.
+  underneath for hits and carried things; take `smooth` out with
+  `rig_save` to see them again. A thing without joints (a sword, a cup)
+  is drawn smooth wherever an entity shows or carries it; stamped into the
+  world it is voxels. Use it for what moves and is seen up close, not for
+  hundreds of props: at most 256 smooth figures are drawn at once.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).

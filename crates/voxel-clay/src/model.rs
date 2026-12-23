@@ -25,19 +25,11 @@ pub struct Model {
     pub body: Option<Body>,
     /// Skin, hair and clothes of that person, when the text names any.
     pub dress: Option<Dress>,
-    /// To be shown smooth, as one bending skin, not as voxels.
+    /// Meant to be shown smooth, as one bending skin, not as voxels.
     pub smooth: bool,
-    /// The text says itself how to show it. Otherwise people and creatures
-    /// are smooth and things are voxels, like the world.
-    pub told: bool,
 }
 
 impl Model {
-    /// A person or a creature, not a thing: it has a head and joints.
-    pub fn alive(&self) -> bool {
-        self.body.is_some() || self.parts.len() > 1 && self.parts.iter().any(|p| p.stem == "head")
-    }
-
     /// The model with its `pose` lines carried out.
     pub fn posed(&self) -> Model {
         let mut m = self.clone();

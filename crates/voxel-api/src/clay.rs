@@ -63,8 +63,6 @@ pub struct Built {
     /// Who it is, when the text says hair, clothes or skin: `smooth` is then
     /// only what else they wear.
     person: Option<Person>,
-    /// Why a creature stays in voxels although creatures are smooth.
-    why: Option<String>,
 }
 
 impl Built {
@@ -396,24 +394,14 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     }
     let (_, mesh, report) = look(&model);
     let middle = (whole.lo.as_vec3() + whole.size.as_vec3() * 0.5) * cell;
-    let mut why = None;
     let (person, smooth) = match if rig { dressed(&model)? } else { None } {
         Some((p, worn)) => (Some(p), worn),
-        None if model.smooth => match smooth_glb(&model, Some(middle)) {
-            Ok(g) => (None, Some(g.0)),
-            // Nobody asked for smooth: voxels it is, and the answer says so.
-            Err(e) if !model.told => {
-                why = Some(e.message);
-                (None, None)
-            }
-            Err(e) => return Err(e),
-        },
+        None if model.smooth => (None, Some(smooth_glb(&model, Some(middle))?.0)),
         None => (None, None),
     };
     Ok(Built {
         smooth,
         person,
-        why,
         source: source.into(),
         model,
         mesh,
@@ -772,11 +760,6 @@ impl Session {
                 mm(b.detail),
                 mm(1)
             ));
-        }
-        if let Some(e) = &b.why {
-            notes.push(format!("shown in voxels: {e}"));
-        } else if !b.model.told && b.model.smooth {
-            notes.push("drawn smooth, as people and creatures are; `output voxels` in the text shows it in voxels".into());
         }
         self.clay_forget(&old, &saved, &made.left)?;
         Ok(ClaySaved {
