@@ -562,6 +562,10 @@ a dog's gaits, a bird, a snake, an insect...).
   strike, cast or drink on the run, play it on part of the body only:
   `game.play(id, "slash", {over = "torso", once = true})`; the legs go on
   walking, running or jumping by themselves, and it fades out at its end.
+  `speed = 0.5` plays it half as fast, `from = 0.3` begins inside it, and
+  `game.play_speed(id, 0)` holds what a script plays (hit-stop, a wind-up
+  as long as the spell) until `game.play_speed(id, 1)`; play_observe says
+  "held at 0.3 s" and play_view shows that pose.
   A move made from a loop (`base run`) that should play one time only
   says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for
@@ -1943,7 +1947,9 @@ Games where players dig, build and shape the world need three things:
    above); `ease` (seconds) moves it there smoothly. `walls = "ignore"`
    keeps the camera at its distance when a roof or wall stands between it
    and the player (a view from above over houses); the default `"pull"`
-   brings it in front of the wall. `game.set_pointer{free = true, events = true, world_clicks =
+   brings it in front of the wall. `game.shake(player,
+   strength, seconds)` shakes the view for a hard hit (drawn by the
+   window; play_view stays still, `game.camera(player).shake` tells). `game.set_pointer{free = true, events = true, world_clicks =
    true}` keeps the mouse free, sends the `"pointer"` event (moves,
    presses, drags, releases with screen and world position, Shift, Ctrl,
    Alt and held controls) and lets clicks reach the world with a screen

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DAffine3, DQuat, DVec3};
-use voxel_anim::{LocalPose, Motion, Playing, Rig, pick_clip};
+use voxel_anim::{LocalPose, Motion, Pace, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
 use voxel_sim::Attachment;
 use voxel_sim::entity::BODY_PART;
@@ -54,7 +54,12 @@ pub fn playing(a: &voxel_sim::entity::Anim) -> Playing<'_> {
         start: s(a.start),
         over: a.over.as_deref(),
         fade: a.fade,
-        until: a.until.map(s),
+        pace: Pace {
+            since: s(a.since()),
+            at: a.at.unwrap_or(0.0),
+            speed: a.speed(),
+        },
+        end: a.end,
     }
 }
 

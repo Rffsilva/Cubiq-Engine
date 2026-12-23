@@ -62,6 +62,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "set_prop",
     "play",
     "clips",
+    "play_speed",
     "rig",
     "voxel",
     "ground",
@@ -153,6 +154,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "motion",
     "set_camera",
     "camera",
+    "shake",
     "set_pointer",
     "pointer",
 ];

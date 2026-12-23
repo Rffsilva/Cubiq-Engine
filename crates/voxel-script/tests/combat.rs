@@ -1037,3 +1037,31 @@ end)
         ]
     );
 }
+
+/// Dev team issue #152: a shake of one player's view, drawn by the window.
+#[test]
+fn a_script_shakes_a_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("join", function(p)
+    game.shake(p, 1, 0.5)
+    game.shake(p, 0.2, 3) -- a softer hit in the same tick
+    local s = game.camera(p).shake
+    game.log("shake", s.strength, s.rate > 0)
+    game.log("bad", pcall(game.shake, p, -1, 1))
+    game.log("bad", pcall(game.shake, p, 1, 1, {fast = true}))
+    game.after(1, function()
+        game.log("over", tostring(game.camera(p).shake))
+        game.shake(nil, 2, 0.3, {rate = 20})
+    end)
+end)
+"#;
+    let mut core = server(dir.path(), &[], &[], &[("main", main)]);
+    let info = run(&mut core, 40);
+    assert!(info.iter().any(|l| l.starts_with("shake 1") && l.ends_with("true")), "{info:?}");
+    assert!(info.iter().any(|l| l.contains("strength is 0 to 20")), "{info:?}");
+    assert!(info.iter().any(|l| l.contains("no option 'fast'")), "{info:?}");
+    assert!(info.iter().any(|l| l == "over nil"), "{info:?}");
+    let s = core.clients.values().next().unwrap().first_person.shake.unwrap();
+    assert_eq!((s.strength, s.rate), (2.0, 20.0));
+}

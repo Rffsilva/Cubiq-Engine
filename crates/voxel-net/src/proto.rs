@@ -382,6 +382,9 @@ pub struct FirstPerson {
     /// game changed.
     #[serde(default, skip_serializing_if = "CameraView::is_default")]
     pub camera: CameraView,
+    /// The last shake of the view (`game.shake`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shake: Option<Shake>,
     /// What the mouse pointer does (`game.set_pointer`): only what the
     /// game changed.
     #[serde(default, skip_serializing_if = "PointerSettings::is_default")]
@@ -390,6 +393,43 @@ pub struct FirstPerson {
     /// until it goes on; menus and clicks still work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+}
+
+/// A shake of the player's view (`game.shake`), drawn by the window at its
+/// own frame rate.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Shake {
+    /// Game tick it began on.
+    pub tick: u64,
+    /// 1: a hard hit; the view moves up to 10 cm and tilts up to 1.5
+    /// degrees. 0 ends all shakes.
+    pub strength: f64,
+    /// Seconds until it has died down.
+    pub seconds: f64,
+    /// Shakes a second.
+    pub rate: f64,
+}
+
+impl Shake {
+    /// Shakes a second when the game does not say.
+    pub const RATE: f64 = 14.0;
+
+    /// How far the view is off `t` seconds after it began: metres to the
+    /// right and up, and degrees of tilt.
+    pub fn offset(&self, t: f64) -> [f64; 3] {
+        if !(0.0..self.seconds).contains(&t) {
+            return [0.0; 3];
+        }
+        let left = 1.0 - t / self.seconds;
+        let k = self.strength * left * left;
+        // Two waves that do not repeat together; a hit is felt at once,
+        // so the tilt starts at its height.
+        let w = |f: f64, p: f64| {
+            let a = std::f64::consts::TAU * self.rate * f * t + p;
+            0.7 * a.sin() + 0.3 * (a * 1.73 + p).sin()
+        };
+        [0.1 * k * w(1.0, 0.9), 0.1 * k * w(0.83, 2.1), 1.5 * k * w(0.71, 1.3)]
+    }
 }
 
 /// How a game uses the player's mouse pointer.

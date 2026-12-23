@@ -424,8 +424,10 @@ pub struct Playing<'a> {
     pub over: Option<&'a str>,
     /// Seconds to come in and to go.
     pub fade: Option<f64>,
-    /// When it ends by itself.
-    pub until: Option<f64>,
+    /// Which part of the clip shows when.
+    pub pace: Pace,
+    /// The second of the clip it ends at by itself.
+    pub end: Option<f64>,
 }
 
 impl<'a> Playing<'a> {
@@ -435,8 +437,77 @@ impl<'a> Playing<'a> {
             start,
             over: None,
             fade: None,
-            until: None,
+            pace: Pace::from(start),
+            end: None,
         }
+    }
+}
+
+/// Which second of a clip shows at which second of game time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    /// Seconds of game time from which `speed` counts.
+    pub since: f64,
+    /// Second of the clip shown then.
+    pub at: f64,
+    /// Seconds of clip per second of game: 0 holds it.
+    pub speed: f64,
+}
+
+impl Pace {
+    /// From the beginning, as fast as it was made.
+    pub fn from(start: f64) -> Self {
+        Self {
+            since: start,
+            at: 0.0,
+            speed: 1.0,
+        }
+    }
+
+    /// The second of the clip shown at `now`.
+    pub fn at(&self, now: f64) -> f64 {
+        self.at + (now - self.since).max(0.0) * self.speed
+    }
+}
+
+/// A clip on its way: held, slowed or sped up it stays the same one.
+#[derive(Clone, Debug)]
+struct Run {
+    clip: String,
+    /// When it was put on: with the name, which one it is.
+    start: f64,
+    pace: Pace,
+    /// Its pace before the last change, and when that was.
+    was: Option<(f64, Pace)>,
+}
+
+impl Run {
+    fn new(clip: &str, start: f64, pace: Pace) -> Self {
+        Self {
+            clip: clip.into(),
+            start,
+            pace,
+            was: None,
+        }
+    }
+
+    fn set(&mut self, pace: Pace, now: f64) {
+        if self.pace != pace {
+            self.was = Some((now, self.pace));
+            self.pace = pace;
+        }
+    }
+
+    /// The events passed between `from` and `to`; automatic clips are
+    /// moved on by hand at `rate`.
+    fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64, rate: f64, out: &mut Vec<&'r str>) {
+        let Some(clip) = rig.clips.get(&self.clip) else { return };
+        let b = self.pace.at(to);
+        let step = match &self.was {
+            Some((when, p)) if *when > from => b - p.at(from),
+            _ => (to - from) * self.pace.speed * rate,
+        };
+        passed(clip, b, step, to - from, out);
     }
 }
 
@@ -444,27 +515,30 @@ impl<'a> Playing<'a> {
 pub const OVER_S: f64 = 0.1;
 
 /// A clip over part of the body, kept while it plays and fades.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct Layer {
-    clip: String,
-    start: f64,
+    run: Run,
     over: String,
     fade: f64,
-    until: Option<f64>,
+    end: Option<f64>,
 }
 
 impl Layer {
     fn of(p: &Playing) -> Option<Self> {
         Some(Self {
-            clip: p.clip.into(),
-            start: p.start,
+            run: Run::new(p.clip, p.start, p.pace),
             over: p.over?.into(),
             fade: p.fade.unwrap_or(OVER_S).max(0.0),
-            until: p.until,
+            end: p.end,
         })
     }
 
-    /// How much of it shows at `now`.
+    fn same(&self, o: &Layer) -> bool {
+        self.run.clip == o.run.clip && self.run.start == o.run.start && self.over == o.over
+    }
+
+    /// How much of it shows at `now`. It goes by the clip's own time, so
+    /// one that is held while it fades out stays as it is.
     fn weight(&self, now: f64) -> f64 {
         let part = |t: f64| {
             if self.fade > 1e-6 {
@@ -473,14 +547,14 @@ impl Layer {
                 f64::from(t >= 0.0)
             }
         };
-        part(now - self.start).min(self.until.map_or(1.0, |u| part(u - now)))
+        part(now - self.run.start).min(self.end.map_or(1.0, |e| part(e - self.run.pace.at(now))))
     }
 
     fn put(&self, rig: &Rig, pose: &mut LocalPose, now: f64, weight: f64) {
-        let Some(clip) = rig.clips.get(&self.clip).filter(|_| weight > 0.0) else {
+        let Some(clip) = rig.clips.get(&self.run.clip).filter(|_| weight > 0.0) else {
             return;
         };
-        let theirs = rig.sample(clip, now - self.start);
+        let theirs = rig.sample(clip, self.run.pace.at(now));
         let branch = rig.branch(&self.over);
         for (i, p) in rig.parts.iter().enumerate() {
             let on = match &branch {
@@ -518,11 +592,11 @@ impl Rig {
     /// The pose at game time `t` with no history: what a script `playing`
     /// shows, over or instead of the clip `auto` it plays by itself.
     pub fn pose_with(&self, auto: Option<&str>, playing: Option<Playing>, t: f64) -> LocalPose {
-        let Some(p) = playing.filter(|p| p.until.is_none_or(|u| t < u)) else {
+        let Some(p) = playing.filter(|p| p.end.is_none_or(|e| p.pace.at(t) < e)) else {
             return self.pose_at(auto.map(|c| (c, 0.0)), t);
         };
         let Some(l) = Layer::of(&p) else {
-            return self.pose_at(Some((p.clip, p.start)), t);
+            return self.pose_at(Some((p.clip, 0.0)), p.pace.at(t));
         };
         let mut pose = self.pose_at(auto.map(|c| (c, 0.0)), t);
         l.put(self, &mut pose, t, l.weight(t));
@@ -534,8 +608,9 @@ impl Rig {
 /// from how the character moves; switches blend over [`BLEND_S`].
 #[derive(Clone, Debug, Default)]
 pub struct Animator {
-    current: Option<(String, f64)>,
-    previous: Option<(String, f64, f64)>,
+    current: Option<Run>,
+    /// And since when it is no longer the current one.
+    previous: Option<(Run, f64)>,
     /// Seconds of clip per second of game (0 stands for 1: just made).
     rate: f64,
     /// When [`Animator::go`] was last called.
@@ -593,23 +668,19 @@ pub fn clip_rate(clip: &Clip, speed: f64) -> f64 {
 impl Animator {
     /// The clip playing now, if any.
     pub fn clip(&self) -> Option<&str> {
-        self.current.as_ref().map(|c| c.0.as_str())
+        self.current.as_ref().map(|c| c.clip.as_str())
     }
 
     /// Clip events passed between `from` and `to` (seconds of game time)
     /// in the clip playing now: "step" for footsteps.
     pub fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64) -> Vec<&'r str> {
         let mut out = Vec::new();
-        if let Some((name, start)) = &self.current
-            && let Some(clip) = rig.clips.get(name)
-        {
+        if let Some(c) = &self.current {
             let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
-            passed(clip, to - start, (to - from) * rate, to - from, &mut out);
+            c.events(rig, from, to, rate, &mut out);
         }
-        if let Some(l) = &self.over
-            && let Some(clip) = rig.clips.get(&l.clip)
-        {
-            passed(clip, to - l.start, to - from, to - from, &mut out);
+        if let Some(l) = &self.over {
+            l.run.events(rig, from, to, 1.0, &mut out);
         }
         out
     }
@@ -617,8 +688,15 @@ impl Animator {
     /// Put a clip over part of the body, or take it off (None).
     pub fn play_over(&mut self, p: Option<Playing>, now: f64) {
         let new = p.as_ref().and_then(Layer::of);
-        if new == self.over {
-            return;
+        match (&mut self.over, &new) {
+            (None, None) => return,
+            // The same one, perhaps held or at another speed.
+            (Some(l), Some(n)) if l.same(n) => {
+                l.run.set(n.run.pace, now);
+                (l.fade, l.end) = (n.fade, n.end);
+                return;
+            }
+            _ => {}
         }
         if let Some(l) = self.over.take() {
             let w = l.weight(now);
@@ -637,19 +715,19 @@ impl Animator {
         let before = self.current.clone();
         self.play(clip, now);
         self.moved = Some(now);
-        let Some((name, start)) = &mut self.current else { return };
-        let Some(c) = rig.clips.get(name.as_str()) else { return };
+        let Some(run) = &mut self.current else { return };
+        let Some(c) = rig.clips.get(run.clip.as_str()) else { return };
         self.rate = clip_rate(c, m.speed);
         match before {
             // The same clip: it has gone on by `rate` for this frame.
-            Some(b) if b.0 == *name => *start += since * (1.0 - self.rate),
+            Some(b) if b.clip == run.clip => run.pace.since += since * (1.0 - self.rate),
             // From a walk into a run in mid-step.
-            Some((was, s)) => {
-                if let Some(w) = rig.clips.get(&was)
+            Some(b) => {
+                if let Some(w) = rig.clips.get(&b.clip)
                     && w.speed.is_some()
                     && c.speed.is_some()
                 {
-                    *start = now - ((now - s) / w.length).rem_euclid(1.0) * c.length;
+                    run.pace = Pace::from(now - (b.pace.at(now) / w.length).rem_euclid(1.0) * c.length);
                 }
             }
             None => {}
@@ -658,14 +736,21 @@ impl Animator {
 
     /// Play `clip` from time `now` unless it is already playing.
     pub fn play(&mut self, clip: Option<&str>, now: f64) {
-        if self.current.as_ref().map(|c| c.0.as_str()) == clip {
+        if self.clip() == clip {
+            // One that a script held or slowed goes on by itself.
+            if let Some(c) = &mut self.current
+                && c.pace.speed != 1.0
+            {
+                let on = Pace::from(now - c.pace.at(now));
+                c.set(on, now);
+            }
             return;
         }
         (self.rate, self.moved) = (1.0, None);
-        if let Some((name, start)) = self.current.take() {
-            self.previous = Some((name, start, now));
+        if let Some(c) = self.current.take() {
+            self.previous = Some((c, now));
         }
-        self.current = clip.map(|c| (c.to_string(), now));
+        self.current = clip.map(|c| Run::new(c, now, Pace::from(now)));
     }
 
     /// How long the next switches take, seconds (none: [`BLEND_S`]).
@@ -673,17 +758,22 @@ impl Animator {
         self.blend = s;
     }
 
-    /// Play `clip` starting at `start` (a script's command, the same on
-    /// every machine).
-    pub fn play_from(&mut self, clip: &str, start: f64, now: f64) {
-        if self.current.as_ref().is_some_and(|c| c.0 == clip && c.1 == start) {
+    /// Play a script's clip on the whole body (the same on every machine).
+    /// Called every frame: one that is held or changes its speed goes on
+    /// from where it is.
+    pub fn play_whole(&mut self, p: &Playing, now: f64) {
+        if let Some(c) = &mut self.current
+            && c.clip == p.clip
+            && c.start == p.start
+        {
+            c.set(p.pace, now);
             return;
         }
         (self.rate, self.moved) = (1.0, None);
-        if let Some((name, s)) = self.current.take() {
-            self.previous = Some((name, s, now));
+        if let Some(c) = self.current.take() {
+            self.previous = Some((c, now));
         }
-        self.current = Some((clip.to_string(), start));
+        self.current = Some(Run::new(p.clip, p.start, p.pace));
     }
 
     /// The local pose at `now`.
@@ -704,14 +794,14 @@ impl Animator {
 
     /// Without what plays over part of it.
     fn whole(&mut self, rig: &Rig, now: f64) -> LocalPose {
-        let sample = |c: &Option<(String, f64)>| -> LocalPose {
-            match c.as_ref().and_then(|(n, s)| Some((rig.clips.get(n)?, *s))) {
-                Some((clip, start)) => rig.sample(clip, now - start),
+        let sample = |c: Option<&Run>| -> LocalPose {
+            match c.and_then(|c| Some((rig.clips.get(&c.clip)?, c.pace.at(now)))) {
+                Some((clip, t)) => rig.sample(clip, t),
                 None => rig.rest(),
             }
         };
-        let cur = sample(&self.current);
-        let Some((name, start, switched)) = self.previous.clone() else {
+        let cur = sample(self.current.as_ref());
+        let Some((before, switched)) = &self.previous else {
             return cur;
         };
         let blend_s = self.blend.unwrap_or(BLEND_S).max(1e-6);
@@ -720,7 +810,7 @@ impl Animator {
             (self.previous, self.blend) = (None, None);
             return cur;
         }
-        let prev = sample(&Some((name, start)));
+        let prev = sample(Some(before));
         blend(&prev, &cur, w)
     }
 }

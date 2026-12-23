@@ -15,7 +15,7 @@ use voxel_sim::entity::BODY_PART;
 use voxel_sim::projectile::{MAX_EXPLODE, MAX_LIFE, MAX_PROJECTILES, MAX_SPEED, Shot};
 use voxel_sim::{ActionKind, Attachment, EntityId, VoxelWorld};
 
-use super::{ScriptRules, pos_table, rt_err, vec3};
+use super::{ScriptRules, number, pos_table, rt_err, vec3};
 
 /// How close an entity must be for the interact key to reach it, metres.
 pub const INTERACT_REACH: f64 = 3.0;
@@ -602,8 +602,61 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             }
             t.set("ease", cam.ease)?;
             t.set("walls", if cam.through_walls { "ignore" } else { "pull" })?;
+            let shake = a
+                .clients
+                .values()
+                .find(|c| c.entity == EntityId(player))
+                .and_then(|c| c.first_person.shake)
+                .map(|s| (s, s.seconds - (a.sim.tick - s.tick) as f64 * voxel_sim::DT))
+                .filter(|(s, left)| s.strength > 0.0 && *left > 0.0);
+            if let Some((s, left)) = shake {
+                let k = lua.create_table()?;
+                k.set("strength", s.strength)?;
+                k.set("seconds", left)?;
+                k.set("rate", s.rate)?;
+                t.set("shake", k)?;
+            }
             Ok(t)
         })?,
+    )?;
+    set(
+        "shake",
+        scope.create_function(
+            move |_, (player, strength, seconds, opts): (Option<u32>, f64, f64, Option<Table>)| {
+                const W: &str = "game.shake";
+                let within = |what: &str, v: f64, lo: f64, hi: f64| {
+                    if (lo..=hi).contains(&v) {
+                        Ok(v)
+                    } else {
+                        Err(rt_err(format!("{W}: {what} is {lo} to {hi}")))
+                    }
+                };
+                let mut new = voxel_net::proto::Shake {
+                    tick: ac.borrow().sim.tick,
+                    strength: within("strength", strength, 0.0, 20.0)?,
+                    seconds: within("seconds", seconds, 0.0, 60.0)?,
+                    rate: voxel_net::proto::Shake::RATE,
+                };
+                if let Some(t) = opts {
+                    for pair in t.pairs::<String, Value>() {
+                        match pair? {
+                            (k, v) if k == "rate" => {
+                                new.rate = within("rate (shakes a second)", number(&v), 0.1, 60.0)?;
+                            }
+                            (k, _) => return Err(rt_err(format!("{W}: there is no option '{k}' (rate)"))),
+                        }
+                    }
+                }
+                ac.borrow_mut().first_person(player.map(EntityId), |f| {
+                    // Two hits in one tick: the harder one is felt.
+                    let harder = f.shake.is_some_and(|s| s.tick == new.tick && s.strength > new.strength);
+                    if new.strength == 0.0 || !harder {
+                        f.shake = Some(new);
+                    }
+                });
+                Ok(())
+            },
+        )?,
     )?;
     set(
         "set_pointer",
