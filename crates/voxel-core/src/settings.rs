@@ -103,6 +103,9 @@ pub struct Settings {
     /// sun glints, 2 = also traced reflections of the world (one more ray
     /// per water pixel).
     pub water_quality: u32,
+    /// Water and glass let you see through them (one or two more rays per
+    /// such pixel); off: they are drawn solid.
+    pub see_through: bool,
     /// Bounced light (the light cache, voxel-render gi.wgsl): 0 = off (a
     /// constant sky ambient), 1 = one cache ray per 8x8 pixels per frame,
     /// 2 = one per 4x4.
@@ -147,6 +150,7 @@ impl Settings {
             height_fog: true,
             grading: true,
             water_quality: 1,
+            see_through: true,
             gi_quality: 1,
             texture_size: 256,
             round_light: 1,

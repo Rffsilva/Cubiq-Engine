@@ -8,7 +8,10 @@ struct View {
     up: vec3<f32>,
     frame: u32,
     jitter: vec2<f32>,
-    _pad: vec2<f32>,
+    // 1: also draw what is behind the world's first surface, which may be
+    // water or glass (smooth_light.wgsl finds out), at a negative distance.
+    through: f32,
+    _pad: f32,
 }
 struct Look {
     colour: vec3<f32>,
@@ -121,7 +124,8 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     let c = textureSample(picture, smp, v.uv);
     let fine = textureSample(relief, smp, v.uv * look.relief_repeat);
     let far = length(v.at);
-    if (far > textureLoad(world_depth, vec2<i32>(v.clip.xy), 0).x) {
+    let behind = far > textureLoad(world_depth, vec2<i32>(v.clip.xy), 0).x;
+    if (behind && view.through == 0.0) {
         discard;
     }
     if (look.cut != 0u && !keep(min(c.a * 1.5, 1.0), v.clip.xy, view.frame)) {
@@ -144,7 +148,7 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     o.colour = vec4<f32>(c.rgb * look.colour * v.tint.rgb, look.rough);
     o.normal = vec4<f32>(oct(m), oct(select(n, t, look.surface == 2u)));
     o.extra = vec4<f32>(f32(look.surface) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, dent);
-    o.far = far;
+    o.far = select(far, -far, behind);
     return o;
 }
 // CAST }

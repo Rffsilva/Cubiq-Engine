@@ -29,7 +29,7 @@ impl From<&str> for MaterialRef {
     }
 }
 
-const BUILTIN: [(u16, &str, &str); 19] = [
+const BUILTIN: [(u16, &str, &str); 20] = [
     (id::GRASS, "grass", "grass turf"),
     (id::DIRT, "dirt", "soil under grass"),
     (id::ROCK, "rock", "grey stone"),
@@ -41,14 +41,27 @@ const BUILTIN: [(u16, &str, &str); 19] = [
     (id::UNDERGROWTH, "undergrowth", "bushes and ground cover"),
     (id::CONCRETE, "concrete", "walls, pavements"),
     (id::ASPHALT, "asphalt", "roads"),
-    (id::WINDOW, "window", "glass, slightly emissive"),
+    (
+        id::WINDOW,
+        "window",
+        "solid pale window panes, slightly glowing; for glass one sees through use \"glass\"",
+    ),
     (id::BRICK_RED, "brick_red", "red brick"),
     (id::ROOF, "roof", "dark roof tiles"),
     (id::LATTICE_A, "lattice_a", "orange test material"),
     (id::LATTICE_B, "lattice_b", "blue test material"),
     (id::MOSS_ROCK, "moss_rock", "mossy stone"),
     (id::PLACED, "placed", "bright yellow, the viewer's place tool"),
-    (id::WATER, "water", "liquid: characters swim in it, nothing collides with it"),
+    (
+        id::WATER,
+        "water",
+        "liquid: characters swim in it, nothing collides with it; one sees through it, less with depth",
+    ),
+    (
+        id::GLASS,
+        "glass",
+        "clear window glass: solid, but one sees (and characters look) through it",
+    ),
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -73,6 +86,10 @@ pub struct MaterialInfo {
     /// Liquid: characters swim in it and nothing collides with it.
     #[serde(default)]
     pub liquid: bool,
+    /// 0 (solid) to 1 (clear): the share of light that gets through one
+    /// pane of a solid, or through one metre of a liquid.
+    #[serde(default)]
+    pub transparency: f32,
     /// Texture and rounded light, when it has any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
@@ -115,6 +132,7 @@ pub fn list() -> Vec<MaterialInfo> {
                 metal: m.packed & voxel_core::materials::FLAG_METAL != 0,
                 variation: (m.packed >> 24) as f32 / 255.0,
                 liquid: i == id::WATER,
+                transparency: voxel_core::materials::transparency(m.packed),
                 surface: default_surface(i),
                 strands: m.strands.as_ref().map(StrandSpec::describe),
                 project: false,
@@ -196,6 +214,9 @@ pub struct ProjectMaterial {
     /// path finding, rays and ground queries pass through it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
+    /// 0 (solid) to 1 (clear): see [`MaterialSpec::transparency`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub transparency: f32,
     /// Texture and rounded light.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
@@ -204,6 +225,14 @@ pub struct ProjectMaterial {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strands: Option<StrandSpec>,
 }
+
+fn is_zero(x: &f32) -> bool {
+    *x == 0.0
+}
+
+/// Built-in names a project may have used for its own material before they
+/// were built in: the project's keeps working and wins by name.
+const LATE_BUILTIN: [&str; 2] = ["water", "glass"];
 
 pub fn default_variation() -> f32 {
     voxel_core::materials::DEFAULT_VARIATION as f32 / 255.0
@@ -231,9 +260,15 @@ pub struct MaterialSpec {
     #[serde(default = "default_variation")]
     pub variation: f32,
     /// A liquid (lava, swamp, acid): characters swim in it and nothing
-    /// collides with it. It still looks solid: there is no transparency.
+    /// collides with it. Give it a transparency to see into it.
     #[serde(default)]
     pub liquid: bool,
+    /// How see-through it is, 0 (solid, the default) to 1 (clear). For a
+    /// solid (glass, ice, crystal): the share of light that gets through
+    /// one pane, tinted by the colour. For a liquid: the share that gets
+    /// through one metre of it, so deep water hides its bed.
+    #[serde(default)]
+    pub transparency: f32,
     /// Texture and rounded light. Left out: none for a new material,
     /// unchanged for one that exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -333,15 +368,16 @@ impl Materials {
             if m.id < PROJECT_BASE || m.id as usize >= TABLE_SIZE || !ids.insert(m.id) {
                 return Err(format!("material '{}' has a bad or repeated id {}", m.name, m.id));
             }
-            // A project's own "water" from before water was built in
-            // keeps working (and wins over the built-in by name).
-            let builtin = BUILTIN.iter().any(|b| b.1 == m.name) && m.name != "water";
+            let builtin = BUILTIN.iter().any(|b| b.1 == m.name) && !LATE_BUILTIN.contains(&m.name.as_str());
             if voxel_project::validate_name("material", &m.name).is_err() || builtin || !names.insert(&m.name) {
                 return Err(format!("bad or repeated material name '{}'", m.name));
             }
             parse_color("color", &m.color).map_err(|e| e.message)?;
             if !(0.0..=1.0).contains(&m.roughness) || !(0.0..=1.0).contains(&m.emission) {
                 return Err(format!("material '{}': roughness and emission must be 0 to 1", m.name));
+            }
+            if !(0.0..=1.0).contains(&m.transparency) {
+                return Err(format!("material '{}': transparency must be 0 to 1", m.name));
             }
             if let Some(s) = &m.surface {
                 s.check().map_err(|e| format!("material '{}': {e}", m.name))?;
@@ -386,7 +422,7 @@ impl Materials {
     }
 
     /// Create a material, or change the one with that name. Returns its id.
-    /// A changed material keeps its metal, variation, liquid and strands
+    /// A changed material keeps its metal, variation, liquid, transparency and strands
     /// settings.
     pub fn define(&mut self, name: &str, color: &str, roughness: f32, emission: f32, description: &str) -> ApiResult<u16> {
         let old = self.project.iter().find(|m| m.name == name);
@@ -398,6 +434,7 @@ impl Materials {
             metal: old.is_some_and(|m| m.metal),
             variation: old.map_or_else(default_variation, |m| m.variation),
             liquid: old.is_some_and(|m| m.liquid),
+            transparency: old.map_or(0.0, |m| m.transparency),
             surface: None,
             strands: old.and_then(|m| m.strands.clone()),
             description: description.into(),
@@ -415,6 +452,7 @@ impl Materials {
             metal,
             variation,
             liquid,
+            transparency,
             surface,
             strands,
             description,
@@ -424,11 +462,22 @@ impl Materials {
         if !(variation.is_finite() && (0.0..=1.0).contains(&variation)) {
             return Err(ApiError::invalid("variation", "must be 0 to 1"));
         }
+        let transparency = *transparency;
+        if !(transparency.is_finite() && (0.0..=1.0).contains(&transparency)) {
+            return Err(ApiError::invalid("transparency", "must be 0 (solid) to 1 (clear)"));
+        }
+        if transparency > 0.0 && metal {
+            return Err(
+                ApiError::invalid("transparency", "metal cannot be see-through").with_hint("leave out metal, or set transparency to 0")
+            );
+        }
         voxel_project::validate_name("material", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let own_water = name == "water" && self.project.iter().any(|m| m.name == name);
-        if (BUILTIN.iter().any(|b| b.1 == name) || name == "air") && !own_water {
+        let own_late = LATE_BUILTIN.contains(&name) && self.project.iter().any(|m| m.name == name);
+        if (BUILTIN.iter().any(|b| b.1 == name) || name == "air") && !own_late {
             let hint = if name == "water" {
                 "water is built in; for a different liquid define another name with liquid = true (for example \"lava\" or \"swamp_water\")"
+            } else if name == "glass" {
+                "clear glass is built in; for another kind define another name with transparency (for example \"green_glass\", transparency 0.7)"
             } else {
                 "pick another name"
             };
@@ -465,6 +514,7 @@ impl Materials {
             m.metal = metal;
             m.variation = variation;
             m.liquid = liquid;
+            m.transparency = transparency;
             if surface.is_some() {
                 m.surface = surface.clone();
             }
@@ -495,6 +545,7 @@ impl Materials {
             metal,
             variation,
             liquid,
+            transparency,
             surface: surface.clone(),
             strands,
         });
@@ -628,17 +679,24 @@ impl Materials {
             metal: m.metal,
             variation: m.variation,
             liquid: m.liquid || m.name == "water",
+            transparency: m.transparency,
             strands: built(&m.strands).as_ref().map(StrandSpec::describe),
             project: true,
         }));
         v
     }
 
-    /// The liquid materials: built-in water and the project's own.
+    /// The liquid materials: built-in water and the project's own; and the
+    /// see-through solids.
     pub fn liquids(&self) -> Liquids {
         let mut l = Liquids::default();
         for m in self.project.iter().filter(|m| m.liquid || m.name == "water") {
             l.set(m.id);
+        }
+        for m in &self.project {
+            if m.transparency >= voxel_core::materials::SEE_THROUGH && !l.is(m.id) {
+                l.set_clear(m.id);
+            }
         }
         l
     }
@@ -692,6 +750,7 @@ impl Materials {
             if m.liquid || m.name == "water" {
                 g.packed |= voxel_core::materials::FLAG_LIQUID;
             }
+            g.packed |= voxel_core::materials::clear_bits(m.transparency);
             if let Some(s) = &m.surface {
                 g.surface = gpu(s).1;
             }
@@ -715,7 +774,7 @@ mod tests {
         let e = resolve("ops[0].material", &"lava".into()).unwrap_err();
         assert_eq!(e.field.as_deref(), Some("ops[0].material"));
         assert!(e.hint.unwrap().contains("grass"));
-        assert_eq!(list().len(), 19);
+        assert_eq!(list().len(), 20);
         assert_eq!(list()[0].color, "#5a8a3a");
     }
 
@@ -747,6 +806,6 @@ mod tests {
         assert!(m.gpu_table()[b as usize].strands.is_some());
         m.save(d.path()).unwrap();
         assert_eq!(Materials::load(d.path()).unwrap(), m);
-        assert_eq!(m.list().len(), 21);
+        assert_eq!(m.list().len(), 22);
     }
 }

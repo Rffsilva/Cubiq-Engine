@@ -42,6 +42,10 @@ impl VoxelWorld for WithBodies<'_, '_> {
         self.w.liquid(v)
     }
 
+    fn see_through(&mut self, v: glam::IVec3) -> bool {
+        self.w.see_through(v)
+    }
+
     fn any_solid(&mut self, lo: glam::IVec3, hi: glam::IVec3) -> bool {
         if self.w.any_solid(lo, hi) {
             return true;

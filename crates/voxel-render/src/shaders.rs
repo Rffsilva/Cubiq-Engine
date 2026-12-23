@@ -16,6 +16,13 @@ pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
 const AO: &str = include_str!("../shaders/ao.wgsl");
+const MEDIA: &str = include_str!("../shaders/media.wgsl");
+const CLEAR_WALK: &str = include_str!("../shaders/clear_walk.wgsl");
+const MEDIUM_WALK: &str = include_str!("../shaders/medium_walk.wgsl");
+const MATERIAL_AT: &str = include_str!("../shaders/material_at.wgsl");
+const MEDIUM: &str = include_str!("../shaders/medium.wgsl");
+const CLEAR: &str = include_str!("../shaders/clear.wgsl");
+const UNDER: &str = include_str!("../shaders/under.wgsl");
 const LIGHT: &str = include_str!("../shaders/light.wgsl");
 const GI: &str = include_str!("../shaders/gi.wgsl");
 const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
@@ -91,21 +98,219 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 fn primary_variant(reuse: bool) -> String {
     if reuse {
-        return PRIMARY.to_string();
+        return format!("{AO}\n{PRIMARY}");
     }
     let s = swap_block(PRIMARY, "// REUSE {", "// REUSE }", "");
     let s = swap_block(&s, "// MAIN {", "// MAIN }", PRIMARY_PLAIN_MAIN);
     swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
 }
 
-/// shadow.wgsl; the lookup of smooth figures is in the text only when
-/// there are some, because unused code slows the walk.
-pub fn shadow(people: bool) -> String {
-    if people {
-        format!("{SMOOTH_PEOPLE}\n{SMOOTH_SHADOW}\n{SHADOW}")
-    } else {
-        swap_all(SHADOW, "// PEOPLE {", "// PEOPLE }", "")
+/// Replace marker comments (each must be there exactly once). Some marks
+/// span lines, and a Windows checkout may end them with CR LF.
+fn fill(src: &str, marks: &[(&str, &str)]) -> String {
+    let mut s = src.replace("\r\n", "\n");
+    for (mark, with) in marks {
+        assert_eq!(s.matches(mark).count(), 1, "shader marker '{mark}'");
+        s = s.replace(mark, with);
     }
+    s
+}
+
+/// The walk's steps through a see-through cell: each kind of solid cell
+/// notes its size (and a brick its box hint), so the walk can cross it like
+/// an empty one.
+const CELL_MARKS: [(&str, &str); 6] = [
+    ("// CLEAR VARS", "var csize = 1;\nvar cbox = 0u;"),
+    ("// CLEAR SIZE 256", "csize = 256;"),
+    ("// CLEAR SIZE 64", "csize = 64;"),
+    ("// CLEAR SIZE 8", "csize = 8;\ncbox = br;"),
+    ("// CLEAR SIZE 1\n", "csize = same_block(brick, vc);\n"),
+    (
+        "// CLEAR BOX",
+        "if (cbox != 0u) {
+            lo -= solid_reach(cbox, 1u);
+            hi += solid_reach(cbox, 0u);
+            cbox = 0u;
+        }",
+    ),
+];
+
+/// world.wgsl with rays that pass through see-through materials, gathering
+/// what they do to the light (clear_walk.wgsl), instead of stopping there.
+fn through_world() -> String {
+    let w = fill(&world_source(), &CELL_MARKS);
+    let w = fill(
+        &w,
+        &[
+            (
+                "// CLEAR WALK",
+                "if (solid && is_clear(mat)) {
+            clear_enter(mat, t * vs);
+            solid = false;
+            size = csize;
+            hint = 0u;
+        } else if (!solid) {
+            clear_enter(0u, t * vs);
+        }",
+            ),
+            ("// CLEAR START", "clear_start();"),
+            ("// CLEAR END HIT", "clear_enter(0u, h.t);"),
+            ("// CLEAR END MISS", "clear_enter(0u, min(t, t_max));"),
+            ("// CLEAR OBJ CELL", "var pane = 0u;"),
+            ("// CLEAR OBJ STEP", "clear_enter(pane, t);"),
+            ("// CLEAR OBJ END", "clear_enter(0u, min(t, t_end));"),
+        ],
+    );
+    let w = fill(
+        &w,
+        &[
+            (
+                "// CLEAR OBJ {",
+                "if (is_clear(mat)) {\n pane = mat;\n } else {\n clear_enter(0u, t);",
+            ),
+            ("// CLEAR OBJ }", "}"),
+        ],
+    );
+    format!("{MEDIA}\n{CLEAR_WALK}\n{w}")
+}
+
+/// world.wgsl for a camera inside a see-through material: rays pass
+/// through that material until they first leave it (medium_walk.wgsl).
+fn submerged_world() -> String {
+    let w = fill(&world_source(), &CELL_MARKS);
+    let w = fill(
+        &w,
+        &[
+            (
+                "// CLEAR WALK",
+                "if (solid && medium_pass(mat)) {
+            solid = false;
+            size = csize;
+            hint = 0u;
+        } else if (!solid) {
+            medium_leave(t * vs);
+        }",
+            ),
+            ("// CLEAR START", "clear_start();"),
+        ],
+    );
+    format!("{MEDIA}\n{MEDIUM_WALK}\n{w}")
+}
+
+/// See-through voxels do not darken the corners next to them.
+const AO_MARK: (&str, &str) = (
+    "// CLEAR AO",
+    // Shade needs not ask while nothing of the kind is in view (words of
+    // medium.wgsl: the camera's own medium, and what the last frame saw).
+    "if (s && (medium[6] | medium[7]) != 0u) {
+        var m = 0u;
+        if (b.state == 3u || any((ip >> vec3<u32>(3u)) != b.cell)) {
+            m = material_at(level, ip);
+        } else if (b.state == 2u) {
+            m = material_of(b.index, cell512(ip & vec3<i32>(7)));
+        } else {
+            m = b.index;
+        }
+        s = !is_clear(m);
+    }",
+);
+
+/// Full source of the primary pass for a submerged camera.
+pub fn primary_submerged() -> String {
+    let body = fill(
+        &primary(),
+        &[(
+            "// SUBMERGED STEPS",
+            "steps = pack2x16float(vec2<f32>(min(cl_exit, 65000.0), 0.0)) & 0xffffu;",
+        )],
+    );
+    source(&submerged_world(), &body)
+}
+
+/// Full source of the pass that tells whether the camera is inside a
+/// see-through material (medium.wgsl).
+pub fn medium() -> String {
+    with_world(&format!("{MATERIAL_AT}\n{MEDIUM}"))
+}
+
+/// Full source of the shadow pass; with `see_through`, sunlight passes
+/// through water and glass. The lookup of smooth figures is in the text only
+/// when there are `people`, because unused code slows the walk.
+pub fn shadow(see_through: bool, people: bool) -> String {
+    let body = with_people(SHADOW, people);
+    if !see_through {
+        return with_world(&body);
+    }
+    source(
+        &through_world(),
+        &fill(&body, &[("// CLEAR SHADOW\n    return 1.0;", "return shadow_pack(cl_through);")]),
+    )
+}
+
+/// `body` with its lookups of smooth figures, or without them.
+fn with_people(body: &str, people: bool) -> String {
+    if people {
+        format!("{SMOOTH_PEOPLE}\n{SMOOTH_SHADOW}\n{body}")
+    } else {
+        swap_all(body, "// PEOPLE {", "// PEOPLE }", "")
+    }
+}
+
+/// Full source of the clear pass: shade.wgsl's functions with clear.wgsl's
+/// main; `people`: with smooth figures.
+pub fn clear(settings: &voxel_core::Settings, people: bool) -> String {
+    let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
+    let body = shade_body(&voxel_core::Settings {
+        water_quality: water_quality.min(1),
+        ..settings.clone()
+    });
+    let mut c = CLEAR.replace(
+        "const CLEAR_REFLECT: bool = true;",
+        &format!("const CLEAR_REFLECT: bool = {};", water_quality >= 2),
+    );
+    if gi_quality == 0 {
+        c = swap_all(&c, "// GI {", "// GI }", "");
+    }
+    let body = round_past_clear(settings, &swap_block(&body, "// MAIN {", "// MAIN }", &c));
+    let body = with_people(&fill(&body, &[AO_MARK]), people);
+    source(&through_world(), &format!("{MATERIAL_AT}\n{UNDER}\n{body}"))
+}
+
+/// Water and glass do not round the ground next to them (surface.wgsl);
+/// where a brick holds both, faces there stay flat. Only looked at while
+/// something see-through is in view (as of the last frame), so scenes without
+/// any do not pay.
+fn round_past_clear(settings: &voxel_core::Settings, body: &str) -> String {
+    if settings.round_light < 2 {
+        return body.to_string();
+    }
+    let s = fill(
+        body,
+        &[
+            (
+                "// CLEAR SPOT",
+                "var part = 0u;
+    if (medium[7] != 0u) {
+        part = clear_part(r);
+    }
+    if (part == 1u) {
+        return 0u;
+    }
+    spot_flat = spot_flat || part == 2u;",
+            ),
+            // Start afresh for the next spot (clear.wgsl looks up two, which
+            // may be on different levels).
+            (
+                "// CLEAR FLAT",
+                "spot_sector_at = vec3<i32>(2147483647);
+    if (spot_flat) {
+        spot_flat = false;
+        return s.face;
+    }",
+            ),
+        ],
+    );
+    format!("var<private> spot_flat: bool = false;\n{s}")
 }
 
 /// Draws smooth figures as they are seen (a whole module).
@@ -121,17 +326,62 @@ pub fn smooth_cast() -> String {
     )
 }
 
-/// Lights smooth figures.
-pub fn smooth_light() -> String {
+/// Lights smooth figures (a whole module). With `see_through` it also
+/// writes down for the clear pass which stand behind water or glass and
+/// which in front, sunlight comes through both, and a camera under water
+/// sees them through it.
+pub fn smooth_light(see_through: bool) -> String {
     let from = SHADE.find("// SKY {").expect("sky start");
     let to = SHADE.find("// SKY }").expect("sky end");
     let sky = &SHADE[from..to];
     let gi = gi_lib_ambient_only();
-    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}\n{SMOOTH_LIGHT}")
+    let lib = format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}");
+    if !see_through {
+        return with_world(&format!("{lib}\n{SMOOTH_LIGHT}"));
+    }
+    let from = SHADE.find("fn wave_slope(").expect("waves");
+    let to = from + SHADE[from..].find("\n}").expect("their end") + 2;
+    let waves = &SHADE[from..to];
+    let under = fill(UNDER, &[("@binding(9)", "@binding(14)")]);
+    let body = fill(
+        SMOOTH_LIGHT,
+        &[
+            (
+                "// SEE-THROUGH FIGURE",
+                "var back = false;
+    if (gid.x < frame.width && gid.y < frame.height) {
+        if (t < 0.0 && frame.debug_view == 0u) {
+            let id = textureLoad(id_in, c, 0).x;
+            back = id_face(id) < 6u && (bitcast<u32>(mat_table[id_material(id)].base.w) & MAT_SEE_THROUGH) != 0u;
+        }
+        textureStore(figures_out, c, vec4<f32>(0.0, 0.0, 0.0, select(0.0, -1.0, t > 0.0)));
+        if (back) {
+            t = -t;
+        }
+    }",
+            ),
+            ("// CLEAR FIGURE SUN", "lit *= clear_grey(cl_through);"),
+            (
+                "// SEE-THROUGH OUT",
+                "if (back) {
+        textureStore(figures_out, c, vec4<f32>(col, min(t, 65504.0)));
+        return;
+    }
+    if (medium[6] != 0u && frame.debug_view == 0u) {
+        col = under(col, d, t, textureLoad(steps_in, c, 0).x);
+    }",
+            ),
+        ],
+    );
+    let slots = "@group(1) @binding(11) var id_in: texture_2d<u32>;
+@group(1) @binding(12) var steps_in: texture_2d<u32>;
+@group(1) @binding(13) var figures_out: texture_storage_2d<rgba16float, write>;";
+    source(&through_world(), &format!("{lib}\n{waves}\n{slots}\n{under}\n{body}"))
 }
 
-/// Light round about each smooth figure.
-pub fn smooth_probe(gi_quality: u32) -> String {
+/// Light round about each smooth figure (a whole module); with
+/// `see_through` it comes through water and glass.
+pub fn smooth_probe(gi_quality: u32, see_through: bool) -> String {
     let (gi, body) = if gi_quality == 0 {
         let from = GI.find("fn gi_sky(").expect("gi sky");
         let to = from + GI[from..].find("\n}").expect("its end") + 2;
@@ -140,7 +390,25 @@ pub fn smooth_probe(gi_quality: u32) -> String {
     } else {
         (gi_lib(), SMOOTH_PROBE.to_string())
     };
-    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{body}")
+    let lib = format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}");
+    if !see_through {
+        return with_world(&format!("{lib}\n{body}"));
+    }
+    let mut marks = vec![
+        (
+            "// CLEAR PROBE SUN\n    return select(1.0, 0.0, h.hit);",
+            "return select(clear_grey(cl_through), 0.0, h.hit);",
+        ),
+        ("// CLEAR PROBE RAY", "let through = cl_through;\n let media = cl_body;"),
+        ("// CLEAR PROBE THROUGH", "c = c * through + media * light.ambient_sky;"),
+    ];
+    if gi_quality > 0 {
+        marks.push((
+            "// CLEAR PROBE LAMP\n                    shine = min(e.glow",
+            "shine = min(e.glow * cl_through",
+        ));
+    }
+    source(&through_world(), &format!("{lib}\n{}", fill(&body, &marks)))
 }
 
 /// Every `start`..`end` block replaced by `with`.
@@ -180,10 +448,41 @@ pub fn gi_taps(gi_quality: u32) -> u32 {
 /// shade.wgsl for a water quality (Settings::water_quality) and a GI
 /// quality (Settings::gi_quality): the traced reflection, below water
 /// quality 1 all water shading, and at GI quality 0 the light cache are
-/// cut out of the text so they cost nothing when off.
-///
-/// The surface library (surface.wgsl) comes first.
+/// cut out of the text so they cost nothing when off. With `see_through`
+/// liquids and see-through solids are left to the clear pass.
 pub fn shade(settings: &voxel_core::Settings) -> String {
+    if !settings.see_through {
+        return with_world(&format!("{MEDIA}\n{}", shade_body(settings)));
+    }
+    let settings = &voxel_core::Settings {
+        water_quality: 0,
+        ..settings.clone()
+    };
+    let body = fill(
+        &round_past_clear(settings, &shade_body(settings)),
+        &[
+            AO_MARK,
+            (
+                "// SEE-THROUGH SKIP",
+                // Any such pixel sizes the clear pass's dispatch (all write the
+                // same number).
+                "if ((packed & MAT_SEE_THROUGH) != 0u && frame.debug_view == 0u) {
+            medium[8] = (frame.width + 15u) / 16u;
+            return;
+        }",
+            ),
+            (
+                "// SEE-THROUGH MEDIUM",
+                "if (medium[6] != 0u && frame.debug_view == 0u) {\n col = under(col, d, t, steps_obj);\n }",
+            ),
+        ],
+    );
+    let under = fill(UNDER, &[("var<storage, read> medium", "var<storage, read_write> medium")]);
+    with_world(&format!("{MEDIA}\n{MATERIAL_AT}\n{under}\n{body}"))
+}
+
+/// The surface library (surface.wgsl), light and shade.wgsl.
+fn shade_body(settings: &voxel_core::Settings) -> String {
     let (water_quality, gi_quality) = (settings.water_quality, settings.gi_quality);
     let mut s = SHADE.replace(
         "const WATER_ON: bool = true;",
@@ -213,7 +512,7 @@ pub fn shade(settings: &voxel_core::Settings) -> String {
 /// Without the light cache: only its constant-ambient helper, and no
 /// bindings in group 2.
 fn gi_lib_ambient_only() -> String {
-    "fn gi_ambient(n: vec3<f32>) -> vec3<f32> {\n    return light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);\n}\n".to_string()
+    "fn gi_ambient(n: vec3<f32>) -> vec3<f32> {\n    return light.ambient_sky * (0.65 + 0.35 * n.y) + light.ambient_ground * (0.5 - 0.5 * n.y);\n}\nfn gi_rand3(a: u32, b: u32, seed: u32) -> vec3<f32> {\n    return vec3<f32>(0.5);\n}\n".to_string()
 }
 
 /// The surface library (surface.wgsl): `surface_at`, with textures and
@@ -233,13 +532,63 @@ pub fn surface(settings: &voxel_core::Settings) -> String {
     s
 }
 
-/// The light cache update pass (gi_update.wgsl) for a GI quality.
-pub fn gi_update(gi_quality: u32) -> String {
+/// Full source of the light cache update pass (gi_update.wgsl) for a GI
+/// quality; with `see_through`, light passes through water and glass and
+/// the cache also learns the surfaces seen behind them.
+pub fn gi_update(gi_quality: u32, see_through: bool) -> String {
     let body = GI_UPDATE.replace(
         "const GI_TILE: u32 = 8u;",
         &format!("const GI_TILE: u32 = {}u;", gi_tile(gi_quality)),
     );
-    format!("{LIGHT}\n{}\n{body}", gi_lib())
+    let body = format!("{LIGHT}\n{}\n{body}", gi_lib());
+    if !see_through {
+        return with_world(&body);
+    }
+    let body = fill(
+        &body,
+        &[
+            (
+                "// CLEAR GI SUN\n    return select(1.0, 0.0, h.hit);",
+                "return select(clear_grey(cl_through), 0.0, h.hit);",
+            ),
+            ("// CLEAR GI EMITTER\n", "let through = cl_through;\n"),
+            (
+                "return e.glow * (1.5 * e.radius * e.radius / d2 * cosn * e.weight);",
+                "return e.glow * through * (1.5 * e.radius * e.radius / d2 * cosn * e.weight);",
+            ),
+            (
+                "// CLEAR GI PIXEL",
+                "let m1 = bitcast<u32>(mat_table[material].base.w);
+    // The cache learns the surface behind; a glowing pane counts as the
+    // lamp it is.
+    if (is_clear(material) && ((m1 >> 8u) & 255u) == 0u) {
+        var bp: RayParams;
+        bp.cone0 = frame.cone0 + frame.cone_slope * t;
+        bp.cone_slope = frame.cone_slope;
+        bp.noise = 0.0;
+        bp.max_steps = 128u;
+        bp.crossfade = false;
+        bp.cone_lod = true;
+        bp.beam = false;
+        bp.bias = 0.0;
+        let b = trace(d * t, d, 0.0, MISS_T, level, bp);
+        if (!b.hit) {
+            return;
+        }
+        t += b.t;
+        level = b.level;
+        face = b.face;
+        material = b.material;
+    }",
+            ),
+            ("// CLEAR GI RAY", "let through = cl_through;\n    let media_body = cl_body;"),
+            (
+                "// CLEAR GI THROUGH",
+                "radiance = radiance * through + media_body * light.ambient_sky;",
+            ),
+        ],
+    );
+    source(&through_world(), &body)
 }
 
 /// The light cache resolve pass (gi_resolve.wgsl).
@@ -259,6 +608,15 @@ pub fn strands_gather(gi_quality: u32) -> String {
         return format!("{LIGHT}\n{STRANDS}\n{body}");
     }
     format!("{LIGHT}\n{}\n{STRANDS}\n{STRANDS_GATHER}", gi_lib())
+}
+
+/// [`strands_gather`] with sunlight that passes through water and glass.
+pub fn strands_gather_through(gi_quality: u32) -> String {
+    let body = fill(
+        &strands_gather(gi_quality),
+        &[("// CLEAR STRANDS\n    return 1.0;", "return clear_grey(cl_through);")],
+    );
+    source(&through_world(), &body)
 }
 
 /// Drawing strands (strands_draw.wgsl), with the sky and fog of shade.wgsl.
@@ -281,6 +639,10 @@ pub fn all() -> Vec<(&'static str, String)> {
         gi_quality,
         ..voxel_core::Settings::preset(voxel_core::settings::Preset::M1)
     };
+    let solid = |water_quality, gi_quality| voxel_core::Settings {
+        see_through: false,
+        ..with(water_quality, gi_quality)
+    };
     let mut v = vec![
         ("volume_init", with_common(VOLUME_INIT)),
         ("calibrate", with_common(CALIBRATE)),
@@ -290,43 +652,74 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("bloom", with_common(BLOOM)),
     ];
     v.push(("beam", with_world(BEAM)));
-    v.push(("shadow", with_world(&shadow(false))));
-    v.push(("shadow with figures", with_world(&shadow(true))));
+    v.push(("shadow", shadow(false, false)));
+    v.push(("shadow through", shadow(true, false)));
+    v.push(("medium", medium()));
+    v.push(("primary submerged", primary_submerged()));
+    v.push(("clear 1", clear(&with(1, 1), false)));
+    v.push(("clear 2", clear(&with(2, 2), false)));
+    v.push(("clear gi 0", clear(&with(2, 0), false)));
+    v.push(("shade see-through", shade(&with(2, 2))));
+    v.push(("shade see-through gi 0", shade(&with(1, 0))));
+    v.push(("gi update through", gi_update(1, true)));
+    v.push(("clear with figures", clear(&with(2, 2), true)));
+    v.push(("clear with figures gi 0", clear(&with(1, 0), true)));
+    v.push(("shadow with figures", shadow(false, true)));
+    v.push(("shadow with figures through", shadow(true, true)));
     v.push(("smooth draw", smooth_draw()));
     v.push(("smooth cast", smooth_cast()));
-    v.push(("smooth light", with_world(&smooth_light())));
-    v.push(("smooth probe", with_world(&smooth_probe(1))));
-    v.push(("smooth probe gi 0", with_world(&smooth_probe(0))));
+    v.push(("smooth light", smooth_light(false)));
+    v.push(("smooth light through", smooth_light(true)));
+    v.push(("smooth probe", smooth_probe(1, false)));
+    v.push(("smooth probe gi 0", smooth_probe(0, false)));
+    v.push(("smooth probe through", smooth_probe(1, true)));
+    v.push(("smooth probe through gi 0", smooth_probe(0, true)));
     v.push(("primary", with_world(&primary_variant(false))));
     v.push(("primary reuse", with_world(&primary_variant(true))));
     for q in 0..3 {
-        v.push((
-            ["shade water 0", "shade water 1", "shade water 2"][q as usize],
-            with_world(&shade(&with(q, 1))),
-        ));
+        v.push((["shade water 0", "shade water 1", "shade water 2"][q as usize], shade(&solid(q, 1))));
     }
-    v.push(("shade gi 0", with_world(&shade(&with(1, 0)))));
-    v.push(("shade gi 2", with_world(&shade(&with(2, 2)))));
+    v.push(("shade gi 0", shade(&solid(1, 0))));
+    v.push(("shade gi 2", shade(&solid(2, 2))));
     v.push((
         "shade round world",
-        with_world(&shade(&voxel_core::Settings {
+        shade(&voxel_core::Settings {
+            round_light: 2,
+            ..solid(1, 1)
+        }),
+    ));
+    v.push((
+        "shade see-through round world",
+        shade(&voxel_core::Settings {
             round_light: 2,
             ..with(1, 1)
-        })),
+        }),
+    ));
+    v.push((
+        "clear round world",
+        clear(
+            &voxel_core::Settings {
+                round_light: 2,
+                ..with(2, 2)
+            },
+            false,
+        ),
     ));
     v.push((
         "shade plain surfaces",
-        with_world(&shade(&voxel_core::Settings {
+        shade(&voxel_core::Settings {
             texture_size: 0,
             round_light: 0,
-            ..with(1, 1)
-        })),
+            ..solid(1, 1)
+        }),
     ));
-    v.push(("gi update", with_world(&gi_update(1))));
+    v.push(("gi update", gi_update(1, false)));
     v.push(("gi resolve", with_world(&gi_resolve())));
     v.push(("gi emitters", with_world(&gi_emitters())));
     v.push(("strands gather", with_world(&strands_gather(1))));
     v.push(("strands gather gi 0", with_world(&strands_gather(0))));
+    v.push(("strands gather through", strands_gather_through(1)));
+    v.push(("strands gather through gi 0", strands_gather_through(0)));
     v.push(("strands args", with_common(STRANDS_ARGS)));
     v.push(("strands draw", with_world(&strands_draw())));
     v.push(("strands seed", with_world(STRANDS_SEED)));
@@ -380,7 +773,12 @@ pub fn world_const_bool(name: &str) -> bool {
 }
 
 pub fn with_world(body: &str) -> String {
-    let mut s = with_common(&world_source());
+    source(&world_source(), body)
+}
+
+/// A whole module: common.wgsl, a version of world.wgsl and the pass.
+fn source(world: &str, body: &str) -> String {
+    let mut s = with_common(world);
     s.push('\n');
     s.push_str(body);
     s
@@ -415,8 +813,10 @@ pub fn module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderMod
     build(device, label, with_common(body))
 }
 
-pub fn world_module(device: &wgpu::Device, label: &str, body: &str) -> wgpu::ShaderModule {
-    build(device, label, with_world(body))
+/// A module from its full source ([`with_world`] or one of the passes
+/// above that build their own).
+pub fn full_module(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModule {
+    build(device, label, source)
 }
 
 #[cfg(test)]

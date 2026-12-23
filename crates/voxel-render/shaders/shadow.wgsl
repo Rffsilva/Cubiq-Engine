@@ -3,7 +3,8 @@
 // toward a slightly jittered sun. Writes (lit + 2 * age, distance of the
 // traced pixel) so shading can reject samples from another surface; age is
 // 0 for a ray traced this frame (see SHADOW_REUSE_MAX_AGE in world.wgsl),
-// so without reuse x is plain `lit`. Switches: SHADOW_* in world.wgsl.
+// so without reuse x is plain `lit`. Sunlight that came through coloured
+// glass or water adds 8 * its tint (shadow_pack, world.wgsl). Switches: SHADOW_* in world.wgsl.
 
 @group(1) @binding(0) var depth_in: texture_2d<f32>;
 @group(1) @binding(1) var id_in: texture_2d<u32>;
@@ -33,7 +34,7 @@ fn reuse_prev(p: vec3<f32>) -> vec2<f32> {
         return vec2<f32>(0.0, -1.0);
     }
     let s = textureLoad(shadow_prev, vec2<i32>(qf), 0).xy;
-    let age = floor(s.x * 0.5);
+    let age = floor(s.x * 0.5) % 4.0;
     let dist = length(rel);
     if (age >= SHADOW_REUSE_MAX_AGE || abs(s.y - dist) > 0.03 * dist + 0.1) {
         return vec2<f32>(0.0, -1.0);
@@ -116,6 +117,7 @@ fn sun_ray(gid: vec2<u32>, t: f32, id: u32) -> f32 {
     if (h.hit || trace_objects(o, sd, 4000.0, true).hit) {
         return 0.0;
     }
+    // CLEAR SHADOW
     return 1.0;
 }
 

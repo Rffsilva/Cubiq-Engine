@@ -73,7 +73,7 @@ fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> u32 {
         if (all(bc >= vec3<i32>(0)) && all(bc < vec3<i32>(frame.levels[level].box_chunks * (CHUNK_VOXELS / 8)))) {
             let e = clip_entry(level, bc >> vec3<u32>(5u));
             if (e != CLIP_NOT_LOADED && e != CLIP_EMPTY) {
-                spot_sector = SOLID_BIT;
+                spot_sector = e;
                 if ((e & SOLID_BIT) == 0u) {
                     spot_sector = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64(at & vec3<i32>(3))];
                 }
@@ -87,6 +87,7 @@ fn spot_brick(level: u32, obj: u32, bc: vec3<i32>) -> u32 {
     if (ref_is_empty(r)) {
         return 0u;
     }
+    // CLEAR SPOT
     if ((r & SOLID_BIT) != 0u) {
         return 1u;
     }
@@ -178,6 +179,7 @@ fn round_normal(level: u32, obj: u32, s: Spot) -> vec3<f32> {
     let v = vec3<f32>(g);
     let l = length(v);
     // Nothing around, or the same on all sides: the face it is.
+    // CLEAR FLAT
     if (l < 20.0) {
         return s.face;
     }

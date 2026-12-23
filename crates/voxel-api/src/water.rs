@@ -4,7 +4,7 @@
 //! exact and never floods again.
 //!
 //! Water is ordinary voxels of a liquid material: it does not flow, and it
-//! is opaque (the renderer has no transparency). What makes it water is
+//! lets one see in, less the deeper it is (its material's transparency). What makes it water is
 //! that collision, path finding, rays and ground queries pass through it
 //! (see `Materials::liquids`).
 
