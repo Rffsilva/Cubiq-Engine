@@ -14,6 +14,7 @@ clay show MODEL.glb OUT.png                 a real model from four sides
 clay match MODEL.glb OUT.clay OUT.png       copy it (ours left, original right)
 clay compare IN.clay MODEL.glb OUT.png      ours above, original below, and 12 measures
 clay glb IN.clay OUT.glb                    for other programs
+clay smooth IN.clay OUT.glb [faces=24000] [size=2048]   one bending skin with joints and fine pictures
 clay bake IN.clay OUT [size=2048] [faces=60000] [see=all@20,head@30]    fine detail as pictures; draws the views asked for
 clay web IN.clay|MODEL.glb OUT.json [faces=30000] [fine=88]";
 
@@ -246,6 +247,27 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("glb") if args.len() >= 3 => {
             let m = load(&args[1], args)?;
             std::fs::write(&args[2], glb::glb(&mesh(&m, Fine::default()), &m)).map_err(|e| e.to_string())
+        }
+        // One jointed skin with fine pictures, the body too.
+        Some("smooth") if args.len() >= 3 => {
+            let t = std::time::Instant::now();
+            let m = load(&args[1], args)?;
+            let care = smooth::Care::default();
+            let care = smooth::Care {
+                faces: setting(args, "faces", care.faces),
+                dots: setting(args, "size", care.dots),
+            };
+            let s = smooth::smooth(&m, care)?;
+            let bytes = smooth::glb(&m, &s);
+            println!(
+                "{} joints, {} corners, {} pieces, {} KB, {:.1?}",
+                s.joints.len(),
+                s.corners.len(),
+                s.pieces.len(),
+                bytes.len() / 1000,
+                t.elapsed()
+            );
+            std::fs::write(&args[2], bytes).map_err(|e| e.to_string())
         }
         // For a page: fewer faces, as JSON with base64 inside.
         Some("web") if args.len() >= 3 => {
