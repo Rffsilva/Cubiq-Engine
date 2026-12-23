@@ -4,6 +4,7 @@
 use glam::{Affine3A, Mat3A, Vec3};
 
 use crate::body::Body;
+use crate::dress::Dress;
 use crate::shape::Shape;
 use crate::style::Style;
 
@@ -22,11 +23,20 @@ pub struct Model {
     pub notes: Vec<String>,
     /// A real person's body, when the text starts from one.
     pub body: Option<Body>,
+    /// Skin, hair and clothes of that person, when the text names any.
+    pub dress: Option<Dress>,
     /// Meant to be shown smooth, as one bending skin, not as voxels.
     pub smooth: bool,
+    /// The text says itself how to show it; otherwise the game does.
+    pub told: bool,
 }
 
 impl Model {
+    /// A person or a creature, not a thing: it has a head and joints.
+    pub fn alive(&self) -> bool {
+        self.body.is_some() || self.parts.len() > 1 && self.parts.iter().any(|p| p.stem == "head")
+    }
+
     /// The model with its `pose` lines carried out.
     pub fn posed(&self) -> Model {
         let mut m = self.clone();
@@ -125,6 +135,16 @@ impl Item {
     pub fn distance(&self, p: Vec3) -> f32 {
         let d = self.shape.distance(self.back.transform_point3(p)) * self.stretch;
         if self.hollow > 0.0 { d.max(-d - self.hollow) } else { d }
+    }
+
+    /// The distance, or something at least as big as `most` if it is not
+    /// nearer than that: far shapes cost less.
+    pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
+        if self.hollow > 0.0 {
+            return self.distance(p);
+        }
+        let most = (most / self.stretch.max(1e-9)).max(0.0);
+        self.shape.distance_within(self.back.transform_point3(p), most) * self.stretch
     }
 
     pub fn bounds(&self) -> (Vec3, Vec3) {

@@ -245,6 +245,8 @@ pub struct ProjectInfo {
     pub writable: bool,
     pub worlds: Vec<String>,
     pub default_world: Option<String>,
+    /// How its models are shown (`project_look`).
+    pub look: voxel_project::Look,
     pub open_world: Option<String>,
     pub created: String,
     pub engine_version_on_disk: String,
@@ -505,7 +507,7 @@ impl Session {
         }
     }
 
-    fn project(&self) -> ApiResult<&Project> {
+    pub(crate) fn project(&self) -> ApiResult<&Project> {
         self.project
             .as_ref()
             .ok_or_else(|| ApiError::precondition("no project is open").with_hint("call project_open or project_create first"))
@@ -516,7 +518,7 @@ impl Session {
         self.writable_project().map(|_| ())
     }
 
-    fn writable_project(&self) -> ApiResult<&Project> {
+    pub(crate) fn writable_project(&self) -> ApiResult<&Project> {
         let p = self.project()?;
         if let Some(host) = &self.replica {
             return Err(ApiError::new(
@@ -635,6 +637,7 @@ impl Session {
             writable: p.writable() && self.replica.is_none(),
             worlds: p.list_worlds()?,
             default_world: m.default_world.clone(),
+            look: m.look,
             open_world: self.world.as_ref().map(|w| w.name.clone()),
             created: m.created.clone(),
             engine_version_on_disk: m.engine.clone(),
@@ -977,7 +980,8 @@ impl Session {
     /// rigged characters) as objects.
     pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let mut w = self.world_terrain_ref()?;
-        w.objects = Arc::new(self.level_objects());
+        let (objects, people) = self.level_scene();
+        (w.objects, w.people) = (Arc::new(objects), Arc::new(people));
         Ok(w)
     }
 

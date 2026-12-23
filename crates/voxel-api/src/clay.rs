@@ -5,7 +5,7 @@
 //! Building a model takes seconds, so [`build`] works without a session;
 //! only [`Session::clay_save`] needs the project.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use glam::IVec3;
 use schemars::JsonSchema;
@@ -14,17 +14,20 @@ use voxel_clay::model::Surface;
 use voxel_clay::report::{Report, report};
 use voxel_clay::{Field, Fine, Mesh, Model, Paint};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
+pub use voxel_project::Look;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::materials::{MaterialSpec, ProjectMaterial};
-use crate::mesh_import::reduce_colours;
+use crate::people::{Person, text};
 use crate::prefabs::{PrefabInfo, check_description};
 use crate::session::Session;
 use crate::session::rigs::RigInfo;
 
 /// Largest text: a copy of a detailed model runs to a few MB.
 const MAX_SOURCE: usize = 16 << 20;
+/// A rig whose `smooth` starts so is drawn as that smooth Clay model.
+pub const CLAY: &str = "clay/";
 /// Most parts a rig made from a model gets; small ones join their parent.
 const RIG_PARTS: usize = 48;
 
@@ -58,6 +61,11 @@ pub struct Built {
     rig: Vec<RigPart>,
     /// The smooth model as a GLB file, with `output smooth`.
     smooth: Option<Vec<u8>>,
+    /// Who it is, when the text says hair, clothes or skin: `smooth` is then
+    /// only what else they wear.
+    person: Option<Person>,
+    /// Why it is in voxels although the game's look is smooth.
+    pub why: Option<String>,
 }
 
 impl Built {
@@ -87,18 +95,127 @@ pub struct ClaySaved {
     /// The rig, when the model has joints.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rig: Option<RigInfo>,
-    /// Materials made for its colours.
+    /// Materials added for its colours. Writing a model again gives the ones
+    /// only its last version used their new colour instead.
     pub new_materials: usize,
     pub notes: Vec<String>,
     /// With `output smooth`: `assets/clay/<name>.glb`, one skin with joint
     /// weights, pictures and coarser copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smooth: Option<String>,
+    /// With `output smooth` and lines for hair, clothes or skin:
+    /// `assets/people/<name>.json`, who the rig shows. `smooth` is then
+    /// only the other shapes, worn on the same joints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+/// The files of a smooth model, and what its rig is drawn as.
+#[derive(Default)]
+struct Shown {
+    smooth: Option<String>,
+    person: Option<String>,
+    skin: Option<String>,
+}
+
+/// How a game shows its Clay models.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Looks {
+    pub look: Look,
+    /// Models shown smooth now.
+    pub smooth: Vec<String>,
+    /// Models shown in voxels now.
+    pub voxels: Vec<String>,
+    /// Those whose own text says how (`output smooth` or `output voxels`);
+    /// the game's look leaves them alone.
+    pub own: Vec<String>,
+    /// Those that do not follow the look yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// What the last version of a model had, and what the rest of the project
+/// uses.
+#[derive(Default)]
+struct Old {
+    without: crate::clean::Without,
+    models: HashSet<String>,
+    used: crate::clean::Usage,
+}
+
+struct Colours {
+    map: HashMap<(usize, [u8; 3]), u16>,
+    /// How many materials were added.
+    new: usize,
+    /// Materials only the last version used.
+    left: HashSet<u16>,
+}
+
+/// Colours this close in every channel, of 255, share a material.
+const SAME_SHADE: u8 = 4;
+
+const KINDS: [&str; 3] = ["", "metal ", "glowing "];
+
+fn about(kind: &str, model: &str) -> String {
+    format!("a {kind}colour of the model {model}")
+}
+
+/// Picks at most `k` colours to stand for all of them. How far apart they
+/// look counts for more than how often they are used, so that a pair of
+/// small bright eyes keeps its colour in a big dark model.
+fn few_colours(hist: &HashMap<[u8; 3], u64>, k: usize) -> HashMap<[u8; 3], [u8; 3]> {
+    let mut all: Vec<([u8; 3], u64)> = hist.iter().map(|(c, n)| (*c, *n)).collect();
+    all.sort_unstable_by_key(|c| (std::cmp::Reverse(c.1), c.0));
+    if all.len() <= k {
+        return all.into_iter().map(|(c, _)| (c, c)).collect();
+    }
+    let rgb = |c: [u8; 3]| glam::Vec3::from_array(c.map(|v| v as f32));
+    let looks: Vec<glam::Vec3> = all.iter().map(|c| voxel_clay::compare::lab(rgb(c.0) / 255.0)).collect();
+    // Each new one is the worst served so far.
+    let mut picks = vec![looks[0]];
+    let mut far: Vec<f32> = looks.iter().map(|l| l.distance_squared(picks[0])).collect();
+    while picks.len() < k {
+        let need = |i: usize| far[i] * (all[i].1 as f32).powf(0.25);
+        let Some(i) = (0..all.len()).max_by(|a, b| need(*a).total_cmp(&need(*b)).then(b.cmp(a))) else {
+            break;
+        };
+        picks.push(looks[i]);
+        for (f, l) in far.iter_mut().zip(&looks) {
+            *f = f.min(l.distance_squared(looks[i]));
+        }
+    }
+    // Then each moves to the middle of those it stands for.
+    let mut own = vec![0; all.len()];
+    let mut mean = vec![(glam::Vec3::ZERO, 0.0f32); picks.len()];
+    for _ in 0..5 {
+        let mut mid = vec![(glam::Vec3::ZERO, 0.0f32); picks.len()];
+        mean.fill((glam::Vec3::ZERO, 0.0));
+        for (i, l) in looks.iter().enumerate() {
+            own[i] = (0..picks.len())
+                .min_by(|a, b| l.distance_squared(picks[*a]).total_cmp(&l.distance_squared(picks[*b])))
+                .unwrap_or(0);
+            let n = all[i].1 as f32;
+            mid[own[i]].0 += *l * n;
+            mid[own[i]].1 += n;
+            mean[own[i]].0 += rgb(all[i].0) * n;
+            mean[own[i]].1 += n;
+        }
+        for (p, m) in picks.iter_mut().zip(mid) {
+            if m.1 > 0.0 {
+                *p = m.0 / m.1;
+            }
+        }
+    }
+    let out = |i: usize| (mean[i].0 / mean[i].1.max(1.0)).round().to_array().map(|v| v as u8);
+    all.iter().zip(&own).map(|(c, i)| (c.0, out(*i))).collect()
 }
 
 /// A model as one smooth jointed skin in a GLB file, and its faces.
-pub fn smooth_glb(m: &Model) -> ApiResult<(Vec<u8>, usize)> {
-    let s = voxel_clay::smooth::smooth(m, Default::default()).map_err(|e| ApiError::invalid("source", e))?;
+/// `middle`: of the voxel model that stands for it.
+pub fn smooth_glb(m: &Model, middle: Option<glam::Vec3>) -> ApiResult<(Vec<u8>, usize)> {
+    let s = voxel_clay::smooth::smooth(m, voxel_clay::smooth::Care::fit(m)).map_err(|e| ApiError::invalid("source", e))?;
     let own: usize = s.pieces.iter().map(|p| p.levels[0].len()).sum();
     let body = m.body.as_ref().map_or(0, |b| {
         let shown = b.shown(m);
@@ -107,7 +224,30 @@ pub fn smooth_glb(m: &Model) -> ApiResult<(Vec<u8>, usize)> {
             .map(|n| b.faces(&shown, n, 0).len())
             .sum()
     });
-    Ok((voxel_clay::smooth::glb(m, &s), own + body))
+    Ok((voxel_clay::smooth::glb(m, &s, true, middle), own + body))
+}
+
+/// The person that a smooth text with hair, clothes or skin describes, and
+/// a GLB of the other shapes in it (armour, hats, a sword) on the same
+/// joints.
+pub fn dressed(m: &Model) -> ApiResult<Option<(Person, Option<Vec<u8>>)>> {
+    if !m.smooth || m.dress.is_none() {
+        return Ok(None);
+    }
+    let Some(p) = text::person(m).map_err(|e| ApiError::invalid("source", e))? else {
+        return Ok(None);
+    };
+    let more = m
+        .items
+        .iter()
+        .any(|i| i.word != voxel_clay::body::WORD && i.op == voxel_clay::model::Op::Add);
+    let worn = if more {
+        let s = voxel_clay::smooth::smooth(m, voxel_clay::smooth::Care::fit(m)).map_err(|e| ApiError::invalid("source", e))?;
+        Some(voxel_clay::smooth::glb(m, &s, false, None))
+    } else {
+        None
+    };
+    Ok(Some((p, worn)))
 }
 
 /// Reads a text; mistakes name their line.
@@ -122,8 +262,10 @@ pub fn parse(source: &str, style: Option<&str>) -> ApiResult<Model> {
             ApiError::invalid("style", format!("there is no style '{s}'")).with_hint(format!("styles: {}", all.join(" ")))
         })?),
     };
-    voxel_clay::parse_with(source, style)
-        .map_err(|e| ApiError::invalid("source", e.to_string()).with_hint("model_language has the whole language; nothing was saved"))
+    let bad = |e: String| ApiError::invalid("source", e).with_hint("model_language has the whole language; nothing was saved");
+    let mut m = voxel_clay::parse_with(source, style).map_err(|e| bad(e.to_string()))?;
+    text::dress(&mut m).map_err(bad)?;
+    Ok(m)
 }
 
 /// The report on a model as it stands when posed.
@@ -177,6 +319,19 @@ pub struct Fineness {
     /// Heads and hands of a rig. None: twice as fine as the rest of it when
     /// that was left out too, otherwise the same.
     pub close: Option<u8>,
+    /// The game's, for a text that does not say how to show the model.
+    pub look: Look,
+}
+
+/// Shows a model as the game does, unless its text says how.
+pub fn follow(m: &mut Model, look: Look) {
+    if !m.told {
+        m.smooth = match look {
+            Look::Voxels => false,
+            Look::SmoothCharacters => m.alive(),
+            Look::Smooth => true,
+        };
+    }
 }
 
 /// Works a text out. `rig`: also cut it at its joints.
@@ -186,7 +341,8 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
             return Err(ApiError::invalid(field, DETAILS_HELP));
         }
     }
-    let model = parse(source, None)?;
+    let mut model = parse(source, None)?;
+    follow(&mut model, fine.look);
     if voxel_clay::mesh::is_empty(&model) {
         return Err(ApiError::invalid("source", "the model has no shapes").with_hint("add one, for example: ball size=0.5"));
     }
@@ -246,12 +402,17 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
             })?,
     };
     let cell = (VOXEL / detail as f64) as f32;
-    let voxels = |m: &Model, cell: f32, within: &[(glam::Vec3, glam::Vec3)]| {
-        let v = voxel_clay::voxels::voxels_in(m, cell, true, within);
+    // The cells that show, and those of parts hidden behind others.
+    let voxels = |m: &Model, cell: f32, within: &[(glam::Vec3, glam::Vec3)], under: bool| {
+        let v = voxel_clay::voxels::voxels_in(m, cell, true, within, under);
         let from = (v.origin / cell).round().as_ivec3();
-        v.cells.into_iter().map(move |(p, c, part)| (p + from, c, part)).collect::<Vec<_>>()
+        let place = |c: Vec<(IVec3, Paint, u32)>| c.into_iter().map(|(p, c, part)| (p + from, c, part)).collect::<Vec<_>>();
+        (place(v.cells), place(v.under))
     };
-    let whole = boxed(voxels(&posed, cell, &[]).into_iter().map(|c| (c.0, c.1)).collect());
+    // A model that is not posed looks the same as its rig.
+    let same = rig && model.poses.is_empty() && detail == rig_detail;
+    let shown = voxels(&posed, cell, &[], same);
+    let whole = boxed(shown.0.iter().map(|c| (c.0, c.1)).collect());
     if whole.cells.is_empty() {
         return Err(ApiError::invalid(
             "source",
@@ -263,10 +424,10 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     let mut parts = Vec::new();
     if rig {
         let cell = (VOXEL / rig_detail as f64) as f32;
-        let cells = voxels(&model, cell, &[]);
+        let (cells, under) = if same { shown } else { voxels(&model, cell, &[], true) };
         floor = cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
         let cut = Cut::new(&model, &cells);
-        parts = cut.parts(&model, cells, rig_detail);
+        parts = cut.parts(&model, cells, under, rig_detail);
         let close = fine
             .close
             .unwrap_or(if fine.detail.is_none() { rig_detail * 2 } else { rig_detail });
@@ -275,9 +436,28 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
         }
     }
     let (_, mesh, report) = look(&model);
-    let smooth = if model.smooth { Some(smooth_glb(&model)?.0) } else { None };
+    let middle = (whole.lo.as_vec3() + whole.size.as_vec3() * 0.5) * cell;
+    let mut why = None;
+    let made = || -> ApiResult<(Option<Person>, Option<Vec<u8>>)> {
+        Ok(match if rig { dressed(&model)? } else { None } {
+            Some((p, worn)) => (Some(p), worn),
+            None if model.smooth => (None, Some(smooth_glb(&model, Some(middle))?.0)),
+            None => (None, None),
+        })
+    };
+    let (person, smooth) = match made() {
+        // The text did not ask for smooth: voxels it is, and the answer
+        // says so.
+        Err(e) if !model.told => {
+            why = Some(e.message);
+            (None, None)
+        }
+        r => r?,
+    };
     Ok(Built {
         smooth,
+        person,
+        why,
         source: source.into(),
         model,
         mesh,
@@ -295,7 +475,7 @@ fn finer(
     cut: &Cut,
     parts: &mut [RigPart],
     detail: u8,
-    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)]) -> Vec<(IVec3, Paint, u32)>,
+    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)], bool) -> (Vec<(IVec3, Paint, u32)>, Vec<(IVec3, Paint, u32)>),
 ) {
     let cell = (VOXEL / detail as f64) as f32;
     let looked = looked_at(m);
@@ -312,7 +492,8 @@ fn finer(
     if boxes.is_empty() {
         return;
     }
-    let again = cut.parts(m, voxels(m, cell, &boxes), detail);
+    let (cells, under) = voxels(m, cell, &boxes, true);
+    let again = cut.parts(m, cells, under, detail);
     for (k, p) in again.into_iter().enumerate() {
         let s = p.cells.size.as_i64vec3();
         let fits = s.max_element() <= MAX_MODEL_EDGE as i64 && s.element_product() <= MAX_MODEL_VOXELS as i64;
@@ -389,7 +570,9 @@ impl Cut {
     }
 
     /// The rig's parts from the voxels of the model at rest, in order.
-    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
+    /// `under` are cells of parts that others hide there: each part is
+    /// whole, so that no hole opens where two of them touched.
+    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, under: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
         let cell = (VOXEL / detail as f64) as f32;
         let mut out: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); self.ids.len()];
         for (p, c, part) in cells {
@@ -401,6 +584,9 @@ impl Cut {
                     out[if k == *kid { *par } else { *kid }].push((p, c));
                 }
             }
+        }
+        for (p, c, part) in under {
+            out[self.own[part as usize]].push((p, c));
         }
         self.ids
             .iter()
@@ -515,17 +701,27 @@ impl Session {
         }
         let about: String = b.model.about.chars().take(200).collect();
         check_description(&about)?;
-        let (map, new_materials) = self.clay_materials(name, &b.whole.cells, colours as usize)?;
+        let old = self.clay_old(name)?;
+        let made = self.clay_materials(name, &b.whole.cells, colours as usize, &old)?;
+        let map = made.map;
         let mut notes = Vec::new();
         let source = format!("written in Clay (assets/clay/{name}.clay)");
         let prefab = self.clay_prefab(name, &b.whole, &map, b.detail, &about, source, overwrite)?;
+        let dir = self.clay_dir()?;
+        let io = |e: String| ApiError::new(ErrorCode::Io, e);
+        let was = std::fs::read_to_string(dir.join(format!("{name}.clay"))).unwrap_or_default();
+        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
+        voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
+        let shown = self.clay_show(name, b, &was)?;
         let mut rig = None;
+        let mut saved = HashSet::from([name.to_string()]);
         if !b.rig.is_empty() {
             let mut parts = Vec::new();
             let short: String = name.chars().take(28).collect();
             for p in &b.rig {
                 let part: String = p.name.chars().take(34).collect();
                 let model = format!("{short}--{part}");
+                saved.insert(model.clone());
                 let desc = format!("part of the model {name}");
                 self.clay_prefab(
                     &model,
@@ -549,9 +745,7 @@ impl Session {
             }
             // Moves made for it earlier stay, as far as its parts do.
             let mut clips = std::collections::BTreeMap::new();
-            let mut smooth = None;
             if let Ok(old) = self.rig_get(name) {
-                smooth = old.smooth;
                 for (n, mut c) in old.clips {
                     c.tracks.retain(|t, _| parts.iter().any(|p| p.name == *t));
                     clips.insert(n, c);
@@ -559,7 +753,7 @@ impl Session {
             }
             let made = voxel_anim::Rig {
                 description: about.clone(),
-                smooth,
+                smooth: shown.skin,
                 parts,
                 clips,
             };
@@ -596,35 +790,179 @@ impl Session {
                 mm(1)
             ));
         }
-        let dir = self.clay_dir()?;
-        let io = |e: String| ApiError::new(ErrorCode::Io, e);
-        voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
-        voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
-        let glb = dir.join(format!("{name}.glb"));
-        let smooth = match &b.smooth {
-            Some(bytes) => {
-                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| io(e.to_string()))?;
-                Some(format!("assets/clay/{name}.glb"))
-            }
-            None => {
-                // One saved before, when the text still said smooth.
-                let _ = std::fs::remove_file(&glb);
-                None
-            }
-        };
+        if let Some(e) = &b.why {
+            notes.push(format!("in voxels, though the game's look is smooth: {e}"));
+        }
+        self.clay_forget(&old, &saved, &made.left)?;
         Ok(ClaySaved {
             file: format!("assets/clay/{name}.clay"),
             prefab,
             rig,
-            new_materials,
+            new_materials: made.new,
             notes,
-            smooth,
+            smooth: shown.smooth,
+            person: shown.person,
         })
     }
 
-    /// A project material for each colour, reduced to about `most`.
-    #[allow(clippy::type_complexity)]
-    fn clay_materials(&mut self, name: &str, cells: &[(IVec3, Paint)], most: usize) -> ApiResult<(HashMap<(usize, [u8; 3]), u16>, usize)> {
+    /// Saves how a built model is shown when it is not in voxels, or
+    /// removes that. `was`: the text it had before.
+    fn clay_show(&self, name: &str, b: &Built, was: &str) -> ApiResult<Shown> {
+        let glb = self.clay_dir()?.join(format!("{name}.glb"));
+        let mut out = Shown::default();
+        match &b.smooth {
+            Some(bytes) => {
+                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+                out.smooth = Some(format!("assets/clay/{name}.glb"));
+                out.skin = Some(format!("{CLAY}{name}"));
+            }
+            // One saved before, when it still was smooth.
+            None => drop(std::fs::remove_file(&glb)),
+        }
+        if b.rig.is_empty() {
+            return Ok(out);
+        }
+        // A dressed person chosen for the rig stays, unless the text said
+        // before who it was, or says so now.
+        let ours = |s: &str| s.starts_with(CLAY) || s == name && voxel_clay::parse(was).is_ok_and(|m| m.dress.is_some());
+        if let Some(old) = self.rig_get(name).ok().and_then(|r| r.smooth) {
+            if !ours(&old) {
+                out.skin = Some(old);
+            } else if old == name && b.person.is_none() {
+                self.person_forget(name)?;
+            }
+        }
+        if let Some(p) = &b.person {
+            let p = Person {
+                clay: out.smooth.as_ref().map(|_| name.to_string()),
+                ..p.clone()
+            };
+            out.person = Some(self.person_save(name, &p)?);
+            out.skin = Some(name.to_string());
+        }
+        Ok(out)
+    }
+
+    /// Whether a saved model is shown smooth, and what the game's look and
+    /// its text ask for: (is, should, the text says so itself).
+    fn clay_look(&self, name: &str) -> ApiResult<(bool, bool, bool)> {
+        let text = self.clay_source(name)?;
+        let mut m = voxel_clay::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{name}: {e}")))?;
+        follow(&mut m, self.project()?.manifest().look);
+        let glb = self.clay_dir()?.join(format!("{name}.glb")).exists();
+        let person = m.dress.is_some() && self.rig_get(name).is_ok_and(|r| r.smooth.as_deref() == Some(name));
+        Ok((glb || person, m.smooth, m.told))
+    }
+
+    /// How the game shows its models; `look` changes it first.
+    pub fn project_look(&mut self, look: Option<Look>) -> ApiResult<Looks> {
+        if let Some(l) = look {
+            self.writable_check()?;
+            self.project.as_mut().expect("open").set_look(l)?;
+        }
+        let mut out = Looks {
+            look: self.project()?.manifest().look,
+            smooth: vec![],
+            voxels: vec![],
+            own: vec![],
+            left: vec![],
+            notes: vec![],
+        };
+        for n in self.clay_list()? {
+            match self.clay_look(&n) {
+                Ok((is, should, own)) => {
+                    if is != should {
+                        out.left.push(n.clone());
+                    }
+                    if own {
+                        out.own.push(n.clone());
+                    }
+                    if is { &mut out.smooth } else { &mut out.voxels }.push(n);
+                }
+                Err(e) => out.notes.push(e.message),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Shows a saved model as `b`, built again from its text, says; its
+    /// voxels, colours and clips stay.
+    pub fn clay_reshow(&mut self, name: &str, b: &Built) -> ApiResult<()> {
+        self.writable_check()?;
+        let shown = self.clay_show(name, b, &b.source)?;
+        if !b.rig.is_empty()
+            && let Ok(mut rig) = self.rig_get(name)
+        {
+            rig.smooth = shown.skin;
+            self.rig_save(name, &rig)?;
+        }
+        Ok(())
+    }
+
+    /// What the last version of a model left in the project.
+    fn clay_old(&self, name: &str) -> ApiResult<Old> {
+        let part_of = format!("part of assets/clay/{name}.clay");
+        let mut old = Old::default();
+        for n in self.models.prefab_names()? {
+            if n != name && !n.contains("--") {
+                continue;
+            }
+            // One that cannot be read is not ours to clean up.
+            let Ok(p) = self.models.prefab(&n) else { continue };
+            if n == name || p.source == part_of {
+                old.models.insert(p.model);
+                old.models.extend(p.fine.map(|f| f.model));
+                old.without.prefabs.insert(n);
+            }
+        }
+        if !old.without.prefabs.is_empty() {
+            old.without.rig = Some(name.to_string());
+            let root = self.project()?.root().to_path_buf();
+            old.used = crate::clean::usage(&root, self.materials(), &self.models, &old.without)?;
+        }
+        Ok(old)
+    }
+
+    /// Removes what the last version had and neither the new one nor
+    /// anything else uses: parts, stored models and materials.
+    fn clay_forget(&mut self, old: &Old, saved: &HashSet<String>, left: &HashSet<u16>) -> ApiResult<()> {
+        for n in old
+            .without
+            .prefabs
+            .iter()
+            .filter(|n| !saved.contains(*n) && !old.used.named.contains(*n))
+        {
+            self.models.prefab_delete(n)?;
+        }
+        let mut kept = HashSet::new();
+        for n in saved.iter().chain(&old.without.prefabs) {
+            if let Ok(p) = self.models.prefab(n) {
+                kept.insert(p.model);
+                kept.extend(p.fine.map(|f| f.model));
+            }
+        }
+        // A part something else names stays, with its colours.
+        let mut left = left.clone();
+        for h in &kept {
+            for i in self.models.materials_in(h)?.iter().flat_map(|m| m.iter()) {
+                left.remove(i);
+            }
+        }
+        for h in old.models.iter().filter(|h| !kept.contains(*h) && !old.used.models.contains(*h)) {
+            self.models.forget(h)?;
+        }
+        if !left.is_empty() {
+            let mut mats = self.materials().clone();
+            mats.remove(&left);
+            self.commit_materials(mats)?;
+        }
+        Ok(())
+    }
+
+    /// A project material for each colour, reduced to about `most`: one
+    /// that is there already and looks the same, else one that only the
+    /// last version of the model used, else a new one.
+    fn clay_materials(&mut self, name: &str, cells: &[(IVec3, Paint)], most: usize, old: &Old) -> ApiResult<Colours> {
         let mut hist: [HashMap<[u8; 3], u64>; 3 * TEXTURES.len()] = Default::default();
         let mut rough = [(0.0f64, 0u64); 3 * TEXTURES.len()];
         for (_, p) in cells {
@@ -636,11 +974,38 @@ impl Session {
         let kinds = hist.iter().filter(|h| !h.is_empty()).count();
         // Plain colours share by how much of the model they cover.
         let plain: u64 = rough.iter().step_by(3).map(|r| r.1).sum();
-        let mut used = std::collections::HashSet::new();
-        let mut mats = self.materials().clone();
-        let mut map = HashMap::new();
         let base: String = name.chars().take(56).collect();
-        let (mut made, mut n) = (0, 0);
+        let mut mats = self.materials().clone();
+        // The model's own, as it made them.
+        let texts = KINDS.map(|k| about(k, name));
+        let own: HashSet<u16> = mats
+            .project()
+            .iter()
+            .filter(|m| {
+                let number = m.name.strip_prefix(&base).and_then(|r| r.strip_prefix('_'));
+                number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) && texts.contains(&m.description)
+            })
+            .map(|m| m.id)
+            .collect();
+        // A part of the last version that something else names stays as it is.
+        let mut busy = old.used.materials.clone();
+        for n in &old.used.named {
+            if let Ok(p) = self.models.prefab(n) {
+                for h in std::iter::once(p.model).chain(p.fine.map(|f| f.model)) {
+                    busy.extend(self.models.materials_in(&h)?.iter().flat_map(|m| m.iter().copied()));
+                }
+            }
+        }
+        let mut free: BTreeSet<u16> = own.difference(&busy).copied().collect();
+        struct Want {
+            kind: usize,
+            colour: [u8; 3],
+            look: crate::textures::Surface,
+            rough: f32,
+            id: Option<u16>,
+        }
+        let mut wants: Vec<Want> = Vec::new();
+        let mut to_want: HashMap<(usize, [u8; 3]), usize> = HashMap::new();
         for (k, h) in hist.iter().enumerate().filter(|h| !h.1.is_empty()) {
             // Metal and light need few shades.
             let share = if kinds == 1 {
@@ -648,73 +1013,105 @@ impl Session {
             } else if k % 3 == 0 {
                 ((most * 3 * rough[k].1 as usize).div_ceil(4 * plain.max(1) as usize)).max(2)
             } else {
-                (most / 8).max(1)
+                (most / 8).max(4).min(most.max(1))
             };
-            let (metal, glow) = (k % 3 == 1, if k % 3 == 2 { 0.8f32 } else { 0.0 });
             let look = crate::textures::Surface {
                 texture: TEXTURES[k / 3].map(String::from),
                 ..crate::textures::Surface::rounded()
             };
-            let mut ids: HashMap<[u8; 3], u16> = HashMap::new();
-            let less = reduce_colours(h, share);
+            let less = few_colours(h, share);
             let mut order: Vec<_> = less.iter().collect();
             order.sort_unstable();
+            let mut at: HashMap<[u8; 3], usize> = HashMap::new();
             for (from, to) in order {
-                let id = match ids.get(to) {
-                    Some(i) => *i,
-                    None => {
-                        let color = format!("#{:02x}{:02x}{:02x}", to[0], to[1], to[2]);
-                        // The model's own colours keep the texture they were
-                        // given; others only fit when they look the same.
-                        let own = |n: &str| n.strip_prefix(&base).is_some_and(|r| r.starts_with('_'));
-                        let same = |m: &&ProjectMaterial| {
-                            m.color == color && m.metal == metal && (m.emission > 0.0) == (glow > 0.0) && !m.liquid && !used.contains(&m.id)
-                        };
-                        let all = mats.project();
-                        let have = all
-                            .iter()
-                            .filter(same)
-                            .find(|m| m.surface.as_ref() == Some(&look))
-                            .or_else(|| all.iter().filter(same).find(|m| own(&m.name)))
-                            .map(|m| (m.id, m.name.clone(), m.surface.is_none()));
-                        if let Some((_, n, true)) = &have {
-                            mats.set_surface(n, look.clone());
-                            made += 1;
-                        }
-                        let have = have.map(|h| h.0);
-                        match have {
-                            Some(i) => i,
-                            None => {
-                                while mats.name_of_str(&format!("{base}_{n}")) {
-                                    n += 1;
-                                }
-                                made += 1;
-                                mats.define_full(&MaterialSpec {
-                                    surface: Some(look.clone()),
-                                    name: format!("{base}_{n}"),
-                                    color,
-                                    roughness: ((rough[k].0 / rough[k].1.max(1) as f64) as f32).clamp(0.05, 1.0),
-                                    emission: glow,
-                                    metal,
-                                    variation: 0.06,
-                                    liquid: false,
-                                    transparency: 0.0,
-                                    strands: None,
-                                    description: format!("a {}colour of the model {name}", ["", "metal ", "glowing "][k % 3]),
-                                })?
-                            }
-                        }
-                    }
-                };
-                ids.insert(*to, id);
-                used.insert(id);
-                map.insert((k, *from), id);
+                let i = *at.entry(*to).or_insert_with(|| {
+                    wants.push(Want {
+                        kind: k,
+                        colour: *to,
+                        look: look.clone(),
+                        rough: ((rough[k].0 / rough[k].1.max(1) as f64) as f32).clamp(0.05, 1.0),
+                        id: None,
+                    });
+                    wants.len() - 1
+                });
+                to_want.insert((k, *from), i);
             }
         }
-        if made > 0 {
+        // The same colour first, then one so close that nobody sees it.
+        let mut used = HashSet::new();
+        let mut changed = false;
+        for far in [0, SAME_SHADE] {
+            for w in wants.iter_mut().filter(|w| w.id.is_none()) {
+                let off = |m: &ProjectMaterial| {
+                    let c = crate::materials::parse_color("color", &m.color).ok()?.to_be_bytes();
+                    (0..3).map(|i| c[i + 1].abs_diff(w.colour[i])).max()
+                };
+                let fits = |m: &&ProjectMaterial| {
+                    m.metal == (w.kind % 3 == 1)
+                        && (m.emission > 0.0) == (w.kind % 3 == 2)
+                        && !m.liquid
+                        && m.transparency == 0.0
+                        && !used.contains(&m.id)
+                        && off(m).is_some_and(|d| d <= far)
+                };
+                let all = mats.project();
+                // The model's own colours keep the texture they were given;
+                // others only fit when they look the same.
+                let have = all
+                    .iter()
+                    .filter(fits)
+                    .filter(|m| m.surface.as_ref() == Some(&w.look) && m.strands.is_none())
+                    .filter(|m| own.contains(&m.id) || (m.roughness - w.rough).abs() <= 0.1)
+                    .min_by_key(|m| (off(m), m.id))
+                    .or_else(|| all.iter().filter(fits).find(|m| own.contains(&m.id)))
+                    .map(|m| (m.id, m.name.clone(), m.surface.is_none(), m.roughness));
+                if let Some((id, n, plain, rough)) = have {
+                    if plain {
+                        mats.set_surface(&n, w.look.clone());
+                        changed = true;
+                    }
+                    used.insert(id);
+                    if free.remove(&id) && (rough - w.rough).abs() > 0.02 {
+                        mats.set_roughness(id, w.rough);
+                        changed = true;
+                    }
+                    w.id = Some(id);
+                }
+            }
+        }
+        let (mut new, mut n) = (0, 0);
+        for w in wants.iter_mut().filter(|w| w.id.is_none()) {
+            let again = free.pop_first().and_then(|i| mats.name_of(i));
+            let called = again.unwrap_or_else(|| {
+                while mats.name_of_str(&format!("{base}_{n}")) {
+                    n += 1;
+                }
+                new += 1;
+                format!("{base}_{n}")
+            });
+            changed = true;
+            w.id = Some(mats.define_full(&MaterialSpec {
+                surface: Some(w.look.clone()),
+                name: called,
+                color: format!("#{:02x}{:02x}{:02x}", w.colour[0], w.colour[1], w.colour[2]),
+                roughness: w.rough,
+                emission: if w.kind % 3 == 2 { 0.8 } else { 0.0 },
+                metal: w.kind % 3 == 1,
+                variation: 0.06,
+                liquid: false,
+                transparency: 0.0,
+                strands: None,
+                description: about(KINDS[w.kind % 3], name),
+            })?);
+        }
+        if changed {
             self.commit_materials(mats)?;
         }
-        Ok((map, made))
+        Ok(Colours {
+            map: to_want.into_iter().filter_map(|(k, i)| Some((k, wants[i].id?))).collect(),
+            new,
+            left: free.into_iter().collect(),
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -746,5 +1143,23 @@ impl Session {
         let model = VoxelModel::new(s, voxels)
             .ok_or_else(|| ApiError::new(ErrorCode::LimitExceeded, "the model is too big").with_field("source"))?;
         self.save_prefab_detail(name, model, detail, about, source, overwrite)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_bright_colour_is_kept() {
+        // Many shades of orange and a few blue dots.
+        let mut hist: HashMap<[u8; 3], u64> = (0..60).map(|i| ([200 + i / 2, 120 + i, 40 + i / 3], 500)).collect();
+        hist.insert([59, 224, 200], 12);
+        let few = few_colours(&hist, 3);
+        assert_eq!(few[&[59, 224, 200]], [59, 224, 200]);
+        let mut left: Vec<_> = few.values().collect();
+        left.sort_unstable();
+        left.dedup();
+        assert_eq!(left.len(), 3);
     }
 }

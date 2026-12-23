@@ -67,8 +67,8 @@ fn scaled_figures_are_drawn_bigger_from_their_feet() {
         motion: STILL,
         attached: &[],
     };
-    let one = s.scene_objects(&[fig(1.0)], 0.0);
-    let three = s.scene_objects(&[fig(3.0)], 0.0);
+    let one = s.scene(&[fig(1.0)], 0.0).0;
+    let three = s.scene(&[fig(3.0)], 0.0).0;
     assert!(!one.is_empty());
     assert_eq!(one.len(), three.len());
     let top = |objs: &[voxel_api::render::SceneObject]| objs.iter().map(|o| o.position.y).fold(f64::MIN, f64::max);
@@ -113,8 +113,8 @@ fn carried_models_follow_their_part_and_the_figure_scale() {
         motion: STILL,
         attached,
     };
-    let bare = s.scene_objects(&[fig(1.0, &[])], 0.0);
-    let armed = s.scene_objects(&[fig(1.0, &hand)], 0.0);
+    let bare = s.scene(&[fig(1.0, &[])], 0.0).0;
+    let armed = s.scene(&[fig(1.0, &hand)], 0.0).0;
     assert_eq!(armed.len(), bare.len() + 1);
     let sword = armed.iter().find(|o| !bare.iter().any(|b| b.key == o.key)).unwrap();
     // On the right (+z when facing +x), below the shoulder, at about hand
@@ -124,7 +124,7 @@ fn carried_models_follow_their_part_and_the_figure_scale() {
     let own = s.prefab_object("sword").unwrap().2;
     assert!((sword.voxel_size - 2.0 * own).abs() < 1e-12);
     // A giant carries it at the same place on its body, three times as big.
-    let giant = s.scene_objects(&[fig(3.0, &hand)], 0.0);
+    let giant = s.scene(&[fig(3.0, &hand)], 0.0).0;
     let big = giant.iter().find(|o| o.key == sword.key).unwrap();
     assert!((big.voxel_size - 6.0 * own).abs() < 1e-12);
     let rise = |p: DVec3| p.y - 2.0;

@@ -251,6 +251,11 @@ Nothing you do needs to lose work. Pick the smallest safety net that fits:
   "before-rework"}` puts it all back, after saving the current state as
   `before-restore-<n>`, so a restore can be undone too.
   `project_snapshot_list` lists them.
+- **Clean up**: `project_clean {}` lists the project materials and model
+  files that nothing uses; `{"apply": true, "keep": ["lava_*"]}` removes
+  them. A world, prefab, script, rig or settings file that names one keeps
+  it, and so does an edit that can be redone or a deleted world. A name
+  that a script puts together from pieces is not seen: put it in `keep`.
 
 Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
 on each checkpoint, and tell the person which checkpoint or snapshot to
@@ -710,7 +715,8 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   points at rest, and the second hand joins it when the clip brings it
   near. Give a pole's track `pos` keys and it slides through the hand.
 - Put `"smooth": "ronin"` in a rig with `rig_save`. Every entity with that
-  rig is then drawn as this person instead of the rig's voxel parts, moved
+  rig is then drawn as this person instead of the rig's voxel parts (a
+  smooth Clay model is named `"clay/NAME"` there instead), moved
   by the same clips. Scripts change nothing: `game.rig`, `game.play` and
   `game.attach` work as before.
 - The parts stay as the simple figure underneath: hits, carried things and
@@ -736,6 +742,12 @@ exactly that, and the engine counts whether it is so.
   `meant wing=6 arm=3` for everything the request counts, and fix every
   `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
   then look at the picture for taste.
+- Write a model as often as you like: a new version recolours the
+  materials only the old one used, shares shades that other models already
+  have, and removes the parts, colours and model files left over. Whatever
+  a world (also undone or deleted), script or other model still uses keeps
+  its look. Take a colour you set by hand on such a material as lost when
+  the model is written again, unless you gave it a description of your own.
 - `model_look {"name": "demon", "part": "head"}` looks closer without
   saving; `"fine": true` shows pores, veins and scratches up close (a
   realistic model needs several rounds: see `demon_real` and `man` in the examples,
@@ -748,11 +760,31 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "person"}` lists its words (about 190 changes
   such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
   body real adults do not have is refused, with the measure that is off.
+- Dress a person in the same text: `skin #c99474 freckles=0.5`,
+  `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
+  each piece in the order it is put on (`wear trousers #4a4438`,
+  `wear top #35503a neck=high`, `wear skirt ...`). Armour, hats and swords
+  are ordinary shapes in parts on the joints. With `output smooth`,
+  `model_write` saves who it is as `assets/people/<name>.json` and the
+  rig's `smooth` names it; the text stays the source, so change the text,
+  not that file. As voxels it wears the same clothes in cubes.
+- Voxels or smooth is the game's choice, made once: `project_look`
+  `{"look": "voxels"}` (the usual: everything, characters too),
+  `"smooth_characters"` (people and creatures smooth, things voxels) or
+  `"smooth"` (things too). The world is always voxels. It also changes the
+  models there are. A line in one model's text goes before it.
 - `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
-  `output voxels`, or nothing, keeps to voxels. The text is the same for
-  both. The engine itself still shows the voxel rig of a Clay model; a
-  dressed person made with `person_save` is drawn smooth.
+  `output voxels` keeps to voxels. The text is the same for
+  both. The game then draws it smooth: `model_write` puts
+  `"smooth": "clay/ranger"` in the rig, and every entity with that rig, in
+  play, `rig_preview` and `play_view`, is the smooth model moved by the
+  same clips. Scripts change nothing. The rig's voxel parts stay
+  underneath for hits and carried things; take `smooth` out with
+  `rig_save` to see them again. A thing without joints (a sword, a cup)
+  is drawn smooth wherever an entity shows or carries it; stamped into the
+  world it is voxels. Use it for what moves and is seen up close, not for
+  hundreds of props: at most 256 smooth figures are drawn at once.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).
@@ -858,7 +890,8 @@ one already. The world, stamped models and moving characters all show them.
   `4` (3.1 or 1.6 cm voxels), faces and hands `8` or `16` (8 or 4 mm): the
   workshop shows them that many times bigger, so a 0.5 m chair at detail 2 is built 1 m tall. `world_open` goes back
   to the level.
-- `prefab_preview` shows a prefab from four sides without touching a world.
+- `prefab_preview` shows a prefab from four sides without touching a world,
+  in its finest voxels; `zoom` and `look_at` show one bit of it large.
 - Place copies with the `edit` tool's `stamp` op:
   `{"op": "stamp", "prefab": "house", "at": [x, ground_y, z], "rotation": 90}`.
   `at` is the bottom centre; rotation is 0, 90, 180 or 270; `mirror`
@@ -949,7 +982,9 @@ its own copy.
   the model workshop), `rig_save` it, and add clips with `motion_write`
   (Kata, above; it says what the movement looks like) or key by key with
   `clip_save`. "human" is a built-in person with elbows and knees.
-  Always look with `rig_preview` (a clip frame by frame) before using it.
+  Always look with `rig_preview` (a clip frame by frame) before using it;
+  `zoom` with `part` shows one part large, and giants are drawn in the
+  finest voxels that fit.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.
 - Sound: the engine has its own sounds for materials (footsteps on

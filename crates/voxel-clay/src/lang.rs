@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3};
 
 use crate::body::Body;
+use crate::dress::{Said, Value};
 use crate::expr::{Env, Val, number, numbers, split};
 use crate::model::*;
 use crate::shape::{Plane, Shape, Stop, hull_shape, smooth_line};
@@ -1219,7 +1220,10 @@ impl Reader {
                 *here = h;
             }
             "person" => self.person(l, env, scope, here)?,
+            // A `skin` with corners is the faces of a traced model.
+            "skin" | "eyes" | "hair" | "wear" if !l.words.iter().any(|w| w.starts_with("v=")) => self.dress(l, env)?,
             "output" => {
+                self.model.told = true;
                 self.model.smooth = match l.words.get(1).map(String::as_str) {
                     Some("smooth") => true,
                     Some("voxels") => false,
@@ -1341,7 +1345,7 @@ impl Reader {
                 };
                 let Some(word) = SHAPES.iter().find(|s| *s == kind) else {
                     let mut hint = format!(
-                        "lines start with: model style output color let part to use body person pose meant for if def cut paint raise dent branches, or a shape: {}",
+                        "lines start with: model style output color let part to use body person skin eyes hair wear pose meant for if def cut paint raise dent branches, or a shape: {}",
                         SHAPES.join(" ")
                     );
                     if self.defs.contains_key(kind) {
@@ -1355,6 +1359,74 @@ impl Reader {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// `wear top #35503a neck=vee`: how the person looks.
+    fn dress(&mut self, l: &Line, env: &Env) -> Res<()> {
+        let what = l.words[0].as_str();
+        if self.model.body.is_none() {
+            return fault(
+                l,
+                format!("'{what}' says how a person looks, and there is none yet"),
+                "write it below a line like: person woman age=30",
+            );
+        }
+        // A colour of the text by name, or as it is.
+        let colour = |w: &str| {
+            let of = self.model.colours.iter().find(|c| c.name == w).map(|c| c.rgb);
+            of.or_else(|| hex(w)).map(|c| {
+                let [r, g, b] = (c * 255.0).round().to_array().map(|v| v as u8);
+                format!("#{r:02x}{g:02x}{b:02x}")
+            })
+        };
+        let mut said = Said {
+            line: l.n,
+            words: Vec::new(),
+            values: Vec::new(),
+        };
+        for w in &l.words[1..] {
+            let Some((k, v)) = w.split_once('=') else {
+                said.words.push(match env.get(w) {
+                    Some(Val::Word(w)) => colour(w).unwrap_or_else(|| w.clone()),
+                    _ => colour(w).unwrap_or_else(|| w.clone()),
+                });
+                continue;
+            };
+            if said.values.iter().any(|x| x.0 == k) {
+                return fault(l, format!("{k} is there twice"), "");
+            }
+            let value = match numbers(v, env) {
+                Ok(n) => Value::Numbers(n),
+                // Not a sum: words, or a colour.
+                Err(_) if v.starts_with('#') || v.split(',').all(|w| w.starts_with(|c: char| c.is_ascii_alphabetic())) => {
+                    Value::Words(v.split(',').map(|w| colour(w).unwrap_or_else(|| w.to_string())).collect())
+                }
+                Err(e) => return fault(l, format!("{k}: {e}"), ""),
+            };
+            said.values.push((k.into(), value));
+        }
+        let dress = self.model.dress.get_or_insert_default();
+        let slot = match what {
+            "skin" => &mut dress.skin,
+            "eyes" => &mut dress.eyes,
+            "hair" => &mut dress.hair,
+            _ => {
+                let list = dress.wear.get_or_insert_default();
+                if said.words == ["none"] && said.values.is_empty() {
+                    if !list.is_empty() {
+                        return fault(l, "`wear none` and clothes", "leave one of them out");
+                    }
+                } else {
+                    list.push(said);
+                }
+                return Ok(());
+            }
+        };
+        if slot.is_some() {
+            return fault(l, format!("there already is a line `{what}`"), "a person has one of each");
+        }
+        *slot = Some(said);
         Ok(())
     }
 
@@ -1447,6 +1519,7 @@ impl Reader {
             part,
             colours,
             with,
+            outfit: None,
         });
         here.clear();
         Ok(())
@@ -1591,9 +1664,45 @@ impl Reader {
         }
         for ((mut item, c), own) in new.into_iter().zip(places).zip(own) {
             item.place(h.frame * c.frame * own);
+            if item.op != Op::Add {
+                self.bend_along(&mut item);
+            }
             self.model.items.push(item);
         }
         Ok(())
+    }
+
+    /// A plate that paints or cuts a curved plate and has the same `curve=`
+    /// lies along it: the bend is that of the whole sheet, not one of its
+    /// own over its smaller width.
+    fn bend_along(&self, item: &mut Item) {
+        let Shape::Plate {
+            curve, plane, mid, reach, ..
+        } = &mut item.shape
+        else {
+            return;
+        };
+        if *curve == 0.0 {
+            return;
+        }
+        for host in self.model.items.iter().rev().filter(|i| i.part == item.part && i.op == Op::Add) {
+            let Shape::Plate {
+                curve: c,
+                plane: p,
+                mid: m,
+                reach: r,
+                ..
+            } = &host.shape
+            else {
+                continue;
+            };
+            let way = host.back * item.frame;
+            if c == curve && p == plane && way.matrix3.abs_diff_eq(glam::Mat3A::IDENTITY, 1e-3) {
+                *mid = m - plane.flat(way.translation.into()).0.x;
+                *reach = *r;
+                return;
+            }
+        }
     }
 
     /// The twigs as seen from a part.
@@ -2103,7 +2212,9 @@ pub fn parse_with(text: &str, style: Option<&Style>) -> Result<Model, Fault> {
             poses: vec![],
             notes: vec![],
             body: None,
+            dress: None,
             smooth: false,
+            told: false,
         },
         defs: kit().iter().map(|d| (d.name.clone(), d.clone())).collect(),
         globals: Env::new(),

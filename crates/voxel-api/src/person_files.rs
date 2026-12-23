@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::people::{Person, colour};
+use crate::people::mould::Saved;
+use crate::people::{Person, Source, colour};
 use crate::session::Session;
 
 /// Largest file of a person.
@@ -81,6 +82,44 @@ impl Session {
             self.people.lock().expect("people cache").insert(p, (stamp, person.clone()));
         }
         Ok(person)
+    }
+
+    /// The file of a saved Clay model with `output smooth`.
+    pub fn clay_smooth(&self, name: &str) -> ApiResult<Saved> {
+        voxel_project::validate_name("model", name)?;
+        let path = self.project_root()?.join("assets/clay").join(format!("{name}.glb"));
+        let meta = std::fs::metadata(&path).map_err(|_| {
+            ApiError::new(ErrorCode::NotFound, format!("there is no smooth Clay model '{name}'"))
+                .with_hint("write it with model_write and a line `output smooth` in its text")
+        })?;
+        let stamp = (
+            meta.modified().map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?,
+            meta.len(),
+        );
+        Ok(Saved { path, stamp })
+    }
+
+    /// What a rig's `smooth` names: a dressed person, or "clay/NAME".
+    pub fn smooth_source(&self, name: &str) -> ApiResult<Source> {
+        match name.strip_prefix(crate::session::clay::CLAY) {
+            Some(n) => self.clay_smooth(n).map(Source::Clay),
+            None => {
+                let p = self.person_get(name)?;
+                let worn = p.clay.as_deref().map(|c| self.clay_smooth(c)).transpose()?;
+                Ok(Source::Person(p, worn))
+            }
+        }
+    }
+
+    /// Removes a person's file, if there is one.
+    pub(crate) fn person_forget(&self, name: &str) -> ApiResult<()> {
+        self.writable_root()?;
+        let p = self.person_path(name)?;
+        self.people.lock().expect("people cache").remove(&p);
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+            _ => Ok(()),
+        }
     }
 
     /// Create or replace a smooth person. Returns the file, relative to the

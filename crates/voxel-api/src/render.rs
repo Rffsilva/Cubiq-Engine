@@ -211,11 +211,11 @@ pub struct WorldRef {
     /// The world's light (see `Session::lighting`).
     pub light: crate::lighting::LightParams,
     /// Moving voxel objects drawn over the world: props, debris and
-    /// characters' parts (see `Session::scene_objects`).
+    /// characters' parts (see `Session::scene`).
     pub objects: Arc<Vec<SceneObject>>,
     /// Lamps that light what is near them (`game.light`).
     pub lamps: Arc<Vec<Lamp>>,
-    /// Smooth people.
+    /// Smooth people, creatures and things.
     pub people: Arc<Vec<crate::people::ScenePerson>>,
 }
 

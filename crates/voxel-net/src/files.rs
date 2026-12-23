@@ -25,7 +25,9 @@ pub fn allowed_path(p: &str) -> bool {
         .iter()
         .any(|d| p.starts_with(d))
         // The dressed people rigs name; their meshes are made on the spot.
-        || (p.starts_with("assets/people/") && p.ends_with(".json"));
+        || (p.starts_with("assets/people/") && p.ends_with(".json"))
+        // Smooth models as they are drawn.
+        || (p.starts_with("assets/clay/") && p.ends_with(".glb"));
     ok_prefix && !p.contains('\\') && !p.contains(':') && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
@@ -56,7 +58,7 @@ pub fn write_copy(dir: &Path, from: &str, files: &[(String, u64)], blob: &[u8]) 
             dir.display()
         ));
     }
-    for d in ["worlds", "assets/models", "assets/prefabs", ".voxel/lock"] {
+    for d in ["worlds", "assets/models", "assets/prefabs", "assets/clay", ".voxel/lock"] {
         let _ = std::fs::remove_dir_all(dir.join(d));
     }
     let mut at = 0usize;
@@ -84,5 +86,7 @@ mod tests {
         assert!(!allowed_path("scripts/a.luau"));
         assert!(allowed_path("assets/people/ronin.json"));
         assert!(!allowed_path("assets/people/ronin.glb"));
+        assert!(allowed_path("assets/clay/demon.glb"));
+        assert!(!allowed_path("assets/clay/demon.clay"));
     }
 }

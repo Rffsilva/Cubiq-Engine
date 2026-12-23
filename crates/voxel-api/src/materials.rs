@@ -188,8 +188,9 @@ pub const MAX_PROJECT_MATERIALS: usize = TABLE_SIZE - PROJECT_BASE as usize;
 /// 2: textures. Files without any are still written as 1, for older engines.
 const FILE_FORMAT: u32 = 2;
 
-/// A game's own material, saved in the project's `materials.toml`. Ids are
-/// handed out once and never reused, so journals stay valid.
+/// A game's own material, saved in the project's `materials.toml`. An id
+/// stays with its material while anything in the project uses it (see
+/// [`crate::clean`]), so journals stay valid.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectMaterial {
@@ -535,6 +536,15 @@ impl Materials {
             .max()
             .unwrap_or(PROJECT_BASE)
             .max(PROJECT_BASE);
+        // At the end of the table: the gaps removed ones left.
+        let id = if (id as usize) < TABLE_SIZE {
+            id
+        } else {
+            let taken: std::collections::HashSet<u16> = self.project.iter().map(|m| m.id).collect();
+            (PROJECT_BASE..TABLE_SIZE as u16)
+                .find(|i| !taken.contains(i))
+                .ok_or_else(|| ApiError::internal("no free material id"))?
+        };
         self.project.push(ProjectMaterial {
             id,
             name: name.into(),
@@ -611,6 +621,17 @@ impl Materials {
     }
 
     /// Whether a project material has this name.
+    pub(crate) fn set_roughness(&mut self, id: u16, roughness: f32) {
+        if let Some(m) = self.project.iter_mut().find(|m| m.id == id) {
+            m.roughness = roughness;
+        }
+    }
+
+    /// Removes materials. Only for ones nothing uses.
+    pub(crate) fn remove(&mut self, ids: &std::collections::HashSet<u16>) {
+        self.project.retain(|m| !ids.contains(&m.id));
+    }
+
     pub fn name_of_str(&self, name: &str) -> bool {
         self.project.iter().any(|m| m.name == name)
     }

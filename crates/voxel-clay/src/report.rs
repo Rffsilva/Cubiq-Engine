@@ -44,14 +44,23 @@ pub struct PartSeen {
     pub shapes: usize,
 }
 
+/// How many there are of a kind of part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Count {
+    pub what: String,
+    /// A tail of three parts on each other is one tail...
+    pub many: usize,
+    /// ...in three pieces.
+    pub pieces: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub name: String,
     pub size: Vec3,
     pub faces: usize,
     pub parts: Vec<PartSeen>,
-    /// How many of each: ("wing", 6).
-    pub counts: Vec<(String, usize)>,
+    pub counts: Vec<Count>,
     pub problems: Vec<Problem>,
     /// Colour and its share of what is seen.
     pub colours: Vec<(Vec3, f32)>,
@@ -241,20 +250,34 @@ fn counts(r: &mut Report, m: &Model) {
         }
         k
     };
-    let mut by: Vec<(String, usize)> = Vec::new();
-    for (i, p) in m.parts.iter().enumerate() {
-        let base = p.stem.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
-        if there[i] && !by.iter().any(|b| b.0 == base) {
-            by.push((base.to_string(), count(base)));
+    // But a chain of five links may be meant as five.
+    let base = |i: usize| {
+        let s = m.parts[i].stem.trim_end_matches(|c: char| c.is_ascii_digit());
+        s.trim_end_matches('_')
+    };
+    let pieces = |what: &str| (0..n).filter(|i| there[*i] && base(*i) == what).count();
+    let mut by: Vec<Count> = Vec::new();
+    for i in 0..n {
+        let what = base(i);
+        if there[i] && !by.iter().any(|b| b.what == what) {
+            by.push(Count {
+                what: what.to_string(),
+                many: count(what),
+                pieces: pieces(what),
+            });
         }
     }
     for (what, want) in &m.meant {
-        let have = count(what);
-        if have == *want {
+        let (have, all) = (count(what), pieces(what));
+        if have == *want || all == *want {
             continue;
         }
         let text = if have == 0 {
             format!("meant {want} x {what}, but no part has that name. Add `part {what} on ...`, or name the parts you have '{what}'.")
+        } else if all > have {
+            format!(
+                "meant {want} x {what}, but there are {have}, in {all} pieces that hang on each other. Add or take away parts named '{what}'."
+            )
         } else {
             format!("meant {want} x {what}, but there are {have}. Change `copies=` or `pair`, or add or take away parts named '{what}'.")
         };
@@ -774,7 +797,10 @@ impl Report {
                 "counted: {}",
                 self.counts
                     .iter()
-                    .map(|c| format!("{} {}", c.1, c.0))
+                    .map(|c| match c.pieces > c.many {
+                        true => format!("{} {} ({} pieces)", c.many, c.what, c.pieces),
+                        false => format!("{} {}", c.many, c.what),
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             );

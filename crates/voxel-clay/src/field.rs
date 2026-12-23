@@ -1,6 +1,8 @@
 //! The whole model as one distance, with its colours.
 
-use glam::Vec3;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use glam::{IVec3, Vec3};
 
 use crate::model::*;
 use crate::noise;
@@ -51,6 +53,10 @@ pub struct Group {
     /// Its thinnest shape.
     pub thin: f32,
     pub detail: f32,
+    /// All its shapes are of one part.
+    pub alone: bool,
+    /// Room its box keeps around the shapes.
+    pad: f32,
     steps: Vec<Step>,
     grid: Option<Grid>,
 }
@@ -170,7 +176,17 @@ pub struct Field<'a> {
     /// Strokes laid onto the skin they press, by item.
     laid: Vec<Option<Item>>,
     tree: Vec<Branch>,
+    /// Distances on a coarse grid, worked out where they are asked for.
+    coarse: std::sync::OnceLock<Vec<AtomicU32>>,
 }
+
+/// Four feelers in a corner-wise star tell a slope.
+const STAR: [Vec3; 4] = [
+    Vec3::new(1.0, -1.0, -1.0),
+    Vec3::new(-1.0, -1.0, 1.0),
+    Vec3::new(-1.0, 1.0, -1.0),
+    Vec3::new(1.0, 1.0, 1.0),
+];
 
 /// Which way boards run on a shape, and which way they are split.
 fn board_axes(i: &Item) -> (usize, usize) {
@@ -318,6 +334,7 @@ impl<'a> Field<'a> {
             detail: st.get("detail"),
             laid: vec![None; model.items.len()],
             tree: vec![],
+            coarse: Default::default(),
         };
         for g in groups {
             let adds = || g.iter().filter(|&&i| model.items[i].op == Op::Add);
@@ -342,12 +359,15 @@ impl<'a> Field<'a> {
             }
             let pad = Vec3::splat(pad + f.wobble * 1.5 + f.round.min(thin) * 0.4 + size * 1e-3);
             let steps = f.steps(&g);
+            let alone = g.iter().all(|i| model.items[*i].part == model.items[g[0]].part);
             f.groups.push(Group {
                 items: g,
                 lo: a - pad,
                 hi: b + pad,
                 thin,
                 detail,
+                alone,
+                pad: pad.x,
                 steps,
                 grid: None,
             });
@@ -408,7 +428,9 @@ impl<'a> Field<'a> {
                             n: 1,
                             lists: vec![all.clone()],
                         });
-                        let d = self.at(&here, mid).d.max(0.0) * 1.15;
+                        // Rough surfaces are felt at 0.8 of their distance.
+                        let hit = self.at(&here, mid);
+                        let d = hit.d.max(0.0) * 1.15 / 0.8;
                         out.push(
                             all.into_iter()
                                 .filter(|i| {
@@ -416,7 +438,7 @@ impl<'a> Field<'a> {
                                     let (a, b) = self.boxes[*j];
                                     let far = (a - mid).max(mid - b).max(Vec3::ZERO).length();
                                     match self.model.items[*j].op {
-                                        Op::Add => d > 1e6 || far < d + r * 2.3 + reach[*i as usize],
+                                        Op::Add => *j == hit.item || d > 1e6 || far < d + r * 2.3 + reach[*i as usize],
                                         Op::Keep => true,
                                         _ => far < r * 1.05 + reach[*i as usize],
                                     }
@@ -639,6 +661,13 @@ impl<'a> Field<'a> {
     }
 
     pub fn at(&self, g: &Group, p: Vec3) -> Hit {
+        self.at_within(g, p, f32::MAX)
+    }
+
+    /// Like [`Field::at`], but only as far as `most`: a group that is
+    /// farther off may seem farther still, which costs less to find out.
+    pub fn at_within(&self, g: &Group, p: Vec3, most: f32) -> Hit {
+        let most = most + g.pad * 3.0;
         let q = if self.wobble > 0.0 {
             let k = 5.5 / self.size;
             p + Vec3::new(noise::smooth(p * k, 1), noise::smooth(p * k, 2), noise::smooth(p * k, 3)) * self.wobble
@@ -648,8 +677,11 @@ impl<'a> Field<'a> {
         let soft = self.soften(g);
         let m = self.model;
         let mut d = 1e9f32;
+        // The nearest shape's own distance: joins swell `d`, and must not
+        // make what comes later look farther off than it is.
+        let mut own = 1e9f32;
         let mut item = g.items[0];
-        let mut outer: Vec<(f32, usize)> = Vec::new();
+        let mut outer: Vec<(f32, f32, usize)> = Vec::new();
         let mut walk = g.near(q);
         while let Some(step) = walk.step() {
             let i = match step {
@@ -658,15 +690,15 @@ impl<'a> Field<'a> {
                     if (*lo - q).max(q - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
                         walk.past(*end);
                     } else {
-                        outer.push((std::mem::replace(&mut d, 1e9), item));
+                        outer.push((std::mem::replace(&mut d, 1e9), std::mem::replace(&mut own, 1e9), item));
                     }
                     continue;
                 }
                 Step::Out(k) => {
-                    if let Some((e, was)) = outer.pop() {
+                    if let Some((e, mine, was)) = outer.pop() {
                         let k = k.max(soft * 1.5);
-                        if e < d {
-                            item = was;
+                        if mine < own {
+                            (own, item) = (mine, was);
                         }
                         d = if k > 0.0 && d < 1e8 && e < 1e8 {
                             let h = (k - (d - e).abs()).max(0.0) / k;
@@ -692,12 +724,13 @@ impl<'a> Field<'a> {
             });
             match it.op {
                 Op::Add => {
-                    if far > d + k {
+                    let near = d.min(most) + k;
+                    if far > near {
                         continue;
                     }
-                    let e = it.distance(q);
-                    if e < d {
-                        item = i;
+                    let e = it.distance_within(q, near);
+                    if e < own {
+                        (own, item) = (e, i);
                     }
                     d = if k > 0.0 && d < 1e8 {
                         let h = (k - (d - e).abs()).max(0.0) / k;
@@ -717,16 +750,20 @@ impl<'a> Field<'a> {
                         item = if it.colour == m.items[item].colour { item } else { i };
                     }
                     d = d.max(e) + h * h * k * 0.25;
+                    own = own.max(e);
                 }
                 Op::Keep => {
                     let e = it.distance(q) + soft * 0.35;
                     let h = if k > 0.0 { (k - (d - e).abs()).max(0.0) / k } else { 0.0 };
                     d = d.max(e) + h * h * k * 0.25;
+                    own = own.max(e);
                 }
                 Op::Paint => {}
                 Op::Press(by) => {
                     if d < 1e8 {
-                        d -= by * self.felt(i, q);
+                        let by = by * self.felt(i, q);
+                        d -= by;
+                        own -= by;
                     }
                 }
             }
@@ -747,8 +784,10 @@ impl<'a> Field<'a> {
     }
 
     pub fn slope(&self, g: &Group, p: Vec3, e: f32) -> Vec3 {
-        let f = |v: Vec3| self.at(g, p + v * e).d - self.at(g, p - v * e).d;
-        Vec3::new(f(Vec3::X), f(Vec3::Y), f(Vec3::Z)).normalize_or(Vec3::Y)
+        STAR.iter()
+            .map(|s| *s * self.at(g, p + *s * e).d)
+            .sum::<Vec3>()
+            .normalize_or(Vec3::Y)
     }
 
     /// All groups at once, felt no farther than `near`.
@@ -762,7 +801,7 @@ impl<'a> Field<'a> {
                 continue;
             }
             match self.tree[i].next {
-                Ok(g) => d = d.min(self.at(&self.groups[g], p).d),
+                Ok(g) => d = d.min(self.at_within(&self.groups[g], p, d).d),
                 Err((a, b)) => {
                     let (fa, fb) = (far(&self.tree[a]), far(&self.tree[b]));
                     // The nearer one is looked at first.
@@ -772,6 +811,37 @@ impl<'a> Field<'a> {
             }
         }
         d
+    }
+
+    /// The distance to all groups from a coarse grid, for places a little
+    /// away from the surface.
+    fn roughly(&self, p: Vec3) -> f32 {
+        const N: i32 = 80;
+        let room = self.size * 0.2;
+        let cell = (self.size + room * 2.0) / (N - 1) as f32;
+        let nodes = self
+            .coarse
+            .get_or_init(|| (0..N * N * N).map(|_| AtomicU32::new(f32::NAN.to_bits())).collect());
+        let lo = self.lo - room;
+        let q = ((p - lo) / cell).clamp(Vec3::ZERO, Vec3::splat(N as f32 - 1.001));
+        let (c, t) = (q.floor().as_ivec3(), q.fract());
+        let mut out = 0.0;
+        for i in 0..8 {
+            let o = IVec3::new(i & 1, i >> 1 & 1, i >> 2);
+            let w = (o.as_vec3() * t + (IVec3::ONE - o).as_vec3() * (Vec3::ONE - t)).element_product();
+            if w <= 0.0 {
+                continue;
+            }
+            let at = c + o;
+            let node = &nodes[((at.z * N + at.y) * N + at.x) as usize];
+            let mut d = f32::from_bits(node.load(Ordering::Relaxed));
+            if d.is_nan() {
+                d = self.whole(lo + at.as_vec3() * cell, room);
+                node.store(d.to_bits(), Ordering::Relaxed);
+            }
+            out += d * w;
+        }
+        out
     }
 
     /// Halves the groups again and again, so that few are felt at a time.
@@ -929,14 +999,7 @@ impl<'a> Field<'a> {
             return (Paint::default(), n, 1.0);
         };
         let group = &self.groups[g];
-        // Four feelers in a corner-wise star tell the slope.
-        let star = [
-            Vec3::new(1.0, -1.0, -1.0),
-            Vec3::new(-1.0, -1.0, 1.0),
-            Vec3::new(-1.0, 1.0, -1.0),
-            Vec3::new(1.0, 1.0, 1.0),
-        ];
-        let slope = |p: Vec3, e: f32| star.iter().map(|s| *s * self.at(group, p + *s * e).d).sum::<Vec3>();
+        let slope = |p: Vec3, e: f32| STAR.iter().map(|s| *s * self.at(group, p + *s * e).d).sum::<Vec3>();
         let e = (dot * 0.6).max(self.size * 2e-5);
         let far = self.size * 0.02;
         let mut p = p - n * hit.d.clamp(-far, far);
@@ -952,7 +1015,7 @@ impl<'a> Field<'a> {
             let spot = |p: Vec3| self.spot(i, p);
             let depth = c.depth * self.detail;
             let h = |p: Vec3| crate::deep::deep(c.surface, spot(p), c.size, None);
-            let up = star.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (depth / (4.0 * e));
+            let up = STAR.iter().map(|s| *s * h(p + *s * e)).sum::<Vec3>() * (depth / (4.0 * e));
             m = (m - (up - m * up.dot(m))).normalize_or(m);
             rise = crate::deep::deep(c.surface, spot(p), c.size, Some(&mut paint));
         }
@@ -966,10 +1029,13 @@ impl<'a> Field<'a> {
     pub fn paint(&self, g: &Group, p: Vec3) -> (Paint, usize) {
         let m = self.model;
         let soft = self.soften(g);
+        // As in `at`: the joined distance, and the nearest shape's own, by
+        // which colours are told apart.
         let mut d = 1e9f32;
+        let mut own = 1e9f32;
         let mut out = Paint::default();
         let mut item = g.items[0];
-        let mut outer: Vec<(f32, Paint, usize)> = Vec::new();
+        let mut outer: Vec<(f32, f32, Paint, usize)> = Vec::new();
         let mut walk = g.near(p);
         while let Some(step) = walk.step() {
             let i = match step {
@@ -978,23 +1044,23 @@ impl<'a> Field<'a> {
                     if (*lo - p).max(p - *hi).max(Vec3::ZERO).length() > d + k.max(soft * 1.5) {
                         walk.past(*end);
                     } else {
-                        outer.push((std::mem::replace(&mut d, 1e9), out, item));
+                        outer.push((std::mem::replace(&mut d, 1e9), std::mem::replace(&mut own, 1e9), out, item));
                     }
                     continue;
                 }
                 Step::Out(k) => {
-                    if let Some((e, was, wi)) = outer.pop() {
+                    if let Some((e, mine, was, wi)) = outer.pop() {
                         let kc = (k * 0.1).max(1e-6);
                         let t = if e > 1e8 {
                             0.0
                         } else if d > 1e8 {
                             1.0
                         } else {
-                            ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0)
+                            ((own - mine) / kc * 0.5 + 0.5).clamp(0.0, 1.0)
                         };
                         out = out.mix(was, t);
-                        if e < d {
-                            item = wi;
+                        if mine < own {
+                            (own, item) = (mine, wi);
                         }
                         d = d.min(e);
                     }
@@ -1013,7 +1079,7 @@ impl<'a> Field<'a> {
                     let e = it.distance(p);
                     // Colours meet over a much shorter way than shapes do.
                     let kc = (k * 0.1).max(1e-6);
-                    let t = ((d - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0);
+                    let t = ((own - e) / kc * 0.5 + 0.5).clamp(0.0, 1.0);
                     let t = if d > 1e8 { 1.0 } else { t };
                     if t > 0.0 {
                         out = if t >= 1.0 {
@@ -1022,8 +1088,8 @@ impl<'a> Field<'a> {
                             out.mix(self.item_paint(i, p), t)
                         };
                     }
-                    if e < d {
-                        item = i;
+                    if e < own {
+                        (own, item) = (e, i);
                     }
                     let h = (k - (d - e).abs()).max(0.0) / k.max(1e-9);
                     d = d.min(e) - h * h * k * 0.25;
@@ -1051,9 +1117,18 @@ impl<'a> Field<'a> {
                         out = self.item_paint(i, p);
                     }
                     d = d.max(e);
+                    own = own.max(e);
                 }
-                Op::Keep => d = d.max(it.distance(p)),
-                Op::Press(by) => d -= by * self.felt(i, p),
+                Op::Keep => {
+                    let e = it.distance(p);
+                    d = d.max(e);
+                    own = own.max(e);
+                }
+                Op::Press(by) => {
+                    let by = by * self.felt(i, p);
+                    d -= by;
+                    own -= by;
+                }
             }
         }
         (out, item)
@@ -1089,6 +1164,11 @@ impl<'a> Field<'a> {
         self.finish_with(paint, p, n, self.corners(p, n))
     }
 
+    /// [`Field::finish`] as if nothing stood around the place.
+    pub fn finish_open(&self, paint: Paint, p: Vec3, n: Vec3) -> Paint {
+        self.finish_with(paint, p, n, Around::default())
+    }
+
     /// What stands around a place on the surface of the groups `near`. It
     /// changes slowly along the surface, so pictures feel it here and there.
     pub fn around(&self, near: &[usize], p: Vec3, n: Vec3) -> Around {
@@ -1119,7 +1199,9 @@ impl<'a> Field<'a> {
             let mut w = 0.5;
             for i in 1..=4 {
                 let h = k * 0.011 * i as f32 * i as f32;
-                let d = self.whole(p + n * h, h);
+                let q = p + n * h;
+                // Far off, a rough answer is as good.
+                let d = if i > 1 { self.roughly(q) } else { self.whole(q, h) };
                 o.corner += w * (1.0 - (d / h).clamp(0.0, 1.0));
                 w *= 0.75;
             }
@@ -1200,5 +1282,39 @@ impl<'a> Field<'a> {
         o.rough = (o.rough - s.get("gloss")).clamp(0.05, 1.0);
         o.rgb = c.clamp(Vec3::ZERO, Vec3::ONE);
         o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid only leaves out what does not matter: places far from every
+    /// shape once found nothing at all there.
+    #[test]
+    fn the_grid_feels_what_the_whole_group_feels() {
+        let mut divided = 0;
+        for name in ["dragon", "ranger", "demon"] {
+            let Some((_, text)) = crate::EXAMPLES.iter().find(|e| e.0 == name) else {
+                panic!("no example {name}");
+            };
+            let text = text.replace("locks=800", "locks=80").replace("locks=500", "locks=50");
+            let m = crate::parse(&text).unwrap().posed();
+            let f = Field::new(&m);
+            for g in f.groups.iter().filter(|g| g.grid.is_some()) {
+                divided += 1;
+                let plain = g.clone_steps();
+                let size = g.hi - g.lo;
+                for i in 0..4000u32 {
+                    let at = |k: f32| (i as f32 * k + 0.5).fract();
+                    let p = g.lo + size * Vec3::new(at(0.754_877_7), at(0.569_840_3), at(0.327_18));
+                    let (a, b) = (f.at(g, p).d, f.at(&plain, p).d);
+                    let off = (a - b).abs();
+                    let fine = off < f.size * 0.002 || b > 0.0 && off < b * 0.25;
+                    assert!(fine, "{name} at {p}: {a} with the grid, {b} without");
+                }
+            }
+        }
+        assert!(divided > 0);
     }
 }

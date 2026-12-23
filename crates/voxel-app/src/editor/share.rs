@@ -441,20 +441,13 @@ fn serve_peer(
 
 // ---------------------------------------------------------------- joiner
 
-/// Where a snapshot file may go in the joiner's folder.
-fn allowed_path(p: &str) -> bool {
-    let ok_prefix = ["voxel.project.toml", "materials.toml", "cameras.toml"].contains(&p)
-        || ["worlds/", "assets/models/", "assets/prefabs/"].iter().any(|d| p.starts_with(d));
-    ok_prefix && !p.contains('\\') && !p.contains(':') && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)))
-}
-
 /// Replace the joiner's folder contents with a snapshot.
 fn write_snapshot(dir: &Path, host: &str, files: &[(String, u64)], blob: &[u8]) -> Result<(), String> {
     let total: u64 = files.iter().map(|f| f.1).sum();
     if total != blob.len() as u64 {
         return Err("snapshot size mismatch".into());
     }
-    if let Some((bad, _)) = files.iter().find(|f| !allowed_path(&f.0)) {
+    if let Some((bad, _)) = files.iter().find(|f| !voxel_net::files::allowed_path(&f.0)) {
         return Err(format!("the host sent a file outside the project layout: {bad}"));
     }
     if dir.join("voxel.project.toml").exists() && !dir.join(MARKER).exists() {
@@ -463,7 +456,7 @@ fn write_snapshot(dir: &Path, host: &str, files: &[(String, u64)], blob: &[u8]) 
             dir.display()
         ));
     }
-    for d in ["worlds", "assets/models", "assets/prefabs"] {
+    for d in ["worlds", "assets/models", "assets/prefabs", "assets/clay"] {
         let _ = std::fs::remove_dir_all(dir.join(d));
     }
     let mut at = 0usize;
@@ -632,6 +625,7 @@ pub fn log_channel() -> (LogTx, Receiver<(bool, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxel_net::files::allowed_path;
 
     #[test]
     fn snapshot_paths_stay_inside_the_project() {
@@ -640,6 +634,7 @@ mod tests {
             "worlds/main/journal.jsonl",
             "assets/models/ab.vxm",
             "assets/prefabs/hut.toml",
+            "assets/rigs/hero.toml",
         ] {
             assert!(allowed_path(ok), "{ok}");
         }

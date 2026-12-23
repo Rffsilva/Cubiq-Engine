@@ -1,6 +1,6 @@
 //! Entities as the moving voxel objects a renderer draws over the world:
 //! props and debris as their models, rigged characters as their parts
-//! posed by a clip. The editor's viewport and the headless renderer draw
+//! posed by a clip, or as the smooth figure the rig names. The editor's viewport and the headless renderer draw
 //! the same objects from the same rules, so an agent's picture matches
 //! what a player sees.
 //!
@@ -11,12 +11,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{DQuat, DVec3};
-use voxel_anim::{Motion, Playing, Rig, pick_clip};
+use glam::{DAffine3, DQuat, DVec3};
+use voxel_anim::{LocalPose, Motion, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
 use voxel_sim::Attachment;
 use voxel_sim::entity::BODY_PART;
 
+use crate::people::{Moved, ScenePerson, mould};
 use crate::render::SceneObject;
 use crate::session::Session;
 
@@ -91,10 +92,12 @@ fn carry(
 }
 
 impl Session {
-    /// The objects that draw `figures` at game time `t` (seconds). Things
-    /// whose model or rig cannot be loaded are left out (the level checks
-    /// report them).
-    pub fn scene_objects(&self, figures: &[Figure<'_>], t: f64) -> Vec<SceneObject> {
+    /// What draws `figures` at game time `t` (seconds): voxel objects, and
+    /// smooth figures and things. Things whose model or rig cannot be
+    /// loaded are left out (the level checks report them).
+    pub fn scene(&self, figures: &[Figure<'_>], t: f64) -> (Vec<SceneObject>, Vec<ScenePerson>) {
+        let mut people = Vec::new();
+        let mut smooth: HashMap<&str, Option<Moved>> = HashMap::new();
         let mut rigs: HashMap<&str, Option<Rig>> = HashMap::new();
         let mut models: HashMap<String, Loaded> = HashMap::new();
         let mut model = |name: &str| -> Loaded {
@@ -111,9 +114,22 @@ impl Session {
                 };
                 let local = rig.pose_with(pick_clip(rig, f.motion), f.clip, t);
                 let placed = rig.place(&local, f.pos, f.yaw);
+                let body = smooth.entry(r).or_insert_with(|| {
+                    self.rig_person(rig).unwrap_or_else(|e| {
+                        log::warn!("rig '{r}': {}; its voxel parts are drawn", e.message);
+                        None
+                    })
+                });
+                if let Some(body) = body {
+                    let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
+                    let place = DAffine3::from_scale_rotation_translation(DVec3::splat(f.scale), turn, f.pos);
+                    people.push(body.posed(rig, &local, place, f.attached.iter().map(|a| a.part.as_str())));
+                }
                 for &(i, position, rotation) in &placed {
                     carry(&mut out, f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
-                    if let Some((key, m, vs)) = model(&rig.parts[i].model) {
+                    if body.is_none()
+                        && let Some((key, m, vs)) = model(&rig.parts[i].model)
+                    {
                         // A bigger or smaller figure grows from its feet,
                         // as the game window draws it.
                         out.push(SceneObject {
@@ -148,14 +164,63 @@ impl Session {
                 carry(&mut out, f, BODY_PART, &mut model, |_| (f.pos, turn));
             }
         }
-        out
+        self.smooth_things(&mut out, &mut people, &models);
+        (out, people)
     }
 
-    /// The open world's level entities as objects: props as their models,
+    /// Things with a smooth model of their own go from `out` to `people`.
+    fn smooth_things(&self, out: &mut Vec<SceneObject>, people: &mut Vec<ScenePerson>, models: &HashMap<String, Loaded>) {
+        let mut things = HashMap::new();
+        for (name, m) in models {
+            if let Some((key, _, vs)) = m
+                && let Ok(saved) = self.clay_smooth(name)
+            {
+                match mould::get(&saved) {
+                    Ok(m) => drop(things.insert(key.clone(), (m, *vs))),
+                    Err(e) => log::warn!("smooth model '{name}': {e}"),
+                }
+            }
+        }
+        out.retain(|o| {
+            let Some((m, vs)) = things.get(&o.key) else { return true };
+            let place = DAffine3::from_scale_rotation_translation(DVec3::splat(o.voxel_size / vs), o.rotation, o.position);
+            people.push(m.still(place));
+            false
+        });
+    }
+
+    /// What a figure at `pos`, facing +x, carries in this pose.
+    pub fn carried(&self, rig: &Rig, local: &LocalPose, pos: DVec3, attached: &[Attachment]) -> (Vec<SceneObject>, Vec<ScenePerson>) {
+        let f = Figure {
+            pos,
+            yaw: 0.0,
+            rot: None,
+            scale: 1.0,
+            model: None,
+            rig: None,
+            clip: None,
+            motion: STILL,
+            attached,
+        };
+        let models: HashMap<String, Loaded> = attached
+            .iter()
+            .map(|a| (a.model.clone(), self.prefab_object(&a.model).ok()))
+            .collect();
+        let (mut out, mut people) = (Vec::new(), Vec::new());
+        let placed = rig.place(local, pos, 0.0);
+        for &(i, ..) in &placed {
+            let mut model = |n: &str| models.get(n).cloned().flatten();
+            carry(&mut out, &f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
+        }
+        self.smooth_things(&mut out, &mut people, &models);
+        (out, people)
+    }
+
+    /// The open world's level entities to draw: props as their models,
     /// rigged entities standing in their idle clip at its start.
-    pub fn level_objects(&self) -> Vec<SceneObject> {
+    pub fn level_scene(&self) -> (Vec<SceneObject>, Vec<ScenePerson>) {
         let Ok(list) = self.entity_list() else {
-            return Vec::new();
+            return Default::default();
         };
         let figs: Vec<Figure<'_>> = list
             .iter()
@@ -172,6 +237,6 @@ impl Session {
                 attached: &[],
             })
             .collect();
-        self.scene_objects(&figs, 0.0)
+        self.scene(&figs, 0.0)
     }
 }

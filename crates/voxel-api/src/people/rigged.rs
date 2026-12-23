@@ -10,6 +10,7 @@ use voxel_anim::{LocalPose, Rig};
 
 use voxel_human::Figure;
 
+use super::mould::{Mould, Saved};
 use super::{Extra, Made, Person, ScenePerson, make_with};
 
 pub struct Rigged {
@@ -272,7 +273,8 @@ fn refit(f: &mut Figure, rig: &Rig, grip: Option<Vec3>) {
 }
 
 impl Rigged {
-    pub fn new(p: &Person, rig: &Rig) -> Result<Rigged, String> {
+    /// `worn`: a Clay model on the same joints.
+    pub fn new(p: &Person, worn: Option<&Mould>, rig: &Rig) -> Result<Rigged, String> {
         let mut plain = Figure::new(&voxel_human::parse(&p.body)?);
         let handle = rig
             .parts
@@ -303,7 +305,10 @@ impl Rigged {
                 }
             })
             .collect();
-        let made = make_with(p, plain, &extras)?;
+        let mut made = make_with(p, plain, &extras)?;
+        if let Some(w) = worn {
+            made.wear(w);
+        }
         let held = held
             .into_iter()
             .map(|(hand, thing, fist)| {
@@ -467,33 +472,39 @@ fn shelf() -> &'static Mutex<HashMap<u64, Arc<Ready>>> {
     S.get_or_init(Default::default)
 }
 
-fn slot(p: &Person, rig: &Rig) -> (Arc<Ready>, bool) {
+fn slot(p: &Person, worn: Option<&Saved>, rig: &Rig) -> (Arc<Ready>, bool) {
     let parts: Vec<_> = rig.parts.iter().map(|q| (&q.name, &q.parent, q.pivot.map(f64::to_bits))).collect();
-    let key = super::key((serde_json::to_string(p).unwrap_or_default(), parts));
+    let key = super::key((serde_json::to_string(p).unwrap_or_default(), worn, parts));
     let mut all = shelf().lock().unwrap_or_else(|e| e.into_inner());
     let new = !all.contains_key(&key);
     (all.entry(key).or_default().clone(), new)
 }
 
 /// The person for this rig, made now if it has to be (a second or two).
-pub fn get(p: &Person, rig: &Rig) -> Result<Arc<Rigged>, String> {
-    slot(p, rig).0.get_or_init(|| Rigged::new(p, rig).map(Arc::new)).clone()
+pub fn get(p: &Person, worn: Option<&Saved>, rig: &Rig) -> Result<Arc<Rigged>, String> {
+    slot(p, worn, rig).0.get_or_init(|| dressed(p, worn, rig)).clone()
+}
+
+fn dressed(p: &Person, worn: Option<&Saved>, rig: &Rig) -> Result<Arc<Rigged>, String> {
+    let worn = worn.map(super::mould::get).transpose()?;
+    Rigged::new(p, worn.as_deref(), rig).map(Arc::new)
 }
 
 /// The same without waiting: none while it is made in the background.
-pub fn soon(p: &Person, rig: &Rig) -> Option<Result<Arc<Rigged>, String>> {
-    let (s, new) = slot(p, rig);
+pub fn soon(p: &Person, worn: Option<&Saved>, rig: &Rig) -> Option<Result<Arc<Rigged>, String>> {
+    let (s, new) = slot(p, worn, rig);
     if new {
-        let (s, p, rig) = (
+        let (s, p, worn, rig) = (
             s.clone(),
             p.clone(),
+            worn.cloned(),
             Rig {
                 clips: Default::default(),
                 ..rig.clone()
             },
         );
         std::thread::spawn(move || {
-            s.get_or_init(|| Rigged::new(&p, &rig).map(Arc::new));
+            s.get_or_init(|| dressed(&p, worn.as_ref(), &rig));
         });
     }
     s.get().cloned()
@@ -540,7 +551,7 @@ mod tests {
     #[test]
     fn a_person_takes_the_rigs_limbs_and_holds_its_sword() {
         let rig = rig();
-        let r = Rigged::new(&person(), &rig).unwrap();
+        let r = Rigged::new(&person(), None, &rig).unwrap();
         let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()]);
         let s = r.posed(&rig, &local, DAffine3::IDENTITY);
         let far = |a: &str, b: &str| (at(&r, &s, a) - at(&r, &s, b)).length();
@@ -585,7 +596,7 @@ mod tests {
             "things": [{"on": "blade", "clay": "model pole\nbox size=1.7,0.04,0.04 at=0.25,0,0\n"}]
         }))
         .unwrap();
-        let r = Rigged::new(&person, &rig).unwrap();
+        let r = Rigged::new(&person, None, &rig).unwrap();
         assert!(r.held[0].shaft.x > 0.99 && (r.held[0].ends[0] - 0.6).abs() < 0.03);
         let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()]);
         for (bend, slide) in [(40.0f64, 0.0f64), (70.0, 0.25), (90.0, -0.3)] {

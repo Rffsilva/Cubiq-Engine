@@ -108,8 +108,10 @@ pub struct Play {
     /// Reloads scripts into the server inside the editor when they change.
     scripts: Option<voxel_script::Watcher>,
     rigs: RigCache,
-    /// Smooth people by the name in their rig, and those to draw now.
-    persons: std::collections::HashMap<String, Option<std::sync::Arc<voxel_api::people::Person>>>,
+    /// Smooth people and models by the name in their rig, smooth things by
+    /// the name of their model, and all of them to draw now.
+    persons: std::collections::HashMap<String, Option<voxel_api::people::Source>>,
+    things: std::collections::HashMap<String, Option<voxel_api::people::mould::Saved>>,
     pub people: Vec<voxel_api::people::ScenePerson>,
     animators: Animators,
     /// Clip events of figures since the sound last took them: (feet, name).
@@ -181,6 +183,7 @@ impl Play {
             scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
             rigs: RigCache::default(),
             persons: Default::default(),
+            things: Default::default(),
             people: Vec::new(),
             animators: Animators::default(),
             clip_events: Vec::new(),
@@ -308,29 +311,73 @@ impl Play {
         self.rigs.get(name, |n| session.rig_get(n).ok())
     }
 
-    /// The smooth person drawn for a rig: none while it is being made, or
+    /// The smooth figure drawn for a rig: none while it is being made, or
     /// when it has none.
-    fn person(&mut self, rig: &voxel_anim::Rig) -> Option<std::sync::Arc<voxel_api::people::rigged::Rigged>> {
+    fn person(&mut self, rig: &voxel_anim::Rig) -> Option<voxel_api::people::Moved> {
         let name = rig.smooth.as_ref()?;
         let session = &self.client.core.session;
-        let p = self
+        let source = self
             .persons
             .entry(name.clone())
             .or_insert_with(|| {
                 session
-                    .person_get(name)
-                    .map_err(|e| log::warn!("smooth person '{name}': {}", e.message))
+                    .smooth_source(name)
+                    .map_err(|e| log::warn!("smooth figure '{name}': {}", e.message))
                     .ok()
             })
             .clone()?;
-        match voxel_api::people::rigged::soon(&p, rig)? {
+        match source.soon(rig)? {
             Ok(r) => Some(r),
             Err(e) => {
-                log::warn!("smooth person '{name}': {e}");
+                log::warn!("smooth figure '{name}': {e}");
                 self.persons.insert(name.clone(), None);
                 None
             }
         }
+    }
+
+    /// The smooth thing drawn for a model (`output smooth` in its Clay
+    /// text): none while it is being read, or when there is none.
+    fn thing(&mut self, name: &str) -> Option<std::sync::Arc<voxel_api::people::mould::Mould>> {
+        let session = &self.client.core.session;
+        let saved = self
+            .things
+            .entry(name.to_string())
+            .or_insert_with(|| session.clay_smooth(name).ok())
+            .clone()?;
+        match voxel_api::people::mould::soon(&saved)? {
+            Ok(m) => Some(m),
+            Err(e) => {
+                log::warn!("smooth model '{name}': {e}");
+                self.things.insert(name.to_string(), None);
+                None
+            }
+        }
+    }
+
+    /// Looks for smooth figures and things again: a model was saved.
+    pub fn forget_smooth(&mut self) {
+        self.persons.clear();
+        self.things.clear();
+    }
+
+    /// Takes the things out of `out` that have a smooth model, to be drawn
+    /// as that. `models`: name, id and voxel size of what is uploaded.
+    pub fn smooth_things<'a>(&mut self, out: &mut Vec<ObjectInstance>, models: impl Iterator<Item = (&'a String, u64, f64)>) {
+        let used: std::collections::HashSet<u64> = out.iter().map(|o| o.model).collect();
+        let smooth: std::collections::HashMap<u64, _> = models
+            .filter(|m| used.contains(&m.1))
+            .filter_map(|(name, id, voxel)| Some((id, (self.thing(name)?, voxel))))
+            .collect();
+        if smooth.is_empty() {
+            return;
+        }
+        out.retain(|o| {
+            let Some((m, voxel)) = smooth.get(&o.model) else { return true };
+            let place = glam::DAffine3::from_scale_rotation_translation(DVec3::splat(o.voxel_size / voxel), o.rotation, o.position);
+            self.people.push(m.still(place));
+            false
+        });
     }
 
     /// The entities in view, and in third person the player's own figure.
@@ -388,7 +435,8 @@ impl Play {
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {
                     let place = glam::DAffine3::from_scale_rotation_translation(DVec3::splat(scale), rot, feet);
-                    self.people.push(p.posed(&rig, &local, place));
+                    self.people
+                        .push(p.posed(&rig, &local, place, e.attached.iter().map(|a| a.part.as_str())));
                     // Only what it carries comes from models.
                     out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, |n| {
                         if e.attached.iter().any(|a| a.model == n) { model(n) } else { None }

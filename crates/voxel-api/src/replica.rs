@@ -149,8 +149,10 @@ impl Session {
         read_dir_files(&root, &root.join("assets").join("models"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("prefabs"), &mut out, &mut total)?;
         read_dir_files(&root, &root.join("assets").join("rigs"), &mut out, &mut total)?;
-        for name in self.person_list()? {
-            let f = format!("assets/people/{name}.json");
+        let people = self.person_list()?.into_iter().map(|n| format!("assets/people/{n}.json"));
+        // Smooth models, without the texts they were made from.
+        let clay = self.clay_list()?.into_iter().map(|n| format!("assets/clay/{n}.glb"));
+        for f in people.chain(clay.filter(|f| root.join(f).is_file())) {
             let b = std::fs::read(root.join(&f)).map_err(|e| ApiError::new(ErrorCode::Io, format!("{f}: {e}")))?;
             total += b.len() as u64;
             out.push((f, b));

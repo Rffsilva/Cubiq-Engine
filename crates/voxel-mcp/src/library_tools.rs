@@ -206,8 +206,17 @@ impl VoxelServer {
                 notes.push(format!("drawn {scale:.0}x life size so its fine voxels show"));
             }
             notes.push(format!("library_add {{\"names\": [\"{}\"]}} copies it into the game", a.name));
-            self.model_sheet(ct, pic.model, pic.palette, &format!("library-{}", a.name), a.view, (tw, th), notes)
-                .await
+            self.model_sheet(
+                ct,
+                pic.model,
+                pic.palette,
+                &format!("library-{}", a.name),
+                a.view,
+                (tw, th),
+                None,
+                notes,
+            )
+            .await
         };
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
@@ -245,5 +254,17 @@ impl VoxelServer {
         Parameters(a): Parameters<voxel_api::packs::CreditAdd>,
     ) -> Result<Json<voxel_api::packs::CreditsList>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| s.credits_add(&a)).await
+    }
+
+    #[tool(
+        description = "Clean up what the game no longer uses: project materials that no world, prefab, script, rig or settings file uses, and model files (assets/models) that no prefab or world refers to. Without apply it only lists them; look at the list, then call it again with apply: true. Everything that can still come back counts as used: undone edits, checkpoints and deleted worlds. Put materials you want for later, or that a script names from pieces (\"lava_\"..n), in keep. model_write tidies up after itself, so this is for models deleted, drafts dropped and projects from before."
+    )]
+    async fn project_clean(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<voxel_api::clean::Clean>,
+    ) -> Result<Json<voxel_api::clean::Cleaned>, ToolError> {
+        self.run(ct, std::time::Duration::from_secs(600), move |s, _, _| s.project_clean(&a))
+            .await
     }
 }

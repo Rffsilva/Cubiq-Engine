@@ -1,0 +1,18 @@
+model samurai "a young swordswoman in white and red"
+output smooth
+person woman young athletic muscle=0.4 weight=0.4 height=1.65 asian=0.85 european=0.35 african=0 eye_size=0.35 lips=0.3 nose_width=-0.25 shoulders=-0.35
+
+skin #e2b596 lips=#a03a42 brows=0.8
+eyes #3a2417
+hair ponytail #171112 length=0.4
+
+color white #e9e7e4
+color red #a81d28
+wear socks #f1efea legs=0.2 loose=0.0015
+wear shoes #efece6 trim=#a88a58 loose=0.0015 legs=0.05
+wear trousers red legs=0.9 loose=0.006 creases=0.2
+wear top white neck=crossed loose=0.02 arms=0.42 creases=0.5 low=-0.03 trim=#b9b2ad
+wear skirt red up=0.075 length=0.8 top=0.125,0.152 hem=0.27,0.32 pleats=20 pleat_depth=0.013 joints=skirt,hem
+wear skirt white up=0.078 length=0.74 top=0.144,0.17 hem=0.315,0.37 arc=52,308 pleats=9 pleat_depth=0.008 joints=skirt,hem
+wear belt #7c1a28 low=0.15 loose=0.044 creases=0.7
+wear sleeves white length=0.02 top=0.066,0.072 hem=0.1,0.24 joints=sleeve

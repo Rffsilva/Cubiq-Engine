@@ -1935,7 +1935,8 @@ impl PlaySession {
         let mut w = self.core.session.world_terrain_ref()?;
         // A camera behind the player shows the player's own figure too.
         let outside = skip.is_some_and(|id| self.bots.iter_mut().any(|b| b.client.entity == id && b.client.own_figure_shown()));
-        w.objects = std::sync::Arc::new(self.objects(skip.filter(|_| !outside)));
+        let (objects, people) = self.scene(skip.filter(|_| !outside));
+        (w.objects, w.people) = (std::sync::Arc::new(objects), std::sync::Arc::new(people));
         let time = self.core.sim.tick as f64 * voxel_sim::DT;
         // The time of day and lighting the game's scripts set (for this
         // player only, or for everyone).
@@ -1963,8 +1964,8 @@ impl PlaySession {
         Ok(w)
     }
 
-    /// The game's entities as objects at this tick (see [`Self::world_ref`]).
-    pub fn objects(&self, skip: Option<u32>) -> Vec<voxel_api::render::SceneObject> {
+    /// The game's entities to draw at this tick (see [`Self::world_ref`]).
+    fn scene(&self, skip: Option<u32>) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
         use voxel_api::session::figures::{Figure, STILL, playing};
         let dt = voxel_sim::DT;
         let figs: Vec<Figure<'_>> = self
@@ -2002,9 +2003,9 @@ impl PlaySession {
             })
             .collect();
         let t = self.core.sim.tick as f64 * dt;
-        let mut out = self.core.session.scene_objects(&figs, t);
+        let (mut out, people) = self.core.session.scene(&figs, t);
         out.extend(self.effect_objects(skip, t));
-        out
+        (out, people)
     }
 
     /// Particles of the effects bots were told to show (each once, however

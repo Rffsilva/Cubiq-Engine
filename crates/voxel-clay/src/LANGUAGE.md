@@ -54,6 +54,8 @@ How shapes meet in a part:
 - `cut ball ...` takes away, `keep box ...` leaves only what is inside.
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
+  On a `plate` with `curve=`, a `paint plate` (or `cut plate`) with the same
+  `plane=` and `curve=` lies along the bend.
 - `raise tube ...` and `dent tube ...` work the skin that is there, like a
   finger in clay: veins, wrinkles, scars, folds, the line between two
   muscles. `r=` is how wide the stroke is, `by=` how high or deep. The
@@ -114,11 +116,16 @@ before the side reads `arm2_r`; the parts of an extra arm `arm3` are
 one `pair` line serves both sides. Positive `turn` bends forward, leans to
 the right and twists to the right.
 
-`melt=0.05` lets a part flow into its parent without a seam (shoulders,
-necks). `to NAME` goes back to add more to a part; `bare NAME` removes its
-shapes but keeps the joint; `drop NAME` removes it.
+Parts may touch or sink into each other: each stays whole under the other,
+so nothing is missing when they move apart. `melt=0.05` lets a part flow into
+its parent without a seam (shoulders, necks). `to NAME` goes back to add more
+to a part; `bare NAME` removes its shapes but keeps the joint; `drop NAME`
+removes it.
 
-`meant wing=6 arm=3 leg=2` says what must be there; the engine counts.
+`meant wing=6 arm=3 leg=2` says what must be there; the engine counts. Parts
+of one name that hang on each other (`tail tail2 tail3`, the links of a
+chain) are one tail in three pieces: `meant tail=1` and `meant tail=3` are
+both right.
 
 `pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
 twist swing spread`), without changing the model at rest.
@@ -134,12 +141,51 @@ words, `ranger` is a whole text). Its joints are parts to put clothes,
 armour and horns on. Use it for every realistic human; build other bodies,
 creatures and stylised figures from shapes and the kit.
 
-`output` says how the model is shown. `voxels`, when nothing is said: cubes
-like the world's. `smooth`: one skin with fine pictures on it that bends at
+`output` says how the model is shown; without it the game's look decides
+(tool `project_look`; voxels unless it was changed). `voxels`: cubes like the
+world's. `smooth`: one skin with fine pictures on it that bends at
 the joints, for people and other things that move and are seen up close.
 The rest of the text is the same for both. In a smooth model parts that
 `melt` bend softly where they meet, others turn stiffly; `cling` on a part
-makes it bend with a `person`'s body under it, as cloth does.
+makes it bend with a `person`'s body under it, as cloth does. Arms that hang
+against the body are worked out held away from it, so they do not stick.
+
+### Skin, eyes, hair and clothes of a person
+
+    skin #c99474 lips=#a8505a brows=0.6 stubble=0 freckles=0.5
+    eyes #4f6b3c
+    hair ponytail #5a2f1a length=0.3
+    wear shoes #3b2819 legs=0.8 stuff=leather
+    wear trousers #4a4438 legs=0.95
+    wear top #35503a arms=0.9 neck=high loose=0.012
+    wear skirt #35503a up=0.09 length=0.42 top=0.135,0.165 hem=0.23,0.23 pleats=14
+    wear belt #5a3b26 low=0.05 loose=0.03 stuff=leather
+
+They are cut and grown on the real body, bend with it, and need a `person`
+line. Colours are `#rrggbb` or the name of a `color` above.
+
+- `hair`: none crop swept bob long ponytail bun topknot; `length` in metres
+  of what hangs.
+- `wear` one line for each piece, in the order they are put on, each over
+  the last: top trousers belt socks shoes skirt sleeves. All take `stuff`
+  (cloth silk leather), `trim` (a second colour), `loose` (metres off the
+  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints, or how
+  high a belt is.
+  `arms` and `legs` say how far down it reaches, 1 = wrist or ankle; `neck`
+  of a top is round vee crossed high.
+- `skirt` and `sleeves` hang: `up` (metres of the waist over the hips),
+  `length`, `top` and `hem` (half its depth, half its width), `arc=from,to`
+  (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`
+  (starts of the names of rig parts that swing it). Of sleeves `top` is how
+  thick and `hem` how far under the arm they are at the elbow and the wrist.
+- No `wear` line: everyday clothes. `wear none`: a plain suit. Hips, and a
+  woman's chest, are never bare.
+- Armour, hats, swords and capes are shapes like any other, in a part on
+  the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
+
+With `output smooth` the game draws skin, cloth and strands of hair; the
+voxel version wears the same in cubes. Paint and `dent` lines on the body
+show only on a person without these lines.
 
 ## Colours
 
@@ -196,8 +242,10 @@ KIT_TABLE
 part), `shoulder`, `hip_side`, `leg_long`. Its head's joint is at the chin:
 the top of the head is `head_size` up, the eyes at half.
 
-Your own pieces: `def NAME a=1 b=0.5` ... `end`. Inside, `for i 1..6` ...
-`end` and `if a>1` ... `else` ... `end`.
+Your own pieces: `def NAME a=1 b=0.5` ... `end`, used like a kit piece.
+Inside, `for i 1..6` ... `end` and `if a>1` ... `else` ... `end`. A piece may
+`cut`, `keep`, `paint`, `raise` and `dent` too: that works on the piece's own
+shapes and never on what is around it.
 
 For clothes and armour: put them in a part of their own on the joint they
 move with, and size them from `head_size`, `body_unit` and `arm_thick`, not

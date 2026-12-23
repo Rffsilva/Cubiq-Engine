@@ -1,6 +1,7 @@
 //! From distances to faces, and faces made fewer.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use glam::{IVec3, Mat3, Vec3};
 
@@ -88,6 +89,34 @@ fn solve(a: [[f32; 3]; 3], b: Vec3) -> Vec3 {
     m.inverse() * b
 }
 
+/// A fast hash for places on a grid, which nobody makes up to do harm.
+#[derive(Default)]
+struct Stir(u64);
+
+type Quick<K, V> = HashMap<K, V, BuildHasherDefault<Stir>>;
+
+impl Hasher for Stir {
+    fn finish(&self) -> u64 {
+        self.0 ^ self.0 >> 32
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes.chunks(4) {
+            let mut n = [0u8; 4];
+            n[..b.len()].copy_from_slice(b);
+            self.write_u32(u32::from_le_bytes(n));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ n as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_i32(&mut self, n: i32) {
+        self.write_u32(n as u32);
+    }
+}
+
 const B: i32 = 8;
 
 /// Faces of one group on a grid of `cell`, lined up with `turn`.
@@ -116,7 +145,7 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
     // Corners near the surface, block by block.
     let blocks = n / B + IVec3::ONE;
     let reach = cell.length() * B as f32 * 0.5 + cell.length();
-    let mut near: HashMap<IVec3, f32> = HashMap::new();
+    let mut near: Quick<IVec3, f32> = Quick::default();
     let mut todo: Vec<(IVec3, i32)> = Vec::new();
     // Coarse to fine, so empty space costs little.
     let big = 4;
@@ -128,22 +157,28 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
         }
     }
     let mut live = Vec::new();
-    while let Some((b, s)) = todo.pop() {
-        let mid = at(b * B) + turn * (cell * (B * s) as f32 * 0.5);
-        let r = reach * s as f32;
-        if f.at(g, mid).d.abs() > r * 1.35 {
-            continue;
-        }
-        if s == 1 {
-            live.push(b);
-        } else {
-            let h = s / 2;
-            for i in 0..8 {
-                todo.push((b + IVec3::new(i & 1, i >> 1 & 1, i >> 2) * h, h));
+    while !todo.is_empty() {
+        let kept = spread(todo.chunks(256).collect(), |some| {
+            some.iter()
+                .filter(|(b, s)| {
+                    let mid = at(*b * B) + turn * (cell * (B * s) as f32 * 0.5);
+                    let r = reach * *s as f32 * 1.35;
+                    f.at_within(g, mid, r).d.abs() <= r
+                })
+                .copied()
+                .collect::<Vec<_>>()
+        });
+        todo = Vec::new();
+        for (b, s) in kept.into_iter().flatten() {
+            if s == 1 {
+                live.push(b);
+                continue;
             }
+            let h = s / 2;
+            todo.extend((0..8).map(|i| (b + IVec3::new(i & 1, i >> 1 & 1, i >> 2) * h, h)));
         }
     }
-    let on: std::collections::HashSet<IVec3> = live.iter().copied().collect();
+    let on: std::collections::HashSet<IVec3, BuildHasherDefault<Stir>> = live.iter().copied().collect();
     let felt = spread(live.chunks(16).collect(), |live| {
         let mut out = Vec::new();
         for b in live {
@@ -152,8 +187,9 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
             const H: i32 = (B + 2) / 2;
             for h in 0..H * H * H {
                 let h = IVec3::new(h % H, h / H % H, h / H / H) * 2;
-                let mid = f.at(g, at(*b * B + h) + turn * (cell * 0.5)).d;
-                let far = mid.abs() > cell.length() * 0.5 * 1.35 + cell.max_element() * 1.35;
+                let clear = cell.length() * 0.5 * 1.35 + cell.max_element() * 1.35;
+                let mid = f.at_within(g, at(*b * B + h) + turn * (cell * 0.5), clear).d;
+                let far = mid.abs() > clear;
                 for i in 0..8 {
                     let o = h + IVec3::new(i & 1, i >> 1 & 1, i >> 2);
                     if o.max_element() > B {
@@ -165,7 +201,7 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
                         continue;
                     }
                     let c = *b * B + o;
-                    let d = if far { mid } else { f.at(g, at(c)).d };
+                    let d = if far { mid } else { f.at_within(g, at(c), clear).d };
                     out.push((c, if d == 0.0 { 1e-9 } else { d }));
                 }
             }
@@ -180,7 +216,7 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
         sum: Vec3,
         n: f32,
     }
-    let mut cells: HashMap<IVec3, Cell> = HashMap::new();
+    let mut cells: Quick<IVec3, Cell> = Quick::default();
     let mut quads: Vec<([IVec3; 4], bool)> = Vec::new();
     let axes = [IVec3::X, IVec3::Y, IVec3::Z];
     let mut keys: Vec<IVec3> = near.keys().copied().collect();
@@ -200,7 +236,7 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
                     let t = (da / (da - db)).clamp(0.05, 0.95);
                     p = a + (b - a) * t;
                     let d = f.at(g, p).d;
-                    if d.abs() < small * 1e-4 {
+                    if d.abs() < small * 2e-3 {
                         break;
                     }
                     if (d < 0.0) == (da < 0.0) {
@@ -239,7 +275,7 @@ fn contour(f: &Field, g: &Group, cell: Vec3, turn: Mat3) -> Mesh {
         }
     }
     let mut out = Mesh::default();
-    let mut id: HashMap<IVec3, u32> = HashMap::new();
+    let mut id: Quick<IVec3, u32> = Quick::default();
     let mut place = |c: IVec3, out: &mut Mesh| -> u32 {
         *id.entry(c).or_insert_with(|| {
             let e = &cells[&c];
@@ -475,12 +511,16 @@ fn line(a: Vec3, b: Vec3) -> f32 {
 }
 
 fn tints(f: &Field, g: &Group, m: &Mesh) -> Vec<Vec3> {
-    (0..m.faces.len())
-        .map(|t| {
-            let c = m.corners(t);
-            f.paint(g, (c[0] + c[1] + c[2]) / 3.0).0.rgb
-        })
-        .collect()
+    let each: Vec<usize> = (0..m.faces.len()).collect();
+    spread(each.chunks(2000).collect(), |some| {
+        some.iter()
+            .map(|t| {
+                let c = m.corners(*t);
+                f.paint(g, (c[0] + c[1] + c[2]) / 3.0).0.rgb
+            })
+            .collect::<Vec<_>>()
+    })
+    .concat()
 }
 
 fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
@@ -553,7 +593,9 @@ pub fn spread<T: Send, R: Send>(jobs: Vec<T>, work: impl Fn(T) -> R + Sync) -> V
                 })
             })
             .collect();
-        hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        // A panic goes on to the caller: dropped, it would leave holes.
+        let done = hands.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        done.flatten().collect()
     });
     out.sort_by_key(|o| o.0);
     out.into_iter().map(|o| o.1).collect()
