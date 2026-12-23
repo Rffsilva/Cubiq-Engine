@@ -5003,6 +5003,7 @@ name = "voxel-gen"
 version = "0.9.0"
 dependencies = [
  "glam",
+ "log",
  "schemars",
  "serde",
  "serde_json",

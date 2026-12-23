@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 voxel-core.workspace = true
 glam.workspace = true
+log.workspace = true
 serde.workspace = true
 schemars.workspace = true
 

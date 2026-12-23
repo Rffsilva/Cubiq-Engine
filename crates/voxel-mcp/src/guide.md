@@ -1849,6 +1849,12 @@ after every larger change.
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
 
+- Many models: a world may place thousands. Only those in use (land being
+  built near a player, a picture, a collision) are unpacked, up to 128 MB
+  for the whole program; the rest stay in their files. The environment
+  variable `CUBIQ_MODEL_MB` sets another amount, for example 32 for many
+  agents testing side by side on one machine.
+
 ## How many players does it hold?
 
 - `play_load_test` fills the real game server, with the game's scripts,

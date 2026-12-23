@@ -242,7 +242,7 @@ impl Canvas {
 
     /// A flat model from the front (+z), x to the right and y up.
     fn front(&mut self, m: &VoxelModel, palette: &[MaterialGpu]) {
-        let s = m.size();
+        let (s, m) = (m.size(), m.open());
         let n = self.n as f32;
         let k = n * 0.94 / s.x.max(s.y) as f32;
         let (x0, y0) = ((n - s.x as f32 * k) * 0.5, (n - s.y as f32 * k) * 0.5);
@@ -267,7 +267,7 @@ impl Canvas {
     }
 
     fn voxels_in(&mut self, m: &VoxelModel, palette: &[MaterialGpu], share: f32) {
-        let s = m.size();
+        let (s, m) = (m.size(), m.open());
         let solid = |v: IVec3| m.get(v).is_some_and(|x| x != 0 && x != MODEL_KEEP);
         let c30 = (std::f32::consts::PI / 6.0).cos();
         let proj = |x: f32, y: f32, z: f32| Vec2::new((x - z) * c30, (x + z) * 0.5 - y);
