@@ -116,7 +116,7 @@ pub struct Settings {
     /// instead of flat cube faces: 0 = never, 1 = on moving things only
     /// (characters, props), 2 = the world too.
     pub round_light: u32,
-    /// Grass blades, leaves and fur: 0 = off, 1 = up to 16 m away, 2 = up
+    /// Grass blades, leaves and fur: 0 = off, 1 = up to 14 m away, 2 = up
     /// to 32 m and more of them.
     pub strand_quality: u32,
 }

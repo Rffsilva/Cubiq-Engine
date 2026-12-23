@@ -297,7 +297,7 @@ go back to if they do not like the result.
   `wind` (`lighting_set`: 0 still, 1 breeze, 3 storm; `wind_heading`) and
   bend away from characters walking through. They are only a look: they
   collide with nothing, `raycast` and `ground_height` ignore them, and
-  they are drawn near the camera only (16 m, 32 m on fast computers), so
+  they are drawn near the camera only (14 m, 32 m on fast computers), so
   a player cannot hide in them unless a script says so. Characters get
   fur too: use the material on the model's voxels. For a mown path, paint
   the ground with a material without strands. Seen through glass or
