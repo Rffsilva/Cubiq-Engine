@@ -75,7 +75,8 @@ over between calls, so use a saved play test (`play_test_run`) or
   keeps a looping sound playing in a named slot ("weather", "place",
   "music"); another name crossfades, `nil` fades out; `game.loop_to(p,
   slot, ...)` gives one player their own (a cave), `game.end_loop(slot,
-  p)` brings back everyone's. `play_state` bots list `loops`;
+  p)` brings back everyone's. Up to 32 slots for everyone plus 32 of each
+  player's own. `play_state` bots list `loops`;
   `play_step` `sounds` show each change with its `slot`.
 - `game.attach(id, part, model, {scale, offset, turn})` /
   `game.detach(id, part?)` / `game.attached(id)`: weapons, helmets and
@@ -1069,7 +1070,9 @@ its own copy.
   **interact** (E), plus the **number keys** (`"key1"` to `"key9"`,
   `"key0"`: hotbar slots, abilities) and the **mouse wheel**
   (`"scroll_up"`, `"scroll_down"`), `"drop"` (Q) and, in games that
-  take it with `game.set_keys{own_menu = true}`, `"menu"` (Esc), all
+  take it with `game.set_keys{own_menu = true}`, `"menu"` (Esc; the menu
+  can stop the world with `game.pause(true)` until its close button calls
+  `game.pause(false)`; `play_state` shows `paused`), all
   reaching scripts as the
   `"action"` event. They do nothing by themselves: the game's scripts
   decide. The quick way is the kit, with no script at all. Bots press
@@ -1789,6 +1792,8 @@ after every larger change.
 
 - `play_start` runs the real game server on the open world with bot
   players (real clients, in memory). Nothing moves until `play_step`.
+  Its `log` holds what the scripts wrote while loading and in the first
+  tick, errors included ("ERROR ..."): read it before stepping.
 - `play_step` runs ticks (30 per second). Steer bots with `move` [x, z]
   or `toward` a point (straight line; walls are not avoided), plus
   `jump`, `run`, a one-time `action` (dig/build), `act` (press an

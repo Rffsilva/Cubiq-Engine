@@ -83,6 +83,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "stamp",
     "edits",
     "set_fall_limit",
+    "pause",
+    "paused",
     "strike",
     "strike_check",
     "set_breaking",
