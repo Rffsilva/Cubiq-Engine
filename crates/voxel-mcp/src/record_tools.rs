@@ -698,7 +698,12 @@ impl VoxelServer {
                         RecordCamera::Fixed { .. } => (fixed.expect("resolved above"), None),
                         RecordCamera::Orbit(o) => (o.pose(ran as f64 / ticks as f64), None),
                     };
-                    let world = p.world_ref(skip)?;
+                    let mut world = p.world_ref(skip)?;
+                    if let RecordCamera::Bot { bot } = &cam {
+                        let eye = DVec3::from_array(camera.position);
+                        let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
+                        std::sync::Arc::make_mut(&mut world.objects).extend(hand);
+                    }
                     let key = scene_key(&world, &camera);
                     let img = match &last {
                         Some((k, img)) if *k == key => img.clone(),

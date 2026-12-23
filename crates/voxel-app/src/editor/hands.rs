@@ -7,7 +7,8 @@
 //! shrunk towards the eye (which looks the same) so they stay clear of a
 //! wall the player stands against.
 
-use glam::{DMat3, DQuat, DVec3, IVec3};
+use glam::DVec3;
+use voxel_api::hands::{self as shared, HandMotion, Held, SWING};
 use voxel_egui::egui::{self, Color32, Stroke};
 use voxel_net::proto::{BlockCursor, FirstPerson, Hand};
 use voxel_render::ObjectInstance;
@@ -16,25 +17,15 @@ use super::view::{ViewCam, box_edges};
 
 /// Object model id of the plain arm.
 pub const ARM_MODEL: u64 = 0xF1A7_0000_0000_0002;
-/// The arm and held things are drawn this much smaller and nearer.
-const SHRINK: f64 = 0.25;
-/// Seconds of one swing, and of drawing a newly held thing.
-const SWING: f64 = 0.28;
-const DRAW: f64 = 0.22;
+#[cfg(test)]
+use voxel_api::hands::SHRINK;
 
 /// A drawable model: (renderer id, voxel size, box in metres).
 pub type HandModel = (u64, f64, DVec3);
 
 /// A plain arm, its long side along z: a sleeve and a hand.
-pub fn arm_model() -> (IVec3, Vec<u16>) {
-    let id = |n: &str| voxel_api::materials::resolve("m", &n.into()).unwrap_or(1);
-    let (sleeve, skin) = (id("brick_red"), id("sand"));
-    let s = IVec3::new(4, 4, 12);
-    let mut v = Vec::with_capacity((s.x * s.y * s.z) as usize);
-    for z in 0..s.z {
-        v.extend(std::iter::repeat_n(if z < 6 { sleeve } else { skin }, (s.x * s.y) as usize));
-    }
-    (s, v)
+pub fn arm_model() -> (glam::IVec3, Vec<u16>) {
+    shared::arm_model()
 }
 
 /// The moving parts of the arm.
@@ -93,70 +84,42 @@ impl HandState {
     pub fn objects(
         &self,
         eye: DVec3,
-        (fwd, right, up): (DVec3, DVec3, DVec3),
+        basis: (DVec3, DVec3, DVec3),
         now: f64,
         mut model: impl FnMut(Option<&str>) -> Option<HandModel>,
     ) -> Vec<ObjectInstance> {
         let Some(hand) = &self.shown else { return Vec::new() };
-        let pi = std::f64::consts::PI;
-        let s = self.swing.map_or(0.0, |t| ((now - t) / SWING).clamp(0.0, 1.0));
-        let (hit, arc) = ((s.sqrt() * pi).sin(), (s * pi).sin());
-        // Right, up and forward from the eye, metres at full size.
-        let mut at = DVec3::new(-0.32 * hit, 0.16 * (s.sqrt() * 2.0 * pi).sin(), 0.18 * arc);
-        let drawn = ((now - self.since) / DRAW).clamp(0.0, 1.0);
-        at.y -= 0.55 * (1.0 - drawn).powi(2);
-        at.x += self.step.sin() * 0.030 * self.sway;
-        at.y -= (self.step.cos() * 0.035).abs() * self.sway;
-        let turn = |yaw: f64, pitch: f64, roll: f64| {
-            DQuat::from_rotation_y(yaw.to_radians())
-                * DQuat::from_rotation_x(pitch.to_radians())
-                * DQuat::from_rotation_z(roll.to_radians())
+        let held = held(hand);
+        let motion = HandMotion {
+            swing: self.swing.map(|t| now - t),
+            shown: now - self.since,
+            step: self.step,
+            sway: self.sway,
         };
-        // In hand space x is right, y up and z towards the player.
-        let (name, place, pose, size) = match &hand.model {
-            None => {
-                let p = DVec3::new(0.68, -0.58, 0.90);
-                (
-                    hand.arm.as_deref(),
-                    p,
-                    turn(196.0 + 34.0 * hit, -16.0 - 26.0 * arc, 8.0 - 18.0 * hit),
-                    0.85,
-                )
-            }
-            Some(m) => {
-                let Some((_, _, b)) = model(Some(m)) else { return Vec::new() };
-                if b.min_element() < b.max_element() * 0.3 {
-                    // Flat things (tools) are seen from the side, their top
-                    // right corner pointing away and up.
-                    let p = DVec3::new(0.57, -0.35, 0.95);
-                    let q = turn(28.0 + 22.0 * hit, 0.0, 0.0) * turn(-30.0 * arc, 0.0, 12.0 + 52.0 * arc);
-                    (Some(m.as_str()), p, q, 0.58)
-                } else {
-                    let p = DVec3::new(0.64, -0.50, 1.05);
-                    (Some(m.as_str()), p, turn(45.0 + 24.0 * hit, -34.0 * arc, 0.0), 0.31)
-                }
-            }
-        };
-        let Some((id, voxel, bounds)) = model(name) else {
+        let Some(p) = shared::place(&held, motion, |n| model(Some(n)).map(|m| m.2)) else {
             return Vec::new();
         };
-        // The game's own size, place and turn for this item (game.hold).
-        let mut p = place + at;
-        if let Some([r, u, f]) = hand.offset {
-            p += DVec3::new(r, u, f);
-        }
-        let pose = match hand.turn {
-            Some([y, pi, r]) => pose * turn(y, pi, r),
-            None => pose,
+        let Some((id, voxel, bounds)) = model(p.name) else {
+            return Vec::new();
         };
-        let size = size * hand.scale.unwrap_or(1.0);
-        let to_world = DQuat::from_mat3(&DMat3::from_cols(right, up, -fwd));
+        let (position, rotation, voxel_size) = p.in_world(eye, basis, voxel, bounds);
         vec![ObjectInstance {
             model: id,
-            position: eye + (right * p.x + up * p.y + fwd * p.z) * SHRINK,
-            rotation: (to_world * pose).normalize(),
-            voxel_size: voxel * size / bounds.max_element() * SHRINK,
+            position,
+            rotation,
+            voxel_size,
         }]
+    }
+}
+
+/// The script's hand as the shared placing rules take it.
+fn held(h: &Hand) -> Held<'_> {
+    Held {
+        model: h.model.as_deref(),
+        arm: h.arm.as_deref(),
+        scale: h.scale,
+        offset: h.offset,
+        turn: h.turn,
     }
 }
 
