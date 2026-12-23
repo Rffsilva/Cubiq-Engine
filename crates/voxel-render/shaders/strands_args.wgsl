@@ -18,6 +18,8 @@ struct ArgParams {
     density: f32,
 }
 @group(0) @binding(2) var<uniform> ap: ArgParams;
+// medium.wgsl's answer: word 6 = the material the camera is in, 0 = none.
+@group(0) @binding(3) var<storage, read> medium: array<u32>;
 
 @compute @workgroup_size(1)
 fn begin() {
@@ -58,7 +60,8 @@ fn size_gather() {
 @compute @workgroup_size(1)
 fn size_rest() {
     args[4] = 5u;
-    args[5] = min(ctl[2], ap.strand_cap);
+    // None for a camera under water: strands know nothing of its haze.
+    args[5] = select(0u, min(ctl[2], ap.strand_cap), medium[6] == 0u);
     args[6] = 0u;
     args[7] = 0u;
     args[8] = (min(ctl[1], ap.tuft_cap) + 63u) / 64u;

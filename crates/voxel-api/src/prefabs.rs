@@ -262,6 +262,7 @@ impl Session {
                         metal: x.metal,
                         variation: 0.2,
                         liquid: false,
+                        transparency: if x.glass && !x.metal { 0.75 } else { 0.0 },
                         strands: None,
                         description: format!("colour from {path}"),
                     })?;

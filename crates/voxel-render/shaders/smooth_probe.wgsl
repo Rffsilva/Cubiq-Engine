@@ -46,7 +46,9 @@ fn probe_ray(slope: f32) -> RayParams {
 fn sun_reaches(o: vec3<f32>) -> f32 {
     var p = probe_ray(frame.cone_slope * 8.0);
     p.max_steps = frame.shadow_steps / 2u;
-    return select(1.0, 0.0, trace(o, frame.sun, 0.0, 2000.0, 0u, p).hit);
+    let h = trace(o, frame.sun, 0.0, 2000.0, 0u, p);
+    // CLEAR PROBE SUN
+    return select(1.0, 0.0, h.hit);
 }
 
 // What a lit face sends back.
@@ -91,10 +93,12 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
         let s = sqrt(max(1.0 - z * z, 0.0));
         let d = vec3<f32>(cos(a) * s, z, sin(a) * s);
         let h = trace(o, d, 0.0, 120.0, 0u, probe_ray(frame.cone_slope * 8.0));
+        // CLEAR PROBE RAY
         var c = gi_sky(d);
         if (h.hit) {
             c = light_of(h, o + d * h.t, r);
         }
+        // CLEAR PROBE THROUGH
         // Not from inside something.
         let sound = select(1.0, 0.0, h.hit && h.t <= 0.0);
         c = min(c, vec3<f32>(16.0));
@@ -111,6 +115,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
                 let q = trace(o, way, 0.0, dist, 0u, probe_ray(frame.cone_slope));
                 if (!(q.hit && q.t < dist - 1.5 * e.radius)) {
                     let d2 = max(dist * dist, 4.0 * e.radius * e.radius);
+                    // CLEAR PROBE LAMP
                     shine = min(e.glow * (1.5 * e.radius * e.radius / d2 * e.weight), vec3<f32>(64.0));
                 }
             }

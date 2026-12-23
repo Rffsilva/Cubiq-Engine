@@ -1,4 +1,4 @@
-// Ambient occlusion of the voxel face a pixel shows, for shade.wgsl. It
+// Ambient occlusion of a voxel face, for shade.wgsl and clear.wgsl. It
 // lives there and not in primary.wgsl: next to the ray walk it took the walk
 // registers it needs in every step, 3 to 4 ms a frame on an M1.
 
@@ -53,7 +53,7 @@ fn face_ao(level: u32, face: u32, p: vec3<f32>) -> f32 {
 struct BrickRef {
     cell: vec3<i32>, // brick coordinate (voxel >> 3)
     state: u32,      // 0 empty, 1 solid, 2 mixed (index valid), 3 unknown
-    index: u32,
+    index: u32,      // mixed: the brick; solid: its material
 }
 
 // The brick holding voxel `ip`, resolved once.
@@ -74,6 +74,7 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
     }
     if ((e & SOLID_BIT) != 0u) {
         r.state = 1u;
+        r.index = e & 0xffffu;
         return r;
     }
     let sr = chunks[(e - 2u) * CHUNK_WORDS + 2u + cell64((ip >> vec3<u32>(6u)) & vec3<i32>(3))];
@@ -83,6 +84,7 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
     }
     if ((sr & SOLID_BIT) != 0u) {
         r.state = 1u;
+        r.index = sr & 0xffffu;
         return r;
     }
     let br = sectors[ref_index(sr) * SECTOR_WORDS + 16u + cell512((ip >> vec3<u32>(3u)) & vec3<i32>(7))];
@@ -90,6 +92,7 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
         r.state = 0u;
     } else if ((br & SOLID_BIT) != 0u) {
         r.state = 1u;
+        r.index = br & 0xffffu;
     } else {
         r.state = 2u;
         r.index = ref_index(br);
@@ -99,14 +102,19 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
 
 // Same answer as solid_at, using the cached brick when `ip` lies in it.
 fn ao_solid(level: u32, b: BrickRef, ip: vec3<i32>) -> bool {
+    var s = false;
     if (b.state != 3u && all((ip >> vec3<u32>(3u)) == b.cell)) {
         if (b.state == 2u) {
             let vi = cell512(ip & vec3<i32>(7));
-            return ((bricks[b.index * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+            s = ((bricks[b.index * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
+        } else {
+            s = b.state == 1u;
         }
-        return b.state == 1u;
+    } else {
+        s = solid_at(level, ip);
     }
-    return solid_at(level, ip);
+    // CLEAR AO
+    return s;
 }
 
 fn corner_ao(s1: f32, s2: f32, c: f32) -> f32 {

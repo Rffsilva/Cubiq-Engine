@@ -389,6 +389,7 @@ impl Renderer {
         self.world.set_materials(&self.ctx.queue, &p.list);
         if self.textures.update(&self.ctx, p) {
             self.passes.set_textures(&self.ctx, &self.textures);
+            self.smooth_bound = false;
         }
     }
 
@@ -500,6 +501,9 @@ impl Renderer {
         let (forward, right, up) = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
         self.objects.prepare(&self.ctx.queue, input.camera.to_metres(), pixel_angle as f64);
+        let clear = &self.world.clear;
+        self.passes
+            .set_all_solid(&self.ctx.queue, !self.world.seen.meets(clear) && !self.objects.seen.meets(clear));
         let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
         let prev = self.prev.as_ref();
         let prev_delta = prev
@@ -623,9 +627,17 @@ impl Renderer {
         if people {
             let sun = input.sun.normalize();
             let camera = input.camera.to_metres();
-            self.smooth
-                .prepare(&self.ctx, camera, (forward, right, up), sun, size, jitter, self.frame_index);
-            if self.smooth.fit(&self.ctx, alloc) || !self.smooth_bound {
+            self.smooth.prepare(
+                &self.ctx,
+                camera,
+                (forward, right, up),
+                sun,
+                size,
+                jitter,
+                self.frame_index,
+                self.passes.see_through(),
+            );
+            if self.smooth.fit(&self.ctx, alloc, self.passes.medium_buffer().is_some()) || !self.smooth_bound {
                 self.passes.bind_smooth(&self.ctx, &self.smooth);
                 self.smooth_bound = true;
             }
@@ -703,6 +715,12 @@ impl Renderer {
             let t = self.timers.pass("smooth");
             p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
             split.cut(&mut enc, "smooth");
+        }
+        // After people, who may stand behind glass or in water.
+        if p.see_through() {
+            let t = self.timers.pass("clear");
+            p.clear(&mut enc, parity, people, self.timers.compute_writes(t));
+            split.cut(&mut enc, "clear");
         }
         // After people, so that grass stands in front of their feet.
         if strands_on && let Some(s) = &self.strands {

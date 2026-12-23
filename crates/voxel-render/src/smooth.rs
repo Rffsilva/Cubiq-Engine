@@ -75,7 +75,8 @@ struct ViewUniform {
     up: [f32; 3],
     frame: u32,
     jitter: [f32; 2],
-    pad: [f32; 2],
+    through: f32,
+    pad: f32,
 }
 
 /// A figure on the GPU (`struct Figure` in smooth_people.wgsl).
@@ -105,6 +106,9 @@ pub(crate) struct Targets {
     pub normal: wgpu::TextureView,
     pub extra: wgpu::TextureView,
     pub distance: wgpu::TextureView,
+    /// Lit figures behind water and glass, for the clear pass; one pixel
+    /// when there is no such pass.
+    pub behind: wgpu::TextureView,
     depth: wgpu::TextureView,
     size: (u32, u32),
 }
@@ -505,8 +509,9 @@ impl SmoothGpu {
         self.targets.as_ref()
     }
 
-    /// Makes the pictures for `alloc` pixels. True if they are new.
-    pub(crate) fn fit(&mut self, ctx: &GpuContext, alloc: (u32, u32)) -> bool {
+    /// Makes the pictures for `alloc` pixels; `through`: see-through
+    /// materials are on. True if they are new.
+    pub(crate) fn fit(&mut self, ctx: &GpuContext, alloc: (u32, u32), through: bool) -> bool {
         if self.targets.as_ref().is_some_and(|t| t.size == alloc) {
             return false;
         }
@@ -516,6 +521,13 @@ impl SmoothGpu {
             normal: view_of(ctx, "smooth normal", alloc, G_NORMAL, u),
             extra: view_of(ctx, "smooth extra", alloc, G_EXTRA, u),
             distance: view_of(ctx, "smooth distance", alloc, G_DISTANCE, u),
+            behind: view_of(
+                ctx,
+                "smooth behind",
+                if through { alloc } else { (1, 1) },
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            ),
             depth: view_of(ctx, "smooth depth", alloc, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT),
             size: alloc,
         });
@@ -563,7 +575,7 @@ impl SmoothGpu {
     }
 
     /// Works out what is drawn this frame and uploads poses, shadow squares
-    /// and rods.
+    /// and rods. `through`: something see-through may be in view.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
@@ -574,6 +586,7 @@ impl SmoothGpu {
         size: (u32, u32),
         jitter: [f32; 2],
         frame: u32,
+        through: bool,
     ) {
         let (forward, right, up) = basis;
         ctx.queue.write_buffer(
@@ -587,7 +600,8 @@ impl SmoothGpu {
                 up: up.into(),
                 frame,
                 jitter,
-                pad: [0.0; 2],
+                through: through as u32 as f32,
+                pad: 0.0,
             }),
         );
         let mut order: Vec<(f32, usize, Mat4)> = self

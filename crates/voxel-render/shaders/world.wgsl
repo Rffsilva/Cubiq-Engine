@@ -423,6 +423,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
     var c_sw = 0u;
     var c_bw_key = 0xffffffffu;
     var c_bw = 0u;
+    // CLEAR VARS
     var ip = vec3<i32>(floor(o + dd * t));
     // If the first cell is already solid (a walk that starts on a surface:
     // a level switch at a grazing angle, a resumed trace), its face is the
@@ -476,7 +477,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         }
         if (e != CLIP_EMPTY) {
             if ((e & SOLID_BIT) != 0u) {
-                solid = true;
+                solid = true; // CLEAR SIZE 256
                 mat = e & 0xffffu;
             } else {
                 let cbase = (e - 2u) * CHUNK_WORDS;
@@ -504,7 +505,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                     }
                     let sr = c_sr;
                     if ((sr & SOLID_BIT) != 0u) {
-                        solid = true;
+                        solid = true; // CLEAR SIZE 64
                         mat = sr & 0xffffu;
                     } else {
                         let sbase = ref_index(sr) * SECTOR_WORDS;
@@ -531,7 +532,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                             }
                             let br = c_br;
                             if ((br & SOLID_BIT) != 0u) {
-                                solid = true;
+                                solid = true; // CLEAR SIZE 8
                                 mat = br & 0xffffu;
                             } else {
                                 if (p.beam && 8.0 <= cone) {
@@ -550,6 +551,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                                 } else {
                                     solid = true;
                                     mat = material_of(brick, vi);
+                                    // CLEAR SIZE 1
                                 }
                             }
                         }
@@ -557,6 +559,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
                 }
             }
         }
+        // CLEAR WALK
         if (solid) {
             var face = axis * 2u;
             if (pos[axis]) {
@@ -568,6 +571,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
         // Leave the empty cell.
         var lo = ip & vec3<i32>(~(size - 1));
         var hi = lo + vec3<i32>(size);
+        // CLEAR BOX
         var ex = cell_exit(lo, hi, o, inv, pos);
         if (BOX_HINT_MAX > 0 && hint >= HINT_BITS) {
             var blo = lo;
@@ -613,6 +617,7 @@ fn walk(level: u32, o_rel: vec3<f32>, d: vec3<f32>, t_enter: f32, t_limit: f32, 
 }
 
 fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, p: RayParams) -> Hit {
+    // CLEAR START
     let n = frame.num_levels;
     var t = t0;
     var steps = 0u;
@@ -639,6 +644,7 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
             var h = w.hit;
             h.fallback = fallback;
             h.unknown_t = unknown_t;
+            // CLEAR END HIT
             return h;
         }
         t = w.t;
@@ -655,6 +661,7 @@ fn trace(o_rel: vec3<f32>, d: vec3<f32>, t0: f32, t_max: f32, start_level: u32, 
     }
     var h = miss_hit(t, steps, fallback);
     h.unknown_t = unknown_t;
+    // CLEAR END MISS
     return h;
 }
 
@@ -711,6 +718,25 @@ fn id_level(id: u32) -> u32 { return (id >> 3u) & 7u; }
 fn id_material(id: u32) -> u32 { return (id >> 6u) & 0xfffu; }
 fn id_variation(id: u32) -> f32 { return f32((id >> 22u) & 15u) / 15.0; }
 fn id_fallback(id: u32) -> bool { return ((id >> 26u) & 1u) != 0u; }
+
+// Coloured sunlight in the shadow image's x: the brightest channel (lit,
+// 0 to 1) + 2 * age + 8 * tint, where tint holds how much each channel
+// lacks of the brightest, 4 bits each (0 = white, so plain shadows are just
+// lit + 2 * age).
+fn shadow_pack(c: vec3<f32>) -> f32 {
+    let lit = max(c.x, max(c.y, c.z));
+    if (lit <= 0.0) {
+        return 0.0;
+    }
+    let lack = vec3<u32>(round((vec3<f32>(1.0) - c / lit) * 15.0));
+    return lit + 8.0 * f32(lack.x | (lack.y << 4u) | (lack.z << 8u));
+}
+
+fn shadow_unpack(x: f32) -> vec3<f32> {
+    let lit = x - 2.0 * floor(x * 0.5);
+    let lack = u32(max(x, 0.0) * 0.125);
+    return lit * (vec3<f32>(1.0) - vec3<f32>(vec3<u32>(lack, lack >> 4u, lack >> 8u) & vec3<u32>(15u)) / 15.0);
+}
 
 // ------------------------------------------------------- moving objects
 
@@ -803,19 +829,23 @@ fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjH
         let bc = ip >> vec3<u32>(3u);
         let bref = obj_vox[model + u32(bc.x + bd.x * (bc.y + bd.y * bc.z))];
         var size = 8;
+        // CLEAR OBJ CELL
         if (bref != 0u) {
             let vi = cell512(ip & vec3<i32>(7));
             if (((obj_vox[bref + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u) {
                 let mat = (obj_vox[bref + 16u + (vi >> 1u)] >> ((vi & 1u) * 16u)) & 0xffffu;
+                // CLEAR OBJ {
                 var face = axis * 2u;
                 if (pos[axis]) {
                     face += 1u;
                 }
                 return ObjHit(true, t, face, mat, index, ip);
+                // CLEAR OBJ }
             }
             size = 1;
         }
         let lo = ip & vec3<i32>(~(size - 1));
+        // CLEAR OBJ STEP
         let bound = select(vec3<f32>(lo), vec3<f32>(lo + vec3<i32>(size)), pos);
         let tx = (bound - oo) * inv;
         var te = tx.z;
@@ -841,6 +871,7 @@ fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjH
             ip[ax] = lo[ax] - 1;
         }
     }
+    // CLEAR OBJ END
     return obj_miss(t_hi);
 }
 

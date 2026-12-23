@@ -38,3 +38,6 @@ struct Light {
 
 // Glow of emission 1 (the sun is about 2.7).
 const GLOW_SCALE: f32 = 1.5;
+
+// Waves repeat every this many metres (WATER_PERIOD_M in renderer.rs).
+const WATER_PERIOD: f32 = 1024.0;

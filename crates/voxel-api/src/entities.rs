@@ -463,6 +463,12 @@ impl voxel_sim::VoxelWorld for SimWorld {
         bits[(v.z & 7) as usize] >> ((v.x & 7) | (v.y & 7) << 3) & 1 != 0
     }
 
+    fn see_through(&mut self, v: IVec3) -> bool {
+        // Asked only where a line of sight meets something solid.
+        let m = self.sampler.voxel(v);
+        self.liquids.clear(m)
+    }
+
     /// A brick at a time: one mask per brick picks the voxels of the box
     /// out of each layer of solid bits.
     fn any_solid(&mut self, lo: IVec3, hi: IVec3) -> bool {

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use voxel_core::coords::{CHUNK_VOXELS, chunk_size};
 use voxel_core::format::*;
+use voxel_core::materials::MaterialSet;
 use voxel_core::{ChunkCoord, LevelIndex, WorldPos};
 use voxel_gen::ChunkSource;
 
@@ -95,6 +96,7 @@ struct Done {
     chunk: IVec3,
     stamp: u64,
     data: ChunkData,
+    materials: MaterialSet,
     bytes: u64,
     gen_ms: f32,
     /// Was among the most urgent jobs (near the camera, or an edit).
@@ -685,6 +687,7 @@ impl Streamer {
                 level: job.level,
                 chunk: job.chunk,
                 stamp: job.stamp,
+                materials: materials_of(&data),
                 data,
                 bytes,
                 gen_ms: t.elapsed().as_secs_f32() * 1e3,
@@ -742,6 +745,7 @@ impl Streamer {
                 continue;
             }
             let slot = e.slot;
+            sink.note_materials(&d.materials);
             let value = match d.data {
                 ChunkData::Empty => Some((CLIP_EMPTY, None, i32::MIN)),
                 ChunkData::Solid(m) => Some((solid_ref(m), None, (d.chunk.y + 1) * CHUNK_VOXELS)),
@@ -1039,6 +1043,18 @@ fn payload_bytes(d: &ChunkData) -> u64 {
     }
 }
 
+fn materials_of(d: &ChunkData) -> MaterialSet {
+    match d {
+        ChunkData::Empty => MaterialSet::default(),
+        ChunkData::Solid(m) => {
+            let mut s = MaterialSet::default();
+            s.add(*m);
+            s
+        }
+        ChunkData::Mixed(p) => p.materials(),
+    }
+}
+
 /// Do a job: edited chunks and those near the player are kept by the source.
 fn make(source: &dyn ChunkSource, job: &Job) -> ChunkData {
     let c = ChunkCoord(job.chunk.to_array());
@@ -1077,6 +1093,7 @@ fn worker(shared: Arc<Shared>, source: Arc<dyn ChunkSource>, tx: Sender<Done>) {
                 level: job.level,
                 chunk: job.chunk,
                 stamp: job.stamp,
+                materials: materials_of(&data),
                 data,
                 bytes,
                 gen_ms: t.elapsed().as_secs_f32() * 1e3,

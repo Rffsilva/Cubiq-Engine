@@ -11,11 +11,8 @@
 @group(1) @binding(5) var<uniform> light: Light;
 
 const MAT_METAL: u32 = 0x10000u;
-const MAT_LIQUID: u32 = 0x20000u;
 // Water shading (Settings::water_quality >= 1; shaders::shade sets it).
 const WATER_ON: bool = true;
-// Waves repeat every this many metres (WATER_PERIOD_M in renderer.rs).
-const WATER_PERIOD: f32 = 1024.0;
 
 // SKY {
 // Up to "SKY }" also goes into the grass, leaves and fur shaders
@@ -74,6 +71,24 @@ fn fog_colour(d: vec3<f32>, layer: f32) -> vec3<f32> {
     return c;
 }
 
+// Light of the lamps (game.light) on a surface at p (metres from the
+// camera) facing n. A little wraps round edges, so cubes do not turn black
+// on their far faces; the edge of the radius is smooth.
+fn lamp_light(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < light.lamp_count; i++) {
+        let l = light.lamps[i];
+        let v = l.at - p;
+        let d2 = dot(v, v) / (l.radius * l.radius);
+        if (d2 >= 1.0) {
+            continue;
+        }
+        let w = 1.0 - d2;
+        let ndl = max(dot(n, v) / max(length(v), 0.05) * 0.85 + 0.15, 0.0);
+        sum += l.colour * (ndl * w * w / (1.0 + 10.0 * d2));
+    }
+    return sum * GLOW_SCALE;
+}
 // SKY }
 
 // Slope (dh/dx, dh/dz) of four travelling waves at world x, z (wrapped to
@@ -124,25 +139,6 @@ fn water_reflection(o: vec3<f32>, r: vec3<f32>, t0: f32, cone: f32) -> vec3<f32>
     return sky(r);
 }
 
-// Light of the lamps (game.light) on a surface at p (metres from the
-// camera) facing n. A little wraps round edges, so cubes do not turn black
-// on their far faces; the edge of the radius is smooth.
-fn lamp_light(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    var sum = vec3<f32>(0.0);
-    for (var i = 0u; i < light.lamp_count; i++) {
-        let l = light.lamps[i];
-        let v = l.at - p;
-        let d2 = dot(v, v) / (l.radius * l.radius);
-        if (d2 >= 1.0) {
-            continue;
-        }
-        let w = 1.0 - d2;
-        let ndl = max(dot(n, v) / max(length(v), 0.05) * 0.85 + 0.15, 0.0);
-        sum += l.colour * (ndl * w * w / (1.0 + 10.0 * d2));
-    }
-    return sum * GLOW_SCALE;
-}
-
 // A water surface hit at distance t along d: waves bend the normal of top
 // faces; the sky (or, at water quality 2, the world) reflects by Fresnel
 // over the water's own colour; the sun glints.
@@ -168,32 +164,27 @@ fn shade_water(d: vec3<f32>, t: f32, nf: vec3<f32>, albedo: vec3<f32>, lit: f32,
     return mix(body, refl, fres) + light.sun_colour * (glint * fres);
 }
 
-// A shadow sample's lit value: x holds lit + 2 * age (shadow.wgsl).
-fn shadow_lit(x: f32) -> f32 {
-    return x - 2.0 * floor(x * 0.5);
-}
-
 // Half-resolution shadow, upsampled: average the 2x2 nearest shadow
 // samples that were traced from a surface at about this distance.
-fn shadow_at(c: vec2<i32>, t: f32) -> f32 {
+fn shadow_at(c: vec2<i32>, t: f32) -> vec3<f32> {
     let half = vec2<i32>((vec2<u32>(frame.width, frame.height) + vec2<u32>(1u)) / 2u);
     let base = (c + vec2<i32>(1)) / 2 - vec2<i32>(1);
     let h0 = clamp(c / 2, vec2<i32>(0), half - 1);
-    var sum = 0.0;
+    var sum = vec3<f32>(0.0);
     var wsum = 0.0;
     for (var j = 0; j < 2; j++) {
         for (var i = 0; i < 2; i++) {
             let q = clamp(base + vec2<i32>(i, j), vec2<i32>(0), half - 1);
             let s = textureLoad(shadow_in, q, 0).xy;
             let w = select(0.0, 1.0, abs(s.y - t) <= 0.03 * t + 0.1);
-            sum += shadow_lit(s.x) * w;
+            sum += shadow_unpack(s.x) * w;
             wsum += w;
         }
     }
     if (wsum > 0.0) {
         return sum / wsum;
     }
-    return shadow_lit(textureLoad(shadow_in, h0, 0).x);
+    return shadow_unpack(textureLoad(shadow_in, h0, 0).x);
 }
 
 fn heat(x: f32) -> vec3<f32> {
@@ -214,6 +205,7 @@ fn level_colour(l: u32) -> vec3<f32> {
     }
 }
 
+// MAIN {
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= frame.width || gid.y >= frame.height) {
@@ -227,7 +219,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let steps_obj = textureLoad(steps_in, c, 0).x;
     let steps = steps_obj & 0xffffu;
     let obj = steps_obj >> 16u;
-    let lit = shadow_at(c, t);
+    let sunlight = shadow_at(c, t);
+    let lit = max(sunlight.x, max(sunlight.y, sunlight.z));
     let face = id_face(id);
     let hit = face < 6u;
     var n = face_normal(face);
@@ -237,11 +230,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var metal = false;
     var liquid = false;
     if (hit) {
+        let packed = bitcast<u32>(mat_table[id_material(id)].base.w);
+        // SEE-THROUGH SKIP
         let k = surface_at(id, obj, d * t, d, t);
         n = k.normal;
         albedo = k.albedo;
         rough = k.rough;
-        let packed = bitcast<u32>(mat_table[id_material(id)].base.w);
         emission = f32((packed >> 8u) & 255u) / 255.0;
         metal = (packed & MAT_METAL) != 0u;
         liquid = WATER_ON && (packed & MAT_LIQUID) != 0u;
@@ -329,7 +323,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     amb = mix(sky_amb, g.xyz, g.w);
                 }
 // GI }
-                col += diffuse * (light.sun_colour * ndl * lit + amb * ao + lamp_light(d * t, n) * (0.5 + 0.5 * ao));
+                col += diffuse * (light.sun_colour * sunlight * ndl + amb * ao + lamp_light(d * t, n) * (0.5 + 0.5 * ao));
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
@@ -339,7 +333,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
+    // SEE-THROUGH MEDIUM
     // Alpha: hit distance for the temporal pass (OPT_TEMPORAL_PACKED_DEPTH;
     // sky and anything past half float range saturate to 65504).
     textureStore(colour_out, c, vec4<f32>(col, min(t, 65504.0)));
 }
+// MAIN }

@@ -430,7 +430,7 @@ impl Sim {
                 let mid = (b.min + b.max) * 0.5;
                 let to = center - mid;
                 let len = to.length();
-                if len > 0.3 && !crate::nav::line_of_sight(w, mid, mid + to * ((len - 0.25) / len)) {
+                if len > 0.3 && !crate::nav::line_is_open(w, mid, mid + to * ((len - 0.25) / len)) {
                     continue;
                 }
             }
