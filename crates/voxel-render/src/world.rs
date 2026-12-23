@@ -8,6 +8,7 @@
 use voxel_core::Settings;
 use voxel_core::format::MatKind;
 use voxel_core::materials::{self, MaterialGpu};
+use voxel_core::strands::StrandsGpu;
 use voxel_stream::{GpuSink, PoolId, PoolLayout};
 
 use crate::gpu::GpuContext;
@@ -26,12 +27,24 @@ pub struct WorldGpu {
     pub brick_mats: wgpu::Buffer,
     pub materials: wgpu::Buffer,
     pub mat_table: wgpu::Buffer,
+    /// Each material's grass, leaves or fur (`StrandsGpu`).
+    pub strand_table: wgpu::Buffer,
+    /// Which materials have strands, by id.
+    pub strand_mats: Vec<bool>,
+    /// How far strands of any material may reach, metres.
+    pub strand_longest: f32,
+    /// Goes up with every new material table.
+    pub strand_version: u64,
     clip_mirror: Vec<u32>,
     /// Dirty word range of the mirror, per level (lo >= hi: clean).
     clip_dirty: Vec<(usize, usize)>,
     /// Bytes written this frame and in total.
     pub frame_bytes: u64,
     pub total_bytes: u64,
+}
+
+fn strand_flags(table: &[MaterialGpu]) -> Vec<bool> {
+    table.iter().map(|m| m.strands.is_some()).collect()
 }
 
 fn storage(device: &wgpu::Device, label: &str, words: usize) -> wgpu::Buffer {
@@ -78,9 +91,21 @@ pub fn fit_layout(settings: &Settings, scale: f64, limits: &wgpu::Limits) -> (Po
 impl WorldGpu {
     /// Replace the material table (built-ins plus a project's materials).
     /// Longer tables are cut to `TABLE_SIZE`.
-    pub fn set_materials(&self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
+    pub fn set_materials(&mut self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
         let n = table.len().min(materials::TABLE_SIZE);
-        queue.write_buffer(&self.mat_table, 0, bytemuck::cast_slice::<MaterialGpu, u8>(&table[..n]));
+        self.strand_mats = strand_flags(&table[..n]);
+        self.strand_longest = table[..n].iter().filter_map(|m| m.strands).fold(0.0, |a, s| a.max(s.reach()));
+        self.strand_version += 1;
+        let rows: Vec<[u32; 4]> = table[..n].iter().map(MaterialGpu::row).collect();
+        queue.write_buffer(&self.mat_table, 0, bytemuck::cast_slice(&rows));
+        self.write_strands(queue, &table[..n]);
+    }
+
+    fn write_strands(&self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
+        let mut rows: Vec<StrandsGpu> = table.iter().map(MaterialGpu::strands_row).collect();
+        // Rows past the end may hold an older, longer table's strands.
+        rows.resize(materials::TABLE_SIZE, StrandsGpu::default());
+        queue.write_buffer(&self.strand_table, 0, bytemuck::cast_slice(&rows));
     }
 
     pub fn new(ctx: &GpuContext, settings: &Settings, scale: f64) -> Self {
@@ -92,16 +117,19 @@ impl WorldGpu {
         let table_data = materials::table();
         // Room for a project's own materials; set_materials fills it.
         let mat_table = storage(device, "material table", materials::TABLE_SIZE * 4);
-        ctx.queue
-            .write_buffer(&mat_table, 0, bytemuck::cast_slice::<MaterialGpu, u8>(&table_data));
+        let strand_table = storage(device, "strand materials", materials::TABLE_SIZE * 8);
         let clip = storage(device, "clip table", clip_words);
-        Self {
+        let mut world = Self {
             chunks: storage(device, "chunk pool", layout.chunk_words()),
             sectors: storage(device, "sector pool", layout.sector_words()),
             bricks: storage(device, "brick pool", layout.brick_words()),
             brick_mats: storage(device, "brick material refs", layout.brick_mat_words()),
             materials: storage(device, "material blocks", layout.material_words()),
             mat_table,
+            strand_table,
+            strand_mats: Vec::new(),
+            strand_longest: 0.0,
+            strand_version: 0,
             clip,
             layout,
             scale,
@@ -111,7 +139,9 @@ impl WorldGpu {
             clip_dirty: vec![(0, table as usize * table as usize * table as usize); levels as usize],
             frame_bytes: 0,
             total_bytes: 0,
-        }
+        };
+        world.set_materials(&ctx.queue, &table_data);
+        world
     }
 
     /// GPU memory held by the pools, in bytes.

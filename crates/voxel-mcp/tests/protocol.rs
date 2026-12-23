@@ -64,6 +64,7 @@ async fn tools_are_listed_with_schemas() {
         "test_save",
         "test_run",
         "material_define",
+        "material_strands",
         "world_compact",
         "bench_run",
         "selftest_run",

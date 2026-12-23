@@ -22,7 +22,7 @@ pub fn beam_tile() -> u32 {
 }
 
 #[derive(Clone, Copy)]
-enum Slot {
+pub(crate) enum Slot {
     Uniform,
     Storage,
     StorageRw,
@@ -41,12 +41,16 @@ pub fn history_format() -> wgpu::TextureFormat {
 }
 
 fn layout(device: &wgpu::Device, label: &str, slots: &[Slot]) -> wgpu::BindGroupLayout {
+    layout_for(device, label, wgpu::ShaderStages::COMPUTE, slots)
+}
+
+pub(crate) fn layout_for(device: &wgpu::Device, label: &str, visibility: wgpu::ShaderStages, slots: &[Slot]) -> wgpu::BindGroupLayout {
     let entries: Vec<wgpu::BindGroupLayoutEntry> = slots
         .iter()
         .enumerate()
         .map(|(i, s)| wgpu::BindGroupLayoutEntry {
             binding: i as u32,
-            visibility: wgpu::ShaderStages::COMPUTE,
+            visibility,
             ty: match *s {
                 Slot::Uniform => wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
@@ -84,7 +88,12 @@ fn layout(device: &wgpu::Device, label: &str, slots: &[Slot]) -> wgpu::BindGroup
     })
 }
 
-fn bind(device: &wgpu::Device, label: &str, layout: &wgpu::BindGroupLayout, res: &[wgpu::BindingResource<'_>]) -> wgpu::BindGroup {
+pub(crate) fn bind(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    res: &[wgpu::BindingResource<'_>],
+) -> wgpu::BindGroup {
     let entries: Vec<wgpu::BindGroupEntry> = res
         .iter()
         .enumerate()
@@ -119,7 +128,15 @@ impl Image {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | if format == wgpu::TextureFormat::Rgba16Float || format == wgpu::TextureFormat::R32Float {
+                    // The strand passes draw into the colour and distance.
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                } else {
+                    wgpu::TextureUsages::empty()
+                },
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -134,6 +151,9 @@ pub struct Images {
     pub output: (u32, u32),
     pub beam: Image,
     pub depth: [Image; 2],
+    /// `depth` with grass, leaves and fur in front of it: what temporal
+    /// reads on frames that draw strands.
+    pub strand_depth: [Image; 2],
     pub id: Image,
     pub steps: Image,
     /// Ping-pong by frame parity: each frame reads the other (reuse).
@@ -182,6 +202,10 @@ impl Images {
                 Image::new(device, "depth a", alloc, F::R32Float),
                 Image::new(device, "depth b", alloc, F::R32Float),
             ],
+            strand_depth: [
+                Image::new(device, "strand depth a", alloc, F::R32Float),
+                Image::new(device, "strand depth b", alloc, F::R32Float),
+            ],
             id: Image::new(device, "surface id", alloc, F::R32Uint),
             steps: Image::new(device, "steps", alloc, F::R32Uint),
             shadow: [
@@ -223,8 +247,8 @@ pub struct GiCache {
     vals: wgpu::Buffer,
     /// Emitter table and list (gi.wgsl emit_*).
     emit: [wgpu::Buffer; 4],
-    layout: wgpu::BindGroupLayout,
-    bind: wgpu::BindGroup,
+    pub(crate) layout: wgpu::BindGroupLayout,
+    pub(crate) bind: wgpu::BindGroup,
     /// Settings::gi_quality: 0 = off (no passes, tiny buffers).
     pub quality: u32,
 }
@@ -342,9 +366,11 @@ impl WorldPasses {
         use wgpu::TextureFormat as F;
         use wgpu::TextureSampleType as T;
         let device = &ctx.device;
-        let world_layout = layout(
+        // The strand passes read the world while drawing.
+        let world_layout = layout_for(
             device,
             "world",
+            wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
             &[
                 Slot::Uniform,
                 Slot::Storage,
@@ -584,16 +610,21 @@ impl WorldPasses {
             &self.gi_emitters.layout1,
             &[self.light_buffer.as_entire_binding()],
         )];
-        self.temporal.binds = (0..2)
-            .map(|i| {
+        self.temporal.binds = (0..8)
+            .map(|k| {
+                // Bit 0: parity; bits 1 and 2: this and the last frame drew
+                // strands.
+                let i = k & 1;
+                let now = if k & 2 != 0 { &im.strand_depth } else { &im.depth };
+                let last = if k & 4 != 0 { &im.strand_depth } else { &im.depth };
                 bind(
                     d,
                     "temporal",
                     &self.temporal.layout1,
                     &[
                         V(&im.colour.view),
-                        V(&im.depth[i].view),
-                        V(&im.depth[1 - i].view),
+                        V(&now[i].view),
+                        V(&last[1 - i].view),
                         V(&im.history[1 - i].view),
                         Sampler(&self.sampler),
                         V(&im.history[i].view),
@@ -736,10 +767,18 @@ impl WorldPasses {
         self.run(enc, &self.shade, parity, (size.0.div_ceil(8), size.1.div_ceil(8)), "shade", tw);
     }
 
-    pub fn temporal(&self, enc: &mut wgpu::CommandEncoder, parity: usize, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+    /// `strands`: whether this and the last frame drew grass, leaves or fur.
+    pub fn temporal(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        parity: usize,
+        strands: [bool; 2],
+        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
         let o = self.images.output;
         // OPT_TEMPORAL_QUAD: one thread per 2x2 output pixels.
         let px = if self.temporal_quad { 16 } else { 8 };
-        self.run(enc, &self.temporal, parity, (o.0.div_ceil(px), o.1.div_ceil(px)), "temporal", tw);
+        let set = parity + 2 * strands[0] as usize + 4 * strands[1] as usize;
+        self.run(enc, &self.temporal, set, (o.0.div_ceil(px), o.1.div_ceil(px)), "temporal", tw);
     }
 }

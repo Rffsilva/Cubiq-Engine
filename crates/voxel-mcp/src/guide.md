@@ -70,6 +70,12 @@ over between calls, so use a saved play test (`play_test_run`) or
   places). `play_state` marks it `hidden`; bots' pictures and
   `play_observe` leave it out. `{untouchable = true}` as a third argument
   lets attacks pass through it too (a burrowed boss keeps its id).
+- Ambience and music: `game.loop(slot, name, {volume, fade, at, player})`
+  keeps a looping sound playing in a named slot ("weather", "place",
+  "music"); another name crossfades, `nil` fades out; `game.loop_to(p,
+  slot, ...)` gives one player their own (a cave), `game.end_loop(slot,
+  p)` brings back everyone's. `play_state` bots list `loops`;
+  `play_step` `sounds` show each change with its `slot`.
 - `game.attach(id, part, model, {scale, offset, turn})` /
   `game.detach(id, part?)` / `game.attached(id)`: weapons, helmets and
   armour on a rig's parts, seen by every player and in `play_view`
@@ -126,7 +132,8 @@ over between calls, so use a saved play test (`play_test_run`) or
 - One voxel is **0.0625 m** (6.25 cm, 16 voxels per metre). A person is
   about 1.8 m tall: 29 voxels. A door is about 1 m by 2.1 m.
 - Shapes smaller than half a voxel are refused; a feature thinner than one
-  voxel will not show.
+  voxel will not show. In `prefab_from_shapes` with `detail`, that is half
+  of the prefab's own finer voxel (a 2.5 cm armour plate works at detail 4).
 - Worlds are effectively unlimited; coordinates are accepted to +-100 km.
 - What a player can climb: walking goes up steps of up to **0.55 m**
   by itself; a jump reaches ledges up to about **0.85 m** higher. A
@@ -261,6 +268,23 @@ go back to if they do not like the result.
   `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
   (swum in, never solid: see *Water*). Always look with
   `material_preview` (a ball and a block per material) before using one.
+- **Grass, leaves and fur** are real strands, not a pattern: built-in
+  `grass`, `undergrowth` and `leaves` grow them already, and
+  `material_strands` gives them to any material, changes them or takes
+  them away: `{"material": "bear_brown", "strands": {"kind": "fur",
+  "length": 0.09, "bend": 0.8}}`. `kind` is `grass` (blades on top
+  faces: lawns, wheat, reeds), `leaves` (every open face: trees, hedges,
+  ivy) or `fur` (hair lying down the surface: animals, beards, rugs);
+  `length` and `width` in metres, `density` (1 = usual), `bend` (0 stiff
+  to 1 limp) and `tip_color` are optional. `material_define` takes the
+  same `strands`. They take the material's colour, sway with the world's
+  `wind` (`lighting_set`: 0 still, 1 breeze, 3 storm; `wind_heading`) and
+  bend away from characters walking through. They are only a look: they
+  collide with nothing, `raycast` and `ground_height` ignore them, and
+  they are drawn near the camera only (16 m, 32 m on fast computers), so
+  a player cannot hide in them unless a script says so. Characters get
+  fur too: use the material on the model's voxels. For a mown path, paint
+  the ground with a material without strands.
 - Day and night in a game: scripts set the hour with
   `game.set_time_of_day(6, 20)` (dawn, then a whole day every 20 real
   minutes) and change fog, sky and the rest with `game.set_lighting{...}`
@@ -394,7 +418,8 @@ and ears that answer in words. Read `sound_language` once: the whole
 reference plus every built-in voice (piano, pluck, pad, strings, lead,
 flute, bell, organ, choir, brass, marimba, harp, bass, sub, chip,
 chipbass, kick, snare, hat, openhat, clap, tom, shaker, crash, boom,
-whoosh, zap, blip, rumble).
+whoosh, zap, blip, growl (creatures: growls, roars), rumble). For
+animals and monsters, `meant creature` (or monster, roar, growl...).
 
 - `sound_write {"name": "theme", "source": "..."}` renders a Hum source
   (voices + bars of notes, or timed events for an effect), saves it as a
@@ -526,6 +551,31 @@ a dog's gaits, a bird, a snake, an insect...).
   under 2 mm). `within_mm: 30` gives a short sketch to edit. A take starts
   at the origin facing forward; `keep_place: true` leaves it where it
   stood in its scene (two people recorded together).
+- `motion_from_video {"file": "refs/dance.json", "onto_height": 1.75,
+  "save_as": "dance"}` starts a movement from a flat video. The file holds
+  where the person's joints are in each picture, as any pose program
+  writes them (`coco`, `openpose`, `mediapipe`) or as you marked them;
+  `motion_language`, "From a flat video", shows it. The engine finds the
+  third dimension, keeps standing feet still and says in `unsure` where it
+  had to guess how far away a joint is: look at the video there and add
+  `hints` (`{"t": 2.0, "joint": "hand_r", "nearer_than": "chest"}`). It
+  does not find the joints in the video itself. A program that does, tried
+  with this (Python; `pip install mediapipe`, and the model from
+  `storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task`):
+
+      import sys, json, cv2, mediapipe as mp
+      from mediapipe.tasks.python import vision, BaseOptions
+      find = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
+          base_options=BaseOptions(model_asset_path="pose_landmarker_heavy.task"),
+          running_mode=vision.RunningMode.VIDEO))
+      video = cv2.VideoCapture(sys.argv[1]); fps = video.get(cv2.CAP_PROP_FPS)
+      frames = []
+      while (got := video.read())[0]:
+          h, w = got[1].shape[:2]
+          image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(got[1], cv2.COLOR_BGR2RGB))
+          body = find.detect_for_video(image, int(len(frames) * 1000 / fps)).pose_landmarks
+          frames.append([[p.x * w, p.y * h, p.visibility] for p in body[0]] if body else None)
+      json.dump({"size": [w, h], "fps": fps, "joints": "mediapipe", "frames": frames}, open(sys.argv[2], "w"))
 - `motion_compare {"a": {"file": "refs/kick.bvh"}, "b": {"name":
   "my-kick"}}` measures how alike two movements are.
 - `motion_source` gives the Kata of a movement; `motion_delete` removes
@@ -617,6 +667,23 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   one and build it with `prefab_from_shapes`. Look with `prefab_preview`
   before placing it; make a few seeds for a forest that is not all one
   tree.
+
+## Real people from words
+
+A realistic human is never sculpted from nothing: it starts from one real
+human base that everybody shares, and words change it.
+
+- `person_words` lists the words: `man` or `woman`, `athletic`, `slim`,
+  `strong`, `heavy`, `age`, `height` in metres, origin, and about 190
+  changes such as `nose_width`, `lips`, `cheekbones`, `hand_size`.
+- `person_look {"words": "woman athletic age=30 height=1.68"}` shows the
+  body, the face and a hand, and measures them against real adults.
+- `person_write {"name": "akemi", "words": "..."}` saves
+  `assets/people/akemi.glb`: a smooth mesh with finger joints and skin
+  weights on Kata's joints, and coarser copies for distance. It refuses a
+  body real people do not have and names the measure that is off.
+- Keep changes within 0.6 either way, and change a few things rather than
+  many. Clay is for creatures, stylised figures, props and clothes.
 
 ## Models you can write: Clay, the 3D model language
 
@@ -1607,6 +1674,38 @@ after every larger change.
   data, and the world's changes when `save_world` is on) is kept, the
   rest starts over. Its `log` says how many saved changes came back.
 
+## How many players does it hold?
+
+- `play_load_test` fills the real game server, with the game's scripts,
+  with fake players and measures it:
+  `{"players": [32, 64, 128], "digs_per_s": 0.5}`. They walk about at
+  random, press attack (`presses_per_s`, default 1) and dig. Each number
+  of players gets a fresh game; the running test game is left alone.
+- `summary` says in words how many players keep up. Per number of
+  players: `tick_avg_ms`, `tick_p95_ms` and `tick_max_ms` (a tick has
+  33.3 ms; `keeps_up` is true when 95% of ticks take at most 20),
+  `down_kb_per_s_per_player` (sent to each player) and `upload_mbit_per_s` (the upload the server's connection
+  needs). Script errors are listed too.
+- The times are this machine's: run it on the computer that will be the
+  server (`cubiq tool play_load_test '{...}'` works there without an MCP
+  client), with a release build. It measures the server's work, not the
+  internet between players.
+- Bad connections: `cubiq serve` the game, then
+  `cubiq bots 127.0.0.1:7800 --key <key> --count 16 --loss 5 --delay 50
+  --jitter 20` plays it with 5% of the packets lost, 50 ms delay each way
+  and up to 20 ms more. It prints the ping, how often a player's own
+  movement was corrected and the longest wait for news.
+- Connections are encrypted and use UDP: a server on the internet needs
+  its UDP port (7800 by default) open. Keep the random join key: a short
+  one can be guessed.
+- Too slow? `play_profile` shows which script takes the time. Otherwise
+  fewer moving entities near each other, or fewer digs.
+- A game takes 64 players unless its scripts say otherwise:
+  `game.set_limits{players = 128}` (up to 256), or
+  `cubiq serve <project> --max-players 128` when the scripts leave it.
+- Update the server and its players together: a player whose engine
+  speaks another protocol version is refused with a message saying so.
+
 ## Games that change their world (mining, building)
 
 Games where players dig, build and shape the world need three things:
@@ -1869,6 +1968,10 @@ companion, or to let another AI play it.
 - A package runs on the operating system and processor type it was made
   on, and it is a snapshot: after changing the game, call `game_package`
   again (the same folder is updated).
+- `cubiq package` (the Mac app and Windows folder) ships each sound written
+  in Hum as its source alone, when its WAV is just what the source
+  renders: a game with hundreds of Hum sounds stays small. The game makes
+  the WAVs on its first start. Sounds imported from files ship as WAV.
 - The owner plays the project itself, without packaging, with the command
   line `cubiq play <project folder>`: the game only, no editor. You cannot
   open that window for them; give them the command. Test with `play_start`.

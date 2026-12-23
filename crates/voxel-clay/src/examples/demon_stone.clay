@@ -1,52 +1,103 @@
 model demon_gargoyle "the six-winged, three-armed demon as a cathedral gargoyle: crouched on a corner stone, worn and cracked"
-style stone shade=0.8 edges=0.6 grain=0.14
-color skin #8e8a80 rough=0.95 surface=rough size=0.05 depth=0.003
-color block #7d786e rough=0.95 surface=rough size=0.08 depth=0.007
-color deep #4c4a45
-meant wing=6 arm=3 leg=2 horn=2 head=1
+style realistic heads=8 shade=0.8 light=0.12 grain=0.1 edges=0.4 sat=1
+color skin #a3a096 rough=0.95 surface=pores size=0.007 depth=0.0016 patches=#777a68 every=0.09 amount=0.28
+color dark #85837a rough=0.95 surface=pores size=0.007 depth=0.0016
+color membrane #9a978d rough=0.95 surface=pores size=0.007 depth=0.0016 patches=#6d7060 every=0.09 amount=0.28
+color horn #97948a rough=0.92 surface=horn
+color claw #7a776d rough=0.95
+color lips #7f7c73 rough=0.95
+color gum #66645b rough=0.95
+color tooth #a5a297 rough=0.9
+color ember #5b594f rough=0.95
+color block #a09c90 rough=0.95 surface=rough size=0.09 depth=0.006 patches=#6c705c every=0.09 amount=0.28
+color deep #4b4a43 rough=1
+meant wing=6 arm=3 leg=2 horn=4 head=1
 
-body human height=2.1 heads=6.2 muscle=0.95 build=1.12 face=0 claws=1.3 hands=1.3 feet=1.35 shoulders=1.1
-to head
-  let s = head_size
-  ball at=-0.02,s*0.6,0 size=s*0.85,s*0.7,s*0.72 color=skin
-  ball at=s*0.32,s*0.36,0 size=s*0.62,s*0.42,s*0.52 blend=0.05 color=skin
-  ball at=s*0.2,s*0.1,0 size=s*0.62,s*0.24,s*0.46 blend=0.04 color=skin
-  tube s*0.52,s*0.58,0.01 s*0.42,s*0.76,s*0.2 s*0.12,s*0.78,s*0.38 r=0.028,0.038,0.014 blend=0.02 pair color=skin
-  ball at=s*0.62,s*0.45,0 size=0.075,0.065,0.11 blend=0.02 color=skin
-  cut ball at=s*0.72,s*0.43,0.028 size=0.05,0.025,0.026 pair color=deep
-  cut hull s*0.9,s*0.32,-s*0.3 s*0.9,s*0.32,s*0.3 s*0.9,s*0.08,-s*0.3 s*0.9,s*0.08,s*0.3 s*0.05,s*0.24,-s*0.3 s*0.05,s*0.24,s*0.3 s*0.05,s*0.2,-s*0.3 s*0.05,s*0.2,s*0.3 blend=0.01 color=deep
-  ball at=s*0.2,s*0.2,0 size=s*0.6,s*0.18,s*0.34 color=deep
-  cyl s*0.56-0.012*i*i,s*0.31,0.018+0.027*i s*0.58-0.012*i*i,s*0.17,0.018+0.027*i r=0.014,0.001 copies=4 pair color=skin
-  cyl s*0.46-0.01*i*i,s*0.1,0.02+0.027*i s*0.48-0.01*i*i,s*0.21,0.02+0.027*i r=0.013,0.001 copies=4 pair color=skin
-  cut ball at=s*0.44,s*0.58,s*0.19 size=0.09,0.055,0.07 pair color=deep
-  ball at=s*0.36,s*0.57,s*0.19 size=0.05 pair color=skin
-  hull 0,s*0.35,s*0.32 0,s*0.68,s*0.32 0.05,s*0.5,s*0.34 -0.05,s*0.5,s*0.3 -0.09,s*0.85,s*0.95 round=0.008 pair color=skin
-part horn on head at=0.0,head_size*0.85,head_size*0.24 pair
-  tube 0,-0.03,0 -0.05,0.12,0.05 -0.2,0.2,0.09 -0.34,0.12,0.12 r=0.05,0.045,0.032,0.006 color=skin
-  ring r=0.043 thick=0.012 at=-0.008-0.012*i*i,0.02+0.03*i,0.01+0.012*i aim=-0.25*i,1,0.3 copies=5 color=skin
-part arm3 on chest at=-0.07,chest_up*0.66,shoulder*0.7 melt=0.06 is=human_arm size=body_unit thick=arm_thick muscle=0.95 claws=1.3 hands=1.3
-part wing on chest at=chest_back*0.7,chest_up*0.7,0.08 pair copies=3 step=-0.03,-0.16,-0.01 spin=0,30,0 grow=0.84 turn=0,-16,46 is=wing_bat span=1.15 bone=skin skin=skin torn=0
-part tail on hips at=-0.13,0.0,0 melt=0.04
-  tube 0,0.05,0 -0.18,-0.15,0.05 -0.2,-0.42,0.2 0.0,-0.56,0.42 0.22,-0.72,0.42 0.26,-0.95,0.38 r=0.075,0.06,0.05,0.042,0.032,0.024 color=skin
-  hull 0.0,0,-0.09 0.0,0,0.09 0.02,-0.2,0 0.04,-0.03,0 -0.03,-0.03,0 at=0.265,-0.93,0.38 round=0.01 color=skin
-// the corner stone it sits on
+
 part plinth
-  box at=0.06,0.32,0 size=0.86,0.34,0.94 round=0.015 color=block
-  box at=0.06,0.51,0 size=0.96,0.08,1.04 round=0.02 color=block
-  box at=0.06,0.08,0 size=1.02,0.17,1.1 round=0.02 color=block
-  cut tube 0.5,0.52,0.2 0.51,0.35,0.13 0.5,0.22,0.24 r=0.012,0.016,0.004 color=deep
-  cut ball at=0.54,0.56,-0.52 size=0.2,0.16,0.24 color=block
-  // a carved pointed arch
-  cut plate -0.2,0.0 0.2,0.0 0.2,0.1 0.12,0.2 0,0.27 -0.12,0.2 -0.2,0.1 plane=front thick=0.06 at=0.49,0.19,0 color=deep
-pose hips bend=6
-pose leg swing=98 spread=34
-pose knee bend=112
-pose foot bend=-6
-pose spine bend=22
-pose chest bend=14
-pose neck bend=-14
-pose head bend=-12 twist=12
-pose arm swing=42 spread=22
-pose elbow bend=22
-pose arm3 swing=150 spread=42
+  box at=0.10,0.36,0 size=1.00,0.42,1.10 round=0.02 color=block
+  box at=0.10,0.62,0 size=1.14,0.11,1.24 round=0.028 color=block
+  tube at=0,0.545,0 0.62,0,-0.57 0.62,0,0.57 r=0.03 color=block
+  box at=0.10,0.10,0 size=1.22,0.20,1.32 round=0.028 color=block
+  // blind arches, a rose and cracks
+  cut plate -0.17,0.0 0.17,0.0 0.17,0.10 0.11,0.20 0,0.28 -0.11,0.20 -0.17,0.10 plane=front thick=0.08 at=0.60,0.22,-0.25+0.5*i copies=2 color=deep
+  cut ball at=0.62,0.42,0 size=0.07,0.10,0.10 color=deep
+  cut tube 0.68,0.68,0.32 0.66,0.60,0.25 0.61,0.44,0.29 0.62,0.24,0.20 r=0.012,0.014,0.010,0.002 color=deep
+  cut tube 0.35,0.68,0.60 0.30,0.55,0.62 0.22,0.35,0.56 0.24,0.16,0.62 r=0.010,0.014,0.010,0.002 color=deep
+  cut ball at=0.70,0.68,-0.60 size=0.26,0.16,0.28 color=block
+  cut ball at=0.68,0.20,0.66 size=0.20,0.12,0.18 color=block
+
+body titan height=2.1 claws=1 bulk=1.05 bottom=skin
+to head
+  let hs = head_size*1.08
+  use head_fiend size=hs shade=dark
+part horn1 on head at=hs*0.12,hs*0.87,hs*0.17 pair detail=1.5 melt=0.02
+  ball at=0,-hs*0.03,0 size=hs*0.3,hs*0.2,hs*0.26 color=skin
+part horn1b on horn1 at=0,0,0
+  tube 0.0,-hs*0.08,0 -hs*0.04,hs*0.22,hs*0.13 -hs*0.4,hs*0.58,hs*0.32 -hs*0.95,hs*0.55,hs*0.5 -hs*1.22,hs*0.1,hs*0.64 -hs*1.05,-hs*0.28,hs*0.82 r=hs*0.12,hs*0.115,hs*0.095,hs*0.07,hs*0.04,0.001 color=horn
+part horn2 on head at=hs*0.3,hs*0.76,hs*0.1 pair melt=0.01
+  tube 0,-hs*0.04,0 hs*0.06,hs*0.1,hs*0.03 hs*0.02,hs*0.27,hs*0.06 r=hs*0.045,hs*0.032,0.001 color=horn
+to head
+  // spikes along the jaw
+  cyl hs*(0.2-0.12*i),hs*(0.05+0.05*i*i),hs*(0.17+0.045*i) hs*(0.22-0.18*i),hs*(-0.09+0.05*i*i),hs*(0.25+0.07*i) r=hs*0.035,0 copies=3 pair blend=0.006 color=horn
+to chest
+  cyl at=-unit*(0.4+0.0*i),unit*(0.95-0.24*i),0 aim=-1,0.45,0 r=unit*0.09,0 height=unit*(0.42-0.03*i) base copies=5 color=horn
+  dent tube -unit*0.5,unit*0.9,unit*0.1 -unit*0.5,unit*0.2,unit*0.1 r=unit*0.05 by=unit*0.02 pair
+  // three old claw marks
+  dent tube unit*(0.4),unit*(0.85-0.13*i),unit*0.75 unit*0.5,unit*(0.62-0.14*i),unit*0.45 unit*0.42,unit*(0.3-0.16*i),unit*0.12 r=unit*0.018,unit*0.03,unit*0.01 by=unit*0.028 copies=3
+
+  // darker round the back and shoulders, paler on the belly
+  paint ball at=-unit*0.3,unit*1.1,0 size=unit*0.9,unit*1.1,unit*2.9 blend=unit*0.5 color=dark
+to head
+to elbow
+  paint tube 0,-unit*0.75,0 0,-unit*1.6,0 r=unit*0.35 blend=unit*0.5 color=dark
+to hand
+  paint ball at=0,-unit*0.45,0 size=unit*0.9,unit*1.2,unit*0.8 blend=unit*0.3 color=dark
+
+to neck
+  dent tube -unit*0.3,unit*(0.5-0.15*i),0 -unit*0.2,unit*(0.52-0.15*i),unit*0.26 r=unit*0.045,unit*0.02 by=unit*0.03 copies=3 pair
+to head
+  cyl at=-hs*(0.34+0.06*i-0.03*i*i),hs*(0.86-0.2*i),0 aim=-1,0.7-0.3*i,0 r=hs*0.055,0 height=hs*(0.2+0.03*i) base copies=4 color=horn
+
+part arm3 on chest at=-unit*0.12,unit*0.42,unit*0.8 melt=0.05 is=titan_arm size=unit*0.98 claws=1 
+part wing on chest at=-unit*0.42,unit*0.72,unit*0.28 pair copies=3 step=-0.015,-unit*0.5,-0.01 spin=0,36,0 grow=0.84 turn=0,-20,8 melt=0.03 is=wing_real span=1.5 bone=skin skin=membrane fingers=5 torn=1
+
+part tail on hips at=-unit*0.4,unit*0.2,0 melt=0.04
+  tube 0.08,0.03,0 -0.12,-0.14,0 -0.26,-0.5,0.05 -0.52,-0.8,0.17 -0.9,-0.82,0.3 -1.12,-0.6,0.33 -1.16,-0.4,0.3 r=0.09,0.075,0.055,0.042,0.03,0.02,0.012 color=skin
+  cyl at=-0.075-0.04*i,-0.02-0.085*i,0.002*i aim=-1,0.6,0 r=0.02,0 height=0.075-0.004*i base copies=6 color=horn
+  plate -1.15,-0.45 -1.26,-0.36 -1.25,-0.26 -1.18,-0.06 -1.1,-0.24 -1.05,-0.34 -1.12,-0.44 plane=side thick=0.026 bevel=0.012 at=0,0,0.3 color=claw
+
+// crouched: thighs up beside the ribs, feet gripping the edge
+part leg on hips at=0,-unit*0.05,unit*0.40 pair melt=0.05
+  let u = unit
+  tube 0,u*0.1,0 u*0.02,-u*0.9,0 u*0.05,-u*1.75,0 r=u*0.36,u*0.35,u*0.20 color=skin
+  tube u*0.16,u*0.1,u*0.10 u*0.24,-u*0.8,u*0.10 u*0.14,-u*1.65,u*0.03 r=u*0.12,u*0.22,u*0.10 blend=0.02 color=skin
+  tube u*0.02,u*0.1,u*0.24 u*0.04,-u*0.8,u*0.28 u*0.06,-u*1.55,u*0.13 r=u*0.1,u*0.19,u*0.07 blend=0.02 color=skin
+  tube u*0.10,-u*0.9,-u*0.16 u*0.18,-u*1.4,-u*0.14 u*0.14,-u*1.72,-u*0.08 r=u*0.08,u*0.15,u*0.07 blend=0.02 color=skin
+  tube -u*0.2,-u*0.1,u*0.02 -u*0.24,-u*0.9,u*0.04 -u*0.08,-u*1.6,u*0.06 r=u*0.18,u*0.22,u*0.07 blend=0.03 color=skin
+part knee on leg at=u*0.05,-u*1.8,0 melt=0.04
+  ball at=u*0.12,u*0.02,0 size=u*0.26,u*0.34,u*0.30 color=skin
+  tube 0,0,0 -u*0.04,-u*0.8,0 -u*0.02,-u*1.62,0 r=u*0.20,u*0.17,u*0.11 color=skin
+  tube -u*0.10,-u*0.08,u*0.07 -u*0.22,-u*0.5,u*0.08 -u*0.10,-u*1.2,u*0.02 r=u*0.09,u*0.17,u*0.05 blend=0.02 color=skin
+  tube -u*0.10,-u*0.08,-u*0.07 -u*0.20,-u*0.45,-u*0.08 -u*0.10,-u*1.1,-u*0.02 r=u*0.09,u*0.16,u*0.05 blend=0.02 color=skin
+  tube u*0.13,-u*0.1,0 u*0.12,-u*0.8,-u*0.01 u*0.08,-u*1.5,-u*0.02 r=u*0.05,u*0.06,u*0.04 blend=0.015 color=skin
+part foot on knee at=-u*0.02,-u*1.66,0 melt=0.03
+  tube -u*0.16,-u*0.10,0 u*0.18,-u*0.06,0 u*0.52,-u*0.16,0 r=u*0.13,u*0.15,u*0.12 color=skin
+  tube u*0.46,-u*0.12,u*0.15*(i-1.5) u*0.72,-u*0.08,u*0.19*(i-1.5) u*0.92,-u*0.24,u*0.21*(i-1.5) r=u*0.075,u*0.085,u*0.06 copies=4 blend=0.012 color=skin
+  tube u*0.90,-u*0.18,u*0.21*(i-1.5) u*1.03,-u*0.22,u*0.215*(i-1.5) u*1.08,-u*0.46,u*0.22*(i-1.5) r=u*0.045,u*0.038,u*0.003 copies=4 color=claw
+
+pose hips bend=20
+pose leg swing=104 spread=30
+pose knee bend=128
+pose foot bend=0
+pose spine bend=24
+pose chest bend=16 twist=-6
+pose neck bend=-22
+pose head bend=-34 twist=14
+pose arm_r swing=30 spread=22
+pose elbow_r bend=30
+pose arm_l swing=62 spread=34
+pose elbow_l bend=58
+pose hand bend=-10
+pose arm3 swing=140 spread=40
 pose elbow3 bend=50

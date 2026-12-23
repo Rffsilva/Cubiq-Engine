@@ -104,6 +104,17 @@ pub struct Lighting {
     /// breeze, 3 = choppy.
     #[serde(default = "one")]
     pub water_waves: f64,
+    /// Wind that moves grass, leaves and fur: 0 = still air, 1 = a breeze,
+    /// 3 = a storm.
+    #[serde(default = "one")]
+    pub wind: f64,
+    /// Where the wind blows to, degrees from +x towards +z.
+    #[serde(default = "wind_heading_default")]
+    pub wind_heading: f64,
+}
+
+fn wind_heading_default() -> f64 {
+    30.0
 }
 
 fn one() -> f64 {
@@ -142,6 +153,8 @@ impl Default for Lighting {
             warmth: 0.0,
             vignette: 0.0,
             water_waves: 1.0,
+            wind: 1.0,
+            wind_heading: wind_heading_default(),
         }
     }
 }
@@ -196,6 +209,8 @@ pub struct LightParams {
     pub warmth: f32,
     pub vignette: f32,
     pub water_waves: f32,
+    pub wind: f32,
+    pub wind_heading: f32,
 }
 
 impl LightParams {
@@ -221,6 +236,8 @@ impl LightParams {
         warmth: 0.0,
         vignette: 0.0,
         water_waves: 1.0,
+        wind: 1.0,
+        wind_heading: 30.0,
     };
 
     /// The classic fixed afternoon light (previews, worlds without
@@ -298,6 +315,8 @@ impl Lighting {
         range("warmth", self.warmth, -1.0, 1.0)?;
         range("vignette", self.vignette, 0.0, 1.0)?;
         range("water_waves", self.water_waves, 0.0, 5.0)?;
+        range("wind", self.wind, 0.0, 5.0)?;
+        range("wind_heading", self.wind_heading, -360.0, 360.0)?;
         for (f, c) in [
             ("sun_colour", &self.sun_colour),
             ("sky_colour", &self.sky_colour),
@@ -401,6 +420,8 @@ impl Lighting {
         p.warmth = self.warmth as f32;
         p.vignette = self.vignette as f32;
         p.water_waves = self.water_waves as f32;
+        p.wind = self.wind as f32;
+        p.wind_heading = self.wind_heading as f32;
         Ok(p)
     }
 

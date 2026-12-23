@@ -550,7 +550,7 @@ fn io_err(what: &Path, e: io::Error) -> String {
 }
 
 /// Copy the game into `game` (created) and write the stamp.
-fn stage_game(o: &Options, game: &Path) -> Result<(), String> {
+fn stage_game(o: &Options, game: &Path, notes: &mut Vec<String>) -> Result<(), String> {
     // The game: project files minus editor files (and the output folder,
     // if it is inside the project).
     let out_rel = std::fs::canonicalize(&o.out)
@@ -558,6 +558,16 @@ fn stage_game(o: &Options, game: &Path) -> Result<(), String> {
         .and_then(|out| out.strip_prefix(&o.project).ok().map(Path::to_path_buf));
     let skip = |rel: &Path| excluded_from_package(rel) || out_rel.as_deref().is_some_and(|r| !r.as_os_str().is_empty() && rel == r);
     copy_tree(&o.project, game, &skip).map_err(|e| format!("copying the game: {e}"))?;
+    let (n, saved) = slim_sounds(game);
+    if n > 0 {
+        let note = format!(
+            "{n} sounds ship as their Hum sources ({:.1} MB smaller); the game renders them on its first start",
+            saved as f64 / 1e6
+        );
+        if !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
     let hash = hash_tree(game, &|rel| rel == Path::new(STAMP_FILE)).map_err(|e| io_err(game, e))?;
     let stamp = Stamp {
         name: o.name.clone(),
@@ -568,6 +578,32 @@ fn stage_game(o: &Options, game: &Path) -> Result<(), String> {
     };
     let text = toml::to_string(&stamp).map_err(|e| e.to_string())?;
     std::fs::write(game.join(STAMP_FILE), text).map_err(|e| io_err(game, e))
+}
+
+/// Sounds written in Hum ship as their source alone when the WAV next to
+/// it is just what the source renders: a few hundred bytes instead of
+/// megabytes. The game renders them on its first start
+/// (`player::run_bundled`). Returns how many and the bytes saved.
+pub fn slim_sounds(game: &Path) -> (usize, u64) {
+    let dir = game.join("assets").join("sounds");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return (0, 0);
+    };
+    let (mut n, mut saved) = (0, 0);
+    for p in rd.flatten().map(|e| e.path()) {
+        if p.extension().is_none_or(|x| x != "hum") {
+            continue;
+        }
+        let wav = p.with_extension("wav");
+        let (Ok(src), Ok(bytes)) = (std::fs::read_to_string(&p), std::fs::read(&wav)) else {
+            continue;
+        };
+        if voxel_api::session::sounds::wav_is_rendered_hum(&src, &bytes) && std::fs::remove_file(&wav).is_ok() {
+            n += 1;
+            saved += bytes.len() as u64;
+        }
+    }
+    (n, saved)
 }
 
 /// Build the Mac app (and on a Mac, sign and zip it).
@@ -583,7 +619,7 @@ fn build_mac(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> {
     let io = io_err;
     std::fs::create_dir_all(&macos).map_err(|e| io(&macos, e))?;
     std::fs::create_dir_all(&resources).map_err(|e| io(&resources, e))?;
-    stage_game(o, &game)?;
+    stage_game(o, &game, notes)?;
 
     // The engine.
     let exe = exe_name(&o.name);
@@ -651,7 +687,7 @@ fn build_windows(o: &Options, notes: &mut Vec<String>) -> Result<Built, String> 
         std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot replace {}: {e}", dir.display()))?;
     }
     std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
-    stage_game(o, &dir.join("game"))?;
+    stage_game(o, &dir.join("game"), notes)?;
     let exe_path = dir.join(format!("{}.exe", exe_name(&o.name)));
     std::fs::copy(&engine, &exe_path).map_err(|e| format!("copying {}: {e}", engine.display()))?;
     if o.icon.is_some() {
@@ -940,6 +976,44 @@ mod tests {
         assert!(check_id("com..x").is_err());
         assert!(check_version("0.1.0").is_ok());
         assert!(check_version("1.a").is_err());
+    }
+
+    /// Issue #66: a sound written in Hum ships as its source alone and is
+    /// made again on the first start; other sounds ship as they are.
+    #[test]
+    fn hum_sounds_ship_as_sources() {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().join("tune");
+        {
+            let mut s = voxel_api::Session::new(voxel_api::SessionConfig::default());
+            s.project_create(&project.to_string_lossy(), None, "test").unwrap();
+            s.world_create("main", "flat", &serde_json::Value::Null, 1, "", true).unwrap();
+            let src = "tempo 120\nvoice lead = flute\nlead: | E5 D5 C5 . |\n";
+            s.sound_write_hum("tune", src, false).unwrap();
+            s.sound_save_samples("plain", &[0.1, -0.2, 0.3, 0.0], false).unwrap();
+            s.close();
+        }
+        let sounds = project.join("assets/sounds");
+        let original = std::fs::read(sounds.join("tune.wav")).unwrap();
+        let game = d.path().join("staged");
+        copy_tree(&project, &game, &excluded_from_package).unwrap();
+        let (n, saved) = slim_sounds(&game);
+        assert_eq!(n, 1);
+        assert_eq!(saved, original.len() as u64);
+        let staged = game.join("assets/sounds");
+        assert!(staged.join("tune.hum").is_file());
+        assert!(!staged.join("tune.wav").exists());
+        assert!(staged.join("plain.wav").is_file());
+        // A changed WAV (no longer what the source makes) is kept.
+        std::fs::write(sounds.join("tune.wav"), &original[..original.len() - 2]).unwrap();
+        let game2 = d.path().join("staged2");
+        copy_tree(&project, &game2, &excluded_from_package).unwrap();
+        assert_eq!(slim_sounds(&game2).0, 0);
+        // First start: the sound is made again, the same to the bit.
+        let (made, problems) = voxel_api::session::sounds::render_missing_hum_sounds(&game);
+        assert_eq!((made, problems.len()), (1, 0), "{problems:?}");
+        assert_eq!(std::fs::read(staged.join("tune.wav")).unwrap(), original);
+        assert_eq!(voxel_api::session::sounds::render_missing_hum_sounds(&game).0, 0);
     }
 
     /// A tiny project made through the API, packaged: the bundle layout.

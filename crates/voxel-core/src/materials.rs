@@ -1,9 +1,9 @@
 //! The global material table: 16 bytes per material id on the GPU.
 
-use bytemuck::{Pod, Zeroable};
+use crate::strands::{Strands, StrandsGpu, builtin};
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+/// One material as the renderer needs it.
+#[derive(Clone, Copy, Debug)]
 pub struct MaterialGpu {
     /// Linear albedo.
     pub albedo: [f32; 3],
@@ -11,6 +11,20 @@ pub struct MaterialGpu {
     /// variation
     /// (per-voxel brightness speckle). See [`pack`].
     pub packed: u32,
+    /// Grass blades, leaves or fur growing on it.
+    pub strands: Option<Strands>,
+}
+
+impl MaterialGpu {
+    /// The shading table's row: linear albedo and the packed word.
+    pub fn row(&self) -> [u32; 4] {
+        let a = self.albedo.map(f32::to_bits);
+        [a[0], a[1], a[2], self.packed]
+    }
+
+    pub fn strands_row(&self) -> StrandsGpu {
+        StrandsGpu::new(self.strands.as_ref(), self.albedo)
+    }
 }
 
 /// Default per-voxel brightness variation, 0..255 (0.2).
@@ -69,6 +83,7 @@ pub fn from_srgb(rgb: u32, roughness: u8, emission: u8) -> MaterialGpu {
     MaterialGpu {
         albedo: srgb(rgb),
         packed: pack(roughness, emission, false, DEFAULT_VARIATION),
+        strands: None,
     }
 }
 
@@ -77,7 +92,8 @@ pub fn table() -> Vec<MaterialGpu> {
     let mut t = vec![
         MaterialGpu {
             albedo: [1.0, 0.0, 1.0],
-            packed: 0
+            packed: 0,
+            strands: None,
         };
         COUNT
     ];
@@ -85,6 +101,7 @@ pub fn table() -> Vec<MaterialGpu> {
         t[i as usize] = MaterialGpu {
             albedo: srgb(rgb),
             packed: rough | emit << 8 | (DEFAULT_VARIATION as u32) << 24,
+            strands: builtin(i),
         };
     };
     set(GRASS, 0x5a8a3a, 220, 0);
@@ -111,6 +128,7 @@ pub fn table() -> Vec<MaterialGpu> {
     t[WATER as usize] = MaterialGpu {
         albedo: srgb(0x2b6f9e),
         packed: pack(26, 0, false, 10) | FLAG_LIQUID,
+        strands: None,
     };
     t
 }

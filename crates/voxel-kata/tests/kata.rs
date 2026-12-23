@@ -1,7 +1,7 @@
 //! The language from text to verdict, and recordings from file to text.
 
 use glam::DVec3;
-use voxel_kata::{Body, Motion, bvh, change, compare::compare, eyes, matcher, moves, parse};
+use voxel_kata::{Body, Motion, bvh, change, compare::compare, eyes, flat, matcher, moves, parse};
 
 fn made(source: &str) -> Motion {
     parse(source).unwrap_or_else(|e| panic!("{source}\n{e:?}")).motion(60.0)
@@ -412,4 +412,98 @@ fn mistakes_about_held_things_say_what_to_write() {
     told("hold sword hand_r\nat 0: sword edge=down", "where it points first");
     told("hold sword hand_r\ngrip hand_r sword\nat 0 stand", "holds it already");
     told("hold head hand_r\nat 0 stand", "already the name");
+}
+
+/// A movement filmed from the side and a little above, as flat joints.
+fn filmed(m: &Motion, yaw: f64) -> serde_json::Value {
+    let a = yaw.to_radians();
+    let eye = flat::Eye {
+        t: 0.0,
+        at: m.root[m.frames() / 2] - DVec3::new(a.cos(), -0.12, a.sin()) * 4.5,
+        yaw,
+        pitch: -7.0,
+        roll: 0.0,
+    };
+    let names = [
+        "nose",
+        "left_ear",
+        "right_ear",
+        "left_shoulder",
+        "right_shoulder",
+        "left_elbow",
+        "right_elbow",
+        "left_wrist",
+        "right_wrist",
+        "left_hip",
+        "right_hip",
+        "left_knee",
+        "right_knee",
+        "left_ankle",
+        "right_ankle",
+    ];
+    let mut v = flat::filmed(m, &eye, glam::DVec2::new(1280.0, 720.0), 45.0, &names);
+    v["camera"] = serde_json::json!({"pos": eye.at.to_array(), "yaw_deg": yaw, "pitch_deg": -7.0});
+    v
+}
+
+/// Metres a joint is off, from the hips, in the middle of all.
+fn apart(a: &Motion, b: &Motion) -> f64 {
+    let b = b.resampled(a.fps);
+    let mut all = Vec::new();
+    for f in 0..a.frames().min(b.frames()) {
+        let (p, q) = (a.placed(f), b.placed(f));
+        for n in ["arm", "elbow", "hand", "knee", "foot"] {
+            for s in ["_l", "_r"] {
+                let i = a.body.index(&format!("{n}{s}")).unwrap();
+                all.push((p.at[i] - p.at[0]).distance(q.at[i] - q.at[0]));
+            }
+        }
+    }
+    all.sort_by(f64::total_cmp);
+    all[all.len() / 2]
+}
+
+#[test]
+fn flat_joints_become_the_movement_that_was_filmed() {
+    let m = parse(moves::source("front_kick").unwrap()).unwrap().motion(15.0);
+    let v = filmed(&m, 70.0);
+    let l = flat::lift(&flat::Flat::from_json(&v).unwrap()).unwrap();
+    assert!(l.off < 0.03, "{} m off the picture", l.off);
+    assert!(apart(&m, &l.motion) < 0.09, "{} m apart", apart(&m, &l.motion));
+    // It stands where it stood, on the floor.
+    let (a, b) = (m.root[0], l.motion.root[0]);
+    assert!(a.distance(b) < 0.25, "{a} {b}");
+}
+
+#[test]
+fn a_hint_moves_a_joint_nearer() {
+    let m = made("at 0: arm_r swing=60; elbow_r bend=40\nat 0.6 same");
+    let mut v = filmed(&m.resampled(15.0), 180.0);
+    let far = |v: &serde_json::Value| {
+        let l = flat::lift(&flat::Flat::from_json(v).unwrap()).unwrap().motion;
+        let p = l.placed(4);
+        // The camera looks along -x: nearer is more x.
+        p.at[l.body.index("hand_r").unwrap()].x - p.at[l.body.index("chest").unwrap()].x
+    };
+    let was = far(&v);
+    v["hints"] = serde_json::json!([{"t": 0.0, "to": 0.6, "joint": "right_wrist", "farther_than": "chest", "by": 0.1}]);
+    let now = far(&v);
+    assert!(now < -0.05 && now < was - 0.05, "{was} {now}");
+}
+
+#[test]
+fn mistakes_in_flat_joints_say_what_to_write() {
+    let told = |v: serde_json::Value, word: &str| {
+        let e = flat::Flat::from_json(&v).unwrap_err();
+        assert!(e.contains(word), "{e}");
+    };
+    use serde_json::json;
+    told(json!({"frames": []}), "\"size\": [1280, 720]");
+    told(json!({"size": [100, 100], "frames": [[[1, 2]]]}), "joints");
+    told(json!({"size": [100, 100], "joints": "halpe", "frames": []}), "coco");
+    told(json!({"size": [100, 100], "frames": [{"paw": [1, 2]}]}), "paw");
+    told(json!({"size": [100, 100], "frames": [{"t": 1}, {"t": 1}]}), "not after");
+    let mut v = filmed(&made("at 0 stand\nat 0.3 same"), 90.0);
+    v["hints"] = json!([{"t": 0.1, "joint": "hand_r"}]);
+    told(v, "nearer_than");
 }

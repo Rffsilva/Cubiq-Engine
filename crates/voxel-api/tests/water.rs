@@ -283,6 +283,7 @@ fn project_materials_can_be_liquid() {
             metal: false,
             variation: 0.2,
             liquid: true,
+            strands: None,
             description: String::new(),
         })
         .unwrap()

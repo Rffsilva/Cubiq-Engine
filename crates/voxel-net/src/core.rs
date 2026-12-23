@@ -51,8 +51,8 @@ pub struct ClientSlot {
     models: HashSet<String>,
     /// Text a script shows on this player's screen.
     pub hud: Option<String>,
-    /// Entities this client knows: signature, last move, last turn.
-    known: std::collections::HashMap<u32, Known>,
+    /// Entities this client knows, by id: look, last move, last turn.
+    known: Vec<Known>,
     /// The motion of each platform as this client last heard it.
     tracks: std::collections::HashMap<u32, crate::platforms::Track>,
     /// Sounds for the next state.
@@ -98,6 +98,8 @@ pub struct ClientSlot {
     marks_seen: u64,
     /// The busy-list change (see [`ServerCore::busy`]) this client has.
     busy_seen: u64,
+    /// The sound-loop change (see [`ServerCore::loops`]) this client has.
+    loops_seen: u64,
     /// The digging switch this client has.
     digging_sent: Option<bool>,
     /// The arm, held thing and block outline of this player.
@@ -260,11 +262,32 @@ fn queue_effect(clients: &mut BTreeMap<ClientId, ClientSlot>, sim: &Sim, cue: &E
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy)]
 struct Known {
-    sig: String,
+    id: u32,
+    /// Counts the changes of its rarely changing parts (see [`Looks`]).
+    look: u64,
     moved: [f64; 6],
     turned: Option<[f64; 5]>,
+}
+
+/// An entity as clients are told of it this tick, worked out once for all
+/// of them.
+struct Shown {
+    view: EntityView,
+    /// Where it is (`view.pos` of a projectile is where it started).
+    pos: DVec3,
+    known: Known,
+    /// A platform's step per tick.
+    step: Option<DVec3>,
+}
+
+/// The rarely changing parts of every entity, and a number that is new
+/// each time they change.
+#[derive(Default)]
+struct Looks {
+    of: std::collections::HashMap<u32, (String, u64)>,
+    changes: u64,
 }
 
 /// Things the server did, for its console and for tests.
@@ -341,6 +364,8 @@ pub struct CoreAccess<'a> {
     pub marks: &'a mut crate::marks::Marks,
     /// Long jobs shown to players (see [`ServerCore::busy`]).
     pub busy: &'a mut Busy,
+    /// Looping sounds in named slots (see [`ServerCore::loops`]).
+    pub loops: &'a mut crate::loops::Loops,
     /// How much each player may hold (see [`ServerCore::limits`]).
     pub limits: &'a mut Limits,
 }
@@ -385,11 +410,15 @@ impl Busy {
     }
 }
 
-/// How much a game lets each player hold (`game.set_limits`).
+/// How many players a game takes and how much each may hold
+/// (`game.set_limits`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     /// Saved values per player.
     pub saved_values: usize,
+    /// Players in the game at once (up to
+    /// [`crate::MAX_PLAYERS_CEILING`]); lowering it sends nobody away.
+    pub players: usize,
     /// Screen values per player (`game.ui_set`).
     pub screen_values: usize,
 }
@@ -401,6 +430,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             saved_values: players::MAX_KEYS,
+            players: MAX_PLAYERS,
             screen_values: voxel_ui::MAX_VALUES,
         }
     }
@@ -657,6 +687,9 @@ pub struct ServerCore {
     /// Long jobs the scripts say they are doing (`game.busy`), shown to
     /// every player.
     pub busy: Busy,
+    /// Looping sounds scripts keep playing (`game.loop`): rain, birds,
+    /// music, each in a named slot.
+    pub loops: crate::loops::Loops,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -673,6 +706,7 @@ pub struct ServerCore {
     /// Events from after the rules ran, for the next tick's rules.
     pending_events: Vec<SimEvent>,
     out: Vec<Outgoing>,
+    looks: Looks,
     /// Quest files read so far (the game's copy does not change).
     quest_defs: crate::quests::QuestCache,
 }
@@ -745,6 +779,7 @@ impl ServerCore {
             light: Light::default(),
             marks: Default::default(),
             busy: Busy::default(),
+            loops: Default::default(),
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
             world_save,
@@ -753,6 +788,7 @@ impl ServerCore {
             events,
             pending_events: Vec::new(),
             out: Vec::new(),
+            looks: Looks::default(),
             quest_defs: Default::default(),
         })
     }
@@ -815,13 +851,16 @@ impl ServerCore {
     pub fn connect(&mut self, id: ClientId, version: u32, name: &str, key_ok: bool) -> Result<(), String> {
         let refuse = |s: String| Err(s);
         if version != VERSION {
-            return refuse(format!("this server speaks protocol {VERSION}, the client {version}"));
+            return refuse(format!(
+                "this server speaks protocol {VERSION}, the client {version}: install the same engine version on both"
+            ));
         }
         if !key_ok {
             return refuse("wrong key".into());
         }
-        if self.clients.len() >= MAX_PLAYERS {
-            return refuse(format!("the server is full ({MAX_PLAYERS} players)"));
+        let max = self.limits.players;
+        if self.clients.len() >= max {
+            return refuse(format!("the server is full ({max} players)"));
         }
         check_author_name(name).map_err(|e| e.message)?;
         if self.clients.values().any(|c| c.name == name) || ["server", "agent", "(compacted)"].contains(&name) {
@@ -867,6 +906,7 @@ impl ServerCore {
                 own_light_seen: 0,
                 marks_seen: 0,
                 busy_seen: 0,
+                loops_seen: 0,
                 digging_sent: None,
                 first_person: Default::default(),
                 first_person_dirty: false,
@@ -1349,6 +1389,7 @@ impl ServerCore {
             fall_limit: &mut self.fall_limit,
             marks: &mut self.marks,
             busy: &mut self.busy,
+            loops: &mut self.loops,
             limits: &mut self.limits,
         };
         f(&mut acc)
@@ -1420,12 +1461,25 @@ impl ServerCore {
         } else {
             None
         };
+        // Loops on entities that are gone stop.
+        let gone: Vec<u32> = self
+            .loops
+            .list
+            .iter()
+            .filter_map(|l| l.entity)
+            .filter(|e| !self.sim.entities.contains_key(&EntityId(*e)))
+            .collect();
+        for e in gone {
+            self.loops.forget_entity(e);
+        }
         for (cue, only) in self.marks.step(&self.sim) {
             queue_effect(&mut self.clients, &self.sim, &cue, only);
         }
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
+        // Entity updates go out at half the tick rate; clients interpolate.
+        let shown = (!ids.is_empty() && self.sim.tick.is_multiple_of(crate::STATE_EVERY)).then(|| self.shown());
         for id in ids {
-            if let Err(e) = self.update_client(id, level.as_deref()) {
+            if let Err(e) = self.update_client(id, level.as_deref(), shown.as_deref()) {
                 self.log.push(LogLine::Error(format!("update for client {id}: {e}")));
             }
         }
@@ -1520,7 +1574,42 @@ impl ServerCore {
         out
     }
 
-    fn update_client(&mut self, id: ClientId, level: Option<&[u8]>) -> Result<(), String> {
+    /// Every entity as clients see it now, in order of id.
+    fn shown(&mut self) -> Vec<Shown> {
+        let mut out = Vec::with_capacity(self.sim.entities.len());
+        for e in self.sim.entities.values() {
+            let view = EntityView::of(e).rounded();
+            let sig = view.signature();
+            let looks = &mut self.looks;
+            let look = match looks.of.get(&view.id) {
+                Some((s, n)) if *s == sig => *n,
+                _ => {
+                    looks.changes += 1;
+                    looks.of.insert(view.id, (sig, looks.changes));
+                    looks.changes
+                }
+            };
+            out.push(Shown {
+                pos: e.pos(),
+                known: Known {
+                    id: view.id,
+                    look,
+                    moved: view.moved(),
+                    turned: view.turned(),
+                },
+                step: (e.kind == voxel_sim::entity::kinds::PLATFORM && e.size.is_some()).then(|| self.sim.platform_step(e.id)),
+                view,
+            });
+        }
+        if self.looks.of.len() > out.len() {
+            let sim = &self.sim;
+            self.looks.of.retain(|id, _| sim.entities.contains_key(&EntityId(*id)));
+        }
+        out
+    }
+
+    /// `shown`: the entities, on ticks that send a state.
+    fn update_client(&mut self, id: ClientId, level: Option<&[u8]>, shown: Option<&[Shown]>) -> Result<(), String> {
         let last = self.session.journal_seq().map_err(|e| e.to_string())?;
         let slot = self.clients.get(&id).ok_or("gone")?;
         if last > slot.seq {
@@ -1562,42 +1651,39 @@ impl ServerCore {
                 blob: b.to_vec(),
             });
         }
-        // Entity updates go out at half the tick rate; clients interpolate.
-        if !self.sim.tick.is_multiple_of(crate::STATE_EVERY) {
-            return Ok(());
-        }
+        let Some(shown) = shown else { return Ok(()) };
         let slot = self.clients.get_mut(&id).ok_or("gone")?;
         let me = self.sim.entities.get(&slot.entity).map(|e| e.pos()).unwrap_or_default();
         let mut entities = Vec::new();
         let mut moves = Vec::new();
         let mut turns = Vec::new();
-        let mut seen = std::collections::HashMap::new();
+        let mut seen = Vec::with_capacity(slot.known.len() + 8);
         let mut platforms = Vec::new();
-        for e in self.sim.entities.values() {
-            if e.id != slot.entity && e.pos().distance(me) > AREA_RADIUS {
+        let mut gone = Vec::new();
+        // Both lists are in order of id: walk them side by side.
+        let mut before = slot.known.iter().peekable();
+        for s in shown {
+            let now = s.known;
+            if now.id != slot.entity.0 && s.pos.distance(me) > AREA_RADIUS {
                 continue;
             }
-            if e.kind == voxel_sim::entity::kinds::PLATFORM && e.size.is_some() {
+            if let Some(step) = s.step {
                 // Sent only when it stops going where the client thinks.
-                let (pos, step) = (e.pos(), self.sim.platform_step(e.id));
-                if !slot.tracks.get(&e.id.0).is_some_and(|t| t.predicts(pos, step, self.sim.tick)) {
+                if !slot.tracks.get(&now.id).is_some_and(|t| t.predicts(s.pos, step, self.sim.tick)) {
                     let t = crate::platforms::Track {
-                        pos,
+                        pos: s.pos,
                         step,
                         tick: self.sim.tick,
                     };
-                    platforms.push(t.to_wire(e.id.0));
-                    slot.tracks.insert(e.id.0, t);
+                    platforms.push(t.to_wire(now.id));
+                    slot.tracks.insert(now.id, t);
                 }
             }
-            let v = EntityView::of(e).rounded();
-            let now = Known {
-                sig: v.signature(),
-                moved: v.moved(),
-                turned: v.turned(),
-            };
-            match slot.known.get(&v.id) {
-                Some(k) if k.sig == now.sig => {
+            while let Some(k) = before.next_if(|k| k.id < now.id) {
+                gone.push(k.id);
+            }
+            match before.next_if(|k| k.id == now.id) {
+                Some(k) if k.look == now.look => {
                     if k.moved != now.moved {
                         moves.push(now.moved);
                     }
@@ -1607,12 +1693,14 @@ impl ServerCore {
                         turns.push(t);
                     }
                 }
-                _ => entities.push(v.clone()),
+                _ => entities.push(s.view.clone()),
             }
-            seen.insert(v.id, now);
+            seen.push(now);
         }
-        let gone: Vec<u32> = slot.known.keys().filter(|id| !seen.contains_key(id)).copied().collect();
-        slot.tracks.retain(|id, _| seen.contains_key(id));
+        gone.extend(before.map(|k| k.id));
+        for id in &gone {
+            slot.tracks.remove(id);
+        }
         slot.known = seen;
         // Runtime models (debris) go before the state that shows them.
         let need: Vec<String> = entities
@@ -1685,6 +1773,7 @@ impl ServerCore {
             params: (slot.params_sent.as_ref() != Some(&params)).then(|| params.clone()),
             marks: (slot.marks_seen != self.marks.changes).then(|| self.marks.for_player(slot.entity)),
             busy: (slot.busy_seen != self.busy.changes).then(|| self.busy.list.clone()),
+            loops: (slot.loops_seen != self.loops.changes).then(|| self.loops.for_player(slot.entity)),
         };
         if let Some(s) = self.clients.get_mut(&id) {
             s.ui_dirty = false;
@@ -1694,6 +1783,7 @@ impl ServerCore {
             s.own_light_seen = s.own_light_changes;
             s.marks_seen = self.marks.changes;
             s.busy_seen = self.busy.changes;
+            s.loops_seen = self.loops.changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;
             s.params_sent = Some(params);
