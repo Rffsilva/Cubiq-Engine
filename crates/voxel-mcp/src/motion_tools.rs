@@ -118,6 +118,10 @@ pub struct MotionLookArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MotionName {
     pub name: String,
+    /// Whose it is, when several rigs have one of this name (`name` can
+    /// say it too: "wolf/walk").
+    #[serde(default)]
+    pub rig: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -332,9 +336,9 @@ fn load(s: &Session, p: &MotionPick) -> ApiResult<(Motion, Option<String>)> {
     } else {
         let source = match (&p.source, &p.name) {
             (Some(x), _) => x.clone(),
-            (None, n) => s.motion_source(n.as_deref().unwrap_or_default())?,
+            (None, n) => s.motion_source(n.as_deref().unwrap_or_default(), None)?,
         };
-        let mut k = s.motion_read(&source)?;
+        let mut k = s.motion_read(&source, None)?;
         // Look at the way it goes, whatever the clip keeps of it.
         k.in_place = false;
         (k.motion(FPS), k.meant.map(|m| m.what))
@@ -363,7 +367,10 @@ fn play_it(c: &MotionClip) -> String {
     if matches!(c.clip.as_str(), "idle" | "walk" | "run" | "sprint" | "jump" | "fall") {
         out += "  -- characters with this rig play it by themselves";
     } else if !c.looping {
-        out += &format!("\ngame.after({:.2}, function() game.play(id, nil) end)", c.seconds);
+        out = format!(
+            "{rig}game.play(id, \"{0}\", {{once = true}})\n-- on the run, legs still running: game.play(id, \"{0}\", {{over = \"torso\", once = true}})",
+            c.clip
+        );
     }
     for h in &c.held {
         out += &format!("\n{h}");
@@ -513,7 +520,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Write a movement in Kata and save it as a clip of a rig (default the built-in \"human\"). Returns what the engine sees: a verdict (good, okay or bad, what it looks like among thousands of real recordings, the biggest problem and its fix), scores, every problem with its fix, facts (speeds, jump height, turns, steps), a timeline in words and stick figures in text. Change the lines it names and write again until it is good. The source is kept in assets/motions/<name>.kata. Mistakes come back all together with their lines. Example: {\"name\": \"wave-hello\", \"source\": \"pose rest: arms swing=5 spread=8; elbows bend=15\\npose up = rest: arm_r spread=125 swing=25; elbow_r bend=50; chest lean=-4; head twist=-8\\nat 0 rest\\nat 0.45 up: hips right=0.02\\nat 1.65 up: hips right=0.02\\nat 2.2 rest stop: hips right=0\\nwave elbow_r bend=22 every=0.4 on=0.4-1.6\\nwave hips twist=3 every=2.2\\nwave arm_l bend=4 every=2.2\\nplant feet 0-2.2\\nlag 0.03\"}.",
+        description = "Write a movement in Kata and save it as a clip of a rig (default the built-in \"human\"). Returns what the engine sees: a verdict (good, okay or bad, what it looks like among thousands of real recordings, the biggest problem and its fix), scores, every problem with its fix, facts (speeds, jump height, turns, steps), a timeline in words and stick figures in text. Change the lines it names and write again until it is good. The source is kept in assets/motions/<rig>/<name>.kata. Mistakes come back all together with their lines. Example: {\"name\": \"wave-hello\", \"source\": \"pose rest: arms swing=5 spread=8; elbows bend=15\\npose up = rest: arm_r spread=125 swing=25; elbow_r bend=50; chest lean=-4; head twist=-8\\nat 0 rest\\nat 0.45 up: hips right=0.02\\nat 1.65 up: hips right=0.02\\nat 2.2 rest stop: hips right=0\\nwave elbow_r bend=22 every=0.4 on=0.4-1.6\\nwave hips twist=3 every=2.2\\nwave arm_l bend=4 every=2.2\\nplant feet 0-2.2\\nlag 0.03\"}.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn motion_write(
@@ -543,7 +550,7 @@ impl VoxelServer {
     async fn motion_source(&self, ct: CancellationToken, Parameters(a): Parameters<MotionName>) -> Result<Json<MotionSource>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(MotionSource {
-                source: s.motion_source(&a.name)?,
+                source: s.motion_source(&a.name, a.rig.as_deref())?,
                 note: format!("change it and save with motion_write, or start from it with `base {}`", a.name),
                 name: a.name,
             })
@@ -601,12 +608,12 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Delete a project movement's Kata source (assets/motions/<name>.kata). Clips made from it stay on their rigs.",
+        description = "Delete a project movement's Kata source (assets/motions/<rig>/<name>.kata). Clips made from it stay on their rigs.",
         annotations(destructive_hint = true)
     )]
     async fn motion_delete(&self, ct: CancellationToken, Parameters(a): Parameters<MotionName>) -> Result<Json<MotionDeleted>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            s.motion_delete(&a.name)?;
+            s.motion_delete(&a.name, a.rig.as_deref())?;
             Ok(MotionDeleted {
                 note: "clips made from it stay on their rigs".into(),
                 deleted: a.name,

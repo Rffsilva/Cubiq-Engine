@@ -50,8 +50,13 @@ async fn write_and_see_movement_in_kata() {
         kick["seen"]["verdict"]
     );
     assert_eq!(kick["clip"]["rig"], json!("human"));
-    assert!(kick["play_it"].as_str().unwrap().contains("game.play(id, \"my-kick\")"));
-    assert!(tmp.path().join("game/assets/motions/my-kick.kata").exists());
+    assert!(
+        kick["play_it"]
+            .as_str()
+            .unwrap()
+            .contains("game.play(id, \"my-kick\", {once = true})")
+    );
+    assert!(tmp.path().join("game/assets/motions/human/my-kick.kata").exists());
     let rig = ok(&mut c, "rig_get", json!({"name": "human"})).await;
     let clip = &rig["rig"]["clips"]["my-kick"];
     assert_eq!(clip["events"][0]["name"], json!("hit"), "{clip}");
@@ -117,7 +122,7 @@ async fn write_and_see_movement_in_kata() {
         "{}",
         bad.text
     );
-    assert!(!tmp.path().join("game/assets/motions/bad.kata").exists());
+    assert!(!tmp.path().join("game/assets/motions/human/bad.kata").exists());
 
     // The blocky player takes a movement too: its legs have no knees.
     let p = ok(
@@ -245,7 +250,49 @@ async fn a_flat_video_becomes_a_clip() {
     assert_eq!(r["unknown_joints"], json!(["tail_tip"]));
     assert_eq!(r["camera"]["given"], json!(false));
     assert_eq!(r["movement"]["clip"]["clip"], json!("hello"));
-    assert!(tmp.path().join("game/assets/motions/hello.kata").exists());
+    assert!(tmp.path().join("game/assets/motions/human/hello.kata").exists());
     let e = c.call("motion_from_video", json!({"file": "refs/none.json"})).await.unwrap();
     assert!(!e.ok);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_rig_keeps_its_own_movements() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+
+    let walk = json!({"name": "walk", "source": "base walk\nat 0: arms spread=20", "overwrite": true});
+    ok(&mut c, "motion_write", walk).await;
+    let other = "base walk\nat 0: arms spread=50";
+    ok(
+        &mut c,
+        "motion_write",
+        json!({"name": "walk", "rig": "player", "source": other, "overwrite": true}),
+    )
+    .await;
+    for rig in ["human", "player"] {
+        assert!(tmp.path().join(format!("game/assets/motions/{rig}/walk.kata")).exists(), "{rig}");
+    }
+    let text = |v: serde_json::Value| v["source"].as_str().unwrap().to_string();
+    assert_eq!(text(ok(&mut c, "motion_source", json!({"name": "player/walk"})).await), other);
+    assert_eq!(
+        text(ok(&mut c, "motion_source", json!({"name": "walk", "rig": "player"})).await),
+        other
+    );
+    assert_ne!(text(ok(&mut c, "motion_source", json!({"name": "walk"})).await), other);
+    // A cut on the run plays once, though a run goes round.
+    let cut = "base run\nonce\nin_place\nat 0: arm_r swing=90\nat 0.3: arm_r swing=20\nlength 0.6";
+    let r = ok(&mut c, "motion_write", json!({"name": "run-cut", "rig": "player", "source": cut})).await;
+    assert_eq!(r["clip"]["looping"], json!(false), "{r}");
+    assert!((r["clip"]["seconds"].as_f64().unwrap() - 0.6).abs() < 0.02);
+    // The only rig with it is found without naming it.
+    assert_eq!(text(ok(&mut c, "motion_source", json!({"name": "run-cut"})).await), cut);
+    ok(&mut c, "motion_delete", json!({"name": "walk", "rig": "player"})).await;
+    assert!(tmp.path().join("game/assets/motions/human/walk.kata").exists());
+    assert!(!tmp.path().join("game/assets/motions/player/walk.kata").exists());
 }

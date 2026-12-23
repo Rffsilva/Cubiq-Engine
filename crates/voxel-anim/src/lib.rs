@@ -413,6 +413,123 @@ pub struct Motion {
     pub rise: f64,
 }
 
+/// A clip a script plays on an entity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Playing<'a> {
+    pub clip: &'a str,
+    /// Seconds of game time it started at.
+    pub start: f64,
+    /// Only on this part and what hangs from it, over the automatic clips
+    /// (see [`Rig::branch`]); "*" is the parts the clip has keys for.
+    pub over: Option<&'a str>,
+    /// Seconds to come in and to go.
+    pub fade: Option<f64>,
+    /// When it ends by itself.
+    pub until: Option<f64>,
+}
+
+impl<'a> Playing<'a> {
+    pub fn new(clip: &'a str, start: f64) -> Self {
+        Self {
+            clip,
+            start,
+            over: None,
+            fade: None,
+            until: None,
+        }
+    }
+}
+
+/// Seconds a clip over part of the body takes to come in and to go.
+pub const OVER_S: f64 = 0.1;
+
+/// A clip over part of the body, kept while it plays and fades.
+#[derive(Clone, Debug, PartialEq)]
+struct Layer {
+    clip: String,
+    start: f64,
+    over: String,
+    fade: f64,
+    until: Option<f64>,
+}
+
+impl Layer {
+    fn of(p: &Playing) -> Option<Self> {
+        Some(Self {
+            clip: p.clip.into(),
+            start: p.start,
+            over: p.over?.into(),
+            fade: p.fade.unwrap_or(OVER_S).max(0.0),
+            until: p.until,
+        })
+    }
+
+    /// How much of it shows at `now`.
+    fn weight(&self, now: f64) -> f64 {
+        let part = |t: f64| {
+            if self.fade > 1e-6 {
+                (t / self.fade).clamp(0.0, 1.0)
+            } else {
+                f64::from(t >= 0.0)
+            }
+        };
+        part(now - self.start).min(self.until.map_or(1.0, |u| part(u - now)))
+    }
+
+    fn put(&self, rig: &Rig, pose: &mut LocalPose, now: f64, weight: f64) {
+        let Some(clip) = rig.clips.get(&self.clip).filter(|_| weight > 0.0) else {
+            return;
+        };
+        let theirs = rig.sample(clip, now - self.start);
+        let branch = rig.branch(&self.over);
+        for (i, p) in rig.parts.iter().enumerate() {
+            let on = match &branch {
+                Some(b) if self.over != "*" => b[i],
+                _ => clip.tracks.contains_key(&p.name),
+            };
+            if on {
+                let ((ra, pa), (rb, pb)) = (pose.0[i], theirs.0[i]);
+                pose.0[i] = (ra.slerp(rb, weight), pa.lerp(pb, weight));
+            }
+        }
+    }
+}
+
+impl Rig {
+    /// Which parts are `part` or hang from it. "torso" is everything above
+    /// the hips, for rigs that call it spine or chest. None: there is no
+    /// such part. "*" (the parts a clip has keys for) is all of them.
+    pub fn branch(&self, part: &str) -> Option<Vec<bool>> {
+        if part == "*" {
+            return Some(vec![true; self.parts.len()]);
+        }
+        let top = self.part_index(part).or_else(|| match part {
+            "torso" | "body" | "upper" => ["torso", "body", "spine", "chest"].iter().find_map(|n| self.part_index(n)),
+            _ => None,
+        })?;
+        let mut on = vec![false; self.parts.len()];
+        for i in 0..self.parts.len() {
+            let up = self.parts[i].parent.as_ref().and_then(|n| self.part_index(n));
+            on[i] = i == top || up.is_some_and(|u| u < i && on[u]);
+        }
+        Some(on)
+    }
+
+    /// The pose at game time `t` with no history: what a script `playing`
+    /// shows, over or instead of the clip `auto` it plays by itself.
+    pub fn pose_with(&self, auto: Option<&str>, playing: Option<Playing>, t: f64) -> LocalPose {
+        let Some(p) = playing.filter(|p| p.until.is_none_or(|u| t < u)) else {
+            return self.pose_at(auto.map(|c| (c, 0.0)), t);
+        };
+        let Some(l) = Layer::of(&p) else {
+            return self.pose_at(Some((p.clip, p.start)), t);
+        };
+        let mut pose = self.pose_at(auto.map(|c| (c, 0.0)), t);
+        l.put(self, &mut pose, t, l.weight(t));
+        pose
+    }
+}
+
 /// Plays clips on one entity: a clip asked for by a script, or one picked
 /// from how the character moves; switches blend over [`BLEND_S`].
 #[derive(Clone, Debug, Default)]
@@ -423,6 +540,12 @@ pub struct Animator {
     rate: f64,
     /// When [`Animator::go`] was last called.
     moved: Option<f64>,
+    /// Seconds the last switch takes (none: [`BLEND_S`]).
+    blend: Option<f64>,
+    over: Option<Layer>,
+    /// A clip over part of the body that was taken off, since when, and how
+    /// much of it showed then.
+    going: Option<(Layer, f64, f64)>,
 }
 
 /// Seconds a switch between clips takes.
@@ -476,32 +599,34 @@ impl Animator {
     /// Clip events passed between `from` and `to` (seconds of game time)
     /// in the clip playing now: "step" for footsteps.
     pub fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64) -> Vec<&'r str> {
-        let Some((name, start)) = &self.current else {
-            return Vec::new();
-        };
-        let Some(clip) = rig.clips.get(name) else {
-            return Vec::new();
-        };
-        if clip.events.is_empty() || to <= from || to - from > clip.length {
-            return Vec::new();
-        }
-        let b = to - start;
-        let a = b - (to - from) * if self.rate > 0.0 { self.rate } else { 1.0 };
         let mut out = Vec::new();
-        for e in &clip.events {
-            let hit = if clip.looping {
-                // Any repeat of the event time inside (a, b].
-                let k = ((b - e.t) / clip.length).floor();
-                let t = e.t + k * clip.length;
-                t > a && t <= b
-            } else {
-                e.t > a && e.t <= b
-            };
-            if hit {
-                out.push(e.name.as_str());
-            }
+        if let Some((name, start)) = &self.current
+            && let Some(clip) = rig.clips.get(name)
+        {
+            let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
+            passed(clip, to - start, (to - from) * rate, to - from, &mut out);
+        }
+        if let Some(l) = &self.over
+            && let Some(clip) = rig.clips.get(&l.clip)
+        {
+            passed(clip, to - l.start, to - from, to - from, &mut out);
         }
         out
+    }
+
+    /// Put a clip over part of the body, or take it off (None).
+    pub fn play_over(&mut self, p: Option<Playing>, now: f64) {
+        let new = p.as_ref().and_then(Layer::of);
+        if new == self.over {
+            return;
+        }
+        if let Some(l) = self.over.take() {
+            let w = l.weight(now);
+            if w > 0.0 {
+                self.going = Some((l, now, w));
+            }
+        }
+        self.over = new;
     }
 
     /// Play the clip that fits how the character moves, at the pace of its
@@ -543,6 +668,11 @@ impl Animator {
         self.current = clip.map(|c| (c.to_string(), now));
     }
 
+    /// How long the next switches take, seconds (none: [`BLEND_S`]).
+    pub fn fade(&mut self, s: Option<f64>) {
+        self.blend = s;
+    }
+
     /// Play `clip` starting at `start` (a script's command, the same on
     /// every machine).
     pub fn play_from(&mut self, clip: &str, start: f64, now: f64) {
@@ -558,6 +688,22 @@ impl Animator {
 
     /// The local pose at `now`.
     pub fn local_pose(&mut self, rig: &Rig, now: f64) -> LocalPose {
+        let mut pose = self.whole(rig, now);
+        if let Some((l, since, from)) = &self.going {
+            let w = if l.fade > 1e-6 { from - (now - since) / l.fade } else { 0.0 };
+            l.put(rig, &mut pose, now, w);
+            if w <= 0.0 {
+                self.going = None;
+            }
+        }
+        if let Some(l) = &self.over {
+            l.put(rig, &mut pose, now, l.weight(now));
+        }
+        pose
+    }
+
+    /// Without what plays over part of it.
+    fn whole(&mut self, rig: &Rig, now: f64) -> LocalPose {
         let sample = |c: &Option<(String, f64)>| -> LocalPose {
             match c.as_ref().and_then(|(n, s)| Some((rig.clips.get(n)?, *s))) {
                 Some((clip, start)) => rig.sample(clip, now - start),
@@ -568,13 +714,34 @@ impl Animator {
         let Some((name, start, switched)) = self.previous.clone() else {
             return cur;
         };
-        let w = ((now - switched) / BLEND_S).clamp(0.0, 1.0);
+        let blend_s = self.blend.unwrap_or(BLEND_S).max(1e-6);
+        let w = ((now - switched) / blend_s).clamp(0.0, 1.0);
         if w >= 1.0 {
-            self.previous = None;
+            (self.previous, self.blend) = (None, None);
             return cur;
         }
         let prev = sample(&Some((name, start)));
         blend(&prev, &cur, w)
+    }
+}
+
+/// The events of `clip` in the last `step` seconds of its time before `b`.
+fn passed<'r>(clip: &'r Clip, b: f64, step: f64, real: f64, out: &mut Vec<&'r str>) {
+    if clip.events.is_empty() || real <= 0.0 || real > clip.length {
+        return;
+    }
+    let a = b - step;
+    for e in &clip.events {
+        let hit = if clip.looping {
+            // Any repeat of the event time inside (a, b].
+            let t = e.t + ((b - e.t) / clip.length).floor() * clip.length;
+            t > a && t <= b
+        } else {
+            e.t > a && e.t <= b
+        };
+        if hit {
+            out.push(e.name.as_str());
+        }
     }
 }
 
@@ -591,7 +758,33 @@ pub fn parse(text: &str) -> Result<Rig, String> {
 
 /// Write a rig file.
 pub fn to_text(rig: &Rig) -> Result<String, String> {
-    toml::to_string_pretty(rig).map_err(|e| e.to_string())
+    let long = toml::to_string_pretty(rig).map_err(|e| e.to_string())?;
+    // Each three numbers on one line, not five: a rig with thirty clips has
+    // thousands of keys.
+    let mut out = String::with_capacity(long.len());
+    let mut lines = long.lines();
+    while let Some(l) = lines.next() {
+        out.push_str(l);
+        if l.ends_with(" = [") {
+            let mut ahead = lines.clone();
+            let mut numbers: Vec<&str> = Vec::new();
+            let end = loop {
+                let n = ahead.next().unwrap_or_default().trim();
+                match n.strip_suffix(',').filter(|n| n.parse::<f64>().is_ok()) {
+                    Some(n) => numbers.push(n),
+                    None => break n,
+                }
+            };
+            if end == "]" && !numbers.is_empty() {
+                out.push_str(&numbers.join(", "));
+                out.push(']');
+                lines = ahead;
+            }
+        }
+        out.push('\n');
+    }
+    // Words that happen to look like that stay as they were written.
+    Ok(if parse(&out).as_ref() == Ok(rig) { out } else { long })
 }
 
 #[cfg(test)]

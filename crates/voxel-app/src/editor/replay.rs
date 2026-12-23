@@ -38,7 +38,8 @@ pub struct Step {
     pub look: Option<[f64; 2]>,
     /// Turn to this point of the world, metres, and stay on it.
     pub look_at: Option<[f64; 3]>,
-    /// Keep looking at the nearest entity of this kind.
+    /// Keep looking at the nearest entity of this kind, at most 25 degrees
+    /// up or down.
     pub track: Option<String>,
     /// Chat lines to send.
     pub say: Vec<String>,
@@ -103,6 +104,9 @@ pub struct Replay {
     /// Clicks that found no such screen element.
     pub problems: Vec<String>,
 }
+
+/// How far up or down `track` turns the view, degrees.
+const TRACK_PITCH: f64 = 25.0;
 
 impl Replay {
     /// A JSON list of [`Step`]s, in order of time.
@@ -173,7 +177,12 @@ impl Replay {
                 .filter(|e| e.kind == *k)
                 .map(|e| DVec3::from(e.pos) + DVec3::Y * 0.9 - eye)
                 .min_by(|a, b| a.length().total_cmp(&b.length()))
-                .map(angles),
+                .map(|d| {
+                    // One lying at the player's feet is not worth a look
+                    // straight down: the view keeps the fight in it.
+                    let (y, p) = angles(d);
+                    (y, p.clamp(-TRACK_PITCH, TRACK_PITCH))
+                }),
         };
         let (yaw, pitch) = view;
         if let Some((y, p)) = target {

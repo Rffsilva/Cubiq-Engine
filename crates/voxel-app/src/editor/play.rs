@@ -427,7 +427,7 @@ impl Play {
             let feet = DVec3::from_array(e.pos);
             if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
                 seen.insert(e.id);
-                let scripted = e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * voxel_sim::DT));
+                let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
                 let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
                 for ev in events {
                     self.clip_events.push((feet, ev));

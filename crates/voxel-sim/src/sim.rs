@@ -581,6 +581,9 @@ impl Sim {
                 e.hidden_until = None;
                 e.untouchable = false;
             }
+            if e.anim.as_ref().and_then(|a| a.until).is_some_and(|u| tick >= u) {
+                e.anim = None;
+            }
             if !e.effects.is_empty() {
                 e.effects.retain(|m| m.until.is_none_or(|u| tick < u));
             }

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{DAffine3, DQuat, DVec3};
-use voxel_anim::{LocalPose, Motion, Rig, pick_clip};
+use voxel_anim::{LocalPose, Motion, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
 use voxel_sim::Attachment;
 use voxel_sim::entity::BODY_PART;
@@ -37,13 +37,25 @@ pub struct Figure<'a> {
     pub model: Option<&'a str>,
     /// Rig drawn from its parts.
     pub rig: Option<&'a str>,
-    /// A clip a script started: name and start time, seconds of game time.
-    pub clip: Option<(&'a str, f64)>,
+    /// A clip a script started (see [`playing`]).
+    pub clip: Option<Playing<'a>>,
     /// How it moves, to pick idle, walk, run, jump or fall when no script
     /// chose a clip.
     pub motion: Motion,
     /// Models carried on its parts (`game.attach`).
     pub attached: &'a [Attachment],
+}
+
+/// An entity's clip in seconds of game time.
+pub fn playing(a: &voxel_sim::entity::Anim) -> Playing<'_> {
+    let s = |tick: u64| tick as f64 * voxel_sim::DT;
+    Playing {
+        clip: &a.clip,
+        start: s(a.start),
+        over: a.over.as_deref(),
+        fade: a.fade,
+        until: a.until.map(s),
+    }
 }
 
 /// Standing still on the ground.
@@ -100,8 +112,7 @@ impl Session {
                 let Some(rig) = rigs.entry(r).or_insert_with(|| self.rig_get(r).ok()) else {
                     continue;
                 };
-                let clip = f.clip.or_else(|| pick_clip(rig, f.motion).map(|c| (c, 0.0)));
-                let local = rig.pose_at(clip, t);
+                let local = rig.pose_with(pick_clip(rig, f.motion), f.clip, t);
                 let placed = rig.place(&local, f.pos, f.yaw);
                 let body = smooth.entry(r).or_insert_with(|| {
                     self.rig_person(rig).unwrap_or_else(|e| {
