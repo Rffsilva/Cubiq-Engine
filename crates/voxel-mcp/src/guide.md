@@ -1777,6 +1777,14 @@ move or a showcase for the person, `render_path`.
 - `perf_probe`: frame time of a view as the game draws it, against a
   budget (default 16.7 ms = 60 fps) and optionally a saved baseline.
   Numbers from a software GPU are not meaningful; say so if you report them.
+- How many voxel bodies fit: on an M1 at 1280 x 800, detailed bodies two
+  metres tall (6 to 7 cm voxels) add about 2 ms to a frame for 256 of them,
+  2.5 ms for 1,700 and 3 ms for 3,400, plus 0.3, 2 and 3 ms on the CPU. So
+  plan with up to about 1,500 in view. Every part of a jointed body counts
+  as one object, so a body of 12 parts counts 12 times. The nearest 8,192
+  objects are drawn. A crowd close together costs least, because near
+  bodies hide those behind. `cubiq bench-objects --clay body.clay --tall 2`
+  measures your own model.
 
 A good loop: build one feature, `world_check` it, look at it with
 `render_views`, then save the checks with `test_save`. Run `test_run`

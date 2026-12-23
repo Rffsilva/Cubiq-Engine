@@ -103,6 +103,17 @@ jobs:
           ./after speed --scenes terrain --scales 1 --people 0,1,8,64 --no-calibration \
             --out people.json | tee people.txt
           { echo '```'; cat people.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Crowds of voxel bodies
+        shell: bash
+        run: |
+          cp crates/voxel-clay/src/examples/samurai.clay "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          for v in before after; do
+            [ -x "$v" ] || continue
+            { echo "$v"; "./$v" bench-objects --clay samurai.clay --detail 1 --tall 2 \
+              --counts 0,256,1700,3400 --out crowd || true; } | tee -a crowd.txt
+          done
+          { echo '```'; cat crowd.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
