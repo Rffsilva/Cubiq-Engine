@@ -154,6 +154,16 @@ impl Session {
         Ok(rig)
     }
 
+    /// The smooth person a rig names, ready to be posed; none if it names
+    /// none.
+    pub fn rig_person(&self, rig: &Rig) -> ApiResult<Option<std::sync::Arc<crate::people::rigged::Rigged>>> {
+        let Some(name) = &rig.smooth else { return Ok(None) };
+        let p = self.person_get(name)?;
+        crate::people::rigged::get(&p, rig)
+            .map(Some)
+            .map_err(|e| ApiError::invalid("smooth", format!("{name}: {e}")))
+    }
+
     /// Everything wrong with a rig, including part models that do not
     /// exist.
     pub fn rig_problems(&self, rig: &Rig) -> Vec<String> {
@@ -162,6 +172,9 @@ impl Session {
             if let Err(e) = self.prefab_object(&p.model) {
                 out.push(format!("part '{}': {}", p.name, e.message));
             }
+        }
+        if let Some(Err(e)) = rig.smooth.as_ref().map(|n| self.person_get(n)) {
+            out.push(format!("smooth: {}", e.message));
         }
         out
     }

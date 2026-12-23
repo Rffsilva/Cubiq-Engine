@@ -198,7 +198,7 @@ impl VoxelServer {
             let (name, clip, frames, carry) = (a.name.clone(), a.clip.clone(), a.frames, a.carry.clone());
             let part = a.part.clone();
             // Each frame posed into one model, all standing in a row along z.
-            let (posed, palette, times, spots) = self
+            let (posed, palette, times, spots, smooth) = self
                 .session_call(move |s| {
                     let rig = s.rig_get(&name)?;
                     let mut times = Vec::new();
@@ -232,19 +232,25 @@ impl VoxelServer {
                             ApiError::invalid("part", format!("the rig has no part '{p}' (it has: {})", have.join(", ")))
                         })?),
                     };
+                    // The parts looked at, metres from the feet.
+                    let spots: Vec<Option<DVec3>> = poses.iter().map(|p| part.map(|i| rig.pose(p)[i].centre)).collect();
+                    if let Some(p) = s.rig_person(&rig)? {
+                        return Ok((Vec::new(), s.palette(), times, spots, Some((p, rig, poses))));
+                    }
                     let posed: Vec<_> = poses
                         .iter()
                         .map(|p| s.rig_pose_carrying(&rig, p, &carry))
                         .collect::<Result<_, _>>()?;
-                    // The parts looked at, metres from the feet.
-                    let spots: Vec<Option<DVec3>> = poses.iter().map(|p| part.map(|i| rig.pose(p)[i].centre)).collect();
-                    Ok((posed, s.palette(), times, spots))
+                    Ok((posed, s.palette(), times, spots, None))
                 })
                 .await?;
             let models: Vec<_> = posed.into_iter().map(|(m, v, feet)| (Arc::new(m), VOXEL / v, feet)).collect();
-            let scale = models.iter().map(|m| m.1).fold(0.0, f64::max);
+            let scale = models.iter().map(|m| m.1).fold(1.0, f64::max);
             let edits = Arc::new(EditList::default());
-            let height = models.iter().map(|(m, ..)| m.size().y as f64 * VOXEL).fold(0.0, f64::max);
+            let height = match &smooth {
+                Some((p, _, _)) => p.made.height() as f64,
+                None => models.iter().map(|(m, ..)| m.size().y as f64 * VOXEL).fold(0.0, f64::max),
+            };
             let width = models
                 .iter()
                 .map(|(m, ..)| m.size().x.max(m.size().z) as f64 * VOXEL)
@@ -276,6 +282,14 @@ impl VoxelServer {
                 let look = spots[i].map_or(DVec3::Y * height * 0.5, |p| p * *scale);
                 centres.push(base.as_dvec3() * VOXEL + look);
             }
+            let mut people = Vec::new();
+            if let Some((p, rig, poses)) = &smooth {
+                for (i, pose) in poses.iter().enumerate() {
+                    let at = (across * (i as i32 * spacing)).as_dvec3() * VOXEL;
+                    people.push(p.posed(rig, pose, glam::DAffine3::from_translation(at)));
+                    centres.push(at + spots[i].unwrap_or(DVec3::Y * height * 0.5));
+                }
+            }
             let ground = Generator::Flat(Flat {
                 height: 0.0,
                 top: voxel_core::materials::id::GRASS,
@@ -283,6 +297,7 @@ impl VoxelServer {
                 top_depth: 0.25,
             });
             let world = WorldRef {
+                people: Arc::new(people),
                 name: format!("rig preview {}", a.name),
                 source: ground.source(1, edits.clone()),
                 edits,

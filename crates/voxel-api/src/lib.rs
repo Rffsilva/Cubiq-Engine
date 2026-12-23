@@ -25,6 +25,7 @@ pub mod models;
 pub mod ops;
 pub mod packs;
 pub mod par;
+pub mod people;
 pub mod prefabs;
 pub mod query;
 pub mod render;

@@ -14,11 +14,18 @@ pub const SHADE: &str = include_str!("../shaders/shade.wgsl");
 pub const TEMPORAL: &str = include_str!("../shaders/temporal.wgsl");
 pub const PRESENT: &str = include_str!("../shaders/present.wgsl");
 pub const BLOOM: &str = include_str!("../shaders/bloom.wgsl");
+const AO: &str = include_str!("../shaders/ao.wgsl");
 const LIGHT: &str = include_str!("../shaders/light.wgsl");
 const GI: &str = include_str!("../shaders/gi.wgsl");
 const GI_UPDATE: &str = include_str!("../shaders/gi_update.wgsl");
 const GI_RESOLVE: &str = include_str!("../shaders/gi_resolve.wgsl");
 const GI_EMITTERS: &str = include_str!("../shaders/gi_emitters.wgsl");
+const SMOOTH_PEOPLE: &str = include_str!("../shaders/smooth_people.wgsl");
+const SMOOTH_SHADOW: &str = include_str!("../shaders/smooth_shadow.wgsl");
+const SMOOTH_DRAW: &str = include_str!("../shaders/smooth_draw.wgsl");
+const SMOOTH_CAST: &str = include_str!("../shaders/smooth_cast.wgsl");
+const SMOOTH_PROBE: &str = include_str!("../shaders/smooth_probe.wgsl");
+const SMOOTH_LIGHT: &str = include_str!("../shaders/smooth_light.wgsl");
 const TEMPORAL_PACKED_IO: &str = include_str!("../shaders/temporal_packed_io.wgsl");
 const STRANDS: &str = include_str!("../shaders/strands.wgsl");
 const STRANDS_GATHER: &str = include_str!("../shaders/strands_gather.wgsl");
@@ -90,6 +97,51 @@ fn primary_variant(reuse: bool) -> String {
     swap_block(&s, "// REUSE CALL {", "// REUSE CALL }", "")
 }
 
+/// shadow.wgsl; the lookup of smooth figures is in the text only when
+/// there are some, because unused code slows the walk.
+pub fn shadow(people: bool) -> String {
+    if people {
+        format!("{SMOOTH_PEOPLE}\n{SMOOTH_SHADOW}\n{SHADOW}")
+    } else {
+        swap_all(SHADOW, "// PEOPLE {", "// PEOPLE }", "")
+    }
+}
+
+/// Draws smooth figures as they are seen (a whole module).
+pub fn smooth_draw() -> String {
+    format!("{SMOOTH_PEOPLE}\n{SMOOTH_DRAW}")
+}
+
+/// Draws smooth figures as the sun sees them (a whole module).
+pub fn smooth_cast() -> String {
+    format!(
+        "{SMOOTH_PEOPLE}\n{}",
+        swap_block(SMOOTH_DRAW, "// CAST {", "// CAST }", SMOOTH_CAST)
+    )
+}
+
+/// Lights smooth figures.
+pub fn smooth_light() -> String {
+    let from = SHADE.find("// SKY {").expect("sky start");
+    let to = SHADE.find("// SKY }").expect("sky end");
+    let sky = &SHADE[from..to];
+    let gi = gi_lib_ambient_only();
+    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{sky}\n{SMOOTH_SHADOW}\n{SMOOTH_LIGHT}")
+}
+
+/// Light round about each smooth figure.
+pub fn smooth_probe(gi_quality: u32) -> String {
+    let (gi, body) = if gi_quality == 0 {
+        let from = GI.find("fn gi_sky(").expect("gi sky");
+        let to = from + GI[from..].find("\n}").expect("its end") + 2;
+        let lib = format!("{}\n{}", gi_lib_ambient_only(), &GI[from..to]);
+        (lib, swap_all(SMOOTH_PROBE, "// GI {", "// GI }", ""))
+    } else {
+        (gi_lib(), SMOOTH_PROBE.to_string())
+    };
+    format!("{LIGHT}\n{gi}\n{SMOOTH_PEOPLE}\n{body}")
+}
+
 /// Every `start`..`end` block replaced by `with`.
 fn swap_all(src: &str, start: &str, end: &str, with: &str) -> String {
     let mut s = src.to_string();
@@ -147,6 +199,8 @@ pub fn shade(water_quality: u32, gi_quality: u32) -> String {
             &format!("const GI_TAPS: u32 = {}u;", gi_taps(gi_quality)),
         ));
     }
+    out.push('\n');
+    out.push_str(AO);
     out.push('\n');
     out.push_str(&s);
     out
@@ -209,9 +263,14 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("present packed", with_common(&present_variant(true))),
         ("bloom", with_common(BLOOM)),
     ];
-    for (name, body) in [("beam", BEAM), ("shadow", SHADOW)] {
-        v.push((name, with_world(body)));
-    }
+    v.push(("beam", with_world(BEAM)));
+    v.push(("shadow", with_world(&shadow(false))));
+    v.push(("shadow with figures", with_world(&shadow(true))));
+    v.push(("smooth draw", smooth_draw()));
+    v.push(("smooth cast", smooth_cast()));
+    v.push(("smooth light", with_world(&smooth_light())));
+    v.push(("smooth probe", with_world(&smooth_probe(1))));
+    v.push(("smooth probe gi 0", with_world(&smooth_probe(0))));
     v.push(("primary", with_world(&primary_variant(false))));
     v.push(("primary reuse", with_world(&primary_variant(true))));
     for q in 0..3 {
@@ -286,17 +345,17 @@ pub fn with_world(body: &str) -> String {
     s
 }
 
-/// Safety code wgpu adds to every shader: index clamps, loop counters and
-/// division guards. VOXEL_SHADER_CHECKS=bounds keeps only the clamps, =none
-/// drops all, for speed comparisons.
+/// Safety code wgpu adds to every shader. The engine keeps the index clamps
+/// and leaves out the loop counters and division guards, which took 1 to
+/// 2 ms a frame on an M1. VOXEL_SHADER_CHECKS=all or =none compares.
 fn runtime_checks() -> wgpu::ShaderRuntimeChecks {
     match std::env::var("VOXEL_SHADER_CHECKS").as_deref() {
         Ok("none") => wgpu::ShaderRuntimeChecks::unchecked(),
-        Ok("bounds") => wgpu::ShaderRuntimeChecks {
+        Ok("all") => wgpu::ShaderRuntimeChecks::checked(),
+        _ => wgpu::ShaderRuntimeChecks {
             bounds_checks: true,
             ..wgpu::ShaderRuntimeChecks::unchecked()
         },
-        _ => wgpu::ShaderRuntimeChecks::checked(),
     }
 }
 
@@ -306,8 +365,8 @@ fn build(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModu
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
     // SAFETY: only the engine's own shaders come through here. Every loop
-    // in them ends (step limits, fixed counts) and every index comes from
-    // data the engine wrote.
+    // in them ends (step limits, fixed counts), no divisor can be zero and
+    // indices are clamped.
     unsafe { device.create_shader_module_trusted(desc, runtime_checks()) }
 }
 
