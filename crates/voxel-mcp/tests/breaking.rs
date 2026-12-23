@@ -40,7 +40,7 @@ async fn rules_are_set_tried_and_played() {
     assert_eq!((&b["strengths"]["brick_red"], &b["strengths"]["rock"]), (&json!(4.0), &json!(8.0)));
     let hit = |x: f64, power: f64| json!({"pos": [x, 1.5, 0], "radius": 0.8, "power": power});
     let t = ok(&mut c, "break_test", hit(8.0, 10.0)).await;
-    assert!(t["damage"]["broken"]["rock"].as_u64().unwrap() > 500, "{t}");
+    assert!(t["broken"]["rock"].as_u64().unwrap() > 500, "{t}");
     let bad = c.call("breaking_set", json!({"materials": {"brik": 3}})).await.unwrap();
     assert!(!bad.ok && bad.text.contains("brik"), "{}", bad.text);
     let rules = json!({"materials": {"rock": "never"}, "keep": [{"name": "shrine", "min": [3, 0, 1], "max": [6, 4, 3]}]});
@@ -48,11 +48,11 @@ async fn rules_are_set_tried_and_played() {
     assert_eq!(b["strengths"]["rock"], "never");
     let t = ok(&mut c, "break_test", hit(8.0, 1000.0)).await;
     assert!(
-        t["damage"]["broken"].as_object().unwrap().is_empty() && t["damage"]["held"]["rock"].as_u64().unwrap() > 500,
+        t["broken"].as_object().unwrap().is_empty() && t["held"]["rock"].as_u64().unwrap() > 500,
         "{t}"
     );
     let t = ok(&mut c, "break_test", json!({"pos": [4, 1.5, 2], "radius": 0.5, "power": 10})).await;
-    assert!(t["damage"]["held"]["shrine"].as_u64().unwrap() > 100, "{t}");
+    assert!(t["held"]["shrine"].as_u64().unwrap() > 100, "{t}");
     let far = c.call("break_test", json!({"pos": [0, 0, 0], "radius": 50})).await.unwrap();
     assert!(!far.ok && far.text.contains("radius"), "{}", far.text);
 
