@@ -4,7 +4,8 @@
 //! Also the file names of `--shots` pictures.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use voxel_api::render::Image;
@@ -15,7 +16,9 @@ pub struct Recorder {
     /// Time (seconds, the editor's clock) the next frame is due.
     next: Option<f64>,
     frames: u64,
-    to_writer: Option<Sender<(Image, u32)>>,
+    /// Of those, the ones that are new pictures and not repeats.
+    drawn: u64,
+    to_writer: Option<SyncSender<(Image, u32)>>,
     writer: Option<JoinHandle<Result<u64, String>>>,
 }
 
@@ -27,23 +30,61 @@ pub fn shot_path(base: Option<&Path>, n: usize) -> PathBuf {
     base.with_file_name(format!("{stem}-{n}.{ext}"))
 }
 
+/// Takes pictures from the queue and writes each, and its repeats, under
+/// the numbers they have in the recording.
+fn write_frames(queue: &Mutex<(std::sync::mpsc::Receiver<(Image, u32)>, u64)>, out: &Path) -> Result<(), String> {
+    loop {
+        let (img, copies, first) = {
+            let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+            let Ok((img, copies)) = q.0.recv() else { return Ok(()) };
+            let first = q.1 + 1;
+            q.1 += copies as u64;
+            (img, copies as u64, first)
+        };
+        let name = |n: u64| out.join(format!("frame_{n:05}.png"));
+        let p = name(first);
+        save_fast(&p, &img).map_err(|e| format!("{}: {e}", p.display()))?;
+        for n in first + 1..first + copies {
+            std::fs::copy(&p, name(n)).map_err(|e| format!("{}: {e}", name(n).display()))?;
+        }
+    }
+}
+
+/// A PNG written quickly: bigger files than usual, but in time.
+fn save_fast(path: &Path, img: &Image) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width, img.height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(&img.rgba).map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())
+}
+
 impl Recorder {
     pub fn start(dir: &Path, fps: f64) -> Result<Self, String> {
         if !(1.0..=60.0).contains(&fps) {
             return Err("--record-fps is 1 to 60".into());
         }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let (tx, rx) = channel::<(Image, u32)>();
+        // Several writers, or a big window's pictures pile up in memory; when
+        // even they are late the game waits for them.
+        let hands = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6);
+        let (tx, rx) = sync_channel::<(Image, u32)>(hands * 3);
+        let queue = Arc::new(Mutex::new((rx, 0u64)));
         let out = dir.to_path_buf();
         let writer = std::thread::spawn(move || -> Result<u64, String> {
-            let mut n = 0u64;
-            for (img, copies) in rx {
-                for _ in 0..copies {
-                    n += 1;
-                    let p = out.join(format!("frame_{n:05}.png"));
-                    crate::headless::save_png(&p, (img.width, img.height), &img.rgba).map_err(|e| format!("{}: {e}", p.display()))?;
-                }
+            let hands: Vec<_> = (0..hands)
+                .map(|_| {
+                    let (queue, out) = (queue.clone(), out.clone());
+                    std::thread::spawn(move || write_frames(&queue, &out))
+                })
+                .collect();
+            for h in hands {
+                h.join().map_err(|_| "a frame writer stopped".to_string())??;
             }
+            let n = queue.lock().unwrap_or_else(|e| e.into_inner()).1;
             Ok(n)
         });
         Ok(Self {
@@ -51,6 +92,7 @@ impl Recorder {
             fps,
             next: None,
             frames: 0,
+            drawn: 0,
             to_writer: Some(tx),
             writer: Some(writer),
         })
@@ -71,6 +113,7 @@ impl Recorder {
 
     pub fn frame(&mut self, img: Image, copies: u32) {
         self.frames += copies as u64;
+        self.drawn += 1;
         if let Some(tx) = &self.to_writer {
             let _ = tx.send((img, copies));
         }
@@ -86,6 +129,18 @@ impl Recorder {
             _ => return Err("the frame writer stopped".into()),
         };
         let mut lines = vec![format!("recorded {frames} frames at {} fps in {}", self.fps, self.dir.display())];
+        // Less than nine in ten new: the video stutters, and nothing else says so.
+        if self.drawn * 10 < self.frames * 9 {
+            lines.push(format!(
+                "warning: only {} of the {} frames are new pictures ({:.1} a second), the rest repeat the one before, \
+                 so the video stutters: this machine drew the game slower than {} fps. Record on a faster GPU, \
+                 in a smaller window or at a lower --record-fps",
+                self.drawn,
+                self.frames,
+                self.drawn as f64 * self.fps / self.frames as f64,
+                self.fps
+            ));
+        }
         let wav = self.dir.join("sound.wav");
         let has_sound = match sound {
             Some((s, rate)) if !s.is_empty() => {
@@ -144,6 +199,7 @@ mod tests {
         let sound = vec![0.1f32; 4800];
         let lines = r.finish(Some((sound, 48000))).unwrap();
         assert!(lines[0].starts_with("recorded 2 frames"), "{lines:?}");
+        assert!(lines[1].starts_with("warning: only 1 of the 2 frames are new"), "{lines:?}");
         assert!(dir.path().join("frame_00002.png").is_file());
         assert!(dir.path().join("sound.wav").is_file());
         assert_eq!(shot_path(Some(Path::new("out/a.png")), 2), Path::new("out/a-2.png"));

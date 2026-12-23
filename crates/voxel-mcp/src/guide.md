@@ -2100,7 +2100,9 @@ companion, or to let another AI play it.
   without taking the focus; `--record DIR` keeps PNG frames
   (`--record-fps`, 15), `sound.wav` and, with ffmpeg installed,
   `video.mp4`. Together: `cubiq play game --replay demo.json --mute
-  --background --record out` makes a demo video.
+  --background --record out` makes a demo video. It records
+  in real time: when the machine draws slower than the frame rate, frames
+  repeat, and the last lines printed warn about it.
 - Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
   `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.
