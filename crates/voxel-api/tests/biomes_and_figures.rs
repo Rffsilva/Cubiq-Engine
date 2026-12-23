@@ -189,3 +189,53 @@ fn world_describe_lists_the_biomes_with_a_point_in_each() {
         .unwrap();
     assert!(w.biomes.is_empty());
 }
+
+/// Dev team issue #95: what a player holds (`game.hold`) is drawn in front
+/// of the camera, as the game window draws it, at the game's scale, and
+/// moves while the arm swings.
+#[test]
+fn held_things_are_drawn_in_front_of_the_eye() {
+    use voxel_api::hands::{HandMotion, Held};
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(&d);
+    sword(&mut s);
+    let eye = DVec3::new(3.0, 10.0, -2.0);
+    // Looking along +z, level.
+    let draw = |held: &Held<'_>, m: HandMotion| s.hand_objects(held, m, eye, 90.0, 0.0);
+    let plain = Held {
+        model: Some("sword"),
+        ..Default::default()
+    };
+    let o = draw(&plain, HandMotion::REST);
+    assert_eq!(o.len(), 1);
+    let (sword_key, _, _) = s.prefab_object("sword").unwrap();
+    assert_eq!(o[0].key, sword_key);
+    // In front (+z), to the right (-x when looking along +z), below the
+    // eye and within 0.4 m of it.
+    let d = o[0].position - eye;
+    assert!(d.z > 0.05 && d.x < -0.02 && d.y < 0.0 && d.length() < 0.4, "{d}");
+    // The game's scale, offset and turn.
+    let big = Held {
+        scale: Some(1.5),
+        offset: Some([0.0, 0.2, 0.0]),
+        turn: Some([90.0, 0.0, 0.0]),
+        ..plain
+    };
+    let b = draw(&big, HandMotion::REST);
+    assert!((b[0].voxel_size / o[0].voxel_size - 1.5).abs() < 1e-9);
+    assert!((b[0].position.y - o[0].position.y - 0.2 * voxel_api::hands::SHRINK).abs() < 1e-9);
+    assert!(b[0].rotation.angle_between(o[0].rotation) > 1.0);
+    // Mid-swing it has moved.
+    let swing = HandMotion {
+        swing: Some(0.1),
+        ..HandMotion::REST
+    };
+    assert!(draw(&plain, swing)[0].position.distance(o[0].position) > 0.01);
+    // The bare arm is drawn too; a prefab that is not there draws nothing.
+    assert_eq!(draw(&Held::default(), HandMotion::REST).len(), 1);
+    let missing = Held {
+        model: Some("nothing"),
+        ..Default::default()
+    };
+    assert!(draw(&missing, HandMotion::REST).is_empty());
+}

@@ -780,7 +780,8 @@ play`), and everything a block game needs:
   turn = {x = 0, y = 20, z = 0}}`: `scale` times its usual size (0.05 to
   10), `offset` metres right (x), up (y) and forward (z) from its usual
   place, `turn` degrees of yaw (x), pitch (y) and roll (z). Give it with
-  each `game.hold` (a sword bigger than a torch).
+  each `game.hold` (a sword bigger than a torch). `play_view` through a
+  bot's eyes draws the hand the same way, swing included.
 - `game.swing(player)`: swing the arm once from a script.
 - `game.aim(player)`: `dir, eye`: where they look now (length 1) and
   where their eyes are.
