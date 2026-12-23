@@ -91,7 +91,7 @@ pub(crate) fn smooth(p: &[DVec3], fps: f64, w: f64) -> Vec<DVec3> {
 
 /// Frames each foot is on the ground: low and slow.
 pub(crate) fn contacts(m: &Motion, placed: &[Placed]) -> Vec<(usize, Vec<bool>)> {
-    let h = m.body.height();
+    let h = m.body.stance();
     m.body
         .feet()
         .into_iter()

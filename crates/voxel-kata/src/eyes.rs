@@ -571,9 +571,15 @@ pub fn gauges(s: &Sight) -> Gauges {
     }
     // Sliding feet: the part of the foot nearest the floor.
     let (mut slid, mut held) = (0.0, 0.0);
+    let animal = s.m.body.kind != "human";
+    let h_feet = s.m.body.stance();
+    let under = |i: usize, f: usize| s.placed[f].at[i].y.min(s.placed[f].end(&s.m.body, i).y);
     for (i, on) in &s.feet {
+        // Many legs step low: one on its way up or down is not standing.
+        let floor = (0..n).map(|f| under(*i, f)).fold(f64::MAX, f64::min);
+        let stands = |f: usize| on[f] && (!animal || under(*i, f) < floor + 0.012 * h_feet);
         for f in 1..n {
-            if on[f] && on[f - 1] {
+            if stands(f) && stands(f - 1) {
                 let (p, q) = (&s.placed[f - 1], &s.placed[f]);
                 let heel = p.at[*i].y < p.end(&s.m.body, *i).y;
                 let d = if heel {
@@ -609,10 +615,7 @@ pub fn gauges(s: &Sight) -> Gauges {
     let (mut down, mut loose) = (0, 0);
     for f in 0..n {
         let away = DVec2::new(going[f].x, going[f].z).length() * to_person > 1.0;
-        let low = s
-            .feet
-            .iter()
-            .any(|(i, _)| s.placed[f].at[*i].y.min(s.placed[f].end(&s.m.body, *i).y) < 0.015 * h);
+        let low = s.feet.iter().any(|(i, _)| under(*i, f) < 0.015 * h_feet);
         if away && low && s.placed[f].at[0].y > 0.6 * s.hips {
             down += 1;
             loose += usize::from(!s.feet.iter().chain(&s.hands).any(|(_, on)| on[f]));

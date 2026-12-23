@@ -197,7 +197,7 @@ impl Rig {
                     }
                 }
                 for k in keys {
-                    if !k.t.is_finite() || k.t < 0.0 || k.t > c.length + 1e-9 {
+                    if !k.t.is_finite() || k.t < 0.0 || k.t > c.length + LATE {
                         out.push(format!("clip '{name}', part '{part}': key at {} s is outside the clip", k.t));
                     }
                     if k.rot.iter().chain(&k.pos).any(|v| !v.is_finite()) {
@@ -253,6 +253,18 @@ impl Rig {
 }
 
 impl Rig {
+    /// Keys a hair past the end of their clip, as rounded numbers leave
+    /// them, put at the end.
+    pub fn tidy(&mut self) {
+        for c in self.clips.values_mut() {
+            for k in c.tracks.values_mut().flatten() {
+                if k.t > c.length && k.t <= c.length + LATE {
+                    k.t = c.length;
+                }
+            }
+        }
+    }
+
     /// Every part placed for an entity standing at `feet`, facing
     /// `yaw_deg` (positive angles turn +x towards +z): (part index, centre
     /// of the part's model box, turn), in world space.
@@ -303,6 +315,10 @@ impl Rig {
         }
     }
 }
+
+/// Seconds a key may lie past the end of its clip: what rounding to
+/// hundredths does to a time.
+const LATE: f64 = 0.0051;
 
 /// Most parts in a rig.
 pub const MAX_PARTS: usize = 64;
@@ -445,7 +461,7 @@ pub fn clip_rate(clip: &Clip, speed: f64) -> f64 {
     if r > HURRY {
         (HURRY * (r / HURRY).powf(0.6)).min(2.5)
     } else {
-        r.max(0.4)
+        r.max(0.3)
     }
 }
 

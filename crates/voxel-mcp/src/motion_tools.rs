@@ -326,7 +326,7 @@ fn load(s: &Session, p: &MotionPick) -> ApiResult<(Motion, Option<String>)> {
             let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
             ApiError::invalid("clip", format!("rig '{r}' has no clip '{c}' (it has: {})", have.join(", ")))
         })?;
-        (voxel_anim::kata::motion_of(&rig, clip), None)
+        (voxel_anim::kata::going(&rig, clip), None)
     } else if p.rig.is_some() || p.clip.is_some() {
         return Err(ApiError::invalid("clip", "a clip needs both rig and clip"));
     } else {
