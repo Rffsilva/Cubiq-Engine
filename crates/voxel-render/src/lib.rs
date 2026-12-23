@@ -14,6 +14,7 @@ pub mod reuse_mask;
 pub mod shaders;
 pub mod smooth;
 pub mod strands;
+pub mod textures;
 pub mod timers;
 pub mod volume;
 pub mod world;

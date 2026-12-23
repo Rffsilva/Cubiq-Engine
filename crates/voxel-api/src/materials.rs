@@ -3,12 +3,17 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
-use voxel_core::materials::{Liquids, MaterialGpu, PROJECT_BASE, TABLE_SIZE, from_srgb, id, table};
+use voxel_core::materials::{
+    DEFAULT_VARIATION, Liquids, MaterialGpu, PROJECT_BASE, Palette, TABLE_SIZE, TEXTURED_VARIATION, from_srgb, id, table,
+};
 
 use crate::error::{ApiError, ApiResult};
 use crate::strands::StrandSpec;
+use crate::textures::Surface;
 
 /// A material given by name (`"rock"`) or numeric id (`3`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -68,6 +73,9 @@ pub struct MaterialInfo {
     /// Liquid: characters swim in it and nothing collides with it.
     #[serde(default)]
     pub liquid: bool,
+    /// Texture and rounded light, when it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<Surface>,
     /// Grass blades, leaves or fur growing on it, sizes in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strands: Option<StrandSpec>,
@@ -107,11 +115,22 @@ pub fn list() -> Vec<MaterialInfo> {
                 metal: m.packed & voxel_core::materials::FLAG_METAL != 0,
                 variation: (m.packed >> 24) as f32 / 255.0,
                 liquid: i == id::WATER,
+                surface: default_surface(i),
                 strands: m.strands.as_ref().map(StrandSpec::describe),
                 project: false,
             }
         })
         .collect()
+}
+
+/// The texture and light a built-in material starts with.
+fn default_surface(i: u16) -> Option<Surface> {
+    let (texture, round) = voxel_core::materials::default_look(i);
+    texture.map(|t| Surface {
+        texture: Some(t.into()),
+        round,
+        ..Default::default()
+    })
 }
 
 pub fn name_of(i: u16) -> Option<&'static str> {
@@ -148,7 +167,8 @@ pub fn resolve(field: &str, m: &MaterialRef) -> ApiResult<u16> {
 
 /// Most materials one project can define.
 pub const MAX_PROJECT_MATERIALS: usize = TABLE_SIZE - PROJECT_BASE as usize;
-const FILE_FORMAT: u32 = 1;
+/// 2: textures. Files without any are still written as 1, for older engines.
+const FILE_FORMAT: u32 = 2;
 
 /// A game's own material, saved in the project's `materials.toml`. Ids are
 /// handed out once and never reused, so journals stay valid.
@@ -176,6 +196,9 @@ pub struct ProjectMaterial {
     /// path finding, rays and ground queries pass through it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
+    /// Texture and rounded light.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<Surface>,
     /// Grass blades, leaves or fur growing on it, moved by the wind. Left
     /// out: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +234,10 @@ pub struct MaterialSpec {
     /// collides with it. It still looks solid: there is no transparency.
     #[serde(default)]
     pub liquid: bool,
+    /// Texture and rounded light. Left out: none for a new material,
+    /// unchanged for one that exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<Surface>,
     /// Grass blades, leaves or fur growing on it, moved by the wind. Left
     /// out: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,6 +254,9 @@ fn rough_default() -> f32 {
 #[serde(deny_unknown_fields)]
 struct MaterialsFile {
     format: u32,
+    /// Built-in materials that look different in this game.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    look: BTreeMap<String, Surface>,
     #[serde(default, rename = "material")]
     materials: Vec<ProjectMaterial>,
     /// Built-in materials whose strands this project changed.
@@ -259,6 +289,10 @@ fn built(s: &Option<StrandSpec>) -> Option<voxel_core::strands::Strands> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Materials {
     project: Vec<ProjectMaterial>,
+    /// Built-in materials the project gave another texture or light.
+    look: BTreeMap<String, Surface>,
+    /// The project's own textures.
+    pub(crate) textures: BTreeMap<String, Arc<voxel_grain::Recipe>>,
     builtin: Vec<BuiltinStrands>,
 }
 
@@ -267,7 +301,10 @@ impl Materials {
     pub fn load(project_root: &Path) -> ApiResult<Self> {
         let p = project_root.join("materials.toml");
         if !p.exists() {
-            return Ok(Self::default());
+            return Ok(Self {
+                textures: crate::textures::load(project_root),
+                ..Self::default()
+            });
         }
         let text = voxel_project::fsutil::read_to_string(&p)?;
         let f: MaterialsFile =
@@ -280,6 +317,8 @@ impl Materials {
         }
         let m = Self {
             project: f.materials,
+            look: f.look,
+            textures: crate::textures::load(project_root),
             builtin: f.builtin,
         };
         m.check()
@@ -304,6 +343,12 @@ impl Materials {
             if !(0.0..=1.0).contains(&m.roughness) || !(0.0..=1.0).contains(&m.emission) {
                 return Err(format!("material '{}': roughness and emission must be 0 to 1", m.name));
             }
+            if let Some(s) = &m.surface {
+                s.check().map_err(|e| format!("material '{}': {e}", m.name))?;
+            }
+        }
+        for (n, s) in &self.look {
+            s.check().map_err(|e| format!("look '{n}': {e}"))?;
         }
         for m in &self.project {
             if let Some(s) = &m.strands {
@@ -319,7 +364,12 @@ impl Materials {
 
     pub fn save(&self, project_root: &Path) -> ApiResult<()> {
         let f = MaterialsFile {
-            format: FILE_FORMAT,
+            format: if self.look.is_empty() && self.project.iter().all(|m| m.surface.is_none()) {
+                1
+            } else {
+                FILE_FORMAT
+            },
+            look: self.look.clone(),
             materials: self.project.clone(),
             builtin: self.builtin.clone(),
         };
@@ -348,6 +398,7 @@ impl Materials {
             metal: old.is_some_and(|m| m.metal),
             variation: old.map_or_else(default_variation, |m| m.variation),
             liquid: old.is_some_and(|m| m.liquid),
+            surface: None,
             strands: old.and_then(|m| m.strands.clone()),
             description: description.into(),
         };
@@ -364,6 +415,7 @@ impl Materials {
             metal,
             variation,
             liquid,
+            surface,
             strands,
             description,
         } = spec;
@@ -389,6 +441,14 @@ impl Materials {
         if !(emission.is_finite() && (0.0..=1.0).contains(&emission)) {
             return Err(ApiError::invalid("emission", "must be 0 to 1"));
         }
+        if let Some(s) = surface {
+            s.check()?;
+            if let Some(t) = &s.texture
+                && self.texture(t).is_none()
+            {
+                return Err(self.no_texture("texture", t));
+            }
+        }
         if description.chars().count() > 200 {
             return Err(ApiError::invalid("description", "at most 200 characters"));
         }
@@ -405,6 +465,9 @@ impl Materials {
             m.metal = metal;
             m.variation = variation;
             m.liquid = liquid;
+            if surface.is_some() {
+                m.surface = surface.clone();
+            }
             m.strands = strands;
             m.description = description.as_str().into();
             return Ok(m.id);
@@ -432,9 +495,36 @@ impl Materials {
             metal,
             variation,
             liquid,
+            surface: surface.clone(),
             strands,
         });
         Ok(id)
+    }
+
+    /// Texture and light of a material, by name.
+    pub fn surface_of(&self, name: &str) -> Surface {
+        if let Some(m) = self.project.iter().find(|m| m.name == name) {
+            return m.surface.clone().unwrap_or_default();
+        }
+        let builtin = || BUILTIN.iter().find(|b| b.1 == name).and_then(|b| default_surface(b.0));
+        self.look.get(name).cloned().or_else(builtin).unwrap_or_default()
+    }
+
+    pub(crate) fn set_surface(&mut self, name: &str, s: Surface) {
+        if let Some(m) = self.project.iter_mut().find(|m| m.name == name) {
+            m.surface = Some(s);
+            return;
+        }
+        let usual = BUILTIN
+            .iter()
+            .find(|b| b.1 == name)
+            .and_then(|b| default_surface(b.0))
+            .unwrap_or_default();
+        if s == usual {
+            self.look.remove(name);
+        } else {
+            self.look.insert(name.to_string(), s);
+        }
     }
 
     /// Give a material strands, change them, or take them away (kind
@@ -516,12 +606,18 @@ impl Materials {
 
     pub fn list(&self) -> Vec<MaterialInfo> {
         let mut v = list();
+        for i in &mut v {
+            if let Some(l) = self.look.get(&i.name) {
+                i.surface = Some(l.clone());
+            }
+        }
         for (id, s) in self.builtin_strands() {
             if let Some(m) = v.iter_mut().find(|m| m.id == id) {
                 m.strands = s.as_ref().map(StrandSpec::describe);
             }
         }
         v.extend(self.project.iter().map(|m| MaterialInfo {
+            surface: m.surface.clone(),
             id: m.id,
             name: m.name.clone(),
             description: m.description.clone(),
@@ -552,19 +648,34 @@ impl Materials {
         id == id::WATER || self.project.iter().any(|m| m.id == id && (m.liquid || m.name == "water"))
     }
 
-    /// The GPU table: built-ins, then project materials at their ids.
-    pub fn gpu_table(&self) -> Vec<MaterialGpu> {
-        let mut t = table();
+    /// The GPU table: built-ins, then project materials at their ids, with
+    /// the textures they use.
+    pub fn gpu_table(&self) -> Palette {
+        let mut p = Palette::new(table());
+        p.textures.extend(self.textures.values().cloned());
+        let t = &mut p.list;
         let top = self.project.iter().map(|m| m.id as usize + 1).max().unwrap_or(0);
         if t.len() < top {
-            t.resize(
-                top,
-                MaterialGpu {
-                    albedo: [1.0, 0.0, 1.0],
-                    packed: 0,
-                    strands: None,
-                },
-            );
+            t.resize(top, MaterialGpu::plain([1.0, 0.0, 1.0], 0));
+        }
+        let first = voxel_grain::BUILTIN.len();
+        let gpu = |s: &Surface| {
+            let layer = s.texture.as_ref().and_then(|n| {
+                let own = self.textures.keys().position(|k| k == n).map(|i| i + first);
+                own.or_else(|| voxel_core::materials::builtin_layer(n))
+            });
+            let tile = s.size.or_else(|| s.texture.as_ref().and_then(|n| self.texture(n)).map(|r| r.size));
+            (layer, voxel_core::materials::surface(layer, tile.unwrap_or(1.0), s.relief, s.round))
+        };
+        for (n, s) in &self.look {
+            let Some(b) = BUILTIN.iter().find(|b| b.1 == n) else { continue };
+            let m = &mut t[b.0 as usize];
+            let (layer, look) = gpu(s);
+            m.surface = look;
+            if b.0 != id::WATER {
+                let speckle = if layer.is_some() { TEXTURED_VARIATION } else { DEFAULT_VARIATION };
+                m.packed = m.packed & 0x00ff_ffff | (speckle as u32) << 24;
+            }
         }
         for (id, s) in self.builtin_strands() {
             t[id as usize].strands = s;
@@ -581,10 +692,13 @@ impl Materials {
             if m.liquid || m.name == "water" {
                 g.packed |= voxel_core::materials::FLAG_LIQUID;
             }
+            if let Some(s) = &m.surface {
+                g.surface = gpu(s).1;
+            }
             g.strands = built(&m.strands);
             t[m.id as usize] = g;
         }
-        t
+        p
     }
 }
 

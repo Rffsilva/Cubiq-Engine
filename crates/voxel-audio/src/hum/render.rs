@@ -43,6 +43,8 @@ pub struct Rendered {
     pub played: Vec<Played>,
     /// How much the limiter had to pull down the loudest moment, dB.
     pub limited_db: f32,
+    /// Share of the time (0-1) the limiter held the mix 2 dB or more down.
+    pub squashed: f32,
     /// Loudness before the limiter (peak), for reports.
     pub peak_before: f32,
 }
@@ -287,6 +289,21 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     if let Some((lo, hi)) = song.band {
         band_limit(&mut mix, lo, hi);
     }
+    if let Some(eq) = &song.eq {
+        apply_fx(eq, &mut mix, 0.5, 98);
+    }
+    if !song.bright.is_empty() {
+        // Split at about 2 kHz; the top follows the curve.
+        let a = 1.0 - (-std::f32::consts::TAU * 2000.0 / SR).exp();
+        let mut gains = vec![1.0f32; mix.len()];
+        apply_curve(&song.bright, &mut gains);
+        let mut low = 0.0f32;
+        for (v, g) in mix.iter_mut().zip(gains) {
+            low += a * (*v - low);
+            *v = low + (*v - low) * g;
+        }
+    }
+    apply_curve(&song.curve, &mut mix);
     let g = db(song.gain_db);
     for x in mix.iter_mut() {
         *x *= g;
@@ -325,7 +342,7 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         (cut(&mix), stems.iter().map(|(n, s)| (n.clone(), cut(s))).collect())
     };
     let peak_before = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-    let limited_db = if song.limit {
+    let (limited_db, squashed) = if song.limit {
         limit(&mut out)
     } else {
         if song.fit {
@@ -334,13 +351,14 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         for v in out.iter_mut() {
             *v = v.clamp(-1.0, 1.0);
         }
-        0.0
+        (0.0, 0.0)
     };
     Ok(Rendered {
         samples: out,
         stems,
         played,
         limited_db,
+        squashed,
         peak_before,
     })
 }
@@ -423,12 +441,14 @@ fn swing(beat: f64, swing: f32) -> f64 {
 /// A look-ahead peak limiter to [`CEILING`]: the gain falls smoothly
 /// over 5 ms before a peak and recovers over 80 ms. Returns the most it
 /// pulled down, dB.
-fn limit(x: &mut [f32]) -> f32 {
+/// Pull peaks under the ceiling: (most pulled down, dB; share of the time
+/// held 2 dB or more down).
+fn limit(x: &mut [f32]) -> (f32, f32) {
     let n = x.len();
     let look = (0.005 * SR) as usize;
     let need: Vec<f32> = x.iter().map(|v| if v.abs() > CEILING { CEILING / v.abs() } else { 1.0 }).collect();
     if need.iter().all(|g| *g >= 1.0) {
-        return 0.0;
+        return (0.0, 0.0);
     }
     // Lowest need over [o, o + look].
     let mut h = vec![1.0f32; n];
@@ -454,6 +474,7 @@ fn limit(x: &mut [f32]) -> f32 {
     let mut sum = 0.0f64;
     let mut g = 1.0f32;
     let mut most = 1.0f32;
+    let mut held = 0usize;
     for i in 0..n {
         sum += h[i] as f64;
         if i > look {
@@ -466,8 +487,11 @@ fn limit(x: &mut [f32]) -> f32 {
         g = if target < g { target } else { target + (g - target) * rel };
         x[i] = (x[i] * g).clamp(-CEILING, CEILING);
         most = most.min(g);
+        if g < 0.794 {
+            held += 1;
+        }
     }
-    -20.0 * most.log10()
+    (-20.0 * most.log10(), held as f32 / n.max(1) as f32)
 }
 
 // ---- One note -----------------------------------------------------------
@@ -896,5 +920,21 @@ mod tests {
         let r = rms(&cut) / rms(&full);
         assert!((0.08..0.3).contains(&r), "{r}");
         assert!(parse("band 900 100\n").is_err());
+    }
+
+    #[test]
+    fn a_master_curve_fades_the_whole_mix_in() {
+        let src = "limit off\ncurve 0:-40 1:0\nvoice a\n  noise 1\n  amp 0.001 0.1 1 0.1\nvoice b = a\nat 0 a x 1.2\nat 0 b x 1.2\n";
+        let r = render(&parse(src).unwrap()).unwrap();
+        let s = SR as usize;
+        assert!(rms(&r.samples[s * 9 / 10..s]) > 30.0 * rms(&r.samples[..s / 10]));
+    }
+
+    #[test]
+    fn a_too_loud_mix_is_reported_squashed() {
+        let src = "gain 12\nvoice a\n  noise 1\n  amp 0.001 0.1 1 0.1\nat 0 a x 1\n";
+        let (_, r, heard) = crate::hum::hear(src).unwrap();
+        assert!(r.squashed > 0.5, "{}", r.squashed);
+        assert!(heard.score.issues.iter().any(|i| i.kind == "squashed"));
     }
 }

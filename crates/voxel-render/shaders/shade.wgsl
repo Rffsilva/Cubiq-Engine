@@ -112,7 +112,7 @@ fn water_reflection(o: vec3<f32>, r: vec3<f32>, t0: f32, cone: f32) -> vec3<f32>
     p.bias = 0.0;
     let h = trace(o, r, t0, MISS_T, 0u, p);
     if (h.hit) {
-        let m = mat_table[h.material];
+        let m = mat_table[h.material].base;
         let hn = face_normal(h.face);
         let amb = light.ambient_sky * (0.65 + 0.35 * hn.y) + light.ambient_ground * (0.5 - 0.5 * hn.y);
         var c = m.xyz * (light.sun_colour * (max(dot(hn, frame.sun), 0.0) * 0.8) + amb * 0.8);
@@ -212,20 +212,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let face = id_face(id);
     let hit = face < 6u;
     var n = face_normal(face);
-    if (hit && obj > 0u) {
-        n = obj_normal(obj - 1u, face);
-    }
     var albedo = vec3<f32>(0.0);
     var rough = 1.0;
     var emission = 0.0;
     var metal = false;
     var liquid = false;
     if (hit) {
-        let m = mat_table[id_material(id)];
-        let packed = bitcast<u32>(m.w);
-        let variation = f32(packed >> 24u) / 255.0;
-        albedo = m.xyz * (1.0 - 0.5 * variation + variation * id_variation(id));
-        rough = f32(packed & 255u) / 255.0;
+        let k = surface_at(id, obj, d * t, d, t);
+        n = k.normal;
+        albedo = k.albedo;
+        rough = k.rough;
+        let packed = bitcast<u32>(mat_table[id_material(id)].base.w);
         emission = f32((packed >> 8u) & 255u) / 255.0;
         metal = (packed & MAT_METAL) != 0u;
         liquid = WATER_ON && (packed & MAT_LIQUID) != 0u;

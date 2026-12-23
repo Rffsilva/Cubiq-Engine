@@ -409,6 +409,17 @@ pub struct Song {
     /// low-pass on the whole sound), Hz.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub band: Option<(f32, f32)>,
+    /// The whole mix's loudness over time (`curve 0:-6 4:0`): (seconds,
+    /// dB), joined in dB, held past the ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub curve: Vec<(f32, f32)>,
+    /// The whole mix's brightness over time (`bright 0:-12 8:0`): dB on
+    /// everything above about 2 kHz, joined in dB.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bright: Vec<(f32, f32)>,
+    /// Tone of the whole mix (`eq low=+2 mid=0 high=-3`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eq: Option<Fx>,
     /// Loudness over time for the whole sound (`envelope hop=2.5ms` and
     /// `~` rows of dB): sharpens hits that the noise shapes blur.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -447,6 +458,9 @@ impl Default for Song {
             limit: true,
             fit: false,
             band: None,
+            curve: Vec::new(),
+            bright: Vec::new(),
+            eq: None,
         }
     }
 }

@@ -305,6 +305,7 @@ impl Body {
                     rough: of.rough,
                     metal: of.metal,
                     glow: of.glow,
+                    surface: of.surface,
                 };
             }
         }

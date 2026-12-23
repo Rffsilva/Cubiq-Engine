@@ -1,0 +1,5 @@
+texture foliage "small overlapping leaves"
+size 1
+shade 0.6
+strokes length=0.075 width=0.03 angle=-90 spread=70 cover=4 height=0.03 low=0.35 high=1.5 vary=0.3
+noise cell=0.25 octaves=2 low=0.85 high=1.15

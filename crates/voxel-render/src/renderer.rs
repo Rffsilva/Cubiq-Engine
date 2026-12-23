@@ -16,6 +16,7 @@ use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
 use crate::present::{self, Grade, HUD_COLS, HUD_ROWS, PresentExtra, PresentPass, PresentUniform};
 use crate::strands::{StrandFrame, StrandPass, Wind};
+use crate::textures::Textures;
 use crate::timers::{GpuTimers, PassTiming};
 use crate::world::WorldGpu;
 
@@ -47,6 +48,10 @@ pub struct Toggles {
     /// Bounced light from the light cache (FLAG_GI); needs
     /// Settings::gi_quality > 0.
     pub gi: bool,
+    /// Surface textures (FLAG_TEXTURES); needs Settings::texture_size > 0.
+    pub textures: bool,
+    /// Rounded light (FLAG_ROUND); needs Settings::round_light > 0.
+    pub round: bool,
     /// Grass blades, leaves and fur; needs Settings::strand_quality > 0.
     pub strands: bool,
 }
@@ -64,6 +69,8 @@ impl Default for Toggles {
             reuse: false,
             shadow_reuse: false,
             gi: true,
+            textures: true,
+            round: true,
             strands: true,
         }
     }
@@ -82,6 +89,8 @@ impl Toggles {
             (self.reuse, FLAG_REUSE),
             (self.shadow_reuse, FLAG_SHADOW_REUSE),
             (self.gi, FLAG_GI),
+            (self.textures, FLAG_TEXTURES),
+            (self.round, FLAG_ROUND),
         ] {
             if on {
                 f |= bit;
@@ -156,6 +165,7 @@ pub struct Renderer {
     pub world: WorldGpu,
     /// Moving voxel objects drawn with the world.
     pub objects: ObjectsGpu,
+    textures: Textures,
     /// Smooth, jointed figures: people, clothes, hair.
     pub smooth: crate::smooth::SmoothGpu,
     pub passes: WorldPasses,
@@ -312,7 +322,10 @@ impl Renderer {
         let (dynres, alloc, start) = dynres_for(&settings, output);
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
-        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality, settings.gi_quality);
+        let palette = voxel_core::materials::Palette::new(voxel_core::materials::table());
+        let mut textures = Textures::new(&ctx, settings.texture_size);
+        textures.update(&ctx, &palette);
+        let passes = WorldPasses::new(&ctx, &world, &objects, &textures, (alloc, output), &settings);
         let smooth = crate::smooth::SmoothGpu::new(&ctx);
         let strands = StrandPass::new(&ctx, &settings, &world, &passes);
         let mut present = PresentPass::new(&ctx, output_format);
@@ -334,6 +347,7 @@ impl Renderer {
             settings,
             world,
             objects,
+            textures,
             smooth,
             passes,
             present,
@@ -363,6 +377,15 @@ impl Renderer {
             pick_state: Arc::new(AtomicU8::new(PICK_IDLE)),
             pick_requested: false,
             pick_ray: (WorldPos::default(), Vec3::Z),
+        }
+    }
+
+    /// The materials to draw with, and their textures. Voxels already on
+    /// the GPU take the new look.
+    pub fn set_palette(&mut self, p: &voxel_core::materials::Palette) {
+        self.world.set_materials(&self.ctx.queue, &p.list);
+        if self.textures.update(&self.ctx, p) {
+            self.passes.set_textures(&self.ctx, &self.textures);
         }
     }
 

@@ -200,7 +200,7 @@ pub struct Session {
     pub(crate) rigs: rigs::RigCache,
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
-    palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    palette: Arc<voxel_core::materials::Palette>,
     /// Set on a joined editor: the host it mirrors. Local changes are
     /// refused; they go through the host (see replica.rs).
     replica: Option<String>,
@@ -447,7 +447,7 @@ impl Session {
             people: Default::default(),
             rigs: Default::default(),
             materials: Default::default(),
-            palette: Arc::new(voxel_core::materials::table()),
+            palette: Arc::new(voxel_core::materials::Palette::new(voxel_core::materials::table())),
             replica: None,
             durable: true,
             actor: String::new(),
@@ -891,7 +891,7 @@ impl Session {
     }
 
     /// The GPU material table (built-ins plus project materials).
-    pub fn palette(&self) -> Arc<Vec<voxel_core::materials::MaterialGpu>> {
+    pub fn palette(&self) -> Arc<voxel_core::materials::Palette> {
         self.palette.clone()
     }
 

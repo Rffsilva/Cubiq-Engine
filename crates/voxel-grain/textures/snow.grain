@@ -1,0 +1,5 @@
+texture snow "wind-packed snow, fine and soft"
+size 2
+shade 0.2
+noise cell=0.5 octaves=4 height=0.03 low=0.97,0.98,1 high=1.02
+noise cell=0.02 octaves=2 height=0.0012 low=0.98 high=1.02

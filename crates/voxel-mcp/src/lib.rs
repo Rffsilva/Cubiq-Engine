@@ -62,6 +62,7 @@ mod spline_tools;
 mod team_tools;
 mod telemetry_tools;
 mod test_tools;
+mod texture_tools;
 mod timetravel_tools;
 mod tools;
 mod water_tools;

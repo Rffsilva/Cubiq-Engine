@@ -69,6 +69,27 @@ pub fn judge(song: &Song, r: &Rendered) -> Heard {
         let tempo = music.then_some(song.tempo);
         score.issues.extend(fit::check(m, &listening.facts, tempo));
     }
+    // The limiter holding a loud mix down flattens it: say so.
+    if r.squashed > 0.25 && r.limited_db > 2.0 {
+        score.issues.push(listen::Problem {
+            severity: if r.squashed > 0.4 && r.limited_db > 6.0 {
+                "bad"
+            } else {
+                "warn"
+            }
+            .into(),
+            kind: "squashed".into(),
+            what: format!(
+                "the limiter holds the mix down (up to {:.0} dB, {:.0}% of the time): too loud for full scale, so hits lose punch and it sounds dull",
+                r.limited_db,
+                r.squashed * 100.0
+            ),
+            fix: format!(
+                "lower 'gain' by about {:.0} dB or turn the loudest voices down (then raise it back only until this goes away)",
+                r.limited_db.ceil()
+            ),
+        });
+    }
     listen::merge_exact(&mut listening, score.issues.clone());
     if let Some(k) = &song.key {
         listening.facts.key = Some(k.name());
