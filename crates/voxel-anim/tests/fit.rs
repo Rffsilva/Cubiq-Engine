@@ -63,7 +63,6 @@ fn cat() -> (Rig, Vec<DVec3>) {
         smooth: None,
         parts,
         clips: Default::default(),
-        smooth: None,
     };
     (rig, size)
 }
@@ -153,7 +152,6 @@ fn many_legs_on_the_spot_are_not_called_sliding() {
             smooth: None,
             parts,
             clips: Default::default(),
-            smooth: None,
         };
         let (c, _) = clip(&rig, &kata, true);
         assert!(c.speed.is_some());
