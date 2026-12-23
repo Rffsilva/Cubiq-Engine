@@ -23,6 +23,7 @@ pub mod breaking;
 pub mod client;
 pub mod compact;
 pub mod core;
+pub mod falling;
 pub mod fast;
 pub mod files;
 pub mod keys;

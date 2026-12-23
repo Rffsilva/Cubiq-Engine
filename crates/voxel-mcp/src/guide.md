@@ -980,7 +980,9 @@ its own copy.
   same for everyone.
 - Physics: when a dig leaves a piece of the world with nothing holding it
   up, the piece breaks off and falls as a `debris` entity (scripts get a
-  `break` event; `game.impulse` shoves debris). Check a build with
+  `break` event; `game.impulse` shoves debris). A big piece falls up to
+  half a second after the cut: step 15 ticks before you look for it.
+  Check a build with
   `world_loose_pieces` around it: floating parts show up there. Pieces
   over 128 cubic metres stay put and the game log says so;
   `game.set_fall_limit(m3)` changes that. What blows can break, and what

@@ -158,12 +158,22 @@ impl VoxelModel {
     pub fn voxels(&self) -> Cow<'_, [u16]> {
         match &self.voxels {
             Store::Dense(v) => Cow::Borrowed(v),
-            Store::Bricks(_) => {
-                let s = self.size;
+            Store::Bricks(bricks) => {
+                let (s, g) = (self.size, brick_grid(self.size));
                 let mut out = Vec::with_capacity((s.x * s.y * s.z) as usize);
                 for z in 0..s.z {
                     for y in 0..s.y {
-                        out.extend((0..s.x).map(|x| self.at(IVec3::new(x, y, z))));
+                        let from = (BRICK * (y % BRICK + BRICK * (z % BRICK))) as usize;
+                        let first = (g.x * (y / BRICK + g.y * (z / BRICK))) as usize;
+                        for (c, b) in bricks[first..first + g.x as usize].iter().enumerate() {
+                            let n = (s.x - c as i32 * BRICK).min(BRICK) as usize;
+                            match b {
+                                Brick::One(m) => out.resize(out.len() + n, *m),
+                                Brick::Full(v) => out.extend_from_slice(&v[from..from + n]),
+                                Brick::Eight(list, ix) => out.extend(ix[from..from + n].iter().map(|i| list[*i as usize])),
+                                Brick::Four(..) => out.extend((from..from + n).map(|i| b.get(i))),
+                            }
+                        }
                     }
                 }
                 Cow::Owned(out)
@@ -307,6 +317,29 @@ impl Shape {
                 }
             }
         }
+    }
+
+    /// Whether every point of a box (metres) lies within `limit` of the
+    /// shape's surface or inside it, or none does. None: some may, or it
+    /// is not known.
+    fn covers(&self, lo: DVec3, hi: DVec3, limit: f64) -> Option<bool> {
+        // The point of the box that is nearest to the shape. The parts of
+        // these distances along each axis do not depend on each other.
+        let near = match *self {
+            Shape::Sphere { center, .. } => center.clamp(lo, hi),
+            Shape::Box { min, max } => ((min + max) * 0.5).clamp(lo, hi),
+            Shape::Cylinder { base, height, .. } => (base + DVec3::Y * (height * 0.5)).clamp(lo, hi),
+            Shape::Capsule { .. } | Shape::Model { .. } => return None,
+        };
+        if self.sdf(near) > limit {
+            return Some(false);
+        }
+        // The shapes are convex, so the distance is largest at a corner.
+        let all = (0..8).all(|c| {
+            let far = DVec3::select(glam::BVec3::new(c & 1 != 0, c & 2 != 0, c & 4 != 0), hi, lo);
+            self.sdf(far) <= limit
+        });
+        all.then_some(true)
     }
 
     /// World box (metres) that contains the shape.
@@ -545,6 +578,20 @@ impl EditList {
         self.inner.read().unwrap().edits.clone()
     }
 
+    /// A list of its own with the edits that reach into a box (metres), in
+    /// order: inside the box, a world made with it is the same.
+    pub fn near(&self, lo: DVec3, hi: DVec3) -> EditList {
+        let mut near = Inner::default();
+        let inner = self.inner.read().unwrap();
+        for i in inner.query(lo, hi, 1.0) {
+            near.insert(inner.edits[i as usize].clone());
+        }
+        EditList {
+            inner: RwLock::new(near),
+            version: AtomicU64::new(0),
+        }
+    }
+
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Acquire)
     }
@@ -591,6 +638,15 @@ impl EditList {
             if let (Shape::Model { model, at }, EditMode::Stamp { carve_air }) = (&e.shape, e.mode) {
                 stamp(model, *at, carve_air, min, vs, mats);
                 continue;
+            }
+            // Most of a big shape's bricks are wholly inside it.
+            match e.shape.covers(lo + 0.5 * vs, hi - 0.5 * vs, limit) {
+                Some(true) => {
+                    mats.iter_mut().for_each(|m| e.apply_voxel(m));
+                    continue;
+                }
+                Some(false) => continue,
+                None => {}
             }
             for z in 0..8 {
                 for y in 0..8 {
@@ -908,6 +964,52 @@ mod tests {
         let b = VoxelBox { min: IVec3::ZERO, size: 8 };
         assert!(!l.touches_region(0, b, crate::Region::Empty));
         assert!(l.touches_region(0, b, crate::Region::Solid(3)));
+    }
+
+    /// Bricks answered as a whole are what the voxel by voxel rule gives.
+    #[test]
+    fn whole_bricks_match_the_plain_rule() {
+        let c = DVec3::new(0.31, 0.77, -0.4);
+        let shapes = [
+            Shape::Sphere { center: c, radius: 1.3 },
+            Shape::Box {
+                min: DVec3::new(-1.0, -1.5, -0.98),
+                max: DVec3::new(1.0, 0.5, 1.27),
+            },
+            Shape::Cylinder {
+                base: c,
+                height: 1.1,
+                radius: 1.24,
+            },
+        ];
+        for level in [0, 1, 3] {
+            let vs = voxel_size(level);
+            for shape in &shapes {
+                let e = Edit {
+                    shape: shape.clone(),
+                    mode: EditMode::Fill,
+                    material: 5,
+                };
+                let list = EditList::default();
+                list.push(e.clone());
+                let r = 5;
+                for (x, y, z) in (0..11 * 11 * 11).map(|i| (i % 11 - r, i / 11 % 11 - r, i / 121 - r)) {
+                    let min = IVec3::new(x, y, z) * 8;
+                    let mut got = [0u16; 512];
+                    list.apply(level, min, &mut got);
+                    for i in 0..512 {
+                        let l = IVec3::new(i % 8, i / 8 % 8, i / 64);
+                        let p = (min + l).as_dvec3() * vs + DVec3::splat(0.5 * vs);
+                        let want = shape.sdf(p) <= 0.25 * vs;
+                        assert_eq!(
+                            got[cell512(l.x as u32, l.y as u32, l.z as u32) as usize] != 0,
+                            want,
+                            "{shape:?} at {p}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -97,26 +97,38 @@ impl Body {
             return None;
         }
         let half = size.as_dvec3() * voxel_size * 0.5;
-        let at = |v: IVec3| -> bool {
-            v.cmpge(IVec3::ZERO).all() && v.cmplt(size).all() && solid[(v.x + size.x * (v.y + size.y * v.z)) as usize]
-        };
         // Corners of exposed voxels.
         let mut corners: Vec<IVec3> = Vec::new();
+        let (nx, ny) = (size.x as usize, (size.x * size.y) as usize);
         let (row, layer) = (size.x as usize + 1, (size.x as usize + 1) * (size.y as usize + 1));
         let mut seen = vec![false; layer * (size.z as usize + 1)];
         for z in 0..size.z {
             for y in 0..size.y {
-                for x in 0..size.x {
-                    let v = IVec3::new(x, y, z);
-                    if !at(v) {
+                let start = nx * y as usize + ny * z as usize;
+                let cells = &solid[start..start + nx];
+                // A big hollow piece is mostly rows of air.
+                if !cells.contains(&true) {
+                    continue;
+                }
+                let edge = y == 0 || z == 0 || y == size.y - 1 || z == size.z - 1;
+                for x in 0..nx {
+                    if !cells[x] {
                         continue;
                     }
-                    let exposed = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z]
-                        .iter()
-                        .any(|d| !at(v + *d));
-                    if !exposed {
+                    let i = start + x;
+                    let inside = !edge
+                        && x > 0
+                        && x + 1 < nx
+                        && cells[x - 1]
+                        && cells[x + 1]
+                        && solid[i - nx]
+                        && solid[i + nx]
+                        && solid[i - ny]
+                        && solid[i + ny];
+                    if inside {
                         continue;
                     }
+                    let v = IVec3::new(x as i32, y, z);
                     for c in 0..8 {
                         let k = v + IVec3::new(c & 1, (c >> 1) & 1, (c >> 2) & 1);
                         let was = &mut seen[k.x as usize + row * k.y as usize + layer * k.z as usize];
@@ -142,18 +154,14 @@ impl Body {
             let e = &mut ends[row_of(k)];
             *e = (e.0.min(k.x), e.1.max(k.x));
         }
-        let outer: Vec<IVec3> = corners
+        let outer: Vec<DVec3> = corners
             .iter()
-            .copied()
             .filter(|k| k.x == ends[row_of(k)].0 || k.x == ends[row_of(k)].1)
+            .map(|k| local(*k))
             .collect();
         let mut points: Vec<DVec3> = Vec::new();
         for d in directions() {
-            let best = outer
-                .iter()
-                .map(|k| local(*k))
-                .max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))
-                .unwrap();
+            let best = outer.iter().map(|p| (p.dot(d), *p)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
             if !points.contains(&best) {
                 points.push(best);
             }

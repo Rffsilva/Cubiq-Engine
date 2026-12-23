@@ -283,7 +283,8 @@ end)
         let files = project(&dir.path().join("src"), false);
         let mut core = start(&dir.path().join("game"), &files, &[("cut", src)]);
         core.connect(1, VERSION, "ann", true).unwrap();
-        for _ in 0..6 {
+        // Big pieces are looked for by another thread, a few ticks long.
+        for _ in 0..3 + 1 + voxel_net::falling::LATE_TICKS + 1 {
             core.tick();
         }
         let (info, err) = logs(&mut core);
