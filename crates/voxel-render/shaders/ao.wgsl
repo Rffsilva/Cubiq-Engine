@@ -21,18 +21,26 @@ fn face_ao(level: u32, face: u32, p: vec3<f32>) -> f32 {
     let f = p - vec3<f32>(voxel);
     let fu = clamp(f[u_axis], 0.0, 1.0);
     let fv = clamp(f[v_axis], 0.0, 1.0);
-    // All nine samples lie in the plane next to the face; most share the
+    // The eight neighbours lie in the plane next to the face; most share the
     // brick of `base`, so look that brick up once and only descend again for
-    // samples that fall into a neighbouring brick.
+    // samples that fall into a neighbouring brick. One loop, so the descent
+    // is in the shader once and not eight times.
     let bc = brick_ref_at(level, base);
-    let s_u0 = ao_solid(level, bc, base - eu);
-    let s_u1 = ao_solid(level, bc, base + eu);
-    let s_v0 = ao_solid(level, bc, base - ev);
-    let s_v1 = ao_solid(level, bc, base + ev);
-    let c00 = ao_solid(level, bc, base - eu - ev);
-    let c10 = ao_solid(level, bc, base + eu - ev);
-    let c01 = ao_solid(level, bc, base - eu + ev);
-    let c11 = ao_solid(level, bc, base + eu + ev);
+    // Bit (i + 1) + 3 (j + 1): solid at base + i eu + j ev.
+    var m = 0u;
+    for (var k = 0; k < 9; k++) {
+        if (k != 4 && ao_solid(level, bc, base + eu * (k % 3 - 1) + ev * (k / 3 - 1))) {
+            m |= 1u << u32(k);
+        }
+    }
+    let s_u0 = f32((m >> 3u) & 1u);
+    let s_u1 = f32((m >> 5u) & 1u);
+    let s_v0 = f32((m >> 1u) & 1u);
+    let s_v1 = f32((m >> 7u) & 1u);
+    let c00 = f32(m & 1u);
+    let c10 = f32((m >> 2u) & 1u);
+    let c01 = f32((m >> 6u) & 1u);
+    let c11 = f32((m >> 8u) & 1u);
     let a00 = corner_ao(s_u0, s_v0, c00);
     let a10 = corner_ao(s_u1, s_v0, c10);
     let a01 = corner_ao(s_u0, s_v1, c01);
@@ -90,19 +98,15 @@ fn brick_ref_at(level: u32, ip: vec3<i32>) -> BrickRef {
 }
 
 // Same answer as solid_at, using the cached brick when `ip` lies in it.
-fn ao_solid(level: u32, b: BrickRef, ip: vec3<i32>) -> f32 {
-    var s = false;
+fn ao_solid(level: u32, b: BrickRef, ip: vec3<i32>) -> bool {
     if (b.state != 3u && all((ip >> vec3<u32>(3u)) == b.cell)) {
         if (b.state == 2u) {
             let vi = cell512(ip & vec3<i32>(7));
-            s = ((bricks[b.index * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
-        } else {
-            s = b.state == 1u;
+            return ((bricks[b.index * BRICK_WORDS + (vi >> 5u)] >> (vi & 31u)) & 1u) != 0u;
         }
-    } else {
-        s = solid_at(level, ip);
+        return b.state == 1u;
     }
-    return select(0.0, 1.0, s);
+    return solid_at(level, ip);
 }
 
 fn corner_ao(s1: f32, s2: f32, c: f32) -> f32 {
