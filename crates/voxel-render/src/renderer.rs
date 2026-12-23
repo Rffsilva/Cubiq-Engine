@@ -598,7 +598,8 @@ impl Renderer {
                     },
                 )
             });
-        let strands_drawn = [strands_on, std::mem::replace(&mut self.strands_drawn, strands_on)];
+        let draw_strands = strands_on && self.strands.as_ref().is_some_and(|s| s.draws());
+        let strands_drawn = [draw_strands, std::mem::replace(&mut self.strands_drawn, draw_strands)];
 
         let mut enc = self
             .ctx
@@ -645,10 +646,12 @@ impl Renderer {
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "shade");
-        if strands_on && let Some(s) = &self.strands {
+        if strands_on && let Some(s) = &mut self.strands {
             let t = self.timers.pass(crate::timers::STRANDS);
             s.gather(&mut enc, p, parity, self.timers.compute_writes(t));
-            s.draw(&mut enc, p, parity, size);
+            if draw_strands {
+                s.draw(&mut enc, p, parity, size);
+            }
             split.cut(&mut enc, "strands");
         }
         let t = self.timers.pass("temporal");
@@ -700,6 +703,9 @@ impl Renderer {
         self.timers.resolve(&mut enc);
         let index = self.ctx.queue.submit([enc.finish()]);
         self.timers.after_submit();
+        if let Some(s) = &mut self.strands {
+            s.after_submit();
+        }
         self.split_times = split_times;
         // At most MAX_FRAMES_IN_FLIGHT frames queued on the GPU: without
         // vsync, presenting does not block on Metal, and the CPU would run
