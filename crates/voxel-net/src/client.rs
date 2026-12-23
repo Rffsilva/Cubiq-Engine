@@ -643,6 +643,20 @@ impl ClientCore {
         camera_clear(w, eye, want)
     }
 
+    /// Whether the player's own figure is drawn: the camera is outside it
+    /// (third person, or a place the game chose) and walls have not pulled
+    /// it into the figure's head ([`CameraView::hide_within`]).
+    ///
+    /// [`CameraView::hide_within`]: crate::proto::CameraView::hide_within
+    pub fn own_figure_shown(&mut self) -> bool {
+        let cam = &self.first_person.camera;
+        if !cam.third_person && cam.at.is_none() {
+            return false;
+        }
+        let near = cam.hide_within.unwrap_or(self.params.eye_height * 0.4);
+        near <= 0.0 || self.camera_pos().distance(self.eye()) >= near
+    }
+
     /// Which way the camera looks when the game fixes it (`game.set_camera`
     /// pitch, yaw or look_at), degrees (yaw, pitch); None: where the
     /// player looks.
@@ -1093,4 +1107,25 @@ pub fn camera_clear(w: &mut dyn VoxelWorld, eye: DVec3, want: DVec3) -> DVec3 {
         last = p;
     }
     want
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The own figure is drawn from outside only, and not while the camera
+    /// is pulled into its head, unless the game wants that.
+    #[test]
+    fn a_camera_in_the_head_hides_the_figure() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = ClientCore::new(&dir.path().join("game"), "A");
+        assert!(!c.own_figure_shown(), "first person");
+        c.first_person.camera.third_person = true;
+        assert!(c.own_figure_shown(), "four metres behind");
+        c.first_person.camera.height = Some(0.0);
+        c.first_person.camera.distance = Some(0.2);
+        assert!(!c.own_figure_shown(), "inside the head");
+        c.first_person.camera.hide_within = Some(0.0);
+        assert!(c.own_figure_shown(), "the game asked for it");
+    }
 }

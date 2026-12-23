@@ -422,6 +422,12 @@ pub struct CameraView {
     /// Third person: metres to the right (over the shoulder); None: 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side: Option<f64>,
+    /// Third person: when walls pull the camera nearer to the eyes than
+    /// this, metres, the character's own figure is not drawn, so the
+    /// view is never from inside its head; 0: always drawn; None: four
+    /// tenths of the eye height (about 0.65).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_within: Option<f64>,
     /// Field of view across the screen, degrees; None: the player's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fov: Option<f64>,

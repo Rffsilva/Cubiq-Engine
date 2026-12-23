@@ -524,9 +524,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if let Some(t) = settings {
                 for pair in t.clone().pairs::<String, Value>() {
                     let (k, _) = pair?;
-                    if !["view", "distance", "height", "side", "fov", "tilt", "pitch", "yaw", "at", "look_at"].contains(&k.as_str()) {
+                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at"].contains(&k.as_str()) {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions)"
+                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions)"
                         )));
                     }
                 }
@@ -546,6 +546,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 cam.distance = num("distance", 0.0, 64.0)?;
                 cam.height = num("height", -16.0, 16.0)?;
                 cam.side = num("side", -16.0, 16.0)?;
+                cam.hide_within = num("hide_within", 0.0, 64.0)?;
                 cam.fov = num("fov", 10.0, 170.0)?;
                 cam.tilt = num("tilt", -180.0, 180.0)?.unwrap_or(0.0);
                 cam.pitch = num("pitch", -90.0, 90.0)?;
@@ -578,6 +579,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             t.set("distance", cam.distance.unwrap_or(4.0))?;
             t.set("height", cam.height.unwrap_or(0.4))?;
             t.set("side", cam.side.unwrap_or(0.0))?;
+            t.set("hide_within", cam.hide_within)?;
             t.set("fov", cam.fov)?;
             t.set("tilt", cam.tilt)?;
             t.set("pitch", cam.pitch)?;

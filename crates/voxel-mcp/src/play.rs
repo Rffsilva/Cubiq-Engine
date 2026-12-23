@@ -1311,7 +1311,7 @@ impl PlaySession {
         &mut self,
         spec: &StepSpec,
         cancel: &Cancel,
-        on_tick: &mut dyn FnMut(&Self, u64) -> ApiResult<()>,
+        on_tick: &mut dyn FnMut(&mut Self, u64) -> ApiResult<()>,
     ) -> ApiResult<StepReport> {
         let t0 = std::time::Instant::now();
         if spec.ticks == 0 || spec.ticks > MAX_STEP_TICKS {
@@ -1924,15 +1924,10 @@ impl PlaySession {
     /// entities as objects (props and debris as their models, characters
     /// posed by their clip at this tick), except `skip` (the bot whose
     /// eyes the camera is; drawn when the game puts its camera outside).
-    pub fn world_ref(&self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
+    pub fn world_ref(&mut self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
         let mut w = self.core.session.world_terrain_ref()?;
         // A camera behind the player shows the player's own figure too.
-        let outside = skip.is_some_and(|id| {
-            self.bots.iter().any(|b| {
-                let cam = &b.client.first_person.camera;
-                b.client.entity == id && (cam.third_person || cam.at.is_some())
-            })
-        });
+        let outside = skip.is_some_and(|id| self.bots.iter_mut().any(|b| b.client.entity == id && b.client.own_figure_shown()));
         let (objects, people) = self.scene(skip.filter(|_| !outside));
         (w.objects, w.people) = (std::sync::Arc::new(objects), std::sync::Arc::new(people));
         let time = self.core.sim.tick as f64 * voxel_sim::DT;

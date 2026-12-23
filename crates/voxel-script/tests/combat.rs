@@ -809,9 +809,9 @@ game.on("join", function(p)
     local k = game.keys(p)
     game.log("keys", k.controls.reload[1], #k.controls.dash)
     game.log(pcall(game.set_keys, {controls = {jump = "J"}}, p))
-    game.set_camera({view = "third", distance = 5, fov = 100, tilt = 5}, p)
+    game.set_camera({view = "third", distance = 5, hide_within = 0.5, fov = 100, tilt = 5}, p)
     local c = game.camera(p)
-    game.log("camera", c.view, c.distance, c.fov, c.tilt)
+    game.log("camera", c.view, c.distance, c.hide_within, c.fov, c.tilt)
     game.set_movement({scale = 2}, p)
     local m = game.movement(p)
     game.log("size", m.height, m.width, m.scale)
@@ -837,7 +837,7 @@ end)
     let info = run(&mut core, 2);
     assert_eq!(info[0], "keys R 2", "{info:?}");
     assert!(info[1].starts_with("false") && info[1].contains("engine's controls"), "{info:?}");
-    assert_eq!(info[2], "camera third 5 100 5", "{info:?}");
+    assert_eq!(info[2], "camera third 5 0.5 100 5", "{info:?}");
     assert_eq!(info[3], "size 3.6 1.2 2", "{info:?}");
     assert!(info[4].starts_with("false") && info[4].contains("mode 'swim'"), "{info:?}");
     // Flying: no fall while the motion lasts.
