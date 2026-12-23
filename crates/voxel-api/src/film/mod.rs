@@ -399,7 +399,7 @@ impl Set {
             std::fs::read_to_string(&p).map_err(|e| io(&p, e).with_field(field))
         };
         let clay = |p: &str, field: &str| -> ApiResult<Model> {
-            voxel_clay::parse(&read(p, field)?).map_err(|e| ApiError::invalid(field, format!("{p}: {e}")))
+            crate::session::clay::parse(&read(p, field)?, None).map_err(|e| ApiError::invalid(field, format!("{p}: {}", e.message)))
         };
         let mut shapes = HashMap::new();
         let mut names: Vec<&String> = film.models.keys().collect();
@@ -449,18 +449,34 @@ impl Set {
                 ApiError::invalid(format!("{field}.motion"), all.join("; "))
             })?;
             let mut motion = kata.motion(DRAPES);
-            let person = match &a.person {
+            // The Clay text of an actor may say who it is.
+            let (mut who, mut worn, mut body) = (a.person.clone(), None, None);
+            if who.is_none() {
+                let m = clay(&a.clay, &field)?;
+                if let Some((p, glb)) = crate::session::clay::dressed(&m)? {
+                    who = Some(p);
+                    worn = glb;
+                }
+                body = Some(m);
+            }
+            let person = match &who {
                 Some(p) => {
-                    let made = crate::people::make(p).map_err(|e| ApiError::invalid(format!("{field}.person"), e))?;
+                    let mut made = crate::people::make(p).map_err(|e| ApiError::invalid(format!("{field}.person"), e))?;
+                    if let Some(glb) = &worn {
+                        let m = Mould::read(glb).map_err(|e| ApiError::invalid(format!("{field}.clay"), e))?;
+                        made.wear(&m);
+                    }
                     fit(&mut motion, &made.figure);
                     Some(Arc::new(made))
                 }
                 None => None,
             };
-            let body = if a.clay.is_empty() && person.is_some() {
-                voxel_clay::parse("model none\nball size=0.01").map_err(|e| ApiError::internal(e.to_string()))?
-            } else {
-                clay(&a.clay, &field)?
+            let body = match body {
+                Some(b) => b,
+                None if a.clay.is_empty() => {
+                    voxel_clay::parse("model none\nball size=0.01").map_err(|e| ApiError::internal(e.to_string()))?
+                }
+                None => clay(&a.clay, &field)?,
             };
             let smooth = if body.smooth && person.is_none() {
                 let bytes = crate::session::clay::smooth_glb(&body, None)?.0;

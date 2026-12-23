@@ -1,0 +1,155 @@
+//! Hair, clothes and skin written in Clay.
+
+use voxel_api::people::{Person, text};
+use voxel_api::session::clay;
+use voxel_api::{Session, SessionConfig};
+
+const SAMURAI: &str = include_str!("data/samurai.clay");
+
+fn person(text_: &str) -> Person {
+    text::person(&voxel_clay::parse(text_).expect("reads"))
+        .expect("dresses")
+        .expect("a person")
+}
+
+fn fault(line: &str) -> String {
+    let t = format!("model a\nperson man\n{line}");
+    let m = match voxel_clay::parse(&t) {
+        Ok(m) => m,
+        Err(e) => return e.to_string(),
+    };
+    text::person(&m).expect_err(line)
+}
+
+#[test]
+fn the_text_and_the_file_are_the_same_person() {
+    let of_file: Person = serde_json::from_str(include_str!("data/samurai.json")).expect("reads");
+    assert_eq!(
+        serde_json::to_value(person(SAMURAI)).expect("json"),
+        serde_json::to_value(of_file).expect("json")
+    );
+}
+
+#[test]
+fn what_is_not_said_stays_usual() {
+    let p = person("model a\nperson man\nhair crop");
+    assert_eq!(p.wear.len(), 3, "everyday clothes");
+    assert!(p.lips.is_none());
+    let p = person("model a\nperson man\nwear none");
+    assert!(p.wear.is_empty() && !p.covered());
+    let plain = voxel_clay::parse("model a\nperson man").expect("reads");
+    assert!(plain.dress.is_none());
+}
+
+#[test]
+fn mistakes_name_their_line() {
+    for (line, says) in [
+        ("wear cape #fff", "cannot be worn"),
+        ("wear top", "needs a colour"),
+        ("wear top #aa3030 pleats=3", "only a skirt"),
+        ("wear top #aa3030 neck=wide", "round vee"),
+        ("wear skirt #aa3030 hem=1", "two numbers"),
+        ("hair mohawk", "there is no hair"),
+        ("hair crop #111 shine=1", "hair has no 'shine'"),
+        ("eyes", "eyes need a colour"),
+        ("skin purplish", "not a colour"),
+    ] {
+        let e = fault(line);
+        assert!(e.contains(says) && e.contains("line 3"), "{line}: {e}");
+    }
+    assert!(voxel_clay::parse("model a\nball size=1\nhair bun").is_err(), "nobody to wear it");
+}
+
+#[test]
+fn voxels_wear_the_clothes() {
+    let t = "model a\nperson woman\nhair none\nwear trousers #2030c0\nwear top #c02020 arms=0.9";
+    let m = clay::parse(t, None).expect("reads").posed();
+    let bare = clay::parse("model a\nperson woman", None).expect("reads").posed();
+    let v = voxel_clay::voxels::voxels(&m, 0.0156, true);
+    let share = |f: &dyn Fn(glam::Vec3) -> bool| v.cells.iter().filter(|c| f(c.1.rgb)).count();
+    let red = share(&|c| c.x > c.z * 2.0 && c.x > c.y * 2.5);
+    let blue = share(&|c| c.z > c.x * 2.0);
+    assert!(red > 1000 && blue > 1000, "{red} red and {blue} blue of {}", v.cells.len());
+    // A picture's faces too, moved by the parts they are on.
+    let (a, b) = (
+        voxel_clay::mesh(&m, Default::default()),
+        voxel_clay::mesh(&bare, Default::default()),
+    );
+    assert!(a.faces.len() > b.faces.len() + 1000);
+}
+
+#[test]
+fn other_shapes_are_worn_on_the_same_joints() {
+    let t = "model a\noutput smooth\nperson man\nwear trousers #333\nto head\ncyl r=0.13 height=0.1 at=0,0.2,0 color=#aa2020";
+    let m = clay::parse(t, None).expect("reads");
+    let (p, worn) = clay::dressed(&m).expect("makes").expect("a person");
+    let mut made = voxel_api::people::make(&p).expect("a body");
+    let n = made.meshes.len();
+    made.wear(&voxel_api::people::mould::Mould::read(&worn.expect("a hat")).expect("reads"));
+    assert!(made.meshes.len() > n);
+    let head = made.figure.find("head").expect("a head") as u8;
+    let hat = &made.meshes[n].is;
+    assert!(hat.vertices.iter().all(|v| v.joint[0] == head), "the hat turns with the head");
+    let top = made.meshes[0].is.vertices.iter().map(|v| v.at[1]).fold(f32::MIN, f32::max);
+    assert!(hat.vertices.iter().all(|v| (v.at[1] - top).abs() < 0.3), "and sits there");
+}
+
+#[test]
+fn a_saved_text_says_who_the_rig_shows() {
+    let d = tempfile::tempdir().expect("a folder");
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_create("g", None, "").expect("a project");
+    let write = |s: &mut Session, text: &str| {
+        let b = clay::build(text, Default::default(), true).expect("builds");
+        s.clay_save("amy", &b, 16, true).expect("saves")
+    };
+    let hat = "model amy\noutput smooth\nperson woman\nwear trousers #333\nwear top #a33\nto head\ncyl r=0.13 height=0.1 at=0,0.2,0 color=#aa2020";
+    let out = write(&mut s, hat);
+    assert_eq!(out.person.as_deref(), Some("assets/people/amy.json"));
+    assert!(out.smooth.is_some(), "the hat");
+    let rig = s.rig_get("amy").expect("a rig");
+    assert_eq!(rig.smooth.as_deref(), Some("amy"));
+    let p = s.person_get("amy").expect("a person");
+    assert_eq!((p.wear.len(), p.clay.as_deref()), (2, Some("amy")));
+    assert!(s.rig_person(&rig).expect("draws").is_some());
+
+    // Without shapes there is no second file.
+    let out = write(&mut s, "model amy\noutput smooth\nperson woman\nhair bob");
+    assert!(out.smooth.is_none() && s.person_get("amy").expect("a person").clay.is_none());
+    // A text that no longer says who it is shows the plain model again.
+    write(&mut s, "model amy\noutput smooth\nperson woman");
+    assert_eq!(s.rig_get("amy").expect("a rig").smooth.as_deref(), Some("clay/amy"));
+    assert!(s.person_get("amy").is_err());
+    // Someone chosen for the rig by hand stays.
+    s.person_save("bea", &p).expect("saves");
+    let mut rig = s.rig_get("amy").expect("a rig");
+    rig.smooth = Some("bea".into());
+    s.rig_save("amy", &rig).expect("saves");
+    write(&mut s, "model amy\noutput smooth\nperson woman");
+    assert_eq!(s.rig_get("amy").expect("a rig").smooth.as_deref(), Some("bea"));
+}
+
+#[test]
+fn a_film_shows_who_the_text_says() {
+    let d = tempfile::tempdir().expect("a folder");
+    let put = |n: &str, t: &str| std::fs::write(d.path().join(n), t).expect("writes");
+    put(
+        "amy.clay",
+        "model amy\noutput smooth\nperson woman\nwear trousers #333\nwear top #a33\nto head\ncyl r=0.13 height=0.1 at=0,0.2,0 color=#aa2020",
+    );
+    put("amy.kata", "at 0 stand\nat 1 stand: arm_r spread=90\n");
+    put(
+        "film.json",
+        r#"{"seconds": 1, "fps": 10, "width": 64, "height": 64,
+         "camera": {"fov": 45, "keys": [{"t": 0, "pos": [4, 1, 0], "look_at": [0, 1, 0]}]},
+         "actors": [{"clay": "amy.clay", "motion": "amy.kata"}]}"#,
+    );
+    let mut set = voxel_api::film::Set::load(&d.path().join("film.json")).expect("loads");
+    let w = set.scene(0.5).expect("draws");
+    assert!(w.objects.is_empty());
+    // Her body, and the hat on it.
+    assert_eq!(w.people.len(), 1);
+    assert!(w.people[0].meshes.len() > 1);
+}

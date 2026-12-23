@@ -4,6 +4,7 @@
 use glam::{Affine3A, Mat3A, Vec3};
 
 use crate::body::Body;
+use crate::dress::Dress;
 use crate::shape::Shape;
 use crate::style::Style;
 
@@ -22,6 +23,8 @@ pub struct Model {
     pub notes: Vec<String>,
     /// A real person's body, when the text starts from one.
     pub body: Option<Body>,
+    /// Skin, hair and clothes of that person, when the text names any.
+    pub dress: Option<Dress>,
     /// Meant to be shown smooth, as one bending skin, not as voxels.
     pub smooth: bool,
 }

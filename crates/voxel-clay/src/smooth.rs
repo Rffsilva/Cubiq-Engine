@@ -713,9 +713,11 @@ fn png(width: usize, height: usize, rgb: Vec<u8>) -> Vec<u8> {
 
 /// All of a smooth model as one jointed GLB file, the body too: a mesh for
 /// each piece, the coarser copies as `NAME.1` to `NAME.3` outside the scene.
+/// `body`: a person's own body, and what they wear, too; false when someone
+/// else draws those on the same joints.
 /// `middle`: of the box that stands for the model elsewhere. It is written
 /// as a note, with how the joints stand when the model takes its own pose.
-pub fn glb(m: &Model, s: &Smooth, middle: Option<Vec3>) -> Vec<u8> {
+pub fn glb(m: &Model, s: &Smooth, body: bool, middle: Option<Vec3>) -> Vec<u8> {
     use voxel_human::glb::{File, turn};
     let mut o = File::default();
     let list = |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
@@ -763,7 +765,7 @@ pub fn glb(m: &Model, s: &Smooth, middle: Option<Vec3>) -> Vec<u8> {
         })
     };
     let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
-    if let Some(b) = &m.body {
+    if let Some(b) = m.body.as_ref().filter(|_| body) {
         let f = &b.figure;
         let rest = Model {
             poses: vec![],
@@ -780,6 +782,16 @@ pub fn glb(m: &Model, s: &Smooth, middle: Option<Vec3>) -> Vec<u8> {
                 "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": rough}}));
             let levels = [0, 1, 2, 3].map(|l| b.faces(&shown, name, l));
             add(&mut o, name, &attributes, &levels, materials.len() - 1);
+        }
+        if let Some(w) = &b.outfit {
+            let joint = w.joint.iter().map(|j| j.map(|j| b.part[j as usize].unwrap_or(0) as u8)).collect();
+            let mut attributes = corners(&mut o, w.at.clone(), w.normal.clone(), joint, w.weight.clone());
+            let c = list(&mut w.paint.iter().flat_map(|p| p.rgb.to_array()).map(lin));
+            attributes["COLOR_0"] = o.put(c, w.paint.len(), "VEC3", 5126, Some(34962)).into();
+            materials.push(json!({"name": "wear", "doubleSided": true,
+                "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.8}}));
+            let levels = [w.faces.clone(), vec![], vec![], vec![]];
+            add(&mut o, "wear", &attributes, &levels, materials.len() - 1);
         }
     }
     let mut images: Vec<Value> = Vec::new();

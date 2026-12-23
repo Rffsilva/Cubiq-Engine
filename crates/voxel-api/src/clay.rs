@@ -18,6 +18,7 @@ use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::materials::{MaterialSpec, ProjectMaterial};
+use crate::people::{Person, text};
 use crate::prefabs::{PrefabInfo, check_description};
 use crate::session::Session;
 use crate::session::rigs::RigInfo;
@@ -59,6 +60,9 @@ pub struct Built {
     rig: Vec<RigPart>,
     /// The smooth model as a GLB file, with `output smooth`.
     smooth: Option<Vec<u8>>,
+    /// Who it is, when the text says hair, clothes or skin: `smooth` is then
+    /// only what else they wear.
+    person: Option<Person>,
 }
 
 impl Built {
@@ -96,6 +100,11 @@ pub struct ClaySaved {
     /// weights, pictures and coarser copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smooth: Option<String>,
+    /// With `output smooth` and lines for hair, clothes or skin:
+    /// `assets/people/<name>.json`, who the rig shows. `smooth` is then
+    /// only the other shapes, worn on the same joints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 
 /// What the last version of a model had, and what the rest of the project
@@ -186,7 +195,30 @@ pub fn smooth_glb(m: &Model, middle: Option<glam::Vec3>) -> ApiResult<(Vec<u8>, 
             .map(|n| b.faces(&shown, n, 0).len())
             .sum()
     });
-    Ok((voxel_clay::smooth::glb(m, &s, middle), own + body))
+    Ok((voxel_clay::smooth::glb(m, &s, true, middle), own + body))
+}
+
+/// The person that a smooth text with hair, clothes or skin describes, and
+/// a GLB of the other shapes in it (armour, hats, a sword) on the same
+/// joints.
+pub fn dressed(m: &Model) -> ApiResult<Option<(Person, Option<Vec<u8>>)>> {
+    if !m.smooth || m.dress.is_none() {
+        return Ok(None);
+    }
+    let Some(p) = text::person(m).map_err(|e| ApiError::invalid("source", e))? else {
+        return Ok(None);
+    };
+    let more = m
+        .items
+        .iter()
+        .any(|i| i.word != voxel_clay::body::WORD && i.op == voxel_clay::model::Op::Add);
+    let worn = if more {
+        let s = voxel_clay::smooth::smooth(m, voxel_clay::smooth::Care::fit(m)).map_err(|e| ApiError::invalid("source", e))?;
+        Some(voxel_clay::smooth::glb(m, &s, false, None))
+    } else {
+        None
+    };
+    Ok(Some((p, worn)))
 }
 
 /// Reads a text; mistakes name their line.
@@ -201,8 +233,10 @@ pub fn parse(source: &str, style: Option<&str>) -> ApiResult<Model> {
             ApiError::invalid("style", format!("there is no style '{s}'")).with_hint(format!("styles: {}", all.join(" ")))
         })?),
     };
-    voxel_clay::parse_with(source, style)
-        .map_err(|e| ApiError::invalid("source", e.to_string()).with_hint("model_language has the whole language; nothing was saved"))
+    let bad = |e: String| ApiError::invalid("source", e).with_hint("model_language has the whole language; nothing was saved");
+    let mut m = voxel_clay::parse_with(source, style).map_err(|e| bad(e.to_string()))?;
+    text::dress(&mut m).map_err(bad)?;
+    Ok(m)
 }
 
 /// The report on a model as it stands when posed.
@@ -360,13 +394,14 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     }
     let (_, mesh, report) = look(&model);
     let middle = (whole.lo.as_vec3() + whole.size.as_vec3() * 0.5) * cell;
-    let smooth = if model.smooth {
-        Some(smooth_glb(&model, Some(middle))?.0)
-    } else {
-        None
+    let (person, smooth) = match if rig { dressed(&model)? } else { None } {
+        Some((p, worn)) => (Some(p), worn),
+        None if model.smooth => (None, Some(smooth_glb(&model, Some(middle))?.0)),
+        None => (None, None),
     };
     Ok(Built {
         smooth,
+        person,
         source: source.into(),
         model,
         mesh,
@@ -618,6 +653,7 @@ impl Session {
         let prefab = self.clay_prefab(name, &b.whole, &map, b.detail, &about, source, overwrite)?;
         let dir = self.clay_dir()?;
         let io = |e: String| ApiError::new(ErrorCode::Io, e);
+        let was = std::fs::read_to_string(dir.join(format!("{name}.clay"))).unwrap_or_default();
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
         voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
         let glb = dir.join(format!("{name}.glb"));
@@ -632,7 +668,7 @@ impl Session {
                 None
             }
         };
-        let mut rig = None;
+        let (mut rig, mut person) = (None, None);
         let mut saved = HashSet::from([name.to_string()]);
         if !b.rig.is_empty() {
             let mut parts = Vec::new();
@@ -664,14 +700,27 @@ impl Session {
             }
             // Moves made for it earlier stay, as far as its parts do.
             let mut clips = std::collections::BTreeMap::new();
-            // A dressed person chosen for it stays too.
+            // A dressed person chosen for it stays too, unless the text said
+            // before who it was, or says so now.
+            let ours = |s: &String| s.starts_with(CLAY) || s == name && voxel_clay::parse(&was).is_ok_and(|m| m.dress.is_some());
             let mut skin = smooth.as_ref().map(|_| format!("{CLAY}{name}"));
             if let Ok(old) = self.rig_get(name) {
-                skin = old.smooth.filter(|s| !s.starts_with(CLAY)).or(skin);
+                if old.smooth.as_ref() == Some(&name.to_string()) && ours(&name.to_string()) && b.person.is_none() {
+                    self.person_forget(name)?;
+                }
+                skin = old.smooth.filter(|s| !ours(s)).or(skin);
                 for (n, mut c) in old.clips {
                     c.tracks.retain(|t, _| parts.iter().any(|p| p.name == *t));
                     clips.insert(n, c);
                 }
+            }
+            if let Some(p) = &b.person {
+                let p = Person {
+                    clay: smooth.as_ref().map(|_| name.to_string()),
+                    ..p.clone()
+                };
+                person = Some(self.person_save(name, &p)?);
+                skin = Some(name.to_string());
             }
             let made = voxel_anim::Rig {
                 description: about.clone(),
@@ -720,6 +769,7 @@ impl Session {
             new_materials: made.new,
             notes,
             smooth,
+            person,
         })
     }
 

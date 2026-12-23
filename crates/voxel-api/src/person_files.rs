@@ -103,7 +103,22 @@ impl Session {
     pub fn smooth_source(&self, name: &str) -> ApiResult<Source> {
         match name.strip_prefix(crate::session::clay::CLAY) {
             Some(n) => self.clay_smooth(n).map(Source::Clay),
-            None => self.person_get(name).map(Source::Person),
+            None => {
+                let p = self.person_get(name)?;
+                let worn = p.clay.as_deref().map(|c| self.clay_smooth(c)).transpose()?;
+                Ok(Source::Person(p, worn))
+            }
+        }
+    }
+
+    /// Removes a person's file, if there is one.
+    pub(crate) fn person_forget(&self, name: &str) -> ApiResult<()> {
+        self.writable_root()?;
+        let p = self.person_path(name)?;
+        self.people.lock().expect("people cache").remove(&p);
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+            _ => Ok(()),
         }
     }
 

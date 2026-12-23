@@ -11,6 +11,7 @@ use glam::{DAffine3, Mat4, Vec2, Vec3};
 use serde_json::Value;
 use voxel_anim::{LocalPose, Rig};
 use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, Surface};
+use voxel_human::Figure;
 
 use super::paint::Picture;
 use super::shape::Corner;
@@ -395,6 +396,57 @@ impl Mould {
         }
         let joints = to.iter().zip(&self.joints).map(|(m, j)| *m * j.undo).collect();
         self.scene(place, joints)
+    }
+
+    pub fn pictures(&self) -> &[Named<Picture>] {
+        &self.pictures
+    }
+
+    /// The meshes bound to the joints of a figure with joints of the same
+    /// names, and how far they reach from theirs. What a joint of its own
+    /// holds goes with the next one up that the figure has.
+    pub fn worn(&self, f: &Figure) -> (Vec<Named<SmoothMesh>>, f32) {
+        let to: Vec<(u8, Mat4)> = self
+            .joints
+            .iter()
+            .enumerate()
+            .map(|(i, j)| {
+                let mut up = Some(i);
+                while let Some(u) = up {
+                    let own = &self.joints[u];
+                    if let Some(k) = f.find(&own.name.chars().take(40).collect::<String>()) {
+                        let shift = Mat4::from_translation(j.whole - own.whole);
+                        return (k as u8, f.joints[k].undo.inverse() * shift * j.undo);
+                    }
+                    up = own.parent;
+                }
+                (0, Mat4::IDENTITY)
+            })
+            .collect();
+        let joints: Vec<_> = to.iter().map(|t| (t.0, t.1.to_cols_array().map(f32::to_bits))).collect();
+        let mut reach = 0.0f32;
+        let meshes = self
+            .meshes
+            .iter()
+            .map(|m| {
+                let mut mesh = (*m.is).clone();
+                for v in &mut mesh.vertices {
+                    let k = (0..4).fold(Mat4::ZERO, |s, a| s + to[v.joint[a] as usize].1 * (v.weight[a] as f32 / 255.0));
+                    v.at = k.transform_point3(v.at.into()).into();
+                    v.normal = k.transform_vector3(v.normal.into()).normalize_or(Vec3::Y).into();
+                    let [x, y, z, w] = v.tangent;
+                    v.tangent = k.transform_vector3(Vec3::new(x, y, z)).normalize_or(Vec3::X).extend(w).into();
+                    v.joint = v.joint.map(|j| to[j as usize].0);
+                    let from = f.joints[v.joint[0] as usize].bound;
+                    reach = reach.max(Vec3::from(v.at).distance(from));
+                }
+                Named {
+                    key: key((m.key, &joints)),
+                    is: Arc::new(mesh),
+                }
+            })
+            .collect();
+        (meshes, (reach - 0.3).max(0.0))
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {

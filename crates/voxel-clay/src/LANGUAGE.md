@@ -149,6 +149,43 @@ The rest of the text is the same for both. In a smooth model parts that
 makes it bend with a `person`'s body under it, as cloth does. Arms that hang
 against the body are worked out held away from it, so they do not stick.
 
+### Skin, eyes, hair and clothes of a person
+
+    skin #c99474 lips=#a8505a brows=0.6 stubble=0 freckles=0.5
+    eyes #4f6b3c
+    hair ponytail #5a2f1a length=0.3
+    wear shoes #3b2819 legs=0.8 stuff=leather
+    wear trousers #4a4438 legs=0.95
+    wear top #35503a arms=0.9 neck=high loose=0.012
+    wear skirt #35503a up=0.09 length=0.42 top=0.135,0.165 hem=0.23,0.23 pleats=14
+    wear belt #5a3b26 low=0.05 loose=0.03 stuff=leather
+
+They are cut and grown on the real body, bend with it, and need a `person`
+line. Colours are `#rrggbb` or the name of a `color` above.
+
+- `hair`: none crop swept bob long ponytail bun topknot; `length` in metres
+  of what hangs.
+- `wear` one line for each piece, in the order they are put on, each over
+  the last: top trousers belt socks shoes skirt sleeves. All take `stuff`
+  (cloth silk leather), `trim` (a second colour), `loose` (metres off the
+  skin), `creases` (0 to 1). `low`: metres a top goes below the hip joints, or how
+  high a belt is.
+  `arms` and `legs` say how far down it reaches, 1 = wrist or ankle; `neck`
+  of a top is round vee crossed high.
+- `skirt` and `sleeves` hang: `up` (metres of the waist over the hips),
+  `length`, `top` and `hem` (half its depth, half its width), `arc=from,to`
+  (degrees it goes round, 0 = front), `pleats`, `pleat_depth`, `joints`
+  (starts of the names of rig parts that swing it). Of sleeves `top` is how
+  thick and `hem` how far under the arm they are at the elbow and the wrist.
+- No `wear` line: everyday clothes. `wear none`: a plain suit. Hips, and a
+  woman's chest, are never bare.
+- Armour, hats, swords and capes are shapes like any other, in a part on
+  the joint they move with (`part pad on arm`), 2 to 6 cm outside the cloth.
+
+With `output smooth` the game draws skin, cloth and strands of hair; the
+voxel version wears the same in cubes. Paint and `dent` lines on the body
+show only on a person without these lines.
+
 ## Colours
 
     color skin #a8352a to=#6b1d20 along=down rough=0.55

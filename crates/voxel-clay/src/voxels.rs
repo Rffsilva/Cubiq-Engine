@@ -1,6 +1,7 @@
 //! The model as voxels.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use glam::{IVec3, Vec3};
 
@@ -33,8 +34,10 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
 /// part hides.
 pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
     let f = Field::new(model);
-    let lo = (f.lo / cell).floor().as_ivec3() - IVec3::ONE;
-    let hi = (f.hi / cell).ceil().as_ivec3() + IVec3::ONE;
+    let worn = model.body.as_ref().and_then(|b| b.worn(model, finish)).unwrap_or_default();
+    let (lo, hi) = worn.bounds();
+    let lo = (f.lo.min(lo) / cell).floor().as_ivec3() - IVec3::ONE;
+    let hi = (f.hi.max(hi) / cell).ceil().as_ivec3() + IVec3::ONE;
     let size = hi - lo;
     let slices: Vec<i32> = (0..size.y).collect();
     let near = |lo: f32, hi: f32, v: f32| lo <= v + cell && hi >= v - cell;
@@ -107,6 +110,7 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
         cells.extend(a);
         covered.extend(b);
     }
+    sheets(&worn, cell, lo, within, &mut cells);
     Voxels {
         cell,
         origin: lo.as_vec3() * cell,
@@ -114,6 +118,63 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
         cells,
         under: covered,
     }
+}
+
+/// Fills every cell that clothes and hair go through: over what is there,
+/// for they are outside. Cloth is two cells thick where there is room, so
+/// that a slope is closed from every side, from far away too.
+fn sheets(worn: &Mesh, cell: f32, lo: IVec3, within: &[(Vec3, Vec3)], cells: &mut Vec<(IVec3, Paint, u32)>) {
+    if worn.faces.is_empty() {
+        return;
+    }
+    // By cell: how far out the cloth in it is, and which corner and face.
+    let mut own: HashMap<IVec3, (f32, usize, usize)> = HashMap::new();
+    let mut lining: HashMap<IVec3, (usize, usize)> = HashMap::new();
+    let wanted = |c: IVec3| {
+        let mid = (c.as_vec3() + 0.5) * cell;
+        within.is_empty() || within.iter().any(|(l, h)| l.cmple(mid).all() && mid.cmple(*h).all())
+    };
+    for t in 0..worn.faces.len() {
+        let at = worn.corners(t);
+        let out = (at[1] - at[0]).cross(at[2] - at[0]).normalize_or_zero();
+        let long = at[0].distance(at[1]).max(at[1].distance(at[2])).max(at[2].distance(at[0]));
+        let n = ((long / (cell * 0.6)).ceil() as i32).clamp(1, 4096);
+        for a in 0..=n {
+            for b in 0..=n - a {
+                let w = Vec3::new((n - a - b) as f32, a as f32, b as f32) / n as f32;
+                let p = at[0] * w.x + at[1] * w.y + at[2] * w.z;
+                let near = w.max_position();
+                let c = (p / cell).floor().as_ivec3();
+                if wanted(c) {
+                    let far = (p - (c.as_vec3() + 0.5) * cell).dot(out);
+                    let seen = own.entry(c).or_insert((far, near, t));
+                    if far > seen.0 {
+                        *seen = (far, near, t);
+                    }
+                }
+                let c = ((p - out * cell) / cell).floor().as_ivec3();
+                if wanted(c) {
+                    lining.entry(c).or_insert((near, t));
+                }
+            }
+        }
+    }
+    let mut full: HashMap<IVec3, usize> = cells.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
+    let new = |c: IVec3, near: usize, t: usize| (c - lo, worn.paint[worn.faces[t][near] as usize], worn.part[t]);
+    let mut own: Vec<_> = own.into_iter().collect();
+    own.sort_unstable_by_key(|o| o.0.to_array());
+    for (c, (_, near, t)) in own {
+        match full.entry(c - lo) {
+            Entry::Occupied(e) => cells[*e.get()] = new(c, near, t),
+            Entry::Vacant(e) => {
+                e.insert(cells.len());
+                cells.push(new(c, near, t));
+            }
+        }
+    }
+    let mut lining: Vec<_> = lining.into_iter().filter(|(c, _)| !full.contains_key(&(*c - lo))).collect();
+    lining.sort_unstable_by_key(|o| o.0.to_array());
+    cells.extend(lining.into_iter().map(|(c, (near, t))| new(c, near, t)));
 }
 
 /// A cell of a row that a group fills.

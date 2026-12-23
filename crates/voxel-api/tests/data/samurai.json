@@ -1,0 +1,115 @@
+{
+ "body": "woman young athletic muscle=0.4 weight=0.4 height=1.65 asian=0.85 european=0.35 african=0 eye_size=0.35 lips=0.3 nose_width=-0.25 shoulders=-0.35",
+ "skin": "#e2b596",
+ "eyes": "#3a2417",
+ "hair_colour": "#171112",
+ "lips": "#a03a42",
+ "brows": 0.8,
+ "hair": "ponytail",
+ "hair_length": 0.4,
+ "wear": [
+  {
+   "kind": "socks",
+   "colour": "#f1efea",
+   "legs": 0.2,
+   "loose": 0.0015
+  },
+  {
+   "kind": "shoes",
+   "colour": "#efece6",
+   "trim": "#a88a58",
+   "loose": 0.0015,
+   "legs": 0.05
+  },
+  {
+   "kind": "trousers",
+   "colour": "#a81d28",
+   "legs": 0.9,
+   "loose": 0.006,
+   "creases": 0.2
+  },
+  {
+   "kind": "top",
+   "colour": "#e9e7e4",
+   "neck": "crossed",
+   "loose": 0.02,
+   "arms": 0.42,
+   "creases": 0.5,
+   "low": -0.03,
+   "trim": "#b9b2ad"
+  },
+  {
+   "kind": "skirt",
+   "colour": "#a81d28",
+   "hang": {
+    "up": 0.075,
+    "length": 0.8,
+    "top": [
+     0.125,
+     0.152
+    ],
+    "hem": [
+     0.27,
+     0.32
+    ],
+    "pleats": 20,
+    "pleat_depth": 0.013,
+    "joints": [
+     "skirt",
+     "hem"
+    ]
+   }
+  },
+  {
+   "kind": "skirt",
+   "colour": "#e9e7e4",
+   "hang": {
+    "up": 0.078,
+    "length": 0.74,
+    "top": [
+     0.144,
+     0.17
+    ],
+    "hem": [
+     0.315,
+     0.37
+    ],
+    "arc": [
+     52,
+     308
+    ],
+    "pleats": 9,
+    "pleat_depth": 0.008,
+    "joints": [
+     "skirt",
+     "hem"
+    ]
+   }
+  },
+  {
+   "kind": "belt",
+   "colour": "#7c1a28",
+   "low": 0.15,
+   "loose": 0.044,
+   "creases": 0.7
+  },
+  {
+   "kind": "sleeves",
+   "colour": "#e9e7e4",
+   "hang": {
+    "length": 0.02,
+    "top": [
+     0.066,
+     0.072
+    ],
+    "hem": [
+     0.1,
+     0.24
+    ],
+    "joints": [
+     "sleeve"
+    ]
+   }
+  }
+ ]
+}

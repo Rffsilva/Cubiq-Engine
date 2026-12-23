@@ -746,6 +746,14 @@ exactly that, and the engine counts whether it is so.
   `model_language {"example": "person"}` lists its words (about 190 changes
   such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
   body real adults do not have is refused, with the measure that is off.
+- Dress a person in the same text: `skin #c99474 freckles=0.5`,
+  `eyes #4f6b3c`, `hair ponytail #5a2f1a length=0.3`, and a `wear` line for
+  each piece in the order it is put on (`wear trousers #4a4438`,
+  `wear top #35503a neck=high`, `wear skirt ...`). Armour, hats and swords
+  are ordinary shapes in parts on the joints. With `output smooth`,
+  `model_write` saves who it is as `assets/people/<name>.json` and the
+  rig's `smooth` names it; the text stays the source, so change the text,
+  not that file. As voxels it wears the same clothes in cubes.
 - `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
   `output voxels`, or nothing, keeps to voxels. The text is the same for

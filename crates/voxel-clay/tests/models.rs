@@ -308,10 +308,10 @@ fn a_rounded_hull_is_round() {
     assert!((sharp - 6.0).abs() < 0.1 && (soft - want).abs() < 0.15, "{sharp} {soft} {want}");
 }
 
-/// A dressed person: the same text as cubes and as one skin that bends.
+/// Cloth made of shapes: the same text as cubes and as one skin that bends.
 #[test]
 fn a_person_wears_what_the_text_puts_on() {
-    let m = read(EXAMPLES.iter().find(|e| e.0 == "ranger").unwrap().1);
+    let m = read(include_str!("skirt.clay"));
     let body = m.body.as_ref().unwrap();
     assert!(m.smooth && body.check.problems.is_empty());
     let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
@@ -359,7 +359,7 @@ fn a_person_wears_what_the_text_puts_on() {
     assert!(far(&kicked, -1.0) < 0.12, "{}", far(&kicked, -1.0));
 
     // The file for other programs opens and has it all.
-    let bytes = smooth::glb(&m, &s, None);
+    let bytes = smooth::glb(&m, &s, true, None);
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("a.glb");
     std::fs::write(&p, bytes).unwrap();

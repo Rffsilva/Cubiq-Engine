@@ -8,6 +8,7 @@ pub mod paint;
 pub mod rigged;
 pub mod shape;
 pub mod solid;
+pub mod text;
 pub mod wear;
 
 use std::collections::HashMap;
@@ -58,6 +59,11 @@ pub struct Person {
     /// Stiff things: swords, sheaths, hats, armour.
     #[serde(default)]
     pub things: Vec<Thing>,
+    /// A smooth Clay model of the project whose parts are worn too, joint
+    /// by joint: armour, hats. `model_write` sets it for a text that dresses
+    /// a `person`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clay: Option<String>,
 }
 
 /// A stiff thing on a joint, from Clay text.
@@ -131,7 +137,8 @@ pub struct ScenePerson {
 /// What a rig's `smooth` names, or a smooth thing: where to get it from.
 #[derive(Clone, Debug)]
 pub enum Source {
-    Person(Arc<Person>),
+    /// And the Clay model whose parts it wears.
+    Person(Arc<Person>, Option<mould::Saved>),
     Clay(mould::Saved),
 }
 
@@ -146,7 +153,7 @@ impl Source {
     /// Waits until it is ready: a second or two.
     pub fn get(&self, rig: &voxel_anim::Rig) -> Result<Moved, String> {
         match self {
-            Source::Person(p) => rigged::get(p, rig).map(Moved::Person),
+            Source::Person(p, worn) => rigged::get(p, worn.as_ref(), rig).map(Moved::Person),
             Source::Clay(s) => mould::get(s).map(Moved::Clay),
         }
     }
@@ -154,7 +161,7 @@ impl Source {
     /// None while it is made ready in the background.
     pub fn soon(&self, rig: &voxel_anim::Rig) -> Option<Result<Moved, String>> {
         match self {
-            Source::Person(p) => rigged::soon(p, rig).map(|r| r.map(Moved::Person)),
+            Source::Person(p, worn) => rigged::soon(p, worn.as_ref(), rig).map(|r| r.map(Moved::Person)),
             Source::Clay(s) => mould::soon(s).map(|r| r.map(Moved::Clay)),
         }
     }
@@ -197,6 +204,8 @@ pub struct Made {
     pub figure: Figure,
     pub meshes: Vec<Named<SmoothMesh>>,
     pub pictures: Vec<Named<Picture>>,
+    /// How far what is worn reaches past the body.
+    pub reach: f32,
 }
 
 pub fn colour(s: &str) -> Result<Vec3, String> {
@@ -230,8 +239,78 @@ pub fn corners(f: &Figure) -> Vec<Corner> {
         .collect()
 }
 
+impl Person {
+    /// Enough is worn for the skin to show everywhere else.
+    pub fn covered(&self) -> bool {
+        let on = |k: &[Kind]| self.wear.iter().any(|w| k.contains(&w.kind));
+        let woman = voxel_human::parse(&self.body).is_ok_and(|b| b.female > 0.5);
+        on(&[Kind::Trousers, Kind::Skirt]) && (!woman || on(&[Kind::Top]))
+    }
+}
+
 pub fn make(p: &Person) -> Result<Made, String> {
     make_with(p, Figure::new(&voxel_human::parse(&p.body)?), &[])
+}
+
+/// A piece of clothing in four levels.
+struct Piece {
+    shell: [Shell; 4],
+    look: SmoothLook,
+}
+
+/// Everything a person wears, each piece a little outside the last.
+fn pieces(p: &Person, f: &Figure, all: &[Corner], map: &Map) -> Result<Vec<Piece>, String> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    for (i, w) in p.wear.iter().enumerate() {
+        let gap = 0.002 + 0.0036 * i as f32;
+        let over = &p.wear[i + 1..];
+        let look = |c: Vec3, stuff: Stuff| {
+            let (surface, rough, depth) = match stuff {
+                Stuff::Cloth => (Surface::Cloth, 0.85, 0.5),
+                Stuff::Silk => (Surface::Cloth, 0.55, 0.2),
+                Stuff::Leather => (Surface::Plain, 0.42, 0.35),
+            };
+            SmoothLook {
+                surface,
+                colour: c.into(),
+                rough,
+                relief: Some(if stuff == Stuff::Leather { key("pores") } else { key("weave") }),
+                relief_repeat: if stuff == Stuff::Leather { 12.0 } else { 110.0 },
+                relief_depth: depth,
+                two_sided: true,
+                ..Default::default()
+            }
+        };
+        let main = colour(&w.colour)?;
+        let trim = match &w.trim {
+            Some(t) => colour(t)?,
+            None => main * 0.8,
+        };
+        let shell = [0, 1, 2, 3].map(|l| wear::cut(f, all, map, w, over, gap, l));
+        if w.kind == Kind::Shoes {
+            pieces.push(Piece {
+                shell: shell.each_ref().map(wear::sole),
+                look: look(if w.trim.is_some() { trim } else { Vec3::splat(0.02) }, Stuff::Leather),
+            });
+        }
+        pieces.push(Piece {
+            shell,
+            look: look(main, w.stuff),
+        });
+        if w.kind == Kind::Top && w.neck != Neck::Round {
+            pieces.push(Piece {
+                shell: [0, 1, 2, 3].map(|l| {
+                    if l < 3 {
+                        wear::band(f, all, map, w, over, gap, l)
+                    } else {
+                        Shell::default()
+                    }
+                }),
+                look: look(trim, w.stuff),
+            });
+        }
+    }
+    Ok(pieces)
 }
 
 /// A person on a body of its own, with more joints than a body has.
@@ -317,62 +396,8 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         }
     }
     lashes(&f, &mut all);
-    // Clothes: every piece in four levels, each a little outside the last.
     let map = Map::new(&f);
-    struct Piece {
-        shell: [Shell; 4],
-        look: SmoothLook,
-    }
-    let mut pieces: Vec<Piece> = Vec::new();
-    for (i, w) in p.wear.iter().enumerate() {
-        let gap = 0.002 + 0.0036 * i as f32;
-        let over = &p.wear[i + 1..];
-        let look = |c: Vec3, stuff: Stuff| {
-            let (surface, rough, depth) = match stuff {
-                Stuff::Cloth => (Surface::Cloth, 0.85, 0.5),
-                Stuff::Silk => (Surface::Cloth, 0.55, 0.2),
-                Stuff::Leather => (Surface::Plain, 0.42, 0.35),
-            };
-            SmoothLook {
-                surface,
-                colour: c.into(),
-                rough,
-                relief: Some(if stuff == Stuff::Leather { key("pores") } else { key("weave") }),
-                relief_repeat: if stuff == Stuff::Leather { 12.0 } else { 110.0 },
-                relief_depth: depth,
-                two_sided: true,
-                ..Default::default()
-            }
-        };
-        let main = colour(&w.colour)?;
-        let trim = match &w.trim {
-            Some(t) => colour(t)?,
-            None => main * 0.8,
-        };
-        let shell = [0, 1, 2, 3].map(|l| wear::cut(&f, &all, &map, w, over, gap, l));
-        if w.kind == Kind::Shoes {
-            pieces.push(Piece {
-                shell: shell.each_ref().map(wear::sole),
-                look: look(if w.trim.is_some() { trim } else { Vec3::splat(0.02) }, Stuff::Leather),
-            });
-        }
-        pieces.push(Piece {
-            shell,
-            look: look(main, w.stuff),
-        });
-        if w.kind == Kind::Top && w.neck != Neck::Round {
-            pieces.push(Piece {
-                shell: [0, 1, 2, 3].map(|l| {
-                    if l < 3 {
-                        wear::band(&f, &all, &map, w, over, gap, l)
-                    } else {
-                        Shell::default()
-                    }
-                }),
-                look: look(trim, w.stuff),
-            });
-        }
-    }
+    let pieces = pieces(p, &f, &all, &map)?;
     // Skin that is well under cloth is not drawn.
     let under = |t: &[u32; 3]| p.wear.iter().any(|w| t.iter().all(|i| map.inside(w, &all[*i as usize]) > 0.02));
     let skin_levels = [0, 1, 2, 3].map(|l| {
@@ -393,7 +418,7 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
     let rays = Rays::new(solid);
     rays.open(&mut all, 0.0012, 0.14, 48);
     let mut parts = Vec::new();
-    let bare = f.part("tights").filter(|_| p.wear.is_empty()).map(|t| t.levels.clone());
+    let bare = f.part("tights").filter(|_| !p.covered()).map(|t| t.levels.clone());
     let mut part = |name: &str, look: SmoothLook| {
         if let Some(p) = f.part(name) {
             parts.push(SmoothPart {
@@ -465,7 +490,8 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
             ..Default::default()
         },
     );
-    // A body with nothing on wears a plain grey suit.
+    // A body whose hips, or a woman whose chest, nothing covers wears a
+    // plain grey suit.
     if let Some(levels) = bare {
         parts.push(SmoothPart {
             look: SmoothLook {
@@ -534,6 +560,7 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
             is: Arc::new(mesh),
         }],
         pictures,
+        reach: 0.0,
     })
 }
 
@@ -593,6 +620,14 @@ fn lashes(f: &Figure, all: &mut [Corner]) {
 }
 
 impl Made {
+    /// Puts the parts of a Clay model on, joint by joint.
+    pub fn wear(&mut self, m: &mould::Mould) {
+        let (meshes, reach) = m.worn(&self.figure);
+        self.meshes.extend(meshes);
+        self.pictures.extend(m.pictures().iter().cloned());
+        self.reach = reach;
+    }
+
     /// From the floor to the crown, metres.
     pub fn height(&self) -> f32 {
         self.figure.at.iter().map(|p| p.y).fold(0.0, f32::max)
@@ -614,7 +649,7 @@ impl Made {
             place,
             joints,
             rods,
-            ball: ((lo + hi) * 0.5, (hi - lo).length() * 0.5 + 0.12),
+            ball: ((lo + hi) * 0.5, (hi - lo).length() * 0.5 + 0.12 + self.reach),
         }
     }
 }

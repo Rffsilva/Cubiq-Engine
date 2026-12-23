@@ -14,6 +14,7 @@ pub mod branch;
 pub mod compare;
 pub mod deep;
 pub mod draw;
+pub mod dress;
 pub mod expr;
 pub mod field;
 pub mod glb;
