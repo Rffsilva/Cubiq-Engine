@@ -222,7 +222,9 @@ impl Mould {
             let n = mesh.vertices.len() as u32;
             let faces: Vec<[u32; 3]> = f
                 .bytes(&p["indices"])?
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|c| std::array::from_fn(|i| u32::from_le_bytes([c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]])))
                 .collect();
             if faces.iter().flatten().any(|i| *i >= n) {
