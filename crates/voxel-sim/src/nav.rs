@@ -256,13 +256,25 @@ pub fn over_ground(w: &mut dyn VoxelWorld, p: &NavParams, feet: DVec3) -> bool {
     (0..=depth).any(|d| w.solid(IVec3::new(x, row - d, z)))
 }
 
-/// True if nothing solid lies on the straight line from `a` to `b`.
+/// True if nothing one cannot see through lies on the straight line from
+/// `a` to `b`: solid voxels hide, glass and water do not.
 pub fn line_of_sight(w: &mut dyn VoxelWorld, a: DVec3, b: DVec3) -> bool {
+    open_line(w, a, b, true)
+}
+
+/// True if nothing solid at all, glass included, lies on the straight line
+/// from `a` to `b` (blasts, blows).
+pub fn line_is_open(w: &mut dyn VoxelWorld, a: DVec3, b: DVec3) -> bool {
+    open_line(w, a, b, false)
+}
+
+fn open_line(w: &mut dyn VoxelWorld, a: DVec3, b: DVec3, eyes: bool) -> bool {
+    let blocks = |w: &mut dyn VoxelWorld, v: IVec3| w.solid(v) && !(eyes && w.see_through(v));
     let vs = w.voxel_size();
     let d = b - a;
     let len = d.length();
     if len < 1e-9 {
-        return !w.solid((a / vs).floor().as_ivec3());
+        return !blocks(w, (a / vs).floor().as_ivec3());
     }
     // Amanatides-Woo voxel walk.
     let dir = d / len;
@@ -283,7 +295,7 @@ pub fn line_of_sight(w: &mut dyn VoxelWorld, a: DVec3, b: DVec3) -> bool {
     );
     let limit = 4 * ((len / vs) as usize + 3);
     for _ in 0..limit {
-        if w.solid(v) {
+        if blocks(w, v) {
             return false;
         }
         if v == end {

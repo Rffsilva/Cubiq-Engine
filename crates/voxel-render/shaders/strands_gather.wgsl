@@ -410,6 +410,7 @@ fn sun_reaches(o: vec3<f32>, dist: f32) -> f32 {
     if (trace_objects(o, frame.sun, 60.0, true).hit) {
         return 0.0;
     }
+    // CLEAR STRANDS
     return 1.0;
 }
 

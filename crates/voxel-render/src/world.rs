@@ -7,6 +7,7 @@
 
 use voxel_core::Settings;
 use voxel_core::format::MatKind;
+use voxel_core::materials::MaterialSet;
 use voxel_core::materials::{self, MaterialGpu};
 use voxel_core::strands::StrandsGpu;
 use voxel_stream::{GpuSink, PoolId, PoolLayout};
@@ -25,6 +26,10 @@ pub struct WorldGpu {
     pub sectors: wgpu::Buffer,
     pub bricks: wgpu::Buffer,
     pub brick_mats: wgpu::Buffer,
+    /// Materials of the chunks uploaded since the last scene switch, and
+    /// the see-through ones of the material table.
+    pub(crate) seen: MaterialSet,
+    pub(crate) clear: MaterialSet,
     pub materials: wgpu::Buffer,
     pub mat_table: wgpu::Buffer,
     /// Each material's grass, leaves or fur (`StrandsGpu`).
@@ -93,6 +98,7 @@ impl WorldGpu {
     /// Longer tables are cut to `TABLE_SIZE`.
     pub(crate) fn set_materials(&mut self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
         let n = table.len().min(materials::TABLE_SIZE);
+        self.clear = materials::see_through(&table[..n]);
         self.strand_mats = strand_flags(&table[..n]);
         self.strand_longest = table[..n].iter().filter_map(|m| m.strands).fold(0.0, |a, s| a.max(s.reach()));
         self.strand_version += 1;
@@ -120,6 +126,8 @@ impl WorldGpu {
         let strand_table = storage(device, "strand materials", materials::TABLE_SIZE * 8);
         let clip = storage(device, "clip table", clip_words);
         let mut world = Self {
+            seen: MaterialSet::default(),
+            clear: materials::see_through(&table_data),
             chunks: storage(device, "chunk pool", layout.chunk_words()),
             sectors: storage(device, "sector pool", layout.sector_words()),
             bricks: storage(device, "brick pool", layout.brick_words()),
@@ -185,6 +193,7 @@ impl WorldGpu {
 
     /// Mark every chunk not loaded (scene switch).
     pub fn clear_clip(&mut self) {
+        self.seen = MaterialSet::default();
         self.clip_mirror.fill(0);
         let t3 = (self.table as usize).pow(3);
         self.clip_dirty.fill((0, t3));
@@ -212,6 +221,10 @@ impl GpuSink for WorldSink<'_> {
         };
         self.queue.write_buffer(buf, offset_words * 4, bytemuck::cast_slice(data));
         self.world.frame_bytes += data.len() as u64 * 4;
+    }
+
+    fn note_materials(&mut self, seen: &MaterialSet) {
+        self.world.seen.add_all(seen);
     }
 
     fn write_clip(&mut self, level: u32, slot: u32, value: u32) {

@@ -82,6 +82,8 @@ pub struct LibMaterial {
     /// 0 none .. 1 glows brightly.
     pub emission: f32,
     pub metal: bool,
+    /// 0 solid .. 1 clear (glass).
+    pub transparency: f32,
     pub description: &'static str,
 }
 
@@ -92,8 +94,14 @@ const fn mat(name: &'static str, color: u32, roughness: f32, emission: f32, meta
         roughness,
         emission,
         metal,
+        transparency: 0.0,
         description,
     }
+}
+
+const fn see_through(mut m: LibMaterial, transparency: f32) -> LibMaterial {
+    m.transparency = transparency;
+    m
 }
 
 /// Library colours. Colour number `n` in a [`Grid`] is `PALETTE[n - 1]`.
@@ -117,7 +125,7 @@ pub const PALETTE: &[LibMaterial] = &[
     mat("lib_flame", 0xffb43a, 0.9, 1.0, false, "fire, glows"),
     mat("lib_ember", 0xff5a1f, 0.9, 0.8, false, "embers, glows"),
     mat("lib_lamp", 0xffe9a8, 0.6, 0.9, false, "lamp light, glows"),
-    mat("lib_glass", 0xa8d8e8, 0.05, 0.0, false, "window glass"),
+    see_through(mat("lib_glass", 0xa8d8e8, 0.05, 0.0, false, "window glass, see-through"), 0.8),
     mat("lib_skin", 0xe0b48c, 0.8, 0.0, false, "light skin"),
     mat("lib_skin_dark", 0x8d5a3b, 0.8, 0.0, false, "dark skin"),
     mat("lib_hair", 0x4a2f1a, 0.9, 0.0, false, "brown hair"),

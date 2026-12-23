@@ -682,7 +682,8 @@ and jump as set with `game.set_movement(settings, id)` (give it
 - `game.set_path_budget(squares)`: how many squares all background
   searches (`later = true`) together may look at in one tick (default
   2000; share it out among them). `game.path_budget()` reads it.
-- `game.can_see(a, b)`: true if nothing solid is between them. `a` and
+- `game.can_see(a, b)`: true if nothing solid is between them; one sees
+  through glass (materials with transparency 0.25 or more) and water. `a` and
   `b` are entity ids (their eyes) or positions.
 
 At most 8 searches that run at once (`walk_to`, `follow`, `path` without
@@ -997,7 +998,8 @@ that nothing collides with. Characters in it float and swim (Space swims
 up), debris sinks or floats by its density, and walking characters path
 round water deeper than 0.7 m. `game.in_water(id)`, `game.set_density`
 and the `"enter_water"` / `"leave_water"` events are described above.
-Water does not flow and is not transparent. A pool that hurts:
+Water does not flow. One sees into it (its material's `transparency`),
+and `game.can_see` looks through it. A pool that hurts:
 
 ```lua
 game.every(0.5, function()

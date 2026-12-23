@@ -1237,6 +1237,7 @@ impl Session {
                     metal: m.metal,
                     variation: m.variation,
                     liquid: m.liquid,
+                    transparency: m.transparency,
                     strands: m.strands.clone(),
                     description: m.description.clone(),
                 };

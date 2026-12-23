@@ -161,6 +161,7 @@ fn ensure_material(mats: &mut Materials, lib: &voxel_library::LibMaterial, creat
         metal: lib.metal,
         variation: 0.15,
         liquid: false,
+        transparency: lib.transparency,
         strands: voxel_library::strands(lib.name).map(|s| crate::strands::StrandSpec {
             length: Some(s.length),
             width: Some(s.width),

@@ -111,6 +111,9 @@ pub struct Common {
     /// preset's.
     #[arg(long, global = true)]
     pub gi: Option<u32>,
+    /// Draw water and glass solid (faster; to compare).
+    #[arg(long, global = true)]
+    pub no_see_through: bool,
     /// Pixels along one surface texture tile (16 to 2048, 0 = no
     /// textures). Default: as the preset (256 on m1, 512 on m4).
     #[arg(long, global = true)]
@@ -736,6 +739,9 @@ impl Common {
         self.apply_dynres_tuning(&mut s);
         if let Some(q) = self.gi {
             s.gi_quality = q.min(2);
+        }
+        if self.no_see_through {
+            s.see_through = false;
         }
         if let Some(n) = self.textures {
             s.texture_size = n;

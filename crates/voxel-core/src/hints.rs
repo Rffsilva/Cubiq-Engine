@@ -15,6 +15,12 @@
 //! instead of the cell's. Boxes never leave the chunk, so they stay valid
 //! whatever the neighbouring chunks hold, and a chunk rebuild (edits)
 //! rebuilds them.
+//!
+//! A uniformly solid brick of a sector record carries a box too: bits 16..27
+//! of its reference say how many bricks of the same material lie around it in
+//! each direction (all of them in one box), 2 bits per face in face order
+//! (+x, -x, +y, -y, +z, -z) counting 0, 1, 3 or 7 bricks. Rays that pass
+//! through see-through materials cross a pool in a few steps with it.
 
 use crate::format::*;
 
@@ -35,6 +41,30 @@ pub fn hint_box(r: u32) -> Option<([i32; 3], [i32; 3])> {
     Some(([f(0), f(5), f(10)], [f(15), f(20), f(25)]))
 }
 
+/// Bricks a solid brick's hint can reach out in one direction, by code.
+const REACH: [usize; 4] = [0, 1, 3, 7];
+const SOLID_HINT_SHIFT: u32 = 16;
+
+/// The box of a solid brick's hint around brick `b`: (min, max inclusive).
+pub fn solid_box(r: u32, b: [i32; 3]) -> ([i32; 3], [i32; 3]) {
+    let f = |face: u32| REACH[(r >> (SOLID_HINT_SHIFT + 2 * face) & 3) as usize] as i32;
+    ([b[0] - f(1), b[1] - f(3), b[2] - f(5)], [b[0] + f(0), b[1] + f(2), b[2] + f(4)])
+}
+
+/// A solid reference whose hint covers as much of [lo, hi) around brick `b`
+/// as the codes can say.
+fn with_solid_box(r: u32, b: [usize; 3], (lo, hi): Box3) -> u32 {
+    let code = |room: usize| REACH.iter().rposition(|&n| n <= room).unwrap_or(0) as u32;
+    let mut h = 0;
+    for a in 0..3 {
+        h |= code(hi[a] - 1 - b[a]) << (4 * a) | code(b[a] - lo[a]) << (4 * a + 2);
+    }
+    solid_ref(solid_material(r)) | h << SOLID_HINT_SHIFT
+}
+
+/// Bricks [lo, hi) per axis.
+type Box3 = ([usize; 3], [usize; 3]);
+
 /// Summed-volume table over a chunk's 32^3 brick occupancy.
 struct Sums(Vec<u32>);
 
@@ -54,7 +84,7 @@ impl Sums {
 
     /// Grow the empty box [lo, hi) one layer per face in turn until every
     /// face is blocked by a non-empty brick or the chunk boundary.
-    fn grow(&self, mut lo: [usize; 3], mut hi: [usize; 3]) -> u32 {
+    fn grow(&self, mut lo: [usize; 3], mut hi: [usize; 3]) -> Box3 {
         debug_assert_eq!(self.count(lo, hi), 0);
         let mut open = [true; 6];
         let mut left = 6;
@@ -89,10 +119,32 @@ impl Sums {
                 }
             }
         }
-        box_hint(
-            [lo[0] as u32, lo[1] as u32, lo[2] as u32],
-            [hi[0] as u32 - 1, hi[1] as u32 - 1, hi[2] as u32 - 1],
-        )
+        (lo, hi)
+    }
+
+    /// The grown box as an empty cell's hint.
+    fn hint(&self, lo: [usize; 3], hi: [usize; 3]) -> u32 {
+        let (lo, hi) = self.grow(lo, hi);
+        box_hint(lo.map(|v| v as u32), hi.map(|v| v as u32 - 1))
+    }
+
+    fn new(occ: &[u8]) -> Self {
+        let m = N + 1;
+        let mut s = vec![0u32; m * m * m];
+        for z in 0..N {
+            for y in 0..N {
+                let mut row = 0u32;
+                for x in 0..N {
+                    row += occ[x + N * (y + N * z)] as u32;
+                    // S(x+1, y+1, z+1) = row + S(x+1, y, z+1) + S(x+1, y+1, z) - S(x+1, y, z)
+                    let up = s[(x + 1) + m * (y + m * (z + 1))];
+                    let back = s[(x + 1) + m * ((y + 1) + m * z)];
+                    let both = s[(x + 1) + m * (y + m * z)];
+                    s[(x + 1) + m * ((y + 1) + m * (z + 1))] = row + up + back - both;
+                }
+            }
+        }
+        Self(s)
     }
 }
 
@@ -117,22 +169,7 @@ impl ChunkPayload {
                 }
             }
         }
-        let m = N + 1;
-        let mut s = vec![0u32; m * m * m];
-        for z in 0..N {
-            for y in 0..N {
-                let mut row = 0u32;
-                for x in 0..N {
-                    row += occ[x + N * (y + N * z)] as u32;
-                    // S(x+1, y+1, z+1) = row + S(x+1, y, z+1) + S(x+1, y+1, z) - S(x+1, y, z)
-                    let up = s[(x + 1) + m * (y + m * (z + 1))];
-                    let back = s[(x + 1) + m * ((y + 1) + m * z)];
-                    let both = s[(x + 1) + m * (y + m * z)];
-                    s[(x + 1) + m * ((y + 1) + m * (z + 1))] = row + up + back - both;
-                }
-            }
-        }
-        Sums(s)
+        Sums::new(&occ)
     }
 
     /// Write a box hint into every empty sector reference of the chunk
@@ -145,7 +182,7 @@ impl ChunkPayload {
         for g in 0..8usize {
             let g0 = [(g & 1) * 16, (g >> 1 & 1) * 16, (g >> 2) * 16];
             let (lo, hi) = cube(g0, 16);
-            let group = (sums.count(lo, hi) == 0).then(|| sums.grow(lo, hi));
+            let group = (sums.count(lo, hi) == 0).then(|| sums.hint(lo, hi));
             for k in 0..8usize {
                 let s = [(g & 1) * 2 + (k & 1), (g >> 1 & 1) * 2 + (k >> 1 & 1), (g >> 2) * 2 + (k >> 2)];
                 let si = s[0] + 4 * s[1] + 16 * s[2];
@@ -153,7 +190,7 @@ impl ChunkPayload {
                     continue;
                 }
                 let (lo, hi) = cube([s[0] * 8, s[1] * 8, s[2] * 8], 8);
-                self.chunk[2 + si] = group.unwrap_or_else(|| sums.grow(lo, hi));
+                self.chunk[2 + si] = group.unwrap_or_else(|| sums.hint(lo, hi));
             }
         }
         // Empty bricks of stored sectors: seed with the 4^3 block, else the
@@ -168,11 +205,11 @@ impl ChunkPayload {
             for h in 0..8usize {
                 let h0 = [s0[0] + (h & 1) * 4, s0[1] + (h >> 1 & 1) * 4, s0[2] + (h >> 2) * 4];
                 let (lo, hi) = cube(h0, 4);
-                let block = (sums.count(lo, hi) == 0).then(|| sums.grow(lo, hi));
+                let block = (sums.count(lo, hi) == 0).then(|| sums.hint(lo, hi));
                 for q in 0..8usize {
                     let q0 = [h0[0] + (q & 1) * 2, h0[1] + (q >> 1 & 1) * 2, h0[2] + (q >> 2) * 2];
                     let (lo, hi) = cube(q0, 2);
-                    let pair = block.or_else(|| (sums.count(lo, hi) == 0).then(|| sums.grow(lo, hi)));
+                    let pair = block.or_else(|| (sums.count(lo, hi) == 0).then(|| sums.hint(lo, hi)));
                     for k in 0..8usize {
                         let b = [q0[0] + (k & 1), q0[1] + (k >> 1 & 1), q0[2] + (k >> 2)];
                         let bi = (b[0] & 7) + 8 * (b[1] & 7) + 64 * (b[2] & 7);
@@ -180,7 +217,63 @@ impl ChunkPayload {
                             continue;
                         }
                         let (lo, hi) = cube(b, 1);
-                        self.sectors[base + 16 + bi] = pair.unwrap_or_else(|| sums.grow(lo, hi));
+                        self.sectors[base + 16 + bi] = pair.unwrap_or_else(|| sums.hint(lo, hi));
+                    }
+                }
+            }
+        }
+        self.add_solid_boxes();
+    }
+
+    /// Write the hints of the uniformly solid bricks (see the module
+    /// comment), one material at a time.
+    fn add_solid_boxes(&mut self) {
+        // Material + 1 of every uniformly solid brick, 0 for the rest.
+        let mut grid = vec![0u32; N * N * N];
+        let mut mats: Vec<u32> = Vec::new();
+        for si in 0..64usize {
+            let r = self.chunk[2 + si];
+            if is_empty_ref(r) {
+                continue;
+            }
+            let s0 = [(si & 3) * 8, (si >> 2 & 3) * 8, (si >> 4) * 8];
+            for bi in 0..512usize {
+                let br = if is_solid_ref(r) {
+                    r
+                } else {
+                    self.sectors[ref_index(r) as usize * SECTOR_WORDS + 16 + bi]
+                };
+                if is_solid_ref(br) {
+                    let m = solid_material(br) as u32 + 1;
+                    grid[s0[0] + (bi & 7) + N * (s0[1] + (bi >> 3 & 7) + N * (s0[2] + (bi >> 6)))] = m;
+                    if is_stored_ref(r) && !mats.contains(&m) {
+                        mats.push(m);
+                    }
+                }
+            }
+        }
+        for m in mats {
+            let sums = Sums::new(&grid.iter().map(|&g| (g != m) as u8).collect::<Vec<_>>());
+            for si in 0..64usize {
+                let r = self.chunk[2 + si];
+                if !is_stored_ref(r) {
+                    continue;
+                }
+                let base = ref_index(r) as usize * SECTOR_WORDS + 16;
+                let s0 = [(si & 3) * 8, (si >> 2 & 3) * 8, (si >> 4) * 8];
+                // Bricks of one 2^3 group share a box where all are of m.
+                for g in 0..64usize {
+                    let g0 = [s0[0] + (g & 3) * 2, s0[1] + (g >> 2 & 3) * 2, s0[2] + (g >> 4) * 2];
+                    let g1 = g0.map(|v| v + 2);
+                    let shared = (sums.count(g0, g1) == 0).then(|| sums.grow(g0, g1));
+                    for k in 0..8usize {
+                        let b = [g0[0] + (k & 1), g0[1] + (k >> 1 & 1), g0[2] + (k >> 2)];
+                        if grid[b[0] + N * (b[1] + N * b[2])] != m {
+                            continue;
+                        }
+                        let w = base + (b[0] & 7) + 8 * (b[1] & 7) + 64 * (b[2] & 7);
+                        let bx = shared.unwrap_or_else(|| sums.grow(b, b.map(|v| v + 1)));
+                        self.sectors[w] = with_solid_box(self.sectors[w], b, bx);
                     }
                 }
             }
@@ -264,6 +357,16 @@ mod tests {
             let empty = |lo: [usize; 3], n: usize| {
                 (0..n * n * n).all(|i| !grid[lo[0] + i % n + N * (lo[1] + i / n % n + N * (lo[2] + i / (n * n)))])
             };
+            // Material of a uniformly solid brick.
+            let material = |b: [usize; 3]| {
+                let r = before.chunk[2 + b[0] / 8 + 4 * (b[1] / 8) + 16 * (b[2] / 8)];
+                let r = if is_stored_ref(r) {
+                    before.sectors[ref_index(r) as usize * SECTOR_WORDS + 16 + (b[0] & 7) + 8 * (b[1] & 7) + 64 * (b[2] & 7)]
+                } else {
+                    r
+                };
+                is_solid_ref(r).then(|| solid_material(r))
+            };
             for si in 0..64usize {
                 let s = [si & 3, si >> 2 & 3, si >> 4];
                 let r = p.chunk[2 + si];
@@ -287,8 +390,21 @@ mod tests {
                 for bi in 0..512usize {
                     let b = [s[0] * 8 + (bi & 7), s[1] * 8 + (bi >> 3 & 7), s[2] * 8 + (bi >> 6)];
                     let br = p.sectors[base + 16 + bi];
-                    if before.sectors[base + 16 + bi] != REF_EMPTY {
-                        assert_eq!(br, before.sectors[base + 16 + bi]);
+                    let old = before.sectors[base + 16 + bi];
+                    if old != REF_EMPTY {
+                        assert_eq!(solid_ref(solid_material(br)), old);
+                        // Its box holds only bricks of its own material.
+                        let (lo, hi) = solid_box(br, b.map(|v| v as i32));
+                        for i in 0..3 {
+                            assert!(lo[i] >= 0 && hi[i] < N as i32);
+                        }
+                        for z in lo[2]..=hi[2] {
+                            for y in lo[1]..=hi[1] {
+                                for x in lo[0]..=hi[0] {
+                                    assert_eq!(material([x as usize, y as usize, z as usize]), Some(solid_material(old)));
+                                }
+                            }
+                        }
                         continue;
                     }
                     assert!(is_empty_ref(br));
@@ -340,5 +456,9 @@ mod tests {
         assert_eq!(p.chunk[2 + 4], want);
         assert_eq!(p.sectors[16 + 8 * 3], want);
         assert_eq!(p.sectors[16 + 511], want);
+        // The floor's bricks reach as far as the codes say: 7 of the 31
+        // bricks to the side, 2 up is said as 1.
+        let (lo, hi) = solid_box(p.sectors[16], [0, 0, 0]);
+        assert_eq!((lo, hi), ([0, 0, 0], [7, 1, 7]));
     }
 }

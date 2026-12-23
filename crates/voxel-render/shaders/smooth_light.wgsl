@@ -96,7 +96,8 @@ fn strand(t: vec3<f32>, h: vec3<f32>, power: f32) -> f32 {
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c = vec2<i32>(gid.xy);
-    let t = textureLoad(g_far, c, 0).x;
+    var t = textureLoad(g_far, c, 0).x;
+    // SEE-THROUGH FIGURE
     // Both buffers are read before the way out: software drivers read
     // through a null buffer where the first read is behind a branch.
     let nothing = people.count == 0u || people.figures[0].ball.w < 0.0 || rods[0].w < 0.0;
@@ -154,6 +155,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (trace(o, sd, 0.0, 4000.0, 0u, ray_params(t)).hit || trace_objects(o, sd, 4000.0, true).hit) {
                 lit = 0.0;
             }
+            // CLEAR FIGURE SUN
         }
     }
     // From round about.
@@ -229,6 +231,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         case 7u: { col = vec3<f32>(lit); }
         default: {}
     }
+    // SEE-THROUGH OUT
     textureStore(colour_out, c, vec4<f32>(col, min(t, 65504.0)));
     textureStore(depth_out, c, vec4<f32>(t, 0.0, 0.0, 1.0));
 }
