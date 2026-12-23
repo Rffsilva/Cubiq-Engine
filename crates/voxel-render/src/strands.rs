@@ -4,6 +4,9 @@
 //! CPU only lists the bricks of moving objects that may have some, and the
 //! bodies that press strands down.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use voxel_core::Settings;
@@ -85,10 +88,10 @@ impl Budget {
         match quality {
             0 => None,
             1 => Some(Self {
-                range: 16.0,
-                strands: 50_000,
-                tufts: 22_000,
-                bricks: 6_000,
+                range: 14.0,
+                strands: 28_000,
+                tufts: 12_000,
+                bricks: 4_000,
                 density: 0.7,
             }),
             _ => Some(Self {
@@ -110,6 +113,89 @@ pub struct StrandFrame {
     pub history: bool,
     /// The picture's size in pixels.
     pub size: (u32, u32),
+}
+
+/// Reads back how many strands the last frames found, without waiting.
+struct Found {
+    /// State: 0 free, 1 on its way, 2 ready, 3 failed.
+    slots: Vec<(wgpu::Buffer, Arc<AtomicU8>)>,
+    next: usize,
+    copied: bool,
+    /// Answers still to come that belong to an earlier view.
+    stale: usize,
+    /// The newest answer was none.
+    none: bool,
+}
+
+impl Found {
+    fn new(device: &wgpu::Device) -> Self {
+        let slot = || {
+            let b = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("strand count readback"),
+                size: 4,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (b, Arc::new(AtomicU8::new(0)))
+        };
+        Self {
+            slots: (0..4).map(|_| slot()).collect(),
+            next: 0,
+            copied: false,
+            stale: 0,
+            none: false,
+        }
+    }
+
+    /// A new view: forget every answer about the old one.
+    fn restart(&mut self) {
+        self.none = false;
+        self.stale = self.slots.iter().filter(|s| s.1.load(Ordering::Acquire) != 0).count();
+    }
+
+    fn collect(&mut self) {
+        // Oldest first, so that the newest answer stays.
+        for k in 0..self.slots.len() {
+            let (buffer, state) = &self.slots[(self.next + k) % self.slots.len()];
+            let state_now = state.load(Ordering::Acquire);
+            let old = self.stale > 0;
+            if state_now > 1 && old {
+                self.stale -= 1;
+            }
+            match state_now {
+                2 => {
+                    if !old && let Ok(v) = buffer.get_mapped_range(..) {
+                        self.none = v.iter().all(|b| *b == 0);
+                    }
+                    buffer.unmap();
+                    state.store(0, Ordering::Release);
+                }
+                3 => state.store(0, Ordering::Release),
+                _ => {}
+            }
+        }
+    }
+
+    fn copy(&mut self, enc: &mut wgpu::CommandEncoder, ctl: &wgpu::Buffer) {
+        let (buffer, state) = &self.slots[self.next];
+        self.copied = state.load(Ordering::Acquire) == 0;
+        if self.copied {
+            enc.copy_buffer_to_buffer(ctl, 8, buffer, 0, 4);
+        }
+    }
+
+    fn after_submit(&mut self) {
+        if !std::mem::take(&mut self.copied) {
+            return;
+        }
+        let (buffer, state) = &self.slots[self.next];
+        state.store(1, Ordering::Release);
+        let state = state.clone();
+        buffer.map_async(wgpu::MapMode::Read, .., move |r| {
+            state.store(if r.is_ok() { 2 } else { 3 }, Ordering::Release);
+        });
+        self.next = (self.next + 1) % self.slots.len();
+    }
 }
 
 struct Compute {
@@ -152,6 +238,11 @@ pub struct StrandPass {
     model_bricks: std::collections::HashMap<(u64, u32), Vec<u32>>,
     table_version: u64,
     was_on: bool,
+    found: Found,
+    /// Nothing to draw this frame.
+    idle: bool,
+    /// Idle frames in a row.
+    idle_frames: u32,
     /// 8x8 pixel tiles of this frame.
     tiles: [u32; 2],
     /// Cull workgroups per axis, object bricks.
@@ -441,6 +532,9 @@ impl StrandPass {
             model_bricks: Default::default(),
             table_version: 0,
             was_on: false,
+            found: Found::new(device),
+            idle: false,
+            idle_frames: 0,
             tiles: [0, 0],
             groups: (0, 0),
         })
@@ -532,7 +626,8 @@ impl StrandPass {
         out
     }
 
-    /// Upload this frame's parameters. False when no material has strands:
+    /// Upload this frame's parameters. False when no material has strands, or
+    /// none were found lately and this frame need not look again:
     /// there is nothing to encode.
     pub fn prepare(&mut self, ctx: &GpuContext, world: &WorldGpu, objects: &ObjectsGpu, passes: &WorldPasses, now: StrandFrame) -> bool {
         let StrandFrame { wind, history, size } = now;
@@ -572,12 +667,22 @@ impl StrandPass {
         self.tiles = p.tiles;
         self.groups = (p.grid.div_ceil(4), bricks.len() as u32);
         self.was_on = true;
-        true
+        // Strands come into range at length zero, so drawing them a few
+        // frames after they are found loses nothing. A new view and moving
+        // objects do not wait for the count.
+        self.found.collect();
+        if !history {
+            self.found.restart();
+        }
+        self.idle = history && bricks.is_empty() && self.found.none;
+        self.idle_frames = if self.idle { self.idle_frames + 1 } else { 0 };
+        // With none about, looking every fourth frame is enough.
+        self.idle_frames.is_multiple_of(4)
     }
 
     /// Find and light the strands (after shadow and the light cache).
     pub fn gather(
-        &self,
+        &mut self,
         enc: &mut wgpu::CommandEncoder,
         passes: &WorldPasses,
         parity: usize,
@@ -621,6 +726,19 @@ impl StrandPass {
         let light = c.light_through.as_ref().filter(|_| passes.see_through()).unwrap_or(&c.light);
         world(&mut cp, light);
         cp.dispatch_workgroups_indirect(&self.args, 32);
+        drop(cp);
+        self.found.copy(enc, &self.ctl);
+    }
+
+    /// Whether `draw` has anything to do: scenes without strands near the
+    /// camera pay only for looking.
+    pub fn draws(&self) -> bool {
+        !self.idle
+    }
+
+    /// Call after `queue.submit`.
+    pub fn after_submit(&mut self) {
+        self.found.after_submit();
     }
 
     /// Draw them into the shaded picture (just before temporal).
