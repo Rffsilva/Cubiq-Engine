@@ -227,7 +227,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         metal = (packed & MAT_METAL) != 0u;
         liquid = WATER_ON && (packed & MAT_LIQUID) != 0u;
     }
-    let ao = id_ao(id);
+    var ao = 1.0;
+    if (hit && obj == 0u && (frame.flags & FLAG_AO) != 0u) {
+        let l = frame.levels[id_level(id)];
+        ao = face_ao(id_level(id), face, l.cam_local + d * (t / l.voxel_size));
+    }
 
     var col = vec3<f32>(0.0);
     switch frame.debug_view {

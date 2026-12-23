@@ -61,6 +61,8 @@ struct State {
     workers: usize,
     /// Object models on the GPU, by renderer id.
     object_models: HashSet<u64>,
+    /// Meshes of smooth people on the GPU, oldest first.
+    people_meshes: Vec<u64>,
     /// The edit list last drawn: (identity, version, each edit's box).
     /// Edits made where no event tells the renderer (a running game's
     /// digging and building) are found by comparing.
@@ -118,6 +120,7 @@ impl GpuRenderer {
                     pool_scale,
                     workers,
                     object_models: HashSet::new(),
+                    people_meshes: Vec::new(),
                     seen_edits: None,
                 };
                 let drain = |st: &mut State, events_rx: &Receiver<Event>| {
@@ -212,6 +215,7 @@ impl State {
         self.engine = None;
         self.current = None;
         self.object_models.clear();
+        self.people_meshes.clear();
         self.seen_edits = None;
     }
 
@@ -221,6 +225,7 @@ impl State {
         self.engine_for(world, output)?;
         self.sync_edits(world);
         self.set_objects(&world.objects);
+        self.set_people(&world.people);
         Ok(self.engine.as_mut().expect("made above"))
     }
 
@@ -251,6 +256,14 @@ impl State {
             }
         }
         self.seen_edits = Some((id, version, now));
+    }
+
+    /// Draw these smooth people from now on.
+    fn set_people(&mut self, people: &[voxel_api::people::ScenePerson]) {
+        let Some(eng) = self.engine.as_mut() else { return };
+        // Pictures are looked at closely: less noise in the light.
+        eng.renderer.smooth.sky_rays = 8;
+        crate::people_draw::show(&mut eng.renderer, people, &mut self.people_meshes);
     }
 
     /// Draw `objects` from now on, uploading models the GPU lacks. When the

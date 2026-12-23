@@ -28,6 +28,7 @@ pub(crate) enum Slot {
     Storage,
     StorageRw,
     Tex(wgpu::TextureSampleType),
+    Depth,
     StoreTex(wgpu::TextureFormat),
     Sampler,
     TexArray,
@@ -77,6 +78,11 @@ pub(crate) fn layout_for(device: &wgpu::Device, label: &str, visibility: wgpu::S
                 Slot::TexArray => wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                Slot::Depth => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
                 Slot::StoreTex(format) => wgpu::BindingType::StorageTexture {
@@ -328,6 +334,10 @@ pub struct WorldPasses {
     beam: Pass,
     primary: Pass,
     shadow: Pass,
+    /// The shadow pass and the lighting for smooth figures.
+    shadow_people: Pass,
+    smooth_probe: Pass,
+    smooth_light: Pass,
     shade: Pass,
     gi_update: Pass,
     gi_resolve: Pass,
@@ -460,13 +470,49 @@ impl WorldPasses {
         );
         let shadow = mk(
             "shadow",
-            shaders::SHADOW,
+            &shaders::shadow(false),
             &[
                 Slot::Tex(float),
                 Slot::Tex(T::Uint),
                 Slot::StoreTex(F::Rg32Float),
                 Slot::Tex(T::Uint),
                 Slot::Tex(float),
+            ],
+        );
+        let shadow_people = mk(
+            "shadow with figures",
+            &shaders::shadow(true),
+            &[
+                Slot::Tex(float),
+                Slot::Tex(T::Uint),
+                Slot::StoreTex(F::Rg32Float),
+                Slot::Tex(T::Uint),
+                Slot::Tex(float),
+                Slot::Depth,
+                Slot::Storage,
+            ],
+        );
+        let smooth_probe = mk_gi(
+            "smooth probe",
+            &shaders::smooth_probe(gi_quality),
+            &[Slot::Storage, Slot::Uniform, Slot::StorageRw],
+            gi_quality > 0,
+        );
+        let smooth_light = mk(
+            "smooth light",
+            &shaders::smooth_light(),
+            &[
+                Slot::Tex(float),
+                Slot::Tex(float),
+                Slot::Tex(float),
+                Slot::Tex(float),
+                Slot::Depth,
+                Slot::Storage,
+                Slot::Storage,
+                Slot::Uniform,
+                Slot::StoreTex(F::Rgba16Float),
+                Slot::StoreTex(F::R32Float),
+                Slot::Storage,
             ],
         );
         let shade = mk_gi(
@@ -517,6 +563,9 @@ impl WorldPasses {
             beam,
             primary,
             shadow,
+            shadow_people,
+            smooth_probe,
+            smooth_light,
             shade,
             gi_update,
             gi_resolve,
@@ -657,6 +706,87 @@ impl WorldPasses {
             .collect();
     }
 
+    /// Bind the figures' pictures and buffers: after any resize, and when
+    /// the figures' own pictures are new.
+    pub fn bind_smooth(&mut self, ctx: &GpuContext, s: &crate::smooth::SmoothGpu) {
+        use wgpu::BindingResource::TextureView as V;
+        let Some(g) = s.targets() else { return };
+        let (d, im) = (&ctx.device, &self.images);
+        self.shadow_people.binds = (0..2)
+            .map(|i| {
+                bind(
+                    d,
+                    "shadow with figures",
+                    &self.shadow_people.layout1,
+                    &[
+                        V(&im.depth[i].view),
+                        V(&im.id.view),
+                        V(&im.shadow[i].view),
+                        V(&im.steps.view),
+                        V(&im.shadow[1 - i].view),
+                        V(&s.shadow),
+                        s.people.as_entire_binding(),
+                    ],
+                )
+            })
+            .collect();
+        self.smooth_probe.binds = vec![bind(
+            d,
+            "smooth probe",
+            &self.smooth_probe.layout1,
+            &[
+                s.people.as_entire_binding(),
+                self.light_buffer.as_entire_binding(),
+                s.probes.as_entire_binding(),
+            ],
+        )];
+        self.smooth_light.binds = (0..2)
+            .map(|i| {
+                bind(
+                    d,
+                    "smooth light",
+                    &self.smooth_light.layout1,
+                    &[
+                        V(&g.colour),
+                        V(&g.normal),
+                        V(&g.extra),
+                        V(&g.distance),
+                        V(&s.shadow),
+                        s.people.as_entire_binding(),
+                        s.rods.as_entire_binding(),
+                        self.light_buffer.as_entire_binding(),
+                        V(&im.colour.view),
+                        V(&im.depth[i].view),
+                        s.probes.as_entire_binding(),
+                    ],
+                )
+            })
+            .collect();
+    }
+
+    /// Gathers the light round about `figures` smooth figures.
+    pub fn smooth_probe(&self, enc: &mut wgpu::CommandEncoder, figures: u32, tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {
+        self.run(enc, &self.smooth_probe, 0, (figures, 3), "smooth probe", tw);
+    }
+
+    /// Lights the smooth figures over the shaded world.
+    pub fn smooth_light(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        parity: usize,
+        size: (u32, u32),
+        tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        self.run(
+            enc,
+            &self.smooth_light,
+            parity,
+            (size.0.div_ceil(8), size.1.div_ceil(8)),
+            "smooth light",
+            tw,
+        );
+    }
+
     fn run(
         &self,
         enc: &mut wgpu::CommandEncoder,
@@ -779,11 +909,13 @@ impl WorldPasses {
         enc: &mut wgpu::CommandEncoder,
         parity: usize,
         size: (u32, u32),
+        people: bool,
         tw: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) {
         // One thread per 2x2 pixel block.
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
-        self.run(enc, &self.shadow, parity, (half.0.div_ceil(8), half.1.div_ceil(8)), "shadow", tw);
+        let pass = if people { &self.shadow_people } else { &self.shadow };
+        self.run(enc, pass, parity, (half.0.div_ceil(8), half.1.div_ceil(8)), "shadow", tw);
     }
 
     pub fn shade(&self, enc: &mut wgpu::CommandEncoder, parity: usize, size: (u32, u32), tw: Option<wgpu::ComputePassTimestampWrites<'_>>) {

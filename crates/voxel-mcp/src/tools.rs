@@ -431,6 +431,7 @@ impl VoxelServer {
                 + Self::hum_router()
                 + Self::clay_router()
                 + Self::texture_router()
+                + Self::people_router()
                 + Self::motion_router()
                 + Self::review_router(),
         }

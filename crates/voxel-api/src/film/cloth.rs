@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use voxel_kata::body::Body;
 use voxel_kata::motion::Placed;
 
+use crate::people::shape::{Corner, Shell};
+
 /// Steps of the simulation in a second.
 const STEPS: f64 = 480.0;
 const ROUNDS: usize = 5;
@@ -127,6 +129,7 @@ pub struct Wardrobe {
     rods: Vec<Rod>,
     rest: Vec<DVec3>,
     root: DVec3,
+    names: Vec<String>,
 }
 
 /// A coloured triangle.
@@ -194,12 +197,65 @@ impl Sheet {
 }
 
 impl Wardrobe {
+    /// Keeps the cloth out of a real person's body instead of the plain
+    /// one: rods as thick as the skin is there.
+    pub fn fit(&mut self, f: &voxel_human::Figure) {
+        let skin: std::collections::BTreeSet<u32> = f
+            .part("skin")
+            .map(|p| p.levels[0].iter().flatten().copied().collect())
+            .unwrap_or_default();
+        self.rods.retain(|r| r.a.0 == r.b.0);
+        for s in ["l", "r"] {
+            for (a, b, cuts) in [("leg", "knee", 4), ("knee", "foot", 3), ("arm", "elbow", 2), ("elbow", "hand", 2)] {
+                let (a, b) = (format!("{a}_{s}"), format!("{b}_{s}"));
+                let (Some(i), Some(j)) = (f.find(&a), f.find(&b)) else { continue };
+                let Some(bone) = self.names.iter().position(|n| *n == a) else {
+                    continue;
+                };
+                // In the bone's own frame, as it rests.
+                let end = f.joints[i].undo.transform_point3(f.joints[j].bound);
+                let mut far = vec![Vec::new(); cuts];
+                for c in &skin {
+                    let c = *c as usize;
+                    let on: f32 = (0..4)
+                        .filter(|k| {
+                            f.joints[f.joint[c][*k] as usize]
+                                .name
+                                .trim_end_matches("_l")
+                                .trim_end_matches("_r")
+                                .trim_end_matches("_twist")
+                                == a.trim_end_matches(&format!("_{s}"))
+                        })
+                        .filter(|k| f.joints[f.joint[c][*k] as usize].name.ends_with(s))
+                        .map(|k| f.weight[c][k])
+                        .sum();
+                    let p = f.joints[i].undo.transform_point3(f.at[c]);
+                    let t = p.dot(end) / end.length_squared().max(1e-9);
+                    if on > 0.4 && (0.0..1.0).contains(&t) {
+                        far[(t * cuts as f32) as usize].push((p - end * t).length());
+                    }
+                }
+                for (k, l) in far.iter_mut().enumerate() {
+                    l.sort_by(f32::total_cmp);
+                    let Some(r) = l.get(l.len() * 9 / 10) else { continue };
+                    let at = |t: usize| (bone, (end * (t as f32 / cuts as f32)).as_dvec3());
+                    self.rods.push(Rod {
+                        a: at(k),
+                        b: at(k + 1),
+                        r: *r as f64,
+                    });
+                }
+            }
+        }
+    }
+
     pub fn new(body: &Body, rest: &Placed, wear: &[Garment]) -> Result<Wardrobe, String> {
         let mut w = Wardrobe {
             sheets: Vec::new(),
             rods: rods(body),
             rest: Vec::new(),
             root: rest.at.first().copied().unwrap_or_default(),
+            names: body.bones.iter().map(|b| b.name.clone()).collect(),
         };
         for g in wear {
             let bone = body
@@ -445,6 +501,61 @@ impl Wardrobe {
                 }
             }
         }
+    }
+
+    /// The sheets as smooth cloth with turned hems, and their colours. The
+    /// corners are on joint `on`, which stands still.
+    pub fn shells(&self, d: &Drape, on: u8) -> Vec<(Shell, Vec3)> {
+        self.sheets
+            .iter()
+            .map(|s| {
+                let soft = s.smooth(&d.at);
+                let mut out = Shell::default();
+                let (mut along, mut round) = (vec![0.0f32; soft.len()], vec![0.0f32; soft.len()]);
+                for i in 0..soft.len() {
+                    let (c, r) = (i % s.cols, i / s.cols);
+                    if r > 0 {
+                        along[i] = along[i - s.cols] + (soft[i] - soft[i - s.cols]).length();
+                    }
+                    if c > 0 {
+                        round[i] = round[i - 1] + 0.012;
+                    }
+                    let side = soft[r * s.cols + (c + 1) % s.cols] - soft[i];
+                    out.corners.push(Corner {
+                        at: soft[i],
+                        tangent: side.normalize_or(Vec3::X).extend(1.0),
+                        uv: glam::Vec2::new(round[i], along[i]),
+                        joint: [on, 0, 0, 0],
+                        weight: [1.0, 0.0, 0.0, 0.0],
+                        // The line of a pressed fold.
+                        tint: Vec3::splat((s.lines[c] * s.lines[c]).clamp(0.0, 1.0)),
+                        open: 1.0,
+                        normal: Vec3::Y,
+                    });
+                }
+                for r in 0..s.rows - 1 {
+                    for c in 0..if s.closed { s.cols } else { s.cols - 1 } {
+                        let id = |c: usize, r: usize| (r * s.cols + c % s.cols) as u32;
+                        let q = [id(c, r), id(c + 1, r), id(c + 1, r + 1), id(c, r + 1)];
+                        // Outward: round is against the clock from above.
+                        out.faces.extend([[q[0], q[2], q[1]], [q[0], q[3], q[2]]]);
+                    }
+                }
+                out.normals();
+                // The outside is away from what it hangs round.
+                let mid = out.corners.iter().map(|c| c.at).sum::<Vec3>() / out.corners.len().max(1) as f32;
+                let sum: f32 = out.corners.iter().map(|c| (c.at - mid).normalize_or_zero().dot(c.normal)).sum();
+                if sum < 0.0 {
+                    out.faces.iter_mut().for_each(|f| f.swap(1, 2));
+                    out.normals();
+                }
+                out.finer();
+                out.normals();
+                out.hem(0.003, 0.010);
+                let c = s.colour.to_array().map(|v| (v * 255.0).round() as u8);
+                (out, crate::people::paint::linear(c))
+            })
+            .collect()
     }
 
     /// The sheets as triangles, folds a little darker inside.

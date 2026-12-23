@@ -7,7 +7,7 @@
 set -euo pipefail
 bin="$1"
 out="$2"
-scenes="${3:-terrain,forest,city}"
+scenes="${3:-terrain,forest,city,lattice}"
 mkdir -p "$out"
 
 run() { # name, then VAR=value pairs and extra arguments after --
@@ -23,22 +23,26 @@ run() { # name, then VAR=value pairs and extra arguments after --
     --out "$out/$name.json" "$@" > "$out/$name.txt"
 }
 
+# Your own list instead: SWITCHES="name VAR=value;name VAR=value -- --width 1920"
 switches=(
   "checks-none VOXEL_SHADER_CHECKS=none"
-  "checks-bounds VOXEL_SHADER_CHECKS=bounds"
+  "checks-all VOXEL_SHADER_CHECKS=all"
   "no-object-code VOXEL_WGSL_CONSTS=OPT_OBJECTS=false"
-  "no-ao-code VOXEL_WGSL_CONSTS=OPT_AO=false"
   "word-cache VOXEL_WGSL_CONSTS=OPT_WORD_CACHE=true"
   "no-pair-skip VOXEL_WGSL_CONSTS=OPT_PAIR_SKIP=false"
   "no-box-hints VOXEL_WGSL_CONSTS=BOX_HINT_MAX=0"
+  "box-hints-64-up VOXEL_WGSL_CONSTS=BOX_HINT_MIN=64"
+  "box-hints-overshoot VOXEL_WGSL_CONSTS=BOX_HINT_EXACT=false"
   "no-shadow-compact VOXEL_WGSL_CONSTS=SHADOW_COMPACT=false"
   "beam-4 VOXEL_BEAM_TILE=4"
   "temporal-packed-history VOXEL_WGSL_CONSTS=OPT_TEMPORAL_PACKED_HISTORY=true"
   "temporal-packed-depth VOXEL_WGSL_CONSTS=OPT_TEMPORAL_PACKED_DEPTH=true"
   "temporal-quad VOXEL_WGSL_CONSTS=OPT_TEMPORAL_QUAD=true"
-  "temporal-all VOXEL_WGSL_CONSTS=OPT_TEMPORAL_QUAD=true,OPT_TEMPORAL_PACKED_DEPTH=true,OPT_TEMPORAL_TAP_FILTER=true,OPT_TEMPORAL_PACKED_HISTORY=true"
   "output-1920x1200 X=1 -- --width 1920 --height 1200"
 )
+if [[ -n "${SWITCHES:-}" ]]; then
+  IFS=';' read -r -a switches <<< "$SWITCHES"
+fi
 base="$out/default0.json"
 run default0
 i=0

@@ -213,6 +213,8 @@ pub struct WorldRef {
     /// Moving voxel objects drawn over the world: props, debris and
     /// characters' parts (see `Session::scene_objects`).
     pub objects: Arc<Vec<SceneObject>>,
+    /// Smooth people.
+    pub people: Arc<Vec<crate::people::ScenePerson>>,
 }
 
 /// A voxel model drawn as a separate object, placed anywhere and turned

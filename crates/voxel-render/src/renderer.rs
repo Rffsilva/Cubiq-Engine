@@ -166,12 +166,15 @@ pub struct Renderer {
     /// Moving voxel objects drawn with the world.
     pub objects: ObjectsGpu,
     textures: Textures,
+    /// Smooth, jointed figures: people, clothes, hair.
+    pub smooth: crate::smooth::SmoothGpu,
     pub passes: WorldPasses,
     pub present: PresentPass,
     pub bloom: BloomPass,
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
+    smooth_bound: bool,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
     /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
@@ -323,6 +326,7 @@ impl Renderer {
         let mut textures = Textures::new(&ctx, settings.texture_size);
         textures.update(&ctx, &palette);
         let passes = WorldPasses::new(&ctx, &world, &objects, &textures, (alloc, output), &settings);
+        let smooth = crate::smooth::SmoothGpu::new(&ctx);
         let strands = StrandPass::new(&ctx, &settings, &world, &passes);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
@@ -344,11 +348,13 @@ impl Renderer {
             world,
             objects,
             textures,
+            smooth,
             passes,
             present,
             bloom,
             grade: Grade::default(),
             timers,
+            smooth_bound: false,
             output_format,
             frame_index: 0,
             light: Default::default(),
@@ -399,6 +405,7 @@ impl Renderer {
         self.dynres = dynres;
         self.scale = start;
         self.passes.resize(&self.ctx, alloc, output);
+        self.smooth_bound = false;
         let h = &self.passes.images.history;
         self.bloom.set_sources(&self.ctx, output, [&h[0].view, &h[1].view]);
         self.present.set_sources(
@@ -536,6 +543,9 @@ impl Renderer {
             max_steps: input.max_steps,
             flags: {
                 let mut f = input.toggles.flags();
+                if self.smooth.active() {
+                    f |= crate::frame::FLAG_PEOPLE;
+                }
                 if !reuse {
                     f &= !FLAG_REUSE;
                 }
@@ -605,6 +615,17 @@ impl Renderer {
             vignette: grade.vignette,
         };
 
+        let people = self.smooth.active();
+        if people {
+            let sun = input.sun.normalize();
+            let camera = input.camera.to_metres();
+            self.smooth
+                .prepare(&self.ctx, camera, (forward, right, up), sun, size, jitter, self.frame_index);
+            if self.smooth.fit(&self.ctx, alloc) || !self.smooth_bound {
+                self.passes.bind_smooth(&self.ctx, &self.smooth);
+                self.smooth_bound = true;
+            }
+        }
         // Strands belong to the picture, not to the debug views.
         let strands_on = input.toggles.strands
             && input.debug_view == 0
@@ -646,8 +667,11 @@ impl Renderer {
         let t = self.timers.pass("primary");
         p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "primary");
+        if people {
+            self.smooth.cast(&mut enc);
+        }
         let t = self.timers.pass("shadow");
-        p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        p.shadow(&mut enc, parity, size, people, self.timers.compute_writes(t));
         split.cut(&mut enc, "shadow");
         let gi_on = input.toggles.gi && p.gi.quality > 0;
         if gi_on {
@@ -668,6 +692,15 @@ impl Renderer {
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "shade");
+        if people {
+            let t = self.timers.pass("smooth probe");
+            p.smooth_probe(&mut enc, self.smooth.drawn, self.timers.compute_writes(t));
+            self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size);
+            let t = self.timers.pass("smooth");
+            p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
+            split.cut(&mut enc, "smooth");
+        }
+        // After people, so that grass stands in front of their feet.
         if strands_on && let Some(s) = &self.strands {
             let t = self.timers.pass(crate::timers::STRANDS);
             s.gather(&mut enc, p, parity, self.timers.compute_writes(t));
