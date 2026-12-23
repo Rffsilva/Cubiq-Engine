@@ -160,6 +160,10 @@ fn lighting(ui: &mut egui::Ui, st: &mut EditorState) {
                 .on_hover_text("Darker corners"),
         );
         rs.push(
+            ui.add(egui::Slider::new(&mut l.room_light, 0.0..=1.0).text("room light"))
+                .on_hover_text("Sky light in closed rooms: 1 = dark grey, 0 = black unless light gets in"),
+        );
+        rs.push(
             ui.add(egui::Slider::new(&mut l.water_waves, 0.0..=3.0).text("water waves"))
                 .on_hover_text("0 = a calm mirror, 1 = a light breeze, 3 = choppy"),
         );

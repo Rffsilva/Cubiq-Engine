@@ -700,7 +700,8 @@ impl Renderer {
                 p.gi.clear(&mut enc);
             }
             let t = self.timers.pass("gi");
-            p.gi_update(&mut enc, parity, size, layers, self.timers.compute_writes(t));
+            let dark = (self.light.room_light < 1.0).then_some(&self.ctx);
+            p.gi_update(dark, &mut enc, parity, size, layers, self.timers.compute_writes(t));
             split.cut(&mut enc, "gi");
             let t = self.timers.pass("gi resolve");
             p.gi_resolve(&mut enc, self.timers.compute_writes(t));

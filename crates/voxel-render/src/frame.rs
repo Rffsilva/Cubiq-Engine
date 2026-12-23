@@ -120,6 +120,9 @@ pub struct LightUniform {
     pub water_waves: f32,
     /// How many of `lamps` shine; the renderer sets it each frame.
     pub lamp_count: u32,
+    /// Sky light in closed rooms: 1 = some everywhere, 0 = only what gets in.
+    pub room_light: f32,
+    pub _pad: [f32; 3],
     /// Lamps nearest the camera ([`Lamp`]), set by the renderer.
     pub lamps: [LampUniform; MAX_LAMPS],
 }
@@ -187,6 +190,8 @@ impl Default for LightUniform {
             camera_y: 0.0,
             water_origin: [0.0, 0.0],
             water_waves: 1.0,
+            room_light: 1.0,
+            _pad: [0.0; 3],
             lamp_count: 0,
             lamps: [LampUniform::default(); MAX_LAMPS],
         }

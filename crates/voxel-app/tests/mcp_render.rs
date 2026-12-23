@@ -539,7 +539,8 @@ fn water_and_glass_are_see_through() {
 }
 
 /// In a closed room no sky light shows along the corners: a light lookup
-/// that lands past the edge of a wall uses the light the wall has.
+/// that lands past the edge of a wall uses the light the wall has. With
+/// `room_light` 0 the room is black, and the world outside stays as it is.
 #[test]
 #[ignore = "needs a GPU; run with --ignored"]
 fn dark_rooms_have_no_bright_edges() {
@@ -554,11 +555,19 @@ fn dark_rooms_have_no_bright_edges() {
             {"op": "carve", "shape": {"kind": "box", "min": [231, 61, 1], "max": [241, 65, 9]}}
         ]}),
     );
-    let (r, _) = c.ok(
-        "render_view",
-        json!({"camera": {"position": [240, 63.5, 2], "look_at": [232, 62.5, 8.5]}, "width": 640, "height": 400, "view": "bounced_light"}),
-    );
-    let img = picture(&d.path().join("g"), &r);
+    let root = d.path().join("g");
+    let inside = json!({"position": [240, 63.5, 2], "look_at": [232, 62.5, 8.5]});
+    let outside = json!({"position": [220, 64, -14], "look_at": [234, 61, 2]});
+    let mut look = |light: Value, camera: &Value| {
+        c.ok("lighting_set", light);
+        let (r, _) = c.ok(
+            "render_view",
+            json!({"camera": camera, "width": 640, "height": 400, "view": "bounced_light"}),
+        );
+        picture(&root, &r)
+    };
+    let img = look(json!({}), &inside);
+    let day = look(json!({}), &outside);
     // Both side walls, their corner and their edges at floor and ceiling:
     // the bands were grainy and far brighter than any wall.
     let mut bright = 0;
@@ -569,6 +578,23 @@ fn dark_rooms_have_no_bright_edges() {
         }
     }
     let share = bright as f32 / (210.0 * 540.0);
-    println!("bright share {share}");
     assert!(share < 0.005, "{share} of the walls shines");
+
+    // Mean brightness of the middle of a picture, 0 to 255.
+    let mean = |i: &voxel_api::render::Image| {
+        let mut sum = 0u64;
+        for y in 90..300 {
+            for x in 60..600 {
+                let at = ((y * i.width + x) * 4) as usize;
+                sum += i.rgba[at..at + 3].iter().map(|c| *c as u64).sum::<u64>();
+            }
+        }
+        sum as f64 / (210.0 * 540.0 * 3.0)
+    };
+    let black = look(json!({"room_light": 0}), &inside);
+    let day2 = look(json!({"room_light": 0}), &outside);
+    let (lit, dark) = (mean(&img), mean(&black));
+    assert!(lit > 40.0 && dark < 8.0, "room {lit}, dark room {dark}");
+    let (a, b) = (mean(&day), mean(&day2));
+    assert!((a - b).abs() < a * 0.05, "outside {a}, with dark rooms {b}");
 }

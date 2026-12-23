@@ -22,6 +22,12 @@ const GI_STEPS: u32 = 64u;
 // Rays widen this many times faster than a pixel, so they drop to coarse
 // levels quickly: bounced light is soft, it needs no fine detail.
 const GI_CONE: f32 = 8.0;
+// Rays per sample. 2 when light.room_light is under 1 (shaders.rs sets it):
+// see main.
+const GI_RAYS: u32 = 1u;
+// How often a second ray leaves from a surface the cache knows already, to
+// follow changes there.
+const GI_REFRESH: f32 = 0.0625;
 // Brightest sample (fireflies from glowing voxels).
 const GI_MAX_RADIANCE: f32 = 16.0;
 
@@ -93,6 +99,16 @@ fn emitter_light(o: vec3<f32>, n: vec3<f32>, level: u32, cone0: f32, r: vec3<f32
     return e.glow * (1.5 * e.radius * e.radius / d2 * cosn * e.weight);
 }
 
+// Add one sample to a cell of the cache.
+fn gi_add(slot: i32, radiance: vec3<f32>, dither: f32) {
+    let q = vec3<u32>(radiance * GI_FIXED + dither);
+    let b = u32(slot) * 4u;
+    atomicAdd(&gi_accum[b], q.x);
+    atomicAdd(&gi_accum[b + 1u], q.y);
+    atomicAdd(&gi_accum[b + 2u], q.z);
+    atomicAdd(&gi_accum[b + 3u], 1u);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let size = vec2<u32>(frame.width, frame.height);
@@ -132,50 +148,97 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (s < 0) {
         return;
     }
-    let dir = cosine_dir(n, r.x, r.y);
-    let o = p + n * (0.5 * vs);
-    var rp: RayParams;
-    rp.cone0 = frame.cone0 + frame.cone_slope * t;
-    rp.cone_slope = frame.cone_slope * GI_CONE;
-    rp.noise = 0.0;
-    rp.max_steps = GI_STEPS;
-    rp.crossfade = false;
-    rp.cone_lod = true;
-    rp.beam = false;
-    rp.bias = 1.5;
-    let h = trace(o, dir, 0.0, GI_RANGE, level, rp);
-    // CLEAR GI RAY
-    var radiance = gi_sky(dir);
-    if (h.hit) {
-        let q = o + dir * h.t;
-        let nq = face_normal(h.face);
-        let vq = frame.levels[h.level].voxel_size;
-        let m = mat_table[h.material].base;
-        let packed = bitcast<u32>(m.w);
-        let emission = f32((packed >> 8u) & 255u) / 255.0;
-        var sun = 0.0;
-        let ndl = dot(nq, frame.sun);
-        if (ndl > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {
-            sun = ndl * sun_visible(q + nq * (0.5 * vq), h.level, rp.cone0 + rp.cone_slope * h.t);
-        } else if (ndl > 0.0) {
-            sun = ndl;
-        }
-        let r2 = gi_rand3(px.x, px.y, 47u + salt);
-        let bounce = gi_light_or_ambient(q - nq * (0.5 * vq), nq, length(q), r2);
-        radiance = m.xyz * (light.sun_colour * sun + bounce);
-        if (emission > 0.0) {
-            // Counted by the direct emitter samples below, not here.
-            gi_emit_note(h.level, h.voxel, m.xyz * (emission * GLOW_SCALE * light.glow));
-        }
-    }
-    // CLEAR GI THROUGH
-    radiance += emitter_light(o, n, level, rp.cone0, gi_rand3(px.x, px.y, 59u + salt));
-    radiance = min(radiance, vec3<f32>(GI_MAX_RADIANCE));
     let dither = f32(r0 >> 24u) / 256.0;
-    let q = vec3<u32>(radiance * GI_FIXED + dither);
-    let b = u32(s) * 4u;
-    atomicAdd(&gi_accum[b], q.x);
-    atomicAdd(&gi_accum[b + 1u], q.y);
-    atomicAdd(&gi_accum[b + 2u], q.z);
-    atomicAdd(&gi_accum[b + 3u], 1u);
+    // The first ray leaves the pixel. Off screen, the cache does not know
+    // the surface it meets, and takes it as lit by the sky: a closed room
+    // gets some light from the walls behind the camera. For darker rooms a
+    // second ray leaves from there and fills that surface's cell too.
+    var slot = s;
+    var o = p + n * (0.5 * vs);
+    var on = n;
+    var cone = frame.cone0 + frame.cone_slope * t;
+    var u = r;
+    // What waits for the second ray: the first one's light so far, the
+    // colour the rest is multiplied by, and the cached light with its trust.
+    var first = vec3<f32>(0.0);
+    var tint = vec3<f32>(0.0);
+    var cached = vec4<f32>(0.0);
+    for (var i = 0u; i < GI_RAYS; i++) {
+        let dir = cosine_dir(on, u.x, u.y);
+        var rp: RayParams;
+        rp.cone0 = cone;
+        rp.cone_slope = frame.cone_slope * GI_CONE;
+        rp.noise = 0.0;
+        rp.max_steps = GI_STEPS;
+        rp.crossfade = false;
+        rp.cone_lod = true;
+        rp.beam = false;
+        rp.bias = 1.5;
+        let h = trace(o, dir, 0.0, GI_RANGE, level, rp);
+        // CLEAR GI RAY
+        var radiance = gi_sky(dir);
+        var next = -1;
+        var share = vec3<f32>(0.0);
+        var g = vec4<f32>(0.0);
+        var q = o;
+        var nq = on;
+        var vq = 0.0;
+        if (h.hit) {
+            q = o + dir * h.t;
+            nq = face_normal(h.face);
+            vq = frame.levels[h.level].voxel_size;
+            let m = mat_table[h.material].base;
+            let packed = bitcast<u32>(m.w);
+            let emission = f32((packed >> 8u) & 255u) / 255.0;
+            var sun = 0.0;
+            let ndl = dot(nq, frame.sun);
+            if (ndl > 0.0 && (frame.flags & FLAG_SHADOWS) != 0u) {
+                sun = ndl * sun_visible(q + nq * (0.5 * vq), h.level, rp.cone0 + rp.cone_slope * h.t);
+            } else if (ndl > 0.0) {
+                sun = ndl;
+            }
+            let r2 = gi_rand3(px.x, px.y, 47u + salt + i * 7u);
+            let q_in = q - nq * (0.5 * vq);
+            g = gi_light(q_in, nq, length(q), r2);
+            radiance = m.xyz * light.sun_colour * sun;
+            share = m.xyz;
+            let turn = f32((r0 >> 16u) & 255u) / 256.0;
+            if (GI_RAYS > 1u && i == 0u && turn < max(1.0 - g.w, GI_REFRESH)) {
+                next = gi_insert(gi_key(q_in, gi_face(nq), gi_level(length(q), r2.z)));
+            }
+            if (next < 0) {
+                radiance += m.xyz * mix(gi_ambient(nq) * light.room_light, g.xyz, g.w);
+            }
+            if (emission > 0.0) {
+                // Counted by the direct emitter samples below, not here.
+                gi_emit_note(h.level, h.voxel, m.xyz * (emission * GLOW_SCALE * light.glow));
+            }
+        }
+        // CLEAR GI THROUGH
+        radiance += emitter_light(o, on, level, rp.cone0, gi_rand3(px.x, px.y, 59u + salt + i * 7u));
+        radiance = min(radiance, vec3<f32>(GI_MAX_RADIANCE));
+        if (next >= 0) {
+            // CLEAR GI SHARE
+            first = radiance;
+            tint = share;
+            cached = g;
+            slot = next;
+            o = q + nq * (0.5 * vq);
+            on = nq;
+            cone = rp.cone0 + rp.cone_slope * h.t;
+            level = h.level;
+            u = gi_rand3(px.x, px.y, 61u + salt);
+            continue;
+        }
+        if (i == 1u) {
+            radiance = mix(radiance, gi_ambient(on), light.room_light);
+        }
+        gi_add(slot, radiance, dither);
+        if (i == 1u) {
+            // Back to the pixel, with what the second ray brought.
+            let fed = mix(radiance, cached.xyz, cached.w);
+            gi_add(s, min(first + tint * fed, vec3<f32>(GI_MAX_RADIANCE)), dither);
+        }
+        break;
+    }
 }

@@ -59,6 +59,12 @@ pub struct Lighting {
     /// Colour of the ground that light bounces off, "#rrggbb".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ground_colour: Option<String>,
+    /// Sky light in closed rooms and caves: 1 = every room gets some, so
+    /// unlit rooms are dark grey; 0 = truly dark, only light that comes in
+    /// through openings or from lamps and glowing materials; between, part
+    /// of it.
+    #[serde(default = "one")]
+    pub room_light: f64,
     /// Distance in metres at which fog hides about two thirds of a view.
     /// Small numbers make thick fog.
     #[serde(default = "fog_default")]
@@ -141,6 +147,7 @@ impl Default for Lighting {
             ambient_colour: None,
             bounce: 1.0,
             ground_colour: None,
+            room_light: 1.0,
             fog_m: CLASSIC_FOG,
             exposure: 1.0,
             glow: 1.0,
@@ -209,6 +216,7 @@ pub struct LightParams {
     pub warmth: f32,
     pub vignette: f32,
     pub water_waves: f32,
+    pub room_light: f32,
     pub wind: f32,
     pub wind_heading: f32,
 }
@@ -236,6 +244,7 @@ impl LightParams {
         warmth: 0.0,
         vignette: 0.0,
         water_waves: 1.0,
+        room_light: 1.0,
         wind: 1.0,
         wind_heading: 30.0,
     };
@@ -315,6 +324,7 @@ impl Lighting {
         range("warmth", self.warmth, -1.0, 1.0)?;
         range("vignette", self.vignette, 0.0, 1.0)?;
         range("water_waves", self.water_waves, 0.0, 5.0)?;
+        range("room_light", self.room_light, 0.0, 1.0)?;
         range("wind", self.wind, 0.0, 5.0)?;
         range("wind_heading", self.wind_heading, -360.0, 360.0)?;
         for (f, c) in [
@@ -420,6 +430,7 @@ impl Lighting {
         p.warmth = self.warmth as f32;
         p.vignette = self.vignette as f32;
         p.water_waves = self.water_waves as f32;
+        p.room_light = self.room_light as f32;
         p.wind = self.wind as f32;
         p.wind_heading = self.wind_heading as f32;
         Ok(p)

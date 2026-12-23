@@ -6,6 +6,8 @@
 //! holds each pass's images. Internal images are allocated at the largest
 //! dynamic resolution and each frame renders into a sub-rectangle.
 
+use std::sync::OnceLock;
+
 use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::shaders;
@@ -15,7 +17,7 @@ use crate::world::WorldGpu;
 /// Beam prepass tile edge in pixels (4 or 8). Default 8; the environment
 /// variable VOXEL_BEAM_TILE overrides it for A/B profiling.
 pub fn beam_tile() -> u32 {
-    static T: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    static T: OnceLock<u32> = OnceLock::new();
     *T.get_or_init(|| match std::env::var("VOXEL_BEAM_TILE").ok().and_then(|v| v.parse().ok()) {
         Some(4) => 4,
         _ => 8,
@@ -365,6 +367,9 @@ pub struct WorldPasses {
     /// See [`Self::set_all_solid`].
     all_solid: bool,
     gi_update: Pass,
+    /// Its pipelines for worlds with dark rooms, built when one is drawn:
+    /// without and with the see-through walk.
+    dark_gi: [OnceLock<wgpu::ComputePipeline>; 2],
     gi_resolve: Pass,
     gi_emitters: Pass,
     pub gi: GiCache,
@@ -573,7 +578,7 @@ impl WorldPasses {
         // struct stays simple.
         let gi_update = mk_gi(
             "gi update",
-            shaders::gi_update(gi_quality.max(1), see_through),
+            shaders::gi_update(gi_quality.max(1), see_through, false),
             &[Slot::Tex(float), Slot::Tex(T::Uint), Slot::Tex(T::Uint), Slot::Uniform],
             true,
         );
@@ -634,7 +639,7 @@ impl WorldPasses {
             plain_gi: pipeline(
                 ctx,
                 "gi update",
-                shaders::gi_update(gi_quality.max(1), false),
+                shaders::gi_update(gi_quality.max(1), false, false),
                 &world_layout,
                 &gi_update.layout1,
                 Some(&gi.layout),
@@ -680,6 +685,7 @@ impl WorldPasses {
             see,
             all_solid: false,
             gi_update,
+            dark_gi: Default::default(),
             gi_resolve,
             gi_emitters,
             gi,
@@ -972,8 +978,11 @@ impl WorldPasses {
     /// Light cache update from this frame's pixels: `layers` independent
     /// rays per tile (1 normally, more to warm up an empty cache). Runs
     /// between shadow and shade when GI is on, followed by `gi_resolve`.
+    /// `dark`: set when the light asks for dark rooms
+    /// (`LightUniform::room_light`), to build their pipeline with.
     pub fn gi_update(
         &self,
+        dark: Option<&GpuContext>,
         enc: &mut wgpu::CommandEncoder,
         parity: usize,
         size: (u32, u32),
@@ -982,9 +991,24 @@ impl WorldPasses {
     ) {
         let tile = shaders::gi_tile(self.gi.quality);
         let tiles = (size.0.div_ceil(tile), size.1.div_ceil(tile));
+        let through = self.see.is_some() && self.plain().is_none();
+        let pipe = if let Some(ctx) = dark {
+            self.dark_gi[through as usize].get_or_init(|| {
+                pipeline(
+                    ctx,
+                    "gi update, dark rooms",
+                    shaders::gi_update(self.gi.quality.max(1), through, true),
+                    &self.world_layout,
+                    &self.gi_update.layout1,
+                    Some(&self.gi.layout),
+                )
+            })
+        } else {
+            self.plain().map_or(&self.gi_update.pipeline, |s| &s.plain_gi)
+        };
         self.run_layers(
             enc,
-            (&self.gi_update, self.plain().map_or(&self.gi_update.pipeline, |s| &s.plain_gi)),
+            (&self.gi_update, pipe),
             parity,
             (tiles.0.div_ceil(8), tiles.1.div_ceil(8), layers),
             "gi update",

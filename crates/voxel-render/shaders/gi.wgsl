@@ -174,7 +174,7 @@ fn gi_cell(p: vec3<f32>, face: u32, lvl: u32) -> vec4<f32> {
     if (v.y == 0u) {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(unpack_history_rgb(v.x), min(f32(v.y & 255u) / GI_CONFIDENT, 1.0));
+    return vec4<f32>(unpack_history_rgb(v.x), min(f32(v.y & 255u) / max(GI_CONFIDENT * light.room_light, 1.0), 1.0));
 }
 
 // Light arriving at a surface point: p just inside the surface (metres
@@ -199,10 +199,10 @@ fn gi_light(p: vec3<f32>, n: vec3<f32>, dist: f32, r: vec3<f32>) -> vec4<f32> {
 }
 
 // gi_light blended toward the constant ambient where the cache knows
-// little.
+// little (dimmed by room_light: the place may be a closed room).
 fn gi_light_or_ambient(p: vec3<f32>, n: vec3<f32>, dist: f32, r: vec3<f32>) -> vec3<f32> {
     let g = gi_light(p, n, dist, r);
-    return mix(gi_ambient(n), g.xyz, g.w);
+    return mix(gi_ambient(n) * light.room_light, g.xyz, g.w);
 }
 
 fn gi_rand3(a: u32, b: u32, seed: u32) -> vec3<f32> {

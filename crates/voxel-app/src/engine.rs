@@ -343,6 +343,7 @@ impl Engine {
         l.fog_base = p.fog_base;
         l.fog_sun = p.fog_sun;
         l.water_waves = p.water_waves;
+        l.room_light = p.room_light;
         self.renderer.wind = voxel_render::strands::Wind {
             strength: p.wind,
             heading: p.wind_heading,
