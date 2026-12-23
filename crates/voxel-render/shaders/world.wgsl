@@ -124,10 +124,12 @@ const BOX_HINT_MAX: i32 = 128;
 // Smallest skip size that reads the hint: smaller empty cells (mostly next
 // to surfaces, where boxes are small) skip the extra memory read. 8 = all.
 const BOX_HINT_MIN: i32 = 8;
-// Box steps never move the point where a ray changes level: hits are those
-// of the walk without hints, bit for bit. false lets a box step overshoot
-// the level's reach (fewer steps; a few LOD-boundary pixels change).
-const BOX_HINT_EXACT: bool = true;
+// true: box steps never move the point where a ray changes level, so hits
+// are those of the walk without hints, bit for bit. false lets a box step
+// overshoot the level's reach, through space the finer level knows is empty:
+// about 2 in 100,000 pixels change, and the check it saves cost an M1 2 to
+// 3 ms a frame (13 ms in lattice).
+const BOX_HINT_EXACT: bool = false;
 // Temporal clamp over the 5-pixel cross instead of the full 3x3.
 const OPT_TEMPORAL_CROSS: bool = false;
 // Temporal pass takes hit distances from colour.a (half float, written by
