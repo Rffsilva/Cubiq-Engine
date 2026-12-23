@@ -730,6 +730,18 @@ fn skirt(f: &Figure, lay: &Lay, d: &Drop, creases: f32, fine: usize) -> Shell {
         })
         .map(|(i, p)| (*p, i))
         .collect();
+    // Without panels: the trunk and legs it hangs over.
+    let below = |n: &str| ["hips", "spine", "chest", "leg_l", "leg_r"].contains(&n);
+    let body: Vec<(Vec3, usize)> = stand
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| {
+            let y = p.y - mid.y;
+            let own = |k: usize| f.weight[*i][k] < 0.02 || below(&f.joints[f.joint[*i][k] as usize].name);
+            rows_of.is_empty() && y > -0.35 && y < d.up + 0.05 && (0..4).all(own)
+        })
+        .map(|(i, p)| (*p, i))
+        .collect();
     let mut out = Vec::with_capacity(cols * rows);
     for r in 0..rows {
         let t = r as f32 / (rows - 1) as f32;
@@ -743,7 +755,15 @@ fn skirt(f: &Figure, lay: &Lay, d: &Drop, creases: f32, fine: usize) -> Shell {
             let fold = (1.0 - (0.5 - 0.5 * wave).powi(3) * 2.0) * d.pleat_depth * soft(t * 1.4 + 0.12);
             let free = (rough(Vec3::new(a.cos() * 2.2, t * 1.2, a.sin() * 2.2), 91) - 0.5) * 0.05 * creases * t;
             let size = |i: usize| d.top[i] + (d.hem[i] - d.top[i]) * t.powf(0.9) + fold + free;
-            let p = mid + Vec3::new(size(0) * a.cos(), y, size(1) * a.sin());
+            let flat = Vec3::new(size(0) * a.cos(), y, size(1) * a.sin());
+            // Outside the hips and what is worn there, however it was cut.
+            let (way, own) = (Vec2::new(flat.x, flat.z).normalize_or(Vec2::X), Vec2::new(flat.x, flat.z).length());
+            let need = body.iter().map(|q| {
+                let q = q.0 - mid;
+                let side = way.perp_dot(Vec2::new(q.x, q.z)).abs() + (q.y - y).abs();
+                way.dot(Vec2::new(q.x, q.z)) + 0.027 - 0.25 * side
+            });
+            let p = mid + flat + Vec3::new(way.x, 0.0, way.y) * (need.fold(own, f32::max) - own);
             // Which panels hold it: the two beside it, of the rows by it.
             let mut on: Vec<(usize, f32)> = Vec::new();
             let mut add = |j: usize, w: f32| {
@@ -755,12 +775,21 @@ fn skirt(f: &Figure, lay: &Lay, d: &Drop, creases: f32, fine: usize) -> Shell {
                 }
             };
             if rows_of.is_empty() {
-                let side = soft(0.5 + 0.8 * a.sin());
-                let low = soft((-y - 0.05) / 0.35) * 0.75;
-                let (l, r) = (f.find("leg_l").unwrap_or(hips), f.find("leg_r").unwrap_or(hips));
-                add(hips, 1.0 - low);
-                add(r, low * side);
-                add(l, low * (1.0 - side));
+                // It goes with the body behind it, or a thigh would come
+                // through; lower down with more of it, so that it stays
+                // one cloth between the legs.
+                let wide = 0.02 + 0.09 * t;
+                let far = |q: &(Vec3, usize)| (q.0 - p).length_squared();
+                let near = body.iter().map(far).fold(f32::MAX, f32::min);
+                for q in &body {
+                    let k = (-(far(q) - near) / (wide * wide)).exp();
+                    if k > 0.01 {
+                        (0..4).for_each(|i| add(f.joint[q.1][i] as usize, f.weight[q.1][i] * k));
+                    }
+                }
+                if on.is_empty() {
+                    on.push((hips, 1.0));
+                }
             } else {
                 let belt = 1.0 - soft((d.up - y - 0.03) / 0.09);
                 if belt > 0.0 {
