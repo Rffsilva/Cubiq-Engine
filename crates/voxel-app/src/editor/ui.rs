@@ -990,7 +990,7 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         c.pitch_deg = pitch.to_degrees();
         // A game menu with its own "close" button closes with Esc, and the
         // character stands still while one is open.
-        let menu = st.player.as_ref().is_some_and(|pl| pl.pointer && !pl.paused);
+        let menu = st.player.as_ref().is_some_and(|pl| pl.holds && !pl.paused);
         if menu {
             (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
             p.held_controls.clear();
@@ -1110,12 +1110,13 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
         // Player mode: the mouse points (instead of looking) while the game
         // screen has buttons, a conversation is open or the inventory shows.
         if let Some(pl) = &mut st.player {
-            pl.pointer = p.dialogue.is_some()
-                || p.inventory.is_some()
-                || p.first_person.pointer.free
-                || p.screen
-                    .as_ref()
-                    .is_some_and(|(l, v)| l.place(rect.width() as f64, rect.height() as f64, v).iter().any(|e| e.click));
+            let buttons = p
+                .screen
+                .as_ref()
+                .is_some_and(|(l, v)| l.place(rect.width() as f64, rect.height() as f64, v).iter().any(|e| e.click));
+            let talking = p.dialogue.is_some() || p.inventory.is_some();
+            pl.pointer = talking || p.first_person.pointer.free || buttons;
+            pl.holds = talking || (buttons && !p.first_person.pointer.world_clicks);
         }
         // With the mouse captured the cursor is hidden and still, so a
         // press acts at the crosshair; otherwise a click on the view does.

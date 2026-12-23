@@ -372,6 +372,12 @@ pub struct PlayerUi {
     pub paused: bool,
     /// The game screen has buttons: the mouse points instead of looking.
     pub pointer: bool,
+    /// A conversation, the inventory or a game screen with buttons holds
+    /// the character still (and its controls). A free pointer alone does
+    /// not, nor a screen in a game whose world takes clicks
+    /// (`game.set_pointer{world_clicks = true}`): strategy views keep
+    /// their keys.
+    pub holds: bool,
     /// The mouse is captured and turns the camera.
     pub grabbed: bool,
     /// When the game became ready (seconds since start), for the hint.
@@ -2084,11 +2090,19 @@ impl EditorApp {
             self.play_events = Some(rx);
             show = game.client.core.session.world_source().ok();
         }
-        let eye = (game.shown && !watching).then(|| game.client.core.camera_pos());
+        // The camera between ticks, easing into the game's changes.
+        let drawn = (game.shown && !watching).then(|| {
+            let now = game.now();
+            game.client.core.drawn_camera(now)
+        });
+        let eye = drawn.as_ref().map(|d| d.pos);
         // A camera the game points (a strategy view from above): the
         // mouse does not turn it.
-        let fixed_look = eye.and_then(|_| game.client.core.camera_look());
-        let view = game.client.core.first_person.camera.clone();
+        let fixed_look = drawn.as_ref().and_then(|d| d.look);
+        let mut view = game.client.core.first_person.camera.clone();
+        if let Some(d) = &drawn {
+            (view.fov, view.tilt) = (d.fov, d.tilt);
+        }
         if let Some(p) = &mut self.st.player
             && game.shown
             && p.ready_at.is_none()

@@ -524,9 +524,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if let Some(t) = settings {
                 for pair in t.clone().pairs::<String, Value>() {
                     let (k, _) = pair?;
-                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at"].contains(&k.as_str()) {
+                    if !["view", "distance", "height", "side", "hide_within", "fov", "tilt", "pitch", "yaw", "at", "look_at", "ease"].contains(&k.as_str()) {
                         return Err(rt_err(format!(
-                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions)"
+                            "{W}: unknown setting '{k}'; settings are view (\"first\" or \"third\"), distance, height, side, hide_within (metres), fov, tilt, pitch, yaw (degrees), at and look_at (positions), ease (seconds)"
                         )));
                     }
                 }
@@ -559,6 +559,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 };
                 cam.at = place("at")?;
                 cam.look_at = place("look_at")?;
+                cam.ease = num("ease", 0.0, 10.0)?;
             }
             ac.borrow_mut().first_person(player.map(EntityId), |f| f.camera = cam.clone());
             Ok(())
@@ -590,6 +591,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             if let Some(p) = cam.look_at {
                 t.set("look_at", pos_table(lua, p)?)?;
             }
+            t.set("ease", cam.ease)?;
             Ok(t)
         })?,
     )?;

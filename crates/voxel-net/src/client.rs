@@ -83,6 +83,12 @@ pub struct ClientCore {
     pub predicted: CharacterState,
     /// Recent prediction errors still being blended away.
     error: DVec3,
+    /// Where the prediction had the feet one tick before `predicted`: the
+    /// window draws between the two, so moving is as smooth as the frames.
+    prev_pos: DVec3,
+    /// The camera as the window shows it this frame (see
+    /// [`ClientCore::drawn_camera`]).
+    shown: ShownCamera,
     pending: VecDeque<Input>,
     next_seq: u32,
     acc: f64,
@@ -186,6 +192,8 @@ impl ClientCore {
             world_name: String::new(),
             predicted: CharacterState::default(),
             error: DVec3::ZERO,
+            prev_pos: DVec3::ZERO,
+            shown: ShownCamera::default(),
             pending: VecDeque::new(),
             next_seq: 1,
             acc: 0.0,
@@ -525,6 +533,9 @@ impl ClientCore {
             self.predicted_tick = tick + self.pending.len() as u64;
             let diff = self.predicted.pos() - st.pos();
             let d = diff.length();
+            // The tick before moves with the correction; the first state
+            // has no tick before.
+            self.prev_pos = if self.placed { self.prev_pos - diff } else { st.pos() };
             // The first state places the character: not a correction.
             if d > 1e-6 && self.placed {
                 self.stats.corrections += 1;
@@ -605,6 +616,7 @@ impl ClientCore {
             // The tick the server will apply it on, if inputs keep
             // arriving one a tick.
             self.predicted_tick = self.base.0 + input.seq.saturating_sub(self.base.1) as u64;
+            self.prev_pos = self.predicted.pos();
             if let Some(w) = self.world.as_mut().filter(|_| !paused) {
                 self.predicted = predict(
                     w,
@@ -628,9 +640,83 @@ impl ClientCore {
         }
     }
 
-    /// Where the player's feet are drawn (prediction plus blended error).
+    /// Where the player's feet are (prediction plus blended error), at the
+    /// last predicted tick.
     pub fn feet(&self) -> DVec3 {
         self.predicted.pos() + self.error
+    }
+
+    /// Where the window draws the feet this frame: between the last two
+    /// predicted ticks by the time since the last one, so a character
+    /// moving at 6 m/s moves a little every frame instead of 20 cm every
+    /// other frame (dev team issue #136). One tick behind [`Self::feet`].
+    pub fn drawn_feet(&self) -> DVec3 {
+        let a = (self.acc / DT).clamp(0.0, 1.0);
+        self.prev_pos.lerp(self.predicted.pos(), a) + self.error
+    }
+
+    /// The eyes where the window draws them (see [`Self::drawn_feet`]).
+    pub fn drawn_eye(&self) -> DVec3 {
+        self.drawn_feet() + DVec3::Y * self.params.eye_height
+    }
+
+    /// The camera as the window shows it this frame: from the drawn eyes;
+    /// a change of the game's camera settings eases in over
+    /// `CameraView::ease` (one tick by default); a camera a wall pulled in
+    /// lets out again gradually. `now`: the frame's time, seconds.
+    pub fn drawn_camera(&mut self, now: f64) -> DrawnCamera {
+        let dt = self.shown.at.map_or(0.0, |t| (now - t).clamp(0.0, 0.25));
+        self.shown.at = Some(now);
+        let cam = self.first_person.camera.clone();
+        let eye = self.drawn_eye();
+        let mut pos = match cam.at {
+            Some(at) => DVec3::from_array(at),
+            None => eye,
+        };
+        if cam.at.is_none() && cam.third_person {
+            let (yaw, pitch) = cam.fixed_look(self.look, eye).unwrap_or(self.look);
+            let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+            let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
+            let want = cam.wanted(eye, fwd);
+            let clear = match self.world.as_mut() {
+                Some(w) => camera_clear(w, eye, want),
+                None => want,
+            };
+            // In at once before a wall; out again gradually.
+            let free = clear.distance(eye);
+            let out = match self.shown.out {
+                Some(o) if o < free => o + (free - o) * (1.0 - (-dt * CAMERA_OUT_RATE).exp()),
+                _ => free,
+            };
+            self.shown.out = Some(out);
+            pos = eye + (clear - eye).try_normalize().unwrap_or(DVec3::ZERO) * out;
+        } else {
+            self.shown.out = None;
+        }
+        let target = DrawnCamera {
+            pos,
+            look: cam.fixed_look(self.look, pos),
+            fov: cam.fov,
+            tilt: cam.tilt,
+        };
+        // The game changed the camera: ease from what was shown.
+        if self.shown.view.as_ref() != Some(&cam) {
+            let had = self.shown.view.is_some();
+            self.shown.view = Some(cam.clone());
+            self.shown.from = had.then(|| self.shown.last.clone()).flatten();
+            self.shown.t = 0.0;
+        }
+        self.shown.t += dt;
+        let ease = cam.ease.unwrap_or(DT).max(1e-6);
+        let out = match &self.shown.from {
+            Some(from) if self.shown.t < ease => {
+                let s = self.shown.t / ease;
+                from.toward(&target, s * s * (3.0 - 2.0 * s), self.look)
+            }
+            _ => target,
+        };
+        self.shown.last = Some(out.clone());
+        out
     }
 
     pub fn eye(&self) -> DVec3 {
@@ -711,7 +797,7 @@ impl ClientCore {
     /// drawing it in third person).
     pub fn own_view(&self) -> Option<crate::proto::EntityView> {
         let mut v = self.snaps.back()?.entities.iter().find(|e| e.id == self.entity)?.clone();
-        v.pos = self.feet().to_array();
+        v.pos = self.drawn_feet().to_array();
         v.yaw = self.look.0;
         v.pitch = self.look.1;
         Some(v)
@@ -1100,6 +1186,65 @@ impl Line {
     }
 }
 
+/// How fast a third-person camera that a wall pulled in lets out again
+/// (per second; about 0.4 s to get most of the way).
+const CAMERA_OUT_RATE: f64 = 6.0;
+
+/// What the window's camera shows this frame (see
+/// [`ClientCore::drawn_camera`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnCamera {
+    pub pos: DVec3,
+    /// Yaw and pitch, degrees, when the game fixes the look; None: the
+    /// player's own.
+    pub look: Option<(f64, f64)>,
+    /// Field of view, degrees; None: the player's own.
+    pub fov: Option<f64>,
+    /// Tilt round the view, degrees.
+    pub tilt: f64,
+}
+
+impl DrawnCamera {
+    /// Part of the way (`s`, 0 to 1) from this to `to`. A look or field of
+    /// view only one side sets eases from (or to) the player's own `look`.
+    fn toward(&self, to: &DrawnCamera, s: f64, look: (f64, f64)) -> DrawnCamera {
+        let lerp = |a: f64, b: f64| a + (b - a) * s;
+        let look = match (self.look, to.look) {
+            (None, None) => None,
+            (a, b) => {
+                let (a, b) = (a.unwrap_or(look), b.unwrap_or(look));
+                // The short way round.
+                let dy = (b.0 - a.0 + 540.0).rem_euclid(360.0) - 180.0;
+                Some((a.0 + dy * s, lerp(a.1, b.1)))
+            }
+        };
+        DrawnCamera {
+            pos: self.pos.lerp(to.pos, s),
+            look,
+            fov: match (self.fov, to.fov) {
+                (Some(a), Some(b)) => Some(lerp(a, b)),
+                (_, b) => b,
+            },
+            tilt: lerp(self.tilt, to.tilt),
+        }
+    }
+}
+
+/// The window's camera between frames.
+#[derive(Clone, Debug, Default)]
+struct ShownCamera {
+    /// The game's settings last seen.
+    view: Option<crate::proto::CameraView>,
+    /// What was shown when they changed, and seconds since.
+    from: Option<DrawnCamera>,
+    t: f64,
+    last: Option<DrawnCamera>,
+    /// Third person: metres from the eyes it is let out to now.
+    out: Option<f64>,
+    /// When the last frame was shown, seconds.
+    at: Option<f64>,
+}
+
 /// The furthest point from `eye` towards `want` a small camera box gets
 /// before a solid voxel (a little short of it).
 pub fn camera_clear(w: &mut dyn VoxelWorld, eye: DVec3, want: DVec3) -> DVec3 {
@@ -1140,5 +1285,62 @@ mod tests {
         assert!(!c.own_figure_shown(), "inside the head");
         c.first_person.camera.hide_within = Some(0.0);
         assert!(c.own_figure_shown(), "the game asked for it");
+    }
+
+    /// Dev team issue #136: the window draws the character between the
+    /// last two ticks, so every frame moves; camera changes ease in; a
+    /// camera a wall pulled in lets out gradually.
+    #[test]
+    fn the_camera_moves_every_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = ClientCore::new(&dir.path().join("game"), "A");
+        // Walking along x at 6 m/s: 0.2 m a tick.
+        c.prev_pos = DVec3::ZERO;
+        c.predicted.pos = [0.2, 0.0, 0.0];
+        let mut last: Option<f64> = None;
+        for f in 0..4 {
+            c.acc = DT * f as f64 / 4.0;
+            let x = c.drawn_feet().x;
+            if let Some(l) = last {
+                assert!((x - l - 0.05).abs() < 1e-9, "frame {f}: {l} -> {x}");
+            }
+            last = Some(x);
+        }
+        // The logic still has the tick's place.
+        assert_eq!(c.feet().x, 0.2);
+
+        // The game moves the camera half a second: it eases there.
+        c.acc = 0.0;
+        let start = c.drawn_camera(0.0).pos;
+        c.first_person.camera.at = Some([10.0, 0.0, 0.0]);
+        c.first_person.camera.ease = Some(0.5);
+        let mid = c.drawn_camera(0.25).pos;
+        assert!(mid.x > start.x + 1.0 && mid.x < 9.0, "{start} {mid}");
+        assert_eq!(c.drawn_camera(0.6).pos, DVec3::new(10.0, 0.0, 0.0));
+        // Without `ease`, over one tick.
+        c.first_person.camera.at = Some([0.0, 0.0, 0.0]);
+        c.first_person.camera.ease = None;
+        let p = c.drawn_camera(0.6 + DT * 0.5).pos;
+        assert!(p.x > 1.0 && p.x < 9.0, "{p}");
+        assert_eq!(c.drawn_camera(0.6 + DT * 1.5).pos, DVec3::ZERO);
+
+        // Third person, just after a wall pulled the camera to 1 m: it lets
+        // out over a few frames, not at once.
+        c.first_person.camera = crate::proto::CameraView {
+            third_person: true,
+            ..Default::default()
+        };
+        let eye = c.drawn_eye();
+        c.drawn_camera(1.0);
+        c.shown.out = Some(1.0);
+        let d1 = c.drawn_camera(1.0 + 1.0 / 60.0).pos.distance(eye);
+        let d2 = c.drawn_camera(1.0 + 2.0 / 60.0).pos.distance(eye);
+        assert!(d1 > 1.0 && d2 > d1 && d2 < 2.0, "{d1} {d2}");
+        // Most of the way out in about half a second.
+        let mut far = 0.0;
+        for f in 3..60 {
+            far = c.drawn_camera(1.0 + f as f64 / 60.0).pos.distance(eye);
+        }
+        assert!(far > 4.0, "{far}");
     }
 }

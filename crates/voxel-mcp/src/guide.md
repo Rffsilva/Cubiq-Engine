@@ -1915,7 +1915,7 @@ Games where players dig, build and shape the world need three things:
    players their own figure (left out while a wall pulls the camera
    into its head, `hide_within`); `fov` and `tilt` change the view; `pitch`,
    `yaw`, `at` and `look_at` fix the camera (a strategy view from
-   above). `game.set_pointer{free = true, events = true, world_clicks =
+   above); `ease` (seconds) moves it there smoothly. `game.set_pointer{free = true, events = true, world_clicks =
    true}` keeps the mouse free, sends the `"pointer"` event (moves,
    presses, drags, releases with screen and world position, Shift, Ctrl,
    Alt and held controls) and lets clicks reach the world with a screen
