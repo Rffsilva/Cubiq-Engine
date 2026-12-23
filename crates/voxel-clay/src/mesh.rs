@@ -618,6 +618,17 @@ pub fn mesh(model: &Model, fine: Fine) -> Mesh {
         let f = Field::new(model);
         return crate::voxels::cubes(model, block * f.size, fine.finish);
     }
+    if let Some(b) = &model.body {
+        // The body bends as one skin; everything else as ever.
+        let mut out = b.mesh(model, fine.finish);
+        let rest = crate::body::without(model);
+        if !is_empty(&rest) {
+            let mut own = mesh(&rest, fine);
+            b.fit(model, &mut own);
+            out.add(&own);
+        }
+        return out;
+    }
     let f = Field::new(model);
     // Big ones first, so no core is left with one at the end.
     let mut order: Vec<usize> = (0..f.groups.len()).collect();

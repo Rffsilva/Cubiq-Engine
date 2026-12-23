@@ -16,7 +16,6 @@ voxel-cutscene.workspace = true
 voxel-ui.workspace = true
 voxel-audio.workspace = true
 voxel-clay.workspace = true
-voxel-human.workspace = true
 voxel-kata.workspace = true
 voxel-gen.workspace = true
 voxel-core.workspace = true

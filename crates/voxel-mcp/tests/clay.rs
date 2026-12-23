@@ -154,3 +154,30 @@ async fn copies_a_file_and_reads_a_picture() {
     let bad = c.call("model_picture", json!({"file": "voxel.toml"})).await.unwrap();
     assert!(!bad.ok);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_real_person_is_saved_both_ways() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    let words = ok(&mut c, "model_language", json!({"example": "person"})).await;
+    let words = words["reference"].as_str().unwrap();
+    assert!(words.contains("`nose_width`") && !words.contains("ALL_CHANGES"));
+
+    let text = "model guard\noutput smooth\nperson woman athletic age=30 height=1.68\npart helmet on head at=0,crown_up,0\n  ball at=0,-0.05,0 size=0.22,0.14,0.18 color=#9aa2ad";
+    let w = ok(&mut c, "model_write", json!({"name": "guard", "source": text, "detail": 4})).await;
+    assert_eq!(w["counts_right"], true, "{}", w["report"]);
+    assert_eq!(w["saved"]["smooth"], "assets/clay/guard.glb");
+    assert!(w["saved"]["rig"].is_object(), "{}", w["saved"]);
+    let glb = tmp.path().join("game/assets/clay/guard.glb");
+    assert!(glb.metadata().unwrap().len() > 500_000);
+
+    // The same text as voxels alone takes the smooth one away.
+    let text = text.replace("output smooth", "output voxels");
+    let a = json!({"name": "guard", "source": text, "detail": 4, "overwrite": true});
+    let w = ok(&mut c, "model_write", a).await;
+    assert!(w["saved"]["smooth"].is_null() && !glb.exists());
+
+    let bad = json!({"name": "claw", "source": "model claw\nperson man hand_size=1"});
+    let bad = c.call("model_write", bad).await.unwrap();
+    assert!(!bad.ok && bad.text.contains("line 2") && bad.text.contains("hand"), "{}", bad.text);
+}

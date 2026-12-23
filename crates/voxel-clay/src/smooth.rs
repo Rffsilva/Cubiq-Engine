@@ -1,0 +1,666 @@
+//! A model as one smooth jointed skin: few faces with fine pictures laid on
+//! them, every corner bound to the joints it bends with, and coarser copies
+//! for farther away. This is what `output smooth` is drawn from, and what
+//! goes into a GLB file for other programs.
+
+use std::collections::HashMap;
+
+use glam::{Affine3A, Mat4, Vec2, Vec3, Vec4};
+use serde_json::{Value, json};
+
+use crate::bake::{Baked, bake};
+use crate::field::Paint;
+use crate::mesh::Fine;
+use crate::model::Model;
+use crate::original::weld;
+
+#[derive(Clone, Debug)]
+pub struct Joint {
+    /// The part's name: "arm_l".
+    pub name: String,
+    pub parent: Option<usize>,
+    /// From the parent's joint at rest.
+    pub at: Vec3,
+    /// From where the corners are to the joint's own space at rest.
+    pub undo: Mat4,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Corner {
+    pub at: Vec3,
+    pub normal: Vec3,
+    /// Along the picture's u; the fourth number is the side of v.
+    pub tangent: Vec4,
+    pub uv: Vec2,
+    pub joint: [u8; 4],
+    pub weight: [f32; 4],
+}
+
+/// What a set of faces is made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub rough: f32,
+    pub metal: f32,
+    pub glow: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Piece {
+    pub look: Look,
+    /// Finest first: near, room, street, far.
+    pub levels: [Vec<[u32; 3]>; 4],
+}
+
+/// Everything Clay's own shapes make. The human body, if the text starts
+/// from one, is `Model::body`: it brings its own faces, on the same joints.
+#[derive(Clone, Debug, Default)]
+pub struct Smooth {
+    pub joints: Vec<Joint>,
+    pub corners: Vec<Corner>,
+    pub pieces: Vec<Piece>,
+    pub width: usize,
+    pub height: usize,
+    /// sRGB, three bytes a dot.
+    pub colour: Vec<u8>,
+    /// How the surface leans against the faces: along the tangent, along
+    /// the picture's v, and out.
+    pub lean: Vec<u8>,
+    /// Openness to light, roughness, metal.
+    pub shine: Vec<u8>,
+}
+
+/// How much work to put in.
+#[derive(Clone, Copy, Debug)]
+pub struct Care {
+    /// Faces of the finest copy.
+    pub faces: usize,
+    /// Dots along the finest copy's picture.
+    pub dots: usize,
+}
+
+impl Default for Care {
+    fn default() -> Self {
+        Care { faces: 24_000, dots: 2048 }
+    }
+}
+
+/// The joints of a model: one a part, those of a body first bound as the
+/// body is.
+pub fn joints(m: &Model) -> Vec<Joint> {
+    let mut out: Vec<Joint> = m
+        .parts
+        .iter()
+        .map(|p| Joint {
+            name: p.name.clone(),
+            parent: p.parent,
+            at: p.joint() - p.parent.map_or(Vec3::ZERO, |u| m.parts[u].joint()),
+            undo: Mat4::from_translation(-p.joint()),
+        })
+        .collect();
+    if let Some(b) = &m.body {
+        for (j, p) in b.figure.joints.iter().zip(&b.part) {
+            if let Some(p) = p {
+                out[*p].undo = j.undo;
+            }
+        }
+    }
+    out
+}
+
+type Bound = ([u8; 4], [f32; 4]);
+
+/// The four strongest of many shares, adding up to one.
+fn strongest(mut v: Vec<(usize, f32)>) -> Bound {
+    v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    v.truncate(4);
+    v.retain(|x| x.1 > 0.004);
+    let all: f32 = v.iter().map(|x| x.1).sum::<f32>().max(1e-9);
+    let mut out = ([0u8; 4], [0.0f32; 4]);
+    for (i, (j, w)) in v.into_iter().enumerate() {
+        out.0[i] = j as u8;
+        out.1[i] = w / all;
+    }
+    out
+}
+
+/// Lets go of what only happens to touch at rest: a hand on the thigh. The
+/// corners there get one place for each limb.
+fn apart(at: Vec<Vec3>, tri: Vec<[u32; 3]>, part: impl Fn(usize) -> usize, m: &Model) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    let up = |i: usize| m.parts[i].parent;
+    // One hangs on the other, or both on the same.
+    let kin = |a: usize, b: usize| {
+        a == b
+            || up(a) == Some(b)
+            || up(b) == Some(a)
+            || up(a).is_some() && up(a) == up(b)
+            || up(a).and_then(up) == Some(b)
+            || up(b).and_then(up) == Some(a)
+    };
+    let mut meets: Vec<Vec<usize>> = vec![Vec::new(); at.len()];
+    for (t, v) in tri.iter().enumerate() {
+        for i in v {
+            let l = &mut meets[*i as usize];
+            if !l.contains(&part(t)) {
+                l.push(part(t));
+            }
+        }
+    }
+    let mut places = at.clone();
+    // For each corner and part: which of its places.
+    let mut home: Vec<Vec<(usize, u32)>> = Vec::with_capacity(at.len());
+    for (i, parts) in meets.iter().enumerate() {
+        let mut set: Vec<usize> = (0..parts.len()).collect();
+        for a in 0..parts.len() {
+            for b in 0..a {
+                if kin(parts[a], parts[b]) {
+                    let (x, y) = (set[a], set[b]);
+                    set.iter_mut().filter(|s| **s == x).for_each(|s| *s = y);
+                }
+            }
+        }
+        let mut id: Vec<(usize, u32)> = Vec::new();
+        let mut out = Vec::new();
+        for (k, s) in set.iter().enumerate() {
+            let place = match id.iter().find(|x| x.0 == *s) {
+                Some(x) => x.1,
+                None if id.is_empty() => i as u32,
+                None => {
+                    places.push(at[i]);
+                    places.len() as u32 - 1
+                }
+            };
+            id.push((*s, place));
+            out.push((parts[k], place));
+        }
+        home.push(out);
+    }
+    let tri = tri
+        .iter()
+        .enumerate()
+        .map(|(t, v)| v.map(|i| home[i as usize].iter().find(|h| h.0 == part(t)).map_or(i, |h| h.1)))
+        .collect();
+    (places, tri)
+}
+
+/// Which joints each corner of `b` bends with. Faces that hang together
+/// share their joints over a stretch about as long as the limb is thick;
+/// what only touches stays stiff.
+fn bind(b: &Baked, m: &Model, own: &[usize]) -> Vec<[Bound; 3]> {
+    let (at, tri) = weld(&b.mesh);
+    let (at, tri) = apart(at, tri, |t| own[b.mesh.part[t] as usize], m);
+    let mut shares: Vec<Vec<(usize, f32)>> = vec![Vec::new(); at.len()];
+    let mut beside: Vec<Vec<u32>> = vec![Vec::new(); at.len()];
+    for (t, v) in tri.iter().enumerate() {
+        let part = own[b.mesh.part[t] as usize];
+        for k in 0..3 {
+            let s = &mut shares[v[k] as usize];
+            match s.iter_mut().find(|s| s.0 == part) {
+                Some(s) => s.1 += 1.0,
+                None => s.push((part, 1.0)),
+            }
+            beside[v[k] as usize].extend([v[(k + 1) % 3], v[(k + 2) % 3]]);
+        }
+    }
+    for s in &mut shares {
+        let all: f32 = s.iter().map(|s| s.1).sum();
+        s.iter_mut().for_each(|s| s.1 /= all.max(1.0));
+    }
+    for b in &mut beside {
+        b.sort_unstable();
+        b.dedup();
+    }
+    // How thick it is where two parts meet: the seam's corners around it.
+    let mut seams: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (i, s) in shares.iter().enumerate().filter(|s| s.1.len() == 2) {
+        seams.entry((s[0].0.min(s[1].0), s[0].0.max(s[1].0))).or_default().push(i);
+    }
+    let mut reach = vec![0.0f32; at.len()];
+    let mut steps = 0.0f32;
+    for on in seams.into_values() {
+        let mid = on.iter().map(|i| at[*i]).sum::<Vec3>() / on.len() as f32;
+        let r = on.iter().map(|i| at[*i].distance(mid)).sum::<f32>() / on.len() as f32;
+        for i in 0..at.len() {
+            if at[i].distance(mid) < r * 2.2 {
+                reach[i] = reach[i].max(r);
+            }
+        }
+        let long: f32 = on
+            .iter()
+            .flat_map(|i| beside[*i].iter().map(|k| at[*k as usize].distance(at[*i])))
+            .sum::<f32>()
+            / on.iter().map(|i| beside[*i].len()).sum::<usize>().max(1) as f32;
+        steps = steps.max((r * 0.45 / long.max(1e-6)).powi(2));
+    }
+    let todo: Vec<usize> = (0..at.len()).filter(|i| reach[*i] > 0.0).collect();
+    even(&mut shares, &beside, &todo, steps.ceil().clamp(0.0, 120.0) as usize);
+    // Cloth on a body bends as the skin under it does.
+    if let Some(body) = m.body.as_ref().filter(|_| m.parts.iter().any(|p| p.cling)) {
+        let f = &body.figure;
+        let rest = f.posed(&f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO)).0;
+        let skins = body.skins(m, &rest);
+        let limb = |i: usize| crate::body::limb(m, i);
+        let mut todo: Vec<(usize, usize)> = tri
+            .iter()
+            .enumerate()
+            .filter(|(t, _)| m.parts[b.mesh.part[*t] as usize].cling)
+            .flat_map(|(t, v)| v.map(|i| (i as usize, limb(b.mesh.part[t] as usize))))
+            .collect();
+        todo.sort_unstable();
+        todo.dedup_by_key(|t| t.0);
+        let mut close: Vec<(usize, f32, Vec<(usize, f32)>)> = Vec::new();
+        for (i, k) in &todo {
+            let (faces, skin) = &skins[*k];
+            let Some((far, face, w)) = skin.nearest(at[*i]) else { continue };
+            let mut all: Vec<(usize, f32)> = Vec::new();
+            for (c, w) in faces[face].iter().zip(w.to_array()) {
+                for a in 0..4 {
+                    let part = body.part[f.joint[*c as usize][a] as usize].unwrap_or(0);
+                    let w = w * f.weight[*c as usize][a];
+                    match all.iter_mut().find(|x| x.0 == part) {
+                        Some(x) => x.1 += w,
+                        None => all.push((part, w)),
+                    }
+                }
+            }
+            close.push((*i, 1.0 - ((far - 0.015) / 0.035).clamp(0.0, 1.0), all.clone()));
+            shares[*i] = all;
+        }
+        // A skirt hangs from one leg to the other without a jump.
+        let todo: Vec<usize> = todo.into_iter().map(|t| t.0).collect();
+        let (mut long, mut n) = (0.0, 0);
+        for i in &todo {
+            long += beside[*i].iter().map(|k| at[*k as usize].distance(at[*i])).sum::<f32>();
+            n += beside[*i].len();
+        }
+        let steps = (0.05 / (long / n.max(1) as f32).max(1e-4)).powi(2);
+        even(&mut shares, &beside, &todo, steps.ceil().min(150.0) as usize);
+        // Where it lies on the skin it goes exactly with it.
+        for (i, t, skin) in close.into_iter().filter(|c| c.1 > 0.0) {
+            let s = &mut shares[i];
+            s.iter_mut().for_each(|s| s.1 *= 1.0 - t);
+            for (j, w) in skin {
+                match s.iter_mut().find(|s| s.0 == j) {
+                    Some(s) => s.1 += w * t,
+                    None => s.push((j, w * t)),
+                }
+            }
+        }
+    }
+    tri.iter().map(|v| v.map(|i| strongest(shares[i as usize].clone()))).collect()
+}
+
+/// Spreads the shares of the corners `todo` among their neighbours.
+fn even(shares: &mut [Vec<(usize, f32)>], beside: &[Vec<u32>], todo: &[usize], steps: usize) {
+    for _ in 0..steps {
+        let was = &*shares;
+        let new = crate::mesh::spread(todo.chunks(2000).collect(), |c| {
+            c.iter()
+                .map(|&i| {
+                    let n = beside[i].len().max(1) as f32;
+                    let mut out: Vec<(usize, f32)> = was[i].iter().map(|s| (s.0, s.1 * 0.5)).collect();
+                    for k in &beside[i] {
+                        for (j, w) in &was[*k as usize] {
+                            match out.iter_mut().find(|o| o.0 == *j) {
+                                Some(o) => o.1 += w * 0.5 / n,
+                                None => out.push((*j, w * 0.5 / n)),
+                            }
+                        }
+                    }
+                    out.retain(|o| o.1 > 1e-4);
+                    out
+                })
+                .collect::<Vec<_>>()
+        });
+        for (i, s) in todo.iter().zip(new.into_iter().flatten()) {
+            shares[*i] = s;
+        }
+    }
+}
+
+/// The faces' own frame at a corner.
+fn frame(b: &Baked, t: usize) -> [Vec4; 3] {
+    let [p, q, r] = b.mesh.corners(t);
+    let [a, c, d] = b.uv[t];
+    let (e, f, g, h) = (q - p, r - p, c - a, d - a);
+    let k = g.perp_dot(h);
+    let s = if k < 0.0 { -1.0 } else { 1.0 };
+    let (u, v) = ((e * h.y - f * g.y) * s, (f * g.x - e * h.x) * s);
+    b.normals[t].map(|n| {
+        let x = (u - n * n.dot(u)).normalize_or(n.any_orthonormal_vector());
+        x.extend(if n.cross(x).dot(v) < 0.0 { -1.0 } else { 1.0 })
+    })
+}
+
+/// The picture's normals against the faces, so that they turn with them.
+fn lean(b: &Baked, frames: &[[Vec4; 3]]) -> Vec<u8> {
+    let n = b.size;
+    let mut out = vec![0u8; n * n * 3];
+    let mut has = vec![false; n * n];
+    let mut put = |x: usize, y: usize, v: Vec3| {
+        let i = y * n + x;
+        out[i * 3..i * 3 + 3].copy_from_slice(&v.to_array().map(|v| ((v * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8));
+        has[i] = true;
+    };
+    for t in 0..b.mesh.faces.len() {
+        let q = b.uv[t].map(|u| u * n as f32);
+        let area = (q[1] - q[0]).perp_dot(q[2] - q[0]);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        let (lo, hi) = (q[0].min(q[1]).min(q[2]).floor(), q[0].max(q[1]).max(q[2]).ceil());
+        for y in lo.y.max(0.0) as usize..(hi.y as usize).min(n) {
+            for x in lo.x.max(0.0) as usize..(hi.x as usize).min(n) {
+                let s = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let w1 = (s - q[0]).perp_dot(q[2] - q[0]) / area;
+                let w2 = (q[1] - q[0]).perp_dot(s - q[0]) / area;
+                let w = [1.0 - w1 - w2, w1, w2];
+                if w.iter().any(|w| *w < -1e-4) {
+                    continue;
+                }
+                let mix = |v: [Vec3; 3]| (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]).normalize_or(Vec3::Y);
+                let out = mix(b.normals[t]);
+                let u = mix(frames[t].map(|f| f.truncate()));
+                let v = out.cross(u) * frames[t][0].w;
+                let i = (y * n + x) * 3;
+                let d = Vec3::new(b.normal[i] as f32, b.normal[i + 1] as f32, b.normal[i + 2] as f32) / 127.5 - 1.0;
+                put(x, y, Vec3::new(d.dot(u), d.dot(v), d.dot(out).max(0.05)).normalize_or(Vec3::Z));
+            }
+        }
+    }
+    // A few dots past the edges, then flat.
+    let mut edge: Vec<usize> = (0..n * n).filter(|i| has[*i]).collect();
+    for _ in 0..12 {
+        let mut new = Vec::new();
+        for i in edge {
+            let (x, y) = (i % n, i / n);
+            for (ok, j) in [
+                (x > 0, i.wrapping_sub(1)),
+                (x + 1 < n, i + 1),
+                (y > 0, i.wrapping_sub(n)),
+                (y + 1 < n, i + n),
+            ] {
+                if ok && !has[j] {
+                    has[j] = true;
+                    out.copy_within(i * 3..i * 3 + 3, j * 3);
+                    new.push(j);
+                }
+            }
+        }
+        edge = new;
+    }
+    for i in (0..n * n).filter(|i| !has[*i]) {
+        out[i * 3..i * 3 + 3].copy_from_slice(&[128, 128, 255]);
+    }
+    out
+}
+
+fn look(p: &Paint) -> (u8, bool, bool) {
+    ((p.rough.clamp(0.0, 0.99) * 12.0) as u8, p.metal > 0.5, p.glow > 0.25)
+}
+
+/// Works the model out at rest. Takes seconds to a minute.
+pub fn smooth(model: &Model, care: Care) -> Result<Smooth, String> {
+    let mut m = model.clone();
+    m.poses.clear();
+    if m.parts.len() > 256 {
+        return Err(format!("a smooth model has at most 256 joints, and this one has {}", m.parts.len()));
+    }
+    let mut out = Smooth {
+        joints: joints(&m),
+        ..Smooth::default()
+    };
+    let mut rest = crate::body::without(&m);
+    // People look at heads and hands: these get more faces and more dots.
+    for i in 0..rest.parts.len() {
+        let own = matches!(rest.parts[i].stem.as_str(), "head" | "hand");
+        let up = rest.parts[i].parent.map_or(1.0, |p| rest.parts[p].care);
+        if rest.parts[i].care == 1.0 {
+            rest.parts[i].care = if own { up.max(3.0) } else { up };
+        }
+    }
+    if crate::mesh::is_empty(&rest) {
+        return Ok(out);
+    }
+    // The faces of the finest copy decide how much each thing needs.
+    let own: Vec<usize> = (0..m.parts.len()).collect();
+    let forth: Vec<Mat4> = out
+        .joints
+        .iter()
+        .zip(&m.parts)
+        .map(|(j, p)| Mat4::from_translation(p.joint()) * j.undo)
+        .collect();
+    let n = care.dots.next_power_of_two().clamp(64, 4096);
+    // The coarser copies' pictures stand in a row under the first.
+    (out.width, out.height) = (n, n + n / 2);
+    let size = out.width * out.height * 3;
+    (out.colour, out.lean, out.shine) = (vec![0; size], vec![128; size], vec![255; size]);
+    let mut looks: Vec<((u8, bool, bool), usize)> = Vec::new();
+    let mut from_x = 0;
+    for level in 0..4 {
+        let dots = n >> level;
+        let faces = (care.faces as f32 * [1.0, 0.33, 0.1, 0.03][level]) as usize;
+        let fine = Fine {
+            finish: false,
+            cells: [88.0, 88.0, 60.0, 40.0][level],
+            ..Fine::default()
+        };
+        let mut b = bake(&rest, fine, faces.max(12), dots);
+        if let Some(body) = &m.body
+            && body.fit(&m, &mut b.mesh)
+        {
+            b.normals = b.mesh.normals();
+        }
+        let (x0, y0) = if level == 0 { (0, 0) } else { (from_x, n) };
+        if level > 0 {
+            from_x += dots;
+        }
+        let frames: Vec<[Vec4; 3]> = (0..b.mesh.faces.len()).map(|t| frame(&b, t)).collect();
+        let leans = lean(&b, &frames);
+        for y in 0..dots {
+            let to = ((y0 + y) * n + x0) * 3;
+            let row = y * dots * 3..(y + 1) * dots * 3;
+            for (a, v) in [(&mut out.colour, &b.colour), (&mut out.lean, &leans), (&mut out.shine, &b.shine)] {
+                a[to..to + dots * 3].copy_from_slice(&v[row.clone()]);
+            }
+        }
+        let bound = bind(&b, &m, &own);
+        let mut known: HashMap<[u32; 13], u32> = HashMap::new();
+        for t in 0..b.mesh.faces.len() {
+            let v = [0, 1, 2].map(|k| {
+                let (joint, weight) = bound[t][k];
+                // To where the body's corners are bound: arms half raised.
+                let back = (0..4).fold(Mat4::ZERO, |s, a| s + forth[joint[a] as usize] * weight[a]).inverse();
+                let uv = (b.uv[t][k] * dots as f32 + Vec2::new(x0 as f32, y0 as f32)) / Vec2::new(n as f32, out.height as f32);
+                let (at, normal, tangent) = (b.mesh.corners(t)[k], b.normals[t][k], frames[t][k]);
+                let mut id = [0u32; 13];
+                for (i, v) in at
+                    .to_array()
+                    .into_iter()
+                    .chain(normal.to_array())
+                    .chain(uv.to_array())
+                    .chain(weight)
+                    .enumerate()
+                {
+                    id[i] = v.to_bits();
+                }
+                id[12] = u32::from_le_bytes(joint);
+                *known.entry(id).or_insert_with(|| {
+                    out.corners.push(Corner {
+                        at: back.transform_point3(at),
+                        normal: back.transform_vector3(normal).normalize_or(Vec3::Y),
+                        tangent: back.transform_vector3(tangent.truncate()).normalize_or(Vec3::X).extend(tangent.w),
+                        uv,
+                        joint,
+                        weight,
+                    });
+                    out.corners.len() as u32 - 1
+                })
+            });
+            let p = &b.mesh.paint[b.mesh.faces[t][0] as usize];
+            let key = look(p);
+            let i = match looks.iter().find(|l| l.0 == key) {
+                Some(l) => l.1,
+                None => {
+                    out.pieces.push(Piece {
+                        look: Look {
+                            rough: (key.0 as f32 + 0.5) / 12.0,
+                            metal: key.1 as u8 as f32,
+                            glow: key.2 as u8 as f32,
+                        },
+                        levels: Default::default(),
+                    });
+                    looks.push((key, out.pieces.len() - 1));
+                    out.pieces.len() - 1
+                }
+            };
+            out.pieces[i].levels[level].push(v);
+        }
+    }
+    Ok(out)
+}
+
+impl Smooth {
+    /// One matrix a joint, for corners as they are bound, when the parts of
+    /// the model stand as in `posed`.
+    pub fn moves(&self, model: &Model, posed: &Model) -> Vec<Mat4> {
+        posed
+            .parts
+            .iter()
+            .zip(&model.parts)
+            .zip(&self.joints)
+            .map(|((now, was), j)| {
+                // What the part does to things at rest, then to its joint's space.
+                let by: Affine3A = now.frame * was.frame.inverse();
+                Mat4::from(by) * Mat4::from_translation(was.joint()) * j.undo
+            })
+            .collect()
+    }
+
+    /// The corners and normals when the joints are moved.
+    pub fn posed(&self, by: &[Mat4]) -> Vec<(Vec3, Vec3)> {
+        self.corners
+            .iter()
+            .map(|c| {
+                let k = (0..4).fold(Mat4::ZERO, |s, a| s + by[c.joint[a] as usize] * c.weight[a]);
+                (k.transform_point3(c.at), k.transform_vector3(c.normal).normalize_or(Vec3::Y))
+            })
+            .collect()
+    }
+}
+
+fn png(width: usize, height: usize, rgb: Vec<u8>) -> Vec<u8> {
+    crate::draw::Picture { width, height, rgb }.png()
+}
+
+/// All of a smooth model as one jointed GLB file, the body too: a mesh for
+/// each piece, the coarser copies as `NAME.1` to `NAME.3` outside the scene.
+pub fn glb(m: &Model, s: &Smooth) -> Vec<u8> {
+    use voxel_human::glb::{File, turn};
+    let mut o = File::default();
+    let list = |v: &mut dyn Iterator<Item = f32>| v.flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
+    let mut meshes: Vec<Value> = Vec::new();
+    let mut nodes: Vec<Value> = s
+        .joints
+        .iter()
+        .enumerate()
+        .map(|(i, j)| {
+            let kids: Vec<usize> = (0..s.joints.len()).filter(|k| s.joints[*k].parent == Some(i)).collect();
+            let mut v = json!({"name": j.name, "translation": turn(j.at).to_array()});
+            if !kids.is_empty() {
+                v["children"] = json!(kids);
+            }
+            v
+        })
+        .collect();
+    let mut roots: Vec<usize> = (0..s.joints.len()).filter(|i| s.joints[*i].parent.is_none()).collect();
+    let mut materials: Vec<Value> = Vec::new();
+    let mut add = |o: &mut File, name: &str, attributes: &Value, levels: &[Vec<[u32; 3]>; 4], material: usize| {
+        for (l, tris) in levels.iter().enumerate().filter(|l| !l.1.is_empty()) {
+            let bytes = tris.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
+            let list = o.put(bytes, tris.len() * 3, "SCALAR", 5125, Some(34963));
+            let name = if l == 0 { name.to_string() } else { format!("{name}.{l}") };
+            meshes.push(json!({"name": name, "primitives": [{"attributes": attributes, "indices": list, "material": material}]}));
+            if l == 0 {
+                roots.push(nodes.len());
+            }
+            nodes.push(json!({"name": name, "mesh": meshes.len() - 1, "skin": 0}));
+        }
+    };
+    let corners = |o: &mut File, at: Vec<Vec3>, normal: Vec<Vec3>, joint: Vec<[u8; 4]>, weight: Vec<[f32; 4]>| -> Value {
+        const V: Option<u32> = Some(34962);
+        let n = at.len();
+        let at: Vec<Vec3> = at.into_iter().map(turn).collect();
+        let (lo, hi) = at.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        let pos = o.put(list(&mut at.iter().flat_map(|p| p.to_array())), n, "VEC3", 5126, V);
+        o.slots[pos]["min"] = json!(lo.to_array());
+        o.slots[pos]["max"] = json!(hi.to_array());
+        json!({
+            "POSITION": pos,
+            "NORMAL": o.put(list(&mut normal.iter().flat_map(|p| turn(*p).to_array())), n, "VEC3", 5126, V),
+            "JOINTS_0": o.put(joint.concat(), n, "VEC4", 5121, V),
+            "WEIGHTS_0": o.put(list(&mut weight.into_iter().flatten()), n, "VEC4", 5126, V),
+        })
+    };
+    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    if let Some(b) = &m.body {
+        let f = &b.figure;
+        let rest = Model {
+            poses: vec![],
+            ..m.clone()
+        };
+        let (_, _, paint) = b.corners(&rest, false);
+        let joint = f.joint.iter().map(|j| j.map(|j| b.part[j as usize].unwrap_or(0) as u8)).collect();
+        let mut attributes = corners(&mut o, f.at.clone(), f.normal.clone(), joint, f.weight.clone());
+        let c = list(&mut paint.iter().flat_map(|p| p.rgb.to_array()).map(lin));
+        attributes["COLOR_0"] = o.put(c, paint.len(), "VEC3", 5126, Some(34962)).into();
+        let shown = b.shown(m);
+        for (name, rough) in [("bare", 0.55), ("tights", 0.85), ("eye", 0.1), ("lashes", 0.6)] {
+            materials.push(json!({"name": name, "doubleSided": name == "lashes",
+                "pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": rough}}));
+            let levels = [0, 1, 2, 3].map(|l| b.faces(&shown, name, l));
+            add(&mut o, name, &attributes, &levels, materials.len() - 1);
+        }
+    }
+    let mut images: Vec<Value> = Vec::new();
+    if !s.corners.is_empty() {
+        let get = |f: fn(&Corner) -> Vec3| s.corners.iter().map(f).collect::<Vec<Vec3>>();
+        let (joint, weight) = s.corners.iter().map(|c| (c.joint, c.weight)).unzip();
+        let mut attributes = corners(&mut o, get(|c| c.at), get(|c| c.normal), joint, weight);
+        let n = s.corners.len();
+        let t = list(
+            &mut s
+                .corners
+                .iter()
+                .flat_map(|c| turn(c.tangent.truncate()).extend(c.tangent.w).to_array()),
+        );
+        attributes["TANGENT"] = o.put(t, n, "VEC4", 5126, Some(34962)).into();
+        let t = list(&mut s.corners.iter().flat_map(|c| c.uv.to_array()));
+        attributes["TEXCOORD_0"] = o.put(t, n, "VEC2", 5126, Some(34962)).into();
+        for rgb in [&s.colour, &s.lean, &s.shine] {
+            let bytes = png(s.width, s.height, rgb.clone());
+            images.push(json!({"bufferView": o.view(bytes), "mimeType": "image/png"}));
+        }
+        for (i, p) in s.pieces.iter().enumerate() {
+            materials.push(json!({"name": format!("clay{i}"),
+                "emissiveFactor": [p.look.glow, p.look.glow, p.look.glow], "emissiveTexture": {"index": 0},
+                "normalTexture": {"index": 1}, "occlusionTexture": {"index": 2},
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}}}));
+            add(&mut o, &format!("clay{i}"), &attributes, &p.levels, materials.len() - 1);
+        }
+    }
+    let undo = o.undo(s.joints.iter().map(|j| j.undo));
+    let all: Vec<usize> = (0..s.joints.len()).collect();
+    let mut j = json!({
+        "asset": {"version": "2.0", "generator": "Clay"},
+        "scene": 0, "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": meshes, "materials": materials,
+        "skins": [{"joints": all, "inverseBindMatrices": undo}],
+    });
+    if m.body.is_some() {
+        j["asset"]["copyright"] = "Base human: MakeHuman, CC0".into();
+    }
+    if !images.is_empty() {
+        j["textures"] = (0..images.len()).map(|i| json!({"source": i})).collect::<Vec<_>>().into();
+        j["images"] = images.into();
+    }
+    o.finish(j)
+}

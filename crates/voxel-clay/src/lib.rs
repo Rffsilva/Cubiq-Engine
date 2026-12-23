@@ -9,6 +9,7 @@
 #![allow(clippy::needless_range_loop, clippy::type_complexity)]
 
 pub mod bake;
+pub mod body;
 pub mod branch;
 pub mod compare;
 pub mod deep;
@@ -26,6 +27,7 @@ pub mod picture;
 pub mod report;
 pub mod shape;
 pub mod skin;
+pub mod smooth;
 pub mod style;
 pub mod voxels;
 pub mod web;
@@ -50,12 +52,27 @@ pub const EXAMPLES: &[(&str, &str)] = &[
     ("elephant", include_str!("examples/elephant.clay")),
     ("girl", include_str!("examples/girl.clay")),
     ("man", include_str!("examples/man.clay")),
+    ("ranger", include_str!("examples/ranger.clay")),
     ("samurai", include_str!("examples/samurai.clay")),
     ("temple", include_str!("examples/temple.clay")),
     ("tractor", include_str!("examples/tractor.clay")),
     ("wasp", include_str!("examples/wasp.clay")),
     ("wizard", include_str!("examples/wizard.clay")),
 ];
+
+/// Every word of a `person` line, with a small example.
+pub fn person_words() -> String {
+    let short: Vec<String> = voxel_human::person::SHORT.iter().map(|k| format!("`{}`", k.0)).collect();
+    let mut groups: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for (n, k) in voxel_human::changes() {
+        let plus = if k.down.is_empty() { "+" } else { "" };
+        groups.entry(&k.group).or_default().push(format!("{n}{plus}"));
+    }
+    let groups: Vec<String> = groups.into_iter().map(|(g, l)| format!("- {g}: {}", l.join(", "))).collect();
+    include_str!("PERSON.md")
+        .replace("SHORT_NAMES", &short.join(", "))
+        .replace("ALL_CHANGES", &groups.join("\n"))
+}
 
 /// The guide to the language, with its styles and ready-made pieces.
 pub fn language() -> String {

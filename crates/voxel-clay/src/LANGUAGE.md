@@ -123,6 +123,24 @@ shapes but keeps the joint; `drop NAME` removes it.
 `pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
 twist swing spread`), without changing the model at rest.
 
+## Real people, and smooth or voxels
+
+    output smooth
+    person woman athletic age=30 height=1.68
+
+`person` starts a model with a real human body, face and hands, in words
+(at most one in a model, on its own line; `{"example": "person"}` lists the
+words, `ranger` is a whole text). Its joints are parts to put clothes,
+armour and horns on. Use it for every realistic human; build other bodies,
+creatures and stylised figures from shapes and the kit.
+
+`output` says how the model is shown. `voxels`, when nothing is said: cubes
+like the world's. `smooth`: one skin with fine pictures on it that bends at
+the joints, for people and other things that move and are seen up close.
+The rest of the text is the same for both. In a smooth model parts that
+`melt` bend softly where they meet, others turn stiffly; `cling` on a part
+makes it bend with a `person`'s body under it, as cloth does.
+
 ## Colours
 
     color skin #a8352a to=#6b1d20 along=down rough=0.55
@@ -206,8 +224,8 @@ letter pictures show which part is where.
    Things that touch in life must touch here; sink them in a little.
 5. Break the evenness: lean, curve, vary size. Straight tubes and perfect
    balls look like a toy unless the style is one.
-6. For `style realistic`, do not stop there. Start from `head_real` with
-   `hair_real` for a person (example `man`), `tree_real` for a tree (example
+6. For `style realistic`, do not stop there. Start from `person` for a human
+   (example `ranger`; `head_real` for one voxel head), `tree_real` for a tree (example
    `cherry`), `body titan` and `head_fiend` for a monster, `wing_angel` for
    feathers (example `demon_bible`), or lay muscles as tubes that swell in
    the middle and blend over a few centimetres. Hair, feathers and flames
