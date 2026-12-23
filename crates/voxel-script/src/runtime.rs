@@ -102,6 +102,8 @@ fn thin_interrupt(lua: &Lua) -> mlua::Result<()> {
 }
 /// Memory all scripts together may use.
 pub const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+/// What `game.strike` understands.
+const STRIKE_FIELDS: &[&str] = &["pos", "radius", "power", "dir", "push", "chunks", "world", "objects", "by"];
 /// Voxel edits scripts may make per tick.
 pub const MAX_EDITS_PER_TICK: u32 = 64;
 /// Path searches scripts may start per tick.
@@ -867,6 +869,31 @@ impl ScriptRules {
                 SimEvent::BrokeOff { entity, voxels } => {
                     for (s, f) in self.handlers("break") {
                         self.call(ac, &s, &f, (entity.0, *voxels), "'break'");
+                    }
+                }
+                SimEvent::Broken {
+                    entity,
+                    name,
+                    pos,
+                    by,
+                    pieces,
+                    gone,
+                } => {
+                    let info = |lua: &Lua| -> mlua::Result<Table> {
+                        let t = lua.create_table()?;
+                        t.raw_set("id", entity.0)?;
+                        t.raw_set("name", name.as_str())?;
+                        t.raw_set("pos", pos_table(lua, *pos)?)?;
+                        t.raw_set("by", by.map(|b| b.0))?;
+                        t.raw_set("pieces", *pieces)?;
+                        t.raw_set("gone", *gone)?;
+                        Ok(t)
+                    };
+                    for (s, f) in self.handlers("broken") {
+                        match info(&self.lua) {
+                            Ok(t) => self.call(ac, &s, &f, t, &format!("'broken' of '{name}'")),
+                            Err(e) => self.failed(ac, &s, &e),
+                        }
                     }
                 }
                 SimEvent::FellOut { .. } | SimEvent::Impact { .. } => {}
@@ -2343,6 +2370,121 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             *ac.borrow_mut().fall_limit = (m3 * voxel_api::session::destruction::VOXELS_PER_M3).round() as usize;
             Ok(())
         })?,
+    )?;
+    let strike_of = |name: &'static str, t: &Table| -> mlua::Result<voxel_net::breaking::Strike> {
+        for k in t.clone().pairs::<Value, Value>() {
+            let (k, _) = k?;
+            let k = k.to_string()?;
+            if !STRIKE_FIELDS.contains(&k.as_str()) {
+                return Err(rt_err(format!(
+                    "{name}: there is no field '{k}' (fields: {})",
+                    STRIKE_FIELDS.join(", ")
+                )));
+            }
+        }
+        let num = |k: &str, or: f64, lo: f64, hi: f64| match t.get::<Value>(k)? {
+            Value::Nil => Ok(or),
+            Value::Integer(n) if (lo..=hi).contains(&(n as f64)) => Ok(n as f64),
+            Value::Number(n) if (lo..=hi).contains(&n) => Ok(n),
+            _ => Err(rt_err(format!("{name}: {k} must be a number from {lo} to {hi}"))),
+        };
+        let yes = |k: &str| match t.get::<Value>(k)? {
+            Value::Nil => Ok(true),
+            Value::Boolean(b) => Ok(b),
+            _ => Err(rt_err(format!("{name}: {k} must be true or false"))),
+        };
+        Ok(voxel_net::breaking::Strike {
+            at: vec3(&t.get::<Value>("pos")?, &format!("{name}: pos"))?,
+            reach: num("radius", 0.5, 0.05, voxel_api::breaking::MAX_REACH_M)?,
+            power: num("power", voxel_api::breaking::USUAL_POWER, 0.0, 1e6)?,
+            dir: match t.get::<Value>("dir")? {
+                Value::Nil => None,
+                v => vec3(&v, &format!("{name}: dir"))?.try_normalize(),
+            },
+            push: num("push", voxel_net::breaking::USUAL_PUSH, 0.0, 40.0)?,
+            chunks: num("chunks", 8.0, 0.0, voxel_api::breaking::MAX_CHUNKS as f64)? as usize,
+            world: yes("world")?,
+            objects: yes("objects")?,
+            by: match t.get::<Value>("by")? {
+                Value::Nil => None,
+                Value::Integer(n) if n >= 0 => Some(EntityId(n as u32)),
+                Value::Number(n) if n >= 0.0 => Some(EntityId(n as u32)),
+                _ => return Err(rt_err(format!("{name}: by must be an entity id"))),
+            },
+        })
+    };
+    set(
+        "strike",
+        scope.create_function(move |lua, t: Table| {
+            let s = strike_of("game.strike", &t)?;
+            {
+                let mut r = rt.borrow_mut();
+                r.edits += 1;
+                if r.edits > MAX_EDITS_PER_TICK {
+                    return Err(rt_err(format!(
+                        "game.strike: at most {MAX_EDITS_PER_TICK} voxel edit calls per tick"
+                    )));
+                }
+            }
+            let done = ac.borrow_mut().strike(&s).map_err(|e| rt_err(format!("game.strike: {e}")))?;
+            lua.to_value(&done)
+        })?,
+    )?;
+    set(
+        "strike_check",
+        scope.create_function(move |lua, t: Table| {
+            let s = strike_of("game.strike_check", &t)?;
+            let a = ac.borrow();
+            let blow = voxel_api::breaking::Blow {
+                at: s.at,
+                reach: s.reach,
+                power: s.power,
+                chunks: 0,
+                seed: 0,
+            };
+            let d = a
+                .session
+                .strike_preview(&blow, &a.breaking.ready)
+                .map_err(|e| rt_err(format!("game.strike_check: {}", e.message)))?;
+            lua.to_value(&d)
+        })?,
+    )?;
+    set(
+        "set_breaking",
+        scope.create_function(move |lua, v: Value| {
+            let new: voxel_api::breaking::Breaking = match v {
+                Value::Nil => Default::default(),
+                // An empty table is a list to Lua.
+                Value::Table(t) => {
+                    for k in ["materials", "keep"] {
+                        if t.get::<Value>(k)?.as_table().is_some_and(|t| t.is_empty()) {
+                            t.raw_set(k, Value::Nil)?;
+                        }
+                    }
+                    if t.is_empty() {
+                        Default::default()
+                    } else {
+                        lua.from_value(Value::Table(t)).map_err(|e| {
+                            rt_err(format!(
+                                "game.set_breaking: {e} (like {{materials = {{brick_red = 6, gold = \"never\"}}, keep = {{{{name = \"gate\", min = {{0, 0, 0}}, max = {{4, 6, 2}}}}}}}})"
+                            ))
+                        })?
+                    }
+                }
+                _ => return Err(rt_err("game.set_breaking: give a table, or nil for the usual rules")),
+            };
+            let mut a = ac.borrow_mut();
+            let ready = a
+                .session
+                .strengths(&new)
+                .map_err(|e| rt_err(format!("game.set_breaking: {e}")))?;
+            *a.breaking = voxel_net::breaking::Rules::new(new, ready);
+            Ok(())
+        })?,
+    )?;
+    set(
+        "breaking",
+        scope.create_function(move |lua, ()| lua.to_value(&ac.borrow().breaking.now))?,
     )?;
     set(
         "set_limits",

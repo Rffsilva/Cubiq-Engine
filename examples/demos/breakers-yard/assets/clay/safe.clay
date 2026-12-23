@@ -1,0 +1,11 @@
+model safe "an iron safe"
+style realistic
+color iron #4a5058 metal rough=0.45
+color edge #31363c metal rough=0.5
+color brass #c79a3c metal rough=0.3
+box base at=0,0.06,0 size=0.7,0.94,0.8 round=0.02 color=iron
+box base at=0.24,0,0.3 size=0.12,0.07,0.12 pair color=edge
+box base at=-0.24,0,0.3 size=0.12,0.07,0.12 pair color=edge
+box base at=-0.355,0.14,0 size=0.03,0.78,0.64 round=0.01 color=edge
+cyl at=-0.39,0.62,0.05 r=0.09 height=0.04 axis=front color=brass
+box at=-0.39,0.42,-0.12 size=0.04,0.05,0.2 color=brass

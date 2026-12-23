@@ -19,6 +19,7 @@
 //! changes (see [`compact`]), the rest as JSON.
 
 pub mod badnet;
+pub mod breaking;
 pub mod client;
 pub mod compact;
 pub mod core;

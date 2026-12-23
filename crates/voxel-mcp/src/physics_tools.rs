@@ -1,10 +1,14 @@
-//! Physics questions over MCP: will this structure hold?
+//! Physics questions over MCP: will this structure hold, and what can a
+//! blow break?
+
+use std::collections::BTreeMap;
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
+use voxel_api::breaking::{Blow, Breaking, Damage, MAX_REACH_M, Strength, USUAL_POWER};
 use voxel_api::session::destruction::{Piece, PieceSearch};
 
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -14,6 +18,55 @@ pub struct LoosePieces {
     /// Pieces near the box that nothing holds up. In a game, digging next
     /// to them makes them fall as debris.
     pub pieces: Vec<Piece>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BreakingState {
+    /// The world's own rules.
+    pub breaking: Breaking,
+    /// The strength every material has with them. A blow of at least this
+    /// power breaks it.
+    pub strengths: BTreeMap<String, Strength>,
+}
+
+fn usual_power() -> f64 {
+    USUAL_POWER
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BreakTestArgs {
+    /// Where the blow lands, metres.
+    pub pos: [f64; 3],
+    /// How far it reaches, metres (at most 6).
+    pub radius: f64,
+    /// Its power (default 10, that of explosions).
+    #[serde(default = "usual_power")]
+    pub power: f64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BreakTest {
+    #[serde(flatten)]
+    pub damage: Damage,
+    /// In words.
+    pub summary: String,
+}
+
+fn in_words(a: &BreakTestArgs, d: &Damage) -> String {
+    let list = |m: &BTreeMap<String, usize>| {
+        let mut v: Vec<_> = m.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        v.iter().map(|(n, c)| format!("{c} {n}")).collect::<Vec<_>>().join(", ")
+    };
+    let mut t = match (d.broken.is_empty(), d.held.is_empty()) {
+        (true, true) => return format!("nothing solid within {} m", a.radius.min(MAX_REACH_M)),
+        (true, false) => format!("nothing breaks; these hold (voxels): {}", list(&d.held)),
+        (false, true) => format!("everything in reach breaks (voxels): {}", list(&d.broken)),
+        (false, false) => format!("breaks (voxels): {}; holds: {}", list(&d.broken), list(&d.held)),
+    };
+    t.push_str(". What then has nothing under it falls too.");
+    t
 }
 
 #[tool_router(router = physics_router, vis = "pub(crate)")]
@@ -30,6 +83,58 @@ impl VoxelServer {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
             Ok(LoosePieces {
                 pieces: s.find_pieces(&q)?,
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "What can be broken in the open world: the world's own rules (materials with a strength, places that never break) and the strength every material ends up with. A blow of at least a material's strength breaks it; explosions and players' digging have power 10. Objects (entities with a model) break when they have a `breaks` property, see the guide's 'Breaking things'.",
+        annotations(read_only_hint = true)
+    )]
+    async fn breaking_get(&self, ct: CancellationToken) -> Result<Json<BreakingState>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, |s, _, _| {
+            Ok(BreakingState {
+                breaking: s.breaking()?,
+                strengths: s.strength_list()?,
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Set what can be broken in the open world, replacing its rules (start from breaking_get). materials: strength by name, a number or \"never\", for example {\"brick_red\": 6, \"gold\": \"never\"}; ones left out keep their usual strength (leaves 0.5, dirt 1, wood 3, brick 4, concrete 6, rock 8, metals 9). keep: boxes in which nothing breaks, [{\"name\": \"castle gate\", \"min\": [0,0,0], \"max\": [4,6,2]}]. Games read the rules when they start; scripts change them with game.set_breaking. Check with break_test.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn breaking_set(&self, ct: CancellationToken, Parameters(a): Parameters<Breaking>) -> Result<Json<BreakingState>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            s.breaking_set(&a)?;
+            Ok(BreakingState {
+                breaking: s.breaking()?,
+                strengths: s.strength_list()?,
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Try a blow on the open world without changing it: how many voxels of each material would break, and what holds (stronger materials, kept places). Use it to see whether a rocket opens a wall, or that a vault stays shut.",
+        annotations(read_only_hint = true)
+    )]
+    async fn break_test(&self, ct: CancellationToken, Parameters(a): Parameters<BreakTestArgs>) -> Result<Json<BreakTest>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            let rules = s.strengths(&s.breaking()?)?;
+            let blow = Blow {
+                at: a.pos.into(),
+                reach: a.radius,
+                power: a.power,
+                chunks: 0,
+                seed: 0,
+            };
+            let damage = s.strike_preview(&blow, &rules)?;
+            Ok(BreakTest {
+                summary: in_words(&a, &damage),
+                damage,
             })
         })
         .await

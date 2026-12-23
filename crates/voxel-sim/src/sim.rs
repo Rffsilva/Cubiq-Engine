@@ -137,6 +137,16 @@ pub enum SimEvent {
         entity: EntityId,
         voxels: usize,
     },
+    /// A blow broke an object: `pieces` came off, and with `gone` nothing
+    /// of it is left standing.
+    Broken {
+        entity: EntityId,
+        name: String,
+        pos: [f64; 3],
+        by: Option<EntityId>,
+        pieces: usize,
+        gone: bool,
+    },
     /// A body fell out of the world and was removed.
     FellOut {
         entity: EntityId,
@@ -646,7 +656,7 @@ impl Sim {
         let w = bw.w;
         // Awake bodies wake the sleeping ones they touch.
         for i in 0..bodies.len() {
-            if bodies[i].1.sleeping {
+            if bodies[i].1.sleeping || bodies[i].1.fixed {
                 continue;
             }
             let (p, r) = (bodies[i].1.pos, bodies[i].1.radius);
@@ -660,7 +670,7 @@ impl Sim {
             let (before, rest) = bodies.split_at_mut(i);
             let (cur, after) = rest.split_first_mut().unwrap();
             let me = &mut cur.1;
-            if me.sleeping {
+            if me.sleeping || me.fixed {
                 continue;
             }
             let others: Vec<&Body> = before
@@ -683,8 +693,10 @@ impl Sim {
                 continue;
             }
             if let Some(e) = self.entities.get_mut(&id) {
-                e.pos = b.pos.to_array();
-                e.rot = Some(b.rot.to_array());
+                if !b.fixed {
+                    e.pos = b.pos.to_array();
+                    e.rot = Some(b.rot.to_array());
+                }
                 e.body = Some(b);
             }
         }

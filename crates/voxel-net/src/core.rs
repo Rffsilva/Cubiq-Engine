@@ -31,8 +31,6 @@ pub const ACTION_TICKS: u64 = (TICK_HZ as u64).div_ceil(crate::ACTIONS_PER_SECON
 /// Most holes explosive projectiles blow into the world in one tick (the
 /// rest still hit, without a hole).
 pub const MAX_EXPLOSIONS_PER_TICK: usize = 8;
-/// The author explosions' voxel edits are recorded under.
-pub const EXPLOSION_AUTHOR: &str = "script";
 
 /// A message for one client.
 pub struct Outgoing {
@@ -368,6 +366,8 @@ pub struct CoreAccess<'a> {
     pub loops: &'a mut crate::loops::Loops,
     /// How much each player may hold (see [`ServerCore::limits`]).
     pub limits: &'a mut Limits,
+    /// What can break (see [`ServerCore::breaking`]).
+    pub breaking: &'a mut crate::breaking::Rules,
 }
 
 /// Long jobs scripts are doing (`game.busy`): what each is and how far.
@@ -694,6 +694,9 @@ pub struct ServerCore {
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
     pub fall_limit: usize,
+    /// Strengths of materials and places that never break: the world's
+    /// `breaking.toml`, or what scripts set (`game.set_breaking`).
+    pub breaking: crate::breaking::Rules,
     /// How much each player may hold (`game.set_limits`).
     pub limits: Limits,
     /// Set when the world's `save_world` setting is on: the changes made
@@ -773,6 +776,15 @@ impl ServerCore {
         let (tx, events) = crossbeam_channel::unbounded();
         session.subscribe(tx);
         let world = session.sim_world().map_err(|e| e.to_string())?;
+        // Rules that cannot be read break nothing else: the usual ones hold.
+        let breaking = match session.breaking().and_then(|b| Ok((session.strengths(&b)?, b))) {
+            Ok((ready, now)) => crate::breaking::Rules::new(now, ready),
+            Err(e) => {
+                log.push(LogLine::Error(format!("breaking rules: {e}")));
+                let usual = Default::default();
+                crate::breaking::Rules::new(Default::default(), session.strengths(&usual).unwrap_or_default())
+            }
+        };
         Ok(Self {
             session,
             sim: Sim::new(&level, spawn),
@@ -788,6 +800,7 @@ impl ServerCore {
             loops: Default::default(),
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
+            breaking,
             world_save,
             world,
             dir: dir.to_path_buf(),
@@ -1115,6 +1128,7 @@ impl ServerCore {
                 explode,
                 effect,
                 sound,
+                owner,
                 ..
             } = ev
             else {
@@ -1134,18 +1148,20 @@ impl ServerCore {
                     .map(|v| v.material_name);
                 if holes < MAX_EXPLOSIONS_PER_TICK {
                     holes += 1;
-                    let op = EditOp::Carve {
-                        shape: voxel_api::ShapeSpec::Sphere {
-                            center: *pos,
-                            radius: explode.max(0.05),
-                        },
+                    let strike = crate::breaking::Strike {
+                        at,
+                        reach: explode.max(0.05),
+                        power: voxel_api::breaking::USUAL_POWER,
+                        dir: None,
+                        push: 6.0,
+                        chunks: 10,
+                        world: true,
+                        objects: true,
+                        by: *owner,
                     };
-                    if let Err(e) = self.session.edit(EXPLOSION_AUTHOR, &[op], Some("explosion")) {
-                        self.log.push(LogLine::Error(format!("explosion: {}", e.message)));
+                    if let Err(e) = self.access(|a| a.strike(&strike)) {
+                        self.log.push(LogLine::Error(format!("explosion: {e}")));
                     }
-                    // The rules run next and must see the hole.
-                    let r = DVec3::splat(*explode + 0.5);
-                    self.world.forget(at - r, at + r);
                 }
                 let fx = EffectCue {
                     name: "debris".into(),
@@ -1305,7 +1321,25 @@ impl ServerCore {
             ),
             Action::Build { material, .. } => ("build", Some(material.clone())),
         };
-        self.session.edit(name, &[op], None).map_err(|e| e.message)?;
+        if matches!(a, Action::Dig { .. }) && self.breaking.now != Default::default() {
+            // Some things hold.
+            let strike = crate::breaking::Strike {
+                at,
+                reach: radius,
+                power: voxel_api::breaking::USUAL_POWER,
+                dir: None,
+                push: 0.0,
+                chunks: 0,
+                world: true,
+                objects: false,
+                by: Some(entity),
+            };
+            if self.access(|acc| acc.strike(&strike))?.broken.is_empty() {
+                return Err("that does not break".into());
+            }
+        } else {
+            self.session.edit(name, &[op], None).map_err(|e| e.message)?;
+        }
         let fx = EffectCue {
             name: "dust".into(),
             pos: at.to_array(),
@@ -1397,6 +1431,7 @@ impl ServerCore {
             busy: &mut self.busy,
             loops: &mut self.loops,
             limits: &mut self.limits,
+            breaking: &mut self.breaking,
         };
         f(&mut acc)
     }
@@ -1433,6 +1468,7 @@ impl ServerCore {
         events.extend(self.sim.step(&mut self.world));
         self.event_sounds(&events);
         self.projectile_hits(&events);
+        self.access(|a| a.tend_breakables(&events));
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
         let boxes: Vec<(DVec3, DVec3, bool)> = self
@@ -1567,7 +1603,8 @@ impl ServerCore {
             .sim
             .entities
             .values()
-            .filter_map(|e| Some((!e.body.as_ref()?.sleeping, e.id)))
+            .filter_map(|e| Some((e.body.as_ref().filter(|b| !b.fixed)?, e.id)))
+            .map(|(b, id)| (!b.sleeping, id))
             .collect();
         if bodies.len() > MAX_BODIES {
             bodies.sort();
@@ -1711,7 +1748,7 @@ impl ServerCore {
         // Runtime models (debris) go before the state that shows them.
         let need: Vec<String> = entities
             .iter()
-            .filter_map(|e| e.model.as_deref()?.strip_prefix('#'))
+            .filter_map(|e| e.model.as_deref()?.strip_prefix('#')?.split(voxel_api::fracture::CUT).next())
             .filter(|h| !slot.models.contains(*h))
             .map(str::to_string)
             .collect();

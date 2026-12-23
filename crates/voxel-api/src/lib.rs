@@ -8,11 +8,13 @@
 //! safety and (later) multiplayer replication.
 
 pub mod bake;
+pub use session::breaking;
 pub mod checks;
 pub mod clean;
 pub mod compact;
 pub mod error;
 pub mod film;
+pub mod fracture;
 pub mod generators;
 pub mod graph;
 pub mod handle;

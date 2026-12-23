@@ -22,6 +22,7 @@ use glam::{DVec3, IVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_api::{ApiError, ApiResult, Cancel};
+use voxel_net::breaking::Breaks;
 use voxel_sim::{EntityId, SimEvent, TICK_HZ, VoxelWorld};
 
 use super::{BotInput, PlaySession, StepReport, StepSpec, Until};
@@ -407,6 +408,14 @@ fn screen_lines(st: &super::BotState) -> Vec<String> {
 /// Empty when nothing does.
 pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<String> {
     let mut out = Vec::new();
+    if let Some(b) = e.props.get(voxel_net::breaking::BREAKS).and_then(|v| Breaks::read(v).ok()) {
+        let cracked = e.props.get(voxel_net::breaking::CRACKED).and_then(num).unwrap_or(0.0);
+        out.push(match b.strength.value() {
+            Some(s) if s.is_finite() && cracked > 0.0 => format!("breakable (strength {s}, {:.0}% cracked)", cracked * 100.0),
+            Some(s) if s.is_finite() => format!("breakable (strength {s})"),
+            _ => "unbreakable".into(),
+        });
+    }
     if e.character.is_some() {
         let base = sim.params.height;
         let h = sim.params_of(e.id).height;
@@ -998,6 +1007,14 @@ impl PlaySession {
                 SimEvent::TriggerEnter { trigger_name, entity, .. } if me_is(entity) => Some(format!("you entered zone {trigger_name}")),
                 SimEvent::TriggerLeave { trigger_name, entity, .. } if me_is(entity) => Some(format!("you left zone {trigger_name}")),
                 SimEvent::FellOut { entity } if me_is(entity) => Some("you fell out of the world".into()),
+                SimEvent::Broken {
+                    name, pieces, gone, by, ..
+                } => {
+                    let what = if name.is_empty() { "something" } else { name.as_str() };
+                    let who = if by.as_ref().is_some_and(me_is) { "you broke" } else { "broken:" };
+                    let left = if *gone { "nothing of it stands" } else { "part of it still stands" };
+                    Some(format!("{who} {what} into {pieces} pieces, {left}"))
+                }
                 SimEvent::BrokeOff { voxels, .. } => Some(format!("a piece of the world broke off ({voxels} voxels)")),
                 SimEvent::ProjectileHit { owner, target, damage, .. } => {
                     let by_me = owner.as_ref().is_some_and(me_is);
@@ -1297,13 +1314,15 @@ impl PlaySession {
         // Stuck on a post or a corner: this many tries to step round it.
         let mut nudges = 0u32;
         let mut nudge = false;
+        // In the air on a leap, to see where it comes down.
+        let mut leaping = false;
         let mut still_at = DVec3::splat(f64::MAX);
         let mut found = self.tick();
         if let Some(r) = self.bots[b].route.take()
             && (r.goal - goal).length() < 0.3
             && found < r.found + ROUTE_TICKS
         {
-            (path, next, short, nudges, found) = (r.path, r.next, r.short, r.nudges, r.found);
+            (path, next, short, nudges, leaping, found) = (r.path, r.next, r.short, r.nudges, r.leaping, r.found);
         }
         while ran < t.ticks {
             let pos = DVec3::from_array(self.bot_states()[b].pos);
@@ -1325,8 +1344,17 @@ impl PlaySession {
                 on_floor && ((from + leg * t) - pos).length() > 1.5
             });
             let still = ran >= still_since + 20;
-            if path.is_empty() || ((lost || still) && ran >= path_tick + 20) || ran >= path_tick + 300 {
+            // A leap that came down short: again from the exact spot.
+            let mut missed = false;
+            if leaping && on_floor {
+                leaping = false;
+                missed = path.get(next).is_some_and(|q| q.leap && flat(DVec3::from_array(q.pos), pos) > 0.6);
+            }
+            if path.is_empty() || missed || ((lost || still) && ran >= path_tick + 20) || ran >= path_tick + 300 {
                 nudge = still && !path.is_empty();
+                if missed || (lost && path.get(next).is_some_and(|q| q.leap)) {
+                    nudges += 1;
+                }
                 still_since = ran;
                 path = self
                     .nav_path_again(pos, goal, 40_000)
@@ -1396,6 +1424,7 @@ impl PlaySession {
                 step_input.r#move = Some([d.x, d.y]);
                 step_input.run = true;
                 step_input.jump = on_ground && next > 0 && flat(DVec3::from_array(path[next - 1].pos), pos) < 0.5;
+                leaping |= step_input.jump;
                 2
             } else {
                 step_input.toward = Some(target.to_array());
@@ -1451,6 +1480,7 @@ impl PlaySession {
                 next,
                 short,
                 nudges,
+                leaping,
                 found,
             });
         }

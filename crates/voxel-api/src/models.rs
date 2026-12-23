@@ -128,7 +128,7 @@ pub fn hash(m: &VoxelModel) -> String {
     hash_bytes(&encode(m))
 }
 
-fn hash_bytes(plain: &[u8]) -> String {
+pub(crate) fn hash_bytes(plain: &[u8]) -> String {
     blake3::hash(plain).to_hex()[..32].to_string()
 }
 

@@ -1,0 +1,5 @@
+model rocket
+color red #c8362a
+color grey #b8bcc0
+tube -0.18,0.06,0 0.12,0.06,0 r=0.045 color=grey
+tube 0.12,0.06,0 0.22,0.06,0 r=0.045,0.01 color=red
