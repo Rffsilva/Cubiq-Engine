@@ -26,6 +26,10 @@ use voxel_sim::{EntityId, SimEvent, TICK_HZ, VoxelWorld};
 
 use super::{BotInput, PlaySession, StepReport, StepSpec, Until};
 
+/// How long a way that was found is followed before looking again, in
+/// ticks (doors open, bridges fall).
+const ROUTE_TICKS: u64 = 300;
+
 /// Most things listed in one observation (they are tagged A to Z).
 pub const MAX_THINGS: usize = 26;
 /// Most map cells from the bot to the map's edge.
@@ -1294,6 +1298,13 @@ impl PlaySession {
         let mut nudges = 0u32;
         let mut nudge = false;
         let mut still_at = DVec3::splat(f64::MAX);
+        let mut found = self.tick();
+        if let Some(r) = self.bots[b].route.take()
+            && (r.goal - goal).length() < 0.3
+            && found < r.found + ROUTE_TICKS
+        {
+            (path, next, short, nudges, found) = (r.path, r.next, r.short, r.nudges, r.found);
+        }
         while ran < t.ticks {
             let pos = DVec3::from_array(self.bot_states()[b].pos);
             let flat = |a: DVec3, b: DVec3| glam::DVec2::new(a.x - b.x, a.z - b.z).length();
@@ -1313,8 +1324,8 @@ impl PlaySession {
                 let t = ((pos - from).dot(leg) / leg.length_squared().max(1e-9)).clamp(0.0, 1.0);
                 on_floor && ((from + leg * t) - pos).length() > 1.5
             });
-            let still = ran >= still_since + 45;
-            if path.is_empty() || ((lost || still) && ran >= path_tick + 30) || ran >= path_tick + 300 {
+            let still = ran >= still_since + 20;
+            if path.is_empty() || ((lost || still) && ran >= path_tick + 20) || ran >= path_tick + 300 {
                 nudge = still && !path.is_empty();
                 still_since = ran;
                 path = self
@@ -1332,6 +1343,7 @@ impl PlaySession {
                         }]
                     });
                 path_tick = ran;
+                found = self.tick();
                 next = 1.min(path.len().saturating_sub(1));
             }
             while next + 1 < path.len() {
@@ -1431,6 +1443,16 @@ impl PlaySession {
                 stopped = Some(w);
                 break;
             }
+        }
+        if no_path.is_none() && stopped.as_deref() != Some("arrived") {
+            self.bots[b].route = Some(super::Route {
+                goal,
+                path,
+                next,
+                short,
+                nudges,
+                found,
+            });
         }
         let mut rep = match report {
             Some(r) => r,

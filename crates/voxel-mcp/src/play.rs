@@ -733,6 +733,21 @@ struct Bot {
     /// The looping sounds its client had last time: slot, name, place,
     /// volume.
     heard_loops: Vec<(String, String, Option<[f64; 3]>, f32)>,
+    /// The way it was walking when its last turn ended.
+    route: Option<Route>,
+}
+
+/// A way found for a bot, kept from turn to turn: many short turns to the
+/// same goal look for it once.
+struct Route {
+    goal: DVec3,
+    path: Vec<voxel_sim::nav::Waypoint>,
+    next: usize,
+    /// It only leads near the goal.
+    short: bool,
+    nudges: u32,
+    /// Tick it was found on.
+    found: u64,
 }
 
 pub struct PlaySession {
@@ -908,6 +923,7 @@ impl PlaySession {
                 arrived: false,
                 seen_messages: 0,
                 heard_loops: Vec::new(),
+                route: None,
             });
         }
         s.pump()?;
