@@ -417,3 +417,56 @@ fn a_bent_finger_does_not_take_the_place_of_the_palm() {
     let twice = mine.iter().filter(|n| **n > 1).count();
     assert!(twice < 5, "{twice} dots belong to two faces");
 }
+
+/// A peg through a ball: where one hides the other, both are there.
+#[test]
+fn parts_stay_whole_where_they_touch() {
+    let m = read("model t\npart ball\n  ball size=0.4 color=#ff0000\npart peg on ball\n  box size=0.11,0.8,0.11 color=#0000ff");
+    let v = voxel_clay::voxels::voxels_in(&m, 0.02, false, &[], true);
+    let peg = |c: &&(glam::IVec3, voxel_clay::Paint, u32)| c.2 == 1;
+    let (shown, under): (Vec<_>, Vec<_>) = (v.cells.iter().filter(peg).collect(), v.under.iter().filter(peg).collect());
+    // 6 x 6 x 40 cells in all.
+    assert_eq!(shown.len() + under.len(), 1440);
+    assert!(under.len() > 400, "{}", under.len());
+    assert!(under.iter().any(|c| c.1.rgb.z > 0.9), "its own colour, not the ball's");
+    let alone = voxel_clay::voxels::voxels(&m, 0.02, false);
+    assert!(alone.under.is_empty() && alone.cells.len() == v.cells.len());
+}
+
+/// Melting many shapes together moves no colour from one onto the next.
+#[test]
+fn a_melted_part_keeps_its_colour() {
+    let m = read(
+        "model t\npart a\n  ball size=0.4 color=#ff0000\n  ball size=0.4 at=0.1,0,0 blend=0.2 color=#ff0000\npart b on a melt=0.2\n  ball size=0.4 at=0.4,0,0 color=#0000ff",
+    );
+    let f = Field::new(&m);
+    let g = &f.groups[0];
+    // Halfway between the middles of the last red ball and the blue one.
+    let at = |x: f32| f.paint(g, Vec3::new(x, 0.17, 0.0));
+    assert!(at(0.22).0.rgb.x > 0.95 && at(0.28).0.rgb.z > 0.95, "{:?} {:?}", at(0.22), at(0.28));
+    assert_eq!((at(0.22).1, at(0.28).1), (1, 2));
+    assert_eq!(f.part_at(0, Vec3::new(0.28, 0.17, 0.0)), 1);
+}
+
+#[test]
+fn the_links_of_a_chain_are_counted_both_ways() {
+    let wrong = |n: usize| {
+        let m = read(&format!(
+            "model t\nmeant link={n}\nball size=0.2\npart link on main at=0,0.1,0\n  ball size=0.1\npart link2 on link at=0,0.08,0\n  ball size=0.1\npart link3 on link2 at=0,0.08,0\n  ball size=0.1"
+        ));
+        let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
+        report(&quick(&m), &names, Some(&m)).wrong()
+    };
+    assert_eq!([1, 2, 3, 4].map(wrong), [0, 1, 0, 1]);
+}
+
+/// A painted plate with the same bend lies on the sheet all over.
+#[test]
+fn paint_follows_a_curved_plate() {
+    let m = read(
+        "model t\nplate -0.5,0 0.5,0 0.5,1 -0.5,1 plane=front thick=0.04 curve=0.3 color=#ffffff\npaint plate -0.1,-0.1 0.1,-0.1 0.1,0.1 -0.1,0.1 at=0,0.5,0.25 plane=front thick=0.06 curve=0.3 color=#ff0000",
+    );
+    let f = Field::new(&m);
+    let red = |z: f32| f.paint(&f.groups[0], Vec3::new(0.3 * (1.0 - 4.0 * z * z) + 0.02, 0.5, z)).0.rgb.y < 0.1;
+    assert!(red(0.16) && red(0.25) && red(0.34) && !red(0.1) && !red(0.4));
+}

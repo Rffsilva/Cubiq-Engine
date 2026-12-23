@@ -775,7 +775,8 @@ For a quick plain prop from a few words, `model_design` is enough.
   `4` (3.1 or 1.6 cm voxels), faces and hands `8` or `16` (8 or 4 mm): the
   workshop shows them that many times bigger, so a 0.5 m chair at detail 2 is built 1 m tall. `world_open` goes back
   to the level.
-- `prefab_preview` shows a prefab from four sides without touching a world.
+- `prefab_preview` shows a prefab from four sides without touching a world,
+  in its finest voxels; `zoom` and `look_at` show one bit of it large.
 - Place copies with the `edit` tool's `stamp` op:
   `{"op": "stamp", "prefab": "house", "at": [x, ground_y, z], "rotation": 90}`.
   `at` is the bottom centre; rotation is 0, 90, 180 or 270; `mirror`
@@ -836,7 +837,9 @@ For a quick plain prop from a few words, `model_design` is enough.
   the model workshop), `rig_save` it, and add clips with `motion_write`
   (Kata, above; it says what the movement looks like) or key by key with
   `clip_save`. "human" is a built-in person with elbows and knees.
-  Always look with `rig_preview` (a clip frame by frame) before using it.
+  Always look with `rig_preview` (a clip frame by frame) before using it;
+  `zoom` with `part` shows one part large, and giants are drawn in the
+  finest voxels that fit.
   Give an entity a rig (`rig` field) and scripts play clips with
   `game.play(id, "wave")`.
 - Sound: the engine has its own sounds for materials (footsteps on

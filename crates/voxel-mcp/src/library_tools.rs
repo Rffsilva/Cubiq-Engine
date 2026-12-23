@@ -206,8 +206,17 @@ impl VoxelServer {
                 notes.push(format!("drawn {scale:.0}x life size so its fine voxels show"));
             }
             notes.push(format!("library_add {{\"names\": [\"{}\"]}} copies it into the game", a.name));
-            self.model_sheet(ct, pic.model, pic.palette, &format!("library-{}", a.name), a.view, (tw, th), notes)
-                .await
+            self.model_sheet(
+                ct,
+                pic.model,
+                pic.palette,
+                &format!("library-{}", a.name),
+                a.view,
+                (tw, th),
+                None,
+                notes,
+            )
+            .await
         };
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)

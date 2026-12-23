@@ -102,6 +102,25 @@ pub struct PreviewArgs {
     pub tile_width: u32,
     #[serde(default = "tile_h")]
     pub tile_height: u32,
+    /// Come closer: 4 shows a quarter of it, as large as the whole was (1
+    /// to 32).
+    #[serde(default)]
+    pub zoom: Option<f64>,
+    /// With zoom: the place to look at, metres from its bottom centre
+    /// [x, y, z]. Left out: its middle.
+    #[serde(default)]
+    pub look_at: Option<[f64; 3]>,
+}
+
+/// Where a close-up looks, in world metres, and how much closer it is.
+pub(crate) type Close = (Option<DVec3>, f64);
+
+pub(crate) fn zoom(z: Option<f64>) -> Result<f64, ApiError> {
+    match z {
+        None => Ok(1.0),
+        Some(z) if (1.0..=32.0).contains(&z) => Ok(z),
+        Some(_) => Err(ApiError::invalid("zoom", "1 (all of it) to 32")),
+    }
 }
 
 fn tile_w() -> u32 {
@@ -199,7 +218,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Look at a prefab from four sides on a plain ground, without placing it in any world. Use after importing or copying to check it before stamping copies.",
+        description = "Look at a prefab from four sides on a plain ground, without placing it in any world, in its finest voxels. `zoom` and `look_at` show one bit of it large. Use after importing or copying to check it before stamping copies.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -207,14 +226,32 @@ impl VoxelServer {
         let go = async {
             let (tw, th) = (size("tile_width", a.tile_width)?, size("tile_height", a.tile_height)?);
             let name = a.name.clone();
-            let (model, palette) = self.session_call(move |s| Ok((s.prefab_model(&name)?, s.palette()))).await?;
-            let ext = model.size().as_dvec3() * VOXEL;
-            let note = format!(
+            let zoom = zoom(a.zoom)?;
+            let ((_, model, cell), palette) = self.session_call(move |s| Ok((s.prefab_object(&name)?, s.palette()))).await?;
+            let ext = model.size().as_dvec3() * cell;
+            let mut note = format!(
                 "{} is {:.2} x {:.2} x {:.2} m; shown with its bottom centre at the origin on grass",
                 a.name, ext.x, ext.y, ext.z
             );
-            self.model_sheet(ct, model, palette, &format!("prefab-{}", a.name), a.view, (tw, th), vec![note])
-                .await
+            let larger = VOXEL / cell;
+            if larger > 1.0 {
+                note += &format!(
+                    ", drawn {larger:.0}x life size so that its {:.1} mm voxels show, as they do on an entity or in a rig; stamped into the world it has the world's voxels",
+                    cell * 1000.0
+                );
+            }
+            let close = (a.look_at.map(|p| DVec3::from_array(p) * larger), zoom);
+            self.model_sheet(
+                ct,
+                model,
+                palette,
+                &format!("prefab-{}", a.name),
+                a.view,
+                (tw, th),
+                Some(close),
+                vec![note],
+            )
+            .await
         };
         let (img, data) = go.await.map_err(ToolError)?;
         image_result(&img, &data)
@@ -234,6 +271,7 @@ impl VoxelServer {
         label: &str,
         view: DebugView,
         (tw, th): (u32, u32),
+        close: Option<Close>,
         mut notes: Vec<String>,
     ) -> Result<(voxel_api::render::Image, Rendered), ApiError> {
         let sz = model.size();
@@ -264,8 +302,9 @@ impl VoxelServer {
             objects: Default::default(),
         };
         let ext = sz.as_dvec3() * VOXEL;
-        let centre = DVec3::new(0.0, ext.y * 0.5, 0.0);
-        let dist = (ext.length() * 1.1).max(1.5);
+        let (look, zoom) = close.unwrap_or((None, 1.0));
+        let centre = look.unwrap_or(DVec3::new(0.0, ext.y * 0.5, 0.0));
+        let dist = (ext.length() * 1.1).max(1.5) / zoom;
         let mut eyes = Vec::new();
         for (i, l) in ["FROM +X", "FROM +Z", "FROM -X", "FROM -Z"].iter().enumerate() {
             let ang = i as f64 * std::f64::consts::FRAC_PI_2 + 0.35;

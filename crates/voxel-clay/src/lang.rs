@@ -1591,9 +1591,45 @@ impl Reader {
         }
         for ((mut item, c), own) in new.into_iter().zip(places).zip(own) {
             item.place(h.frame * c.frame * own);
+            if item.op != Op::Add {
+                self.bend_along(&mut item);
+            }
             self.model.items.push(item);
         }
         Ok(())
+    }
+
+    /// A plate that paints or cuts a curved plate and has the same `curve=`
+    /// lies along it: the bend is that of the whole sheet, not one of its
+    /// own over its smaller width.
+    fn bend_along(&self, item: &mut Item) {
+        let Shape::Plate {
+            curve, plane, mid, reach, ..
+        } = &mut item.shape
+        else {
+            return;
+        };
+        if *curve == 0.0 {
+            return;
+        }
+        for host in self.model.items.iter().rev().filter(|i| i.part == item.part && i.op == Op::Add) {
+            let Shape::Plate {
+                curve: c,
+                plane: p,
+                mid: m,
+                reach: r,
+                ..
+            } = &host.shape
+            else {
+                continue;
+            };
+            let way = host.back * item.frame;
+            if c == curve && p == plane && way.matrix3.abs_diff_eq(glam::Mat3A::IDENTITY, 1e-3) {
+                *mid = m - plane.flat(way.translation.into()).0.x;
+                *reach = *r;
+                return;
+            }
+        }
     }
 
     /// The twigs as seen from a part.

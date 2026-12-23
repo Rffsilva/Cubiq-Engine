@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use glam::{IVec3, Vec3};
 
-use crate::field::{Field, Paint};
+use crate::field::{Field, Group, Paint};
 use crate::mesh::Mesh;
 use crate::model::Model;
 
@@ -18,89 +18,164 @@ pub struct Voxels {
     pub size: IVec3,
     /// Colour and part of each filled cell.
     pub cells: Vec<(IVec3, Paint, u32)>,
+    /// Cells that another part fills too, once more for each part that is
+    /// hidden there: without them it would have a hole when they part.
+    pub under: Vec<(IVec3, Paint, u32)>,
 }
 
 /// Fills cells of `cell` metres. `paint` false leaves colours plain grey.
 pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
-    voxels_in(model, cell, finish, &[])
+    voxels_in(model, cell, finish, &[], false)
 }
 
 /// Like [`voxels`], but only cells with their middle in one of the boxes
-/// `within` (none: everywhere).
-pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]) -> Voxels {
+/// `within` (none: everywhere), and with `under` also those that another
+/// part hides.
+pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
     let f = Field::new(model);
     let lo = (f.lo / cell).floor().as_ivec3() - IVec3::ONE;
     let hi = (f.hi / cell).ceil().as_ivec3() + IVec3::ONE;
     let size = hi - lo;
     let slices: Vec<i32> = (0..size.y).collect();
-    let rows = crate::mesh::spread(slices, |y| {
-        let mut out = Vec::new();
+    let near = |lo: f32, hi: f32, v: f32| lo <= v + cell && hi >= v - cell;
+    let slices = crate::mesh::spread(slices, |y| {
+        let (mut out, mut covered) = (Vec::new(), Vec::new());
         let yy = (lo.y + y) as f32 * cell + cell * 0.5;
-        let here: Vec<&crate::field::Group> = f.groups.iter().filter(|g| g.lo.y <= yy + cell && g.hi.y >= yy - cell).collect();
-        if here.is_empty() {
-            return out;
-        }
+        let level: Vec<&Group> = f.groups.iter().filter(|g| near(g.lo.y, g.hi.y, yy)).collect();
+        let mut row: Vec<Filled> = Vec::new();
         for z in 0..size.z {
             let zz = (lo.z + z) as f32 * cell + cell * 0.5;
             // The stretches of this row to fill.
-            let row: Vec<(f32, f32)> = within
+            let stretches: Vec<(f32, f32)> = within
                 .iter()
                 .filter(|b| b.0.y <= yy && yy <= b.1.y && b.0.z <= zz && zz <= b.1.z)
                 .map(|b| (b.0.x, b.1.x))
                 .collect();
-            if row.is_empty() && !within.is_empty() {
+            if stretches.is_empty() && !within.is_empty() {
                 continue;
             }
-            let mut x = 0;
-            let mut last = None;
-            while x < size.x {
-                let p = Vec3::new((lo.x + x) as f32 * cell + cell * 0.5, yy, zz);
-                if !within.is_empty() && !row.iter().any(|r| r.0 <= p.x && p.x <= r.1) {
-                    x += 1;
+            let at = |x: i32| Vec3::new((lo.x + x) as f32 * cell + cell * 0.5, yy, zz);
+            row.clear();
+            for (k, g) in level.iter().enumerate().filter(|(_, g)| near(g.lo.z, g.hi.z, zz)) {
+                march(&f, g, k, cell, &at, size.x, &stretches, &mut row);
+            }
+            row.sort_by_key(|c| (c.x, c.group));
+            let mut last: Option<Paint> = None;
+            for here in row.chunk_by(|a, b| a.x == b.x) {
+                let (top, p) = (&here[0], at(here[0].x));
+                let g = level[top.group];
+                // Deep inside nobody sees the colour: the last one does.
+                let paint = match last {
+                    Some(c) if top.d < -1.5 * cell => c,
+                    _ => {
+                        let c = f.block(g, p, cell).0;
+                        if finish { f.finish(c, p, slope(&f, g, p, cell)) } else { c }
+                    }
+                };
+                last = Some(paint);
+                let part = |c: &Filled| model.items[c.item].part;
+                out.push((IVec3::new(top.x, y, z), paint, part(top) as u32));
+                if !under || here.len() == 1 {
                     continue;
                 }
-                let mut best = (1e9f32, None);
-                for g in &here {
-                    let away = (g.lo - p).max(p - g.hi).max(Vec3::ZERO).length();
-                    if away < best.0 {
-                        // Thin things may slip between the middles of cells.
-                        let hit = f.at(g, p);
-                        let d = hit.d - if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
-                        if d < best.0 {
-                            best = (d, Some((*g, hit)));
-                        }
+                let skin = here.iter().map(|c| c.d).fold(f32::MAX, f32::min) > -cell;
+                for (i, c) in here.iter().enumerate().skip(1) {
+                    if here[..i].iter().any(|o| part(o) == part(c)) {
+                        continue;
                     }
-                }
-                if let (d, Some((g, hit))) = best
-                    && d < 0.0
-                {
-                    // Deep inside nobody sees the colour: the last one does.
-                    let (c, item) = match last {
-                        Some(c) if d < -1.5 * cell => (c, hit.item),
-                        _ => {
-                            let (c, item) = f.block(g, p, cell);
-                            let e = cell * 0.5;
-                            let slope = |v: Vec3| f.at(g, p + v * e).d - hit.d;
-                            let n = || Vec3::new(slope(Vec3::X), slope(Vec3::Y), slope(Vec3::Z)).normalize_or(Vec3::Y);
-                            (if finish { f.finish(c, p, n()) } else { c }, item)
+                    // Two skins in one place look the same, or they would
+                    // flicker.
+                    let paint = if skin || c.d < -1.5 * cell {
+                        paint
+                    } else {
+                        let g = level[c.group];
+                        let own = f.block(g, p, cell).0;
+                        if finish {
+                            f.finish_open(own, p, slope(&f, g, p, cell))
+                        } else {
+                            own
                         }
                     };
-                    last = Some(c);
-                    out.push((IVec3::new(x, y, z), c, model.items[item].part as u32));
-                    x += 1;
-                } else {
-                    x += ((best.0 / cell * 0.6) as i32).max(1);
+                    covered.push((IVec3::new(c.x, y, z), paint, part(c) as u32));
                 }
             }
         }
-        out
+        (out, covered)
     });
-    let cells: Vec<_> = rows.into_iter().flatten().collect();
+    let (mut cells, mut covered) = (Vec::new(), Vec::new());
+    for (a, b) in slices {
+        cells.extend(a);
+        covered.extend(b);
+    }
     Voxels {
         cell,
         origin: lo.as_vec3() * cell,
         size,
         cells,
+        under: covered,
+    }
+}
+
+/// A cell of a row that a group fills.
+struct Filled {
+    x: i32,
+    /// Its place in the list of groups at this height.
+    group: usize,
+    d: f32,
+    item: usize,
+}
+
+/// Which way a group's surface faces near a cell.
+fn slope(f: &Field, g: &Group, p: Vec3, cell: f32) -> Vec3 {
+    let e = cell * 0.5;
+    let d = f.at(g, p).d;
+    let s = |v: Vec3| f.at(g, p + v * e).d - d;
+    Vec3::new(s(Vec3::X), s(Vec3::Y), s(Vec3::Z)).normalize_or(Vec3::Y)
+}
+
+/// Finds the cells one group fills in a row, in leaps where it can.
+#[allow(clippy::too_many_arguments)]
+fn march(
+    f: &Field,
+    g: &Group,
+    group: usize,
+    cell: f32,
+    at: &impl Fn(i32) -> Vec3,
+    end: i32,
+    stretches: &[(f32, f32)],
+    row: &mut Vec<Filled>,
+) {
+    // Thin things may slip between the middles of cells.
+    let more = if g.thin < cell * 1.2 { cell * 0.35 } else { 0.0 };
+    let from = at(0).x;
+    let mut x = (((g.lo.x - from) / cell).floor() as i32 - 1).max(0);
+    let end = (((g.hi.x - from) / cell).ceil() as i32 + 2).min(end);
+    let asked = |x: i32| stretches.is_empty() || stretches.iter().any(|r| r.0 <= at(x).x && at(x).x <= r.1);
+    while x < end {
+        if !asked(x) {
+            x += 1;
+            continue;
+        }
+        let hit = f.at(g, at(x));
+        let (d, item) = (hit.d - more, hit.item);
+        if d >= 0.0 {
+            x += ((d / cell * 0.6) as i32).max(1);
+            continue;
+        }
+        // Well inside, the cells around are inside too.
+        let it = &f.model.items[item];
+        let room = (-d).min(it.shape.thinnest() * it.stretch * 0.5);
+        let run = if g.alone { (room / cell * 0.5) as i32 } else { 0 };
+        for k in 0..=run {
+            let d = d + k as f32 * cell;
+            if k > 0 && (d > -1.5 * cell || x + 1 >= end) {
+                break;
+            }
+            if asked(x) {
+                row.push(Filled { x, group, d, item });
+            }
+            x += 1;
+        }
     }
 }
 

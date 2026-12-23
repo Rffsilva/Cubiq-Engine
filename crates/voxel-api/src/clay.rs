@@ -17,7 +17,6 @@ use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::materials::MaterialSpec;
-use crate::mesh_import::reduce_colours;
 use crate::prefabs::{PrefabInfo, check_description};
 use crate::session::Session;
 use crate::session::rigs::RigInfo;
@@ -93,6 +92,56 @@ pub struct ClaySaved {
     /// weights, pictures and coarser copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smooth: Option<String>,
+}
+
+/// Picks at most `k` colours to stand for all of them. How far apart they
+/// look counts for more than how often they are used, so that a pair of
+/// small bright eyes keeps its colour in a big dark model.
+fn few_colours(hist: &HashMap<[u8; 3], u64>, k: usize) -> HashMap<[u8; 3], [u8; 3]> {
+    let mut all: Vec<([u8; 3], u64)> = hist.iter().map(|(c, n)| (*c, *n)).collect();
+    all.sort_unstable_by_key(|c| (std::cmp::Reverse(c.1), c.0));
+    if all.len() <= k {
+        return all.into_iter().map(|(c, _)| (c, c)).collect();
+    }
+    let rgb = |c: [u8; 3]| glam::Vec3::from_array(c.map(|v| v as f32));
+    let looks: Vec<glam::Vec3> = all.iter().map(|c| voxel_clay::compare::lab(rgb(c.0) / 255.0)).collect();
+    // Each new one is the worst served so far.
+    let mut picks = vec![looks[0]];
+    let mut far: Vec<f32> = looks.iter().map(|l| l.distance_squared(picks[0])).collect();
+    while picks.len() < k {
+        let need = |i: usize| far[i] * (all[i].1 as f32).powf(0.25);
+        let Some(i) = (0..all.len()).max_by(|a, b| need(*a).total_cmp(&need(*b)).then(b.cmp(a))) else {
+            break;
+        };
+        picks.push(looks[i]);
+        for (f, l) in far.iter_mut().zip(&looks) {
+            *f = f.min(l.distance_squared(looks[i]));
+        }
+    }
+    // Then each moves to the middle of those it stands for.
+    let mut own = vec![0; all.len()];
+    let mut mean = vec![(glam::Vec3::ZERO, 0.0f32); picks.len()];
+    for _ in 0..5 {
+        let mut mid = vec![(glam::Vec3::ZERO, 0.0f32); picks.len()];
+        mean.fill((glam::Vec3::ZERO, 0.0));
+        for (i, l) in looks.iter().enumerate() {
+            own[i] = (0..picks.len())
+                .min_by(|a, b| l.distance_squared(picks[*a]).total_cmp(&l.distance_squared(picks[*b])))
+                .unwrap_or(0);
+            let n = all[i].1 as f32;
+            mid[own[i]].0 += *l * n;
+            mid[own[i]].1 += n;
+            mean[own[i]].0 += rgb(all[i].0) * n;
+            mean[own[i]].1 += n;
+        }
+        for (p, m) in picks.iter_mut().zip(mid) {
+            if m.1 > 0.0 {
+                *p = m.0 / m.1;
+            }
+        }
+    }
+    let out = |i: usize| (mean[i].0 / mean[i].1.max(1.0)).round().to_array().map(|v| v as u8);
+    all.iter().zip(&own).map(|(c, i)| (c.0, out(*i))).collect()
 }
 
 /// A model as one smooth jointed skin in a GLB file, and its faces.
@@ -245,12 +294,17 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
             })?,
     };
     let cell = (VOXEL / detail as f64) as f32;
-    let voxels = |m: &Model, cell: f32, within: &[(glam::Vec3, glam::Vec3)]| {
-        let v = voxel_clay::voxels::voxels_in(m, cell, true, within);
+    // The cells that show, and those of parts hidden behind others.
+    let voxels = |m: &Model, cell: f32, within: &[(glam::Vec3, glam::Vec3)], under: bool| {
+        let v = voxel_clay::voxels::voxels_in(m, cell, true, within, under);
         let from = (v.origin / cell).round().as_ivec3();
-        v.cells.into_iter().map(move |(p, c, part)| (p + from, c, part)).collect::<Vec<_>>()
+        let place = |c: Vec<(IVec3, Paint, u32)>| c.into_iter().map(|(p, c, part)| (p + from, c, part)).collect::<Vec<_>>();
+        (place(v.cells), place(v.under))
     };
-    let whole = boxed(voxels(&posed, cell, &[]).into_iter().map(|c| (c.0, c.1)).collect());
+    // A model that is not posed looks the same as its rig.
+    let same = rig && model.poses.is_empty() && detail == rig_detail;
+    let shown = voxels(&posed, cell, &[], same);
+    let whole = boxed(shown.0.iter().map(|c| (c.0, c.1)).collect());
     if whole.cells.is_empty() {
         return Err(ApiError::invalid(
             "source",
@@ -262,10 +316,10 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
     let mut parts = Vec::new();
     if rig {
         let cell = (VOXEL / rig_detail as f64) as f32;
-        let cells = voxels(&model, cell, &[]);
+        let (cells, under) = if same { shown } else { voxels(&model, cell, &[], true) };
         floor = cells.iter().map(|c| c.0.y).min().unwrap_or(0) as f32 * cell;
         let cut = Cut::new(&model, &cells);
-        parts = cut.parts(&model, cells, rig_detail);
+        parts = cut.parts(&model, cells, under, rig_detail);
         let close = fine
             .close
             .unwrap_or(if fine.detail.is_none() { rig_detail * 2 } else { rig_detail });
@@ -294,7 +348,7 @@ fn finer(
     cut: &Cut,
     parts: &mut [RigPart],
     detail: u8,
-    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)]) -> Vec<(IVec3, Paint, u32)>,
+    voxels: impl Fn(&Model, f32, &[(glam::Vec3, glam::Vec3)], bool) -> (Vec<(IVec3, Paint, u32)>, Vec<(IVec3, Paint, u32)>),
 ) {
     let cell = (VOXEL / detail as f64) as f32;
     let looked = looked_at(m);
@@ -311,7 +365,8 @@ fn finer(
     if boxes.is_empty() {
         return;
     }
-    let again = cut.parts(m, voxels(m, cell, &boxes), detail);
+    let (cells, under) = voxels(m, cell, &boxes, true);
+    let again = cut.parts(m, cells, under, detail);
     for (k, p) in again.into_iter().enumerate() {
         let s = p.cells.size.as_i64vec3();
         let fits = s.max_element() <= MAX_MODEL_EDGE as i64 && s.element_product() <= MAX_MODEL_VOXELS as i64;
@@ -388,7 +443,9 @@ impl Cut {
     }
 
     /// The rig's parts from the voxels of the model at rest, in order.
-    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
+    /// `under` are cells of parts that others hide there: each part is
+    /// whole, so that no hole opens where two of them touched.
+    fn parts(&self, m: &Model, cells: Vec<(IVec3, Paint, u32)>, under: Vec<(IVec3, Paint, u32)>, detail: u8) -> Vec<RigPart> {
         let cell = (VOXEL / detail as f64) as f32;
         let mut out: Vec<Vec<(IVec3, Paint)>> = vec![Vec::new(); self.ids.len()];
         for (p, c, part) in cells {
@@ -400,6 +457,9 @@ impl Cut {
                     out[if k == *kid { *par } else { *kid }].push((p, c));
                 }
             }
+        }
+        for (p, c, part) in under {
+            out[self.own[part as usize]].push((p, c));
         }
         self.ids
             .iter()
@@ -619,11 +679,11 @@ impl Session {
             } else if k == 0 {
                 (most * 3).div_ceil(4)
             } else {
-                (most / 8).max(1)
+                (most / 8).max(4).min(most.max(1))
             };
             let (metal, glow) = (k == 1, if k == 2 { 0.8f32 } else { 0.0 });
             let mut ids: HashMap<[u8; 3], u16> = HashMap::new();
-            let less = reduce_colours(h, share);
+            let less = few_colours(h, share);
             let mut order: Vec<_> = less.iter().collect();
             order.sort_unstable();
             for (from, to) in order {
@@ -697,5 +757,23 @@ impl Session {
         let model = VoxelModel::new(s, voxels)
             .ok_or_else(|| ApiError::new(ErrorCode::LimitExceeded, "the model is too big").with_field("source"))?;
         self.save_prefab_detail(name, model, detail, about, source, overwrite)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_bright_colour_is_kept() {
+        // Many shades of orange and a few blue dots.
+        let mut hist: HashMap<[u8; 3], u64> = (0..60).map(|i| ([200 + i / 2, 120 + i, 40 + i / 3], 500)).collect();
+        hist.insert([59, 224, 200], 12);
+        let few = few_colours(&hist, 3);
+        assert_eq!(few[&[59, 224, 200]], [59, 224, 200]);
+        let mut left: Vec<_> = few.values().collect();
+        left.sort_unstable();
+        left.dedup();
+        assert_eq!(left.len(), 3);
     }
 }

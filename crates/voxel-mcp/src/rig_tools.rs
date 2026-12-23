@@ -91,6 +91,14 @@ pub struct RigPreviewArgs {
     pub tile_width: u32,
     #[serde(default = "tile_h")]
     pub tile_height: u32,
+    /// Come closer: 4 shows a quarter of it, as large as the whole was (1
+    /// to 32).
+    #[serde(default)]
+    pub zoom: Option<f64>,
+    /// With zoom: the part to look at, for example "head". Left out: the
+    /// middle.
+    #[serde(default)]
+    pub part: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy, Deserialize, JsonSchema)]
@@ -176,7 +184,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Pictures of a rig: its rest pose from four sides, or a clip frame by frame side by side (time under each frame), with the models it carries (carry). Use after rig_save or clip_save to see that parts join up and motions look right. Figures are drawn larger than life so their fine voxels show (the note says how much).",
+        description = "Pictures of a rig: its rest pose from four sides, or a clip frame by frame side by side (time under each frame), with the models it carries (carry). `zoom` with `part` shows one part large. Use after rig_save or clip_save to see that parts join up and motions look right. Figures are drawn larger than life so their fine voxels show (the note says how much).",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Rendered>()
     )]
@@ -186,9 +194,11 @@ impl VoxelServer {
             if !(1..=8).contains(&a.frames) {
                 return Err(ApiError::invalid("frames", "1 to 8 frames"));
             }
+            let zoom = crate::prefab_tools::zoom(a.zoom)?;
             let (name, clip, frames, carry) = (a.name.clone(), a.clip.clone(), a.frames, a.carry.clone());
+            let part = a.part.clone();
             // Each frame posed into one model, all standing in a row along z.
-            let (models, palette, times, scale) = self
+            let (posed, palette, times, spots) = self
                 .session_call(move |s| {
                     let rig = s.rig_get(&name)?;
                     let mut times = Vec::new();
@@ -215,23 +225,31 @@ impl VoxelServer {
                             poses.push(rig.rest());
                         }
                     }
-                    let mut models = Vec::new();
-                    let mut scale = 1.0;
-                    for p in &poses {
-                        let (m, v, feet) = s.rig_pose_carrying(&rig, p, &carry)?;
-                        scale = VOXEL / v;
-                        models.push((Arc::new(m), feet));
-                    }
-                    Ok((models, s.palette(), times, scale))
+                    let part = match &part {
+                        None => None,
+                        Some(p) => Some(rig.part_index(p).ok_or_else(|| {
+                            let have: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();
+                            ApiError::invalid("part", format!("the rig has no part '{p}' (it has: {})", have.join(", ")))
+                        })?),
+                    };
+                    let posed: Vec<_> = poses
+                        .iter()
+                        .map(|p| s.rig_pose_carrying(&rig, p, &carry))
+                        .collect::<Result<_, _>>()?;
+                    // The parts looked at, metres from the feet.
+                    let spots: Vec<Option<DVec3>> = poses.iter().map(|p| part.map(|i| rig.pose(p)[i].centre)).collect();
+                    Ok((posed, s.palette(), times, spots))
                 })
                 .await?;
+            let models: Vec<_> = posed.into_iter().map(|(m, v, feet)| (Arc::new(m), VOXEL / v, feet)).collect();
+            let scale = models.iter().map(|m| m.1).fold(0.0, f64::max);
             let edits = Arc::new(EditList::default());
-            let height = models.iter().map(|(m, _)| m.size().y as f64 * VOXEL).fold(0.0, f64::max);
+            let height = models.iter().map(|(m, ..)| m.size().y as f64 * VOXEL).fold(0.0, f64::max);
             let width = models
                 .iter()
-                .map(|(m, _)| m.size().x.max(m.size().z) as f64 * VOXEL)
+                .map(|(m, ..)| m.size().x.max(m.size().z) as f64 * VOXEL)
                 .fold(0.0, f64::max);
-            let dist = (height * 1.3).max(2.0);
+            let dist = (height.max(width) * 1.3).max(2.0);
             // Frames stand in a row across the line of sight, far enough
             // apart that each picture shows one.
             let across = match a.side {
@@ -240,7 +258,7 @@ impl VoxelServer {
             };
             let spacing = ((dist * 1.4 + width) / VOXEL).ceil() as i32;
             let mut centres = Vec::new();
-            for (i, (m, feet)) in models.iter().enumerate() {
+            for (i, (m, scale, feet)) in models.iter().enumerate() {
                 let base = across * (i as i32 * spacing);
                 let origin = base - feet.round().as_ivec3();
                 edits.push(Edit {
@@ -255,7 +273,8 @@ impl VoxelServer {
                     mode: EditMode::Stamp { carve_air: false },
                     material: 0,
                 });
-                centres.push(base.as_dvec3() * VOXEL);
+                let look = spots[i].map_or(DVec3::Y * height * 0.5, |p| p * *scale);
+                centres.push(base.as_dvec3() * VOXEL + look);
             }
             let ground = Generator::Flat(Flat {
                 height: 0.0,
@@ -291,7 +310,8 @@ impl VoxelServer {
                 times.iter().map(|t| (d, format!("t = {:.2} s", t.unwrap_or(0.0)))).collect()
             };
             for (i, (d, label)) in dirs.into_iter().enumerate() {
-                let c = centres[if rest { 0 } else { i }] + DVec3::Y * height * 0.5;
+                let c = centres[if rest { 0 } else { i }];
+                let dist = dist / zoom;
                 let eye = c + d.normalize() * dist + DVec3::Y * dist * 0.2;
                 let (yaw, pitch) = look_angles(c - eye);
                 views.push(ViewRequest {

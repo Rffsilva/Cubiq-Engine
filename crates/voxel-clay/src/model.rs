@@ -127,6 +127,16 @@ impl Item {
         if self.hollow > 0.0 { d.max(-d - self.hollow) } else { d }
     }
 
+    /// The distance, or something at least as big as `most` if it is not
+    /// nearer than that: far shapes cost less.
+    pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
+        if self.hollow > 0.0 {
+            return self.distance(p);
+        }
+        let most = (most / self.stretch.max(1e-9)).max(0.0);
+        self.shape.distance_within(self.back.transform_point3(p), most) * self.stretch
+    }
+
     pub fn bounds(&self) -> (Vec3, Vec3) {
         // A tilted box would bound a tilted tube loosely: use the stops.
         if let Shape::Tube { stops, .. } = &self.shape {

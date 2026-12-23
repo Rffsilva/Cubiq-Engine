@@ -54,6 +54,8 @@ How shapes meet in a part:
 - `cut ball ...` takes away, `keep box ...` leaves only what is inside.
 - `paint ball ... color=red` colours without changing the form: eyes'
   irises, bellies, spots, stripes of clothing. `blend=` softens its edge.
+  On a `plate` with `curve=`, a `paint plate` (or `cut plate`) with the same
+  `plane=` and `curve=` lies along the bend.
 - `raise tube ...` and `dent tube ...` work the skin that is there, like a
   finger in clay: veins, wrinkles, scars, folds, the line between two
   muscles. `r=` is how wide the stroke is, `by=` how high or deep. The
@@ -114,11 +116,16 @@ before the side reads `arm2_r`; the parts of an extra arm `arm3` are
 one `pair` line serves both sides. Positive `turn` bends forward, leans to
 the right and twists to the right.
 
-`melt=0.05` lets a part flow into its parent without a seam (shoulders,
-necks). `to NAME` goes back to add more to a part; `bare NAME` removes its
-shapes but keeps the joint; `drop NAME` removes it.
+Parts may touch or sink into each other: each stays whole under the other,
+so nothing is missing when they move apart. `melt=0.05` lets a part flow into
+its parent without a seam (shoulders, necks). `to NAME` goes back to add more
+to a part; `bare NAME` removes its shapes but keeps the joint; `drop NAME`
+removes it.
 
-`meant wing=6 arm=3 leg=2` says what must be there; the engine counts.
+`meant wing=6 arm=3 leg=2` says what must be there; the engine counts. Parts
+of one name that hang on each other (`tail tail2 tail3`, the links of a
+chain) are one tail in three pieces: `meant tail=1` and `meant tail=3` are
+both right.
 
 `pose arm swing=30 spread=20` shows it posed, in Kata's words (`bend lean
 twist swing spread`), without changing the model at rest.
@@ -194,8 +201,10 @@ KIT_TABLE
 part), `shoulder`, `hip_side`, `leg_long`. Its head's joint is at the chin:
 the top of the head is `head_size` up, the eyes at half.
 
-Your own pieces: `def NAME a=1 b=0.5` ... `end`. Inside, `for i 1..6` ...
-`end` and `if a>1` ... `else` ... `end`.
+Your own pieces: `def NAME a=1 b=0.5` ... `end`, used like a kit piece.
+Inside, `for i 1..6` ... `end` and `if a>1` ... `else` ... `end`. A piece may
+`cut`, `keep`, `paint`, `raise` and `dent` too: that works on the piece's own
+shapes and never on what is around it.
 
 For clothes and armour: put them in a part of their own on the joint they
 move with, and size them from `head_size`, `body_unit` and `arm_thick`, not

@@ -141,7 +141,7 @@ impl Shape {
                     *round,
                 )
             }
-            Shape::Tube { stops, flat } => tube(p, stops, *flat),
+            Shape::Tube { stops, flat } => tube(p, stops, *flat, f32::MAX),
             Shape::Lathe { line } => outline(Vec2::new(p.xz().length(), p.y), line, true),
             Shape::Plate {
                 line,
@@ -189,6 +189,19 @@ impl Shape {
             }
             Shape::Many(all) => all.iter().map(|s| s.distance(p)).fold(f32::MAX, f32::min),
             Shape::Skin(s) => s.distance(p),
+        }
+    }
+
+    /// The distance, or something at least as big as `most` if it is no
+    /// nearer than that.
+    pub fn distance_within(&self, p: Vec3, most: f32) -> f32 {
+        match self {
+            Shape::Tube { stops, flat } => tube(p, stops, *flat, most),
+            Shape::Hull { planes, round, .. } => {
+                let d = planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max) - round;
+                if d >= most { d } else { self.distance(p) }
+            }
+            _ => self.distance(p),
         }
     }
 
@@ -269,8 +282,9 @@ impl Shape {
     }
 }
 
-fn tube(p: Vec3, stops: &[Stop], flat: bool) -> f32 {
-    let mut best = f32::MAX;
+/// `most`: see [`Shape::distance_within`].
+fn tube(p: Vec3, stops: &[Stop], flat: bool, most: f32) -> f32 {
+    let mut best = most;
     let last = stops.len().saturating_sub(2);
     for (i, w) in stops.windows(2).enumerate() {
         let (a, b) = (&w[0], &w[1]);

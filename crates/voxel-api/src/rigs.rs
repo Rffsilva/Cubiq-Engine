@@ -287,13 +287,21 @@ fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(Voxel
             }
         }
         lo = lo.min(DVec3::ZERO);
-        let size = ((hi - lo) / v).ceil().as_ivec3().max(IVec3::ONE);
-        if size.max_element() > MAX_MODEL_EDGE || (size.x as usize) * (size.y as usize) * (size.z as usize) > MAX_MODEL_VOXELS {
-            return Err(ApiError::new(
-                ErrorCode::LimitExceeded,
-                "the posed rig is too large to show as one model",
-            ));
-        }
+        // A big one is shown in the finest voxels that fit.
+        let mut v = v;
+        let size = loop {
+            let size = ((hi - lo) / v).ceil().max(DVec3::ONE);
+            if size.max_element() <= MAX_MODEL_EDGE as f64 && size.element_product() <= MAX_MODEL_VOXELS as f64 {
+                break size.as_ivec3();
+            }
+            if !v.is_finite() || v > 1e3 {
+                return Err(ApiError::new(
+                    ErrorCode::LimitExceeded,
+                    "the posed rig is too large to show as one model",
+                ));
+            }
+            v *= 1.25;
+        };
         let mut voxels = vec![0u16; (size.x * size.y * size.z) as usize];
         for (m, vs, centre, rot) in parts {
             let ms = m.size();
