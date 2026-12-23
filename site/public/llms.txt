@@ -13,6 +13,11 @@ Install on Windows (PowerShell): `irm https://github.com/Rffsilva/Cubiq-Engine/r
 - [Shipping a game](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/docs/shipping.md)
 - [Releases](https://github.com/Rffsilva/Cubiq-Engine/releases)
 
+## Games made with it
+
+- [Games to download](https://cubiqengine.com/demos): Emberwick, Loamhold and Moonlit Blade, for Mac and Windows
+- [Their source](https://github.com/Rffsilva/Cubiq-game-studio): each game is a complete Cubiq project
+
 ## Languages
 
 - [Clay](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-clay/src/LANGUAGE.md): 3D models
