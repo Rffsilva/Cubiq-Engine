@@ -125,6 +125,10 @@ With none of them set, the release is made with an unsigned Mac build and
 a warning. With only some, or if Apple refuses the program, the release
 stops. Renew the certificate secret when the certificate expires.
 
+To test the secrets without publishing, run the "Check Mac signing" workflow
+(`.github/workflows/check-signing.yml`) from the Actions page. It signs a tiny
+program with the same script. Do this after changing a secret.
+
 Only apps can carry Apple's approval inside them; for a bare program like
 `cubiq`, the Mac asks Apple online the first time it runs.
 
