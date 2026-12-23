@@ -3,6 +3,7 @@
 
 use glam::{Affine3A, Mat3A, Vec3};
 
+use crate::body::Body;
 use crate::shape::Shape;
 use crate::style::Style;
 
@@ -19,6 +20,10 @@ pub struct Model {
     /// Turns of joints for looking at it, away from its rest.
     pub poses: Vec<(usize, Affine3A)>,
     pub notes: Vec<String>,
+    /// A real person's body, when the text starts from one.
+    pub body: Option<Body>,
+    /// Meant to be shown smooth, as one bending skin, not as voxels.
+    pub smooth: bool,
 }
 
 impl Model {
@@ -62,6 +67,8 @@ pub struct Part {
     pub parent: Option<usize>,
     /// The part's own frame in the model.
     pub frame: Affine3A,
+    /// Its shapes bend with the body under them, as cloth does.
+    pub cling: bool,
     /// Runs into its parent without a seam, over this distance.
     pub melt: f32,
     /// How much finer than usual it is worked out.

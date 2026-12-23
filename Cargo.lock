@@ -4950,6 +4950,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "voxel-human",
  "voxel-mesh",
 ]
 
@@ -5072,7 +5073,6 @@ dependencies = [
  "voxel-fx",
  "voxel-gen",
  "voxel-grain",
- "voxel-human",
  "voxel-kata",
  "voxel-library",
  "voxel-net",

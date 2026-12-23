@@ -1059,6 +1059,31 @@ impl<'a> Field<'a> {
         (out, item)
     }
 
+    /// What raised, dented and painted strokes do to a place on a skin that
+    /// is there already: how far it moves out, and its colour.
+    pub fn worked(&self, p: Vec3, paint: Paint) -> (f32, Paint) {
+        let (mut up, mut out) = (0.0, paint);
+        for (i, it) in self.model.items.iter().enumerate() {
+            let (lo, hi) = self.boxes[i];
+            match it.op {
+                Op::Press(by) => up += by * self.felt(i, p),
+                Op::Paint if (lo - p).max(p - hi).max(Vec3::ZERO).length() <= it.blend * 0.5 => {
+                    let e = it.distance(p);
+                    let t = if it.blend > 0.0 {
+                        (0.5 - e / it.blend).clamp(0.0, 1.0)
+                    } else {
+                        (e < 0.0) as u8 as f32
+                    };
+                    if t > 0.0 {
+                        out = out.mix(self.item_paint(i, p), t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (up, out)
+    }
+
     /// Colour with the style laid over it. `n` points out of the surface.
     pub fn finish(&self, paint: Paint, p: Vec3, n: Vec3) -> Paint {
         self.finish_with(paint, p, n, self.corners(p, n))
