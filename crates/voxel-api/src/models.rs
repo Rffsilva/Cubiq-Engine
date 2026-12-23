@@ -35,24 +35,30 @@ const MAX_FILE: u64 = 20 + 6 * MAX_MODEL_VOXELS as u64;
 const PREFAB_FORMAT: u32 = 1;
 
 pub fn encode(m: &VoxelModel) -> Vec<u8> {
-    let mut runs: Vec<(u32, u16)> = Vec::new();
-    for &v in m.voxels().iter() {
-        match runs.last_mut() {
-            Some((n, mat)) if *mat == v => *n += 1,
-            _ => runs.push((1, v)),
-        }
-    }
-    let s = m.size();
-    let mut out = Vec::with_capacity(20 + runs.len() * 6);
+    encode_voxels(m.size(), &m.voxels())
+}
+
+/// [`encode`] of a model's size and voxels.
+fn encode_voxels(s: IVec3, voxels: &[u16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4096);
     out.extend_from_slice(MAGIC);
     for d in [s.x, s.y, s.z] {
         out.extend_from_slice(&(d as u32).to_le_bytes());
     }
-    out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
-    for (n, mat) in runs {
-        out.extend_from_slice(&n.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    let mut runs = 0u32;
+    let mut rest = voxels;
+    while let Some(&mat) = rest.first() {
+        // Whole blocks of the same material first: most of a model is long
+        // runs.
+        let whole = rest.as_chunks::<32>().0.iter().take_while(|c| **c == [mat; 32]).count() * 32;
+        let n = whole + rest[whole..].iter().take_while(|v| **v == mat).count();
+        out.extend_from_slice(&(n as u32).to_le_bytes());
         out.extend_from_slice(&mat.to_le_bytes());
+        runs += 1;
+        rest = &rest[n..];
     }
+    out[16..20].copy_from_slice(&runs.to_le_bytes());
     out
 }
 
@@ -143,12 +149,36 @@ pub struct Prepared {
 impl Prepared {
     pub fn new(model: VoxelModel) -> Self {
         let bytes = encode(&model);
-        let hash = hash_bytes(&bytes);
+        Self::with_bytes(model, bytes)
+    }
+
+    /// A model from its voxels (see [`VoxelModel::new`]).
+    pub(crate) fn from_voxels(size: IVec3, voxels: Vec<u16>) -> Option<Self> {
+        let bytes = encode_voxels(size, &voxels);
+        Some(Self::with_bytes(VoxelModel::new(size, voxels)?, bytes))
+    }
+
+    fn with_bytes(model: VoxelModel, bytes: Vec<u8>) -> Self {
         Self {
             model,
-            hash,
+            hash: hash_bytes(&bytes),
             bytes: pack(bytes),
         }
+    }
+
+    pub fn model(&self) -> &VoxelModel {
+        &self.model
+    }
+
+    /// Write its file ahead of [`ModelStore::put_prepared`], to `dir` from
+    /// [`ModelStore::dir`], if the project is still there.
+    pub(crate) fn write_to(&self, dir: &Path) -> ApiResult<()> {
+        let p = dir.join(format!("{}.vxm", self.hash));
+        if !p.exists() && dir.ancestors().nth(2).is_some_and(Path::exists) {
+            fsutil::create_dir_all(dir)?;
+            fsutil::atomic_write(&p, &self.bytes)?;
+        }
+        Ok(())
     }
 }
 
@@ -199,6 +229,11 @@ impl ModelStore {
 
     fn root(&self) -> ApiResult<&Path> {
         self.root.as_deref().ok_or_else(|| ApiError::precondition("no project is open"))
+    }
+
+    /// The folder of the open project's model files.
+    pub(crate) fn dir(&self) -> Option<PathBuf> {
+        Some(self.root.as_deref()?.join("assets").join("models"))
     }
 
     fn blob(&self, hash: &str) -> ApiResult<PathBuf> {

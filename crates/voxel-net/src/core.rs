@@ -15,6 +15,7 @@ use voxel_api::session::replica::check_author_name;
 use voxel_api::{EditOp, Event, Session, SessionConfig};
 use voxel_sim::{EntityId, PlayerId, Sim, SimEvent, TICK_HZ};
 
+use crate::falling::{Falling, Fell, Place};
 use crate::players::{self, PlayerData};
 use crate::proto::{Action, ClientMsg, CutsceneCue, DialogueView, EffectCue, EntityView, FirstPerson, ServerMsg, SoundCue, State, UiState};
 use crate::{AREA_RADIUS, MAX_PLAYERS, REACH, VERSION};
@@ -710,6 +711,7 @@ pub struct ServerCore {
     pending_events: Vec<SimEvent>,
     out: Vec<Outgoing>,
     looks: Looks,
+    falling: Falling,
     /// Quest files read so far (the game's copy does not change).
     quest_defs: crate::quests::QuestCache,
 }
@@ -808,6 +810,7 @@ impl ServerCore {
             pending_events: Vec::new(),
             out: Vec::new(),
             looks: Looks::default(),
+            falling: Falling::default(),
             quest_defs: Default::default(),
         })
     }
@@ -1450,20 +1453,9 @@ impl ServerCore {
             }
         }
         let mut events = std::mem::take(&mut self.pending_events);
-        if !boxes.is_empty() {
-            events.extend(self.break_loose(&boxes));
-            // Pieces that broke loose were erased from the world, maybe
-            // outside the changed boxes: forget those places too.
-            for e in self.events.try_iter() {
-                match e {
-                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max), true)),
-                    Event::EntitiesChanged { .. } => entities_changed = true,
-                    _ => {}
-                }
-            }
-            for (lo, hi, _) in &boxes {
-                self.world.forget(*lo, *hi);
-            }
+        events.extend(self.break_loose(&mut boxes, true));
+        for (lo, hi, _) in &boxes {
+            self.world.forget(*lo, *hi);
         }
         events.extend(self.sim.step(&mut self.world));
         self.event_sounds(&events);
@@ -1471,7 +1463,7 @@ impl ServerCore {
         self.access(|a| a.tend_breakables(&events));
         self.run_rules(&events);
         // Scripts may have edited the world during the tick.
-        let boxes: Vec<(DVec3, DVec3, bool)> = self
+        let mut boxes: Vec<(DVec3, DVec3, bool)> = self
             .events
             .try_iter()
             .filter_map(|e| match e {
@@ -1480,17 +1472,9 @@ impl ServerCore {
             })
             .collect();
         if !boxes.is_empty() {
-            let broke = self.break_loose(&boxes);
+            let broke = self.break_loose(&mut boxes, false);
             self.event_sounds(&broke);
             self.pending_events.extend(broke);
-            let mut boxes = boxes;
-            for e in self.events.try_iter() {
-                match e {
-                    Event::WorldChanged { min, max, .. } => boxes.push((DVec3::from_array(min), DVec3::from_array(max), true)),
-                    Event::EntitiesChanged { .. } => entities_changed = true,
-                    _ => {}
-                }
-            }
             for (lo, hi, _) in &boxes {
                 self.world.forget(*lo, *hi);
             }
@@ -1528,93 +1512,41 @@ impl ServerCore {
         self.tick_ms = t0.elapsed().as_secs_f64() * 1000.0;
     }
 
-    /// After voxels changed: wake bodies there, and drop pieces that lost
-    /// their support as falling debris. The lift-out edits are drained
-    /// here so they do not trigger another search.
-    /// Pieces cut loose by the changes in `boxes` (min, max, only added
-    /// material) break off and fall.
-    fn break_loose(&mut self, boxes: &[(DVec3, DVec3, bool)]) -> Vec<SimEvent> {
-        let mut out = Vec::new();
-        for (lo, hi, adds_only) in boxes {
-            self.sim.wake_bodies(*lo - DVec3::ONE, *hi + DVec3::ONE);
+    /// After voxels changed in `boxes` (min, max, only added material):
+    /// wake bodies there, and let pieces that lost their support fall as
+    /// debris. Boxes the pieces left empty are added to `boxes`.
+    fn break_loose(&mut self, boxes: &mut Vec<(DVec3, DVec3, bool)>, start_of_tick: bool) -> Vec<SimEvent> {
+        let mut out = Fell::default();
+        let mut at = Place {
+            session: &mut self.session,
+            sim: &mut self.sim,
+            log: &mut self.log,
+            limit: self.fall_limit,
+        };
+        for (lo, hi, adds_only) in boxes.iter() {
+            at.sim.wake_bodies(*lo - DVec3::ONE, *hi + DVec3::ONE);
             // Adding material never cuts anything loose: building is cheap.
-            // A fall limit of 0: nothing falls.
-            if *adds_only || self.fall_limit == 0 {
-                continue;
-            }
-            let q = voxel_api::session::destruction::PieceSearch {
-                min: lo.to_array(),
-                max: hi.to_array(),
-                margin_m: None,
-                max_piece_voxels: Some(self.fall_limit),
-            };
-            let found = match self.session.detach_pieces_report(&q) {
-                Ok(p) => p,
-                Err(e) => {
-                    self.log.push(LogLine::Error(format!("destruction check: {}", e.message)));
-                    continue;
-                }
-            };
-            for t in &found.too_big {
-                let c = (DVec3::from_array(t.min) + DVec3::from_array(t.max)) * 0.5;
-                self.log.push(LogLine::Info(format!(
-                    "warning: a piece near ({:.1}, {:.1}, {:.1}) may be hanging in the air, but it is bigger than {:.0} cubic metres, so it does not fall; scripts can raise the limit with game.set_fall_limit(cubic_metres)",
-                    c.x,
-                    c.y,
-                    c.z,
-                    t.limit_voxels as f64 / voxel_api::session::destruction::VOXELS_PER_M3
-                )));
-            }
-            for p in found.pieces {
-                let Ok((_, model, vs)) = self.session.prefab_object(&format!("#{}", p.model)) else {
-                    continue;
-                };
-                let size = model.size();
-                let solid: Vec<bool> = model.voxels().iter().map(|v| *v != 0).collect();
-                let material = model.voxels().iter().find(|v| **v != 0).map(|m| self.session.materials().label(*m));
-                let centre = glam::IVec3::from_array(p.origin).as_dvec3() * vs + size.as_dvec3() * vs * 0.5;
-                let Some(mut body) = voxel_sim::body::Body::from_voxels(size, solid, vs, centre) else {
-                    continue;
-                };
-                // Wood and leaves float in water; everything else sinks.
-                if material
-                    .as_deref()
-                    .is_some_and(|m| ["bark", "leaves", "leaves_dark", "undergrowth"].contains(&m) || m.contains("wood"))
-                {
-                    body.density = 600.0;
-                }
-                let mut e = voxel_sim::Entity::new("debris", centre.to_array());
-                e.model = Some(format!("#{}", p.model));
-                e.rot = Some([0.0, 0.0, 0.0, 1.0]);
-                e.size = Some((size.as_dvec3() * vs).to_array());
-                e.body = Some(Box::new(body));
-                if let Some(m) = material {
-                    e.props.insert("material".into(), serde_json::Value::String(m));
-                }
-                let id = self.sim.spawn(e);
-                out.push(SimEvent::BrokeOff {
-                    entity: id,
-                    voxels: p.piece.voxels,
-                });
+            if !adds_only {
+                self.falling.cut(&mut at, *lo, *hi, &mut out);
             }
         }
-        // Keep the number of bodies bounded: oldest sleeping ones go first.
-        let mut bodies: Vec<(bool, EntityId)> = self
-            .sim
-            .entities
-            .values()
-            .filter_map(|e| Some((e.body.as_ref().filter(|b| !b.fixed)?, e.id)))
-            .map(|(b, id)| (!b.sleeping, id))
-            .collect();
-        if bodies.len() > MAX_BODIES {
-            bodies.sort();
-            for (_, id) in bodies.iter().take(bodies.len() - MAX_BODIES) {
-                self.sim.remove(*id);
-            }
+        if start_of_tick {
+            self.falling.tick(&mut at, &mut out);
         }
-        // The lift-out edits: refresh, do not search again.
-        for _ in self.events.try_iter() {}
-        out
+        // What rested on a piece moves too.
+        for (lo, hi) in &out.left {
+            at.sim.wake_bodies(*lo - DVec3::ONE, *hi + DVec3::ONE);
+        }
+        boxes.extend(out.left.iter().map(|(lo, hi)| (*lo, *hi, true)));
+        if !boxes.is_empty() {
+            at.bound_bodies();
+        }
+        if !out.left.is_empty() {
+            // The changes that lifted the pieces out do not start another
+            // search.
+            for _ in self.events.try_iter() {}
+        }
+        out.events
     }
 
     /// Every entity as clients see it now, in order of id.
