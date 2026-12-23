@@ -247,6 +247,11 @@ Nothing you do needs to lose work. Pick the smallest safety net that fits:
   "before-rework"}` puts it all back, after saving the current state as
   `before-restore-<n>`, so a restore can be undone too.
   `project_snapshot_list` lists them.
+- **Clean up**: `project_clean {}` lists the project materials and model
+  files that nothing uses; `{"apply": true, "keep": ["lava_*"]}` removes
+  them. A world, prefab, script, rig or settings file that names one keeps
+  it, and so does an edit that can be redone or a deleted world. A name
+  that a script puts together from pieces is not seen: put it in `keep`.
 
 Name experiments clearly (`level-1-moat-try`, not `test2`), write a note
 on each checkpoint, and tell the person which checkpoint or snapshot to
@@ -718,6 +723,12 @@ exactly that, and the engine counts whether it is so.
   `meant wing=6 arm=3` for everything the request counts, and fix every
   `WRONG` line first; then `floating`, `hidden`, `clash` and `thin`;
   then look at the picture for taste.
+- Write a model as often as you like: a new version recolours the
+  materials only the old one used, shares shades that other models already
+  have, and removes the parts, colours and model files left over. Whatever
+  a world (also undone or deleted), script or other model still uses keeps
+  its look. Take a colour you set by hand on such a material as lost when
+  the model is written again, unless you gave it a description of your own.
 - `model_look {"name": "demon", "part": "head"}` looks closer without
   saving; `"fine": true` shows pores, veins and scratches up close (a
   realistic model needs several rounds: see `demon_real` and `man` in the examples,

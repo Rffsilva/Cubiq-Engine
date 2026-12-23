@@ -503,7 +503,7 @@ impl Session {
         }
     }
 
-    fn project(&self) -> ApiResult<&Project> {
+    pub(crate) fn project(&self) -> ApiResult<&Project> {
         self.project
             .as_ref()
             .ok_or_else(|| ApiError::precondition("no project is open").with_hint("call project_open or project_create first"))
@@ -514,7 +514,7 @@ impl Session {
         self.writable_project().map(|_| ())
     }
 
-    fn writable_project(&self) -> ApiResult<&Project> {
+    pub(crate) fn writable_project(&self) -> ApiResult<&Project> {
         let p = self.project()?;
         if let Some(host) = &self.replica {
             return Err(ApiError::new(

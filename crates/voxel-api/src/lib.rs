@@ -9,6 +9,7 @@
 
 pub mod bake;
 pub mod checks;
+pub mod clean;
 pub mod compact;
 pub mod error;
 pub mod film;

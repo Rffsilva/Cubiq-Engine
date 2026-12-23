@@ -90,6 +90,7 @@ async fn tools_are_listed_with_schemas() {
         "project_snapshot",
         "project_snapshot_list",
         "project_restore",
+        "project_clean",
     ] {
         assert!(names.contains(&want.to_string()), "missing {want}");
     }

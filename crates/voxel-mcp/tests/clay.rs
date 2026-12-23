@@ -181,3 +181,28 @@ async fn a_real_person_is_saved_both_ways() {
     let bad = c.call("model_write", bad).await.unwrap();
     assert!(!bad.ok && bad.text.contains("line 2") && bad.text.contains("hand"), "{}", bad.text);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn drafts_leave_nothing_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = start(tmp.path()).await;
+    let count = || {
+        let t = std::fs::read_to_string(tmp.path().join("game/materials.toml")).unwrap();
+        t.matches("[[material]]").count()
+    };
+    let mut first = None;
+    for colour in ["#c03030", "#30a040", "#3040c0"] {
+        let text = format!("model ball\nball size=0.8 color={colour}");
+        ok(&mut c, "model_write", json!({"name": "ball", "source": text, "overwrite": true})).await;
+        assert!(count() <= *first.get_or_insert(count()), "{colour}: {} of {first:?}", count());
+    }
+    ok(&mut c, "material_define", json!({"name": "later", "color": "#112233"})).await;
+    let look = ok(&mut c, "project_clean", json!({})).await;
+    assert_eq!((&look["applied"], &look["names"]), (&json!(false), &json!(["later"])));
+    assert_eq!(look["model_files"], 0);
+    let done = ok(&mut c, "project_clean", json!({"apply": true, "keep": ["later"]})).await;
+    assert_eq!(done["materials"], 0);
+    ok(&mut c, "project_clean", json!({"apply": true})).await;
+    let list = ok(&mut c, "material_list", json!({})).await.to_string();
+    assert!(!list.contains("\"later\"") && list.contains("\"ball_0\""));
+}

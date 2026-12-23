@@ -102,7 +102,7 @@ impl Prepared {
     }
 }
 
-fn valid_hash(h: &str) -> bool {
+pub(crate) fn valid_hash(h: &str) -> bool {
     h.len() == 32 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
@@ -134,6 +134,8 @@ fn share(hash: &str, m: VoxelModel) -> Arc<VoxelModel> {
 pub struct ModelStore {
     root: Option<PathBuf>,
     cache: Mutex<HashMap<String, Arc<VoxelModel>>>,
+    /// Materials in stored files, which never change.
+    materials: Mutex<HashMap<String, Arc<[u16]>>>,
 }
 
 impl ModelStore {
@@ -141,6 +143,7 @@ impl ModelStore {
         Self {
             root: project_root.map(Path::to_path_buf),
             cache: Mutex::default(),
+            materials: Mutex::default(),
         }
     }
 
@@ -200,6 +203,61 @@ impl ModelStore {
         let m = share(&h, m);
         self.cache.lock().unwrap().insert(h.clone(), m.clone());
         Ok((h, m))
+    }
+
+    /// The materials in a stored model, read from its file without keeping
+    /// the voxels in memory. `None`: there is no such file.
+    pub(crate) fn materials_in(&self, hash: &str) -> ApiResult<Option<Arc<[u16]>>> {
+        if let Some(m) = self.materials.lock().unwrap().get(hash) {
+            return Ok(Some(m.clone()));
+        }
+        let p = self.blob(hash)?;
+        let b = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+        };
+        let bad = || ApiError::new(ErrorCode::Corrupt, format!("{} is not a VXM1 file", p.display()));
+        if b.get(..4) != Some(MAGIC) {
+            return Err(bad());
+        }
+        let ids: std::collections::BTreeSet<u16> = b
+            .get(20..)
+            .ok_or_else(bad)?
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .map(|r| u16::from_le_bytes([r[4], r[5]]))
+            .collect();
+        let ids: Arc<[u16]> = ids.into_iter().collect();
+        self.materials.lock().unwrap().insert(hash.to_string(), ids.clone());
+        Ok(Some(ids))
+    }
+
+    /// Hashes of the models that have a file.
+    pub(crate) fn stored(&self) -> ApiResult<std::collections::BTreeSet<String>> {
+        let Ok(rd) = std::fs::read_dir(self.root()?.join("assets").join("models")) else {
+            return Ok(Default::default());
+        };
+        Ok(rd
+            .filter_map(|e| Some(e.ok()?.file_name().to_str()?.strip_suffix(".vxm")?.to_string()))
+            .filter(|h| valid_hash(h))
+            .collect())
+    }
+
+    pub(crate) fn stored_bytes(&self, hash: &str) -> u64 {
+        self.blob(hash).ok().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len())
+    }
+
+    /// Removes a model's file. Only for one that nothing uses.
+    pub(crate) fn forget(&self, hash: &str) -> ApiResult<()> {
+        let p = self.blob(hash)?;
+        self.cache.lock().unwrap().remove(hash);
+        self.materials.lock().unwrap().remove(hash);
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+            _ => Ok(()),
+        }
     }
 
     fn prefab_path(&self, name: &str) -> ApiResult<PathBuf> {
