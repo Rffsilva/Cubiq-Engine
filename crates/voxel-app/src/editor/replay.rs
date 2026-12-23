@@ -47,6 +47,10 @@ pub struct Step {
     /// left and from the top. It stays there, drawn in the window (hover,
     /// the game's "pointer" event, drags with `mouse_down`).
     pub pointer: Option<[f64; 2]>,
+    /// Type this into the text field that was clicked (the built-in "Play
+    /// together" screen).
+    #[serde(rename = "type")]
+    pub typed: Option<String>,
     /// Click the button or slot of the game screen with this id: the
     /// pointer moves to its middle, then clicks.
     pub click: Option<String>,
@@ -72,6 +76,7 @@ enum Mouse {
     /// Move to the middle of a screen element.
     ToElement(String),
     Button(voxel_sim::PointerButton, bool, bool),
+    Type(String),
 }
 
 #[derive(Debug, Default)]
@@ -242,6 +247,11 @@ fn mouse_of(s: &Step) -> Vec<Vec<Mouse>> {
             batches.push(vec![Mouse::Button(button, true, shift)]);
             batches.push(vec![Mouse::Button(button, false, shift)]);
         }
+        if let Some(t) = &s.typed {
+            // After the click has put the cursor in the field.
+            batches.push(vec![]);
+            batches.push(vec![Mouse::Type(t.clone())]);
+        }
     }
     batches
 }
@@ -289,6 +299,7 @@ impl Replay {
                         }
                     }
                 }
+                Mouse::Type(t) => out.push(egui::Event::Text(t)),
                 Mouse::Button(b, down, shift) => {
                     let pos = at(self.pointer.unwrap_or([0.5, 0.5]));
                     out.push(egui::Event::PointerButton {

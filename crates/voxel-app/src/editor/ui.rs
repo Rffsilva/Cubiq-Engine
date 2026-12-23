@@ -1008,6 +1008,16 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 });
             }
         }
+        // The "Play together" screen: Esc closes it, and nothing it does
+        // reaches the game.
+        if st.together.open {
+            (c.dir_xz, c.jump, c.run) = ([0.0, 0.0], false, false);
+            p.held_controls.clear();
+            if stop || own_menu {
+                st.together.open = false;
+            }
+            (stop, own_menu) = (false, false);
+        }
         p.controls = c;
         if own_menu {
             let (cp, (sy, cy)) = (pitch.cos(), yaw.sin_cos());
@@ -1115,8 +1125,8 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
                 .as_ref()
                 .is_some_and(|(l, v)| l.place(rect.width() as f64, rect.height() as f64, v).iter().any(|e| e.click));
             let talking = p.dialogue.is_some() || p.inventory.is_some();
-            pl.pointer = talking || p.first_person.pointer.free || buttons;
-            pl.holds = talking || (buttons && !p.first_person.pointer.world_clicks);
+            pl.pointer = talking || p.first_person.pointer.free || buttons || st.together.open;
+            pl.holds = talking || st.together.open || (buttons && !p.first_person.pointer.world_clicks);
         }
         // With the mouse captured the cursor is hidden and still, so a
         // press acts at the crosshair; otherwise a click on the view does.
@@ -1146,6 +1156,27 @@ fn viewport(ui: &mut egui::Ui, eng: &mut Engine, st: &mut EditorState, sampler: 
             }
             let now = st.started.elapsed().as_secs_f64();
             play_hud(ui, rect, p, Some((pl, now)));
+            return;
+        }
+        let now = st.started.elapsed().as_secs_f64();
+        if let Some((text, colour)) = st.together.notice(now) {
+            let font = egui::FontId::proportional(20.0);
+            let at = rect.center_top() + egui::vec2(0.0, 24.0);
+            let painter = ui.painter_at(rect);
+            painter.text(
+                at + egui::vec2(1.0, 1.0),
+                egui::Align2::CENTER_TOP,
+                &text,
+                font.clone(),
+                Color32::from_black_alpha(200),
+            );
+            painter.text(at, egui::Align2::CENTER_TOP, &text, font, colour);
+        }
+        if st.together.open {
+            if let Some(ask) = st.together.draw(ui.ctx(), rect) {
+                st.actions.push(Action::Together(ask));
+            }
+            play_hud(ui, rect, p, st.player.as_ref().map(|pl| (pl, now)));
             return;
         }
         // A conversation takes the clicks (and keys 1 to 9) while it is open.

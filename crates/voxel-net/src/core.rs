@@ -371,6 +371,8 @@ pub struct CoreAccess<'a> {
     pub breaking: &'a mut crate::breaking::Rules,
     /// The world stands still (see [`ServerCore::paused`]).
     pub paused: &'a mut bool,
+    /// Lets others in (see [`ServerCore::host`]).
+    pub host: &'a mut Option<Box<dyn crate::host::Host>>,
 }
 
 /// Long jobs scripts are doing (`game.busy`): what each is and how far.
@@ -697,6 +699,9 @@ pub struct ServerCore {
     /// simulation, physics, timers or clock, but players' clicks, chat and
     /// actions still reach the scripts so the menu can end it.
     pub paused: bool,
+    /// Opens the game to others while it runs (`game.host`): set by the
+    /// server that carries it. None: this game has no network.
+    pub host: Option<Box<dyn crate::host::Host>>,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -807,6 +812,7 @@ impl ServerCore {
             busy: Busy::default(),
             loops: Default::default(),
             paused: false,
+            host: None,
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
             breaking,
@@ -1443,6 +1449,7 @@ impl ServerCore {
             limits: &mut self.limits,
             breaking: &mut self.breaking,
             paused: &mut self.paused,
+            host: &mut self.host,
         };
         f(&mut acc)
     }

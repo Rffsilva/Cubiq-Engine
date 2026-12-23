@@ -585,6 +585,10 @@ Open the **Play** menu:
   menu shows the key they need.
 - **Join** connects to someone else's game with its address and key.
 
+Players without the editor host and join too: `cubiq play <project>
+--host`, `cubiq play <project> --join <address> --key <key>`, or from the
+game's own menu (`game.play_together`).
+
 For a game server without the editor:
 
     cargo run --release -p voxel-app -- serve <project> --world arena --port 7800

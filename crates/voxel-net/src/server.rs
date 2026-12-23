@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::core::{ClientId, LogLine, ServerCore};
+use crate::host::{Host, Invite};
 use crate::proto::{ClientMsg, ServerMsg};
 use crate::{compact, fast, quic, wire};
 
@@ -95,6 +96,7 @@ impl GameServer {
         let (log_tx, log) = unbounded();
         let mut threads = Vec::new();
         let sent = Arc::new(AtomicU64::new(0));
+        let next_id = Arc::new(AtomicU64::new(1));
 
         // The network: its own threads, taking players and serving them.
         let bind: SocketAddr = cfg.bind.parse().map_err(|e| format!("cannot listen on {}: {e}", cfg.bind))?;
@@ -104,7 +106,11 @@ impl GameServer {
             game: in_tx,
             key: cfg.key.clone(),
             sent: sent.clone(),
+            next_id,
         };
+        let own_net = net.clone();
+        let friends = Arc::new(Mutex::new(None));
+        let endpoint_for_friends = friends.clone();
         threads.push(
             std::thread::Builder::new()
                 .name("game-net".into())
@@ -115,17 +121,21 @@ impl GameServer {
                             .thread_name("game-net")
                             .enable_all()
                             .build()?;
-                        let endpoint = {
-                            let _in = rt.enter();
-                            quinn::Endpoint::server(quic::server_config()?, bind)?
-                        };
+                        let endpoint = listen(rt.handle(), bind)?;
                         let addr = endpoint.local_addr()?;
                         Ok::<_, Error>((rt, endpoint, addr))
                     };
                     match start() {
                         Ok((rt, endpoint, addr)) => {
-                            let _ = up.send(Ok(addr));
-                            rt.block_on(accept(endpoint, net, stopped));
+                            let _ = up.send(Ok((addr, rt.handle().clone())));
+                            rt.block_on(async {
+                                tokio::select! { _ = accept(&endpoint, &net) => {}, _ = stopped => {} }
+                                shut(&endpoint).await;
+                                let hosted = friends.lock().unwrap().take();
+                                if let Some(e) = hosted {
+                                    shut(&e).await;
+                                }
+                            });
                             rt.shutdown_background();
                         }
                         Err(e) => {
@@ -135,7 +145,17 @@ impl GameServer {
                 })
                 .map_err(|e| e.to_string())?,
         );
-        let addr = started.recv().map_err(|e| e.to_string())??;
+        let (addr, rt) = started.recv().map_err(|e| e.to_string())??;
+        // A server others already reach has its invite; one for this
+        // computer only can be opened to them later.
+        let always = cfg.key.clone().filter(|_| !addr.ip().is_loopback());
+        core.host = Some(Box::new(Door {
+            rt,
+            net: own_net,
+            always: always.map(|k| Invite::new(addr.port(), k)),
+            endpoint: endpoint_for_friends,
+            invite: None,
+        }));
 
         // Tick.
         {
@@ -232,6 +252,33 @@ impl GameServer {
         let _ = self.control.send(In::With(Box::new(f)));
     }
 
+    /// Ask the game something and wait for the answer (at most a tick,
+    /// unless the game is stuck).
+    fn ask<R: Send + 'static>(&self, f: impl FnOnce(&mut ServerCore) -> R + Send + 'static) -> Option<R> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.with_core(move |core| {
+            let _ = tx.send(f(core));
+        });
+        rx.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
+    /// Let others into the running game (see [`Host::open`]).
+    pub fn host(&self, port: Option<u16>, key: Option<String>) -> Result<Invite, String> {
+        self.ask(move |core| core.host.as_mut().map(|h| h.open(port, key)))
+            .flatten()
+            .unwrap_or_else(|| Err("the game does not answer".into()))
+    }
+
+    /// How others join, while they can.
+    pub fn invite(&self) -> Option<Invite> {
+        self.ask(|core| core.host.as_ref().and_then(|h| h.invite())).flatten()
+    }
+
+    /// Close the game to others again (see [`Host::close`]).
+    pub fn stop_hosting(&self) -> bool {
+        self.ask(|core| core.host.as_mut().is_some_and(|h| h.close())).unwrap_or(false)
+    }
+
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(s) = self.stop_net.take() {
@@ -258,6 +305,8 @@ struct Net {
     key: Option<String>,
     /// Bytes sent.
     sent: Arc<AtomicU64>,
+    /// The next player's id, over all endpoints of the game.
+    next_id: Arc<AtomicU64>,
 }
 
 impl Net {
@@ -266,27 +315,84 @@ impl Net {
     }
 }
 
-/// Take players until told to stop.
-async fn accept(endpoint: quinn::Endpoint, net: Net, stop: tokio::sync::oneshot::Receiver<()>) {
-    let take = async {
-        let mut next_id: ClientId = 1;
-        while let Some(c) = endpoint.accept().await {
-            let (id, net) = (next_id, net.clone());
-            next_id += 1;
-            tokio::spawn(async move {
-                if let Ok(conn) = c.await {
-                    if let Err(e) = serve_conn(id, &conn, &net).await {
-                        log::info!("connection {id} ended: {e}");
-                    }
-                    let _ = net.game.send(In::Gone(id));
-                    conn.close(0u8.into(), b"");
+fn listen(rt: &tokio::runtime::Handle, bind: SocketAddr) -> Result<quinn::Endpoint, Error> {
+    let _in = rt.enter();
+    Ok(quinn::Endpoint::server(quic::server_config()?, bind)?)
+}
+
+/// Take players until the endpoint closes.
+async fn accept(endpoint: &quinn::Endpoint, net: &Net) {
+    while let Some(c) = endpoint.accept().await {
+        let net = net.clone();
+        let id: ClientId = net.next_id.fetch_add(1, Ordering::Relaxed);
+        tokio::spawn(async move {
+            if let Ok(conn) = c.await {
+                if let Err(e) = serve_conn(id, &conn, &net).await {
+                    log::info!("connection {id} ended: {e}");
                 }
-            });
-        }
-    };
-    tokio::select! { _ = take => {}, _ = stop => {} }
+                let _ = net.game.send(In::Gone(id));
+                conn.close(0u8.into(), b"");
+            }
+        });
+    }
+}
+
+/// Close an endpoint and tell its players.
+async fn shut(endpoint: &quinn::Endpoint) {
     endpoint.close(0u8.into(), b"the server stopped");
     let _ = tokio::time::timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
+}
+
+/// The way in for others: a second endpoint of the same game, open while
+/// it is hosted (`game.host`).
+struct Door {
+    rt: tokio::runtime::Handle,
+    net: Net,
+    /// The invite of a server that is open to others all the time.
+    always: Option<Invite>,
+    /// Shared with the network thread, which closes it with the game.
+    endpoint: Arc<Mutex<Option<quinn::Endpoint>>>,
+    invite: Option<Invite>,
+}
+
+impl Host for Door {
+    fn open(&mut self, port: Option<u16>, key: Option<String>) -> Result<Invite, String> {
+        if let Some(i) = self.invite() {
+            return Ok(i);
+        }
+        let any = |port: u16| SocketAddr::from(([0, 0, 0, 0], port));
+        let endpoint = match port {
+            Some(p) => listen(&self.rt, any(p)).map_err(|e| format!("cannot listen on port {p}: {e}"))?,
+            None => listen(&self.rt, any(crate::DEFAULT_PORT))
+                .or_else(|_| listen(&self.rt, any(0)))
+                .map_err(|e| format!("cannot listen on any port: {e}"))?,
+        };
+        let port = endpoint.local_addr().map_err(|e| e.to_string())?.port();
+        let key = key.unwrap_or_else(crate::new_key);
+        let net = Net {
+            key: Some(key.clone()),
+            ..self.net.clone()
+        };
+        let taking = endpoint.clone();
+        self.rt.spawn(async move { accept(&taking, &net).await });
+        let invite = Invite::new(port, key);
+        *self.endpoint.lock().unwrap() = Some(endpoint);
+        self.invite = Some(invite.clone());
+        Ok(invite)
+    }
+
+    fn invite(&self) -> Option<Invite> {
+        self.always.clone().or_else(|| self.invite.clone())
+    }
+
+    fn close(&mut self) -> bool {
+        self.invite = None;
+        let Some(endpoint) = self.endpoint.lock().unwrap().take() else {
+            return false;
+        };
+        endpoint.close(0u8.into(), b"the host closed the game to others");
+        true
+    }
 }
 
 async fn serve_conn(id: ClientId, conn: &quinn::Connection, net: &Net) -> Result<(), Error> {

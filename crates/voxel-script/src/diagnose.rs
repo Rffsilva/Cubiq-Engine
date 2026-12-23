@@ -944,7 +944,11 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "follow_effect" => &[("name", Str, false), ("id", Ent, false), ("opts", Tab, true)],
         "marks" => &[],
         "keys" => &[("player", Ent, true)],
-        "quit" => &[("player", Ent, true)],
+        "quit" | "leave" => &[("player", Ent, true)],
+        "host" => &[("opts", Tab, true)],
+        "hosting" | "stop_hosting" => &[],
+        "join" => &[("player", Ent, false), ("address", Str, false), ("key", Str, true)],
+        "play_together" => &[("player", Ent, true), ("opts", Tab, true)],
         "path" => &[("from", Pos, false), ("to", Pos, false), ("opts", Tab, true)],
         "walk_to" => &[("id", Ent, false), ("pos", Pos, false), ("opts", Tab, true)],
         "follow" => &[

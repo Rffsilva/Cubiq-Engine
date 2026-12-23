@@ -290,7 +290,8 @@ enum Command {
     /// Go/no-go check for moving voxel objects: frame cost with 0 to 4096
     /// spinning objects in view.
     BenchObjects(objects_bench::ObjectsBenchArgs),
-    /// Dedicated game server: players join from the editor (Play > Join).
+    /// Dedicated game server: players join with `cubiq play --join`, or
+    /// from the game's own menu. Serves a project or a packaged game.
     Serve(game_cli::ServeArgs),
     /// Headless players that walk around a server (network and load tests).
     Bots(game_cli::BotsArgs),
@@ -390,7 +391,7 @@ impl BenchArgs {
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     // A packaged game (`cubiq package`) starts straight into the game.
-    if std::env::args_os().len() <= 1
+    if player::for_the_game(&std::env::args_os().skip(1).collect::<Vec<_>>())
         && let Some(game) = player::bundled_game()
     {
         std::process::exit(player::run_bundled(&game));

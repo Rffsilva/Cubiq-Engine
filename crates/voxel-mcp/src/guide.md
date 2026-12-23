@@ -1881,6 +1881,42 @@ after every larger change.
 - Update the server and its players together: a player whose engine
   speaks another protocol version is refused with a message saying so.
 
+## Playing with friends
+
+Players need only the game (`cubiq play` or a packaged app), not the
+editor. Every way in uses an address and a key.
+
+- **From the game's own menu** (best for players): a button that calls
+  `game.play_together(p)` opens a ready-made screen to host, or to type a
+  friend's address and key. Leave it out for a game made for one player.
+  For a menu all your own: `game.host()` returns `{address, port, key}` to
+  show, `game.join(p, address, key)` sends a player to another game and
+  `game.leave(p)` brings them home (`script_reference` has the details).
+  ```lua
+  game.on("ui_click", function(p, button)
+      if button == "friends" then game.play_together(p) end
+  end)
+  ```
+- **From the command line**: `cubiq play GAME --host` (prints the address
+  and key; `--port`, `--key` to choose them) and `cubiq play GAME --join
+  ADDRESS --key KEY --name Ana`. A packaged game's own program takes the
+  same: `"My Game.app/Contents/MacOS/MyGame" --join ADDRESS --key KEY`.
+- **A server that is always on**: `cubiq serve GAME`, where GAME is the
+  project or a packaged game (the `.app` or the Windows folder), so the
+  server does not need the project's source; or `MyGame serve`. It takes
+  `--port`, `--key` and `--max-players`.
+- Two players cannot have the same name, and what a game saves for a player
+  goes by name: without `--name` or one typed in the screen, a player gets
+  a made-up name in friends' games that stays theirs.
+- On one network the address shown works as it is. Over the internet,
+  friends use the host's public address and the host's router must forward
+  the UDP port; there is no relay that does this for them.
+- In test games (`play_start`) `game.host()` gives a practice invite that
+  nobody can join with, and the log says when a player would go to another
+  game, so menus can be tested. To try the real thing on one machine, run
+  `cubiq serve` and `cubiq play --join 127.0.0.1:7800 --key KEY`; `--replay`
+  steps can click and `"type"` into the screen.
+
 ## Games that change their world (mining, building)
 
 Games where players dig, build and shape the world need three things:

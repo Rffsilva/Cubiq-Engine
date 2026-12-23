@@ -945,6 +945,33 @@ play`), and everything a block game needs:
   drags come at most once a tick.
 - `game.quit(player?)`: close the game window of a player (in the
   editor: stop the test).
+- `game.host(opts?)`: let friends into the running game: from now on it
+  listens on a UDP port and others can join; nobody in it is disturbed.
+  Returns `{address, port, key}` to show or hand on, or `nil` and the
+  reason. `opts`: `port` (default 7800, or any free one when that is
+  taken) and `key` (default: a new random one; keep it, short keys can be
+  guessed). Called again it returns the same invite. `game.hosting()`: the
+  invite while the game is open to others, else `nil`.
+  `game.stop_hosting()` closes it: friends who came in that way leave
+  (true; false when it was not open, or is a `cubiq serve` server, which
+  always is). The address is the one on the local network: friends
+  elsewhere need the public address, and the router must forward the port.
+- `game.join(player, address, key)`: send a player from this game to
+  another one, such as a friend's. They stay here until the other world
+  has arrived, so a wrong address or key only shows them a message.
+  `address` is `"192.168.1.20:7800"` (without a port: 7800) and may hold
+  the key too, after a space. `game.leave(player?)`: back to their own
+  game (nothing happens when they are in it); they also go back when the
+  host leaves. Their own game starts again from what it saved.
+- `game.play_together(player?, opts?)`: open the ready-made screen for both:
+  a button that hosts and shows address and key with a Copy button, and
+  fields to type or paste a friend's; in a friend's game, the way back.
+  Game screens have no text fields, so use it for typing an address. Esc
+  closes it. `opts`: `host = false` or `join = false` leaves out that
+  part; `words = {title = "Zusammen spielen", join = "Los"}` changes its
+  texts (`title`, `host`, `hosting`, `network`, `copy`, `stop`,
+  `join_title`, `name`, `address`, `key`, `join`, `joining`, `joined`,
+  `leave`, `close`).
 - `game.pause(on, opts?)`: stop the world behind the game's own menu:
   while paused there is no simulation, physics, walking, kit behaviour,
   `'tick'` handler, timer (`game.after`, `game.every`) or clock

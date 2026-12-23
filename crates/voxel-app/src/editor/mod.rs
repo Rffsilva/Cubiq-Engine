@@ -29,6 +29,7 @@ mod scripts;
 mod share;
 mod sound;
 mod splines;
+mod together;
 mod tools;
 mod ui;
 pub mod view;
@@ -55,6 +56,8 @@ use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
+
+pub use together::own_name;
 
 use crate::Common;
 use crate::engine::Engine;
@@ -113,6 +116,9 @@ pub struct EditArgs {
     /// Player mode (`cubiq play`, packaged games): the game only, no editor.
     #[arg(skip)]
     pub player: bool,
+    /// Player mode: play alone, open to friends, or in a friend's game.
+    #[arg(skip)]
+    pub together: crate::player::Together,
 }
 
 pub fn run(common: Common, mut args: EditArgs) -> i32 {
@@ -292,6 +298,8 @@ pub enum Action {
     EntityDelete(u32),
     PlayStart(play::Start),
     PlayStop,
+    /// The "Play together" screen, or a script, asked for this.
+    Together(together::Ask),
     ScriptsRefresh,
     ScriptOpen(String),
     ScriptSave {
@@ -436,6 +444,8 @@ pub struct EditorState {
     pub materials: Vec<voxel_api::materials::MaterialInfo>,
     /// Set in player mode: no editor, just the game.
     pub player: Option<PlayerUi>,
+    /// The "Play together" screen of games.
+    pub together: together::TogetherUi,
     /// Where the world view is on the window (points), last frame.
     pub view_rect: Option<egui::Rect>,
     /// The mouse pointer a replay moves (`--replay` steps `pointer`,
@@ -531,6 +541,13 @@ struct EditorApp {
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
+    /// How the game was started: where `game.leave` goes back to.
+    home: Option<play::Start>,
+    /// On the way to a friend's game, and how many trips so far.
+    trip: Option<together::Trip>,
+    trips: u32,
+    /// Open the game to others as soon as it starts (`cubiq play --host`).
+    open_at_start: Option<(Option<u16>, Option<String>)>,
     /// World changes of the game client's copy, for the renderer.
     play_events: Option<Receiver<Event>>,
     play_source: Option<Arc<dyn ChunkSource>>,
@@ -594,6 +611,7 @@ impl EditorApp {
             sound_muted: false,
             materials: voxel_api::materials::list(),
             player: None,
+            together: Default::default(),
             view_rect: None,
             replay_pointer: None,
         };
@@ -602,7 +620,13 @@ impl EditorApp {
             st.show_left = false;
             st.show_right = false;
             st.show_bottom = false;
-            st.actions.push(Action::PlayStart(play::Start::Single));
+            st.actions.push(Action::PlayStart(match &args.together.join {
+                Some(addr) => play::Start::Join {
+                    addr: voxel_net::host::read_address(addr).0,
+                    key: args.together.key.clone().unwrap_or_default(),
+                },
+                None => play::Start::Single,
+            }));
         }
         if let Ok(w) = o.thread.handle.call(|s| s.world_list()) {
             st.worlds_ui.worlds = w;
@@ -670,6 +694,10 @@ impl EditorApp {
             sound: sound::GameSound::for_test(args.test.mute, args.test.record.is_some()),
             started: std::time::Instant::now(),
             game: None,
+            home: None,
+            trip: None,
+            trips: 0,
+            open_at_start: args.together.host.then(|| (args.together.port, args.together.key.clone())),
             play_events: None,
             play_source: None,
             editor_camera: None,
@@ -1582,6 +1610,18 @@ impl EditorApp {
                     match play::Play::start(&how, &self.handle, &root, &author) {
                         Ok(g) => {
                             let t = format!("game started: {}", g.title);
+                            if let (Some((port, key)), Some(s)) = (self.open_at_start.take(), &g.server) {
+                                match s.host(port, key) {
+                                    Ok(i) => println!("Friends join with: --join {} --key {}", i.address, i.key),
+                                    Err(e) => {
+                                        eprintln!("cubiq play: {e}");
+                                        self.exit_code = 1;
+                                        self.quit = true;
+                                    }
+                                }
+                            }
+                            self.home = Some(how);
+                            self.st.together = Default::default();
                             self.game = Some(g);
                             self.st.play = Some(play::PlayUi::default());
                             if let Some(gfx) = &self.gfx {
@@ -1601,6 +1641,10 @@ impl EditorApp {
                 }
                 Action::PlayStop => {
                     self.stop_play();
+                    continue;
+                }
+                Action::Together(ask) => {
+                    self.together(ask);
                     continue;
                 }
                 Action::WorkshopSave => {
@@ -1685,6 +1729,8 @@ impl EditorApp {
         let found = match (name.starts_with('#'), &self.game) {
             (true, Some(game)) => game.client.core.session.prefab_object(name),
             (true, None) => return None,
+            // In a friend's game its models count, not this project's.
+            (false, Some(game)) if game.server.is_none() => game.client.core.session.prefab_object(name),
             _ => self.handle.call(move |s| s.prefab_object(&n)),
         };
         let Ok((hash, model, vs)) = found else {
@@ -2030,6 +2076,30 @@ impl EditorApp {
                 None => self.st.actions.push(Action::PlayStop),
             }
         }
+        // Scripts send players to other games and back, and open the
+        // built-in screen for it.
+        if ui.ready {
+            let f = &ui.first_person;
+            if f.travel.count != game.travels {
+                game.travels = f.travel.count;
+                self.st.actions.push(Action::Together(match f.travel.to.clone() {
+                    Some((address, key)) => together::Ask::Join { address, key },
+                    None => together::Ask::Leave,
+                }));
+            }
+            if f.together.count != game.togethers {
+                game.togethers = f.together.count;
+                let name = together::friends_name(&self.st);
+                let t = &mut self.st.together;
+                t.setup = f.together.clone();
+                t.open = true;
+                t.problem = None;
+                t.invite = game.server.as_ref().and_then(|s| s.invite());
+                if t.name.is_empty() {
+                    t.name = name;
+                }
+            }
+        }
         if self.replay.is_some() {
             // Its own chat lines are stage cues, not part of the show.
             ui.messages.clear();
@@ -2089,6 +2159,16 @@ impl EditorApp {
             game.client.core.session.subscribe(tx);
             self.play_events = Some(rx);
             show = game.client.core.session.world_source().ok();
+            // This world's own light and materials: the last game played
+            // may have been another one (`game.join`).
+            let s = &game.client.core.session;
+            if let Some(g) = &mut self.gfx {
+                g.eng.renderer.set_palette(&s.palette());
+                if let Some(p) = s.lighting().ok().and_then(|l| l.params().ok()) {
+                    g.eng.set_light(&p);
+                }
+            }
+            self.st.materials = s.materials().list();
         }
         // The camera between ticks, easing into the game's changes.
         let drawn = (game.shown && !watching).then(|| {
@@ -2187,7 +2267,9 @@ impl EditorApp {
                 ui.stats += &format!("\n{}", self.sound.describe());
             }
         }
-        if lost && self.st.player.is_some() {
+        if lost && self.st.together.away {
+            self.go_home(Some("the connection to the game was lost".into()));
+        } else if lost && self.st.player.is_some() {
             eprintln!("cubiq play: the connection to the game was lost");
             self.exit_code = 1;
             self.quit = true;
@@ -2294,10 +2376,130 @@ impl EditorApp {
         p.grabbed = want;
     }
 
-    fn stop_play(&mut self) {
-        let Some(mut game) = self.game.take() else { return };
+    /// Do what the "Play together" screen or a script asked for.
+    fn together(&mut self, ask: together::Ask) {
+        let now = self.st.started.elapsed().as_secs_f64();
+        let root = PathBuf::from(&self.st.project.root);
+        let Some(game) = &self.game else { return };
+        match ask {
+            together::Ask::Host => {
+                let Some(s) = &game.server else { return };
+                self.st.together.problem = None;
+                match s.host(None, None) {
+                    Ok(i) => self.st.together.invite = Some(i),
+                    Err(e) => self.st.together.failed(e, now),
+                }
+            }
+            together::Ask::StopHosting => {
+                if let Some(s) = &game.server {
+                    s.stop_hosting();
+                    self.st.together.invite = s.invite();
+                }
+            }
+            together::Ask::Join { address, key } => {
+                if self.trip.is_some() {
+                    return;
+                }
+                let typed = self.st.together.name.trim().to_string();
+                let name = if typed.is_empty() {
+                    together::friends_name(&self.st)
+                } else {
+                    typed
+                };
+                if self.st.player.is_some() && self.st.author == crate::player::PLAYER_NAME {
+                    together::keep_name(&root, &name);
+                }
+                self.st.log(false, format!("joining {address} as {name}"));
+                self.trips += 1;
+                let dir = play::Play::joined_dir(&root, self.trips);
+                match together::Trip::start(address, key, name, dir) {
+                    Ok(t) => {
+                        self.trip = Some(t);
+                        self.st.together.joining = true;
+                        self.st.together.problem = None;
+                    }
+                    Err(e) => self.st.together.failed(e, now),
+                }
+            }
+            together::Ask::Leave if self.st.together.away => self.go_home(None),
+            together::Ask::Leave => {}
+        }
+    }
+
+    /// A friend's game was fetched: go there.
+    fn arrive(&mut self) {
+        let Some(t) = &self.trip else { return };
+        let Ok(r) = t.arrived.try_recv() else { return };
+        let (address, started) = (t.address.clone(), t.started);
+        self.trip = None;
+        if self.game.is_none() {
+            // Stopped meanwhile (the editor).
+            return;
+        }
+        match r {
+            Ok(client) => {
+                self.st.log(false, format!("joined {address}"));
+                self.close_game();
+                self.open_game(play::Play::joined(client, started));
+                self.st.together.away = true;
+            }
+            Err(e) => {
+                self.st.log(true, format!("cannot join {address}: {e}"));
+                let now = self.st.started.elapsed().as_secs_f64();
+                self.st.together.failed(e, now);
+            }
+        }
+    }
+
+    /// From a friend's game back to the player's own.
+    fn go_home(&mut self, why: Option<String>) {
+        self.close_game();
+        let root = PathBuf::from(&self.st.project.root);
+        let home = self.home.clone().unwrap_or(play::Start::Single);
+        match play::Play::start(&home, &self.handle, &root, &self.st.author.clone()) {
+            Ok(g) => {
+                self.open_game(g);
+                if let Some(w) = why {
+                    self.st.log(true, w.clone());
+                    let now = self.st.started.elapsed().as_secs_f64();
+                    self.st.together.failed(w, now);
+                }
+            }
+            Err(e) if self.st.player.is_some() => {
+                eprintln!("cubiq play: the game did not start: {e}");
+                self.exit_code = 1;
+                self.quit = true;
+            }
+            Err(e) => {
+                self.st.log(true, e);
+                self.show_session_world(false);
+            }
+        }
+    }
+
+    /// Swap in another game; its world shows once it is ready.
+    fn open_game(&mut self, g: play::Play) {
+        self.game = Some(g);
+        self.st.play = Some(play::PlayUi::default());
+        self.st.together = together::TogetherUi {
+            name: std::mem::take(&mut self.st.together.name),
+            ..Default::default()
+        };
+        // Models, effects and sounds of the same name may differ.
+        self.objects_stale = true;
+        self.fx.cache.clear();
+        self.sound.forget_game();
+    }
+
+    /// Stop the running game and forget what belonged to it.
+    fn close_game(&mut self) -> bool {
+        let Some(mut game) = self.game.take() else { return false };
         if let Some(g) = &mut self.gfx {
             g.eng.set_lamps([]);
+            if let Some(f) = self.own_fov.take() {
+                g.eng.camera.hfov = f;
+            }
+            g.eng.camera.roll = 0.0;
         }
         game.stop();
         self.st.play = None;
@@ -2305,14 +2507,23 @@ impl EditorApp {
         self.play_source = None;
         self.screen_cache.clear();
         self.cutscene_cache.clear();
+        true
+    }
+
+    fn stop_play(&mut self) {
+        if !self.close_game() {
+            return;
+        }
+        if std::mem::take(&mut self.st.together).away {
+            // The editor's own models again.
+            self.objects_stale = true;
+            self.fx.cache.clear();
+            self.sound.forget_game();
+        }
+        self.trip = None;
         self.st.log(false, "game stopped");
         self.show_session_world(false);
-        if let Some(g) = &mut self.gfx {
-            if let Some(f) = self.own_fov.take() {
-                g.eng.camera.hfov = f;
-            }
-            g.eng.camera.roll = 0.0;
-        }
+        self.sync_materials();
         if let (Some((pos, yaw, pitch)), Some(g)) = (self.editor_camera.take(), &mut self.gfx) {
             g.eng.camera.pos = pos;
             g.eng.camera.yaw = yaw;
@@ -2507,6 +2718,7 @@ impl EditorApp {
         g.textures.append(full.textures_delta);
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
+        self.arrive();
         self.update_play(dt);
         self.sync_grab();
         self.update_cutscene();
