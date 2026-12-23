@@ -2215,6 +2215,13 @@ companion, or to let another AI play it.
   off at the next stop. Each goal says whether it was reached (tick, seconds) or where the closest player
   got stuck (`stuck_at`, `closest_m`). Default 90 game seconds a goal
   (`time_limit_s`).
+- Large worlds: one check takes at most `max_minutes` of real time
+  (default 5). When they are up it stops where it is and still reports
+  everything it saw; goals it had no time for are marked `out_of_time`
+  and `finished in time` is a warning. Goals the check found by itself
+  and never tried do not fail it; goals you named do. So for a large game
+  name the few `goals` and the `win` that matter, or give it more time,
+  and keep that with `remember: true`.
 - Winning: `win` is what the scripts show when the game is won:
   `{"hud_contains": "you win"}`, `{"message_contains": "level complete"}`
   or `{"prop": "score", "at_least": 10}` (`equals` instead of
@@ -2255,14 +2262,15 @@ companion, or to let another AI play it.
 - Races: goals named in order (start, gate_1, gate_2, ..., finish, or a
   `kit/race` course) are driven in that order, not nearest first.
 - Remember the settings: `remember: true` saves this call's `goals`,
-  `win` and `time_limit_s` to `tests/checks/<world>.json`. A later
+  `win`, `time_limit_s` and `max_minutes` to `tests/checks/<world>.json`. A later
   `game_check` with no goals and no win uses them, and so do
   `game_check_all` and `cubiq check`. `template_apply` writes them for
   you. Save them once the game passes, so every later check (and the
   nightly bot farm) knows what winning looks like.
 - From a terminal: `cubiq check <project>` runs game_check_all and
   prints the table; exit code 0 = all passed, 1 = something failed.
-  `--json FILE` writes the full result.
+  `--max-minutes N` is the real time per world, `--json FILE` writes the
+  full result.
 - Fix the first suggestion, run game_check again, repeat until PASS.
 - `skill`: "expert" (default), "casual" or "novice" bots; see
   `playtest_report` below for what each does.

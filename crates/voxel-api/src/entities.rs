@@ -378,8 +378,30 @@ pub struct SimWorld {
     liquids: voxel_core::materials::Liquids,
     /// Solid and liquid bits of recently used bricks (direct-mapped by
     /// brick), so the many lookups of collision and path finding skip the
-    /// sampler's map.
+    /// map.
     cache: Vec<(IVec3, [u64; 8], [u64; 8])>,
+    /// Every brick looked at, by sector (8 bricks a side): its place in
+    /// `kept`, or [`UNSEEN`]. A path search across a large world looks at
+    /// a million bricks, and sampling one costs far more than finding it
+    /// here.
+    index: voxel_core::hash::IntMap<IVec3, Box<[u32; 512]>>,
+    /// Solid and liquid bits; the first two are all air and all solid,
+    /// which most bricks are.
+    kept: Vec<([u64; 8], [u64; 8])>,
+    /// Places in `kept` to use again.
+    free: Vec<u32>,
+}
+
+/// A brick not looked at yet.
+const UNSEEN: u32 = u32::MAX;
+/// Sectors a [`SimWorld`] remembers before it starts over (2 KB each).
+const MAX_SECTORS: usize = 1 << 14;
+/// Bricks it remembers that are part solid (128 bytes each).
+const MAX_MIXED: usize = 1 << 19;
+
+/// The place of brick `b` in its sector.
+fn in_sector(b: IVec3) -> usize {
+    ((b.x & 7) | (b.y & 7) << 3 | (b.z & 7) << 6) as usize
 }
 
 /// Bricks kept as solid and liquid bits (140 bytes each); a power of two.
@@ -397,12 +419,27 @@ impl SimWorld {
     /// Forget what was cached about a box (metres) that changed.
     pub fn forget(&mut self, lo: glam::DVec3, hi: glam::DVec3) {
         self.sampler.forget(lo, hi);
+        let free = &mut self.free;
         let vs = self.sampler.voxel_size();
         let b0 = (lo / vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) - IVec3::ONE;
         let b1 = (hi / vs).floor().as_ivec3().div_euclid(IVec3::splat(8)) + IVec3::ONE;
         for e in &mut self.cache {
             if !(e.0.cmplt(b0).any() || e.0.cmpgt(b1).any()) {
                 e.0 = NO_BRICK;
+            }
+        }
+        for (sector, bricks) in &mut self.index {
+            let first = *sector * 8;
+            let (lo, hi) = (b0.max(first), b1.min(first + 7));
+            for z in lo.z..=hi.z {
+                for y in lo.y..=hi.y {
+                    for x in lo.x..=hi.x {
+                        let at = std::mem::replace(&mut bricks[in_sector(IVec3::new(x, y, z))], UNSEEN);
+                        if at > 1 && at != UNSEEN {
+                            free.push(at);
+                        }
+                    }
+                }
             }
         }
     }
@@ -418,7 +455,53 @@ impl SimWorld {
             sampler,
             liquids,
             cache: vec![(NO_BRICK, [0; 8], [0; 8]); SOLID_CACHE],
+            index: Default::default(),
+            kept: vec![([0; 8], [0; 8]), ([u64::MAX; 8], [0; 8])],
+            free: Vec::new(),
         }
+    }
+
+    /// Sample brick `b` and keep its bits: their place in `kept`.
+    #[cold]
+    fn load(&mut self, b: IVec3) -> u32 {
+        if self.index.len() >= MAX_SECTORS || self.kept.len() - self.free.len() >= MAX_MIXED {
+            self.index.clear();
+            self.kept.truncate(2);
+            self.free.clear();
+        }
+        let mut brick = [0u16; 512];
+        let (mut solid, mut liquid) = ([0u64; 8], [0u64; 8]);
+        if !self.sampler.brick_once(b, &mut brick) {
+            // In the open sky: the sampler knows that for a whole sector.
+            return 0;
+        }
+        for ((s, l), slice) in solid.iter_mut().zip(liquid.iter_mut()).zip(brick.as_chunks::<64>().0) {
+            for (i, m) in slice.iter().enumerate() {
+                if *m != 0 {
+                    if self.liquids.is(*m) {
+                        *l |= 1 << i;
+                    } else {
+                        *s |= 1 << i;
+                    }
+                }
+            }
+        }
+        let bits = (solid, liquid);
+        let at = match self.kept[..2].iter().position(|k| *k == bits) {
+            Some(i) => i as u32,
+            None => match self.free.pop() {
+                Some(at) => {
+                    self.kept[at as usize] = bits;
+                    at
+                }
+                None => {
+                    self.kept.push(bits);
+                    self.kept.len() as u32 - 1
+                }
+            },
+        };
+        self.index.entry(b >> 3i32).or_insert_with(|| Box::new([UNSEEN; 512]))[in_sector(b)] = at;
+        at
     }
 
     /// Solid and liquid bits of brick `b`: word `z`, bit `x + 8 * y`.
@@ -428,19 +511,11 @@ impl SimWorld {
         // (path searches spread out sideways), 4 of y.
         let h = ((b.x & 31) | (b.y & 15) << 5 | (b.z & 31) << 9) as usize;
         if self.cache[h].0 != b {
-            let brick = self.sampler.brick(b);
-            let (mut solid, mut liquid) = ([0u64; 8], [0u64; 8]);
-            for ((s, l), slice) in solid.iter_mut().zip(liquid.iter_mut()).zip(brick.as_chunks::<64>().0) {
-                for (i, m) in slice.iter().enumerate() {
-                    if *m != 0 {
-                        if self.liquids.is(*m) {
-                            *l |= 1 << i;
-                        } else {
-                            *s |= 1 << i;
-                        }
-                    }
-                }
-            }
+            let at = match self.index.get(&(b >> 3i32)).map(|s| s[in_sector(b)]) {
+                Some(at) if at != UNSEEN => at,
+                _ => self.load(b),
+            };
+            let (solid, liquid) = self.kept[at as usize];
             self.cache[h] = (b, solid, liquid);
         }
         &self.cache[h]

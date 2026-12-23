@@ -74,7 +74,7 @@ impl Sampler {
         {
             return slot;
         }
-        let sector = IVec3::new(b.x >> 3, b.y >> 3, b.z >> 3);
+        let sector = b >> 3i32;
         if self.air == Some(sector) {
             return AIR;
         }
@@ -88,14 +88,10 @@ impl Sampler {
         slot
     }
 
-    #[cold]
-    fn load(&mut self, b: IVec3, sector: IVec3) -> u32 {
-        if self.index.len() > MAX_BRICKS || self.sectors.len() > MAX_BRICKS {
-            self.index.clear();
-            self.bricks.truncate(1);
-            self.free.clear();
-            self.sectors.clear();
-            self.last = None;
+    /// Whether a sector (8 bricks a side) is nothing but air.
+    fn is_air(&mut self, sector: IVec3) -> bool {
+        if self.air == Some(sector) {
+            return true;
         }
         let (source, level) = (&self.source, self.level);
         let air = *self.sectors.entry(sector).or_insert_with(|| {
@@ -107,6 +103,20 @@ impl Sampler {
         });
         if air {
             self.air = Some(sector);
+        }
+        air
+    }
+
+    #[cold]
+    fn load(&mut self, b: IVec3, sector: IVec3) -> u32 {
+        if self.index.len() > MAX_BRICKS || self.sectors.len() > MAX_BRICKS {
+            self.index.clear();
+            self.bricks.truncate(1);
+            self.free.clear();
+            self.sectors.clear();
+            self.last = None;
+        }
+        if self.is_air(sector) {
             return AIR;
         }
         let slot = match self.free.pop() {
@@ -157,6 +167,21 @@ impl Sampler {
     pub fn brick(&mut self, b: IVec3) -> &[u16; 512] {
         let slot = self.slot(b);
         &self.bricks[slot as usize]
+    }
+
+    /// Brick `b` sampled into `out` and not kept, for callers that keep
+    /// something smaller of it. False when it is all air (`out` is then
+    /// left as it was).
+    pub(crate) fn brick_once(&mut self, b: IVec3, out: &mut [u16; 512]) -> bool {
+        if self.sectors.len() > MAX_BRICKS {
+            self.sectors.clear();
+        }
+        if self.is_air(b >> 3i32) {
+            return false;
+        }
+        out.fill(0);
+        self.source.sample_brick(self.level, b * 8, out);
+        true
     }
 
     /// Copy the box of voxels at `min` (this level's grid) into `out`, x

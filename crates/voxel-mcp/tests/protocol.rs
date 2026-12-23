@@ -839,6 +839,42 @@ async fn game_check_fails_a_sealed_goal() {
     c.cancel().await.unwrap();
 }
 
+/// A world too large for the time given: the check stops and says what it
+/// saw instead of failing with nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn game_check_reports_when_time_is_up() {
+    let d = tempfile::tempdir().unwrap();
+    let c = connect(d.path()).await;
+    goal_level(&c, [0.0, 0.0, 6.0]).await;
+    for i in 1..=20 {
+        ok(
+            &c,
+            "entity_place",
+            json!({"kind": "coin", "name": format!("coin{i}"), "pos": [0, 0, 300 * i]}),
+        )
+        .await;
+    }
+    let line = |r: &Value, name: &str| r["checks"].as_array().unwrap().iter().find(|c| c["name"] == name).cloned();
+    let r = ok(&c, "game_check", json!({"max_minutes": 0.01})).await;
+    // Goals it found by itself and never got to are no fault of the game.
+    assert_eq!(r["passed"], true, "{r:#}");
+    assert_eq!(line(&r, "finished in time").unwrap()["passed"], false, "{r:#}");
+    assert_eq!(line(&r, "beatable").unwrap()["level"], "warning", "{r:#}");
+    let goals = r["goals"].as_array().unwrap();
+    assert_eq!(goals.len(), 21);
+    assert_eq!(goals[20]["out_of_time"], true, "{r:#}");
+    assert!(r["perf"]["server_tick"]["ticks"].as_u64().unwrap() > 0);
+
+    // Named goals must be reached. The limit is kept for later checks.
+    let named = json!({"goals": ["goal", "coin20"], "time_limit_s": 600, "max_minutes": 0.01, "remember": true});
+    assert_eq!(ok(&c, "game_check", named).await["passed"], false);
+    let all = ok(&c, "game_check_all", json!({})).await;
+    assert_eq!(all["worlds_failed"], 1, "{all:#}");
+    assert!(all["failures"][0].as_str().unwrap().contains("max_minutes"), "{all:#}");
+    assert_eq!(call(&c, "game_check", json!({"max_minutes": 0})).await.is_error, Some(true));
+    c.cancel().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn game_check_reports_a_broken_script() {
     let d = tempfile::tempdir().unwrap();
