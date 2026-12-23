@@ -52,7 +52,10 @@ fn along(hand: Quat, fore: Vec3, handle: Vec3) -> Quat {
     let roll = Quat::from_axis_angle(fore, far.clamp(-2.0, 2.0) * share);
     let x = roll * hand * Vec3::X;
     let to = if x.dot(handle) < 0.0 { -handle } else { handle };
-    limit(Quat::from_rotation_arc(x, to), 0.6) * roll
+    // Square to the handle either way round is as good: the wrist stays
+    // straight there, or it would snap from one to the other.
+    let sure = (x.dot(to) / 0.3).min(1.0);
+    limit(Quat::from_rotation_arc(x, to), 0.6 * sure) * roll
 }
 
 /// Bends an arm so that its wrist comes to a place, and turns the hand there.
@@ -415,4 +418,93 @@ pub fn soon(p: &Person, rig: &Rig) -> Option<Result<Arc<Rigged>, String>> {
         });
     }
     s.get().cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{DQuat, DVec3};
+
+    /// A swordsman's rig: longer arms than people have, a sword in the right hand.
+    fn rig() -> Rig {
+        let part = |n: &str, up: Option<&str>, at: [f64; 3]| serde_json::json!({"name": n, "model": n, "parent": up, "pivot": at, "offset": [0.0, 0.0, 0.0]});
+        let mut parts = vec![part("hips", None, [0.0, 0.88, 0.0]), part("chest", Some("hips"), [0.0, 0.25, 0.0])];
+        for (s, z) in [("_l", -1.0), ("_r", 1.0)] {
+            let n = |a: &str| format!("{a}{s}");
+            parts.extend([
+                part(&n("arm"), Some("chest"), [0.0, 0.20, 0.18 * z]),
+                part(&n("elbow"), Some(&n("arm")), [0.0, -0.30, 0.0]),
+                part(&n("hand"), Some(&n("elbow")), [0.0, -0.26, 0.0]),
+                part(&n("leg"), Some("hips"), [0.0, -0.03, 0.09 * z]),
+                part(&n("knee"), Some(&n("leg")), [0.0, -0.39, 0.0]),
+                part(&n("foot"), Some(&n("knee")), [0.0, -0.38, 0.0]),
+            ]);
+        }
+        parts.push(part("blade", Some("hand_r"), [0.01, -0.05, 0.0]));
+        serde_json::from_value(serde_json::json!({"parts": parts})).unwrap()
+    }
+
+    fn person() -> Person {
+        serde_json::from_value(serde_json::json!({
+            "body": "woman athletic height=1.66",
+            "things": [{"on": "blade", "clay": "model sword\nbox size=0.03,0.9,0.02 at=0,0.4,0\n"}]
+        }))
+        .unwrap()
+    }
+
+    fn at(r: &Rigged, s: &ScenePerson, n: &str) -> Vec3 {
+        let f = &r.made.figure;
+        let i = f.find(n).unwrap();
+        s.joints[i].transform_point3(f.joints[i].bound)
+    }
+
+    #[test]
+    fn a_person_takes_the_rigs_limbs_and_holds_its_sword() {
+        let rig = rig();
+        let r = Rigged::new(&person(), &rig).unwrap();
+        let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()]);
+        let s = r.posed(&rig, &local, DAffine3::IDENTITY);
+        let far = |a: &str, b: &str| (at(&r, &s, a) - at(&r, &s, b)).length();
+        for (a, b, l) in [
+            ("arm_l", "elbow_l", 0.30),
+            ("leg_l", "knee_l", 0.39),
+            ("knee_r", "foot_r", 0.38),
+            ("arm_l", "arm_r", 0.36),
+        ] {
+            assert!((far(a, b) - l).abs() < 0.004, "{a} to {b}: {} for {l}", far(a, b));
+        }
+        // Whatever the arm does, the fist closes where the sword is, and the
+        // sword keeps the clip's turn.
+        for (bend, lift) in [(20.0f64, 10.0f64), (80.0, 40.0), (110.0, 150.0)] {
+            let set = |l: &mut LocalPose, n: &str, q: DQuat| l.0[rig.part_index(n).unwrap()].0 = q;
+            set(&mut local, "arm_r", DQuat::from_rotation_z(lift.to_radians()));
+            set(&mut local, "elbow_r", DQuat::from_rotation_z(bend.to_radians()));
+            set(&mut local, "blade", DQuat::from_rotation_z(-1.2));
+            let s = r.posed(&rig, &local, DAffine3::IDENTITY);
+            let f = &r.made.figure;
+            let (fist, _) = r.made.grip(&s.joints, "hand_r").unwrap();
+            let sword = at(&r, &s, "blade");
+            assert!((fist - sword).length() < 0.01, "fist {fist}, sword {sword}");
+            let want = rig.pose(&local)[rig.part_index("blade").unwrap()].rot.as_quat() * Vec3::Y;
+            let k = f.find("blade").unwrap();
+            let is = s.joints[k].transform_vector3(f.joints[k].undo.inverse().transform_vector3(Vec3::Y));
+            assert!(is.dot(want) > 0.999, "the sword points {is}, not {want}");
+            // Arms bend, they do not stretch.
+            let l = (at(&r, &s, "arm_r") - at(&r, &s, "elbow_r")).length();
+            assert!((l - 0.30).abs() < 0.004, "the upper arm became {l}");
+        }
+    }
+
+    #[test]
+    fn a_hand_turns_toward_the_blade_without_jumps() {
+        let mut before: Option<Quat> = None;
+        for i in 0..=720 {
+            let a = (i as f32 * 0.5).to_radians();
+            let q = along(Quat::IDENTITY, Vec3::NEG_Y, Vec3::new(a.cos(), 0.2, a.sin()).normalize());
+            if let Some(b) = before {
+                assert!(b.angle_between(q) < 0.12, "jumps by {} at {i}", b.angle_between(q));
+            }
+            before = Some(q);
+        }
+    }
 }
