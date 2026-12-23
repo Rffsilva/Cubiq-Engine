@@ -1,9 +1,12 @@
 name: CI
 
+# A change that only touches the website (site/) runs site.yml instead.
 on:
   push:
     branches: [main, master]
+    paths-ignore: ["site/**"]
   pull_request:
+    paths-ignore: ["site/**"]
 
 concurrency:
   # A newer commit on a pull request replaces the run for the older one.

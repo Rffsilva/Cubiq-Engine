@@ -28,10 +28,22 @@
   <nav aria-label="Main">
     <a href="#reads">AI players</a>
     <a href="#text">Written as text</a>
-    <a href="demos">Play the games</a>
+    <a href="demos">Games</a>
     <a href="https://github.com/Rffsilva/Cubiq-Engine">GitHub</a>
     <a class="btn small" href="#get">Download</a>
   </nav>
+  <details class="menu">
+    <summary aria-label="Menu"><i></i></summary>
+    <nav aria-label="All pages and sections">
+      <a href="demos">Games to download</a>
+      <a href="#get">Get Cubiq</a>
+      <a href="#reads">AI players</a>
+      <a href="#text">Written as text</a>
+      <a href="#games">Made with Cubiq</a>
+      <a href="#inside">What you get</a>
+      <a href="https://github.com/Rffsilva/Cubiq-Engine">GitHub</a>
+    </nav>
+  </details>
 </header>
 
 <main id="main">
@@ -39,8 +51,8 @@
   <div class="words">
     <h1>The game engine made for AI agents</h1>
     <p>Say what game you want. Your agent builds the world, writes the rules, tests it with robot players and hands you something to play.</p>
-    <p class="act"><a class="btn" id="main-dl" href="#get">Get Cubiq</a><a class="line" href="#games">Watch the games</a></p>
-    <p class="fine"><span class="ver">v0.8.0</span> for Mac, Windows and Linux</p>
+    <p class="act"><a class="btn" id="main-dl" href="#get">Get Cubiq</a><a class="btn plain" href="demos">Download the games</a></p>
+    <p class="fine">Cubiq <span class="ver">v0.8.0</span> for Mac, Windows and Linux. Games for Mac and Windows.</p>
   </div>
   <figure>
     <img src="media/village-square.webp" width="1536" height="864" fetchpriority="high" alt="A village square at night, built from small cubes: a lantern-lit bakery, a market stall, a glowing forge, and a young lighthouse keeper in a red scarf seen from behind.">
@@ -207,6 +219,7 @@ cubiq play my-game</pre><button type="button" data-copy="c-new">Copy</button></d
     <a href="https://github.com/Rffsilva/Cubiq-Engine/issues">Report a problem</a>
   </nav>
 </footer>
+<script src="menu.js"></script>
 <script src="site.js"></script>
 </body>
 </html>
