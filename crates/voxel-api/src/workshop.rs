@@ -21,6 +21,7 @@ use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
 
 use super::{Cancel, EditResult, Session};
 use crate::error::{ApiError, ApiResult, ErrorCode};
+use crate::fracture;
 use crate::limits::{DETAILS, DETAILS_HELP, VOXEL};
 use crate::models;
 use crate::ops::{EditOp, ShapeSpec, StoredOp};
@@ -504,6 +505,10 @@ impl Session {
     /// `#<hash>` names a stored model directly (debris, runtime objects);
     /// `@<name>` a built-in model (the parts of built-in rigs).
     pub fn prefab_object(&self, name: &str) -> ApiResult<(String, Arc<VoxelModel>, f64)> {
+        if name.contains(fracture::CUT) {
+            let (p, voxel) = self.broken_piece(name)?;
+            return Ok((p.hash.clone(), p.model.clone(), voxel));
+        }
         if let Some(hash) = name.strip_prefix('#') {
             return Ok((hash.to_string(), self.models.get(hash)?, VOXEL));
         }
@@ -515,5 +520,14 @@ impl Session {
             Some(f) => Ok((f.model.clone(), self.models.get(&f.model)?, VOXEL / f.detail as f64)),
             None => Ok((p.model.clone(), self.models.get(&p.model)?, VOXEL)),
         }
+    }
+
+    /// A piece of a broken thing from its name (see [`fracture`]), and its
+    /// voxel size.
+    pub fn broken_piece(&self, name: &str) -> ApiResult<(Arc<fracture::Piece>, f64)> {
+        let (whole, cuts) =
+            fracture::parse_name(name).ok_or_else(|| ApiError::invalid("model", format!("'{name}' does not name a piece of a model")))?;
+        let (hash, model, voxel) = self.prefab_object(whole)?;
+        Ok((fracture::piece(&hash, &model, &cuts)?, voxel))
     }
 }

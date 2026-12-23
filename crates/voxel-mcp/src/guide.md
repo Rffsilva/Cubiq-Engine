@@ -934,7 +934,8 @@ its own copy.
   `break` event; `game.impulse` shoves debris). Check a build with
   `world_loose_pieces` around it: floating parts show up there. Pieces
   over 128 cubic metres stay put and the game log says so;
-  `game.set_fall_limit(m3)` changes that. See "Games that change their
+  `game.set_fall_limit(m3)` changes that. What blows can break, and what
+  never does: see "Breaking things". See "Games that change their
   world" for mining and building games.
 - Animation: characters are rigs, rigid voxel parts (each a prefab) on
   pivots, with keyframed clips. Every player uses the built-in "player"
@@ -1871,6 +1872,40 @@ Test it the way a player would: `play_start`, make the changes with
 answers), then `play_restart` and check they are still there
 (`play_observe`, `play_expect`, or a `join` handler that logs
 `game.voxel(pos)`).
+
+## Breaking things
+
+What breaks is decided by numbers you set, not by the engine. Every
+material has a strength and every blow a power; a blow breaks what is at
+most as strong as it is and only chips what is a little stronger. Usual strengths: leaves 0.5, dirt, sand and glass
+1, wood 3, brick 4, concrete 6, rock 8, metal 9, the rest 5. Explosions and
+digging have power 10.
+- The world: `breaking_get` lists the rules and every material's strength,
+  `breaking_set` replaces the rules (`{"materials": {"brick_red": 6,
+  "gold": "never"}, "keep": [{"name": "castle gate", "min": [0,0,0],
+  "max": [4,6,2]}]}`), saved with the world as `breaking.toml`.
+  `break_test` tries a blow without changing anything and says what would
+  break and what holds: check that the rocket opens the wall and that the
+  vault stays shut.
+- Objects (entities with a model): give them a `breaks` property,
+  `{"breaks": {"strength": 3, "style": "wood", "pieces": 14}}`, or `true`
+  for all defaults. `"strength": "never"` makes a solid object that
+  nothing breaks; without `breaks` blows pass an object by. Other fields:
+  `drop` (breaks when it lands this
+  fast), `hangs` (a lamp on a wall), `loose` (starts loose).
+- Players tell the two apart: what breaks throws debris, what is cracked
+  gives dust, what holds gives sparks and a thud. `cues` in the rules
+  sets other effects and sounds, `""` for none.
+- Characters never break: players and every figure with a rig, voxel or
+  smooth, take damage (`game.damage`) instead. As both are voxels, sparks
+  and labels tell players which is which.
+- Scripts strike with `game.strike{pos, radius, power, dir}`, change the
+  rules with `game.set_breaking` and hear `"broken"`; `game.shoot` with
+  `explode` strikes with power 10. See "Breaking things" in the script
+  reference.
+- To see it: start a game with `play_start`, strike from a script or as a
+  player, and look with `play_view`. `play_observe` says which things near
+  you can break, how far they are cracked, and "you broke the barrel".
 
 ## Time travel: rewind a game and find when something happened
 

@@ -347,7 +347,10 @@ end)
     assert!(!solid(&core, [6.1, 2.2, 0.0]), "the slab is no longer part of the world");
     assert!(solid(&core, [6.1, -0.5, 0.0]), "the ground below the blast is still there");
     let debris: Vec<_> = core.sim.entities.values().filter(|e| e.kind == "debris").collect();
-    assert_eq!(debris.len(), 1);
+    // The slab, and the chunks blown out of the post.
+    let slab = |e: &&&voxel_sim::Entity| e.size.is_some_and(|s| s[0] > 1.2);
+    assert_eq!(debris.iter().filter(slab).count(), 1);
+    assert!((2..=11).contains(&debris.len()), "{}", debris.len());
     assert!(core.session.journal_seq().unwrap() > seq, "the hole is an edit every client gets");
     // The blast hurt what was in it (through game.damage), not what was far.
     assert_eq!(prop(&core, named(&core, "dummy").unwrap(), "hp"), json!(30));

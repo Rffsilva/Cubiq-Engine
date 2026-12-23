@@ -1,0 +1,373 @@
+[[entity]]
+id = 1
+kind = "spawn"
+pos = [0.0, 0.0, 0.0]
+yaw = 0.0
+
+[entity.props]
+look_at = [13, 1.2, 0]
+
+[[entity]]
+id = 2
+kind = "prop"
+name = "vase"
+pos = [7.9, 0.75, -9.0]
+yaw = 0.0
+model = "vase"
+
+[entity.props.breaks]
+drop = 3
+strength = 1
+style = "glass"
+
+[[entity]]
+id = 3
+kind = "prop"
+name = "crate"
+pos = [8.0, 0.0, -6.5]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 4
+kind = "prop"
+name = "barrel"
+pos = [8.0, 0.0, -4.2]
+yaw = 0.0
+model = "barrel"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 5
+kind = "prop"
+name = "table"
+pos = [8.0, 0.0, -1.6]
+yaw = 0.0
+model = "table"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 6
+kind = "prop"
+name = "pillar"
+pos = [8.0, 0.0, 1.0]
+yaw = 0.0
+model = "pillar"
+
+[entity.props.breaks]
+strength = 6
+style = "stone"
+
+[[entity]]
+id = 7
+kind = "prop"
+name = "statue"
+pos = [8.0, 0.0, 3.6]
+yaw = 180.0
+model = "statue"
+
+[entity.props.breaks]
+strength = 6
+style = "stone"
+
+[[entity]]
+id = 8
+kind = "prop"
+name = "lantern"
+pos = [8.0, 0.0, 6.0]
+yaw = 0.0
+model = "lantern"
+
+[entity.props.breaks]
+strength = 5
+style = "stone"
+
+[[entity]]
+id = 9
+kind = "prop"
+name = "safe"
+pos = [8.0, 0.0, 8.4]
+yaw = 0.0
+model = "safe"
+
+[entity.props.breaks]
+strength = "never"
+
+[[entity]]
+id = 10
+kind = "prop"
+name = "stack1"
+pos = [18.0, 0.0, 9.8]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 11
+kind = "prop"
+name = "stack2"
+pos = [18.0, 0.0, 10.6]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 12
+kind = "prop"
+name = "stack3"
+pos = [18.0, 0.0, 11.4]
+yaw = 0.0
+model = "barrel"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 13
+kind = "prop"
+name = "stack4"
+pos = [18.0, 0.0, 12.2]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 14
+kind = "prop"
+name = "stack5"
+pos = [18.0, 0.76, 10.2]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 15
+kind = "prop"
+name = "stack6"
+pos = [18.0, 0.76, 11.0]
+yaw = 0.0
+model = "barrel"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 16
+kind = "prop"
+name = "stack7"
+pos = [18.0, 0.76, 11.8]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 17
+kind = "prop"
+name = "stack8"
+pos = [18.0, 1.52, 10.6]
+yaw = 0.0
+model = "crate"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 18
+kind = "prop"
+name = "stack9"
+pos = [18.0, 1.52, 11.4]
+yaw = 0.0
+model = "barrel"
+
+[entity.props.breaks]
+strength = 3
+style = "wood"
+
+[[entity]]
+id = 19
+kind = "sign"
+pos = [13.0, 3.35, -10.75]
+yaw = 0.0
+
+[entity.props]
+text = "Wood: 3"
+
+[[entity]]
+id = 20
+kind = "sign"
+pos = [13.0, 3.35, -6.449999999999999]
+yaw = 0.0
+
+[entity.props]
+text = "Glass: 1"
+
+[[entity]]
+id = 21
+kind = "sign"
+pos = [13.0, 3.35, -2.1500000000000004]
+yaw = 0.0
+
+[entity.props]
+text = "Brick: 4"
+
+[[entity]]
+id = 22
+kind = "sign"
+pos = [13.0, 3.35, 2.1499999999999986]
+yaw = 0.0
+
+[entity.props]
+text = "Concrete: 6"
+
+[[entity]]
+id = 23
+kind = "sign"
+pos = [13.0, 3.35, 6.449999999999999]
+yaw = 0.0
+
+[entity.props]
+text = "Rock: 8"
+
+[[entity]]
+id = 24
+kind = "sign"
+pos = [13.0, 3.35, 10.75]
+yaw = 0.0
+
+[entity.props]
+text = "Gold: never breaks"
+
+[[entity]]
+id = 25
+kind = "sign"
+pos = [22.0, 6.2, -7.25]
+yaw = 0.0
+
+[entity.props]
+text = "Tower: knock out its legs"
+
+[[entity]]
+id = 26
+kind = "sign"
+pos = [22.0, 5.4, 5.0]
+yaw = 0.0
+
+[entity.props]
+text = "Gatehouse: a kept place, never breaks"
+
+[[entity]]
+id = 27
+kind = "sign"
+pos = [7.9, 1.75, -9.0]
+yaw = 0.0
+
+[entity.props]
+text = "Vase: 1"
+
+[[entity]]
+id = 28
+kind = "sign"
+pos = [8.0, 1.05, -6.5]
+yaw = 0.0
+
+[entity.props]
+text = "Crate: 3"
+
+[[entity]]
+id = 29
+kind = "sign"
+pos = [8.0, 1.2, -4.2]
+yaw = 0.0
+
+[entity.props]
+text = "Barrel: 3"
+
+[[entity]]
+id = 30
+kind = "sign"
+pos = [8.0, 1.1, -1.6]
+yaw = 0.0
+
+[entity.props]
+text = "Table: 3"
+
+[[entity]]
+id = 31
+kind = "sign"
+pos = [8.0, 2.7, 1.0]
+yaw = 0.0
+
+[entity.props]
+text = "Pillar: 6"
+
+[[entity]]
+id = 32
+kind = "sign"
+pos = [8.0, 2.8, 3.6]
+yaw = 0.0
+
+[entity.props]
+text = "Statue: 6"
+
+[[entity]]
+id = 33
+kind = "sign"
+pos = [8.0, 1.55, 6.0]
+yaw = 0.0
+
+[entity.props]
+text = "Lantern: 5"
+
+[[entity]]
+id = 34
+kind = "sign"
+pos = [8.0, 1.35, 8.4]
+yaw = 0.0
+
+[entity.props]
+text = "Safe: never breaks"
+
+[[entity]]
+id = 35
+kind = "sign"
+pos = [18.0, 2.9, 11.0]
+yaw = 0.0
+
+[entity.props]
+text = "A stack for the rocket"
+
+[[entity]]
+id = 36
+kind = "npc"
+name = "foreman"
+pos = [5.5, 0.0, -3.0]
+yaw = 250.0
+rig = "human"

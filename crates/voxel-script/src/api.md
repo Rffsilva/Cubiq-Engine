@@ -121,6 +121,7 @@ end)
 | `"exit"` | trigger, who, trigger_name | a character left a trigger box |
 | `"tick"` | dt | every game tick (30 per second; dt = 1/30) |
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
+| `"broken"` | b | an object with a `breaks` property broke (see "Breaking things"): `b = {id, name, pos, by, pieces, gone}`; `by` is who struck it (may be nil), `pieces` how many parts came off, `gone` is true when nothing of it still stands (else `id` is what is left) |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |
 | `"stuck"` | who | a walking character could not get further and stopped |
 | `"no_way"` | who | no way leads all the way to where a character was sent (`walk_to`, `follow`): it walks as close as it can, or stays put with `whole = true` |
@@ -769,13 +770,75 @@ props; write it yourself only for something they cannot do.
   makes it fatter against entities. When it hits, the `"projectile_hit"`
   event runs, `effect` and `sound` play there, and with `damage` above 0
   what it hit takes `game.damage(target, damage, owner)`. With `explode`
-  (metres, up to 4) it also blows a hole of that radius into the world,
-  pieces left without support break off and fall like after any dig,
+  (metres, up to 4) it also strikes the world and its objects there with
+  power 10 (see "Breaking things": what is stronger holds), chunks fly
+  out, pieces left without support break off and fall like after any dig,
   everything in the blast takes the damage, and it also goes off when its
   life runs out (a grenade). Projectiles are cheap: players are sent a
   projectile once, when it is launched, and draw its flight themselves.
 - `game.set_digging(on)`: may players dig and build with their clicks
   (true when the game starts)? Games with weapons usually turn it off.
+
+### Breaking things
+Every material has a strength, every blow a power. A blow breaks what
+is at most as strong as its power, and chips what is a little stronger
+(half as strong a blow makes half as wide a hole): leaves 0.5, dirt, sand and glass 1,
+wood 3, brick 4, concrete 6, rock 8, metal 9, anything else 5.
+Explosions and players' digging have power 10. A world sets its own
+numbers, `"never"` and places that never break (the tool `breaking_set`,
+or here).
+- `game.strike{pos = pos, radius = 0.5, power = 10, dir = nil, push = 4,
+  chunks = 8, world = true, objects = true, by = nil}`: a blow, such as a
+  hammer or a cannonball. Within `radius` metres (up to 6) it breaks out
+  voxels weaker than its power, fewer towards the edge; up to `chunks`
+  (0 to 24) of what comes out flies off as `"debris"`, the rest is dust.
+  Pieces fly along `dir` (away from `pos` when left out) at about `push`
+  m/s. `world = false` spares the world, `objects = false` the objects.
+  Returns `{broken = {brick_red = 900}, held = {concrete = 40}, objects =
+  {ids that broke}, cracked = {[id] = 0.6}, pieces = {ids}}`. `held`
+  names what was too strong or in a kept place. Counts as a voxel edit.
+- `game.strike_check{...}`: the same for the world without doing it:
+  `{broken, held}`.
+- `game.set_breaking{materials = {brick_red = 6, gold = "never"}, keep =
+  {{name = "vault", min = {x, y, z}, max = {x, y, z}}}}`: replace what can
+  be broken in this game; materials left out keep their usual strength;
+  `nil` goes back to the usual strengths and no kept places.
+  `cues = {held = {effect = "sparks", sound = "clang"}, cracked = {...},
+  broken = {...}}` sets what players see and hear of a blow: by default
+  what breaks throws debris, what cracks gives dust, and what holds gives
+  sparks, so it is clear what is worth hitting; `""` is none.
+  `game.breaking()` reads it.
+- Objects: an entity with a `model` breaks when it has a `breaks`
+  property, in the level (`entity_place` props) or from a script
+  (`game.set_prop(id, "breaks", {strength = 3})`; `true` for all
+  defaults, `nil` to stop). It is then solid and stands still. Fields,
+  all optional:
+  - `strength` (3): the power it takes. Weaker blows add up: how far it
+    is cracked is its `cracked` prop, 0 to 1. `"never"`: nothing breaks it.
+  - `style`: `"stone"` (lumps), `"wood"` (long splinters) or `"glass"`
+    (many shards); from its material when left out.
+  - `pieces`: about how many, 2 to 64; by its size when left out.
+  - `drop`: once loose, it breaks when it lands at this many m/s or more.
+  - `hangs = true`: stays up with nothing under it (a lamp on a wall).
+    Everything else falls when the ground under it goes.
+  - `loose = true`: starts loose, so blows and pushes move it.
+- It breaks where it is hit: small pieces there fly off, what is no
+  longer joined to its foot falls, and the rest stays standing as the
+  same entity, to be hit again. Figures with a rig (people, creatures)
+  never break. Use `"broken"` for the score, the loot
+  or the alarm. Pieces are `"debris"` with the object's name; at most
+  200 loose bodies exist, the oldest go first.
+
+```lua
+game.on("action", function(player, which, aim, eye)
+  if which ~= "primary" then return end
+  local hit = game.hit_scan(eye, aim, 3, player)
+  if hit then
+    local s = game.strike{pos = hit.point, radius = 0.5, power = 5, dir = aim, by = player}
+    if next(s.broken) == nil and #s.objects == 0 then game.sound("impact", hit.point) end
+  end
+end)
+```
 
 ### First person: hands, held buttons and blocks
 For games seen through the player's eyes (the packaged game, `cubiq
