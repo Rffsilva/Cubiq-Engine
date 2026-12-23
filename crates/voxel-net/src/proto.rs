@@ -453,6 +453,11 @@ pub struct CameraView {
     /// The camera looks at this point, metres (instead of pitch and yaw).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_at: Option<[f64; 3]>,
+    /// Seconds the window takes to move the camera from where it was to
+    /// these settings (place, look, field of view, tilt); None: one tick,
+    /// so changes never jump.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<f64>,
 }
 
 fn is_zero_f64(v: &f64) -> bool {

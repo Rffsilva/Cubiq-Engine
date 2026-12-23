@@ -907,8 +907,15 @@ play`), and everything a block game needs:
   player: `{view = "third", distance = 20, pitch = -60, yaw = 90}`
   (walking keys move along the ground, relative to the camera; with
   `game.set_motion{mode = "fly"}` the character can be the invisible
-  camera rig). Each call replaces the last; `game.set_camera(nil, p)`
-  gives back the usual camera.
+  camera rig). `ease` (seconds, 0 to 10): the window moves the camera
+  from where it was to the new settings (place, look, `fov`, `tilt`)
+  over that time, smoothly; without it a change takes one tick, so it
+  never jumps (call it every tick with `ease = 0` for a camera the script
+  moves itself). The window draws the character and camera between
+  ticks, so walking is as smooth as the frame rate, and a third-person
+  camera a wall pulled in lets out again over about half a second. Each
+  call replaces the last; `game.set_camera(nil, p)` gives back the usual
+  camera.
 - `game.camera(player)`: those settings now.
 - `game.set_pointer(settings, player?)`: what the mouse pointer does.
   `free = true`: it stays free (shown) instead of turning the view, as
@@ -917,7 +924,11 @@ play`), and everything a block game needs:
   reach the game as actions (`"action"`, aimed through the pointer, its
   `eye` the camera) even while a screen with buttons is open; clicks on
   the screen's panels, buttons and slots stay on the screen (an
-  element's `catch_clicks` changes that). `nil` gives back the default.
+  element's `catch_clicks` changes that). The walking keys and the
+  game's own controls (`game.held`, the `"control"` event) keep working
+  with a free pointer, also while a screen of a `world_clicks` game is
+  open; a conversation, the inventory, or a screen with buttons in a
+  game without `world_clicks` holds them. `nil` gives back the default.
 - `game.pointer(player)`: what the pointer last did (as the event's
   table), or `nil`.
 - `"pointer"` event (player, at), only with `events = true`: `at.phase`
