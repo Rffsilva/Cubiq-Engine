@@ -935,6 +935,7 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "float_text" => &[("at", Any, false), ("text", Any, false), ("opts", Tab, true)],
         "beam" => &[("from", Any, false), ("to", Any, false), ("opts", Tab, true)],
         "ring" => &[("at", Any, false), ("radius", Num, false), ("opts", Tab, true)],
+        "light" => &[("at", Any, false), ("radius", Num, true), ("opts", Tab, true)],
         "unmark" => &[("id", Num, false)],
         "follow_effect" => &[("name", Str, false), ("id", Ent, false), ("opts", Tab, true)],
         "marks" => &[],

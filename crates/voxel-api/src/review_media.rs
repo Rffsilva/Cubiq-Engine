@@ -127,7 +127,7 @@ pub fn surface(m: &VoxelModel) -> Vec<i32> {
         if p.min_element() < 0 || p.x >= s.x || p.y >= s.y || p.z >= s.z {
             return 0;
         }
-        match m.voxels()[(p.x + s.x * (p.y + s.y * p.z)) as usize] {
+        match m.get(p).unwrap_or(0) {
             voxel_gen::MODEL_KEEP => 0,
             v => v,
         }

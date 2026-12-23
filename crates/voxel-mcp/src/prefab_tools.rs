@@ -301,6 +301,7 @@ impl VoxelServer {
             palette,
             light: voxel_api::lighting::LightParams::classic(),
             objects: Default::default(),
+            lamps: Default::default(),
         };
         let ext = sz.as_dvec3() * VOXEL;
         let (look, zoom) = close.unwrap_or((None, 1.0));

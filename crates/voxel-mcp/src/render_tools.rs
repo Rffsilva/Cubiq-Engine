@@ -173,6 +173,8 @@ pub(crate) fn draw_overlay(img: &mut Image, c: &CameraPose, marks: &[OverlayMark
                     last = p;
                 }
             }
+            // Shines in the picture itself.
+            MarkKind::Light => {}
             MarkKind::Label | MarkKind::Text => {
                 if let Some((x, y)) = px(at) {
                     let tw = im::text_width(&m.text, s);

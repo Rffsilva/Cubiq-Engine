@@ -1689,7 +1689,7 @@ impl EditorApp {
         };
         let id = crate::object_models::model_id(&hash);
         let r = &mut g.eng.renderer;
-        match crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, model.size(), model.voxels()) {
+        match crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, model.size(), &model.voxels()) {
             Ok(0) => {}
             Ok(_) => self.st.log(
                 true,
@@ -2041,6 +2041,11 @@ impl EditorApp {
                 Err(e) => log::warn!("game lighting: {e}"),
             }
         }
+        // Lights its scripts put in the world.
+        if let Some(g) = &mut self.gfx {
+            let now = game.now();
+            g.eng.set_lamps(play::shown_lamps(&game.client.core, now));
+        }
         // The player's game screen, loaded once per name.
         let core = &game.client.core;
         ui.digging = core.digging;
@@ -2277,6 +2282,9 @@ impl EditorApp {
 
     fn stop_play(&mut self) {
         let Some(mut game) = self.game.take() else { return };
+        if let Some(g) = &mut self.gfx {
+            g.eng.set_lamps([]);
+        }
         game.stop();
         self.st.play = None;
         self.play_events = None;

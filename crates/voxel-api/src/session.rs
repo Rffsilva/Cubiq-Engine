@@ -772,6 +772,10 @@ impl Session {
         journal.set_durable(self.durable);
         let history = History::from_entries(&entries)?;
         let edits = Arc::new(EditList::default());
+        let mut models: Vec<&str> = history.active_ops().filter_map(|op| op.model()).collect();
+        models.sort_unstable();
+        models.dedup();
+        self.models.load(&models);
         let mut list = Vec::with_capacity(history.active_op_count());
         for op in history.active_ops() {
             list.push(op.to_edit(&self.models)?);
@@ -990,6 +994,7 @@ impl Session {
                 crate::lighting::LightParams::classic()
             }),
             objects: Default::default(),
+            lamps: Default::default(),
         })
     }
 

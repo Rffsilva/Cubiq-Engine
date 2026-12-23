@@ -733,6 +733,21 @@ struct Bot {
     /// The looping sounds its client had last time: slot, name, place,
     /// volume.
     heard_loops: Vec<(String, String, Option<[f64; 3]>, f32)>,
+    /// The way it was walking when its last turn ended.
+    route: Option<Route>,
+}
+
+/// A way found for a bot, kept from turn to turn: many short turns to the
+/// same goal look for it once.
+struct Route {
+    goal: DVec3,
+    path: Vec<voxel_sim::nav::Waypoint>,
+    next: usize,
+    /// It only leads near the goal.
+    short: bool,
+    nudges: u32,
+    /// Tick it was found on.
+    found: u64,
 }
 
 pub struct PlaySession {
@@ -908,6 +923,7 @@ impl PlaySession {
                 arrived: false,
                 seen_messages: 0,
                 heard_loops: Vec::new(),
+                route: None,
             });
         }
         s.pump()?;
@@ -1225,6 +1241,16 @@ impl PlaySession {
         p.max_nodes = max_nodes;
         p.lowest = p.lowest.or(self.kill_below());
         voxel_sim::nav::find_path(&mut w, &p, from, to).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::nav_path`] in the world the game itself collides with, which
+    /// remembers what it looked at: finding the way again and again in a
+    /// big world costs little after the first time.
+    pub(crate) fn nav_path_again(&mut self, from: DVec3, to: DVec3, max_nodes: usize) -> Result<voxel_sim::nav::NavPath, String> {
+        let mut p = self.core.sim.nav;
+        p.max_nodes = max_nodes;
+        p.lowest = p.lowest.or(self.kill_below());
+        voxel_sim::nav::find_path(self.core.world_mut(), &p, from, to).map_err(|e| e.to_string())
     }
 
     /// Every log line kept (errors start "ERROR") and the number of errors
@@ -1850,15 +1876,42 @@ impl PlaySession {
     /// The server's world as it is now, for pictures: its voxels, and its
     /// entities as objects (props and debris as their models, characters
     /// posed by their clip at this tick), except `skip` (the bot whose
-    /// eyes the camera is).
+    /// eyes the camera is; drawn when the game puts its camera outside).
     pub fn world_ref(&self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
         let mut w = self.core.session.world_terrain_ref()?;
-        let (objects, people) = self.scene(skip);
+        // A camera behind the player shows the player's own figure too.
+        let outside = skip.is_some_and(|id| {
+            self.bots.iter().any(|b| {
+                let cam = &b.client.first_person.camera;
+                b.client.entity == id && (cam.third_person || cam.at.is_some())
+            })
+        });
+        let (objects, people) = self.scene(skip.filter(|_| !outside));
         (w.objects, w.people) = (std::sync::Arc::new(objects), std::sync::Arc::new(people));
-        // The time of day and lighting the game's scripts set.
-        if let Some(c) = &self.core.light.cue {
-            w.light = c.at(self.core.sim.tick as f64 * voxel_sim::DT).params()?;
+        let time = self.core.sim.tick as f64 * voxel_sim::DT;
+        // The time of day and lighting the game's scripts set (for this
+        // player only, or for everyone).
+        let own = skip.and_then(|id| self.core.clients.values().find(|c| c.entity.0 == id)?.own_light.as_ref());
+        if let Some(c) = own.or(self.core.light.cue.as_ref()) {
+            w.light = c.at(time).params()?;
         }
+        // Its lights (`game.light`).
+        let sim = &self.core.sim;
+        let pos = |id: u32| sim.entities.get(&voxel_sim::EntityId(id)).map(|e| (e.pos(), e.yaw));
+        w.lamps = std::sync::Arc::new(
+            self.core
+                .marks
+                .list
+                .iter()
+                .filter(|m| m.only.is_none_or(|o| skip.is_none_or(|me| me == o)))
+                .filter_map(|m| m.lamp(time, pos))
+                .map(|l| voxel_api::render::Lamp {
+                    at: l.at,
+                    radius: l.radius,
+                    colour: l.colour,
+                })
+                .collect(),
+        );
         Ok(w)
     }
 
@@ -1949,6 +2002,7 @@ impl PlaySession {
         };
         let marks = list
             .iter()
+            .filter(|m| m.kind != MarkKind::Light)
             .filter_map(|m| {
                 let age = m.age(time);
                 let mut at = m.at.resolve(pos)?;

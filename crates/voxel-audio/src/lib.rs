@@ -38,8 +38,10 @@ pub fn builtin(name: &str, surface: Surface, variant: u32) -> Option<Arc<[f32]>>
 
 /// Samples per second of all sounds.
 pub const RATE: u32 = 48000;
-/// Longest project sound, seconds.
-pub const MAX_SOUND_S: f32 = 20.0;
+/// Longest project sound from a file, seconds: enough for a piece of
+/// music that loops. Every second is 48,000 samples in memory and travels
+/// to the players, so effects should stay short.
+pub const MAX_SOUND_S: f32 = 300.0;
 
 /// A WAV file as mono samples at [`RATE`] (channels mixed, resampled).
 pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {

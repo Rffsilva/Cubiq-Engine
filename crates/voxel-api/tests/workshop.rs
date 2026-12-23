@@ -169,7 +169,7 @@ fn downsample_and_mirror_ops() {
     v[0] = 0;
     v[1] = 5;
     let m = VoxelModel::new(glam::IVec3::splat(2), v).unwrap();
-    assert_eq!(downsample(&m, 2).voxels(), &[3]);
+    assert_eq!(downsample(&m, 2).voxels().as_ref(), &[3]);
 
     let op: EditOp = serde_json::from_value(
         json!({"op": "fill", "shape": {"kind": "sphere", "center": [-0.3, 1, 2], "radius": 0.2}, "material": "rock"}),

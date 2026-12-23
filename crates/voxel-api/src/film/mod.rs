@@ -686,6 +686,7 @@ impl Set {
             palette: self.table.table(),
             light: self.light,
             objects: Arc::new(out),
+            lamps: Default::default(),
             people: Arc::new(people),
         })
     }

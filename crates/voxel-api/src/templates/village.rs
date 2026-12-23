@@ -117,6 +117,7 @@ fn elder(herbs: usize) -> Dialogue {
     Dialogue {
         description: "the village elder: gives the herb quest and takes the herbs".into(),
         start: "hello".into(),
+        starts: Vec::new(),
         nodes: vec![
             node(
                 "hello",
@@ -159,6 +160,7 @@ fn smith() -> Dialogue {
     Dialogue {
         description: "the smith: hands out a sword and the wolf quest".into(),
         start: "hello".into(),
+        starts: Vec::new(),
         nodes: vec![
             node(
                 "hello",
@@ -196,6 +198,7 @@ fn traveller() -> Dialogue {
     Dialogue {
         description: "a traveller who gives hints".into(),
         start: "hello".into(),
+        starts: Vec::new(),
         nodes: vec![
             node(
                 "hello",

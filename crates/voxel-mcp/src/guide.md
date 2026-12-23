@@ -62,7 +62,8 @@ over between calls, so use a saved play test (`play_test_run`) or
   it holds). `script_reference` has a whole mining script.
 - Over the world: `game.label` (name tags), `game.float_text` (damage
   numbers; kit/health does them with the rules prop `damage_numbers`),
-  `game.beam`, `game.ring`, `game.follow_effect` (effects that follow an
+  `game.beam`, `game.ring`, `game.light` (a lamp that lights the world
+  round a place or an entity: lantern, torch, fireball, flash), `game.follow_effect` (effects that follow an
   entity). Bots read them in `play_state` `marks` and `play_observe`,
   each with its colour in words and as #rrggbb.
 - `game.hide(id, seconds?)` / `game.show(id)` / `game.hidden(id)`: stop
@@ -542,7 +543,9 @@ a dog's gaits, a bird, a snake, an insect...).
   `speed` (m/s): the engine plays it faster or slower with the character
   so that the feet do not slide, and goes over to `run` at about twice
   the walk's speed. Set `speed` on a clip you make by hand to get the
-  same. `event 0.5 hit` in the source is an event of the clip.
+  same (`motion_look` then judges its feet as in the game: going ahead at
+  that speed). Feet that creep a little while they stand are held still in
+  the clip. `event 0.5 hit` in the source is an event of the clip.
 - Every built-in person ("player", "person_blue"..., the library's
   knight, villagers, wizard) has the same joints: elbows, wrists, knees,
   ankles and a back that bends. A rig file a project copied earlier
@@ -560,7 +563,9 @@ a dog's gaits, a bird, a snake, an insect...).
   `sword_thrust`, `staff_strike`.
 - Another rig: `"rig": "player"`. Parts are matched by name; joints a rig
   does not have are folded into the ones it has, and the answer lists
-  what was left out.
+  what was left out. A dog's movements fit any animal with the same part
+  names (`arm_l`, `elbow_l`, `hand_l` are its front leg), from a cat to a
+  horse: paws, belly and tail stay over the floor.
 - `motion_look` gives the same report for anything that moves: a
   movement, a draft `source`, a clip of any rig (`{"rig": "player",
   "clip": "walk", "meant": "walk"}`, also ones made with `clip_save`), or
@@ -867,6 +872,35 @@ one already. The world, stamped models and moving characters all show them.
   empty (to cut a doorway into a hill, say). Stamps batch, undo and replay
   like any edit, and a placed copy never changes if the prefab is later
   replaced or deleted.
+
+## Voxels from your own program
+
+Some things are easier to compute than to describe with shapes: an island
+from a height formula, a cave system, a castle generated wall by wall.
+Write a program (Python with NumPy, or anything that writes `.npy` files)
+that fills an array of material numbers, save it inside the project and
+hand it over with `voxels_import`:
+
+```python
+import numpy as np
+a = np.zeros((256, 128, 256), np.uint8)   # x, y (up), z: 16 x 8 x 16 m
+a[:, :40] = 2                              # 2.5 m of rock
+a[:, 40:44] = 3                            # grass on it
+a[100:120, 10:40, :] = 1                   # a tunnel through it
+np.save("assets/import/piece.npy", a)
+```
+
+`voxels_import {"path": "assets/import/piece.npy", "materials": ["keep",
+"air", "rock", "grass"], "at": [0, 0, 0]}` puts it in the open world with
+its low corner at `at`: number 0 leaves the world alone ("keep"), 1
+empties it ("air"). One undo step, up to 134 million voxels a file; build
+bigger worlds from several files side by side. Water is a material here
+like any other. With `"prefab": "statue"` instead of `at` the array
+becomes a prefab, with `"detail": 4` one of 1.6 cm voxels (up to 16: 4 mm)
+for props, held things and rig parts. Give rock nobody can see one plain
+material: grain a metre deep makes a world ten times larger to store and
+send. Delete the `.npy` files afterwards: the world keeps
+its own copy.
 
 ## Making it a game
 
@@ -1264,6 +1298,8 @@ points when the hand's own turn is not enough. A second skirt with an
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an
   anchor (top_left ... bottom_right, center), saved with `screen_save`.
   Sizes are pixels of a 1920x1080 screen and scale with the height.
+  Text sits in the middle of its box; `"align": "left"` or `"right"`
+  lines up a HUD's corners.
   `screen_save`'s description has a full HUD + pause menu example.
 - Text shows values with `{name}`; bars fill from `value` / `max`;
   `show_if` hides an element until a value is set (use it for menus that
@@ -1305,7 +1341,8 @@ points when the hand's own turn is not enough. A second skirt with an
   description has a full example. Each choice has a `goto` (a node id or
   "end"), and optionally `if` (offered only while a saved value is set or
   an item is held; "!key" for the opposite) and `set` (values saved to
-  the player when picked).
+  the player when picked). Nodes that scripts open the talk at
+  (`game.talk(player, name, node)`) go in `starts`.
 - Run `dialogue_check` after every change: it lists every problem
   (gotos that point nowhere, unreachable nodes, empty text) and writes
   every path out as a text tree. Read the tree as the player would.

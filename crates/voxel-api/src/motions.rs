@@ -215,7 +215,11 @@ impl Session {
             ));
         }
         let keep = travel.unwrap_or(!kata.looped) && !kata.in_place;
-        let (clip, still_parts) = voxel_anim::kata::clip(&rig, &kata, !keep);
+        let size = |i: usize| {
+            let (_, m, voxel) = self.prefab_object(&rig.parts[i].model).ok()?;
+            Some(m.size().as_dvec3() * voxel)
+        };
+        let (clip, still_parts) = voxel_anim::kata::clip_sized(&rig, &kata, !keep, &size);
         if clip.tracks.is_empty() {
             return Err(ApiError::invalid("rig", format!("no part of rig '{rig_name}' is named like the movement's bones"))
                 .with_hint("name parts hips, spine, chest, neck, head, arm_l, elbow_l, hand_l, leg_l, knee_l, foot_l (and _r), or use rig \"human\""));

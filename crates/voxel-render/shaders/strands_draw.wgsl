@@ -159,7 +159,7 @@ fn vs_strand(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     // Light sinks in between strands: dark roots, bright tips.
     let deep = mix(select(mix(0.45, 1.2, v), mix(0.75, 1.1, v), m.kind == KIND_LEAVES), 1.0, far);
     let direct = light.sun_colour * (tuft.lit * (ndl + through * (0.3 + 0.7 * v)));
-    var col = albedo * (direct + unpack_history_rgb(tuft.ambient)) * deep;
+    var col = albedo * (direct + unpack_history_rgb(tuft.ambient) + lamp_light(p, nl)) * deep;
     // A soft shine along the strand.
     let h = normalize(l - view);
     let th = dot(along, h);

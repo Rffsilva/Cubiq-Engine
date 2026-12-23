@@ -378,7 +378,14 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                 })
                 .collect();
             let light = 0.88 + 0.24 * dice.roll();
-            let kind = if layer < 0.55 { 0 } else { 1 + (dice.roll() * 1.6) as u32 };
+            // Whole ribbons would start as a row of blocks at the line.
+            let kind = if edge < 0.2 {
+                2
+            } else if layer < 0.55 {
+                0
+            } else {
+                1 + (dice.roll() * 1.6) as u32
+            };
             let wide = (0.013 + 0.007 * dice.roll()) * wider * k;
             m.ribbon(
                 &path,
@@ -471,19 +478,30 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         // Locks loose in front of the ears.
         if style != Hair::Topknot {
             for side in [-1.0f32, 1.0] {
-                for i in 0..count(10.0).max(2) {
-                    let d = dir(side * (48.0 + 20.0 * dice.roll()), 24.0 + 9.0 * dice.roll());
+                // One tress a side, not quite the same: it leaves the
+                // combed hair, bows out over the temple and ends in a point.
+                let turn = side * (60.0 + 5.0 * dice.roll());
+                let whole = (0.16 + 0.03 * dice.roll()) * k;
+                for i in 0..count(7.0).max(2) {
+                    let d = dir(turn + 5.0 * dice.both(), 40.0 + 5.0 * dice.both());
                     let root = mid + d * s.far(d);
-                    let comb = Vec3::new(0.12, -1.0, side * 0.22);
-                    let path = m.fall(root, comb, (0.06 + 0.16 * dice.roll()) * k, 0.003 + 0.0006 * i as f32, 0.12, 20.0);
+                    let comb = Vec3::new(0.35, -1.0, side * 0.30);
+                    let long = whole * (0.5 + 0.5 * dice.roll());
+                    let mut path = m.fall(root, comb, long, 0.0095 + 0.0004 * i as f32, 0.10, 14.0);
+                    let last = path.len() - 1;
+                    let (wave, off) = (0.004 * k, 0.0025 * dice.both() * k);
+                    for (i, p) in path.iter_mut().enumerate() {
+                        let t = i as f32 / last as f32;
+                        p.x += wave * (t * 5.0).sin() * t + off * (std::f32::consts::PI * t).sin();
+                    }
                     m.ribbon(
                         &path,
-                        |t| 0.0055 * wider * k * (1.0 - 0.35 * t),
-                        1,
-                        0.75 + 0.4 * dice.roll(),
+                        |t| 0.0058 * wider * k * (1.0 - 0.85 * t * t),
+                        1 + (i % 2) as u32,
+                        0.8 + 0.4 * dice.roll(),
                         (0.85, 1.0),
                         round,
-                        i % 2 == 0,
+                        i % 4 < 2,
                     );
                 }
             }

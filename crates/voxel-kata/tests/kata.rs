@@ -507,3 +507,33 @@ fn mistakes_in_flat_joints_say_what_to_write() {
     v["hints"] = json!([{"t": 0.1, "joint": "hand_r"}]);
     told(v, "nearer_than");
 }
+
+#[test]
+fn waves_and_lag_close_a_loop() {
+    let src = "body human height=1.75\nloop\nlag 0.05\nat 0 stand: arms swing=20; head twist=20\nat 0.6: arms swing=-30; head twist=-20\nlength 1.327\nwave chest bend=8 every=0.5\nwave arm_l spread=10 every=3";
+    let m = parse(src).unwrap().motion(60.0);
+    let (n, k) = (m.frames(), m.body.bones.len());
+    let step = |a: usize, b: usize| {
+        (0..k)
+            .map(|i| m.turns[a * k + i].angle_between(m.turns[b * k + i]).to_degrees())
+            .fold(0.0, f64::max)
+    };
+    let usual = (1..n).map(|f| step(f - 1, f)).fold(0.0, f64::max);
+    assert!(step(n - 1, 0) <= usual, "{} over the seam, {usual} elsewhere", step(n - 1, 0));
+}
+
+#[test]
+fn a_base_is_put_on_the_body_the_text_names() {
+    let small = parse("body dog height=0.2\nbase dog_walk\nwave tail lean=8 every=1").unwrap();
+    let big = parse(voxel_kata::moves::source("dog_walk").unwrap()).unwrap();
+    assert!((small.body.bones[0].at.y - 0.19).abs() < 1e-6);
+    let (a, b) = (small.motion(60.0), big.motion(60.0));
+    let way = |m: &voxel_kata::motion::Motion| m.root[m.frames() - 1].x - m.root[0].x;
+    assert!((way(&a) * 3.0 - way(&b)).abs() < 0.02, "{} {}", way(&a), way(&b));
+    let low = a
+        .all_placed()
+        .iter()
+        .map(|p| voxel_kata::motion::lowest(&a.body, p))
+        .fold(1.0, f64::min);
+    assert!(low > -0.01, "{low}");
+}

@@ -34,7 +34,7 @@ pub struct SoundImport {
     /// Sound name (a-z, 0-9, '-', '_'); scripts play it by this name.
     pub name: String,
     /// A .wav or .ogg file: relative to the project (e.g. "assets/import/door.ogg")
-    /// or absolute inside the projects folder. At most 20 seconds.
+    /// or absolute inside the projects folder. At most 300 seconds.
     pub path: String,
     #[serde(default)]
     pub overwrite: bool,
@@ -211,7 +211,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Bring a WAV or Ogg Vorbis (.ogg, as most free sound packs use) file into the project as a sound (mixed to mono, 48 kHz, at most 20 s). Then scripts play it by name and it travels to every player.",
+        description = "Bring a WAV or Ogg Vorbis (.ogg, as most free sound packs use) file into the project as a sound (mixed to mono, 48 kHz, at most 300 s). Then scripts play it by name and it travels to every player.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn sound_import(&self, ct: CancellationToken, Parameters(a): Parameters<SoundImport>) -> Result<Json<SoundInfo>, ToolError> {

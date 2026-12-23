@@ -159,7 +159,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
     // From round about.
-    let amb = around(p, normalize(mix(ng, n, 0.6)), who) * open * mix(1.0, dent, 0.7);
+    let amb = (around(p, normalize(mix(ng, n, 0.6)), who) + lamp_light(p, normalize(mix(ng, n, 0.6)))) * open * mix(1.0, dent, 0.7);
     let nl = dot(n, sun);
     let nv = max(dot(n, v), 0.0);
     let bounce = reflect(d, n);

@@ -560,6 +560,31 @@ pub struct ShownMark {
     pub age: f64,
 }
 
+/// The lights (`game.light`) shining for the player now.
+pub fn shown_lamps(core: &voxel_net::client::ClientCore, now: f64) -> Vec<voxel_api::render::Lamp> {
+    if !core.marks.iter().any(|m| m.kind == voxel_net::marks::MarkKind::Light) {
+        return Vec::new();
+    }
+    let time = core.view_time(now).unwrap_or(0.0);
+    let view = core.view(now);
+    let (me, feet, my_yaw) = (core.entity, core.feet(), core.look().0);
+    let pos = |id: u32| -> Option<(DVec3, f64)> {
+        if id == me {
+            return Some((feet, my_yaw));
+        }
+        view.iter().find(|e| e.id == id).map(|e| (DVec3::from_array(e.pos), e.yaw))
+    };
+    core.marks
+        .iter()
+        .filter_map(|m| m.lamp(time, pos))
+        .map(|l| voxel_api::render::Lamp {
+            at: l.at,
+            radius: l.radius,
+            colour: l.colour,
+        })
+        .collect()
+}
+
 /// Where each mark is now: on entities as they are drawn (the own player
 /// where it is predicted).
 fn shown_marks(core: &voxel_net::client::ClientCore, now: f64) -> Vec<ShownMark> {
@@ -580,6 +605,7 @@ fn shown_marks(core: &voxel_net::client::ClientCore, now: f64) -> Vec<ShownMark>
     };
     core.marks
         .iter()
+        .filter(|m| m.kind != MarkKind::Light)
         .filter_map(|m| {
             let age = m.age(time);
             let mut at = m.at.resolve(pos)?;

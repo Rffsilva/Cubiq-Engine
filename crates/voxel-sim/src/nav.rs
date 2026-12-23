@@ -170,6 +170,17 @@ impl std::fmt::Display for NavError {
 /// not stop it standing (metres; at most half the step height).
 pub const KNEE: f64 = 0.25;
 
+/// A search that came this near the goal (metres), in sight of it, stops
+/// after looking at [`SETTLE_NODES`] more squares without coming nearer;
+/// out of sight of it, after ten times as many.
+pub const SETTLE_NEAR: f64 = 1.0;
+/// See [`SETTLE_NEAR`].
+pub const SETTLE_NODES: usize = 400;
+
+/// How far sideways of a goal a character may stop when it does not fit at
+/// the goal itself, metres.
+pub const BESIDE: f64 = 1.5;
+
 /// Deepest water walkers wade through, metres.
 pub const WADE: f64 = 0.7;
 
@@ -242,6 +253,34 @@ pub fn floor_near(w: &mut dyn VoxelWorld, p: &NavParams, at: DVec3, up: f64, dow
         }
     }
     None
+}
+
+/// [`floor_near`], or else the nearest floor within [`BESIDE`] sideways:
+/// things stand against walls, on narrow plinths and beside furniture,
+/// where a character has to stop next to them. Spots with a clear line to
+/// `at` go first, so a thing by a wall is not reached from behind it.
+pub fn floor_beside(w: &mut dyn VoxelWorld, p: &NavParams, at: DVec3, up: f64, down: f64) -> Option<DVec3> {
+    if let Some(f) = floor_near(w, p, at, up, down) {
+        return Some(f);
+    }
+    let step = p.cell.max(0.1);
+    let n = (BESIDE / step).floor() as i32;
+    let mut spots: Vec<(i32, i32)> = (-n..=n).flat_map(|x| (-n..=n).map(move |z| (x, z))).collect();
+    spots.retain(|(x, z)| x * x + z * z <= n * n && (*x, *z) != (0, 0));
+    spots.sort_by_key(|(x, z)| (x * x + z * z, *x, *z));
+    let mut hidden = None;
+    for (x, z) in spots {
+        // The middle of a search cell, where a path can end.
+        let mid = |v: f64| ((v / step).floor() + 0.5) * step;
+        let q = DVec3::new(mid(at.x + x as f64 * step), at.y, mid(at.z + z as f64 * step));
+        let Some(f) = floor_near(w, p, q, up, down) else { continue };
+        let eye = DVec3::new(0.0, 1.0, 0.0);
+        if line_of_sight(w, f + eye, at + eye) {
+            return Some(f);
+        }
+        hidden = hidden.or(Some(f));
+    }
+    hidden
 }
 
 /// True if the middle of a character standing at `feet` is over ground
@@ -595,7 +634,10 @@ pub struct Search {
     leapt: Vec<bool>,
     index: SquareMap<Key, usize>,
     open: BinaryHeap<Open>,
+    /// The node nearest the goal so far, how far off it is, and how many
+    /// squares had been looked at when it was found.
     best: (f64, usize),
+    best_at: usize,
     reached: Option<usize>,
     explored: usize,
     reach: SquareMap<Key, Option<i32>>,
@@ -607,8 +649,8 @@ impl Search {
     /// Start a search: find floors near both ends (cheap).
     pub fn new(w: &mut dyn VoxelWorld, p: &NavParams, from: DVec3, to: DVec3) -> Result<Self, NavError> {
         let vs = w.voxel_size();
-        let start = floor_near(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
-        let goal = floor_near(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
+        let start = floor_beside(w, p, from, 1.0, 4.0).ok_or(NavError::NoStart)?;
+        let goal = floor_beside(w, p, to, 2.0, 6.0).ok_or(NavError::NoGoal)?;
         let cell = |x: f64| (x / p.cell).floor() as i32;
         let sk: Key = (cell(start.x), cell(start.z), (start.y / vs).round() as i32);
         let gk: Key = (cell(goal.x), cell(goal.z), (goal.y / vs).round() as i32);
@@ -626,6 +668,7 @@ impl Search {
             index: SquareMap::from_iter([(sk, 0)]),
             open: BinaryHeap::new(),
             best: (0.0, 0),
+            best_at: 0,
             reached: None,
             explored: 0,
             reach: SquareMap::default(),
@@ -634,7 +677,7 @@ impl Search {
         };
         let h0 = s.h(sk);
         s.open.push(Open { f: h0, g: 0.0, node: 0 });
-        s.best = (h0, 0);
+        s.best = (s.off(sk), 0);
         Ok(s)
     }
 
@@ -655,6 +698,11 @@ impl Search {
         let (x, z) = ((k.0 as f64 + 0.5) * self.p.cell, (k.1 as f64 + 0.5) * self.p.cell);
         let (a, b) = ((x - self.goal.x).abs(), (z - self.goal.z).abs());
         HEURISTIC_WEIGHT * (a.max(b) + (std::f64::consts::SQRT_2 - 1.0) * a.min(b))
+    }
+
+    /// How far a square is from the goal, up and down counted too.
+    fn off(&self, k: Key) -> f64 {
+        self.h(k) + (k.2 - self.gk.2).abs() as f64 * self.vs
     }
 
     /// Look at up to `budget` more squares. The path when the search is
@@ -693,9 +741,10 @@ impl Search {
             self.explored += 1;
             spent += 1;
             let k = self.keys[o.node];
-            let hk = self.h(k);
-            if hk < self.best.0 {
-                self.best = (hk, o.node);
+            let off = self.off(k);
+            if off < self.best.0 {
+                self.best = (off, o.node);
+                self.best_at = self.explored;
             }
             if (k.0, k.1) == (gk.0, gk.1) && ((k.2 - gk.2) as f64 * vs).abs() <= p.step_up + 1e-9 {
                 self.reached = Some(o.node);
@@ -703,6 +752,19 @@ impl Search {
             }
             if self.explored >= p.max_nodes {
                 return true;
+            }
+            // Next to the goal with nothing between, and nothing nearer
+            // found for a while (furniture stands on the last bit): that is
+            // as near as it gets, and no reason to search the whole world.
+            // Something in between may be a wall with a door further on: that
+            // is worth ten times the looking.
+            let since = self.explored - self.best_at;
+            if self.best.0 <= SETTLE_NEAR * HEURISTIC_WEIGHT && since.is_multiple_of(SETTLE_NODES) && since > 0 {
+                let eye = DVec3::new(0.0, 1.0, 0.0);
+                let at = g.feet(self.keys[self.best.1]);
+                if since >= 10 * SETTLE_NODES || line_of_sight(g.w, at + eye, self.goal + eye) {
+                    return true;
+                }
             }
             let here = g.feet(k);
             let mut moves: Vec<(Key, bool)> = Vec::with_capacity(16);
@@ -1100,6 +1162,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn stops_beside_a_goal_it_does_not_fit_at() {
+        let mut w = TestWorld {
+            vs: 0.0625,
+            ..Default::default()
+        };
+        slab(&mut w, -4.0, 4.0, 0.0);
+        // A crate stands where the goal is, higher than a character jumps.
+        for x in 24..40 {
+            for z in -8..8 {
+                for y in 0..160 {
+                    w.solid.insert(IVec3::new(x, y, z));
+                }
+            }
+        }
+        let p = NavParams::default();
+        let goal = DVec3::new(1.6, 0.0, 0.0);
+        assert_eq!(floor_near(&mut w, &p, goal, 2.0, 6.0), None);
+        let r = find_path(&mut w, &p, DVec3::new(-3.0, 0.0, 0.0), goal).unwrap();
+        let end = r.points.last().unwrap().pos;
+        assert!(r.complete && (end[0] - goal.x).hypot(end[2] - goal.z) <= BESIDE + p.cell, "{end:?}");
+    }
+
+    #[test]
+    fn stops_soon_when_the_last_bit_is_blocked() {
+        let mut w = TestWorld {
+            vs: 0.0625,
+            ..Default::default()
+        };
+        slab(&mut w, -10.0, 10.0, 0.0);
+        // A knee-high fence, too high to step over, around the goal, and no
+        // jumping: the goal itself cannot be reached, 0.75 m from it can.
+        for x in -8..=8i32 {
+            for z in -8..=8i32 {
+                if x.abs() == 8 || z.abs() == 8 {
+                    for y in 0..14 {
+                        w.solid.insert(IVec3::new(x + 48, y, z));
+                    }
+                }
+            }
+        }
+        let p = NavParams {
+            jump_up: 0.0,
+            max_nodes: 50_000,
+            ..Default::default()
+        };
+        let goal = DVec3::new(3.03, 0.0, 0.03);
+        let r = find_path(&mut w, &p, DVec3::new(-3.0, 0.0, 0.0), goal).unwrap();
+        let end = DVec3::from_array(r.points.last().unwrap().pos);
+        assert!(!r.complete && (end - goal).length() < 1.3, "{end:?}");
+        assert!(r.explored < 1_000, "{}", r.explored);
     }
 
     #[test]
