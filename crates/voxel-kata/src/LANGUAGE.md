@@ -159,6 +159,9 @@ between by itself, and so does a hand put `on` one place; `plant` is for
 feet moved by angles. A planted foot rolls up onto its ball when the body
 moves on over it.
 
+A `wave` without `on=` swings a whole number of times through a loop, so
+that the loop closes: `every` is taken as the nearest that fits.
+
 `air` starts and ends on a beat. In between the middle of the body's
 weight falls as things fall and travels at one speed, whatever the limbs
 do (a tuck lifts the hips to it). A body upside down with its hands on the
@@ -179,7 +182,10 @@ A jump's height comes from its time: 0.3 s is 0.11 m, 0.4 s 0.20 m,
 
 `base NAME [from=S to=S]` starts from another movement (a built-in one or
 one of the project's): beats and tracks then change only the bones they
-name. `base walk` + `at 0: arm_r to=up` walks with an arm raised.
+name. `base walk` + `at 0: arm_r to=up` walks with an arm raised. With a
+`body` line before it, the movement is put on that body: `body dog
+height=0.24` then `base dog_walk` walks with a cat's short steps, and
+metres in your own lines are the cat's.
 
 ## Exact movement: recordings written as Kata
 

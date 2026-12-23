@@ -188,6 +188,9 @@ impl Session {
         if !problems.is_empty() {
             return Err(rig_problem(name, &problems));
         }
+        let mut tidy = rig.clone();
+        tidy.tidy();
+        let rig = &tidy;
         let text = voxel_anim::to_text(rig).map_err(|e| ApiError::new(ErrorCode::Internal, e))?;
         if text.len() > MAX_RIG_BYTES {
             return Err(ApiError::new(

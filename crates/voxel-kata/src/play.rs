@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use glam::{DQuat, DVec3};
 
 use crate::body::{Body, Side, numbers, side, signs, stem, turn};
+use crate::change::onto;
 use crate::curve::{Ease, Key, Track};
 use crate::held::{Aim, Before, other_hands, rolls, wield};
 use crate::lang::{Beat, Kata, Place, Way, arc};
@@ -314,7 +315,13 @@ impl Kata {
         } else {
             (len / self.speed * fps + 0.02).floor() as usize + 1
         };
-        let base = self.base.as_ref().map(|b| (b.kata.motion(fps.max(60.0)), b.from));
+        let base = self.base.as_ref().map(|b| {
+            let m = b.kata.motion(fps.max(60.0));
+            let same = |a: &Body, b: &Body| {
+                a.bones.len() == b.bones.len() && a.bones.iter().zip(&b.bones).all(|(a, b)| a.name == b.name && a.at == b.at)
+            };
+            (if same(&m.body, body) { m } else { onto(&m, body) }, b.from)
+        });
         let sets: Vec<Set> = self.beats.iter().map(|b| set(body, b)).collect();
         let wrap = self.looped.then_some(len);
 
@@ -473,8 +480,11 @@ impl Kata {
             turns: Vec::with_capacity(count * n),
             looped: self.looped,
         };
+        // A loop is a whole number of frames: its time is stretched by less
+        // than half a frame, so that it starts over exactly.
+        let step = if self.looped { len / count as f64 } else { self.speed / fps };
         for f in 0..count {
-            let t = f as f64 / fps * self.speed;
+            let t = f as f64 * step;
             let (mut root, mut turns) = match &base {
                 Some((m, from)) => {
                     let (r, q) = m.at(t + from);
@@ -505,7 +515,12 @@ impl Kata {
             }
             for w in &self.waves {
                 if w.span.is_none_or(|(a, b)| t >= a && t <= b) {
-                    let s = (std::f64::consts::TAU * (t / w.every + w.phase)).sin();
+                    // Through a loop it swings a whole number of times.
+                    let every = match w.span {
+                        None if self.looped => len / (len / w.every).round().max(1.0),
+                        _ => w.every,
+                    };
+                    let s = (std::f64::consts::TAU * (t / every + w.phase)).sin();
                     turns[w.bone] = (turns[w.bone] * turn(&body.bones[w.bone].name, w.size * s)).normalize();
                 }
             }
@@ -521,7 +536,7 @@ impl Kata {
             out.root.push(root + stand);
             out.turns.extend(turns);
         }
-        let to_play = 1.0 / self.speed;
+        let to_play = 1.0 / (step * fps);
         self.fly(&mut out, to_play);
         self.plant(&mut out, to_play);
         self.grip(&mut out, to_play);
@@ -843,6 +858,119 @@ pub fn stay(m: &mut Motion) -> f64 {
         *p -= d * i as f64;
     }
     d.length() * n as f64
+}
+
+/// A walk that drifts a little to the side, as recorded ones do, turned to
+/// go straight ahead: that is the way a game moves it. One that means to go
+/// sideways or back is left as it is.
+pub fn ahead(m: &mut Motion) {
+    let n = m.frames();
+    if !m.looped || n < 6 {
+        return;
+    }
+    let way = m.root[n - 1] - m.root[0];
+    let off = way.z.atan2(way.x);
+    if way.x.hypot(way.z) / m.length() < 0.1 || off.abs() > 30f64.to_radians() {
+        return;
+    }
+    let q = DQuat::from_rotation_y(off);
+    let bones = m.body.bones.len();
+    for f in 0..n {
+        m.root[f] = q * m.root[f];
+        m.turns[f * bones] = q * m.turns[f * bones];
+    }
+}
+
+/// Standing feet held where they are, in a loop that goes somewhere: a
+/// written or recorded walk lets a foot creep a little while it stands,
+/// which shows at a slow pace. What a foot slides while it is down is taken
+/// back, and the swing after it takes up the difference.
+pub fn settle(m: &mut Motion) {
+    let n = m.frames();
+    if !m.looped || n < 6 {
+        return;
+    }
+    let mut on_spot = m.clone();
+    let way = stay(&mut on_spot);
+    if way / m.length() < 0.1 {
+        return;
+    }
+    // From the last frame to the first the body goes one step further.
+    let lap = (m.root[n - 1] - m.root[0]) * n as f64 / (n - 1) as f64 * DVec3::new(1.0, 0.0, 1.0);
+    let placed = m.all_placed();
+    let bones = m.body.bones.len();
+    let leg = m.body.bones[0].at.y;
+    for end in 0..bones {
+        let name = stem(&m.body.bones[end].name);
+        let paw = name == "hand" && m.body.kind != "human";
+        if name != "foot" && !paw || limb(&m.body, end).is_none() {
+            continue;
+        }
+        let toe = m.body.children(end).find(|&i| stem(&m.body.bones[i].name) == "toe");
+        // Heel and ball, or the paw and its tip.
+        let under = |f: usize| {
+            let p = &placed[f % n];
+            let far = lap * (f / n) as f64;
+            [p.at[end] + far, toe.map_or_else(|| p.end(&m.body, end), |t| p.at[t]) + far]
+        };
+        let floor = [0, 1].map(|i| (0..n).map(|f| under(f)[i].y).fold(f64::MAX, f64::min));
+        // How far whatever carries the foot slides from one frame to the
+        // next, while it is on the floor.
+        let slide: Vec<Option<DVec3>> = (0..n)
+            .map(|f| {
+                let (a, b) = (under(f), under(f + 1));
+                (0..2)
+                    .filter(|&i| a[i].y.max(b[i].y) < floor[i] + 0.012 * leg)
+                    .map(|i| (b[i] - a[i]) * DVec3::new(1.0, 0.0, 1.0))
+                    .min_by(|a, b| a.length().total_cmp(&b.length()))
+                    .filter(|d| d.length() * m.fps < 0.45 * leg)
+            })
+            .collect();
+        let Some(start) = (0..n).find(|&f| slide[f].is_none()) else {
+            continue;
+        };
+        let mut off: Vec<Option<DVec3>> = vec![None; n];
+        let mut f = 0;
+        while f < n {
+            let from = f;
+            while f < n && slide[(start + f) % n].is_some() {
+                f += 1;
+            }
+            if (f - from) as f64 >= 0.08 * m.fps {
+                let mut at = DVec3::ZERO;
+                let mut run = vec![at];
+                for k in from..f {
+                    at -= slide[(start + k) % n].unwrap_or_default();
+                    run.push(at);
+                }
+                // Around where it stood on the whole.
+                let mid = run.iter().copied().sum::<DVec3>() / run.len() as f64;
+                for (k, v) in run.iter().enumerate() {
+                    off[(start + from + k) % n] = Some((*v - mid).clamp_length_max(0.1 * leg));
+                }
+            }
+            f += 1;
+        }
+        let Some(first) = (0..n).find(|&f| off[f].is_some()) else {
+            continue;
+        };
+        let mut last = (0, off[first].unwrap_or_default());
+        let mut all = vec![DVec3::ZERO; n];
+        for k in 0..=n {
+            let Some(v) = off[(first + k) % n] else { continue };
+            for j in last.0..k {
+                let u = (j - last.0) as f64 / (k - last.0) as f64;
+                all[(first + j) % n] = last.1.lerp(v, u * u * (3.0 - 2.0 * u));
+            }
+            last = (k, v);
+        }
+        for f in 0..n {
+            let root = m.root[f];
+            let turns = &mut m.turns[f * bones..(f + 1) * bones];
+            reach(&m.body, root, turns, end, placed[f].at[end] + all[f]);
+            face(&m.body, root, turns, end, placed[f].rot[end]);
+        }
+    }
 }
 
 /// Left and right swapped.
