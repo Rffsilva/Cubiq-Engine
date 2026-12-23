@@ -55,6 +55,8 @@ pub struct Built {
     /// Where its feet stand, metres.
     floor: f32,
     rig: Vec<RigPart>,
+    /// The smooth model as a GLB file, with `output smooth`.
+    smooth: Option<Vec<u8>>,
 }
 
 impl Built {
@@ -87,6 +89,24 @@ pub struct ClaySaved {
     /// Materials made for its colours.
     pub new_materials: usize,
     pub notes: Vec<String>,
+    /// With `output smooth`: `assets/clay/<name>.glb`, one skin with joint
+    /// weights, pictures and coarser copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<String>,
+}
+
+/// A model as one smooth jointed skin in a GLB file, and its faces.
+pub fn smooth_glb(m: &Model) -> ApiResult<(Vec<u8>, usize)> {
+    let s = voxel_clay::smooth::smooth(m, Default::default()).map_err(|e| ApiError::invalid("source", e))?;
+    let own: usize = s.pieces.iter().map(|p| p.levels[0].len()).sum();
+    let body = m.body.as_ref().map_or(0, |b| {
+        let shown = b.shown(m);
+        ["bare", "tights", "eye", "lashes"]
+            .iter()
+            .map(|n| b.faces(&shown, n, 0).len())
+            .sum()
+    });
+    Ok((voxel_clay::smooth::glb(m, &s), own + body))
 }
 
 /// Reads a text; mistakes name their line.
@@ -254,7 +274,9 @@ pub fn build(source: &str, fine: Fineness, rig: bool) -> ApiResult<Built> {
         }
     }
     let (_, mesh, report) = look(&model);
+    let smooth = if model.smooth { Some(smooth_glb(&model)?.0) } else { None };
     Ok(Built {
+        smooth,
         source: source.into(),
         model,
         mesh,
@@ -350,6 +372,7 @@ impl Cut {
             .collect();
         let up: Vec<Option<usize>> = ids.iter().map(|i| above(&kept, *i).and_then(at)).collect();
         let field = Field::new(m);
+        let deep = m.body.as_ref().map(|b| b.depths(m));
         let balls = ids
             .iter()
             .enumerate()
@@ -357,6 +380,7 @@ impl Cut {
                 let j = m.parts[*i].joint();
                 // As big as the ball that fits inside there.
                 let r = -field.whole(j, 1e3);
+                let r = deep.as_ref().map_or(r, |d| r.max(d[*i]));
                 Some((k, up[k]?, j, r)).filter(|b| b.3 > 0.0)
             })
             .collect();
@@ -553,12 +577,25 @@ impl Session {
         let io = |e: String| ApiError::new(ErrorCode::Io, e);
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| io(e.to_string()))?;
         voxel_project::fsutil::atomic_write(&dir.join(format!("{name}.clay")), b.source.as_bytes()).map_err(|e| io(e.to_string()))?;
+        let glb = dir.join(format!("{name}.glb"));
+        let smooth = match &b.smooth {
+            Some(bytes) => {
+                voxel_project::fsutil::atomic_write(&glb, bytes).map_err(|e| io(e.to_string()))?;
+                Some(format!("assets/clay/{name}.glb"))
+            }
+            None => {
+                // One saved before, when the text still said smooth.
+                let _ = std::fs::remove_file(&glb);
+                None
+            }
+        };
         Ok(ClaySaved {
             file: format!("assets/clay/{name}.clay"),
             prefab,
             rig,
             new_materials,
             notes,
+            smooth,
         })
     }
 

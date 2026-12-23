@@ -668,27 +668,11 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   before placing it; make a few seeds for a forest that is not all one
   tree.
 
-## Real people from words
-
-A realistic human is never sculpted from nothing: it starts from one real
-human base that everybody shares, and words change it.
-
-- `person_words` lists the words: `man` or `woman`, `athletic`, `slim`,
-  `strong`, `heavy`, `age`, `height` in metres, origin, and about 190
-  changes such as `nose_width`, `lips`, `cheekbones`, `hand_size`.
-- `person_look {"words": "woman athletic age=30 height=1.68"}` shows the
-  body, the face and a hand, and measures them against real adults.
-- `person_write {"name": "akemi", "words": "..."}` saves
-  `assets/people/akemi.glb`: a smooth mesh with finger joints and skin
-  weights on Kata's joints, and coarser copies for distance. It refuses a
-  body real people do not have and names the measure that is off.
-- Keep changes within 0.6 either way, and change a few things rather than
-  many. Clay is for creatures, stylised figures, props and clothes.
-
-### A smooth, dressed person in the game
+## A smooth, dressed person in the game
 
 - `person_save {"name": "ronin", "person": {...}}` saves
-  `assets/people/ronin.json`: `body` (the words above), `skin`, `eyes`,
+  `assets/people/ronin.json`: `body` (words as
+  after `person` in Clay: `model_language {"example": "person"}`), `skin`, `eyes`,
   `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
   clothes from the skin outward. `person_file` shows the saved ones.
 - Put `"smooth": "ronin"` in a rig with `rig_save`. Every entity with that
@@ -696,7 +680,7 @@ human base that everybody shares, and words change it.
   by the same clips. Scripts change nothing: `game.rig`, `game.play` and
   `game.attach` work as before.
 - The parts stay as the simple figure underneath: hits, carried things and
-  what AI players sense go by them. Name them as the joints above, with
+  what AI players sense go by them. Name them as Kata's joints, with
   pivots close to the person's, so both bodies stay together.
 - Several rigs may share one person, for example one rig per fighting
   style.
@@ -724,6 +708,17 @@ exactly that, and the engine counts whether it is so.
   and `raise` and `dent` in the language); `"style": "stone"` tries
   another style; `"file":
   "assets/import/fox.glb"` studies a model file the same way.
+- A realistic human is never sculpted: the line
+  `person woman athletic age=30 height=1.68` starts from one real human
+  base, with a face, hands and Kata's joints as parts to dress.
+  `model_language {"example": "person"}` lists its words (about 190 changes
+  such as `nose_width`, `lips`, `hand_size`), `ranger` is a whole text. A
+  body real adults do not have is refused, with the measure that is off.
+- `output smooth` in the text also saves the model as one smooth skin that
+  bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
+  `output voxels`, or nothing, keeps to voxels. The text is the same for
+  both. The engine itself still shows the voxel rig of a Clay model; a
+  dressed person made with `person_save` is drawn smooth.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).

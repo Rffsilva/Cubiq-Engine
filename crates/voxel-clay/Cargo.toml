@@ -12,6 +12,7 @@ serde_json.workspace = true
 schemars.workspace = true
 image.workspace = true
 png.workspace = true
+voxel-human.workspace = true
 voxel-mesh.workspace = true
 
 [[bin]]

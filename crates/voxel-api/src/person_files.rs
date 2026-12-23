@@ -23,7 +23,8 @@ pub(crate) type PersonCache = Mutex<HashMap<PathBuf, ((SystemTime, u64), Arc<Per
 
 /// What is wrong with a person, without making the mesh.
 fn check(p: &Person) -> ApiResult<()> {
-    voxel_human::parse(&p.body).map_err(|e| ApiError::invalid("person.body", e).with_hint("person_words lists every word"))?;
+    voxel_human::parse(&p.body)
+        .map_err(|e| ApiError::invalid("person.body", e).with_hint("model_language {\"example\": \"person\"} lists every word"))?;
     let named = [("skin", &p.skin), ("eyes", &p.eyes), ("hair_colour", &p.hair_colour)];
     let mut colours: Vec<(String, &String)> = named.into_iter().map(|(n, c)| (n.to_string(), c)).collect();
     colours.extend(p.lips.iter().map(|c| ("lips".to_string(), c)));
