@@ -45,6 +45,8 @@ pub struct GpuRenderer {
     /// `WorldRenderer::event_sink`): a render asked for right after an
     /// edit then always sees the edit.
     events: Sender<Event>,
+    /// What the last picture left out, in words.
+    notes: Arc<std::sync::Mutex<Vec<String>>>,
     info: RendererInfo,
 }
 
@@ -67,6 +69,8 @@ struct State {
     /// Edits made where no event tells the renderer (a running game's
     /// digging and building) are found by comparing.
     seen_edits: Option<SeenEdits>,
+    /// What the last picture left out (shared with [`GpuRenderer`]).
+    notes: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// An edit list by identity, its version and each edit's box.
@@ -83,6 +87,8 @@ impl GpuRenderer {
     pub fn start(settings: Settings, pool_scale: f64, workers: usize) -> Arc<Self> {
         let (tx, rx) = unbounded::<Msg>();
         let (events, events_rx) = unbounded::<Event>();
+        let notes: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let notes2 = notes.clone();
         let (itx, irx) = bounded(1);
         std::thread::Builder::new()
             .name("voxel-mcp-render".into())
@@ -122,6 +128,7 @@ impl GpuRenderer {
                     object_models: HashSet::new(),
                     people_meshes: Vec::new(),
                     seen_edits: None,
+                    notes: notes2,
                 };
                 let drain = |st: &mut State, events_rx: &Receiver<Event>| {
                     while let Ok(e) = events_rx.try_recv() {
@@ -163,7 +170,7 @@ impl GpuRenderer {
             backend: String::new(),
             software: false,
         });
-        Arc::new(Self { tx, events, info })
+        Arc::new(Self { tx, events, info, notes })
     }
 }
 
@@ -202,6 +209,10 @@ impl WorldRenderer for GpuRenderer {
 
     fn on_event(&self, event: &Event) {
         let _ = self.events.send(event.clone());
+    }
+
+    fn last_notes(&self) -> Vec<String> {
+        self.notes.lock().map(|n| n.clone()).unwrap_or_default()
     }
 
     fn event_sink(&self) -> Option<Sender<Event>> {
@@ -272,6 +283,7 @@ impl State {
         let Some(eng) = self.engine.as_mut() else { return };
         let r = &mut eng.renderer;
         let mut inst = Vec::with_capacity(objects.len());
+        let (mut left_out, mut coarser) = (std::collections::BTreeSet::new(), 0usize);
         let wanted: HashSet<u64> = objects.iter().map(|o| crate::object_models::model_id(&o.key)).collect();
         for o in objects {
             let id = crate::object_models::model_id(&o.key);
@@ -284,12 +296,14 @@ impl State {
                 self.object_models.retain(|m| wanted.contains(m));
                 up = crate::object_models::upload_what_fits(&mut r.objects, &r.ctx.queue, id, size, &voxels).map(|left_out| {
                     if left_out > 0 {
+                        coarser += 1;
                         log::warn!("render: no room for the finest detail of object model {}", o.key);
                     }
                 });
             }
             if let Err(e) = up {
                 log::warn!("render: object model {}: {e}", o.key);
+                left_out.insert(id);
                 continue;
             }
             self.object_models.insert(id);
@@ -299,6 +313,32 @@ impl State {
                 rotation: o.rotation,
                 voxel_size: o.voxel_size,
             });
+        }
+        let mut notes = Vec::new();
+        if !left_out.is_empty() {
+            let n = objects
+                .iter()
+                .filter(|o| left_out.contains(&crate::object_models::model_id(&o.key)))
+                .count();
+            notes.push(format!(
+                "{n} figures or objects ({} different models) did not fit in the renderer's model pool and are left out of the picture; the game is not at fault (a bigger --pool-scale holds more)",
+                left_out.len()
+            ));
+        }
+        if coarser > 0 {
+            notes.push(format!(
+                "{coarser} models are drawn without their finest detail (the model pool is nearly full)"
+            ));
+        }
+        if inst.len() > voxel_render::objects::MAX_INSTANCES {
+            notes.push(format!(
+                "only the nearest {} of {} objects are drawn",
+                voxel_render::objects::MAX_INSTANCES,
+                inst.len()
+            ));
+        }
+        if let Ok(mut n) = self.notes.lock() {
+            *n = notes;
         }
         r.objects.set_instances(inst);
     }

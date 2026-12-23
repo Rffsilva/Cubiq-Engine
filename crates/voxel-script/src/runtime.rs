@@ -2148,6 +2148,35 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         })?,
     )?;
     set(
+        "clips",
+        scope.create_function(move |lua, who: Value| {
+            let a = ac.borrow();
+            let rig = match &who {
+                Value::Integer(_) | Value::Number(_) => {
+                    let id = lua.from_value::<u32>(who.clone())?;
+                    let e = a
+                        .sim
+                        .entities
+                        .get(&EntityId(id))
+                        .ok_or_else(|| rt_err(format!("game.clips: there is no entity {id}")))?;
+                    e.rig.clone()
+                }
+                Value::String(s) => Some(s.to_str()?.to_string()),
+                _ => return Err(rt_err("game.clips: give an entity id or a rig's name")),
+            };
+            let t = lua.create_table()?;
+            if let Some(r) = rig {
+                let rig = this
+                    .untimed(|| a.session.rig_shared(&r))
+                    .map_err(|e| rt_err(format!("game.clips: {}", e.message)))?;
+                for (name, k) in &rig.clips {
+                    t.set(name.as_str(), k.length)?;
+                }
+            }
+            Ok(t)
+        })?,
+    )?;
+    set(
         "play",
         scope.create_function(move |_, (id, clip, opts): (u32, Option<String>, Option<Table>)| {
             let how = play_options(opts)?;

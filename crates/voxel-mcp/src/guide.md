@@ -557,7 +557,8 @@ a dog's gaits, a bird, a snake, an insect...).
   only.
 - Say what it is for with `meant kick`: it is then checked against real
   kicks (how fast, how high, how it stands).
-- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. To
+- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`
+  (`game.clips(id)` lists a rig's clips with their seconds). To
   strike, cast or drink on the run, play it on part of the body only:
   `game.play(id, "slash", {over = "torso", once = true})`; the legs go on
   walking, running or jumping by themselves, and it fades out at its end.
@@ -1845,7 +1846,9 @@ after every larger change.
   and models carried with `game.attach` are drawn as players see them,
   the bot's own first-person arm and held model (`game.hold`) are drawn
   as in the game window, and what it holds is also written in the lower
-  right)
+  right; `screens: true` draws the bot's game screen, HUD or menu, over
+  the picture; its notes say when figures did not fit the renderer's
+  model pool and were left out)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,

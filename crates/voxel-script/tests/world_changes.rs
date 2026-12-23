@@ -286,6 +286,8 @@ end)
     let watch = r#"
 game.log("pre", game.preload{rigs = {"player"}})
 game.log("missing", (pcall(game.preload, {rigs = {"nope"}})))
+local c = game.clips("player")
+game.log("clips", c.walk ~= nil and c.walk > 0, c.idle ~= nil, next(game.clips(game.spawn{kind = "prop", name = "box", pos = {3, 0, 3}})) == nil)
 game.on("overrun", function(script, at, rest)
     game.log("overrun", script, at, rest)
 end)
@@ -312,6 +314,8 @@ end)
     assert!(info.iter().any(|l| l.starts_with("[heavy] alive")), "it runs again: {info:?}");
     assert!(info.iter().any(|l| l == "[watch] pre 1"), "{info:?}");
     assert!(info.iter().any(|l| l == "[watch] missing false"), "{info:?}");
+    // Dev team issue #154: game.clips lists a rig's clips.
+    assert!(info.iter().any(|l| l == "[watch] clips true true true"), "{info:?}");
     assert!(
         info.iter()
             .any(|l| l.contains("[watch] overrun heavy scripts/heavy.luau:4") && l.ends_with(" 2")),

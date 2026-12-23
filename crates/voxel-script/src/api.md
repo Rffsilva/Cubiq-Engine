@@ -664,6 +664,9 @@ player's first active quest and its step) for a line on the HUD.
   out of the water), above 1 it sinks. Debris starts at 2.4 (stone),
   except pieces of bark or leaves, which start at 0.6 and float.
   Characters always float.
+- `game.clips(id)` (or `game.clips("rig name")`): the clips a rig has,
+  name -> seconds (`for name, secs in pairs(game.clips(id))`); empty for
+  an entity without a rig.
 - `game.play(id, clip, options)`: play an animation clip of the entity's
   rig ("wave", "attack"); everyone sees it start at the same moment. Clips
   that do not loop hold their last pose. `game.play(id, nil)` goes back

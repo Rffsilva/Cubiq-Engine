@@ -18,7 +18,10 @@ const STRIDE_WALK: f64 = 0.8;
 const STRIDE_RUN: f64 = 1.3;
 
 /// Whose turn it is, and the recordings.
-type Takes = (usize, Vec<Arc<[f32]>>);
+type Takes = (usize, Recordings);
+
+/// A sound's recordings, as read from its files.
+type Recordings = Vec<Arc<[f32]>>;
 
 /// Sound files at least this big (long music, ambience) are read and
 /// decoded on a thread of their own, so the picture never stops for them.
@@ -31,7 +34,7 @@ pub struct GameSound {
     /// The project's takes of a sound on a surface, and whose turn it is.
     project: HashMap<(String, Surface), Takes>,
     /// Big sounds being read on their own thread.
-    reading: HashMap<(String, Surface), Receiver<Vec<Arc<[f32]>>>>,
+    reading: HashMap<(String, Surface), Receiver<Recordings>>,
     variant: u32,
     probe_at: f64,
     occlusion_at: f64,

@@ -61,6 +61,7 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "prop",
     "set_prop",
     "play",
+    "clips",
     "rig",
     "voxel",
     "ground",

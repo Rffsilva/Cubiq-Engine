@@ -908,6 +908,7 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "prop" => &[("id", Ent, false), ("key", Str, false)],
         "set_prop" => &[("id", Ent, false), ("key", Str, false), ("value", Any, true)],
         "play" => &[("id", Ent, false), ("clip", Str, true), ("options", Tab, true)],
+        "clips" => &[("entity_or_rig", Any, false)],
         "rig" => &[("id", Ent, false), ("name", Str, true)],
         "voxel" => &[("pos", Pos, false)],
         "ground" => &[("x", Num, false), ("z", Num, false)],

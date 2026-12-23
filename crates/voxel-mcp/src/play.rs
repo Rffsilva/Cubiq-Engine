@@ -195,6 +195,9 @@ pub struct Cheat {
     pub time_of_day: Option<f64>,
 }
 
+/// A bot's game screen: its name, layout and values.
+pub type BotScreen = (String, voxel_ui::Layout, BTreeMap<String, serde_json::Value>);
+
 /// A button on a bot's game screen that it can click (`click`).
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ButtonView {
@@ -1861,6 +1864,15 @@ impl PlaySession {
                 text: p.item.map_or(p.text, |i| i.tip.lines().next().unwrap_or(&i.icon).into()),
             })
             .collect()
+    }
+
+    /// The game screen a bot is shown now (game.ui), with its values.
+    pub fn bot_screen(&self, bot: &str) -> ApiResult<Option<BotScreen>> {
+        let b = self.bot_index(bot, "bot")?;
+        let client = &self.bots[b].client;
+        let Some(screen) = &client.ui.screen else { return Ok(None) };
+        let layout = self.core.session.ui_get(screen)?;
+        Ok(Some((screen.clone(), layout, client.ui.values.clone())))
     }
 
     /// The inputs a client's game screen shows now, with their starting
