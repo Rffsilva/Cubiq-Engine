@@ -1,0 +1,5 @@
+texture asphalt "small stones in tar"
+size 1
+shade 0.6
+cells cell=0.014 gap=0.5 height=0.004 low=0.6 high=1.15 vary=0.35
+noise cell=0.4 octaves=3 low=0.85 high=1.15

@@ -19,6 +19,11 @@ pub trait VoxelWorld {
         false
     }
 
+    /// True for a solid voxel one can see through (glass).
+    fn see_through(&mut self, _v: IVec3) -> bool {
+        false
+    }
+
     /// True if any voxel of the box `lo..hi` (`hi` not included) is solid.
     /// The same answer as asking [`Self::solid`] for each voxel; worlds
     /// that can test many voxels at once (a brick of solid bits) do.

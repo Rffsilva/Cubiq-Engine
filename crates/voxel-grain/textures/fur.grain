@@ -1,0 +1,5 @@
+texture fur "short hair lying downwards"
+size 0.5
+shade 0.6
+strokes length=0.07 width=0.0035 angle=-90 spread=22 cover=5 height=0.009 low=0.4 high=1.5 vary=0.28
+noise cell=0.12 octaves=3 low=0.85 high=1.15

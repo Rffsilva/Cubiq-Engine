@@ -20,9 +20,12 @@ pub fn allowed_path(p: &str) -> bool {
             "assets/ui/",
             "assets/dialogue/",
             "assets/quests/",
+            "assets/textures/",
         ]
         .iter()
-        .any(|d| p.starts_with(d));
+        .any(|d| p.starts_with(d))
+        // The dressed people rigs name; their meshes are made on the spot.
+        || (p.starts_with("assets/people/") && p.ends_with(".json"));
     ok_prefix && !p.contains('\\') && !p.contains(':') && Path::new(p).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
@@ -79,5 +82,7 @@ mod tests {
         assert!(!allowed_path("worlds/../x"));
         assert!(!allowed_path("/etc/passwd"));
         assert!(!allowed_path("scripts/a.luau"));
+        assert!(allowed_path("assets/people/ronin.json"));
+        assert!(!allowed_path("assets/people/ronin.glb"));
     }
 }

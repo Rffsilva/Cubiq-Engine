@@ -244,7 +244,8 @@ fn build_sector<F: Field>(
                             } else if is_stored_ref(r) {
                                 copy_brick(o, r, p)
                             } else {
-                                r
+                                // Without its box hint, made anew below.
+                                solid_ref(solid_material(r))
                             }
                         }
                         _ => sector,

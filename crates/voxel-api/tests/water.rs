@@ -276,6 +276,7 @@ fn project_materials_can_be_liquid() {
     let mut s = pit(&d);
     let lava = s
         .material_define_full(&MaterialSpec {
+            surface: None,
             name: "lava".into(),
             color: "#ff5a1f".into(),
             roughness: 0.4,
@@ -283,6 +284,7 @@ fn project_materials_can_be_liquid() {
             metal: false,
             variation: 0.2,
             liquid: true,
+            transparency: 0.0,
             strands: None,
             description: String::new(),
         })
@@ -340,4 +342,79 @@ fn a_river_holds_water_without_any_setup() {
     let mut w = s.sim_world().unwrap();
     let vox = (DVec3::new(10.0, -1.0, 42.0) / VOXEL).floor().as_ivec3();
     assert!(w.liquid(vox) && !w.solid(vox));
+}
+
+#[test]
+fn glass_stops_bodies_but_not_eyes() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = pit(&d);
+    let spec = |name: &str, transparency: f32| MaterialSpec {
+        name: name.into(),
+        color: "#7fd08a".into(),
+        roughness: 0.05,
+        emission: 0.0,
+        metal: false,
+        variation: 0.0,
+        liquid: false,
+        transparency,
+        strands: None,
+        surface: None,
+        description: String::new(),
+    };
+    s.material_define_full(&spec("green_glass", 0.7)).unwrap();
+    s.material_define_full(&spec("milk_glass", 0.1)).unwrap();
+    // A colour change keeps it; metal and wrong numbers are refused.
+    s.material_define("green_glass", "#80d090", 0.05, 0.0, "").unwrap();
+    let green = s.materials().list().into_iter().find(|m| m.name == "green_glass").unwrap();
+    assert_eq!((green.transparency, green.color.as_str()), (0.7, "#80d090"));
+    let e = s.material_define_full(&spec("x", 1.5)).unwrap_err();
+    assert_eq!(e.field.as_deref(), Some("transparency"));
+    let e = s
+        .material_define_full(&MaterialSpec {
+            metal: true,
+            ..spec("x", 0.5)
+        })
+        .unwrap_err();
+    assert_eq!(e.field.as_deref(), Some("transparency"));
+    let e = s.material_define("glass", "#ffffff", 0.1, 0.0, "").unwrap_err();
+    assert!(e.hint.unwrap().contains("transparency"));
+    // The renderer's table carries it.
+    let packed = s.palette()[green.id as usize].packed;
+    assert!((voxel_core::materials::transparency(packed) - 0.7).abs() < 0.01);
+
+    let (a, b) = (DVec3::new(0.5, 1.5, 0.5), DVec3::new(4.5, 1.5, 0.5));
+    for (material, seen) in [("rock", false), ("milk_glass", false), ("glass", true), ("green_glass", true)] {
+        s.edit(
+            "me",
+            &[op(
+                json!({"op": "fill", "shape": {"kind": "box", "min": [2, 0, -2], "max": [2.25, 3, 3]}, "material": material}),
+            )],
+            None,
+        )
+        .unwrap();
+        let mut w = s.sim_world().unwrap();
+        assert_eq!(nav::line_of_sight(&mut w, a, b), seen, "{material}");
+        // Shots and blasts are stopped by all of them.
+        assert!(!nav::line_is_open(&mut w, a, b), "{material}");
+        assert!(voxel_sim::hit::ray_voxels(&mut w, a, DVec3::X, 4.0).is_some(), "{material}");
+    }
+}
+
+#[test]
+fn a_project_with_its_own_glass_still_opens() {
+    let d = tempfile::tempdir().unwrap();
+    let s = pit(&d);
+    drop(s);
+    std::fs::write(
+        d.path().join("g/materials.toml"),
+        "format = 1\n[[material]]\nid = 256\nname = \"glass\"\ncolor = \"#aabbcc\"\nroughness = 0.1\n",
+    )
+    .unwrap();
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_open("g").unwrap();
+    assert_eq!(s.materials().resolve("m", &"glass".into()).unwrap(), 256);
+    let id = s.material_define("glass", "#bbccdd", 0.1, 0.0, "").unwrap().id;
+    assert_eq!(id, 256, "its own glass can still be changed");
 }

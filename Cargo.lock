@@ -4846,6 +4846,7 @@ dependencies = [
  "crossbeam-channel",
  "glam",
  "hound",
+ "image",
  "log",
  "proptest",
  "schemars",
@@ -4860,6 +4861,8 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-grain",
+ "voxel-human",
  "voxel-kata",
  "voxel-library",
  "voxel-mesh",
@@ -4960,6 +4963,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "serde",
+ "voxel-grain",
 ]
 
 [[package]]
@@ -5005,6 +5009,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-grain"
+version = "0.6.0"
+dependencies = [
+ "image",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "voxel-human"
 version = "0.6.0"
 dependencies = [
@@ -5041,6 +5054,7 @@ dependencies = [
  "base64 0.23.1",
  "crossbeam-channel",
  "glam",
+ "image",
  "log",
  "png",
  "rmcp",
@@ -5060,6 +5074,7 @@ dependencies = [
  "voxel-cutscene",
  "voxel-fx",
  "voxel-gen",
+ "voxel-grain",
  "voxel-kata",
  "voxel-library",
  "voxel-net",
@@ -5124,6 +5139,7 @@ dependencies = [
  "naga",
  "serde",
  "voxel-core",
+ "voxel-grain",
  "voxel-stream",
  "wgpu",
 ]

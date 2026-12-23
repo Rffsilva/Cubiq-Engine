@@ -271,10 +271,21 @@ pub struct MaterialDefineArgs {
     #[serde(default)]
     pub variation: Option<f32>,
     /// A liquid (lava, swamp, acid): characters swim in it and collision,
-    /// paths, shots and ground queries pass through it. It still looks
-    /// solid. Left out: unchanged (false for a new material).
+    /// paths, shots and ground queries pass through it. Left out:
+    /// unchanged (false for a new material).
     #[serde(default)]
     pub liquid: Option<bool>,
+    /// How see-through, 0 (solid) to 1 (clear). A solid (glass, ice,
+    /// crystal): the share of light that gets through one pane, tinted by
+    /// the colour. A liquid: the share that gets through one metre, so
+    /// deep water hides its bed. Not with metal. Left out: unchanged (0
+    /// for a new material).
+    #[serde(default)]
+    pub transparency: Option<f32>,
+    /// Texture and rounded light, for example {"texture": "bark",
+    /// "round": 1}. Left out: unchanged. See material_texture.
+    #[serde(default)]
+    pub surface: Option<voxel_api::textures::Surface>,
     /// Grass blades, leaves or fur growing on it, moved by the wind:
     /// {"kind": "fur"}. Left out: unchanged (none for a new material).
     #[serde(default)]
@@ -426,6 +437,8 @@ impl VoxelServer {
                 + Self::soundcheck_router()
                 + Self::hum_router()
                 + Self::clay_router()
+                + Self::texture_router()
+                + Self::people_router()
                 + Self::motion_router()
                 + Self::review_router(),
         }
@@ -634,7 +647,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). strands grows grass blades, leaves or fur on it (see material_strands). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. Check the look with material_preview.",
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op); transparency makes glass, ice or clear liquid, e.g. {\"name\": \"green_glass\", \"color\": \"#7fd08a\", \"roughness\": 0.05, \"variation\": 0, \"transparency\": 0.7} (clear \"glass\" is built in). strands grows grass blades, leaves or fur on it (see material_strands). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. `surface` gives it a texture and rounded light (see material_texture). Check the look with material_preview.",
         annotations(idempotent_hint = true)
     )]
     async fn material_define(
@@ -643,11 +656,18 @@ impl VoxelServer {
         Parameters(a): Parameters<MaterialDefineArgs>,
     ) -> Result<Json<MaterialInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            if a.metal.is_none() && a.variation.is_none() && a.liquid.is_none() && a.strands.is_none() {
+            if a.metal.is_none()
+                && a.variation.is_none()
+                && a.liquid.is_none()
+                && a.transparency.is_none()
+                && a.surface.is_none()
+                && a.strands.is_none()
+            {
                 return s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description);
             }
             let old = s.materials().project().iter().find(|m| m.name == a.name).cloned();
             s.material_define_full(&voxel_api::materials::MaterialSpec {
+                surface: a.surface,
                 name: a.name,
                 color: a.color,
                 roughness: a.roughness,
@@ -657,6 +677,7 @@ impl VoxelServer {
                     .variation
                     .unwrap_or_else(|| old.as_ref().map_or_else(voxel_api::materials::default_variation, |m| m.variation)),
                 liquid: a.liquid.unwrap_or(old.as_ref().is_some_and(|m| m.liquid)),
+                transparency: a.transparency.unwrap_or(old.as_ref().map_or(0.0, |m| m.transparency)),
                 strands: a.strands.or_else(|| old.as_ref().and_then(|m| m.strands.clone())),
                 description: a.description,
             })

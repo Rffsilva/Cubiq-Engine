@@ -266,7 +266,17 @@ go back to if they do not like the result.
 - Materials can shine (`roughness` under 0.5), be `metal` (gold, copper,
   steel), glow (`emission`, also lights up at night) and have per-voxel
   `variation` (0 plastic, 0.2 stone, higher gravel), or be `liquid`
-  (swum in, never solid: see *Water*). Always look with
+  (swum in, never solid: see *Water*).
+- See-through: `glass` is built in (clear panes for windows, solid to
+  walk into). For another kind give `transparency` (0 solid, 1 clear) to
+  a material: `{"name": "green_glass", "color": "#7fd08a", "roughness":
+  0.05, "variation": 0, "transparency": 0.7}`. For a solid it is the
+  share of light one pane lets through, whatever its thickness; for a
+  liquid the share one metre lets through. The colour tints what is
+  behind and the sunlight that falls through. Characters and
+  `game.can_see` look through glass; shots and blasts are stopped. The
+  old `window` material is solid.
+- Always look with
   `material_preview` (a ball and a block per material) before using one.
 - **Grass, leaves and fur** are real strands, not a pattern: built-in
   `grass`, `undergrowth` and `leaves` grow them already, and
@@ -284,7 +294,8 @@ go back to if they do not like the result.
   they are drawn near the camera only (14 m, 32 m on fast computers), so
   a player cannot hide in them unless a script says so. Characters get
   fur too: use the material on the model's voxels. For a mown path, paint
-  the ground with a material without strands.
+  the ground with a material without strands. Seen through glass or
+  water, a surface shows its texture but not its strands.
 - Day and night in a game: scripts set the hour with
   `game.set_time_of_day(6, 20)` (dawn, then a whole day every 20 real
   minutes) and change fog, sky and the rest with `game.set_lighting{...}`
@@ -479,9 +490,13 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   tones"). To recreate a recording by hand, write Hum, compare it with
   the recording, apply the fixes, repeat. Tools for that in Hum: `band
   40 9000` (only that band is heard), `curve 0:-30 2:0 5:-6` in a voice
-  (its level over the sound's time: swells and fades), `voice b = a:
+  (its level over the sound's time: swells and fades); for the whole
+  mix `curve 0:-12 4:0`, `bright 0:-12 8:0` (brightness over time) and
+  `eq low=+2 high=-3`; `voice b = a:
   ...` (start from a voice defined above and change it), and `meant
   ambience` / `meant film tension`.
+  If the answer has "squashed", the limiter is holding a too-loud mix
+  down: lower `gain` by the dB it names.
   `sound_design` and `music_compose` also write Hum: their answer has
   the `source` and a `verdict`, so you can start from words and refine
   the text.
@@ -668,6 +683,23 @@ another `seed` gives a variation. `model_kinds` lists what each knows.
   before placing it; make a few seeds for a forest that is not all one
   tree.
 
+## A smooth, dressed person in the game
+
+- `person_save {"name": "ronin", "person": {...}}` saves
+  `assets/people/ronin.json`: `body` (words as
+  after `person` in Clay: `model_language {"example": "person"}`), `skin`, `eyes`,
+  `hair_colour`, `lips`, `brows`, `stubble`, `hair` and `wear`, a list of
+  clothes from the skin outward. `person_file` shows the saved ones.
+- Put `"smooth": "ronin"` in a rig with `rig_save`. Every entity with that
+  rig is then drawn as this person instead of the rig's voxel parts, moved
+  by the same clips. Scripts change nothing: `game.rig`, `game.play` and
+  `game.attach` work as before.
+- The parts stay as the simple figure underneath: hits, carried things and
+  what AI players sense go by them. Name them as Kata's joints, with
+  pivots close to the person's, so both bodies stay together.
+- Several rigs may share one person, for example one rig per fighting
+  style.
+
 ## Models you can write: Clay, the 3D model language
 
 You make 3D models as text and see them as words and pictures. A request
@@ -700,7 +732,8 @@ exactly that, and the engine counts whether it is so.
 - `output smooth` in the text also saves the model as one smooth skin that
   bends at its joints (`assets/clay/ranger.glb`, with coarser copies);
   `output voxels`, or nothing, keeps to voxels. The text is the same for
-  both. The engine itself still shows the voxel rig.
+  both. The engine itself still shows the voxel rig of a Clay model; a
+  dressed person made with `person_save` is drawn smooth.
 - Trees, grass, petals, crowds: `branches` grows a tree, and one line with
   `copies=2000 over=twigs` or `over=8,0,8 round land` strews things over
   twigs or ground (see `{"example": "cherry"}`).
@@ -736,6 +769,37 @@ exactly that, and the engine counts whether it is so.
   foot` with `_l`/`_r`; further limbs `arm3`, `wing1_r`.
 
 For a quick plain prop from a few words, `model_design` is enough.
+
+## Surface textures: Grain
+
+A material is a colour; a texture gives its surface detail finer than a
+voxel, with relief that catches the light. The built-in materials have
+one already. The world, stamped models and moving characters all show them.
+
+- `texture_list` shows what there is: turf, rock, bark, brick, planks,
+  stone_blocks, roof_tiles, skin, leather, fur, scales, cloth, worn_metal
+  and more. Look at one with `texture_look {"name": "bark"}`.
+- `material_texture {"materials": ["demon_*"], "texture": "leather",
+  "round": 1}` gives it to materials; the name may end in `*`,
+  `"!demon_7"` leaves one out (a sword among skin; `material_list` marks
+  a model's metal and glowing colours), and
+  built-in materials (`rock`, `brick`) can change too. `size` is metres
+  per tile, `relief` how strong it looks (0 to 4), `"texture": "none"`
+  takes it off. `material_define` takes the same as `surface`.
+- `round` is how light falls: 1 follows the shape (bodies, rocks, hills),
+  0 keeps every cube sharp (walls, furniture, a blocky style). Models made
+  with Clay are round from the start, and colours with `surface=skin`,
+  `leather`, `fur`, `bark`, `horn`, `cloth` or `worn` get a texture too. The outline stays made of voxels.
+- `texture_language` is the whole language and `texture_source` the text
+  of any texture. `texture_write {"name": "old_brick", "source": "..."}`
+  saves yours and answers with a picture and a report; read its notes and
+  write again. `picture file=...` in the text uses a photo or painting
+  from the project (check its licence).
+- Judge it in place: `render_view` from 2 to 3 m and again from 20 m.
+  Detail smaller than a pixel fades out on its own.
+- The person's quality preset sets how sharp textures are and whether
+  the world is rounded too (always on moving things); a game never
+  needs them to be playable.
 
 ## Prefabs: build once, place many
 
@@ -1061,10 +1125,14 @@ For a quick plain prop from a few words, `model_design` is enough.
   `"material": "lava"`. They behave exactly like water; hurting the
   player in lava is a script (`game.in_water` cannot tell liquids apart,
   use `game.voxel(pos)`).
-- Limits to know: water is **opaque** (the renderer has no transparency:
-  you cannot see the bed through it, and under water the view is not
-  tinted), it has no waves, and it **does not flow**: dig a hole in a
-  bank and the water stays where it is, like a block of blue glass.
+- One sees **into** water: a pond shows its bed and what swims in it, a
+  few metres down it fades to the water's colour, and a camera under
+  water sees everything through it. How far is the material's
+  `transparency` (water 0.75: the share of light left after one metre;
+  a swamp 0.2, a mountain spring 0.95). A liquid without it (lava) is
+  solid to the eye.
+- Limits to know: water **does not flow**: dig a hole in a bank and the
+  water stays where it is.
   Refill after changing the land (`undo` the old fill or `fill_water`
   again: it only adds what is missing). The `fill`, `paint` and
   `replace` ops accept `water` too, for exact shapes such as a pool or a

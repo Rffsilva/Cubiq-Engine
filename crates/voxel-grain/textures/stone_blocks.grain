@@ -1,0 +1,5 @@
+texture stone_blocks "dressed castle stone in courses"
+size 2
+shade 0.5
+bricks cell=0.5x0.25 gap=0.014 bevel=0.018 shift=0.5 height=0.018 low=0.55 high=1.02 vary=0.16 warp=0.008 warp_cell=0.12
+noise cell=0.12 octaves=6 height=0.012 low=0.78 high=1.2

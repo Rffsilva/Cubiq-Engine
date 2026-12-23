@@ -499,6 +499,7 @@ fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
                     rough: c.rough,
                     metal: c.metal,
                     glow: c.glow,
+                    surface: c.surface,
                 });
                 o.at.len() as u32 - 1
             })

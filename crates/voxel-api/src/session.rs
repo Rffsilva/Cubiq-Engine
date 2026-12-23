@@ -50,6 +50,8 @@ pub mod lighting;
 pub mod motions;
 #[path = "overview.rs"]
 pub mod overview;
+#[path = "person_files.rs"]
+pub mod person_files;
 #[path = "pins.rs"]
 pub mod pins;
 #[path = "playsave.rs"]
@@ -192,11 +194,13 @@ pub struct Session {
     world: Option<OpenWorld>,
     listeners: Vec<Sender<Event>>,
     pub(crate) models: ModelStore,
+    /// Smooth people already read, so a game can look one up every frame.
+    pub(crate) people: person_files::PersonCache,
     /// Project rigs already read, so a game can look one up every tick.
     pub(crate) rigs: rigs::RigCache,
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
-    palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+    palette: Arc<voxel_core::materials::Palette>,
     /// Set on a joined editor: the host it mirrors. Local changes are
     /// refused; they go through the host (see replica.rs).
     replica: Option<String>,
@@ -440,9 +444,10 @@ impl Session {
             world: None,
             listeners: Vec::new(),
             models: ModelStore::default(),
+            people: Default::default(),
             rigs: Default::default(),
             materials: Default::default(),
-            palette: Arc::new(voxel_core::materials::table()),
+            palette: Arc::new(voxel_core::materials::Palette::new(voxel_core::materials::table())),
             replica: None,
             durable: true,
             actor: String::new(),
@@ -886,7 +891,7 @@ impl Session {
     }
 
     /// The GPU material table (built-ins plus project materials).
-    pub fn palette(&self) -> Arc<Vec<voxel_core::materials::MaterialGpu>> {
+    pub fn palette(&self) -> Arc<voxel_core::materials::Palette> {
         self.palette.clone()
     }
 
@@ -974,6 +979,7 @@ impl Session {
     pub fn world_terrain_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let (name, source, edits) = self.world_source()?;
         Ok(crate::render::WorldRef {
+            people: Default::default(),
             name,
             source,
             edits,

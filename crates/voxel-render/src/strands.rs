@@ -203,6 +203,8 @@ struct Compute {
     gather: wgpu::ComputePipeline,
     gather_objects: wgpu::ComputePipeline,
     light: wgpu::ComputePipeline,
+    /// `light` with sunlight through water and glass (Settings::see_through).
+    light_through: Option<wgpu::ComputePipeline>,
     tile_far: wgpu::ComputePipeline,
     cull_bricks: wgpu::ComputePipeline,
     begin: wgpu::ComputePipeline,
@@ -342,7 +344,12 @@ impl StrandPass {
                 Slot::Tex(float),
             ],
         );
-        let args_layout = layout_for(device, "strand args", cs, &[Slot::StorageRw, Slot::StorageRw, Slot::Uniform]);
+        let args_layout = layout_for(
+            device,
+            "strand args",
+            cs,
+            &[Slot::StorageRw, Slot::StorageRw, Slot::Uniform, Slot::Storage],
+        );
         let seed_layout = layout_for(device, "strand seed", wgpu::ShaderStages::FRAGMENT, &[Slot::Tex(float)]);
         let draw_layout = layout_for(
             device,
@@ -357,11 +364,18 @@ impl StrandPass {
                 Slot::Storage,
             ],
         );
+        // Without see-through materials the camera is in none: all zero.
+        let medium = passes.medium_buffer().cloned().unwrap_or_else(|| buf("no medium", 48, U::STORAGE));
         let args_bind = bind(
             device,
             "strand args",
             &args_layout,
-            &[ctl.as_entire_binding(), args.as_entire_binding(), params.as_entire_binding()],
+            &[
+                ctl.as_entire_binding(),
+                args.as_entire_binding(),
+                params.as_entire_binding(),
+                medium.as_entire_binding(),
+            ],
         );
         let draw_bind = bind(
             device,
@@ -384,7 +398,11 @@ impl StrandPass {
                 immediate_size: 0,
             })
         };
-        let gather_mod = shaders::world_module(device, "strands gather", &shaders::strands_gather(passes.gi.quality));
+        let gather_mod = shaders::full_module(
+            device,
+            "strands gather",
+            shaders::with_world(&shaders::strands_gather(passes.gi.quality)),
+        );
         let args_mod = shaders::module(device, "strands args", shaders::STRANDS_ARGS);
         let gather_pl = if passes.gi.quality > 0 {
             pl(&[Some(&passes.world_layout), Some(&gather_layout), Some(&passes.gi.layout)])
@@ -407,6 +425,10 @@ impl StrandPass {
             gather: cp(&gather_pl, &gather_mod, "gather"),
             gather_objects: cp(&gather_pl, &gather_mod, "gather_objects"),
             light: cp(&gather_pl, &gather_mod, "light_tufts"),
+            light_through: settings.see_through.then(|| {
+                let source = shaders::strands_gather_through(passes.gi.quality);
+                cp(&gather_pl, &shaders::full_module(device, "strands light", source), "light_tufts")
+            }),
             tile_far: cp(&gather_pl, &gather_mod, "tile_far"),
             cull_bricks: cp(&gather_pl, &gather_mod, "cull_bricks"),
             size_cull: cp(&args_pl, &args_mod, "size_cull"),
@@ -471,8 +493,8 @@ impl StrandPass {
                 cache: None,
             })
         };
-        let seed_mod = shaders::world_module(device, "strands seed", shaders::STRANDS_SEED);
-        let draw_mod = shaders::world_module(device, "strands draw", &shaders::strands_draw());
+        let seed_mod = shaders::full_module(device, "strands seed", shaders::with_world(shaders::STRANDS_SEED));
+        let draw_mod = shaders::full_module(device, "strands draw", shaders::with_world(&shaders::strands_draw()));
         let seed = rp(
             "strands seed",
             &pl(&[Some(&passes.world_layout), Some(&seed_layout)]),
@@ -701,7 +723,8 @@ impl StrandPass {
             cp.dispatch_workgroups(bricks, 1, 1);
         }
         args(&mut cp, &c.size_rest);
-        world(&mut cp, &c.light);
+        let light = c.light_through.as_ref().filter(|_| passes.see_through()).unwrap_or(&c.light);
+        world(&mut cp, light);
         cp.dispatch_workgroups_indirect(&self.args, 32);
         drop(cp);
         self.found.copy(enc, &self.ctl);

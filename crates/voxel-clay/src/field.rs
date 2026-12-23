@@ -13,6 +13,8 @@ pub struct Paint {
     pub rough: f32,
     pub metal: f32,
     pub glow: f32,
+    /// What it feels like: engines with textures can show it.
+    pub surface: Surface,
 }
 
 impl Default for Paint {
@@ -22,6 +24,7 @@ impl Default for Paint {
             rough: 0.75,
             metal: 0.0,
             glow: 0.0,
+            surface: Surface::Smooth,
         }
     }
 }
@@ -34,6 +37,7 @@ impl Paint {
             rough: l(self.rough, b.rough),
             metal: l(self.metal, b.metal),
             glow: l(self.glow, b.glow),
+            surface: if t < 0.5 { self.surface } else { b.surface },
         }
     }
 }
@@ -840,6 +844,8 @@ impl<'a> Field<'a> {
             rough: c.rough,
             metal: c.metal,
             glow: c.glow,
+            // Styles without fine detail stay plain.
+            surface: if self.detail > 0.0 { c.surface } else { Surface::Smooth },
         }
     }
 
@@ -1156,6 +1162,7 @@ impl<'a> Field<'a> {
             c = col(dark).lerp(col(pale), (l * 0.9 + 0.12).clamp(0.0, 1.0));
             o.rough = rough;
             o.metal = metal;
+            o.surface = Surface::Smooth;
         }
         let flat = c.dot(Vec3::new(0.3, 0.59, 0.11));
         c = Vec3::splat(flat) + (c - Vec3::splat(flat)) * s.get("sat");

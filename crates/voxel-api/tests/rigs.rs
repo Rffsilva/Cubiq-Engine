@@ -64,8 +64,13 @@ fn rigs_save_check_pose_and_travel() {
             .is_err()
     );
 
-    // Game snapshots carry the rig files.
+    // Game snapshots carry the rig files, and the smooth people they name.
+    s.person_save("ana", &serde_json::from_value(json!({"body": "woman height=1.7"})).unwrap())
+        .unwrap();
+    std::fs::write(s.project_root().unwrap().join("assets/people/ana.glb"), "mesh").unwrap();
     let (_, files) = s.snapshot_files().unwrap();
+    let people: Vec<_> = files.iter().filter(|f| f.0.starts_with("assets/people")).map(|f| &f.0).collect();
+    assert_eq!(people, ["assets/people/ana.json"]);
     assert!(
         files.iter().any(|f| f.0 == "assets/rigs/hero.toml"),
         "{:?}",

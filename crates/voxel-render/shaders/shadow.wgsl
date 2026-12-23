@@ -3,7 +3,8 @@
 // toward a slightly jittered sun. Writes (lit + 2 * age, distance of the
 // traced pixel) so shading can reject samples from another surface; age is
 // 0 for a ray traced this frame (see SHADOW_REUSE_MAX_AGE in world.wgsl),
-// so without reuse x is plain `lit`. Switches: SHADOW_* in world.wgsl.
+// so without reuse x is plain `lit`. Sunlight that came through coloured
+// glass or water adds 8 * its tint (shadow_pack, world.wgsl). Switches: SHADOW_* in world.wgsl.
 
 @group(1) @binding(0) var depth_in: texture_2d<f32>;
 @group(1) @binding(1) var id_in: texture_2d<u32>;
@@ -12,6 +13,11 @@
 @group(1) @binding(3) var steps_in: texture_2d<u32>;
 // Last frame's shadow image (the other one of the ping-pong pair).
 @group(1) @binding(4) var shadow_prev: texture_2d<f32>;
+// PEOPLE {
+// Left out of the text when no smooth figure is drawn (shaders::shadow).
+@group(1) @binding(5) var smooth_shadow_map: texture_depth_2d;
+@group(1) @binding(6) var<storage, read> people: People;
+// PEOPLE }
 
 // SHADOW_COMPACT: this workgroup's rays to trace, as packed half-res texels.
 var<workgroup> job_count: atomic<u32>;
@@ -28,7 +34,7 @@ fn reuse_prev(p: vec3<f32>) -> vec2<f32> {
         return vec2<f32>(0.0, -1.0);
     }
     let s = textureLoad(shadow_prev, vec2<i32>(qf), 0).xy;
-    let age = floor(s.x * 0.5);
+    let age = floor(s.x * 0.5) % 4.0;
     let dist = length(rel);
     if (age >= SHADOW_REUSE_MAX_AGE || abs(s.y - dist) > 0.03 * dist + 0.1) {
         return vec2<f32>(0.0, -1.0);
@@ -92,6 +98,12 @@ fn sun_ray(gid: vec2<u32>, t: f32, id: u32) -> f32 {
     let tang = normalize(cross(frame.sun, vec3<f32>(0.0, 1.0, 0.0001)));
     let bit = cross(frame.sun, tang);
     let sd = normalize(frame.sun + (tang * j.x + bit * j.y) * 0.008);
+// PEOPLE {
+    let past = smooth_sun(o, f32(r >> 16u) / 65536.0, 0.008);
+    if (f32(r & 0xffffu) / 65536.0 >= past) {
+        return 0.0;
+    }
+// PEOPLE }
     var p: RayParams;
     p.cone0 = frame.cone0 + frame.cone_slope * t;
     p.cone_slope = frame.cone_slope * 4.0;
@@ -105,6 +117,7 @@ fn sun_ray(gid: vec2<u32>, t: f32, id: u32) -> f32 {
     if (h.hit || trace_objects(o, sd, 4000.0, true).hit) {
         return 0.0;
     }
+    // CLEAR SHADOW
     return 1.0;
 }
 

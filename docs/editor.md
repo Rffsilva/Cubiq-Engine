@@ -55,10 +55,8 @@ water surface to raise it. One click is one undo step.
 
 Water is a built-in material that characters swim in: they float with
 their head out, Space swims up, and swimming into a low bank climbs out.
-Nothing collides with it, so debris sinks through it and shots pass. Two
-things it does not do: it is **not see-through** (the engine has no
-transparency, so a pond looks like calm blue glass), and it **does not
-flow** (dig through a bank and the water stays put; pour again after
+Nothing collides with it, so debris sinks through it and shots pass. One
+sees into it, less the deeper it is. It **does not flow** (dig through a bank and the water stays put; pour again after
 changing the land). Agents use the `fill_water` op of the `edit` tool
 and `water_preview` to count the water and check for leaks first.
 
@@ -99,7 +97,7 @@ colour, *roughness* (below 0.5 a material shines and reflects the sky),
 lava, screens; shows at night), *speckle* (per-voxel brightness
 differences: 0 looks like plastic, 0.2 like stone) and *Liquid* (characters
 swim in it and nothing collides with it, like the built-in `water`: use it
-for lava or a swamp; it still looks solid). Saving a material that is
+for lava or a swamp) and *Transparency* (0 solid, 1 clear: glass, ice, water). Saving a material that is
 already used recolours it everywhere.
 
 Agents use `lighting_get`, `lighting_set`, `lighting_preview` (one camera

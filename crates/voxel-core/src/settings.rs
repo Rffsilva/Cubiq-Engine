@@ -103,10 +103,19 @@ pub struct Settings {
     /// sun glints, 2 = also traced reflections of the world (one more ray
     /// per water pixel).
     pub water_quality: u32,
+    /// Water and glass let you see through them (one or two more rays per
+    /// such pixel); off: they are drawn solid.
+    pub see_through: bool,
     /// Bounced light (the light cache, voxel-render gi.wgsl): 0 = off (a
     /// constant sky ambient), 1 = one cache ray per 8x8 pixels per frame,
     /// 2 = one per 4x4.
     pub gi_quality: u32,
+    /// Surface textures: pixels along one tile (a power of two), 0 = off.
+    pub texture_size: u32,
+    /// Light materials with `round` by the shape of the voxels around
+    /// instead of flat cube faces: 0 = never, 1 = on moving things only
+    /// (characters, props), 2 = the world too.
+    pub round_light: u32,
     /// Grass blades, leaves and fur: 0 = off, 1 = up to 14 m away, 2 = up
     /// to 32 m and more of them.
     pub strand_quality: u32,
@@ -141,7 +150,10 @@ impl Settings {
             height_fog: true,
             grading: true,
             water_quality: 1,
+            see_through: true,
             gi_quality: 1,
+            texture_size: 256,
+            round_light: 1,
             strand_quality: 1,
         };
         match preset {
@@ -160,6 +172,8 @@ impl Settings {
                 bloom_levels: 6,
                 water_quality: 2,
                 gi_quality: 2,
+                texture_size: 512,
+                round_light: 2,
                 strand_quality: 2,
                 ..m1
             },
@@ -170,6 +184,8 @@ impl Settings {
                 bloom_levels: 6,
                 water_quality: 2,
                 gi_quality: 2,
+                texture_size: 512,
+                round_light: 2,
                 strand_quality: 2,
                 ..m1
             },

@@ -16,6 +16,7 @@ use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
 use crate::present::{self, Grade, HUD_COLS, HUD_ROWS, PresentExtra, PresentPass, PresentUniform};
 use crate::strands::{StrandFrame, StrandPass, Wind};
+use crate::textures::Textures;
 use crate::timers::{GpuTimers, PassTiming};
 use crate::world::WorldGpu;
 
@@ -47,6 +48,10 @@ pub struct Toggles {
     /// Bounced light from the light cache (FLAG_GI); needs
     /// Settings::gi_quality > 0.
     pub gi: bool,
+    /// Surface textures (FLAG_TEXTURES); needs Settings::texture_size > 0.
+    pub textures: bool,
+    /// Rounded light (FLAG_ROUND); needs Settings::round_light > 0.
+    pub round: bool,
     /// Grass blades, leaves and fur; needs Settings::strand_quality > 0.
     pub strands: bool,
 }
@@ -64,6 +69,8 @@ impl Default for Toggles {
             reuse: false,
             shadow_reuse: false,
             gi: true,
+            textures: true,
+            round: true,
             strands: true,
         }
     }
@@ -82,6 +89,8 @@ impl Toggles {
             (self.reuse, FLAG_REUSE),
             (self.shadow_reuse, FLAG_SHADOW_REUSE),
             (self.gi, FLAG_GI),
+            (self.textures, FLAG_TEXTURES),
+            (self.round, FLAG_ROUND),
         ] {
             if on {
                 f |= bit;
@@ -156,12 +165,16 @@ pub struct Renderer {
     pub world: WorldGpu,
     /// Moving voxel objects drawn with the world.
     pub objects: ObjectsGpu,
+    textures: Textures,
+    /// Smooth, jointed figures: people, clothes, hair.
+    pub smooth: crate::smooth::SmoothGpu,
     pub passes: WorldPasses,
     pub present: PresentPass,
     pub bloom: BloomPass,
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
+    smooth_bound: bool,
     pub output_format: wgpu::TextureFormat,
     pub frame_index: u32,
     /// Sun, sky, ambient, bounce, fog and glow for the shade pass; the
@@ -309,7 +322,11 @@ impl Renderer {
         let (dynres, alloc, start) = dynres_for(&settings, output);
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
-        let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality, settings.gi_quality);
+        let palette = voxel_core::materials::Palette::new(voxel_core::materials::table());
+        let mut textures = Textures::new(&ctx, settings.texture_size);
+        textures.update(&ctx, &palette);
+        let passes = WorldPasses::new(&ctx, &world, &objects, &textures, (alloc, output), &settings);
+        let smooth = crate::smooth::SmoothGpu::new(&ctx);
         let strands = StrandPass::new(&ctx, &settings, &world, &passes);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
@@ -330,11 +347,14 @@ impl Renderer {
             settings,
             world,
             objects,
+            textures,
+            smooth,
             passes,
             present,
             bloom,
             grade: Grade::default(),
             timers,
+            smooth_bound: false,
             output_format,
             frame_index: 0,
             light: Default::default(),
@@ -360,6 +380,16 @@ impl Renderer {
         }
     }
 
+    /// The materials to draw with, and their textures. Voxels already on
+    /// the GPU take the new look.
+    pub fn set_palette(&mut self, p: &voxel_core::materials::Palette) {
+        self.world.set_materials(&self.ctx.queue, &p.list);
+        if self.textures.update(&self.ctx, p) {
+            self.passes.set_textures(&self.ctx, &self.textures);
+            self.smooth_bound = false;
+        }
+    }
+
     pub fn internal_size(&self) -> (u32, u32) {
         self.render_size
     }
@@ -376,6 +406,7 @@ impl Renderer {
         self.dynres = dynres;
         self.scale = start;
         self.passes.resize(&self.ctx, alloc, output);
+        self.smooth_bound = false;
         let h = &self.passes.images.history;
         self.bloom.set_sources(&self.ctx, output, [&h[0].view, &h[1].view]);
         self.present.set_sources(
@@ -467,6 +498,9 @@ impl Renderer {
         let (forward, right, up) = scaled_basis_rolled(input.yaw, input.pitch, input.roll, input.hfov, size);
         let pixel_angle = 2.0 * (input.hfov * 0.5).tan() / size.0 as f32;
         self.objects.prepare(&self.ctx.queue, input.camera.to_metres(), pixel_angle as f64);
+        let clear = &self.world.clear;
+        self.passes
+            .set_all_solid(&self.ctx.queue, !self.world.seen.meets(clear) && !self.objects.seen.meets(clear));
         let history_valid = !input.reset_history && self.prev.as_ref().is_some_and(|p| p.output == output);
         let prev = self.prev.as_ref();
         let prev_delta = prev
@@ -513,6 +547,9 @@ impl Renderer {
             max_steps: input.max_steps,
             flags: {
                 let mut f = input.toggles.flags();
+                if self.smooth.active() {
+                    f |= crate::frame::FLAG_PEOPLE;
+                }
                 if !reuse {
                     f &= !FLAG_REUSE;
                 }
@@ -582,6 +619,25 @@ impl Renderer {
             vignette: grade.vignette,
         };
 
+        let people = self.smooth.active();
+        if people {
+            let sun = input.sun.normalize();
+            let camera = input.camera.to_metres();
+            self.smooth.prepare(
+                &self.ctx,
+                camera,
+                (forward, right, up),
+                sun,
+                size,
+                jitter,
+                self.frame_index,
+                self.passes.see_through(),
+            );
+            if self.smooth.fit(&self.ctx, alloc, self.passes.medium_buffer().is_some()) || !self.smooth_bound {
+                self.passes.bind_smooth(&self.ctx, &self.smooth);
+                self.smooth_bound = true;
+            }
+        }
         // Strands belong to the picture, not to the debug views.
         let strands_on = input.toggles.strands
             && input.debug_view == 0
@@ -624,8 +680,11 @@ impl Renderer {
         let t = self.timers.pass("primary");
         p.primary(&mut enc, parity, reach_write, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "primary");
+        if people {
+            self.smooth.cast(&mut enc);
+        }
         let t = self.timers.pass("shadow");
-        p.shadow(&mut enc, parity, size, self.timers.compute_writes(t));
+        p.shadow(&mut enc, parity, size, people, self.timers.compute_writes(t));
         split.cut(&mut enc, "shadow");
         let gi_on = input.toggles.gi && p.gi.quality > 0;
         if gi_on {
@@ -646,6 +705,21 @@ impl Renderer {
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "shade");
+        if people {
+            let t = self.timers.pass("smooth probe");
+            p.smooth_probe(&mut enc, self.smooth.drawn, self.timers.compute_writes(t));
+            self.smooth.see(&self.ctx, &mut enc, &p.images.depth[parity].view, size);
+            let t = self.timers.pass("smooth");
+            p.smooth_light(&mut enc, parity, size, self.timers.compute_writes(t));
+            split.cut(&mut enc, "smooth");
+        }
+        // After people, who may stand behind glass or in water.
+        if p.see_through() {
+            let t = self.timers.pass("clear");
+            p.clear(&mut enc, parity, people, self.timers.compute_writes(t));
+            split.cut(&mut enc, "clear");
+        }
+        // After people, so that grass stands in front of their feet.
         if strands_on && let Some(s) = &mut self.strands {
             let t = self.timers.pass(crate::timers::STRANDS);
             s.gather(&mut enc, p, parity, self.timers.compute_writes(t));

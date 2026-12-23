@@ -169,6 +169,24 @@ impl Parser {
                 _ => self.err(ln, "swing is 0 to 0.5 (0.33 = triplet feel): 'swing 0.2'"),
             },
             "envelope" => self.envelope(ln, rest),
+            "curve" | "bright" => match points(rest) {
+                Ok(p) if head == "curve" => self.song.curve = p,
+                Ok(p) => self.song.bright = p,
+                Err(e) => self.err(ln, format!("{head}: {e}")),
+            },
+            "eq" => {
+                let (mut pos, mut kv) = (Vec::new(), Vec::new());
+                for a in rest.split_whitespace() {
+                    match a.split_once('=') {
+                        Some(x) => kv.push(x),
+                        None => pos.push(a),
+                    }
+                }
+                match fx_from("eq", &pos, &kv) {
+                    Ok(f) => self.song.eq = Some(f),
+                    Err(e) => self.err(ln, e),
+                }
+            }
             "band" => {
                 let v: Vec<Option<f32>> = rest.split_whitespace().map(num).collect();
                 match v[..] {
@@ -268,7 +286,7 @@ impl Parser {
                 self.err(
                     ln,
                     format!(
-                        "unknown statement '{head}'. Statements: tempo, meter, key, swing, loop, gain, reverb, band, length, voice, section, song, part, at, or 'VOICE: | bars |'"
+                        "unknown statement '{head}'. Statements: tempo, meter, key, swing, loop, gain, reverb, band, eq, curve, bright, length, voice, section, song, part, at, or 'VOICE: | bars |'"
                     ),
                 );
             }
@@ -1046,23 +1064,7 @@ pub(crate) fn module_into(v: &mut Voice, text: &str) -> Result<(), String> {
             Ok(())
         }
         "curve" => {
-            // curve 0:-30 2:0 5:-6  (seconds of the sound : dB)
-            let mut pts = Vec::new();
-            for t in &pos {
-                let (a, b) = t.split_once(':').ok_or("curve is TIME:DB points: 'curve 0:-30 2:0 5:-6'")?;
-                let (a, b) = (n(a, "curve time")?, n(b, "curve dB")?);
-                if pts.last().is_some_and(|(p, _): &(f32, f32)| a < *p) || a < 0.0 {
-                    return Err("curve times must start at 0 or later and not go back".into());
-                }
-                if !(-90.0..=24.0).contains(&b) {
-                    return Err("curve levels are -90 to 24 dB".into());
-                }
-                pts.push((a, b));
-            }
-            if pts.is_empty() {
-                return Err("curve is TIME:DB points: 'curve 0:-30 2:0 5:-6'".into());
-            }
-            v.curve = pts;
+            v.curve = points(&pos.join(" "))?;
             Ok(())
         }
         "note" => {
@@ -1074,6 +1076,27 @@ pub(crate) fn module_into(v: &mut Voice, text: &str) -> Result<(), String> {
             "unknown voice module '{head}'. Modules: osc, noise, filter, amp, pitch, drive, crush, delay, chorus, reverb, tremolo, eq, level, curve, note"
         )),
     }
+}
+
+/// `0:-30 2:0 5:-6`: (seconds, dB) points, in time order.
+fn points(text: &str) -> Result<Vec<(f32, f32)>, String> {
+    let mut pts: Vec<(f32, f32)> = Vec::new();
+    for t in text.split_whitespace() {
+        let (a, b) = t.split_once(':').ok_or("give TIME:DB points: 'curve 0:-30 2:0 5:-6'")?;
+        let a = num(a).ok_or_else(|| format!("'{a}' is not a time in seconds"))?;
+        let b = num(b).ok_or_else(|| format!("'{b}' is not decibels"))?;
+        if a < 0.0 || pts.last().is_some_and(|p| a < p.0) {
+            return Err("times must start at 0 or later and not go back".into());
+        }
+        if !(-90.0..=24.0).contains(&b) {
+            return Err("levels are -90 to 24 dB".into());
+        }
+        pts.push((a, b));
+    }
+    if pts.is_empty() {
+        return Err("give TIME:DB points: 'curve 0:-30 2:0 5:-6'".into());
+    }
+    Ok(pts)
 }
 
 fn fx_from(head: &str, pos: &[&str], kv: &[(&str, &str)]) -> Result<Fx, String> {
