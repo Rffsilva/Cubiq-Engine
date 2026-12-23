@@ -261,6 +261,7 @@ impl Session {
                         metal: x.metal,
                         variation: 0.2,
                         liquid: false,
+                        strands: None,
                         description: format!("colour from {path}"),
                     })?;
                     created += 1;

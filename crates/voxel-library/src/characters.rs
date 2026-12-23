@@ -177,8 +177,8 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 leg: [4, 11, 4],
                 tail: Some([12, 3, 3]),
                 fur: FUR_G,
-                belly: WHITE,
-                accent: STONE_D,
+                belly: FUR_W,
+                accent: FUR_D,
                 ears: Ears::Pointy,
                 snout: 4,
                 horns: false,
@@ -195,8 +195,8 @@ pub fn make(name: &str) -> Option<CharacterAsset> {
                 leg: [3, 9, 3],
                 tail: Some([8, 2, 2]),
                 fur: FUR_B,
-                belly: HAY,
-                accent: WOOD_D,
+                belly: FUR_W,
+                accent: FUR_D,
                 ears: Ears::Floppy,
                 snout: 3,
                 horns: false,
@@ -633,7 +633,7 @@ fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
 
     let body = model(q.body, |x, y, z| {
         if q.wool {
-            return if noise(x / 2, y / 2, z / 2, 3) < 0.25 { PAPER } else { WHITE };
+            return WOOL;
         }
         if y == 0 && (2..bw - 2).contains(&z) {
             return q.belly;
@@ -660,7 +660,7 @@ fn quad(name: &str, q: &Quad, action: Action) -> CharacterAsset {
             return BLACK;
         }
         if q.wool && x < hl - q.snout && y >= hh - 2 {
-            return WHITE;
+            return WOOL;
         }
         if q.wool {
             q.accent

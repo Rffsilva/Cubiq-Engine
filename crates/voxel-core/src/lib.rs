@@ -13,6 +13,7 @@ pub mod hints;
 pub mod materials;
 pub mod settings;
 pub mod smooth;
+pub mod strands;
 
 pub use coords::{ChunkCoord, LevelIndex, WorldPos};
 pub use dynres::{DynRes, DynResConfig};

@@ -32,6 +32,7 @@ pub mod render;
 pub mod sculpt;
 pub mod session;
 pub mod spline;
+pub mod strands;
 pub mod vox;
 pub mod water;
 pub use session::{digest, lighting, overview};

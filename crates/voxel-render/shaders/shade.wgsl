@@ -18,6 +18,8 @@ const WATER_ON: bool = true;
 const WATER_PERIOD: f32 = 1024.0;
 
 // SKY {
+// Up to "SKY }" also goes into the grass, leaves and fur shaders
+// (shaders.rs); it may use only `frame` and `light`.
 fn sky(d: vec3<f32>) -> vec3<f32> {
     let h = clamp(d.y, -0.2, 1.0);
     var c = mix(light.horizon, light.zenith, pow(max(h, 0.0), 0.55));
@@ -73,6 +75,7 @@ fn fog_colour(d: vec3<f32>, layer: f32) -> vec3<f32> {
 }
 
 // SKY }
+
 // Slope (dh/dx, dh/dz) of four travelling waves at world x, z (wrapped to
 // WATER_PERIOD). Wave vectors are whole cycles per period, so the pattern
 // is seamless across the wrap; speeds follow deep-water dispersion.

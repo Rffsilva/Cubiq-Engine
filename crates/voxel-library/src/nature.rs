@@ -232,7 +232,7 @@ fn oak_large() -> PropModel {
 }
 
 fn autumn() -> PropModel {
-    world(oak_of(1.0, 4, [LEAF_A, BRIGHT_RED, YELLOW]))
+    world(oak_of(1.0, 4, [LEAF_A, LEAF_R, LEAF_Y]))
 }
 
 fn pine_of(scale: f32, seed: u32) -> Grid {
