@@ -1164,7 +1164,7 @@ fn write_payload(pools: &Pools, a: &Allocation, p: &ChunkPayload, scratch: &mut 
         let kind = MatKind::from_bits(*m);
         if kind != MatKind::Single {
             let local = (*m & MAT_INDEX_MASK) as usize;
-            *m = mat_ref(kind, pools.mats[kind.index()].global(&a.mats[kind.index()], local));
+            *m = mat_ref(kind, pools.mats.global(kind.index(), &a.mats[kind.index()], local));
         }
     }
     for (i0, i1) in page_runs(&a.brick) {
@@ -1178,7 +1178,7 @@ fn write_payload(pools: &Pools, a: &Allocation, p: &ChunkPayload, scratch: &mut 
     for kind in MatKind::ALL {
         let k = kind.index();
         let words = kind.block_words();
-        let pp = pools.mats[k].page_size() as usize;
+        let pp = pools.mats.page_size(k) as usize;
         let blocks = &p.mat_blocks[k];
         let nb = blocks.len() / words;
         let base = layout.mat_region_base(kind) as u64;
