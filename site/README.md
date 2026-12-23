@@ -1,11 +1,12 @@
 # cubiqengine.com
 
 The landing page: plain HTML, CSS and one script, with no build step. Look at it with
-`python3 -m http.server -d site` and open http://localhost:8000.
+`python3 -m http.server -d site/public` and open http://localhost:8000.
 
 - Download links point at a fixed release and `site.js` moves them to the newest one.
   When the page changes anyway, raise the fixed version in `index.html` too.
 - Every number on the page comes from a measurement or a real run. Check it before changing it.
-- `llms.txt` is the page for agents. `_headers` sets Cloudflare's response headers.
+- `llms.txt` is the page for agents. `_headers` sets the response headers, `wrangler.jsonc` the Cloudflare setup.
+- To publish by hand: `npx wrangler deploy` in this folder.
 - The pictures come from release 0.7.0; the films from Emberwick, Moonlit Blade and
   `examples/demos/breakers-yard`.
