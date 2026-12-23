@@ -108,7 +108,10 @@ over between calls, so use a saved play test (`play_test_run`) or
   `world_create` add a `warning:` note naming biomes that are missing or
   under 2% of the land.
 - `game.hold(p, model, nil, {scale, offset, turn})` sizes and places
-  each held item; slots show a cooldown sweep (`cooldown_until`,
+  each held item; `play_view` through that bot's eyes draws it (or the
+  bare arm) just as the game window does, swinging after a primary
+  press, `hold_primary` or `game.swing`, so tune scale, offset and turn
+  from pictures; slots show a cooldown sweep (`cooldown_until`,
   `cooldown_for`).
 - kit/enemy and kit/npc hunt other kinds too: prop `targets =
   "player,pet"`.
@@ -1742,7 +1745,9 @@ after every larger change.
 - `play_state`, `play_events` and `play_view` (through a bot's eyes;
   beams, rings, labels and rising text are drawn on it, effects' particles
   and models carried with `game.attach` are drawn as players see them,
-  and what the bot holds is written in the lower right)
+  the bot's own first-person arm and held model (`game.hold`) are drawn
+  as in the game window, and what it holds is also written in the lower
+  right)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,
