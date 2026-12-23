@@ -1,0 +1,21 @@
+# Cubiq
+
+> A voxel game engine made for AI agents. An agent builds the world, writes the rules, play-tests with bots and packages the game, through MCP tools or from a shell. It can also play any game from text alone. Runs on macOS (Apple silicon), Windows 10/11 x86_64 and Linux x86_64.
+
+Install on macOS or Linux: `curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh`
+Install on Windows (PowerShell): `irm https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.ps1 | iex`
+
+## Docs
+
+- [Start here](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/START_HERE.md): install, make a game, connect the MCP server, build and ship. Read this first.
+- [README](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/README.md): what the engine does and every command
+- [Agent guide](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-mcp/src/guide.md): the MCP tools and how to build with them
+- [Shipping a game](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/docs/shipping.md)
+- [Releases](https://github.com/Rffsilva/Cubiq-Engine/releases)
+
+## Languages
+
+- [Clay](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-clay/src/LANGUAGE.md): 3D models
+- [Kata](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-kata/src/LANGUAGE.md): movement
+- [Hum](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-audio/src/hum/LANGUAGE.md): sound and music
+- [Grain](https://raw.githubusercontent.com/Rffsilva/Cubiq-Engine/main/crates/voxel-grain/src/language.md): surface textures

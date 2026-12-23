@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cubiq game engine</title>
+<meta name="claude:search" content="Landing page of Cubiq, a voxel game engine made for AI agents. It shows a village square at night from a game made in the engine, what an AI player reads at that moment, models, movement, sound and textures written as text, gameplay films, and downloads for Mac, Windows and Linux.">
+<meta name="description" content="Cubiq is a voxel game engine made for AI agents. Say what game you want; your agent builds it, tests it with robot players and hands you something to play. For Mac, Windows and Linux.">
+<link rel="canonical" href="https://cubiqengine.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://cubiqengine.com/">
+<meta property="og:title" content="Cubiq, the game engine made for AI agents">
+<meta property="og:description" content="Say what game you want. Your agent builds it, tests it with robot players and hands you something to play.">
+<meta property="og:image" content="https://cubiqengine.com/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b3365">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/rubik-800.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <a class="logo" href="#top"><img src="icon.svg" width="36" height="36" alt="">Cubiq</a>
+  <nav aria-label="Main">
+    <a href="#reads">AI players</a>
+    <a href="#text">Written as text</a>
+    <a href="#games">Games</a>
+    <a href="https://github.com/Rffsilva/Cubiq-Engine">GitHub</a>
+    <a class="btn small" href="#get">Download</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="words">
+    <h1>The game engine made for AI agents</h1>
+    <p>Say what game you want. Your agent builds the world, writes the rules, tests it with robot players and hands you something to play.</p>
+    <p class="act"><a class="btn" id="main-dl" href="#get">Get Cubiq</a><a class="line" href="#games">Watch the games</a></p>
+    <p class="fine"><span class="ver">v0.7.0</span> for Mac, Windows and Linux</p>
+  </div>
+  <figure>
+    <img src="media/village-square.webp" width="1536" height="864" fetchpriority="high" alt="A village square at night, built from small cubes: a lantern-lit bakery, a market stall, a glowing forge, and a young lighthouse keeper in a red scarf seen from behind.">
+    <figcaption>Wickhaven, a village in Emberwick. An AI made the whole game in Cubiq.</figcaption>
+  </figure>
+</section>
+
+<section class="reads" id="reads">
+  <div>
+    <h2>The same moment, as an AI player reads it</h2>
+    <p>An agent doesn’t need the picture above. The engine tells it in words what is near, what it hears, what it can do and how the ground lies, and it plays from that.</p>
+    <p>So the agent that builds your game can also play it, and find what’s broken before you do. Any program that reads text can play, with no graphics card.</p>
+    <p><a href="https://github.com/Rffsilva/Cubiq-Engine/blob/main/START_HERE.md">How an agent starts with Cubiq</a></p>
+  </div>
+  <pre tabindex="0" aria-label="What the AI player reads"><b>YOU</b> at (0, 4, 102) facing E; carries pole_lantern_ember
+<b>QUEST</b> The great light (step 2 of 12):
+  Talk to Bram at the harbour in Wickhaven
+<b>NEAR</b> (o’clock from where you face)
+  A lamp “lamp_square”  5.6 m at 11 o’clock
+  B npc “Pip”           7.8 m at 11 o’clock
+  F npc “Etta”         17.2 m at 11 o’clock
+  H npc “Hob”          19.4 m at 2 o’clock, playing hammer
+  K npc “Bram”         22.7 m at 4 o’clock
+<b>YOU CAN</b> walk to a thing: go_to its letter
+<b>MAP</b> @ you, . floor, + step up, # wall, A-Z things
+........#####.#......
+.......#######.......
+.......#######.......
++.....########B......
+......+v#####........
+.........###........#
+++...................
+#+............A......
+#+.............^.....
+...####........####..
+...####...@....####.^
+^...^^#.............^
+^^+^^+^^.....^^+^+^+^
+----^^^.......^^^--vv
+------#-----------v--
+<i>Shortened. Real output of play_observe, version 0.7.0.</i></pre>
+</section>
+
+<section class="text" id="text">
+  <div class="head">
+    <h2>Everything in the game is written as text</h2>
+    <p>Language models are good at text, so Cubiq has a small language for each thing a game needs. The agent writes a few lines, and the engine shows the result and says in words what is wrong with it.</p>
+  </div>
+  <div class="pairs">
+    <article>
+      <div class="made"><img src="media/lamp-post.webp" width="720" height="720" loading="lazy" alt="A wrought-iron street lamp with a glowing six-sided lantern and rust on the post"></div>
+      <h3>Clay makes models</h3>
+      <pre tabindex="0">model lamp_post_lit "a wrought-iron street lamp"
+color iron #3b4048 surface=worn
+color glass #ffcf86 glow=1
+box size=0.46,0.12,0.46 base color=stone
+cyl r=0.13,0.2 height=0.42 sides=6 color=glass</pre>
+    </article>
+    <article>
+      <div class="made"><video src="media/pip-wave.mp4" poster="media/pip-wave.webp" width="640" height="640" muted loop playsinline preload="metadata" aria-label="Pip, a child in a red striped jumper, waves in the village square"></video><button class="play" type="button" aria-label="Play or pause the wave">Play</button></div>
+      <h3>Kata makes movement</h3>
+      <pre tabindex="0">body human height=1.12
+at 0    a: chest lean=5;  elbow_r bend=10
+at 0.25 a: chest lean=3;  elbow_r bend=62
+at 0.5  a: chest lean=-3; elbow_r bend=10
+at 0.75 a: chest lean=-2; elbow_r bend=62</pre>
+    </article>
+    <article>
+      <div class="made sound"><div id="wave" aria-hidden="true"></div><button class="btn" id="hear" type="button">Hear the lamp light up</button><audio id="lamp" src="media/lamp-light.mp3" preload="none"></audio></div>
+      <h3>Hum makes sound and music</h3>
+      <pre tabindex="0">meant lamp catching light
+voice flint
+  noise 1 color=white hp=2500 lp=9000
+voice box
+  osc sine
+  reverb 0.25 0.8</pre>
+    </article>
+    <article>
+      <div class="made brick" role="img" aria-label="A wall of weathered red brick"></div>
+      <h3>Grain makes surfaces</h3>
+      <pre tabindex="0">texture old_brick "weathered red brick"
+size 1.92
+base #9a4a36
+bricks cell=0.24x0.08 gap=0.011 height=0.008
+noise cell=0.05 octaves=5 height=0.0035</pre>
+    </article>
+  </div>
+  <p class="fine">The code is shortened. The lamp, the wave and the sound are from Emberwick; the brick is the example in the Grain guide.</p>
+</section>
+
+<section class="games" id="games">
+  <h2>Made with Cubiq</h2>
+  <article class="big">
+    <video src="media/emberwick.mp4" poster="media/emberwick.webp" width="960" height="540" controls playsinline preload="none"></video>
+    <div>
+      <h3>Emberwick</h3>
+      <p>A lighthouse adventure on a dark island: three flames to win, four bosses, and the Moth King at the top of the tower. An AI made the world, characters, music and rules.</p>
+      <p>An AI player also finished it, from the first beach to the ending, in 19 minutes and without dying.</p>
+    </div>
+  </article>
+  <div class="two">
+    <article>
+      <video src="media/moonlit-blade.mp4" poster="media/moonlit-blade.webp" width="960" height="600" controls playsinline preload="none"></video>
+      <h3>Moonlit Blade</h3>
+      <p>A sword-fighting demo, filmed as it was played on a Mac. The world is made of cubes and the fighters are smooth. Each game picks its own look.</p>
+    </article>
+    <article>
+      <video src="media/breakers-yard.mp4" poster="media/breakers-yard.webp" width="960" height="600" controls playsinline preload="none"></video>
+      <h3>Breaker’s Yard <span class="tag">In the next release</span></h3>
+      <p>Walls crack, wood splits and towers fall when their legs go. Each material has its own strength, and a game can say what never breaks.</p>
+    </article>
+  </div>
+</section>
+
+<section class="box" id="inside">
+  <h2>What you get</h2>
+  <dl>
+    <div><dt>263 tools for your agent</dt><dd>To build, script, light, animate, listen, take pictures and play-test, over MCP or from a shell.</dd></div>
+    <div><dt>6.25 cm cubes</dt><dd>Sixteen times finer than Minecraft’s blocks, with real grass, see-through water and glass, and bounced light.</dd></div>
+    <div><dt>Multiplayer built in</dt><dd>Run a server with one command. Traffic is encrypted, and lost packets don’t freeze the game.</dd></div>
+    <div><dt>Robot play-testers</dt><dd>Bots play every level to the end and report which ones can’t be won.</dd></div>
+    <div><dt>Runs on an M1 Mac</dt><dd>46 to 71 frames a second in our terrain, forest and city test scenes.</dd></div>
+    <div><dt>Games you can hand out</dt><dd>One command packs a game as a Mac app or a Windows folder. Players don’t install the engine.</dd></div>
+  </dl>
+</section>
+
+<section class="get" id="get">
+  <h2>Get Cubiq</h2>
+  <div class="ways">
+    <div>
+      <h3>Let your agent do it</h3>
+      <p>Paste this into Claude Code, or another agent that can run commands on your computer.</p>
+      <div class="copy"><pre id="c-agent" tabindex="0">Read https://github.com/Rffsilva/Cubiq-Engine/blob/main/START_HERE.md and follow it to install the Cubiq game engine. Then make me a game: a small island with a lighthouse at dusk, with coins to find before the time runs out.</pre><button type="button" data-copy="c-agent">Copy</button></div>
+    </div>
+    <div>
+      <h3>Do it yourself</h3>
+      <p id="l-unix">On a Mac or Linux, in a terminal:</p>
+      <div class="copy"><pre id="c-unix" tabindex="0">curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh</pre><button type="button" data-copy="c-unix">Copy</button></div>
+      <p>On Windows, in PowerShell:</p>
+      <div class="copy"><pre id="c-win" tabindex="0">irm https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.ps1 | iex</pre><button type="button" data-copy="c-win">Copy</button></div>
+      <p>Then make and play a first game, in a new terminal window:</p>
+      <div class="copy"><pre id="c-new" tabindex="0">cubiq new my-game --template coin_hunt
+cubiq play my-game</pre><button type="button" data-copy="c-new">Copy</button></div>
+    </div>
+  </div>
+  <h3 class="dlh">Direct downloads <span class="ver">v0.7.0</span></h3>
+  <div class="dl">
+    <a data-os="macos-arm64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.7.0/cubiq-v0.7.0-macos-arm64.tar.gz"><strong>Mac</strong><span>Apple silicon, M1 or newer</span><span class="size">36 MB</span></a>
+    <a data-os="windows-x86_64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.7.0/cubiq-v0.7.0-windows-x86_64.zip"><strong>Windows</strong><span>Windows 10 or 11, 64-bit</span><span class="size">48 MB</span></a>
+    <a data-os="linux-x86_64" href="https://github.com/Rffsilva/Cubiq-Engine/releases/download/v0.7.0/cubiq-v0.7.0-linux-x86_64.tar.gz"><strong>Linux</strong><span>64-bit Intel or AMD</span><span class="size">40 MB</span></a>
+  </div>
+  <p class="fine">Cubiq is a command-line program. Apple hasn’t signed the Mac build yet, so macOS may block a copy you download in the browser. The terminal command above avoids that. <a href="https://github.com/Rffsilva/Cubiq-Engine/releases">All releases and checksums</a></p>
+</section>
+</main>
+
+<footer>
+  <a class="logo" href="#top"><img src="icon.svg" width="36" height="36" alt="">Cubiq</a>
+  <nav aria-label="Footer">
+    <a href="https://github.com/Rffsilva/Cubiq-Engine">Source on GitHub</a>
+    <a href="https://github.com/Rffsilva/Cubiq-Engine/blob/main/START_HERE.md">Start here</a>
+    <a href="https://github.com/Rffsilva/Cubiq-Engine/blob/main/docs/shipping.md">Shipping a game</a>
+    <a href="https://github.com/Rffsilva/Cubiq-Engine/issues">Report a problem</a>
+  </nav>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
