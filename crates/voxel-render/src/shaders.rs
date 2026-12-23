@@ -534,12 +534,20 @@ pub fn surface(settings: &voxel_core::Settings) -> String {
 
 /// Full source of the light cache update pass (gi_update.wgsl) for a GI
 /// quality; with `see_through`, light passes through water and glass and
-/// the cache also learns the surfaces seen behind them.
-pub fn gi_update(gi_quality: u32, see_through: bool) -> String {
+/// the cache also learns the surfaces seen behind them. `dark`: closed
+/// rooms get only the light that finds its way in (`Lighting::room_light`).
+pub fn gi_update(gi_quality: u32, see_through: bool, dark: bool) -> String {
     let body = GI_UPDATE.replace(
         "const GI_TILE: u32 = 8u;",
         &format!("const GI_TILE: u32 = {}u;", gi_tile(gi_quality)),
     );
+    let body = if dark {
+        let two = body.replace("const GI_RAYS: u32 = 1u;", "const GI_RAYS: u32 = 2u;");
+        assert_ne!(two, body, "gi_update.wgsl's GI_RAYS");
+        two
+    } else {
+        body
+    };
     let body = format!("{LIGHT}\n{}\n{body}", gi_lib());
     if !see_through {
         return with_world(&body);
@@ -586,6 +594,7 @@ pub fn gi_update(gi_quality: u32, see_through: bool) -> String {
                 "// CLEAR GI THROUGH",
                 "radiance = radiance * through + media_body * light.ambient_sky;",
             ),
+            ("// CLEAR GI SHARE", "share *= through;"),
         ],
     );
     source(&through_world(), &body)
@@ -661,7 +670,8 @@ pub fn all() -> Vec<(&'static str, String)> {
     v.push(("clear gi 0", clear(&with(2, 0), false)));
     v.push(("shade see-through", shade(&with(2, 2))));
     v.push(("shade see-through gi 0", shade(&with(1, 0))));
-    v.push(("gi update through", gi_update(1, true)));
+    v.push(("gi update through", gi_update(1, true, false)));
+    v.push(("gi update through, dark rooms", gi_update(1, true, true)));
     v.push(("clear with figures", clear(&with(2, 2), true)));
     v.push(("clear with figures gi 0", clear(&with(1, 0), true)));
     v.push(("shadow with figures", shadow(false, true)));
@@ -713,7 +723,8 @@ pub fn all() -> Vec<(&'static str, String)> {
             ..solid(1, 1)
         }),
     ));
-    v.push(("gi update", gi_update(1, false)));
+    v.push(("gi update", gi_update(1, false, false)));
+    v.push(("gi update, dark rooms", gi_update(1, false, true)));
     v.push(("gi resolve", with_world(&gi_resolve())));
     v.push(("gi emitters", with_world(&gi_emitters())));
     v.push(("strands gather", with_world(&strands_gather(1))));

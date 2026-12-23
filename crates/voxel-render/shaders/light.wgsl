@@ -33,6 +33,9 @@ struct Light {
     water_origin: vec2<f32>,
     water_waves: f32,
     lamp_count: u32,
+    // Sky light given to surfaces nothing is known about yet, 0 to 1. Under
+    // 1, gi_update.wgsl follows light one surface further.
+    room_light: f32,
     lamps: array<Lamp, MAX_LAMPS>,
 }
 
