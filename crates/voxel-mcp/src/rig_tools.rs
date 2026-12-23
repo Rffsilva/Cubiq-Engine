@@ -235,7 +235,9 @@ impl VoxelServer {
                     // The parts looked at, metres from the feet.
                     let spots: Vec<Option<DVec3>> = poses.iter().map(|p| part.map(|i| rig.pose(p)[i].centre)).collect();
                     if let Some(p) = s.rig_person(&rig)? {
-                        return Ok((Vec::new(), s.palette(), times, spots, Some((p, rig, poses))));
+                        // What it holds, each frame at the origin.
+                        let held = poses.iter().map(|p| s.carried(&rig, p, DVec3::ZERO, &carry)).collect::<Vec<_>>();
+                        return Ok((Vec::new(), s.palette(), times, spots, Some((p, rig, poses, held))));
                     }
                     let posed: Vec<_> = poses
                         .iter()
@@ -248,7 +250,7 @@ impl VoxelServer {
             let scale = models.iter().map(|m| m.1).fold(1.0, f64::max);
             let edits = Arc::new(EditList::default());
             let height = match &smooth {
-                Some((p, _, _)) => p.height() as f64,
+                Some((p, ..)) => p.height() as f64,
                 None => models.iter().map(|(m, ..)| m.size().y as f64 * VOXEL).fold(0.0, f64::max),
             };
             let width = models
@@ -283,10 +285,25 @@ impl VoxelServer {
                 centres.push(base.as_dvec3() * VOXEL + look);
             }
             let mut people = Vec::new();
-            if let Some((p, rig, poses)) = &smooth {
+            let mut objects = Vec::new();
+            if let Some((p, rig, poses, held)) = &smooth {
                 for (i, pose) in poses.iter().enumerate() {
                     let at = (across * (i as i32 * spacing)).as_dvec3() * VOXEL;
-                    people.push(p.posed(rig, pose, glam::DAffine3::from_translation(at)));
+                    people.push(p.posed(
+                        rig,
+                        pose,
+                        glam::DAffine3::from_translation(at),
+                        a.carry.iter().map(|a| a.part.as_str()),
+                    ));
+                    let (things, more) = held[i].clone();
+                    objects.extend(things.into_iter().map(|mut o| {
+                        o.position += at;
+                        o
+                    }));
+                    people.extend(more.into_iter().map(|mut p| {
+                        p.place = glam::DAffine3::from_translation(at) * p.place;
+                        p
+                    }));
                     centres.push(at + spots[i].unwrap_or(DVec3::Y * height * 0.5));
                 }
             }
@@ -303,7 +320,7 @@ impl VoxelServer {
                 edits,
                 palette,
                 light: voxel_api::lighting::LightParams::classic(),
-                objects: Default::default(),
+                objects: Arc::new(objects),
             };
             let mut tiles = Vec::new();
             let mut views = Vec::new();

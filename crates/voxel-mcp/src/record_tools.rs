@@ -484,7 +484,8 @@ struct Snap {
 }
 
 /// Identifies what a picture shows: the camera, the world's voxels (by
-/// its edit list's version) and every object's model and placement.
+/// its edit list's version) and every object's
+/// and smooth figure's shape and placement.
 fn scene_key(world: &WorldRef, camera: &CameraPose) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -498,6 +499,11 @@ fn scene_key(world: &WorldRef, camera: &CameraPose) -> u64 {
         o.position.to_array().map(f64::to_bits).hash(&mut h);
         o.rotation.to_array().map(f64::to_bits).hash(&mut h);
         o.voxel_size.to_bits().hash(&mut h);
+    }
+    for p in world.people.iter() {
+        p.meshes.iter().for_each(|m| m.key.hash(&mut h));
+        p.place.to_cols_array().map(f64::to_bits).hash(&mut h);
+        p.joints.iter().for_each(|j| j.to_cols_array().map(f32::to_bits).hash(&mut h));
     }
     h.finish()
 }

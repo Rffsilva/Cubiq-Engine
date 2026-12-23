@@ -38,6 +38,8 @@ pub struct Mould {
     /// Middle of the voxel model that stands for it.
     middle: Vec3,
     height: f32,
+    /// It has the hands of a `person`.
+    person: bool,
 }
 
 /// Most rods a figure has: each costs a little on every dot it covers.
@@ -293,6 +295,7 @@ impl Mould {
             pictures,
             rods,
             balls,
+            person: extras["person"] == true,
         })
     }
 
@@ -336,8 +339,9 @@ impl Mould {
         }
     }
 
-    /// Moved by a rig made from the same text.
-    pub fn posed(&self, rig: &Rig, local: &LocalPose, place: DAffine3) -> ScenePerson {
+    /// Moved by a rig made from the same text. `full`: the left and the
+    /// right hand hold something.
+    pub fn posed(&self, rig: &Rig, local: &LocalPose, place: DAffine3, full: [bool; 2]) -> ScenePerson {
         let (now, rest) = (rig.pose(local), rig.pose(&rig.rest()));
         let joint = |p: &[voxel_anim::PartPose], k: usize| {
             let turn = p[k].rot;
@@ -359,21 +363,33 @@ impl Mould {
             let (turn, at) = joint(&now, part[i]?);
             Some(Mat4::from_rotation_translation(turn.as_quat(), at.as_vec3()))
         };
-        self.stood(place, own, down)
+        self.stood(place, own, down, full)
     }
 
     /// Moved joint by joint. `own`: where a joint is and how it is turned;
     /// those it does not know (empty joints, the smallest pieces) go with
     /// their parent. `shift`: how far the figure stands from the text's
-    /// origin.
-    pub fn stood(&self, place: DAffine3, own: impl Fn(usize) -> Option<Mat4>, shift: Vec3) -> ScenePerson {
+    /// origin. Fingers of a person that nothing moves hang loosely, or
+    /// close round what the hand holds.
+    pub fn stood(&self, place: DAffine3, own: impl Fn(usize) -> Option<Mat4>, shift: Vec3, full: [bool; 2]) -> ScenePerson {
+        // As told, and with the fingers bent.
+        let mut raw: Vec<Mat4> = Vec::with_capacity(self.joints.len());
         let mut to: Vec<Mat4> = Vec::with_capacity(self.joints.len());
         for (i, j) in self.joints.iter().enumerate() {
-            to.push(match (own(i), j.parent) {
+            let m = match (own(i), j.parent) {
                 (Some(m), _) => m,
-                (None, Some(u)) => to[u] * Mat4::from_translation(j.at),
+                (None, Some(u)) => raw[u] * Mat4::from_translation(j.at),
                 (None, None) => Mat4::from_translation(j.whole + shift),
-            });
+            };
+            let mut now = j.parent.map_or(m, |u| to[u] * raw[u].inverse() * m);
+            if let Some(u) = j.parent.filter(|_| self.person) {
+                let still = (raw[u].inverse() * m).to_scale_rotation_translation().1.w.abs() > 0.99999;
+                if still {
+                    now *= Mat4::from_quat(super::finger(&j.name, full[j.name.ends_with("_r") as usize]));
+                }
+            }
+            raw.push(m);
+            to.push(now);
         }
         let joints = to.iter().zip(&self.joints).map(|(m, j)| *m * j.undo).collect();
         self.scene(place, joints)

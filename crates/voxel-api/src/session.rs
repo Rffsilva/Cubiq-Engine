@@ -971,7 +971,8 @@ impl Session {
     /// rigged characters) as objects.
     pub fn world_ref(&self) -> ApiResult<crate::render::WorldRef> {
         let mut w = self.world_terrain_ref()?;
-        w.objects = Arc::new(self.level_objects());
+        let (objects, people) = self.level_scene();
+        (w.objects, w.people) = (Arc::new(objects), Arc::new(people));
         Ok(w)
     }
 

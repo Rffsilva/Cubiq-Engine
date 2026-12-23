@@ -170,11 +170,24 @@ impl Moved {
     }
 
     /// `place`: from the figure's space (feet at the origin, facing +x) to
-    /// the world.
-    pub fn posed(&self, rig: &voxel_anim::Rig, local: &voxel_anim::LocalPose, place: DAffine3) -> ScenePerson {
+    /// the world. `carried`: the parts that something is attached to.
+    pub fn posed<'a>(
+        &self,
+        rig: &voxel_anim::Rig,
+        local: &voxel_anim::LocalPose,
+        place: DAffine3,
+        carried: impl IntoIterator<Item = &'a str>,
+    ) -> ScenePerson {
         match self {
             Moved::Person(p) => p.posed(rig, local, place),
-            Moved::Clay(m) => m.posed(rig, local, place),
+            Moved::Clay(m) => {
+                let mut full = [false; 2];
+                for p in carried {
+                    full[0] |= p == "hand_l";
+                    full[1] |= p == "hand_r";
+                }
+                m.posed(rig, local, place, full)
+            }
         }
     }
 }
@@ -589,7 +602,7 @@ impl Made {
     /// they rest.
     /// `grips`: the left and the right hand hold something.
     pub fn posed(&self, turn: impl Fn(&str) -> Option<Quat>, step: Vec3, place: DAffine3, grips: [bool; 2]) -> ScenePerson {
-        let turn = |n: &str| turn(n).unwrap_or_else(|| if grips[n.ends_with("_r") as usize] { fist(n) } else { rest(n) });
+        let turn = |n: &str| turn(n).unwrap_or_else(|| finger(n, grips[n.ends_with("_r") as usize]));
         let joints = self.figure.pose(turn, step);
         let rods = rods(&self.figure, &joints);
         let (lo, hi) = rods.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), r| {
@@ -624,6 +637,12 @@ pub fn palm(f: &Figure, bone: &str) -> Option<Vec3> {
     let own = |p: Vec3| f.joints[h].undo.transform_point3(p);
     let k = own((f.joints[m].bound + f.joints[l].bound) * 0.5) * 0.94;
     Some(k + Vec3::new(0.0, 0.0, -side) * 0.030 * (k.length() / 0.09))
+}
+
+/// How a finger's joint is turned when nothing says so: closed round what
+/// the hand holds, or hanging. Everything else stays as it is.
+pub fn finger(name: &str, full: bool) -> Quat {
+    if full { fist(name) } else { rest(name) }
 }
 
 /// How a hand hangs when nothing says how its fingers are.

@@ -818,7 +818,7 @@ pub fn glb(m: &Model, s: &Smooth, middle: Option<Vec3>) -> Vec<u8> {
         "skins": [{"joints": all, "inverseBindMatrices": undo}],
     });
     let stand: Vec<[f32; 16]> = s.moves(m, &m.posed()).iter().map(|m| m.to_cols_array()).collect();
-    j["asset"]["extras"] = json!({"stand": stand, "middle": middle.map(|v| v.to_array())});
+    j["asset"]["extras"] = json!({"stand": stand, "middle": middle.map(|v| v.to_array()), "person": m.body.is_some()});
     if m.body.is_some() {
         j["asset"]["copyright"] = "Base human: MakeHuman, CC0".into();
     }

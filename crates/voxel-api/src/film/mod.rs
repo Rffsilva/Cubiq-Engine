@@ -762,7 +762,8 @@ fn smooth(m: &Mould, p: &Player, a: &Actor, t: f64) -> ScenePerson {
         Some(glam::Mat4::from_rotation_translation(now.rot[b].as_quat(), now.at[b].as_vec3()))
     };
     let shift = (now.at[0] - p.rest.at[0]).as_vec3();
-    let mut one = m.stood(glam::DAffine3::from_translation(DVec3::from_array(a.pos)), own, shift);
+    let full = ["hand_l", "hand_r"].map(|b| a.held.iter().any(|h| h.bone == b));
+    let mut one = m.stood(glam::DAffine3::from_translation(DVec3::from_array(a.pos)), own, shift, full);
     drape(&mut one, p, t);
     one
 }

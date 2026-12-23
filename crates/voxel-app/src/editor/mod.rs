@@ -1757,9 +1757,7 @@ impl EditorApp {
             }
             return;
         }
-        if let Some(g) = &mut self.gfx {
-            crate::people_draw::show(&mut g.eng.renderer, &[], &mut self.people_meshes);
-        }
+        let mut people = Vec::new();
         let mut inst = Vec::new();
         let place = |m: &ObjModel, bottom: DVec3, yaw_deg: f64| voxel_render::ObjectInstance {
             model: m.id,
@@ -1797,6 +1795,20 @@ impl EditorApp {
             }
             self.edit_animators.keep(&seen);
             for (rig, local, at, yaw) in figures {
+                if let Some(name) = rig.smooth.clone()
+                    && let Ok(source) = self.handle.call(move |s| s.smooth_source(&name))
+                {
+                    let turn = glam::DQuat::from_rotation_y(-yaw.to_radians());
+                    match source.soon(&rig) {
+                        Some(Ok(p)) => {
+                            people.push(p.posed(&rig, &local, glam::DAffine3::from_rotation_translation(turn, at), []));
+                            continue;
+                        }
+                        // Still being read.
+                        None => continue,
+                        Some(Err(_)) => {}
+                    }
+                }
                 let mut models = std::collections::HashMap::new();
                 for p in &rig.parts {
                     if let Some(m) = self.object_model(&p.model) {
@@ -1828,6 +1840,7 @@ impl EditorApp {
         }
         inst.extend(self.particle_objects());
         if let Some(g) = &mut self.gfx {
+            crate::people_draw::show(&mut g.eng.renderer, &people, &mut self.people_meshes);
             g.eng.renderer.objects.set_instances(inst);
         }
     }

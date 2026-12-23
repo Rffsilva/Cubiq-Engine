@@ -45,7 +45,7 @@ fn a_rig_moves_the_smooth_model_and_things_stand_where_voxels_would() {
 
     // It stands on the ground, as its voxels do.
     let place = DAffine3::from_translation(DVec3::new(10.0, 5.0, 0.0));
-    let rest = m.posed(&rig, &rig.rest(), place);
+    let rest = m.posed(&rig, &rig.rest(), place, []);
     let (lo, hi) = bounds(&rest);
     assert!((lo.y - 5.0).abs() < 0.05 && (lo.x - 9.87).abs() < 0.05, "{lo} {hi}");
     assert!((hi.z - 0.78).abs() < 0.05, "{hi}");
@@ -57,10 +57,34 @@ fn a_rig_moves_the_smooth_model_and_things_stand_where_voxels_would() {
     assert!(looks.iter().any(|l| l.glow > 0.5) && looks.iter().any(|l| l.glow == 0.0));
     assert!(looks.iter().all(|l| l.picture.is_some() && l.relief.is_some()));
 
+    // Pictures of a level show it instead of its voxels, turned and sized
+    // as the entity is.
+    let hero = voxel_api::session::figures::Figure {
+        pos: DVec3::new(3.0, 0.0, 0.0),
+        yaw: 90.0,
+        rot: None,
+        scale: 2.0,
+        model: None,
+        rig: Some("hero"),
+        clip: None,
+        motion: voxel_api::session::figures::STILL,
+        attached: &[],
+    };
+    let (objects, people) = s.scene(&[hero], 0.0);
+    assert_eq!((objects.len(), people.len()), (0, 1));
+    let (low, _) = bounds(&people[0]);
+    assert!(low.y.abs() < 0.1 && (low.x - (3.0 - 1.56)).abs() < 0.1, "{low}");
+
+    // A joining player gets the smooth model, not the text.
+    s.world_create("w", "flat", &serde_json::json!({"height": 0}), 1, "", true).unwrap();
+    let files: Vec<String> = s.snapshot_files().unwrap().1.into_iter().map(|f| f.0).collect();
+    assert!(files.contains(&"assets/clay/hero.glb".to_string()), "{files:?}");
+    assert!(files.iter().all(|f| !f.ends_with(".clay")));
+
     // An arm that goes up takes its lamp along.
     let mut up = rig.rest();
     up.0[rig.part_index("arm_r").unwrap()].0 = DQuat::from_rotation_x(-1.5);
-    let (_, high) = bounds(&m.posed(&rig, &up, place));
+    let (_, high) = bounds(&m.posed(&rig, &up, place, []));
     assert!(high.y > hi.y + 0.3 && high.z < hi.z - 0.3, "{hi} {high}");
 
     // A person chosen for the rig stays when the model is written again;
@@ -77,6 +101,16 @@ fn a_rig_moves_the_smooth_model_and_things_stand_where_voxels_would() {
     let (lo, hi) = bounds(&cup.still(DAffine3::from_translation(DVec3::Y * 2.0)));
     assert!(((lo + hi) * 0.5).distance(DVec3::Y * 2.0) < 0.03, "{lo} {hi}");
     assert!(((hi - lo).y - 0.3).abs() < 0.03);
+    let hero = voxel_api::session::figures::Figure {
+        rig: None,
+        model: Some("cup"),
+        yaw: 0.0,
+        ..hero
+    };
+    let (objects, people) = s.scene(&[hero], 0.0);
+    assert_eq!((objects.len(), people.len()), (0, 1));
+    let (lo, hi) = bounds(&people[0]);
+    assert!(lo.y.abs() < 0.06 && ((hi - lo).y - 0.6).abs() < 0.06, "{lo} {hi}");
 }
 
 #[test]

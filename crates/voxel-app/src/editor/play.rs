@@ -435,7 +435,8 @@ impl Play {
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {
                     let place = glam::DAffine3::from_scale_rotation_translation(DVec3::splat(scale), rot, feet);
-                    self.people.push(p.posed(&rig, &local, place));
+                    self.people
+                        .push(p.posed(&rig, &local, place, e.attached.iter().map(|a| a.part.as_str())));
                     // Only what it carries comes from models.
                     out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, |n| {
                         if e.attached.iter().any(|a| a.model == n) { model(n) } else { None }
