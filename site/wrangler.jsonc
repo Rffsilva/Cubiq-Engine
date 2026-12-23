@@ -1,6 +1,6 @@
 {
   // Cloudflare serves public/ as it is; there is no Worker code.
-  "name": "cubiqengine",
+  "name": "cubiq-engine",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public", "not_found_handling": "404-page" },
   "routes": [
