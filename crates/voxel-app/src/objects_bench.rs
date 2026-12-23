@@ -17,6 +17,7 @@ use serde::Serialize;
 use voxel_core::materials::id;
 use voxel_gen::Scene;
 use voxel_render::ObjectInstance;
+use voxel_render::timers::PassTiming;
 
 use crate::Common;
 use crate::engine::Engine;
@@ -41,6 +42,9 @@ pub struct ObjectsBenchArgs {
     /// Its voxels to a world voxel: 1, 2, 4, 8 or 16.
     #[arg(long, default_value_t = 4)]
     pub detail: u8,
+    /// Make the copies this tall, metres, by the size of their voxels.
+    #[arg(long)]
+    pub tall: Option<f64>,
     /// Where the copies stand, metres from the camera: nearest, farthest.
     #[arg(long, num_args = 2, default_values_t = [8.0, 148.0])]
     pub range: Vec<f64>,
@@ -59,7 +63,10 @@ pub struct ObjectsBenchArgs {
 pub struct CountResult {
     pub objects: usize,
     pub drawn: usize,
+    /// The passes added up.
     pub gpu_ms: f64,
+    /// From handing the frame over until the GPU is done, one at a time.
+    pub frame_ms: f64,
     pub primary_ms: f64,
     pub shadow_ms: f64,
     pub shade_ms: f64,
@@ -162,7 +169,7 @@ fn instances(n: usize, cam: DVec3, yaw: f64, time: f64, range: [f64; 2], figure:
 }
 
 /// A Clay model as voxels of one material, and their size in metres.
-fn clay_figure(file: &Path, detail: u8) -> Result<((IVec3, Vec<u16>), f64), String> {
+fn clay_figure(file: &Path, detail: u8, tall: Option<f64>) -> Result<((IVec3, Vec<u16>), f64), String> {
     let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let fine = voxel_api::session::clay::Fineness {
         detail: Some(detail),
@@ -171,21 +178,25 @@ fn clay_figure(file: &Path, detail: u8) -> Result<((IVec3, Vec<u16>), f64), Stri
     let b = voxel_api::session::clay::build(&text, fine, false).map_err(|e| e.to_string())?;
     let (size, full) = b.filled();
     let v = full.into_iter().map(|f| if f { id::SAND } else { 0 }).collect();
+    let voxel_m = match tall {
+        Some(m) if m > 0.0 && size.y > 0 => m / size.y as f64,
+        _ => b.voxel_m(),
+    };
     println!(
         "{}: {} x {} x {} voxels of {:.1} mm",
         file.display(),
         size.x,
         size.y,
         size.z,
-        b.voxel_m() * 1000.0
+        voxel_m * 1000.0
     );
-    Ok(((size, v), b.voxel_m()))
+    Ok(((size, v), voxel_m))
 }
 
 pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
     let figure = match &a.clay {
         None => None,
-        Some(p) => match clay_figure(p, a.detail) {
+        Some(p) => match clay_figure(p, a.detail, a.tall) {
             Ok(f) => Some(f),
             Err(e) => {
                 eprintln!("bench-objects: {}: {e}", p.display());
@@ -237,10 +248,13 @@ pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
     let view = target.create_view(&Default::default());
     let cam = eng.camera.pos.to_metres();
     let yaw = eng.camera.yaw as f64;
+    // GPUs without a clock of their own (virtual Macs): time each pass from
+    // outside, in frames of their own.
+    let clock = eng.renderer.ctx.device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     let mut results: Vec<CountResult> = Vec::new();
     let mut last_img = None;
     for (ci, &n) in a.counts.iter().enumerate() {
-        let (mut gpu, mut pri, mut sha, mut shd, mut cpu, mut samples) = (0.0, 0.0, 0.0, 0.0, 0.0, 0u32);
+        let (mut gpu, mut whole, mut pri, mut sha, mut shd, mut cpu, mut samples) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0u32);
         for f in 0..a.frames + 4 {
             let time = f as f64 / 30.0;
             eng.renderer
@@ -251,20 +265,38 @@ pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
             eng.renderer.objects.prepare(&eng.renderer.ctx.queue, cam, pixel);
             let prep = t0.elapsed().as_secs_f64() * 1e3;
             let input = eng.frame_input(time as f32, false);
+            let t0 = Instant::now();
             eng.renderer.render(&view, size, &input);
             eng.renderer.wait();
+            let frame = t0.elapsed().as_secs_f64() * 1e3;
             eng.renderer.poll();
             // The first frames warm caches and pipelines.
             if f < 4 {
                 continue;
             }
-            let tim = eng.renderer.timers.latest();
+            let tim = if clock {
+                eng.renderer.timers.latest().to_vec()
+            } else {
+                eng.renderer.split_passes = true;
+                eng.renderer.render(&view, size, &input);
+                eng.renderer.split_passes = false;
+                let times = eng.renderer.split_times();
+                // What a submission costs by itself is in every pass.
+                let empty = times.iter().find(|p| p.name == "submit").map_or(0.0, |p| p.ms);
+                let real = times.iter().filter(|p| !matches!(p.name, "upload" | "submit" | "present"));
+                real.map(|p| PassTiming {
+                    name: p.name,
+                    ms: (p.ms - empty).max(0.0),
+                })
+                .collect()
+            };
             let get = |name: &str| tim.iter().find(|p| p.name == name).map(|p| p.ms).unwrap_or(0.0);
             gpu += tim.iter().filter(|p| p.name != "present+hud").map(|p| p.ms).sum::<f64>();
             pri += get("primary");
             sha += get("shadow");
             shd += get("shade");
             cpu += prep;
+            whole += frame;
             samples += 1;
         }
         let k = samples.max(1) as f64;
@@ -274,6 +306,7 @@ pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
             objects: n,
             drawn: eng.renderer.objects.drawn,
             gpu_ms,
+            frame_ms: whole / k,
             primary_ms: pri / k,
             shadow_ms: sha / k,
             shade_ms: shd / k,
@@ -281,8 +314,8 @@ pub fn run(common: &Common, a: &ObjectsBenchArgs) -> i32 {
             extra_gpu_pct: (gpu_ms / base.max(1e-6) - 1.0) * 100.0,
         };
         println!(
-            "{:>5} objects: GPU {:7.2} ms (primary {:6.2}, shadow {:6.2}, shade {:5.2}), +{:5.1}%, CPU hierarchy {:5.2} ms",
-            r.objects, r.gpu_ms, r.primary_ms, r.shadow_ms, r.shade_ms, r.extra_gpu_pct, r.cpu_prepare_ms
+            "{:>5} objects: frame {:7.2} ms, GPU {:7.2} ms (primary {:6.2}, shadow {:6.2}, shade {:5.2}), +{:5.1}%, CPU hierarchy {:5.2} ms",
+            r.objects, r.frame_ms, r.gpu_ms, r.primary_ms, r.shadow_ms, r.shade_ms, r.extra_gpu_pct, r.cpu_prepare_ms
         );
         results.push(r);
         if ci + 1 == a.counts.len() && a.image.is_some() {

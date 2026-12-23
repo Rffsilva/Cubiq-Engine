@@ -464,7 +464,8 @@ prints how much each count adds to the frame time. The target is
 Results are saved to `bench-results/objects-<time>.json`; add
 `--image objects.png` to also save a picture. To measure characters
 instead of crates, name a Clay text and how fine to make it:
-`--clay samurai.clay --detail 8 --range 2 30`; `--always-full` turns the
+`--clay samurai.clay --detail 8 --range 2 30` (`--tall 2` makes each
+copy two metres tall); `--always-full` turns the
 coarser copies off, to see what they save.
 
 ## Entities: spawn points, triggers and props
