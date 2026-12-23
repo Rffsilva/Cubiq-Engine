@@ -356,7 +356,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given. Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too. Text is drawn in a simple block font, so judge placement and size, not the font's look.",
+        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given, letters the game's fonts lack (empty boxes in the window). Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too. Text is drawn in a simple block font, so judge placement and size, not the font's look.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<ScreenPreview>()
     )]
@@ -421,6 +421,11 @@ impl VoxelServer {
             let mut img = imgs.remove(0);
             let placed = layout.place(w as f64, h as f64, &values);
             let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values);
+            {
+                let (l, v) = (layout.clone(), values.clone());
+                let missing = self.session_call(move |s| Ok(l.missing_letters(&v, &s.project_fonts()))).await?;
+                warns.extend(voxel_api::session::screens::letters_warning(&missing));
+            }
             // The items' pictures, drawn where the project is.
             let want: std::collections::BTreeSet<(String, u32)> = placed
                 .iter()

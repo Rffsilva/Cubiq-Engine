@@ -531,6 +531,8 @@ struct EditorApp {
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
+    /// The game's own fonts are installed (they are while a game runs).
+    fonts_game: bool,
     /// World changes of the game client's copy, for the renderer.
     play_events: Option<Receiver<Event>>,
     play_source: Option<Arc<dyn ChunkSource>>,
@@ -670,6 +672,7 @@ impl EditorApp {
             sound: sound::GameSound::for_test(args.test.mute, args.test.record.is_some()),
             started: std::time::Instant::now(),
             game: None,
+            fonts_game: false,
             play_events: None,
             play_source: None,
             editor_camera: None,
@@ -835,6 +838,7 @@ impl EditorApp {
         eng.camera.pos = WorldPos::from_metres(DVec3::from_array(sp) + DVec3::new(0.0, 4.0, 0.0));
         let egui_ctx = egui::Context::default();
         egui_ctx.set_visuals(egui::Visuals::dark());
+        screens::install_fonts(&egui_ctx, Vec::new());
         let egui_state = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -2495,6 +2499,16 @@ impl EditorApp {
             self.st.replay_pointer = at;
         }
         let ctx = g.egui_ctx.clone();
+        // A game's screens use its own fonts (assets/fonts) while it runs.
+        if self.game.is_some() != self.fonts_game {
+            self.fonts_game = self.game.is_some();
+            let own = self
+                .game
+                .as_ref()
+                .map(|gm| gm.client.core.session.project_fonts())
+                .unwrap_or_default();
+            screens::install_fonts(&ctx, own);
+        }
         let size = (g.config.width, g.config.height);
         let ppp = ctx.pixels_per_point();
         let full = {

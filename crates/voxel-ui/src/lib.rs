@@ -8,6 +8,8 @@
 //! (`"Score: {score}"`), and bars fill from a value (`value = "health"`).
 //! Saved as TOML in `assets/ui/<name>.toml`.
 
+pub mod fonts;
+
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
@@ -579,6 +581,25 @@ impl Layout {
             }
             if e.hint.chars().count() > MAX_TEXT {
                 out.push((f("hint"), format!("at most {MAX_TEXT} characters")));
+            }
+        }
+        out
+    }
+
+    /// Letters its texts and hints (and the string values given) show
+    /// as empty boxes: "'title': ←, ✓" for each element with some. `own`
+    /// are the project's fonts.
+    pub fn missing_letters(&self, values: &BTreeMap<String, serde_json::Value>, own: &[Vec<u8>]) -> Vec<String> {
+        let mut out = Vec::new();
+        for e in &self.elements {
+            if matches!(e.kind, Kind::Panel | Kind::Icon) {
+                continue;
+            }
+            let text = format!("{} {}", fill(&e.text, values), e.hint);
+            let m = fonts::missing(&text, own);
+            if !m.is_empty() {
+                let list: Vec<String> = m.iter().map(|c| format!("{c} (U+{:04X})", *c as u32)).collect();
+                out.push(format!("'{}': {}", e.id, list.join(", ")));
             }
         }
         out

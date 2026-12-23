@@ -1379,6 +1379,13 @@ points when the hand's own turn is not enough. A second skirt with an
   bot's `inputs`, and `play_step` `{"bot": "ana", "type_in": {"name":
   "Ana"}}` types and presses Enter.
 - Slots draw a sunk edge; `"frame": false` draws them flat.
+- Fonts: screens draw with Ubuntu Light, then a symbol font (arrows
+  ← → ↑ ↓ ⬅ ➡, marks ✓ ✔ ★ ● ◆ ▲ ▼ ◀ ▶, box drawing, maths). A game's own
+  fonts (`assets/fonts/*.ttf` or `.otf`, tried by file name) come first,
+  so a game can have its own lettering; they travel to every player.
+  `screen_save` and `screen_preview` warn about letters no font has
+  (they show as empty boxes in the window), checking texts, hints and
+  preview values. `screen_preview` itself draws a simple block font.
 - Icons: an element of kind `icon` draws an item's picture (a prefab or
   library prop by name) in its box: `"text": "pickaxe"`, or
   `"text": "{slot1}"` for a hotbar slot a script fills with
