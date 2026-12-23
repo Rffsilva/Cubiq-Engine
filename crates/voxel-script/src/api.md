@@ -182,7 +182,9 @@ end)
   (a position: heard near it, within 80 m; or an entity id: it follows
   the entity, a waterfall or a boss's hum) and `player` (only that player
   hears it). Write the sound as a seamless loop (Hum's `loop`). At most 32
-  slots; calling it again with the same sound and settings changes
+  slots everyone hears, and 32 more of each player's own (counted apart,
+  so every player can have their own ambience); a silent slot makes way
+  for a new one, and a player's own slots go when they leave. Calling it again with the same sound and settings changes
   nothing, so it is safe to call every tick.
 - `game.loop_to(player, slot, name, opts?)`: the same for one player. It
   stands in for everyone's slot of that name: a player who walks into a
@@ -932,6 +934,15 @@ play`), and everything a block game needs:
   drags come at most once a tick.
 - `game.quit(player?)`: close the game window of a player (in the
   editor: stop the test).
+- `game.pause(on, opts?)`: stop the world behind the game's own menu:
+  while paused there is no simulation, physics, walking, kit behaviour,
+  `'tick'` handler, timer (`game.after`, `game.every`) or clock
+  (`game.time`, time of day), and players stand still; their clicks
+  (`"ui_click"`), `"action"`s, chat and controls still reach the scripts,
+  so the menu's close button can call `game.pause(false)`. Returns true,
+  or false (and does nothing) when more than one player is in the game,
+  so one player's menu does not stop the others; `{all = true}` pauses
+  for everyone anyway. `game.paused()`: true while paused.
 
 A town game seen from above, with a free pointer, a building preview
 under it and box select:

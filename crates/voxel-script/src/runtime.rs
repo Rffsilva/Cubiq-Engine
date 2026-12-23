@@ -1071,6 +1071,12 @@ impl ScriptRules {
         self.sync_instances(ac);
         self.dispatch(ac, &events);
         self.sync_instances(ac);
+        // Paused (game.pause): only what players did is handled; behaviours,
+        // 'tick' handlers and timers wait with the clock.
+        if *ac.borrow().paused {
+            self.deliver_asks(ac);
+            return;
+        }
         // Per-tick methods and handlers.
         let tickers: Vec<(String, Function, Table)> = {
             let rt = self.rt.borrow();
@@ -2371,6 +2377,24 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             Ok(())
         })?,
     )?;
+    set(
+        "pause",
+        scope.create_function(move |_, (on, opts): (bool, Option<Table>)| {
+            let all = match &opts {
+                Some(t) => t.get::<Option<bool>>("all")?.unwrap_or(false),
+                None => false,
+            };
+            let mut a = ac.borrow_mut();
+            // Several players: one player's menu should not stop the
+            // others' game, unless the script says so.
+            if on && !all && a.sim.players.len() > 1 {
+                return Ok(false);
+            }
+            *a.paused = on;
+            Ok(true)
+        })?,
+    )?;
+    set("paused", scope.create_function(move |_, ()| Ok(*ac.borrow().paused))?)?;
     let strike_of = |name: &'static str, t: &Table| -> mlua::Result<voxel_net::breaking::Strike> {
         for k in t.clone().pairs::<Value, Value>() {
             let (k, _) = k?;

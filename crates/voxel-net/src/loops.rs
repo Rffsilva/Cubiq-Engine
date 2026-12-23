@@ -9,7 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_sim::EntityId;
 
-/// Most slots at once.
+/// Most slots at once that everyone hears, and most of each player's own
+/// (counted apart, so 32 players can each have their own ambience).
 pub const MAX_LOOPS: usize = 32;
 /// Longest fade, seconds.
 pub const MAX_FADE: f32 = 60.0;
@@ -66,19 +67,25 @@ pub struct Loops {
 
 impl Loops {
     /// Put `l` in its slot (for its player), replacing what was there.
-    /// Err when [`MAX_LOOPS`] slots are already in use.
+    /// Err when [`MAX_LOOPS`] slots of the same owner (everyone, or that
+    /// player) are already in use.
     pub fn set(&mut self, l: LoopView) -> Result<(), String> {
         match self.list.iter_mut().find(|x| x.slot == l.slot && x.player == l.player) {
             Some(x) if *x == l => return Ok(()),
             Some(x) => *x = l,
             None => {
-                if self.list.len() >= MAX_LOOPS {
-                    // A silent slot can make way.
-                    match self.list.iter().position(|x| x.name.is_empty()) {
+                if self.list.iter().filter(|x| x.player == l.player).count() >= MAX_LOOPS {
+                    // A silent slot of the same owner can make way.
+                    match self.list.iter().position(|x| x.player == l.player && x.name.is_empty()) {
                         Some(i) => {
                             self.list.remove(i);
                         }
-                        None => return Err(format!("{MAX_LOOPS} sound slots are already in use")),
+                        None => {
+                            return Err(match l.player {
+                                Some(_) => format!("this player's {MAX_LOOPS} sound slots are already in use"),
+                                None => format!("{MAX_LOOPS} sound slots everyone hears are already in use"),
+                            });
+                        }
                     }
                 }
                 self.list.push(l);
@@ -119,10 +126,11 @@ impl Loops {
         out
     }
 
-    /// Slots on an entity that is gone are dropped.
+    /// Slots on an entity that is gone, or of a player who left, are
+    /// dropped.
     pub fn forget_entity(&mut self, id: u32) {
         let before = self.list.len();
-        self.list.retain(|x| x.entity != Some(id));
+        self.list.retain(|x| x.entity != Some(id) && x.player != Some(id));
         if self.list.len() != before {
             self.changes += 1;
         }
@@ -178,5 +186,20 @@ mod tests {
         s.set(l("more", "x", None)).unwrap();
         assert_eq!(s.list.len(), MAX_LOOPS);
         assert!(s.list.iter().all(|x| x.slot != "s3"));
+        // Each player has slots of their own (dev team issue #119): 32
+        // players with two each fit beside everyone's full set.
+        for p in 0..32 {
+            s.set(l("waves", "x", Some(p))).unwrap();
+            s.set(l("wind", "x", Some(p))).unwrap();
+        }
+        for i in 2..MAX_LOOPS {
+            s.set(l(&format!("own{i}"), "x", Some(5))).unwrap();
+        }
+        let e = s.set(l("one_more", "x", Some(5))).unwrap_err();
+        assert!(e.contains("this player's"), "{e}");
+        s.set(l("one_more", "x", Some(6))).unwrap();
+        // A player who leaves takes their slots along.
+        s.forget_entity(5);
+        assert!(s.list.iter().all(|x| x.player != Some(5)));
     }
 }
