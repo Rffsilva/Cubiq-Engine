@@ -27,6 +27,10 @@ on:
         description: "Extra arguments for `cubiq speed` (--variants, --scenes city, ...)"
         required: false
         default: ""
+      switches:
+        description: "Instead, try renderer switches: `all`, or a list as in scripts/speed-switches.sh"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -54,11 +58,13 @@ jobs:
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+          SWITCHES: ${{ inputs.switches }}
         run: |
           sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
           cargo build --release -p voxel-app
           cp target/release/cubiq "$RUNNER_TEMP/after"
-          cp scripts/speed-switches.sh .
+          cp scripts/speed-switches.sh "$RUNNER_TEMP/"
+          if [ -n "$SWITCHES" ]; then exit 0; fi
           git fetch -q origin "$BASE" && base=FETCH_HEAD || base="$BASE"
           git checkout -q "$(git merge-base HEAD "$base")"
           cargo build --release -p voxel-app
@@ -67,8 +73,15 @@ jobs:
         shell: bash
         env:
           ARGS: ${{ inputs.args }}
+          SWITCHES: ${{ inputs.switches }}
         run: |
           cd "$RUNNER_TEMP"
+          if [ -n "$SWITCHES" ]; then
+            if [ "$SWITCHES" = all ]; then unset SWITCHES; fi
+            ./speed-switches.sh ./after switches | tee table.md
+            cat table.md >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # A version from before this command existed has nothing to compare.
           if ./before speed --help > /dev/null 2>&1; then
             for i in 1 2 3; do
@@ -82,8 +95,14 @@ jobs:
           else
             ./after speed --out after1.json | tee after1.txt
             { echo '```'; cat after1.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            "$GITHUB_WORKSPACE/speed-switches.sh" ./after switches
           fi
+      - name: Smooth people
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          ./after speed --scenes terrain --scales 1 --people 0,1,8,64 --no-calibration \
+            --out people.json | tee people.txt
+          { echo '```'; cat people.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

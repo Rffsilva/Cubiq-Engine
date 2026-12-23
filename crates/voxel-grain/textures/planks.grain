@@ -1,0 +1,6 @@
+texture planks "sawn boards laid across, with grain"
+size 1.6
+shade 0.5
+planks cell=1.6x0.2 gap=0.006 bevel=0.004 height=0.007 low=0.3 high=1 vary=0.15
+noise cell=0.5x0.012 octaves=4 height=0.0015 low=0.75 high=1.2 warp=0.015 warp_cell=0.3
+strokes length=0.3 width=0.002 angle=0 spread=3 cover=0.35 height=-0.001 low=1 high=0.7

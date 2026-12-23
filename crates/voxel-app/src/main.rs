@@ -36,6 +36,7 @@ mod npc_brain;
 mod object_models;
 mod objects_bench;
 mod package;
+mod people_draw;
 mod platform;
 mod player;
 mod results;
@@ -110,6 +111,14 @@ pub struct Common {
     /// preset's.
     #[arg(long, global = true)]
     pub gi: Option<u32>,
+    /// Pixels along one surface texture tile (16 to 2048, 0 = no
+    /// textures). Default: as the preset (256 on m1, 512 on m4).
+    #[arg(long, global = true)]
+    pub textures: Option<u32>,
+    /// Rounded light on materials with `round`: 0 never, 1 on moving
+    /// things only (m1), 2 the world too (m4). Default: the preset's.
+    #[arg(long, global = true)]
+    pub round: Option<u32>,
     /// Grass, leaves and fur: 0 off, 1 near the camera (m1), 2 further and
     /// denser (m4). Default: the preset's.
     #[arg(long, global = true)]
@@ -727,6 +736,12 @@ impl Common {
         self.apply_dynres_tuning(&mut s);
         if let Some(q) = self.gi {
             s.gi_quality = q.min(2);
+        }
+        if let Some(n) = self.textures {
+            s.texture_size = n;
+        }
+        if let Some(q) = self.round {
+            s.round_light = q.min(2);
         }
         if let Some(q) = self.strands {
             s.strand_quality = q.min(2);

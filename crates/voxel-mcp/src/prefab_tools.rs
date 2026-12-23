@@ -230,7 +230,7 @@ impl VoxelServer {
         &self,
         ct: CancellationToken,
         model: Arc<voxel_gen::VoxelModel>,
-        palette: Arc<Vec<voxel_core::materials::MaterialGpu>>,
+        palette: Arc<voxel_core::materials::Palette>,
         label: &str,
         view: DebugView,
         (tw, th): (u32, u32),
@@ -256,6 +256,7 @@ impl VoxelServer {
             top_depth: 0.25,
         });
         let world = WorldRef {
+            people: Default::default(),
             name: format!("preview {label}"),
             source: ground.source(1, edits.clone()),
             edits,

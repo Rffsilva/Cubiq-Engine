@@ -509,6 +509,8 @@ struct EditorApp {
     share_log: Receiver<(bool, String)>,
     /// Prefabs uploaded as object models, by name.
     object_models: std::collections::HashMap<String, ObjModel>,
+    /// Meshes of smooth people on the GPU, oldest first.
+    people_meshes: Vec<u64>,
     /// Running particle effects, and the particle models uploaded.
     fx: effects::Fx,
     fx_models: std::collections::HashSet<u64>,
@@ -652,6 +654,7 @@ impl EditorApp {
         }
         Self {
             object_models: Default::default(),
+            people_meshes: Vec::new(),
             fx: Default::default(),
             fx_models: Default::default(),
             objects_stale: false,
@@ -1744,8 +1747,13 @@ impl EditorApp {
             inst.extend(self.particle_objects());
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
+                let people = std::mem::take(&mut self.game.as_mut().unwrap().people);
+                crate::people_draw::show(&mut g.eng.renderer, &people, &mut self.people_meshes);
             }
             return;
+        }
+        if let Some(g) = &mut self.gfx {
+            crate::people_draw::show(&mut g.eng.renderer, &[], &mut self.people_meshes);
         }
         let mut inst = Vec::new();
         let place = |m: &ObjModel, bottom: DVec3, yaw_deg: f64| voxel_render::ObjectInstance {
@@ -1962,8 +1970,7 @@ impl EditorApp {
             self.st.materials = list;
         }
         if let (Some(g), Ok(p)) = (&mut self.gfx, self.handle.call(|s| Ok(s.palette()))) {
-            let r = &mut g.eng.renderer;
-            r.world.set_materials(&r.ctx.queue, &p);
+            g.eng.renderer.set_palette(&p);
         }
     }
 

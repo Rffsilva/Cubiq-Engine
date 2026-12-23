@@ -91,12 +91,12 @@ pub fn fit_layout(settings: &Settings, scale: f64, limits: &wgpu::Limits) -> (Po
 impl WorldGpu {
     /// Replace the material table (built-ins plus a project's materials).
     /// Longer tables are cut to `TABLE_SIZE`.
-    pub fn set_materials(&mut self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
+    pub(crate) fn set_materials(&mut self, queue: &wgpu::Queue, table: &[MaterialGpu]) {
         let n = table.len().min(materials::TABLE_SIZE);
         self.strand_mats = strand_flags(&table[..n]);
         self.strand_longest = table[..n].iter().filter_map(|m| m.strands).fold(0.0, |a, s| a.max(s.reach()));
         self.strand_version += 1;
-        let rows: Vec<[u32; 4]> = table[..n].iter().map(MaterialGpu::row).collect();
+        let rows: Vec<[u32; 8]> = table[..n].iter().map(MaterialGpu::row).collect();
         queue.write_buffer(&self.mat_table, 0, bytemuck::cast_slice(&rows));
         self.write_strands(queue, &table[..n]);
     }
@@ -116,7 +116,7 @@ impl WorldGpu {
         let clip_words = (levels * table * table * table) as usize;
         let table_data = materials::table();
         // Room for a project's own materials; set_materials fills it.
-        let mat_table = storage(device, "material table", materials::TABLE_SIZE * 4);
+        let mat_table = storage(device, "material table", materials::TABLE_SIZE * 8);
         let strand_table = storage(device, "strand materials", materials::TABLE_SIZE * 8);
         let clip = storage(device, "clip table", clip_words);
         let mut world = Self {

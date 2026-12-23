@@ -25,6 +25,11 @@ bar clashes with which). Write, read the verdict, fix, write again.
     length 1.5         // fixed length in seconds (else from the score)
     band 40 9000       // only this band is heard (Hz; 24 dB/octave each
                        // side, 0 = no high-pass): trims rumble and hiss
+    eq low=+2 mid=0 high=-3   // tone of the whole mix (dB around 250 Hz / 4 kHz)
+    curve 0:-12 4:0 28:0 32:-20  // loudness of the whole mix over time
+                       // (seconds:dB, joined): fade in, build, fade out
+    bright 0:-12 8:0   // brightness over time (dB above ~2 kHz): a mix
+                       // that opens up, or darkens for a calm part
 
     meant footstep     // what it is for: the ears check it fits (below)
 

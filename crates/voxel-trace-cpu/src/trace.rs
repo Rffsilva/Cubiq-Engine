@@ -39,11 +39,11 @@ pub fn box_hint_min() -> i32 {
     *V.get_or_init(|| wgsl_const("BOX_HINT_MIN").and_then(|v| v.parse().ok()).unwrap_or(8))
 }
 
-/// Box steps never move the point where a ray changes level, so hits are
+/// When true, box steps never move the point where a ray changes level: hits are
 /// those of the walk without hints. Mirrors BOX_HINT_EXACT in world.wgsl.
 pub fn box_hint_exact() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| wgsl_const("BOX_HINT_EXACT").is_none_or(|v| v != "false"))
+    *V.get_or_init(|| wgsl_const("BOX_HINT_EXACT").is_some_and(|v| v == "true"))
 }
 
 /// Skip sizes in STEP_STATS column order.

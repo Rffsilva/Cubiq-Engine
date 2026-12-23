@@ -1,0 +1,6 @@
+texture leather "tough hide: pebbled grain and long wrinkles"
+size 0.5
+shade 0.55
+cells cell=0.021 gap=0.4 height=0.0022 low=0.6 high=1.05 vary=0.12 warp=0.008 warp_cell=0.05
+ridges cell=0.16 octaves=3 contrast=4 amount=0.6 height=-0.002 low=1.03 high=0.7 warp=0.03 warp_cell=0.08
+noise cell=0.1 octaves=4 low=0.85 high=1.15

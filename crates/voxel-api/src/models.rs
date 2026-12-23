@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use glam::IVec3;
 use schemars::JsonSchema;
@@ -156,6 +156,29 @@ fn valid_hash(h: &str) -> bool {
     h.len() == 32 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 
+/// Models in memory by content hash, for the whole program: the editor, the
+/// server and the player of one game each open the project, and a big world's
+/// models take gigabytes. Models never change, so they can share them.
+static SHARED: LazyLock<Mutex<HashMap<String, Weak<VoxelModel>>>> = LazyLock::new(Mutex::default);
+
+fn shared(hash: &str) -> Option<Arc<VoxelModel>> {
+    SHARED.lock().unwrap().get(hash)?.upgrade()
+}
+
+/// The one copy of this model: `m`, unless the program has it already.
+fn share(hash: &str, m: VoxelModel) -> Arc<VoxelModel> {
+    let mut all = SHARED.lock().unwrap();
+    if let Some(have) = all.get(hash).and_then(Weak::upgrade) {
+        return have;
+    }
+    if all.len() >= 1024 && all.len().is_power_of_two() {
+        all.retain(|_, m| m.strong_count() > 0);
+    }
+    let m = Arc::new(m);
+    all.insert(hash.to_string(), Arc::downgrade(&m));
+    m
+}
+
 /// A project's models: loads blobs on demand and keeps them in memory.
 #[derive(Default)]
 pub struct ModelStore {
@@ -189,6 +212,13 @@ impl ModelStore {
             return Ok(m.clone());
         }
         let p = self.blob(hash)?;
+        // Only if this project has it too: others may be asked to send it.
+        if p.exists()
+            && let Some(m) = shared(hash)
+        {
+            self.cache.lock().unwrap().insert(hash.to_string(), m.clone());
+            return Ok(m);
+        }
         let bytes =
             std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("model {hash} is missing: {}: {e}", p.display())))?;
         let bad = |e: String| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()));
@@ -202,7 +232,7 @@ impl ModelStore {
                 format!("{} does not match its hash", p.display()),
             ));
         }
-        let m = Arc::new(m);
+        let m = share(hash, m);
         self.cache.lock().unwrap().insert(hash.to_string(), m.clone());
         Ok(m)
     }
@@ -229,7 +259,7 @@ impl ModelStore {
             fsutil::create_dir_all(p.parent().unwrap())?;
             fsutil::atomic_write(&p, &bytes)?;
         }
-        let m = Arc::new(m);
+        let m = share(&h, m);
         self.cache.lock().unwrap().insert(h.clone(), m.clone());
         Ok((h, m))
     }
@@ -502,6 +532,18 @@ mod tests {
         let mut bad = b.clone();
         bad[20] = 99; // first run too long
         assert!(decode(&bad).is_err());
+    }
+
+    #[test]
+    fn projects_share_the_same_model_in_memory() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (one, two) = (ModelStore::new(Some(a.path())), ModelStore::new(Some(b.path())));
+        let model = || VoxelModel::new(IVec3::new(2, 1, 1), vec![7, 4321]).unwrap();
+        let (h, m) = one.put(model()).unwrap();
+        // The other project has no file of it, so it must still ask for it.
+        assert!(two.get(&h).is_err());
+        assert!(Arc::ptr_eq(&m, &two.put(model()).unwrap().1));
+        assert!(Arc::ptr_eq(&m, &ModelStore::new(Some(a.path())).get(&h).unwrap()));
     }
 
     /// A tiny hand-made .vox: 2x1x3 with two coloured voxels.

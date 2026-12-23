@@ -1,0 +1,8 @@
+texture mossy_rock "stone with moss in the hollows"
+size 2
+base #5f6e4c
+shade 0.45
+cells cell=0.5 gap=0.5 height=0.03 low=0.9 high=1.03 vary=0.12 warp=0.12 warp_cell=0.25
+noise cell=0.25 octaves=7 height=0.035 low=0.75 high=1.2 warp=0.04 warp_cell=0.12
+flat low=1 high=#7d7a70 in=high amount=0.8
+strokes length=0.02 width=0.003 spread=180 cover=2 height=0.006 low=0.75 high=#6f9438 vary=0.2 in=low

@@ -43,6 +43,10 @@ pub struct SpeedArgs {
     /// Also time each scene with one feature switched at a time.
     #[arg(long)]
     pub variants: bool,
+    /// Also time the first scene with this many smooth people in front of
+    /// the camera, for example 1,8,64.
+    #[arg(long, value_delimiter = ',')]
+    pub people: Vec<u32>,
     /// Skip the raw ray speed test (a few seconds).
     #[arg(long)]
     pub no_calibration: bool,
@@ -161,6 +165,16 @@ fn scale_for(frames: &[(f32, Time)], budget: f64) -> Option<f64> {
     None
 }
 
+/// People as different as a small game has them.
+const CROWD: [&str; 3] = [
+    r##"{"body":"woman athletic asian=1 height=1.66","hair":"ponytail","hair_length":0.4,"wear":[
+        {"kind":"shoes","colour":"#efece6"},{"kind":"trousers","colour":"#a81d28"},
+        {"kind":"top","colour":"#e9e7e4","neck":"crossed","trim":"#b9b2ad"},
+        {"kind":"skirt","colour":"#a81d28","hang":{"pleats":20}},{"kind":"belt","colour":"#7c1a28","low":0.13,"loose":0.034}]}"##,
+    r##"{"body":"man athletic age=38 height=1.78","hair":"crop","stubble":0.6}"##,
+    r##"{"body":"woman african=1 height=1.72","hair":"long","skin":"#7a4f38"}"##,
+];
+
 struct Bench<'a> {
     eng: Engine,
     view: wgpu::TextureView,
@@ -226,6 +240,45 @@ impl Bench<'_> {
             total += best;
         });
         total / self.args.views.max(1) as f64
+    }
+
+    /// Frames with `many` people standing in rows before the camera.
+    fn people(&mut self, made: &[voxel_api::people::Made], many: u32) -> Time {
+        use glam::{DAffine3, DQuat, DVec3, Quat, Vec3};
+        let (frames, mut ms, mut meshes) = (self.args.frames, Vec::new(), Vec::new());
+        self.views(1.0, Toggles::default(), |b| {
+            let yaw = b.eng.camera.yaw as f64;
+            let forward = voxel_render::renderer::camera_basis(b.eng.camera.yaw, 0.0).0.as_dvec3();
+            let eye = b.eng.camera.pos.to_metres();
+            let flat = DVec3::new(forward.x, 0.0, forward.z).normalize_or(DVec3::X);
+            let side = flat.cross(DVec3::Y);
+            let across = (many as f64).sqrt().ceil().max(1.0) as u32;
+            let crowd: Vec<_> = (0..many)
+                .map(|i| {
+                    let (row, col) = ((i / across) as f64, (i % across) as f64 - (across as f64 - 1.0) * 0.5);
+                    let at = eye + flat * (2.5 + 1.3 * row) + side * (col * 1.1) - DVec3::Y * 1.5;
+                    let place = DAffine3::from_rotation_translation(DQuat::from_rotation_y(yaw + i as f64), at);
+                    let swing = (i as f32 * 1.7).sin() * 0.5;
+                    let turn = move |n: &str| match n {
+                        "leg_l" | "arm_r" => Some(Quat::from_rotation_z(swing)),
+                        "leg_r" | "arm_l" => Some(Quat::from_rotation_z(-swing)),
+                        _ => None,
+                    };
+                    made[i as usize % made.len()].posed(turn, Vec3::ZERO, place, [false; 2])
+                })
+                .collect();
+            crate::people_draw::show(&mut b.eng.renderer, &crowd, &mut meshes);
+            let frame = |i| {
+                let t = Instant::now();
+                b.draw(i);
+                b.eng.renderer.wait();
+                t.elapsed().as_secs_f64() * 1e3
+            };
+            // The first frames upload and start afresh.
+            ms.push((0..frames + 3).map(frame).skip(3).collect());
+        });
+        crate::people_draw::show(&mut self.eng.renderer, &[], &mut meshes);
+        Time::of(ms)
     }
 
     fn passes(&mut self) -> Vec<Named> {
@@ -309,7 +362,7 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
         let frames: Vec<(f32, Time)> = args.scales.iter().map(|&s| (s, b.whole_frames(s, Toggles::default()))).collect();
         let streaming_frames_ms = b.queued_frames();
         let passes = b.passes();
-        let variants = if args.variants {
+        let variants: Vec<Named> = if args.variants {
             VARIANTS
                 .iter()
                 .map(|(name, apply)| {
@@ -324,6 +377,29 @@ pub fn run(common: &Common, args: &SpeedArgs) -> i32 {
         } else {
             Vec::new()
         };
+        let people = if i == 0 && !args.people.is_empty() {
+            let made: Result<Vec<_>, String> = CROWD
+                .iter()
+                .map(|p| voxel_api::people::make(&serde_json::from_str(p).expect("the crowd's words")))
+                .collect();
+            match made {
+                Ok(made) => args
+                    .people
+                    .iter()
+                    .map(|&n| Named {
+                        name: format!("{n} smooth people"),
+                        time: b.people(&made, n),
+                    })
+                    .collect(),
+                Err(e) => {
+                    eprintln!("speed: {e}");
+                    return 1;
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let variants = variants.into_iter().chain(people).collect();
         let s = SceneSpeed {
             scene: scene.to_string(),
             scale_for_60: scale_for(&frames, FRAME_BUDGET_MS),

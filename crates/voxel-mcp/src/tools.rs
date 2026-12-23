@@ -275,6 +275,10 @@ pub struct MaterialDefineArgs {
     /// solid. Left out: unchanged (false for a new material).
     #[serde(default)]
     pub liquid: Option<bool>,
+    /// Texture and rounded light, for example {"texture": "bark",
+    /// "round": 1}. Left out: unchanged. See material_texture.
+    #[serde(default)]
+    pub surface: Option<voxel_api::textures::Surface>,
     /// Grass blades, leaves or fur growing on it, moved by the wind:
     /// {"kind": "fur"}. Left out: unchanged (none for a new material).
     #[serde(default)]
@@ -427,6 +431,8 @@ impl VoxelServer {
                 + Self::soundcheck_router()
                 + Self::hum_router()
                 + Self::clay_router()
+                + Self::texture_router()
+                + Self::people_router()
                 + Self::motion_router()
                 + Self::review_router(),
         }
@@ -635,7 +641,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). strands grows grass blades, leaves or fur on it (see material_strands). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. Check the look with material_preview.",
+        description = "Create a project material with an exact colour, or change one. Example: {\"name\": \"lava\", \"color\": \"#ff5a1f\", \"emission\": 0.8}. Roughness under 0.5 shines (highlights, sky reflections); metal tints them; emission glows; variation is per-voxel speckle; liquid true makes it a liquid like the built-in \"water\" (characters swim in it, nothing collides with it; pour it with the edit tool's fill_water op). strands grows grass blades, leaves or fur on it (see material_strands). Use its name anywhere a material is asked for. Changing a material recolours every voxel that uses it, in every world of the project. `surface` gives it a texture and rounded light (see material_texture). Check the look with material_preview.",
         annotations(idempotent_hint = true)
     )]
     async fn material_define(
@@ -644,11 +650,12 @@ impl VoxelServer {
         Parameters(a): Parameters<MaterialDefineArgs>,
     ) -> Result<Json<MaterialInfo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
-            if a.metal.is_none() && a.variation.is_none() && a.liquid.is_none() && a.strands.is_none() {
+            if a.metal.is_none() && a.variation.is_none() && a.liquid.is_none() && a.surface.is_none() && a.strands.is_none() {
                 return s.material_define(&a.name, &a.color, a.roughness, a.emission, &a.description);
             }
             let old = s.materials().project().iter().find(|m| m.name == a.name).cloned();
             s.material_define_full(&voxel_api::materials::MaterialSpec {
+                surface: a.surface,
                 name: a.name,
                 color: a.color,
                 roughness: a.roughness,
