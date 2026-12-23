@@ -869,6 +869,7 @@ fn signature(f: &str) -> Option<&'static [Param]> {
         "cancel" => &[("id", Num, false)],
         "time" | "tick" | "players" | "clock" | "path_budget" | "limits" | "paused" => &[],
         "pause" => &[("on", Any, false), ("opts", Tab, true)],
+        "preload" => &[("lists", Tab, false)],
         "set_limits" => &[("settings", Tab, false)],
         "set_path_budget" => &[("squares", Num, false)],
         "random" => &[("a", Num, true), ("b", Num, true)],

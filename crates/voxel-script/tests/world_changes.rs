@@ -238,7 +238,8 @@ end)
     let files = project(&dir.path().join("src"), false);
     let mut core = start(&dir.path().join("game"), &files, &[("endless", endless), ("slow", slow_once)]);
     core.connect(1, VERSION, "ann", true).unwrap();
-    for _ in 0..30 {
+    // Three rests of two seconds within half a minute: stopped for good.
+    for _ in 0..240 {
         core.tick();
     }
     let (info, err) = logs(&mut core);
@@ -253,10 +254,69 @@ end)
     );
     assert!(
         err.iter()
-            .any(|l| l.contains("endless.luau ran longer than") && l.contains("3 times") && l.contains("stopped")),
+            .any(|l| l.contains("endless.luau ran longer than") && l.contains("3 times") && l.contains("rests for 2 seconds")),
+        "{err:?}"
+    );
+    assert!(info.iter().any(|l| l.contains("endless.luau runs again")), "{info:?}");
+    assert!(
+        err.iter().any(|l| l.contains("endless.luau ran longer than")
+            && l.contains("also after resting")
+            && l.contains("stopped until the scripts reload")),
         "{err:?}"
     );
     assert!(!err.iter().any(|l| l.contains("slow.luau")), "{err:?}");
+}
+
+/// Dev team issue #151: a script that runs out of time three times in a
+/// heavy moment rests, then runs again; games hear of it ("overrun"),
+/// with the line it was at even inside a pcall.
+#[test]
+fn a_heavy_moment_does_not_end_the_game() {
+    let heavy = r#"
+local n = 0
+local function grind()
+    while true do end
+end
+game.on("tick", function()
+    n += 1
+    if n <= 3 then pcall(grind); error("cut") end
+    if n % 30 == 0 then game.log("alive", n) end
+end)
+"#;
+    let watch = r#"
+game.log("pre", game.preload{rigs = {"player"}})
+game.log("missing", (pcall(game.preload, {rigs = {"nope"}})))
+game.on("overrun", function(script, at, rest)
+    game.log("overrun", script, at, rest)
+end)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    let files = project(&dir.path().join("src"), false);
+    let mut core = start(&dir.path().join("game"), &files, &[("heavy", heavy), ("watch", watch)]);
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..150 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(
+        err.iter()
+            .any(|l| l.contains("heavy.luau ran longer than") && l.contains("rests for 2 seconds")),
+        "{err:?}"
+    );
+    assert!(
+        err.iter().any(|l| l.contains("it was at scripts/heavy.luau:4")),
+        "the line inside the pcall: {err:?}"
+    );
+    assert!(info.iter().any(|l| l.contains("heavy.luau runs again")), "{info:?}");
+    assert!(info.iter().any(|l| l.starts_with("[heavy] alive")), "it runs again: {info:?}");
+    assert!(info.iter().any(|l| l == "[watch] pre 1"), "{info:?}");
+    assert!(info.iter().any(|l| l == "[watch] missing false"), "{info:?}");
+    assert!(
+        info.iter()
+            .any(|l| l.contains("[watch] overrun heavy scripts/heavy.luau:4") && l.ends_with(" 2")),
+        "{info:?}"
+    );
 }
 
 #[test]

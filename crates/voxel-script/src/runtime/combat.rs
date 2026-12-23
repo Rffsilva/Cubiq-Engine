@@ -121,7 +121,7 @@ impl ScriptRules {
         for (s, f) in self.handlers("damage") {
             {
                 let mut rt = self.rt.borrow_mut();
-                if rt.stopped.contains(&s) {
+                if rt.stopped.contains_key(&s) {
                     continue;
                 }
                 rt.current = s.clone();
@@ -671,8 +671,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             move |_, (player, model, arm, how): (Option<u32>, Option<String>, Option<String>, Option<Table>)| {
                 let mut a = ac.borrow_mut();
                 for m in [&model, &arm].into_iter().flatten().filter(|m| !m.is_empty()) {
-                    a.session
-                        .prefab_object(m)
+                    this.untimed(|| a.session.prefab_object(m))
                         .map_err(|e| rt_err(format!("game.hold: {}", e.message)))?;
                 }
                 // How it is held: {scale = 1.5, offset = {x, y, z} (right, up,
@@ -704,9 +703,8 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
             // The part must be one the figure is drawn with.
             match &rig {
                 Some(r) => {
-                    let rig = a
-                        .session
-                        .rig_shared(r)
+                    let rig = this
+                        .untimed(|| a.session.rig_shared(r))
                         .map_err(|e| rt_err(format!("game.attach: rig '{r}': {}", e.message)))?;
                     if !rig.parts.iter().any(|p| p.name == part) {
                         let names: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();
@@ -730,8 +728,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 }
                 return Ok(());
             };
-            a.session
-                .prefab_object(&model)
+            this.untimed(|| a.session.prefab_object(&model))
                 .map_err(|e| rt_err(format!("game.attach: {}", e.message)))?;
             let (scale, offset, turn) = how_held("game.attach", how)?;
             let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");

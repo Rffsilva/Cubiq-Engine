@@ -51,6 +51,14 @@ fn thread_cpu_ns() -> u64 {
 pub const OVERRUN_STOP: usize = 3;
 /// Ticks over which running out of time is counted (10 seconds).
 pub const OVERRUN_WINDOW: u64 = 10 * TICK_HZ as u64;
+/// A script that ran out of time [`OVERRUN_STOP`] times rests this many
+/// ticks (2 seconds), then runs again: a heavy moment in a published game
+/// must not end it.
+pub const OVERRUN_REST: u64 = 2 * TICK_HZ as u64;
+/// Rested this many times within [`OVERRUN_GIVE_UP`] ticks, a script never
+/// gets through: an endless loop. It is stopped for good.
+pub const OVERRUN_RESTS: usize = 3;
+pub const OVERRUN_GIVE_UP: u64 = 30 * TICK_HZ as u64;
 /// The time budget is checked once in this many interrupts (Luau
 /// interrupts a script at every loop turn and function call).
 const CHECK_EVERY: u32 = 256;
@@ -254,8 +262,14 @@ struct Rt {
     paths: u32,
     /// The project's scripts were run (on the first tick).
     started: bool,
-    /// Scripts that ran out of time too often; they no longer run.
-    stopped: std::collections::HashSet<String>,
+    /// Scripts that ran out of time too often: the tick they run again
+    /// (u64::MAX: stopped for good).
+    stopped: HashMap<String, u64>,
+    /// Ticks on which each script was made to rest.
+    rests: HashMap<String, Vec<u64>>,
+    /// Overruns since the last tick, for the "overrun" event: script,
+    /// where it was, seconds it rests (0: none; -1: for good).
+    overrun_news: Vec<(String, String, f64)>,
     /// Ticks on which each script recently ran out of time.
     overruns: HashMap<String, Vec<u64>>,
     /// How deep inside "damage" handlers `game.damage` is being called.
@@ -304,6 +318,11 @@ pub struct ScriptRules {
     /// The same limit on the thread's own processor time.
     cpu_end: Arc<AtomicU64>,
     epoch: Instant,
+    /// Where the script was when its time ran out (file:line in
+    /// function; empty when not in a game script), found by the interrupt
+    /// itself, so it is known even when a `pcall` caught the error.
+    /// Some: the time ran out in the running call.
+    timeout_at: Arc<std::sync::Mutex<Option<String>>>,
     /// Script time allowed per tick, nanoseconds ([`TICK_BUDGET_MS`]).
     budget: u64,
     /// The game has quest files (looked up once).
@@ -445,9 +464,10 @@ impl ScriptRules {
         let deadline = Arc::new(AtomicU64::new(u64::MAX));
         let epoch = Instant::now();
         let cpu_end = Arc::new(AtomicU64::new(0));
+        let timeout_at = Arc::new(std::sync::Mutex::new(None));
         {
-            let (deadline, cpu_end) = (deadline.clone(), cpu_end.clone());
-            lua.set_interrupt(move |_| {
+            let (deadline, cpu_end, at) = (deadline.clone(), cpu_end.clone(), timeout_at.clone());
+            lua.set_interrupt(move |lua| {
                 let now = epoch.elapsed().as_nanos() as u64;
                 if now > deadline.load(Ordering::Relaxed) {
                     // The machine may have paused this thread (a game that is
@@ -455,6 +475,31 @@ impl ScriptRules {
                     // the script's time.
                     let left = cpu_end.load(Ordering::Relaxed).saturating_sub(thread_cpu_ns());
                     if left == 0 {
+                        // Where it was, before any pcall swallows it.
+                        let mut here = None;
+                        for level in 0..64 {
+                            let Some((src, line, name)) = lua.inspect_stack(level, |d| {
+                                (
+                                    d.source().short_src.map(|s| s.to_string()).unwrap_or_default(),
+                                    d.current_line(),
+                                    d.names().name.map(|n| n.to_string()),
+                                )
+                            }) else {
+                                break;
+                            };
+                            if let (true, Some(line)) = (src.starts_with("scripts/"), line) {
+                                here = Some(match name {
+                                    Some(n) => format!("{src}:{line} in function '{n}'"),
+                                    None => format!("{src}:{line}"),
+                                });
+                                break;
+                            }
+                        }
+                        if let Ok(mut a) = at.lock()
+                            && a.is_none()
+                        {
+                            *a = Some(here.unwrap_or_default());
+                        }
                         return Err(rt_err(TIMEOUT));
                     }
                     deadline.store(now + left, Ordering::Relaxed);
@@ -488,6 +533,7 @@ impl ScriptRules {
             deadline,
             cpu_end,
             epoch,
+            timeout_at,
             budget: TICK_BUDGET_MS * 1_000_000,
             has_quests: Default::default(),
             tracer: Tracer::new(&lua)?,
@@ -508,8 +554,28 @@ impl ScriptRules {
         self
     }
 
+    /// Run `f` without its time counting against the scripts' budget:
+    /// reading rigs and prefabs (the first look at a big rig takes tens of
+    /// milliseconds through no fault of the script, dev team issue #143),
+    /// world queries and path searches.
+    pub(crate) fn untimed<R>(&self, f: impl FnOnce() -> R) -> R {
+        let (t, cpu) = (Instant::now(), thread_cpu_ns());
+        let r = f();
+        self.cpu_end.fetch_add(thread_cpu_ns().saturating_sub(cpu), Ordering::Relaxed);
+        let spent = t.elapsed().as_nanos() as u64;
+        let mut d = self.deadline.load(Ordering::Relaxed);
+        while let Err(now) = self
+            .deadline
+            .compare_exchange_weak(d, d.saturating_add(spent), Ordering::Relaxed, Ordering::Relaxed)
+        {
+            d = now;
+        }
+        r
+    }
+
     /// Give the scripts `budget` ns from now.
     fn start_clock(&self, budget: u64) {
+        *self.timeout_at.lock().unwrap() = None;
         let now = self.epoch.elapsed().as_nanos() as u64;
         self.deadline.store(now + budget, Ordering::Relaxed);
         self.cpu_end.store(thread_cpu_ns().saturating_add(budget), Ordering::Relaxed);
@@ -560,9 +626,21 @@ impl ScriptRules {
     /// skipped.
     fn call(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, f: &Function, args: impl mlua::IntoLuaMulti, what: &str) {
         {
+            let tick = ac.borrow().sim.tick;
             let mut rt = self.rt.borrow_mut();
-            if rt.stopped.contains(script) {
-                return;
+            match rt.stopped.get(script) {
+                Some(&until) if tick < until => return,
+                Some(_) => {
+                    // Rested: it runs again.
+                    rt.stopped.remove(script);
+                    rt.overruns.remove(script);
+                    drop(rt);
+                    let line = format!("{} runs again after resting", chunk_name(script));
+                    log::info!("script: {line}");
+                    ac.borrow_mut().log.push(LogLine::Info(line));
+                    rt = self.rt.borrow_mut();
+                }
+                None => {}
             }
             rt.current = script.to_string();
         }
@@ -598,6 +676,11 @@ impl ScriptRules {
             };
             self.failed_in(ac, script, &fail.error, &fail.frames, Some(&ctx));
         }
+        // The time ran out but a pcall in the script caught it: still an
+        // overrun (dev team issue #151).
+        if self.timeout_at.lock().unwrap().is_some() {
+            self.overran(ac, script, &[], Some(what));
+        }
     }
 
     /// Report an error of `script`. A call that ran out of time was cut
@@ -611,45 +694,7 @@ impl ScriptRules {
     fn failed_in(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, e: &mlua::Error, frames: &[String], what: Option<&str>) {
         let msg = describe(e);
         if msg.contains(TIMEOUT) {
-            let tick = ac.borrow().sim.tick;
-            let stop = {
-                let mut rt = self.rt.borrow_mut();
-                let list = rt.overruns.entry(script.to_string()).or_default();
-                list.retain(|t| tick.saturating_sub(*t) < OVERRUN_WINDOW);
-                list.push(tick);
-                let stop = list.len() >= OVERRUN_STOP;
-                if stop {
-                    rt.stopped.insert(script.to_string());
-                }
-                stop
-            };
-            self.start_clock(self.budget);
-            let ms = self.budget / 1_000_000;
-            let secs = OVERRUN_WINDOW / TICK_HZ as u64;
-            let mut m = if stop {
-                format!(
-                    "{} ran longer than {ms} ms in one tick {OVERRUN_STOP} times within {secs} seconds (an endless loop?); it is stopped until the scripts reload",
-                    chunk_name(script),
-                )
-            } else {
-                format!(
-                    "warning: {} ran longer than {ms} ms in one tick, so this call was cut short (what it changed before that stays) and the game goes on; spread long work over several ticks (check game.time_left()). A script that does this {OVERRUN_STOP} times within {secs} seconds is stopped",
-                    chunk_name(script),
-                )
-            };
-            if let Some(w) = what {
-                m += &format!("\n  while handling {w}");
-            }
-            if let Some(f) = frames.first() {
-                m += &format!("\n  it was at {f}");
-            }
-            if stop {
-                self.report(ac, m);
-            } else {
-                log::warn!("script: {m}");
-                ac.borrow_mut().log.push(LogLine::Info(m));
-            }
-            return;
+            return self.overran(ac, script, frames, what);
         }
         let head = if msg.contains("scripts/") {
             msg
@@ -657,6 +702,73 @@ impl ScriptRules {
             format!("{}: {msg}", chunk_name(script))
         };
         self.report(ac, self.render(&head, frames, what));
+    }
+
+    /// `script` ran out of time in this call (the error may have been
+    /// caught by a `pcall` in the script): cut short, rest or stop it.
+    fn overran(&self, ac: &RefCell<&mut CoreAccess<'_>>, script: &str, frames: &[String], what: Option<&str>) {
+        {
+            let tick = ac.borrow().sim.tick;
+            let at = self.timeout_at.lock().unwrap().take().filter(|a| !a.is_empty());
+            // None: goes on; Some(false): rests; Some(true): for good.
+            let stop = {
+                let mut rt = self.rt.borrow_mut();
+                let list = rt.overruns.entry(script.to_string()).or_default();
+                list.retain(|t| tick.saturating_sub(*t) < OVERRUN_WINDOW);
+                list.push(tick);
+                if list.len() >= OVERRUN_STOP {
+                    let rests = rt.rests.entry(script.to_string()).or_default();
+                    rests.retain(|t| tick.saturating_sub(*t) < OVERRUN_GIVE_UP);
+                    rests.push(tick);
+                    let good = rests.len() >= OVERRUN_RESTS;
+                    let until = if good { u64::MAX } else { tick + OVERRUN_REST };
+                    rt.stopped.insert(script.to_string(), until);
+                    Some(good)
+                } else {
+                    None
+                }
+            };
+            let place = at.clone().or_else(|| frames.first().cloned()).unwrap_or_default();
+            let rest = match stop {
+                None => 0.0,
+                Some(false) => (OVERRUN_REST / TICK_HZ as u64) as f64,
+                Some(true) => -1.0,
+            };
+            self.rt.borrow_mut().overrun_news.push((script.to_string(), place, rest));
+            self.start_clock(self.budget);
+            let ms = self.budget / 1_000_000;
+            let secs = OVERRUN_WINDOW / TICK_HZ as u64;
+            let rest_s = OVERRUN_REST / TICK_HZ as u64;
+            let mut m = if stop == Some(true) {
+                format!(
+                    "{} ran longer than {ms} ms in one tick again and again, also after resting (an endless loop?); it is stopped until the scripts reload",
+                    chunk_name(script),
+                )
+            } else if stop == Some(false) {
+                format!(
+                    "{} ran longer than {ms} ms in one tick {OVERRUN_STOP} times within {secs} seconds; it rests for {rest_s} seconds and then runs again (resting {OVERRUN_RESTS} times within {} seconds stops it for good)",
+                    chunk_name(script),
+                    OVERRUN_GIVE_UP / TICK_HZ as u64,
+                )
+            } else {
+                format!(
+                    "warning: {} ran longer than {ms} ms in one tick, so this call was cut short (what it changed before that stays) and the game goes on; spread long work over several ticks (check game.time_left()). A script that does this {OVERRUN_STOP} times within {secs} seconds rests for {rest_s} seconds",
+                    chunk_name(script),
+                )
+            };
+            if let Some(w) = what {
+                m += &format!("\n  while handling {w}");
+            }
+            if let Some(f) = at.as_ref().or(frames.first()) {
+                m += &format!("\n  it was at {f}");
+            }
+            if stop.is_some() {
+                self.report(ac, m);
+            } else {
+                log::warn!("script: {m}");
+                ac.borrow_mut().log.push(LogLine::Info(m));
+            }
+        }
     }
 
     /// An error as several lines: `scripts/x.luau:3: message` in plain
@@ -1071,6 +1183,15 @@ impl ScriptRules {
         self.sync_instances(ac);
         self.dispatch(ac, &events);
         self.sync_instances(ac);
+        // Scripts that ran out of time last tick: games hear it (to save,
+        // or to do less).
+        let news = std::mem::take(&mut self.rt.borrow_mut().overrun_news);
+        for (script, at, rest) in news {
+            for (s, f) in self.handlers("overrun") {
+                self.call(ac, &s, &f, (script.clone(), at.clone(), rest), "'overrun'");
+                self.settle(ac);
+            }
+        }
         // Paused (game.pause): only what players did is handled; behaviours,
         // 'tick' handlers and timers wait with the clock.
         if *ac.borrow().paused {
@@ -1800,12 +1921,12 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             };
             let mut a = ac.borrow_mut();
             if let Some(m) = &model
-                && a.session.prefab_info(m).is_err()
+                && this.untimed(|| a.session.prefab_info(m)).is_err()
             {
                 return Err(rt_err(format!("game.spawn: there is no prefab '{m}'")));
             }
             if let Some(r) = &rig
-                && a.session.rig_shared(r).is_err()
+                && this.untimed(|| a.session.rig_shared(r)).is_err()
             {
                 return Err(rt_err(format!("game.spawn: there is no rig '{r}'")));
             }
@@ -2027,7 +2148,9 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             let mut anim = None;
             if let Some(c) = clip {
                 let r = rig.ok_or_else(|| rt_err(format!("game.play: entity {id} has no rig (game.rig sets one)")))?;
-                let rig = a.session.rig_shared(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
+                let rig = this
+                    .untimed(|| a.session.rig_shared(&r))
+                    .map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
                 let Some(k) = rig.clips.get(&c) else {
                     let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
                     return Err(rt_err(format!(
@@ -2063,7 +2186,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
         scope.create_function(move |_, (id, name): (u32, Option<String>)| {
             let mut a = ac.borrow_mut();
             if let Some(r) = &name
-                && let Err(e) = a.session.rig_shared(r)
+                && let Err(e) = this.untimed(|| a.session.rig_shared(r))
             {
                 return Err(rt_err(format!("game.rig: {}", e.message)));
             }
@@ -2375,6 +2498,37 @@ fn bind<'s, 'a: 's, 'b, 'c>(
             }
             *ac.borrow_mut().fall_limit = (m3 * voxel_api::session::destruction::VOXELS_PER_M3).round() as usize;
             Ok(())
+        })?,
+    )?;
+    set(
+        "preload",
+        scope.create_function(move |_, t: Table| {
+            const W: &str = "game.preload";
+            let mut problems = Vec::new();
+            let mut n = 0;
+            for pair in t.pairs::<String, Value>() {
+                let (k, v) = pair?;
+                let Value::Table(list) = v else {
+                    return Err(rt_err(format!("{W}: {k} must be a list of names")));
+                };
+                for name in list.sequence_values::<String>() {
+                    let name = name?;
+                    let a = ac.borrow();
+                    let r = match k.as_str() {
+                        "rigs" => this.untimed(|| a.session.rig_shared(&name).map(|_| ())),
+                        "prefabs" => this.untimed(|| a.session.prefab_object(&name).map(|_| ())),
+                        _ => return Err(rt_err(format!("{W}: unknown list '{k}'; lists are rigs and prefabs"))),
+                    };
+                    match r {
+                        Ok(()) => n += 1,
+                        Err(e) => problems.push(e.message),
+                    }
+                }
+            }
+            if !problems.is_empty() {
+                return Err(rt_err(format!("{W}: {}", problems.join("; "))));
+            }
+            Ok(n)
         })?,
     )?;
     set(
