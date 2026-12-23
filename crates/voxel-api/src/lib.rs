@@ -16,6 +16,7 @@ pub mod film;
 pub mod generators;
 pub mod graph;
 pub mod handle;
+pub mod hands;
 pub mod history;
 pub mod library_icon;
 pub mod limits;

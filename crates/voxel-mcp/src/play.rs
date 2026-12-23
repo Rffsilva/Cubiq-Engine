@@ -735,6 +735,46 @@ struct Bot {
     heard_loops: Vec<(String, String, Option<[f64; 3]>, f32)>,
     /// The way it was walking when its last turn ended.
     route: Option<Route>,
+    /// Its first-person arm, as the game window would move it.
+    arm: ArmState,
+}
+
+/// How a bot's own arm moves, followed tick by tick so a picture through
+/// its eyes shows a swing as the game window would (`game.swing`, a
+/// primary press, the button held).
+#[derive(Debug, Default)]
+struct ArmState {
+    /// What it held last tick, and the tick it came into the hand.
+    shown: Option<voxel_net::proto::Hand>,
+    since: u64,
+    /// The tick the running swing began.
+    swing: Option<u64>,
+    swings: u32,
+}
+
+impl ArmState {
+    /// Move on to `tick`: `pressed` the primary button this tick, `held`
+    /// it down.
+    fn follow(&mut self, view: &voxel_net::proto::FirstPerson, tick: u64, pressed: bool, held: bool) {
+        let swing_ticks = (voxel_api::hands::SWING / voxel_sim::DT).ceil() as u64;
+        let mut start = pressed;
+        if view.swings != self.swings {
+            self.swings = view.swings;
+            start = true;
+        }
+        if self.swing.is_some_and(|t| tick - t >= swing_ticks) {
+            self.swing = held.then_some(tick);
+        } else if held && self.swing.is_none() {
+            self.swing = Some(tick);
+        }
+        if start && self.swing.is_none_or(|t| tick - t > swing_ticks / 2) {
+            self.swing = Some(tick);
+        }
+        if self.shown != view.hand {
+            self.shown = view.hand.clone();
+            self.since = tick;
+        }
+    }
 }
 
 /// A way found for a bot, kept from turn to turn: many short turns to the
@@ -924,6 +964,7 @@ impl PlaySession {
                 seen_messages: 0,
                 heard_loops: Vec::new(),
                 route: None,
+                arm: ArmState::default(),
             });
         }
         s.pump()?;
@@ -1476,6 +1517,12 @@ impl PlaySession {
             ran += 1;
             if let Some(h) = self.history.last_mut() {
                 h.ticks = ran;
+            }
+            let tick = self.core.sim.tick;
+            for (b, p) in self.bots.iter_mut().zip(&plan) {
+                let pressed = ran == 1 && p.as_ref().is_some_and(|p| p.act == Some(voxel_sim::ActionKind::Primary));
+                let held = p.as_ref().is_some_and(|p| p.hold_primary);
+                b.arm.follow(&b.client.first_person, tick, pressed, held);
             }
             log.extend(self.collect_log());
             self.collect_messages();
@@ -2036,6 +2083,35 @@ impl PlaySession {
             })
         });
         (marks, holding)
+    }
+
+    /// The bot's own arm, or what it holds (`game.hold`), in front of a
+    /// camera at `eye` looking `yaw`, `pitch` (degrees), as the game
+    /// window draws it in first person: swinging while it swings. Nothing
+    /// in third person.
+    pub fn hand_objects(&self, bot: &str, eye: DVec3, yaw: f64, pitch: f64) -> Vec<voxel_api::render::SceneObject> {
+        let Ok(i) = self.bot_index(bot, "bot") else { return Vec::new() };
+        let b = &self.bots[i];
+        if b.client.first_person.camera.third_person {
+            return Vec::new();
+        }
+        let Some(h) = &b.client.first_person.hand else { return Vec::new() };
+        let tick = self.core.sim.tick;
+        let secs = |t: u64| tick.saturating_sub(t) as f64 * voxel_sim::DT;
+        let held = voxel_api::hands::Held {
+            model: h.model.as_deref(),
+            arm: h.arm.as_deref(),
+            scale: h.scale,
+            offset: h.offset,
+            turn: h.turn,
+        };
+        let motion = voxel_api::hands::HandMotion {
+            swing: b.arm.swing.map(secs),
+            // A hand given before the bot's first step is long in view.
+            shown: if b.arm.shown.as_ref() == Some(h) { secs(b.arm.since) } else { 10.0 },
+            ..voxel_api::hands::HandMotion::REST
+        };
+        self.core.session.hand_objects(&held, motion, eye, yaw, pitch)
     }
 
     /// A bot's eye: position and facing.
@@ -2662,5 +2738,41 @@ impl PlaySession {
             }
         }
         Ok((s, false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voxel_net::proto::{FirstPerson, Hand};
+
+    #[test]
+    fn a_bots_arm_swings_as_the_window_would() {
+        let mut a = ArmState::default();
+        let mut v = FirstPerson {
+            hand: Some(Hand {
+                model: Some("sword".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        a.follow(&v, 10, false, false);
+        assert_eq!((a.since, a.swing), (10, None));
+        // A primary press swings once.
+        a.follow(&v, 20, true, false);
+        assert_eq!(a.swing, Some(20));
+        for t in 21..40 {
+            a.follow(&v, t, false, false);
+        }
+        assert_eq!(a.swing, None);
+        // So does a script's game.swing.
+        v.swings = 1;
+        a.follow(&v, 50, false, false);
+        assert_eq!(a.swing, Some(50));
+        // Held down it keeps going.
+        for t in 51..80 {
+            a.follow(&v, t, false, true);
+        }
+        assert!(a.swing.is_some());
     }
 }
