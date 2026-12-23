@@ -108,6 +108,9 @@ pub struct Play {
     /// Reloads scripts into the server inside the editor when they change.
     scripts: Option<voxel_script::Watcher>,
     rigs: RigCache,
+    /// Smooth people by the name in their rig, and those to draw now.
+    persons: std::collections::HashMap<String, Option<std::sync::Arc<voxel_api::people::Person>>>,
+    pub people: Vec<voxel_api::people::ScenePerson>,
     animators: Animators,
     /// Clip events of figures since the sound last took them: (feet, name).
     pub clip_events: Vec<(DVec3, String)>,
@@ -177,6 +180,8 @@ impl Play {
             shown: false,
             scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
             rigs: RigCache::default(),
+            persons: Default::default(),
+            people: Vec::new(),
             animators: Animators::default(),
             clip_events: Vec::new(),
         })
@@ -303,6 +308,31 @@ impl Play {
         self.rigs.get(name, |n| session.rig_get(n).ok())
     }
 
+    /// The smooth person drawn for a rig: none while it is being made, or
+    /// when it has none.
+    fn person(&mut self, rig: &voxel_anim::Rig) -> Option<std::sync::Arc<voxel_api::people::rigged::Rigged>> {
+        let name = rig.smooth.as_ref()?;
+        let session = &self.client.core.session;
+        let p = self
+            .persons
+            .entry(name.clone())
+            .or_insert_with(|| {
+                session
+                    .person_get(name)
+                    .map_err(|e| log::warn!("smooth person '{name}': {}", e.message))
+                    .ok()
+            })
+            .clone()?;
+        match voxel_api::people::rigged::soon(&p, rig)? {
+            Ok(r) => Some(r),
+            Err(e) => {
+                log::warn!("smooth person '{name}': {e}");
+                self.persons.insert(name.clone(), None);
+                None
+            }
+        }
+    }
+
     /// The entities in view, and in third person the player's own figure.
     fn drawn(&self, now: f64) -> Vec<voxel_net::proto::EntityView> {
         let core = &self.client.core;
@@ -321,6 +351,8 @@ impl Play {
         for e in self.drawn(now) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
             match e.rig.as_deref().and_then(|r| self.rig(r)) {
+                // A smooth person is drawn instead of these.
+                Some(rig) if rig.smooth.is_some() => {}
                 Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
                 None => out.extend(e.model),
             }
@@ -337,6 +369,7 @@ impl Play {
         let now = self.now();
         let t = self.client.core.view_time(now).unwrap_or(now);
         let mut out = Vec::new();
+        self.people.clear();
         let mut seen = std::collections::HashSet::new();
         for e in self.drawn(now) {
             // Hidden by a script (`game.hide`).
@@ -352,15 +385,17 @@ impl Play {
                 for ev in events {
                     self.clip_events.push((feet, ev));
                 }
-                out.extend(figure_carrying(
-                    &rig,
-                    &local,
-                    feet,
-                    e.yaw,
-                    e.scale.unwrap_or(1.0),
-                    &e.attached,
-                    &mut model,
-                ));
+                let scale = e.scale.unwrap_or(1.0);
+                if let Some(p) = self.person(&rig) {
+                    let place = glam::DAffine3::from_scale_rotation_translation(DVec3::splat(scale), rot, feet);
+                    self.people.push(p.posed(&rig, &local, place));
+                    // Only what it carries comes from models.
+                    out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, |n| {
+                        if e.attached.iter().any(|a| a.model == n) { model(n) } else { None }
+                    }));
+                    continue;
+                }
+                out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, &mut model));
                 continue;
             }
             // Without a rig, carried models hang from the feet ("body").

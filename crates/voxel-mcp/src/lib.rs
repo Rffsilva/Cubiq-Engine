@@ -38,6 +38,7 @@ mod motion_tools;
 mod nav_tools;
 mod npc_tools;
 mod onboard_tools;
+mod people_tools;
 mod perf_tools;
 mod physics_tools;
 mod pin_tools;

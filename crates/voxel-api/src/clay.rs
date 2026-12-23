@@ -526,7 +526,9 @@ impl Session {
             }
             // Moves made for it earlier stay, as far as its parts do.
             let mut clips = std::collections::BTreeMap::new();
+            let mut smooth = None;
             if let Ok(old) = self.rig_get(name) {
+                smooth = old.smooth;
                 for (n, mut c) in old.clips {
                     c.tracks.retain(|t, _| parts.iter().any(|p| p.name == *t));
                     clips.insert(n, c);
@@ -534,6 +536,7 @@ impl Session {
             }
             let made = voxel_anim::Rig {
                 description: about.clone(),
+                smooth,
                 parts,
                 clips,
             };
