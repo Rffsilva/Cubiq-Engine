@@ -82,7 +82,7 @@ async fn an_array_becomes_land_and_a_prefab() {
     let r = ok(
         &c,
         "voxels_import",
-        json!({"path": "assets/import/land.npy", "materials": ["keep", "air", "stone", "grass"], "at": [4, 0, 8]}),
+        json!({"path": "assets/import/land.npy", "materials": ["keep", "air", "rock", "grass"], "at": [4, 0, 8]}),
     )
     .await;
     assert_eq!(r["size"], json!([80, 40, 64]));
@@ -95,7 +95,7 @@ async fn an_array_becomes_land_and_a_prefab() {
     let r = ok(
         &c,
         "voxels_import",
-        json!({"path": "assets/import/land.npy", "materials": ["keep", "air", "stone", "grass"], "prefab": "slab", "detail": 16}),
+        json!({"path": "assets/import/land.npy", "materials": ["keep", "air", "rock", "grass"], "prefab": "slab", "detail": 16}),
     )
     .await;
     assert_eq!(r["prefab"]["detail"], json!(16), "{r}");
@@ -111,7 +111,7 @@ async fn an_array_becomes_land_and_a_prefab() {
     let r = call(
         &c,
         "voxels_import",
-        json!({"path": "assets/import/bad.npy", "materials": ["keep", "air", "stone", "grass"], "at": [0, 0, 0]}),
+        json!({"path": "assets/import/bad.npy", "materials": ["keep", "air", "rock", "grass"], "at": [0, 0, 0]}),
     )
     .await;
     assert_eq!(r.is_error, Some(true));
