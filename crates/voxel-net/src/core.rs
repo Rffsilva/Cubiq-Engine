@@ -368,6 +368,8 @@ pub struct CoreAccess<'a> {
     pub limits: &'a mut Limits,
     /// What can break (see [`ServerCore::breaking`]).
     pub breaking: &'a mut crate::breaking::Rules,
+    /// The world stands still (see [`ServerCore::paused`]).
+    pub paused: &'a mut bool,
 }
 
 /// Long jobs scripts are doing (`game.busy`): what each is and how far.
@@ -690,6 +692,10 @@ pub struct ServerCore {
     /// Looping sounds scripts keep playing (`game.loop`): rain, birds,
     /// music, each in a named slot.
     pub loops: crate::loops::Loops,
+    /// A script paused the game (`game.pause`, a game's own menu): no
+    /// simulation, physics, timers or clock, but players' clicks, chat and
+    /// actions still reach the scripts so the menu can end it.
+    pub paused: bool,
     /// The biggest piece of the world, voxels, that falls when a dig cuts
     /// it loose; bigger ones stay where they are (and the log says so).
     /// Scripts: `game.set_fall_limit`.
@@ -798,6 +804,7 @@ impl ServerCore {
             marks: Default::default(),
             busy: Busy::default(),
             loops: Default::default(),
+            paused: false,
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
             limits: Limits::default(),
             breaking,
@@ -1432,6 +1439,7 @@ impl ServerCore {
             loops: &mut self.loops,
             limits: &mut self.limits,
             breaking: &mut self.breaking,
+            paused: &mut self.paused,
         };
         f(&mut acc)
     }
@@ -1439,6 +1447,9 @@ impl ServerCore {
     /// One fixed step: world changes, simulation, rules, then each
     /// client's update.
     pub fn tick(&mut self) {
+        if self.paused {
+            return self.paused_tick();
+        }
         let t0 = Instant::now();
         let mut entities_changed = false;
         let mut boxes = Vec::new();
@@ -1503,12 +1514,13 @@ impl ServerCore {
         } else {
             None
         };
-        // Loops on entities that are gone stop.
+        // Loops on entities that are gone stop, and so do the own slots of
+        // players who left.
         let gone: Vec<u32> = self
             .loops
             .list
             .iter()
-            .filter_map(|l| l.entity)
+            .flat_map(|l| l.entity.into_iter().chain(l.player))
             .filter(|e| !self.sim.entities.contains_key(&EntityId(*e)))
             .collect();
         for e in gone {
@@ -1517,6 +1529,7 @@ impl ServerCore {
         for (cue, only) in self.marks.step(&self.sim) {
             queue_effect(&mut self.clients, &self.sim, &cue, only);
         }
+        self.tell_paused();
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
         // Entity updates go out at half the tick rate; clients interpolate.
         let shown = (!ids.is_empty() && self.sim.tick.is_multiple_of(crate::STATE_EVERY)).then(|| self.shown());
@@ -1526,6 +1539,41 @@ impl ServerCore {
             }
         }
         self.tick_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// A tick while paused: the clock and the world stand still; what
+    /// players did (clicks, chat, actions) still reaches the scripts, and
+    /// clients still hear about screens and menus.
+    fn paused_tick(&mut self) {
+        let t0 = Instant::now();
+        self.sim.hold_inputs();
+        let events = std::mem::take(&mut self.pending_events);
+        self.run_rules(&events);
+        for e in self.events.try_iter() {
+            if let Event::WorldChanged { min, max, .. } = e {
+                self.world.forget(DVec3::from_array(min), DVec3::from_array(max));
+            }
+        }
+        self.tell_paused();
+        let ids: Vec<ClientId> = self.clients.keys().copied().collect();
+        for id in ids {
+            if let Err(e) = self.update_client(id, None, None) {
+                self.log.push(LogLine::Error(format!("update for client {id}: {e}")));
+            }
+        }
+        self.tick_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    }
+
+    /// Players see whether the game is paused (their client stops
+    /// predicting movement).
+    fn tell_paused(&mut self) {
+        let paused = self.paused;
+        for c in self.clients.values_mut() {
+            if c.first_person.paused != paused {
+                c.first_person.paused = paused;
+                c.first_person_dirty = true;
+            }
+        }
     }
 
     /// After voxels changed: wake bodies there, and drop pieces that lost

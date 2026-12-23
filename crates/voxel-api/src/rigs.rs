@@ -321,6 +321,9 @@ fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(Voxel
         let mut voxels = vec![0u16; (size.x * size.y * size.z) as usize];
         for (m, vs, centre, rot) in parts {
             let ms = m.size();
+            // Unpacked once: a model stored in bricks unpacks whole on
+            // every call.
+            let cells = m.voxels();
             let e = ms.as_dvec3() * *vs * 0.5;
             let inv = rot.inverse();
             let r = e.length();
@@ -335,7 +338,7 @@ fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(Voxel
                         if c.min_element() < 0 || c.x >= ms.x || c.y >= ms.y || c.z >= ms.z {
                             continue;
                         }
-                        let mat = m.voxels()[(c.x + ms.x * (c.y + ms.y * c.z)) as usize];
+                        let mat = cells[(c.x + ms.x * (c.y + ms.y * c.z)) as usize];
                         if mat != 0 && mat != voxel_gen::MODEL_KEEP {
                             voxels[(x + size.x * (y + size.y * z)) as usize] = mat;
                         }
@@ -345,5 +348,24 @@ fn one_model(parts: &[(Arc<VoxelModel>, f64, DVec3, DQuat)]) -> ApiResult<(Voxel
         }
         let model = VoxelModel::new(size, voxels).ok_or_else(|| ApiError::new(ErrorCode::Internal, "posed model size"))?;
         Ok((model, v, -lo / v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dev team issue #125: a part big enough to be stored in bricks is
+    /// unpacked once, not once per voxel (that never finished).
+    #[test]
+    fn big_parts_pose_quickly() {
+        let size = IVec3::new(60, 48, 60);
+        let voxels = vec![3u16; (size.x * size.y * size.z) as usize];
+        let m = Arc::new(VoxelModel::new(size, voxels).unwrap());
+        let vs = VOXEL / 4.0;
+        let t = std::time::Instant::now();
+        let (out, _, _) = one_model(&[(m, vs, DVec3::new(0.0, 1.0, 0.0), DQuat::IDENTITY)]).unwrap();
+        assert!(t.elapsed().as_secs_f64() < 20.0, "{:?}", t.elapsed());
+        assert!(out.voxels().iter().filter(|v| **v == 3).count() > 100_000);
     }
 }

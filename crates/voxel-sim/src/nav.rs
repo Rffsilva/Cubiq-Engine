@@ -431,6 +431,8 @@ struct Grid<'w> {
     cols: SquareMap<(i32, i32), (i32, i32, Vec<i32>)>,
     /// Whether a character fits on a square at a floor row.
     fit: SquareMap<Key, bool>,
+    /// Whether the middle of a square at a floor row is over nothing.
+    edge: SquareMap<Key, bool>,
 }
 
 impl Grid<'_> {
@@ -454,10 +456,14 @@ impl Grid<'_> {
         let (lo, hi) = (from - down - 1, from + up + 1);
         let covered = self.cols.get(&(ix, iz)).is_some_and(|c| c.0 <= lo && c.1 >= hi);
         if !covered {
+            // Whole bricks (8 rows): on a slope the next square asks for
+            // the same column a few rows higher or lower, and would have
+            // to look at all of it again.
             let (lo2, hi2) = match self.cols.get(&(ix, iz)) {
                 Some(c) => (c.0.min(lo), c.1.max(hi)),
                 None => (lo, hi),
             };
+            let (lo2, hi2) = (lo2 & !7, hi2 | 7);
             let f = floors(self.w, x, z, self.p.half_width, lo2, hi2, from);
             self.cols.insert((ix, iz), (lo2, hi2, f));
         }
@@ -555,8 +561,13 @@ impl Grid<'_> {
     /// character stands there on the edge of its box only, and slides off
     /// easily.
     fn on_edge(&mut self, k: Key) -> bool {
+        if let Some(&edge) = self.edge.get(&k) {
+            return edge;
+        }
         let feet = self.feet(k);
-        !over_ground(self.w, &self.p, feet)
+        let edge = !over_ground(self.w, &self.p, feet);
+        self.edge.insert(k, edge);
+        edge
     }
 
     /// True if there is ground under the middle half of a character
@@ -643,6 +654,7 @@ pub struct Search {
     reach: SquareMap<Key, Option<i32>>,
     cols: SquareMap<(i32, i32), (i32, i32, Vec<i32>)>,
     fit: SquareMap<Key, bool>,
+    edge: SquareMap<Key, bool>,
 }
 
 impl Search {
@@ -674,6 +686,7 @@ impl Search {
             reach: SquareMap::default(),
             cols: SquareMap::default(),
             fit: SquareMap::default(),
+            edge: SquareMap::default(),
         };
         let h0 = s.h(sk);
         s.open.push(Open { f: h0, g: 0.0, node: 0 });
@@ -716,12 +729,14 @@ impl Search {
             reach: std::mem::take(&mut self.reach),
             cols: std::mem::take(&mut self.cols),
             fit: std::mem::take(&mut self.fit),
+            edge: std::mem::take(&mut self.edge),
         };
         let done = self.expand(&mut g, budget);
         let out = done.then(|| self.finish(&mut g));
         self.reach = std::mem::take(&mut g.reach);
         self.cols = std::mem::take(&mut g.cols);
         self.fit = std::mem::take(&mut g.fit);
+        self.edge = std::mem::take(&mut g.edge);
         out
     }
 

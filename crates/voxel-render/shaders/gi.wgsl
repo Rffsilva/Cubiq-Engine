@@ -147,7 +147,8 @@ fn gi_sky(dir: vec3<f32>) -> vec3<f32> {
     return light.ambient_ground * 2.0;
 }
 
-// gi_light averaged over GI_TAPS jittered cells.
+// gi_light averaged over GI_TAPS jittered cells. A tap that found nothing
+// leaves the light to the others: it must not count as open sky.
 fn gi_light_smooth(p: vec3<f32>, n: vec3<f32>, dist: f32, r: vec3<f32>) -> vec4<f32> {
     var sum = vec4<f32>(0.0);
     var q = r;
@@ -160,7 +161,20 @@ fn gi_light_smooth(p: vec3<f32>, n: vec3<f32>, dist: f32, r: vec3<f32>) -> vec4<
     if (sum.w <= 0.0) {
         return vec4<f32>(0.0);
     }
-    return vec4<f32>(sum.xyz / sum.w, sum.w / f32(GI_TAPS));
+    return vec4<f32>(sum.xyz / sum.w, min(sum.w, 1.0));
+}
+
+// Light in one cell and how much to trust it (0: nothing known).
+fn gi_cell(p: vec3<f32>, face: u32, lvl: u32) -> vec4<f32> {
+    let s = gi_find(gi_key(p, face, lvl));
+    if (s < 0) {
+        return vec4<f32>(0.0);
+    }
+    let v = gi_vals[u32(s)];
+    if (v.y == 0u) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(unpack_history_rgb(v.x), min(f32(v.y & 255u) / GI_CONFIDENT, 1.0));
 }
 
 // Light arriving at a surface point: p just inside the surface (metres
@@ -175,16 +189,13 @@ fn gi_light(p: vec3<f32>, n: vec3<f32>, dist: f32, r: vec3<f32>) -> vec4<f32> {
     var j = vec3<f32>(0.0);
     j[(a + 1u) % 3u] = (r.x - 0.5) * cell;
     j[(a + 2u) % 3u] = (r.y - 0.5) * cell;
-    let s = gi_find(gi_key(p + j, face, lvl));
-    if (s < 0) {
-        return vec4<f32>(0.0);
+    var g = gi_cell(p + j, face, lvl);
+    // Past the edge of the surface (a corner, a window) there is no light
+    // to find: the point's own cell has it.
+    if (g.w <= 0.0) {
+        g = gi_cell(p, face, lvl);
     }
-    let v = gi_vals[u32(s)];
-    if (v.y == 0u) {
-        return vec4<f32>(0.0);
-    }
-    let conf = min(f32(v.y & 255u) / GI_CONFIDENT, 1.0);
-    return vec4<f32>(unpack_history_rgb(v.x), conf);
+    return g;
 }
 
 // gi_light blended toward the constant ambient where the cache knows

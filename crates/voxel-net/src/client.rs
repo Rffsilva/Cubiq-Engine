@@ -582,6 +582,19 @@ impl ClientCore {
             return;
         }
         self.acc = (self.acc + dt).min(0.25);
+        // Paused by the game: inputs still go out (the server answers
+        // them) but nobody walks, and the server's place stands.
+        let paused = self.first_person.paused;
+        let c = if paused {
+            Controls {
+                dir_xz: [0.0, 0.0],
+                jump: false,
+                run: false,
+                ..c
+            }
+        } else {
+            c
+        };
         let mut jump = c.jump;
         // A small slack so frames of exactly one tick never round down to none.
         while self.acc >= DT - 1e-9 {
@@ -592,7 +605,7 @@ impl ClientCore {
             // The tick the server will apply it on, if inputs keep
             // arriving one a tick.
             self.predicted_tick = self.base.0 + input.seq.saturating_sub(self.base.1) as u64;
-            if let Some(w) = self.world.as_mut() {
+            if let Some(w) = self.world.as_mut().filter(|_| !paused) {
                 self.predicted = predict(
                     w,
                     &self.params,

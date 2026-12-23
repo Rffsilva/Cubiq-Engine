@@ -530,6 +530,21 @@ impl Sim {
 
     /// The input a player's character uses this tick: the next queued one,
     /// or the last one again (without a new jump) if none arrived.
+    /// While the game is paused: take the inputs players sent (so they
+    /// are answered and none pile up) without moving anyone, and stand
+    /// them still for when it goes on.
+    pub fn hold_inputs(&mut self) {
+        for p in self.players.values_mut() {
+            if let Some(i) = p.queue.drain(..).next_back() {
+                p.acked = i.seq;
+                p.last = i;
+            }
+            p.last.move_x = 0;
+            p.last.move_z = 0;
+            p.last.buttons = 0;
+        }
+    }
+
     fn next_input(p: &mut Player) -> Input {
         match p.queue.pop_front() {
             Some(i) => {
