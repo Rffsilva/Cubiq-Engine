@@ -1979,7 +1979,8 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "play",
-        scope.create_function(move |_, (id, clip): (u32, Option<String>)| {
+        scope.create_function(move |_, (id, clip, opts): (u32, Option<String>, Option<Table>)| {
+            let how = play_options(opts)?;
             let mut a = ac.borrow_mut();
             let tick = a.sim.tick;
             let rig = {
@@ -1990,19 +1991,37 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     .ok_or_else(|| rt_err(format!("game.play: there is no entity {id}")))?;
                 e.rig.clone()
             };
-            if let Some(c) = &clip {
+            let mut anim = None;
+            if let Some(c) = clip {
                 let r = rig.ok_or_else(|| rt_err(format!("game.play: entity {id} has no rig (game.rig sets one)")))?;
                 let rig = a.session.rig_shared(&r).map_err(|e| rt_err(format!("game.play: {}", e.message)))?;
-                if !rig.clips.contains_key(c) {
+                let Some(k) = rig.clips.get(&c) else {
                     let have: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
                     return Err(rt_err(format!(
                         "game.play: rig '{r}' has no clip '{c}' (it has: {})",
                         have.join(", ")
                     )));
+                };
+                let until = how.once.then(|| tick + (k.length / voxel_sim::DT).ceil().max(1.0) as u64);
+                if let Some(part) = &how.over
+                    && rig.branch(part).is_none()
+                {
+                    let have: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();
+                    return Err(rt_err(format!(
+                        "game.play: rig '{r}' has no part '{part}' to play over (it has: {})",
+                        have.join(", ")
+                    )));
                 }
+                anim = Some(voxel_sim::entity::Anim {
+                    clip: c,
+                    start: tick,
+                    over: how.over,
+                    fade: how.fade,
+                    until,
+                });
             }
             let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
-            e.anim = clip.map(|clip| voxel_sim::entity::Anim { clip, start: tick });
+            e.anim = anim;
             Ok(())
         })?,
     )?;
@@ -2861,4 +2880,33 @@ impl ScriptRules {
             }
         }
     }
+}
+
+/// How `game.play` puts a clip on: `{over = "torso", fade = 0.1, once = true}`.
+#[derive(Default)]
+struct PlayOptions {
+    over: Option<String>,
+    fade: Option<f64>,
+    once: bool,
+}
+
+fn play_options(opts: Option<Table>) -> mlua::Result<PlayOptions> {
+    let mut out = PlayOptions::default();
+    let Some(t) = opts else { return Ok(out) };
+    for pair in t.pairs::<String, Value>() {
+        let (k, v) = pair?;
+        match (k.as_str(), v) {
+            ("over", Value::String(s)) => out.over = Some(s.to_str()?.to_string()),
+            // The parts the clip has keys for.
+            ("over", Value::Boolean(b)) => out.over = b.then(|| "*".to_string()),
+            ("once", Value::Boolean(b)) => out.once = b,
+            ("fade", Value::Number(n)) if (0.0..=10.0).contains(&n) => out.fade = Some(n),
+            ("fade", Value::Integer(n)) if (0..=10).contains(&n) => out.fade = Some(n as f64),
+            ("over", _) => return Err(rt_err("game.play: over is a part's name, or true for the parts the clip moves")),
+            ("once", _) => return Err(rt_err("game.play: once is true or false")),
+            ("fade", _) => return Err(rt_err("game.play: fade is 0 to 10 seconds")),
+            _ => return Err(rt_err(format!("game.play: there is no option '{k}' (over, fade, once)"))),
+        }
+    }
+    Ok(out)
 }

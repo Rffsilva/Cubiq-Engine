@@ -3,7 +3,7 @@
 
 use glam::DVec3;
 use voxel_anim::kata::{clip, clip_sized, going};
-use voxel_anim::{Clip, Part, Rig, builtin_rig};
+use voxel_anim::{Animator, Clip, LocalPose, Motion, Part, Playing, Rig, builtin_rig};
 use voxel_kata::eyes::{Sight, gauges};
 use voxel_kata::moves;
 
@@ -62,6 +62,7 @@ fn cat() -> (Rig, Vec<DVec3>) {
         description: String::new(),
         parts,
         clips: Default::default(),
+        smooth: None,
     };
     (rig, size)
 }
@@ -150,6 +151,7 @@ fn many_legs_on_the_spot_are_not_called_sliding() {
             description: String::new(),
             parts,
             clips: Default::default(),
+            smooth: None,
         };
         let (c, _) = clip(&rig, &kata, true);
         assert!(c.speed.is_some());
@@ -185,4 +187,88 @@ fn a_key_a_hair_past_the_end_is_the_end() {
     assert_eq!(rig.clips["wag"].tracks["hips"][1].t, 1.526);
     rig.clips.get_mut("wag").unwrap().tracks.get_mut("hips").unwrap()[1].t = 1.6;
     assert_eq!(rig.check().len(), 1);
+}
+
+#[test]
+fn a_swing_over_the_torso_leaves_the_legs_running() {
+    let mut rig = builtin_rig("player").unwrap();
+    let kata = voxel_kata::parse(moves::source("slash").unwrap()).unwrap();
+    let slash = clip(&rig, &kata, true).0;
+    let long = slash.length;
+    rig.clips.insert("slash".into(), slash);
+    let part = |n: &str| rig.part_index(n).unwrap();
+    let off = |a: &LocalPose, b: &LocalPose, n: &str| a.0[part(n)].0.angle_between(b.0[part(n)].0).to_degrees();
+    let run = Motion {
+        speed: 5.0,
+        on_ground: true,
+        rise: 0.0,
+    };
+    let start = 2.0;
+    let cut = Playing {
+        over: Some("torso"),
+        until: Some(start + long),
+        ..Playing::new("slash", start)
+    };
+    let (mut plain, mut both) = (Animator::default(), Animator::default());
+    let (mut swung, mut last): (f64, Option<LocalPose>) = (0.0, None);
+    for f in 0..240 {
+        let t = f as f64 / 60.0;
+        plain.go(&rig, run, t);
+        both.go(&rig, run, t);
+        both.play_over((t >= start && t < start + long).then_some(cut), t);
+        let (a, b) = (plain.local_pose(&rig, t), both.local_pose(&rig, t));
+        for leg in ["hips", "leg_l", "knee_r", "foot_l"] {
+            assert!(off(&a, &b, leg) < 1e-3, "{leg} at {t}");
+        }
+        let arm = off(&a, &b, "arm_r");
+        swung = swung.max(arm);
+        if t < start || t > start + long {
+            assert!(arm < 1e-3, "{arm} at {t}");
+        }
+        // It comes and goes without a jump.
+        if let Some(l) = &last {
+            assert!(off(l, &b, "arm_r") < 45.0, "{} at {t}", off(l, &b, "arm_r"));
+        }
+        last = Some(b);
+    }
+    assert!(swung > 40.0, "{swung}");
+    // Pictures of a game show the same, with no history.
+    let still = rig.pose_with(Some("run"), Some(cut), start + long / 2.0);
+    let legs = rig.pose_at(Some(("run", 0.0)), start + long / 2.0);
+    assert!(off(&still, &legs, "knee_l") < 1e-6 && off(&still, &legs, "arm_r") > 10.0);
+    assert!(rig.branch("nose").is_none());
+}
+
+#[test]
+fn a_clip_taken_off_fades() {
+    let rig = builtin_rig("human").unwrap();
+    let arm = rig.part_index("arm_r").unwrap();
+    let mut a = Animator::default();
+    a.play(Some("idle"), 0.0);
+    let idle = a.local_pose(&rig, 1.0).0[arm].0;
+    let over = Playing {
+        over: Some("arm_r"),
+        ..Playing::new("run", 1.0)
+    };
+    a.play_over(Some(over), 1.0);
+    a.local_pose(&rig, 1.4);
+    a.play_over(None, 1.4);
+    let from = |p: LocalPose| p.0[arm].0.angle_between(idle).to_degrees();
+    let (soon, later) = (from(a.local_pose(&rig, 1.401)), from(a.local_pose(&rig, 1.6)));
+    assert!(soon > 5.0 && later < 2.0, "{soon} {later}");
+}
+
+#[test]
+fn rig_files_keep_their_numbers_together() {
+    let mut rig = builtin_rig("human").unwrap();
+    let text = voxel_anim::to_text(&rig).unwrap();
+    assert_eq!(voxel_anim::parse(&text).unwrap(), rig);
+    let (lines, keys) = (
+        text.lines().count(),
+        rig.clips.values().flat_map(|c| c.tracks.values()).map(Vec::len).sum::<usize>(),
+    );
+    assert!(lines < keys * 6, "{lines} lines for {keys} keys");
+    // Words that look like numbers in a file stay as they are.
+    rig.description = "odd = [\n1.0,\n]\nwords".into();
+    assert_eq!(voxel_anim::parse(&voxel_anim::to_text(&rig).unwrap()).unwrap(), rig);
 }

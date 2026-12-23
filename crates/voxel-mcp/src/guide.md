@@ -524,7 +524,8 @@ a dog's gaits, a bird, a snake, an insect...).
   wrong speed, stiff parts), facts (speeds, jump height, turns, steps),
   a timeline in words and stick figures in text. Change the lines it names
   and write again until it says good. The source stays in
-  `assets/motions/<name>.kata`.
+  `assets/motions/<rig>/<name>.kata`, so a wolf's `walk` and the player's
+  are two files; `base wolf/walk` starts from the wolf's.
 - The easy start: `base front_kick` as the first line starts from a ready
   movement; then change its `speed`, `mirror` it, or add beats. Alone, it
   puts the ready movement on the rig as it is: "human" and the
@@ -532,7 +533,12 @@ a dog's gaits, a bird, a snake, an insect...).
   only.
 - Say what it is for with `meant kick`: it is then checked against real
   kicks (how fast, how high, how it stands).
-- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. A
+- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. To
+  strike, cast or drink on the run, play it on part of the body only:
+  `game.play(id, "slash", {over = "torso", once = true})`; the legs go on
+  walking, running or jumping by themselves, and it fades out at its end.
+  A move made from a loop (`base run`) that should play one time only
+  says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for
   characters by itself. A looping walk or run written in Kata knows its
   `speed` (m/s): the engine plays it faster or slower with the character

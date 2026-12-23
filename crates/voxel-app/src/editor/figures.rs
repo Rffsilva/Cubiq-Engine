@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::DVec3;
-use voxel_anim::{Animator, LocalPose, Motion, Rig};
+use voxel_anim::{Animator, LocalPose, Motion, Playing, Rig};
 use voxel_render::ObjectInstance;
 
 /// A drawable model: (renderer id, voxel size, height in metres).
@@ -120,10 +120,10 @@ pub struct Animators {
 
 impl Animators {
     /// The pose of entity `id` at game time `t`: the clip a script started
-    /// (`scripted` = clip and its start time), else one picked from how
+    /// (`scripted`), else one picked from how
     /// it moves. Also the clip events passed since the last call
     /// ("step").
-    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<(&str, f64)>) -> (LocalPose, Vec<String>) {
+    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<Playing>) -> (LocalPose, Vec<String>) {
         let tr = self.tracks.entry(id).or_default();
         let since = tr.last.map(|l| l.0);
         if let Some((t0, p0)) = tr.last {
@@ -139,8 +139,13 @@ impl Animators {
             }
         }
         tr.last = Some((t, pos));
-        match scripted {
-            Some((clip, start)) => tr.animator.play_from(clip, start, t),
+        tr.animator.play_over(scripted, t);
+        let whole = scripted.filter(|p| p.over.is_none());
+        if let Some(p) = whole {
+            tr.animator.fade(p.fade);
+        }
+        match whole {
+            Some(p) => tr.animator.play_from(p.clip, p.start, t),
             None => {
                 let m = Motion {
                     speed: tr.speed,

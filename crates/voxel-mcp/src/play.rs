@@ -1916,7 +1916,7 @@ impl PlaySession {
 
     /// The game's entities as objects at this tick (see [`Self::world_ref`]).
     pub fn objects(&self, skip: Option<u32>) -> Vec<voxel_api::render::SceneObject> {
-        use voxel_api::session::figures::{Figure, STILL};
+        use voxel_api::session::figures::{Figure, STILL, playing};
         let dt = voxel_sim::DT;
         let figs: Vec<Figure<'_>> = self
             .core
@@ -1946,7 +1946,7 @@ impl PlaySession {
                     // Characters without a rig are drawn as the game
                     // window draws them: the built-in player figure.
                     rig: e.rig.as_deref().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG)),
-                    clip: e.anim.as_ref().map(|a| (a.clip.as_str(), a.start as f64 * dt)),
+                    clip: e.anim.as_ref().map(playing),
                     motion,
                     attached: &e.attached,
                 }

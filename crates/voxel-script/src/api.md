@@ -646,10 +646,20 @@ player's first active quest and its step) for a line on the HUD.
   out of the water), above 1 it sinks. Debris starts at 2.4 (stone),
   except pieces of bark or leaves, which start at 0.6 and float.
   Characters always float.
-- `game.play(id, clip)`: play an animation clip of the entity's rig
-  ("wave", "attack"); everyone sees it start at the same moment. Clips
+- `game.play(id, clip, options)`: play an animation clip of the entity's
+  rig ("wave", "attack"); everyone sees it start at the same moment. Clips
   that do not loop hold their last pose. `game.play(id, nil)` goes back
   to the automatic clips (characters: idle, walk, run, jump, fall).
+  Options, all optional:
+  - `over = "torso"`: only on that part of the rig and all that hangs from
+    it, while the rest goes on walking, running or jumping by itself:
+    `game.play(id, "slash", {over = "torso", once = true})` swings a sword
+    on the run. "torso" is everything above the hips, whatever the rig
+    calls its parts; "arm_r" is one arm; `over = true` is the parts the
+    clip has keys for.
+  - `once = true`: end by itself after one time through (also a looping
+    clip), instead of a timer that calls `game.play(id, nil)`.
+  - `fade = 0.1`: seconds to come in and to go (0.1 with `over`, else 0.2).
 - `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
   start with the built-in rig "player". "human" is a person with elbows,
   knees, wrists and ankles, made for movements written with

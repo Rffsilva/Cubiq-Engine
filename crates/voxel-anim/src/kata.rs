@@ -371,7 +371,11 @@ fn sized(rig: &Rig, m: &Motion, events: Vec<ClipEvent>, size: &dyn Fn(usize) -> 
         }
         // A leg's small errors add up to a foot that creeps.
         let stands = bones[i].is_some_and(|b| b == 0 || matches!(stem(&body.bones[b].name), "leg" | "knee" | "foot"));
-        let close = if looped && stands { 0.25f64 } else { 0.6 };
+        let close = match (stands, looped) {
+            (true, true) => 0.25f64,
+            (true, false) => 0.6,
+            _ => 1.2,
+        };
         let a = fit(&turns[i], 60.0, close.to_radians(), 2.4, q);
         let b = fit(&shifts[i], 60.0, if looped { 0.0015 } else { 0.003 }, 10.0, |v| v);
         // Both on the same keys: a key holds a turn and a shift.
