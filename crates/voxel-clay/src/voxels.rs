@@ -220,7 +220,7 @@ fn march(
         let hit = f.at(g, at(x));
         let (d, item) = (hit.d - more, hit.item);
         if d >= 0.0 {
-            x += ((d / cell * 0.6) as i32).max(1);
+            x = x.saturating_add(((d / cell * 0.6) as i32).max(1));
             continue;
         }
         // Well inside, the cells around are inside too.

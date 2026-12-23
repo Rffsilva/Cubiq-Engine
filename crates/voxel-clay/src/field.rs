@@ -428,7 +428,9 @@ impl<'a> Field<'a> {
                             n: 1,
                             lists: vec![all.clone()],
                         });
-                        let d = self.at(&here, mid).d.max(0.0) * 1.15;
+                        // Rough surfaces are felt at 0.8 of their distance.
+                        let hit = self.at(&here, mid);
+                        let d = hit.d.max(0.0) * 1.15 / 0.8;
                         out.push(
                             all.into_iter()
                                 .filter(|i| {
@@ -436,7 +438,7 @@ impl<'a> Field<'a> {
                                     let (a, b) = self.boxes[*j];
                                     let far = (a - mid).max(mid - b).max(Vec3::ZERO).length();
                                     match self.model.items[*j].op {
-                                        Op::Add => d > 1e6 || far < d + r * 2.3 + reach[*i as usize],
+                                        Op::Add => *j == hit.item || d > 1e6 || far < d + r * 2.3 + reach[*i as usize],
                                         Op::Keep => true,
                                         _ => far < r * 1.05 + reach[*i as usize],
                                     }
@@ -1280,5 +1282,39 @@ impl<'a> Field<'a> {
         o.rough = (o.rough - s.get("gloss")).clamp(0.05, 1.0);
         o.rgb = c.clamp(Vec3::ZERO, Vec3::ONE);
         o
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid only leaves out what does not matter: places far from every
+    /// shape once found nothing at all there.
+    #[test]
+    fn the_grid_feels_what_the_whole_group_feels() {
+        let mut divided = 0;
+        for name in ["dragon", "ranger", "demon"] {
+            let Some((_, text)) = crate::EXAMPLES.iter().find(|e| e.0 == name) else {
+                panic!("no example {name}");
+            };
+            let text = text.replace("locks=800", "locks=80").replace("locks=500", "locks=50");
+            let m = crate::parse(&text).unwrap().posed();
+            let f = Field::new(&m);
+            for g in f.groups.iter().filter(|g| g.grid.is_some()) {
+                divided += 1;
+                let plain = g.clone_steps();
+                let size = g.hi - g.lo;
+                for i in 0..4000u32 {
+                    let at = |k: f32| (i as f32 * k + 0.5).fract();
+                    let p = g.lo + size * Vec3::new(at(0.754_877_7), at(0.569_840_3), at(0.327_18));
+                    let (a, b) = (f.at(g, p).d, f.at(&plain, p).d);
+                    let off = (a - b).abs();
+                    let fine = off < f.size * 0.002 || b > 0.0 && off < b * 0.25;
+                    assert!(fine, "{name} at {p}: {a} with the grid, {b} without");
+                }
+            }
+        }
+        assert!(divided > 0);
     }
 }

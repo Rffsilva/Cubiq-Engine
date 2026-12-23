@@ -593,7 +593,9 @@ pub fn spread<T: Send, R: Send>(jobs: Vec<T>, work: impl Fn(T) -> R + Sync) -> V
                 })
             })
             .collect();
-        hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        // A panic goes on to the caller: dropped, it would leave holes.
+        let done = hands.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        done.flatten().collect()
     });
     out.sort_by_key(|o| o.0);
     out.into_iter().map(|o| o.1).collect()
