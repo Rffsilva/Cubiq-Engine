@@ -65,8 +65,17 @@ end)
   scripts has 1 second, to build the level) and 64 MB of memory. A call that runs longer is cut short (what it changed before
   stays), a warning names the script and the line it was at, and the
   game goes on: the script still runs next tick. A script that runs out
-  of time 3 times within 10 seconds (an endless loop) is stopped until
-  the scripts reload. `game.time_left()` says how many milliseconds of
+  of time 3 times within 10 seconds rests for 2 seconds and then runs
+  again (a heavy moment, a slow computer); one that has to rest 3 times
+  within 30 seconds never gets through a tick (an endless loop) and is
+  stopped until the scripts reload. The `"overrun"` event (script, at,
+  rest) tells the game each time: `at` is the file and line the script
+  was at (also inside a `pcall`), `rest` the seconds it now rests (0:
+  none, -1: stopped for good), so the game can save or do less. Reading
+  a rig or prefab the first time does not count as script time;
+  `game.preload{rigs = {...}, prefabs = {...}}` reads them now (say, the
+  tick a loading screen goes up) instead of when the first figure needs
+  them, returns how many it read, and fails naming the missing ones. `game.time_left()` says how many milliseconds of
   this tick's script time are left: check it in long loops and finish
   the work next tick (`game.after(0, fn)`). `game.job(text, count,
   step, done?)` does that for you: it calls `step(i)` for i = 1 to
@@ -120,6 +129,7 @@ end)
 | `"enter"` | trigger, who, trigger_name | a character walked into a trigger box |
 | `"exit"` | trigger, who, trigger_name | a character left a trigger box |
 | `"tick"` | dt | every game tick (30 per second; dt = 1/30) |
+| `"overrun"` | script, at, rest | a script ran out of time last tick: its name, the line it was at, seconds it rests (0 none, -1 for good) |
 | `"break"` | piece, voxels | digging cut a piece loose; it is now a falling entity of kind `"debris"` |
 | `"broken"` | b | an object with a `breaks` property broke (see "Breaking things"): `b = {id, name, pos, by, pieces, gone}`; `by` is who struck it (may be nil), `pieces` how many parts came off, `gone` is true when nothing of it still stands (else `id` is what is left) |
 | `"arrive"` | who | a character sent with `game.walk_to` got there (followers: came close) |

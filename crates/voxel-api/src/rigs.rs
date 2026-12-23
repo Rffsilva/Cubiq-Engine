@@ -29,7 +29,14 @@ pub const MAX_RIGS: usize = 200;
 const SETTLED: Duration = Duration::from_secs(2);
 
 /// Rig files already read, by path, with the change time and length they had.
-pub(crate) type RigCache = Mutex<HashMap<PathBuf, ((SystemTime, u64), Arc<Rig>)>>;
+/// A file written a moment ago is kept only for [`FRESH_KEEP`] after it
+/// was read (it may still change within the clock's step).
+pub(crate) type RigCache = Mutex<HashMap<PathBuf, ((SystemTime, u64), Arc<Rig>, Option<std::time::Instant>)>>;
+
+/// How long a rig read from a file written a moment ago is used before it
+/// is read again: long enough for every figure of a tick and a frame to
+/// share one read, short enough to see a second write.
+const FRESH_KEEP: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RigInfo {
@@ -139,18 +146,19 @@ impl Session {
             }
             Err(e) => return Err(io(e)),
         };
-        if let Some((seen, rig)) = self.rigs.lock().expect("rig cache").get(&p)
+        if let Some((seen, rig, fresh)) = self.rigs.lock().expect("rig cache").get(&p)
             && *seen == stamp
+            && fresh.is_none_or(|t| t.elapsed() < FRESH_KEEP)
         {
             return Ok(rig.clone());
         }
         let text = std::fs::read_to_string(&p).map_err(io)?;
         let rig = Arc::new(voxel_anim::parse(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display())))?);
         // A file written a moment ago can change again within the clock's
-        // step, so it is not kept yet.
-        if stamp.0.elapsed().is_ok_and(|age| age > SETTLED) {
-            self.rigs.lock().expect("rig cache").insert(p, (stamp, rig.clone()));
-        }
+        // step, so it is kept only a moment (dev team issue #143: a freshly
+        // built rig was read again for every figure).
+        let fresh = (!stamp.0.elapsed().is_ok_and(|age| age > SETTLED)).then(std::time::Instant::now);
+        self.rigs.lock().expect("rig cache").insert(p, (stamp, rig.clone(), fresh));
         Ok(rig)
     }
 
@@ -367,5 +375,27 @@ mod tests {
         let (out, _, _) = one_model(&[(m, vs, DVec3::new(0.0, 1.0, 0.0), DQuat::IDENTITY)]).unwrap();
         assert!(t.elapsed().as_secs_f64() < 20.0, "{:?}", t.elapsed());
         assert!(out.voxels().iter().filter(|v| **v == 3).count() > 100_000);
+    }
+
+    /// Dev team issue #143: a rig written a moment ago is read once for a
+    /// tick's figures, not again for each.
+    #[test]
+    fn a_fresh_rig_is_read_once_for_a_moment() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Session::new(crate::session::SessionConfig {
+            projects_root: Some(d.path().to_path_buf()),
+        });
+        s.project_create("g", None, "").unwrap();
+        let rig = s.rig_get("player").unwrap();
+        s.rig_save("hero", &rig).unwrap();
+        let a = s.rig_shared("hero").unwrap();
+        let b = s.rig_shared("hero").unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "read again");
+        std::thread::sleep(FRESH_KEEP + Duration::from_millis(50));
+        let c = s.rig_shared("hero").unwrap();
+        assert!(
+            !Arc::ptr_eq(&a, &c) || SETTLED < FRESH_KEEP,
+            "a fresh file is read again after a moment"
+        );
     }
 }
