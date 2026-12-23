@@ -830,7 +830,11 @@ impl PlaySession {
             }
             notes.extend(body_notes(&self.core.sim, &e));
             if let Some(a) = &e.anim {
-                notes.push(format!("playing {}", a.clip));
+                notes.push(match a.speed() {
+                    1.0 => format!("playing {}", a.clip),
+                    0.0 => format!("playing {}, held at {} s", a.clip, r1(a.time(self.core.sim.tick))),
+                    s => format!("playing {} at {s} times its speed", a.clip),
+                });
             }
             if let Some(w) = &e.walk
                 && !w.arrived

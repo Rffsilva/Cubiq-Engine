@@ -669,3 +669,97 @@ fn scripts_for_other_worlds_do_not_start_in_this_one() {
     let note = info.iter().find(|l| l.starts_with("not started in world 'lvl'")).expect("a note");
     assert!(note.ends_with(": elsewhere, unused"), "{note}");
 }
+
+/// Dev team issue #152: a clip of one second held at 0.3 s for ten ticks
+/// ends ten ticks later and shows the same pose meanwhile; `speed` and
+/// `from` change how long it takes.
+#[test]
+fn clips_are_held_slowed_and_started_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+local function npc(name)
+    return game.spawn{kind = "npc", name = name, pos = {x = 3, y = 0, z = 0}, rig = "one"}
+end
+game.on("join", function(p)
+    local held = npc("held")
+    game.play(held, "blow", {once = true})
+    game.after(0.3, function() game.log("hold", tostring(game.play_speed(held, 0))) end)
+    game.after(0.3 + 10 / 30, function()
+        local e = game.entity(held)
+        game.log("was", string.format("%.2f", e.clip_time), e.clip_speed)
+        game.play_speed(held, 1)
+    end)
+    game.play(npc("slow"), "blow", {once = true, speed = 0.5})
+    game.play(npc("late"), "blow", {once = true, from = 0.6, speed = 2})
+    game.play(npc("still"), "blow", {once = true, from = 0.5, speed = 0})
+    game.log("none", tostring(game.play_speed(p, 0)))
+    for _, o in ipairs{{speed = -1}, {speed = "slow"}, {from = 2}, {from = -1}} do
+        game.log("bad", select(2, pcall(game.play, held, "blow", o)))
+    end
+    game.log("bad", select(2, pcall(game.play_speed, held, 1e9)))
+    game.log("bad", select(2, pcall(game.play_speed, 9999, 1)))
+end)
+"#;
+    let mut core = server(dir.path(), &[("main", main), ("goal", "return {}")]);
+    let mut rig = (*core.session.rig_shared("player").unwrap()).clone();
+    let mut blow = rig.clips["run"].clone();
+    let k = 1.0 / blow.length;
+    for key in blow.tracks.values_mut().flatten() {
+        key.t *= k;
+    }
+    (blow.length, blow.looping, blow.speed) = (1.0, false, None);
+    rig.clips.insert("blow".into(), blow);
+    core.session.rig_save("one", &rig).unwrap();
+    core.connect(1, VERSION, "ann", true).unwrap();
+    let find = |core: &ServerCore, name: &str| core.sim.entities.values().find(|e| e.name == name).unwrap().clone();
+    core.tick();
+    let start = find(&core, "held").anim.unwrap().start;
+    let mut gone = std::collections::BTreeMap::new();
+    let mut poses = Vec::new();
+    for _ in 0..70 {
+        core.tick();
+        let now = core.sim.tick - start;
+        for n in ["held", "slow", "late", "still"] {
+            let e = find(&core, n);
+            if e.anim.is_none() {
+                gone.entry(n).or_insert(now);
+            }
+        }
+        let e = find(&core, "held");
+        if let Some(a) = &e.anim {
+            // As play_view draws it.
+            let f = voxel_api::session::figures::Figure {
+                scale: 1.0,
+                pos: glam::DVec3::from_array(e.pos),
+                yaw: e.yaw,
+                rot: None,
+                model: None,
+                rig: e.rig.as_deref(),
+                clip: Some(voxel_api::session::figures::playing(a)),
+                motion: voxel_api::session::figures::STILL,
+                attached: &[],
+            };
+            let t = core.sim.tick as f64 * voxel_sim::DT;
+            poses.push((a.speed(), format!("{:?}", core.session.scene(&[f], t).0)));
+        }
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    assert!(info.iter().any(|l| l == "[main] hold true"), "{info:?}");
+    assert!(
+        info.iter().any(|l| l == "[main] was 0.30 0.0" || l == "[main] was 0.30 0"),
+        "{info:?}"
+    );
+    assert!(info.iter().any(|l| l == "[main] none false"), "{info:?}");
+    assert_eq!(info.iter().filter(|l| l.starts_with("[main] bad")).count(), 6, "{info:?}");
+    assert!(info.iter().any(|l| l.contains("1.00 seconds long")), "{info:?}");
+    assert_eq!(gone.get("held"), Some(&40), "{gone:?}");
+    assert_eq!(gone.get("slow"), Some(&60), "{gone:?}");
+    assert_eq!(gone.get("late"), Some(&6), "{gone:?}");
+    assert_eq!(gone.get("still"), None);
+    let held: Vec<_> = poses.iter().filter(|p| p.0 == 0.0).map(|p| &p.1).collect();
+    assert_eq!(held.len(), 10);
+    assert!(held.iter().all(|p| *p == held[0]) && held[0].len() > 10);
+    let moving: std::collections::BTreeSet<_> = poses.iter().map(|p| &p.1).collect();
+    assert!(moving.len() > 25, "{}", moving.len());
+}

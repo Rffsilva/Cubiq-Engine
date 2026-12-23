@@ -584,7 +584,9 @@ player's first active quest and its step) for a line on the HUD.
 ### Entities
 - `game.players()`: list of player entity ids.
 - `game.entity(id)`: a table `{id, kind, name, pos, yaw, model, size,
-  script, rig, clip, is_player, props}` or `nil` if it is gone.
+  script, rig, clip, clip_time, clip_speed, is_player, props}` or `nil`
+  if it is gone. `clip` is the clip a script put on it, `clip_time` the
+  second of it that shows now, `clip_speed` 0 while it is held.
 - `game.find(name)`: the id of the entity with that name, or `nil`.
 - `game.entities(kind)`: ids of all entities of a kind (all if `nil`).
 - `game.near(pos, radius, kind)`: ids within `radius` metres, nearest
@@ -663,6 +665,32 @@ player's first active quest and its step) for a line on the HUD.
   - `once = true`: end by itself after one time through (also a looping
     clip), instead of a timer that calls `game.play(id, nil)`.
   - `fade = 0.1`: seconds to come in and to go (0.1 with `over`, else 0.2).
+    With `once` it goes by the clip's own time, so at `speed = 2` it goes
+    twice as fast.
+  - `speed = 0.5`: half as fast (0 to 20; 0: held). To make a wind-up last
+    as long as a spell of 2 seconds: `speed = length / 2`, where `length`
+    is the clip's (`rig_get` says it).
+  - `from = 0.3`: begin this many seconds into the clip. With `speed = 0`
+    it stands still in that pose.
+- `game.play_speed(id, speed)`: change the speed of the clip a script put
+  on, from the pose it shows now. 0 holds it, 1 (or nothing) goes on as it
+  was made; a clip played `once` ends that much later. Returns `false` if
+  no script's clip is on (the automatic walk, run and idle are not
+  changed; with `over` the rest of the body goes on moving). A hard hit
+  that stops both fighters for a moment:
+
+  ```lua
+  local function hit_stop(ids, seconds)
+      for _, id in ipairs(ids) do game.play_speed(id, 0) end
+      game.after(seconds, function()
+          for _, id in ipairs(ids) do
+              if game.entity(id) then game.play_speed(id, 1) end
+          end
+      end)
+  end
+  hit_stop({me, foe}, 0.1)
+  game.shake(me, 1, 0.25)
+  ```
 - `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
   start with the built-in rig "player". "human" is a person with elbows,
   knees, wrists and ankles, made for movements written with
@@ -916,7 +944,17 @@ play`), and everything a block game needs:
   camera a wall pulled in lets out again over about half a second. Each
   call replaces the last; `game.set_camera(nil, p)` gives back the usual
   camera.
-- `game.camera(player)`: those settings now.
+- `game.camera(player)`: those settings now, and `shake` (`{strength,
+  seconds, rate}`, `seconds` still to go) while the view shakes.
+- `game.shake(player, strength, seconds, options)`: shake a player's view
+  (`nil`: everyone's), for a hard hit, a landing, a blast. The window
+  draws it at its own frame rate and it dies down over `seconds` (0 to
+  60). `strength` 1 is a hard hit: the view moves up to about 10 cm and
+  tilts up to 1.5 degrees; 0.3 is a light one, up to 20. Shakes add up; of
+  two in the same tick the harder one counts; strength 0 ends them. It
+  goes on top of `game.set_camera`, does not change where the player aims
+  and does not push the camera through walls. `{rate = 14}`: shakes a
+  second (4 for a slow sway or an earthquake).
 - `game.set_pointer(settings, player?)`: what the mouse pointer does.
   `free = true`: it stays free (shown) instead of turning the view, as
   in a strategy game. `events = true`: the game hears it, in the

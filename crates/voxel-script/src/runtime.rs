@@ -388,7 +388,7 @@ fn material(v: &Value) -> mlua::Result<MaterialRef> {
     }
 }
 
-fn entity_table(lua: &Lua, e: &Entity) -> mlua::Result<Table> {
+fn entity_table(lua: &Lua, e: &Entity, tick: u64) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.raw_set("id", e.id.0)?;
     t.raw_set("kind", e.kind.as_str())?;
@@ -402,6 +402,8 @@ fn entity_table(lua: &Lua, e: &Entity) -> mlua::Result<Table> {
     t.raw_set("script", e.script.clone())?;
     t.raw_set("rig", e.rig.clone())?;
     t.raw_set("clip", e.anim.as_ref().map(|a| a.clip.clone()))?;
+    t.raw_set("clip_time", e.anim.as_ref().map(|a| a.time(tick)))?;
+    t.raw_set("clip_speed", e.anim.as_ref().map(|a| a.speed()))?;
     t.raw_set("is_player", e.player.is_some())?;
     t.raw_set("props", lua.to_value(&e.props)?)?;
     Ok(t)
@@ -1711,9 +1713,12 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     )?;
     set(
         "entity",
-        scope.create_function(move |lua, id: u32| match ac.borrow().sim.entities.get(&EntityId(id)) {
-            Some(e) => Ok(Value::Table(entity_table(lua, e)?)),
-            None => Ok(Value::Nil),
+        scope.create_function(move |lua, id: u32| {
+            let a = ac.borrow();
+            match a.sim.entities.get(&EntityId(id)) {
+                Some(e) => Ok(Value::Table(entity_table(lua, e, a.sim.tick)?)),
+                None => Ok(Value::Nil),
+            }
         })?,
     )?;
     set(
@@ -2035,7 +2040,13 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                         have.join(", ")
                     )));
                 };
-                let until = how.once.then(|| tick + (k.length / voxel_sim::DT).ceil().max(1.0) as u64);
+                if how.from > k.length {
+                    return Err(rt_err(format!(
+                        "game.play: clip '{c}' is {:.2} seconds long, from = {} is past its end",
+                        k.length, how.from
+                    )));
+                }
+                let end = how.once.then_some(k.length);
                 if let Some(part) = &how.over
                     && rig.branch(part).is_none()
                 {
@@ -2045,17 +2056,44 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                         have.join(", ")
                     )));
                 }
-                anim = Some(voxel_sim::entity::Anim {
+                let mut new = voxel_sim::entity::Anim {
                     clip: c,
                     start: tick,
                     over: how.over,
                     fade: how.fade,
-                    until,
-                });
+                    until: None,
+                    end,
+                    speed: None,
+                    at: (how.from > 0.0).then_some(how.from),
+                    since: None,
+                };
+                if how.once || how.speed != 1.0 {
+                    new.set_speed(how.speed, tick);
+                }
+                anim = Some(new);
             }
             let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
             e.anim = anim;
             Ok(())
+        })?,
+    )?;
+    set(
+        "play_speed",
+        scope.create_function(move |_, (id, speed): (u32, Option<f64>)| {
+            let speed = speed.unwrap_or(1.0);
+            if !(0.0..=MAX_PLAY_SPEED).contains(&speed) {
+                return Err(rt_err(format!("game.play_speed: speed is {PLAY_SPEEDS}")));
+            }
+            let mut a = ac.borrow_mut();
+            let tick = a.sim.tick;
+            let e = a
+                .sim
+                .entities
+                .get_mut(&EntityId(id))
+                .ok_or_else(|| rt_err(format!("game.play_speed: there is no entity {id}")))?;
+            let Some(anim) = &mut e.anim else { return Ok(false) };
+            anim.set_speed(speed, tick);
+            Ok(true)
         })?,
     )?;
     set(
@@ -3049,12 +3087,38 @@ impl ScriptRules {
 }
 
 /// How `game.play` puts a clip on: `{over = "torso", fade = 0.1, once = true}`.
-#[derive(Default)]
 struct PlayOptions {
     over: Option<String>,
     fade: Option<f64>,
     once: bool,
+    speed: f64,
+    from: f64,
 }
+
+impl Default for PlayOptions {
+    fn default() -> Self {
+        Self {
+            over: None,
+            fade: None,
+            once: false,
+            speed: 1.0,
+            from: 0.0,
+        }
+    }
+}
+
+/// A Luau number, whole or not; anything else is not a number.
+fn number(v: &Value) -> f64 {
+    match v {
+        Value::Integer(n) => *n as f64,
+        Value::Number(n) => *n,
+        _ => f64::NAN,
+    }
+}
+
+/// The fastest a clip plays, times its own speed.
+const MAX_PLAY_SPEED: f64 = 20.0;
+const PLAY_SPEEDS: &str = "0 to 20 (1: as it was made, 0.5: half as fast, 0: held)";
 
 fn play_options(opts: Option<Table>) -> mlua::Result<PlayOptions> {
     let mut out = PlayOptions::default();
@@ -3068,10 +3132,25 @@ fn play_options(opts: Option<Table>) -> mlua::Result<PlayOptions> {
             ("once", Value::Boolean(b)) => out.once = b,
             ("fade", Value::Number(n)) if (0.0..=10.0).contains(&n) => out.fade = Some(n),
             ("fade", Value::Integer(n)) if (0..=10).contains(&n) => out.fade = Some(n as f64),
+            ("speed" | "from", v @ (Value::Number(_) | Value::Integer(_))) => {
+                let n = number(&v);
+                match k.as_str() {
+                    "speed" if (0.0..=MAX_PLAY_SPEED).contains(&n) => out.speed = n,
+                    "from" if n >= 0.0 => out.from = n,
+                    "speed" => return Err(rt_err(format!("game.play: speed is {PLAY_SPEEDS}"))),
+                    _ => return Err(rt_err("game.play: from is seconds into the clip, 0 or more")),
+                }
+            }
+            ("speed", _) => return Err(rt_err(format!("game.play: speed is {PLAY_SPEEDS}"))),
+            ("from", _) => return Err(rt_err("game.play: from is seconds into the clip, 0 or more")),
             ("over", _) => return Err(rt_err("game.play: over is a part's name, or true for the parts the clip moves")),
             ("once", _) => return Err(rt_err("game.play: once is true or false")),
             ("fade", _) => return Err(rt_err("game.play: fade is 0 to 10 seconds")),
-            _ => return Err(rt_err(format!("game.play: there is no option '{k}' (over, fade, once)"))),
+            _ => {
+                return Err(rt_err(format!(
+                    "game.play: there is no option '{k}' (over, once, fade, speed, from)"
+                )));
+            }
         }
     }
     Ok(out)
