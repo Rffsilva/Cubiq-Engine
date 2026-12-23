@@ -165,25 +165,36 @@ else
     err "need sha256sum or shasum to check the download"
 fi
 
-# Version: flag, then VOXEL_VERSION, then the newest release (prereleases too).
+base="${VOXEL_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
+base=${base%/}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+# Version: flag, then VOXEL_VERSION, then the newest release (prereleases too)
+# that already has its files. A release gets its files about 40 minutes
+# after it is published, so the newest one may still be empty: skip it.
 if [ -z "$version" ]; then
-    api="https://api.github.com/repos/$REPO/releases?per_page=1"
+    api="https://api.github.com/repos/$REPO/releases?per_page=5"
     json=$(fetch_stdout "$api") || err "could not ask GitHub for the newest release ($api). Pass --version v0.1.0 to choose one."
-    version=$(printf '%s\n' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-    [ -n "$version" ] || err "no releases found for $REPO yet. Pass --version to choose one."
+    tags=$(printf '%s\n' "$json" | tr ',' '\n' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    [ -n "$tags" ] || err "no releases found for $REPO yet. Pass --version to choose one."
+    for tag in $tags; do
+        if fetch "$base/$tag/SHA256SUMS" "$tmp/SHA256SUMS" 2>/dev/null &&
+            grep -q -e "cubiq-$tag-$platform.tar.gz" -e "voxel-$tag-$platform.tar.gz" "$tmp/SHA256SUMS"; then
+            version=$tag
+            break
+        fi
+        say "Release $tag has no $platform files yet; trying an older one."
+    done
+    [ -n "$version" ] || err "none of the newest releases of $REPO has $platform files yet. Pass --version to choose one."
 fi
 case $version in
     v*) ;;
     *) version="v$version" ;;
 esac
 
-base="${VOXEL_RELEASE_BASE:-https://github.com/$REPO/releases/download}"
-base=${base%/}
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
-
 say "Installing Cubiq $version for $platform into $VOXEL_HOME"
-fetch "$base/$version/SHA256SUMS" "$tmp/SHA256SUMS" || err "download failed: $base/$version/SHA256SUMS (does release $version exist?)"
+[ -s "$tmp/SHA256SUMS" ] || fetch "$base/$version/SHA256SUMS" "$tmp/SHA256SUMS" || err "download failed: $base/$version/SHA256SUMS (does release $version exist?)"
 # Releases before the rename (v0.1.0) were called voxel-<version>-<platform>.
 exe=cubiq
 name="cubiq-$version-$platform"

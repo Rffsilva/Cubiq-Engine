@@ -137,19 +137,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          prerelease=""
-          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          files="dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1"
           # A release made on GitHub's website (which also makes the tag)
-          # gets the files added; otherwise the release is created here.
+          # gets the files added; otherwise the release is created here,
+          # as a draft until its files are up (issue #153).
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-              dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1
+            # shellcheck disable=SC2086
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber $files
           else
             # shellcheck disable=SC2086
             gh release create "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$TAG" \
               --generate-notes \
-              $prerelease \
-              dist/*.tar.gz dist/*.zip dist/SHA256SUMS scripts/install.sh scripts/install.ps1
+              --draft \
+              $files
           fi
+          # Only now, with every file up, does the release become public and,
+          # for a tag without a dash, the latest one: the README's
+          # releases/latest/download/install.sh never points at an empty
+          # release. One published from the website as a pre-release (the
+          # way to keep it out of "latest" while it builds) is switched too.
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease ;;
+            *) gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest ;;
+          esac

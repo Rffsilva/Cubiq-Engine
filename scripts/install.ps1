@@ -78,16 +78,26 @@ if ($arch -eq 'ARM64') {
     Write-Host 'Note: this is a Windows on ARM PC; the x86_64 engine runs under emulation (slower).' -ForegroundColor Yellow
 }
 
-# Version: -Version, then VOXEL_VERSION, then the newest release (prereleases too).
+# Version: -Version, then VOXEL_VERSION, then the newest release (prereleases
+# too) that already has its files. A release gets its files about 40 minutes
+# after it is published, so the newest one may still be empty: skip it.
 if (-not $Version) {
-    $api = "https://api.github.com/repos/$Repo/releases?per_page=1"
+    $api = "https://api.github.com/repos/$Repo/releases?per_page=5"
     try {
-        $rel = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'cubiq-installer' }
+        $rels = @(Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'cubiq-installer' })
     } catch {
         Fail "could not ask GitHub for the newest release ($api). Pass -Version v0.2.0 to choose one."
     }
-    $Version = @($rel)[0].tag_name
-    if (-not $Version) { Fail "no releases found for $Repo yet. Pass -Version to choose one." }
+    if ($rels.Count -eq 0) { Fail "no releases found for $Repo yet. Pass -Version to choose one." }
+    foreach ($rel in $rels) {
+        $names = @($rel.assets | ForEach-Object { $_.name })
+        if (($names -contains 'SHA256SUMS') -and ($names -contains "cubiq-$($rel.tag_name)-$Platform.zip")) {
+            $Version = $rel.tag_name
+            break
+        }
+        Write-Host "Release $($rel.tag_name) has no $Platform files yet; trying an older one."
+    }
+    if (-not $Version) { Fail "none of the newest releases of $Repo has $Platform files yet. Pass -Version to choose one." }
 }
 if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
 

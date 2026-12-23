@@ -59,10 +59,13 @@ tag again (see Rollback).
 ## Prerelease or latest
 
 A tag with a dash, like `v0.2.0-rc.1`, becomes a prerelease. Anything else
-becomes a normal release and GitHub marks it "latest".
+becomes a normal release and GitHub marks it "latest". The workflow creates
+the release as a draft and makes it public (and "latest") only once every
+file is attached, so the install command never meets an empty release.
 
-The installer takes the newest release of either kind, so a prerelease
-reaches everyone who installs after it. To hold one back, tell people to
+The installer takes the newest release of either kind that already has the
+files for its platform, so a prerelease reaches everyone who installs after
+it. To hold one back, tell people to
 pin a version:
 
 ```sh
@@ -140,7 +143,9 @@ unsigned `.tar.gz` downloaded with a browser is refused by macOS; run
 ## Release from GitHub's website instead
 
 No terminal needed: on the repo's Releases page choose "Draft a new release",
-type a new tag such as `v0.1.0`, pick the branch to release, and publish. That
-creates the tag, which starts the same workflow; it adds the downloads to the
-release you made (about 20 minutes). Bump the version in `Cargo.toml` first so
+type a new tag such as `v0.1.0`, pick the branch to release, set the label to
+"Pre-release", and publish. That creates the tag, which starts the same
+workflow; it adds the downloads to the release you made (about 40 minutes)
+and then makes it the latest release. Published as "Latest" straight away,
+`releases/latest/download/install.sh` answers 404 until the files are up. Bump the version in `Cargo.toml` first so
 `cubiq --version` matches.

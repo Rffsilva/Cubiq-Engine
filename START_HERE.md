@@ -28,7 +28,7 @@ x86_64:
 curl -fsSL https://github.com/Rffsilva/Cubiq-Engine/releases/latest/download/install.sh | sh
 ```
 
-It downloads the newest release, checks its checksum, installs to
+It downloads the newest release that has its files, checks its checksum, installs to
 `~/.voxel` (`bin/cubiq` plus `docs/`) and adds `~/.voxel/bin` to the PATH
 in your shell's startup file. Open a new shell (or run
 `export PATH="$HOME/.voxel/bin:$PATH"`), then check:
