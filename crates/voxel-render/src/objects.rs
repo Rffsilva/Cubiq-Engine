@@ -33,6 +33,7 @@ pub const NODE_WORDS: usize = 8;
 pub const INSTANCE_WORDS: usize = 16;
 pub const BRICK_WORDS: usize = 16 + 256;
 /// Most instances drawn in one frame; more are dropped (farthest first).
+/// Twice as many nodes must fit OBJ_NODE_MASK in world.wgsl.
 pub const MAX_INSTANCES: usize = 8192;
 /// Longest model side, voxels.
 pub const MAX_EDGE: i32 = 1024;
@@ -332,12 +333,12 @@ pub fn build_bvh(boxes: &[(Vec3, Vec3)]) -> (Vec<u32>, Vec<usize>) {
             } else {
                 2
             };
-            order[s..e].sort_by(|&a, &b| {
+            let m = (s + e) / 2;
+            order[s..e].select_nth_unstable_by(m - s, |&a, &b| {
                 let ca = boxes[a].0[axis] + boxes[a].1[axis];
                 let cb = boxes[b].0[axis] + boxes[b].1[axis];
                 ca.total_cmp(&cb).then(a.cmp(&b))
             });
-            let m = (s + e) / 2;
             let left = nodes.len();
             nodes.push([0; NODE_WORDS]);
             nodes.push([0; NODE_WORDS]);
@@ -680,6 +681,27 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&s| s == 1));
+    }
+
+    #[test]
+    fn a_full_scene_fits_the_shader() {
+        // OBJ_NODE_MASK and the stack of trace_objects (world.wgsl).
+        let boxes: Vec<(Vec3, Vec3)> = (0..MAX_INSTANCES)
+            .map(|i| {
+                let p = Vec3::new((i * 7919 % 8191) as f32, 0.0, (i % 90) as f32);
+                (p, p + Vec3::ONE)
+            })
+            .collect();
+        let (nodes, _) = build_bvh(&boxes);
+        assert!(nodes.len() / NODE_WORDS <= 0x4000);
+        let mut work = vec![(0usize, 0)];
+        while let Some((n, depth)) = work.pop() {
+            assert!(depth <= 16);
+            if nodes[n * NODE_WORDS + 7] == 0 {
+                let first = nodes[n * NODE_WORDS + 3] as usize;
+                work.extend([(first, depth + 1), (first + 1, depth + 1)]);
+            }
+        }
     }
 
     #[test]

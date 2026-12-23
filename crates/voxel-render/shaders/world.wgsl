@@ -120,6 +120,8 @@ const OPT_WORD_CACHE: bool = false;
 // shaders at all, used or not.
 const OPT_OBJECTS: bool = true;
 const OPT_PAIR_SKIP: bool = true;
+// The same for the voxels of moving objects.
+const OPT_OBJ_PAIR_SKIP: bool = true;
 // Largest aligned skip size (voxels) at which the walk reads the empty
 // cell's box hint and leaves through the box's faces instead of the cell's:
 // 0 = never, 32 = empty bricks only, 128 = empty sectors too.
@@ -740,6 +742,9 @@ fn shadow_unpack(x: f32) -> vec3<f32> {
 
 // ------------------------------------------------------- moving objects
 
+// Bits of a node index of the hierarchy (2 * MAX_INSTANCES nodes).
+const OBJ_NODE_MASK: u32 = 0x3fffu;
+
 struct ObjHit {
     hit: bool,
     t: f32,
@@ -843,6 +848,15 @@ fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjH
                 // CLEAR OBJ }
             }
             size = 1;
+            // Step over the empty 2^3 cell round this voxel at once: two
+            // rows of two bits in each of two words.
+            if (OPT_OBJ_PAIR_SKIP) {
+                let w = bref + (vi >> 5u);
+                let two = obj_vox[w] | obj_vox[bref + ((vi ^ 64u) >> 5u)];
+                if ((two & (0x303u << (vi & 22u))) == 0u) {
+                    size = 2;
+                }
+            }
         }
         let lo = ip & vec3<i32>(~(size - 1));
         // CLEAR OBJ STEP
@@ -875,7 +889,17 @@ fn obj_ray(index: u32, o: vec3<f32>, d: vec3<f32>, t_lo: f32, t_hi: f32) -> ObjH
     return obj_miss(t_hi);
 }
 
+// Where a ray enters node `n` (word base), or -1 if it misses the box or
+// enters it only past t_max.
+fn obj_node(nb: u32, o: vec3<f32>, inv: vec3<f32>, t_max: f32) -> f32 {
+    let r = ray_box(o, inv, vec3<f32>(obj_f(nb), obj_f(nb + 1u), obj_f(nb + 2u)), vec3<f32>(obj_f(nb + 4u), obj_f(nb + 5u), obj_f(nb + 6u)));
+    let t = max(r.x, 0.0);
+    return select(t, -1.0, t > r.y || t >= t_max);
+}
+
 // Nearest object hit before t_max (any hit with `any_hit`, for shadows).
+// Goes through the hierarchy nearest first: in a crowd the first body hit
+// then rules out all those behind it.
 fn trace_objects(o: vec3<f32>, d: vec3<f32>, t_max: f32, any_hit: bool) -> ObjHit {
     var best = obj_miss(t_max);
     if (!OPT_OBJECTS || obj_meta[0u] == 0u) {
@@ -883,37 +907,53 @@ fn trace_objects(o: vec3<f32>, d: vec3<f32>, t_max: f32, any_hit: bool) -> ObjHi
     }
     let inv = vec3<f32>(1.0) / safe_dir(d);
     let nb0 = obj_meta[2u];
-    var stack: array<u32, 32>;
-    var sp = 1u;
-    stack[0] = 0u;
+    if (obj_node(nb0, o, inv, t_max) < 0.0) {
+        return best;
+    }
+    // Nodes still to visit: the index in the low OBJ_NODE_BITS, above it the
+    // entry distance as a float cut short (never too far). One per level of
+    // the hierarchy at most, which halves MAX_INSTANCES down to 2.
+    var stack: array<u32, 16>;
+    var sp = 0u;
+    var node = 0u;
     loop {
-        if (sp == 0u) {
-            break;
-        }
-        sp -= 1u;
-        let nb = nb0 + stack[sp] * 8u;
-        let r = ray_box(o, inv, vec3<f32>(obj_f(nb), obj_f(nb + 1u), obj_f(nb + 2u)), vec3<f32>(obj_f(nb + 4u), obj_f(nb + 5u), obj_f(nb + 6u)));
-        if (r.x > r.y || r.y < 0.0 || r.x >= best.t) {
-            continue;
-        }
+        let nb = nb0 + node * 8u;
         let first = obj_meta[nb + 3u];
         let count = obj_meta[nb + 7u];
         if (count == 0u) {
-            if (sp + 2u <= 32u) {
-                stack[sp] = first;
-                stack[sp + 1u] = first + 1u;
-                sp += 2u;
+            let a = obj_node(nb0 + first * 8u, o, inv, best.t);
+            let b = obj_node(nb0 + first * 8u + 8u, o, inv, best.t);
+            if (a >= 0.0 && b >= 0.0) {
+                let swap = b < a;
+                node = first + u32(swap);
+                stack[sp & 15u] = (bitcast<u32>(max(a, b)) & ~OBJ_NODE_MASK) | (first + u32(!swap));
+                sp += 1u;
+                continue;
             }
-            continue;
+            if (a >= 0.0 || b >= 0.0) {
+                node = first + u32(b >= 0.0);
+                continue;
+            }
         }
         for (var k = 0u; k < count; k++) {
-            let h = obj_ray(first + k, o, d, max(r.x, 0.0), best.t);
+            let h = obj_ray(first + k, o, d, 0.0, best.t);
             if (h.hit && h.t < best.t) {
                 best = h;
                 if (any_hit) {
                     return best;
                 }
             }
+        }
+        // On to the nearest node left that starts before the best hit.
+        var more = false;
+        while (sp > 0u && !more) {
+            sp -= 1u;
+            let e = stack[sp & 15u];
+            node = e & OBJ_NODE_MASK;
+            more = bitcast<f32>(e & ~OBJ_NODE_MASK) < best.t;
+        }
+        if (!more) {
+            return best;
         }
     }
     return best;
