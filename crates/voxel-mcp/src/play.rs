@@ -1289,19 +1289,10 @@ impl PlaySession {
     /// [`Self::nav_path`] in the world the game itself collides with, which
     /// remembers what it looked at: finding the way again and again in a
     /// big world costs little after the first time.
-    pub(crate) fn nav_path_again(
-        &mut self,
-        from: DVec3,
-        to: DVec3,
-        max_nodes: usize,
-        leaps: bool,
-    ) -> Result<voxel_sim::nav::NavPath, String> {
+    pub(crate) fn nav_path_again(&mut self, from: DVec3, to: DVec3, max_nodes: usize) -> Result<voxel_sim::nav::NavPath, String> {
         let mut p = self.core.sim.nav;
         p.max_nodes = max_nodes;
         p.lowest = p.lowest.or(self.kill_below());
-        if !leaps {
-            p.leap_speed = 0.0;
-        }
         voxel_sim::nav::find_path(self.core.world_mut(), &p, from, to).map_err(|e| e.to_string())
     }
 

@@ -1339,14 +1339,8 @@ impl PlaySession {
                     nudges += 1;
                 }
                 still_since = ran;
-                // A leap that fails again and again (a post in its way): go
-                // round without leaping, if there is such a way.
-                let walk = (nudges >= 2)
-                    .then(|| self.nav_path_again(pos, goal, 40_000, false).ok())
-                    .flatten()
-                    .filter(|p| p.complete);
-                path = walk
-                    .map_or_else(|| self.nav_path_again(pos, goal, 40_000, true), Ok)
+                path = self
+                    .nav_path_again(pos, goal, 40_000)
                     .map(|p| {
                         short = !p.complete;
                         p.points
