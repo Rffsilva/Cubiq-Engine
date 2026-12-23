@@ -153,7 +153,7 @@ impl HandPlace<'_> {
 /// A plain arm, its long side along z: a sleeve and a hand.
 pub fn arm_model() -> (IVec3, Vec<u16>) {
     let id = |n: &str| crate::materials::resolve("m", &n.into()).unwrap_or(1);
-    let (sleeve, skin) = (id("brick_red"), id("sand"));
+    let (sleeve, skin) = (id("figure_cloth_red"), id("figure_skin"));
     let s = IVec3::new(4, 4, 12);
     let mut v = Vec::with_capacity((s.x * s.y * s.z) as usize);
     for z in 0..s.z {

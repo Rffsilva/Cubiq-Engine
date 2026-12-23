@@ -160,6 +160,9 @@ pub const PALETTE: &[LibMaterial] = &[
     mat("lib_fur_dark", 0x3a3836, 0.95, 0.0, false, "dark grey fur"),
     mat("lib_leaf_red", 0xb03a22, 0.85, 0.0, false, "red autumn leaves"),
     mat("lib_leaf_yellow", 0xd9a92c, 0.85, 0.0, false, "yellow autumn leaves"),
+    mat("lib_cloth_green_dark", 0x2f6128, 0.9, 0.0, false, "dark green cloth"),
+    mat("lib_cloth_brown", 0x7a5634, 0.9, 0.0, false, "brown cloth"),
+    mat("lib_slime_light", 0x9fe07a, 0.25, 0.1, false, "light spots on slime"),
 ];
 
 /// Colour numbers, for readable model code.
@@ -218,6 +221,9 @@ pub mod c {
     pub const FUR_D: u8 = 52;
     pub const LEAF_R: u8 = 53;
     pub const LEAF_Y: u8 = 54;
+    pub const GREEN_D: u8 = 55;
+    pub const BROWN: u8 = 56;
+    pub const SLIME_L: u8 = 57;
 }
 
 /// A library colour by number.
@@ -444,6 +450,20 @@ mod tests {
                     for (n, g) in &ch.parts {
                         assert!(g.count() > 0, "{n}");
                         assert!(g.voxels.iter().all(|&v| v == 0 || colour(v).is_some()), "{n}");
+                    }
+                    // Hair and fur may grow on a character, leaves may
+                    // not; and people's trousers are no fur.
+                    let person = ch.parts.iter().any(|p| p.0.ends_with("_arm_l"));
+                    for (n, g) in &ch.parts {
+                        for m in g.voxels.iter().filter_map(|v| colour(*v)) {
+                            let grows = strands(m.name);
+                            assert!(grows.is_none_or(|s| s.kind == "fur"), "{n} wears {}", m.name);
+                            assert!(
+                                grows.is_none() || !person || !["_leg", "_knee", "_foot"].iter().any(|l| n.contains(l)),
+                                "{n} wears {}",
+                                m.name
+                            );
+                        }
                     }
                     assert!(ch.rig.clips.contains_key("idle") && ch.rig.clips.contains_key("walk"), "{}", e.name);
                 }

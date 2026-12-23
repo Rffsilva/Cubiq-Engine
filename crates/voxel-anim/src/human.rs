@@ -8,16 +8,12 @@ use std::sync::OnceLock;
 use glam::{DVec3, IVec3};
 use voxel_kata::Body;
 
+use crate::builtin::mat::{BLUE as SHIRT, EYES, GREY as PANTS, HAIR, LEATHER, SKIN};
 use crate::builtin::{BUILTIN_VOXEL_M, model};
 use crate::{Part, Rig};
 
 pub const HUMAN_RIG: &str = "human";
 pub const HUMAN_HEIGHT: f64 = 1.75;
-
-const SKIN: u16 = 5; // sand
-const DARK: u16 = 6; // bark
-const PANTS: u16 = 10; // concrete
-const SHIRT: u16 = 12; // blue-grey
 
 /// Part, size in voxels of 3.125 cm, and the centre of its box from the
 /// joint in voxels (forward, up, right).
@@ -41,7 +37,7 @@ fn paint(part: &str, x: i32, y: i32, z: i32, s: IVec3) -> u16 {
     match part {
         "hips" => {
             if y >= s.y - 2 {
-                DARK // belt
+                LEATHER // belt
             } else {
                 PANTS
             }
@@ -59,8 +55,10 @@ fn paint(part: &str, x: i32, y: i32, z: i32, s: IVec3) -> u16 {
             let eye = x == s.x - 1 && y == 5 && (z == 2 || z == 5);
             if round(x, s.x) && round(z, s.z) {
                 0
-            } else if eye || y >= s.y - 2 || (x <= 1 && y >= 3) {
-                DARK
+            } else if eye {
+                EYES
+            } else if y >= s.y - 2 || (x <= 1 && y >= 3) {
+                HAIR
             } else {
                 SKIN
             }
@@ -69,7 +67,7 @@ fn paint(part: &str, x: i32, y: i32, z: i32, s: IVec3) -> u16 {
         "elbow" | "hand" => SKIN,
         "leg" => PANTS,
         "knee" => PANTS,
-        _ => DARK,
+        _ => LEATHER,
     }
 }
 

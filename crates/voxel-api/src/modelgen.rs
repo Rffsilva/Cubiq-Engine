@@ -161,7 +161,12 @@ pub const KINDS: &[Kind] = &[
         name: "creature",
         about: "a simple four-legged animal (for a model; give it a rig for moving parts)",
         words: &["creature", "animal", "pig", "cow", "dog", "sheep", "beast", "critter", "wolf"],
-        slots: &[("body", "dirt"), ("head", "dirt"), ("legs", "bark"), ("eyes", "asphalt")],
+        slots: &[
+            ("body", "figure_fur_brown"),
+            ("head", "figure_fur_brown"),
+            ("legs", "figure_fur_dark"),
+            ("eyes", "figure_dark"),
+        ],
         build: creature,
     },
     Kind {
@@ -295,6 +300,13 @@ pub fn spec_from_words(text: &str) -> (ModelSpec, Vec<String>) {
         used.push("glowing".into());
     }
     for (ws, mat, slots) in MATERIAL_WORDS {
+        // A red animal is not laid in brick.
+        let mat = match *mat {
+            "brick_red" if kind.name == "creature" => "figure_cloth_red",
+            "asphalt" if kind.name == "creature" => "figure_fur_dark",
+            "sand" if kind.name == "creature" => "figure_cloth_sand",
+            m => m,
+        };
         if let Some(w) = ws.iter().find(|w| words.contains(w)) {
             let mut hit = false;
             for slot in *slots {
@@ -303,7 +315,7 @@ pub fn spec_from_words(text: &str) -> (ModelSpec, Vec<String>) {
                     // slot that fits.
                     let named = t.contains(&format!("{w} {slot}"));
                     if named || !hit {
-                        spec.materials.insert((*slot).into(), MaterialRef::Name((*mat).into()));
+                        spec.materials.insert((*slot).into(), MaterialRef::Name(mat.into()));
                         used.push(format!("{w}: {slot} {mat}"));
                         hit = true;
                     }
@@ -916,6 +928,8 @@ mod tests {
         assert_eq!(s.kind, "house");
         assert_eq!(s.materials["roof"], MaterialRef::Name("brick_red".into()));
         assert_eq!(s.materials["walls"], MaterialRef::Name("bark".into()));
+        let (s, _) = spec_from_words("a red dog");
+        assert_eq!(s.materials["body"], MaterialRef::Name("figure_cloth_red".into()));
         let (s, _) = spec_from_words("glowing blue crystal");
         assert_eq!(s.kind, "crystal");
         assert_eq!(s.materials["crystal"], MaterialRef::Name("window".into()));

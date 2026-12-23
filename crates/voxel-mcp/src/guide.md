@@ -265,6 +265,11 @@ go back to if they do not like the result.
 
 - `material_list` shows the built-in materials (grass, dirt, rock, bark,
   ...) and the project's own.
+- The `figure_*` materials (skin, hair, leather, cloth and fur) are what
+  the built-in people and beasts are made of. Use them, or your own, for
+  characters and never the world's: a coat of `leaves` grows leaves and
+  one of `roof` is laid with tiles. Changing one (`material_texture`,
+  `material_strands`) changes every built-in figure that wears it.
 - `material_define` makes a project material with an exact colour:
   `{"name": "lava", "color": "#ff5a1f", "emission": 0.8}`. Use the name in
   any op. Defining an existing name changes it, and every voxel using it

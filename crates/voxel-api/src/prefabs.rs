@@ -282,7 +282,7 @@ impl Session {
             .materials()
             .list()
             .into_iter()
-            .filter(|m| !m.emissive && m.project == exact)
+            .filter(|m| !m.emissive && m.project == exact && !voxel_core::materials::is_figure(m.id))
             .filter_map(|m| {
                 let c = u32::from_str_radix(m.color.trim_start_matches('#'), 16).ok()?;
                 Some((m.id, [(c >> 16) as u8, (c >> 8) as u8, c as u8]))
