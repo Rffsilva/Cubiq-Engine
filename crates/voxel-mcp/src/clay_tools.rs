@@ -46,7 +46,8 @@ pub struct ModelLanguageArgs {
     /// Get the text of a whole example instead: demon (also
     /// demon_real, demon_low, demon_bible, demon_toon, demon_stone and
     /// demon_block: the same idea in six styles), dragon, elephant, girl,
-    /// man, cherry, samurai, temple, tractor, wasp or wizard.
+    /// man, cherry, samurai, temple, tractor, ranger, wasp or wizard; or
+    /// person: every word a real human body can be described with.
     #[serde(default)]
     pub example: Option<String>,
 }
@@ -384,11 +385,12 @@ impl VoxelServer {
 #[tool_router(router = clay_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a real face with hair), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard).",
+        description = "The reference of Clay, the engine's 3D model language: how to write any 3D model as text (named parts with joints, built from balls, boxes, tubes, turned outlines, plates and hulls that blend, cut and paint each other), 20 art styles (painted, lowpoly, toon, anime, chibi, stone, ink...), ready-made bodies, wings, horns, weapons, trees, and how to go from words or a picture to a model. Read it before model_write; {\"example\": \"demon\"} gives a whole model's text to learn from (demon, and the same demon redesigned as demon_real, demon_low, demon_bible, demon_toon, demon_stone, demon_block; dragon, elephant, girl, man (a sculpted face with hair), ranger (a real person, smooth, in clothes that bend), cherry (a tree in flower), samurai, temple, tractor, wasp, wizard); {\"example\": \"person\"} lists every word for a real human body.",
         annotations(read_only_hint = true)
     )]
     async fn model_language(&self, Parameters(a): Parameters<ModelLanguageArgs>) -> Result<Json<ModelLanguage>, ToolError> {
         let reference = match &a.example {
+            Some(n) if n == "person" => voxel_clay::person_words(),
             None => voxel_clay::language(),
             Some(n) => voxel_clay::EXAMPLES
                 .iter()
@@ -406,7 +408,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a 3D model from a Clay text (see model_language): a character, creature, prop, building, vehicle, anything, in any of 20 art styles. Saves the text (assets/clay/<name>.clay), a prefab with its own materials, and a rig when it has joints. Answers with a picture from four sides and a report in words: whether the counts asked for with `meant wing=6 arm=3` are right, parts that float, hide, clash or are too thin, sizes, proportions, colours, letter pictures. Fix what it names and write again. A mistake in the text comes back with its line and saves nothing. Example: {\"name\": \"demon\", \"source\": \"model demon\\nstyle painted\\nmeant wing=6 arm=3\\nbody human height=2.3 muscle=1\\npart arm3 on chest at=-0.06,chest_up*0.6,shoulder*0.7 is=human_arm size=body_unit thick=arm_thick\\npart wing on chest at=chest_back,chest_up*0.7,0.09 pair copies=3 step=0,-0.16,0 spin=0,34,0 is=wing_bat\"}.",
+        description = "Make a 3D model from a Clay text (see model_language): a character, creature, prop, building, vehicle, anything, in any of 20 art styles. A line `person woman athletic age=30 height=1.68` starts from a real human body with a face and hands; a line `output smooth` also saves the model as one smooth skin that bends at its joints (assets/clay/<name>.glb). Saves the text (assets/clay/<name>.clay), a prefab with its own materials, and a rig when it has joints. Answers with a picture from four sides and a report in words: whether the counts asked for with `meant wing=6 arm=3` are right, parts that float, hide, clash or are too thin, sizes, proportions, colours, letter pictures. Fix what it names and write again. A mistake in the text comes back with its line and saves nothing. Example: {\"name\": \"demon\", \"source\": \"model demon\\nstyle painted\\nmeant wing=6 arm=3\\nbody human height=2.3 muscle=1\\npart arm3 on chest at=-0.06,chest_up*0.6,shoulder*0.7 is=human_arm size=body_unit thick=arm_thick\\npart wing on chest at=chest_back,chest_up*0.7,0.09 pair copies=3 step=0,-0.16,0 spin=0,34,0 is=wing_bat\"}.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<ModelWritten>()
     )]
@@ -694,7 +696,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Write a Clay model as a GLB file for other engines and programs (Blender, Godot, Unity, Unreal): one node per part, hung at its joints, with smooth faces, colours, metal and glow. Example: {\"name\": \"demon\"}.",
+        description = "Write a Clay model as a GLB file for other engines and programs (Blender, Godot, Unity, Unreal): one node per part, hung at its joints, with smooth faces, colours, metal and glow. With `output smooth` or a `person`: one skin with joint weights, fine pictures and coarser copies. Example: {\"name\": \"demon\"}.",
         annotations(destructive_hint = false, idempotent_hint = true)
     )]
     async fn model_export(&self, Parameters(a): Parameters<ModelExportArgs>) -> Result<Json<ModelExported>, ToolError> {
@@ -702,6 +704,10 @@ impl VoxelServer {
             let text = self.clay_text(Some(a.name.clone()), None).await?;
             let (bytes, parts, faces) = away(move || {
                 let m = clay::parse(&text, None)?;
+                if m.smooth || m.body.is_some() {
+                    let (bytes, faces) = clay::smooth_glb(&m)?;
+                    return Ok((bytes, m.parts.len(), faces));
+                }
                 let mesh = voxel_clay::mesh(&m, Fine::default());
                 Ok((glb::glb(&mesh, &m), m.parts.len(), mesh.faces.len()))
             })

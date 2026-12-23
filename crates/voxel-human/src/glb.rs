@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::figure::Figure;
 
 /// We look along x; glTF looks along z.
-fn turn(p: Vec3) -> Vec3 {
+pub fn turn(p: Vec3) -> Vec3 {
     Vec3::new(-p.z, p.y, p.x)
 }
 
@@ -25,14 +25,54 @@ pub const COLOURS: &[(&str, [f32; 3], f32)] = &[
     ("hair", [0.03, 0.02, 0.015], 0.6),
 ];
 
-struct Out {
-    bin: Vec<u8>,
-    views: Vec<Value>,
-    slots: Vec<Value>,
+/// The inside of a GLB file while it is written.
+#[derive(Default)]
+pub struct File {
+    pub bin: Vec<u8>,
+    pub views: Vec<Value>,
+    pub slots: Vec<Value>,
 }
 
-impl Out {
-    fn put(&mut self, bytes: Vec<u8>, count: usize, kind: &str, of: u32, target: Option<u32>) -> usize {
+impl File {
+    /// Bytes that are not numbers, as pictures.
+    pub fn view(&mut self, bytes: Vec<u8>) -> usize {
+        self.bin.resize(self.bin.len().next_multiple_of(4), 0);
+        self.views
+            .push(json!({"buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len()}));
+        self.bin.extend(bytes);
+        self.views.len() - 1
+    }
+
+    /// The joints' `undo` matrices, for glTF's way of looking.
+    pub fn undo(&mut self, all: impl Iterator<Item = Mat4>) -> usize {
+        let look = Mat4::from_cols_array(&[0., 0., 1., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 0., 1.]);
+        let v: Vec<f32> = all.flat_map(|m| (look * m * look.inverse()).to_cols_array()).collect();
+        self.put(floats(v.iter().copied()), v.len() / 16, "MAT4", 5126, None)
+    }
+
+    /// The file: `j` is all but the buffers.
+    pub fn finish(mut self, mut j: Value) -> Vec<u8> {
+        self.bin.resize(self.bin.len().next_multiple_of(4), 0);
+        j["bufferViews"] = self.views.into();
+        j["accessors"] = self.slots.into();
+        j["buffers"] = json!([{"byteLength": self.bin.len()}]);
+        let mut text = j.to_string().into_bytes();
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut out = Vec::with_capacity(text.len() + self.bin.len() + 28);
+        out.extend(b"glTF");
+        out.extend(2u32.to_le_bytes());
+        out.extend((28 + text.len() as u32 + self.bin.len() as u32).to_le_bytes());
+        out.extend((text.len() as u32).to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(text);
+        out.extend((self.bin.len() as u32).to_le_bytes());
+        out.extend(b"BIN\0");
+        out.extend(self.bin);
+        out
+    }
+
+    /// A list of `count` things; its number.
+    pub fn put(&mut self, bytes: Vec<u8>, count: usize, kind: &str, of: u32, target: Option<u32>) -> usize {
         self.bin.resize(self.bin.len().next_multiple_of(4), 0);
         let mut v = json!({"buffer": 0, "byteOffset": self.bin.len(), "byteLength": bytes.len()});
         if let Some(t) = target {
@@ -53,11 +93,7 @@ fn floats(v: impl Iterator<Item = f32>) -> Vec<u8> {
 /// With joints, to be moved; or `still`, as it stands at rest. `parts` names
 /// what to write; none means everything.
 pub fn glb(f: &Figure, still: bool, parts: &[&str]) -> Vec<u8> {
-    let mut o = Out {
-        bin: vec![],
-        views: vec![],
-        slots: vec![],
-    };
+    let mut o = File::default();
     let n = f.at.len();
     let (at, normal) = if still {
         f.posed(&f.pose(|_| glam::Quat::IDENTITY, Vec3::ZERO))
@@ -133,28 +169,9 @@ pub fn glb(f: &Figure, still: bool, parts: &[&str]) -> Vec<u8> {
         "scene": 0, "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": meshes, "materials": materials,
     });
     if !still {
-        // The same turn on both sides of a matrix, for the other way of looking.
-        let look = Mat4::from_cols_array(&[0., 0., 1., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 0., 1.]);
-        let undo = f.joints.iter().flat_map(|j| (look * j.undo * look.inverse()).to_cols_array());
-        let undo = o.put(floats(undo), f.joints.len(), "MAT4", 5126, None);
+        let undo = o.undo(f.joints.iter().map(|j| j.undo));
         let all: Vec<usize> = (0..f.joints.len()).collect();
         j["skins"] = json!([{"joints": all, "skeleton": 0, "inverseBindMatrices": undo}]);
     }
-    o.bin.resize(o.bin.len().next_multiple_of(4), 0);
-    j["bufferViews"] = o.views.into();
-    j["accessors"] = o.slots.into();
-    j["buffers"] = json!([{"byteLength": o.bin.len()}]);
-    let mut text = j.to_string().into_bytes();
-    text.resize(text.len().next_multiple_of(4), b' ');
-    let mut out = Vec::with_capacity(text.len() + o.bin.len() + 28);
-    out.extend(b"glTF");
-    out.extend(2u32.to_le_bytes());
-    out.extend((28 + text.len() as u32 + o.bin.len() as u32).to_le_bytes());
-    out.extend((text.len() as u32).to_le_bytes());
-    out.extend(b"JSON");
-    out.extend(text);
-    out.extend((o.bin.len() as u32).to_le_bytes());
-    out.extend(b"BIN\0");
-    out.extend(o.bin);
-    out
+    o.finish(j)
 }
