@@ -1227,6 +1227,16 @@ impl PlaySession {
         voxel_sim::nav::find_path(&mut w, &p, from, to).map_err(|e| e.to_string())
     }
 
+    /// [`Self::nav_path`] in the world the game itself collides with, which
+    /// remembers what it looked at: finding the way again and again in a
+    /// big world costs little after the first time.
+    pub(crate) fn nav_path_again(&mut self, from: DVec3, to: DVec3, max_nodes: usize) -> Result<voxel_sim::nav::NavPath, String> {
+        let mut p = self.core.sim.nav;
+        p.max_nodes = max_nodes;
+        p.lowest = p.lowest.or(self.kill_below());
+        voxel_sim::nav::find_path(self.core.world_mut(), &p, from, to).map_err(|e| e.to_string())
+    }
+
     /// Every log line kept (errors start "ERROR") and the number of errors
     /// logged in all.
     pub(crate) fn log_all(&self) -> (&[String], usize) {

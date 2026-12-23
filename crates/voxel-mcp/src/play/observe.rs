@@ -1290,6 +1290,9 @@ impl PlaySession {
         // The path only leads near the goal.
         let mut short = false;
         let mut still_since = 0;
+        // Stuck on a post or a corner: this many tries to step round it.
+        let mut nudges = 0u32;
+        let mut nudge = false;
         let mut still_at = DVec3::splat(f64::MAX);
         while ran < t.ticks {
             let pos = DVec3::from_array(self.bot_states()[b].pos);
@@ -1312,9 +1315,10 @@ impl PlaySession {
             });
             let still = ran >= still_since + 45;
             if path.is_empty() || ((lost || still) && ran >= path_tick + 30) || ran >= path_tick + 300 {
+                nudge = still && !path.is_empty();
                 still_since = ran;
                 path = self
-                    .nav_path(pos, goal, 40_000)
+                    .nav_path_again(pos, goal, 40_000)
                     .map(|p| {
                         short = !p.complete;
                         p.points
@@ -1363,7 +1367,16 @@ impl PlaySession {
                     ..Default::default()
                 }
             };
-            let leg = if wp.leap {
+            let leg = if std::mem::take(&mut nudge) {
+                // To one side, then the other, hopping.
+                let d = glam::DVec2::new(target.x - pos.x, target.z - pos.z).normalize_or(glam::DVec2::X);
+                let side = if nudges.is_multiple_of(2) { 1.0 } else { -1.0 };
+                nudges += 1;
+                let m = (d * 0.3 + glam::DVec2::new(-d.y, d.x) * side).normalize();
+                step_input.r#move = Some([m.x, m.y]);
+                step_input.jump = on_ground;
+                10
+            } else if wp.leap {
                 let d = glam::DVec2::new(target.x - pos.x, target.z - pos.z).normalize_or_zero();
                 step_input.r#move = Some([d.x, d.y]);
                 step_input.run = true;

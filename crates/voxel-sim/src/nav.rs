@@ -171,7 +171,8 @@ impl std::fmt::Display for NavError {
 pub const KNEE: f64 = 0.25;
 
 /// A search that came this near the goal (metres), in sight of it, stops
-/// after looking at [`SETTLE_NODES`] more squares without coming nearer.
+/// after looking at [`SETTLE_NODES`] more squares without coming nearer;
+/// out of sight of it, after ten times as many.
 pub const SETTLE_NEAR: f64 = 1.0;
 /// See [`SETTLE_NEAR`].
 pub const SETTLE_NODES: usize = 400;
@@ -743,10 +744,13 @@ impl Search {
             // Next to the goal with nothing between, and nothing nearer
             // found for a while (furniture stands on the last bit): that is
             // as near as it gets, and no reason to search the whole world.
-            if self.explored == self.best_at + SETTLE_NODES && self.best.0 <= SETTLE_NEAR * HEURISTIC_WEIGHT {
+            // Something in between may be a wall with a door further on: that
+            // is worth ten times the looking.
+            let since = self.explored - self.best_at;
+            if self.best.0 <= SETTLE_NEAR * HEURISTIC_WEIGHT && since.is_multiple_of(SETTLE_NODES) && since > 0 {
                 let eye = DVec3::new(0.0, 1.0, 0.0);
                 let at = g.feet(self.keys[self.best.1]);
-                if line_of_sight(g.w, at + eye, self.goal + eye) {
+                if since >= 10 * SETTLE_NODES || line_of_sight(g.w, at + eye, self.goal + eye) {
                     return true;
                 }
             }

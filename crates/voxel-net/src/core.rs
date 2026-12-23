@@ -726,6 +726,12 @@ fn msg(to: ClientId, msg: ServerMsg) -> Outgoing {
 }
 
 impl ServerCore {
+    /// The world the game collides with. It remembers what was looked at,
+    /// and is told about every change.
+    pub fn world_mut(&mut self) -> &mut SimWorld {
+        &mut self.world
+    }
+
     /// A server playing `world` on a copy of a project written into `dir`
     /// (a new folder, or an earlier game copy).
     pub fn new(dir: &Path, world: &str, project_files: Vec<(String, Vec<u8>)>, name: &str) -> Result<Self, String> {
