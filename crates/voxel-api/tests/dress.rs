@@ -153,3 +153,13 @@ fn a_film_shows_who_the_text_says() {
     assert_eq!(w.people.len(), 1);
     assert!(w.people[0].meshes.len() > 1);
 }
+
+#[test]
+fn creatures_are_smooth_and_things_are_voxels() {
+    let smooth = |t: &str| voxel_clay::parse(t).expect("reads").smooth;
+    let cat = "part body at=0,0.3,0\n  ball size=0.4\npart head on body at=0.2,0.1,0\n  ball size=0.2";
+    assert!(smooth(cat) && smooth("person man"));
+    assert!(!smooth(&format!("output voxels\n{cat}")));
+    let chest = "part box at=0,0.2,0\n  box size=0.6,0.4,0.4\npart lid on box at=-0.3,0.2,0\n  box size=0.6,0.05,0.4 at=0.3,0,0";
+    assert!(!smooth(chest) && smooth(&format!("output smooth\n{chest}")));
+}

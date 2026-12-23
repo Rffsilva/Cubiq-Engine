@@ -16,7 +16,7 @@ const FILM: &str = r##"{"seconds": 1, "fps": 10, "width": 64, "height": 64,
 
 fn write(dir: &Path, film: &str) -> std::path::PathBuf {
     std::fs::write(dir.join("ball.clay"), "model ball\nball size=0.3 at=0,0.15,0\n").unwrap();
-    std::fs::write(dir.join("hero.clay"), "model hero\nbody human height=1.75\n").unwrap();
+    std::fs::write(dir.join("hero.clay"), "model hero\noutput voxels\nbody human height=1.75\n").unwrap();
     std::fs::write(dir.join("hero.kata"), "at 0 stand\nat 1 stand: arm_r spread=90; hips fwd=0.5\n").unwrap();
     let p = dir.join("film.json");
     std::fs::write(&p, film).unwrap();
