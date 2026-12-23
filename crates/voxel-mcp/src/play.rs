@@ -589,6 +589,10 @@ pub struct PlayState {
     /// Milliseconds the server's last tick took.
     pub server_tick_ms: f64,
     pub errors_logged: usize,
+    /// The game's scripts paused it (`game.pause`): ticks run but the
+    /// clock, the world and timers stand still.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     /// The hour of the day (0 to 24) when the game's scripts set one
     /// (`game.set_time_of_day`) or the world's lighting has one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1919,6 +1923,7 @@ impl PlaySession {
                 .collect(),
             server_tick_ms: self.core.tick_ms,
             errors_logged: self.errors,
+            paused: self.core.paused,
             time_of_day: match &self.core.light.cue {
                 Some(c) => c.hour_at(self.core.sim.tick as f64 * voxel_sim::DT),
                 None => self.core.session.lighting().ok().and_then(|l| l.time),

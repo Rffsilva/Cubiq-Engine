@@ -52,6 +52,10 @@ pub struct PlayStarted {
     pub tick_hz: u32,
     pub state: PlayState,
     pub events: Vec<EventLine>,
+    /// What the game's scripts wrote while starting (loading and the first
+    /// tick; errors start "ERROR"), the last 50 lines.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -381,7 +385,7 @@ impl VoxelServer {
 #[tool_router(router = play_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Start the game on the open world (or `world`) with bot players: the real game server and real clients, in memory, frozen at tick 0 until play_step runs it. The project's Luau scripts (scripts/) run as in the real game; their log lines and errors appear in play_step and play_events. Use it to playtest a level: walk bots through it, check triggers fire, scripts react and players can reach places. Replaces any running game. Example: {\"bots\": [\"ana\", \"ben\"]}."
+        description = "Start the game on the open world (or `world`) with bot players: the real game server and real clients, in memory, frozen at tick 0 until play_step runs it. The project's Luau scripts (scripts/) run as in the real game; what they log while starting (errors included) is in this answer's `log`; later lines appear in play_step and play_events. Use it to playtest a level: walk bots through it, check triggers fire, scripts react and players can reach places. Replaces any running game. Example: {\"bots\": [\"ana\", \"ben\"]}."
     )]
     async fn play_start(&self, Parameters(a): Parameters<PlayStartArgs>) -> Result<Json<PlayStarted>, ToolError> {
         let go = async {
@@ -401,6 +405,7 @@ impl VoxelServer {
                 tick_hz: voxel_sim::TICK_HZ,
                 state: s.state(),
                 events: s.events_since(0),
+                log: s.log_tail(50),
             };
             *self.play_slot().lock().unwrap() = Some(s);
             Ok(started)

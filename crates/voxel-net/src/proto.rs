@@ -380,6 +380,10 @@ pub struct FirstPerson {
     /// game changed.
     #[serde(default, skip_serializing_if = "PointerSettings::is_default")]
     pub pointer: PointerSettings,
+    /// The game paused the world (`game.pause`): the player stands still
+    /// until it goes on; menus and clicks still work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 /// How a game uses the player's mouse pointer.
