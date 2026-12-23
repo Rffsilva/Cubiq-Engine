@@ -155,6 +155,8 @@ struct Reader<'a> {
     line: usize,
     lookup: Lookup<'a>,
     depth: usize,
+    /// `once`: plays through and stops, though its base goes round.
+    once: bool,
     /// The text says whose body it is.
     body_said: bool,
 }
@@ -201,6 +203,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
         lookup,
         depth,
         body_said: false,
+        once: false,
     };
     r.poses.insert("stand".into(), Pose::default());
     for (n, line, indented) in join(src) {
@@ -274,7 +277,7 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 const STATEMENTS: &str =
-    "body, bone, length, loop, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event";
+    "body, bone, length, loop, once, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -366,7 +369,10 @@ impl Reader<'_> {
             "body" => self.body(rest),
             "bone" => self.bone(rest),
             "length" => self.k.length = self.time(rest, "length").filter(|t| *t > 0.0),
-            "loop" => self.k.looped = true,
+            "loop" if rest.trim() == "off" => self.once = true,
+            "loop" if rest.trim().is_empty() => (self.k.looped, self.once) = (true, false),
+            "loop" => self.bad("loop stands alone, or say `loop off`"),
+            "once" => self.once = true,
             "in_place" => self.k.in_place = true,
             "mirror" => self.k.mirror = true,
             "speed" => match num(rest) {
@@ -973,6 +979,7 @@ impl Reader<'_> {
 
     fn finish(mut self) -> Result<Kata, Vec<Problem>> {
         self.line = 1;
+        self.k.looped &= !self.once;
         for p in self.k.body.check() {
             self.bad(p);
         }

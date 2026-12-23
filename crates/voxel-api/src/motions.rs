@@ -1,5 +1,7 @@
 //! Movements written in Kata, the engine's animation language (crate
-//! voxel-kata): `assets/motions/<name>.kata`, played as clips of a rig.
+//! voxel-kata): `assets/motions/<rig>/<name>.kata`, played as clips of a rig.
+
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -16,6 +18,9 @@ pub const DEFAULT_RIG: &str = "human";
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct MotionInfo {
+    /// The rig it was written for (none: any, or the standard person's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rig: Option<String>,
     pub name: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub about: String,
@@ -106,38 +111,63 @@ pub fn cut(m: Motion, r: &Recording) -> ApiResult<Motion> {
 }
 
 impl Session {
-    fn motions_dir(&self) -> ApiResult<std::path::PathBuf> {
+    fn motions_dir(&self) -> ApiResult<PathBuf> {
         Ok(self.project_root()?.join("assets").join("motions"))
+    }
+
+    /// The project's movements: (rig, name, file). Each rig's are in a
+    /// folder of its own; files beside those belong to no rig.
+    fn motion_files(&self) -> ApiResult<Vec<(Option<String>, String, PathBuf)>> {
+        let named = |dir: &Path, rig: Option<&str>, out: &mut Vec<_>| {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let file = e.file_name();
+                if let Some(name) = file.to_str().and_then(|n| n.strip_suffix(".kata"))
+                    && voxel_project::validate_name("motion", name).is_ok()
+                {
+                    out.push((rig.map(str::to_string), name.to_string(), e.path()));
+                }
+            }
+        };
+        let dir = self.motions_dir()?;
+        let mut out = Vec::new();
+        named(&dir, None, &mut out);
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let folder = e.file_name();
+            if let Some(rig) = folder.to_str()
+                && voxel_project::validate_name("rig", rig).is_ok()
+                && e.path().is_dir()
+            {
+                named(&e.path(), Some(rig), &mut out);
+            }
+        }
+        out.sort();
+        Ok(out)
     }
 
     /// The project's movements, then the ones that come with the engine.
     pub fn motion_list(&self) -> ApiResult<Vec<MotionInfo>> {
-        let mut out = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(self.motions_dir()?) {
-            for e in rd.flatten() {
-                let file = e.file_name();
-                let Some(name) = file.to_str().and_then(|n| n.strip_suffix(".kata")) else {
-                    continue;
-                };
-                if voxel_project::validate_name("motion", name).is_err() {
-                    continue;
-                }
-                let about = std::fs::read_to_string(e.path())
+        let mut out: Vec<MotionInfo> = self
+            .motion_files()?
+            .into_iter()
+            .map(|(rig, name, path)| MotionInfo {
+                about: std::fs::read_to_string(path)
                     .ok()
                     .and_then(|t| t.lines().next()?.strip_prefix("//").map(|l| l.trim().chars().take(160).collect()))
-                    .unwrap_or_default();
-                out.push(MotionInfo {
-                    name: name.into(),
-                    about,
-                    builtin: false,
-                });
-            }
-        }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
+                    .unwrap_or_default(),
+                rig,
+                name,
+                builtin: false,
+            })
+            .collect();
+        out.sort_by(|a, b| (&a.name, &a.rig).cmp(&(&b.name, &b.rig)));
         for (name, about, _) in moves::MOVES {
-            if !out.iter().any(|m| m.name == *name) {
+            if !out
+                .iter()
+                .any(|m| m.name == *name && m.rig.as_deref().is_none_or(|r| r == DEFAULT_RIG))
+            {
                 out.push(MotionInfo {
                     name: (*name).into(),
+                    rig: None,
                     about: (*about).into(),
                     builtin: true,
                 });
@@ -146,31 +176,71 @@ impl Session {
         Ok(out)
     }
 
-    /// The Kata of a movement: the project's, else a built-in one.
-    pub fn motion_source(&self, name: &str) -> ApiResult<String> {
+    /// A movement's file: `name`, or `rig/name`, as seen from `rig`: its own
+    /// first, then the standard person's, then one of no rig, then (when no
+    /// built-in one has the name) that of the only other rig with it.
+    fn motion_file(&self, name: &str, rig: Option<&str>) -> ApiResult<Option<PathBuf>> {
+        let (rig, name, exact) = match name.split_once('/') {
+            Some((r, n)) => (Some(r), n, true),
+            None => (rig, name, false),
+        };
         voxel_project::validate_name("motion", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let p = self.motions_dir()?.join(format!("{name}.kata"));
-        match std::fs::read_to_string(&p) {
-            Ok(s) => Ok(s),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => moves::source(name).map(str::to_string).ok_or_else(|| {
-                ApiError::new(ErrorCode::NotFound, format!("there is no movement '{name}'"))
-                    .with_field("name")
-                    .with_hint("motion_language lists the built-in ones and the project's")
-            }),
-            Err(e) => Err(ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+        if let Some(r) = rig {
+            voxel_project::validate_name("rig", r).map_err(|e| ApiError::from(e).with_field("rig"))?;
+        }
+        let files = self.motion_files()?;
+        let of = |r: Option<&str>| files.iter().find(|f| f.0.as_deref() == r && f.1 == name).map(|f| f.2.clone());
+        if let Some(p) = rig.and_then(|r| of(Some(r))) {
+            return Ok(Some(p));
+        }
+        if exact {
+            return Ok(None);
+        }
+        if let Some(p) = of(Some(DEFAULT_RIG)).or_else(|| of(None)) {
+            return Ok(Some(p));
+        }
+        if moves::source(name).is_some() {
+            return Ok(None);
+        }
+        let mut others = files.iter().filter(|f| f.1 == name);
+        match (others.next(), others.next()) {
+            (Some(f), None) => Ok(Some(f.2.clone())),
+            (Some(a), Some(b)) => Err(ApiError::invalid(
+                "name",
+                format!(
+                    "more than one rig has a movement '{name}': say which, such as {0}/{name} or {1}/{name}",
+                    a.0.as_deref().unwrap_or_default(),
+                    b.0.as_deref().unwrap_or_default()
+                ),
+            )),
+            _ => Ok(None),
         }
     }
 
-    /// Read a Kata source; `base NAME` finds the project's movements too.
-    /// Mistakes come back together, each with its line.
-    pub fn motion_read(&self, source: &str) -> ApiResult<Kata> {
+    /// The Kata of a movement: the project's (`rig` names whose; so does
+    /// `rig/name`), else a built-in one.
+    pub fn motion_source(&self, name: &str, rig: Option<&str>) -> ApiResult<String> {
+        match self.motion_file(name, rig)? {
+            Some(p) => std::fs::read_to_string(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))),
+            None => moves::source(name).map(str::to_string).ok_or_else(|| {
+                ApiError::new(ErrorCode::NotFound, format!("there is no movement '{name}'"))
+                    .with_field("name")
+                    .with_hint("motion_language lists the built-in ones and the project's; `wolf/walk` is the walk of rig wolf")
+            }),
+        }
+    }
+
+    /// Read a Kata source for `rig`; `base NAME` finds the project's
+    /// movements too, that rig's first. Mistakes come back together, each
+    /// with its line.
+    pub fn motion_read(&self, source: &str, rig: Option<&str>) -> ApiResult<Kata> {
         // A project's own `walk` made with `base walk` means the built-in one.
         let itself = |n: &str, s: &str| {
             s.lines()
                 .any(|l| l.split("//").next().is_some_and(|l| l.split_whitespace().take(2).eq(["base", n])))
         };
         let find = |n: &str| {
-            let s = self.motion_source(n).ok()?;
+            let s = self.motion_source(n, rig).ok()?;
             if itself(n, &s) {
                 moves::source(n).map(str::to_string)
             } else {
@@ -184,8 +254,8 @@ impl Session {
         })
     }
 
-    /// Save a Kata source (`assets/motions/<name>.kata`) and put it on a
-    /// rig as the clip of the same name. `travel` keeps the way it goes in
+    /// Save a Kata source (`assets/motions/<rig>/<name>.kata`) and put it
+    /// on the rig as the clip of the same name. `travel` keeps the way it goes in
     /// the clip; left out, loops stay in place and other moves keep it.
     pub fn motion_write(
         &self,
@@ -197,11 +267,11 @@ impl Session {
     ) -> ApiResult<(MotionClip, Kata)> {
         self.writable_root()?;
         voxel_project::validate_name("motion", name).map_err(|e| ApiError::from(e).with_field("name"))?;
-        let kata = self.motion_read(source)?;
-        let dir = self.motions_dir()?;
-        let file = dir.join(format!("{name}.kata"));
         let rig_name = rig.unwrap_or(DEFAULT_RIG);
         let rig = self.rig_get(rig_name).map_err(|e| e.with_field("rig"))?;
+        let kata = self.motion_read(source, Some(rig_name))?;
+        let dir = self.motions_dir()?.join(rig_name);
+        let file = dir.join(format!("{name}.kata"));
         // A clip the project wrote itself is not replaced unasked; the ones
         // that come with a built-in rig are there to be.
         let made = voxel_anim::builtin_rig(rig_name).is_some_and(|b| b.clips.get(name) == rig.clips.get(name));
@@ -287,14 +357,16 @@ impl Session {
     }
 
     /// Delete a movement's source; clips made from it stay on their rigs.
-    pub fn motion_delete(&self, name: &str) -> ApiResult<()> {
+    pub fn motion_delete(&self, name: &str, rig: Option<&str>) -> ApiResult<()> {
         self.writable_root()?;
-        voxel_project::validate_name("motion", name)?;
-        let p = self.motions_dir()?.join(format!("{name}.kata"));
-        std::fs::remove_file(&p).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => ApiError::new(ErrorCode::NotFound, format!("the project has no movement '{name}'")),
-            _ => ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())),
-        })
+        let mine = match rig {
+            Some(r) => self.motion_file(&format!("{r}/{name}"), None)?,
+            None => self.motion_file(name, None)?,
+        };
+        let Some(p) = mine else {
+            return Err(ApiError::new(ErrorCode::NotFound, format!("the project has no movement '{name}'")));
+        };
+        std::fs::remove_file(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))
     }
 
     /// The movement of someone seen in a flat video, from where their joints

@@ -263,6 +263,10 @@ game.on("join", function(p)
     game.log("bad", tostring(err))
     local npc = game.spawn{kind = "npc", pos = {x = 3, y = 0, z = 0}, rig = "player"}
     game.play(npc, "walk")
+    local cut = game.spawn{kind = "npc", name = "cut", pos = {x = 4, y = 0, z = 0}, rig = "player"}
+    game.play(cut, "walk", {over = "torso", once = true, fade = 0.2})
+    game.log("part", tostring(select(2, pcall(game.play, cut, "walk", {over = "wing"}))))
+    game.log("option", tostring(select(2, pcall(game.play, cut, "walk", {loop = true}))))
 end)
 "#;
     let mut core = server(dir.path(), &[("all", &all), ("anim", anim), ("goal", "return {}")]);
@@ -280,6 +284,23 @@ end)
     let npc = core.sim.entities.values().find(|e| e.kind == "npc").unwrap();
     assert_eq!(npc.rig.as_deref(), Some("player"));
     assert_eq!(npc.anim.as_ref().unwrap().clip, "walk");
+    assert!(info.iter().any(|l| l.contains("has no part 'wing'")), "{info:?}");
+    assert!(info.iter().any(|l| l.contains("no option 'loop'")), "{info:?}");
+    // `once` ends by itself; the others go on.
+    let clip = |core: &ServerCore| {
+        let e = core.sim.entities.values().find(|e| e.name == "cut").unwrap();
+        e.anim.clone()
+    };
+    let a = clip(&core).unwrap();
+    assert_eq!((a.over.as_deref(), a.fade), (Some("torso"), Some(0.2)));
+    let left = a.until.unwrap() - core.sim.tick;
+    for _ in 0..left - 1 {
+        core.tick();
+    }
+    assert!(clip(&core).is_some());
+    core.tick();
+    assert!(clip(&core).is_none());
+    assert!(core.sim.entities[&p].anim.is_some());
 }
 
 #[test]

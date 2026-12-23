@@ -81,6 +81,17 @@ pub struct Anim {
     pub clip: String,
     /// Game tick it started on (the same moment on every machine).
     pub start: u64,
+    /// Only on this part of its rig and all that hangs from it, over the
+    /// clips it plays by itself; "*" is the parts the clip has keys for.
+    /// None: the whole body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
+    /// Seconds it takes to come in and to go (none: the usual).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade: Option<f64>,
+    /// Game tick it ends on by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
 }
 
 /// An entity while the game runs.

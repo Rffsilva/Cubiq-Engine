@@ -174,6 +174,7 @@ A jump's height comes from its time: 0.3 s is 0.11 m, 0.4 s 0.20 m,
 ## The whole movement
 
     loop            // walks, idles: closes itself from the last beat to the first
+    once            // plays through and stops, though it starts from a loop (`base run`)
     in_place        // take the travel out (the game moves the character)
     mirror          // swap left and right
     speed 1.2       // a fifth faster
@@ -181,7 +182,7 @@ A jump's height comes from its time: 0.3 s is 0.11 m, 0.4 s 0.20 m,
     meant kick      // what it is for: checked (below)
 
 `base NAME [from=S to=S]` starts from another movement (a built-in one or
-one of the project's): beats and tracks then change only the bones they
+one of the project's, `base wolf/walk` for that of rig wolf): beats and tracks then change only the bones they
 name. `base walk` + `at 0: arm_r to=up` walks with an arm raised. With a
 `body` line before it, the movement is put on that body: `body dog
 height=0.24` then `base dog_walk` walks with a cat's short steps, and
