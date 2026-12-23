@@ -15,6 +15,7 @@ use crate::gpu::GpuContext;
 use crate::objects::ObjectsGpu;
 use crate::passes::WorldPasses;
 use crate::present::{self, Grade, HUD_COLS, HUD_ROWS, PresentExtra, PresentPass, PresentUniform};
+use crate::strands::{StrandFrame, StrandPass, Wind};
 use crate::timers::{GpuTimers, PassTiming};
 use crate::world::WorldGpu;
 
@@ -46,6 +47,8 @@ pub struct Toggles {
     /// Bounced light from the light cache (FLAG_GI); needs
     /// Settings::gi_quality > 0.
     pub gi: bool,
+    /// Grass blades, leaves and fur; needs Settings::strand_quality > 0.
+    pub strands: bool,
 }
 
 impl Default for Toggles {
@@ -61,6 +64,7 @@ impl Default for Toggles {
             reuse: false,
             shadow_reuse: false,
             gi: true,
+            strands: true,
         }
     }
 }
@@ -165,6 +169,12 @@ pub struct Renderer {
     pub light: crate::frame::LightUniform,
     /// Lamps that light what is near them; the nearest few are shaded.
     pub lamps: Vec<crate::frame::Lamp>,
+    /// Wind over grass, leaves and fur (the world's lighting settings).
+    pub wind: Wind,
+    /// Grass, leaves and fur; none when the quality is 0.
+    pub strands: Option<StrandPass>,
+    /// The last frame drew strands (temporal reads its distances).
+    strands_drawn: bool,
     /// Internal size as a share of the output, per axis (start value, then
     /// whatever the dynamic resolution controller last chose).
     pub scale: f32,
@@ -302,6 +312,7 @@ impl Renderer {
         // Model pool: a quarter of the world pools' scale, at least 16 MB.
         let objects = ObjectsGpu::new(&ctx, ((128.0 * pool_scale) as u32).max(16));
         let passes = WorldPasses::new(&ctx, &world, &objects, (alloc, output), settings.water_quality, settings.gi_quality);
+        let strands = StrandPass::new(&ctx, &settings, &world, &passes);
         let mut present = PresentPass::new(&ctx, output_format);
         let mut bloom = BloomPass::new(&ctx, settings.bloom_levels);
         {
@@ -330,6 +341,9 @@ impl Renderer {
             frame_index: 0,
             light: Default::default(),
             lamps: Vec::new(),
+            wind: Wind::default(),
+            strands,
+            strands_drawn: false,
             scale: start,
             dynres,
             fixed_scale: None,
@@ -572,6 +586,24 @@ impl Renderer {
             vignette: grade.vignette,
         };
 
+        // Strands belong to the picture, not to the debug views.
+        let strands_on = input.toggles.strands
+            && input.debug_view == 0
+            && self.strands.as_mut().is_some_and(|s| {
+                s.prepare(
+                    &self.ctx,
+                    &self.world,
+                    &self.objects,
+                    &self.passes,
+                    StrandFrame {
+                        wind: self.wind,
+                        history: history_valid,
+                        size,
+                    },
+                )
+            });
+        let strands_drawn = [strands_on, std::mem::replace(&mut self.strands_drawn, strands_on)];
+
         let mut enc = self
             .ctx
             .device
@@ -617,8 +649,14 @@ impl Renderer {
         let t = self.timers.pass("shade");
         p.shade(&mut enc, parity, size, self.timers.compute_writes(t));
         split.cut(&mut enc, "shade");
+        if strands_on && let Some(s) = &self.strands {
+            let t = self.timers.pass(crate::timers::STRANDS);
+            s.gather(&mut enc, p, parity, self.timers.compute_writes(t));
+            s.draw(&mut enc, p, parity, size);
+            split.cut(&mut enc, "strands");
+        }
         let t = self.timers.pass("temporal");
-        p.temporal(&mut enc, parity, self.timers.compute_writes(t));
+        p.temporal(&mut enc, parity, strands_drawn, self.timers.compute_writes(t));
         split.cut(&mut enc, "temporal");
         if bloom_on {
             let t = self.timers.pass("bloom");

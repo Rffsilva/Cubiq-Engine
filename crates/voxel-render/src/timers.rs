@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const RING: usize = 3;
+/// The pass that places grass, leaves and fur; drawing them follows it.
+pub const STRANDS: &str = "strands";
 pub const MAX_PASSES: u32 = 16;
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -180,6 +182,17 @@ impl GpuTimers {
                                     })
                                 })
                                 .collect();
+                            // Render passes cannot be timed on Apple GPUs:
+                            // the strands' draw is the gap to the next pass.
+                            if let Some(i) = slot.names.iter().position(|n| *n == STRANDS)
+                                && i + 1 < slot.names.len()
+                                && ticks[i * 2 + 2] >= ticks[i * 2 + 1]
+                            {
+                                self.latest.push(PassTiming {
+                                    name: "strand draw",
+                                    ms: (ticks[i * 2 + 2] - ticks[i * 2 + 1]) as f64 * self.period_ns / 1e6,
+                                });
+                            }
                             changed = true;
                         }
                     }

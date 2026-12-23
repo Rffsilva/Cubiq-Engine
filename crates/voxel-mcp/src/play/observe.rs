@@ -1336,7 +1336,10 @@ impl PlaySession {
             }
             while next + 1 < path.len() {
                 let q = DVec3::from_array(path[next].pos);
-                if flat(q, pos) < 0.45 && (q.y - pos.y).abs() < 1.0 {
+                // After a jump that failed (a door post in the way), it
+                // starts from the very spot the path says.
+                let exact = nudges > 0 && path[next + 1].leap;
+                if flat(q, pos) < if exact { 0.15 } else { 0.45 } && (q.y - pos.y).abs() < 1.0 {
                     next += 1;
                 } else {
                     break;
@@ -1385,7 +1388,11 @@ impl PlaySession {
             } else {
                 step_input.toward = Some(target.to_array());
                 step_input.jump = wp.jump && on_ground && flat(target, pos) < 1.5 && target.y > pos.y + 0.3;
-                if path.get(next + 1).is_some_and(|w| w.leap) { 2 } else { 6 }
+                let leap_next = path.get(next + 1).is_some_and(|w| w.leap);
+                if leap_next && nudges > 0 && flat(target, pos) < 1.0 {
+                    step_input.run = false;
+                }
+                if leap_next { 2 } else { 6 }
             };
             let mut legs = vec![step_input];
             if first {

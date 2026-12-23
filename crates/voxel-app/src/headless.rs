@@ -630,6 +630,13 @@ pub fn screenshot(
     let steps: u64 = eng.renderer.read_steps().iter().map(|&s| (s & 0xffff) as u64).sum();
     let px = (eng.renderer.render_size.0 * eng.renderer.render_size.1) as f64;
     println!("primary steps: {:.1} per pixel", steps as f64 / px);
+    if let Some(s) = &eng.renderer.strands {
+        let n = s.read_counts(&eng.renderer.ctx);
+        println!(
+            "strands: {} on {} voxels in {} bricks, density {:.2}",
+            n.strands, n.tufts, n.bricks, n.scale
+        );
+    }
     match save_png(path, size, &img) {
         Ok(()) => {
             let i = eng.renderer.internal_size();
@@ -767,8 +774,9 @@ type Variant = (&'static str, fn(&mut Toggles), u32);
 /// Last field: SIMD efficiency (mean steps / per-8x4-group max steps).
 type ProfileRow = (&'static str, Vec<(&'static str, Vec<f64>)>, f64, f64);
 
-const PROFILE_VARIANTS: [Variant; 10] = [
+const PROFILE_VARIANTS: [Variant; 11] = [
     ("default", |_| {}, 0),
+    ("no-strands", |t| t.strands = false, 0),
     ("no-gi", |t| t.gi = false, 0),
     ("shadow-reuse", |t| t.shadow_reuse = true, 0),
     ("no-ao", |t| t.ao = false, 0),

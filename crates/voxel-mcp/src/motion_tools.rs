@@ -8,6 +8,8 @@
 //!   recording or a source (not saved): the same report.
 //! - `motion_source`: the Kata of a movement.
 //! - `motion_match`: write a recording as Kata, and say how close it is.
+//! - `motion_from_video`: the movement of someone seen in a flat video, from
+//!   where their joints are in the picture.
 //! - `motion_compare`: how alike two movements are, on twelve measures.
 //! - `motion_delete`: remove a movement's source.
 
@@ -75,7 +77,8 @@ pub struct MotionPick {
     /// A Kata source.
     #[serde(default)]
     pub source: Option<String>,
-    /// A BVH motion capture file in the project ("refs/kick.bvh").
+    /// A BVH motion capture file in the project ("refs/kick.bvh"), or the
+    /// joints of a flat video (".json", see motion_from_video).
     #[serde(default)]
     pub file: Option<String>,
     /// A clip of this rig, however it was made (with `clip`).
@@ -170,6 +173,113 @@ pub struct MotionMatched {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<MotionClip>,
     pub note: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MotionFromVideoArgs {
+    /// A JSON file in the project with where the joints are in each picture:
+    /// {"size": [1280, 720], "fps": 30, "joints": "coco", "frames": [[[x, y, sure], ...], ...]}.
+    /// motion_language, "From a flat video", has all of it.
+    pub file: String,
+    /// What you see in the pictures and flat joints do not say: a joint is
+    /// nearer to the camera than another, or farther.
+    /// {"t": 2.0, "to": 2.4, "joint": "hand_r", "nearer_than": "chest", "by": 0.25}
+    #[serde(default)]
+    pub hints: Vec<VideoHint>,
+    /// What it is for ("kick", "walk"): checks it does that job.
+    #[serde(default)]
+    pub meant: Option<String>,
+    /// How close the text is to the movement found, in millimetres at the
+    /// end of each limb. Default 10; 30 is a sketch to edit.
+    #[serde(default)]
+    pub within_mm: Option<f64>,
+    /// The stretch to take, seconds.
+    #[serde(default)]
+    pub from: Option<f64>,
+    #[serde(default)]
+    pub to: Option<f64>,
+    /// Leave it where it is in front of the camera, instead of starting it
+    /// at the origin facing forward.
+    #[serde(default)]
+    pub keep_place: bool,
+    /// Close the best cycle into a loop between these seconds long: [0.8, 1.5] for a walk.
+    #[serde(default)]
+    pub loop_seconds: Option<[f64; 2]>,
+    /// Put it on the standard person of this height in metres (1.75 fits
+    /// the "human" rig exactly). Left out, the body has the build found.
+    #[serde(default)]
+    pub onto_height: Option<f64>,
+    /// Save it as this movement and clip.
+    #[serde(default)]
+    pub save_as: Option<String>,
+    /// The rig for save_as; default "human".
+    #[serde(default)]
+    pub save_rig: Option<String>,
+    /// For save_as: see motion_write.
+    #[serde(default)]
+    pub travel: Option<bool>,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+/// Give one of nearer_than and farther_than.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct VideoHint {
+    /// Seconds.
+    pub t: f64,
+    /// Until when; left out, only that moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+    pub joint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nearer_than: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farther_than: Option<String>,
+    /// At least how much, metres; default 0.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<f64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct VideoCamera {
+    /// Metres; the floor is 0, y is up.
+    pub pos: [f64; 3],
+    pub yaw_deg: f64,
+    pub pitch_deg: f64,
+    pub roll_deg: f64,
+    /// Whether the file said so, or it was found.
+    pub given: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UnsureStretch {
+    pub joint: String,
+    pub from: f64,
+    pub to: f64,
+    /// How far off its distance from the camera may be.
+    pub cm: f64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MotionFromVideo {
+    /// How far the body's joints are from where they were seen, in
+    /// centimetres at its distance: the middle joint, and the worst frame.
+    pub off_the_picture_cm: f64,
+    pub worst_cm: f64,
+    pub worst_at: f64,
+    /// Where the picture hardly says how far away a joint is, the worst
+    /// first: look at the video there and add hints.
+    pub unsure: Vec<UnsureStretch>,
+    /// The camera at the first frame.
+    pub camera: VideoCamera,
+    /// Joints of the file that mean nothing here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unknown_joints: Vec<String>,
+    /// What the movement looks like, with problems and fixes.
+    pub seen: Seen,
+    /// The movement as Kata, and the clip when it was saved. Its comparison
+    /// is with the movement found, not with the video.
+    pub movement: MotionMatched,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -280,6 +390,10 @@ fn written(s: &Session, a: &MotionWriteArgs) -> ApiResult<MotionWritten> {
 
 fn matched(s: &Session, a: &MotionMatchArgs) -> ApiResult<MotionMatched> {
     let (m, meant) = load(s, &a.pick)?;
+    copied(s, a, m, meant)
+}
+
+fn copied(s: &Session, a: &MotionMatchArgs, m: Motion, meant: Option<String>) -> ApiResult<MotionMatched> {
     let (m, r) = s.motion_match(
         &m,
         &Copying {
@@ -327,6 +441,58 @@ fn matched(s: &Session, a: &MotionMatchArgs) -> ApiResult<MotionMatched> {
         verdict: looked(&m, meant.as_deref()).verdict,
         clip,
         note,
+    })
+}
+
+fn from_video(s: &Session, a: MotionFromVideoArgs) -> ApiResult<MotionFromVideo> {
+    let hints: Vec<serde_json::Value> = a.hints.iter().filter_map(|h| serde_json::to_value(h).ok()).collect();
+    let (flat, l) = s.motion_from_flat(&a.file, &hints)?;
+    let r = Recording {
+        from: a.from.map(|t| t - flat.first),
+        to: a.to.map(|t| t - flat.first),
+        in_place: a.keep_place,
+        ..Default::default()
+    };
+    let m = voxel_api::session::motions::cut(l.motion, &r)?;
+    let args = MotionMatchArgs {
+        pick: MotionPick {
+            file: Some(a.file),
+            ..Default::default()
+        },
+        within_mm: Some(a.within_mm.unwrap_or(10.0)),
+        loop_seconds: a.loop_seconds,
+        onto_height: a.onto_height,
+        save_as: a.save_as,
+        save_rig: a.save_rig,
+        travel: a.travel,
+        overwrite: a.overwrite,
+    };
+    let to = |v: f64, k: f64| (v * k).round() / k + 0.0;
+    Ok(MotionFromVideo {
+        off_the_picture_cm: to(l.off * 100.0, 10.0),
+        worst_cm: to(l.worst.0 * 100.0, 10.0),
+        worst_at: to(l.worst.1 + flat.first, 100.0),
+        unsure: l
+            .unsure
+            .iter()
+            .take(12)
+            .map(|u| UnsureStretch {
+                joint: u.joint.clone(),
+                from: to(u.from + flat.first, 100.0),
+                to: to(u.to + flat.first, 100.0),
+                cm: to(u.by * 100.0, 1.0),
+            })
+            .collect(),
+        camera: VideoCamera {
+            pos: l.eye.at.to_array().map(|v| to(v, 100.0)),
+            yaw_deg: to(l.eye.yaw, 10.0),
+            pitch_deg: to(l.eye.pitch, 10.0),
+            roll_deg: to(l.eye.roll, 10.0),
+            given: flat.camera.is_some(),
+        },
+        unknown_joints: flat.unknown.clone(),
+        seen: looked(&m, a.meant.as_deref()),
+        movement: copied(s, &args, m, a.meant)?,
     })
 }
 
@@ -395,6 +561,18 @@ impl VoxelServer {
         Parameters(a): Parameters<MotionMatchArgs>,
     ) -> Result<Json<MotionMatched>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| matched(s, &a)).await
+    }
+
+    #[tool(
+        description = "Start a movement from a flat video: give where a person's joints are in each picture (a JSON file in the project, from any pose program: coco, openpose and mediapipe lists are known, or your own marks) and get the whole movement in space, on a body, with planted feet, as Kata. Says how well it lies on the picture, what the movement looks like, and where nobody could tell how far away a joint is, so you can add hints. The engine does not find the joints in the video itself. Example: {\"file\": \"refs/dance.json\", \"hints\": [{\"t\": 2.0, \"joint\": \"hand_r\", \"nearer_than\": \"chest\", \"by\": 0.25}], \"onto_height\": 1.75, \"save_as\": \"dance\"}.",
+        annotations(destructive_hint = true, idempotent_hint = true)
+    )]
+    async fn motion_from_video(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<MotionFromVideoArgs>,
+    ) -> Result<Json<MotionFromVideo>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| from_video(s, a)).await
     }
 
     #[tool(

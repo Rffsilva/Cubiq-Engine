@@ -977,7 +977,7 @@ have to keep them itself.
 - `game.set_lighting(settings)`: change any of the world's lighting
   settings for everyone while the game runs, with the same names as
   the lighting_set tool: `sun_strength`, `sun_colour`, `sky_colour`,
-  `horizon_colour`, `ambient`, `fog_m`, `fog_height`, `exposure`,
+  `horizon_colour`, `ambient`, `fog_m`, `fog_height`, `wind`, `exposure`,
   `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`...
   Settings left out stay as they are (a running day-night cycle goes
   on). `game.set_lighting(nil)` goes back to the world's own lighting.

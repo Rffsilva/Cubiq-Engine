@@ -934,6 +934,19 @@ impl Session {
         Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just defined"))
     }
 
+    /// Give any material (built-in ones too) grass blades, leaves or fur,
+    /// or take them away; `None` puts it back as it comes.
+    pub fn material_strands(
+        &mut self,
+        material: &crate::materials::MaterialRef,
+        strands: Option<&crate::strands::StrandSpec>,
+    ) -> ApiResult<crate::materials::MaterialInfo> {
+        let mut m = self.materials.clone();
+        let id = m.set_strands("material", material, strands)?;
+        self.commit_materials(m)?;
+        Ok(self.materials.list().into_iter().find(|i| i.id == id).expect("just changed"))
+    }
+
     /// Save a changed material table and tell renderers.
     pub(crate) fn commit_materials(&mut self, m: crate::materials::Materials) -> ApiResult<()> {
         let root = self.writable_project()?.root().to_path_buf();
