@@ -769,7 +769,10 @@ impl Renderer {
                     .prepare(&self.ctx, &self.flare, look, output, &self.passes.images.depth[parity].view),
             )
         };
-        let under = self.under.as_ref().filter(|u| u.len() as u64 == 4 * output.0 as u64 * output.1 as u64);
+        let under = self
+            .under
+            .as_ref()
+            .filter(|u| u.len() as u64 == 4 * output.0 as u64 * output.1 as u64);
         match (&shown, under) {
             (Some(s), Some(u)) => s.lay(&self.ctx, u),
             _ => {

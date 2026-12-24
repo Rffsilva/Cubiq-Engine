@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use glam::DVec3;
-use voxel_api::render::{FlareShot, Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer};
+use voxel_api::render::{
+    FlareShot, Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer,
+};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Event};
 use voxel_core::{Settings, WorldPos};
 use voxel_render::flare::{Backdrop, FlarePass};

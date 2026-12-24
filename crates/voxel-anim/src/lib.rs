@@ -769,8 +769,16 @@ impl Animator {
             let end = run.pace.at(to);
             let speed = run.pace.speed * rate;
             out.extend(events.into_iter().map(|e| {
-                let round = if clip.looping { ((end - e.t) / clip.length).floor().max(0.0) } else { 0.0 };
-                let ago = if speed > 1e-6 { (end - e.t - round * clip.length) / speed } else { 0.0 };
+                let round = if clip.looping {
+                    ((end - e.t) / clip.length).floor().max(0.0)
+                } else {
+                    0.0
+                };
+                let ago = if speed > 1e-6 {
+                    (end - e.t - round * clip.length) / speed
+                } else {
+                    0.0
+                };
                 Passed {
                     at: (to - ago).clamp(from, to),
                     speed,
@@ -1035,6 +1043,21 @@ mod tests {
             .map(|i| an.events(&rig, 1.0 + i as f64 * 0.05, 1.0 + (i + 1) as f64 * 0.05).len())
             .sum();
         assert!((steps as f64 - 2.0 / walk.length * 2.0).abs() <= 1.0, "{steps}");
+    }
+
+    #[test]
+    fn events_say_when_exactly_they_passed() {
+        let mut rig = builtin_rig(PLAYER_RIG).unwrap();
+        let walk = rig.clips.get_mut("walk").unwrap();
+        walk.length = 1.0;
+        walk.events = vec![ClipEvent::new(0.25, "step")];
+        let mut an = Animator::default();
+        an.play(Some("walk"), 10.0);
+        let at = |a: f64, b: f64| -> Vec<f64> { an.passed(&rig, [a, a], b).iter().map(|p| p.at).collect() };
+        let near = |got: Vec<f64>, want: f64| assert!(got.len() == 1 && (got[0] - want).abs() < 1e-9, "{got:?} {want}");
+        near(at(10.2, 10.3), 10.25);
+        near(at(12.2, 12.9), 12.25);
+        assert!(at(10.3, 11.2).is_empty());
     }
 
     #[test]

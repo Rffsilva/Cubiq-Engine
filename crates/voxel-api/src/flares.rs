@@ -349,7 +349,13 @@ impl Session {
         self.writable_check()?;
         self.flare_file(name, false)?;
         // A text that uses the name it is about to get would never end.
-        let f = parse_with(source, &|n| if n == name { Some(source.into()) } else { self.flare_source(n, false).ok() })?;
+        let f = parse_with(source, &|n| {
+            if n == name {
+                Some(source.into())
+            } else {
+                self.flare_source(n, false).ok()
+            }
+        })?;
         self.flare_save(name, source, overwrite, false)?;
         let report = report(&f);
         Ok((Arc::new(f), report))

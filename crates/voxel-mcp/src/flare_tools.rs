@@ -307,7 +307,10 @@ fn held(f: &Flare) -> bool {
 
 /// Whether it follows what it was started on.
 fn follows(f: &Flare) -> bool {
-    f.loops || f.lines.iter().any(|l| matches!(l.kind, Kind::Trail | Kind::Slash) && l.arc.hi == 0.0 && l.arc.lo == 0.0)
+    f.loops
+        || f.lines
+            .iter()
+            .any(|l| matches!(l.kind, Kind::Trail | Kind::Slash) && l.arc.hi == 0.0 && l.arc.lo == 0.0)
 }
 
 fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResult<Stand> {
@@ -379,15 +382,16 @@ fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResu
         let clip = match &a.clip {
             Some(c) => Some(rig.clips.get(c).ok_or_else(|| {
                 let all: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
-                ApiError::invalid("clip", format!("rig '{rig_name}' has no clip '{c}'"))
-                    .with_hint(format!("clips: {}", all.join(", ")))
+                ApiError::invalid("clip", format!("rig '{rig_name}' has no clip '{c}'")).with_hint(format!("clips: {}", all.join(", ")))
             })?),
             None => None,
         };
         if a.set {
             let Some(c) = clip else {
-                return Err(ApiError::invalid("clip", "a set on a rig needs the clip whose moments start its effects")
-                    .with_hint("or leave rig and part out: then every event of the set is shown"));
+                return Err(
+                    ApiError::invalid("clip", "a set on a rig needs the clip whose moments start its effects")
+                        .with_hint("or leave rig and part out: then every event of the set is shown"),
+                );
             };
             long = c.length + 0.4;
             if !c.events.iter().any(|e| on.contains_key(&e.name)) {

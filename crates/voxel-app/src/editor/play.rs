@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::{DVec3, IVec3};
+use voxel_anim::Passed;
 use voxel_api::SessionHandle;
 use voxel_api::flare_run::{Body, Cue, Flares, Moment};
-use voxel_anim::Passed;
 use voxel_api::query::RayHit;
 use voxel_net::client::{Controls, GameClient};
 use voxel_net::core::{LogLine, ServerCore};
@@ -822,8 +822,8 @@ mod tests {
             projects_root: Some(tmp.path().to_path_buf()),
         }));
         let handle = thread.handle.clone();
-        let effect = voxel_flare::BUILTIN.first().map_or("flare boom", |b| b.1);
-        let set = voxel_flare::SETS.first().map_or("set fighter", |b| b.1);
+        let effect = "flare boom\ncolor main #ffb020\nat 0 star size=2>3 life=0.3\nat 0 light size=8 life=0.3\n";
+        let set = "set fighter\non step: boom\n";
         let root = handle
             .call(move |s| {
                 s.project_create("g", None, "")?;
@@ -845,7 +845,7 @@ end)
         let mut p = Play::start(&Start::Single, &handle, &root, "ana").unwrap();
         let mut ui = PlayUi::default();
         let until = Instant::now() + std::time::Duration::from_secs(60);
-        let mut heard = false;
+        let (mut heard, mut shown) = (false, false);
         loop {
             assert!(Instant::now() < until, "ready {}, heard {heard}", ui.ready);
             for (bad, line) in p.update(1.0 / 60.0, &mut ui) {
@@ -854,7 +854,7 @@ end)
             assert!(p.objects(|_| None).is_empty());
             heard |= p.flares.running().any(|c| c.name == "boom");
             let me = p.client.core.entity;
-            if heard && p.flares.body(me).is_some_and(|b| b.has("hand_r")) {
+            if heard && shown && p.flares.body(me).is_some_and(|b| b.has("hand_r")) {
                 break;
             }
             let camera = voxel_api::render::CameraPose {
@@ -863,7 +863,7 @@ end)
                 pitch_deg: 0.0,
                 fov_deg: 70.0,
             };
-            p.flare_frame(&camera, 1.6, false);
+            shown |= !p.flare_frame(&camera, 1.6, false).is_plain();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(p.flares.take_problems().is_empty());

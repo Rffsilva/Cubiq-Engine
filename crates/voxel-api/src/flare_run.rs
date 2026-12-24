@@ -817,10 +817,10 @@ impl Flares {
                 continue;
             };
             let on = list.clone().any(|e| e.name == *name && e.part == *part);
+            let broken = !on && *stop > now;
             // Once it has ended it does not begin again: that is another one.
-            if *stop > now && !on {
-                *stop = now;
-            } else if on && now - *stop < 0.2 && *stop < now {
+            let longer = on && *stop < now && now - *stop < 0.2;
+            if broken || longer {
                 *stop = now;
             }
         }
@@ -1095,12 +1095,9 @@ mod tests {
             if name == "missing" {
                 return Err("there is no effect 'missing'".into());
             }
-            Ok(Arc::new(Flare {
-                name: name.into(),
-                seconds: 1.0,
-                loops: name.starts_with("loop"),
-                ..Default::default()
-            }))
+            let round = if name.starts_with("loop") { "loop 1" } else { "" };
+            let text = format!("flare {name}\n{round}\nat 0 star size=1 life=1\n");
+            Ok(Arc::new(voxel_flare::parse_with(&text, &|_| None).unwrap()))
         }
         fn set(&self, name: &str) -> Result<Arc<Set>, String> {
             Ok(Arc::new(Set {
@@ -1146,6 +1143,10 @@ mod tests {
             rot: DQuat::IDENTITY,
             line: [at, at + DVec3::Y],
             on: on.map(str::to_string),
+            limb: on.is_none().then_some(Limb {
+                ends: [at, at - DVec3::Y * 0.5],
+                radius: 0.05,
+            }),
         };
         let mut b = Body::plain(DVec3::new(x, 0.0, 0.0), 90.0, 1.8, 0.5);
         b.parts = vec![
@@ -1195,8 +1196,11 @@ mod tests {
             past: &f.past,
         };
         assert!((s.spot("body", 1.505).unwrap().pos.x - 1.505).abs() < 1e-6);
-        assert!((s.spot("here", 1.9).unwrap().pos.x - 1.0).abs() < 1e-6, "here stays");
-        assert_eq!(s.spot("target", 2.0).unwrap().pos, DVec3::new(10.0, 1.8f32 as f64 * 0.55, 0.0));
+        assert!(
+            (s.spot("here", 1.9).unwrap().pos.x - 1.9).abs() < 1e-6,
+            "a loop on a whole body goes along"
+        );
+        assert_eq!(s.spot("target", 2.0).unwrap().pos, DVec3::new(10.0, 0.0, 0.0), "its feet");
         let blade = s.spot("sword", 2.0).unwrap();
         assert_eq!(blade.line.unwrap()[1].y, 2.0);
         // An arm in one piece ends in the hand.
@@ -1283,7 +1287,7 @@ mod tests {
 
     #[test]
     fn clip_moments_go_round() {
-        let e = |t, n: &str| voxel_anim::ClipEvent { t, name: n.into() };
+        let e = |t, n: &str| voxel_anim::ClipEvent::new(t, n);
         let mut c = Clip {
             length: 1.0,
             looping: true,
@@ -1308,5 +1312,104 @@ mod tests {
         assert!((b.parts[0].at - DVec3::new(0.45, 1.25, 0.35)).length() < 1e-6, "{}", b.parts[0].at);
         assert_eq!(colour("#ffffff"), Some([1.0; 3]));
         assert_eq!(colour("red"), None);
+    }
+
+    #[test]
+    fn limbs_move_with_the_body_and_things_without_parts_have_one() {
+        let mut f = Flares::default();
+        let on = Cue {
+            entity: Some(7),
+            target: Some(Target::Entity(8)),
+            ..cue(1, "loop_aura")
+        };
+        f.start(&Fake, on);
+        f.track(7, 1.0, body(0.0));
+        f.track(7, 2.0, body(4.0));
+        f.track(8, 1.0, Body::plain(DVec3::X * 9.0, 0.0, 2.0, 1.0));
+        f.track(8, 2.0, Body::plain(DVec3::X * 9.0, 0.0, 2.0, 1.0));
+        f.look(2.0, &view());
+        let s = On {
+            r: &f.running[0],
+            past: &f.past,
+        };
+        let mine = s.limbs("body", 1.5);
+        assert_eq!(mine.len(), 1, "the arm, not the sword it carries");
+        assert_eq!(mine[0].ends[0], DVec3::new(2.0, 1.2, 0.4));
+        let its = s.limbs("target", 2.0);
+        assert_eq!(
+            (its.len(), its[0].ends[0], its[0].ends[1]),
+            (1, DVec3::new(9.0, 0.5, 0.0), DVec3::new(9.0, 1.5, 0.0))
+        );
+        // Its feet are the ground of a loop that goes along.
+        assert_eq!(s.spot("ground", 1.5).unwrap().pos, DVec3::X * 2.0);
+    }
+
+    #[test]
+    fn a_stretch_ends_with_the_movement_that_holds_it() {
+        let mut f = Flares::default();
+        f.sets(
+            &Fake,
+            &[SetOn {
+                entity: 7,
+                set: "ninja".into(),
+                colors: BTreeMap::new(),
+            }],
+            0.0,
+        );
+        f.track(7, 1.0, body(0.0));
+        let mut e = voxel_anim::ClipEvent::new(0.2, "hit");
+        (e.until, e.part) = (Some(0.8), Some("sword".into()));
+        // A clip at half speed: the stretch takes twice as long.
+        let m = Moment::from(&voxel_anim::Passed {
+            at: 1.0,
+            speed: 0.5,
+            event: e.clone(),
+        });
+        assert!((m.until.unwrap() - 2.2).abs() < 1e-9);
+        f.moment(&Fake, 7, &m);
+        let stop = |f: &Flares| f.running[1].play.stop.unwrap();
+        f.lasting(7, 1.5, std::iter::once(&e));
+        assert!((stop(&f) - 2.2).abs() < 1e-9);
+        // Held at its end it goes on; broken off it stops at once.
+        f.lasting(7, 2.3, std::iter::once(&e));
+        assert_eq!(stop(&f), 2.3);
+        f.moment(
+            &Fake,
+            7,
+            &Moment {
+                t: 3.0,
+                until: Some(4.0),
+                ..m
+            },
+        );
+        let last = f.running.len() - 1;
+        f.lasting(7, 3.4, std::iter::empty());
+        assert_eq!(f.running[last].play.stop, Some(3.4));
+    }
+
+    #[test]
+    fn a_hit_without_a_part_lands_before_the_chest() {
+        let mut f = Flares::default();
+        let on = SetOn {
+            entity: 7,
+            set: "ninja".into(),
+            colors: BTreeMap::new(),
+        };
+        f.sets(&Fake, &[on], 0.0);
+        f.track(7, 1.0, body(0.0));
+        let hit = Moment {
+            name: "hit".into(),
+            t: 1.0,
+            ..Default::default()
+        };
+        f.moment(&Fake, 7, &hit);
+        f.look(1.0, &view());
+        let s = On {
+            r: &f.running[0],
+            past: &f.past,
+        };
+        let at = s.spot("here", 1.0).unwrap().pos;
+        // It faces +z.
+        assert!((at.y - 1.22).abs() < 0.02 && (at.z - 0.72).abs() < 0.02, "{at}");
     }
 }

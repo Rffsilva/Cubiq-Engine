@@ -55,15 +55,19 @@ impl VoxelServer {
             let file = self
                 .session_call(move |s| s.import_path(&name).map_err(|e| e.with_field("file")))
                 .await?;
-            let gpu = self.renderer()?;
-            let info = gpu.info();
+            // Without a GPU the film's own mistakes are still told.
+            let gpu = self.renderer();
             let (root, dir) = self.session_call(|s| Ok((s.project_root()?, s.output_dir("renders")?))).await?;
             let (times, blur) = (a.times.clone(), a.blur);
             let cancel = Cancel::new(Some(RENDER_TIMEOUT));
             let _stop = Stop(cancel.clone());
             // Building models and cloth takes a while: not on the session.
-            let work = tokio::task::spawn_blocking(move || pictures(&file, &times, w, blur, gpu.as_ref(), &cancel));
-            let (shots, blurred) = tokio::select! {
+            let work = tokio::task::spawn_blocking(move || {
+                let mut set = checked(&file, &times)?;
+                let gpu = gpu?;
+                pictures(&mut set, &times, w, blur, gpu.as_ref(), &cancel).map(|p| (p, gpu.info()))
+            });
+            let ((shots, blurred), info) = tokio::select! {
                 r = work => r.map_err(|e| ApiError::internal(e.to_string()))??,
                 _ = ct.cancelled() => return Err(ApiError::new(ErrorCode::Cancelled, "cancelled")),
             };
@@ -110,25 +114,31 @@ impl Drop for Stop {
 
 type Shot = (f64, Image, CameraPose);
 
+/// The film, when it has all these moments.
+fn checked(file: &std::path::Path, times: &[f64]) -> Result<Set, ApiError> {
+    let set = Set::load(file)?;
+    let end = set.film.seconds;
+    if times.iter().any(|t| !(0.0..=end).contains(t)) {
+        return Err(ApiError::invalid("times", format!("the film runs from 0 to {end} s")));
+    }
+    Ok(set)
+}
+
 /// The pictures, and whether the film has motion blur at any of them.
 fn pictures(
-    file: &std::path::Path,
+    set: &mut Set,
     times: &[f64],
     width: u32,
     blur: bool,
     gpu: &dyn WorldRenderer,
     cancel: &Cancel,
 ) -> Result<(Vec<Shot>, bool), ApiError> {
-    let mut set = Set::load(file)?;
     let end = set.film.seconds;
     let times: Vec<f64> = if times.is_empty() {
         (0..6).map(|i| end * i as f64 / 5.0).collect()
     } else {
         times.to_vec()
     };
-    if times.iter().any(|t| !(0.0..=end).contains(t)) {
-        return Err(ApiError::invalid("times", format!("the film runs from 0 to {end} s")));
-    }
     let height = (width as u64 * set.film.height as u64 / set.film.width.max(1) as u64).clamp(16, 4096) as u32;
     let blurred = times.iter().any(|t| set.moments(*t).len() > 1);
     if !blur {

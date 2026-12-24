@@ -298,7 +298,10 @@ pub trait WorldRenderer: Send + Sync {
     /// Pictures of drawn effects without a world: quick.
     fn flares(&self, shots: Vec<FlareShot>, cancel: &Cancel) -> ApiResult<Vec<Image>> {
         let _ = (shots, cancel);
-        Err(ApiError::new(ErrorCode::FailedPrecondition, "this renderer cannot draw effects alone"))
+        Err(ApiError::new(
+            ErrorCode::FailedPrecondition,
+            "this renderer cannot draw effects alone",
+        ))
     }
     /// The session's events, in order: invalidate what changed.
     fn on_event(&self, event: &Event);

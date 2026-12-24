@@ -278,8 +278,9 @@ Written as text in Flare (`flare_write`, `flare_language`;
 The server only says when one starts and stops; every player's window
 draws it, so even a storm of them costs no traffic.
 - `game.flare(name, where, opts?)`: start one and return its id. `where`
-  is a position, or an entity's id: then it moves with that entity as the
-  effect says. Options: `target` (a position or an entity's id: beams and
+  is a position, or an entity's id: a looping effect then goes along with
+  it, a short one stays where it began unless it hangs on a `part` or
+  its lines say `on=body`. Options: `target` (a position or an entity's id: beams and
   dashes go there), `part` (`"hand_r"`, `"foot_l"`, `"sword"` or the name
   of a thing it carries: the effect hangs on that part of its rig), `dir`
   ({x, y, z}, the way it faces; default the entity's), `scale` (1), `color
