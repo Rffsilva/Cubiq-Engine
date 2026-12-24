@@ -694,65 +694,6 @@ pub fn viewport(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, c: &mut 
     busy || c.drag.is_some()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// One egui frame with these pointer events over a 1000 x 600 viewport
-    /// showing the screen; returns what `viewport` said (true: the click
-    /// was the screen's).
-    fn frame(ctx: &egui::Context, c: &mut ScreensUi, events: Vec<egui::Event>) -> bool {
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
-        let raw = egui::RawInput {
-            screen_rect: Some(rect),
-            events,
-            ..Default::default()
-        };
-        let mut busy = false;
-        let mut out = ctx.run_ui(raw, |ui| {
-            let resp = ui.interact(rect, ui.scope_id().with("viewport"), egui::Sense::click_and_drag());
-            busy = viewport(ui, rect, &resp, c);
-        });
-        // No GPU here to take the font texture.
-        out.textures_delta.clear();
-        busy
-    }
-
-    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        }
-    }
-
-    #[test]
-    fn a_click_on_an_element_is_not_passed_to_the_tool_behind() {
-        let layout = voxel_ui::example();
-        let mut c = ScreensUi::default();
-        c.opened("hud".into(), &layout);
-        c.preview = true;
-        // The middle of the first element, where the preview draws it.
-        let p = layout.place(1000.0, 600.0, &layout.preview).remove(0);
-        let at = egui::pos2((p.rect[0] + p.rect[2] / 2.0) as f32, (p.rect[1] + p.rect[3] / 2.0) as f32);
-        let ctx = egui::Context::default();
-        assert!(!frame(&ctx, &mut c, vec![egui::Event::PointerMoved(at)]));
-        // Pressed and let go within one frame (a quick click, a slow frame).
-        assert!(frame(&ctx, &mut c, vec![button(at, true), button(at, false)]));
-        assert_eq!(c.selected, Some(p.index));
-        assert!(!frame(&ctx, &mut c, vec![]), "the drag ended with the click");
-        // Pressed in one frame, let go in a later one: busy for both.
-        assert!(frame(&ctx, &mut c, vec![button(at, true)]));
-        assert!(frame(&ctx, &mut c, vec![button(at, false)]));
-        // A click beside every element goes to the tool, and unpicks.
-        let empty = egui::pos2(500.0, 300.0);
-        assert!(!frame(&ctx, &mut c, vec![egui::Event::PointerMoved(empty)]));
-        assert!(!frame(&ctx, &mut c, vec![button(empty, true), button(empty, false)]));
-        assert_eq!(c.selected, None);
-    }
-}
-
 /// What players type into the inputs of the game screen.
 #[derive(Clone, Debug, Default)]
 pub struct Typing {
@@ -849,4 +790,63 @@ fn game_font(painter: &egui::Painter, size: f32) -> egui::FontId {
     let fam = egui::FontFamily::Name(GAME_FONTS.into());
     let has = painter.ctx().fonts(|f| f.families().contains(&fam));
     egui::FontId::new(size, if has { fam } else { egui::FontFamily::Proportional })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One egui frame with these pointer events over a 1000 x 600 viewport
+    /// showing the screen; returns what `viewport` said (true: the click
+    /// was the screen's).
+    fn frame(ctx: &egui::Context, c: &mut ScreensUi, events: Vec<egui::Event>) -> bool {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            events,
+            ..Default::default()
+        };
+        let mut busy = false;
+        let mut out = ctx.run_ui(raw, |ui| {
+            let resp = ui.interact(rect, ui.scope_id().with("viewport"), egui::Sense::click_and_drag());
+            busy = viewport(ui, rect, &resp, c);
+        });
+        // No GPU here to take the font texture.
+        out.textures_delta.clear();
+        busy
+    }
+
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_click_on_an_element_is_not_passed_to_the_tool_behind() {
+        let layout = voxel_ui::example();
+        let mut c = ScreensUi::default();
+        c.opened("hud".into(), &layout);
+        c.preview = true;
+        // The middle of the first element, where the preview draws it.
+        let p = layout.place(1000.0, 600.0, &layout.preview).remove(0);
+        let at = egui::pos2((p.rect[0] + p.rect[2] / 2.0) as f32, (p.rect[1] + p.rect[3] / 2.0) as f32);
+        let ctx = egui::Context::default();
+        assert!(!frame(&ctx, &mut c, vec![egui::Event::PointerMoved(at)]));
+        // Pressed and let go within one frame (a quick click, a slow frame).
+        assert!(frame(&ctx, &mut c, vec![button(at, true), button(at, false)]));
+        assert_eq!(c.selected, Some(p.index));
+        assert!(!frame(&ctx, &mut c, vec![]), "the drag ended with the click");
+        // Pressed in one frame, let go in a later one: busy for both.
+        assert!(frame(&ctx, &mut c, vec![button(at, true)]));
+        assert!(frame(&ctx, &mut c, vec![button(at, false)]));
+        // A click beside every element goes to the tool, and unpicks.
+        let empty = egui::pos2(500.0, 300.0);
+        assert!(!frame(&ctx, &mut c, vec![egui::Event::PointerMoved(empty)]));
+        assert!(!frame(&ctx, &mut c, vec![button(empty, true), button(empty, false)]));
+        assert_eq!(c.selected, None);
+    }
 }
