@@ -291,8 +291,24 @@ impl Spot {
 /// [`LOOK_BACK`] seconds). Names: `here` (where the effect was started),
 /// `body` (the entity it follows: its feet), `target`, a body part or held
 /// thing (`hand_r`, `sword`).
+///
+/// `ground` is the height things land on, where a stage knows it.
 pub trait Stage {
     fn spot(&self, name: &str, t: f64) -> Option<Spot>;
+
+    /// The limbs of the body `name` stands for (`body`, `target`), for
+    /// figures drawn from energy and flames that hug it.
+    fn limbs(&self, _name: &str, _t: f64) -> Vec<Limb> {
+        Vec::new()
+    }
+}
+
+/// A rounded stick: one limb, the trunk, the head.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limb {
+    pub ends: [DVec3; 2],
+    /// Metres.
+    pub radius: f32,
 }
 
 /// How far back a trail may ask, seconds.

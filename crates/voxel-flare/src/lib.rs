@@ -14,6 +14,6 @@ mod report;
 
 pub use builtin::{BUILTIN, SETS};
 pub use draw::*;
-pub use lang::{Fault, Flare, LANGUAGE, Set, parse, parse_set};
+pub use lang::{Fault, Flare, LANGUAGE, Line, KINDS, Kind, Set, hex, parse, parse_set, parse_with};
 pub use play::{Play, play};
 pub use report::{Report, report};
