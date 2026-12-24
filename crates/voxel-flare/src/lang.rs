@@ -190,6 +190,8 @@ pub enum Kind {
     Flash,
     Impact,
     Dim,
+    /// A painted picture in place of the world, behind those it is about.
+    Backdrop,
     Blur,
     Split,
     Focus,
@@ -218,6 +220,7 @@ pub const KINDS: &[(&str, Kind)] = &[
     ("flash", Kind::Flash),
     ("impact", Kind::Impact),
     ("dim", Kind::Dim),
+    ("backdrop", Kind::Backdrop),
     ("blur", Kind::Blur),
     ("split", Kind::Split),
     ("focus", Kind::Focus),
@@ -233,7 +236,7 @@ impl Kind {
     pub fn is_screen(self) -> bool {
         matches!(
             self,
-            Self::Flash | Self::Impact | Self::Dim | Self::Blur | Self::Split | Self::Focus | Self::Shake
+            Self::Flash | Self::Impact | Self::Dim | Self::Backdrop | Self::Blur | Self::Split | Self::Focus | Self::Shake
         )
     }
 }
@@ -264,6 +267,9 @@ pub enum Way {
     /// The way the place faces or travels.
     Forward,
     Back,
+    /// Where the place looks: a head where its face does, a hand or a blade
+    /// where it points.
+    Front,
     /// To the target.
     Target,
     Any,
@@ -286,6 +292,29 @@ pub enum Within {
     /// Along the blade, hand or foot it is on.
     Blade,
 }
+
+/// What a backdrop shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paint {
+    /// Wedges bursting from the place, drawn anew 12 times a second.
+    Burst = 0,
+    /// Speed lines racing the other way than `dir`.
+    Lines = 1,
+    /// Fire from below and sparks rising.
+    Embers = 2,
+    /// Broad strokes of a dry brush across `dir`'s line.
+    Brush = 3,
+    /// One flat colour.
+    Plain = 4,
+}
+
+const PAINTS: &[(&str, Paint)] = &[
+    ("burst", Paint::Burst),
+    ("lines", Paint::Lines),
+    ("embers", Paint::Embers),
+    ("brush", Paint::Brush),
+    ("plain", Paint::Plain),
+];
 
 /// What a change of the whole picture spares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +408,8 @@ pub struct Line {
     pub ago: f32,
     /// Figures: what their limbs are made of.
     pub of: Kind,
+    /// Backdrops: what is painted.
+    pub paint: Paint,
     /// Screen lines, flashes, lights: how strongly.
     pub amount: Value,
     /// Metres beyond which the screen no longer notices.
@@ -422,6 +453,11 @@ impl Flare {
     /// that keeps silhouettes, a dimming that spares them).
     pub fn sees_bodies(&self) -> bool {
         self.lines.iter().any(|l| l.bodies.is_some() || l.keep == Keep::Body)
+    }
+
+    /// Whether it may put something in the world's place.
+    pub fn has_backdrop(&self) -> bool {
+        self.lines.iter().any(|l| l.kind == Kind::Backdrop)
     }
 
     /// Longest any line goes on after it was last started.
@@ -675,6 +711,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         jag: 0.12,
         ago: 0.0,
         of: Kind::Beam,
+        paint: Paint::Burst,
         amount: v(1.0),
         near: 40.0,
         ink: Ink::Fixed([0.0, 0.0, 0.0, 1.0]),
@@ -865,6 +902,13 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         Kind::Dim => {
             l.life = Num::new(1.0);
             l.amount = Curve::line(&[0.0, 0.7, 0.7, 0.0]);
+        }
+        Kind::Backdrop => {
+            l.life = Num::new(0.5);
+            l.eaten = v(0.0);
+            l.dir = Way::Ahead;
+            // As the picture needs it: bursts are drawn anew, the rest moves.
+            l.boil = -1.0;
         }
         Kind::Blur => {
             l.life = Num::new(0.25);
@@ -1256,6 +1300,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                     "ahead" => Way::Ahead,
                     "forward" => Way::Forward,
                     "back" => Way::Back,
+                    "front" => Way::Front,
                     "target" => Way::Target,
                     "any" => Way::Any,
                     _ => {
@@ -1264,7 +1309,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                             [a, b, c] if a * a + b * b + c * c > 1e-6 => Way::Fixed([a, b, c]),
                             _ => {
                                 return Err(word(
-                                    "out, in, up, down, ahead, forward, back, target, any, or three numbers forward,up,right: dir=-1,0.5,0",
+                                    "out, in, up, down, ahead, forward, back, front, target, any, or three numbers forward,up,right: dir=-1,0.5,0",
                                 ));
                             }
                         }
@@ -1320,6 +1365,13 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             "tilt" => l.tilt = c.num(k, v, -360.0, 360.0)?,
             "jag" => l.jag = c.real(k, v, 0.0, 1.0)?,
             "ago" => l.ago = c.real(k, v, 0.0, 1.0)?,
+            "of" if kind == Kind::Backdrop => {
+                l.paint = PAINTS
+                    .iter()
+                    .find(|p| p.0 == v)
+                    .map(|p| p.1)
+                    .ok_or_else(|| word("burst, lines, embers, brush or plain"))?;
+            }
             "of" => {
                 l.of = match v {
                     "beam" => Kind::Beam,

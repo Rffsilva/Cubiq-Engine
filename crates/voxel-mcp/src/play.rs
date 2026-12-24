@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use glam::{DVec2, DVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use voxel_api::flare_run::Alone;
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 use voxel_net::client::{ClientCore, Controls};
 use voxel_net::core::{CoreAccess, GameRules, LogLine, ServerCore};
@@ -2086,7 +2087,8 @@ impl PlaySession {
         let mut w = self.core.session.world_terrain_ref()?;
         // A camera behind the player shows the player's own figure too.
         let outside = self.camera_outside(skip);
-        let (objects, people) = self.scene(skip.filter(|_| !outside), back);
+        let alone = self.alone(skip, back);
+        let (objects, people) = self.scene(skip.filter(|_| !outside), back, alone.as_ref());
         (w.objects, w.people) = (std::sync::Arc::new(objects), std::sync::Arc::new(people));
         let time = (self.core.sim.tick as f64 - back) * voxel_sim::DT;
         // The time of day and lighting the game's scripts set (for this
@@ -2196,14 +2198,22 @@ impl PlaySession {
     }
 
     /// The game's entities to draw at this tick (see [`Self::world_ref`]).
-    fn scene(&self, skip: Option<u32>, back: f64) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
+    fn scene(
+        &self,
+        skip: Option<u32>,
+        back: f64,
+        alone: Option<&Alone>,
+    ) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
         use voxel_api::session::figures::{Figure, playing};
         let dt = voxel_sim::DT;
+        // A backdrop in the world's place leaves few in the picture.
+        let figure = |e: &voxel_sim::Entity| e.rig.is_some() || e.character.is_some();
         let figs: Vec<Figure<'_>> = self
             .core
             .sim
             .entities
             .values()
+            .filter(|e| alone.is_none_or(|a| a.keeps(e.id.0, figure(e))))
             .filter(|e| Some(e.id.0) != skip && !e.hidden() && (e.rig.is_some() || e.model.is_some() || e.character.is_some()))
             .map(|e| {
                 let motion = self.motion_of(e);
@@ -2227,7 +2237,9 @@ impl PlaySession {
             .collect();
         let t = (self.core.sim.tick as f64 - back) * dt;
         let (mut out, people) = self.core.session.scene(&figs, t);
-        out.extend(self.effect_objects(skip, t));
+        if alone.is_none() {
+            out.extend(self.effect_objects(skip, t));
+        }
         (out, people)
     }
 

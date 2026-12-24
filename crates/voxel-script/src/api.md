@@ -282,8 +282,14 @@ draws it, so even a storm of them costs no traffic.
   it, a short one stays where it began unless it hangs on a `part` or
   its lines say `on=body`. Options: `target` (a position or an entity's id: beams and
   dashes go there), `part` (`"hand_r"`, `"foot_l"`, `"sword"` or the name
-  of a thing it carries: the effect hangs on that part of its rig), `dir`
-  ({x, y, z}, the way it faces; default the entity's), `scale` (1), `color
+  of a thing it carries: the effect hangs on that part of its rig), `offset`
+  ({x, y, z} metres from the middle of the part, in its own frame: forward,
+  up, right; a mouth is some way before the middle of a `head`),
+  `target_part` (it goes to this part of the target entity and stays on
+  it), `dir` ({x, y, z}, the way it faces; default the entity's; `"part"`:
+  where the `part` looks or points, whatever the body does), `with`
+  ({ids}: who stays, besides the entity and the target, while a
+  `backdrop` hides the world), `scale` (1), `color
   = "#rrggbb"` (its main colour) or `colors = {main = "#ff8020", rim =
   "#fff0c0"}` (names the effect gives its colours), `seconds` (a looping
   effect stops after them; without it, it runs until stopped), `player`
@@ -303,6 +309,11 @@ Players who join later see the loops that run.
 local aura = game.flare("aura", me, {color = "#ffd040"})
 game.after(3, function() game.flare_stop(aura) end)
 game.flare("beam", me, {part = "hand_r", target = enemy})
+-- From a cat's mouth to a wasp's sting, on both while both move.
+game.flare("beam", cat, {part = "head", offset = {x = 0.12, y = -0.03, z = 0},
+    target = wasp, target_part = "sting"})
+-- The room is gone for the blow: only these two stay.
+game.flare("backdrop_burst", cat, {target = wasp})
 game.flare_set(me, "fighter", {colors = {main = "#40a0ff"}})
 ```
 

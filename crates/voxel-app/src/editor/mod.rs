@@ -1825,7 +1825,9 @@ impl EditorApp {
             inst.extend(self.hand_objects());
             let models = self.object_models.iter().map(|(n, m)| (n, m.id, m.voxel_size));
             self.game.as_mut().unwrap().smooth_things(&mut inst, models);
-            inst.extend(self.particle_objects());
+            if self.game.as_ref().is_some_and(|g| g.alone.is_none()) {
+                inst.extend(self.particle_objects());
+            }
             if let Some(g) = &mut self.gfx {
                 g.eng.renderer.objects.set_instances(inst);
                 let people = std::mem::take(&mut self.game.as_mut().unwrap().people);

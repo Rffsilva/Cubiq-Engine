@@ -105,13 +105,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 start,
                 pos: pos.to_array(),
                 entity: on,
-                part: None,
-                target: None,
-                dir: None,
-                scale: None,
-                colors: BTreeMap::new(),
-                stop: None,
-                player: None,
+                ..Default::default()
             };
             for pair in t.iter().flat_map(|t| t.pairs::<String, Value>()) {
                 let (k, v) = pair?;
@@ -133,6 +127,27 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                         };
                         cue.part = Some(s.to_str()?.to_string());
                     }
+                    "target_part" => {
+                        let Value::String(s) = &v else {
+                            return Err(rt_err(format!("{W}: target_part must be a name such as \"head\"")));
+                        };
+                        cue.target_part = Some(s.to_str()?.to_string());
+                    }
+                    "offset" => cue.offset = Some(vec3(&v, "game.flare: offset")?.to_array()),
+                    "with" => {
+                        let Value::Table(t) = &v else {
+                            return Err(rt_err(format!("{W}: with must be a list of entity ids, {{a, b}}")));
+                        };
+                        for e in t.sequence_values::<Value>() {
+                            let e = entity(&a, &e?, "game.flare: with")?;
+                            cue.with
+                                .push(e.ok_or_else(|| rt_err(format!("{W}: with must be a list of entity ids, {{a, b}}")))?);
+                        }
+                        if cue.with.len() > 64 {
+                            return Err(rt_err(format!("{W}: at most 64 entities in with")));
+                        }
+                    }
+                    "dir" if matches!(&v, Value::String(s) if s.as_bytes() == b"part") => cue.aims = true,
                     "dir" => {
                         let d = vec3(&v, "game.flare: dir")?;
                         if d.length() < 1e-6 {
@@ -152,7 +167,7 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     }
                     _ => {
                         return Err(rt_err(format!(
-                            "{W}: unknown option '{k}' (options: target, part, dir, scale, color, colors, seconds, player)"
+                            "{W}: unknown option '{k}' (options: part, offset, target, target_part, dir, with, scale, color, colors, seconds, player)"
                         )));
                     }
                 }
@@ -161,6 +176,28 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                 (Some(p), Some(id)) => check_part(&a, id, p)?,
                 (Some(_), None) => return Err(rt_err(format!("{W}: part needs an entity's id as where, not a place"))),
                 _ => {}
+            }
+            if cue.aims && cue.part.is_none() {
+                return Err(rt_err(format!("{W}: dir = \"part\" needs a part: part = \"head\"")));
+            }
+            let foe = match cue.target {
+                Some(Target::Entity(e)) => Some(e),
+                _ => None,
+            };
+            match (&cue.target_part, foe) {
+                (Some(p), Some(e)) => check_part(&a, e, p)?,
+                (Some(_), None) => return Err(rt_err(format!("{W}: target_part needs an entity's id as target"))),
+                _ => {}
+            }
+            // Parts of the target the effect itself names.
+            if let Some(e) = foe {
+                for l in &flare.lines {
+                    for n in [&l.on, &l.to] {
+                        if let Some(p) = n.strip_prefix("target.") {
+                            check_part(&a, e, p)?;
+                        }
+                    }
+                }
             }
             a.flares
                 .start(cue, flare.seconds, flare.loops)

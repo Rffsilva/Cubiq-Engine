@@ -10,7 +10,7 @@ use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_anim::Rig;
-use voxel_api::flare_run::{Body, Cue, Flares, Target, moments, put};
+use voxel_api::flare_run::{Alone, Body, Cue, Flares, Target, moments, put};
 use voxel_api::render::{CameraPose, WorldRef};
 use voxel_api::session::figures::playing;
 use voxel_net::core::EFFECT_RADIUS;
@@ -96,6 +96,9 @@ impl PlaySession {
             Some(Target::Entity(e)) => s.push_str(&format!(" to {}", self.named(e))),
             Some(Target::Pos(p)) => s.push_str(&format!(" to [{:.1}, {:.1}, {:.1}]", p[0], p[1], p[2])),
             None => {}
+        }
+        if let Some(p) = &c.target_part {
+            s.push_str(&format!(" ({p})"));
         }
         s
     }
@@ -309,6 +312,21 @@ impl PlaySession {
             out.extend(moments(c, now - DT, now, |t| t));
         }
         out
+    }
+
+    /// Where the next picture is taken from: tell it before
+    /// [`Self::world_ref`], so that a backdrop knows who is near.
+    pub fn seen_from(&mut self, camera: &CameraPose, size: (u32, u32)) {
+        self.flares
+            .run
+            .seen_from(&Flares::view(camera, size.0 as f32 / size.1.max(1) as f32));
+    }
+
+    /// Who is still in the picture `me` sees while a backdrop hides the
+    /// world (none: everything is).
+    pub(super) fn alone(&mut self, me: Option<u32>, back: f64) -> Option<Alone> {
+        let now = (self.core.sim.tick as f64 - back) * DT;
+        self.flares.run.alone(now, |c| c.player.is_none_or(|p| me.is_none_or(|m| m == p)))
     }
 
     /// Puts the drawn effects as `camera` sees them now into a picture's

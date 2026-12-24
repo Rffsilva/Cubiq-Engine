@@ -314,7 +314,14 @@ impl State {
                     color: (*c).into(),
                 })
                 .collect();
-            let (px, far) = stage(&view, size, &sticks, &s.frame.lamps, s.light);
+            let (px, far) = stage(
+                &view,
+                size,
+                &sticks,
+                &s.frame.lamps,
+                s.light,
+                s.frame.screen.backdrop.is_some_and(|b| b.full),
+            );
             Ok(Image {
                 width: s.width,
                 height: s.height,

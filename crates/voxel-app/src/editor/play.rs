@@ -132,6 +132,8 @@ pub struct Play {
     pub clip_events: Vec<(DVec3, String)>,
     /// Effects written in Flare, as this screen shows them.
     pub flares: Flares,
+    /// Who is in the picture while a backdrop hides the world.
+    pub alone: Option<voxel_api::flare_run::Alone>,
     /// Boxes of carried and plain models in metres, for the effects on them.
     sizes: std::collections::HashMap<String, Option<DVec3>>,
     /// What went wrong before the first frame, for the log.
@@ -286,6 +288,7 @@ impl Play {
             stage: Default::default(),
             clip_events: Vec::new(),
             flares: Flares::default(),
+            alone: None,
             sizes: Default::default(),
             early: Vec::new(),
         }
@@ -523,6 +526,8 @@ impl Play {
         self.people.clear();
         self.stage.clear();
         self.take_flares(t);
+        let me = self.client.core.entity;
+        self.alone = self.flares.alone(t, |c| c.player.is_none_or(|p| p == me));
         let mut seen = std::collections::HashSet::new();
         let drawn = self.drawn(now);
         let mut moments = self.pose_all(&drawn, t);
@@ -531,6 +536,11 @@ impl Play {
             if e.hidden {
                 continue;
             }
+            // A backdrop in the world's place leaves few in the picture.
+            let gone = self
+                .alone
+                .as_ref()
+                .is_some_and(|a| !a.keeps(e.id, e.rig.is_some() || e.player.is_some()));
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
             let feet = DVec3::from_array(e.pos);
             if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
@@ -540,6 +550,9 @@ impl Play {
                 self.follow(&e, Some((&rig, &local)), &events, t);
                 for p in events {
                     self.clip_events.push((feet, p.event.name));
+                }
+                if gone {
+                    continue;
                 }
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {
@@ -556,6 +569,9 @@ impl Play {
                 continue;
             }
             self.follow(&e, None, &[], t);
+            if gone {
+                continue;
+            }
             // Without a rig, carried models hang from the feet ("body").
             let scale = e.scale.unwrap_or(1.0);
             let body = e.rot.map_or(rot, |q| glam::DQuat::from_array(q).normalize());
@@ -765,7 +781,9 @@ impl Play {
     /// What the running effects show to `camera` now. After
     /// [`Play::objects`]. In a cutscene the camera is nobody's eyes.
     pub fn flare_frame(&mut self, camera: &voxel_api::render::CameraPose, aspect: f32, cutscene: bool) -> voxel_flare::Frame {
+        let view = Flares::view(camera, aspect);
         if self.flares.idle() {
+            self.flares.seen_from(&view);
             return Default::default();
         }
         let now = self.now();
@@ -774,7 +792,6 @@ impl Play {
         let me = core.entity;
         let look = &core.first_person.camera;
         let eyes = !cutscene && !look.third_person && look.at.is_none();
-        let view = Flares::view(camera, aspect);
         let sees = |c: &Cue| c.player.is_none_or(|p| p == me);
         let out = if eyes {
             self.flares.look_through(me, t, &view, sees)
@@ -1002,5 +1019,59 @@ end)
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(p.flares.take_problems().is_empty());
+    }
+
+    /// While a backdrop is in the world's place only those it is about are
+    /// drawn, and then all come back.
+    #[test]
+    fn a_backdrop_leaves_only_those_it_is_about() {
+        let tmp = tempfile::tempdir().unwrap();
+        let thread = SessionHandle::spawn(voxel_api::Session::new(voxel_api::SessionConfig {
+            projects_root: Some(tmp.path().to_path_buf()),
+        }));
+        let handle = thread.handle.clone();
+        let root = handle
+            .call(move |s| {
+                s.project_create("g", None, "")?;
+                s.world_create("lvl", "flat", &serde_json::json!({"height": 0}), 1, "", true)?;
+                s.entity_place(&serde_json::from_value(serde_json::json!({"kind": "spawn", "pos": [0, 0, 0]})).unwrap())?;
+                s.flare_write("gone", "flare gone\nat 0 backdrop life=1\n", false)?;
+                s.project_root()
+            })
+            .unwrap();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = r#"
+game.on("join", function(p)
+    local function put(n, z) return game.spawn{kind = "npc", name = n, pos = {x = 4, y = 0, z = z}, rig = "player"} end
+    local foe = put("foe", 0)
+    put("sofa", 2)
+    game.after(1, function() game.flare("gone", p, {target = foe}) end)
+end)
+"#;
+        std::fs::write(root.join("scripts/main.luau"), script).unwrap();
+        let mut p = Play::start(&Start::Single, &handle, &root, "ana").unwrap();
+        let mut ui = PlayUi::default();
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        // How many parts were drawn: both, one, both again.
+        let mut seen: Vec<usize> = Vec::new();
+        while seen.len() < 3 {
+            assert!(Instant::now() < until, "{seen:?}");
+            for (bad, line) in p.update(1.0 / 60.0, &mut ui) {
+                assert!(!bad, "{line}");
+            }
+            let n = p.objects(|_| Some((1, 0.1, 1.0))).len();
+            if (n > 0 || !seen.is_empty()) && seen.last() != Some(&n) {
+                seen.push(n);
+            }
+            let camera = voxel_api::render::CameraPose {
+                position: [0.0, 1.6, 0.0],
+                yaw_deg: 0.0,
+                pitch_deg: 0.0,
+                fov_deg: 70.0,
+            };
+            let _ = p.flare_frame(&camera, 1.6, false);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(seen[1] * 2 == seen[0] && seen[2] == seen[0], "{seen:?}");
     }
 }
