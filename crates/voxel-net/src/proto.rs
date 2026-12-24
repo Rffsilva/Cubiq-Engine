@@ -621,6 +621,15 @@ pub struct LightCue {
     /// stands still.
     #[serde(default)]
     pub day_secs: f64,
+    /// Seconds the change takes from `from` (0: at once, on its tick).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade: f64,
+    /// The lighting it fades from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Box<voxel_api::lighting::Lighting>>,
+    /// The named look it is (`game.set_look`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
 }
 
 impl LightCue {
@@ -640,6 +649,21 @@ impl LightCue {
         let mut l = self.lighting.clone();
         l.time = self.hour_at(time);
         l
+    }
+
+    /// What the renderer draws at server time `time`: the lighting, part
+    /// of the way from `from` while it fades.
+    pub fn params_at(&self, time: f64) -> voxel_api::ApiResult<voxel_api::lighting::LightParams> {
+        let to = self.at(time).params()?;
+        let since = time - self.tick as f64 * voxel_sim::DT;
+        match &self.from {
+            Some(from) if self.fade > 0.0 && since < self.fade => {
+                let mut f = (**from).clone();
+                f.time = self.hour_at(time);
+                Ok(f.params()?.mix(&to, (since.max(0.0) / self.fade) as f32))
+            }
+            _ => Ok(to),
+        }
     }
 }
 

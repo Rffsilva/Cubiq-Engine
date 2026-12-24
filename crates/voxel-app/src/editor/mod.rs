@@ -2175,8 +2175,8 @@ impl EditorApp {
         }
         // The time of day and lighting the game's scripts set; a
         // day-night cycle moves on every frame.
-        if let (Some(l), Some(g)) = (game.client.core.light_at(game.now()), &mut self.gfx) {
-            match l.params() {
+        if let (Some(l), Some(g)) = (game.client.core.light_params_at(game.now()), &mut self.gfx) {
+            match l {
                 Ok(p) => g.eng.set_light(&p),
                 Err(e) => log::warn!("game lighting: {e}"),
             }

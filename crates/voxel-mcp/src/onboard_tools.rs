@@ -175,7 +175,12 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "Camera moves with captions and events: define and preview.",
         &["cutscene_", "film_"],
     ),
-    ("lighting", "Lighting", "Time of day, sun, fog and exposure.", &["lighting_"]),
+    (
+        "lighting",
+        "Lighting",
+        "Time of day, sun, fog, exposure and named looks.",
+        &["lighting_", "look_"],
+    ),
     (
         "pins",
         "Pins",
@@ -324,6 +329,7 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("day", &["lighting"]),
     ("fog", &["lighting"]),
     ("dark", &["lighting"]),
+    ("toon", &["lighting"]),
     ("particle", &["effect"]),
     ("fire", &["effect"]),
     ("smoke", &["effect"]),
