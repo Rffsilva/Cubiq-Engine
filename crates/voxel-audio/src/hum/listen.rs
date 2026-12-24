@@ -1187,6 +1187,23 @@ fn problem(sev: &str, kind: &str, what: String, fix: &str) -> Problem {
     }
 }
 
+/// The problem the clicks at these times make, if any.
+pub fn click_problem(clicks_s: &[f32]) -> Option<Problem> {
+    if clicks_s.is_empty() {
+        return None;
+    }
+    let list = clicks_s.iter().take(5).map(|t| format!("{t:.2}s")).collect::<Vec<_>>().join(", ");
+    Some(problem(
+        if clicks_s.len() > 2 { "bad" } else { "warn" },
+        "click",
+        format!(
+            "{} click(s) at {list}: a sudden jump in the wave, heard as a tick or pop",
+            clicks_s.len()
+        ),
+        "give notes a few ms of attack and release (amp 0.003 ... 0.02), avoid hard cuts; for imports, fade in and out",
+    ))
+}
+
 fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
     let mut p = Vec::new();
     let music = f.kind == Kind::Music;
@@ -1207,17 +1224,8 @@ fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
             "lower gain or the loudest voice's level; Hum's limiter prevents this on rendered sounds",
         ));
     }
-    if !f.clicks_s.is_empty() {
-        let list = f.clicks_s.iter().take(5).map(|t| format!("{t:.2}s")).collect::<Vec<_>>().join(", ");
-        p.push(problem(
-            if f.clicks_s.len() > 2 { "bad" } else { "warn" },
-            "click",
-            format!(
-                "{} click(s) at {list}: a sudden jump in the wave, heard as a tick or pop",
-                f.clicks_s.len()
-            ),
-            "give notes a few ms of attack and release (amp 0.003 ... 0.02), avoid hard cuts; for imports, fade in and out",
-        ));
+    if let Some(c) = click_problem(&f.clicks_s) {
+        p.push(c);
     }
     if let Some(j) = f.seam_jump
         && j > 1.5

@@ -23,6 +23,7 @@ bar clashes with which). Write, read the verdict, fix, write again.
     gain -3            // master level, dB
     reverb 0.15        // master room, 0-1
     length 1.5         // fixed length in seconds (else from the score)
+    seed 3             // other recordings of each take's pool (below)
     band 40 9000       // only this band is heard (Hz; 24 dB/octave each
                        // side, 0 = no high-pass): trims rumble and hiss
     eq low=+2 mid=0 high=-3   // tone of the whole mix (dB around 250 Hz / 4 kHz)
@@ -85,6 +86,72 @@ bell, organ, choir, brass, marimba, harp, bass, sub, chip, chipbass.
 Drums (hit with `x`): kick, snare, hat, openhat, clap, tom, shaker,
 crash. Effects: boom, crack, whoosh, zap, blip, rumble. Creatures:
 growl (play it low, E2-E3; `pitch slide=-5` makes a roar).
+
+## Real recordings: takes
+
+A `take` is a voice that plays a real recording instead of oscillators:
+real steel, a real punch, a real footstep, picked from the game's sound
+libraries (`sound_find` finds them by words) or from its own files. It
+is called a take because each recording is one performance; several in
+one take are a pool, and each hit plays the next one, so repeated hits
+differ.
+
+    take steel = sword-clash-03 sword-clash-07 sword-clash-11: trim 0 0.35; onset; vary 30 1
+      filter hp cut=300
+    take body = punch-heavy-002: speed 0.8; level -4
+    take door = sfx/door.ogg               // a file in the game's assets/sounds
+    take tick = builtin/impact_metal_light_000   // the engine's own recordings
+    take cut = "sfx/my clang.wav"@1.2+0.3  // its own cut: @FROM+LENGTH (s)
+    voice crack = crack                    // synthesized layers mix in
+    at 0 steel x                           // no length: the whole cut
+    at 0.004 body x
+    at 0 crack x 0.1
+
+Recordings: a library id (`sound_find` lists ids, licences and
+lengths), `builtin/NAME`, or a WAV/OGG/FLAC file named by its path in
+the game's sounds folder (it ends in .wav, .ogg or .flac; quote it when
+it has spaces). `ID@FROM` and `ID@FROM+LEN` cut one recording.
+
+Take modules (on the line after `:`, or indented below):
+
+- `trim FROM [LEN]`: the cut, seconds, for recordings without their own.
+- `speed 0.8`: tape speed (0.25-4): slower is lower and longer.
+- `semi -3`: semitones up or down, on top of the speed.
+- `reverse`: plays the cut backwards (a swell into a hit).
+- `fade IN OUT`: fades of each cut, seconds (default 0.002 0.01).
+- `norm -12`: the cut's loudest 50 ms at this RMS level, dBFS
+  (default -12, so recordings from different packs match); `norm off`
+  keeps the file's level.
+- `onset`: starts right on the hit (silence before it cut; the trim
+  length counts from there), so layers line up.
+- `vary CENTS DB`: each hit up to that far from the recording in pitch
+  and level (`vary 30 1.5`): repeated hits never sound the same.
+- `pick cycle` (default: the next recording each hit) or `pick random`.
+- And every voice module but sources: `filter` (lp, hp, bp, notch, with
+  env), `amp` (default `amp 0 0 1 0.02`: as recorded, a short release
+  after the note's length), `pitch` (from, slide, jump, vib: they move
+  the tape speed), `drive`, `crush`, `delay`, `chorus`, `reverb`,
+  `tremolo`, `eq`, `level`, `curve`, `note`.
+
+A take plays at the note it is given: `note` (default C4) is the
+recording as it is, `x` plays that, `E4` four semitones higher; a take
+can play in parts like any voice (`k: | x . x . |`). At the default
+velocity (0.8) it plays at its `norm` level. `at SECONDS TAKE x` with no
+length plays the whole cut.
+
+`seed 3` (a statement) picks other recordings of every pool and other
+`vary` moves: another take of the same sound. `sound_write` with
+`variants: 4` writes NAME, NAME_1... each with another seed, and the game
+plays them in turn.
+
+Hum is mono: there is no pan or width (the game places sounds in 3D).
+A take needs the sound library, so it renders through `sound_write`,
+`sound_listen` and `sound_compare`; recordings that cannot be found are
+errors on the take's line that say what to do (close ids, or how to add
+a library). Each sound's answer lists the recordings it played with
+licence and author; CC-BY ones are credited in the game's CREDITS.md,
+and recordings with any other licence are refused until a person
+confirms them (`credits_add` with `confirmed_by_person`).
 
 ## Parts: what plays, bar by bar
 
@@ -256,6 +323,44 @@ a real recording (`sound_match`). Of held-out real recordings 95% pass (94% when
 all 7 ringing hand-written blocks, clangs and tinks of the old battle and the
 hand-written anvil fail.
 
+### Synthetic: does it sound synthesized rather than recorded?
+
+The measures above passed old synthesized punches, kicks and falls at
+80-95% match. A second judge, trained on 2,285 real recordings and
+1,780 synthesized sounds (Hum renders, sfx presets, built-in sounds),
+says whether a sound gives its synthesis away: `real.synthetic`,
+`real.p_synth` (0..1), `real.synth_threshold` (0.74: 92% of held-out
+real recordings stay under it) and `real.synth_cues`, the measures past
+the real recordings' 5th/95th percentile on the synthesized side. Its
+13 measures (below 7.5 kHz only) and which way synthesis leans:
+
+| measure | what | synthesized |
+|---|---|---|
+| spec_fixed | fixed fine structure in the spectrum (resonances, room) | low |
+| spec_line | how far the 1-7 kHz spectrum is from a straight line | low (ideal filter slopes) |
+| slope_max | steepest fall of the spectrum, dB/octave | high |
+| noise_still | how much the noise jitters over random noise | low (stationary noise) |
+| comod | how the bands jitter together (grit, debris) | low |
+| env_resid | dB off an exactly exponential decay | low |
+| band_decay_sd | spread of the decay rate over octave bands | low (one envelope for all) |
+| band_env_corr | how alike the bands' envelopes are | high |
+| sub_pure, sub_glide | one pure line under 300 Hz, gliding | high (a sine sub) |
+| periodic | how exactly the waveform repeats (2-20 ms) | high |
+| early_kurt, early_rough | spikiness / raggedness of the first 50 ms | low |
+
+A model of 300 small trees on these and the realism measures gives
+`p_synth`; it is the DSP half of the Python judge (hum-library/judge,
+`judge2.py`, whose YAMNet half the engine does not have) and agrees with
+it. Held out (whole packs and sources): 92% of real recordings pass, 85%
+of synthesized sounds and all 19 old battle hits are flagged; `sound_match`
+copies of real recordings mostly pass. A flag makes `real_like` false
+and adds the problem `synthetic` (warn, never bad: it says the sound
+will not pass as recorded, not that it sounds poor). The fix is to
+build the sound from real recordings: find them with `sound_find`,
+layer them as takes, shape them in Hum. Real heavy hits with a big
+clean sub can read as synthetic (`low_body` and `sub_pure` weigh a
+lot). Judge sounds dry and alone.
+
 ## Comparing two sounds
 
 `sound_compare` (and every `sound_match`) scores how alike two sounds
@@ -277,6 +382,8 @@ Writing a recording by hand: write, compare, apply the fixes, repeat.
 100 = identical, about 96 a 64 kbps Ogg copy, 50 = as alike as two
 typical real recordings of one kind, each further step halving it; a
 glassy copy of a sword clash or an anvil scores under 10.
+`real.a_synth` and `real.b_synth` are the synthetic verdict of each
+sound, kind or not.
 
 ## Reading what the engine hears
 

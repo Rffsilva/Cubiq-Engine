@@ -331,6 +331,16 @@ pub fn recording_names(name: &str, surface: Surface) -> &'static [&'static str] 
     takes_of(name, surface)
 }
 
+/// The built-in recordings' names (file names without .ogg).
+pub fn file_names() -> impl Iterator<Item = &'static str> {
+    FILES.iter().map(|f| f.0)
+}
+
+/// A built-in recording's Ogg Vorbis bytes.
+pub fn file_bytes(name: &str) -> Option<&'static [u8]> {
+    FILES.iter().find(|f| f.0 == name).map(|f| f.1)
+}
+
 type Cache = Mutex<HashMap<&'static str, Arc<[f32]>>>;
 
 /// One take of a recorded built-in sound (mono, [`crate::RATE`]), decoded

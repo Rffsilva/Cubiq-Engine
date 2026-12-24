@@ -202,6 +202,17 @@ async fn realism_judge_catches_glassy_hits() {
     let real = &h["listening"]["real"];
     assert_eq!(real["kind"], "punch", "{h}");
     assert_eq!(real["glassy"], true, "{real}");
+    // ... and says whether it sounds synthesized (a "synthetic" problem if so).
+    assert!(real["p_synth"].is_number() && real["synthetic"].is_boolean(), "{real}");
+    if real["synthetic"] == true {
+        assert!(
+            h["listening"]["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["kind"] == "synthetic")
+        );
+    }
     assert!(h["listening"]["problems"].as_array().unwrap().iter().any(|p| p["kind"] == "glassy"));
 
     // `meant` picks the kind.
@@ -226,4 +237,6 @@ async fn realism_judge_catches_glassy_hits() {
     assert_eq!(cmp["real"]["b_realism"]["glassy"], true, "{cmp}");
     let same = ok(&mut c, "sound_compare", json!({"a": {"source": noise}, "b": {"source": noise}})).await;
     assert!(same["real"]["match_percent"].as_f64().unwrap() > 99.0, "{same}");
+    // Kind or not, each side's synthetic verdict.
+    assert!(same["real"]["b_synth"]["p_synth"].is_number(), "{same}");
 }

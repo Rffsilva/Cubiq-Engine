@@ -128,6 +128,46 @@ pub struct Common {
     pub strands: Option<u32>,
 }
 
+#[derive(Args, Debug)]
+struct SoundIndexArgs {
+    /// The folder of recordings (an index.tsv there, with columns path,
+    /// licence, author, source and tags, gives each file's licence).
+    folder: PathBuf,
+    /// Write the index here instead of into the folder.
+    #[arg(long)]
+    index_file: Option<PathBuf>,
+    /// Licence of files index.tsv does not name ("CC0-1.0", "CC-BY-4.0").
+    #[arg(long)]
+    licence: Option<String>,
+    #[arg(long)]
+    author: Option<String>,
+    #[arg(long)]
+    source: Option<String>,
+    /// Files measured at once.
+    #[arg(long, default_value_t = 2)]
+    threads: usize,
+}
+
+fn sound_index(a: &SoundIndexArgs) -> i32 {
+    let o = voxel_audio::library::IndexOptions {
+        licence: a.licence.clone(),
+        author: a.author.clone(),
+        source: a.source.clone(),
+        threads: a.threads,
+        index_file: a.index_file.clone(),
+    };
+    match voxel_audio::library::build_index(&a.folder, &o) {
+        Ok(r) => {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Interactive viewer (default).
@@ -298,6 +338,10 @@ enum Command {
     /// Bots play every world of a game to the end and every saved play
     /// test: PASS/FAIL table, exit code 1 when something fails.
     Check(check_cli::CheckArgs),
+    /// Make or refresh a sound library's index (cubiq-sounds.tsv) so Hum
+    /// takes can play its recordings: ids, licences, lengths, tags and
+    /// measures of every WAV, OGG and FLAC file under the folder.
+    SoundIndex(SoundIndexArgs),
     /// Judge sounds and animations an agent put up: opens the review page
     /// in the browser and keeps the answers for the agent.
     Review(review_cli::ReviewArgs),
@@ -404,6 +448,7 @@ fn main() {
         Command::Serve(a) => game_cli::serve(&a),
         Command::Bots(a) => game_cli::bots(&a),
         Command::Check(a) => check_cli::check(&a),
+        Command::SoundIndex(a) => sound_index(&a),
         Command::Review(a) => review_cli::run(&a),
         Command::AiPlay(a) => ai_play_cli::run(&a),
         Command::New(a) => new_game::run(&a),

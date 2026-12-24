@@ -24,11 +24,13 @@ pub mod presets;
 pub mod real;
 pub mod render;
 pub mod spectral;
+pub mod synth;
+pub mod takes;
 pub mod theory;
 
 pub use ast::Song;
 pub use parse::{HumError, parse};
-pub use render::{Played, Rendered, render};
+pub use render::{Played, Rendered, render, render_with};
 
 /// The language reference agents read (Markdown).
 pub const LANGUAGE: &str = include_str!("LANGUAGE.md");
@@ -54,6 +56,20 @@ pub fn hear(src: &str) -> Result<(Song, Rendered, Heard), Vec<HumError>> {
     Ok((song, r, heard))
 }
 
+/// Read, render and judge a Hum source whose takes (real recordings) are
+/// found by `loader`.
+pub fn hear_with(src: &str, loader: &dyn takes::TakeLoader) -> Result<(Song, Rendered, Heard), Vec<HumError>> {
+    let song = parse(src)?;
+    let (song, prepared) = if song.voices.iter().any(|v| v.take.is_some()) {
+        takes::resolve(&song, loader)?
+    } else {
+        (song, takes::Prepared::default())
+    };
+    let r = render::render_resolved(&song, &prepared)?;
+    let heard = judge(&song, &r);
+    Ok((song, r, heard))
+}
+
 /// Listen to a rendered song with what its source says.
 pub fn judge(song: &Song, r: &Rendered) -> Heard {
     let bars = song.bars();
@@ -65,6 +81,22 @@ pub fn judge(song: &Song, r: &Rendered) -> Heard {
         looped: song.looped,
     };
     let mut listening = listen::listen(&r.samples, &hints);
+    // A real recording's own hits and crackle are sudden by nature: only
+    // jumps where no take plays count as clicks (cuts are faded).
+    let takes: Vec<(f32, f32)> = r
+        .played
+        .iter()
+        .filter(|p| song.voice(&p.voice).is_some_and(|v| v.take.is_some()))
+        .map(|p| (p.t - 0.005, p.t + p.dur))
+        .collect();
+    if !takes.is_empty() && !listening.facts.clicks_s.is_empty() {
+        listening
+            .facts
+            .clicks_s
+            .retain(|c| !takes.iter().any(|(a, b)| (*a..*b).contains(c)));
+        listening.problems.retain(|p| p.kind != "click");
+        listening.problems.extend(listen::click_problem(&listening.facts.clicks_s));
+    }
     let mut score = critique::critique(song, r);
     if let Some(m) = &song.meant {
         let tempo = music.then_some(song.tempo);
@@ -95,8 +127,8 @@ pub fn judge(song: &Song, r: &Rendered) -> Heard {
     // of that kind (glassy ringing hits and the like).
     if !music && let Some(kind) = song.meant.as_deref().and_then(real::kind_for) {
         listening.real = real::judge(&r.samples, kind);
-        if let Some(p) = listening.real.as_ref().and_then(real::problem) {
-            score.issues.push(p);
+        if let Some(r) = &listening.real {
+            score.issues.extend(real::problems(r));
         }
     }
     listen::merge_exact(&mut listening, score.issues.clone());

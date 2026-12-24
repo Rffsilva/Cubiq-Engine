@@ -105,6 +105,8 @@ pub struct Measures {
     pub attack_flat: f32,
     pub decay_s: f32,
     pub centroid_khz: f32,
+    /// The 13 measures that give synthesis away (see [`super::synth`]).
+    pub synth: super::synth::SynthMeasures,
 }
 
 impl Measures {
@@ -121,7 +123,7 @@ impl Measures {
             "attack_flat" => self.attack_flat,
             "decay_s" => self.decay_s,
             "centroid_khz" => self.centroid_khz,
-            _ => return None,
+            _ => return self.synth.get(name),
         })
     }
 }
@@ -155,6 +157,16 @@ pub struct Realism {
     pub fails: Vec<String>,
     pub summary: String,
     pub measures: Vec<RealMeasure>,
+    /// It sounds synthesized rather than recorded (p_synth at or over
+    /// the threshold, which 92% of real recordings stay under). Judged
+    /// on the sound alone, whatever the kind; `real_like` is false then.
+    pub synthetic: bool,
+    /// Probability that it was synthesized, 0..1.
+    pub p_synth: f32,
+    pub synth_threshold: f32,
+    /// The synthesis measures that give it away (past the real
+    /// recordings' 5th/95th percentile on the synthesized side).
+    pub synth_cues: Vec<super::synth::SynthCue>,
 }
 
 // ---- the measures (same code as hum-library/judge/features.py) ----------
@@ -281,13 +293,27 @@ pub fn measure(x: &[f32]) -> Measures {
     measure_event(&y[s..t.max(s + 1).min(y.len())])
 }
 
+/// The measures of the loudest event of `x`, already at 32 kHz (the
+/// Python judge's rate: for checking the two agree).
+pub fn measure_32k(x: &[f32]) -> Measures {
+    let y: Vec<f64> = x.iter().map(|&v| v as f64).collect();
+    if y.is_empty() {
+        return Measures::default();
+    }
+    let (s, t) = loudest_event(&y);
+    measure_event(&y[s..t.max(s + 1).min(y.len())])
+}
+
 fn measure_event(x: &[f64]) -> Measures {
     let sr = SR as f64;
     let (mut seg, pk) = event(x);
+    let mut out = Measures {
+        synth: super::synth::measure_event(&seg, pk),
+        ..Default::default()
+    };
     if seg.len() < NFFT {
         seg.resize(NFFT, 0.0);
     }
-    let mut out = Measures::default();
     let e = envelope(&seg);
     let edb: Vec<f64> = e.iter().map(|&v| db(v)).collect();
     out.decay_s = decay_time(&edb, ENV_HOP as f64 / sr, 30.0) as f32;
@@ -552,7 +578,8 @@ pub fn judge_measures(m: &Measures, kind: &str) -> Option<Realism> {
     failing.sort_by(|a, b| b.0.total_cmp(&a.0));
     let fails: Vec<String> = failing.iter().map(|(_, r)| r.name.clone()).collect();
     let glassy = fails.iter().any(|f| GLASS.contains(&f.as_str()));
-    let summary = if fails.is_empty() {
+    let sv = super::synth::verdict(|n| m.get(n));
+    let mut summary = if fails.is_empty() {
         format!(
             "like real {} recordings: every measure is within what they do",
             kind.replace('_', " ")
@@ -575,20 +602,73 @@ pub fn judge_measures(m: &Measures, kind: &str) -> Option<Realism> {
             parts.join("; ")
         )
     };
+    if sv.synthetic {
+        let cues: Vec<&str> = sv.cues.iter().take(4).map(|c| c.name.as_str()).collect();
+        summary = format!(
+            "{summary}; but it sounds synthesized, not recorded (p_synth {:.2}, real recordings stay under {:.2}{})",
+            sv.p_synth,
+            sv.threshold,
+            if cues.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", cues.join(", "))
+            }
+        );
+    }
     Some(Realism {
         kind: kind.to_string(),
         reference_events: tab.n,
-        real_like: fails.is_empty(),
+        real_like: fails.is_empty() && !sv.synthetic,
         glassy,
         fails,
         summary,
         measures: out.into_iter().map(|(_, r)| r).collect(),
+        synthetic: sv.synthetic,
+        p_synth: (sv.p_synth * 1000.0).round() / 1000.0,
+        synth_threshold: (sv.threshold * 1000.0).round() / 1000.0,
+        synth_cues: sv.cues,
     })
 }
 
-/// A problem for the ears' list when a sound is not like real ones.
+/// The problems for the ears' list: not like real ones ("glassy" or
+/// "unreal") and / or "synthetic".
+pub fn problems(r: &Realism) -> Vec<super::listen::Problem> {
+    problem(r).into_iter().chain(synth_problem(r)).collect()
+}
+
+/// A "synthetic" problem when the sound sounds synthesized rather than
+/// recorded. Always "warn", never "bad", however sure: it says the sound
+/// will not pass as a recording, not that it sounds poor. Synthesized
+/// booms and hits the owner rated good or okay as game sounds all score
+/// p_synth 0.95-0.99; as "bad" (overall capped at 5.5) they turned 5 of
+/// the owner's 73 ratings wrong.
+pub fn synth_problem(r: &Realism) -> Option<super::listen::Problem> {
+    if !r.synthetic {
+        return None;
+    }
+    let cues: Vec<String> = r
+        .synth_cues
+        .iter()
+        .take(4)
+        .map(|c| format!("{} {:.2} (real: {:.2}..{:.2}; {})", c.name, c.value, c.real[0], c.real[1], c.means))
+        .collect();
+    Some(super::listen::Problem {
+        severity: "warn".into(),
+        kind: "synthetic".into(),
+        what: format!(
+            "sounds synthesized rather than recorded (p_synth {:.2}; 92% of real recordings stay under {:.2}){}",
+            r.p_synth,
+            r.synth_threshold,
+            if cues.is_empty() { String::new() } else { format!(": {}", cues.join("; ")) }
+        ),
+        fix: "build it from real recordings: find some with sound_find and layer them as Hum takes (or sound_design words with a sound library), then shape them in Hum; tweaking synthesis rarely gets past this. If it is meant to sound synthetic (a retro or sci-fi sound), leave out the kind it is judged as".into(),
+    })
+}
+
+/// A problem for the ears' list when a sound's measures are not like
+/// real ones (the synthetic verdict is [`synth_problem`]).
 pub fn problem(r: &Realism) -> Option<super::listen::Problem> {
-    if r.real_like {
+    if r.real_like || (r.synthetic && r.fails.is_empty()) {
         return None;
     }
     let fix = if r.glassy {
@@ -615,6 +695,13 @@ pub struct RealMatch {
     /// The second sound judged as the kind (when a kind was given).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub b_realism: Option<Realism>,
+    /// Does each sound sound synthesized rather than recorded (kind or
+    /// not)? A target recording should pass; a made copy that is
+    /// flagged still gives its synthesis away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub a_synth: Option<super::synth::SynthVerdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b_synth: Option<super::synth::SynthVerdict>,
 }
 
 const MATCH: &[(&str, bool)] = &[
@@ -635,6 +722,8 @@ pub fn compare(a: &[f32], b: &[f32], kind: Option<&str>) -> RealMatch {
     let (ma, mb) = (measure(a), measure(b));
     let mut r = match_measures(&ma, &mb);
     r.b_realism = kind.and_then(|k| judge_measures(&mb, k));
+    r.a_synth = Some(super::synth::verdict(|n| ma.get(n)));
+    r.b_synth = Some(super::synth::verdict(|n| mb.get(n)));
     r
 }
 
@@ -667,6 +756,8 @@ pub fn match_measures(a: &Measures, b: &Measures) -> RealMatch {
         match_percent: (pct * 10.0).round() / 10.0,
         differences,
         b_realism: None,
+        a_synth: None,
+        b_synth: None,
     }
 }
 
