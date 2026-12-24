@@ -16,6 +16,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug info for every test program fills the Linux runner's disk.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   linux:
