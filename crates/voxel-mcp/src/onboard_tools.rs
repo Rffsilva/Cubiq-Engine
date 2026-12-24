@@ -165,8 +165,8 @@ pub(crate) const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "effects",
         "Effects",
-        "Particle effects (fire, smoke, sparks): define and preview.",
-        &["effect_"],
+        "Drawn effects written as text (anime hits, auras, trails, beams, screen flashes) and particle effects (fire, smoke, sparks): make and preview.",
+        &["flare_", "effect_"],
     ),
     (
         "cutscenes",

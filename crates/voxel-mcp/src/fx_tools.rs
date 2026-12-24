@@ -85,7 +85,7 @@ fn tile_h() -> u32 {
 #[tool_router(router = fx_router, vis = "pub(crate)")]
 impl VoxelServer {
     #[tool(
-        description = "Particle effects: built-in (dust, debris, sparks, smoke, splash) and the project's, with particle counts and length.",
+        description = "Particle effects, made of small cubes: built-in (dust, debris, sparks, smoke, splash) and the project's, with particle counts and length. Drawn effects (hits, auras, sword trails, beams, flashes) are flares: flare_list.",
         annotations(read_only_hint = true)
     )]
     async fn effect_list(&self, ct: CancellationToken) -> Result<Json<EffectList>, ToolError> {
@@ -105,7 +105,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Save a particle effect. burst (all at once) and/or rate per second for duration s; life [min,max] s; speed [min,max] m/s; direction [x,y,z] and spread degrees (0 jet, 180 all around); radius m (start in a ball); gravity m/s² (-9.8 falls, positive rises like smoke); drag (0 none, 3 strong); size [birth, death] m; materials over life, birth first (glowing materials glow: define them with material_define emission; \"surface\" = the material that was hit); spin. Example fire: {\"name\":\"fire\",\"effect\":{\"rate\":40,\"duration\":5,\"life\":[0.4,0.9],\"speed\":[0.5,1.5],\"spread\":15,\"radius\":0.25,\"gravity\":2,\"drag\":1,\"size\":[0.2,0.04],\"materials\":[\"flame_yellow\",\"flame_orange\",\"smoke_grey\"]}}. Check with effect_preview; scripts start it with game.effect(name, pos).",
+        description = "Save a particle effect (small cubes; for drawn anime effects write a flare: flare_language). burst (all at once) and/or rate per second for duration s; life [min,max] s; speed [min,max] m/s; direction [x,y,z] and spread degrees (0 jet, 180 all around); radius m (start in a ball); gravity m/s² (-9.8 falls, positive rises like smoke); drag (0 none, 3 strong); size [birth, death] m; materials over life, birth first (glowing materials glow: define them with material_define emission; \"surface\" = the material that was hit); spin. Example fire: {\"name\":\"fire\",\"effect\":{\"rate\":40,\"duration\":5,\"life\":[0.4,0.9],\"speed\":[0.5,1.5],\"spread\":15,\"radius\":0.25,\"gravity\":2,\"drag\":1,\"size\":[0.2,0.04],\"materials\":[\"flame_yellow\",\"flame_orange\",\"smoke_grey\"]}}. Check with effect_preview; scripts start it with game.effect(name, pos).",
         annotations(idempotent_hint = true)
     )]
     async fn effect_save(&self, ct: CancellationToken, Parameters(a): Parameters<EffectSave>) -> Result<Json<EffectInfo>, ToolError> {
@@ -261,6 +261,7 @@ impl VoxelServer {
                     light,
                     objects: Default::default(),
                     lamps: Default::default(),
+                    flares: Default::default(),
                 };
                 let view = ViewRequest {
                     camera: cam,
