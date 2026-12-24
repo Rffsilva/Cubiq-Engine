@@ -578,6 +578,9 @@ struct Running {
     /// The stretch of a movement that keeps it going: its event's name and
     /// part.
     held: Option<(String, Option<String>)>,
+    /// A blow that does not say with what: it lands before the chest, not
+    /// at the feet.
+    blow: bool,
 }
 
 /// A set on an entity, with its colours worked out.
@@ -708,6 +711,7 @@ impl Flares {
             here: None,
             line: by.and_then(|m| m.line),
             floor,
+            blow: by.is_some_and(|m| m.part.is_none() && ["hit", "clash", "block"].iter().any(|w| m.name.contains(w))),
             held: by.filter(|m| m.until.is_some()).map(|m| (m.name.clone(), m.part.clone())),
         });
     }
@@ -900,7 +904,12 @@ impl Flares {
     pub fn settle(&mut self, now: f64) {
         for r in &mut self.running {
             if r.here.is_none() && now >= r.play.start {
-                r.here = Some(began(&r.cue, &self.past, r.line, r.play.start));
+                let mut here = began(&r.cue, &self.past, r.line, r.play.start);
+                if r.blow {
+                    let h = here.height as f64;
+                    here.pos += DVec3::Y * h * 0.68 + here.dir.as_dvec3() * h * 0.4;
+                }
+                r.here = Some(here);
             }
         }
     }

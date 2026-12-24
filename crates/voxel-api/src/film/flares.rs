@@ -3,10 +3,11 @@
 //! rest of it, so any moment can be drawn by itself.
 
 use std::collections::{BTreeMap, HashMap};
+use std::f64::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_flare::{Flare, Frame, LOOK_BACK, Limb, Screen, Set as Effects};
@@ -242,7 +243,15 @@ fn body(p: &Player, a: &super::Actor, shapes: &HashMap<String, Shape>, t: f64) -
             continue;
         };
         let grip = shift + now.at[i] + now.rot[i] * DVec3::from_array(h.at);
-        let rot = super::aim(&h.aim, t).unwrap_or(now.rot[i]);
+        // A smooth person's fist holds things in its palm, their up side
+        // forward (as `film::person` draws them).
+        let rests = |q: DQuat| if p.person.is_some() { q * DQuat::from_rotation_z(-FRAC_PI_2) } else { q };
+        let rot = super::aim(&h.aim, t).unwrap_or(rests(now.rot[i]));
+        let grip = if p.person.is_some() {
+            shift + now.at[i] + now.rot[i] * (DVec3::NEG_Y * height * 0.045) + rot * DVec3::from_array(h.at)
+        } else {
+            grip
+        };
         let half = s.model.size().as_dvec3() * s.voxel * 0.5;
         let long = half.max_element();
         let along = [DVec3::X, DVec3::Y, DVec3::Z]
