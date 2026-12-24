@@ -150,20 +150,27 @@ same game again meanwhile.
 Every packaged game already runs its own server inside the app for
 single player. For playing together:
 
-- **Today:** run `cubiq serve <game> --port 7800` on a machine everyone
-  can reach; people join from the editor (Play > Join, with address and
-  key). The packaged app itself has no join screen yet. Connections
-  are encrypted; the server needs its UDP port open.
-- **Planned:** a Linux server build of the game (`cubiq serve` on a rented
-  server; the Linux engine release already runs it) and a join screen in the
-  game.
+- **From the game's menu:** a script opens the ready-made "Play together"
+  screen (`game.play_together`) or uses `game.host` and `game.join` in a
+  menu of its own. One player hosts and sends the address and key, the
+  others type them.
+- **From a terminal:** the packaged program takes `--host`, or
+  `--join ADDRESS --key KEY --name NAME`, like `cubiq play`.
+- **A server that is always on:** `cubiq serve "My Game.app"` (or the
+  Windows folder, or the project) on a machine everyone can reach, such as
+  a rented Linux server with the Linux engine release; or the packaged
+  program itself: `MyGame serve`.
+
+Connections are encrypted. Whoever hosts needs the UDP port (7800 by
+default) open to the others: over the internet that means forwarding it in
+the router. There is no relay or list of open games yet.
 
 ## What is still to build
 
 In rough order of value:
 
 1. `cubiq package --sign/--notarize` (one command for a warning-free app).
-2. A start screen (play, join a friend, settings, quit) made with the game
+2. A start screen (play, play together, settings, quit) made with the game
    screens tool, instead of starting straight into the world.
 3. Windows: a custom `.exe` icon and code signing. The Windows build and
    `cubiq package --platform windows` exist; they are tested in CI on

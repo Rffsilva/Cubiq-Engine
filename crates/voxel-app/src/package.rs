@@ -201,6 +201,8 @@ pub fn run(a: &PackageArgs) -> i32 {
             Platform::Windows => print_windows_steps(b, &opts.name),
         }
     }
+    println!("Playing with friends: the game's menu can open the Play together screen (game.play_together),");
+    println!("and the program takes --host, or --join ADDRESS --key KEY. `cubiq serve <package>` runs a server.");
     0
 }
 

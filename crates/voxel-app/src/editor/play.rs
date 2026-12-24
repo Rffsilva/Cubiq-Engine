@@ -107,6 +107,10 @@ pub struct Play {
     started: Instant,
     last_ping: f64,
     pub title: String,
+    /// Requests of this game already done (`game.join`, `game.leave`,
+    /// `game.play_together`).
+    pub travels: u32,
+    pub togethers: u32,
     /// The client's world is on screen.
     pub shown: bool,
     /// Reloads scripts into the server inside the editor when they change.
@@ -177,21 +181,46 @@ impl Play {
             }
         };
         let client = GameClient::connect(&addr, name, &key, &play_dir(project_root, &format!("client-{name}")))?;
-        Ok(Self {
+        let scripts = matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root));
+        Ok(Self::with(server, client, Instant::now(), title, scripts))
+    }
+
+    /// In someone else's game, already fetched (see [`super::together`]).
+    pub fn joined(client: GameClient, started: Instant) -> Self {
+        let title = format!("joined {}", client.addr);
+        Self::with(None, client, started, title, None)
+    }
+
+    /// Where the copy of a game joined from inside another one goes. Two
+    /// places take turns: the game being left still uses the other.
+    pub fn joined_dir(project_root: &Path, trip: u32) -> PathBuf {
+        play_dir(project_root, &format!("joined-{}", trip % 2))
+    }
+
+    fn with(
+        server: Option<GameServer>,
+        client: GameClient,
+        started: Instant,
+        title: String,
+        scripts: Option<voxel_script::Watcher>,
+    ) -> Self {
+        Self {
             server,
             client,
-            started: Instant::now(),
+            started,
             last_ping: -10.0,
             title,
+            travels: 0,
+            togethers: 0,
             shown: false,
-            scripts: matches!(how, Start::Single | Start::Host { .. }).then(|| voxel_script::Watcher::new(project_root)),
+            scripts,
             rigs: RigCache::default(),
             persons: Default::default(),
             things: Default::default(),
             people: Vec::new(),
             animators: Animators::default(),
             clip_events: Vec::new(),
-        })
+        }
     }
 
     pub fn now(&self) -> f64 {

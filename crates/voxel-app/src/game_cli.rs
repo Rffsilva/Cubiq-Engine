@@ -12,8 +12,15 @@ use voxel_net::server::{GameServer, ServerConfig};
 
 #[derive(clap::Args, Debug, Clone)]
 pub struct ServeArgs {
-    /// The project folder.
+    /// The project folder, or a packaged game (the .app, or the folder
+    /// with the program): the project's source is not needed.
     pub project: PathBuf,
+    #[command(flatten)]
+    pub options: ServeOptions,
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct ServeOptions {
     /// World to play (default: the project's default world).
     #[arg(long)]
     pub world: Option<String>,
@@ -64,7 +71,12 @@ pub struct BotsArgs {
 }
 
 pub fn serve(a: &ServeArgs) -> i32 {
-    match serve_inner(a) {
+    serve_game(&a.project, &a.options)
+}
+
+/// Serve the project or packaged game at `project`.
+pub fn serve_game(project: &std::path::Path, a: &ServeOptions) -> i32 {
+    match serve_inner(project, a) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("cubiq serve: {e}");
@@ -73,8 +85,8 @@ pub fn serve(a: &ServeArgs) -> i32 {
     }
 }
 
-fn serve_inner(a: &ServeArgs) -> Result<(), String> {
-    let project = a.project.canonicalize().map_err(|e| format!("{}: {e}", a.project.display()))?;
+fn serve_inner(project: &std::path::Path, a: &ServeOptions) -> Result<(), String> {
+    let project = crate::player::playable(project)?;
     let parent = project.parent().ok_or("the project needs a parent folder")?.to_path_buf();
     let mut s = Session::new(SessionConfig {
         projects_root: Some(parent),
@@ -130,10 +142,10 @@ fn serve_inner(a: &ServeArgs) -> Result<(), String> {
         },
     )?;
     println!("Serving world '{world}' on port {} with key {key}", srv.addr.port());
-    println!(
-        "Players join from the editor: Play > Join a game, address <this machine>:{}",
-        srv.addr.port()
-    );
+    if let Some(i) = srv.invite() {
+        println!("Players join with: cubiq play <the game> --join {} --key {}", i.address, i.key);
+        println!("(a packaged game takes --join and --key too; so does a menu with game.play_together or game.join)");
+    }
     let t0 = Instant::now();
     let mut last = Instant::now();
     loop {

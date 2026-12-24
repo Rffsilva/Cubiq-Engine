@@ -23,6 +23,7 @@ use crate::trace::{self, Tracer};
 use crate::{EVENTS, GAME_FUNCTIONS, Script};
 
 mod combat;
+mod friends;
 mod light;
 mod marks;
 mod movement;
@@ -3012,6 +3013,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     light::bind(scope, this, ac)?;
     movement::bind(scope, this, ac)?;
     marks::bind(scope, this, ac)?;
+    friends::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,
