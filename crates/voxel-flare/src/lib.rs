@@ -60,6 +60,15 @@ mod tests {
     }
 
     #[test]
+    fn every_picture_is_new_unless_drawn_in_steps() {
+        let ring = "flare ring \"r\"\nat 0 ring size=0>4 life=1";
+        let at = |text: &str, i: usize| format!("{:?}", frame(text, 0.2 + i as f64 / 60.0).quads);
+        assert!((0..20).all(|i| at(ring, i) != at(ring, i + 1)));
+        let steps = format!("{ring}\ndrawn 12");
+        assert!((0..20).any(|i| at(&steps, i) == at(&steps, i + 1)));
+    }
+
+    #[test]
     fn things_land_and_effects_end() {
         let t = "at 0 shard count=20 lands life=1.5";
         for q in &frame(t, 1.4).quads {

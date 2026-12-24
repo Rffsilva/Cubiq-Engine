@@ -296,12 +296,13 @@ impl PlaySession {
     }
 
     /// Puts the drawn effects as `camera` sees them now into a picture's
-    /// world; through the eyes of `me` when `eyes` is set.
-    pub fn put_flares(&mut self, world: &mut WorldRef, camera: &CameraPose, size: (u32, u32), me: Option<u32>, eyes: bool) {
+    /// world; through the eyes of `me` when `eyes` is set, `back` of a tick
+    /// earlier.
+    pub fn put_flares(&mut self, world: &mut WorldRef, camera: &CameraPose, size: (u32, u32), me: Option<u32>, eyes: bool, back: f64) {
         if self.flares.run.idle() {
             return;
         }
-        let now = self.core.sim.tick as f64 * DT;
+        let now = (self.core.sim.tick as f64 - back) * DT;
         let view = Flares::view(camera, size.0 as f32 / size.1.max(1) as f32);
         let sees = |c: &Cue| c.player.is_none_or(|p| me.is_none_or(|m| m == p));
         let run = &mut self.flares.run;

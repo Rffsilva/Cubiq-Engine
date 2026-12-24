@@ -819,6 +819,9 @@ struct Route {
     found: u64,
 }
 
+/// Feet, facing (degrees) and turn of an entity.
+type Stood = (DVec3, f64, Option<[f64; 4]>);
+
 pub struct PlaySession {
     pub world: String,
     dir: PathBuf,
@@ -829,6 +832,9 @@ pub struct PlaySession {
     /// it went then (along the ground, up), so pictures pose them walking
     /// as the game window does (dev team issue #150).
     moved: std::collections::HashMap<u32, (DVec3, f64, f64)>,
+    /// Where every entity with a figure stood a tick ago, for pictures
+    /// between two ticks: feet, facing, turn.
+    before: std::collections::HashMap<u32, Stood>,
     events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
     messages: Vec<MessageLine>,
     sounds: Vec<SoundLine>,
@@ -1029,6 +1035,7 @@ impl PlaySession {
             cutscenes: Vec::new(),
             log: Vec::new(),
             moved: Default::default(),
+            before: Default::default(),
             errors: 0,
             now: 0.0,
             count_bytes: false,
@@ -1622,6 +1629,7 @@ impl PlaySession {
                 b.client.update(DT, c);
             }
             self.pump()?;
+            self.note_places();
             self.core.tick();
             self.pump()?;
             ran += 1;
@@ -2069,13 +2077,15 @@ impl PlaySession {
     /// entities as objects (props and debris as their models, characters
     /// posed by their clip at this tick), except `skip` (the bot whose
     /// eyes the camera is; drawn when the game puts its camera outside).
-    pub fn world_ref(&mut self, skip: Option<u32>) -> ApiResult<voxel_api::render::WorldRef> {
+    /// `back`: that share of a tick earlier (0 now, 0.5 half way back to
+    /// the last tick).
+    pub fn world_ref(&mut self, skip: Option<u32>, back: f64) -> ApiResult<voxel_api::render::WorldRef> {
         let mut w = self.core.session.world_terrain_ref()?;
         // A camera behind the player shows the player's own figure too.
         let outside = self.camera_outside(skip);
-        let (objects, people) = self.scene(skip.filter(|_| !outside));
+        let (objects, people) = self.scene(skip.filter(|_| !outside), back);
         (w.objects, w.people) = (std::sync::Arc::new(objects), std::sync::Arc::new(people));
-        let time = self.core.sim.tick as f64 * voxel_sim::DT;
+        let time = (self.core.sim.tick as f64 - back) * voxel_sim::DT;
         // The time of day and lighting the game's scripts set (for this
         // player only, or for everyone).
         let own = skip.and_then(|id| self.core.clients.values().find(|c| c.entity.0 == id)?.own_light.as_ref());
@@ -2105,6 +2115,34 @@ impl PlaySession {
     /// The bot `me` is seen from outside (a camera behind the player).
     pub fn camera_outside(&mut self, me: Option<u32>) -> bool {
         me.is_some_and(|id| self.bots.iter_mut().any(|b| b.client.entity == id && b.client.own_figure_shown()))
+    }
+
+    /// Before a tick: where everything that is drawn stands.
+    fn note_places(&mut self) {
+        self.before.clear();
+        for e in self.core.sim.entities.values() {
+            if e.rig.is_some() || e.model.is_some() || e.character.is_some() {
+                self.before.insert(e.id.0, (e.pos(), e.yaw, e.rot));
+            }
+        }
+    }
+
+    /// Where an entity was the share `back` of a tick before this one.
+    fn stood(&self, e: &voxel_sim::Entity, back: f64) -> Stood {
+        let now = (e.pos(), e.yaw, e.rot);
+        let Some(&(pos, yaw, rot)) = self.before.get(&e.id.0).filter(|_| back > 0.0) else {
+            return now;
+        };
+        // Teleports have nothing between.
+        if pos.distance(now.0) > 6.0 {
+            return now;
+        }
+        let turn = (yaw - now.1 + 180.0).rem_euclid(360.0) - 180.0;
+        let rot = match (now.2, rot) {
+            (Some(a), Some(b)) => Some(glam::DQuat::from_array(a).slerp(glam::DQuat::from_array(b), back).to_array()),
+            (a, _) => a,
+        };
+        (now.0.lerp(pos, back), now.1 + turn * back, rot)
     }
 
     /// After a tick: how far each rigged entity a script moves went.
@@ -2155,7 +2193,7 @@ impl PlaySession {
     }
 
     /// The game's entities to draw at this tick (see [`Self::world_ref`]).
-    fn scene(&self, skip: Option<u32>) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
+    fn scene(&self, skip: Option<u32>, back: f64) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
         use voxel_api::session::figures::{Figure, playing};
         let dt = voxel_sim::DT;
         let figs: Vec<Figure<'_>> = self
@@ -2166,11 +2204,12 @@ impl PlaySession {
             .filter(|e| Some(e.id.0) != skip && !e.hidden() && (e.rig.is_some() || e.model.is_some() || e.character.is_some()))
             .map(|e| {
                 let motion = self.motion_of(e);
+                let (pos, yaw, rot) = self.stood(e, back);
                 Figure {
                     scale: e.scale.unwrap_or(1.0),
-                    pos: DVec3::from_array(e.pos),
-                    yaw: e.yaw,
-                    rot: e.rot,
+                    pos,
+                    yaw,
+                    rot,
                     model: e.model.as_deref(),
                     // Characters without a rig are drawn as the game
                     // window draws them: the built-in player figure.
@@ -2181,7 +2220,7 @@ impl PlaySession {
                 }
             })
             .collect();
-        let t = self.core.sim.tick as f64 * dt;
+        let t = (self.core.sim.tick as f64 - back) * dt;
         let (mut out, people) = self.core.session.scene(&figs, t);
         out.extend(self.effect_objects(skip, t));
         (out, people)

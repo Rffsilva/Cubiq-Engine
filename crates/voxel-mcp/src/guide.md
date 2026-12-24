@@ -1973,7 +1973,8 @@ after every larger change.
   as in the game window, and what it holds is also written in the lower
   right; `screens: true` draws the bot's game screen, HUD or menu, over
   the picture; its notes say when figures did not fit the renderer's
-  model pool and were left out)
+  model pool and were left out; from a `camera`, `back: 0.5` draws the
+  moment half a tick earlier, for films with 60 pictures a second)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,

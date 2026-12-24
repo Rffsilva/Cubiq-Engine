@@ -404,7 +404,8 @@ pub struct Flare {
     /// Seconds the text describes. A looping effect repeats them.
     pub seconds: f64,
     pub loops: bool,
-    /// Drawings a second: 24 as drawn films, 12 "on twos", 0 smooth.
+    /// Drawings a second: 0 smooth (every picture new), 24 as drawn films,
+    /// 12 "on twos".
     pub drawn: f32,
     /// Named colours, linear.
     pub colors: Vec<(String, [f32; 4])>,
@@ -929,7 +930,7 @@ pub fn parse_with(text: &str, find: &dyn Fn(&str) -> Option<String>) -> Res<Flar
 
 fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -> Res<Flare> {
     let mut f = Flare {
-        drawn: 24.0,
+        drawn: 0.0,
         ..Default::default()
     };
     let mut seconds = None;

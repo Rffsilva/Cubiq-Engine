@@ -42,7 +42,7 @@ end)
     // The figure's parts relative to its feet, at two moments five ticks
     // apart: a walking figure's legs differ, a still one's do not.
     let parts = |play: &mut PlaySession, near_x: f64| -> Vec<glam::DVec3> {
-        let w = play.world_ref(None).unwrap();
+        let w = play.world_ref(None, 0.0).unwrap();
         let mut v: Vec<&voxel_api::render::SceneObject> = w
             .objects
             .iter()

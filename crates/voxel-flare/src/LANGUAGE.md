@@ -26,8 +26,9 @@ like a drawn film, at any size and distance.
 - `loop 0.8`: repeats every 0.8 s until it is stopped (auras, charging).
   Leave it out for effects that play once.
 - `seconds 1.2`: ends it early. Leave it out: it lasts until the last line is done.
-- `drawn 24`: drawings a second. 12 ("on twos") looks more hand made,
-  `drawn smooth` for liquid glows.
+- `drawn 24`: drawings a second, as in a drawn film; 12 ("on twos") looks
+  more hand made. Leave it out and the effect moves smoothly, new in every
+  picture; stepped effects judder beside smooth figures.
 
 ## Lines
 
