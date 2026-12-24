@@ -14,7 +14,7 @@ mod report;
 
 pub use builtin::{BUILTIN, SETS};
 pub use draw::*;
-pub use lang::{Fault, Flare, KINDS, Kind, LANGUAGE, Line, Set, hex, parse, parse_set, parse_with};
+pub use lang::{Fault, Flare, KINDS, Kind, LANGUAGE, Line, Paint, Set, hex, parse, parse_set, parse_with};
 pub use play::{Play, play};
 pub use report::{Dummy, Report, report};
 
@@ -50,6 +50,19 @@ mod tests {
             });
             assert!(shown, "{name} {kind:?}");
         }
+    }
+
+    #[test]
+    fn a_backdrop_covers_everything_or_goes_behind_bodies() {
+        let t = "at 0 backdrop of=lines life=1 reach=0>1@0.5>1 dir=0,1,0";
+        let half = frame(t, 0.25);
+        let p = half.screen.backdrop.unwrap();
+        assert!(!p.full && p.reach > 0.3 && p.reach < 0.7 && p.way[1] > 0.99, "{p:?}");
+        assert!(!half.stay.is_empty(), "the bodies in front of it");
+        let whole = frame(t, 0.75);
+        assert!(whole.screen.backdrop.unwrap().full && whole.stay.is_empty() && !whole.is_plain());
+        assert!(frame(t, 1.1).is_plain());
+        assert!(parse("at 0 backdrop of=stripes").is_err());
     }
 
     #[test]

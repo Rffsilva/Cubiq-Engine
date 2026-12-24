@@ -1333,6 +1333,18 @@ itself, so it is sharp at any size and costs the server one message.
 - **Where it stays**: on a `part` it goes along with it; a loop on an
   entity goes along with its feet; a short effect stays where it began.
   `on=ground` lies on the floor below.
+- **From one body's part to another's**: `game.flare("beam", cat, {part =
+  "head", offset = {x = 0.12, y = -0.03, z = 0}, target = wasp, target_part =
+  "sting"})` stays on both while both move. `dir = "part"` faces it where
+  the part looks or points, whatever the body does. In the text itself:
+  `to=target.sting`, `on=target.head`, `dir=front`.
+- **A big hit without the room**: a line `at 0 backdrop of=burst` (`lines`,
+  `embers`, `brush`, `plain`) paints a picture in the world's place. World,
+  furniture, particles and everybody else are gone while it lasts and come
+  back after it; the entity it is on, its `target` and `with = {ids}` stay
+  (nobody named: every entity with a rig). Ready ones: `backdrop_burst`,
+  `backdrop_lines`, `backdrop_embers`. While it covers everything the world
+  is not drawn at all.
 - In a script `game.flare(name, where, opts)` starts one at a place or on an
   entity and returns its id; `game.flare_stop(id)` ends a loop. See "Drawn
   effects: flares" in `voxel://scripting`.
@@ -1474,6 +1486,8 @@ points when the hand's own turn is not enough. A second skirt with an
 ```
 
 `actor` and an actor as `target` count from 0; `target` may be a place too.
+`offset`, `target_part` and `with` (actors) are as in `game.flare`; `aims:
+true` is its `dir = "part"`.
 `until` ends a loop. A `set` starts its effects at the `event`s of the
 actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with
