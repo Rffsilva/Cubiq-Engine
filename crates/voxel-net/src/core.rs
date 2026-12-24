@@ -42,6 +42,8 @@ pub struct Outgoing {
 
 pub struct ClientSlot {
     pub name: String,
+    /// See [`ServerCore::at_home`].
+    at_home: bool,
     pub player: PlayerId,
     pub entity: EntityId,
     /// Newest journal entry this client has.
@@ -725,6 +727,10 @@ pub struct ServerCore {
     falling: Falling,
     /// Quest files read so far (the game's copy does not change).
     quest_defs: crate::quests::QuestCache,
+    /// The name of the player on this computer, who reads models and
+    /// prefabs from the same library ([`Self::with_library`]) and is not
+    /// sent them. Set before they join; the first to join under it is them.
+    pub at_home: Option<String>,
 }
 
 /// What a game that saves its world keeps track of.
@@ -751,6 +757,20 @@ impl ServerCore {
     /// A server playing `world` on a copy of a project written into `dir`
     /// (a new folder, or an earlier game copy).
     pub fn new(dir: &Path, world: &str, project_files: Vec<(String, Vec<u8>)>, name: &str) -> Result<Self, String> {
+        Self::with_library(dir, world, project_files, name, None)
+    }
+
+    /// [`Self::new`] for a game on the computer that holds its project:
+    /// `project_files` come from
+    /// [`snapshot_files_here`](voxel_api::Session::snapshot_files_here), and
+    /// models and prefabs are read from `library`, the project's folder.
+    pub fn with_library(
+        dir: &Path,
+        world: &str,
+        project_files: Vec<(String, Vec<u8>)>,
+        name: &str,
+        library: Option<&Path>,
+    ) -> Result<Self, String> {
         let (list, blob) = files::pack(project_files);
         files::write_copy(dir, "server", &list, &blob)?;
         let parent = dir.parent().ok_or("the game folder needs a parent folder")?;
@@ -760,6 +780,7 @@ impl ServerCore {
         // The copy is thrown away at the next start: no need to wait for
         // the disk on every change (what must last is in saves/).
         session.set_durable(false);
+        session.set_library(library.map(Path::to_path_buf));
         session.project_open(&dir.to_string_lossy()).map_err(|e| e.to_string())?;
         session.world_open(world).map_err(|e| e.to_string())?;
         let mut log = Vec::new();
@@ -825,6 +846,7 @@ impl ServerCore {
             looks: Looks::default(),
             falling: Falling::default(),
             quest_defs: Default::default(),
+            at_home: None,
         })
     }
 
@@ -863,10 +885,24 @@ impl ServerCore {
     }
 
     fn send_snapshot(&mut self, id: ClientId) -> Result<(), String> {
-        let (world, files) = self.session.snapshot_files().map_err(|e| e.to_string())?;
+        let here = self.clients.get(&id).is_some_and(|c| c.at_home);
+        let files = if here {
+            self.session.snapshot_files_here()
+        } else {
+            self.session.snapshot_files()
+        };
+        let (world, files) = files.map_err(|e| e.to_string())?;
+        // What the library holds, the player at home has already.
+        let library = if here {
+            self.session.model_hashes()
+        } else {
+            Ok(Default::default())
+        };
+        let library = library.map_err(|e| e.to_string())?;
         let seq = self.session.journal_seq().map_err(|e| e.to_string())?;
         let slot = self.clients.get_mut(&id).ok_or("no such client")?;
         slot.models.clear();
+        slot.models.extend(library);
         for (p, _) in &files {
             if let Some(h) = p.strip_prefix("assets/models/").and_then(|f| f.strip_suffix(".vxm")) {
                 slot.models.insert(h.to_string());
@@ -913,6 +949,7 @@ impl ServerCore {
             id,
             ClientSlot {
                 name: name.into(),
+                at_home: self.at_home.take_if(|n| n == name).is_some(),
                 player,
                 entity,
                 seq: 0,

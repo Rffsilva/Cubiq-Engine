@@ -206,6 +206,9 @@ pub struct Session {
     /// Set on a joined editor: the host it mirrors. Local changes are
     /// refused; they go through the host (see replica.rs).
     replica: Option<String>,
+    /// Where a game copy finds the models and prefabs it does not hold
+    /// itself (see [`Session::set_library`]).
+    pub(crate) library: Option<PathBuf>,
     /// World changes are forced to the disk one by one (see [`Session::set_durable`]).
     durable: bool,
     /// Who the current command acts for (set per call by the MCP server):
@@ -454,6 +457,7 @@ impl Session {
             palette: Arc::new(voxel_core::materials::Palette::new(voxel_core::materials::table())),
             replica: None,
             durable: true,
+            library: None,
             actor: String::new(),
         }
     }
@@ -579,7 +583,7 @@ impl Session {
         let materials = crate::materials::Materials::load(project.root())?;
         self.close();
         self.project = Some(project);
-        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
+        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root())).with_library(self.library.clone());
         self.set_materials(materials);
         let root = self.project()?.root().display().to_string();
         self.emit(Event::ProjectOpened { root });
@@ -601,7 +605,7 @@ impl Session {
         let materials = crate::materials::Materials::load(project.root())?;
         self.close();
         self.project = Some(project);
-        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root()));
+        self.models = ModelStore::new(self.project.as_ref().map(|p| p.root())).with_library(self.library.clone());
         self.set_materials(materials);
         let root = self.project()?.root().display().to_string();
         self.emit(Event::ProjectOpened { root });

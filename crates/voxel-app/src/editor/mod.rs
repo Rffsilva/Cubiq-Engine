@@ -567,6 +567,13 @@ struct EditorApp {
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
+    /// The game on its way (see [`play::Starting`]), and one given up
+    /// before it was there.
+    starting: Option<play::Starting>,
+    given_up: Option<std::thread::JoinHandle<()>>,
+    /// The game being started is the player's own, come back to from a
+    /// friend's: with why, if it was not their wish.
+    back_home: Option<Option<String>>,
     /// Whose fonts are installed: the running game's project folder
     /// (its own fonts, `assets/fonts`), or none (the engine's).
     fonts_game: Option<PathBuf>,
@@ -728,6 +735,9 @@ impl EditorApp {
             home: None,
             trip: None,
             trips: 0,
+            starting: None,
+            given_up: None,
+            back_home: None,
             open_at_start: args.together.host.then(|| (args.together.port, args.together.key.clone())),
             play_events: None,
             play_source: None,
@@ -1472,7 +1482,7 @@ impl EditorApp {
                     r.map(|_| format!("deleted dialogue {name}"))
                 }
                 Action::PlayForgetPlayers => {
-                    if self.game.is_some() {
+                    if self.game.is_some() || self.starting.is_some() {
                         Err(voxel_api::ApiError::precondition("stop the game first, then forget its saves"))
                     } else {
                         let saves = play::saves_dir(&PathBuf::from(&self.st.project.root));
@@ -1641,41 +1651,11 @@ impl EditorApp {
                     continue;
                 }
                 Action::PlayStart(how) => {
-                    if self.game.is_some() {
+                    if self.game.is_some() || self.starting.is_some() {
                         continue;
                     }
-                    let root = PathBuf::from(&self.st.project.root);
-                    match play::Play::start(&how, &self.handle, &root, &author) {
-                        Ok(g) => {
-                            let t = format!("game started: {}", g.title);
-                            if let (Some((port, key)), Some(s)) = (self.open_at_start.take(), &g.server) {
-                                match s.host(port, key) {
-                                    Ok(i) => println!("Friends join with: --join {} --key {}", i.address, i.key),
-                                    Err(e) => {
-                                        eprintln!("cubiq play: {e}");
-                                        self.exit_code = 1;
-                                        self.quit = true;
-                                    }
-                                }
-                            }
-                            self.home = Some(how);
-                            self.st.together = Default::default();
-                            self.game = Some(g);
-                            self.st.play = Some(play::PlayUi::default());
-                            if let Some(gfx) = &self.gfx {
-                                let c = &gfx.eng.camera;
-                                self.editor_camera = Some((c.pos, c.yaw, c.pitch));
-                            }
-                            Ok(t)
-                        }
-                        Err(e) if self.st.player.is_some() => {
-                            eprintln!("cubiq play: the game did not start: {e}");
-                            self.exit_code = 1;
-                            self.quit = true;
-                            continue;
-                        }
-                        Err(e) => Err(voxel_api::ApiError::precondition(e)),
-                    }
+                    self.start_game(how);
+                    continue;
                 }
                 Action::PlayStop => {
                     self.stop_play();
@@ -2503,26 +2483,81 @@ impl EditorApp {
     /// From a friend's game back to the player's own.
     fn go_home(&mut self, why: Option<String>) {
         self.close_game();
-        let root = PathBuf::from(&self.st.project.root);
         let home = self.home.clone().unwrap_or(play::Start::Single);
-        match play::Play::start(&home, &self.handle, &root, &self.st.author.clone()) {
-            Ok(g) => {
-                self.open_game(g);
-                if let Some(w) = why {
-                    self.st.log(true, w.clone());
-                    let now = self.st.started.elapsed().as_secs_f64();
-                    self.st.together.failed(w, now);
+        self.back_home = Some(why);
+        self.start_game(home);
+    }
+
+    /// Start a game beside the window, which goes on drawing ("Loading...")
+    /// until [`Self::started`] takes it in.
+    fn start_game(&mut self, how: play::Start) {
+        let root = PathBuf::from(&self.st.project.root);
+        let after = self.given_up.take();
+        match play::Starting::begin(how, self.handle.clone(), root, self.st.author.clone(), after) {
+            Ok(s) => {
+                self.starting = Some(s);
+                self.st.play = Some(play::PlayUi::default());
+            }
+            Err(e) => self.not_started(e),
+        }
+    }
+
+    /// The game being started is there: play it.
+    fn started(&mut self) {
+        let Some(s) = &self.starting else { return };
+        let r = match s.done.try_recv() {
+            Ok(r) => r,
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => Err("starting it failed".into()),
+        };
+        let how = s.how.clone();
+        self.starting = None;
+        let g = match r {
+            Ok(g) => g,
+            Err(e) => return self.not_started(e),
+        };
+        if let Some(why) = self.back_home.take() {
+            self.open_game(g);
+            if let Some(w) = why {
+                self.st.log(true, w.clone());
+                let now = self.st.started.elapsed().as_secs_f64();
+                self.st.together.failed(w, now);
+            }
+            return;
+        }
+        self.st.log(false, format!("game started: {}", g.title));
+        if let (Some((port, key)), Some(s)) = (self.open_at_start.take(), &g.server) {
+            match s.host(port, key) {
+                Ok(i) => println!("Friends join with: --join {} --key {}", i.address, i.key),
+                Err(e) => {
+                    eprintln!("cubiq play: {e}");
+                    self.exit_code = 1;
+                    self.quit = true;
                 }
             }
-            Err(e) if self.st.player.is_some() => {
-                eprintln!("cubiq play: the game did not start: {e}");
-                self.exit_code = 1;
-                self.quit = true;
-            }
-            Err(e) => {
-                self.st.log(true, e);
-                self.show_session_world(false);
-            }
+        }
+        self.home = Some(how);
+        self.st.together = Default::default();
+        self.game = Some(g);
+        self.st.play = Some(play::PlayUi::default());
+        if let Some(gfx) = &self.gfx {
+            let c = &gfx.eng.camera;
+            self.editor_camera = Some((c.pos, c.yaw, c.pitch));
+        }
+    }
+
+    fn not_started(&mut self, e: String) {
+        self.st.play = None;
+        let back = self.back_home.take().is_some();
+        if self.st.player.is_some() {
+            eprintln!("cubiq play: the game did not start: {e}");
+            self.exit_code = 1;
+            self.quit = true;
+            return;
+        }
+        self.st.log(true, e);
+        if back {
+            self.show_session_world(false);
         }
     }
 
@@ -2560,6 +2595,14 @@ impl EditorApp {
     }
 
     fn stop_play(&mut self) {
+        if let Some(s) = self.starting.take() {
+            self.given_up = Some(s.thread);
+            self.st.play = None;
+            if self.back_home.take().is_some() {
+                self.show_session_world(false);
+            }
+            return;
+        }
         if !self.close_game() {
             return;
         }
@@ -2614,6 +2657,11 @@ impl EditorApp {
         self.objects_stale = true;
         let lib = &mut self.st.library;
         lib.dirty = false;
+        // A game shows no library: thousands of prefabs read for nothing
+        // held its window up for half a minute (dev team issue #164).
+        if self.st.player.is_some() {
+            return;
+        }
         lib.loaded_at = Some(std::time::Instant::now());
         if let Ok(p) = self.handle.call(|s| s.prefab_list()) {
             lib.prefabs = p;
@@ -2779,6 +2827,7 @@ impl EditorApp {
         let prims = ctx.tessellate(full.shapes, full.pixels_per_point);
 
         self.arrive();
+        self.started();
         self.update_play(dt);
         self.sync_grab();
         self.update_cutscene();
