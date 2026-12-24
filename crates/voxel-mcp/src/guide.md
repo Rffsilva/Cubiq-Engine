@@ -617,10 +617,35 @@ each other and with synthesized voices; see "Real recordings: takes" in
 - `sound_design {"name": "clash", "words": "sword clash"}` builds from
   real recordings when the game has a library (`made_from:
   "recordings"`), the way foley is made: a sword clash is a short steel
-  impact, a slower steel under it, a punch's body and a low boom; a punch
-  is a body, a crack, a flesh slap and a low thump; also explosions,
-  whooshes, landings, footsteps (the surface from your words), runs,
-  breaks, zaps and fire. The answer has the Hum `source` (takes and
+  impact, a slower steel under it and a little body (cut short: real
+  clashes fall away in 0.07-0.22 s); a punch is a body, a crack and a
+  low thump; also metal hits, explosions, guns, whooshes, landings,
+  footsteps (the surface from your words), runs, bone and other breaks,
+  zaps and fire. Generic recipes cover doors (knock, slam, creak),
+  glass, bells, water (splash, pour, drip, waves), weather (rain,
+  thunder, wind), wood, animals, vehicles, voices and crowds, machines,
+  cloth and paper, scrapes, small things (coins, keys, chains) and pops:
+  they take the 1-3 recordings whose names, tags or folders match your
+  words, or that a listening model heard as what the words name, and
+  shape them lightly. The recipe is the one whose words weigh most,
+  stemmed ("falls" is "fall", "knocked" is "knock"): a word that names
+  the thing outweighs a broad one, so "metal pipe hit" is a metal hit
+  and "blade cuts through cloth" is cloth, not a punch or a clash.
+  Libraries whose index has the columns `yamnet_top3` (`class:score;...`,
+  AudioSet class names a listening model heard), `synth_p` and
+  `recorded` (also read from a library's `index.tsv`) are searched by
+  sound too: recordings heard as what the words name come first, and
+  recordings before designed or synthesized sounds; `sound_find` shows
+  `classes`, `synth_p` and `recorded`. Several versions (another
+  recording first, fewer layers) are rendered and judged (realism for
+  the kind, p_synth, how well the main recording was heard as the
+  words); the best is kept and `candidates` lists them all with their
+  scores (the chosen one marked, also said in `used`). When nothing in
+  the library fits, `sound_design` says so (an error naming what was
+  searched: words and classes) and points to `sound_find`,
+  `sound_library` and `synth: true`; it only synthesizes by itself when
+  the words are abstract (a UI beep, a coin, a power-up, a laser,
+  magic). The answer has the Hum `source` (takes and
   their `at` lines: change any of it with `sound_write`), the `layers`
   (what each looked for and found) and the `takes` with licences, and
   `real`: the realism judge's verdict on the result for the recipe's
