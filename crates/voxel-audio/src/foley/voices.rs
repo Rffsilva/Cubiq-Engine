@@ -210,6 +210,10 @@ pub(super) const RECIPES: &[Recipe] = &[
 
 /// This family's everyday words and the AudioSet classes (what a listening
 /// model like YAMNet names) a recording of them is heard as.
+///
+/// Left out on purpose, as other sounds are described with them: "stomach"
+/// (a knee to the stomach does not rumble) and "clap" (a thunder clap is not
+/// hands). "stomach rumbling" and "clapping" are AudioSet's own names.
 pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("crowd", &["Crowd", "Hubbub, speech noise, speech babble", "Cheering"]),
     ("cheer", &["Cheering", "Crowd", "Applause"]),
@@ -226,7 +230,6 @@ pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("baby", &["Baby cry, infant cry", "Crying, sobbing", "Baby laughter"]),
     ("sneeze", &["Sneeze"]),
     ("cough", &["Cough", "Throat clearing"]),
-    ("clap", &["Clapping", "Applause", "Hands"]),
     ("breath", &["Breathing", "Pant", "Gasp"]),
     ("breathing", &["Breathing", "Pant", "Gasp"]),
     ("pant", &["Pant", "Breathing"]),
@@ -240,7 +243,6 @@ pub(super) const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("chatter", &["Chatter", "Hubbub, speech noise, speech babble"]),
     ("heartbeat", &["Heart sounds, heartbeat", "Heart murmur"]),
     ("heart", &["Heart sounds, heartbeat", "Heart murmur"]),
-    ("stomach", &["Stomach rumble"]),
     ("children", &["Children playing", "Children shouting", "Child speech, kid speaking"]),
     ("kids", &["Children playing", "Children shouting", "Child speech, kid speaking"]),
     ("playground", &["Children playing", "Children shouting"]),

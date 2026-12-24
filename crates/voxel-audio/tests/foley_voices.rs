@@ -23,6 +23,11 @@ fn voice_words_name_what_they_are_heard_as() {
     assert!(classes_for("a whisper").contains(&"Whispering"));
     assert!(classes_for("loud belch").contains(&"Burping, eructation"));
     assert!(classes_for("war cry").contains(&"Yell"));
+    // Body words in other families' sounds name no body sound.
+    assert!(classes_for("stomach rumbling").contains(&"Stomach rumble"));
+    assert!(!classes_for("knee to the stomach").contains(&"Stomach rumble"));
+    assert!(classes_for("hands clapping").contains(&"Clapping"));
+    assert!(!classes_for("thunder clap").contains(&"Clapping"));
 }
 
 /// A library folder with a short burst of noise per (file, class).
