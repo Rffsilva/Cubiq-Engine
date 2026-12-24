@@ -1,0 +1,6 @@
+flare backdrop_embers "a wall of fire and rising sparks behind the fighters, as long as it runs"
+loop 2
+color main #d8431a
+color core #ffd27a
+color edge #1c0a10
+at 0 backdrop of=embers life=2

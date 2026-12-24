@@ -207,6 +207,7 @@ impl Session {
                     position: p.pos,
                     rotation: p.rotation,
                     voxel_size: p.size,
+                    warp: glam::DMat3::IDENTITY,
                 });
             }
         }

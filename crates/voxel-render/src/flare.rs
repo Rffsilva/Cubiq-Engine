@@ -154,6 +154,27 @@ struct ScreenGpu {
     _b: [f32; 2],
 }
 
+/// `voxel_flare::Painting` as flare_backdrop.wgsl reads it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct PaintGpu {
+    core: [f32; 4],
+    body: [f32; 4],
+    edge: [f32; 4],
+    size: [f32; 2],
+    centre: [f32; 2],
+    way: [f32; 2],
+    eaten: f32,
+    fade: f32,
+    time: f32,
+    seed: f32,
+    points: f32,
+    rough: f32,
+    hole: f32,
+    count: f32,
+    _b: [f32; 2],
+}
+
 /// Most sticks of bodies the screen looks at.
 const STICKS: usize = 160;
 
@@ -170,6 +191,10 @@ pub struct FlarePass {
     draw_layout: wgpu::BindGroupLayout,
     screen: wgpu::RenderPipeline,
     screen_layout: wgpu::BindGroupLayout,
+    backdrop: wgpu::RenderPipeline,
+    backdrop_layout: wgpu::BindGroupLayout,
+    paint: wgpu::Buffer,
+    stay: wgpu::Buffer,
     look: wgpu::Buffer,
     screen_params: wgpu::Buffer,
     quads: wgpu::Buffer,
@@ -186,6 +211,7 @@ pub struct Shown<'a> {
     targets: &'a Targets,
     draw_bind: wgpu::BindGroup,
     screen_bind: wgpu::BindGroup,
+    backdrop_bind: Option<wgpu::BindGroup>,
     count: u32,
     bends: bool,
 }
@@ -295,6 +321,15 @@ impl FlarePass {
                 entry(7, fragment, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
             ],
         });
+        let backdrop_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("flare backdrop"),
+            entries: &[
+                entry(0, fragment, buffer(wgpu::BufferBindingType::Uniform)),
+                entry(1, fragment, buffer(wgpu::BufferBindingType::Uniform)),
+                entry(2, fragment, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
+                entry(3, fragment, texture(false)),
+            ],
+        });
         let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
         let add = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
@@ -338,7 +373,16 @@ impl FlarePass {
                 })
             };
         let shapes = shaders::module(device, "flare draw", &shaders::flare_draw());
-        let whole = shaders::module(device, "flare screen", shaders::FLARE_SCREEN);
+        let whole = shaders::module(device, "flare screen", &shaders::flare_screen());
+        let painted = shaders::module(device, "flare backdrop", &shaders::flare_backdrop());
+        let sticks = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (STICKS * std::mem::size_of::<voxel_flare::Stick>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
         let push = Some(wgpu::BlendState { color: add, alpha: add });
         Self {
             draw: [
@@ -352,17 +396,22 @@ impl FlarePass {
                 ),
             ],
             screen: pipeline("flare screen", &screen_layout, &whole, "fs_main", &[target(format, None)]),
+            backdrop: pipeline(
+                "flare backdrop",
+                &backdrop_layout,
+                &painted,
+                "fs_main",
+                &[target(format, Some(over))],
+            ),
             draw_layout,
             screen_layout,
+            backdrop_layout,
+            paint: uniform(device, "flare backdrop", std::mem::size_of::<PaintGpu>()),
+            stay: sticks("flare who stays"),
             look: uniform(device, "flare look", std::mem::size_of::<Look>()),
             screen_params: uniform(device, "flare screen", std::mem::size_of::<ScreenGpu>()),
             quads: quad_buffer(device, 256),
-            sticks: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("flare sticks"),
-                size: (STICKS * std::mem::size_of::<voxel_flare::Stick>()) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            sticks: sticks("flare sticks"),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("flare picture"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -429,6 +478,28 @@ impl FlarePass {
             _b: [0.0; 2],
         };
         ctx.queue.write_buffer(&self.screen_params, 0, bytemuck::bytes_of(&screen));
+        if let Some(p) = &s.backdrop {
+            let stay = &frame.stay[..frame.stay.len().min(STICKS)];
+            ctx.queue.write_buffer(&self.stay, 0, bytemuck::cast_slice(stay));
+            let paint = PaintGpu {
+                core: four(p.core, p.kind as f32),
+                body: four(p.body, p.full as u32 as f32),
+                edge: four(p.edge, p.reach),
+                size: look.size,
+                centre: p.centre,
+                way: p.way,
+                eaten: p.eaten,
+                fade: p.fade.clamp(0.0, 1.0),
+                time: p.time,
+                seed: p.seed,
+                points: p.points,
+                rough: p.rough,
+                hole: p.hole,
+                count: stay.len() as f32,
+                _b: [0.0; 2],
+            };
+            ctx.queue.write_buffer(&self.paint, 0, bytemuck::bytes_of(&paint));
+        }
         let this = &*self;
         let targets = this.targets.as_ref().expect("made above");
         let view = wgpu::BindingResource::TextureView;
@@ -467,6 +538,18 @@ impl FlarePass {
                     this.sticks.as_entire_binding(),
                 ],
             ),
+            backdrop_bind: s.backdrop.map(|_| {
+                bind(
+                    "flare backdrop",
+                    &this.backdrop_layout,
+                    vec![
+                        this.paint.as_entire_binding(),
+                        this.look.as_entire_binding(),
+                        this.stay.as_entire_binding(),
+                        view(depth),
+                    ],
+                )
+            }),
             pass: this,
             targets,
             count: quads.len() as u32,
@@ -490,6 +573,29 @@ impl Shown<'_> {
 
     /// Draw the effects and write the finished picture into `target`.
     pub fn encode(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        if let Some(bind) = &self.backdrop_bind {
+            // Into the world's own picture, so that all the rest is laid
+            // over it as over the world.
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("flare backdrop"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.targets.picture,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pass.backdrop);
+            pass.set_bind_group(0, bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
         let layer = onto(&self.targets.layer);
         let with_push = [layer.clone(), onto(&self.targets.push)];
         let passes: [(&str, &[_]); 2] = [
@@ -654,6 +760,7 @@ mod tests {
     fn layouts_match_wgsl() {
         assert_eq!(std::mem::size_of::<Look>(), 64);
         assert_eq!(std::mem::size_of::<ScreenGpu>(), 144);
+        assert_eq!(std::mem::size_of::<PaintGpu>(), 112);
         assert_eq!(std::mem::size_of::<Quad>(), 208);
     }
 

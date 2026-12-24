@@ -11,6 +11,7 @@ pub mod acting;
 pub mod body;
 pub mod collide;
 pub mod controller;
+pub mod drawn;
 pub mod entity;
 pub mod hit;
 pub mod nav;

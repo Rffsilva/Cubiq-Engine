@@ -254,6 +254,8 @@ pub struct SceneObject {
     pub rotation: glam::DQuat,
     /// Edge of one model voxel, metres.
     pub voxel_size: f64,
+    /// Stretches the turned model about its centre (identity: not at all).
+    pub warp: glam::DMat3,
 }
 
 /// An RGBA8 image, rows top to bottom.

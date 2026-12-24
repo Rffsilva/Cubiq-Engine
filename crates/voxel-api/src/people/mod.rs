@@ -176,6 +176,17 @@ impl Moved {
         }
     }
 
+    /// With some parts (of `rig`) of other models in place of its own.
+    pub fn wearing(&self, faces: &[(Moved, &[String])], rig: &voxel_anim::Rig) -> Result<Moved, String> {
+        const CLAY: &str = "single parts can only be changed between models written in Clay without `person`";
+        let Moved::Clay(body) = self else { return Err(CLAY.into()) };
+        let faces = faces.iter().map(|(f, parts)| match f {
+            Moved::Clay(m) => Ok((m.clone(), *parts)),
+            Moved::Person(_) => Err(CLAY.to_string()),
+        });
+        mould::mixed(body, &faces.collect::<Result<Vec<_>, _>>()?, rig).map(Moved::Clay)
+    }
+
     /// Metres from the floor to the top.
     pub fn height(&self) -> f32 {
         match self {
@@ -194,7 +205,15 @@ impl Moved {
         carried: impl IntoIterator<Item = &'a str>,
     ) -> ScenePerson {
         match self {
-            Moved::Person(p) => p.posed(rig, local, place),
+            // It only knows the stretches of the whole figure.
+            Moved::Person(p) => {
+                let maps = local.1.iter().flat_map(|w| &w.maps);
+                let place = maps.fold(place, |place, m| match m {
+                    (Err(at), m) => place * DAffine3::from_translation(*at) * DAffine3::from_mat3(*m) * DAffine3::from_translation(-*at),
+                    _ => place,
+                });
+                p.posed(rig, local, place)
+            }
             Moved::Clay(m) => {
                 let mut full = [false; 2];
                 for p in carried {

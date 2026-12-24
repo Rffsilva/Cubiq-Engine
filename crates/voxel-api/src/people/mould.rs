@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
-use glam::{DAffine3, Mat4, Vec2, Vec3};
+use glam::{DAffine3, Mat4, Vec2, Vec3, Vec4};
 use serde_json::Value;
 use voxel_anim::{LocalPose, Rig};
 use voxel_core::smooth::{Rod, SmoothLook, SmoothMesh, SmoothPart, Surface};
@@ -41,6 +41,9 @@ pub struct Mould {
     height: f32,
     /// It has the hands of a `person`.
     person: bool,
+    /// Joints whose shapes are not drawn, and the one they shrink into.
+    gone: Vec<Option<usize>>,
+    id: u64,
 }
 
 /// Most rods a figure has: each costs a little on every dot it covers.
@@ -325,6 +328,8 @@ impl Mould {
             rods,
             balls,
             person: extras["person"] == true,
+            gone: Vec::new(),
+            id,
         })
     }
 
@@ -376,10 +381,7 @@ impl Mould {
     /// right hand hold something.
     pub fn posed(&self, rig: &Rig, local: &LocalPose, place: DAffine3, full: [bool; 2]) -> ScenePerson {
         let (now, rest) = (rig.pose(local), rig.pose(&rig.rest()));
-        let joint = |p: &[voxel_anim::PartPose], k: usize| {
-            let turn = p[k].rot;
-            (turn, p[k].centre - turn * glam::DVec3::from_array(rig.parts[k].offset))
-        };
+        let joint = |p: &[voxel_anim::PartPose], k: usize| (p[k].warp * glam::DMat3::from_quat(p[k].rot), p[k].joint(rig.parts[k].offset));
         // Rigs keep the first 40 letters of a name.
         let part: Vec<Option<usize>> = self
             .joints
@@ -394,7 +396,9 @@ impl Mould {
             .unwrap_or(Vec3::ZERO);
         let own = |i: usize| {
             let (turn, at) = joint(&now, part[i]?);
-            Some(Mat4::from_rotation_translation(turn.as_quat(), at.as_vec3()))
+            let mut m = Mat4::from_mat3(turn.as_mat3());
+            m.w_axis = at.as_vec3().extend(1.0);
+            Some(m)
         };
         self.stood(place, own, down, full)
     }
@@ -424,7 +428,11 @@ impl Mould {
             raw.push(m);
             to.push(now);
         }
-        let joints = to.iter().zip(&self.joints).map(|(m, j)| *m * j.undo).collect();
+        let shown = |(i, m): (usize, &Mat4)| match self.gone.get(i) {
+            Some(Some(into)) => Mat4::from_cols(Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, to[*into].w_axis),
+            _ => *m * self.joints[i].undo,
+        };
+        let joints = to.iter().enumerate().map(shown).collect();
         self.scene(place, joints)
     }
 
@@ -567,6 +575,131 @@ fn rod(at: &[Vec3]) -> Option<Rod> {
         b: mid + way * b,
         r,
     })
+}
+
+/// `body` with some parts (named as in `rig`) of other models in place of
+/// its own. Made once for each choice.
+pub fn mixed(body: &Arc<Mould>, faces: &[(Arc<Mould>, &[String])], rig: &Rig) -> Result<Arc<Mould>, String> {
+    type Shelf = Mutex<HashMap<u64, Arc<Mould>>>;
+    static SHELF: OnceLock<Shelf> = OnceLock::new();
+    let names: Vec<&str> = rig.parts.iter().map(|p| p.name.as_str()).collect();
+    let id = key((body.id, faces.iter().map(|f| (f.0.id, f.1)).collect::<Vec<_>>(), &names));
+    let mut all = SHELF.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = all.get(&id) {
+        return Ok(m.clone());
+    }
+    let m = Arc::new(body.mix(id, faces, &names)?);
+    if all.len() > 256 {
+        all.clear();
+    }
+    all.insert(id, m.clone());
+    Ok(m)
+}
+
+impl Mould {
+    /// The part of a rig a joint is in: its own, or the next one up.
+    fn owner<'n>(&self, mut i: usize, names: &[&'n str]) -> Option<&'n str> {
+        loop {
+            let own: String = self.joints[i].name.chars().take(40).collect();
+            if let Some(n) = names.iter().find(|n| **n == own) {
+                return Some(n);
+            }
+            i = self.joints[i].parent?;
+        }
+    }
+
+    fn mix(&self, id: u64, faces: &[(Arc<Mould>, &[String])], names: &[&str]) -> Result<Mould, String> {
+        let count = self.joints.len() + faces.iter().map(|f| f.0.joints.len()).sum::<usize>();
+        if count > 256 {
+            return Err(format!("together they have {count} joints; at most 256"));
+        }
+        let taken = |n: Option<&str>| n.is_some_and(|n| faces.iter().any(|f| f.1.iter().any(|p| p == n)));
+        let mut out = Mould {
+            joints: Vec::new(),
+            meshes: Vec::new(),
+            pictures: Vec::new(),
+            rods: Vec::new(),
+            balls: Vec::new(),
+            stand: Vec::new(),
+            gone: Vec::new(),
+            id,
+            ..*self
+        };
+        for (n, (m, parts)) in std::iter::once((self, &[] as &[String]))
+            .chain(faces.iter().map(|f| (&*f.0, f.1)))
+            .enumerate()
+        {
+            let first = out.joints.len();
+            let shown = |i: usize| {
+                let own = m.owner(i, names);
+                if n == 0 {
+                    !taken(own)
+                } else {
+                    own.is_some_and(|o| parts.iter().any(|p| p == o))
+                }
+            };
+            let shows: Vec<bool> = (0..m.joints.len()).map(shown).collect();
+            // Skin that bends between two parts shrinks into the seam.
+            let into = |mut i: usize| {
+                if n == 0 {
+                    return i;
+                }
+                let own = i;
+                while !shows[i] {
+                    match m.joints[i].parent {
+                        Some(u) => i = u,
+                        None => return shows.iter().position(|s| *s).unwrap_or(own),
+                    }
+                }
+                i
+            };
+            for (i, j) in m.joints.iter().enumerate() {
+                out.joints.push(Joint {
+                    name: j.name.clone(),
+                    parent: j.parent.map(|p| p + first),
+                    ..*j
+                });
+                out.gone.push((!shows[i]).then(|| into(i) + first));
+            }
+            out.stand.extend(&m.stand);
+            out.pictures.extend(m.pictures.iter().cloned());
+            out.rods.extend(m.rods.iter().filter(|r| shows[r.0]).map(|(i, r)| (i + first, *r)));
+            out.balls
+                .extend(m.balls.iter().filter(|b| shows[b.0]).map(|(i, c, r)| (i + first, *c, *r)));
+            for mesh in &m.meshes {
+                if first == 0 {
+                    out.meshes.push(mesh.clone());
+                    continue;
+                }
+                let mut is = (*mesh.is).clone();
+                for v in &mut is.vertices {
+                    v.joint = v.joint.map(|j| j + first as u8);
+                }
+                // Nothing of the parts that are not shown.
+                let on = |t: &[u32; 3]| {
+                    t.iter().any(|i| {
+                        let v = &is.vertices[*i as usize];
+                        (0..4).any(|k| v.weight[k] > 0 && shows[v.joint[k] as usize - first])
+                    })
+                };
+                for p in &mut is.parts {
+                    for l in &mut p.levels {
+                        l.retain(on);
+                    }
+                }
+                is.parts.retain(|p| p.levels.iter().any(|l| !l.is_empty()));
+                if !is.parts.is_empty() {
+                    out.meshes.push(Named {
+                        key: key((mesh.key, first, &shows)),
+                        is: Arc::new(is),
+                    });
+                }
+            }
+        }
+        out.rods.sort_by(|a, b| size(&b.1).total_cmp(&size(&a.1)));
+        out.rods.truncate(RODS);
+        Ok(out)
+    }
 }
 
 /// A file as it was when it was looked at.

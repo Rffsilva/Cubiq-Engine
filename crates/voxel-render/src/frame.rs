@@ -17,6 +17,9 @@ pub const FLAG_TEXTURES: u32 = 512;
 pub const FLAG_ROUND: u32 = 1024;
 /// Smooth figures are drawn: their hair has holes that change each frame.
 pub const FLAG_PEOPLE: u32 = 4096;
+/// A painted backdrop covers everything: neither world nor sky is drawn,
+/// only things that move, on black.
+pub const FLAG_ALONE: u32 = 8192;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

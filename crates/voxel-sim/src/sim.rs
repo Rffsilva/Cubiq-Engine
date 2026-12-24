@@ -478,6 +478,7 @@ impl Sim {
             rig: Some(PLAYER_RIG.into()),
             anim: None,
             acting: None,
+            drawn: None,
             body: None,
             walk: None,
             projectile: None,
@@ -634,6 +635,12 @@ impl Sim {
                 a.tidy(tick);
                 if a.is_empty() {
                     e.acting = None;
+                }
+            }
+            if let Some(d) = &mut e.drawn {
+                d.tidy(tick);
+                if d.is_empty() {
+                    e.drawn = None;
                 }
             }
             if !e.effects.is_empty() {

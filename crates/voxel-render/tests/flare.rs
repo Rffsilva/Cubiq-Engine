@@ -2,10 +2,10 @@
 //! (lavapipe is enough), so it only runs when asked:
 //! `WGPU_BACKEND=vulkan cargo test -p voxel-render --test flare -- --ignored`
 
-use glam::{DQuat, DVec3, IVec3, Vec3};
+use glam::{DMat3, DQuat, DVec3, IVec3, Vec3};
 use voxel_core::settings::Preset;
 use voxel_core::{Settings, WorldPos};
-use voxel_flare::{Frame, ON_TOP, Quad, Screen, Shape, View};
+use voxel_flare::{Frame, ON_TOP, Painting, Quad, Screen, Shape, View};
 use voxel_render::flare::{Backdrop, picture};
 use voxel_render::{FrameInput, GpuContext, ObjectInstance, Renderer, Toggles};
 
@@ -79,6 +79,7 @@ fn effects_hide_behind_walls_and_cost_nothing_when_absent() {
         position: DVec3::new(5.0, 50.0, -4.0),
         rotation: DQuat::IDENTITY,
         voxel_size: 0.125,
+        warp: glam::DMat3::IDENTITY,
     }]);
     let mut draw = |flare: Frame| {
         r.frame_index = 0;
@@ -173,4 +174,84 @@ fn a_picture_without_a_world() {
     let two = picture(&ctx, &f, &view, SIZE, grey);
     let flat = two.chunks(4).filter(|p| p[..3] == [0; 3] || p[..3] == [255; 3]).count();
     assert!(flat > 320 * 200 * 98 / 100, "{flat}");
+}
+
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn a_backdrop_hides_the_sky_but_not_who_stays() {
+    let settings = Settings::preset(Preset::M1);
+    let mut r = Renderer::new(gpu(), settings, 0.1, wgpu::TextureFormat::Rgba8UnormSrgb, SIZE);
+    let rock = voxel_core::materials::id::PLACED;
+    let queue = r.ctx.queue.clone();
+    let dims = IVec3::splat(16);
+    r.objects.set_model(&queue, 1, dims, &vec![rock; 16 * 16 * 16]).unwrap();
+    r.objects.set_instances(vec![ObjectInstance {
+        model: 1,
+        position: DVec3::new(5.0, 50.0, 0.0),
+        rotation: DQuat::IDENTITY,
+        voxel_size: 0.125,
+        warp: DMat3::IDENTITY,
+    }]);
+    let mut draw = |backdrop: Option<Painting>| {
+        r.frame_index = 0;
+        r.flare = Frame {
+            screen: Screen {
+                backdrop,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // As a window does: one frame after the other.
+        let next = FrameInput {
+            reset_history: false,
+            changed: Some(Vec::new()),
+            ..input()
+        };
+        r.render_to_image(SIZE, &next)
+    };
+    let px = |img: &[u8], x: usize, y: usize| -> [u8; 3] { img[(y * 320 + x) * 4..][..3].try_into().unwrap() };
+    let before = draw(None);
+    let red = Painting {
+        kind: voxel_flare::Paint::Plain as u32,
+        full: true,
+        core: [1.0; 3],
+        body: [1.0, 0.0, 0.0],
+        edge: [0.0; 3],
+        reach: 1.0,
+        eaten: 0.0,
+        fade: 1.0,
+        centre: [0.5; 2],
+        way: [1.0, 0.0],
+        time: 0.0,
+        seed: 1.0,
+        points: 0.0,
+        rough: 0.0,
+        hole: 0.3,
+    };
+    let alone = draw(Some(red));
+    let middle = px(&alone, 160, 100);
+    assert!(middle[1] > 20, "the block stays: {middle:?}");
+    let body = alone.chunks(4).filter(|p| p[1] > 0 || p[2] > 0).count();
+    let gone = reds(&alone);
+    assert!(
+        gone + body > 320 * 200 - 700,
+        "all else is the backdrop, but a thin rim: {gone} {body}"
+    );
+    assert!(body > 5000 && gone > 40000, "{gone} {body}");
+    // Half open: the sky still shows at the rim of the picture.
+    let half = draw(Some(Painting {
+        full: false,
+        reach: 0.5,
+        ..red
+    }));
+    assert_eq!(px(&half, 160, 20), [255, 0, 0]);
+    assert_eq!(px(&half, 2, 2), px(&before, 2, 2));
+    // And everything is back afterwards.
+    let after = draw(None);
+    let off = |i: usize| before[i].abs_diff(after[i]);
+    assert!(
+        (0..before.len()).all(|i| off(i) < 12),
+        "{}",
+        (0..before.len()).map(off).max().unwrap()
+    );
 }

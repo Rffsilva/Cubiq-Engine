@@ -2052,6 +2052,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 rig,
                 anim: None,
                 acting: None,
+                drawn: None,
                 body: None,
                 walk: None,
                 projectile: None,
@@ -2364,7 +2365,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .get_mut(&EntityId(id))
                 .ok_or_else(|| rt_err(format!("game.rig: there is no entity {id}")))?;
             e.rig = name;
-            (e.anim, e.acting) = (None, None);
+            (e.anim, e.acting, e.drawn) = (None, None, None);
             Ok(())
         })?,
     )?;

@@ -182,6 +182,8 @@ pub struct Renderer {
     /// outputs; without effects it does nothing.
     pub under: Option<Vec<u8>>,
     flares: crate::flare::FlarePass,
+    /// The last frame showed a backdrop in the world's place.
+    alone: bool,
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
@@ -369,6 +371,7 @@ impl Renderer {
             flare: Default::default(),
             under: None,
             flares,
+            alone: false,
             grade: Grade::default(),
             timers,
             smooth_bound: false,
@@ -538,6 +541,11 @@ impl Renderer {
             && input.changed.is_some()
             && box0.is_some()
             && prev.is_some_and(|p| p.box0 == box0);
+        // A painted backdrop over everything: the world is not drawn, and the
+        // picture before the cut is no part of the one after it.
+        let alone = self.flare.screen.backdrop.is_some_and(|b| b.full);
+        let cut = std::mem::replace(&mut self.alone, alone) != alone;
+        let reuse = reuse && !alone && !cut;
         self.reuse_active = reuse;
         if reuse {
             let mask = crate::reuse_mask::build_tile_mask(input.changed.as_deref(), forward, right, up, size.0, size.1);
@@ -562,11 +570,14 @@ impl Renderer {
             cone_slope: pixel_angle,
             cone0: 0.0,
             table: self.world.table as i32,
-            max_steps: input.max_steps,
+            max_steps: if alone { 0 } else { input.max_steps },
             flags: {
                 let mut f = input.toggles.flags();
                 if self.smooth.active() {
                     f |= crate::frame::FLAG_PEOPLE;
+                }
+                if alone {
+                    f |= crate::frame::FLAG_ALONE;
                 }
                 if !reuse {
                     f &= !FLAG_REUSE;
@@ -576,7 +587,12 @@ impl Renderer {
                 }
                 // Last frame's shadows are only reusable from the same sun.
                 // Edits and streaming lag at most SHADOW_REUSE_MAX_AGE frames.
-                if !(history_valid && shadow_prev_ok && input.changed.is_some() && prev.is_some_and(|p| p.sun == input.sun && p.shadows)) {
+                if !(history_valid
+                    && !cut
+                    && shadow_prev_ok
+                    && input.changed.is_some()
+                    && prev.is_some_and(|p| p.sun == input.sun && p.shadows))
+                {
                     f &= !FLAG_SHADOW_REUSE;
                 }
                 f
@@ -589,7 +605,7 @@ impl Renderer {
             prev_up: prev.map(|p| p.up).unwrap_or(up).into(),
             time: input.time,
             prev_delta: prev_delta.into(),
-            history_valid: history_valid as u32,
+            history_valid: (history_valid && !cut) as u32,
             mat_base: self.world.mat_bases(),
             shadow_steps: input.shadow_steps,
             alloc_size: [alloc.0, alloc.1],
@@ -670,6 +686,7 @@ impl Renderer {
         }
         // Strands belong to the picture, not to the debug views.
         let strands_on = input.toggles.strands
+            && !alone
             && input.debug_view == 0
             && self.strands.as_mut().is_some_and(|s| {
                 s.prepare(
@@ -679,7 +696,7 @@ impl Renderer {
                     &self.passes,
                     StrandFrame {
                         wind: self.wind,
-                        history: history_valid,
+                        history: history_valid && !cut,
                         size,
                     },
                 )

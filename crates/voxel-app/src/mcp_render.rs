@@ -311,7 +311,14 @@ impl State {
                     color: (*c).into(),
                 })
                 .collect();
-            let (px, far) = stage(&view, size, &sticks, &s.frame.lamps, s.light);
+            let (px, far) = stage(
+                &view,
+                size,
+                &sticks,
+                &s.frame.lamps,
+                s.light,
+                s.frame.screen.backdrop.is_some_and(|b| b.full),
+            );
             Ok(Image {
                 width: s.width,
                 height: s.height,
@@ -413,6 +420,7 @@ impl State {
                 position: o.position,
                 rotation: o.rotation,
                 voxel_size: o.voxel_size,
+                warp: o.warp,
             });
         }
         let mut notes = Vec::new();
