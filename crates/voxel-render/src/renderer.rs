@@ -611,8 +611,11 @@ impl Renderer {
         let grade = if self.settings.grading {
             self.grade
         } else {
+            // Ink is the game's look, not a grade: it stays.
             Grade {
                 bloom: self.grade.bloom,
+                ink: self.grade.ink,
+                keep: self.grade.keep,
                 ..Grade::default()
             }
         };
@@ -636,6 +639,11 @@ impl Renderer {
             contrast: grade.contrast,
             warmth: grade.warmth,
             vignette: grade.vignette,
+            ink: grade.ink,
+            keep_on: if grade.keep.is_some() { 1.0 } else { 0.0 },
+            _pad0: [0.0; 2],
+            keep: grade.keep.unwrap_or_default(),
+            _pad1: 0.0,
         };
 
         let people = self.smooth.active();

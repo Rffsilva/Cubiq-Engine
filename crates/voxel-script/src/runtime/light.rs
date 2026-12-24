@@ -93,6 +93,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     lighting: l,
                     tick,
                     day_secs: minutes * 60.0,
+                    fade: 0.0,
+                    from: None,
+                    look: None,
                 },
             );
             Ok(())
@@ -133,6 +136,9 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     lighting: l,
                     tick,
                     day_secs: 0.0,
+                    fade: 0.0,
+                    from: None,
+                    look: None,
                 };
                 match player {
                     Some(p) => {
@@ -172,9 +178,70 @@ pub(super) fn bind<'s, 'a: 's, 'b, 'c>(
                     lighting: l,
                     tick,
                     day_secs,
+                    fade: 0.0,
+                    from: None,
+                    look: None,
                 },
             );
             Ok(())
+        })?,
+    )?;
+    set(
+        "set_look",
+        scope.create_function(move |_, (name, opts): (Option<String>, Option<mlua::Table>)| {
+            let (player, fade) = match &opts {
+                Some(t) => (t.get::<Option<u32>>("player")?, t.get::<Option<f64>>("fade")?.unwrap_or(0.0)),
+                None => (None, 0.0),
+            };
+            if !(fade.is_finite() && (0.0..=60.0).contains(&fade)) {
+                return Err(rt_err(format!("game.set_look: fade is 0 to 60 seconds, not {fade}")));
+            }
+            let mut guard = ac.borrow_mut();
+            let a = &mut **guard;
+            check_player(a, player, "game.set_look")?;
+            let tick = a.sim.tick;
+            let (now, day_secs) = current(a, player)?;
+            // A look goes over the world's own lighting, so switching looks
+            // leaves nothing of the last one; the time of day goes on.
+            let mut base = a
+                .session
+                .lighting()
+                .map_err(|e| rt_err(format!("game.set_look: the world's lighting: {}", e.message)))?;
+            base.time = now.time;
+            let (l, look) = match &name {
+                Some(n) => {
+                    let fields = a
+                        .session
+                        .look_get(n)
+                        .map_err(|e| rt_err(format!("game.set_look: {} (look_list shows the saved looks)", e.message)))?;
+                    let l = voxel_api::lighting::with_look(&base, &fields).map_err(|e| {
+                        let field = e.field.as_deref().map(|f| format!("{f}: ")).unwrap_or_default();
+                        rt_err(format!("game.set_look: look '{n}': {field}{}", e.message))
+                    })?;
+                    (l, Some(n.clone()))
+                }
+                None => (base, None),
+            };
+            put(
+                a,
+                player,
+                LightCue {
+                    lighting: l,
+                    tick,
+                    day_secs,
+                    fade,
+                    from: (fade > 0.0).then(|| Box::new(now)),
+                    look,
+                },
+            );
+            Ok(())
+        })?,
+    )?;
+    set(
+        "look",
+        scope.create_function(move |_, player: Option<u32>| {
+            let a = ac.borrow();
+            Ok(cue_of(&a, player).and_then(|c| c.look.clone()))
         })?,
     )?;
     Ok(())

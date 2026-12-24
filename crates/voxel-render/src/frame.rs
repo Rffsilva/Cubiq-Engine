@@ -111,6 +111,17 @@ pub struct LightUniform {
     /// Linear colour of the toon line.
     pub outline_colour: [f32; 3],
     pub _pad2: f32,
+    /// Linear colour of the rim round smooth figures.
+    pub rim_colour: [f32; 3],
+    /// Flat tones of the toon look, 2 to 5.
+    pub toon_tones: f32,
+    /// 1: a rim round smooth figures.
+    pub rim_on: f32,
+    /// How much the toon line swells in the shade.
+    pub line_swell: f32,
+    /// 0: colour; 1 or 2: ink, with hatching in the shade.
+    pub ink: f32,
+    pub _pad3: f32,
     /// Lamps nearest the camera ([`Lamp`]), set by the renderer.
     pub lamps: [LampUniform; MAX_LAMPS],
 }
@@ -186,6 +197,12 @@ impl Default for LightUniform {
             outline_own: 1.0,
             outline_colour: [0.0; 3],
             _pad2: 0.0,
+            rim_colour: [0.0; 3],
+            toon_tones: 2.0,
+            rim_on: 0.0,
+            line_swell: 0.0,
+            ink: 0.0,
+            _pad3: 0.0,
             lamp_count: 0,
             lamps: [LampUniform::default(); MAX_LAMPS],
         }
@@ -208,7 +225,8 @@ mod tests {
         assert_eq!(std::mem::offset_of!(LightUniform, room_light), 112);
         assert_eq!(std::mem::offset_of!(LightUniform, toon_shadow), 128);
         assert_eq!(std::mem::offset_of!(LightUniform, outline_colour), 144);
-        assert_eq!(std::mem::offset_of!(LightUniform, lamps), 160);
+        assert_eq!(std::mem::offset_of!(LightUniform, rim_colour), 160);
+        assert_eq!(std::mem::offset_of!(LightUniform, lamps), 192);
     }
 
     #[test]
