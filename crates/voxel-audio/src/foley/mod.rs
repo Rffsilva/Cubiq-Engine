@@ -63,6 +63,11 @@ struct Layer {
     onset: bool,
     /// The person's own words join this layer's search.
     own_words: bool,
+    /// Only recordings named, tagged or filed as one of these words (any
+    /// when empty, or when the library has none that are). What a
+    /// recording was heard as is not enough for some things: a struck
+    /// pipe is heard as "Whack, thwack" like a punch.
+    must: &'static str,
 }
 
 const fn l(name: &'static str, find: &'static str, gain: f32, speed: f32, cut: f32) -> Layer {
@@ -78,6 +83,7 @@ const fn l(name: &'static str, find: &'static str, gain: f32, speed: f32, cut: f
         lp: 0.0,
         onset: true,
         own_words: false,
+        must: "",
     }
 }
 
@@ -96,6 +102,10 @@ impl Layer {
     }
     const fn own(mut self) -> Self {
         self.own_words = true;
+        self
+    }
+    const fn must(mut self, words: &'static str) -> Self {
+        self.must = words;
         self
     }
     const fn long(mut self, s: f32) -> Self {
@@ -1198,6 +1208,21 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
                 for f in shelf.find_heard(&gate, HEARD, Some(max)) {
                     if !found.iter().any(|g| g.id == f.id) {
                         found.push(f);
+                    }
+                }
+            }
+        }
+        if !ly.must.is_empty() {
+            let named: Vec<Found> = shelf
+                .find(ly.must, usize::MAX, Some(max))
+                .into_iter()
+                .filter(|f| !f.hits.is_empty())
+                .collect();
+            if !named.is_empty() {
+                found.retain(|f| named.iter().any(|n| n.id == f.id));
+                for f in named {
+                    if !found.iter().any(|g| g.id == f.id) {
+                        found.push(Found { score: 0.0, ..f });
                     }
                 }
             }
