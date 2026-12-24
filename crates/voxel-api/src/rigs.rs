@@ -3,7 +3,7 @@
 //! "player" rig uses built-in models named `@player_<part>`. A project
 //! file of the same name replaces a built-in rig.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -13,11 +13,15 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use voxel_anim::{Clip, LocalPose, Rig};
 use voxel_gen::{MAX_MODEL_EDGE, MAX_MODEL_VOXELS, VoxelModel};
+use voxel_sim::drawn::Drawn;
 
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::limits::VOXEL;
 use crate::models;
 use crate::session::Session;
+
+/// By rig, body and parts: what it was made of, and the rig.
+pub(crate) type DressedCache = Mutex<HashMap<(String, Option<String>, BTreeMap<String, String>), (Vec<Arc<Rig>>, Arc<Rig>)>>;
 
 /// Largest rig file. Clips made from recordings carry many keys.
 pub const MAX_RIG_BYTES: usize = 8 * 1024 * 1024;
@@ -166,10 +170,60 @@ impl Session {
     /// if it names none.
     pub fn rig_person(&self, rig: &Rig) -> ApiResult<Option<crate::people::Moved>> {
         let Some(name) = &rig.smooth else { return Ok(None) };
-        self.smooth_source(name)?
-            .get(rig)
-            .map(Some)
-            .map_err(|e| ApiError::invalid("smooth", format!("{name}: {e}")))
+        let bad = |n: &str, e: String| ApiError::invalid("smooth", format!("{n}: {e}"));
+        let mut body = self.smooth_source(name)?.get(rig).map_err(|e| bad(name, e))?;
+        if !rig.layers.is_empty() {
+            let mut faces = Vec::new();
+            for l in &rig.layers {
+                let face = self.smooth_source(&l.smooth)?.get(rig).map_err(|e| bad(&l.smooth, e))?;
+                faces.push((face, l.parts.as_slice()));
+            }
+            body = body.wearing(&faces, rig).map_err(|e| bad(name, e))?;
+        }
+        Ok(Some(body))
+    }
+
+    /// A rig with the body and the face `drawn` gives it; its joints, clips
+    /// and part numbers stay.
+    pub fn rig_drawn(&self, name: &str, drawn: Option<&Drawn>) -> ApiResult<Arc<Rig>> {
+        let base = self.rig_shared(name)?;
+        let Some(d) = drawn.filter(|d| d.model.is_some() || !d.parts.is_empty()) else {
+            return Ok(base);
+        };
+        let body = d.model.as_ref().map(|m| self.rig_shared(m)).transpose()?;
+        let parts = d.parts.iter().map(|(p, r)| Ok((p.clone(), self.rig_shared(r)?)));
+        let parts: Vec<(String, Arc<Rig>)> = parts.collect::<ApiResult<_>>()?;
+        let from: Vec<Arc<Rig>> = [&base]
+            .into_iter()
+            .chain(&body)
+            .chain(parts.iter().map(|p| &p.1))
+            .cloned()
+            .collect();
+        let key = (name.to_string(), d.model.clone(), d.parts.clone());
+        let mut kept = self.dressed.lock().expect("rig cache");
+        if let Some((was, rig)) = kept.get(&key)
+            && was.len() == from.len()
+            && was.iter().zip(&from).all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+        {
+            return Ok(rig.clone());
+        }
+        let parts: Vec<(String, &Rig)> = parts.iter().map(|(p, r)| (p.clone(), &**r)).collect();
+        let what = d
+            .model
+            .iter()
+            .chain(d.parts.values())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rig = base
+            .drawn_as(body.as_deref(), &parts)
+            .map_err(|e| ApiError::invalid("model", format!("rig '{name}' cannot be drawn as {what}: {e}")))?;
+        let rig = Arc::new(rig);
+        if kept.len() > 256 {
+            kept.clear();
+        }
+        kept.insert(key, (from, rig.clone()));
+        Ok(rig)
     }
 
     /// Everything wrong with a rig, including part models that do not

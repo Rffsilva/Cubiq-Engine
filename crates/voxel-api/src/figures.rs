@@ -11,11 +11,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{DAffine3, DQuat, DVec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3};
 use voxel_anim::{LocalPose, Motion, Pace, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
 use voxel_sim::Attachment;
 use voxel_sim::acting::Acting;
+use voxel_sim::drawn::Drawn;
 use voxel_sim::entity::BODY_PART;
 
 use super::act::{Actor, Cast, act, ground};
@@ -50,6 +51,8 @@ pub struct Figure<'a> {
     pub attached: &'a [Attachment],
     /// What its script has it reach for, look at and stand on.
     pub acting: Option<&'a Acting>,
+    /// The body and the face it is drawn with, bent and held.
+    pub drawn: Option<&'a Drawn>,
 }
 
 /// An entity's clip in seconds of game time.
@@ -97,10 +100,17 @@ fn carry(
                 position,
                 rotation,
                 voxel_size: vs * scale,
+                warp: glam::DMat3::IDENTITY,
             });
         }
     }
 }
+
+/// A rig with the body and the face it is drawn with.
+type Seen<'a> = (
+    &'a str,
+    Option<(&'a Option<String>, &'a std::collections::BTreeMap<String, String>)>,
+);
 
 /// The figures of one picture, for those that reach for each other.
 struct Stage<'a> {
@@ -126,8 +136,9 @@ impl Cast for Stage<'_> {
     fn actor(&self, id: u32) -> Option<Actor> {
         let f = self.figures.iter().find(|f| f.id == id)?;
         let figure = f.rig.and_then(|r| {
-            let rig = self.session.rig_shared(r).ok()?;
-            let local = rig.pose_with(pick_clip(&rig, f.motion), f.clip, self.t);
+            let rig = self.session.rig_drawn(r, f.drawn).ok()?;
+            let t = f.drawn.map_or(self.t, |d| d.moment(self.t));
+            let local = rig.pose_with(pick_clip(&rig, f.motion), f.clip, t);
             Some((rig, local))
         });
         Some(Actor {
@@ -138,6 +149,7 @@ impl Cast for Stage<'_> {
             scale: f.scale,
             figure,
             acting: f.acting.cloned().map(Box::new),
+            drawn: f.drawn.cloned().map(Box::new),
             on_ground: f.motion.on_ground,
         })
     }
@@ -153,8 +165,8 @@ impl Session {
     /// loaded are left out (the level checks report them).
     pub fn scene(&self, figures: &[Figure<'_>], t: f64) -> (Vec<SceneObject>, Vec<ScenePerson>) {
         let mut people = Vec::new();
-        let mut smooth: HashMap<&str, Option<Moved>> = HashMap::new();
-        let mut rigs: HashMap<&str, Option<Rig>> = HashMap::new();
+        let mut smooth: HashMap<Seen, Option<Moved>> = HashMap::new();
+        let mut rigs: HashMap<Seen, Option<Arc<Rig>>> = HashMap::new();
         let mut models: HashMap<String, Loaded> = HashMap::new();
         let mut model = |name: &str| -> Loaded {
             models
@@ -166,18 +178,21 @@ impl Session {
         let stage = Stage::new(self, figures, t);
         for f in figures {
             if let Some(r) = f.rig {
-                let Some(rig) = rigs.entry(r).or_insert_with(|| self.rig_get(r).ok()) else {
+                let look = f.drawn.map(|d| (&d.model, &d.parts));
+                let Some(rig) = rigs.entry((r, look)).or_insert_with(|| self.rig_drawn(r, f.drawn).ok()) else {
                     continue;
                 };
-                let mut local = rig.pose_with(pick_clip(rig, f.motion), f.clip, t);
-                if f.acting.is_some()
+                let mut local = rig.pose_with(pick_clip(rig, f.motion), f.clip, f.drawn.map_or(t, |d| d.moment(t)));
+                if (f.acting.is_some() || f.drawn.is_some())
                     && let Some(mut a) = stage.actor(f.id)
                 {
                     act(&stage, &mut a, t, |_| {});
                     local = a.figure.map_or(local, |a| a.1);
                 }
                 let placed = rig.place(&local, f.pos, f.yaw);
-                let body = smooth.entry(r).or_insert_with(|| {
+                let warps = rig.warps(&local, f.yaw);
+                let warp = |i: usize| warps.get(i).copied().unwrap_or(DMat3::IDENTITY);
+                let body = smooth.entry((r, look)).or_insert_with(|| {
                     self.rig_person(rig).unwrap_or_else(|e| {
                         log::warn!("rig '{r}': {}; its voxel parts are drawn", e.message);
                         None
@@ -191,6 +206,7 @@ impl Session {
                 for &(i, position, rotation) in &placed {
                     carry(&mut out, f, &rig.parts[i].name, &mut model, |o| rig.hold(&placed, i, o));
                     if body.is_none()
+                        && !rig.parts[i].model.is_empty()
                         && let Some((key, m, vs)) = model(&rig.parts[i].model)
                     {
                         // A bigger or smaller figure grows from its feet,
@@ -201,6 +217,7 @@ impl Session {
                             position: f.pos + (position - f.pos) * f.scale,
                             rotation,
                             voxel_size: vs * f.scale,
+                            warp: warp(i),
                         });
                     }
                 }
@@ -221,6 +238,7 @@ impl Session {
                     position,
                     rotation,
                     voxel_size: vs * f.scale,
+                    warp: glam::DMat3::IDENTITY,
                 });
                 let turn = DQuat::from_rotation_y(-f.yaw.to_radians());
                 let turn = f.rot.map_or(turn, |q| DQuat::from_array(q).normalize());
@@ -266,6 +284,7 @@ impl Session {
             motion: STILL,
             attached,
             acting: None,
+            drawn: None,
         };
         let models: HashMap<String, Loaded> = attached
             .iter()
@@ -302,6 +321,7 @@ impl Session {
                 motion: STILL,
                 attached: &[],
                 acting: None,
+                drawn: None,
             })
             .collect();
         self.scene(&figs, 0.0)

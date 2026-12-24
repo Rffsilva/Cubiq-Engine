@@ -1,0 +1,5 @@
+flare backdrop_lines "speed lines in the world's place while two rush at each other"
+color main #2458c8
+color core #ffffff
+color edge #0b1444
+at 0 backdrop of=lines dir=ahead life=0.9 reach=0.15>1@0.1>1 eaten=0>0@0.88>1

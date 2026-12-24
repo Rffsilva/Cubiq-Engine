@@ -184,6 +184,9 @@ pub struct EntityView {
     /// Where its limbs reach, what it looks at, how its feet stand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acting: Option<Box<voxel_sim::acting::Acting>>,
+    /// How its figure is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<Box<voxel_sim::drawn::Drawn>>,
     /// Projectiles: how it was launched. `pos` is then where it started
     /// and never changes; clients work out where it is now (see
     /// [`Flight::at`]), so nothing more is sent until it is gone.
@@ -766,7 +769,7 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.kind,
             self.name,
             self.model,
@@ -778,6 +781,7 @@ impl EntityView {
             self.rig,
             self.anim,
             self.acting,
+            self.drawn,
             self.flight,
             self.attached
         )
@@ -839,6 +843,7 @@ impl EntityView {
             rig: e.rig.clone(),
             anim: e.anim.clone(),
             acting: e.acting.clone(),
+            drawn: e.drawn.clone(),
             flight,
         }
     }

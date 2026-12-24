@@ -153,6 +153,7 @@ fn instances(n: usize, cam: DVec3, yaw: f64, time: f64, range: [f64; 2], figure:
                     position: cam + fwd * dist + right * side,
                     rotation: DQuat::from_rotation_y(-yaw + std::f64::consts::PI + (rnd(i, 7) - 0.5) + 0.2 * time.sin()),
                     voxel_size,
+                    warp: glam::DMat3::IDENTITY,
                 };
             }
             let side = (rnd(i, 2) - 0.5) * dist * 1.2;
@@ -163,6 +164,7 @@ fn instances(n: usize, cam: DVec3, yaw: f64, time: f64, range: [f64; 2], figure:
                 position: cam + fwd * dist + right * side + DVec3::Y * up,
                 rotation: DQuat::from_axis_angle(axis, time * (0.5 + rnd(i, 6)) + rnd(i, 7) * 6.0),
                 voxel_size: if i % 3 == 2 { 0.03125 } else { 0.0625 },
+                warp: glam::DMat3::IDENTITY,
             }
         })
         .collect()

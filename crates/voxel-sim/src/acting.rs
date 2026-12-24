@@ -86,7 +86,7 @@ pub struct Reach {
 }
 
 /// From 0 to 1, slow at both ends; at once when it takes no time.
-fn ease(t: f64, takes: f64) -> f64 {
+pub(crate) fn ease(t: f64, takes: f64) -> f64 {
     let x = if takes > 1e-6 {
         (t / takes).clamp(0.0, 1.0)
     } else {

@@ -635,10 +635,54 @@ each other and with synthesized voices; see "Real recordings: takes" in
 - `sound_design {"name": "clash", "words": "sword clash"}` builds from
   real recordings when the game has a library (`made_from:
   "recordings"`), the way foley is made: a sword clash is a short steel
-  impact, a slower steel under it, a punch's body and a low boom; a punch
-  is a body, a crack, a flesh slap and a low thump; also explosions,
-  whooshes, landings, footsteps (the surface from your words), runs,
-  breaks, zaps and fire. The answer has the Hum `source` (takes and
+  impact, a slower steel under it and a little body (cut short: real
+  clashes fall away in 0.07-0.22 s); a punch is a body, a crack and a
+  low thump; also metal hits, explosions, guns, whooshes, landings,
+  footsteps (the surface from your words), runs, bone and other breaks,
+  zaps and fire. Generic recipes cover doors (knock, slam, creak),
+  glass, bells, water (splash, pour, drip, waves), weather (rain,
+  thunder, wind), wood, animals, vehicles, voices and crowds, machines,
+  cloth and paper, scrapes, small things (coins, keys, chains), pops,
+  food and drink (eating, slurping, sizzling, fizzing), hisses and
+  whistles (steam, air, a kettle), the body (a heartbeat), ball games
+  (bouncing, bowling), writing and scratching (a pencil, a record) and
+  strings (a bow string released):
+  they take the 1-3 recordings whose names, tags or folders match your
+  words, or that a listening model heard as what the words name, and
+  shape them lightly. The recipe is the one whose words weigh most,
+  stemmed ("falls" is "fall", "knocked" is "knock"): a word that names
+  the thing outweighs a broad one, so "metal pipe hit" is a metal hit
+  and "blade cuts through cloth" is cloth, not a punch or a clash.
+  Libraries whose index has the columns `yamnet_top3` (`class:score;...`,
+  AudioSet class names a listening model heard), `synth_p` and
+  `recorded` (also read from a library's `index.tsv`) are searched by
+  sound too: recordings heard as what the words name come first, and
+  recordings before designed or synthesized sounds; `sound_find` shows
+  `classes`, `synth_p` and `recorded`. The classes come from a table of
+  everyday words ("rooster" is "Chicken, rooster" and "Crowing", "tap
+  running" is "Water tap, faucet") and from the AudioSet class names
+  your words say ("person coughing" is "Cough", "toilet flush" is
+  "Toilet flush", "fire alarm" is "Fire alarm" before "Fire"; music
+  genres never count). Each word counts: a recording heard as both
+  "glass" and "breaking" beats a glass clink. For the layer that carries
+  your words, being heard as what they name weighs more than the file's
+  name. A sound that goes on (rain, fire, a crowd, an engine, typing, or
+  steps in the plural: "footsteps", "walking") takes about 4 s of a
+  longer recording; a single hit stays short. Up to 12 versions are
+  rendered and judged: each of the best recordings (by what it was heard
+  as, and by name) leading, the first two layers, and the lead layer
+  alone (everyday sounds are often best as one well-chosen recording);
+  realism for the kind, p_synth and how strongly the lead recording was
+  heard as the words decide. That last one is what the library's index
+  says about the source file (the engine has no listening model of its
+  own), not a hearing of the rendered mix. The best is kept and
+  `candidates` lists them all with their scores (the chosen one marked,
+  also said in `used`); about 1-2 s per sound. When nothing in
+  the library fits, `sound_design` says so (an error naming what was
+  searched: words and classes) and points to `sound_find`,
+  `sound_library` and `synth: true`; it only synthesizes by itself when
+  the words are abstract (a UI beep, a coin, a power-up, a laser,
+  magic). The answer has the Hum `source` (takes and
   their `at` lines: change any of it with `sound_write`), the `layers`
   (what each looked for and found) and the `takes` with licences, and
   `real`: the realism judge's verdict on the result for the recipe's
@@ -697,6 +741,13 @@ a dog's gaits, a bird, a snake, an insect...).
   it falls short), `game.look_at(id, "head", who)` turns the head and
   follows, `game.feet(id, true)` puts the feet on stairs and slopes. All
   three show in play_view and are named by play_observe.
+  Looks while it moves: `game.set_model(id, "cat_fight")` draws it in
+  another body with the same part names (a second `model_write`) without
+  the pose jumping, `{parts = {"eyes", "mouth"}}` takes only a face from
+  a model, `game.bend(id, "jaw", {turn = {0, 0, -20}})` blends one part,
+  `game.smear(id, {by = 1.6})` stretches for a picture or two and
+  `game.drawn(id, 12)` holds each drawing, as in hand-drawn films. All in
+  the scripting reference (script_api) and shown by play_view.
   A move made from a loop (`base run`) that should play one time only
   says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for
@@ -1466,6 +1517,18 @@ itself, so it is sharp at any size and costs the server one message.
 - **Where it stays**: on a `part` it goes along with it; a loop on an
   entity goes along with its feet; a short effect stays where it began.
   `on=ground` lies on the floor below.
+- **From one body's part to another's**: `game.flare("beam", cat, {part =
+  "head", offset = {x = 0.12, y = -0.03, z = 0}, target = wasp, target_part =
+  "sting"})` stays on both while both move. `dir = "part"` faces it where
+  the part looks or points, whatever the body does. In the text itself:
+  `to=target.sting`, `on=target.head`, `dir=front`.
+- **A big hit without the room**: a line `at 0 backdrop of=burst` (`lines`,
+  `embers`, `brush`, `plain`) paints a picture in the world's place. World,
+  furniture, particles and everybody else are gone while it lasts and come
+  back after it; the entity it is on, its `target` and `with = {ids}` stay
+  (nobody named: every entity with a rig). Ready ones: `backdrop_burst`,
+  `backdrop_lines`, `backdrop_embers`. While it covers everything the world
+  is not drawn at all.
 - In a script `game.flare(name, where, opts)` starts one at a place or on an
   entity and returns its id; `game.flare_stop(id)` ends a loop. See "Drawn
   effects: flares" in `voxel://scripting`.
@@ -1607,6 +1670,8 @@ points when the hand's own turn is not enough. A second skirt with an
 ```
 
 `actor` and an actor as `target` count from 0; `target` may be a place too.
+`offset`, `target_part` and `with` (actors) are as in `game.flare`; `aims:
+true` is its `dir = "part"`.
 `until` ends a loop. A `set` starts its effects at the `event`s of the
 actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with
