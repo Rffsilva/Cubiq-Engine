@@ -122,7 +122,8 @@ pub struct Lighting {
     /// or "toon", a drawn anime look: two flat tones with a clear edge,
     /// shadow as a tint, no gloss, sunlight with a hard edge and a dark
     /// line round each figure and where one part passes in front of
-    /// another. The world itself is lit as before.
+    /// another. The voxel world (props, trees, voxel characters) gets the
+    /// same look.
     #[serde(default, skip_serializing_if = "FigureLight::is_real")]
     pub figure_light: FigureLight,
     /// "toon": the colour of the shadow side, "#rrggbb" (multiplies the

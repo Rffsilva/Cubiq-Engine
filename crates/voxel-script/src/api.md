@@ -1210,7 +1210,7 @@ have to keep them itself.
   the lighting_set tool: `sun_strength`, `sun_colour`, `sky_colour`,
   `horizon_colour`, `ambient`, `fog_m`, `fog_height`, `wind`, `exposure`,
   `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`,
-  `figure_light = "toon"` (smooth figures drawn in two flat tones with a
+  `figure_light = "toon"` (smooth figures and the voxel world drawn in two flat tones with a
   line; `toon_shadow`, `outline_colour`, `outline_width`)...
   Settings left out stay as they are (a running day-night cycle goes
   on). `game.set_lighting(nil)` goes back to the world's own lighting.

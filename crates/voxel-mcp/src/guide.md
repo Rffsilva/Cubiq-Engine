@@ -333,9 +333,11 @@ go back to if they do not like the result.
   drawn where a figure ends or one part passes in front of another
   (`outline_width` in pixels of a 1080-high picture, default 2.5, 0 = no
   line; `outline_colour`, default a dark shade of the figure's own
-  colour). The world and voxel characters are lit as before. Check with
-  `play_view` against `model_look`, which draws Clay's `style anime` the
-  same way.
+  colour). The voxel world, props, trees and voxel characters get the same
+  look: two tones, the same tint, no gloss and a line of the same width
+  where they stand in front of what is behind them (grass blades and water
+  are not drawn this way). Check with `play_view` against `model_look`,
+  which draws Clay's `style anime` the same way.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and
