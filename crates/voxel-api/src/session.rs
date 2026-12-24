@@ -26,6 +26,8 @@ use crate::history::History;
 pub mod breaking;
 #[path = "clay.rs"]
 pub mod clay;
+#[path = "collapse.rs"]
+pub mod collapse;
 #[path = "cutscenes.rs"]
 pub mod cutscenes;
 #[path = "describe.rs"]

@@ -102,6 +102,48 @@ fn brick_materials(dims: IVec3, data: &[u32]) -> Vec<BrickMaterials> {
     out
 }
 
+/// A model with its coarser copies, ready to upload (see
+/// [`ObjectsGpu::put_ready`]). Making one takes milliseconds for a large
+/// model and needs no GPU: do it on another thread.
+pub struct ReadyModel {
+    dims: IVec3,
+    /// Finest first: size, words with base 0, and what is in its bricks.
+    levels: Vec<(IVec3, Vec<u32>, Vec<BrickMaterials>)>,
+    seen: MaterialSet,
+}
+
+impl ReadyModel {
+    /// `voxels` are dense, x fastest; 0 and u16::MAX are empty.
+    pub fn new(dims: IVec3, voxels: &[u16]) -> Result<Self, String> {
+        if dims.min_element() < 1 || dims.max_element() > MAX_EDGE {
+            return Err(format!("model size {dims} is out of range"));
+        }
+        if voxels.len() != (dims.x * dims.y * dims.z) as usize {
+            return Err("model voxel count does not match its size".into());
+        }
+        let mut seen = MaterialSet::default();
+        voxels.iter().for_each(|&m| seen.add(m));
+        let mut levels = Vec::new();
+        let mut now = (dims, std::borrow::Cow::Borrowed(voxels));
+        loop {
+            let data = encode_model(now.0, &now.1, 0);
+            let bricks = brick_materials(now.0, &data);
+            levels.push((now.0, data, bricks));
+            // One brick is as cheap as it gets.
+            if now.0.max_element() <= 8 || levels.len() > MAX_COARSER as usize {
+                return Ok(Self { dims, levels, seen });
+            }
+            let (d, v) = halve_model(now.0, &now.1);
+            now = (d, v.into());
+        }
+    }
+
+    /// Bytes it takes in the pool.
+    pub fn bytes(&self) -> u64 {
+        self.levels.iter().map(|l| l.1.len() as u64 * 4).sum()
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ModelSlot {
     /// The full model's size, voxels.
@@ -443,32 +485,25 @@ impl ObjectsGpu {
     }
 
     fn put_model(&mut self, queue: &wgpu::Queue, id: u64, dims: IVec3, voxels: &[u16], partly: bool) -> Result<u32, String> {
-        if dims.min_element() < 1 || dims.max_element() > MAX_EDGE {
-            return Err(format!("model size {dims} is out of range"));
-        }
-        if voxels.len() != (dims.x * dims.y * dims.z) as usize {
-            return Err("model voxel count does not match its size".into());
-        }
+        self.put_ready(queue, id, ReadyModel::new(dims, voxels)?, partly)
+    }
+
+    /// Upload a model made ready before, replacing one with that id.
+    /// `partly`: as [`Self::set_model_that_fits`].
+    pub fn put_ready(&mut self, queue: &wgpu::Queue, id: u64, model: ReadyModel, partly: bool) -> Result<u32, String> {
         self.remove_model(id);
-        voxels.iter().for_each(|&m| self.seen.add(m));
+        self.seen.add_all(&model.seen);
         let mut levels: Vec<LevelSlot> = Vec::new();
         let mut left_out = 0;
-        let mut now = (dims, std::borrow::Cow::Borrowed(voxels));
-        for level in 0..=MAX_COARSER {
-            let mut data = encode_model(now.0, &now.1, 0);
+        for (level, (dims, mut data, bricks)) in (0..).zip(model.levels) {
             let words = data.len() as u32;
             match self.ranges.alloc(words) {
                 Some(base) => {
-                    let table = ((now.0 + 7) / 8).element_product() as usize;
-                    self.bricks.insert((id, level), brick_materials(now.0, &data));
+                    let table = ((dims + 7) / 8).element_product() as usize;
+                    self.bricks.insert((id, level), bricks);
                     data[..table].iter_mut().filter(|r| **r != 0).for_each(|r| *r += base);
                     queue.write_buffer(&self.vox, base as u64 * 4, bytemuck::cast_slice(&data));
-                    levels.push(LevelSlot {
-                        level,
-                        base,
-                        words,
-                        dims: now.0,
-                    });
+                    levels.push(LevelSlot { level, base, words, dims });
                 }
                 None if partly => left_out += 1,
                 None => {
@@ -479,17 +514,11 @@ impl ObjectsGpu {
                     return Err(self.full());
                 }
             }
-            // One brick is as cheap as it gets.
-            if now.0.max_element() <= 8 {
-                break;
-            }
-            let (d, v) = halve_model(now.0, &now.1);
-            now = (d, v.into());
         }
         if levels.is_empty() {
             return Err(self.full());
         }
-        self.models.insert(id, ModelSlot { dims, levels });
+        self.models.insert(id, ModelSlot { dims: model.dims, levels });
         self.dirty = true;
         Ok(left_out)
     }

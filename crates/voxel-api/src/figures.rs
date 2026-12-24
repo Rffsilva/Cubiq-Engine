@@ -14,9 +14,10 @@ use std::sync::Arc;
 use glam::{DAffine3, DQuat, DVec3};
 use voxel_anim::{LocalPose, Motion, Pace, Playing, Rig, pick_clip};
 use voxel_gen::VoxelModel;
-use voxel_sim::Attachment;
 use voxel_sim::entity::BODY_PART;
+use voxel_sim::{Attachment, Collapse};
 
+use super::collapse;
 use crate::people::{Moved, ScenePerson, mould};
 use crate::render::SceneObject;
 use crate::session::Session;
@@ -44,6 +45,8 @@ pub struct Figure<'a> {
     pub motion: Motion,
     /// Models carried on its parts (`game.attach`).
     pub attached: &'a [Attachment],
+    /// A building coming down: `model` as it stood, on `pos`.
+    pub collapse: Option<&'a Collapse>,
 }
 
 /// An entity's clip in seconds of game time.
@@ -112,7 +115,15 @@ impl Session {
                 .clone()
         };
         let mut out = Vec::new();
+        // Many at once are drawn with fewer pieces.
+        let detail = u8::from(figures.iter().filter(|f| f.collapse.is_some()).count() > 6);
         for f in figures {
+            if let Some(c) = f.collapse {
+                if let Some((key, m, _)) = f.model.and_then(&mut model) {
+                    self.falling(&mut out, f.pos, (&key, &m), c, detail, t);
+                }
+                continue;
+            }
             if let Some(r) = f.rig {
                 let Some(rig) = rigs.entry(r).or_insert_with(|| self.rig_get(r).ok()) else {
                     continue;
@@ -173,6 +184,41 @@ impl Session {
         (out, people)
     }
 
+    /// A building coming down at game time `t`: its pieces and dust.
+    fn falling(&self, out: &mut Vec<SceneObject>, foot: DVec3, (key, model): (&str, &VoxelModel), c: &Collapse, detail: u8, t: f64) {
+        let age = t - c.start as f64 * voxel_sim::DT;
+        if age < 0.0 {
+            return;
+        }
+        for (i, (m, voxel, middle)) in collapse::models(key, model, c, detail).iter().enumerate() {
+            if let Some((at, rotation)) = collapse::piece_at(c, i, *middle, m.size().as_dvec3() * *voxel, age) {
+                out.push(SceneObject {
+                    // Renderers tell models apart by what a key starts with.
+                    key: format!("piece-{i}-{detail}-{:x}-{key}", c.seed),
+                    model: m.clone(),
+                    position: foot + at,
+                    rotation,
+                    voxel_size: *voxel,
+                });
+            }
+        }
+        let mut puffs = Vec::new();
+        collapse::dust_at(c, detail, age, &mut puffs);
+        let Ok(id) = self.materials().resolve("material", &c.dust_material.as_str().into()) else {
+            return;
+        };
+        let Some(cube) = VoxelModel::new(glam::IVec3::ONE, vec![id]).map(Arc::new) else {
+            return;
+        };
+        out.extend(puffs.iter().map(|p| SceneObject {
+            key: format!("particle:{id}"),
+            model: cube.clone(),
+            position: foot + p.pos,
+            rotation: p.turn,
+            voxel_size: p.size,
+        }));
+    }
+
     /// Things with a smooth model of their own go from `out` to `people`.
     fn smooth_things(&self, out: &mut Vec<SceneObject>, people: &mut Vec<ScenePerson>, models: &HashMap<String, Loaded>) {
         let mut things = HashMap::new();
@@ -206,6 +252,7 @@ impl Session {
             clip: None,
             motion: STILL,
             attached,
+            collapse: None,
         };
         let models: HashMap<String, Loaded> = attached
             .iter()
@@ -240,6 +287,7 @@ impl Session {
                 clip: None,
                 motion: STILL,
                 attached: &[],
+                collapse: None,
             })
             .collect();
         self.scene(&figs, 0.0)

@@ -215,6 +215,40 @@ pub struct Entity {
     #[serde(skip)]
     #[schemars(skip)]
     pub projectile: Option<Box<crate::projectile::Projectile>>,
+    /// A building coming down (`game.collapse`): whoever draws it works out
+    /// its pieces and dust from this alone, so nothing more is sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapse: Option<Collapse>,
+}
+
+/// How a building, or a part of a big one, comes down. Its entity stands at
+/// the bottom centre of `model`, the building as it stood.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Collapse {
+    /// Server tick it gives way in.
+    pub start: u64,
+    /// Picks the pieces and how they fly.
+    pub seed: u32,
+    /// Pieces it falls into seen from near; from far there are fewer.
+    pub pieces: u16,
+    /// Metres from the ground of the building to the bottom of this part.
+    #[serde(default, skip_serializing_if = "no_metres")]
+    pub up: f64,
+    /// Size of the whole building, metres.
+    pub whole: [f64; 3],
+    /// How high the rubble lies that its pieces land on, metres.
+    pub rubble: f64,
+    /// Which way it topples (x, z), length up to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward: Option<[f64; 2]>,
+    /// How much dust, 0 to 3 (1: usual).
+    pub dust: f64,
+    /// What the dust is made of.
+    pub dust_material: String,
+}
+
+fn no_metres(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// A model carried on one part of an entity's rig (`game.attach`): a
@@ -283,6 +317,7 @@ impl Entity {
             body: None,
             walk: None,
             projectile: None,
+            collapse: None,
             moves: None,
             effects: Vec::new(),
             hidden_until: None,
@@ -313,6 +348,7 @@ impl Entity {
             body: None,
             walk: None,
             projectile: None,
+            collapse: None,
             moves: None,
             effects: Vec::new(),
             hidden_until: None,

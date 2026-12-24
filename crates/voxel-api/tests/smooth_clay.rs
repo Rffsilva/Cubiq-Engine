@@ -69,6 +69,7 @@ fn a_rig_moves_the_smooth_model_and_things_stand_where_voxels_would() {
         clip: None,
         motion: voxel_api::session::figures::STILL,
         attached: &[],
+        collapse: None,
     };
     let (objects, people) = s.scene(&[hero], 0.0);
     assert_eq!((objects.len(), people.len()), (0, 1));

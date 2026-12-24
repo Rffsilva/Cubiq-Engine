@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use voxel_api::breaking::{Blow, Breaking, Damage, MAX_REACH_M, Strength, USUAL_POWER};
+use voxel_api::collapse::{CollapseSpec, Taken};
 use voxel_api::session::destruction::{Piece, PieceSearch};
 
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
@@ -53,17 +54,27 @@ pub struct BreakTest {
     pub summary: String,
 }
 
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CollapseTest {
+    #[serde(flatten)]
+    pub taken: Taken,
+    /// In words.
+    pub summary: String,
+}
+
+/// "900 brick_red, 40 glass", most first.
+fn listed(m: &BTreeMap<String, usize>) -> String {
+    let mut v: Vec<_> = m.iter().collect();
+    v.sort_by(|a, b| b.1.cmp(a.1));
+    v.iter().map(|(n, c)| format!("{c} {n}")).collect::<Vec<_>>().join(", ")
+}
+
 fn in_words(a: &BreakTestArgs, d: &Damage) -> String {
-    let list = |m: &BTreeMap<String, usize>| {
-        let mut v: Vec<_> = m.iter().collect();
-        v.sort_by(|a, b| b.1.cmp(a.1));
-        v.iter().map(|(n, c)| format!("{c} {n}")).collect::<Vec<_>>().join(", ")
-    };
     let mut t = match (d.broken.is_empty(), d.held.is_empty()) {
         (true, true) => return format!("nothing solid within {} m", a.radius.min(MAX_REACH_M)),
-        (true, false) => format!("nothing breaks; these hold (voxels): {}", list(&d.held)),
-        (false, true) => format!("everything in reach breaks (voxels): {}", list(&d.broken)),
-        (false, false) => format!("breaks (voxels): {}; holds: {}", list(&d.broken), list(&d.held)),
+        (true, false) => format!("nothing breaks; these hold (voxels): {}", listed(&d.held)),
+        (false, true) => format!("everything in reach breaks (voxels): {}", listed(&d.broken)),
+        (false, false) => format!("breaks (voxels): {}; holds: {}", listed(&d.broken), listed(&d.held)),
     };
     t.push_str(". What then has nothing under it falls too.");
     t
@@ -136,6 +147,30 @@ impl VoxelServer {
                 summary: in_words(&a, &damage),
                 damage,
             })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Try game.collapse on the open world without changing it: what of a building's box comes down, what stays (stronger than `power`, or in a kept place), how high the rubble lies and how many seconds the fall takes. Give a box from the ground up, a little larger than the building; ground inside the box falls too. Use it to check the boxes of a street before a game takes them down.",
+        annotations(read_only_hint = true)
+    )]
+    async fn collapse_test(&self, ct: CancellationToken, Parameters(a): Parameters<CollapseSpec>) -> Result<Json<CollapseTest>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            let taken = s.collapse_preview(&a)?;
+            let mut summary = match taken.falls.is_empty() {
+                true => "nothing comes down".to_string(),
+                false => format!(
+                    "comes down (voxels): {}; it takes {:.1} s and leaves rubble {:.1} m high",
+                    listed(&taken.falls),
+                    taken.seconds,
+                    taken.rubble_m
+                ),
+            };
+            if !taken.held.is_empty() {
+                summary.push_str(&format!("; stays: {}", listed(&taken.held)));
+            }
+            Ok(CollapseTest { taken, summary })
         })
         .await
     }

@@ -1020,6 +1020,17 @@ impl PlaySession {
                     let left = if *gone { "nothing of it stands" } else { "part of it still stands" };
                     Some(format!("{who} {what} into {pieces} pieces, {left}"))
                 }
+                SimEvent::Collapse {
+                    name, min, max, down, by, ..
+                } => {
+                    let what = if name.is_empty() { "a building" } else { name.as_str() };
+                    let c = [(min[0] + max[0]) * 0.5, (min[2] + max[2]) * 0.5];
+                    Some(match (down, by.as_ref().is_some_and(me_is)) {
+                        (true, _) => format!("{what} at x {:.0}, z {:.0} lies in rubble", c[0], c[1]),
+                        (_, true) => format!("you brought down {what} at x {:.0}, z {:.0}: it falls now", c[0], c[1]),
+                        _ => format!("{what} at x {:.0}, z {:.0} comes down", c[0], c[1]),
+                    })
+                }
                 SimEvent::BrokeOff { voxels, .. } => Some(format!("a piece of the world broke off ({voxels} voxels)")),
                 SimEvent::ProjectileHit { owner, target, damage, .. } => {
                     let by_me = owner.as_ref().is_some_and(me_is);

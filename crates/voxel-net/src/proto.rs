@@ -186,6 +186,9 @@ pub struct EntityView {
     /// [`Flight::at`]), so nothing more is sent until it is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flight: Option<Flight>,
+    /// A building coming down: clients draw its pieces and dust from this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapse: Option<voxel_sim::Collapse>,
 }
 
 /// The launch of a projectile.
@@ -739,7 +742,7 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.kind,
             self.name,
             self.model,
@@ -751,6 +754,7 @@ impl EntityView {
             self.rig,
             self.anim,
             self.flight,
+            self.collapse,
             self.attached
         )
     }
@@ -811,6 +815,7 @@ impl EntityView {
             rig: e.rig.clone(),
             anim: e.anim.clone(),
             flight,
+            collapse: e.collapse.clone(),
         }
     }
 }

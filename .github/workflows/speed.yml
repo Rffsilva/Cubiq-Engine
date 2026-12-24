@@ -114,6 +114,12 @@ jobs:
               --counts 0,256,1700,3400 --out crowd || true; } | tee -a crowd.txt
           done
           { echo '```'; cat crowd.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fifty houses falling
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          for s in 1 0.8; do ./after bench-collapse --scale $s | tee -a collapse.txt; done
+          { echo '```'; cat collapse.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

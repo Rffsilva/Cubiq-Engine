@@ -494,7 +494,7 @@ impl Play {
     pub fn model_names(&mut self) -> Vec<String> {
         let now = self.now();
         let mut out = Vec::new();
-        for e in self.drawn(now) {
+        for e in self.drawn(now).into_iter().filter(|e| e.collapse.is_none()) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
             match e.rig.as_deref().and_then(|r| self.rig(r)) {
                 // A smooth person is drawn instead of these.
@@ -519,8 +519,9 @@ impl Play {
         self.take_flares(t);
         let mut seen = std::collections::HashSet::new();
         for e in self.drawn(now) {
-            // Hidden by a script (`game.hide`).
-            if e.hidden {
+            // Hidden by a script (`game.hide`), or a building coming down
+            // (see [`Play::buildings`]).
+            if e.hidden || e.collapse.is_some() {
                 continue;
             }
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
@@ -599,6 +600,16 @@ impl Play {
         self.own_flares(now, t, &mut seen);
         self.animators.keep(&seen);
         out
+    }
+
+    /// The buildings coming down: their entities and models by name. The
+    /// time they are shown at, seconds, comes with them.
+    pub fn buildings(&mut self) -> (Vec<(u32, DVec3, String, voxel_sim::Collapse)>, f64) {
+        let now = self.now();
+        let core = &self.client.core;
+        let t = core.view_time(now).unwrap_or(now);
+        let of = |e: voxel_net::proto::EntityView| Some((e.id, DVec3::from_array(e.pos), e.model?, e.collapse?));
+        (core.view(now).into_iter().filter(|e| !e.hidden).filter_map(of).collect(), t)
     }
 
     /// Effects the server told of since the last frame.
