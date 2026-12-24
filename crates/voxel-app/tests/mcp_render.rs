@@ -650,3 +650,40 @@ fn a_drawn_effect_shows_in_its_sheet() {
     let (one, low) = reds(json!({"name": "fighter", "set": true, "event": "hit"}));
     assert!(all > one && one > 300 && tall > low, "{all} {one}, {tall} {low}");
 }
+
+/// Issue #179: `figure_light = "toon"` draws smooth figures in two flat
+/// tones with a line round them; the world around is lit as before.
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn toon_figures_have_a_drawn_line() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    c.ok("world_create", json!({"name": "w", "generator": "flat", "make_default": true}));
+    let root = d.path().join("g");
+    let src = "model hero \"a girl\"\nstyle anime\noutput smooth\nmeant arm=2 leg=2\nperson woman age=20 height=1.6\nskin #f2d0b8\nhair bob #2a2a40\nwear trousers #303050\nwear top #c03040 arms=0.5\n";
+    let (w, _) = c.ok("model_write", json!({"name": "hero", "source": src}));
+    assert!(w["report"].as_str().is_some_and(|r| !r.contains("WRONG")), "{w}");
+    c.ok("entity_place", json!({"kind": "spawn", "pos": [0, 0, -6]}));
+    c.ok("entity_place", json!({"kind": "npc", "pos": [0, 0, 0], "rig": "hero", "yaw": 90}));
+    let view = json!({"camera": {"position": [0, 1.15, 1.5], "look_at": [0, 1.0, 0]}, "width": 120, "height": 160, "mark_entities": false});
+    let shot = |c: &mut Client, light: Value| {
+        c.ok("lighting_set", light);
+        c.ok("play_start", json!({}));
+        c.ok("play_step", json!({"ticks": 3}));
+        let p = picture(&root, &c.ok("play_view", view.clone()).0);
+        c.ok("play_stop", json!({}));
+        p
+    };
+    let real = shot(&mut c, json!({}));
+    let toon = shot(
+        &mut c,
+        json!({"figure_light": "toon", "outline_colour": "#0000ff", "outline_width": 6}),
+    );
+    let blue = |p: &voxel_api::render::Image| p.rgba.chunks(4).filter(|q| q[2] > 120 && q[0] < 40 && q[1] < 40).count();
+    assert!(blue(&real) < 5, "no line in real light: {}", blue(&real));
+    assert!(blue(&toon) > 150, "a blue line round the figure: {}", blue(&toon));
+    // The world beside the figure is the same.
+    let edge = changed_in(&real, &toon, (0, 0, 20, 160));
+    assert!(edge < 0.02, "only the figure changes: {edge}");
+}
