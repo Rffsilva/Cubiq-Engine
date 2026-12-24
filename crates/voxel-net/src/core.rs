@@ -81,7 +81,8 @@ pub struct ClientSlot {
     pub talk: Option<Talk>,
     /// The conversation changed since the last state.
     talk_dirty: bool,
-    /// The tick each action button was last pressed on (0: never).
+    /// When each action button was last pressed, in ticks run, paused
+    /// ones too (0: never).
     acted: [u64; voxel_sim::ActionKind::ALL.len()],
     /// The game-made controls this player holds down.
     pub held: std::collections::BTreeSet<String>,
@@ -682,6 +683,9 @@ pub struct ServerCore {
     pub log: Vec<LogLine>,
     /// Milliseconds the last tick took.
     pub tick_ms: f64,
+    /// Ticks run, paused ones too (the game's tick stands still while
+    /// paused): presses are counted and states sent by it.
+    beats: u64,
     /// Players may dig and build with their clicks. Games with weapons
     /// usually turn it off (scripts: `game.set_digging(false)`).
     pub digging: bool,
@@ -827,6 +831,7 @@ impl ServerCore {
             rules: None,
             log,
             tick_ms: 0.0,
+            beats: 0,
             digging: true,
             light: Light::default(),
             marks: Default::default(),
@@ -1162,7 +1167,9 @@ impl ServerCore {
     }
 
     fn act(&mut self, id: ClientId, which: voxel_sim::ActionKind, aim: [f32; 3], from: Option<[f64; 3]>) {
-        let tick = self.sim.tick;
+        // Counted in ticks run, so that presses still get through while
+        // the game is paused and its tick stands still.
+        let tick = self.beats;
         let Some(slot) = self.clients.get_mut(&id) else { return };
         let last = &mut slot.acted[which.index()];
         if *last != 0 && tick < *last + ACTION_TICKS {
@@ -1517,6 +1524,7 @@ impl ServerCore {
     /// One fixed step: world changes, simulation, rules, then each
     /// client's update.
     pub fn tick(&mut self) {
+        self.beats += 1;
         if self.paused {
             return self.paused_tick();
         }
@@ -1607,8 +1615,13 @@ impl ServerCore {
         }
         self.tell_paused();
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
+        // States still go out at half the tick rate (nothing moves, so they
+        // are small): screens, menus, texts and sounds scripts change while
+        // paused reach the players. The game's tick stands still, so this
+        // counts ticks run.
+        let shown = (!ids.is_empty() && self.beats.is_multiple_of(crate::STATE_EVERY)).then(|| self.shown());
         for id in ids {
-            if let Err(e) = self.update_client(id, None, None) {
+            if let Err(e) = self.update_client(id, None, shown.as_deref()) {
                 self.log.push(LogLine::Error(format!("update for client {id}: {e}")));
             }
         }
