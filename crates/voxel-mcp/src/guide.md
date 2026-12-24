@@ -354,7 +354,12 @@ go back to if they do not like the result.
   on the shaded side), `rim_colour` (a thin rim round figures), `ink`
   (`"ink"`: a black-and-white drawing with hatching in the shade;
   `"inverted"`: white on black) and `ink_keep` (the one colour ink keeps,
-  such as a cat's orange).
+  such as a cat's orange). Smooth figures leave a soft shadow on the
+  ground where they stand, smaller and fainter as they jump, so they do
+  not float (`contact_shadow` 0 to 1; default 0.75 with toon, 0 with real
+  light, where the sun's own shadows show it). The drawn look follows the
+  time of day: warm at dusk, blue at night; a look per time of day
+  (`look_save`) changes its colours further.
 - Named looks switch the whole picture in one tick. `look_save {"name":
   "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
   1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`

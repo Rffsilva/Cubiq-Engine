@@ -341,19 +341,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
 // GI }
                 round_about += lamp_light(d * t, mid);
-                let ndl = dot(n, frame.sun);
-                let sunny = smoothstep(0.1, 0.16, ndl) * smoothstep(0.4, 0.6, lit);
-                let level = toon_level(dot(n, key), sunny, light.toon_tones);
+                // Flat faces: the bumps of a texture would break a low sun
+                // into speckles of light and shade.
+                let flat = face_normal(face);
+                let ndl = dot(flat, frame.sun);
+                // Under a figure's feet the ground is in its shadow tone.
+                let touch = contact_shade(d * t, flat);
+                let sunny = smoothstep(0.1, 0.16, ndl) * smoothstep(0.4, 0.6, lit) * (1.0 - touch);
+                let level = toon_level(dot(flat, key), sunny, light.toon_tones);
                 let shade = mix(light.toon_shadow, vec3<f32>(1.0), level);
-                col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45));
+                col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45)) * (1.0 - 0.7 * touch);
                 if (light.ink > 0.5) {
                     col *= toon_hatch(c, 1.0 - level, f32(frame.height));
                 }
                 let wide = light.outline_width * f32(frame.height) / 1080.0 * (1.0 + light.line_swell * (1.0 - level));
                 if (wide >= 0.5) {
                     let r = max(wide, 1.0);
-                    let fn_ = face_normal(face);
-                    if (toon_world_edge(c, t, fn_, d, r) || (r >= 3.0 && toon_world_edge(c, t, fn_, d, r * 0.5))) {
+                    if (toon_world_edge(c, t, flat, d, r) || (r >= 3.0 && toon_world_edge(c, t, flat, d, r * 0.5))) {
                         col = select(light.outline_colour, albedo * round_about * vec3<f32>(0.10, 0.06, 0.08), light.outline_own > 0.5);
                     }
                 }
@@ -389,6 +393,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
 // GI }
                 col += diffuse * (light.sun_colour * sunlight * ndl + amb * ao + lamp_light(d * t, n) * (0.5 + 0.5 * ao));
+                col *= 1.0 - 0.7 * contact_shade(d * t, n);
                 col += albedo * (emission * GLOW_SCALE * light.glow);
                 let fog = fog_amount(t, d);
                 col = mix(col, fog_colour(d, fog.y), fog.x);
