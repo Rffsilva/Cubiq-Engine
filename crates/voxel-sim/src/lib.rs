@@ -17,6 +17,7 @@ pub mod nav;
 pub mod platform;
 pub mod projectile;
 pub mod sim;
+pub mod time;
 
 pub use collide::{Aabb, VoxelWorld};
 pub use controller::{CharacterParams, CharacterState, Input, MoveEffect, Moves};
@@ -24,6 +25,7 @@ pub use entity::{Attachment, Entity, EntityId, LevelEntity};
 pub use hit::{ActionKind, Hit, Pointer, PointerButton, PointerPhase};
 pub use nav::{NavParams, NavPath, Waypoint};
 pub use sim::{PlayerId, Sim, SimEvent};
+pub use time::{Slow, Slows};
 
 /// Simulation steps per second.
 pub const TICK_HZ: u32 = 30;

@@ -129,7 +129,7 @@ pub struct Play {
     /// Everyone in view as their clips pose them, this frame.
     stage: std::collections::HashMap<u32, Actor>,
     /// Clip events of figures since the sound last took them: (feet, name).
-    pub clip_events: Vec<(DVec3, String)>,
+    pub clip_events: Vec<(DVec3, String, u32)>,
     /// Effects written in Flare, as this screen shows them.
     pub flares: Flares,
     /// Boxes of carried and plain models in metres, for the effects on them.
@@ -539,7 +539,7 @@ impl Play {
                 let events = moments.remove(&e.id).unwrap_or_default();
                 self.follow(&e, Some((&rig, &local)), &events, t);
                 for p in events {
-                    self.clip_events.push((feet, p.event.name));
+                    self.clip_events.push((feet, p.event.name, e.id));
                 }
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {
@@ -775,6 +775,9 @@ impl Play {
         let look = &core.first_person.camera;
         let eyes = !cutscene && !look.third_person && look.at.is_none();
         let view = Flares::view(camera, aspect);
+        // Slow motion: each effect at the pace of its entity or place.
+        self.flares
+            .slow(t, |c| core.time_scale_for(now, c.entity, DVec3::from_array(c.pos)));
         let sees = |c: &Cue| c.player.is_none_or(|p| p == me);
         let out = if eyes {
             self.flares.look_through(me, t, &view, sees)

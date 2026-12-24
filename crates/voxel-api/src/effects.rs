@@ -184,6 +184,7 @@ impl Session {
                 surface: s.material.clone(),
                 seed: s.seed(),
                 start: s.start,
+                pace: 1.0,
             };
             em.particles(fx, t, &mut parts);
         }

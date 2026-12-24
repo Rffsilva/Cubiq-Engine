@@ -296,6 +296,9 @@ pub struct Sim {
     later_events: Vec<SimEvent>,
     /// Squares all background searches together may look at in one tick.
     pub nav_budget: usize,
+    /// Slow motion for everything, a place or chosen entities
+    /// (`game.time_scale`).
+    pub slows: crate::time::Slows,
 }
 
 /// A walk waiting for its path search to finish.
@@ -335,6 +338,7 @@ impl Sim {
             searches: BTreeMap::new(),
             later_events: Vec::new(),
             nav_budget: NAV_BUDGET,
+            slows: Default::default(),
         }
     }
 
@@ -392,6 +396,7 @@ impl Sim {
         for p in self.players.values_mut() {
             p.inside.remove(&id);
         }
+        self.slows.forget(id);
         self.entities.remove(&id)
     }
 
@@ -478,6 +483,7 @@ impl Sim {
             projectile: None,
             moves: None,
             effects: Vec::new(),
+            slow: None,
             hidden_until: None,
             untouchable: false,
             attached: Vec::new(),
@@ -609,7 +615,14 @@ impl Sim {
         self.tick += 1;
         let mut events = Vec::new();
         let tick = self.tick;
+        self.slows.tidy(tick);
         for e in self.entities.values_mut() {
+            // How fast time runs for it this tick; its clip goes with it.
+            let slow = self.slows.scale_of(e, tick);
+            e.slow = (slow != 1.0).then_some(slow);
+            if let Some(a) = e.anim.as_mut() {
+                a.slow(slow, tick);
+            }
             if e.hidden_until.is_some_and(|u| tick >= u) {
                 e.hidden_until = None;
                 e.untouchable = false;
@@ -636,6 +649,10 @@ impl Sim {
         // Bodies are taken out while characters move (they collide with
         // them) and while they step themselves.
         let mut bodies: Vec<(EntityId, Box<Body>)> = self.entities.values_mut().filter_map(|e| Some((e.id, e.body.take()?))).collect();
+        let body_slow: BTreeMap<EntityId, f64> = bodies
+            .iter()
+            .filter_map(|(id, _)| Some((*id, self.entities.get(id)?.slow?)))
+            .collect();
         let boxes = self.carry_platforms(w.voxel_size());
         let mut bw = WithBodies {
             w,
@@ -709,7 +726,11 @@ impl Sim {
                 .filter(|o| (o.pos - me.pos).length() < o.radius + me.radius + 0.1)
                 .collect();
             let v0 = me.vel;
-            me.step(w, &others, DT);
+            let slow = body_slow.get(&cur.0).copied().unwrap_or(1.0);
+            if slow == 0.0 {
+                continue;
+            }
+            me.step(w, &others, DT * slow);
             let dv = (me.vel - v0).length();
             if dv > IMPACT_SPEED && v0.length() > IMPACT_SPEED {
                 events.push(SimEvent::Impact { entity: cur.0, speed: dv });
@@ -907,7 +928,14 @@ impl Sim {
         for id in ids {
             let e = self.entities.get_mut(&id).expect("listed");
             let c = e.character.expect("listed");
+            // Time stands still for it: it stays as it is.
+            if e.slow == Some(0.0) {
+                continue;
+            }
             let body = own_params(e, &self.params).unwrap_or_else(|| self.params.clone());
+            if let Some(walk) = e.walk.as_mut() {
+                walk.slow = e.slow.unwrap_or(1.0);
+            }
             let mut input = Input::new(0, [0.0, 0.0], e.yaw, 0.0, false, false);
             let mut moving = !c.on_ground || c.vel != [0.0; 3] || (tick + id.0 as u64).is_multiple_of(nav::CHECK_TICKS);
             let mut done = false;
@@ -1069,12 +1097,34 @@ fn spawn_facing(e: &Entity) -> f64 {
 /// How `e` moves when it differs from everyone (`base`): its own settings
 /// ([`Entity::moves`]) with its effects ([`Entity::effects`]) on top.
 pub fn own_params(e: &Entity, base: &CharacterParams) -> Option<CharacterParams> {
-    if e.moves.is_none() && e.effects.is_empty() {
+    if e.moves.is_none() && e.effects.is_empty() && e.slow.is_none() {
         return None;
     }
     let mut p = e.moves.map_or_else(|| base.clone(), |m| m.apply(base));
     controller::MoveEffect::apply_all(&e.effects, &mut p);
+    if let Some(s) = e.slow {
+        slow_params(&mut p, s);
+    }
     Some(p)
+}
+
+/// How a character moves while time runs `s` times as fast for it: every
+/// speed times `s`, every acceleration (gravity too) times `s` squared, so
+/// it goes the same way, as high and as far, only slower.
+pub fn slow_params(p: &mut CharacterParams, s: f64) {
+    let s2 = s * s;
+    p.walk_speed *= s;
+    p.run_speed *= s;
+    p.swim_speed *= s;
+    p.swim_up_speed *= s;
+    p.jump_speed *= s;
+    p.max_fall_speed *= s;
+    p.gravity *= s2;
+    p.ground_accel *= s2;
+    p.air_accel *= s2;
+    p.water_accel *= s2;
+    p.water_drag *= s;
+    p.air_drag *= s;
 }
 
 /// Take away a game's steady motion once its time is up.

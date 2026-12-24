@@ -188,6 +188,7 @@ impl VoxelServer {
                 surface: Some(surface.clone()),
                 seed: 1,
                 start: 0.0,
+                pace: 1.0,
             };
             // Frame the whole effect: the box of its particles over time.
             let (mut lo, mut hi) = (origin, origin);

@@ -91,6 +91,18 @@ over between calls, so use a saved play test (`play_test_run`) or
   have `body` (height, width, scale, walk/run speed and jump now, the
   effects) and `size` is the body as it is now, so a giant shows as one;
   `play_observe` says `big: 5.4 m tall (x3 size)` and lists effects.
+- Slow motion: `game.time_scale(0.25, {except = {cat}, fade = 0.3})`
+  slows everything but the cat (focus mode); 0 stands still, up to 4 is
+  faster. `only = {ids}` slows just those, `at = pos or id, radius = m`
+  just a place, and `name = "pond"` keeps several at once (they
+  multiply; the same name replaces; `game.time_scale(1, {fade = 0.5})`
+  goes back). Falling and thrown things, walkers, players' movement (and
+  their prediction), clips, a script's `tick(self, dt)` `dt`, sounds
+  (lower pitch, silent below x0.05) and particles and Flare effects all
+  go with it, each at the pace of its entity or place. `game.after`
+  timers and `game.time()` keep the real clock. `play_state` has
+  `slow_motion` and each slowed character's `body.time_scale`;
+  `play_observe` says `slow motion: main: x0.25, except 12`.
 - `game.biome(x, z)`: the biome's name at a place (layered and blocks
   worlds); `ground_height` gives `biome` per point too, and
   `world_describe` lists the area's `biomes` with their share and a point

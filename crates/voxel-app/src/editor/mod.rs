@@ -1964,8 +1964,11 @@ impl EditorApp {
         let eye = cam.pos.to_metres();
         let (look, _, _) = voxel_render::renderer::camera_basis(cam.yaw, cam.pitch);
         if let Some(game) = &mut self.game {
+            let game_now = game.now();
             for c in std::mem::take(&mut game.client.core.effects) {
-                self.fx.add(&c.name, DVec3::from_array(c.pos), c.dir, c.material, now);
+                let pos = DVec3::from_array(c.pos);
+                let pace = game.client.core.time_scale_for(game_now, None, pos);
+                self.fx.add_paced(&c.name, pos, c.dir, c.material, now, pace);
             }
         }
         // The Effects tab's preview, 6 m in front of the camera.

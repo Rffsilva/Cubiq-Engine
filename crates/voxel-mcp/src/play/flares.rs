@@ -246,6 +246,12 @@ impl PlaySession {
         for p in w.run.take_problems() {
             self.core.log.push(voxel_net::core::LogLine::Error(format!("flare: {p}")));
         }
+        // Slow motion: each effect at the pace of its entity or place.
+        let sim = &self.core.sim;
+        w.run.slow(now, |c| match c.entity.and_then(|e| sim.entities.get(&EntityId(e))) {
+            Some(e) => e.slow.unwrap_or(1.0),
+            None => sim.slows.scale_for(None, DVec3::from_array(c.pos), tick),
+        });
         w.run.settle(now);
         w.run.tidy(now);
         self.flares = w;

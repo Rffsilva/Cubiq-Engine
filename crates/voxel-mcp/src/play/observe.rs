@@ -968,6 +968,16 @@ impl PlaySession {
         let mut screen = screen_lines(&st);
         // Long jobs the game is doing: it is working, not frozen.
         screen.extend(self.core.busy.list.iter().map(|b| format!("game busy: {}", b.describe())));
+        // Slow motion: things move slower than they would.
+        let tick = self.core.sim.tick;
+        screen.extend(
+            self.core
+                .sim
+                .slows
+                .list
+                .iter()
+                .map(|s| format!("slow motion: {}", s.describe(tick))),
+        );
         // Looping sounds it hears all the time (rain, music).
         screen.extend(
             self.bots[b]

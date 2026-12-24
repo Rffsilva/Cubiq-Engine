@@ -29,6 +29,7 @@ mod friends;
 mod light;
 mod marks;
 mod movement;
+mod time;
 
 /// Script time allowed per tick, all scripts together.
 pub const TICK_BUDGET_MS: u64 = 50;
@@ -428,7 +429,7 @@ fn entity_table(lua: &Lua, e: &Entity, tick: u64) -> mlua::Result<Table> {
     t.raw_set("rig", e.rig.clone())?;
     t.raw_set("clip", e.anim.as_ref().map(|a| a.clip.clone()))?;
     t.raw_set("clip_time", e.anim.as_ref().map(|a| a.time(tick)))?;
-    t.raw_set("clip_speed", e.anim.as_ref().map(|a| a.speed()))?;
+    t.raw_set("clip_speed", e.anim.as_ref().map(|a| a.own_speed()))?;
     t.raw_set("is_player", e.player.is_some())?;
     t.raw_set("props", lua.to_value(&e.props)?)?;
     Ok(t)
@@ -1280,15 +1281,24 @@ impl ScriptRules {
         }
         self.clip_moments(ac);
         // Per-tick methods and handlers.
-        let tickers: Vec<(String, Function, Table)> = {
+        let tickers: Vec<(u32, String, Function, Table)> = {
             let rt = self.rt.borrow();
             rt.instances
-                .values()
-                .filter_map(|i| Some((i.script.clone(), i.methods.get::<Option<Function>>("tick").ok()??, i.me.clone())))
+                .iter()
+                .filter_map(|(id, i)| {
+                    Some((
+                        *id,
+                        i.script.clone(),
+                        i.methods.get::<Option<Function>>("tick").ok()??,
+                        i.me.clone(),
+                    ))
+                })
                 .collect()
         };
-        for (s, f, me) in tickers {
-            self.call(ac, &s, &f, (me, DT), "tick(self, dt)");
+        for (id, s, f, me) in tickers {
+            // In slow motion an entity's script sees less time go by.
+            let dt = DT * ac.borrow().sim.entities.get(&EntityId(id)).and_then(|e| e.slow).unwrap_or(1.0);
+            self.call(ac, &s, &f, (me, dt), "tick(self, dt)");
             self.settle(ac);
         }
         for (s, f) in self.handlers("tick") {
@@ -2047,6 +2057,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 projectile: None,
                 moves: None,
                 effects: Vec::new(),
+                slow: None,
                 hidden_until: None,
                 untouchable: false,
                 attached: Vec::new(),
@@ -2298,6 +2309,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                     speed: None,
                     at: (how.from > 0.0).then_some(how.from),
                     since: None,
+                    slowed: None,
                 };
                 if how.once || how.speed != 1.0 {
                     new.set_speed(how.speed, tick);
@@ -2305,6 +2317,10 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 anim = Some(new);
             }
             let e = a.sim.entities.get_mut(&EntityId(id)).expect("checked above");
+            // In slow motion it plays slower from its first picture.
+            if let (Some(n), Some(s)) = (anim.as_mut(), e.slow) {
+                n.slow(s, tick);
+            }
             e.set_anim(anim, tick);
             Ok(())
         })?,
@@ -2324,9 +2340,11 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 .get_mut(&EntityId(id))
                 .ok_or_else(|| rt_err(format!("game.play_speed: there is no entity {id}")))?;
             let Some(anim) = &mut e.anim else { return Ok(false) };
+            anim.slowed = None;
             anim.set_speed(speed, tick);
+            anim.slow(e.slow.unwrap_or(1.0), tick);
             if let Some(a) = &mut e.acting {
-                a.clip_speed(speed, tick);
+                a.clip_speed(speed * e.slow.unwrap_or(1.0), tick);
             }
             Ok(true)
         })?,
@@ -3082,6 +3100,7 @@ fn bind<'s, 'a: 's, 'b, 'c>(
     flares::bind(scope, this, ac)?;
     acting::bind(scope, this, ac)?;
     friends::bind(scope, this, ac)?;
+    time::bind(scope, this, ac)?;
     set(
         "require",
         scope.create_function(move |_, name: String| this.load_module(&name).map_err(|e| rt_err(describe(&e))))?,
