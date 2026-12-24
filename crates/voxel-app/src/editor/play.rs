@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use glam::{DVec3, IVec3};
 use voxel_api::SessionHandle;
+use voxel_api::flare_run::{Body, Cue, Flares, Moment};
 use voxel_api::query::RayHit;
 use voxel_net::client::{Controls, GameClient};
 use voxel_net::core::{LogLine, ServerCore};
@@ -124,6 +125,10 @@ pub struct Play {
     animators: Animators,
     /// Clip events of figures since the sound last took them: (feet, name).
     pub clip_events: Vec<(DVec3, String)>,
+    /// Effects written in Flare, as this screen shows them.
+    pub flares: Flares,
+    /// Boxes of carried and plain models in metres, for the effects on them.
+    sizes: std::collections::HashMap<String, Option<DVec3>>,
 }
 
 /// A script problem as one log line.
@@ -220,6 +225,8 @@ impl Play {
             people: Vec::new(),
             animators: Animators::default(),
             clip_events: Vec::new(),
+            flares: Flares::default(),
+            sizes: Default::default(),
         }
     }
 
@@ -453,6 +460,7 @@ impl Play {
         let t = self.client.core.view_time(now).unwrap_or(now);
         let mut out = Vec::new();
         self.people.clear();
+        self.take_flares(t);
         let mut seen = std::collections::HashSet::new();
         for e in self.drawn(now) {
             // Hidden by a script (`game.hide`).
@@ -465,6 +473,7 @@ impl Play {
                 seen.insert(e.id);
                 let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
                 let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
+                self.follow(&e, Some((&rig, &local)), &events, t);
                 for ev in events {
                     self.clip_events.push((feet, ev));
                 }
@@ -482,6 +491,7 @@ impl Play {
                 out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, &mut model));
                 continue;
             }
+            self.follow(&e, None, &[], t);
             // Without a rig, carried models hang from the feet ("body").
             let scale = e.scale.unwrap_or(1.0);
             let body = e.rot.map_or(rot, |q| glam::DQuat::from_array(q).normalize());
@@ -530,7 +540,114 @@ impl Play {
                 });
             }
         }
+        self.own_flares(now, t, &mut seen);
         self.animators.keep(&seen);
+        out
+    }
+
+    /// Effects the server told of since the last frame.
+    fn take_flares(&mut self, t: f64) {
+        let core = &mut self.client.core;
+        for c in std::mem::take(&mut core.flares) {
+            self.flares.start(&core.session, c);
+        }
+        for s in std::mem::take(&mut core.flare_stops) {
+            self.flares.stop(s);
+        }
+        if let Some(sets) = core.flare_sets.take() {
+            self.flares.sets(&core.session, &sets, t);
+        }
+    }
+
+    /// Notes where an entity is for the effects on it, and starts those the
+    /// moments of its movement start.
+    fn follow(
+        &mut self,
+        e: &voxel_net::proto::EntityView,
+        figure: Option<(&voxel_anim::Rig, &voxel_anim::LocalPose)>,
+        events: &[String],
+        t: f64,
+    ) {
+        if !self.flares.wants(e.id) {
+            return;
+        }
+        let session = &self.client.core.session;
+        let sizes = &mut self.sizes;
+        let mut size = |name: &str| {
+            // Debris and the like may still be on its way: asked again.
+            if let Some(s) = sizes.get(name) {
+                return *s;
+            }
+            let s = session.prefab_object(name).ok().map(|(_, v, vs)| v.size().as_dvec3() * vs);
+            if s.is_some() || !name.starts_with('#') {
+                sizes.insert(name.to_string(), s);
+            }
+            s
+        };
+        let feet = DVec3::from_array(e.pos);
+        let scale = e.scale.unwrap_or(1.0);
+        let body = match figure {
+            Some((rig, local)) => Body::posed(rig, local, feet, e.yaw, scale, &e.attached, size),
+            None => {
+                let s = e.size.map(DVec3::from_array);
+                let s = s.or_else(|| size(e.model.as_deref()?)).unwrap_or(DVec3::ONE) * scale;
+                Body::plain(feet, e.yaw, s.y, s.x.max(s.z))
+            }
+        };
+        self.flares.track(e.id, t, body);
+        if self.flares.dressed(e.id) {
+            for name in events {
+                // FLARE-KATA: when `Animators::pose` returns whole clip
+                // events, their time, `until`, `part` and `line` go in here.
+                let m = Moment {
+                    name: name.clone(),
+                    t,
+                    ..Default::default()
+                };
+                self.flares.moment(&self.client.core.session, e.id, &m);
+            }
+        }
+    }
+
+    /// The own body when it is not drawn (first person): effects still hang
+    /// on it, and its movements still start them.
+    fn own_flares(&mut self, now: f64, t: f64, seen: &mut std::collections::HashSet<u32>) {
+        let core = &self.client.core;
+        if seen.contains(&core.entity) || !self.flares.wants(core.entity) {
+            return;
+        }
+        let Some(e) = core.own_view(now).filter(|e| !e.hidden) else {
+            return;
+        };
+        let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) else {
+            return self.follow(&e, None, &[], t);
+        };
+        seen.insert(e.id);
+        let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
+        let (local, events) = self.animators.pose(e.id, &rig, DVec3::from_array(e.pos), t, scripted);
+        self.follow(&e, Some((&rig, &local)), &events, t);
+    }
+
+    /// What the running effects show to `camera` now. After
+    /// [`Play::objects`]. In a cutscene the camera is nobody's eyes.
+    pub fn flare_frame(&mut self, camera: &voxel_api::render::CameraPose, aspect: f32, cutscene: bool) -> voxel_flare::Frame {
+        if self.flares.idle() {
+            return Default::default();
+        }
+        let now = self.now();
+        let core = &self.client.core;
+        let t = core.view_time(now).unwrap_or(now);
+        let me = core.entity;
+        let look = &core.first_person.camera;
+        let eyes = !cutscene && !look.third_person && look.at.is_none();
+        let view = Flares::view(camera, aspect);
+        let sees = |c: &Cue| c.player.is_none_or(|p| p == me);
+        let out = if eyes {
+            self.flares.look_through(me, t, &view, sees)
+        } else {
+            self.flares.look_if(t, &view, sees)
+        };
+        self.flares.tidy(t);
         out
     }
 

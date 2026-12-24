@@ -364,8 +364,9 @@ struct Past(VecDeque<(f64, Body)>);
 
 impl Past {
     fn put(&mut self, t: f64, body: Body) {
-        // The clock went back (a new game): what was known is no use.
-        if self.0.back().is_some_and(|(l, _)| t < *l - 0.5) {
+        // The clock went back (a new game), or it was out of sight for a
+        // while: what was known is no use.
+        if self.0.back().is_some_and(|(l, _)| t < *l - 0.5 || t > *l + 1.0) {
             self.0.clear();
         }
         while self.0.back().is_some_and(|(l, _)| *l >= t) {
@@ -635,17 +636,10 @@ impl Flares {
     }
 
     /// Where an entity is at `t`. Call it every frame for those
-    /// [`Flares::wants`] says; one that is gone stays where it was last.
+    /// [`Flares::wants`] says; one that is gone stays where it was last, and
+    /// loops on it no longer show.
     pub fn track(&mut self, entity: u32, t: f64, body: Body) {
         self.past.entry(entity).or_default().put(t, body);
-    }
-
-    /// An entity left the game or the view: what loops on it fades out,
-    /// what is short plays to its end where the entity was.
-    pub fn gone(&mut self, entity: u32, t: f64) {
-        for r in self.running.iter_mut().filter(|r| r.cue.entity == Some(entity)) {
-            r.play.stop = Some(r.play.stop.map_or(t, |s| s.min(t)));
-        }
     }
 
     /// Effects showing now.
@@ -694,6 +688,14 @@ impl Flares {
         }
     }
 
+    /// A loop on an entity that is not in view (far away, hidden): it shows
+    /// again when the entity does. One that was stopped fades where it was.
+    fn away(&self, r: &Running, now: f64) -> bool {
+        let Some(e) = r.cue.entity else { return false };
+        let last = self.past.get(&e).and_then(|p| p.0.back()).map(|(t, _)| *t);
+        r.flare.loops && r.play.stop.is_none_or(|s| s > now) && last.is_none_or(|t| t < now - 0.3)
+    }
+
     /// [`Flares::frame`] without forgetting anything: any moment of a film,
     /// any camera.
     pub fn look(&mut self, now: f64, view: &View) -> Frame {
@@ -705,7 +707,7 @@ impl Flares {
         self.settle(now);
         let mut out = Frame::default();
         for r in &self.running {
-            if now < r.play.start || r.play.done(&r.flare, now) || !sees(&r.cue) {
+            if now < r.play.start || r.play.done(&r.flare, now) || !sees(&r.cue) || self.away(r, now) {
                 continue;
             }
             let stage = On { r, past: &self.past };
@@ -962,9 +964,10 @@ mod tests {
             (s.spot("body", 9.0).unwrap().pos.x - 2.0).abs() < 1e-6,
             "it stays where it was last"
         );
-        f.gone(7, 2.0);
-        f.frame(3.5, &view());
-        assert!(f.idle(), "what loops on an entity that is gone ends");
+        assert!(!f.away(&f.running[0], 2.1));
+        assert!(f.away(&f.running[0], 2.5), "a loop on what is out of view does not show");
+        f.stop(Stop { id: 1, tick: 75 });
+        assert!(!f.away(&f.running[0], 2.5), "a stopped one fades where it was");
     }
 
     #[test]

@@ -4903,6 +4903,7 @@ dependencies = [
  "voxel-core",
  "voxel-cutscene",
  "voxel-egui",
+ "voxel-flare",
  "voxel-fx",
  "voxel-gen",
  "voxel-mcp",
