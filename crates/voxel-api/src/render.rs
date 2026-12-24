@@ -265,11 +265,44 @@ pub struct RendererInfo {
     pub software: bool,
 }
 
+/// Drawn effects without a world: over rounded sticks (a body, a blade) on
+/// a floor of one-metre squares at height 0.
+#[derive(Clone, Debug)]
+pub struct FlareShot {
+    pub frame: Arc<voxel_flare::Frame>,
+    /// The camera `frame` was made for, before any shake.
+    pub view: voxel_flare::View,
+    pub width: u32,
+    pub height: u32,
+    /// Each with its linear colour.
+    pub sticks: Vec<(voxel_flare::Limb, [f32; 3])>,
+    /// 1 day, 0.2 night.
+    pub light: f32,
+}
+
 pub trait WorldRenderer: Send + Sync {
     fn info(&self) -> RendererInfo;
     /// Render each view of `world`. Must stream the world around each
     /// camera fully before taking the picture, within `cancel`'s deadline.
     fn render(&self, world: &WorldRef, views: &[ViewRequest], cancel: &Cancel) -> ApiResult<Vec<Image>>;
+    /// One view of `world` where its drawn effects lie over `under` in
+    /// place of the world's own picture; the world still hides them where
+    /// it stands in front.
+    fn render_over(&self, world: &WorldRef, view: &ViewRequest, under: Image, cancel: &Cancel) -> ApiResult<Image> {
+        let _ = (world, view, under, cancel);
+        Err(ApiError::new(
+            ErrorCode::FailedPrecondition,
+            "this renderer cannot draw effects over a picture",
+        ))
+    }
+    /// Pictures of drawn effects without a world: quick.
+    fn flares(&self, shots: Vec<FlareShot>, cancel: &Cancel) -> ApiResult<Vec<Image>> {
+        let _ = (shots, cancel);
+        Err(ApiError::new(
+            ErrorCode::FailedPrecondition,
+            "this renderer cannot draw effects alone",
+        ))
+    }
     /// The session's events, in order: invalidate what changed.
     fn on_event(&self, event: &Event);
     /// What the last picture left out, in words (figures that did not fit

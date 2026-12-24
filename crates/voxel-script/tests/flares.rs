@@ -10,10 +10,15 @@ use voxel_net::core::{LogLine, ServerCore};
 use voxel_net::proto::{ServerMsg, State};
 use voxel_script::{Script, ScriptRules};
 
-/// The game's effects by name: any text that reads will do.
-fn effect(name: &str) -> String {
-    voxel_flare::BUILTIN.first().map_or_else(|| format!("flare {name}"), |b| b.1.into())
-}
+/// An effect that ends by itself.
+const BOOM: &str = r##"flare boom "a heavy blow lands"
+color main #ffb020
+at 0 star size=2.2>3:out life=0.14
+at 0 ring size=0.4>4.5:out life=0.35 width=0.5>0.08 face=dir
+at 0 spark count=24 speed=6..16 size=0.06 life=0.2..0.4
+at 0 light size=8 amount=3>0 life=0.25
+"##;
+const NINJA: &str = "set ninja\ncolor main #ffb020\non hit: boom\n";
 
 fn server(dir: &Path, script: &str) -> ServerCore {
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -24,9 +29,8 @@ fn server(dir: &Path, script: &str) -> ServerCore {
     s.world_create("lvl", "flat", &json!({"height": 0}), 1, "", true).unwrap();
     s.entity_place(&serde_json::from_value(json!({"kind": "spawn", "pos": [0, 0, 0]})).unwrap())
         .unwrap();
-    s.flare_write("boom", &effect("boom"), false).unwrap();
-    let set = voxel_flare::SETS.first().map_or("set ninja", |b| b.1);
-    s.flare_set_write("ninja", set, false).unwrap();
+    s.flare_write("boom", BOOM, false).unwrap();
+    s.flare_set_write("ninja", NINJA, false).unwrap();
     let (world, files) = s.snapshot_files().unwrap();
     assert!(files.iter().any(|f| f.0 == "assets/flares/boom.flare"));
     let mut core = ServerCore::new(&dir.join("game"), &world, files, "test").unwrap();

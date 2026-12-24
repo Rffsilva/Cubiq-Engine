@@ -2,6 +2,7 @@
 //! an effect or a set of them as text, see it at several moments beside a
 //! person, and read what it does in words.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -13,21 +14,21 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use voxel_anim::Playing;
-use voxel_api::flare_run::{Body, Cue, Flares, SetOn, Shelf, Target, colour, moments, put};
-use voxel_api::lighting::Lighting;
-use voxel_api::render::{CameraPose, Image, ViewRequest, WorldRef, look_angles};
-use voxel_api::session::figures::{Figure, STILL};
+use voxel_api::flare_run::{Body, Cue, Flares, SetOn, Shelf, Target, colour, moments};
+use voxel_api::render::{CameraPose, FlareShot, Image, look_angles};
+use voxel_api::session::figures::STILL;
 use voxel_api::session::flares::{FlareInfo, FlareSetInfo};
-use voxel_api::{ApiError, ApiResult, Session};
-use voxel_flare::{Flare, Frame, Report, Set, View};
-use voxel_gen::{Edit, EditList, EditMode, Generator, Shape, flat::Flat};
+use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Session};
+use voxel_flare::{Dummy, Flare, Frame, Kind, Limb, Play, Report, Set, Spot, Stage, View};
 
 use crate::image as im;
-use crate::render_tools::{image_result, rel, save, size};
+use crate::render_tools::{RENDER_TIMEOUT, image_result, rel, save, size};
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 
 /// Most moments one look shows.
 const MOST: usize = 12;
+/// Most events of a set one look shows.
+const EVENTS: usize = 8;
 /// The number the looked-at effect runs under.
 const ME: u32 = 1;
 
@@ -72,15 +73,20 @@ pub struct FlareLookArgs {
     /// ...or a Flare text, without saving it.
     #[serde(default)]
     pub source: Option<String>,
-    /// It is a set: give a clip whose moments start its effects.
+    /// It is a set: each of its events is shown at four moments; or give a
+    /// clip whose moments start its effects.
     #[serde(default)]
     pub set: bool,
+    /// Of a set: only the effects this event starts ("heavy_hit").
+    #[serde(default)]
+    pub event: Option<String>,
     /// Seconds after the start to show, at most 12. Default: six over its
-    /// life.
+    /// life (four for each event of a set).
     #[serde(default)]
     pub times: Vec<f64>,
-    /// A clip the person beside it plays from the start, so that effects on
-    /// a hand or a sword draw their trail: "punch".
+    /// A clip a person plays from the start, for effects made for one
+    /// movement: "punch". Without a clip, rig or part somebody stands there
+    /// whose right hand swings a blade.
     #[serde(default)]
     pub clip: Option<String>,
     /// The person's rig (default "human").
@@ -89,14 +95,14 @@ pub struct FlareLookArgs {
     /// The part of the rig it hangs on, as in game.flare.
     #[serde(default)]
     pub part: Option<String>,
-    /// Where beams and dashes go; default 6 m ahead, chest high.
+    /// Where beams and dashes go; default somebody 6 m ahead.
     #[serde(default)]
     pub target: Option<[f64; 3]>,
     #[serde(default)]
     pub scale: Option<f64>,
     /// Colours in place of its own: {"main": "#40a0ff"}.
     #[serde(default)]
-    pub colors: std::collections::BTreeMap<String, String>,
+    pub colors: BTreeMap<String, String>,
     /// A dark night in place of a grey day.
     #[serde(default)]
     pub night: bool,
@@ -115,9 +121,10 @@ pub struct FlareLooked {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<Report>,
     /// What a set starts (sets): event name, effects.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub on: std::collections::BTreeMap<String, Vec<String>>,
-    /// The moments shown, seconds, and how many shapes each draws.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub on: BTreeMap<String, Vec<String>>,
+    /// The moments shown (left to right, top to bottom), seconds, and how
+    /// many shapes each draws.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shown: Vec<FlareShown>,
     /// The picture, in the project.
@@ -129,6 +136,9 @@ pub struct FlareLooked {
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct FlareShown {
+    /// The event of a set it belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
     pub t: f64,
     pub shapes: usize,
 }
@@ -174,17 +184,24 @@ impl Shelf for Trying<'_> {
     }
 }
 
-/// What is drawn: one world for every moment.
+/// One picture to draw.
+struct Tile {
+    event: Option<String>,
+    t: f64,
+    shot: FlareShot,
+}
+
+/// What is drawn.
 struct Stand {
     name: String,
     report: Option<Report>,
-    on: std::collections::BTreeMap<String, Vec<String>>,
-    worlds: Vec<(f64, WorldRef)>,
-    camera: CameraPose,
+    on: BTreeMap<String, Vec<String>>,
+    tiles: Vec<Tile>,
+    columns: u32,
     notes: Vec<String>,
 }
 
-fn all_times(times: &[f64], length: f64) -> ApiResult<Vec<f64>> {
+fn all_times(times: &[f64], length: f64, n: usize) -> ApiResult<Vec<f64>> {
     if times.len() > MOST || times.iter().any(|t| !(0.0..=60.0).contains(t)) {
         return Err(ApiError::invalid("times", format!("at most {MOST} moments, 0 to 60 s")));
     }
@@ -192,7 +209,12 @@ fn all_times(times: &[f64], length: f64) -> ApiResult<Vec<f64>> {
         return Ok(times.to_vec());
     }
     // More of the start: that is where hits are at their biggest.
-    Ok((0..6).map(|i| length * ((i as f64 + 0.35) / 6.0).powf(1.4)).collect())
+    Ok((0..n).map(|i| length * ((i as f64 + 0.35) / n as f64).powf(1.4)).collect())
+}
+
+/// How long an effect is worth watching: a loop until it is in full swing.
+fn length(f: &Flare) -> f64 {
+    f.length().unwrap_or((f.seconds + f.tail()).min(f.seconds * 3.0)).max(0.05)
 }
 
 /// The box round everything a frame draws, in the world.
@@ -208,20 +230,107 @@ fn bounds(f: &Frame, eye: DVec3, lo: &mut DVec3, hi: &mut DVec3) {
     }
 }
 
-fn stand(s: &Session, a: &FlareLookArgs, aspect: f32) -> ApiResult<Stand> {
+const BODY: [f32; 3] = [0.13, 0.2, 0.34];
+const FOE: [f32; 3] = [0.36, 0.13, 0.1];
+const STEEL: [f32; 3] = [0.6, 0.62, 0.66];
+
+type Sticks = Vec<(Limb, [f32; 3])>;
+
+fn blade(ends: [DVec3; 2]) -> (Limb, [f32; 3]) {
+    (Limb { ends, radius: 0.018 }, STEEL)
+}
+
+/// Somebody standing still whose right hand swings a blade
+/// ([`voxel_flare::Dummy`]), and a foe or a place 6 m ahead.
+struct Post {
+    target: Option<DVec3>,
+    /// It starts on the hand, not in front of the chest; and stays there.
+    hand: Option<bool>,
+}
+
+impl Post {
+    fn hand(t: f64) -> Option<Spot> {
+        let s = Dummy.spot("hand_r", t)?;
+        Some(Spot {
+            pos: s.line.map_or(s.pos, |l| l[0]),
+            ..s
+        })
+    }
+
+    fn sticks(&self, t: f64, armed: bool, foe: bool) -> Sticks {
+        let mut out: Sticks = Dummy.limbs("body", t).into_iter().map(|l| (l, BODY)).collect();
+        if let Some([hand, tip]) = Self::hand(t).and_then(|s| s.line).filter(|_| armed) {
+            // The arm that swings.
+            if let Some((arm, _)) = out.get_mut(3) {
+                arm.ends[1] = hand;
+            }
+            out.push(blade([hand, tip]));
+        }
+        if foe && self.target.is_none() {
+            out.extend(Dummy.limbs("target", t).into_iter().map(|l| (l, FOE)));
+        }
+        out
+    }
+}
+
+impl Stage for Post {
+    fn spot(&self, name: &str, t: f64) -> Option<Spot> {
+        match (name, self.target, self.hand) {
+            ("here", _, Some(goes)) => Self::hand(if goes { t } else { 0.0 }),
+            ("target", Some(p), _) => Some(Spot::at(p)),
+            ("body" | "ground" | "here" | "target", ..) => Dummy.spot(name, t),
+            _ => Self::hand(t),
+        }
+    }
+    fn limbs(&self, name: &str, t: f64) -> Vec<Limb> {
+        match (name, self.target) {
+            ("target", Some(_)) => Vec::new(),
+            _ => Dummy.limbs(name, t),
+        }
+    }
+}
+
+/// A way to see something at any moment from any camera.
+type Look<'a> = Box<dyn Fn(f64, &View) -> (Frame, Sticks) + 'a>;
+
+/// What one row of pictures shows.
+struct Row<'a> {
+    event: Option<String>,
+    times: Vec<f64>,
+    look: Look<'a>,
+}
+
+/// Whether an effect hangs on a hand or a blade.
+fn held(f: &Flare) -> bool {
+    f.lines.iter().any(|l| !matches!(l.on.as_str(), "" | "here" | "body" | "target"))
+}
+
+/// Whether it follows what it was started on.
+fn follows(f: &Flare) -> bool {
+    f.loops
+        || f.lines
+            .iter()
+            .any(|l| matches!(l.kind, Kind::Trail | Kind::Slash) && l.arc.hi == 0.0 && l.arc.lo == 0.0)
+}
+
+fn stand(s: &Session, a: &FlareLookArgs, (width, height): (u32, u32)) -> ApiResult<Stand> {
+    let aspect = width as f32 / height as f32;
     let name = a.name.clone().unwrap_or_else(|| TRY.into());
     let source = match (&a.source, &a.name) {
         (Some(t), _) => t.clone(),
         (None, Some(n)) => s.flare_source(n, a.set)?,
         _ => return Err(ApiError::invalid("name", "give the name of an effect, or a Flare text as source")),
     };
+    let mut colors: BTreeMap<String, [f32; 3]> = BTreeMap::new();
     for (n, c) in &a.colors {
-        if colour(c).is_none() {
-            return Err(ApiError::invalid(format!("colors.{n}"), format!("'{c}' is not \"#rrggbb\"")));
-        }
+        let c = colour(c).ok_or_else(|| ApiError::invalid(format!("colors.{n}"), format!("'{c}' is not \"#rrggbb\"")))?;
+        colors.insert(n.clone(), c);
     }
     if a.scale.is_some_and(|k| !(0.05..=50.0).contains(&k)) {
         return Err(ApiError::invalid("scale", "0.05 to 50"));
+    }
+    if a.event.is_some() && !a.set {
+        return Err(ApiError::invalid("event", "only a set has events: give set: true with it"));
     }
     let mut shelf = Trying {
         session: s,
@@ -229,52 +338,196 @@ fn stand(s: &Session, a: &FlareLookArgs, aspect: f32) -> ApiResult<Stand> {
         set: None,
     };
     let mut notes = Vec::new();
-    let rig_name = a.rig.as_deref().unwrap_or("human");
-    let rig = s.rig_get(rig_name).map_err(|e| e.with_field("rig"))?;
-    let clip = match &a.clip {
-        Some(c) => Some(rig.clips.get(c).ok_or_else(|| {
-            let all: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
-            ApiError::invalid("clip", format!("rig '{rig_name}' has no clip '{c}'")).with_hint(format!("clips: {}", all.join(", ")))
-        })?),
-        None => None,
-    };
-    let (mut length, mut report, mut on) = (1.0, None, Default::default());
+    let (mut report, mut on) = (None, BTreeMap::new());
+    let (mut long, mut foe) = (1.0, source.contains("target"));
     if a.set {
-        let set = s.flare_set_read(&source)?;
-        on = set.on.clone();
-        match clip {
-            Some(c) => {
-                length = c.length + 0.4;
-                if !c.events.iter().any(|e| set.on.contains_key(&e.name)) {
-                    let have: Vec<&str> = c.events.iter().map(|e| e.name.as_str()).collect();
-                    notes.push(format!(
-                        "no moment of this clip starts an effect; its events: {}",
-                        if have.is_empty() { "none".into() } else { have.join(", ") }
-                    ));
-                }
+        let mut set = s.flare_set_read(&source)?;
+        if let Some(e) = &a.event {
+            if !set.on.contains_key(e) {
+                let all: Vec<&str> = set.on.keys().map(String::as_str).collect();
+                return Err(ApiError::invalid("event", format!("the set answers no event '{e}'"))
+                    .with_hint(format!("its events: {}", all.join(", "))));
             }
-            None => notes.push("give a clip to see the set at work, for example clip: \"punch\"".into()),
+            set.on.retain(|n, _| n == e);
+        }
+        on = set.on.clone();
+        let mut names: Vec<&String> = set.on.values().flatten().collect();
+        names.sort();
+        names.dedup();
+        for n in names {
+            foe |= s.flare_source(n, false)?.contains("target");
+            let said = voxel_api::session::flares::report(&*s.flare(n)?);
+            notes.extend(said.problems.iter().map(|p| format!("{n}: {p}")));
+        }
+        for (n, c) in &set.colors {
+            colors.entry(n.clone()).or_insert(*c);
         }
         shelf.set = Some(Arc::new(set));
     } else {
-        let f = voxel_api::session::flares::parse(&source)?;
-        length = if f.seconds > 0.0 { f.seconds } else { length };
-        report = Some(voxel_flare::report(&f));
+        let f = s.flare_read(&source)?;
+        long = length(&f);
+        report = Some(voxel_api::session::flares::report(&f));
         shelf.flare = Some(Arc::new(f));
     }
-    let times = all_times(&a.times, length)?;
 
-    let auto = voxel_anim::pick_clip(&rig, STILL);
-    let playing = a.clip.as_deref().map(|c| Playing::new(c, 0.0));
-    let pose = |t: f64| rig.pose_with(auto, playing.filter(|_| t >= 0.0), t.max(0.0));
-    let body = |t: f64| Body::posed(&rig, &pose(t), DVec3::ZERO, 0.0, 1.0, &[], |_| None);
-    let person = body(0.0);
-    if let Some(p) = &a.part
-        && !person.has(p)
-    {
-        return Err(ApiError::invalid("part", format!("rig '{rig_name}' has no part '{p}'"))
-            .with_hint(format!("parts: {}", person.names().join(", "))));
+    let rig_name = a.rig.as_deref().unwrap_or("human");
+    let rig = if a.clip.is_some() || a.rig.is_some() || a.part.is_some() {
+        Some(s.rig_get(rig_name).map_err(|e| e.with_field("rig"))?)
+    } else {
+        None
+    };
+    let target = a.target.map(DVec3::from_array);
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    if let Some(rig) = &rig {
+        let clip = match &a.clip {
+            Some(c) => Some(rig.clips.get(c).ok_or_else(|| {
+                let all: Vec<&str> = rig.clips.keys().map(String::as_str).collect();
+                ApiError::invalid("clip", format!("rig '{rig_name}' has no clip '{c}'")).with_hint(format!("clips: {}", all.join(", ")))
+            })?),
+            None => None,
+        };
+        if a.set {
+            let Some(c) = clip else {
+                return Err(
+                    ApiError::invalid("clip", "a set on a rig needs the clip whose moments start its effects")
+                        .with_hint("or leave rig and part out: then every event of the set is shown"),
+                );
+            };
+            long = c.length + 0.4;
+            if !c.events.iter().any(|e| on.contains_key(&e.name)) {
+                let have: Vec<&str> = c.events.iter().map(|e| e.name.as_str()).collect();
+                notes.push(format!(
+                    "no moment of this clip starts an effect; its events: {}",
+                    if have.is_empty() { "none".into() } else { have.join(", ") }
+                ));
+            }
+        }
+        let auto = voxel_anim::pick_clip(rig, STILL);
+        let playing = a.clip.as_deref().map(|c| Playing::new(c, 0.0));
+        let mut sizes = std::collections::HashMap::new();
+        for p in rig.parts.iter().filter(|p| !p.model.is_empty()) {
+            let size = s.prefab_object(&p.model).ok().map(|(_, v, vs)| v.size().as_dvec3() * vs);
+            sizes.insert(p.model.clone(), size);
+        }
+        let body = move |t: f64| {
+            let pose = rig.pose_with(auto, playing.filter(|_| t >= 0.0), t.max(0.0));
+            Body::posed(rig, &pose, DVec3::ZERO, 0.0, 1.0, &[], |m| sizes.get(m).copied().flatten())
+        };
+        let person = body(0.0);
+        if let Some(p) = &a.part
+            && !person.has(p)
+        {
+            return Err(ApiError::invalid("part", format!("rig '{rig_name}' has no part '{p}'"))
+                .with_hint(format!("parts: {}", person.names().join(", "))));
+        }
+        // A blade the movement was made for.
+        let steel = clip.and_then(|c| {
+            c.events.iter().find_map(|e| {
+                let l = e.line?.map(DVec3::from_array);
+                (l[0].distance(l[1]) > 0.45).then(|| Some((e.part.clone()?, l)))?
+            })
+        });
+        let shelf = &shelf;
+        let look = move |t: f64, view: &View| {
+            let mut run = Flares::default();
+            if a.set {
+                let on = SetOn {
+                    entity: ME,
+                    set: TRY.into(),
+                    colors: a.colors.clone(),
+                };
+                run.sets(shelf, &[on], 0.0);
+            } else {
+                let cue = Cue {
+                    id: ME,
+                    name: TRY.into(),
+                    start: 0,
+                    pos: [0.0; 3],
+                    entity: Some(ME),
+                    part: a.part.clone(),
+                    target: Some(Target::Pos(target.unwrap_or(DVec3::new(6.0, 1.1, 0.0)).to_array())),
+                    dir: None,
+                    scale: a.scale,
+                    colors: a.colors.clone(),
+                    stop: None,
+                    player: None,
+                };
+                run.start(shelf, cue);
+            }
+            run.track(ME, 0.0, body(0.0));
+            let mut at = 0.0;
+            while at < t {
+                let next = (at + 1.0 / 120.0).min(t);
+                run.track(ME, next, body(next));
+                for m in clip.iter().flat_map(|c| moments(c, at, next, |t| t)) {
+                    run.moment(shelf, ME, &m);
+                }
+                run.settle(next);
+                at = next;
+            }
+            let now = body(t);
+            let mut sticks: Sticks = now.parts.iter().filter_map(|p| Some((p.limb?, BODY))).collect();
+            if let Some((part, l)) = &steel
+                && let Some(p) = now.parts.iter().find(|p| p.name == *part)
+            {
+                sticks.push(blade(l.map(|e| p.line[0] + p.rot * e)));
+            }
+            if foe && target.is_none() {
+                sticks.extend(Dummy.limbs("target", t).into_iter().map(|l| (l, FOE)));
+            }
+            (run.look(t, view), sticks)
+        };
+        rows.push(Row {
+            event: None,
+            times: all_times(&a.times, long, if a.set { 9 } else { 6 })?,
+            look: Box::new(look),
+        });
+    } else {
+        let scale = a.scale.unwrap_or(1.0) as f32;
+        let colors: Vec<(String, [f32; 3])> = colors.into_iter().collect();
+        let mut row = |event: Option<String>, list: Vec<Arc<Flare>>| -> ApiResult<()> {
+            let long = list.iter().map(|f| length(f)).fold(0.05, f64::max);
+            let armed = event.is_some() || list.iter().any(|f| held(f));
+            let (hand, colors) = (event.is_some(), colors.clone());
+            let look = move |t: f64, view: &View| {
+                let mut out = Frame::default();
+                for (i, f) in list.iter().enumerate() {
+                    let post = Post {
+                        target,
+                        hand: hand.then(|| follows(f)),
+                    };
+                    let play = Play {
+                        seed: i as u32 + 1,
+                        scale,
+                        colors: colors.clone(),
+                        ..Default::default()
+                    };
+                    voxel_flare::play(f, &play, t, view, &post, &mut out);
+                }
+                out.finish();
+                let post = Post { target, hand: None };
+                (out, post.sticks(t, armed, foe))
+            };
+            rows.push(Row {
+                times: all_times(&a.times, long, if event.is_some() { 4 } else { 6 })?,
+                event,
+                look: Box::new(look),
+            });
+            Ok(())
+        };
+        if a.set {
+            if on.len() > EVENTS {
+                notes.push(format!("the first {EVENTS} events are shown: event shows another one"));
+            }
+            for (e, names) in on.iter().take(EVENTS) {
+                let list = names.iter().map(|n| s.flare(n)).collect::<ApiResult<_>>()?;
+                row(Some(e.clone()), list)?;
+            }
+        } else if let Some(f) = &shelf.flare {
+            row(None, vec![f.clone()])?;
+        }
     }
+
     // First without drawing, to see how far it reaches: then the camera.
     let side = match a.from.as_deref().unwrap_or("side") {
         "side" => DVec3::new(0.25, 0.22, 1.0),
@@ -285,8 +538,9 @@ fn stand(s: &Session, a: &FlareLookArgs, aspect: f32) -> ApiResult<Stand> {
     }
     .normalize();
     let fov: f32 = 50.0;
-    let look = |centre: DVec3, far: f64| {
-        let eye = centre + side * far;
+    let camera = |centre: DVec3, far: f64| {
+        let mut eye = centre + side * far;
+        eye.y = eye.y.max(0.15);
         let (yaw_deg, pitch_deg) = look_angles(centre - eye);
         CameraPose {
             position: eye.to_array(),
@@ -295,176 +549,95 @@ fn stand(s: &Session, a: &FlareLookArgs, aspect: f32) -> ApiResult<Stand> {
             fov_deg: fov,
         }
     };
-    // The whole run up to the last moment, seen from one camera: a person at
-    // the origin facing +x.
-    let mut order: Vec<usize> = (0..times.len()).collect();
-    order.sort_by(|a, b| times[*a].total_cmp(&times[*b]));
-    let play = |view: &View, step: f64| -> (Vec<Frame>, Vec<String>) {
-        let mut run = Flares::default();
-        if a.set {
-            let on = SetOn {
-                entity: ME,
-                set: TRY.into(),
-                colors: a.colors.clone(),
-            };
-            run.sets(&shelf, &[on], 0.0);
-        } else {
-            run.start(
-                &shelf,
-                Cue {
-                    id: ME,
-                    name: TRY.into(),
-                    start: 0,
-                    pos: [0.0; 3],
-                    entity: Some(ME),
-                    part: a.part.clone(),
-                    target: Some(Target::Pos(a.target.unwrap_or([6.0, 1.1, 0.0]))),
-                    dir: None,
-                    scale: a.scale,
-                    colors: a.colors.clone(),
-                    stop: None,
-                    player: None,
+    let mut tiles = Vec::new();
+    let mut anything = false;
+    for r in &rows {
+        // Every row its own distance: a tap and an explosion in one set.
+        let view = Flares::view(&camera(DVec3::Y, 8.0), aspect);
+        let (mut lo, mut hi) = (DVec3::new(-0.4, 0.0, -0.4), DVec3::new(0.4, 1.8, 0.4));
+        for t in &r.times {
+            bounds(&(r.look)(*t, &view).0, view.eye, &mut lo, &mut hi);
+        }
+        let (lo, hi) = (lo.max(DVec3::new(-30.0, -0.5, -30.0)), hi.min(DVec3::splat(30.0)));
+        let far = ((hi - lo).length() * 0.5 / (fov as f64 * 0.5).to_radians().tan() * 1.05).max(3.4);
+        let view = Flares::view(&camera((lo + hi) * 0.5, far), aspect);
+        for t in &r.times {
+            let (frame, sticks) = (r.look)(*t, &view);
+            anything |= !(frame.is_plain() && frame.lamps.is_empty());
+            tiles.push(Tile {
+                event: r.event.clone(),
+                t: *t,
+                shot: FlareShot {
+                    frame: Arc::new(frame),
+                    view,
+                    width,
+                    height,
+                    sticks,
+                    light: if a.night { 0.2 } else { 1.0 },
                 },
-            );
+            });
         }
-        run.track(ME, 0.0, body(0.0));
-        let mut at = 0.0;
-        let mut out = vec![Frame::default(); times.len()];
-        for &i in &order {
-            while at < times[i] {
-                let next = (at + step).min(times[i]);
-                run.track(ME, next, body(next));
-                for m in clip.iter().flat_map(|c| moments(c, at, next, |t| t)) {
-                    run.moment(&shelf, ME, &m);
-                }
-                at = next;
-            }
-            out[i] = run.look(times[i], view);
-        }
-        (out, run.take_problems())
-    };
-    let first = look(DVec3::Y, 8.0);
-    let view = Flares::view(&first, aspect);
-    let (drawn, _) = play(&view, 1.0 / 30.0);
-    let (mut lo, mut hi) = (DVec3::new(-0.4, 0.0, -0.4), DVec3::new(0.4, 1.8, 0.4));
-    for f in &drawn {
-        bounds(f, view.eye, &mut lo, &mut hi);
     }
-    let (lo, hi) = (lo.max(DVec3::splat(-30.0)), hi.min(DVec3::splat(30.0)));
-    let far = ((hi - lo).length() * 0.5 / (fov as f64 * 0.5).to_radians().tan() * 1.05).max(3.4);
-    let camera = look((lo + hi) * 0.5, far);
-    let view = Flares::view(&camera, aspect);
-    let (drawn, problems) = play(&view, 1.0 / 120.0);
-    notes.extend(problems);
-    if drawn.iter().all(|f| f.is_plain() && f.lamps.is_empty()) {
+    if !anything {
         notes.push("nothing shows at these moments".into());
     }
-
-    // The place: a plain floor in metre squares.
-    let light = if a.night {
-        Lighting {
-            time: Some(0.0),
-            ..Default::default()
-        }
-    } else {
-        Lighting::default()
-    }
-    .params()?;
-    let edits = Arc::new(EditList::default());
-    for i in -8..8 {
-        for k in -8..8 {
-            if (i + k) % 2 == 0 {
-                edits.push(Edit {
-                    shape: Shape::Box {
-                        min: DVec3::new(i as f64, -0.0625, k as f64),
-                        max: DVec3::new(i as f64 + 1.0, 0.0, k as f64 + 1.0),
-                    },
-                    mode: EditMode::Paint,
-                    material: voxel_core::materials::id::ASPHALT,
-                });
-            }
-        }
-    }
-    let ground = Generator::Flat(Flat {
-        height: 0.0,
-        top: voxel_core::materials::id::CONCRETE,
-        under: voxel_core::materials::id::CONCRETE,
-        top_depth: 0.25,
-    });
-    let source = ground.source(1, edits.clone());
-    let worlds = times
-        .iter()
-        .zip(drawn)
-        .map(|(t, f)| {
-            let fig = Figure {
-                pos: DVec3::ZERO,
-                yaw: 0.0,
-                rot: None,
-                scale: 1.0,
-                model: None,
-                rig: Some(rig_name),
-                clip: playing,
-                motion: STILL,
-                attached: &[],
-            };
-            let (objects, people) = s.scene(&[fig], *t);
-            let mut w = WorldRef {
-                name: "flare look".into(),
-                source: source.clone(),
-                edits: edits.clone(),
-                palette: s.palette(),
-                light,
-                objects: Arc::new(objects),
-                lamps: Default::default(),
-                flares: Default::default(),
-                people: Arc::new(people),
-            };
-            put(&mut w, f);
-            (*t, w)
-        })
-        .collect();
+    let columns = if a.set && rig.is_none() { rows[0].times.len() } else { tiles.len() };
+    drop(rows);
     Ok(Stand {
         name,
         report,
         on,
-        worlds,
-        camera,
+        columns: columns.min(if a.set && rig.is_none() { 4 } else { 3 }) as u32,
+        tiles,
         notes,
     })
 }
 
 impl VoxelServer {
-    /// The report of an effect or a set, and its picture when wanted.
+    /// The report of an effect or a set, and its picture.
     async fn flare_answer(&self, ct: CancellationToken, a: FlareLookArgs) -> ApiResult<(FlareLooked, Image)> {
         let tw = size("tile_width", a.tile_width.unwrap_or(320))?;
         let th = (tw * 5 / 8).max(16);
-        let st = self.session_call(move |s| stand(s, &a, tw as f32 / th as f32)).await?;
-        let mut tiles = Vec::new();
+        // Mistakes first, also without a GPU.
+        let (st, root, dir) = self
+            .session_call(move |s| Ok((stand(s, &a, (tw, th))?, s.project_root()?, s.output_dir("renders")?)))
+            .await?;
+        let gpu = self.renderer()?;
+        let info = gpu.info();
+        let cancel = Cancel::new(Some(RENDER_TIMEOUT));
         let mut shown = Vec::new();
-        let mut last = None;
-        for (t, world) in st.worlds {
-            let shapes = world.flares.quads.len();
-            shown.push(FlareShown {
-                t: (t * 1000.0).round() / 1000.0,
-                shapes,
+        let mut labels = Vec::new();
+        let mut shots = Vec::new();
+        for t in st.tiles {
+            labels.push(match &t.event {
+                Some(e) => format!("{e} {:.2} s", t.t),
+                None => format!("{:.2} s", t.t),
             });
-            let view = ViewRequest {
-                camera: st.camera,
-                width: tw,
-                height: th,
-                view: Default::default(),
-            };
-            let (mut imgs, root, dir, info) = self.render_world_views(ct.clone(), Some(world), vec![view]).await?;
-            tiles.push((imgs.remove(0), format!("{t:.2} s")));
-            last = Some((root, dir, info));
+            shown.push(FlareShown {
+                event: t.event,
+                t: (t.t * 1000.0).round() / 1000.0,
+                shapes: t.shot.frame.quads.len(),
+            });
+            shots.push(t.shot);
         }
-        let (root, dir, info) = last.ok_or_else(|| ApiError::invalid("times", "give at least one time"))?;
-        let sheet = im::contact_sheet(&tiles, (tiles.len() as u32).min(3));
+        let work = {
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || gpu.flares(shots, &cancel))
+        };
+        let images = tokio::select! {
+            r = work => r.map_err(|e| ApiError::internal(e.to_string()))??,
+            _ = ct.cancelled() => {
+                cancel.cancel();
+                return Err(ApiError::new(ErrorCode::Cancelled, "cancelled"));
+            }
+        };
+        let tiles: Vec<(Image, String)> = images.into_iter().zip(labels).collect();
+        let sheet = im::contact_sheet(&tiles, st.columns.max(1));
         let path = save(&dir, &format!("flare-{}", st.name), &sheet)?;
         let mut notes = st.notes;
-        notes.push("the person is 1.8 m tall and faces along the effect; floor squares are 1 m".into());
+        notes.push("a quick look: sticks for a person 1.75 m tall who faces along the effect, floor squares of 1 m".into());
         if info.software {
-            notes.push("rendered on a software GPU: correct but slow".into());
+            notes.push("drawn by a software GPU".into());
         }
         Ok((
             FlareLooked {
@@ -504,7 +677,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Write a drawn effect in Flare and save it (assets/flares/<name>.flare), or with set: true a set, which says what effects the moments of a character's movements start (assets/flares/<name>.set). A mistake comes back with its line and how to fix it, and nothing is saved. Answers with a report in words: what happens when, how long and how far, what to fix; picture: true also draws it at six moments. Scripts start an effect with game.flare(name, where, options) and give a character a set with game.flare_set(id, set). Example: {\"name\": \"my_hit\", \"source\": \"...\", \"picture\": true} (flare_source of a ready effect shows how one is written).",
+        description = "Write a drawn effect in Flare and save it (assets/flares/<name>.flare), or with set: true a set, which says what effects the moments of a character's movements start (assets/flares/<name>.set). A mistake comes back with its line and how to fix it, and nothing is saved. Answers with a report in words: what happens when, how long and how far, what to fix; picture: true also draws it at several moments. Scripts start an effect with game.flare(name, where, options) and give a character a set with game.flare_set(id, set). Example: {\"name\": \"my_hit\", \"source\": \"...\", \"picture\": true} (flare_source of a ready effect shows how one is written).",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<FlareLooked>()
     )]
@@ -562,7 +735,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "See a drawn effect at several moments beside a person 1.8 m tall on a plain floor, with its report, without a game and without changing anything: a saved or ready one by name, or a Flare text as source to try it before saving. The person can play a clip meanwhile, so that trails on a hand or a sword show ({\"name\": \"slash\", \"clip\": \"punch\", \"part\": \"hand_r\"}); with set: true the clip's moments start the set's effects. times (seconds), target for beams, scale, colors, from (side, front, back, above) and night change the look. How it looks in the game itself: play_view and play_record.",
+        description = "See a drawn effect at several moments on somebody 1.75 m tall on a plain floor, with its report, in about a second, without a game and without changing anything: a saved or ready one by name, or a Flare text as source to try it before saving. The right hand swings a blade, so that trails on a hand or a sword show; or a person plays a clip meanwhile ({\"name\": \"slash\", \"clip\": \"punch\", \"part\": \"hand_r\"}). With set: true every event of the set is shown (or one: event), and with a clip its moments start them. times (seconds), target for beams, scale, colors, from (side, front, back, above) and night change the look. How it looks in the game itself: play_view and play_record.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<FlareLooked>()
     )]

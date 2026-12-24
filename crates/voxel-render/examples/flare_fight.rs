@@ -19,6 +19,7 @@ use voxel_flare::{Flare, Frame, Limb, Play, Spot, Stage, View};
 use voxel_kata::motion::{Motion, Placed};
 use voxel_render::GpuContext;
 use voxel_render::flare::{Backdrop, FlarePass};
+use voxel_render::flare_stage::{Stick, shaken, stage};
 
 struct Fighter {
     motion: Motion,
@@ -198,130 +199,6 @@ impl Stage for On<'_> {
             .map(|f| f.limbs(t))
             .unwrap_or_default()
     }
-}
-
-fn cap_hit(o: Vec3, d: Vec3, a: Vec3, b: Vec3, r: f32) -> Option<(f32, Vec3)> {
-    let (ba, oa) = (b - a, o - a);
-    let (baba, bard, baoa) = (ba.dot(ba), ba.dot(d), ba.dot(oa));
-    let (rdoa, oaoa) = (d.dot(oa), oa.dot(oa));
-    let k = baba - bard * bard;
-    let kb = baba * rdoa - baoa * bard;
-    let kc = baba * oaoa - baoa * baoa - r * r * baba;
-    let h = kb * kb - k * kc;
-    if h < 0.0 {
-        return None;
-    }
-    let t = (-kb - h.sqrt()) / k.max(1e-9);
-    let y = baoa + t * bard;
-    let (t, y) = if y > 0.0 && y < baba {
-        (t, y)
-    } else {
-        let oc = if y <= 0.0 { oa } else { o - b };
-        let (b1, c1) = (d.dot(oc), oc.dot(oc) - r * r);
-        let h = b1 * b1 - c1;
-        if h <= 0.0 {
-            return None;
-        }
-        (-b1 - h.sqrt(), y.clamp(0.0, baba))
-    };
-    (t > 0.0).then(|| (t, (o + d * t - (a + ba * (y / baba.max(1e-9)))) / r))
-}
-
-fn srgb(c: Vec3) -> [u8; 4] {
-    let f = |c: f32| {
-        let c = c.clamp(0.0, 1.0);
-        ((if c <= 0.003_130_8 {
-            c * 12.92
-        } else {
-            1.055 * c.powf(1.0 / 2.4) - 0.055
-        }) * 255.0
-            + 0.5) as u8
-    };
-    [f(c.x), f(c.y), f(c.z), 255]
-}
-
-type Stick = (Vec3, Vec3, f32, Vec3);
-
-/// The fighters over a floor, flat shaded, and how far everything is.
-fn backdrop(v: &View, size: (u32, u32), sticks: &[Stick], lamps: &[voxel_flare::Lamp], night: f32) -> (Vec<u8>, Vec<f32>) {
-    let (w, h) = (size.0 as usize, size.1 as usize);
-    let half = (v.hfov * 0.5).tan();
-    let (r, u) = (v.right * half, v.up * half * h as f32 / w as f32);
-    let mut px = vec![0u8; w * h * 4];
-    let mut far = vec![1e9f32; w * h];
-    let sun = Vec3::new(-0.4, 0.8, 0.45).normalize();
-    let eye = v.eye;
-    // Which pixels a stick can touch.
-    let rects: Vec<[f32; 4]> = sticks
-        .iter()
-        .map(|s| {
-            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-            for p in [s.0, s.1] {
-                let z = p.dot(v.forward);
-                if z < s.2 + 0.05 {
-                    return [0.0, 0.0, w as f32, h as f32];
-                }
-                let (x, y) = (p.dot(v.right) / (z * half), p.dot(v.up) / (z * half * h as f32 / w as f32));
-                let (x, y) = ((x * 0.5 + 0.5) * w as f32, (0.5 - y * 0.5) * h as f32);
-                let m = s.2 / (z * half) * 0.5 * w as f32 * 1.6 + 2.0;
-                b = [b[0].min(x - m), b[1].min(y - m), b[2].max(x + m), b[3].max(y + m)];
-            }
-            b
-        })
-        .collect();
-    let rows = h.div_ceil(std::thread::available_parallelism().map_or(4, |n| n.get()));
-    std::thread::scope(|s| {
-        for (part, (px, far)) in px.chunks_mut(rows * w * 4).zip(far.chunks_mut(rows * w)).enumerate() {
-            let rects = &rects;
-            s.spawn(move || {
-                for (i, far) in far.iter_mut().enumerate() {
-                    let (x, y) = (i % w, part * rows + i / w);
-                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                    let d = (v.forward + r * (fx / w as f32 * 2.0 - 1.0) + u * (1.0 - fy / h as f32 * 2.0)).normalize();
-                    let up = d.y.max(0.0);
-                    let mut c = Vec3::new(0.42, 0.33, 0.36).lerp(Vec3::new(0.10, 0.14, 0.30), (up * 2.0).min(1.0)) * night;
-                    let mut hit = 1e9f32;
-                    let mut n = Vec3::Y;
-                    let mut paint = None;
-                    let t = -(eye.y as f32) / d.y;
-                    if t > 0.0 && t < 300.0 {
-                        hit = t;
-                        let (gx, gz) = (eye.x + (d.x * t) as f64, eye.z + (d.z * t) as f64);
-                        let odd = (gx.floor() + gz.floor()).rem_euclid(2.0) as f32;
-                        paint = Some(Vec3::splat(0.17 + 0.05 * (odd - 0.5) * (1.0 - t / 60.0).max(0.0)));
-                    }
-                    for (st, q) in sticks.iter().zip(rects) {
-                        if fx < q[0] || fy < q[1] || fx > q[2] || fy > q[3] {
-                            continue;
-                        }
-                        if let Some((t, m)) = cap_hit(Vec3::ZERO, d, st.0, st.1, st.2)
-                            && t < hit
-                        {
-                            (hit, n, paint) = (t, m, Some(st.3));
-                        }
-                    }
-                    if let Some(p) = paint {
-                        let lit = n.dot(sun);
-                        let mut light = Vec3::splat(if lit > 0.35 { 1.0 } else { 0.55 }) * night;
-                        let at = eye + (d * hit).as_dvec3();
-                        for l in lamps {
-                            let to = (l.pos - at).as_vec3();
-                            let k = (1.0 - to.length() / l.radius).max(0.0);
-                            light += Vec3::from(l.color) * (l.strength * k * k * (0.35 + 0.65 * n.dot(to.normalize_or(n)).max(0.0)));
-                        }
-                        let mut q = p * light;
-                        if hit > 40.0 {
-                            q = q.lerp(c, ((hit - 40.0) / 120.0).min(1.0));
-                        }
-                        c = q;
-                        *far = hit;
-                    }
-                    px[i * 4..i * 4 + 4].copy_from_slice(&srgb(c));
-                }
-            });
-        }
-    });
-    (px, far)
 }
 
 fn wait<F: std::future::Future>(f: F) -> F::Output {
@@ -512,24 +389,21 @@ fn main() {
         f.finish();
         most = most.max(f.quads.len());
         // The picture shakes, the effects with it.
-        let [x, y, roll] = f.screen.shake;
-        let tall = 2.0 * (v.hfov * 0.5).tan() / v.aspect;
-        let fw = (v.forward + v.right * x * tall + v.up * y * tall).normalize();
-        let turn = glam::Quat::from_rotation_arc(v.forward, fw) * glam::Quat::from_axis_angle(v.forward, roll);
-        (v.forward, v.right, v.up) = (turn * v.forward, turn * v.right, turn * v.up);
+        v = shaken(&v, f.screen.shake);
         let mut sticks: Vec<Stick> = Vec::new();
         for g in w.who.values().filter(|g| !g.ghost && t >= g.show[0] && t <= g.show[1]) {
-            let rel = |p: DVec3| (p - v.eye).as_vec3();
-            for l in g.limbs(t) {
-                sticks.push((rel(l.ends[0]), rel(l.ends[1]), l.radius, g.color));
-            }
+            sticks.extend(g.limbs(t).into_iter().map(|limb| Stick { limb, color: g.color }));
             for h in &g.motion.body.held {
-                if let Some([p, q]) = g.spot(&h.name, t).and_then(|s| s.line) {
-                    sticks.push((rel(p), rel(q), 0.02 * g.scale as f32, Vec3::splat(0.8)));
+                if let Some(ends) = g.spot(&h.name, t).and_then(|s| s.line) {
+                    let radius = 0.02 * g.scale as f32;
+                    sticks.push(Stick {
+                        limb: Limb { ends, radius },
+                        color: Vec3::splat(0.8),
+                    });
                 }
             }
         }
-        let (px, far) = backdrop(&v, size, &sticks, &f.lamps, night);
+        let (px, far) = stage(&v, size, &sticks, &f.lamps, night);
         pass.picture(&ctx, &f, &v, size, Backdrop::Scene(&px, &far))
     };
     let out = &a[1];

@@ -1295,12 +1295,19 @@ itself, so it is sharp at any size and costs the server one message.
   written, and is the best start for your own.
 - `flare_write {name, source, picture: true}` checks and saves it as
   `assets/flares/<name>.flare`, says in words what happens when and what to
-  fix, and draws it at six moments beside a person 1.8 m tall. A mistake
+  fix, and draws it at six moments on a grey person 1.75 m tall. A mistake
   comes back with its line and what to write instead; nothing is saved.
-- `flare_look` shows any effect: `times` you choose, `night`, `from` the
-  front, `part: "hand_r"` with `clip: "punch"` (its trail shows only on
-  something that moves), `colors`, `scale`. `flare_list` and `flare_delete`
-  do what they say.
+  `use dust_ring` puts another effect of the project inside it.
+- `flare_look` shows any effect in about a second, without a game:
+  `times` you choose, `night`, `from` the front, `target` for a beam,
+  `colors`, `scale`. The grey person swings a blade, so a trail shows on
+  its right hand; `rig` and `clip: "punch"` with `part: "hand_r"` show it
+  on your own character. With `set: true` it draws every event of a set, a
+  row each (`event: "heavy_hit"` for one alone). `flare_list` and
+  `flare_delete` do what they say.
+- **Where it stays**: on a `part` it goes along with it; a loop on an
+  entity goes along with its feet; a short effect stays where it began.
+  `on=ground` lies on the floor below.
 - In a script `game.flare(name, where, opts)` starts one at a place or on an
   entity and returns its id; `game.flare_stop(id)` ends a loop. See "Drawn
   effects: flares" in `voxel://scripting`.
@@ -1308,7 +1315,11 @@ itself, so it is sharp at any size and costs the server one message.
   start (`flare_write {set: true}`, saved as `<name>.set`). The moments are
   the `event`s of Kata texts and the `events` of clips. With
   `game.flare_set(id, "fighter")` every punch of that character shows its
-  hit on the right frame, with no code at the moment itself.
+  hit at the right moment, with no code at the moment itself. Say the part
+  in the movement (`event 0.68 hit hand_r`, `event 0.5-0.72 trail sword`):
+  then it sits on the fist or along the blade. A hit without one lands
+  before the chest. An effect of a stretch ends with it, also when the
+  movement breaks off.
 
 A whole example, a fighter with an aura and a beam. First see what is
 there and what the engine's own look like:
@@ -1440,7 +1451,8 @@ points when the hand's own turn is not enough. A second skirt with an
 `actor` and an actor as `target` count from 0; `target` may be a place too.
 `until` ends a loop. A `set` starts its effects at the `event`s of the
 actor's Kata text. Their lamps light the scene and their shake moves the
-camera; in pictures with motion blur they stay sharp.
+camera; in pictures with motion blur they stay sharp (`film_look` with
+`blur: true` shows such a picture, slower).
 
 ## Game screens (HUD and menus)
 

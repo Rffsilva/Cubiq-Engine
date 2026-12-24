@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::DVec3;
-use voxel_anim::{Animator, ClipEvent, LocalPose, Motion, Playing, Rig};
+use voxel_anim::{Animator, ClipEvent, LocalPose, Motion, Passed, Playing, Rig};
 use voxel_render::ObjectInstance;
 
 /// A drawable model: (renderer id, voxel size, height in metres).
@@ -110,7 +110,12 @@ struct Track {
     last: Option<(f64, DVec3)>,
     speed: f64,
     rise: f64,
+    /// The script's clip it was last told of: name and start.
+    told: Option<(String, f64)>,
 }
+
+/// How far back a clip that was heard of late still counts, seconds.
+const LATE: f64 = 0.5;
 
 /// Animators for the entities in view.
 #[derive(Default)]
@@ -122,8 +127,8 @@ impl Animators {
     /// The pose of entity `id` at game time `t`: the clip a script started
     /// (`scripted`), else one picked from how
     /// it moves. Also the clip events passed since the last call
-    /// ("step").
-    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<Playing>) -> (LocalPose, Vec<ClipEvent>) {
+    /// ("step"), with the time of each.
+    pub fn pose(&mut self, id: u32, rig: &Rig, pos: DVec3, t: f64, scripted: Option<Playing>) -> (LocalPose, Vec<Passed>) {
         let tr = self.tracks.entry(id).or_default();
         let since = tr.last.map(|l| l.0);
         if let Some((t0, p0)) = tr.last {
@@ -155,11 +160,30 @@ impl Animators {
                 tr.animator.go(rig, m, t);
             }
         }
+        // A clip told of a little after it began: its first moments count.
+        let told = scripted.map(|p| (p.clip.to_string(), p.start));
+        let begun = scripted.filter(|p| tr.told != told && t - p.start < LATE).map(|p| p.start);
+        tr.told = told;
         let events = match since {
-            Some(t0) => tr.animator.events(rig, t0, t).into_iter().cloned().collect(),
+            Some(t0) => {
+                let from = |own: bool| begun.filter(|_| own).map_or(t0, |s| t0.min(s));
+                tr.animator.passed(rig, [from(whole.is_some()), from(whole.is_none())], t)
+            }
             None => Vec::new(),
         };
         (tr.animator.local_pose(rig, t), events)
+    }
+
+    /// The pose a little before the last call of [`Animators::pose`]: fast
+    /// swings between two frames.
+    pub fn before(&self, id: u32, rig: &Rig, t: f64) -> Option<LocalPose> {
+        // Looking back must not end a blend.
+        Some(self.tracks.get(&id)?.animator.clone().local_pose(rig, t))
+    }
+
+    /// The stretches (a trail, an aura) an entity's movements are in at `t`.
+    pub fn lasting<'r>(&self, id: u32, rig: &'r Rig, t: f64) -> Vec<&'r ClipEvent> {
+        self.tracks.get(&id).map_or_else(Vec::new, |tr| tr.animator.active(rig, t))
     }
 
     /// Forget entities that are no longer in view.

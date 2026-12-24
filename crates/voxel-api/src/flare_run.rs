@@ -11,7 +11,7 @@ use glam::{DQuat, DVec3, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use voxel_anim::{Clip, LocalPose, Rig};
-use voxel_flare::{Flare, Frame, LOOK_BACK, Play, Screen, Set, Spot, Stage, View};
+use voxel_flare::{Flare, Frame, LOOK_BACK, Limb, Play, Screen, Set, Spot, Stage, View};
 use voxel_sim::Attachment;
 
 use crate::render::{CameraPose, Lamp};
@@ -120,14 +120,25 @@ pub struct Moment {
     pub line: Option<[[f64; 3]; 2]>,
 }
 
-/// What a clip's event says besides its time. FLARE-KATA: clip events carry
-/// only a name today; when `ClipEvent` has `until`, `part` and `line`, fill
-/// them in here (times in clip seconds, turned into game time by `at`).
-fn moment(e: &voxel_anim::ClipEvent, t: f64) -> Moment {
-    Moment {
-        name: e.name.clone(),
-        t,
-        ..Default::default()
+impl Moment {
+    /// A clip's event that passes at `t` seconds of game time and, if it is
+    /// a stretch, lasts until `until`.
+    pub fn of(e: &voxel_anim::ClipEvent, t: f64, until: Option<f64>) -> Self {
+        Self {
+            name: e.name.clone(),
+            t,
+            until,
+            part: e.part.clone(),
+            line: e.line,
+        }
+    }
+}
+
+/// An event an animator went past (see [`voxel_anim::Animator::passed`]).
+impl From<&voxel_anim::Passed> for Moment {
+    fn from(p: &voxel_anim::Passed) -> Self {
+        let long = p.event.until.map(|u| (u - p.event.t).max(0.0) / p.speed.max(1e-6));
+        Self::of(&p.event, p.at, long.map(|l| p.at + l))
     }
 }
 
@@ -139,19 +150,20 @@ pub fn moments(clip: &Clip, from: f64, to: f64, at: impl Fn(f64) -> f64) -> Vec<
     if !(to > from && clip.length > 0.0) {
         return out;
     }
+    let moment = |e: &voxel_anim::ClipEvent, t: f64| Moment::of(e, at(t), e.until.map(|u| at(t + (u - e.t).max(0.0))));
     // What happens on the first moment of all counts.
     let from = if from <= 0.0 { -1e-9 } else { from };
     for e in &clip.events {
         if !clip.looping {
             if e.t > from && e.t <= to {
-                out.push(moment(e, at(e.t)));
+                out.push(moment(e, e.t));
             }
             continue;
         }
         let round = ((to - e.t) / clip.length).floor();
         let t = e.t + round * clip.length;
         if t > from && t >= 0.0 {
-            out.push(moment(e, at(t)));
+            out.push(moment(e, t));
         }
     }
     out.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -169,17 +181,54 @@ pub struct PartSpot {
     pub line: [DVec3; 2],
     /// For a carried thing: the part that carries it.
     pub on: Option<String>,
+    /// What it fills, as a rounded stick (none: nothing, or a thing it
+    /// only carries).
+    pub limb: Option<Limb>,
+}
+
+/// How thick the parts of a grown person are, metres, by how their names
+/// begin: for bodies whose parts have no model of their own.
+const THICK: &[(&str, f64)] = &[
+    ("hips", 0.13),
+    ("spine", 0.13),
+    ("chest", 0.15),
+    ("torso", 0.15),
+    ("body", 0.15),
+    ("neck", 0.05),
+    ("head", 0.1),
+    ("collar", 0.06),
+    ("arm", 0.05),
+    ("elbow", 0.042),
+    ("hand", 0.045),
+    ("leg", 0.08),
+    ("knee", 0.055),
+    ("foot", 0.045),
+    ("toe", 0.035),
+];
+
+/// Parts shorter than this share of a body's height are left out of its
+/// limbs.
+const SMALL: f64 = 0.045;
+
+/// How thick a part is on a body of this height, metres.
+pub(crate) fn thick(part: &str, height: f64) -> f64 {
+    THICK.iter().find(|t| part.starts_with(t.0)).map_or(0.05, |t| t.1) * height / 1.75
 }
 
 /// Where a body is at one moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Body {
     pub feet: DVec3,
+    /// Where the figure itself stands: a movement may carry it away from
+    /// its entity (a dash, a jump inside a clip).
+    pub stands: DVec3,
     /// Degrees, 0 = +x, 90 = +z.
     pub yaw: f64,
     /// Metres; 0 not known.
     pub height: f64,
     pub breadth: f64,
+    /// Times its made size (what metres of a clip are multiplied by).
+    pub scale: f64,
     pub parts: Vec<PartSpot>,
 }
 
@@ -188,14 +237,35 @@ fn facing(yaw: f64) -> DVec3 {
     DVec3::new(c, 0.0, s)
 }
 
+/// How far a pose moves the figure from where it stands at rest, in the
+/// entity's frame: sideways with the part all others hang from, up when its
+/// lowest end leaves the ground.
+fn carried_off(rig: &Rig, local: &LocalPose) -> DVec3 {
+    let (now, rest) = (rig.pose(local), rig.pose(&rig.rest()));
+    let Some(root) = rig.parts.iter().position(|p| p.parent.is_none()) else {
+        return DVec3::ZERO;
+    };
+    let joint = |list: &[voxel_anim::PartPose], i: usize| list[i].centre - list[i].rot * DVec3::from_array(rig.parts[i].offset);
+    let low = |list: &[voxel_anim::PartPose]| {
+        let ends = (0..list.len()).map(|i| (list[i].centre * 2.0 - joint(list, i)).y.min(joint(list, i).y));
+        ends.fold(f64::MAX, f64::min)
+    };
+    let step = joint(&now, root) - joint(&rest, root);
+    // A step lifts a heel: that is not leaving the ground.
+    let up = (low(&now) - low(&rest) - 0.06).max(0.0);
+    DVec3::new(step.x, up, step.z)
+}
+
 impl Body {
     /// A thing without parts.
     pub fn plain(feet: DVec3, yaw: f64, height: f64, breadth: f64) -> Self {
         Self {
             feet,
+            stands: feet,
             yaw,
             height,
             breadth,
+            scale: 1.0,
             parts: Vec::new(),
         }
     }
@@ -215,6 +285,21 @@ impl Body {
         // A bigger or smaller figure grows from its feet.
         let grown = |p: DVec3| feet + (p - feet) * scale;
         let mut parts = Vec::with_capacity(placed.len() + attached.len());
+        // Fingers and eyes are no limbs of their own.
+        let small = |l: &Limb, height: f64| l.ends[0].distance(l.ends[1]) + 2.0 * l.radius as f64 <= height * SMALL;
+        let sizes: Vec<Option<DVec3>> = rig
+            .parts
+            .iter()
+            .map(|p| if p.model.is_empty() { None } else { size(&p.model) })
+            .collect();
+        // Its top at rest: of the boxes, or a little over the middle of the
+        // highest part.
+        let top = |(p, s): (&voxel_anim::PartPose, &Option<DVec3>)| match s {
+            Some(s) => p.centre.y + s.y * 0.5,
+            None => p.centre.y * 1.08,
+        };
+        let height = rig.pose(&rig.rest()).iter().zip(&sizes).map(top).fold(0.0, f64::max);
+        let height = if height > 0.0 { height * scale } else { scale };
         for &(i, centre, rot) in &placed {
             let p = &rig.parts[i];
             let half = rot * DVec3::from_array(p.offset);
@@ -228,6 +313,30 @@ impl Body {
                 rot,
                 line: [grown(centre - half), grown(centre + half)],
                 on: None,
+                limb: Some(match sizes[i] {
+                    // The stick in its box, along the longest side.
+                    Some(s) => {
+                        let s = s * scale;
+                        let (long, a, b) = if s.y >= s.x && s.y >= s.z {
+                            (DVec3::Y * s.y, s.x, s.z)
+                        } else if s.x >= s.z {
+                            (DVec3::X * s.x, s.y, s.z)
+                        } else {
+                            (DVec3::Z * s.z, s.x, s.y)
+                        };
+                        let radius = (a + b) * 0.25;
+                        let reach = rot * (long * 0.5 - long.normalize_or_zero() * radius.min(long.length() * 0.5));
+                        Limb {
+                            ends: [grown(centre) - reach, grown(centre) + reach],
+                            radius: radius as f32,
+                        }
+                    }
+                    None => Limb {
+                        ends: [grown(centre - half), grown(centre + half)],
+                        radius: thick(&p.name, height) as f32,
+                    },
+                })
+                .filter(|l| !small(l, height)),
             });
         }
         for a in attached {
@@ -252,20 +361,16 @@ impl Body {
                 rot,
                 line: if turned { [ends[1], ends[0]] } else { ends },
                 on: Some(a.part.clone()),
+                limb: None,
             });
         }
-        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-        for p in &rig.pose(&rig.rest()) {
-            lo = lo.min(p.centre.y);
-            hi = hi.max(p.centre.y);
-        }
-        // Middles only: the head and feet reach a little further.
-        let height = if hi > lo { hi * 1.08 * scale } else { 1.0 * scale };
         Self {
             feet,
+            stands: feet + DQuat::from_rotation_y(-yaw.to_radians()) * carried_off(rig, local) * scale,
             yaw,
             height,
             breadth: height * 0.3,
+            scale,
             parts,
         }
     }
@@ -287,6 +392,9 @@ impl Body {
             let step = shown - hangs;
             p.at += step;
             p.line = p.line.map(|e| e + step);
+            if let Some(l) = &mut p.limb {
+                l.ends = l.ends.map(|e| e + step);
+            }
         }
     }
 
@@ -313,8 +421,10 @@ impl Body {
         let others: &[&str] = match limb {
             "hand" | "fist" | "wrist" => &["hand", "wrist", "forearm", "elbow", "lowerarm", "arm"],
             "foot" | "ankle" => &["foot", "ankle", "shin", "knee", "lowerleg", "leg"],
-            "chest" | "torso" => &["chest", "torso", "spine", "body"],
-            "head" => &["head"],
+            "elbow" => &["forearm", "lowerarm", "arm"],
+            "knee" => &["shin", "lowerleg", "leg"],
+            "chest" | "torso" | "spine" | "neck" => &["chest", "torso", "spine", "body"],
+            "hips" | "belly" | "waist" => &["hips", "pelvis", "torso", "spine", "body"],
             _ => &[],
         };
         others.iter().find_map(|n| {
@@ -340,15 +450,33 @@ impl Body {
                 dir: facing(self.yaw).as_vec3(),
                 height: size.0,
                 breadth: size.1,
-                ..Spot::at(self.feet)
+                ..Spot::at(self.stands)
             });
         }
         let (p, far) = self.find(name)?;
-        // FLARE-KATA: a movement may say which line of the part cuts.
-        let ends = line.map_or(p.line, |l| l.map(|e| p.at + p.rot * DVec3::from_array(e)));
+        // A movement says which line of the part strikes, from its joint.
+        let given = line.map(|l| l.map(|e| p.line[0] + p.rot * (DVec3::from_array(e) * self.scale)));
+        let ends = given.unwrap_or(p.line);
         let along = (ends[1] - ends[0]).normalize_or(p.rot * DVec3::Y);
+        let pos = match given {
+            // Fists, feet and blades strike with their far end, elbows and
+            // knees with the joint, a trunk with its middle.
+            Some(e) => {
+                let begins = |list: &[&str]| list.iter().any(|n| p.name.starts_with(n));
+                let joint = line.is_some_and(|l| DVec3::from_array(l[0]).length() < 1e-3);
+                if joint && begins(&["elbow", "knee", "forearm", "shin", "lower"]) {
+                    e[0]
+                } else if joint && begins(&["torso", "chest", "spine", "body", "hips", "head", "neck"]) {
+                    (e[0] + e[1]) * 0.5
+                } else {
+                    e[1]
+                }
+            }
+            None if far => ends[1],
+            None => p.at,
+        };
         Some(Spot {
-            pos: if far { ends[1] } else { p.at },
+            pos,
             dir: along.as_vec3(),
             up: (p.rot * DVec3::Y).as_vec3(),
             line: Some(ends),
@@ -378,20 +506,26 @@ impl Past {
         }
     }
 
+    /// The bodies before and after `t`, and how far it is between them.
     /// Before the first known moment there is nothing; after the last one
     /// it stays where it was (it died, it left).
-    fn spot(&self, name: &str, line: Option<[[f64; 3]; 2]>, t: f64) -> Option<Spot> {
+    fn around(&self, t: f64) -> Option<(&Body, Option<(&Body, f64)>)> {
         let n = self.0.partition_point(|(at, _)| *at <= t);
         if n == 0 {
             // One frame's slack for an effect that starts with the body.
             let (at, b) = self.0.front()?;
-            return if at - t < 0.05 { b.spot(name, line) } else { None };
+            return (at - t < 0.05).then_some((b, None));
         }
         let (ta, a) = &self.0[n - 1];
+        Some((a, self.0.get(n).map(|(tb, b)| (b, ((t - ta) / (tb - ta)).clamp(0.0, 1.0)))))
+    }
+
+    fn spot(&self, name: &str, line: Option<[[f64; 3]; 2]>, t: f64) -> Option<Spot> {
+        let (a, next) = self.around(t)?;
         let a = a.spot(name, line)?;
-        let Some((tb, b)) = self.0.get(n) else { return Some(a) };
-        let Some(b) = b.spot(name, line) else { return Some(a) };
-        let w = ((t - ta) / (tb - ta)).clamp(0.0, 1.0);
+        let Some((b, w)) = next.and_then(|(b, w)| Some((b.spot(name, line)?, w))) else {
+            return Some(a);
+        };
         let turn = |p: Vec3, q: Vec3| p.lerp(q, w as f32).normalize_or(q);
         Some(Spot {
             pos: a.pos.lerp(b.pos, w),
@@ -400,6 +534,34 @@ impl Past {
             line: a.line.zip(b.line).map(|(p, q)| [p[0].lerp(q[0], w), p[1].lerp(q[1], w)]),
             ..b
         })
+    }
+
+    fn limbs(&self, t: f64) -> Vec<Limb> {
+        let Some((a, next)) = self.around(t) else { return Vec::new() };
+        let next = next.filter(|(b, _)| b.parts.len() == a.parts.len());
+        let list = a.parts.iter().enumerate().filter_map(|(i, p)| {
+            let l = p.limb?;
+            let Some((m, w)) = next.and_then(|(b, w)| Some((b.parts[i].limb?, w))) else {
+                return Some(l);
+            };
+            Some(Limb {
+                ends: [0, 1].map(|k| l.ends[k].lerp(m.ends[k], w)),
+                radius: m.radius,
+            })
+        });
+        let mut out: Vec<Limb> = list.collect();
+        if out.is_empty() {
+            // A thing without parts: one stick through its box.
+            let r = (a.breadth * 0.5).min(a.height * 0.5);
+            let feet = next.map_or(a.feet, |(b, w)| a.stands.lerp(b.stands, w));
+            if r > 0.0 {
+                out.push(Limb {
+                    ends: [r, a.height - r].map(|y| feet + DVec3::Y * y),
+                    radius: r as f32,
+                });
+            }
+        }
+        out
     }
 }
 
@@ -411,6 +573,14 @@ struct Running {
     live: bool,
     here: Option<Spot>,
     line: Option<[[f64; 3]; 2]>,
+    /// Height of what is under the place it started at.
+    floor: Option<f64>,
+    /// The stretch of a movement that keeps it going: its event's name and
+    /// part.
+    held: Option<(String, Option<String>)>,
+    /// A blow that does not say with what: it lands before the chest, not
+    /// at the feet.
+    blow: bool,
 }
 
 /// A set on an entity, with its colours worked out.
@@ -423,7 +593,14 @@ struct Worn {
 pub trait Shelf {
     fn flare(&self, name: &str) -> Result<Arc<Flare>, String>;
     fn set(&self, name: &str) -> Result<Arc<Set>, String>;
+    /// Height of the ground under a place (none: not known).
+    fn floor(&self, _at: DVec3) -> Option<f64> {
+        None
+    }
 }
+
+/// How far down [`Shelf::floor`] looks, metres.
+const DEEP: f64 = 60.0;
 
 impl Shelf for crate::Session {
     fn flare(&self, name: &str) -> Result<Arc<Flare>, String> {
@@ -431,6 +608,11 @@ impl Shelf for crate::Session {
     }
     fn set(&self, name: &str) -> Result<Arc<Set>, String> {
         self.flare_set(name).map_err(|e| e.message)
+    }
+    fn floor(&self, at: DVec3) -> Option<f64> {
+        // From a little higher: feet may stand a hair inside the ground.
+        let hit = self.raycast((at + DVec3::Y * 0.3).to_array(), [0.0, -1.0, 0.0], DEEP, &crate::Cancel::default());
+        hit.ok()?.map(|h| h.point[1])
     }
 }
 
@@ -496,15 +678,23 @@ impl Flares {
             scale: cue.scale.unwrap_or(1.0) as f32,
             colors: colours(&cue.colors),
         };
-        let live = cue.part.is_some();
-        self.run(shelf, cue, play, live, None);
+        self.run(shelf, cue, play, None);
     }
 
-    fn run(&mut self, shelf: &impl Shelf, cue: Cue, mut play: Play, live: bool, line: Option<[[f64; 3]; 2]>) {
+    /// `by`: the moment that starts it, when one does.
+    fn run(&mut self, shelf: &impl Shelf, cue: Cue, mut play: Play, by: Option<&Moment>) {
         let flare = match shelf.flare(&cue.name) {
             Ok(f) => f,
             Err(e) => return self.problem(e),
         };
+        // On a part it goes along, and so do loops on a whole body. What a
+        // moment starts stays where it happened; a stretch goes along.
+        let live = match by {
+            Some(m) => m.until.is_some(),
+            None => cue.part.is_some() || (flare.loops && cue.entity.is_some()),
+        };
+        let lands = flare.lines.iter().any(|l| l.lands || l.on == "ground");
+        let floor = if lands { shelf.floor(DVec3::from_array(cue.pos)) } else { None };
         // A loop started by a moment has nothing that would end it.
         if cue.id >= OWN && play.stop.is_none() {
             play.stop = flare.loops.then_some(play.start + flare.seconds);
@@ -519,7 +709,10 @@ impl Flares {
             play,
             live,
             here: None,
-            line,
+            line: by.and_then(|m| m.line),
+            floor,
+            blow: by.is_some_and(|m| m.part.is_none() && ["hit", "clash", "block"].iter().any(|w| m.name.contains(w))),
+            held: by.filter(|m| m.until.is_some()).map(|m| (m.name.clone(), m.part.clone())),
         });
     }
 
@@ -590,7 +783,7 @@ impl Flares {
                     .past
                     .get(&entity)
                     .and_then(|p| p.0.back())
-                    .map_or([0.0; 3], |(_, b)| b.feet.to_array()),
+                    .map_or([0.0; 3], |(_, b)| b.stands.to_array()),
                 entity: Some(entity),
                 part: m.part.clone(),
                 target: None,
@@ -609,11 +802,28 @@ impl Flares {
                 scale: 1.0,
                 colors: colors.clone(),
             };
-            // A stretch goes along with the part; a hit stays where it was.
-            self.run(shelf, cue.clone(), play, m.until.is_some(), m.line);
+            self.run(shelf, cue.clone(), play, Some(m));
             out.push(cue);
         }
         out
+    }
+
+    /// Which stretches of its movement an entity is in at `now` (name and
+    /// part of their events). What a stretch started ends with it, also
+    /// when the movement breaks off, and lasts longer when it is held.
+    pub fn lasting<'a>(&mut self, entity: u32, now: f64, list: impl Iterator<Item = &'a voxel_anim::ClipEvent> + Clone) {
+        for r in self.running.iter_mut().filter(|r| r.cue.entity == Some(entity)) {
+            let (Some((name, part)), Some(stop)) = (&r.held, &mut r.play.stop) else {
+                continue;
+            };
+            let on = list.clone().any(|e| e.name == *name && e.part == *part);
+            let broken = !on && *stop > now;
+            // Once it has ended it does not begin again: that is another one.
+            let longer = on && *stop < now && now - *stop < 0.2;
+            if broken || longer {
+                *stop = now;
+            }
+        }
     }
 
     /// Whether anything needs to know where this entity is.
@@ -640,6 +850,12 @@ impl Flares {
     /// loops on it no longer show.
     pub fn track(&mut self, entity: u32, t: f64, body: Body) {
         self.past.entry(entity).or_default().put(t, body);
+    }
+
+    /// When an entity was last tracked, where its feet were and which way
+    /// it faced.
+    pub fn last(&self, entity: u32) -> Option<(f64, DVec3, f64)> {
+        self.past.get(&entity)?.0.back().map(|(t, b)| (*t, b.feet, b.yaw))
     }
 
     /// Where an entity was when it was last tracked.
@@ -688,7 +904,12 @@ impl Flares {
     pub fn settle(&mut self, now: f64) {
         for r in &mut self.running {
             if r.here.is_none() && now >= r.play.start {
-                r.here = Some(began(&r.cue, &self.past, r.line, r.play.start));
+                let mut here = began(&r.cue, &self.past, r.line, r.play.start);
+                if r.blow {
+                    let h = here.height as f64;
+                    here.pos += DVec3::Y * h * 0.68 + here.dir.as_dvec3() * h * 0.4;
+                }
+                r.here = Some(here);
             }
         }
     }
@@ -792,7 +1013,7 @@ impl Stage for On<'_> {
         match name {
             "here" => {
                 if self.r.live
-                    && let Some(mut s) = past.and_then(|p| p.spot(cue.part.as_deref()?, self.r.line, t))
+                    && let Some(mut s) = past.and_then(|p| p.spot(cue.part.as_deref().unwrap_or("body"), self.r.line, t))
                 {
                     turned(&mut s, cue);
                     return Some(s);
@@ -807,16 +1028,33 @@ impl Stage for On<'_> {
             },
             "target" => match cue.target? {
                 Target::Pos(p) => Some(Spot::at(DVec3::from_array(p))),
-                Target::Entity(e) => {
-                    let mut s = self.past.get(&e)?.spot("body", None, t)?;
-                    // Beams go to the middle of a body, not to its feet.
-                    s.pos.y += s.height as f64 * 0.55;
-                    Some(s)
-                }
+                // Its feet, as `body` is: beams go to the middle by themselves.
+                Target::Entity(e) => self.past.get(&e)?.spot("body", None, t),
             },
+            // The floor under where it began; under a loop that goes along,
+            // its feet.
+            "ground" => {
+                let feet = || past.and_then(|p| p.spot("body", None, t)).or(self.r.here);
+                match self.r.floor.filter(|_| !(self.r.live && self.r.flare.loops)) {
+                    Some(y) => {
+                        let at = self.r.here.map_or(DVec3::from_array(cue.pos), |h| h.pos);
+                        Some(Spot::at(DVec3::new(at.x, y, at.z)))
+                    }
+                    None => feet(),
+                }
+            }
             // The part the movement named may have its own cutting line.
             n => past?.spot(n, self.r.line.filter(|_| cue.part.as_deref() == Some(n)), t),
         }
+    }
+
+    fn limbs(&self, name: &str, t: f64) -> Vec<Limb> {
+        let who = match (name, self.r.cue.target) {
+            ("target", Some(Target::Entity(e))) => Some(e),
+            ("target", _) => None,
+            _ => self.r.cue.entity,
+        };
+        who.and_then(|e| self.past.get(&e)).map(|p| p.limbs(t)).unwrap_or_default()
     }
 }
 
@@ -857,12 +1095,9 @@ mod tests {
             if name == "missing" {
                 return Err("there is no effect 'missing'".into());
             }
-            Ok(Arc::new(Flare {
-                name: name.into(),
-                seconds: 1.0,
-                loops: name.starts_with("loop"),
-                ..Default::default()
-            }))
+            let round = if name.starts_with("loop") { "loop 1" } else { "" };
+            let text = format!("flare {name}\n{round}\nat 0 star size=1 life=1\n");
+            Ok(Arc::new(voxel_flare::parse_with(&text, &|_| None).unwrap()))
         }
         fn set(&self, name: &str) -> Result<Arc<Set>, String> {
             Ok(Arc::new(Set {
@@ -908,6 +1143,10 @@ mod tests {
             rot: DQuat::IDENTITY,
             line: [at, at + DVec3::Y],
             on: on.map(str::to_string),
+            limb: on.is_none().then_some(Limb {
+                ends: [at, at - DVec3::Y * 0.5],
+                radius: 0.05,
+            }),
         };
         let mut b = Body::plain(DVec3::new(x, 0.0, 0.0), 90.0, 1.8, 0.5);
         b.parts = vec![
@@ -957,8 +1196,11 @@ mod tests {
             past: &f.past,
         };
         assert!((s.spot("body", 1.505).unwrap().pos.x - 1.505).abs() < 1e-6);
-        assert!((s.spot("here", 1.9).unwrap().pos.x - 1.0).abs() < 1e-6, "here stays");
-        assert_eq!(s.spot("target", 2.0).unwrap().pos, DVec3::new(10.0, 1.8f32 as f64 * 0.55, 0.0));
+        assert!(
+            (s.spot("here", 1.9).unwrap().pos.x - 1.9).abs() < 1e-6,
+            "a loop on a whole body goes along"
+        );
+        assert_eq!(s.spot("target", 2.0).unwrap().pos, DVec3::new(10.0, 0.0, 0.0), "its feet");
         let blade = s.spot("sword", 2.0).unwrap();
         assert_eq!(blade.line.unwrap()[1].y, 2.0);
         // An arm in one piece ends in the hand.
@@ -1045,7 +1287,7 @@ mod tests {
 
     #[test]
     fn clip_moments_go_round() {
-        let e = |t, n: &str| voxel_anim::ClipEvent { t, name: n.into() };
+        let e = |t, n: &str| voxel_anim::ClipEvent::new(t, n);
         let mut c = Clip {
             length: 1.0,
             looping: true,
@@ -1070,5 +1312,104 @@ mod tests {
         assert!((b.parts[0].at - DVec3::new(0.45, 1.25, 0.35)).length() < 1e-6, "{}", b.parts[0].at);
         assert_eq!(colour("#ffffff"), Some([1.0; 3]));
         assert_eq!(colour("red"), None);
+    }
+
+    #[test]
+    fn limbs_move_with_the_body_and_things_without_parts_have_one() {
+        let mut f = Flares::default();
+        let on = Cue {
+            entity: Some(7),
+            target: Some(Target::Entity(8)),
+            ..cue(1, "loop_aura")
+        };
+        f.start(&Fake, on);
+        f.track(7, 1.0, body(0.0));
+        f.track(7, 2.0, body(4.0));
+        f.track(8, 1.0, Body::plain(DVec3::X * 9.0, 0.0, 2.0, 1.0));
+        f.track(8, 2.0, Body::plain(DVec3::X * 9.0, 0.0, 2.0, 1.0));
+        f.look(2.0, &view());
+        let s = On {
+            r: &f.running[0],
+            past: &f.past,
+        };
+        let mine = s.limbs("body", 1.5);
+        assert_eq!(mine.len(), 1, "the arm, not the sword it carries");
+        assert_eq!(mine[0].ends[0], DVec3::new(2.0, 1.2, 0.4));
+        let its = s.limbs("target", 2.0);
+        assert_eq!(
+            (its.len(), its[0].ends[0], its[0].ends[1]),
+            (1, DVec3::new(9.0, 0.5, 0.0), DVec3::new(9.0, 1.5, 0.0))
+        );
+        // Its feet are the ground of a loop that goes along.
+        assert_eq!(s.spot("ground", 1.5).unwrap().pos, DVec3::X * 2.0);
+    }
+
+    #[test]
+    fn a_stretch_ends_with_the_movement_that_holds_it() {
+        let mut f = Flares::default();
+        f.sets(
+            &Fake,
+            &[SetOn {
+                entity: 7,
+                set: "ninja".into(),
+                colors: BTreeMap::new(),
+            }],
+            0.0,
+        );
+        f.track(7, 1.0, body(0.0));
+        let mut e = voxel_anim::ClipEvent::new(0.2, "hit");
+        (e.until, e.part) = (Some(0.8), Some("sword".into()));
+        // A clip at half speed: the stretch takes twice as long.
+        let m = Moment::from(&voxel_anim::Passed {
+            at: 1.0,
+            speed: 0.5,
+            event: e.clone(),
+        });
+        assert!((m.until.unwrap() - 2.2).abs() < 1e-9);
+        f.moment(&Fake, 7, &m);
+        let stop = |f: &Flares| f.running[1].play.stop.unwrap();
+        f.lasting(7, 1.5, std::iter::once(&e));
+        assert!((stop(&f) - 2.2).abs() < 1e-9);
+        // Held at its end it goes on; broken off it stops at once.
+        f.lasting(7, 2.3, std::iter::once(&e));
+        assert_eq!(stop(&f), 2.3);
+        f.moment(
+            &Fake,
+            7,
+            &Moment {
+                t: 3.0,
+                until: Some(4.0),
+                ..m
+            },
+        );
+        let last = f.running.len() - 1;
+        f.lasting(7, 3.4, std::iter::empty());
+        assert_eq!(f.running[last].play.stop, Some(3.4));
+    }
+
+    #[test]
+    fn a_hit_without_a_part_lands_before_the_chest() {
+        let mut f = Flares::default();
+        let on = SetOn {
+            entity: 7,
+            set: "ninja".into(),
+            colors: BTreeMap::new(),
+        };
+        f.sets(&Fake, &[on], 0.0);
+        f.track(7, 1.0, body(0.0));
+        let hit = Moment {
+            name: "hit".into(),
+            t: 1.0,
+            ..Default::default()
+        };
+        f.moment(&Fake, 7, &hit);
+        f.look(1.0, &view());
+        let s = On {
+            r: &f.running[0],
+            past: &f.past,
+        };
+        let at = s.spot("here", 1.0).unwrap().pos;
+        // It faces +z.
+        assert!((at.y - 1.22).abs() < 0.02 && (at.z - 0.72).abs() < 0.02, "{at}");
     }
 }

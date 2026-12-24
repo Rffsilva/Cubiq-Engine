@@ -218,6 +218,20 @@ fn image(device: &wgpu::Device, label: &str, size: (u32, u32), format: wgpu::Tex
     })
 }
 
+/// Fills a texture of four bytes a pixel.
+fn write(ctx: &GpuContext, texture: &wgpu::Texture, data: &[u8]) {
+    ctx.queue.write_texture(
+        texture.as_image_copy(),
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(texture.width() * 4),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+}
+
 fn onto(view: &wgpu::TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>> {
     Some(wgpu::RenderPassColorAttachment {
         view,
@@ -436,6 +450,13 @@ impl Shown<'_> {
         &self.targets.picture
     }
 
+    /// Another picture (as many RGBA8 pixels) in place of the world's own,
+    /// put there before anything of this frame is drawn: then leave
+    /// [`Shown::picture`] alone.
+    pub fn lay(&self, ctx: &GpuContext, rgba: &[u8]) {
+        write(ctx, self.targets.picture.texture(), rgba);
+    }
+
     /// Draw the effects and write the finished picture into `target`.
     pub fn encode(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         let layer = onto(&self.targets.layer);
@@ -566,22 +587,10 @@ impl FlarePass {
             self.format,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
-        let write = |texture: &wgpu::Texture, data: &[u8]| {
-            ctx.queue.write_texture(
-                texture.as_image_copy(),
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(size.0 * 4),
-                    rows_per_image: None,
-                },
-                texture.size(),
-            );
-        };
-        write(&depth_image, bytemuck::cast_slice(&depth));
+        write(ctx, &depth_image, bytemuck::cast_slice(&depth));
         let depth_view = depth_image.create_view(&Default::default());
         let shown = self.prepare(ctx, frame, Look::new(basis, size, [0.0; 2]), size, &depth_view);
-        write(shown.targets.picture.texture(), &pixels);
+        shown.lay(ctx, &pixels);
         let mut enc = ctx.device.create_command_encoder(&Default::default());
         shown.encode(&mut enc, &out.create_view(&Default::default()));
         ctx.queue.submit([enc.finish()]);

@@ -220,6 +220,14 @@ impl PlaySession {
                     let cues = w.run.moment(&self.core.session, id, &m);
                     started.extend(cues.into_iter().map(|c| (c, here.0)));
                 }
+                let playing = e.anim.as_ref().map(playing);
+                let mut on = rig.active(playing, now);
+                if playing.is_none_or(|p| p.over.is_some() || p.end.is_some_and(|x| p.pace.at(now) >= x))
+                    && let Some(c) = voxel_anim::pick_clip(rig, self.motion_of(e)).and_then(|c| rig.clips.get(c))
+                {
+                    on.extend(c.active(now));
+                }
+                w.run.lasting(id, now, on.into_iter());
             }
         }
         w.last = last;
