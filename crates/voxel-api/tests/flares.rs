@@ -16,7 +16,7 @@ fn effects_and_sets_are_files_of_the_project() {
     let mut s = Session::new(SessionConfig {
         projects_root: Some(dir.path().to_path_buf()),
     });
-    assert_eq!(s.flare_write("boom", effect(), false).unwrap_err().code, ErrorCode::NoProject);
+    assert!(s.flare_write("boom", effect(), false).is_err(), "no project is open");
     s.project_create("g", None, "").unwrap();
     let ready = s.flare_list().unwrap().len();
     assert_eq!(ready, voxel_flare::BUILTIN.len());

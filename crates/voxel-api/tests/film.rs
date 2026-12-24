@@ -75,7 +75,14 @@ fn effects_play_in_a_film() {
     std::fs::write(films.join("near.flare"), ready).unwrap();
     std::fs::write(own.join("far.flare"), ready).unwrap();
     std::fs::write(own.join("fighter.set"), voxel_flare::SETS.first().map_or("set fighter", |b| b.1)).unwrap();
-    let with = |list: &str| FILM.replacen("\"actors\"", &format!("\"flares\": [{list}], \"actors\""), 1);
+    // Nothing to sew: cloth takes its time.
+    let mut film: serde_json::Value = serde_json::from_str(FILM).unwrap();
+    film["actors"][0]["cloth"] = serde_json::json!([]);
+    let with = |list: &str| {
+        let mut film = film.clone();
+        film["flares"] = serde_json::from_str(&format!("[{list}]")).unwrap();
+        film.to_string()
+    };
     let load = |list: &str| Set::load(&write(&films, &with(list)));
     let set = load(
         r##"{"name": "near", "pos": [1, 1, 0], "at": 0.2, "colors": {"main": "#40a0ff"}},

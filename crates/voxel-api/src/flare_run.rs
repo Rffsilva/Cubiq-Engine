@@ -642,6 +642,11 @@ impl Flares {
         self.past.entry(entity).or_default().put(t, body);
     }
 
+    /// Where an entity was when it was last tracked.
+    pub fn body(&self, entity: u32) -> Option<&Body> {
+        self.past.get(&entity)?.0.back().map(|(_, b)| b)
+    }
+
     /// Effects showing now.
     pub fn running(&self) -> impl Iterator<Item = &Cue> {
         self.running.iter().map(|r| &r.cue)

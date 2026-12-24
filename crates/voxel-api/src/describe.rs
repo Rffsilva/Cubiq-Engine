@@ -227,7 +227,8 @@ pub struct Assets {
     pub screens: Names,
     pub dialogues: Names,
     pub cutscenes: Names,
-    /// The project's own effects (the built-in ones are always there).
+    /// The project's own effects (the built-in ones are always there);
+    /// drawn ones as "name.flare".
     pub effects: Names,
     pub scenes: Names,
     pub prefabs: Names,
@@ -610,10 +611,10 @@ impl Session {
             screens: names(self.ui_list().map(|l| l.into_iter().map(|s| s.name).collect())),
             dialogues: names(self.dialogue_list().map(|l| l.into_iter().map(|s| s.name).collect())),
             cutscenes: names(self.cutscene_list().map(|l| l.into_iter().map(|s| s.name).collect())),
-            effects: names(
-                self.effect_list()
-                    .map(|l| l.into_iter().filter(|e| !e.builtin).map(|s| s.name).collect()),
-            ),
+            effects: names(self.effect_list().map(|l| {
+                let own = l.into_iter().filter(|e| !e.builtin).map(|s| s.name);
+                own.chain(self.own_flares()).collect()
+            })),
             scenes: names(self.scene_list().map(|l| l.into_iter().map(|s| s.name).collect())),
             prefabs: Names::of(prefab_names.clone()),
             graphs: names(self.graph_list().map(|l| l.into_iter().map(|s| s.name).collect())),

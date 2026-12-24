@@ -190,6 +190,12 @@ impl Session {
         Ok(x)
     }
 
+    /// The project's own effects as lists of its files name them.
+    pub(crate) fn own_flares(&self) -> impl Iterator<Item = String> {
+        let names = self.flare_names(false).unwrap_or_default();
+        names.into_iter().map(|n| format!("{n}.flare"))
+    }
+
     /// Every effect: the project's own first, then the engine's.
     pub fn flare_list(&self) -> ApiResult<Vec<FlareInfo>> {
         let own = self.flare_names(false)?;

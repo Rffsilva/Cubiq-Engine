@@ -791,3 +791,63 @@ fn shown_marks(core: &voxel_net::client::ClientCore, now: f64) -> Vec<ShownMark>
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In first person nothing draws the own body, but effects hang on it.
+    #[test]
+    fn effects_hang_on_the_own_body_in_first_person() {
+        let tmp = tempfile::tempdir().unwrap();
+        let thread = SessionHandle::spawn(voxel_api::Session::new(voxel_api::SessionConfig {
+            projects_root: Some(tmp.path().to_path_buf()),
+        }));
+        let handle = thread.handle.clone();
+        let effect = voxel_flare::BUILTIN.first().map_or("flare boom", |b| b.1);
+        let set = voxel_flare::SETS.first().map_or("set fighter", |b| b.1);
+        let root = handle
+            .call(move |s| {
+                s.project_create("g", None, "")?;
+                s.world_create("lvl", "flat", &serde_json::json!({"height": 0}), 1, "", true)?;
+                s.entity_place(&serde_json::from_value(serde_json::json!({"kind": "spawn", "pos": [0, 0, 0]})).unwrap())?;
+                s.flare_write("boom", effect, false)?;
+                s.flare_set_write("fighter", set, false)?;
+                s.project_root()
+            })
+            .unwrap();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = r#"
+game.on("join", function(p)
+    game.flare_set(p, "fighter")
+    game.every(0.1, function() game.flare("boom", p, {part = "hand_r"}) end)
+end)
+"#;
+        std::fs::write(root.join("scripts/main.luau"), script).unwrap();
+        let mut p = Play::start(&Start::Single, &handle, &root, "ana").unwrap();
+        let mut ui = PlayUi::default();
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        let mut heard = false;
+        loop {
+            assert!(Instant::now() < until, "ready {}, heard {heard}", ui.ready);
+            for (bad, line) in p.update(1.0 / 60.0, &mut ui) {
+                assert!(!bad, "{line}");
+            }
+            assert!(p.objects(|_| None).is_empty());
+            heard |= p.flares.running().any(|c| c.name == "boom");
+            let me = p.client.core.entity;
+            if heard && p.flares.body(me).is_some_and(|b| b.has("hand_r")) {
+                break;
+            }
+            let camera = voxel_api::render::CameraPose {
+                position: [0.0, 1.6, 0.0],
+                yaw_deg: 0.0,
+                pitch_deg: 0.0,
+                fov_deg: 70.0,
+            };
+            p.flare_frame(&camera, 1.6, false);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(p.flares.take_problems().is_empty());
+    }
+}

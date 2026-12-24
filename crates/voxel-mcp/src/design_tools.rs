@@ -537,6 +537,11 @@ fn plan(d: &Design, play: bool) -> Vec<Line> {
         ];
         for (kind, tool, names, make) in lists {
             for n in names {
+                // Drawn effects are listed as "name.flare".
+                let (n, tool, make) = match n.strip_suffix(".flare") {
+                    Some(n) if kind == "effect" => (n, "flare_list", "flare_write"),
+                    _ => (n.as_str(), tool, make),
+                };
                 let mut c = check(tool, json!({}), &format!("/{kind}s"));
                 c.count_where = Some(("name".into(), json!(n)));
                 c.gte = Some(1.0);
