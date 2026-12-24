@@ -171,6 +171,17 @@ pub struct Renderer {
     pub passes: WorldPasses,
     pub present: PresentPass,
     pub bloom: BloomPass,
+    /// Visual effects of the next frames: shapes measured from the eye,
+    /// farthest first (`voxel_flare::Frame::finish`), and what happens to
+    /// the whole picture. Its lamps and its shake are the caller's to apply.
+    /// A plain frame costs nothing and changes nothing.
+    pub flare: voxel_flare::Frame,
+    /// A picture (RGBA8, as big as the output) the effects are drawn over
+    /// in place of the world's own, which only hides them where it stands
+    /// in front: motion blur under sharp effects. For `Rgba8UnormSrgb`
+    /// outputs; without effects it does nothing.
+    pub under: Option<Vec<u8>>,
+    flares: crate::flare::FlarePass,
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
     pub timers: GpuTimers,
@@ -337,6 +348,7 @@ impl Renderer {
             bloom.set_sources(&ctx, passes.images.output, [&h[0].view, &h[1].view]);
             present.set_sources(&ctx, &[&h[0].view, &h[1].view], &PresentExtra { bloom: bloom.result() });
         }
+        let flares = crate::flare::FlarePass::new(&ctx, output_format);
         let timers = GpuTimers::new(&ctx.device, &ctx.queue, ctx.timestamps);
         let pick_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pick readback"),
@@ -354,6 +366,9 @@ impl Renderer {
             passes,
             present,
             bloom,
+            flare: Default::default(),
+            under: None,
+            flares,
             grade: Grade::default(),
             timers,
             smooth_bound: false,
@@ -745,8 +760,32 @@ impl Renderer {
         // Not timed: render-pass timestamps on Apple's tile-based GPUs
         // report nonsense (seen on an M5), which poisoned the GPU totals.
         // The pass is a fullscreen blit plus HUD, well under 0.5 ms.
-        self.present.encode(&self.ctx, &mut enc, target, &present_params, parity, None);
+        let shown = if self.flare.is_plain() {
+            None
+        } else {
+            let look = crate::flare::Look::new((forward, right, up), size, jitter);
+            Some(
+                self.flares
+                    .prepare(&self.ctx, &self.flare, look, output, &self.passes.images.depth[parity].view),
+            )
+        };
+        let under = self
+            .under
+            .as_ref()
+            .filter(|u| u.len() as u64 == 4 * output.0 as u64 * output.1 as u64);
+        match (&shown, under) {
+            (Some(s), Some(u)) => s.lay(&self.ctx, u),
+            _ => {
+                let onto = shown.as_ref().map_or(target, |s| s.picture());
+                self.present.encode(&self.ctx, &mut enc, onto, &present_params, parity, None);
+            }
+        }
         split.cut(&mut enc, "present");
+        // Not timed either, for the same reason (`cubiq speed` splits it).
+        if let Some(s) = &shown {
+            s.encode(&mut enc, target);
+            split.cut(&mut enc, "flare");
+        }
         let split_times = split.times;
         let picking = self.pick_requested;
         if picking {
@@ -914,7 +953,7 @@ pub fn read_texture_words(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32,
 
 /// Read the top-left `size` texels of a texture of `texel_bytes` (a
 /// multiple of 4) per texel, as u32 words, row-major.
-fn read_texels(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32), texel_bytes: u32) -> Vec<u32> {
+pub(crate) fn read_texels(ctx: &GpuContext, texture: &wgpu::Texture, size: (u32, u32), texel_bytes: u32) -> Vec<u32> {
     let row = size.0 * texel_bytes;
     let padded = row.div_ceil(256) * 256;
     let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {

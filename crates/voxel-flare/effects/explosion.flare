@@ -1,0 +1,19 @@
+flare explosion "An explosion as big as a car: a ball of fire that turns to rolling smoke, burning splinters, a ring along the ground"
+color main #ff9a1f
+color core #fff6cf
+color edge #d62f12
+color smoke #5b4a46
+color shade #241b1e
+color rock #4a3c36
+at 0 flash amount=0.22>0 life=0.09 color=core
+at 0 star size=4.6>6:out life=0.13 points=19 width=0.18 behind=-0.6
+at 0 glow size=5>7 life=0.35 color=main edge=edge behind=1.6 fade=0.8>0
+at 0.04 smoke count=12 area=0.6 within=shell dir=out speed=3..8 drag=5 life=0.7..1.2 size=0.5..1>1.2..2.5:out outline=0.02 color=core>main@0.15>edge@0.4>smoke@0.6>smoke core=white>core@0.25>main@0.45>smoke edge=main>edge@0.2>shade@0.5>shade
+at 0.1 smoke count=9 area=0.4 dir=up spread=28 speed=3..9 drag=3 rise=1.5 life=0.8..1.4 size=0.4..0.8>1..2.2:out outline=0.02 color=main>edge@0.25>smoke@0.5>smoke core=core>main@0.35>smoke@0.6>smoke edge=edge>shade@0.4>shade
+at 0.02 spark count=34 dir=out speed=14..32 drag=3 life=0.25..0.55 size=0.15>0.03 stretch=15
+at 0.02 shard count=22 dir=up spread=75 speed=6..13 rise=-14 lands life=1..1.7 size=0.08..0.3 color=rock edge=shade
+at 0.05 ring size=1>8:out life=0.38 width=0.25>0.03 eaten=0>0.25>1 face=ground
+at 0.05 ring size=1>6:out life=0.3 width=0.16>0.02 eaten=0>0.3>1 color=core edge=main behind=0.6
+at 0 shake amount=0.05>0 life=0.6
+at 0 blur amount=0.06>0 life=0.2
+at 0 light size=16 amount=5>0 life=0.6

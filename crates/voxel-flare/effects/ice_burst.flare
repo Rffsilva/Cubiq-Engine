@@ -1,0 +1,14 @@
+flare ice_burst "spikes of ice shoot up from the ground, stand a moment, and shatter; an ice blow landing or a freeze"
+color main #8fdcff
+color core #ffffff
+color edge #2f7fd6
+at 0 star on=body pos=0,0.3,0 follow=no size=1.6>3:out width=0.2 points=11 life=0.1
+at 0 shard count=10 on=body within=rim area=0.45..0.8 dir=up spread=62 face=stand turn=0 spin=0 speed=0 rise=0 follow=no size=0.22..0.4 stretch=0.5>4@0.06>4 width=0.8 life=0.8 color=main outline=0.03 eaten=0
+at 0 shard count=6 on=body within=floor area=0.7 behind=0.4 dir=up spread=20 face=stand turn=0 spin=0 speed=0 rise=0 follow=no size=0.4..0.65 stretch=0.5>3.8@0.06>3.8 width=0.8 life=0.8 color=main outline=0.03 eaten=0
+at 0 ring on=body follow=no face=ground size=0.6>5:out width=0.4>0.04 life=0.4
+at 0.02 smoke count=9 on=body within=rim area=0.8 dir=out speed=2..5 size=0.4>1.1:out life=0.5..0.9 color=main core=core edge=main outline=0
+at 0.8 shard count=30 on=body within=floor area=1 pos=0,0.6,0 speed=3..8 size=0.06..0.22 lands life=0.5..1 color=main
+at 0.8 star on=body pos=0,0.8,0 follow=no size=1.4>2.4:out width=0.14 points=11 life=0.084
+at 0-1.4 gleam rate=9 on=body pos=0,0.9,0 area=1 follow=no size=0>0.4>0 life=0.2..0.3 color=core
+at 0 light on=body pos=0,0.8,0 size=7 amount=2>1>0 life=0.9
+at 0 shake amount=0.015>0 life=0.25

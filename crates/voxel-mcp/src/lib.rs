@@ -20,6 +20,7 @@ mod dialogue_tools;
 mod dist_tools;
 mod entity_tools;
 mod film_tools;
+mod flare_tools;
 mod fx_tools;
 mod gamecheck;
 mod gamecheck_tools;

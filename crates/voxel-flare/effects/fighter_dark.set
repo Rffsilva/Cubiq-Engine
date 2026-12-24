@@ -1,0 +1,21 @@
+set fighter_dark "violet flames with a black rim, ink behind the blade: a cursed power, a villain"
+color main #7a2be0
+color core #f3dcff
+color edge #1c0636
+on hit: impact_light
+on heavy_hit: impact_critical
+on block: clash
+on trail: slash_ink_trail
+on dash: afterimage
+on land: landing_heavy
+on jump: jump_ring
+on skid: skid_dust
+on charge: charge_inward
+on aura: aura_dark
+on power_up: power_burst
+on fire: beam_palms
+on wall_hit: wall_break
+on launch: impact_heavy
+on draw: gleam_eye
+on sheathe: parry_gleam
+on cut: cut_line

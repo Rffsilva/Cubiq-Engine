@@ -274,7 +274,7 @@ pub struct AssetSummary {
     pub prefabs: Listed,
     pub scripts: Listed,
     pub cutscenes: Listed,
-    /// Project effects (built-ins not counted).
+    /// Project effects (built-ins not counted); drawn ones as "name.flare".
     pub effects: Listed,
     /// Project rigs (the built-in "player" not counted).
     pub rigs: Listed,
@@ -1131,6 +1131,7 @@ impl Session {
                 .into_iter()
                 .filter(|e| !e.builtin)
                 .map(|e| e.name)
+                .chain(self.own_flares())
                 .collect(),
         );
         let rigs = self.rig_list().unwrap_or_default();

@@ -145,6 +145,13 @@ pub struct ClientCore {
     pub sounds: Vec<crate::proto::SoundCue>,
     /// Effects the server asked for, oldest first (the game takes them).
     pub effects: Vec<crate::proto::EffectCue>,
+    /// Flare effects that started and stopped, oldest first (the game
+    /// takes them).
+    pub flares: Vec<voxel_api::flare_run::Cue>,
+    pub flare_stops: Vec<voxel_api::flare_run::Stop>,
+    /// The sets of effects entities' movements start, when they changed
+    /// (the game takes them).
+    pub flare_sets: Option<Vec<voxel_api::flare_run::SetOn>>,
     /// (from, text), newest last.
     pub messages: Vec<(String, String)>,
     /// How many messages ever came (old ones leave `messages`).
@@ -211,6 +218,9 @@ impl ClientCore {
             spawn_yaw: None,
             sounds: Vec::new(),
             effects: Vec::new(),
+            flares: Vec::new(),
+            flare_stops: Vec::new(),
+            flare_sets: None,
             hud: None,
             light: None,
             marks: Vec::new(),
@@ -517,6 +527,17 @@ impl ClientCore {
         }
         if self.effects.len() < 128 {
             self.effects.extend(s.effects.iter().cloned());
+        }
+        // A window that never takes them (a bot without eyes) forgets the
+        // oldest.
+        self.flares.append(&mut s.flares);
+        self.flare_stops.append(&mut s.flare_stops);
+        let over = self.flares.len().saturating_sub(2048);
+        self.flares.drain(..over);
+        let over = self.flare_stops.len().saturating_sub(2048);
+        self.flare_stops.drain(..over);
+        if let Some(sets) = s.flare_sets.take() {
+            self.flare_sets = Some(sets);
         }
     }
 

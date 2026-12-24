@@ -1,0 +1,21 @@
+set fighter_water "sheets of water and a calm light: a flowing swordsman or healer"
+color main #35a2f5
+color core #f4fdff
+color edge #1558c8
+on hit: impact_slash
+on heavy_hit: impact_heavy
+on block: parry_gleam
+on trail: slash_water_trail
+on dash: dash_lines
+on land: dust_ring
+on jump: jump_ring
+on skid: skid_dust
+on charge: charge_ball
+on aura: aura_calm
+on power_up: water_burst
+on fire: beam_palms
+on wall_hit: wall_break
+on launch: impact_heavy
+on draw: parry_gleam
+on sheathe: parry_gleam
+on cut: cut_line

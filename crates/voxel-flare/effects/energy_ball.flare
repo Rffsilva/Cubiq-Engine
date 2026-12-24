@@ -1,0 +1,13 @@
+flare energy_ball "a ball of energy in flight with a tail behind it; a loop on the thing that flies"
+loop 0.6
+color main #35b0ff
+color core #f2fcff
+color edge #1a46e0
+at 0 glow on=body size=1.5 behind=0.2 fade=0.6 color=edge life=0.6
+at 0 orb on=body size=0.7 rough=0.5 flow=4 life=0.6
+at 0 trail on=body size=0.5 long=0.22 behind=0.1 rough=0.4 color=main
+at 0 trail on=body size=0.2 long=0.14 color=core
+at 0-0.6 disc rate=26 on=body area=0.18 dir=any speed=0.5..1.5 size=0.3..0.45>0.1 rough=0.7 cells=4 life=0.16..0.28 behind=0.15
+at 0-0.6 spark rate=30 on=body dir=any speed=1..3 size=0.05>0.02 stretch=4 life=0.2..0.4 color=core>main
+at 0-0.6 bolt rate=7 on=body long=0.4..0.8 size=0.16 life=0.084 follow
+at 0 light on=body size=6 amount=1.8 life=0.6

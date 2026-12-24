@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::{DVec3, IVec3};
+use voxel_anim::Passed;
 use voxel_api::SessionHandle;
+use voxel_api::flare_run::{Body, Cue, Flares, Moment};
 use voxel_api::query::RayHit;
 use voxel_net::client::{Controls, GameClient};
 use voxel_net::core::{LogLine, ServerCore};
@@ -124,6 +126,10 @@ pub struct Play {
     animators: Animators,
     /// Clip events of figures since the sound last took them: (feet, name).
     pub clip_events: Vec<(DVec3, String)>,
+    /// Effects written in Flare, as this screen shows them.
+    pub flares: Flares,
+    /// Boxes of carried and plain models in metres, for the effects on them.
+    sizes: std::collections::HashMap<String, Option<DVec3>>,
     /// What went wrong before the first frame, for the log.
     early: Vec<String>,
 }
@@ -274,6 +280,8 @@ impl Play {
             people: Vec::new(),
             animators: Animators::default(),
             clip_events: Vec::new(),
+            flares: Flares::default(),
+            sizes: Default::default(),
             early: Vec::new(),
         }
     }
@@ -508,6 +516,7 @@ impl Play {
         let t = self.client.core.view_time(now).unwrap_or(now);
         let mut out = Vec::new();
         self.people.clear();
+        self.take_flares(t);
         let mut seen = std::collections::HashSet::new();
         for e in self.drawn(now) {
             // Hidden by a script (`game.hide`).
@@ -520,8 +529,9 @@ impl Play {
                 seen.insert(e.id);
                 let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
                 let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
-                for ev in events {
-                    self.clip_events.push((feet, ev.name));
+                self.follow(&e, Some((&rig, &local)), &events, t);
+                for p in events {
+                    self.clip_events.push((feet, p.event.name));
                 }
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {
@@ -537,6 +547,7 @@ impl Play {
                 out.extend(figure_carrying(&rig, &local, feet, e.yaw, scale, &e.attached, &mut model));
                 continue;
             }
+            self.follow(&e, None, &[], t);
             // Without a rig, carried models hang from the feet ("body").
             let scale = e.scale.unwrap_or(1.0);
             let body = e.rot.map_or(rot, |q| glam::DQuat::from_array(q).normalize());
@@ -585,7 +596,128 @@ impl Play {
                 });
             }
         }
+        self.own_flares(now, t, &mut seen);
         self.animators.keep(&seen);
+        out
+    }
+
+    /// Effects the server told of since the last frame.
+    fn take_flares(&mut self, t: f64) {
+        let core = &mut self.client.core;
+        for c in std::mem::take(&mut core.flares) {
+            self.flares.start(&core.session, c);
+        }
+        for s in std::mem::take(&mut core.flare_stops) {
+            self.flares.stop(s);
+        }
+        if let Some(sets) = core.flare_sets.take() {
+            self.flares.sets(&core.session, &sets, t);
+        }
+    }
+
+    /// Notes where an entity is for the effects on it, and starts those the
+    /// moments of its movement start.
+    fn follow(
+        &mut self,
+        e: &voxel_net::proto::EntityView,
+        figure: Option<(&voxel_anim::Rig, &voxel_anim::LocalPose)>,
+        events: &[Passed],
+        t: f64,
+    ) {
+        if !self.flares.wants(e.id) {
+            return;
+        }
+        let session = &self.client.core.session;
+        let sizes = &mut self.sizes;
+        let mut size = |name: &str| {
+            // Debris and the like may still be on its way: asked again.
+            if let Some(s) = sizes.get(name) {
+                return *s;
+            }
+            let s = session.prefab_object(name).ok().map(|(_, v, vs)| v.size().as_dvec3() * vs);
+            if s.is_some() || !name.starts_with('#') {
+                sizes.insert(name.to_string(), s);
+            }
+            s
+        };
+        let feet = DVec3::from_array(e.pos);
+        let scale = e.scale.unwrap_or(1.0);
+        let body = match figure {
+            Some((rig, local)) => {
+                // A sword crosses half the picture between two frames: what
+                // trails follow is noted more often than that.
+                if let Some((t0, was, yaw)) = self.flares.last(e.id)
+                    && t - t0 < 0.5
+                    && was.distance(feet) < 3.0
+                {
+                    let n = (((t - t0) * BETWEEN).ceil() as usize).min(24);
+                    let turn = (e.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
+                    for k in 1..n {
+                        let w = k as f64 / n as f64;
+                        let at = t0 + (t - t0) * w;
+                        let Some(pose) = self.animators.before(e.id, rig, at) else { break };
+                        let b = Body::posed(rig, &pose, was.lerp(feet, w), yaw + turn * w, scale, &e.attached, &mut size);
+                        self.flares.track(e.id, at, b);
+                    }
+                }
+                Body::posed(rig, local, feet, e.yaw, scale, &e.attached, size)
+            }
+            None => {
+                let s = e.size.map(DVec3::from_array);
+                let s = s.or_else(|| size(e.model.as_deref()?)).unwrap_or(DVec3::ONE) * scale;
+                Body::plain(feet, e.yaw, s.y, s.x.max(s.z))
+            }
+        };
+        self.flares.track(e.id, t, body);
+        if self.flares.dressed(e.id) {
+            for p in events {
+                self.flares.moment(&self.client.core.session, e.id, &Moment::from(p));
+            }
+            if let Some((rig, _)) = figure {
+                self.flares.lasting(e.id, t, self.animators.lasting(e.id, rig, t).into_iter());
+            }
+        }
+    }
+
+    /// The own body when it is not drawn (first person): effects still hang
+    /// on it, and its movements still start them.
+    fn own_flares(&mut self, now: f64, t: f64, seen: &mut std::collections::HashSet<u32>) {
+        let core = &self.client.core;
+        if seen.contains(&core.entity) || !self.flares.wants(core.entity) {
+            return;
+        }
+        let Some(e) = core.own_view(now).filter(|e| !e.hidden) else {
+            return;
+        };
+        let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) else {
+            return self.follow(&e, None, &[], t);
+        };
+        seen.insert(e.id);
+        let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
+        let (local, events) = self.animators.pose(e.id, &rig, DVec3::from_array(e.pos), t, scripted);
+        self.follow(&e, Some((&rig, &local)), &events, t);
+    }
+
+    /// What the running effects show to `camera` now. After
+    /// [`Play::objects`]. In a cutscene the camera is nobody's eyes.
+    pub fn flare_frame(&mut self, camera: &voxel_api::render::CameraPose, aspect: f32, cutscene: bool) -> voxel_flare::Frame {
+        if self.flares.idle() {
+            return Default::default();
+        }
+        let now = self.now();
+        let core = &self.client.core;
+        let t = core.view_time(now).unwrap_or(now);
+        let me = core.entity;
+        let look = &core.first_person.camera;
+        let eyes = !cutscene && !look.third_person && look.at.is_none();
+        let view = Flares::view(camera, aspect);
+        let sees = |c: &Cue| c.player.is_none_or(|p| p == me);
+        let out = if eyes {
+            self.flares.look_through(me, t, &view, sees)
+        } else {
+            self.flares.look_if(t, &view, sees)
+        };
+        self.flares.tidy(t);
         out
     }
 
@@ -596,6 +728,9 @@ impl Play {
         }
     }
 }
+
+/// Places a second of a body with effects that are noted.
+const BETWEEN: f64 = 180.0;
 
 impl Drop for Play {
     fn drop(&mut self) {
@@ -728,4 +863,64 @@ fn shown_marks(core: &voxel_net::client::ClientCore, now: f64) -> Vec<ShownMark>
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In first person nothing draws the own body, but effects hang on it.
+    #[test]
+    fn effects_hang_on_the_own_body_in_first_person() {
+        let tmp = tempfile::tempdir().unwrap();
+        let thread = SessionHandle::spawn(voxel_api::Session::new(voxel_api::SessionConfig {
+            projects_root: Some(tmp.path().to_path_buf()),
+        }));
+        let handle = thread.handle.clone();
+        let effect = "flare boom\ncolor main #ffb020\nat 0 star size=2>3 life=0.3\nat 0 light size=8 life=0.3\n";
+        let set = "set fighter\non step: boom\n";
+        let root = handle
+            .call(move |s| {
+                s.project_create("g", None, "")?;
+                s.world_create("lvl", "flat", &serde_json::json!({"height": 0}), 1, "", true)?;
+                s.entity_place(&serde_json::from_value(serde_json::json!({"kind": "spawn", "pos": [0, 0, 0]})).unwrap())?;
+                s.flare_write("boom", effect, false)?;
+                s.flare_set_write("fighter", set, false)?;
+                s.project_root()
+            })
+            .unwrap();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        let script = r#"
+game.on("join", function(p)
+    game.flare_set(p, "fighter")
+    game.every(0.1, function() game.flare("boom", p, {part = "hand_r"}) end)
+end)
+"#;
+        std::fs::write(root.join("scripts/main.luau"), script).unwrap();
+        let mut p = Play::start(&Start::Single, &handle, &root, "ana").unwrap();
+        let mut ui = PlayUi::default();
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        let (mut heard, mut shown) = (false, false);
+        loop {
+            assert!(Instant::now() < until, "ready {}, heard {heard}", ui.ready);
+            for (bad, line) in p.update(1.0 / 60.0, &mut ui) {
+                assert!(!bad, "{line}");
+            }
+            assert!(p.objects(|_| None).is_empty());
+            heard |= p.flares.running().any(|c| c.name == "boom");
+            let me = p.client.core.entity;
+            if heard && shown && p.flares.body(me).is_some_and(|b| b.has("hand_r")) {
+                break;
+            }
+            let camera = voxel_api::render::CameraPose {
+                position: [0.0, 1.6, 0.0],
+                yaw_deg: 0.0,
+                pitch_deg: 0.0,
+                fov_deg: 70.0,
+            };
+            shown |= !p.flare_frame(&camera, 1.6, false).is_plain();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(p.flares.take_problems().is_empty());
+    }
 }

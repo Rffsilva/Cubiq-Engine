@@ -1,0 +1,11 @@
+flare impact_light "A quick hit lands: a jab, a light kick, an arrow. A small star, a thin tilted ring and a few sparks, gone in a quarter of a second"
+color main #ffb52e
+color core #fffbe6
+color edge #ea4d18
+at 0 star size=1.05>1.5:out life=0.1 points=11 width=0.22 behind=0.3
+at 0 star size=0.5>0.65:out life=0.085 points=7 width=0.34 color=core edge=main
+at 0.04 ring size=0.4>1.5:out life=0.18 width=0.3>0.04 face=dir dir=1,0.12,0.9 eaten=0.05>0.2>1 behind=0.2
+at 0 spark count=6 dir=forward spread=32 speed=10..18 life=0.12..0.22 size=0.08>0.02 stretch=11
+at 0 spark count=6 dir=back spread=80 speed=4..9 life=0.12..0.24 size=0.06>0.02 stretch=8
+at 0 shake amount=0.008>0 life=0.15
+at 0 light size=4 amount=1.6>0 life=0.14

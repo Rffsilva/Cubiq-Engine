@@ -1,0 +1,20 @@
+flare power_burst "the held power breaks loose: a blast of flame, shock rings, cracks and flying stones all round; once, at the shout"
+color main #ffc02a
+color core #fffbe0
+color edge #f0560c
+color dust #b8a78c
+at 0 flash color=core amount=0.35>0 life=0.084
+at 0 star on=body pos=0,0.6h,0 behind=0.8 size=2.2h>3.4h:out points=17 life=0.125
+at 0 flame on=body behind=0.8 pos=0,-0.08h,0 follow=no size=1.4h>1.9h:out stretch=1.9>1.6 rough=1 life=0.5 eaten=0>0.15>1 flow=2.5
+at 0 flame count=14 on=body within=rim area=0.35h follow=no dir=0,1,0 spread=38 behind=0.3 size=0.35h..0.6h stretch=2.2>3 rough=0.7 life=0.25..0.5 eaten=0>0.2>1 flow=2
+at 0 ring on=body follow=no face=ground size=0.6h>6h:out width=0.5>0.05 life=0.5
+at 0.08 ring on=body follow=no face=ground size=0.6h>4h:out width=0.3>0.04 life=0.5 color=edge
+at 0 ring on=body pos=0,0.55h,0 behind=0.5 size=0.8h>4.4h:out width=0.35>0.03 life=0.3 warp=0.25
+at 0 crack on=body follow=no size=0.6h>2.6h@0.05>2.6h life=1.8
+at 0 shard count=22 on=body within=rim area=0.5h dir=up spread=50 speed=5..12 size=0.08..0.32 lands life=0.7..1.6 width=0.9 color=#5a4f45 edge=#1e1812
+at 0 spark count=30 on=body pos=0,0.5h,0 speed=8..18 size=0.09>0.03 life=0.2..0.45 color=core>main
+at 0.04 smoke count=16 on=body within=rim area=0.6h dir=out speed=6..11 size=0.25h>0.6h:out life=0.6..1.2 color=dust
+at 0.1-0.7 spark rate=40 on=body within=body dir=up spread=15 speed=2..5 size=0.045 stretch=5 life=0.3..0.6 color=core>main
+at 0 blur on=body amount=0.09>0 life=0.25
+at 0 shake amount=0.035>0 life=0.5
+at 0 light on=body pos=0,0.6h,0 size=14 amount=4>0 life=0.6

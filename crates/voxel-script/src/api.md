@@ -269,6 +269,43 @@ head), `player` (only this player sees it). Each returns an id for
   are `assets/effects/<name>.toml`. Example:
   `game.effect("sparks", e.pos, {x = 0, y = 1, z = 0})`.
 
+These are small cubes: dust, rubble, embers. Drawn effects (impact stars,
+auras, sword trails, beams, flashes of the whole picture) are flares:
+
+### Drawn effects: flares
+Written as text in Flare (`flare_write`, `flare_language`;
+`flare_list` has the ready ones), saved as `assets/flares/<name>.flare`.
+The server only says when one starts and stops; every player's window
+draws it, so even a storm of them costs no traffic.
+- `game.flare(name, where, opts?)`: start one and return its id. `where`
+  is a position, or an entity's id: a looping effect then goes along with
+  it, a short one stays where it began unless it hangs on a `part` or
+  its lines say `on=body`. Options: `target` (a position or an entity's id: beams and
+  dashes go there), `part` (`"hand_r"`, `"foot_l"`, `"sword"` or the name
+  of a thing it carries: the effect hangs on that part of its rig), `dir`
+  ({x, y, z}, the way it faces; default the entity's), `scale` (1), `color
+  = "#rrggbb"` (its main colour) or `colors = {main = "#ff8020", rim =
+  "#fff0c0"}` (names the effect gives its colours), `seconds` (a looping
+  effect stops after them; without it, it runs until stopped), `player`
+  (only they see it). Short effects reach players within 120 m.
+- `game.flare_stop(id)`: a looping effect fades out. False when it is not
+  running any more.
+- `game.flare_set(id, set, opts?)`: from now on the moments of this
+  entity's movements (`hit`, `step`: the `events` of its clips) start the
+  effects that `assets/flares/<set>.set` names for them, with no script at
+  the moment itself; `nil` takes it off. `colors` as above: the same moves
+  in another colour for every fighter.
+
+When the entity dies or is removed its looping effects fade out where it
+was, and short ones play to their end, so a killing blow still flashes.
+Players who join later see the loops that run.
+```lua
+local aura = game.flare("aura", me, {color = "#ffd040"})
+game.after(3, function() game.flare_stop(aura) end)
+game.flare("beam", me, {part = "hand_r", target = enemy})
+game.flare_set(me, "fighter", {colors = {main = "#40a0ff"}})
+```
+
 Digging, building, landings and pieces breaking off show dust and debris
 by themselves.
 
@@ -1172,7 +1209,9 @@ have to keep them itself.
   settings for everyone while the game runs, with the same names as
   the lighting_set tool: `sun_strength`, `sun_colour`, `sky_colour`,
   `horizon_colour`, `ambient`, `fog_m`, `fog_height`, `wind`, `exposure`,
-  `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`...
+  `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`,
+  `figure_light = "toon"` (smooth figures drawn in two flat tones with a
+  line; `toon_shadow`, `outline_colour`, `outline_width`)...
   Settings left out stay as they are (a running day-night cycle goes
   on). `game.set_lighting(nil)` goes back to the world's own lighting.
   The world's lighting file is not changed.

@@ -1,0 +1,10 @@
+flare aura_dark "black flames with a burning rim, and darkness crawling over the ground: a cursed or evil power; a loop on the fighter"
+loop 1.0
+color main #2a0a4a
+color core #07020d
+color edge #b13cff
+at 0 flame on=body behind=0.8 pos=-0.04h,-0.08h,0 size=1.2h stretch=1.6 rough=1 eaten=0.12 flow=1.1 life=1.0
+at 0-1 flame rate=22 on=body within=body follow behind=0.4 size=0.24h..0.42h stretch=1.6>2.6 rough=0.8 life=0.3..0.5 eaten=0>0.1>1 flow=1.2
+at 0-1 smoke rate=8 on=body within=rim area=0.3h..0.5h dir=out speed=0.4..1 life=0.7..1 size=0.2h>0.45h:out stretch=0.6 color=#160626 core=main edge=core outline=0 eaten=0.1>0.3>1 behind=0.3
+at 0-1 flame rate=10 on=body within=rim area=0.3h..0.55h follow=no size=0.14h..0.22h stretch=1>1.6 life=0.3..0.5 eaten=0>0.2>1
+at 0 light on=body pos=0,0.5h,0 size=4 amount=0.9 color=edge life=1.0

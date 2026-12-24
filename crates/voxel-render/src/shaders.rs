@@ -40,6 +40,9 @@ const STRANDS_GATHER: &str = include_str!("../shaders/strands_gather.wgsl");
 pub const STRANDS_ARGS: &str = include_str!("../shaders/strands_args.wgsl");
 const STRANDS_DRAW: &str = include_str!("../shaders/strands_draw.wgsl");
 pub const STRANDS_SEED: &str = include_str!("../shaders/strands_seed.wgsl");
+const FLARE_DRAW: &str = include_str!("../shaders/flare_draw.wgsl");
+const FLARE_SHAPES: &str = include_str!("../shaders/flare_shapes.wgsl");
+pub const FLARE_SCREEN: &str = include_str!("../shaders/flare_screen.wgsl");
 const PRESENT_PACKED_IO: &str = include_str!("../shaders/present_packed_io.wgsl");
 
 /// OPT_TEMPORAL_PACKED_HISTORY: the temporal history is one u32 per pixel
@@ -635,6 +638,11 @@ pub fn strands_draw() -> String {
     format!("{LIGHT}\n{}\n{STRANDS}\n{STRANDS_DRAW}", &SHADE[a..b])
 }
 
+/// Drawing effects' shapes (flare_draw.wgsl and flare_shapes.wgsl).
+pub fn flare_draw() -> String {
+    format!("{FLARE_DRAW}\n{FLARE_SHAPES}")
+}
+
 /// Emitter table slots and list capacity (gi.wgsl GI_EMIT_SLOTS,
 /// GI_EMIT_LIST), for the buffer sizes.
 pub const GI_EMIT_SLOTS: u32 = 4096;
@@ -659,6 +667,8 @@ pub fn all() -> Vec<(&'static str, String)> {
         ("present", with_common(&present_variant(false))),
         ("present packed", with_common(&present_variant(true))),
         ("bloom", with_common(BLOOM)),
+        ("flare draw", with_common(&flare_draw())),
+        ("flare screen", with_common(FLARE_SCREEN)),
     ];
     v.push(("beam", with_world(BEAM)));
     v.push(("shadow", shadow(false, false)));

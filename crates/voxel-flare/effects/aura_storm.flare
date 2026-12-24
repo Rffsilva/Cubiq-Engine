@@ -1,0 +1,12 @@
+flare aura_storm "lightning crawls over the body and snaps at the ground: charged, fast, dangerous; a loop on the fighter"
+loop 0.75
+color main #4aa8ff
+color core #f4fbff
+color edge #2a3cf0
+at 0 figure of=beam on=body pos=0.04h,0.02h,0 behind=0.35 rough=1 core=main life=0.75
+at 0 figure of=beam on=body pos=-0.04h,0.04h,0 behind=0.36 rough=1 core=main life=0.75
+at 0-0.75 flame rate=24 on=body within=body follow behind=0.5 size=0.18h..0.32h stretch=1.6>2.8 rough=1 life=0.16..0.26 eaten=0.1>0.3>1 flow=3
+at 0-0.75 bolt rate=20 on=body within=body area=0.04h follow behind=-0.15 long=0.4..0.9 size=0.2 points=2 life=0.09..0.16 jag=0.3 fade=1
+at 0-0.75 bolt every=0.15 on=body pos=0,0.75h,0 dir=0,-1,0 spread=60 follow behind=0.2 long=1.4..2.1 size=0.4 points=3 life=0.125 jag=0.35 fade=1
+at 0-0.75 spark rate=18 on=body within=body dir=any speed=3..7 life=0.12..0.25 size=0.05 stretch=7>2 color=core>main
+at 0 light on=body pos=0,0.6h,0 size=6 amount=1.4 life=0.75

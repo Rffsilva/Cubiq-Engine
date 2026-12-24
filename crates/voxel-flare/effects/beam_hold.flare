@@ -1,0 +1,13 @@
+flare beam_hold "a steady beam from a hand to the target for as long as it is held; a loop, put beam_hit where it lands"
+loop 0.6
+color main #35b0ff
+color core #f6fdff
+color edge #1440dc
+at 0 beam to=target size=0.8 reach=1 rough=0.45 flow=3 life=0.6
+at 0 orb size=1.15 rough=0.7 flow=4 life=0.6
+at 0-0.6 bolt rate=16 dir=target spread=40 long=0.9..2 size=0.3 life=0.1 follow behind=0.2
+at 0-0.6 ring every=0.15 dir=target to=target face=dir speed=12 follow=no size=0.7>2:out width=0.3>0.05 life=0.25
+at 0-0.6 spark rate=40 dir=target to=target spread=20 speed=12..22 size=0.07>0.03 life=0.15..0.3 color=core>main
+at 0-0.6 star every=0.15 size=1.1..1.6>1.9 width=0.15 points=10 behind=0.2 life=0.084 follow color=main
+at 0 shake amount=0.006 life=0.6
+at 0 light size=9 amount=2.2 life=0.6

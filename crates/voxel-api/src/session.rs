@@ -44,6 +44,8 @@ pub mod effects;
 pub mod entities;
 #[path = "figures.rs"]
 pub mod figures;
+#[path = "flares.rs"]
+pub mod flares;
 #[path = "library.rs"]
 pub mod library;
 #[path = "lighting.rs"]
@@ -202,6 +204,8 @@ pub struct Session {
     pub(crate) people: person_files::PersonCache,
     /// Project rigs already read, so a game can look one up every tick.
     pub(crate) rigs: rigs::RigCache,
+    /// Effects written in Flare already read, so a game can start one at once.
+    pub(crate) flares: flares::FlareCache,
     materials: crate::materials::Materials,
     /// GPU material table for renderers, rebuilt when materials change.
     palette: Arc<voxel_core::materials::Palette>,
@@ -455,6 +459,7 @@ impl Session {
             models: ModelStore::default(),
             people: Default::default(),
             rigs: Default::default(),
+            flares: Default::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::Palette::new(voxel_core::materials::table())),
             replica: None,
@@ -1006,6 +1011,7 @@ impl Session {
             }),
             objects: Default::default(),
             lamps: Default::default(),
+            flares: Default::default(),
         })
     }
 

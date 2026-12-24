@@ -168,7 +168,13 @@ impl<P: Point> Track<P> {
         }
         let u = ((t - a.t) / h).clamp(0.0, 1.0);
         if !matches!(b.ease, Ease::Flow | Ease::Stop) {
-            return a.v.step(a.v.to(b.v) * b.ease.warp(u));
+            let mut w = b.ease.warp(u);
+            // The fast part of a short snap would fall between two pictures:
+            // the shorter, the more even, so that the swing is seen.
+            if matches!(b.ease, Ease::Snap | Ease::Out) {
+                w += (u - w) * ((0.14 - h) / 0.08).clamp(0.0, 1.0);
+            }
+            return a.v.step(a.v.to(b.v) * w);
         }
         hermite(a.v, b.v, self.slope(i) * h, self.slope(i + 1) * h, u)
     }

@@ -505,6 +505,9 @@ fn scene_key(world: &WorldRef, camera: &CameraPose) -> u64 {
         p.place.to_cols_array().map(f64::to_bits).hash(&mut h);
         p.joints.iter().for_each(|j| j.to_cols_array().map(f32::to_bits).hash(&mut h));
     }
+    // Drawn effects change with every moment.
+    bytemuck::cast_slice::<_, u8>(&world.flares.quads).hash(&mut h);
+    format!("{:?}{:?}", world.flares.screen, world.flares.lamps).hash(&mut h);
     h.finish()
 }
 
@@ -698,12 +701,13 @@ impl VoxelServer {
                         RecordCamera::Fixed { .. } => (fixed.expect("resolved above"), None),
                         RecordCamera::Orbit(o) => (o.pose(ran as f64 / ticks as f64), None),
                     };
-                    let mut world = p.world_ref(skip)?;
+                    let mut world = p.world_ref(skip, 0.0)?;
                     if let RecordCamera::Bot { bot } = &cam {
                         let eye = DVec3::from_array(camera.position);
                         let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
                         std::sync::Arc::make_mut(&mut world.objects).extend(hand);
                     }
+                    p.put_flares(&mut world, &camera, (out_w, out_h), skip, skip.is_some(), 0.0);
                     let key = scene_key(&world, &camera);
                     let img = match &last {
                         Some((k, img)) if *k == key => img.clone(),

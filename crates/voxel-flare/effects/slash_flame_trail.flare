@@ -1,0 +1,10 @@
+flare slash_flame_trail "A burning blade, loops: start it on the blade while the cut lasts. A crescent of fire whose tongues lick outward, breaking into embers"
+loop 0.5
+color main #ff8a1c
+color core #fff3b8
+color edge #d92612
+at 0-0.5 flame rate=150 on=here pos=-0.45..0.02,0,0 dir=1,0.55,0 spread=20 follow=no size=0.2..0.42>0.1 stretch=2.2 life=0.14..0.3 rough=0.8 behind=0.12
+at 0 slash on=here long=0.24 size=0.1 width=0.9 life=0.24 rough=0.6
+at 0 slash on=here long=0.14 pos=0.12,0,0 size=0.04 width=0.05 life=0.14 color=core edge=main
+at 0-0.5 spark rate=60 on=here pos=-0.5..0,0,0 dir=up spread=70 speed=1..4 drag=1 rise=4 life=0.3..0.6 size=0.055>0.02 stretch=2.5 color=main>edge
+at 0 light on=here size=5 amount=1.8

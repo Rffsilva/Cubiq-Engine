@@ -36,6 +36,17 @@ struct Light {
     // Sky light given to surfaces nothing is known about yet, 0 to 1. Under
     // 1, gi_update.wgsl follows light one surface further.
     room_light: f32,
+    // 1: smooth figures drawn in two tones with a line (smooth_light.wgsl).
+    toon: f32,
+    // Width of that line, pixels of a picture 1080 high.
+    outline_width: f32,
+    _pad: f32,
+    // Colour of the shadow side (multiplies the figure's).
+    toon_shadow: vec3<f32>,
+    // 1: the line is a dark shade of the figure's colour, else outline_colour.
+    outline_own: f32,
+    outline_colour: vec3<f32>,
+    _pad2: f32,
     lamps: array<Lamp, MAX_LAMPS>,
 }
 

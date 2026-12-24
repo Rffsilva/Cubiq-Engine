@@ -628,6 +628,35 @@ fn pair(a: &str, b: &str) -> Result<voxel_kata::together::Together, String> {
 
 const STANDS: &str = "body human\nstyle anime\nat 0: hips bend=0\nat 1.0: hips bend=0\n";
 
+/// Folded by a blow, sword in hand: the forearm rolls the other way round
+/// on the way, which once threw the blade about for a single picture.
+#[test]
+fn a_sword_never_flips_over_for_one_picture() {
+    let k = parse(include_str!("folded.kata")).unwrap();
+    // Whether a picture falls into it depends on where the pictures fall.
+    for fps in (240..300).step_by(3) {
+        let m = k.motion(fps as f64);
+        let h = &m.body.held[0];
+        let tips: Vec<DVec3> = m.all_placed().iter().map(|p| h.tip(p)).collect();
+        let most = tips.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f64::max);
+        assert!(most < 0.3, "the tip goes {most:.2} m in one picture of {fps} a second");
+    }
+}
+
+#[test]
+fn a_swing_nobody_can_see_is_said() {
+    let blow = |from: f64, ease: &str| {
+        let text = format!(
+            "body human\nstyle anime\nat 0: arm_r swing=-60\nat {from}: arm_r swing=-60\nat 0.5 {ease}: arm_r swing=95\nat 1: arm_r swing=95\n"
+        );
+        eyes::look_kata(&parse(&text).unwrap()).problems.iter().any(|p| p.kind == "skips")
+    };
+    assert!(blow(0.488, "linear"));
+    assert!(!blow(0.43, "linear"));
+    assert!(!blow(0.43, "snap"), "a short snap is spread out");
+    assert!(!blow(0.4, "cut"), "a cut is meant to jump");
+}
+
 #[test]
 fn a_hand_meets_the_middle_of_a_blade() {
     let guard = "body human\nstyle anime\nhold sword hand_r length=0.9 butt=0.2\nat 0: hand_r at=0.4,1.1,0.1; sword to=0,1,0\nat 1: hand_r at=0.4,1.1,0.1; sword to=0,1,0\n";

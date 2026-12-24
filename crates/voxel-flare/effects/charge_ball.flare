@@ -1,0 +1,12 @@
+flare charge_ball "energy gathers into a ball between the hands: before a beam or a throw; a loop on the hand"
+loop 0.8
+color main #35b0ff
+color core #f2fcff
+color edge #1a46e0
+at 0 glow size=1.5 behind=0.15 fade=0.55 life=0.8 color=edge
+at 0 orb size=0.5 rough=0.35 flow=2.5 life=0.8
+at 0-0.8 star every=0.2 behind=0.05 size=0.7>1.15 width=0.16 points=9 life=0.1 follow color=main
+at 0-0.8 ring every=0.27 size=1.7>0.35:in width=0.04>0.14 life=0.3 follow eaten=0 fade=0>1
+at 0-0.8 spark rate=46 area=0.9..1.5 within=shell dir=in life=0.22..0.38 size=0.05 stretch=10>5 follow color=main>core
+at 0-0.8 bolt rate=9 life=0.1 long=0.45..0.8 size=0.16 follow
+at 0 light size=6 amount=1.8 life=0.8

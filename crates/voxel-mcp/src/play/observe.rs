@@ -323,6 +323,7 @@ pub(crate) struct Memory {
     messages: usize,
     sounds: usize,
     effects: usize,
+    flares: usize,
     cutscenes: usize,
 }
 
@@ -1094,6 +1095,23 @@ impl PlaySession {
                 format!("saw effect {name}")
             });
         }
+        // Drawn effects say who and what: an aura on a foe is a warning.
+        let mut saw: Vec<(String, usize)> = Vec::new();
+        for f in self.flares_after(old.as_ref().map_or(0, |m| m.flares)) {
+            if !f.seen_by.iter().any(|b| b == bot) {
+                continue;
+            }
+            let word = match f.change {
+                super::flares::FlareChange::Started => "saw",
+                super::flares::FlareChange::Stopped => "ended:",
+            };
+            let line = format!("{word} {}", f.what);
+            match saw.iter_mut().find(|s| s.0 == line) {
+                Some(s) => s.1 += 1,
+                None => saw.push((line, 1)),
+            }
+        }
+        changes.extend(saw.into_iter().map(|(l, n)| if n > 1 { format!("{l} x{n}") } else { l }));
         for c in self.cutscenes.iter().skip(from_cut).filter(|c| c.seen_by == bot) {
             changes.push(format!("cutscene {} started ({:.0} s)", c.name, c.seconds));
         }
@@ -1212,6 +1230,7 @@ impl PlaySession {
             messages: self.messages.len(),
             sounds: self.sounds.len(),
             effects: self.effects.len(),
+            flares: self.flares.total,
             cutscenes: self.cutscenes.len(),
         };
         self.observed.insert(bot.to_string(), memory);
@@ -1464,6 +1483,7 @@ impl PlaySession {
                     r.messages.extend(rep.messages);
                     r.sounds.extend(rep.sounds);
                     r.effects.extend(rep.effects);
+                    r.flares.extend(rep.flares);
                     r.log.extend(rep.log);
                     r.real_ms += rep.real_ms;
                     r
@@ -1500,6 +1520,7 @@ impl PlaySession {
                 messages: Vec::new(),
                 sounds: Vec::new(),
                 effects: Vec::new(),
+                flares: Vec::new(),
                 log: Vec::new(),
                 real_ms: 0.0,
             },

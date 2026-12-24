@@ -92,6 +92,8 @@ fn known(s: &Session, scripts: &[Script]) -> Known {
         scripts: names(scripts.iter().map(|s| s.name.clone()).collect()),
         cutscenes: s.cutscene_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),
         effects: s.effect_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),
+        flares: s.flare_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),
+        flare_sets: s.flare_set_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),
         sounds: s.sound_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),
         rigs: s.rig_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),
         prefabs: s.prefab_list().ok().and_then(|v| names(v.into_iter().map(|c| c.name).collect())),

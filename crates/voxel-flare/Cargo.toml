@@ -1,0 +1,12 @@
+[package]
+name = "voxel-flare"
+description = "Flare, a text language for visual effects: hits, auras, trails, beams, shockwaves, drawn smoke and screen flashes, turned into flat shapes to draw at any moment, and described in words. Stands alone: no engine dependencies"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+schemars.workspace = true
