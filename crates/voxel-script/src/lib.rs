@@ -158,6 +158,8 @@ pub const GAME_FUNCTIONS: &[&str] = &[
     "set_time_of_day",
     "time_of_day",
     "set_lighting",
+    "set_look",
+    "look",
     "set_movement",
     "movement",
     "launch",

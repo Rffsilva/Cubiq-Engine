@@ -98,6 +98,25 @@ struct FigureGpu {
     probe: u32,
 }
 
+/// How finely to draw a figure that looks `tall` pixels high. The finest
+/// level has more triangles than such a figure has pixels until it about
+/// fills the picture. The third one tears loose hems: only for small ones.
+fn level_for(tall: f32) -> usize {
+    [700.0, 170.0, 60.0].iter().take_while(|least| tall <= **least).count()
+}
+
+/// Whether a ball round `c` (from the camera) reaches into the picture.
+/// `basis`: forward, and right and up as long as half the picture at 1 m.
+fn in_view(c: Vec3, r: f32, (forward, right, up): (Vec3, Vec3, Vec3)) -> bool {
+    let z = c.dot(forward);
+    // A little more than the picture: its rays shift inside a pixel.
+    let inside = |side: Vec3| {
+        let half = side.length() * 1.01;
+        c.dot(side.normalize_or_zero()).abs() <= z * half + r * (1.0 + half * half).sqrt()
+    };
+    z > -r && inside(right) && inside(up)
+}
+
 /// Figures ahead of the array in the people buffer: count, 3 spare.
 const HEAD: usize = 16;
 
@@ -146,6 +165,8 @@ pub struct SmoothGpu {
     sampler: wgpu::Sampler,
     targets: Option<Targets>,
     list: Vec<Draw>,
+    /// The same for the shadow picture.
+    shadow_list: Vec<Draw>,
     /// Triangles drawn in the last frame, shadows not counted.
     pub triangles: u64,
     /// Times 64 rays for the light round each figure, each frame.
@@ -364,6 +385,7 @@ impl SmoothGpu {
             sampler,
             targets: None,
             list: Vec::new(),
+            shadow_list: Vec::new(),
             triangles: 0,
             sky_rays: 1,
         }
@@ -629,6 +651,7 @@ impl SmoothGpu {
         let mut joints: Vec<[Vec4; JOINT_ROWS]> = Vec::new();
         let mut rods: Vec<[Vec4; 2]> = Vec::new();
         self.list.clear();
+        self.shadow_list.clear();
         self.triangles = 0;
         for (slot, (far, i, m)) in order.iter().enumerate() {
             let f = &self.figures[*i];
@@ -664,37 +687,34 @@ impl SmoothGpu {
                 [t.x_axis, t.y_axis, t.z_axis]
             }));
             people.push(g);
-            // The finest level's triangles stay a few pixels wide.
-            let tall = 2.0 * r / (far.max(0.05) * px);
-            let level = if tall > 500.0 {
-                0
-            } else if tall > 170.0 {
-                1
-            } else if tall > 60.0 {
-                2
-            } else {
-                3
-            };
+            let level = level_for(2.0 * r / (far.max(0.05) * px));
+            // Its square of the shadow picture may be small, however near
+            // the figure stands.
+            let shadow_level = level.max(level_for(g.tile[2] * SHADOW_SIDE as f32));
+            let seen = in_view(c, r, (forward, right, up));
             for id in &f.meshes {
                 let Some(g) = self.meshes.get(id) else { continue };
                 for (k, p) in g.parts.iter().enumerate() {
-                    if !p.levels[level].is_empty() {
-                        self.list.push(Draw {
-                            figure: slot as u32,
-                            mesh: *id,
-                            part: k,
-                            level,
-                        });
-                        let behind = c.dot(forward) < -r;
-                        if !behind {
-                            self.triangles += p.levels[level].len() as u64 / 3;
-                        }
+                    let one = |level| Draw {
+                        figure: slot as u32,
+                        mesh: *id,
+                        part: k,
+                        level,
+                    };
+                    if seen && !p.levels[level].is_empty() {
+                        self.list.push(one(level));
+                        self.triangles += p.levels[level].len() as u64 / 3;
+                    }
+                    if slot < tiles && !p.levels[shadow_level].is_empty() {
+                        self.shadow_list.push(one(shadow_level));
                     }
                 }
             }
         }
         // Same meshes one after another draw as one.
-        self.list.sort_by_key(|d| (d.mesh, d.part, d.level, d.figure));
+        for list in [&mut self.list, &mut self.shadow_list] {
+            list.sort_by_key(|d| (d.mesh, d.part, d.level, d.figure));
+        }
         let need = |b: &wgpu::Buffer, n: usize| (n as u64) > b.size();
         if need(&self.joints, joints.len() * 48) {
             self.joints = buffer(ctx, "smooth joints", joints.len() * 72, wgpu::BufferUsages::STORAGE);
@@ -708,22 +728,18 @@ impl SmoothGpu {
         ctx.queue.write_buffer(&self.rods, 0, bytemuck::cast_slice(&rods));
     }
 
-    fn draws(&self, pass: &mut wgpu::RenderPass<'_>, pick: impl Fn(&PartGpu) -> usize, pipes: &[wgpu::RenderPipeline], most: u32) {
+    fn draws(&self, pass: &mut wgpu::RenderPass<'_>, list: &[Draw], pick: impl Fn(&PartGpu) -> usize, pipes: &[wgpu::RenderPipeline]) {
         let mut set = usize::MAX;
         let mut i = 0;
-        while i < self.list.len() {
-            let d = &self.list[i];
+        while i < list.len() {
+            let d = &list[i];
             let same = |o: &Draw| (o.mesh, o.part, o.level) == (d.mesh, d.part, d.level);
-            let run = self.list[i..]
+            let run = list[i..]
                 .iter()
                 .enumerate()
                 .take_while(|(k, o)| same(o) && o.figure == d.figure + *k as u32)
                 .count() as u32;
             i += run as usize;
-            let last = (d.figure + run).min(most);
-            if d.figure >= last {
-                continue;
-            }
             let m = &self.meshes[&d.mesh];
             let p = &m.parts[d.part];
             let want = pick(p);
@@ -734,7 +750,7 @@ impl SmoothGpu {
             pass.set_bind_group(1, &p.bind, &[]);
             pass.set_vertex_buffer(0, m.vertices.slice(..));
             pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(p.levels[d.level].clone(), 0, d.figure..last);
+            pass.draw_indexed(p.levels[d.level].clone(), 0, d.figure..d.figure + run);
         }
     }
 
@@ -756,7 +772,7 @@ impl SmoothGpu {
             multiview_mask: None,
         });
         pass.set_bind_group(0, &self.shadow_bind, &[]);
-        self.draws(&mut pass, |p| p.cut as usize, &self.cast, MAX_TILES as u32);
+        self.draws(&mut pass, &self.shadow_list, |p| p.cut as usize, &self.cast);
     }
 
     /// What is seen of the figures in front of the world (`depth`).
@@ -813,7 +829,7 @@ impl SmoothGpu {
         pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, 0.0, 1.0);
         pass.set_scissor_rect(0, 0, size.0, size.1);
         pass.set_bind_group(0, &bind, &[]);
-        self.draws(&mut pass, |p| p.cut as usize * 2 + p.two_sided as usize, &self.draw, u32::MAX);
+        self.draws(&mut pass, &self.list, |p| p.cut as usize * 2 + p.two_sided as usize, &self.draw);
     }
 }
 
@@ -891,6 +907,25 @@ fn picture(ctx: &GpuContext, size: (u32, u32), rgba: &[u8], colour: bool) -> wgp
 
 #[cfg(test)]
 mod tests {
+    use super::{in_view, level_for};
+    use glam::Vec3;
+
+    #[test]
+    fn detail_follows_the_size_seen() {
+        let levels = [1500.0, 701.0, 700.0, 410.0, 170.0, 60.0, 5.0].map(level_for);
+        assert_eq!(levels, [0, 0, 1, 1, 2, 3, 3]);
+    }
+
+    #[test]
+    fn figures_outside_the_picture_are_left_out() {
+        // 90 degrees wide, half as high.
+        let basis = (Vec3::X, Vec3::Z, Vec3::Y * 0.5);
+        let seen = |x, y, z| in_view(Vec3::new(x, y, z), 1.0, basis);
+        assert!(seen(5.0, 0.0, 0.0) && seen(5.0, 0.0, 6.0) && seen(5.0, 3.0, 0.0));
+        assert!(seen(0.0, 0.0, 0.0) && seen(-0.5, 0.0, 0.0), "the camera is inside");
+        assert!(!seen(-5.0, 0.0, 0.0) && !seen(5.0, 0.0, 7.0) && !seen(5.0, 0.0, -7.0) && !seen(5.0, 4.0, 0.0));
+    }
+
     #[test]
     fn sizes_match_the_shaders() {
         assert_eq!(std::mem::size_of::<super::FigureGpu>(), 96);

@@ -333,16 +333,35 @@ go back to if they do not like the result.
   drawn where a figure ends or one part passes in front of another
   (`outline_width` in pixels of a 1080-high picture, default 2.5, 0 = no
   line; `outline_colour`, default a dark shade of the figure's own
-  colour). The world and voxel characters are lit as before. Check with
-  `play_view` against `model_look`, which draws Clay's `style anime` the
-  same way. It costs no more than the real light: 20 smooth people
-  walking in view, drawn, take 3.0 ms a picture on an RTX 4060 Ti under
+  colour). The voxel world, props, trees and voxel characters get the same
+  look: two tones, the same tint, no gloss and a line of the same width
+  where they stand in front of what is behind them (grass blades and water
+  are not drawn this way). Check with `play_view` against `model_look`,
+  which draws Clay's `style anime` the same way. More for fights:
+  `toon_tones` (2 to 5 flat tones), `line_swell` (0 to 3: the line swells
+  on the shaded side), `rim_colour` (a thin rim round figures), `ink`
+  (`"ink"`: a black-and-white drawing with hatching in the shade;
+  `"inverted"`: white on black) and `ink_keep` (the one colour ink keeps,
+  such as a cat's orange).
+- What drawn figures cost: no more than in the real light. 20 smooth
+  people walking in view, drawn, take 3.0 ms a picture on an RTX 4060 Ti under
   Windows (1280 x 800 traced, 2560 x 1600 on screen; 60 pictures a
   second allow 16.7 ms). An M1 Mac takes 27.6 ms for the same picture
   (19.2 ms without people), so at full sharpness it does not hold 60:
   plan fewer figures in view there. `cubiq speed --scenes terrain
   --scales 1,0.6 --people 20` measures another computer, step by step
   and at lower sharpness, without the game's own rules.
+- Named looks switch the whole picture in one tick. `look_save {"name":
+  "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
+  1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`
+  saves `assets/looks/ember.json`: any lighting settings but `time`.
+  Scripts switch with `game.set_look("ember")` (everybody) or
+  `game.set_look("ink", {player = p})` (one player), `fade = 0.5` to
+  blend over half a second (default 0: a hard cut on that tick), and
+  `game.set_look(nil)` for the world's own light again. A look goes over
+  the world's own lighting, so nothing of the last look is left; the time
+  of day goes on. `game.look(p)` says which look is on. `look_list` shows
+  them all.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and

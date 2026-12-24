@@ -271,12 +271,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let key = normalize(up + v * 0.75 + cross(v, up) * 0.55);
         let mid = normalize(up * 0.8 + v);
         let round_about = around_flat(p, mid, who) + lamp_light(p, mid);
-        let tone = smoothstep(0.08, 0.14, dot(normalize(mix(ng, n, 0.3)), key));
         // Nothing below 0.1 and 0.4: the rays above are left out there.
         let sunny = smoothstep(0.1, 0.16, nl) * smoothstep(0.4, 0.6, lit);
-        let shade = mix(light.toon_shadow, vec3<f32>(1.0), max(tone, sunny));
+        let level = toon_level(dot(normalize(mix(ng, n, 0.3)), key), sunny, light.toon_tones);
+        let shade = mix(light.toon_shadow, vec3<f32>(1.0), level);
         col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45));
-        let wide = light.outline_width * f32(frame.height) / 1080.0;
+        if (light.rim_on > 0.5) {
+            // A thin rim where the figure turns away from the camera.
+            col = mix(col, light.rim_colour, smoothstep(0.7, 0.76, 1.0 - nv) * 0.85);
+        }
+        if (light.ink > 0.5) {
+            col *= toon_hatch(c, 1.0 - level, f32(frame.height));
+        }
+        let wide = light.outline_width * f32(frame.height) / 1080.0 * (1.0 + light.line_swell * (1.0 - level));
         if (wide >= 0.5) {
             let r = max(wide, 1.0);
             // Thick lines look half way out too, so thin parts are not missed.
