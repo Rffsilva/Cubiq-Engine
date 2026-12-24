@@ -9,7 +9,8 @@
 //! - `sound_source`: the Hum source of a project sound.
 //! - `sound_match`: write a recording as Hum (tones, noise shape, gain
 //!   curves), refined until it measures close, and say how close.
-//! - `sound_compare`: how alike two sounds are, on twelve measures.
+//! - `sound_compare`: how alike two sounds are, on twelve measures, and
+//!   the match % on the realism measures.
 //! - `sound_find`: real recordings for takes, found by words.
 //! - `sound_library`: the sound libraries a game reaches, and their indexes.
 
@@ -85,6 +86,13 @@ pub struct SoundListenArgs {
     /// For music without a source: it loops (checks the seam).
     #[serde(default)]
     pub looped: bool,
+    /// What the effect is meant to be ("sword clash", "punch", "hammer on
+    /// anvil", or a kind: blade_clash, metal_clang, punch, bodyfall,
+    /// footstep, explosion, whoosh, fire, electricity, wind). The answer's
+    /// listening.real then says whether it is like real recordings of that
+    /// kind. Hum sources use their `meant` line when this is not given.
+    #[serde(default)]
+    pub meant: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -182,6 +190,11 @@ pub struct SoundCompareArgs {
     pub a: SoundSide,
     /// The sound to judge against it.
     pub b: SoundSide,
+    /// What the sounds are meant to be ("sword clash", or a kind such as
+    /// blade_clash): b is then also judged against real recordings of
+    /// that kind (real.b_realism).
+    #[serde(default)]
+    pub meant: Option<String>,
 }
 
 fn load(s: &Session, field: &str, name: Option<&str>, file: Option<&str>, source: Option<&str>) -> ApiResult<Vec<f32>> {
@@ -247,7 +260,22 @@ fn matched(s: &Session, a: &SoundMatchArgs) -> ApiResult<SoundMatched> {
 fn compared(s: &Session, a: &SoundCompareArgs) -> ApiResult<Comparison> {
     let x = load(s, "a", a.a.name.as_deref(), a.a.file.as_deref(), a.a.source.as_deref())?;
     let y = load(s, "b", a.b.name.as_deref(), a.b.file.as_deref(), a.b.source.as_deref())?;
-    Ok(voxel_audio::hum::compare::compare(&x, &y))
+    let kind = match a.meant.as_deref() {
+        Some(m) => Some(real_kind(m, "meant")?),
+        None => None,
+    };
+    let mut c = voxel_audio::hum::compare::compare(&x, &y);
+    c.real = Some(voxel_audio::hum::real::compare(&x, &y, kind));
+    Ok(c)
+}
+
+fn real_kind(m: &str, field: &str) -> ApiResult<&'static str> {
+    voxel_audio::hum::real::kind_for(m).ok_or_else(|| {
+        ApiError::invalid(field, format!("'{m}' names no kind of real sound the judge knows")).with_hint(format!(
+            "use one of {} or words like \"sword clash\", \"punch\", \"footstep\"",
+            voxel_audio::hum::real::KINDS.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")
+        ))
+    })
 }
 
 fn written(s: &Session, a: &SoundWriteArgs) -> ApiResult<SoundWritten> {
@@ -294,8 +322,15 @@ fn heard_of(s: &Session, a: &SoundListenArgs) -> ApiResult<SoundHeard> {
         }
     };
     let label = a.name.clone().unwrap_or_else(|| "source".into());
+    let kind = match a.meant.as_deref() {
+        Some(m) => Some(real_kind(m, "meant")?),
+        None => None,
+    };
     if let Some(src) = src {
-        let (_, r, heard) = s.sound_hum_render(&src)?;
+        let (_, r, mut heard) = s.sound_hum_render(&src)?;
+        if let Some(k) = kind {
+            judge_real(&mut heard.listening, &r.samples, k);
+        }
         let stereo: Vec<f32> = r.samples.iter().flat_map(|x| [*x, *x]).collect();
         let (_, files) = keep(s, &format!("listen-{label}"), &stereo, vec![heard.score.summary.clone()])?;
         return Ok(SoundHeard {
@@ -313,7 +348,10 @@ fn heard_of(s: &Session, a: &SoundListenArgs) -> ApiResult<SoundHeard> {
         bar_beats: None,
         looped: a.looped,
     };
-    let l = listen::listen(&mono, &hints);
+    let mut l = listen::listen(&mono, &hints);
+    if let Some(k) = kind {
+        judge_real(&mut l, &mono, k);
+    }
     let stereo: Vec<f32> = mono.iter().flat_map(|x| [*x, *x]).collect();
     let (_, files) = keep(s, &format!("listen-{label}"), &stereo, Vec::new())?;
     Ok(SoundHeard {
@@ -322,6 +360,16 @@ fn heard_of(s: &Session, a: &SoundListenArgs) -> ApiResult<SoundHeard> {
         score: None,
         files,
     })
+}
+
+/// Judge a sound against real recordings of a kind, and say so among
+/// its problems when it is not like them.
+fn judge_real(l: &mut Listening, x: &[f32], kind: &str) {
+    l.problems.retain(|p| p.kind != "glassy" && p.kind != "unreal");
+    l.real = voxel_audio::hum::real::judge(x, kind);
+    if let Some(p) = l.real.as_ref().and_then(voxel_audio::hum::real::problem) {
+        listen::add_problem(l, p);
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

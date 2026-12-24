@@ -293,6 +293,36 @@ also write or edit them yourself.
 - Mix with everything else: a matched recording can get a voice or a
   `meant` line on top.
 
+## Is it like the real thing? (`listening.real`)
+
+Clean is not real. Effects whose `meant` names a kind of real sound
+(and any sound given `meant` in `sound_listen`) are measured against
+real recordings of that kind: blade_clash (sword, blade, clash, parry,
+block), metal_clang (clang, anvil, metal, hammer, bell), punch (punch,
+hit, kick, impact), bodyfall (fall, land, drop), footstep (step, walk),
+explosion (boom, blast), whoosh (swish, swing, dash), fire, electricity
+(zap, spark), wind. The measures, on the loudest hit:
+
+| measure | what | real hits |
+|---|---|---|
+| tonal_hf | share of the energy above 1 kHz in steady tonal peaks | punches and falls about 0; sword clashes up to 0.45 |
+| tonal_mid | the same in 1-4 kHz, where glass rings | real blades almost never ring here |
+| tonal_tail | tonal share from 100 ms after the peak | |
+| ring_s | seconds the tonal peaks take to fall 30 dB | real blades 0.4 s at most |
+| ring_vs_noise | tonal decay time over the noise's | real hits about 1 or less |
+| partials | partials above 1 kHz lasting 250 ms+ | |
+| ring_khz | where the ringing sits (only when it rings) | steel blades 5-10 kHz |
+| decay_s | seconds the whole sound takes to fall 30 dB | |
+| low_body, attack_flat, centroid_khz | body under 200 Hz, noisy attack, brightness | reported, never fail |
+
+A measure fails when it is past the real recordings' 99th percentile
+(1st for ring_khz) by a quarter of their spread; `glassy` is true when
+a tonal one fails, and the problem `glassy` (bad) says how to fix it:
+shorter, higher, quieter `ring:` modes under more noise, or start from
+a real recording (`sound_match`). Of held-out real recordings 95% pass (94% when whole packs are held out);
+all 7 ringing hand-written blocks, clangs and tinks of the old battle and the
+hand-written anvil fail.
+
 ## Comparing two sounds
 
 `sound_compare` (and every `sound_match`) scores how alike two sounds
@@ -309,6 +339,11 @@ to the first, largest first: where and in which of five bands it is too
 loud or too quiet ("1.1-1.6 s, over 8 kHz: 20 dB too quiet"), hits it
 misses or adds (in seconds), and whether it is too noisy or too tonal.
 Writing a recording by hand: write, compare, apply the fixes, repeat.
+
+`real.match_percent` is a second score on the realism measures above:
+100 = identical, about 96 a 64 kbps Ogg copy, 50 = as alike as two
+typical real recordings of one kind, each further step halving it; a
+glassy copy of a sword clash or an anvil scores under 10.
 
 ## Reading what the engine hears
 

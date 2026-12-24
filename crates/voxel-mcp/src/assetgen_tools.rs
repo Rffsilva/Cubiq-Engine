@@ -81,6 +81,12 @@ pub struct SoundDesigned {
     pub source: String,
     /// How it sounds, as the engine hears it.
     pub verdict: String,
+    /// Made from recordings: the realism judge's verdict for the recipe's
+    /// kind (blade_clash, punch, explosion, whoosh, bodyfall, footstep,
+    /// electricity, fire): `real_like`, `glassy`, the failing measures
+    /// and where each falls among real recordings of the kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<voxel_audio::hum::real::Realism>,
     /// The exact settings used: pass them back as `params` to tweak.
     pub params: SfxParams,
     /// What the words changed.
@@ -191,7 +197,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\", \"sword clash\", \"heavy punch\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). When the game has a sound library (sound_library), words are made from real recordings the way a foley artist does (a sword clash: a short steel impact, a slower one under it, a punch's body and a low boom), written as Hum takes you can change; made_from says which, takes lists the recordings and licences; synth: true makes it by synthesis. Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
+        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\", \"sword clash\", \"heavy punch\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). When the game has a sound library (sound_library), words are made from real recordings the way a foley artist does (a sword clash: a short steel impact, a slower one under it, a punch's body and a low boom), written as Hum takes you can change; made_from says which, takes lists the recordings and licences, real says whether the result measures like real recordings of its kind; synth: true makes it by synthesis. Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<SoundDesigned>()
     )]
@@ -209,6 +215,11 @@ impl VoxelServer {
                         let stereo: Vec<f32> = r.samples.iter().flat_map(|x| [*x, *x]).collect();
                         let (img, heard) = keep(s, &format!("sfx-{}", a.name), &stereo, d.used.clone())?;
                         let (params, _) = sfx::from_words(w, a.seed);
+                        let real = d.real_kind.and_then(|k| voxel_audio::hum::real::judge(&r.samples, k));
+                        let mut verdict = hum.listening.verdict;
+                        if let Some(j) = &real {
+                            verdict = format!("{verdict} Realism ({}): {}", j.kind, j.summary);
+                        }
                         return Ok((
                             img,
                             SoundDesigned {
@@ -218,7 +229,8 @@ impl VoxelServer {
                                 takes: r.takes,
                                 layers: d.layers,
                                 source: d.source,
-                                verdict: hum.listening.verdict,
+                                verdict,
+                                real,
                                 params,
                                 used: d.used,
                                 heard,
@@ -262,6 +274,7 @@ impl VoxelServer {
                         layers: Vec::new(),
                         source,
                         verdict: hum.listening.verdict,
+                        real: None,
                         params,
                         used,
                         heard,

@@ -166,6 +166,10 @@ pub struct Listening {
     pub facts: Facts,
     /// Time slices: loudness, notes, chord, brightness, hits.
     pub timeline: Vec<String>,
+    /// Effects whose kind is known (`meant`): how it compares with real
+    /// recordings of that kind (see `real`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<super::real::Realism>,
 }
 
 fn db(x: f32) -> f32 {
@@ -1021,6 +1025,7 @@ pub fn listen(x: &[f32], hints: &Hints) -> Listening {
         problems,
         facts,
         timeline,
+        real: None,
     }
 }
 
@@ -1050,6 +1055,21 @@ pub fn merge_exact(l: &mut Listening, exact: Vec<Problem>) {
         l.facts.tension = l.facts.tension.min(0.15);
     }
     l.problems.extend(exact);
+    let rank = |s: &str| match s {
+        "bad" => 0,
+        "warn" => 1,
+        _ => 2,
+    };
+    l.problems.sort_by_key(|x| rank(&x.severity));
+    l.scores = score(&l.facts, &l.problems);
+    l.verdict = verdict_of(&l.facts, &l.scores, &l.problems, &l.sounds_like, &l.mood);
+}
+
+/// Add one problem found by another check (the realism judge) and
+/// update scores and verdict.
+pub fn add_problem(l: &mut Listening, p: Problem) {
+    l.problems.retain(|x| x.kind != p.kind);
+    l.problems.push(p);
     let rank = |s: &str| match s {
         "bad" => 0,
         "warn" => 1,

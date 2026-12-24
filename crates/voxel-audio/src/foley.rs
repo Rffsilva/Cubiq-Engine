@@ -87,6 +87,9 @@ struct Recipe {
     words: &'static [&'static str],
     /// The job, for `meant` (the ears check it fits), if the ears know it.
     meant: Option<&'static str>,
+    /// The kind of real recording it should sound like, for the realism
+    /// judge (`hum::real`), if the reference knows it.
+    real: Option<&'static str>,
     layers: &'static [Layer],
 }
 
@@ -95,6 +98,7 @@ const RECIPES: &[Recipe] = &[
         name: "sword clash: steel on steel, a slower steel under it, a punch's body and a low boom",
         words: &["clash", "clang", "parry", "sword", "blade", "katana", "sabre", "saber", "steel"],
         meant: None,
+        real: Some("blade_clash"),
         layers: &[
             l("steel", "sword clash blade", 0.0, 1.0, 0.35).hp(300.0).own(),
             l("steel2", "sword clash blade", -6.0, 0.82, 0.35).hp(300.0).at(0.004),
@@ -106,6 +110,7 @@ const RECIPES: &[Recipe] = &[
         name: "block: a forearm or fist on a guard: punch body, crack, slap and a faint steel tick",
         words: &["block", "guard", "deflect"],
         meant: None,
+        real: None,
         layers: &[
             l("body", "punch heavy impact", 0.0, 0.85, 0.0),
             l("crack", "hits punches hit", -2.0, 1.0, 0.28),
@@ -117,6 +122,7 @@ const RECIPES: &[Recipe] = &[
         name: "punch: a heavy punch, the crack of the hit, a flesh slap and a low thump",
         words: &["punch", "fist", "hit", "strike", "smack", "kick", "jab", "blow", "melee"],
         meant: None,
+        real: Some("punch"),
         layers: &[
             l("body", "punch heavy impact", 0.0, 0.9, 0.0).own(),
             l("crack", "hits punches hit", -3.0, 1.0, 0.28),
@@ -128,6 +134,7 @@ const RECIPES: &[Recipe] = &[
         name: "explosion: a low boom, a crunch on top and a rumbling tail",
         words: &["explosion", "explode", "boom", "blast", "bomb", "grenade", "detonate"],
         meant: Some("explosion"),
+        real: Some("explosion"),
         layers: &[
             l("low", "low frequency explosion", 0.0, 0.85, 0.0),
             l("crunch", "explosion crunch", -3.0, 0.85, 0.0).own(),
@@ -138,12 +145,14 @@ const RECIPES: &[Recipe] = &[
         name: "whoosh: a swing through the air",
         words: &["whoosh", "swoosh", "swish", "swing", "woosh", "swipe", "slash"],
         meant: None,
+        real: Some("whoosh"),
         layers: &[l("air", "swish swoosh whoosh", 0.0, 1.0, 0.0).own().swell()],
     },
     Recipe {
         name: "landing: a heavy body, the foot on the ground, a slap, a low thud and a little debris",
         words: &["land", "landing", "thud", "fall", "drop"],
         meant: Some("landing"),
+        real: Some("bodyfall"),
         layers: &[
             l("body", "punch heavy impact", -7.0, 0.75, 0.0).lp(900.0),
             l("foot", "shoe land", 0.0, 1.0, 0.0).own(),
@@ -156,12 +165,14 @@ const RECIPES: &[Recipe] = &[
         name: "footstep: one step (the surface from your words)",
         words: &["step", "footstep", "footsteps", "walk", "foot"],
         meant: Some("footstep"),
+        real: Some("footstep"),
         layers: &[l("step", "footstep shoe walk", 0.0, 1.0, 0.22).own().long(1.5)],
     },
     Recipe {
         name: "running step: a quick step",
         words: &["run", "running", "sprint", "dash"],
         meant: None,
+        real: Some("footstep"),
         layers: &[
             l("air", "swish swoosh whoosh", 0.0, 1.0, 0.0).swell(),
             l("step", "shoe run", -4.0, 1.0, 0.0).own().long(1.5),
@@ -171,6 +182,7 @@ const RECIPES: &[Recipe] = &[
         name: "break: rock breaking, a deep crack and debris falling after",
         words: &["break", "smash", "crack", "shatter", "crumble", "rubble"],
         meant: None,
+        real: None,
         layers: &[
             l("break", "rock breaking", 0.0, 1.0, 0.0).own(),
             l("crack", "deep break", -4.0, 0.8, 0.0),
@@ -181,6 +193,7 @@ const RECIPES: &[Recipe] = &[
         name: "zap: an electric zap with sparks",
         words: &["zap", "electric", "electricity", "spark", "sparks", "lightning", "shock"],
         meant: None,
+        real: Some("electricity"),
         layers: &[
             l("zap", "electro zap", 0.0, 1.0, 0.0).own(),
             l("sparks", "electric sparks", -8.0, 1.0, 0.5).hp(1500.0),
@@ -190,6 +203,7 @@ const RECIPES: &[Recipe] = &[
         name: "fire: a burst of flame with a swing of air",
         words: &["fire", "flame", "burn", "fireball", "torch"],
         meant: None,
+        real: Some("fire"),
         layers: &[
             l("fire", "fire staff flame", 0.0, 1.0, 1.2).own().long(12.0).swell(),
             l("air", "swish swoosh whoosh", -6.0, 0.9, 0.0).swell(),
@@ -206,6 +220,10 @@ pub struct Designed {
     pub used: Vec<String>,
     /// Each layer and the recordings it may play.
     pub layers: Vec<DesignedLayer>,
+    /// The kind of real recording it should sound like (blade_clash,
+    /// punch, explosion, whoosh, bodyfall, footstep, electricity, fire),
+    /// for the realism judge; None when the recipe has none.
+    pub real_kind: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -463,5 +481,6 @@ pub fn design(words: &str, shelf: &Shelf, seed: u32) -> Option<Designed> {
         source: src,
         used,
         layers: out_layers,
+        real_kind: recipe.and_then(|r| r.real),
     })
 }
