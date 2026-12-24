@@ -600,6 +600,7 @@ impl VoxelServer {
                     width: w,
                     height: h,
                     view,
+                    frames: None,
                 });
                 unique.len() - 1
             });
@@ -717,6 +718,7 @@ impl VoxelServer {
                                 width: out_w,
                                 height: out_h,
                                 view,
+                                frames: None,
                             };
                             let img = renderer.render(&world, &[req], cancel)?.remove(0);
                             last = Some((key, img.clone()));
@@ -1138,6 +1140,15 @@ impl VoxelServer {
     }
 
     #[tool(
+        description = "Film the running game to a video: the game runs on for `seconds` (bots doing `inputs`, as in play_step) while every picture is drawn as play_view draws it (its figures, look, Flare effects, particles), at `fps` (default 24) and `width` x `height` (default 1920 x 1080), from a fixed `camera`, camera `keys` flown smoothly (as cutscenes take them) or a `bot`'s eyes. Writes .voxel/films/NAME/frame_00001.png..., sound.wav (the game's sounds as the camera hears them) and, with ffmpeg installed, video.mp4. Pictures between ticks are drawn at their own moment, so motion is smooth at any fps. frames (default 6) is how many frames each picture is built over. Stage the scene with a script first (game.play, game.walk_to, game.flare, game.set_look). Example: {\"seconds\": 10, \"keys\": [{\"t\": 0, \"pos\": [6, 2, 6], \"look_at\": [0, 1, 0]}, {\"t\": 10, \"pos\": [-6, 3, 6], \"look_at\": [0, 1, 0]}], \"name\": \"intro\"}.",
+        output_schema = schema_for_output::<PlayFilm>()
+    )]
+    async fn play_film(&self, ct: CancellationToken, Parameters(a): Parameters<PlayFilmArgs>) -> Result<CallToolResult, ToolError> {
+        let (img, data) = self.play_film_inner(ct, a).await.map_err(ToolError)?;
+        image_result(&img, &data)
+    }
+
+    #[tool(
         description = "Fly a camera through the open world and film it: keys [{t, pos, look_at}] flown smoothly (as cutscenes do), an orbit around a point, or a saved cutscene by name. Returns a contact sheet of the frames (up to 48) and an animated GIF in .voxel/captures for the person. Use it to show a place from a moving camera, or to check a cutscene's motion. Example: {\"orbit\": {\"target\": [0, 4, 0], \"distance\": 24}, \"frames\": 12}.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<Recording>()
@@ -1235,5 +1246,294 @@ mod tests {
         draw_trails(&mut b, &cam, &trails, 1, &["ana".into()]);
         let lit = |i: &Image| i.rgba.as_chunks::<4>().0.iter().filter(|p| p[0] > 100).count();
         assert!(lit(&a) > lit(&b) && lit(&b) > 0, "{} {}", lit(&a), lit(&b));
+    }
+}
+
+/// Most seconds one `play_film` call films.
+const FILM_MAX_S: f64 = 120.0;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayFilmArgs {
+    /// Seconds of game to film (up to 120).
+    pub seconds: f64,
+    /// Pictures a second (1 to 60, default 24).
+    #[serde(default = "film_fps")]
+    pub fps: f64,
+    /// Pixels (64 to 2048; default 1920 x 1080).
+    #[serde(default = "film_w")]
+    pub width: u32,
+    #[serde(default = "film_h")]
+    pub height: u32,
+    /// Frames each picture is built up over (1 to 64, default 6: films
+    /// need fewer than single pictures).
+    #[serde(default)]
+    pub frames: Option<u32>,
+    /// A fixed camera: {"position": [..], "look_at": [..], "fov": 50}.
+    #[serde(default)]
+    pub camera: Option<CameraSpec>,
+    /// Or camera keys flown smoothly, as cutscenes take them: [{"t": 0,
+    /// "pos": [..], "look_at": [..], "fov": 45}, {"t": 4, ...}] (t counts
+    /// from the film's start; cut and hold as in cutscenes).
+    #[serde(default)]
+    pub keys: Option<Vec<voxel_cutscene::Key>>,
+    /// Or through a bot's eyes.
+    #[serde(default)]
+    pub bot: Option<String>,
+    /// What bots do the whole time, as in play_step.
+    #[serde(default)]
+    pub inputs: Vec<BotInput>,
+    /// The film's folder name under .voxel/films (default "film"); what
+    /// was in it is replaced.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Mix the game's sounds into sound.wav and the video (default true).
+    #[serde(default = "yes_film")]
+    pub sound: bool,
+}
+
+fn film_fps() -> f64 {
+    24.0
+}
+fn film_w() -> u32 {
+    1920
+}
+fn film_h() -> u32 {
+    1080
+}
+fn yes_film() -> bool {
+    true
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlayFilm {
+    /// The film's folder: frame_00001.png..., sound.wav, video.mp4.
+    pub dir: String,
+    /// video.mp4 when ffmpeg is installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    pub pictures: usize,
+    pub fps: f64,
+    pub size: [u32; 2],
+    /// Game ticks it covers.
+    pub from_tick: u64,
+    pub to_tick: u64,
+    /// Sounds mixed in.
+    pub sounds: usize,
+    /// Seconds the filming took.
+    pub took_s: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+impl VoxelServer {
+    async fn play_film_inner(&self, ct: CancellationToken, a: PlayFilmArgs) -> ApiResult<(Image, PlayFilm)> {
+        let began = Instant::now();
+        if !(a.seconds > 0.0 && a.seconds <= FILM_MAX_S) {
+            return Err(ApiError::invalid("seconds", format!("more than 0, at most {FILM_MAX_S}")));
+        }
+        if !(1.0..=60.0).contains(&a.fps) {
+            return Err(ApiError::invalid("fps", "1 to 60 pictures a second"));
+        }
+        let (w, h) = (size("width", a.width)?, size("height", a.height)?);
+        let frames = a.frames.unwrap_or(6);
+        if !voxel_api::render::PICTURE_FRAMES_RANGE.contains(&frames) {
+            return Err(ApiError::invalid("frames", "1 to 64 frames a picture"));
+        }
+        let path = match (&a.camera, &a.keys, &a.bot) {
+            (Some(c), None, None) => {
+                c.resolve("camera")?;
+                None
+            }
+            (None, Some(k), None) if !k.is_empty() => Some(Cutscene {
+                description: String::new(),
+                bars: false,
+                ease: false,
+                keys: k.clone(),
+                captions: Vec::new(),
+            }),
+            (None, None, Some(_)) => None,
+            _ => return Err(ApiError::invalid("camera", "give one of camera, keys (not empty) or bot")),
+        };
+        let name = a.name.clone().unwrap_or_else(|| "film".into());
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(ApiError::invalid("name", "letters, digits, - and _"));
+        }
+        let (root, films) = self.session_call(|s| Ok((s.project_root()?, s.output_dir("films")?))).await?;
+        let dir = films.join(&name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+        let start = self.with_play(ct.clone(), |p, _| Ok(p.tick())).await?;
+        let hz = voxel_sim::TICK_HZ as f64;
+        let count = (a.seconds * a.fps).round().max(1.0) as usize;
+        let mut middle = None;
+        let mut first_camera = None;
+        let mut notes = Vec::new();
+        for k in 0..count {
+            if ct.is_cancelled() {
+                return Err(ApiError::new(ErrorCode::Cancelled, "the film was stopped"));
+            }
+            let t = k as f64 / a.fps;
+            let exact = t * hz;
+            // Through a bot's eyes only whole ticks can be drawn.
+            let need = if a.bot.is_some() { exact.round() } else { exact.ceil() };
+            let back = need - exact;
+            let goal = start + need as u64;
+            let inputs = a.inputs.clone();
+            self.with_play(ct.clone(), move |p, c| {
+                let ticks = goal.saturating_sub(p.tick());
+                if ticks > 0 {
+                    p.step(
+                        &StepSpec {
+                            ticks,
+                            inputs,
+                            until: None,
+                        },
+                        c,
+                    )?;
+                }
+                Ok(())
+            })
+            .await?;
+            let camera = match &path {
+                Some(cut) => cut.sample(t).map(|s| CameraSpec {
+                    position: s.pos,
+                    look_at: Some(s.look_at),
+                    yaw: None,
+                    pitch: None,
+                    fov: Some(s.fov as f32),
+                }),
+                None => a.camera.clone(),
+            };
+            let view = crate::play_tools::PlayViewArgs {
+                bot: if camera.is_some() { None } else { a.bot.clone() },
+                camera,
+                width: w,
+                height: h,
+                mark_entities: false,
+                screens: false,
+                back: if a.bot.is_some() { 0.0 } else { back.clamp(0.0, 1.0) },
+                frames: Some(frames),
+                inline: false,
+                keep: false,
+            };
+            let (img, v) = self.play_view_inner(ct.clone(), view).await?;
+            if k == 0 {
+                first_camera = Some(v.camera);
+                notes.extend(v.notes);
+            }
+            let file = dir.join(format!("frame_{:05}.png", k + 1));
+            std::fs::write(&file, im::encode_png(&img)?).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", file.display())))?;
+            if k == count / 2 {
+                middle = Some(img);
+            }
+        }
+        let end = start + (a.seconds * hz).round() as u64;
+        // The rest of the last picture's time runs too, so sounds there are in.
+        let to = self
+            .with_play(ct.clone(), move |p, c| {
+                let ticks = end.saturating_sub(p.tick());
+                if ticks > 0 {
+                    p.step(
+                        &StepSpec {
+                            ticks,
+                            inputs: Vec::new(),
+                            until: None,
+                        },
+                        c,
+                    )?;
+                }
+                Ok(p.tick())
+            })
+            .await?;
+        // The sound: every one-shot sound any bot heard, once, as the
+        // camera's first place hears it.
+        let mut sounds = 0;
+        let mut sound = None;
+        if a.sound {
+            let cam = first_camera.expect("at least one picture");
+            let cues = self
+                .with_play(ct.clone(), move |p, _| {
+                    let mut seen = std::collections::BTreeSet::new();
+                    let mut cues = Vec::new();
+                    for l in p.sounds_since(start) {
+                        if l.slot.is_some()
+                            || l.tick > end
+                            || !seen.insert((l.tick, l.name.clone(), l.pos.map(|q| q.map(|v| (v * 100.0) as i64))))
+                        {
+                            continue;
+                        }
+                        let surface = l.material.as_deref().map(voxel_audio::Surface::of_material).unwrap_or_default();
+                        let takes = p.session().sound_takes(&l.name, surface.name());
+                        let samples = match takes.first() {
+                            Some(s) => s.clone(),
+                            None => match voxel_audio::builtin(&l.name, surface, cues.len() as u32 % 5) {
+                                Some(s) => s,
+                                None => continue,
+                            },
+                        };
+                        cues.push(voxel_audio::Cue {
+                            play: voxel_audio::Play {
+                                samples,
+                                pos: l.pos.map(DVec3::from_array),
+                                volume: l.volume,
+                                pitch: 1.0,
+                            },
+                            at: (l.tick.saturating_sub(start)) as f64 / voxel_sim::TICK_HZ as f64,
+                            occlusion: 0.0,
+                        });
+                    }
+                    Ok(cues)
+                })
+                .await?;
+            sounds = cues.len();
+            let (yaw, pitch) = (cam.yaw_deg.to_radians() as f64, cam.pitch_deg.to_radians() as f64);
+            let forward = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
+            let listener = voxel_audio::Listener::looking(DVec3::from_array(cam.position), forward);
+            let mix = voxel_audio::render_scene(listener, Default::default(), &cues, count as f64 / a.fps);
+            let wav = dir.join("sound.wav");
+            voxel_audio::write_wav(&wav, &mix, voxel_audio::RATE).map_err(|e| ApiError::new(ErrorCode::Io, e))?;
+            sound = Some(wav);
+        }
+        let video = dir.join("video.mp4");
+        let mut c = std::process::Command::new("ffmpeg");
+        c.args(["-v", "error", "-y", "-framerate", &a.fps.to_string(), "-i"])
+            .arg(dir.join("frame_%05d.png"));
+        if let Some(s) = &sound {
+            c.arg("-i").arg(s).args(["-c:a", "aac", "-b:a", "192k", "-shortest"]);
+        }
+        c.args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags", "+faststart"])
+            .arg(&video);
+        let video = match c.status() {
+            Ok(s) if s.success() => Some(rel(&root, &video)),
+            Ok(s) => {
+                notes.push(format!(
+                    "ffmpeg stopped with {s}: no video.mp4; the pictures and sound.wav are there"
+                ));
+                None
+            }
+            Err(_) => {
+                notes.push("ffmpeg is not installed: no video.mp4; the pictures and sound.wav are there".into());
+                None
+            }
+        };
+        let img = middle.expect("at least one picture");
+        Ok((
+            img,
+            PlayFilm {
+                dir: rel(&root, &dir),
+                video,
+                sound: sound.map(|s| rel(&root, &s)),
+                pictures: count,
+                fps: a.fps,
+                size: [w, h],
+                from_tick: start,
+                to_tick: to,
+                sounds,
+                took_s: (began.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+                notes,
+            },
+        ))
     }
 }

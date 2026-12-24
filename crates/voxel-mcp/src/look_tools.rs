@@ -207,6 +207,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view: Default::default(),
+                    frames: None,
                 };
                 let (mut imgs, r, d, inf) = self.render_world_views(ct.clone(), Some(w), vec![view]).await?;
                 let sun = if p.sun_elevation < 0.0 {
@@ -342,6 +343,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view: Default::default(),
+                    frames: None,
                 };
                 let (mut imgs, r, d, inf) = self.render_world_views(ct.clone(), Some(world), vec![view]).await?;
                 tiles.push((imgs.remove(0), name.clone()));

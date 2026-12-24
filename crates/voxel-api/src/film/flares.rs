@@ -447,6 +447,7 @@ impl super::Set {
             width,
             height,
             view: Default::default(),
+            frames: None,
         };
         let camera = self.camera(t);
         let shown = self.flares(t, &camera, width as f32 / height.max(1) as f32);

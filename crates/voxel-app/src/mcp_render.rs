@@ -21,9 +21,6 @@ use voxel_render::{GpuContext, ObjectInstance};
 use crate::engine::{Engine, streamer_for};
 use crate::headless::FORMAT;
 
-/// Frames accumulated per picture: the temporal upscaler converges in about
-/// this many, as in `cubiq screenshot`.
-const FRAMES: u32 = 16;
 /// Longest the renderer waits for streaming before taking the picture anyway.
 const SETTLE_MAX_S: f64 = 120.0;
 
@@ -511,7 +508,10 @@ impl State {
             // identical pictures, which golden checks rely on.
             eng.renderer.frame_index = 0;
             let mut img = Vec::new();
-            for i in 0..FRAMES {
+            // The temporal upscaler converges in about 16 frames, as in
+            // `cubiq screenshot`; a film may take fewer.
+            let frames = v.frames.unwrap_or(voxel_api::render::PICTURE_FRAMES).max(1);
+            for i in 0..frames {
                 let mut input = eng.frame_input(i as f32 / 60.0, false);
                 input.reset_history = i == 0;
                 img = eng.renderer.render_to_image(size, &input);

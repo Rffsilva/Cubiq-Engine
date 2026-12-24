@@ -269,6 +269,7 @@ impl VoxelServer {
                     width: tw,
                     height: th,
                     view: Default::default(),
+                    frames: None,
                 };
                 let (mut imgs, r, d, inf) = self.render_world_views(ct.clone(), Some(world), vec![view]).await?;
                 tiles.push((imgs.remove(0), format!("{t:.2} s  {} parts", ps.len())));

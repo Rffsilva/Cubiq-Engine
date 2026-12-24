@@ -1616,6 +1616,33 @@ actor's Kata text. Their lamps light the scene and their shake moves the
 camera; in pictures with motion blur they stay sharp (`film_look` with
 `blur: true` shows such a picture, slower).
 
+### Filming a game being played
+
+`play_film` films the running MCP play session (`play_start`) to a video
+with the game's own figures, look, Flare effects, particles and sound, as
+a trailer or a cutscene for a store page. The game runs on for `seconds`
+while each picture is drawn at its own moment (between ticks too), so
+the film is smooth at any `fps`.
+
+- Stage the scene in the game's script first (game.play, game.walk_to,
+  game.flare, game.set_look, game.time_scale), or start it with
+  play_step's inputs; `inputs` here are held the whole film.
+- The camera: a fixed `camera`, `keys` flown smoothly as cutscenes take
+  them (t counts from the film's start), or a `bot`'s eyes.
+- It writes `.voxel/films/NAME/frame_00001.png...`, `sound.wav` (every
+  sound the game played, heard from the camera's first place) and, with
+  ffmpeg, `video.mp4`. The answer shows the middle picture. Defaults:
+  24 pictures a second at 1920 x 1080, 6 frames a picture; 120 seconds
+  at most a call.
+- Look at a few moments with `play_view` first: on a computer without a
+  graphics card a 1080p picture takes about a second.
+
+```json
+{"seconds": 8, "keys": [{"t": 0, "pos": [6, 2, 6], "look_at": [0, 1, 0], "fov": 40},
+                        {"t": 8, "pos": [-6, 3, 6], "look_at": [0, 1, 0]}],
+ "name": "trailer"}
+```
+
 ## Game screens (HUD and menus)
 
 - A screen is a list of elements (text, panel, bar, button, slot) pinned to an
@@ -2123,7 +2150,10 @@ after every larger change.
   right; `screens: true` draws the bot's game screen, HUD or menu, over
   the picture; its notes say when figures did not fit the renderer's
   model pool and were left out; from a `camera`, `back: 0.5` draws the
-  moment half a tick earlier, for films with 60 pictures a second)
+  moment half a tick earlier, for films with 60 pictures a second;
+  `width` and `height` go up to 2048, `frames` (1 to 64, default 16)
+  is how many frames a picture is built up over (fewer is faster), and
+  `inline: false` only saves the file)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,
