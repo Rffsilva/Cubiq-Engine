@@ -307,6 +307,10 @@ impl Mould {
         self.height
     }
 
+    pub fn joint_names(&self) -> Vec<(&str, Option<usize>)> {
+        self.joints.iter().map(|j| (j.name.as_str(), j.parent)).collect()
+    }
+
     /// Has joints for a rig to move.
     pub fn jointed(&self) -> bool {
         self.joints.len() > 1

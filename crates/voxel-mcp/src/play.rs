@@ -2206,6 +2206,8 @@ impl PlaySession {
                 let motion = self.motion_of(e);
                 let (pos, yaw, rot) = self.stood(e, back);
                 Figure {
+                    id: e.id.0,
+                    acting: e.acting.as_deref(),
                     scale: e.scale.unwrap_or(1.0),
                     pos,
                     yaw,
