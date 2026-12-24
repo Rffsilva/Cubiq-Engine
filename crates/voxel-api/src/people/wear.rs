@@ -331,6 +331,13 @@ impl Map {
         }
     }
 
+    /// 1 at a shoulder, 0 a hand's breadth away from it.
+    fn shoulder(&self, p: Vec3) -> f32 {
+        let d = (Vec3::new(p.x, p.y, p.z.abs()) - self.arm[0]).length() / self.tall;
+        let k = ((0.105 - d) / 0.05).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    }
+
     fn arm_share(&self, c: &Corner) -> f32 {
         (0..4).filter(|i| self.arms[c.joint[*i] as usize]).map(|i| c.weight[i]).sum()
     }
@@ -506,8 +513,17 @@ pub fn cut(f: &Figure, all: &[Corner], m: &Map, w: &Wear, over: &[Wear], gap: f3
             } else {
                 gap
             };
+            // The figure is cut with half raised arms: cloth drawn taut over
+            // the hollows round a shoulder would puff up when they hang.
+            let puff = if w.kind == Kind::Top {
+                (d - free[i] - 0.001).max(0.0) * m.shoulder(b.at)
+            } else {
+                0.0
+            };
             if d < least {
                 c.at += b.normal * (least - d);
+            } else if puff > 0.0 {
+                c.at -= b.normal * puff;
             } else if press[i] > 0.0 {
                 let most = flat + (1.0 - press[i]) * 0.05;
                 c.at -= b.normal * (d - most).max(0.0) * press[i];
