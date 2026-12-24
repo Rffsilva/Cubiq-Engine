@@ -11,42 +11,76 @@ pub const MAX_QUADS: usize = 6000;
 
 /// The drawing inside a quad. `u` runs left to right (or along a ribbon,
 /// from its oldest end to its newest), `v` bottom to top (or across).
+///
+/// How each looks is in voxel-render's `shaders/flare_shapes.wgsl`; the
+/// contact sheets of its `flare_sheet` example show them. `width`, `points`
+/// and `cells` of 0 mean "as usual" and are given below where a shape uses
+/// them. Shapes not named as ribbons are drawn for a square quad unless
+/// their `aspect` says otherwise.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum Shape {
-    /// A soft ball of light, brightest in the middle.
+    /// A soft ball of light, brightest in the middle. Never has an edge;
+    /// `rough` makes it flicker, `eaten` shrinks it to nothing.
     Glow = 0,
     /// A hard-edged disc with bands of colour: core, body, edge.
     Disc = 1,
-    /// A ring; `width` is its thickness as a share of its radius.
+    /// A ring; `width` is its thickness as a share of its radius (usual
+    /// 0.3). A clean outer rim with the core's colour, brush marks inside;
+    /// it swells to one side. Seen on the ground or facing the eye.
     Ring = 2,
-    /// An impact star with uneven `points`; `width` is how fat its spikes are.
+    /// An impact star with uneven `points` (usual 13); `width` is how fat its
+    /// spikes are (usual 0.28). `eaten` hollows it from the middle until
+    /// only slivers of the spikes fly on.
     Star = 3,
-    /// A tongue of flame, root at v 0, tip at v 1, licking upward with `time`.
+    /// A tongue of flame, root at v 0, tip at v 1, licking upward with
+    /// `time`. Set `aspect` to height over breadth (1.5 looks best); `rough`
+    /// makes it wilder; `eaten` tears it into flying scraps.
     Flame = 4,
-    /// A drawn puff of smoke: round lobes, lit from above in flat bands.
+    /// A drawn puff of smoke: round lobes, lit from above in flat bands
+    /// (core lit, body half lit, edge in shade) however the quad is turned.
+    /// `outline` also draws thinner lines between the lobes. `eaten` bites
+    /// it from below into lit crescents.
     Smoke = 5,
     /// A spark: a line, thick at u 1 (its head), a point at u 0 (its tail).
+    /// `eaten` shortens it from the tail.
     Streak = 6,
     /// A sword's crescent, a ribbon: sharp bright leading rim at v 1,
-    /// breaking into strands towards u 0.
+    /// breaking into strands towards u 0. The drawing itself tapers to a
+    /// point at both ends, so the ribbon can keep its full breadth. `width`:
+    /// the share of the breadth it fills (usual 1). The rim goes last.
     Slash = 7,
-    /// A smooth ribbon that thins and fades towards u 0.
+    /// A smooth ribbon that thins and fades towards u 0; cut straight at u 1,
+    /// where the thing that draws it is.
     Trail = 8,
     /// A beam, a ribbon: core, body, edge across v; energy runs along u.
+    /// Both ends are round. `width`: the core's share of it (usual 0.5);
+    /// `rough`: how much its rim ripples.
     Beam = 9,
-    /// Lightning, a ribbon: thin hard core and a glow around it.
+    /// Lightning, a ribbon: thin hard core and a glow around it, both ends
+    /// points. `rough` is how far it zigzags inside the ribbon (0: down the
+    /// middle, for ribbons that are bent themselves), `points` how many
+    /// forks leave it (0 to 5), `width` its core's half thickness as a share
+    /// of the ribbon's (usual 0.1). Drawn anew 12 times a second of `time`.
     Bolt = 10,
-    /// A flat splinter of rock or glass (a kite with one lit side).
+    /// A flat splinter of rock or glass (a kite with one lit side), tips at
+    /// v 0 and 1; `width` its breadth (usual 0.6). `eaten` shrinks it.
     Shard = 11,
-    /// A ball of energy: core, turning swirls, bright rim.
+    /// A ball of energy: core, turning swirls, bright rim, a halo in the
+    /// edge's colour; the ball fills about 0.77 of the quad, `rough` makes its
+    /// rim lick outward.
     Orb = 12,
-    /// Cracks spreading from the middle (on the ground, on a wall).
+    /// Cracks spreading from the middle (on the ground, on a wall): the edge
+    /// is their dark wall, the core what glows inside. `points` main cracks
+    /// (usual 7), `width` their thickness (usual 0.055). Shows over bumps up
+    /// to 0.12 m high.
     Crack = 13,
     /// Lines rushing in from the rim to an empty middle; `width` is the
-    /// size of the empty middle.
+    /// size of the empty middle (usual 0.35), `points` how many (usual 46).
     Lines = 14,
-    /// A long thin gleam with a shorter one across it.
+    /// A long thin gleam with a shorter one across it; `width` its thickness
+    /// (usual 0.14). With an `aspect` of 1.5 and up the short one spans the
+    /// quad's breadth.
     Gleam = 15,
 }
 
@@ -82,13 +116,17 @@ pub struct Quad {
     pub points: f32,
     /// Turns the drawing bends round its middle.
     pub twist: f32,
-    /// Width of the dark drawn outline, a share of the shape (0 none).
+    /// Width of the dark drawn outline, a share of the shape (0 none; 0.03
+    /// to 0.05 looks drawn). Its colour is the edge's, nearly black. `Bolt`,
+    /// `Glow` and `Gleam` have none.
     pub outline: f32,
     /// 0 crisp edges, 1 all glow.
     pub soft: f32,
     /// 0 covers like paint, 1 adds like light.
     pub add: f32,
-    /// Bends the picture behind it, metres of push (0 none).
+    /// Bends the picture behind it, metres of push (0 none): outward from
+    /// the middle, a ring along itself, and wavering like hot air behind
+    /// `Flame`, `Smoke`, `Trail` and `Beam`. Works without any colour too.
     pub warp: f32,
     /// Length over breadth, so that noise and outlines are not stretched.
     pub aspect: f32,
@@ -115,7 +153,8 @@ pub struct Lamp {
 pub struct Screen {
     /// Linear colour laid over the picture, and how much.
     pub flash: [f32; 4],
-    /// An impact frame: the picture in two flat tones. 0 off, 1 full.
+    /// An impact frame: the picture in two flat tones, effects included,
+    /// with an ink line round solid effects. 0 off, 1 full.
     pub impact: f32,
     /// Its dark and its light, linear.
     pub ink: [f32; 3],
@@ -126,7 +165,8 @@ pub struct Screen {
     pub dim: f32,
     /// Smear away from `centre`, share of the picture's height.
     pub blur: f32,
-    /// Red and blue pulled apart, share of the picture's height.
+    /// Red and blue pulled apart, share of the picture's height; effects
+    /// too.
     pub split: f32,
     /// Manga focus lines round `centre`: linear colour and strength.
     pub lines: [f32; 4],

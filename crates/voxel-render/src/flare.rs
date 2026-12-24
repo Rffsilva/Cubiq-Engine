@@ -19,9 +19,22 @@ const LAYER: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// How far the picture behind is bent, shares of the picture.
 const PUSH: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
-/// Shapes cover the picture at most this many times over. Beyond it the
-/// farthest are left out: a screen full of smoke must not cost the frame.
-pub const MOST_COVER: f32 = 14.0;
+/// Shapes may cost at most this much a frame: 1 is a plain shape over a
+/// whole picture of 2560 x 1440, a bit over half a millisecond on an M1 by
+/// count of operations. Beyond it the farthest are left out: a camera in
+/// the middle of a cloud must not cost the frame.
+pub const MOST_WORK: f32 = 12.0;
+
+/// What a pixel of a shape costs next to a plain one.
+fn work(shape: u32) -> f32 {
+    use voxel_flare::Shape as S;
+    match shape {
+        x if x == S::Smoke as u32 || x == S::Flame as u32 => 2.0,
+        x if x == S::Star as u32 || x == S::Crack as u32 || x == S::Bolt as u32 => 1.5,
+        x if x == S::Glow as u32 => 0.4,
+        _ => 1.0,
+    }
+}
 
 /// How the eye looks, for flare_draw.wgsl.
 #[repr(C)]
@@ -93,7 +106,9 @@ impl Look {
 
     /// The shapes worth drawing, in order, and whether any bends the picture.
     fn pick(&self, quads: &[Quad]) -> (Vec<Quad>, bool) {
-        let mut left = MOST_COVER;
+        // This picture next to 2560 x 1440.
+        let big = self.size[0] * self.size[1] / 3_686_400.0;
+        let mut left = MOST_WORK;
         let mut bends = false;
         let mut out: Vec<Quad> = Vec::with_capacity(quads.len());
         for q in quads.iter().rev() {
@@ -102,10 +117,11 @@ impl Look {
                 continue;
             }
             let cover = self.cover(q);
-            if cover <= 0.0 || cover > left {
+            let work = cover * work(q.shape) * big;
+            if cover <= 0.0 || work > left {
                 continue;
             }
-            left -= cover;
+            left -= work;
             bends |= q.warp > 0.0;
             out.push(*q);
         }
@@ -505,14 +521,14 @@ impl FlarePass {
             }
             Backdrop::Floor(y) => {
                 let drop = (view.eye.y - y) as f32;
-                for i in 0..count {
+                for (i, depth) in depth.iter_mut().enumerate() {
                     let px = ((i % size.0 as usize) as f32 + 0.5, (i / size.0 as usize) as f32 + 0.5);
                     let d = crate::renderer::pixel_dir(basis, px, size);
                     let up = d.y.max(0.0);
                     let mut c = Vec3::new(0.34, 0.25, 0.27).lerp(Vec3::new(0.045, 0.06, 0.16), (up * 2.2).min(1.0));
                     let t = -drop / d.y;
                     if t > 0.0 && t < 400.0 {
-                        depth[i] = t;
+                        *depth = t;
                         let (x, z) = (view.eye.x + (d.x * t) as f64, view.eye.z + (d.z * t) as f64);
                         let odd = (x.floor() + z.floor()).rem_euclid(2.0) as f32;
                         // Squares blur into one tone where they get tiny.
@@ -566,7 +582,10 @@ mod tests {
     use super::*;
 
     fn look() -> Look {
-        Look::new((Vec3::NEG_Z, Vec3::X, Vec3::Y), (64, 64), [0.0; 2])
+        Look {
+            size: [2560.0, 1440.0],
+            ..Look::new((Vec3::NEG_Z, Vec3::X, Vec3::Y), (64, 64), [0.0; 2])
+        }
     }
 
     fn at(x: f32, z: f32, size: f32) -> Quad {
@@ -574,6 +593,7 @@ mod tests {
         Quad {
             corner: [c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)],
             depth: -z,
+            shape: voxel_flare::Shape::Disc as u32,
             ..Default::default()
         }
     }
@@ -599,7 +619,7 @@ mod tests {
         let l = look();
         let quads: Vec<Quad> = (0..40).map(|i| at(0.0, -40.0 + i as f32 * 0.5, 50.0)).collect();
         let (kept, bends) = l.pick(&quads);
-        assert_eq!(kept.len(), MOST_COVER as usize);
+        assert_eq!(kept.len(), MOST_WORK as usize);
         assert_eq!(kept.last(), quads.last());
         assert!(!bends);
     }

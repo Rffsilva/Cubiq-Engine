@@ -212,7 +212,7 @@ fn bands(q: Quad, h: f32, body_at: f32, core_at: f32) -> vec4<f32> {
 
 // What noise leaves of a shape: above 0 stays.
 fn left_over(n: f32, eaten: f32) -> f32 {
-    return clamp((n - 0.16) / 0.68, 0.0, 1.0) - mix(-0.04, 1.04, eaten);
+    return clamp((n - 0.16) / 0.68, 0.0, 1.0) - select(-1.0, mix(-0.02, 1.04, eaten), eaten > 0.0);
 }
 
 fn cells_of(q: Quad, usual: f32) -> f32 {

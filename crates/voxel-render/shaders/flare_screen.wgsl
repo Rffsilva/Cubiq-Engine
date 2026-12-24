@@ -124,15 +124,30 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         // into flat shapes; drawn effects keep their own sharp edges.
         var wide = vec3<f32>(0.0);
         let o = 0.0035 * vec2<f32>(screen.size.y / screen.size.x, 1.0);
-        for (var i = 0; i < 9; i++) {
-            let k = vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
-            wide += behind(uv + k * o);
+        if (screen.blur > 0.0) {
+            // Smooth already.
+            wide = behind(uv);
+        } else {
+            for (var i = 0; i < 9; i++) {
+                let k = vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+                wide += behind(uv + k * o) / 9.0;
+            }
         }
-        let flat_c = wide / 9.0 * (1.0 - drawn.a) + drawn.rgb;
+        let flat_c = wide * (1.0 - drawn.a) + drawn.rgb;
         let l = seen_bright(flat_c) - screen.paper.a;
         let g = clamp(length(vec2<f32>(dpdx(l), dpdy(l))), 1.0e-4, 0.25);
         let tone = mix(screen.ink.rgb, screen.paper.rgb, clamp(l / g + 0.5, 0.0, 1.0));
-        c = mix(c, tone, min(screen.impact, 1.0));
+        // An ink line round solid effects, or white on white would vanish.
+        let w = max(screen.size.y * 0.0022, 0.75);
+        let e = vec4<f32>(
+            textureSampleLevel(fx, smooth_edge, (pos.xy + vec2<f32>(w, w)) / screen.size, 0.0).a,
+            textureSampleLevel(fx, smooth_edge, (pos.xy + vec2<f32>(-w, w)) / screen.size, 0.0).a,
+            textureSampleLevel(fx, smooth_edge, (pos.xy + vec2<f32>(w, -w)) / screen.size, 0.0).a,
+            textureSampleLevel(fx, smooth_edge, (pos.xy - vec2<f32>(w, w)) / screen.size, 0.0).a,
+        );
+        let step_in = max(max(e.x, e.y), max(e.z, e.w)) - min(min(e.x, e.y), min(e.z, e.w));
+        let inked = mix(tone, screen.ink.rgb, smoothstep(0.4, 0.75, step_in));
+        c = mix(c, inked, min(screen.impact, 1.0));
     }
     c = mix(c, screen.flash.rgb, clamp(screen.flash.a, 0.0, 1.0));
     if (screen.lines.a > 0.0) {

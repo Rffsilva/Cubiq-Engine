@@ -226,14 +226,20 @@ fn main() {
         save(&out.join(format!("{name}.png")), size, &img);
     }
     if want("scene") || want("screen") {
-        scenes(&ctx, &mut pass, &out);
+        scenes(&ctx, &mut pass, &out, 0.0, "");
+        scenes(&ctx, &mut pass, &out, 16.0, "-far");
     }
 }
 
 /// A blow in a small scene, and the same picture under each screen effect.
-fn scenes(ctx: &GpuContext, pass: &mut FlarePass, out: &Path) {
+/// `back`: metres the eye steps back.
+fn scenes(ctx: &GpuContext, pass: &mut FlarePass, out: &Path, back: f64, name: &str) {
     let size = (960u32, 540u32);
-    let v = View { hfov: 1.4, ..view() };
+    let v = View {
+        hfov: 1.4,
+        eye: DVec3::new(0.0, 1.7 + back * 0.3, back),
+        ..view()
+    };
     let mut f = Frame::default();
     let mut add = |shape: Shape, at: [f32; 3], half: [f32; 2], flat: bool, change: &dyn Fn(&mut Quad)| {
         let eye = v.eye.as_vec3();
@@ -273,7 +279,7 @@ fn scenes(ctx: &GpuContext, pass: &mut FlarePass, out: &Path) {
     add(Shape::Bolt, [1.2, 2.4, -4.9], [1.4, 0.4], false, &|_| {});
     f.finish();
     let base = pass.picture(ctx, &f, &v, size, Backdrop::Floor(0.0));
-    save(&out.join("scene.png"), size, &base);
+    save(&out.join(format!("scene{name}.png")), size, &base);
 
     let red = hex(0xff2010, 1.0);
     let screens = [
@@ -320,7 +326,7 @@ fn scenes(ctx: &GpuContext, pass: &mut FlarePass, out: &Path) {
             all[at..at + w].copy_from_slice(&img[y * w..(y + 1) * w]);
         }
     }
-    save(&out.join("screen.png"), (size.0 * 2, size.1 * 3), &all);
+    save(&out.join(format!("screen{name}.png")), (size.0 * 2, size.1 * 3), &all);
 }
 
 /// Wait for a future that wgpu resolves at once on native.
