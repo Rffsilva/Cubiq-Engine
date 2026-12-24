@@ -323,6 +323,44 @@ a real recording (`sound_match`). Of held-out real recordings 95% pass (94% when
 all 7 ringing hand-written blocks, clangs and tinks of the old battle and the
 hand-written anvil fail.
 
+### Synthetic: does it sound synthesized rather than recorded?
+
+The measures above passed old synthesized punches, kicks and falls at
+80-95% match. A second judge, trained on 2,285 real recordings and
+1,780 synthesized sounds (Hum renders, sfx presets, built-in sounds),
+says whether a sound gives its synthesis away: `real.synthetic`,
+`real.p_synth` (0..1), `real.synth_threshold` (0.74: 92% of held-out
+real recordings stay under it) and `real.synth_cues`, the measures past
+the real recordings' 5th/95th percentile on the synthesized side. Its
+13 measures (below 7.5 kHz only) and which way synthesis leans:
+
+| measure | what | synthesized |
+|---|---|---|
+| spec_fixed | fixed fine structure in the spectrum (resonances, room) | low |
+| spec_line | how far the 1-7 kHz spectrum is from a straight line | low (ideal filter slopes) |
+| slope_max | steepest fall of the spectrum, dB/octave | high |
+| noise_still | how much the noise jitters over random noise | low (stationary noise) |
+| comod | how the bands jitter together (grit, debris) | low |
+| env_resid | dB off an exactly exponential decay | low |
+| band_decay_sd | spread of the decay rate over octave bands | low (one envelope for all) |
+| band_env_corr | how alike the bands' envelopes are | high |
+| sub_pure, sub_glide | one pure line under 300 Hz, gliding | high (a sine sub) |
+| periodic | how exactly the waveform repeats (2-20 ms) | high |
+| early_kurt, early_rough | spikiness / raggedness of the first 50 ms | low |
+
+A model of 300 small trees on these and the realism measures gives
+`p_synth`; it is the DSP half of the Python judge (hum-library/judge,
+`judge2.py`, whose YAMNet half the engine does not have) and agrees with
+it. Held out (whole packs and sources): 92% of real recordings pass, 85%
+of synthesized sounds and all 19 old battle hits are flagged; `sound_match`
+copies of real recordings mostly pass. A flag makes `real_like` false
+and adds the problem `synthetic` (warn, never bad: it says the sound
+will not pass as recorded, not that it sounds poor). The fix is to
+build the sound from real recordings: find them with `sound_find`,
+layer them as takes, shape them in Hum. Real heavy hits with a big
+clean sub can read as synthetic (`low_body` and `sub_pure` weigh a
+lot). Judge sounds dry and alone.
+
 ## Comparing two sounds
 
 `sound_compare` (and every `sound_match`) scores how alike two sounds
@@ -344,6 +382,8 @@ Writing a recording by hand: write, compare, apply the fixes, repeat.
 100 = identical, about 96 a 64 kbps Ogg copy, 50 = as alike as two
 typical real recordings of one kind, each further step halving it; a
 glassy copy of a sword clash or an anvil scores under 10.
+`real.a_synth` and `real.b_synth` are the synthetic verdict of each
+sound, kind or not.
 
 ## Reading what the engine hears
 

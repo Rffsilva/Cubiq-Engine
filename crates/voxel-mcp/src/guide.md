@@ -500,6 +500,23 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   also shows as a `glassy` (bad) or `unreal` (warn) problem. Trust it
   over your own reading of the numbers: it was calibrated on 1,244 real
   recordings and fails all 7 ringing battle hits the owner rejected.
+  It also says whether the sound sounds synthesized rather than
+  recorded: `real.synthetic`, `real.p_synth` (0..1; synthetic at
+  `synth_threshold`, 0.74, which 92% of real recordings stay under) and
+  `real.synth_cues`, the measures that give it away, each with its value
+  and the real recordings' 5th..95th range (`spec_line` low: a smooth,
+  straight filtered-noise spectrum; `noise_still` low: noise that never
+  changes; `env_resid` low: an exactly exponential decay; `sub_pure` /
+  `sub_glide` high: one pure gliding sine under the hit; `periodic`
+  high: a waveform that repeats exactly; `early_kurt` / `early_rough`
+  low: no grit in the first 50 ms...). Then `real_like` is false and a
+  `synthetic` problem (warn) says so. Its fix is to build the sound
+  from real recordings (`sound_find`, Hum takes, `sound_design` words
+  with a sound library), not to tweak synthesis: held out, it flags 85%
+  of synthesized sounds and all 19 old synthesized battle hits, while
+  Hum copies of real recordings (`sound_match`) mostly pass. A sound
+  meant to sound synthetic (retro, sci-fi) needs no `meant` kind. Judge
+  sounds dry and alone; in a mix the measures mean nothing.
 - `sound_source {"name": "theme"}` gives a sound's Hum source to edit.
 - `sound_match {"file": "refs/anvil.ogg", "save_as": "anvil"}` writes a
   real recording (WAV/OGG in the project, or a project sound by `name`)
@@ -533,7 +550,9 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   50 = as alike as two typical real recordings of one kind, under 10 =
   another kind or a glassy copy) with `real.differences` in words; pass
   `"meant": "punch"` to also judge b against real punches
-  (`real.b_realism`). `voice b = a:
+  (`real.b_realism`); `real.a_synth` / `real.b_synth` say whether each
+  sounds synthesized (`p_synth`, `synthetic`, `cues`), kind or not.
+  `voice b = a:
   ...` (start from a voice defined above and change it), and `meant
   ambience` / `meant film tension`.
   If the answer has "squashed", the limiter is holding a too-loud mix
@@ -595,9 +614,10 @@ each other and with synthesized voices; see "Real recordings: takes" in
   `real`: the realism judge's verdict on the result for the recipe's
   kind (a clash as `blade_clash`, a landing as `bodyfall`, a zap as
   `electricity`; also punch, explosion, whoosh, footstep, fire), with
-  `real_like`, `glassy` and the failing measures (also added to
-  `verdict`). With no library, or `synth: true`, it synthesizes as
-  before.
+  `real_like`, `glassy`, `synthetic` / `p_synth` and the failing
+  measures (also added to `verdict`). With no library, or `synth: true`,
+  it synthesizes as before; words that name a real kind then also get
+  `real`, which usually says `synthetic`.
 - A packaged game ships the rendered WAV of sounds made from takes (the
   library stays on your machine).
 

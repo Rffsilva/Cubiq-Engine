@@ -81,10 +81,12 @@ pub struct SoundDesigned {
     pub source: String,
     /// How it sounds, as the engine hears it.
     pub verdict: String,
-    /// Made from recordings: the realism judge's verdict for the recipe's
-    /// kind (blade_clash, punch, explosion, whoosh, bodyfall, footstep,
-    /// electricity, fire): `real_like`, `glassy`, the failing measures
-    /// and where each falls among real recordings of the kind.
+    /// The realism judge's verdict when the sound has a real kind (the
+    /// recipe's, or one the words name: blade_clash, punch, explosion,
+    /// whoosh, bodyfall, footstep, electricity, fire...): `real_like`,
+    /// `glassy`, the failing measures and where each falls among real
+    /// recordings of the kind, and `synthetic` / `p_synth` /
+    /// `synth_cues`: whether it sounds synthesized rather than recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub real: Option<voxel_audio::hum::real::Realism>,
     /// The exact settings used: pass them back as `params` to tweak.
@@ -264,6 +266,17 @@ impl VoxelServer {
                 let mono = r.samples;
                 let stereo: Vec<f32> = mono.iter().flat_map(|x| [*x, *x]).collect();
                 let (img, heard) = keep(s, &format!("sfx-{}", a.name), &stereo, used.clone())?;
+                // Words that name a real kind (a punch, a sword clash): say
+                // whether the synthesized result passes as recorded.
+                let real = a
+                    .words
+                    .as_deref()
+                    .and_then(voxel_audio::hum::real::kind_for)
+                    .and_then(|k| voxel_audio::hum::real::judge(&mono, k));
+                let mut verdict = hum.listening.verdict;
+                if let Some(j) = &real {
+                    verdict = format!("{verdict} Realism ({}): {}", j.kind, j.summary);
+                }
                 Ok((
                     img,
                     SoundDesigned {
@@ -273,8 +286,8 @@ impl VoxelServer {
                         takes: Vec::new(),
                         layers: Vec::new(),
                         source,
-                        verdict: hum.listening.verdict,
-                        real: None,
+                        verdict,
+                        real,
                         params,
                         used,
                         heard,

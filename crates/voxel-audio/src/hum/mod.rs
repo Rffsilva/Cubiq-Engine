@@ -24,6 +24,7 @@ pub mod presets;
 pub mod real;
 pub mod render;
 pub mod spectral;
+pub mod synth;
 pub mod takes;
 pub mod theory;
 
@@ -126,8 +127,8 @@ pub fn judge(song: &Song, r: &Rendered) -> Heard {
     // of that kind (glassy ringing hits and the like).
     if !music && let Some(kind) = song.meant.as_deref().and_then(real::kind_for) {
         listening.real = real::judge(&r.samples, kind);
-        if let Some(p) = listening.real.as_ref().and_then(real::problem) {
-            score.issues.push(p);
+        if let Some(r) = &listening.real {
+            score.issues.extend(real::problems(r));
         }
     }
     listen::merge_exact(&mut listening, score.issues.clone());

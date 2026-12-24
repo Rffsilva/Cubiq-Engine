@@ -365,9 +365,9 @@ fn heard_of(s: &Session, a: &SoundListenArgs) -> ApiResult<SoundHeard> {
 /// Judge a sound against real recordings of a kind, and say so among
 /// its problems when it is not like them.
 fn judge_real(l: &mut Listening, x: &[f32], kind: &str) {
-    l.problems.retain(|p| p.kind != "glassy" && p.kind != "unreal");
+    l.problems.retain(|p| !matches!(p.kind.as_str(), "glassy" | "unreal" | "synthetic"));
     l.real = voxel_audio::hum::real::judge(x, kind);
-    if let Some(p) = l.real.as_ref().and_then(voxel_audio::hum::real::problem) {
+    for p in l.real.as_ref().map(voxel_audio::hum::real::problems).unwrap_or_default() {
         listen::add_problem(l, p);
     }
 }

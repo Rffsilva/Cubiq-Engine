@@ -113,6 +113,7 @@ async fn takes_from_a_library() {
     // The realism judge heard it as a blade clash.
     assert_eq!(d["real"]["kind"], json!("blade_clash"), "{d}");
     assert!(d["real"]["real_like"].is_boolean(), "{d}");
+    assert!(d["real"]["p_synth"].is_number() && d["real"]["synthetic"].is_boolean(), "{d}");
     // synth: true keeps the old way.
     let d2 = ok(
         &mut c,
@@ -121,7 +122,9 @@ async fn takes_from_a_library() {
     )
     .await;
     assert_eq!(d2["made_from"], json!("synthesis"));
-    assert!(d2.get("real").is_none(), "{d2}");
+    // ... and the judge says it sounds synthesized, pointing at takes.
+    assert_eq!(d2["real"]["synthetic"], json!(true), "{d2}");
+    assert!(d2["verdict"].as_str().unwrap().contains("synthesized"), "{d2}");
     let lang = ok(&mut c, "sound_language", json!({})).await;
     assert!(lang["reference"].as_str().unwrap().contains("## Real recordings: takes"));
 }
