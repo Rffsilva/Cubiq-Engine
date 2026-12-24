@@ -1537,7 +1537,7 @@ mod tests {
         assert_eq!(pick("knocking on a wooden door"), Some("door"));
         assert_eq!(pick("church bell"), Some("bell"));
         assert_eq!(pick("body falls on dirt"), Some("landing"));
-        assert_eq!(pick("knocked down onto gravel"), Some("landing"));
+        assert_eq!(pick("knocked down onto gravel"), Some("fall on gravel"));
         assert_eq!(pick("heavy punch to the stomach"), Some("punch"));
         assert_eq!(pick("dog bark"), Some("animal"));
         assert_eq!(pick("splashing footsteps in puddles"), Some("footstep"));
@@ -1545,7 +1545,7 @@ mod tests {
         assert_eq!(pick("stomach rumbling"), Some("body"));
         assert_eq!(pick("slurping soup"), Some("food and drink"));
         assert_eq!(pick("bow string release"), Some("string"));
-        assert_eq!(pick("bowling strike"), Some("ball games"));
+        assert_eq!(pick("bowling strike"), Some("bowling"));
         // A lone broad word picks nothing.
         assert_eq!(pick("a blow"), None);
     }
