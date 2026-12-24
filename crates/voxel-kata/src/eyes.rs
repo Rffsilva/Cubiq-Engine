@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::body::{Side, log, numbers, side, signs, stem};
 use crate::compare::{contacts, rate, smooth};
+use crate::curve::Ease;
 use crate::held::{Held, WRIST};
 use crate::motion::{Motion, Placed, Weights, heading, lowest, lowest_point};
 use crate::norms;
@@ -1855,7 +1856,62 @@ pub fn look_kata(k: &crate::Kata) -> Seen {
             fix: fix.into(),
         });
     }
+    let skips = skips(k);
+    if let Some(worst) = skips.iter().max_by(|a, b| a.2.total_cmp(&b.2)) {
+        let all: Vec<String> = skips.iter().take(8).map(|(t, name, _)| format!("{t:.2} s ({name})")).collect();
+        seen.problems.push(Trouble {
+            level: "warn",
+            kind: "skips",
+            what: format!("crosses up to {:.1} m between two pictures at 60 a second, so nobody sees it move: {}", worst.2, all.join(", ")),
+            fix: "give the beat 0.05 s or more: start it earlier and keep the time it lands (`linear` spreads it evenly); say `cut` if it is meant to jump".into(),
+        });
+    }
     seen
+}
+
+/// Where a part jumps: nearly all of its way falls between two pictures at
+/// 60 a second. The second, what jumps and how far.
+fn skips(k: &crate::Kata) -> Vec<(f64, String, f64)> {
+    const RATE: f64 = 120.0;
+    let m = k.motion(RATE);
+    let body = &m.body;
+    let bones = body.bones.len();
+    let placed = m.all_placed();
+    let ends: Vec<Vec<DVec3>> = placed
+        .iter()
+        .map(|p| {
+            (0..bones)
+                .map(|i| p.end(body, i))
+                .chain(body.held.iter().map(|h| h.tip(p)))
+                .collect()
+        })
+        .collect();
+    let most = 0.35 * body.height();
+    let cuts: Vec<f64> = (k.beats.iter()).filter(|b| b.ease == Ease::Cut).map(|b| k.played(b.t)).collect();
+    let mut out: Vec<(f64, String, f64)> = Vec::new();
+    for f in 0..ends.len().saturating_sub(2) {
+        let t = (f + 1) as f64 / RATE;
+        if cuts.iter().any(|c| (c - t).abs() < 0.03) {
+            continue;
+        }
+        let far = |f: usize, i: usize| ends.get(f + 2).map_or(0.0, |b| b[i].distance(ends[f][i]));
+        // Of all that jump then, the one that goes the furthest.
+        let worst = (0..ends[f].len())
+            .map(|i| (i, far(f, i), far(f + 2, i).max(if f > 1 { far(f - 2, i) } else { 0.0 })))
+            .filter(|&(_, d, around)| d > most && around < 0.45 * d)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((i, d, _)) = worst else { continue };
+        let name = body
+            .bones
+            .get(i)
+            .map_or_else(|| body.held[i - bones].name.clone(), |b| said(&b.name));
+        match out.last_mut().filter(|l| t - l.0 < 0.03) {
+            Some(l) if l.2 >= d => {}
+            Some(l) => *l = (t, name, d),
+            None => out.push((t, name, d)),
+        }
+    }
+    out
 }
 
 fn look_played(k: &crate::Kata) -> Seen {

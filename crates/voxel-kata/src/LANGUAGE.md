@@ -144,7 +144,8 @@ them. The word at the end says how the body arrives:
 
 - `flow` (default): passes through without stopping.
 - `stop`: slows down and settles.
-- `snap`: slow start, then fast, and stops dead: strikes, claps.
+- `snap`: slow start, then fast, and stops dead: strikes, claps. In less
+  than 0.14 s it gets more even, so that the swing can still be seen.
 - `out`: leaves fast and eases in: recoils, being hit.
 - `linear`: even speed. `overshoot`: goes past and comes back.
 - `cut`: jumps there.
@@ -299,7 +300,7 @@ nothing, 38 were nearer to a real take of that move than to any of the
 - `scores`: body (joints people have), weight (feet, balance, falling),
   flow (moves that lead into each other), job (`meant`).
 - `looks_like`: the nearest real movements by name, with how sure.
-- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `out_of_reach`, `edge_off`, `too_fast`, `in_the_floor`,
+- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `out_of_reach`, `skips` (a part jumps between two pictures), `edge_off`, `too_fast`, `in_the_floor`,
   `jolt` (the whole body changes speed at once), `floating` (does not fall at the speed of gravity), `hovering`,
   `sliding_feet`, `off_balance`, `shaking`, `pop`, `dead_parts` (parts
   that never move), `robotic` (everything peaks at once), `loop_seam`,
@@ -388,7 +389,7 @@ poses, held long, with almost nothing between them:
   cross fast enough (`soft_hit`), is the pose held when it lands
   (`no_hold`), is the shape big enough to read (`small_pose`)? A `dash` or
   `skid` event says that the feet are meant to slide.
-- Wind up big and hold it for 0.1-0.25 s; cross in 0.04-0.08 s; hold the
+- Wind up big and hold it for 0.1-0.25 s; cross in 0.05-0.08 s (three pictures at 60 a second); hold the
   hit for 0.1-0.2 s with the hips creeping 2-4 cm; then come back softly.
 - One line through the whole body: a C when coiled, straight or the
   opposite C when it lands. The back leg in line with the trunk, limbs

@@ -127,7 +127,7 @@ pub struct Aim<'a> {
 /// How the last frame did it, so the next one goes on from there.
 #[derive(Clone, Copy, Debug)]
 pub struct Before {
-    turn: DQuat,
+    pub(crate) turn: DQuat,
     swivel: f64,
 }
 
