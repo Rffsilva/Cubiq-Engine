@@ -822,6 +822,8 @@ const RECIPES: &[Recipe] = &[
             ("alarm", 1.0),
             ("buzzer", 1.1),
             ("phone", 1.0),
+            ("dial", 1.0),
+            ("tone", 0.6),
             ("dryer", 1.1),
             ("shaver", 1.1),
             ("conditioner", 1.1),
@@ -964,6 +966,125 @@ const RECIPES: &[Recipe] = &[
         ONE_HIT,
     ),
     generic(
+        "food and drink: eating, drinking, cooking",
+        &[
+            ("eat", 1.1),
+            ("eating", 1.1),
+            ("chew", 1.2),
+            ("chewing", 1.2),
+            ("crunchy", 1.0),
+            ("bite", 1.0),
+            ("drink", 1.1),
+            ("drinking", 1.1),
+            ("gulp", 1.2),
+            ("gulping", 1.2),
+            ("slurp", 1.2),
+            ("slurping", 1.2),
+            ("soup", 1.0),
+            ("soda", 1.2),
+            ("can", 0.7),
+            ("fizz", 1.2),
+            ("fizzing", 1.2),
+            ("sizzle", 1.2),
+            ("sizzling", 1.2),
+            ("frying", 1.2),
+            ("bacon", 1.0),
+            ("popcorn", 1.2),
+            ("cereal", 1.0),
+            ("kettle", 1.2),
+            ("vegetables", 0.8),
+            ("food", 1.0),
+        ],
+        &[
+            "Chewing, mastication",
+            "Biting",
+            "Gargling",
+            "Sizzle",
+            "Frying (food)",
+            "Liquid",
+            "Hiss",
+        ],
+        None,
+        ONE,
+    ),
+    generic(
+        "hiss: steam, air or gas hissing, a whistle",
+        &[
+            ("hiss", 1.1),
+            ("hissing", 1.1),
+            ("steam", 1.2),
+            ("leak", 1.0),
+            ("leaking", 1.0),
+            ("spray", 1.1),
+            ("air", 0.4),
+            ("whistle", 1.1),
+            ("whistling", 1.0),
+        ],
+        &["Hiss", "Steam", "Spray", "Whistle", "Steam whistle"],
+        None,
+        ONE,
+    ),
+    generic(
+        "body: a heartbeat, a stomach",
+        &[
+            ("heartbeat", 1.3),
+            ("heart", 1.1),
+            ("stomach", 0.7),
+            ("rumbling", 0.6),
+            ("pulse", 1.0),
+        ],
+        &["Heart sounds, heartbeat", "Stomach rumble"],
+        None,
+        ONE,
+    ),
+    generic(
+        "ball games: a ball struck, bounced or rolling into pins",
+        &[
+            ("ball", 0.9),
+            ("basketball", 1.2),
+            ("tennis", 1.2),
+            ("golf", 1.2),
+            ("baseball", 1.2),
+            ("bowling", 1.3),
+            ("pins", 0.8),
+            ("puck", 1.2),
+            ("bat", 0.5),
+        ],
+        &["Bouncing", "Whack, thwack", "Knock", "Bang"],
+        None,
+        ONE_HIT,
+    ),
+    generic(
+        "writing and scratching: a pencil, chalk, a record scratched",
+        &[
+            ("pencil", 1.2),
+            ("pen", 1.0),
+            ("writing", 1.1),
+            ("chalk", 1.2),
+            ("scratch", 1.0),
+            ("scratching", 1.0),
+            ("vinyl", 1.2),
+            ("record", 0.6),
+        ],
+        &["Writing", "Scratch", "Scratching (performance technique)"],
+        None,
+        ONE,
+    ),
+    generic(
+        "string: a bow string or a plucked string released",
+        &[
+            ("bow", 0.9),
+            ("string", 1.0),
+            ("twang", 1.3),
+            ("bowstring", 1.3),
+            ("pluck", 1.0),
+            ("release", 0.3),
+        ],
+        &["Plucked string instrument", "Arrow"],
+        None,
+        ONE_HIT,
+    ),
+    generic(
         "magic: a spell, a magic sound",
         &[
             ("magic", 1.2),
@@ -1052,16 +1173,16 @@ const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("wind", &["Wind", "Wind noise (microphone)", "Howl"]),
     ("wave", &["Waves, surf", "Ocean"]),
     ("stream", &["Stream", "Water", "Trickle, dribble"]),
-    ("bubble", &["Bubble", "Gurgling"]),
+    ("bubble", &["Gurgling"]),
     ("boil", &["Boiling", "Gurgling"]),
     ("wood", &["Wood", "Knock", "Wood block", "Whack, thwack"]),
     ("chop", &["Chop", "Wood", "Chopping (food)"]),
     ("metal", &["Clang", "Ding", "Bang"]),
-    ("anvil", &["Clang", "Anvil", "Hammer"]),
+    ("anvil", &["Clang", "Hammer"]),
     ("hammer", &["Hammer", "Clang", "Knock"]),
-    ("sword", &["Clang", "Chink, clink", "Sword"]),
+    ("sword", &["Clang", "Chink, clink"]),
     ("clash", &["Clang", "Chink, clink"]),
-    ("punch", &["Whack, thwack", "Slap, smack", "Thump, thud", "Punch"]),
+    ("punch", &["Whack, thwack", "Slap, smack", "Thump, thud"]),
     ("kick", &["Whack, thwack", "Thump, thud"]),
     ("slap", &["Slap, smack", "Whack, thwack"]),
     ("fall", &["Thump, thud", "Thunk"]),
@@ -1082,11 +1203,11 @@ const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("firework", &["Fireworks", "Firecracker", "Burst, pop"]),
     ("fire", &["Fire", "Crackle"]),
     ("crackle", &["Crackle", "Fire"]),
-    ("zap", &["Zap", "Buzz", "Crackle", "Static"]),
-    ("electric", &["Buzz", "Crackle", "Static", "Electricity"]),
+    ("zap", &["Buzz", "Crackle", "Static"]),
+    ("electric", &["Buzz", "Crackle", "Static"]),
     ("break", &["Breaking", "Crack", "Smash, crash"]),
-    ("crack", &["Crack", "Breaking", "Snap"]),
-    ("crumble", &["Crumbling", "Breaking"]),
+    ("crack", &["Crack", "Breaking"]),
+    ("crumble", &["Breaking"]),
     ("dog", &["Dog", "Bark", "Bow-wow", "Yip", "Growling"]),
     ("bark", &["Bark", "Dog"]),
     ("cat", &["Cat", "Meow", "Purr", "Hiss"]),
@@ -1121,7 +1242,7 @@ const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("shout", &["Shout", "Yell"]),
     ("cry", &["Shout", "Yell", "Crying, sobbing"]),
     ("grunt", &["Grunt", "Groan"]),
-    ("voice", &["Speech", "Human voice"]),
+    ("voice", &["Speech"]),
     ("machine", &["Mechanisms", "Machine gun"]),
     ("gear", &["Gears", "Mechanisms", "Ratchet, pawl"]),
     ("click", &["Clicking", "Tick", "Tap"]),
@@ -1136,12 +1257,12 @@ const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("paper", &["Crumpling, crinkling", "Rustle", "Tearing"]),
     ("flap", &["Flap", "Bird flight, flapping wings"]),
     ("zipper", &["Zipper (clothing)"]),
-    ("scrape", &["Scrape", "Squeal", "Grind"]),
+    ("scrape", &["Scrape", "Squeal"]),
     ("coin", &["Coin (dropping)", "Chink, clink", "Jingle, tinkle"]),
     ("key", &["Keys jangling", "Jingle, tinkle"]),
     ("chain", &["Jingle, tinkle", "Clatter"]),
     ("dish", &["Dishes, pots, and pans", "Clatter"]),
-    ("pop", &["Burst, pop", "Pop"]),
+    ("pop", &["Burst, pop"]),
     ("balloon", &["Burst, pop"]),
     ("bounce", &["Bouncing"]),
     ("squeak", &["Squeak", "Squeal"]),
@@ -1149,6 +1270,594 @@ const WORD_CLASSES: &[(&str, &[&str])] = &[
     ("whistle", &["Whistle", "Whistling"]),
     ("beep", &["Beep, bleep"]),
     ("magic", &["Sound effect", "Whoosh, swoosh, swish"]),
+    ("jab", &["Whack, thwack", "Slap, smack", "Thump, thud"]),
+    ("uppercut", &["Whack, thwack", "Slap, smack", "Thump, thud"]),
+    ("knee", &["Whack, thwack", "Thump, thud", "Thunk"]),
+    ("elbow", &["Whack, thwack", "Thump, thud", "Thunk"]),
+    ("headbutt", &["Thump, thud", "Thunk", "Whack, thwack"]),
+    ("smack", &["Slap, smack", "Whack, thwack"]),
+    ("bash", &["Bang", "Thump, thud", "Clang"]),
+    ("strike", &["Whack, thwack", "Thump, thud"]),
+    ("blade", &["Clang", "Chink, clink"]),
+    ("katana", &["Clang", "Chink, clink", "Ding"]),
+    ("dagger", &["Clang", "Chink, clink"]),
+    ("parry", &["Clang", "Chink, clink", "Ding"]),
+    ("clang", &["Clang", "Ding"]),
+    ("shield", &["Clang", "Bang", "Thump, thud"]),
+    ("armor", &["Clang", "Clatter", "Jingle, tinkle"]),
+    ("armour", &["Clang", "Clatter", "Jingle, tinkle"]),
+    ("helmet", &["Clang", "Ding", "Bang"]),
+    ("mace", &["Clang", "Bang"]),
+    ("pipe", &["Clang", "Ding", "Bang"]),
+    ("land", &["Thump, thud", "Thunk"]),
+    ("landing", &["Thump, thud", "Thunk"]),
+    ("bodyfall", &["Thump, thud", "Thunk"]),
+    ("mud", &["Squish", "Splash, splatter"]),
+    ("gravel", &["Crunch", "Walk, footsteps"]),
+    ("snow", &["Crunch", "Walk, footsteps"]),
+    ("crunch", &["Crunch"]),
+    ("boot", &["Walk, footsteps"]),
+    ("sprint", &["Run", "Walk, footsteps"]),
+    ("swish", &["Whoosh, swoosh, swish"]),
+    ("swoosh", &["Whoosh, swoosh, swish"]),
+    ("swipe", &["Whoosh, swoosh, swish"]),
+    ("thrust", &["Whoosh, swoosh, swish"]),
+    ("spear", &["Whoosh, swoosh, swish"]),
+    ("miss", &["Whoosh, swoosh, swish"]),
+    ("bow", &["Arrow", "Whoosh, swoosh, swish"]),
+    ("sheath", &["Scrape", "Clang", "Squeal"]),
+    ("flame", &["Fire", "Crackle"]),
+    ("torch", &["Fire", "Crackle"]),
+    ("campfire", &["Fire", "Crackle"]),
+    ("burn", &["Fire", "Crackle"]),
+    ("fireball", &["Fire", "Whoosh, swoosh, swish", "Explosion"]),
+    ("lightning", &["Thunder", "Thunderstorm", "Explosion"]),
+    ("spark", &["Crackle", "Buzz"]),
+    ("blast", &["Explosion", "Boom"]),
+    ("grenade", &["Explosion", "Boom"]),
+    ("bomb", &["Explosion", "Boom"]),
+    ("shockwave", &["Boom", "Explosion", "Thump, thud"]),
+    ("rifle", &["Gunshot, gunfire", "Cap gun"]),
+    ("firecracker", &["Firecracker", "Burst, pop", "Fireworks"]),
+    ("smash", &["Smash, crash", "Breaking", "Shatter"]),
+    ("rock", &["Breaking", "Crushing", "Rumble"]),
+    ("rubble", &["Breaking", "Crushing", "Rumble"]),
+    ("bone", &["Crack", "Breaking"]),
+    ("snap", &["Crack", "Breaking"]),
+    ("mail", &["Jingle, tinkle", "Clatter"]),
+    ("clank", &["Clatter", "Clang", "Jingle, tinkle"]),
+    ("clatter", &["Clatter"]),
+    ("jangle", &["Keys jangling", "Jingle, tinkle"]),
+    ("war", &["Shout", "Yell", "Bellow"]),
+    ("yell", &["Yell", "Shout"]),
+    ("charge", &["Crowd", "Shout", "Cheering"]),
+    ("gallop", &["Horse", "Clip-clop"]),
+    ("spell", &["Sound effect", "Whoosh, swoosh, swish"]),
+    ("blood", &["Splash, splatter", "Squish"]),
+    ("splatter", &["Splash, splatter", "Squish"]),
+    ("cape", &["Flap", "Rustle"]),
+    ("flag", &["Flap", "Wind"]),
+    ("yap", &["Yip", "Dog", "Bark"]),
+    ("howl", &["Howl", "Canidae, dogs, wolves"]),
+    ("rooster", &["Crowing, cock-a-doodle-doo", "Chicken, rooster"]),
+    ("hen", &["Cluck", "Chicken, rooster", "Fowl"]),
+    ("cluck", &["Cluck", "Chicken, rooster"]),
+    ("oink", &["Oink", "Pig"]),
+    ("moo", &["Moo", "Cattle, bovinae"]),
+    ("bleat", &["Bleat", "Sheep", "Goat"]),
+    ("neigh", &["Neigh, whinny", "Horse"]),
+    ("quack", &["Quack", "Duck"]),
+    ("goose", &["Honk", "Goose"]),
+    ("honk", &["Honk", "Vehicle horn, car horn, honking"]),
+    ("croak", &["Croak", "Frog"]),
+    ("cricket", &["Cricket", "Insect"]),
+    ("cicada", &["Insect", "Cricket"]),
+    ("mosquito", &["Mosquito", "Insect", "Buzz"]),
+    ("buzz", &["Buzz", "Insect", "Bee, wasp, etc."]),
+    ("crow", &["Caw", "Crow", "Bird"]),
+    ("caw", &["Caw", "Crow"]),
+    ("pigeon", &["Coo", "Pigeon, dove"]),
+    ("coo", &["Coo", "Pigeon, dove"]),
+    ("hoot", &["Hoot", "Owl"]),
+    ("chirp", &["Chirp, tweet", "Bird vocalization, bird call, bird song"]),
+    ("wing", &["Bird flight, flapping wings", "Flap"]),
+    ("snake", &["Hiss", "Snake"]),
+    ("meow", &["Meow", "Cat"]),
+    ("purr", &["Purr", "Cat"]),
+    ("drizzle", &["Rain", "Raindrop", "Rain on surface"]),
+    ("gust", &["Wind", "Wind noise (microphone)"]),
+    ("breeze", &["Wind", "Rustling leaves"]),
+    ("leaves", &["Rustling leaves", "Rustle"]),
+    ("leaf", &["Rustling leaves", "Rustle"]),
+    ("sea", &["Waves, surf", "Ocean"]),
+    ("ocean", &["Ocean", "Waves, surf"]),
+    ("surf", &["Waves, surf", "Ocean"]),
+    ("river", &["Stream", "Water"]),
+    ("brook", &["Stream", "Trickle, dribble"]),
+    ("waterfall", &["Waterfall", "Stream", "Water"]),
+    ("pond", &["Plop", "Splash, splatter", "Water"]),
+    ("plop", &["Plop", "Splash, splatter"]),
+    ("toilet", &["Toilet flush", "Water"]),
+    ("flush", &["Toilet flush", "Water"]),
+    ("tap", &["Water tap, faucet", "Sink (filling or washing)", "Water"]),
+    ("faucet", &["Water tap, faucet", "Sink (filling or washing)"]),
+    ("shower", &["Water", "Bathtub (filling or washing)", "Water tap, faucet"]),
+    ("bath", &["Bathtub (filling or washing)", "Water"]),
+    ("baby", &["Baby cry, infant cry", "Crying, sobbing", "Baby laughter"]),
+    ("sneeze", &["Sneeze"]),
+    ("cough", &["Cough", "Throat clearing"]),
+    ("clap", &["Clapping", "Applause", "Hands"]),
+    ("breath", &["Breathing", "Pant", "Gasp"]),
+    ("breathing", &["Breathing", "Pant", "Gasp"]),
+    ("pant", &["Pant", "Breathing"]),
+    ("gasp", &["Gasp", "Breathing"]),
+    ("giggle", &["Giggle", "Laughter"]),
+    ("chuckle", &["Chuckle, chortle", "Laughter"]),
+    ("snore", &["Snoring", "Breathing"]),
+    ("snoring", &["Snoring", "Breathing"]),
+    ("toothbrush", &["Toothbrush", "Electric toothbrush"]),
+    ("teeth", &["Toothbrush", "Electric toothbrush"]),
+    ("gulp", &["Gargling", "Liquid", "Slosh"]),
+    ("drink", &["Gargling", "Liquid", "Slosh"]),
+    ("slurp", &["Gargling", "Liquid", "Slosh"]),
+    ("chew", &["Chewing, mastication", "Biting", "Crunch"]),
+    ("eat", &["Chewing, mastication", "Biting", "Crunch"]),
+    ("bite", &["Biting", "Chewing, mastication"]),
+    ("finger", &["Finger snapping", "Clicking"]),
+    ("whistling", &["Whistling", "Whistle"]),
+    ("murmur", &["Hubbub, speech noise, speech babble", "Chatter", "Crowd"]),
+    ("chatter", &["Chatter", "Hubbub, speech noise, speech babble"]),
+    ("sliding", &["Sliding door", "Door"]),
+    ("keyboard", &["Computer keyboard", "Typing", "Clicking"]),
+    ("typewriter", &["Typewriter", "Typing", "Clickety-clack"]),
+    ("tick", &["Tick-tock", "Tick", "Clock"]),
+    ("phone", &["Telephone bell ringing", "Ringtone", "Telephone"]),
+    ("telephone", &["Telephone bell ringing", "Ringtone", "Telephone"]),
+    ("ringtone", &["Ringtone", "Telephone"]),
+    ("pencil", &["Writing", "Scratch"]),
+    ("writing", &["Writing", "Scratch"]),
+    ("scissors", &["Scissors", "Tearing"]),
+    ("crumple", &["Crumpling, crinkling", "Rustle"]),
+    ("page", &["Rustle", "Crumpling, crinkling"]),
+    ("book", &["Rustle", "Crumpling, crinkling"]),
+    ("envelope", &["Tearing", "Rustle", "Crumpling, crinkling"]),
+    ("plastic", &["Crumpling, crinkling", "Rustle"]),
+    ("kettle", &["Whistle", "Steam whistle", "Steam"]),
+    ("steam", &["Steam", "Hiss", "Steam whistle"]),
+    ("sizzle", &["Sizzle", "Frying (food)"]),
+    ("frying", &["Frying (food)", "Sizzle"]),
+    ("bacon", &["Frying (food)", "Sizzle"]),
+    ("popcorn", &["Burst, pop", "Crackle"]),
+    ("soda", &["Hiss", "Liquid", "Gurgling"]),
+    ("fizz", &["Hiss", "Liquid"]),
+    ("chair", &["Scrape", "Squeak", "Rub"]),
+    ("drag", &["Scrape", "Squeak", "Rub"]),
+    ("broom", &["Rub", "Scrape"]),
+    ("sweep", &["Rub", "Scrape"]),
+    ("shovel", &["Scrape", "Crunch"]),
+    ("dig", &["Scrape", "Crunch"]),
+    ("stone", &["Thump, thud", "Knock", "Crack"]),
+    ("vacuum", &["Vacuum cleaner"]),
+    ("blender", &["Blender"]),
+    ("dryer", &["Hair dryer"]),
+    ("microwave", &["Microwave oven", "Beep, bleep"]),
+    ("chainsaw", &["Chainsaw", "Power tool"]),
+    ("jackhammer", &["Jackhammer", "Power tool"]),
+    ("mower", &["Lawn mower", "Engine"]),
+    ("motorcycle", &["Motorcycle", "Vehicle", "Engine"]),
+    ("bus", &["Bus", "Vehicle"]),
+    ("subway", &["Subway, metro, underground", "Train", "Rail transport"]),
+    ("airplane", &["Aircraft", "Fixed-wing aircraft, airplane"]),
+    ("jet", &["Jet engine", "Aircraft"]),
+    ("boat", &["Boat, Water vehicle", "Motorboat, speedboat"]),
+    ("traffic", &["Traffic noise, roadway noise", "Vehicle"]),
+    ("street", &["Traffic noise, roadway noise", "Hubbub, speech noise, speech babble"]),
+    ("horn", &["Vehicle horn, car horn, honking", "Toot"]),
+    ("tire", &["Skidding", "Tire squeal"]),
+    ("skid", &["Skidding", "Tire squeal"]),
+    ("bicycle", &["Bicycle", "Bicycle bell"]),
+    ("dial", &["Dial tone", "Telephone dialing, DTMF"]),
+    ("vinyl", &["Scratching (performance technique)", "Scratch"]),
+    ("scratch", &["Scratch", "Scratching (performance technique)"]),
+    ("can", &["Burst, pop", "Hiss", "Chink, clink"]),
+    ("cork", &["Burst, pop"]),
+    ("bowling", &["Bang", "Clatter", "Thump, thud"]),
+    ("heartbeat", &["Heart sounds, heartbeat", "Heart murmur"]),
+    ("heart", &["Heart sounds, heartbeat", "Heart murmur"]),
+    ("stomach", &["Stomach rumble"]),
+    ("tv", &["Television", "Speech"]),
+    ("television", &["Television", "Speech"]),
+    ("radio", &["Radio", "Speech"]),
+    ("washing", &["Mechanisms", "Hum"]),
+    ("fan", &["Mechanical fan"]),
+    ("printer", &["Printer"]),
+    ("camera", &["Camera", "Single-lens reflex camera"]),
+    ("cash", &["Cash register"]),
+    ("sewing", &["Sewing machine"]),
+    ("ratchet", &["Ratchet, pawl"]),
+    ("rumble", &["Rumble"]),
+    ("earthquake", &["Rumble"]),
+    ("avalanche", &["Rumble"]),
+    ("landslide", &["Rumble"]),
+];
+
+/// The AudioSet classes YAMNet names that are sounds in the world (the
+/// music genres and moods, rooms and recording noise left out): words
+/// that name one of them ("cough", "toilet flush", "typewriter") are
+/// heard as it.
+const AUDIOSET: &[&str] = &[
+    "Scratching (performance technique)",
+    "Speech",
+    "Child speech, kid speaking",
+    "Conversation",
+    "Narration, monologue",
+    "Babbling",
+    "Shout",
+    "Bellow",
+    "Whoop",
+    "Yell",
+    "Children shouting",
+    "Screaming",
+    "Whispering",
+    "Laughter",
+    "Baby laughter",
+    "Giggle",
+    "Snicker",
+    "Belly laugh",
+    "Chuckle, chortle",
+    "Crying, sobbing",
+    "Baby cry, infant cry",
+    "Whimper",
+    "Wail, moan",
+    "Sigh",
+    "Singing",
+    "Choir",
+    "Yodeling",
+    "Chant",
+    "Mantra",
+    "Child singing",
+    "Synthetic singing",
+    "Rapping",
+    "Humming",
+    "Groan",
+    "Grunt",
+    "Whistling",
+    "Breathing",
+    "Wheeze",
+    "Snoring",
+    "Gasp",
+    "Pant",
+    "Snort",
+    "Cough",
+    "Throat clearing",
+    "Sneeze",
+    "Sniff",
+    "Run",
+    "Shuffle",
+    "Walk, footsteps",
+    "Chewing, mastication",
+    "Biting",
+    "Gargling",
+    "Stomach rumble",
+    "Burping, eructation",
+    "Hiccup",
+    "Fart",
+    "Hands",
+    "Finger snapping",
+    "Clapping",
+    "Heart sounds, heartbeat",
+    "Heart murmur",
+    "Cheering",
+    "Applause",
+    "Chatter",
+    "Crowd",
+    "Hubbub, speech noise, speech babble",
+    "Children playing",
+    "Animal",
+    "Domestic animals, pets",
+    "Dog",
+    "Bark",
+    "Yip",
+    "Howl",
+    "Bow-wow",
+    "Growling",
+    "Whimper (dog)",
+    "Cat",
+    "Purr",
+    "Meow",
+    "Hiss",
+    "Caterwaul",
+    "Livestock, farm animals, working animals",
+    "Horse",
+    "Clip-clop",
+    "Neigh, whinny",
+    "Cattle, bovinae",
+    "Moo",
+    "Cowbell",
+    "Pig",
+    "Oink",
+    "Goat",
+    "Bleat",
+    "Sheep",
+    "Fowl",
+    "Chicken, rooster",
+    "Cluck",
+    "Crowing, cock-a-doodle-doo",
+    "Turkey",
+    "Gobble",
+    "Duck",
+    "Quack",
+    "Goose",
+    "Honk",
+    "Wild animals",
+    "Roaring cats (lions, tigers)",
+    "Roar",
+    "Bird",
+    "Bird vocalization, bird call, bird song",
+    "Chirp, tweet",
+    "Squawk",
+    "Pigeon, dove",
+    "Coo",
+    "Crow",
+    "Caw",
+    "Owl",
+    "Hoot",
+    "Bird flight, flapping wings",
+    "Canidae, dogs, wolves",
+    "Rodents, rats, mice",
+    "Mouse",
+    "Patter",
+    "Insect",
+    "Cricket",
+    "Mosquito",
+    "Fly, housefly",
+    "Buzz",
+    "Bee, wasp, etc.",
+    "Frog",
+    "Croak",
+    "Snake",
+    "Rattle",
+    "Whale vocalization",
+    "Drum",
+    "Snare drum",
+    "Bass drum",
+    "Cymbal",
+    "Wood block",
+    "Tambourine",
+    "Maraca",
+    "Gong",
+    "Tubular bells",
+    "Bell",
+    "Church bell",
+    "Jingle bell",
+    "Bicycle bell",
+    "Tuning fork",
+    "Chime",
+    "Wind chime",
+    "Wind",
+    "Rustling leaves",
+    "Wind noise (microphone)",
+    "Thunderstorm",
+    "Thunder",
+    "Water",
+    "Rain",
+    "Raindrop",
+    "Rain on surface",
+    "Stream",
+    "Waterfall",
+    "Ocean",
+    "Waves, surf",
+    "Steam",
+    "Gurgling",
+    "Fire",
+    "Crackle",
+    "Vehicle",
+    "Boat, Water vehicle",
+    "Sailboat, sailing ship",
+    "Rowboat, canoe, kayak",
+    "Motorboat, speedboat",
+    "Ship",
+    "Motor vehicle (road)",
+    "Car",
+    "Vehicle horn, car horn, honking",
+    "Toot",
+    "Car alarm",
+    "Power windows, electric windows",
+    "Skidding",
+    "Tire squeal",
+    "Car passing by",
+    "Race car, auto racing",
+    "Truck",
+    "Air brake",
+    "Air horn, truck horn",
+    "Reversing beeps",
+    "Ice cream truck, ice cream van",
+    "Bus",
+    "Emergency vehicle",
+    "Police car (siren)",
+    "Ambulance (siren)",
+    "Fire engine, fire truck (siren)",
+    "Motorcycle",
+    "Traffic noise, roadway noise",
+    "Rail transport",
+    "Train",
+    "Train whistle",
+    "Train horn",
+    "Railroad car, train wagon",
+    "Train wheels squealing",
+    "Subway, metro, underground",
+    "Aircraft",
+    "Aircraft engine",
+    "Jet engine",
+    "Propeller, airscrew",
+    "Helicopter",
+    "Fixed-wing aircraft, airplane",
+    "Bicycle",
+    "Skateboard",
+    "Engine",
+    "Light engine (high frequency)",
+    "Dental drill, dentist's drill",
+    "Lawn mower",
+    "Chainsaw",
+    "Medium engine (mid frequency)",
+    "Heavy engine (low frequency)",
+    "Engine knocking",
+    "Engine starting",
+    "Idling",
+    "Accelerating, revving, vroom",
+    "Door",
+    "Doorbell",
+    "Ding-dong",
+    "Sliding door",
+    "Slam",
+    "Knock",
+    "Tap",
+    "Squeak",
+    "Cupboard open or close",
+    "Drawer open or close",
+    "Dishes, pots, and pans",
+    "Cutlery, silverware",
+    "Chopping (food)",
+    "Frying (food)",
+    "Microwave oven",
+    "Blender",
+    "Water tap, faucet",
+    "Sink (filling or washing)",
+    "Bathtub (filling or washing)",
+    "Hair dryer",
+    "Toilet flush",
+    "Toothbrush",
+    "Electric toothbrush",
+    "Vacuum cleaner",
+    "Zipper (clothing)",
+    "Keys jangling",
+    "Coin (dropping)",
+    "Scissors",
+    "Electric shaver, electric razor",
+    "Shuffling cards",
+    "Typing",
+    "Typewriter",
+    "Computer keyboard",
+    "Writing",
+    "Alarm",
+    "Telephone",
+    "Telephone bell ringing",
+    "Ringtone",
+    "Telephone dialing, DTMF",
+    "Dial tone",
+    "Busy signal",
+    "Alarm clock",
+    "Siren",
+    "Civil defense siren",
+    "Buzzer",
+    "Smoke detector, smoke alarm",
+    "Fire alarm",
+    "Foghorn",
+    "Whistle",
+    "Steam whistle",
+    "Mechanisms",
+    "Ratchet, pawl",
+    "Clock",
+    "Tick",
+    "Tick-tock",
+    "Gears",
+    "Pulleys",
+    "Sewing machine",
+    "Mechanical fan",
+    "Air conditioning",
+    "Cash register",
+    "Printer",
+    "Camera",
+    "Single-lens reflex camera",
+    "Tools",
+    "Hammer",
+    "Jackhammer",
+    "Sawing",
+    "Filing (rasp)",
+    "Sanding",
+    "Power tool",
+    "Drill",
+    "Explosion",
+    "Gunshot, gunfire",
+    "Machine gun",
+    "Fusillade",
+    "Artillery fire",
+    "Cap gun",
+    "Fireworks",
+    "Firecracker",
+    "Burst, pop",
+    "Eruption",
+    "Boom",
+    "Wood",
+    "Chop",
+    "Splinter",
+    "Crack",
+    "Glass",
+    "Chink, clink",
+    "Shatter",
+    "Liquid",
+    "Splash, splatter",
+    "Slosh",
+    "Squish",
+    "Drip",
+    "Pour",
+    "Trickle, dribble",
+    "Gush",
+    "Fill (with liquid)",
+    "Spray",
+    "Pump (liquid)",
+    "Stir",
+    "Boiling",
+    "Sonar",
+    "Arrow",
+    "Whoosh, swoosh, swish",
+    "Thump, thud",
+    "Thunk",
+    "Electronic tuner",
+    "Effects unit",
+    "Chorus effect",
+    "Basketball bounce",
+    "Bang",
+    "Slap, smack",
+    "Whack, thwack",
+    "Smash, crash",
+    "Breaking",
+    "Bouncing",
+    "Whip",
+    "Flap",
+    "Scratch",
+    "Scrape",
+    "Rub",
+    "Roll",
+    "Crushing",
+    "Crumpling, crinkling",
+    "Tearing",
+    "Beep, bleep",
+    "Ping",
+    "Ding",
+    "Clang",
+    "Squeal",
+    "Creak",
+    "Rustle",
+    "Whir",
+    "Clatter",
+    "Sizzle",
+    "Clicking",
+    "Clickety-clack",
+    "Rumble",
+    "Plop",
+    "Jingle, tinkle",
+    "Hum",
+    "Zing",
+    "Boing",
+    "Crunch",
+    "Sine wave",
+    "Harmonic",
+    "Chirp tone",
+    "Pulse",
+    "Television",
+    "Radio",
+    "Static",
 ];
 
 /// Lowercase words, stemmed ("falls" -> "fall", "knocked" -> "knock").
@@ -1163,13 +1872,36 @@ fn norm(w: &str) -> String {
     crate::library::stem(&w)
 }
 
-/// The AudioSet classes the words name (most specific first).
+/// A word as compared with table words and class names: stemmed, a final
+/// "e" dropped ("sneezing" and "Sneeze" meet).
+fn key(w: &str) -> String {
+    let s = norm(w);
+    match s.strip_suffix('e') {
+        Some(b) if b.len() >= 3 => b.to_string(),
+        _ => s,
+    }
+}
+
+/// Words that never name a class by themselves.
+const NOT_NAMES: &[&str] = &[
+    "a", "an", "the", "of", "on", "in", "into", "onto", "and", "or", "to", "with", "by", "at", "from", "through", "while", "after", "over",
+    "sound", "sounds", "far", "away", "close", "nearby", "hard", "fast", "very", "is", "it", "its", "his", "her", "their", "up", "down",
+    "one", "two", "etc", "big", "small", "heavy", "light", "high", "low", "short", "long", "next", "some", "person", "man", "woman",
+];
+
+/// The AudioSet classes the words name (most specific first): those a
+/// table of everyday words gives, then the classes whose own name the
+/// words say ("cough", "toilet flush", "rooster" for "Chicken, rooster").
 pub fn classes_for(words: &str) -> Vec<&'static str> {
+    let ws: Vec<String> = words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !NOT_NAMES.contains(&w.to_lowercase().as_str()))
+        .map(key)
+        .collect();
     let mut out: Vec<&'static str> = Vec::new();
-    for w in words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
-        let s = norm(w);
+    for s in &ws {
         for (k, cs) in WORD_CLASSES {
-            if norm(k) == s {
+            if key(k) == *s {
                 for c in *cs {
                     if !out.contains(c) {
                         out.push(c);
@@ -1178,7 +1910,136 @@ pub fn classes_for(words: &str) -> Vec<&'static str> {
             }
         }
     }
+    // Class names: each comma-separated name of a class ("Chicken,
+    // rooster") is said when all its words are, or half of them and two.
+    let mut named: Vec<(f32, &'static str)> = Vec::new();
+    for c in AUDIOSET {
+        let mut best = 0.0f32;
+        for alt in c.split(", ") {
+            let aw: Vec<String> = alt
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty() && !NOT_NAMES.contains(&w.to_lowercase().as_str()))
+                .map(key)
+                .collect();
+            if aw.is_empty() {
+                continue;
+            }
+            let hits = aw.iter().filter(|w| ws.contains(w)).count();
+            let frac = hits as f32 / aw.len() as f32;
+            if frac >= 1.0 || (frac >= 0.5 && hits >= 2) {
+                best = best.max(frac + 0.25 * hits as f32);
+            }
+        }
+        if best > 0.0 {
+            named.push((best, c));
+        }
+    }
+    named.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, c) in named {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
     out
+}
+
+/// The classes the words name, each with how surely the words mean it
+/// (0..1) and which words name it (bit i: the i-th distinct word): a
+/// class whose whole name is said in two or more words ("fire alarm") 1,
+/// one said in one word 0.9; from the table of everyday words 0.9, 0.75,
+/// 0.6 down its list, less (x0.8) for a word that is not one of `main`
+/// (the words that chose the recipe), so "metal scrape" is a scrape
+/// before it is metal.
+pub fn class_weights(words: &str, main: &[String]) -> Vec<(&'static str, f32, u32)> {
+    let mut ws: Vec<String> = Vec::new();
+    for w in words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !NOT_NAMES.contains(&w.to_lowercase().as_str()))
+    {
+        let k = key(w);
+        if !ws.contains(&k) && ws.len() < 32 {
+            ws.push(k);
+        }
+    }
+    let mains: Vec<String> = main.iter().map(|w| key(w)).collect();
+    let mut out: Vec<(&'static str, f32, u32)> = Vec::new();
+    let mut put = |c: &'static str, w: f32, bits: u32| match out.iter_mut().find(|(x, _, _)| *x == c) {
+        Some(e) => {
+            e.1 = e.1.max(w);
+            e.2 |= bits;
+        }
+        None => out.push((c, w, bits)),
+    };
+    for (i, s) in ws.iter().enumerate() {
+        let k = if mains.is_empty() || mains.contains(s) { 1.0 } else { 0.8 };
+        for (t, cs) in WORD_CLASSES {
+            if key(t) == *s {
+                for (j, c) in cs.iter().enumerate() {
+                    put(c, k * (0.9 - 0.15 * j.min(2) as f32), 1 << i);
+                }
+            }
+        }
+    }
+    for c in AUDIOSET {
+        let mut best = 0.0f32;
+        let mut bits = 0u32;
+        for alt in c.split(", ") {
+            let aw: Vec<String> = alt
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty() && !NOT_NAMES.contains(&w.to_lowercase().as_str()))
+                .map(key)
+                .collect();
+            if aw.is_empty() {
+                continue;
+            }
+            let hit: Vec<usize> = ws.iter().enumerate().filter(|(_, w)| aw.contains(w)).map(|(i, _)| i).collect();
+            let full = aw.iter().all(|w| ws.contains(w));
+            let v = if full {
+                if hit.len() >= 2 { 1.0 } else { 0.9 }
+            } else if hit.len() >= 2 && 2 * hit.len() >= aw.len() {
+                0.8
+            } else {
+                0.0
+            };
+            if v > best {
+                best = v;
+                bits = hit.iter().fold(0, |b, i| b | (1 << i));
+            }
+        }
+        if best > 0.0 {
+            put(c, best, bits);
+        }
+    }
+    out
+}
+
+/// How strongly a recording was heard as what the words name: for each
+/// word that names classes, the best of them it was heard as (score x
+/// weight); the best word counts most, and the rest on average, so a
+/// recording heard as both "glass" and "breaking" beats a clink.
+fn heard_as(f: &Found, w: &[(&str, f32, u32)]) -> f32 {
+    let all = w.iter().fold(0u32, |b, x| b | x.2);
+    let mut best = 0.0f32;
+    let mut sum = 0.0f32;
+    let mut n = 0;
+    for i in 0..32 {
+        if all & (1 << i) == 0 {
+            continue;
+        }
+        let b = f
+            .classes
+            .iter()
+            .filter_map(|(c, v)| {
+                w.iter()
+                    .find(|(x, _, bits)| bits & (1 << i) != 0 && x.eq_ignore_ascii_case(c))
+                    .map(|(_, k, _)| v * k)
+            })
+            .fold(0.0, f32::max);
+        best = best.max(b);
+        sum += b;
+        n += 1;
+    }
+    if n == 0 { 0.0 } else { 0.6 * best + 0.4 * sum / n as f32 }
 }
 
 /// Do the words describe something abstract (an interface beep, a
@@ -1292,8 +2153,76 @@ const TARGET_LUFS: f32 = -12.0;
 /// Recordings per layer: a few, so repeated plays (seeds) differ.
 const POOL: usize = 4;
 
+/// Recordings the layer that carries the words may lead with: each is a
+/// version the judge hears.
+const LEAD_POOL: usize = 12;
+
+/// Recordings heard as what the words name that join the search.
+const HEARD: usize = 30;
+
+/// Seconds of a texture (rain, fire, footsteps) a sound takes.
+const TEXTURE_S: f32 = 4.0;
+
+/// AudioSet classes that go on rather than happen once.
+const TEXTURES: &[&str] = &[
+    "Fire",
+    "Crackle",
+    "Rain",
+    "Rain on surface",
+    "Wind",
+    "Rustling leaves",
+    "Stream",
+    "Waterfall",
+    "Ocean",
+    "Waves, surf",
+    "Water tap, faucet",
+    "Boiling",
+    "Frying (food)",
+    "Sizzle",
+    "Crowd",
+    "Hubbub, speech noise, speech babble",
+    "Chatter",
+    "Applause",
+    "Cheering",
+    "Walk, footsteps",
+    "Run",
+    "Clip-clop",
+    "Typing",
+    "Computer keyboard",
+    "Typewriter",
+    "Snoring",
+    "Breathing",
+    "Insect",
+    "Cricket",
+    "Mosquito",
+    "Bee, wasp, etc.",
+    "Engine",
+    "Idling",
+    "Traffic noise, roadway noise",
+    "Train",
+    "Helicopter",
+    "Aircraft",
+    "Mechanical fan",
+    "Air conditioning",
+    "Vacuum cleaner",
+    "Blender",
+    "Hair dryer",
+    "Electric toothbrush",
+    "Toothbrush",
+    "Tick-tock",
+    "Chewing, mastication",
+    "Purr",
+    "Thunderstorm",
+    "Rumble",
+    "Static",
+    "White noise",
+    "Siren",
+    "Television",
+    "Radio",
+];
+
 /// Versions rendered and judged (different recordings, fewer layers).
-const CANDIDATES: usize = 6;
+const CANDIDATES: usize = 12;
 
 /// Make a sound effect from words out of the shelf's recordings, or None
 /// when the library has nothing for them (see [`design_or_explain`]).
@@ -1426,6 +2355,15 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
     } else {
         targets.clone()
     };
+    let main: Vec<String> = chosen.as_ref().map(|(_, _, h)| h.clone()).unwrap_or_default();
+    let gate_w: Vec<(&str, f32, u32)> = if targets.is_empty() {
+        gate.iter().map(|c| (*c, 0.8, 1)).collect()
+    } else {
+        class_weights(words, &main)
+    };
+    // The classes the words themselves name lead; the recipe's broad ones
+    // count a little.
+    let broad: Vec<&str> = recipe.map(|r| r.classes.to_vec()).unwrap_or_default();
     if let Some(r) = recipe {
         for c in r.classes {
             if !targets.contains(c) {
@@ -1433,6 +2371,14 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
             }
         }
     }
+    // The sound goes on rather than happening once when the class the
+    // words most surely name is a texture (or the words say steps, plural).
+    let texture = gate_w
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .is_some_and(|(c, _, _)| TEXTURES.contains(c))
+        || has(&["footsteps", "steps", "walking", "running", "sprinting", "galloping"]);
+    let heard_known = shelf.libraries.iter().any(|l| l.entries.iter().any(|e| !e.classes.is_empty()));
     let generic_layer = [l("take", "", 0.0, 1.0, 0.0).own().long(8.0)];
     let layers: &[Layer] = recipe.map(|r| r.layers).unwrap_or(&generic_layer);
     let is_generic = recipe.is_none_or(|r| r.generic);
@@ -1456,14 +2402,21 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
         if q.trim().is_empty() {
             q = words.to_string();
         }
-        let max = if long { ly.max_s * 2.0 } else { ly.max_s };
+        // A sound that goes on (rain, fire, footsteps, a crowd) is heard
+        // as itself only over a few seconds: the lead layer takes that
+        // much of a longer recording.
+        let bed = i == 0 && texture;
+        let max_s = if bed { ly.max_s.max(30.0) } else { ly.max_s };
+        let max = if long { max_s * 2.0 } else { max_s };
         let mut found = shelf.find(&q, 40, Some(max));
         if i == 0 && is_generic {
             // Only recordings that match the words themselves (by name,
             // tags or folder) or were heard as what they name.
             found.retain(|f| f.hits.iter().any(|h| key.contains(h)) || f.class_score(&gate) >= 0.15);
-            if !gate.is_empty() {
-                for f in shelf.find_heard(&gate, 12, Some(max)) {
+        }
+        if i == 0 && !gate.is_empty() {
+            {
+                for f in shelf.find_heard(&gate, HEARD, Some(max)) {
                     if !found.iter().any(|g| g.id == f.id) {
                         found.push(f);
                     }
@@ -1471,12 +2424,49 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
             }
         }
         // Best first: the words, what it was heard as, and a recording
-        // over a designed sound.
-        let rank = |f: &Found| f.score + 3.0 * f.class_score(&targets) + 1.0 * f.recorded_score();
-        found.sort_by(|a, b| rank(b).total_cmp(&rank(a)).then_with(|| a.id.cmp(&b.id)));
+        // over a designed sound. For the layer that carries the words,
+        // when the library says what its recordings were heard as, being
+        // heard as what the words name counts most: a recording named
+        // "water" that sounds like a drip is not a waterfall.
+        let lead = i == 0 && heard_known;
+        let by_name = |f: &Found| f.score + 3.0 * f.class_score(&targets) + 1.0 * f.recorded_score();
+        let rank = |f: &Found| {
+            if lead {
+                0.5 * f.score + 7.0 * heard_as(f, &gate_w) + 1.5 * f.class_score(&broad) + f.recorded_score()
+            } else {
+                by_name(f)
+            }
+        };
         let second = ly.name.ends_with('2');
+        found.retain(|f| !taken.contains(&f.id) || second);
+        found.sort_by(|a, b| rank(b).total_cmp(&rank(a)).then_with(|| a.id.cmp(&b.id)));
         let top = found.first().map(rank).unwrap_or(0.0);
-        let found: Vec<Found> = found.into_iter().filter(|f| !taken.contains(&f.id) || second).take(POOL).collect();
+        let mut good: Vec<Found> = found.iter().filter(|f| rank(f) >= 0.5 * top).cloned().collect();
+        if lead {
+            // Versions led by the best matches by name too (the judge
+            // chooses): the class a recording was heard as is measured on
+            // the whole file, and names sometimes know better.
+            let mut names = found.clone();
+            names.sort_by(|a, b| by_name(b).total_cmp(&by_name(a)).then_with(|| a.id.cmp(&b.id)));
+            let top_n = names.first().map(by_name).unwrap_or(0.0);
+            let by_class = std::mem::take(&mut good);
+            let named: Vec<Found> = names.into_iter().filter(|f| by_name(f) >= 0.5 * top_n).collect();
+            for k in 0..by_class.len().max(named.len()) {
+                for f in [by_class.get(k), named.get(k)].into_iter().flatten() {
+                    if !good.iter().any(|g| g.id == f.id) {
+                        good.push(f.clone());
+                    }
+                }
+            }
+        }
+        let pool = if i == 0 { LEAD_POOL } else { POOL };
+        let leads = good.len().clamp(1, pool);
+        for f in found {
+            if !good.iter().any(|g| g.id == f.id) {
+                good.push(f);
+            }
+        }
+        let found: Vec<Found> = good.into_iter().take(pool).collect();
         if found.is_empty() {
             if i == 0 {
                 let mut searched = vec![format!("words: {}", q.trim())];
@@ -1498,7 +2488,6 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
             continue;
         }
         taken.extend(found.iter().map(|f| f.id.clone()));
-        let leads = found.iter().filter(|f| rank(f) >= 0.5 * top).count().max(1);
         let mut t = Take {
             onset: ly.onset,
             pick: Pick::Cycle,
@@ -1510,8 +2499,9 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
         if (speed - 1.0).abs() > 1e-3 {
             t.speed = (speed * 100.0).round() / 100.0;
         }
-        if ly.cut > 0.0 {
-            let c = (ly.cut * cut_k * 100.0).round() / 100.0;
+        let cut = if bed { ly.cut.max(TEXTURE_S) } else { ly.cut };
+        if cut > 0.0 {
+            let c = (cut * cut_k * 100.0).round() / 100.0;
             t.len = Some(c);
             t.fade_out = ((c * 0.4).min(0.15) * 1000.0).round() / 1000.0;
         }
@@ -1562,10 +2552,14 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
     // The versions: the recording that plays first moved along each
     // layer's pool (so another one leads), all layers or the first two.
     let most = built.iter().map(|b| b.leads).max().unwrap_or(1);
+    // Everyday sounds are often best as one well-chosen recording: the
+    // lead layer alone is a version too.
     let mut versions: Vec<(usize, usize)> = (0..most.min(CANDIDATES)).map(|r| (r, built.len())).collect();
     if built.len() > 2 {
-        let extra: Vec<(usize, usize)> = (0..most.min(CANDIDATES / 2)).map(|r| (r, 2)).collect();
-        versions.extend(extra);
+        versions.extend((0..most.min(CANDIDATES / 4)).map(|r| (r, 2)));
+    }
+    if built.len() > 1 {
+        versions.extend((0..most.min(CANDIDATES / 2)).map(|r| (r, 1)));
     }
     let write = |rot: usize, n: usize| -> (String, Vec<DesignedLayer>, Vec<&Found>) {
         let mut lines = String::new();
@@ -1626,10 +2620,13 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
             }
         };
         score -= 3.0 * p_synth;
+        // Matching a target description: YAMNet is not in the engine, so
+        // the class is what the index says its lead recording was heard
+        // as (measured on the source file, not on this mix).
         let known = plays.first().is_some_and(|f| !f.classes.is_empty());
-        let class_match = known.then(|| plays[0].class_score(&targets));
+        let class_match = known.then(|| heard_as(plays[0], &gate_w).max(0.5 * plays[0].class_score(&broad)));
         if let Some(c) = class_match {
-            score += 3.0 * c;
+            score += 4.0 * c;
         }
         score += 0.5 * plays.first().map(|f| f.recorded_score()).unwrap_or(0.5);
         cands.push((
@@ -1741,8 +2738,12 @@ mod tests {
         assert_eq!(pick("dog bark"), Some("animal"));
         assert_eq!(pick("splashing footsteps in puddles"), Some("footstep"));
         assert_eq!(pick("dagger scraping on a sword"), Some("scrape"));
+        assert_eq!(pick("stomach rumbling"), Some("body"));
+        assert_eq!(pick("slurping soup"), Some("food and drink"));
+        assert_eq!(pick("bow string release"), Some("string"));
+        assert_eq!(pick("bowling strike"), Some("ball games"));
         // A lone broad word picks nothing.
-        assert_eq!(pick("stomach rumbling"), None);
+        assert_eq!(pick("a blow"), None);
     }
 
     #[test]
@@ -1753,6 +2754,53 @@ mod tests {
         assert!(is_abstract("ui beep"));
         assert!(!is_abstract("airplane flying over"));
         assert!(!is_abstract("dog bark"));
+    }
+
+    #[test]
+    fn the_word_table_names_real_classes() {
+        for (w, cs) in WORD_CLASSES {
+            for c in *cs {
+                assert!(
+                    AUDIOSET.contains(c) || *c == "Sound effect",
+                    "'{w}': '{c}' is not an AudioSet class YAMNet names"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn class_names_said_in_words_are_found_and_weighed() {
+        let c = classes_for("person sneezing");
+        assert!(c.contains(&"Sneeze"), "{c:?}");
+        let c = classes_for("toilet flush");
+        assert!(c.contains(&"Toilet flush"), "{c:?}");
+        // Music genres are not sounds in the world.
+        assert!(!classes_for("heavy axe swing").contains(&"Swing music"));
+        let w = class_weights("fire alarm", &["fire".to_string()]);
+        let get = |c: &str| w.iter().find(|x| x.0 == c).map(|x| x.1).unwrap_or(0.0);
+        assert!(get("Fire alarm") > get("Fire"), "{w:?}");
+        // A recording heard as both words beats a clink heard as one.
+        let w = class_weights("glass breaking", &["glass".to_string()]);
+        let mk = |cl: &[(&str, f32)]| Found {
+            id: "x".into(),
+            licence: String::new(),
+            author: String::new(),
+            source: String::new(),
+            seconds: 1.0,
+            tags: vec![],
+            description: String::new(),
+            measures: Default::default(),
+            library: String::new(),
+            file: String::new(),
+            score: 0.0,
+            classes: cl.iter().map(|(c, v)| (c.to_string(), *v)).collect(),
+            synth_p: None,
+            recorded: None,
+            hits: vec![],
+        };
+        let clink = mk(&[("Glass", 0.953), ("Chink, clink", 0.845), ("Ding", 0.19)]);
+        let breaking = mk(&[("Chink, clink", 0.95), ("Glass", 0.927), ("Breaking", 0.286)]);
+        assert!(heard_as(&breaking, &w) > heard_as(&clink, &w));
     }
 
     #[test]

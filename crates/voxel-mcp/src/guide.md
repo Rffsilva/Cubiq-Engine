@@ -624,7 +624,11 @@ each other and with synthesized voices; see "Real recordings: takes" in
   zaps and fire. Generic recipes cover doors (knock, slam, creak),
   glass, bells, water (splash, pour, drip, waves), weather (rain,
   thunder, wind), wood, animals, vehicles, voices and crowds, machines,
-  cloth and paper, scrapes, small things (coins, keys, chains) and pops:
+  cloth and paper, scrapes, small things (coins, keys, chains), pops,
+  food and drink (eating, slurping, sizzling, fizzing), hisses and
+  whistles (steam, air, a kettle), the body (a heartbeat), ball games
+  (bouncing, bowling), writing and scratching (a pencil, a record) and
+  strings (a bow string released):
   they take the 1-3 recordings whose names, tags or folders match your
   words, or that a listening model heard as what the words name, and
   shape them lightly. The recipe is the one whose words weigh most,
@@ -636,11 +640,26 @@ each other and with synthesized voices; see "Real recordings: takes" in
   `recorded` (also read from a library's `index.tsv`) are searched by
   sound too: recordings heard as what the words name come first, and
   recordings before designed or synthesized sounds; `sound_find` shows
-  `classes`, `synth_p` and `recorded`. Several versions (another
-  recording first, fewer layers) are rendered and judged (realism for
-  the kind, p_synth, how well the main recording was heard as the
-  words); the best is kept and `candidates` lists them all with their
-  scores (the chosen one marked, also said in `used`). When nothing in
+  `classes`, `synth_p` and `recorded`. The classes come from a table of
+  everyday words ("rooster" is "Chicken, rooster" and "Crowing", "tap
+  running" is "Water tap, faucet") and from the AudioSet class names
+  your words say ("person coughing" is "Cough", "toilet flush" is
+  "Toilet flush", "fire alarm" is "Fire alarm" before "Fire"; music
+  genres never count). Each word counts: a recording heard as both
+  "glass" and "breaking" beats a glass clink. For the layer that carries
+  your words, being heard as what they name weighs more than the file's
+  name. A sound that goes on (rain, fire, a crowd, an engine, typing, or
+  steps in the plural: "footsteps", "walking") takes about 4 s of a
+  longer recording; a single hit stays short. Up to 12 versions are
+  rendered and judged: each of the best recordings (by what it was heard
+  as, and by name) leading, the first two layers, and the lead layer
+  alone (everyday sounds are often best as one well-chosen recording);
+  realism for the kind, p_synth and how strongly the lead recording was
+  heard as the words decide. That last one is what the library's index
+  says about the source file (the engine has no listening model of its
+  own), not a hearing of the rendered mix. The best is kept and
+  `candidates` lists them all with their scores (the chosen one marked,
+  also said in `used`); about 1-2 s per sound. When nothing in
   the library fits, `sound_design` says so (an error naming what was
   searched: words and classes) and points to `sound_find`,
   `sound_library` and `synth: true`; it only synthesizes by itself when
