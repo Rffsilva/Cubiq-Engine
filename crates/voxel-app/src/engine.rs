@@ -367,6 +367,11 @@ impl Engine {
         l.fog_sun = p.fog_sun;
         l.water_waves = p.water_waves;
         l.room_light = p.room_light;
+        l.toon = if p.toon { 1.0 } else { 0.0 };
+        l.outline_width = p.outline_width;
+        l.toon_shadow = p.toon_shadow;
+        l.outline_own = if p.outline_colour.is_some() { 0.0 } else { 1.0 };
+        l.outline_colour = p.outline_colour.unwrap_or_default();
         self.renderer.wind = voxel_render::strands::Wind {
             strength: p.wind,
             heading: p.wind_heading,

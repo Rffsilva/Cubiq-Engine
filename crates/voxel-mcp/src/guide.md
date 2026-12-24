@@ -324,6 +324,18 @@ go back to if they do not like the result.
   lighter shadows), `bounce` (light reflected off the ground under
   overhangs), `exposure`, `glow`, and colour overrides. Compare times
   with `lighting_preview` from one camera before choosing.
+- A drawn, anime look for smooth figures: `lighting_set {"figure_light":
+  "toon"}` (or `game.set_lighting{figure_light = "toon"}` for the whole
+  game) lights every smooth character in two flat tones with a clear
+  edge, from a key light tied to the camera. The shadow side is a tint
+  (`toon_shadow`, default `"#d5c2d5"`, a soft violet), there is no gloss
+  or corner darkening, cast sunlight keeps a hard edge, and a line is
+  drawn where a figure ends or one part passes in front of another
+  (`outline_width` in pixels of a 1080-high picture, default 2.5, 0 = no
+  line; `outline_colour`, default a dark shade of the figure's own
+  colour). The world and voxel characters are lit as before. Check with
+  `play_view` against `model_look`, which draws Clay's `style anime` the
+  same way.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and

@@ -64,6 +64,35 @@ fn around(p: vec3<f32>, n: vec3<f32>, who: i32) -> vec3<f32> {
     return g * mix(vec3<f32>(0.24, 0.16, 0.13), vec3<f32>(1.0), free);
 }
 
+// Light from round about without what the body keeps off itself: the toon
+// look wants one flat light over the whole figure.
+fn around_flat(p: vec3<f32>, n: vec3<f32>, who: i32) -> vec3<f32> {
+    let f = people.figures[u32(max(who, 0))];
+    let h = clamp((p.y - f.ball.y) / (PROBE_STEP * f.ball.w), -1.0, 1.0) + 1.0;
+    let k = min(u32(h), 1u);
+    let base = (f.probe & 0xffffu) * 18u + k * 6u;
+    let side = select(vec3<u32>(0u), vec3<u32>(1u), n < vec3<f32>(0.0)) + vec3<u32>(0u, 2u, 4u);
+    let w = n * n;
+    let low = probes[base + side.x].xyz * w.x + probes[base + side.y].xyz * w.y + probes[base + side.z].xyz * w.z;
+    let high = probes[base + 6u + side.x].xyz * w.x + probes[base + 6u + side.y].xyz * w.y + probes[base + 6u + side.z].xyz * w.z;
+    return select(gi_ambient(n), mix(low, high, h - f32(k)), who >= 0);
+}
+
+// Is the pixel `r` pixels from c, in any of 8 directions, off the figure
+// or well behind it? Then c is on the figure's edge.
+fn toon_edge(c: vec2<i32>, t: f32, r: f32) -> bool {
+    let top = vec2<i32>(i32(frame.width) - 1, i32(frame.height) - 1);
+    for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.7853982;
+        let q = clamp(c + vec2<i32>(round(vec2<f32>(cos(a), sin(a)) * r)), vec2<i32>(0), top);
+        let far = textureLoad(g_far, q, 0).x;
+        if (far <= 0.0 || far > t * 1.02 + 0.03) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Reflected highlight (GGX) times pi, for a light colour that already holds
 // it, as the world's shading does.
 fn gloss(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
@@ -219,6 +248,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             col += light.sun_colour * gloss(n, v, sun, max(rough, 0.08), f0) * lit;
             col += mirror * sheen_all(f0, rough, nv) * dent;
+        }
+    }
+    // TOON: one light over the whole figure in two tones, from a key
+    // direction tied to the camera; the shadow side is a tint, sunlight
+    // has a hard edge, and a line is drawn where the figure ends or one
+    // part passes in front of another.
+    if (light.toon > 0.5) {
+        let up = vec3<f32>(0.0, 1.0, 0.0);
+        let key = normalize(up + v * 0.75 + cross(v, up) * 0.55);
+        let mid = normalize(up * 0.8 + v);
+        let round_about = around_flat(p, mid, who) + lamp_light(p, mid);
+        let tone = smoothstep(0.08, 0.14, dot(normalize(mix(ng, n, 0.3)), key));
+        let sunny = smoothstep(0.1, 0.16, nl) * smoothstep(0.4, 0.6, lit);
+        let shade = mix(light.toon_shadow, vec3<f32>(1.0), max(tone, sunny));
+        col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45));
+        let wide = light.outline_width * f32(frame.height) / 1080.0;
+        if (wide >= 0.5) {
+            let r = max(wide, 1.0);
+            // Thick lines look half way out too, so thin parts are not missed.
+            if (toon_edge(c, t, r) || (r >= 3.0 && toon_edge(c, t, r * 0.5))) {
+                col = select(light.outline_colour, albedo * round_about * vec3<f32>(0.10, 0.06, 0.08), light.outline_own > 0.5);
+            }
         }
     }
     col += albedo * (own * GLOW_SCALE * light.glow);

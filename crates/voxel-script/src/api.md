@@ -1209,7 +1209,9 @@ have to keep them itself.
   settings for everyone while the game runs, with the same names as
   the lighting_set tool: `sun_strength`, `sun_colour`, `sky_colour`,
   `horizon_colour`, `ambient`, `fog_m`, `fog_height`, `wind`, `exposure`,
-  `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`...
+  `glow`, `bloom`, `saturation`, `contrast`, `warmth`, `vignette`,
+  `figure_light = "toon"` (smooth figures drawn in two flat tones with a
+  line; `toon_shadow`, `outline_colour`, `outline_width`)...
   Settings left out stay as they are (a running day-night cycle goes
   on). `game.set_lighting(nil)` goes back to the world's own lighting.
   The world's lighting file is not changed.

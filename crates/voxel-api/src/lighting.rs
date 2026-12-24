@@ -117,7 +117,49 @@ pub struct Lighting {
     /// Where the wind blows to, degrees from +x towards +z.
     #[serde(default = "wind_heading_default")]
     pub wind_heading: f64,
+    /// How smooth figures (characters and creatures made of smooth
+    /// models) are lit: "real" (soft light, highlights, darker corners)
+    /// or "toon", a drawn anime look: two flat tones with a clear edge,
+    /// shadow as a tint, no gloss, sunlight with a hard edge and a dark
+    /// line round each figure and where one part passes in front of
+    /// another. The world itself is lit as before.
+    #[serde(default, skip_serializing_if = "FigureLight::is_real")]
+    pub figure_light: FigureLight,
+    /// "toon": the colour of the shadow side, "#rrggbb" (multiplies the
+    /// figure's colour; default "#d5c2d5", a soft violet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toon_shadow: Option<String>,
+    /// "toon": the line's colour, "#rrggbb" (default: a dark shade of the
+    /// figure's own colour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_colour: Option<String>,
+    /// "toon": the line's width in pixels of a picture 1080 high (wider
+    /// pictures get a wider line); 0 = no line.
+    #[serde(default = "outline_width_default")]
+    pub outline_width: f64,
 }
+
+/// How smooth figures are lit (see [`Lighting::figure_light`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FigureLight {
+    #[default]
+    Real,
+    Toon,
+}
+
+impl FigureLight {
+    fn is_real(&self) -> bool {
+        *self == FigureLight::Real
+    }
+}
+
+fn outline_width_default() -> f64 {
+    2.5
+}
+
+/// The default toon shadow tint, "#d5c2d5".
+pub const TOON_SHADOW: &str = "#d5c2d5";
 
 fn wind_heading_default() -> f64 {
     30.0
@@ -162,6 +204,10 @@ impl Default for Lighting {
             water_waves: 1.0,
             wind: 1.0,
             wind_heading: wind_heading_default(),
+            figure_light: FigureLight::Real,
+            toon_shadow: None,
+            outline_colour: None,
+            outline_width: outline_width_default(),
         }
     }
 }
@@ -219,6 +265,14 @@ pub struct LightParams {
     pub room_light: f32,
     pub wind: f32,
     pub wind_heading: f32,
+    /// Smooth figures drawn in two tones with a line.
+    pub toon: bool,
+    /// Linear colour of the toon shadow side (multiplies the figure's).
+    pub toon_shadow: [f32; 3],
+    /// Linear colour of the toon line; None: a dark shade of the figure's.
+    pub outline_colour: Option<[f32; 3]>,
+    /// Width of the toon line, pixels of a picture 1080 high.
+    pub outline_width: f32,
 }
 
 impl LightParams {
@@ -247,6 +301,10 @@ impl LightParams {
         room_light: 1.0,
         wind: 1.0,
         wind_heading: 30.0,
+        toon: false,
+        toon_shadow: [0.665, 0.540, 0.665],
+        outline_colour: None,
+        outline_width: 2.5,
     };
 
     /// The classic fixed afternoon light (previews, worlds without
@@ -327,12 +385,15 @@ impl Lighting {
         range("room_light", self.room_light, 0.0, 1.0)?;
         range("wind", self.wind, 0.0, 5.0)?;
         range("wind_heading", self.wind_heading, -360.0, 360.0)?;
+        range("outline_width", self.outline_width, 0.0, 12.0)?;
         for (f, c) in [
             ("sun_colour", &self.sun_colour),
             ("sky_colour", &self.sky_colour),
             ("horizon_colour", &self.horizon_colour),
             ("ground_colour", &self.ground_colour),
             ("ambient_colour", &self.ambient_colour),
+            ("toon_shadow", &self.toon_shadow),
+            ("outline_colour", &self.outline_colour),
         ] {
             if let Some(c) = c {
                 parse_color(f, c)?;
@@ -433,6 +494,13 @@ impl Lighting {
         p.room_light = self.room_light as f32;
         p.wind = self.wind as f32;
         p.wind_heading = self.wind_heading as f32;
+        p.toon = self.figure_light == FigureLight::Toon;
+        p.toon_shadow = linear("toon_shadow", self.toon_shadow.as_deref().unwrap_or(TOON_SHADOW))?;
+        p.outline_colour = match &self.outline_colour {
+            Some(c) => Some(linear("outline_colour", c)?),
+            None => None,
+        };
+        p.outline_width = self.outline_width as f32;
         Ok(p)
     }
 

@@ -98,7 +98,19 @@ pub struct LightUniform {
     pub lamp_count: u32,
     /// Sky light in closed rooms: 1 = some everywhere, 0 = only what gets in.
     pub room_light: f32,
-    pub _pad: [f32; 3],
+    /// 1: smooth figures drawn in two tones with a line ("toon"); 0: real.
+    pub toon: f32,
+    /// Width of the toon line, pixels of a picture 1080 high (0 = none).
+    pub outline_width: f32,
+    pub _pad: f32,
+    /// Linear colour of the toon shadow side (multiplies the figure's).
+    pub toon_shadow: [f32; 3],
+    /// 1: the toon line is a dark shade of the figure's colour; 0: it is
+    /// `outline_colour`.
+    pub outline_own: f32,
+    /// Linear colour of the toon line.
+    pub outline_colour: [f32; 3],
+    pub _pad2: f32,
     /// Lamps nearest the camera ([`Lamp`]), set by the renderer.
     pub lamps: [LampUniform; MAX_LAMPS],
 }
@@ -167,7 +179,13 @@ impl Default for LightUniform {
             water_origin: [0.0, 0.0],
             water_waves: 1.0,
             room_light: 1.0,
-            _pad: [0.0; 3],
+            toon: 0.0,
+            outline_width: 2.5,
+            _pad: 0.0,
+            toon_shadow: [0.665, 0.540, 0.665],
+            outline_own: 1.0,
+            outline_colour: [0.0; 3],
+            _pad2: 0.0,
             lamp_count: 0,
             lamps: [LampUniform::default(); MAX_LAMPS],
         }
@@ -183,6 +201,14 @@ mod tests {
         assert_eq!(std::mem::size_of::<FrameUniform>(), 192 + 48 * MAX_LEVELS);
         assert_eq!(std::mem::offset_of!(FrameUniform, levels), 192);
         assert_eq!(std::mem::offset_of!(FrameUniform, alloc_size), 176);
+    }
+
+    #[test]
+    fn light_layout_matches_wgsl() {
+        assert_eq!(std::mem::offset_of!(LightUniform, room_light), 112);
+        assert_eq!(std::mem::offset_of!(LightUniform, toon_shadow), 128);
+        assert_eq!(std::mem::offset_of!(LightUniform, outline_colour), 144);
+        assert_eq!(std::mem::offset_of!(LightUniform, lamps), 160);
     }
 
     #[test]
