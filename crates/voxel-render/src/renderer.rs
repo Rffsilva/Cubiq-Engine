@@ -176,6 +176,11 @@ pub struct Renderer {
     /// the whole picture. Its lamps and its shake are the caller's to apply.
     /// A plain frame costs nothing and changes nothing.
     pub flare: voxel_flare::Frame,
+    /// A picture (RGBA8, as big as the output) the effects are drawn over
+    /// in place of the world's own, which only hides them where it stands
+    /// in front: motion blur under sharp effects. For `Rgba8UnormSrgb`
+    /// outputs; without effects it does nothing.
+    pub under: Option<Vec<u8>>,
     flares: crate::flare::FlarePass,
     /// Colour grading and bloom strength (the world's lighting).
     pub grade: Grade,
@@ -362,6 +367,7 @@ impl Renderer {
             present,
             bloom,
             flare: Default::default(),
+            under: None,
             flares,
             grade: Grade::default(),
             timers,
@@ -763,8 +769,14 @@ impl Renderer {
                     .prepare(&self.ctx, &self.flare, look, output, &self.passes.images.depth[parity].view),
             )
         };
-        let onto = shown.as_ref().map_or(target, |s| s.picture());
-        self.present.encode(&self.ctx, &mut enc, onto, &present_params, parity, None);
+        let under = self.under.as_ref().filter(|u| u.len() as u64 == 4 * output.0 as u64 * output.1 as u64);
+        match (&shown, under) {
+            (Some(s), Some(u)) => s.lay(&self.ctx, u),
+            _ => {
+                let onto = shown.as_ref().map_or(target, |s| s.picture());
+                self.present.encode(&self.ctx, &mut enc, onto, &present_params, parity, None);
+            }
+        }
         split.cut(&mut enc, "present");
         // Not timed either, for the same reason (`cubiq speed` splits it).
         if let Some(s) = &shown {

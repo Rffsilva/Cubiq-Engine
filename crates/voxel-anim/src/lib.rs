@@ -149,6 +149,16 @@ impl ClipEvent {
     }
 }
 
+/// An event an [`Animator`] went past.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passed {
+    /// Seconds of game time.
+    pub at: f64,
+    /// Seconds of clip per second of game around then.
+    pub speed: f64,
+    pub event: ClipEvent,
+}
+
 impl Clip {
     /// The events after second `a` of the clip and up to `b`; a looping
     /// clip's seconds count on.
@@ -739,6 +749,36 @@ impl Animator {
         if let Some(l) = &self.over {
             l.run.events(rig, from, to, 1.0, &mut out);
         }
+        out
+    }
+
+    /// [`Animator::events`] with the exact time each passed at. `froms`: the
+    /// second to look from for the body and for a clip over a part of it
+    /// (one that was heard of late is looked at from its start).
+    pub fn passed(&self, rig: &Rig, froms: [f64; 2], to: f64) -> Vec<Passed> {
+        let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
+        let runs = [
+            self.current.as_ref().map(|r| (r, froms[0], rate)),
+            self.over.as_ref().map(|l| (&l.run, froms[1], 1.0)),
+        ];
+        let mut out = Vec::new();
+        for (run, from, rate) in runs.into_iter().flatten() {
+            let Some(clip) = rig.clips.get(&run.clip) else { continue };
+            let mut events = Vec::new();
+            run.events(rig, from, to, rate, &mut events);
+            let end = run.pace.at(to);
+            let speed = run.pace.speed * rate;
+            out.extend(events.into_iter().map(|e| {
+                let round = if clip.looping { ((end - e.t) / clip.length).floor().max(0.0) } else { 0.0 };
+                let ago = if speed > 1e-6 { (end - e.t - round * clip.length) / speed } else { 0.0 };
+                Passed {
+                    at: (to - ago).clamp(from, to),
+                    speed,
+                    event: e.clone(),
+                }
+            }));
+        }
+        out.sort_by(|a, b| a.at.total_cmp(&b.at));
         out
     }
 

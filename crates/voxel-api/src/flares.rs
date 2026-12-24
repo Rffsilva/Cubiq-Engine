@@ -5,7 +5,7 @@
 //! ones come with the engine; a project file of the same name replaces one.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -24,11 +24,31 @@ pub const MAX_FLARE_BYTES: usize = 64 * 1024;
 /// What a file had when it was read: a change shows as another one.
 type Stamp = (SystemTime, u64);
 
+/// What was read, and the files it came from as they were then: its own and
+/// those of the effects it uses.
+type Read<T> = (Vec<(PathBuf, Stamp)>, Arc<T>);
+
 /// Texts already read, by file (effects and sets apart).
 #[derive(Default)]
 pub(crate) struct Kept {
-    flares: HashMap<PathBuf, (Stamp, Arc<Flare>)>,
-    sets: HashMap<PathBuf, (Stamp, Arc<Set>)>,
+    flares: HashMap<PathBuf, Read<Flare>>,
+    sets: HashMap<PathBuf, Read<Set>>,
+}
+
+/// Built-in texts never change: the start of time stands for them.
+fn stamp(p: &Path) -> Stamp {
+    match std::fs::metadata(p) {
+        Ok(m) => (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()),
+        Err(_) => (SystemTime::UNIX_EPOCH, u64::MAX),
+    }
+}
+
+/// The effects a text puts inside itself: `at 0.1 use dust_ring`.
+fn uses(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().filter_map(|l| {
+        let mut w = l.split_whitespace();
+        (w.next() == Some("at") && w.nth(1) == Some("use")).then(|| w.next())?
+    })
 }
 
 pub(crate) type FlareCache = Mutex<Kept>;
@@ -71,10 +91,10 @@ fn fault(f: Fault) -> ApiError {
     ApiError::invalid(field, f.to_string()).with_hint(format!("{hint}flare_language has the whole language"))
 }
 
-/// An effect from its text.
-pub fn parse(source: &str) -> ApiResult<Flare> {
+/// An effect from its text; `find` gives the texts of those it uses.
+pub fn parse_with(source: &str, find: &dyn Fn(&str) -> Option<String>) -> ApiResult<Flare> {
     small(source)?;
-    voxel_flare::parse(source).map_err(fault)
+    voxel_flare::parse_with(source, find).map_err(fault)
 }
 
 fn small(source: &str) -> ApiResult<()> {
@@ -155,38 +175,47 @@ impl Session {
     /// One effect ready to play: the project's file, else the built-in.
     /// Kept until the file changes, so a game can ask at every start.
     pub fn flare(&self, name: &str) -> ApiResult<Arc<Flare>> {
-        self.kept(name, false, |k| &mut k.flares, voxel_flare::parse)
+        self.kept(name, false, |k| &mut k.flares, |t, find| voxel_flare::parse_with(t, find))
     }
 
     /// One set of effects, kept in the same way.
     pub fn flare_set(&self, name: &str) -> ApiResult<Arc<Set>> {
-        self.kept(name, true, |k| &mut k.sets, voxel_flare::parse_set)
+        self.kept(name, true, |k| &mut k.sets, |t, _| voxel_flare::parse_set(t))
+    }
+
+    /// An effect from a text that is not saved (yet): it may use the
+    /// project's effects and the engine's.
+    pub fn flare_read(&self, source: &str) -> ApiResult<Flare> {
+        parse_with(source, &|n| self.flare_source(n, false).ok())
     }
 
     fn kept<T>(
         &self,
         name: &str,
         set: bool,
-        of: impl Fn(&mut Kept) -> &mut HashMap<PathBuf, (Stamp, Arc<T>)>,
-        parse: impl Fn(&str) -> Result<T, Fault>,
+        of: impl Fn(&mut Kept) -> &mut HashMap<PathBuf, Read<T>>,
+        parse: impl Fn(&str, &dyn Fn(&str) -> Option<String>) -> Result<T, Fault>,
     ) -> ApiResult<Arc<T>> {
         let p = self.flare_file(name, set)?;
-        // Built-in texts never change: the start of time stands for them.
-        let stamp = match std::fs::metadata(&p) {
-            Ok(m) => (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()),
-            Err(_) => (SystemTime::UNIX_EPOCH, u64::MAX),
-        };
         let mut k = self.flares.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((s, x)) = of(&mut k).get(&p)
-            && *s == stamp
+        if let Some((files, x)) = of(&mut k).get(&p)
+            && files.iter().all(|(p, s)| *s == stamp(p))
         {
             return Ok(x.clone());
         }
+        // Noted before reading: a change meanwhile is then read next time.
+        let files = std::cell::RefCell::new(vec![(p.clone(), stamp(&p))]);
         let text = self.flare_source(name, set)?;
-        let x = Arc::new(parse(&text).map_err(|f| {
+        let find = |n: &str| {
+            let p = self.flare_file(n, false).ok()?;
+            let s = stamp(&p);
+            files.borrow_mut().push((p, s));
+            self.flare_source(n, false).ok()
+        };
+        let x = Arc::new(parse(&text, &find).map_err(|f| {
             ApiError::new(ErrorCode::Corrupt, format!("{} '{name}': {f}", if set { "set" } else { "effect" })).with_hint(f.hint)
         })?);
-        of(&mut k).insert(p, (stamp, x.clone()));
+        of(&mut k).insert(p, (files.into_inner(), x.clone()));
         Ok(x)
     }
 
@@ -291,9 +320,9 @@ impl Session {
     }
 
     /// Two writes within one step of the file clock would look the same.
-    fn forget_flare(&self, p: &PathBuf) {
+    fn forget_flare(&self, p: &Path) {
         let mut k = self.flares.lock().unwrap_or_else(|e| e.into_inner());
-        k.flares.remove(p);
+        k.flares.retain(|_, (files, _)| files.iter().all(|f| f.0 != p));
         k.sets.remove(p);
     }
 
@@ -302,7 +331,8 @@ impl Session {
     pub fn flare_write(&self, name: &str, source: &str, overwrite: bool) -> ApiResult<(Arc<Flare>, Report)> {
         self.writable_check()?;
         self.flare_file(name, false)?;
-        let f = parse(source)?;
+        // A text that uses the name it is about to get would never end.
+        let f = parse_with(source, &|n| if n == name { Some(source.into()) } else { self.flare_source(n, false).ok() })?;
         self.flare_save(name, source, overwrite, false)?;
         let report = voxel_flare::report(&f);
         Ok((Arc::new(f), report))
@@ -344,6 +374,18 @@ impl Session {
                     ApiError::precondition(format!("'{name}' is started by the set {}", users.join(", ")))
                         .with_field("name")
                         .with_hint("change or delete the set first"),
+                );
+            }
+            let users: Vec<String> = self
+                .flare_names(false)?
+                .into_iter()
+                .filter(|f| f != name && self.flare_source(f, false).is_ok_and(|t| uses(&t).any(|u| u == name)))
+                .collect();
+            if !users.is_empty() {
+                return Err(
+                    ApiError::precondition(format!("'{name}' is used by the effect {}", users.join(", ")))
+                        .with_field("name")
+                        .with_hint("change or delete that one first"),
                 );
             }
         }

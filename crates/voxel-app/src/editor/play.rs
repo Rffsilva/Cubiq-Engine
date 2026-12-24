@@ -8,6 +8,7 @@ use std::time::Instant;
 use glam::{DVec3, IVec3};
 use voxel_api::SessionHandle;
 use voxel_api::flare_run::{Body, Cue, Flares, Moment};
+use voxel_anim::Passed;
 use voxel_api::query::RayHit;
 use voxel_net::client::{Controls, GameClient};
 use voxel_net::core::{LogLine, ServerCore};
@@ -474,8 +475,8 @@ impl Play {
                 let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
                 let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
                 self.follow(&e, Some((&rig, &local)), &events, t);
-                for ev in events {
-                    self.clip_events.push((feet, ev.name));
+                for p in events {
+                    self.clip_events.push((feet, p.event.name));
                 }
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {
@@ -565,7 +566,7 @@ impl Play {
         &mut self,
         e: &voxel_net::proto::EntityView,
         figure: Option<(&voxel_anim::Rig, &voxel_anim::LocalPose)>,
-        events: &[String],
+        events: &[Passed],
         t: f64,
     ) {
         if !self.flares.wants(e.id) {
@@ -587,7 +588,25 @@ impl Play {
         let feet = DVec3::from_array(e.pos);
         let scale = e.scale.unwrap_or(1.0);
         let body = match figure {
-            Some((rig, local)) => Body::posed(rig, local, feet, e.yaw, scale, &e.attached, size),
+            Some((rig, local)) => {
+                // A sword crosses half the picture between two frames: what
+                // trails follow is noted more often than that.
+                if let Some((t0, was, yaw)) = self.flares.last(e.id)
+                    && t - t0 < 0.2
+                    && was.distance(feet) < 3.0
+                {
+                    let n = (((t - t0) * BETWEEN).ceil() as usize).min(8);
+                    let turn = (e.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
+                    for k in 1..n {
+                        let w = k as f64 / n as f64;
+                        let at = t0 + (t - t0) * w;
+                        let Some(pose) = self.animators.before(e.id, rig, at) else { break };
+                        let b = Body::posed(rig, &pose, was.lerp(feet, w), yaw + turn * w, scale, &e.attached, &mut size);
+                        self.flares.track(e.id, at, b);
+                    }
+                }
+                Body::posed(rig, local, feet, e.yaw, scale, &e.attached, size)
+            }
             None => {
                 let s = e.size.map(DVec3::from_array);
                 let s = s.or_else(|| size(e.model.as_deref()?)).unwrap_or(DVec3::ONE) * scale;
@@ -596,15 +615,11 @@ impl Play {
         };
         self.flares.track(e.id, t, body);
         if self.flares.dressed(e.id) {
-            for name in events {
-                // FLARE-KATA: when `Animators::pose` returns whole clip
-                // events, their time, `until`, `part` and `line` go in here.
-                let m = Moment {
-                    name: name.clone(),
-                    t,
-                    ..Default::default()
-                };
-                self.flares.moment(&self.client.core.session, e.id, &m);
+            for p in events {
+                self.flares.moment(&self.client.core.session, e.id, &Moment::from(p));
+            }
+            if let Some((rig, _)) = figure {
+                self.flares.lasting(e.id, t, self.animators.lasting(e.id, rig, t).into_iter());
             }
         }
     }
@@ -658,6 +673,9 @@ impl Play {
         }
     }
 }
+
+/// Places a second of a body with effects that are noted.
+const BETWEEN: f64 = 180.0;
 
 impl Drop for Play {
     fn drop(&mut self) {

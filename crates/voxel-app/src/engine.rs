@@ -327,11 +327,6 @@ fn lamp(l: voxel_api::render::Lamp) -> voxel_render::frame::Lamp {
     }
 }
 
-/// Hands the effects to the renderer.
-/// TODO(flare-renderer): when the renderer has its pass, this is
-/// `renderer.flare = frame.clone();`.
-fn draw_flares(_renderer: &mut Renderer, _frame: &voxel_flare::Frame) {}
-
 impl Engine {
     /// Lamps that light what is near them, from now on.
     pub fn set_lamps(&mut self, lamps: impl IntoIterator<Item = voxel_api::render::Lamp>) {
@@ -348,8 +343,10 @@ impl Engine {
     /// is now; their lamps go in with the world's (see
     /// `voxel_api::flare_run`). `aspect`: width by height of the picture.
     pub fn set_flares(&mut self, frame: &voxel_flare::Frame, aspect: f32) {
+        // The shake turns the camera; the shapes are measured in the world's
+        // directions from the eye, so they shake with everything else.
         self.shake = (frame.screen, aspect);
-        draw_flares(&mut self.renderer, frame);
+        self.renderer.flare.clone_from(frame);
     }
 
     /// Use a world's light: sun direction, colours and exposure.

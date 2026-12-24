@@ -9,7 +9,7 @@
 pub mod cloth;
 mod flares;
 
-pub use flares::{FilmFlare, FilmTarget, crisp};
+pub use flares::{FilmFlare, FilmTarget};
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -234,8 +234,8 @@ struct Shape {
 
 struct Player {
     motion: Motion,
-    /// Named moments of the movement: seconds and name.
-    events: Vec<(f64, String)>,
+    /// Named moments of the movement.
+    events: Vec<crate::flare_run::Moment>,
     rest: Placed,
     body: Model,
     /// The Kata bone that moves each part.
@@ -515,8 +515,8 @@ impl Set {
                 wardrobe.run(&motion.body, &pose, film.seconds, DRAPES)
             };
             players.push(Player {
+                events: flares::events(&kata, &motion.body),
                 motion,
-                events: kata.events.iter().map(|(t, n)| (t / kata.speed, n.clone())).collect(),
                 rest,
                 body,
                 moved_by,
@@ -576,9 +576,9 @@ impl Set {
         self.film.sound.as_ref().map(|s| self.folder.join(s))
     }
 
-    /// The moments picture `i` is made of.
-    pub fn moments(&self, i: usize) -> Vec<f64> {
-        let t = i as f64 / self.film.fps;
+    /// The moments the picture at `t` seconds is made of: more than one
+    /// where the film has motion blur.
+    pub fn moments(&self, t: f64) -> Vec<f64> {
         match self.film.blur.iter().find(|b| t >= b.from - 1e-6 && t <= b.to + 1e-6) {
             Some(b) if b.samples > 1 => (0..b.samples)
                 .map(|k| (t + ((k as f64 + 0.5) / b.samples as f64 - 0.5) * b.shutter / self.film.fps).clamp(0.0, self.film.seconds))

@@ -9,12 +9,13 @@ use std::sync::Arc;
 use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use voxel_flare::{Flare, Frame, LOOK_BACK, Set as Effects};
+use voxel_flare::{Flare, Frame, LOOK_BACK, Limb, Screen, Set as Effects};
 
 use super::{Film, Player, Shape, placed};
 use crate::error::{ApiError, ApiResult};
-use crate::flare_run::{Body, Cue, Flares, Moment, PartSpot, SCALE, SetOn, Shelf, Target, colour};
-use crate::render::{CameraPose, Image};
+use crate::flare_run::{Body, Cue, Flares, Moment, PartSpot, SCALE, SetOn, Shelf, Target, colour, thick};
+use crate::Cancel;
+use crate::render::{CameraPose, Image, ViewRequest, WorldRenderer};
 
 /// An effect in a film: one started at a moment (`name`), or the effects
 /// the moments of an actor's movement start (`set`).
@@ -65,6 +66,8 @@ pub enum FilmTarget {
 /// The effects a film uses, read once.
 #[derive(Default)]
 pub(super) struct Book {
+    /// Height of the film's ground.
+    ground: f64,
     flares: HashMap<String, Arc<Flare>>,
     sets: HashMap<String, Arc<Effects>>,
 }
@@ -75,6 +78,9 @@ impl Shelf for Book {
     }
     fn set(&self, name: &str) -> Result<Arc<Effects>, String> {
         self.sets.get(name).cloned().ok_or_else(|| format!("there is no set '{name}'"))
+    }
+    fn floor(&self, _: DVec3) -> Option<f64> {
+        Some(self.ground)
     }
 }
 
@@ -110,7 +116,7 @@ impl Book {
             ApiError::invalid("name", format!("there is no effect '{name}'"))
                 .with_hint("write it with flare_write, or see flare_list for the ready ones")
         })?;
-        let f = crate::session::flares::parse(&t).map_err(|e| ApiError {
+        let f = crate::session::flares::parse_with(&t, &|n| text(folder, n, false)).map_err(|e| ApiError {
             message: format!("{name}: {}", e.message),
             field: Some("name".into()),
             ..e
@@ -132,7 +138,10 @@ impl Book {
 
     /// Reads what the film names; mistakes name the entry of `flares`.
     pub(super) fn read(film: &Film, players: &[Player], folder: &Path) -> ApiResult<Self> {
-        let mut b = Self::default();
+        let mut b = Self {
+            ground: film.ground,
+            ..Self::default()
+        };
         for (i, f) in film.flares.iter().enumerate() {
             b.entry(film, players, folder, f).map_err(|e| e.in_field(&format!("flares[{i}]")))?;
         }
@@ -222,6 +231,10 @@ fn body(p: &Player, a: &super::Actor, shapes: &HashMap<String, Shape>, t: f64) -
             rot: now.rot[i],
             line: [shift + now.at[i], shift + end],
             on: None,
+            limb: Some(Limb {
+                ends: [shift + now.at[i], shift + end],
+                radius: thick(&b.name, height) as f32,
+            }),
         });
     }
     for h in &a.held {
@@ -246,6 +259,7 @@ fn body(p: &Player, a: &super::Actor, shapes: &HashMap<String, Shape>, t: f64) -
             rot,
             line,
             on: Some(h.bone.clone()),
+            limb: None,
         });
     }
     Body {
@@ -253,8 +267,30 @@ fn body(p: &Player, a: &super::Actor, shapes: &HashMap<String, Shape>, t: f64) -
         yaw: ahead.z.atan2(ahead.x).to_degrees(),
         height,
         breadth: height * 0.3,
+        scale: 1.0,
         parts,
     }
+}
+
+/// The moments of a movement at the seconds they play, on its bones. One on
+/// a thing the movement holds has that thing's line, from the fist to its
+/// tip, on the hand's bone.
+pub(super) fn events(kata: &voxel_kata::Kata, body: &voxel_kata::Body) -> Vec<Moment> {
+    let one = |e: &voxel_kata::lang::Event| {
+        let on = kata.side_of(e);
+        let held = body.held.iter().find(|h| Some(&h.name) == on.as_ref());
+        Moment {
+            name: e.name.clone(),
+            t: kata.played(e.t),
+            until: e.until.map(|u| kata.played(u)),
+            part: held.map(|h| body.bones[h.hand].name.clone()).or(on),
+            line: held.map(|h| {
+                let fist = h.grasp.palm;
+                [fist, fist + h.grasp.along * h.length].map(|v| v.to_array())
+            }),
+        }
+    };
+    kata.events.iter().map(one).collect()
 }
 
 /// An actor's number for the runner.
@@ -296,17 +332,20 @@ impl super::Set {
                 let end = f.until.unwrap_or(film.seconds);
                 let p = &self.players[n];
                 let round = p.motion.length();
-                // FLARE-KATA: `until`, `part` and `line` of a movement's
-                // events go into the moment here.
-                for (at, name) in &p.events {
-                    let mut at = *at;
+                for e in &p.events {
+                    let mut at = e.t;
                     while at <= end {
                         if at >= f.at {
-                            let m = Moment {
-                                name: name.clone(),
-                                t: at,
-                                ..Default::default()
-                            };
+                            let mut m = e.clone();
+                            // What it holds in the film goes before what the
+                            // movement was made for.
+                            if let Some(h) = film.actors[n].held.iter().find(|h| Some(&h.bone) == m.part.as_ref())
+                                && m.line.is_some()
+                            {
+                                (m.part, m.line) = (Some(h.model.clone()), None);
+                            }
+                            m.until = m.until.map(|u| at + u - e.t);
+                            m.t = at;
                             list.push((at, Begins::Moment(id(n), m)));
                         }
                         if !p.motion.looped || round <= 0.0 {
@@ -368,26 +407,58 @@ impl super::Set {
     }
 }
 
-/// A picture with motion blur and sharp effects: `mean` is the blurred
-/// picture without effects, `plain` the sharp one without them and `shown`
-/// the sharp one with them. `whole`: the sharp one with only what happens
-/// to the whole picture (a flash, darkness), when anything does.
-pub fn crisp(mean: &Image, plain: &Image, shown: &Image, whole: Option<&Image>) -> Image {
-    let mut out = shown.clone();
-    let whole = whole.unwrap_or(plain);
-    let px = |m: &Image, i: usize| [0, 1, 2].map(|k| m.rgba[i + k] as f32);
-    for i in (0..out.rgba.len()).step_by(4) {
-        let (m, p, s, w) = (px(mean, i), px(plain, i), px(shown, i), px(whole, i));
-        // How much of the pixel an effect's own shape covers: there the
-        // blur of what is behind must not show through.
-        let own = (0..3).map(|k| (s[k] - w[k]).abs()).fold(0.0, f32::max);
-        let clear = (1.0 - own / 24.0).max(0.0);
-        // A darkened picture has a darker blur.
-        let (a, b) = (w.iter().sum::<f32>(), p.iter().sum::<f32>());
-        let dim = if b > 1.0 { (a / b).min(1.0) } else { 1.0 };
-        for k in 0..3 {
-            out.rgba[i + k] = (s[k] + (m[k] - p[k]) * clear * dim).round().clamp(0.0, 255.0) as u8;
+/// Several pictures laid over each other in linear light: motion blur.
+fn mean(list: &[Image]) -> Image {
+    let n = list.len() as f32;
+    let mut out = list[0].clone();
+    if list.len() > 1 {
+        let up: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(2.2)).collect();
+        for i in 0..out.rgba.len() {
+            let s: f32 = list.iter().map(|m| up[m.rgba[i] as usize]).sum::<f32>() / n;
+            out.rgba[i] = (s.powf(1.0 / 2.2) * 255.0).round() as u8;
         }
     }
     out
+}
+
+impl super::Set {
+    /// The film at `t` seconds as it is drawn for the video: with motion
+    /// blur where it has some, and effects sharp over it.
+    pub fn picture(&mut self, gpu: &dyn WorldRenderer, t: f64, (width, height): (u32, u32), cancel: &Cancel) -> ApiResult<Image> {
+        let view = |camera: CameraPose| ViewRequest {
+            camera,
+            width,
+            height,
+            view: Default::default(),
+        };
+        let camera = self.camera(t);
+        let shown = self.flares(t, &camera, width as f32 / height.max(1) as f32);
+        let moments = self.moments(t);
+        // Lamps belong to the world and are blurred with it; so does the
+        // shake, or the parts would not fit together.
+        let bare = Frame {
+            quads: Vec::new(),
+            lamps: shown.lamps.clone(),
+            screen: Screen {
+                shake: shown.screen.shake,
+                ..Default::default()
+            },
+        };
+        let sharp = moments.len() == 1;
+        let mut shots = Vec::with_capacity(moments.len());
+        for m in moments {
+            let mut world = self.scene(m)?;
+            crate::flare_run::put(&mut world, if sharp { shown.clone() } else { bare.clone() });
+            shots.push(gpu.render(&world, &[view(self.camera(m))], cancel)?.remove(0));
+        }
+        let under = mean(&shots);
+        if sharp || shown.is_plain() {
+            return Ok(under);
+        }
+        // Bodies hide effects where they are in the middle of the blur,
+        // which is the moment the effects are worked out for.
+        let mut world = self.scene(t)?;
+        crate::flare_run::put(&mut world, shown);
+        gpu.render_over(&world, &view(camera), under, cancel)
+    }
 }
