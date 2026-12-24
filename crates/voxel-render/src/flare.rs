@@ -476,6 +476,9 @@ pub enum Backdrop<'a> {
     Floor(f64),
     /// RGBA8 (sRGB) pixels, as many as the picture has.
     Image(&'a [u8]),
+    /// The same with how far each pixel's surface is from the eye, metres
+    /// (1e9: sky), so that it hides effects.
+    Scene(&'a [u8], &'a [f32]),
 }
 
 /// Draws effects alone, without a world: RGBA8 (sRGB) pixels, rows from the
@@ -518,6 +521,11 @@ impl FlarePass {
             Backdrop::Image(rgba) => {
                 assert_eq!(rgba.len(), pixels.len(), "the backdrop has as many pixels as the picture");
                 pixels.copy_from_slice(rgba);
+            }
+            Backdrop::Scene(rgba, far) => {
+                assert_eq!((rgba.len(), far.len()), (pixels.len(), count), "one colour and distance for each pixel");
+                pixels.copy_from_slice(rgba);
+                depth.copy_from_slice(far);
             }
             Backdrop::Floor(y) => {
                 let drop = (view.eye.y - y) as f32;

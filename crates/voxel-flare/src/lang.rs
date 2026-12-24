@@ -1201,6 +1201,18 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             }
         }
     }
+    let given = |k: &str| w[3..].iter().any(|o| o.split_once('=').is_some_and(|x| x.0 == k));
+    if kind == Kind::Slash && !given("arc") && !given("on") {
+        l.arc = Num::new(150.0);
+    }
+    if kind == Kind::Slash && l.arc.lo != 0.0 {
+        if !given("size") {
+            l.size = Value::flat(1.5);
+        }
+        if !given("life") {
+            l.life = Num::new(0.25);
+        }
+    }
     let ribbon = matches!(kind, Kind::Trail) || (kind == Kind::Slash && l.arc.lo == 0.0 && l.arc.hi == 0.0);
     // A stretch of one long thing lives as long as the stretch.
     if l.t1 > l.t0 && l.rate == 0.0 && l.every == 0.0 && !ribbon {

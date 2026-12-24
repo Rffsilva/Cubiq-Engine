@@ -5159,9 +5159,11 @@ dependencies = [
  "naga",
  "png",
  "serde",
+ "serde_json",
  "voxel-core",
  "voxel-flare",
  "voxel-grain",
+ "voxel-kata",
  "voxel-stream",
  "wgpu",
 ]

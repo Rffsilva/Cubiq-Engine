@@ -19,6 +19,8 @@ serde.workspace = true
 [dev-dependencies]
 naga.workspace = true
 png.workspace = true
+serde_json.workspace = true
+voxel-kata.workspace = true
 
 # Direct3D 12 compiles shaders with DXC linked into the engine. The default
 # FXC compiler is too old for the ray-marching shaders ("array reference
