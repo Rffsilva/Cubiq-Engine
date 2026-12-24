@@ -233,12 +233,19 @@ pub fn draw(img: &mut Image, placed: &[Placed], icon: &mut dyn FnMut(&str, u32) 
             let (c, a) = rgb(p.color);
             im::fill_rect(img, x, y, (w as f64 * p.fill).round() as i32, h, c, a);
         }
-        if p.kind == Kind::Button {
+        if p.kind == Kind::Button || p.kind == Kind::Input {
             let edge = [220, 230, 240];
             im::line(img, (x, y), (x + w - 1, y), edge, 0.6);
             im::line(img, (x, y + h - 1), (x + w - 1, y + h - 1), edge, 0.6);
             im::line(img, (x, y), (x, y + h - 1), edge, 0.6);
             im::line(img, (x + w - 1, y), (x + w - 1, y + h - 1), edge, 0.6);
+        }
+        // An empty input shows its hint, grey.
+        let hint = p.kind == Kind::Input && p.text.is_empty() && !p.hint.is_empty();
+        if hint {
+            let s = scale_for(p.font);
+            let th = 7 * s;
+            im::text(img, x + 8, y + (h - th) / 2, &p.hint, s, [150, 150, 150]);
         }
         if !p.text.is_empty() && p.kind != Kind::Panel {
             let s = scale_for(p.font);
@@ -329,7 +336,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Save a game screen: a HUD (health bar, score, timer, messages) or a menu (buttons). Sizes and offsets are in units: pixels of a 1920x1080 screen; on other screens everything scales with the height, and each element stays pinned to its anchor (top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right). offset moves it from the anchor (x right, y down; the element's own matching corner sits there). Elements: {id, kind: text|panel|bar|button|slot, anchor, offset [x,y], size [w,h], text (\"{name}\" shows a value scripts set), font (default 32), align (of the text in its box: left, center (default) or right), color \"#RRGGBB(AA)\" (text, or a bar's fill), background (box colour), value + max (bars: value name or number, max default 100), show_if (shown only while that value is set and not 0/\"\"/false)}. A slot shows an item: value names a value that is a prefab's name or a table {icon: prefab, count, left 0..1 (wear bar), tip, on (bright frame), dim}; click=true makes it clickable, follow=true draws it at the mouse (the carried stack). A screen with buttons or clickable slots frees the mouse; a button with id \"close\" is also clicked by Esc. Drawn in order, later on top: list panels first. preview: example values for the editor and screen_preview. Example HUD and pause menu: {\"name\":\"hud\",\"screen\":{\"description\":\"health, coins, pause menu\",\"elements\":[{\"id\":\"health\",\"kind\":\"bar\",\"anchor\":\"bottom_left\",\"offset\":[40,-40],\"size\":[420,40],\"text\":\"{health} / 100\",\"font\":26,\"color\":\"#D83A3A\",\"background\":\"#000000A0\",\"value\":\"health\"},{\"id\":\"coins\",\"kind\":\"text\",\"anchor\":\"top_right\",\"offset\":[-40,30],\"size\":[400,60],\"text\":\"Coins: {coins}\",\"font\":40},{\"id\":\"menu_bg\",\"kind\":\"panel\",\"anchor\":\"center\",\"size\":[520,360],\"background\":\"#000000B0\",\"show_if\":\"paused\"},{\"id\":\"resume\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,-60],\"size\":[360,90],\"text\":\"Resume\",\"background\":\"#2B5D8CE6\",\"show_if\":\"paused\"},{\"id\":\"quit\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,60],\"size\":[360,90],\"text\":\"Quit\",\"background\":\"#8C2B2BE6\",\"show_if\":\"paused\"}],\"preview\":{\"health\":72,\"coins\":15,\"paused\":true}}}. Check it with screen_preview. Scripts: game.ui(player, \"hud\") shows it, game.ui_set(player, \"health\", 50) sets a value, and the \"ui_click\" event (player, button_id, screen, \"left\"|\"right\", shift) fires on button clicks.",
+        description = "Save a game screen: a HUD (health bar, score, timer, messages) or a menu (buttons). Sizes and offsets are in units: pixels of a 1920x1080 screen; on other screens everything scales with the height, and each element stays pinned to its anchor (top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right). offset moves it from the anchor (x right, y down; the element's own matching corner sits there). Elements: {id, kind: text|panel|bar|button|slot|icon|input, anchor, offset [x,y], size [w,h], text (\"{name}\" shows a value scripts set), font (default 32), align (of the text in its box: left, center (default) or right), color \"#RRGGBB(AA)\" (text, or a bar's fill), background (box colour), value + max (bars: value name or number, max default 100), show_if (shown only while that value is set and not 0/\"\"/false)}. A slot shows an item: value names a value that is a prefab's name or a table {icon: prefab, count, left 0..1 (wear bar), tip, on (bright frame), dim}; click=true makes it clickable, follow=true draws it at the mouse (the carried stack), frame=false draws it flat (no light edge). An input is a field players type into: text is its starting text, hint shows while it is empty, max is how many letters it takes (default 100); scripts get \"ui_input\" (player, id, text, screen) on Enter or when the field is left, the game's keys rest while it has the focus, and bots type with play_step's type_in {\"input_id\": \"text\"}. A screen with buttons or clickable slots frees the mouse; a button with id \"close\" is also clicked by Esc. Drawn in order, later on top: list panels first. preview: example values for the editor and screen_preview. Example HUD and pause menu: {\"name\":\"hud\",\"screen\":{\"description\":\"health, coins, pause menu\",\"elements\":[{\"id\":\"health\",\"kind\":\"bar\",\"anchor\":\"bottom_left\",\"offset\":[40,-40],\"size\":[420,40],\"text\":\"{health} / 100\",\"font\":26,\"color\":\"#D83A3A\",\"background\":\"#000000A0\",\"value\":\"health\"},{\"id\":\"coins\",\"kind\":\"text\",\"anchor\":\"top_right\",\"offset\":[-40,30],\"size\":[400,60],\"text\":\"Coins: {coins}\",\"font\":40},{\"id\":\"menu_bg\",\"kind\":\"panel\",\"anchor\":\"center\",\"size\":[520,360],\"background\":\"#000000B0\",\"show_if\":\"paused\"},{\"id\":\"resume\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,-60],\"size\":[360,90],\"text\":\"Resume\",\"background\":\"#2B5D8CE6\",\"show_if\":\"paused\"},{\"id\":\"quit\",\"kind\":\"button\",\"anchor\":\"center\",\"offset\":[0,60],\"size\":[360,90],\"text\":\"Quit\",\"background\":\"#8C2B2BE6\",\"show_if\":\"paused\"}],\"preview\":{\"health\":72,\"coins\":15,\"paused\":true}}}. Check it with screen_preview. Scripts: game.ui(player, \"hud\") shows it, game.ui_set(player, \"health\", 50) sets a value, and the \"ui_click\" event (player, button_id, screen, \"left\"|\"right\", shift) fires on button clicks.",
         annotations(idempotent_hint = true)
     )]
     async fn screen_save(&self, ct: CancellationToken, Parameters(a): Parameters<ScreenSave>) -> Result<Json<ScreenInfo>, ToolError> {
@@ -349,7 +356,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given. Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too. Text is drawn in a simple block font, so judge placement and size, not the font's look.",
+        description = "A game screen drawn over a render of the open world, as a player would see it, plus each element's rectangle and warnings: elements off the screen, overlapping buttons, text too wide for its box, values used but not given, letters the game's fonts lack (empty boxes in the window). Give a saved name or a screen object; values default to the screen's preview values. Pass aspects (like [[1080,1080],[2560,1080]]) to check other screen shapes too. Text is drawn in a simple block font, so judge placement and size, not the font's look.",
         annotations(read_only_hint = true),
         output_schema = schema_for_output::<ScreenPreview>()
     )]
@@ -414,6 +421,11 @@ impl VoxelServer {
             let mut img = imgs.remove(0);
             let placed = layout.place(w as f64, h as f64, &values);
             let mut warns = warnings(&layout, &placed, w as f64, h as f64, &values);
+            {
+                let (l, v) = (layout.clone(), values.clone());
+                let missing = self.session_call(move |s| Ok(l.missing_letters(&v, &s.project_fonts()))).await?;
+                warns.extend(voxel_api::session::screens::letters_warning(&missing));
+            }
             // The items' pictures, drawn where the project is.
             let want: std::collections::BTreeSet<(String, u32)> = placed
                 .iter()

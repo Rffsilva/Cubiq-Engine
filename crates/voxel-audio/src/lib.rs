@@ -120,6 +120,32 @@ pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
     let cut = (to as f64 / from as f64).min(1.0) * 0.95;
     const HALF: f64 = 16.0;
     let reach = (HALF / cut).ceil() as isize;
+    // The windowed sinc read from a table: a sine and a cosine for every
+    // tap made a minute of music take seconds to bring in.
+    const STEPS: f64 = 512.0;
+    let table: Vec<f64> = (0..=(HALF * STEPS) as usize + 1)
+        .map(|i| {
+            let u = i as f64 / STEPS;
+            if u >= HALF {
+                return 0.0;
+            }
+            let sinc = if u < 1e-9 {
+                1.0
+            } else {
+                (std::f64::consts::PI * u).sin() / (std::f64::consts::PI * u)
+            };
+            sinc * (0.5 + 0.5 * (std::f64::consts::PI * u / HALF).cos())
+        })
+        .collect();
+    let tap = |u: f64| -> f64 {
+        let f = u.abs() * STEPS;
+        let i = f as usize;
+        if i + 1 >= table.len() {
+            return 0.0;
+        }
+        let t = f - i as f64;
+        table[i] * (1.0 - t) + table[i + 1] * t
+    };
     (0..n)
         .map(|i| {
             let p = i as f64 * k;
@@ -127,18 +153,11 @@ pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
             let mut acc = 0.0f64;
             let mut wsum = 0.0f64;
             for j in c - reach + 1..=c + reach {
-                let d = p - j as f64;
-                let u = d * cut;
+                let u = (p - j as f64) * cut;
                 if u.abs() >= HALF {
                     continue;
                 }
-                let sinc = if u.abs() < 1e-9 {
-                    1.0
-                } else {
-                    (std::f64::consts::PI * u).sin() / (std::f64::consts::PI * u)
-                };
-                let w = 0.5 + 0.5 * (std::f64::consts::PI * u / HALF).cos();
-                let g = sinc * w;
+                let g = tap(u);
                 wsum += g;
                 if j >= 0 && (j as usize) < x.len() {
                     acc += g * x[j as usize] as f64;
@@ -350,6 +369,31 @@ pub fn at(samples: Arc<[f32]>, pos: DVec3, volume: f32) -> Play {
 
 #[cfg(test)]
 mod tests {
+    /// Dev team issue #144: a tone keeps its loudness through the table
+    /// filter, and 40 s of 22 kHz music comes in quickly.
+    #[test]
+    fn resample_keeps_a_tone_and_is_quick() {
+        let from = 22_050u32;
+        let tone: Vec<f32> = (0..from as usize * 40)
+            .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / from as f32).sin() * 0.5)
+            .collect();
+        let t = std::time::Instant::now();
+        let out = resample(&tone, from, RATE);
+        let took = t.elapsed();
+        assert_eq!(out.len(), RATE as usize * 40);
+        let mid = &out[RATE as usize..RATE as usize * 2];
+        let rms = (mid.iter().map(|x| x * x).sum::<f32>() / mid.len() as f32).sqrt();
+        assert!((rms - 0.5 / 2f32.sqrt()).abs() < 0.01, "{rms}");
+        // Each output sample against the tone at its own time.
+        let worst = (RATE as usize..RATE as usize + 4800)
+            .map(|i| (out[i] - (i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin() * 0.5).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst < 0.01, "{worst}");
+        if !cfg!(debug_assertions) {
+            assert!(took.as_millis() < 600, "{took:?}");
+        }
+    }
+
     use super::*;
 
     #[test]

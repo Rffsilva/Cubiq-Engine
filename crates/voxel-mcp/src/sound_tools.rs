@@ -211,7 +211,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Bring a WAV or Ogg Vorbis (.ogg, as most free sound packs use) file into the project as a sound (mixed to mono, 48 kHz, at most 300 s). Then scripts play it by name and it travels to every player.",
+        description = "Bring a WAV or Ogg Vorbis (.ogg, as most free sound packs use) file into the project as a sound (mixed to mono, 48 kHz, at most 300 s; an Ogg file is kept as Ogg, several times smaller). Then scripts play it by name and it travels to every player.",
         annotations(destructive_hint = true, idempotent_hint = true)
     )]
     async fn sound_import(&self, ct: CancellationToken, Parameters(a): Parameters<SoundImport>) -> Result<Json<SoundInfo>, ToolError> {

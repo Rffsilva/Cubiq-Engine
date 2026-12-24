@@ -113,6 +113,10 @@ pub struct PlayViewArgs {
     /// either way.
     #[serde(default = "yes")]
     pub mark_entities: bool,
+    /// Through a bot's eyes: draw the game screen it is shown (HUD, menu)
+    /// over the picture, as in the game window (a simple block font).
+    #[serde(default)]
+    pub screens: bool,
 }
 
 fn w640() -> u32 {
@@ -474,7 +478,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models, and through a bot's eyes its own first-person arm and held model (game.hold, swinging as in the game window); other entities are also labelled unless mark_entities is false. Use it to see what a player sees: is the goal visible, is the path blocked.",
+        description = "A picture of the running game through a bot's eyes ({\"bot\": \"ana\"}) or from a camera ({\"camera\": {\"position\": [..], \"look_at\": [..]}}), drawn as a player sees it: voxels as they are now (digging and building show), characters as their posed 3D figures, props and debris as their models, and through a bot's eyes its own first-person arm and held model (game.hold, swinging as in the game window); other entities are also labelled unless mark_entities is false; screens: true draws the game screen the bot is shown (HUD, menu) over it. notes say what was left out (figures that did not fit the renderer's model pool). Use it to see what a player sees: is the goal visible, is the path blocked.",
         annotations(read_only_hint = true),
         output_schema = rmcp::handler::server::tool::schema_for_output::<PlayView>()
     )]
@@ -486,7 +490,11 @@ impl VoxelServer {
                 (Some(_), None) => None,
                 (None, None) => return Err(ApiError::invalid("bot", "give a bot to look through, or a camera")),
             };
+            if a.screens && a.bot.is_none() {
+                return Err(ApiError::invalid("screens", "a game screen belongs to a bot: give bot"));
+            }
             let bot = a.bot.clone();
+            let want_screen = a.screens;
             let (world, camera, markers, tick) = self
                 .with_play(ct.clone(), move |p, _| {
                     let st = p.state();
@@ -515,10 +523,14 @@ impl VoxelServer {
                         let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
                         std::sync::Arc::make_mut(&mut world.objects).extend(hand);
                     }
-                    Ok((world, camera, (markers, overlay), p.tick()))
+                    let screen = match (&bot, want_screen) {
+                        (Some(b), true) => p.bot_screen(b)?,
+                        _ => None,
+                    };
+                    Ok((world, camera, (markers, overlay, screen), p.tick()))
                 })
                 .await?;
-            let (markers, (overlay, holding)) = markers;
+            let (markers, (overlay, holding), screen) = markers;
             let req = ViewRequest {
                 camera,
                 width: w,
@@ -527,13 +539,41 @@ impl VoxelServer {
             };
             let (mut imgs, root, dir, _) = self.render_world_views(ct, Some(world), vec![req]).await?;
             let mut img = imgs.remove(0);
-            let mut notes = Vec::new();
+            let mut notes = self.renderer().map(|r| r.last_notes()).unwrap_or_default();
             draw_overlay(&mut img, &camera, &overlay, holding.as_deref());
             if !overlay.is_empty() {
                 notes.push(format!("{} marks drawn (beams, rings, labels, text)", overlay.len()));
             }
             if a.mark_entities {
                 draw_markers(&mut img, &camera, &markers, &mut notes);
+            }
+            match screen {
+                Some((name, layout, values)) => {
+                    let placed = layout.place(w as f64, h as f64, &values);
+                    let want: std::collections::BTreeSet<(String, u32)> = placed
+                        .iter()
+                        .filter_map(|p| {
+                            let px = (p.rect[2].round().min(p.rect[3].round()) * 0.8).round().clamp(16.0, 512.0) as u32;
+                            if p.kind == voxel_ui::Kind::Icon {
+                                return (!p.text.is_empty()).then(|| (p.text.clone(), px));
+                            }
+                            p.item.as_ref().filter(|i| !i.icon.is_empty()).map(|i| (i.icon.clone(), px))
+                        })
+                        .collect();
+                    let icons: std::collections::BTreeMap<(String, u32), voxel_api::render::Image> = self
+                        .session_call(move |s| {
+                            Ok(want
+                                .into_iter()
+                                .filter_map(|k| Some((k.clone(), s.item_icon(&k.0, k.1).ok()?)))
+                                .collect())
+                        })
+                        .await?;
+                    let mut icon = |n: &str, px: u32| icons.get(&(n.to_string(), px)).cloned();
+                    crate::screen_tools::draw(&mut img, &placed, &mut icon);
+                    notes.push(format!("screen '{name}' drawn over the picture ({} elements shown)", placed.len()));
+                }
+                None if a.screens => notes.push("the bot is shown no game screen".into()),
+                None => {}
             }
             let path = save(&dir, &format!("play-{}", a.bot.as_deref().unwrap_or("camera")), &img)?;
             Ok((

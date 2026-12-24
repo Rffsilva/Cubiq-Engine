@@ -196,6 +196,13 @@ pub enum SimEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         shift: bool,
     },
+    /// A player finished typing into an input of their screen.
+    UiInput {
+        entity: EntityId,
+        screen: String,
+        element: String,
+        text: String,
+    },
     /// A player picked an answer in a conversation.
     DialogueChoice {
         entity: EntityId,

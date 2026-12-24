@@ -40,6 +40,12 @@ pub enum ClientMsg {
         #[serde(default)]
         shift: bool,
     },
+    /// The player finished typing into an input of their screen (Enter,
+    /// or they left the field).
+    UiInput {
+        element: String,
+        text: String,
+    },
     /// The player pressed an action button: attack or use, the other
     /// mouse button, or interact. Scripts decide what it does; the server
     /// drops presses that come faster than [`crate::ACTIONS_PER_SECOND`].
@@ -505,6 +511,13 @@ pub struct CameraView {
     /// so changes never jump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ease: Option<f64>,
+    /// Third person: what a wall between the eyes and the camera does.
+    /// False (the default): it pulls the camera in front of it, as a
+    /// shooter's camera wants. True: the camera stays where it is (a view
+    /// from above, where roofs and tree crowns must not pull it down onto
+    /// the player's head).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub through_walls: bool,
 }
 
 fn is_zero_f64(v: &f64) -> bool {

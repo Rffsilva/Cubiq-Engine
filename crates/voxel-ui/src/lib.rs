@@ -8,6 +8,8 @@
 //! (`"Score: {score}"`), and bars fill from a value (`value = "health"`).
 //! Saved as TOML in `assets/ui/<name>.toml`.
 
+pub mod fonts;
+
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
@@ -87,6 +89,12 @@ pub enum Kind {
     /// (`{name}` fills in a value, so a hotbar slot can show what the
     /// player holds); nothing shows while the name is empty.
     Icon,
+    /// A field players type into (a name, an amount, an address). `text`
+    /// is the starting text, `hint` shows while it is empty, `max` is how
+    /// many letters it takes (default 100). Scripts get the `"ui_input"`
+    /// event (player, id, text, screen) on Enter or when the field is
+    /// left; the game's keys rest while it has the focus.
+    Input,
 }
 
 /// What a slot shows. The value is the name of a prefab (its picture), or
@@ -171,6 +179,20 @@ fn hundred() -> String {
     "100".into()
 }
 
+/// A number given as a number or as text ("100" or 100).
+fn text_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Text(String),
+        Number(f64),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::Text(t) => t,
+        Either::Number(n) => value_text(&serde_json::json!(n)),
+    })
+}
+
 /// Where text sits in its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -226,8 +248,9 @@ pub struct Element {
     /// Bars: the value name (or a number) that sets how full it is...
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub value: String,
-    /// ...out of this (a value name or number, default 100).
-    #[serde(default = "hundred")]
+    /// ...out of this (a value name or number, default 100). Inputs: how
+    /// many letters they take.
+    #[serde(default = "hundred", deserialize_with = "text_or_number")]
     pub max: String,
     /// Show only while this value is set and not 0, "" or "false".
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -246,7 +269,24 @@ pub struct Element {
     /// background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catch_clicks: Option<bool>,
+    /// Inputs: grey text shown while the field is empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+    /// Slots: the sunk edge (dark top and left, light bottom and right);
+    /// `false` draws a flat box (dark, flat designs).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub frame: bool,
 }
+
+fn yes() -> bool {
+    true
+}
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
+/// Letters an input takes at most, whatever its `max` says.
+pub const MAX_INPUT: usize = 1000;
 
 /// A screen layout.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -287,6 +327,18 @@ pub struct Placed {
     pub follow: bool,
     /// Clicks on it do not reach the world behind ([`Element::catch_clicks`]).
     pub catches: bool,
+    /// Inputs: shown while empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+    /// Inputs: letters it takes at most (0 for other kinds).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub letters: usize,
+    /// Slots: drawn with the sunk edge.
+    pub frame: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// The value name of "{name}" (a colour or picture taken from a value).
@@ -377,6 +429,21 @@ impl Element {
         })
     }
 
+    /// Inputs: how many letters it takes (`max`, default 100, at most
+    /// [`MAX_INPUT`]).
+    pub fn letters(&self) -> usize {
+        self.max
+            .trim()
+            .parse::<f64>()
+            .map_or(100, |m| m.clamp(1.0, MAX_INPUT as f64) as usize)
+    }
+
+    /// Does it free the mouse while it shows (buttons, clickable slots,
+    /// inputs)?
+    pub fn takes_pointer(&self) -> bool {
+        self.clickable() || self.kind == Kind::Input
+    }
+
     /// Can players click it?
     pub fn clickable(&self) -> bool {
         self.kind == Kind::Button || (self.kind == Kind::Slot && self.click)
@@ -433,6 +500,9 @@ impl Layout {
                 click: e.clickable(),
                 follow: e.kind == Kind::Slot && e.follow,
                 catches: e.catches_clicks(),
+                hint: if e.kind == Kind::Input { e.hint.clone() } else { String::new() },
+                letters: if e.kind == Kind::Input { e.letters() } else { 0 },
+                frame: e.frame,
             });
         }
         out
@@ -506,6 +576,31 @@ impl Layout {
             if e.kind == Kind::Slot && e.value.is_empty() {
                 out.push((f("value"), "a slot needs the name of the value that holds its item".into()));
             }
+            if e.kind == Kind::Input && e.max.trim().parse::<f64>().map_or(true, |m| !(1.0..=MAX_INPUT as f64).contains(&m)) {
+                out.push((f("max"), format!("an input's max is how many letters it takes: 1 to {MAX_INPUT}")));
+            }
+            if e.hint.chars().count() > MAX_TEXT {
+                out.push((f("hint"), format!("at most {MAX_TEXT} characters")));
+            }
+        }
+        out
+    }
+
+    /// Letters its texts and hints (and the string values given) show
+    /// as empty boxes: "'title': ←, ✓" for each element with some. `own`
+    /// are the project's fonts.
+    pub fn missing_letters(&self, values: &BTreeMap<String, serde_json::Value>, own: &[Vec<u8>]) -> Vec<String> {
+        let mut out = Vec::new();
+        for e in &self.elements {
+            if matches!(e.kind, Kind::Panel | Kind::Icon) {
+                continue;
+            }
+            let text = format!("{} {}", fill(&e.text, values), e.hint);
+            let m = fonts::missing(&text, own);
+            if !m.is_empty() {
+                let list: Vec<String> = m.iter().map(|c| format!("{c} (U+{:04X})", *c as u32)).collect();
+                out.push(format!("'{}': {}", e.id, list.join(", ")));
+            }
         }
         out
     }
@@ -543,6 +638,7 @@ impl Layout {
             Kind::Button => "button",
             Kind::Slot => "slot",
             Kind::Icon => "icon",
+            Kind::Input => "input",
         };
         let mut n = 1;
         while self.elements.iter().any(|e| e.id == format!("{base}{n}")) {
@@ -555,6 +651,7 @@ impl Layout {
             Kind::Button => ([300.0, 80.0], "Play", Some("#2B5D8CE6"), ""),
             Kind::Slot => ([72.0, 72.0], "", Some("#00000080"), "item"),
             Kind::Icon => ([96.0, 96.0], "{held}", Some("#00000066"), ""),
+            Kind::Input => ([420.0, 64.0], "", Some("#000000B0"), ""),
         };
         self.elements.push(Element {
             id: format!("{base}{n}"),
@@ -573,6 +670,8 @@ impl Layout {
             click: false,
             follow: false,
             catch_clicks: None,
+            hint: if kind == Kind::Input { "Type here".into() } else { String::new() },
+            frame: true,
         });
         self.elements.len() - 1
     }
@@ -617,6 +716,8 @@ pub fn example() -> Layout {
         click: false,
         follow: false,
         catch_clicks: None,
+        hint: String::new(),
+        frame: true,
     };
     let mut health = el(
         "health",

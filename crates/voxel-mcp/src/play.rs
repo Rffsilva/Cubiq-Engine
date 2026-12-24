@@ -114,6 +114,10 @@ pub struct BotInput {
     /// With `click`: hold Shift.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shift: bool,
+    /// Type into inputs of the game screen and press Enter, once, at the
+    /// start of the step: input id -> text. Scripts get "ui_input".
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub type_in: BTreeMap<String, String>,
     /// Test shortcuts, done once at the start of the step, for test games
     /// only (players never can): give or take items, move the bot, set
     /// its saved data or props, set the time of day. Saved play tests and
@@ -191,6 +195,9 @@ pub struct Cheat {
     pub time_of_day: Option<f64>,
 }
 
+/// A bot's game screen: its name, layout and values.
+pub type BotScreen = (String, voxel_ui::Layout, BTreeMap<String, serde_json::Value>);
+
 /// A button on a bot's game screen that it can click (`click`).
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ButtonView {
@@ -246,7 +253,8 @@ pub enum Expect {
         /// "chat" (a player typed a chat line), "track" (a script called
         /// game.track; `trigger` is the name it gave),
         /// "ui_click" (a player clicked a screen button; `trigger` is the
-        /// button's id), "dialogue_choice" (a player picked an answer in a
+        /// button's id), "ui_input" (a player typed into a screen input;
+        /// `trigger` is its id), "dialogue_choice" (a player picked an answer in a
         /// conversation) or "dialogue_end" (their conversation ended); for
         /// both, `trigger` is the dialogue's name. "action" (a player
         /// pressed an action button; `trigger` is "primary", "secondary",
@@ -405,6 +413,10 @@ pub struct BotState {
     /// with play_step's `click`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<ButtonView>,
+    /// The inputs its screen shows now, with their starting text: type
+    /// into one with play_step's `type_in`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<ButtonView>,
     /// Arrived at its `toward` point during the last step.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
@@ -802,6 +814,11 @@ pub struct PlaySession {
     dir: PathBuf,
     core: ServerCore,
     bots: Vec<Bot>,
+    /// Rigged entities that neither walk nor are characters (a script
+    /// moves them with game.move): where each was last tick, and how fast
+    /// it went then (along the ground, up), so pictures pose them walking
+    /// as the game window does (dev team issue #150).
+    moved: std::collections::HashMap<u32, (DVec3, f64, f64)>,
     events: Arc<Mutex<Vec<(u64, SimEvent)>>>,
     messages: Vec<MessageLine>,
     sounds: Vec<SoundLine>,
@@ -961,6 +978,7 @@ impl PlaySession {
             effects: Vec::new(),
             cutscenes: Vec::new(),
             log: Vec::new(),
+            moved: Default::default(),
             errors: 0,
             now: 0.0,
             count_bytes: false,
@@ -1422,6 +1440,27 @@ impl PlaySession {
                         .with_hint("play_state lists each bot's screen and buttons; a script shows a screen with game.ui"));
                 }
             }
+            if !inp.type_in.is_empty() {
+                let shown = self.inputs(&self.bots[b].client);
+                for (id, text) in &inp.type_in {
+                    if !shown.iter().any(|x| &x.id == id) {
+                        let list = shown.iter().map(|x| format!("'{}'", x.id)).collect::<Vec<_>>().join(", ");
+                        let what = if shown.is_empty() {
+                            format!("bot '{}' is shown no input now", inp.bot)
+                        } else {
+                            format!("no input '{id}' shows now; it shows {list}")
+                        };
+                        return Err(ApiError::invalid(format!("{f}.type_in"), what)
+                            .with_hint("play_state lists each bot's inputs; a screen element of kind \"input\" is one"));
+                    }
+                    if text.chars().count() > voxel_ui::MAX_INPUT {
+                        return Err(ApiError::invalid(
+                            format!("{f}.type_in"),
+                            format!("at most {} letters", voxel_ui::MAX_INPUT),
+                        ));
+                    }
+                }
+            }
             let mut inp = inp.clone();
             // Aiming somewhere turns the bot to face it, unless told
             // otherwise; without `act` it only looks there.
@@ -1503,6 +1542,9 @@ impl PlaySession {
                 if let Some(id) = &p.click {
                     b.client.ui_click(id, p.right, p.shift);
                 }
+                for (id, text) in &p.type_in {
+                    b.client.ui_input(id, text);
+                }
             }
         }
         let first_event = self.events.lock().unwrap().len();
@@ -1533,6 +1575,7 @@ impl PlaySession {
             if let Some(h) = self.history.last_mut() {
                 h.ticks = ran;
             }
+            self.track_moved();
             let tick = self.core.sim.tick;
             for (b, p) in self.bots.iter_mut().zip(&plan) {
                 let pressed = ran == 1 && p.as_ref().is_some_and(|p| p.act == Some(voxel_sim::ActionKind::Primary));
@@ -1737,6 +1780,7 @@ impl PlaySession {
                     | SimEvent::EnterWater { entity }
                     | SimEvent::LeaveWater { entity }
                     | SimEvent::UiClick { entity, .. }
+                    | SimEvent::UiInput { entity, .. }
                     | SimEvent::Chat { entity, .. }
                     | SimEvent::DialogueChoice { entity, .. }
                     | SimEvent::Action { entity, .. }
@@ -1838,6 +1882,30 @@ impl PlaySession {
             .collect()
     }
 
+    /// The game screen a bot is shown now (game.ui), with its values.
+    pub fn bot_screen(&self, bot: &str) -> ApiResult<Option<BotScreen>> {
+        let b = self.bot_index(bot, "bot")?;
+        let client = &self.bots[b].client;
+        let Some(screen) = &client.ui.screen else { return Ok(None) };
+        let layout = self.core.session.ui_get(screen)?;
+        Ok(Some((screen.clone(), layout, client.ui.values.clone())))
+    }
+
+    /// The inputs a client's game screen shows now, with their starting
+    /// text.
+    fn inputs(&self, client: &voxel_net::client::ClientCore) -> Vec<ButtonView> {
+        let Some(screen) = &client.ui.screen else { return Vec::new() };
+        let Ok(layout) = self.core.session.ui_get(screen) else {
+            return Vec::new();
+        };
+        layout
+            .place(1920.0, 1080.0, &client.ui.values)
+            .into_iter()
+            .filter(|p| p.kind == voxel_ui::Kind::Input)
+            .map(|p| ButtonView { id: p.id, text: p.text })
+            .collect()
+    }
+
     /// Where script time went (see [`voxel_net::core::GameRules::profile`]),
     /// then optionally start counting again.
     pub fn profile(&mut self, reset: bool) -> voxel_net::core::Profile {
@@ -1874,6 +1942,7 @@ impl PlaySession {
                     screen: b.client.ui.screen.clone(),
                     screen_values: b.client.ui.values.clone(),
                     buttons: self.buttons(&b.client),
+                    inputs: self.inputs(&b.client),
                     arrived: b.arrived,
                     watching: b.client.cutscene.as_ref().map(|c| Watching {
                         name: c.name.clone(),
@@ -1977,6 +2046,28 @@ impl PlaySession {
         Ok(w)
     }
 
+    /// After a tick: how far each rigged entity a script moves went.
+    fn track_moved(&mut self) {
+        let mut now = std::collections::HashMap::new();
+        for e in self.core.sim.entities.values() {
+            if e.rig.is_none() || e.character.is_some() || e.walk.as_ref().is_some_and(|w| !w.arrived) {
+                continue;
+            }
+            let pos = e.pos();
+            let (speed, rise) = match self.moved.get(&e.id.0) {
+                Some((p, ..)) => {
+                    let v = (pos - *p) / voxel_sim::DT;
+                    let flat = DVec3::new(v.x, 0.0, v.z).length();
+                    // Teleports are not running.
+                    if flat > 40.0 || v.y.abs() > 60.0 { (0.0, 0.0) } else { (flat, v.y) }
+                }
+                None => (0.0, 0.0),
+            };
+            now.insert(e.id.0, (pos, speed, rise));
+        }
+        self.moved = now;
+    }
+
     /// The game's entities to draw at this tick (see [`Self::world_ref`]).
     fn scene(&self, skip: Option<u32>) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
         use voxel_api::session::figures::{Figure, STILL, playing};
@@ -1998,7 +2089,15 @@ impl PlaySession {
                         speed: if w.run { 6.0 } else { 2.0 },
                         ..STILL
                     },
-                    _ => STILL,
+                    // Moved by a script: the way it went last tick.
+                    _ => match self.moved.get(&e.id.0) {
+                        Some(&(_, speed, rise)) => voxel_anim::Motion {
+                            speed,
+                            on_ground: rise.abs() < 1.0,
+                            rise,
+                        },
+                        None => STILL,
+                    },
                 };
                 Figure {
                     scale: e.scale.unwrap_or(1.0),
@@ -2210,6 +2309,7 @@ impl PlaySession {
             SimEvent::EnterWater { entity } => ("enter_water", None, *entity),
             SimEvent::LeaveWater { entity } => ("leave_water", None, *entity),
             SimEvent::UiClick { element, entity, .. } => ("ui_click", Some(element.as_str()), *entity),
+            SimEvent::UiInput { element, entity, .. } => ("ui_input", Some(element.as_str()), *entity),
             SimEvent::Chat { entity, .. } => ("chat", None, *entity),
             SimEvent::Track { entity, name, .. } => ("track", Some(name.as_str()), entity.unwrap_or(voxel_sim::EntityId(0))),
             SimEvent::DialogueChoice { dialogue, entity, .. } => ("dialogue_choice", Some(dialogue.as_str()), *entity),
@@ -2232,7 +2332,7 @@ impl PlaySession {
     }
 
     fn check_one(&self, x: &Expect, f: &str) -> ApiResult<(bool, String)> {
-        const EVENTS: [&str; 19] = [
+        const EVENTS: [&str; 20] = [
             "action",
             "chat",
             "track",
@@ -2250,6 +2350,7 @@ impl PlaySession {
             "enter_water",
             "leave_water",
             "ui_click",
+            "ui_input",
             "dialogue_choice",
             "dialogue_end",
         ];

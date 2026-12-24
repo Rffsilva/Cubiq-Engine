@@ -248,6 +248,18 @@ fn ogg_sounds_import() {
     let info = s.sound_import("tone", "assets/import/tone.ogg", false).unwrap();
     let secs = info.seconds.unwrap();
     assert!((secs - 0.3).abs() < 0.05, "{secs}");
+    // Dev team issue #144: an Ogg sound stays Ogg, and is listed, played
+    // and deleted like a WAV.
+    let sounds = s.project_root().unwrap().join("assets/sounds");
+    assert!(sounds.join("tone.ogg").is_file() && !sounds.join("tone.wav").exists());
+    let listed = s.sound_list().unwrap().into_iter().find(|i| i.name == "tone").unwrap();
+    assert!((listed.seconds.unwrap() - 0.3).abs() < 0.05, "{listed:?}");
+    assert!(s.sound_exists("tone"));
+    let n = s.sound_samples("tone").unwrap().len();
+    assert!((n as f32 / 48000.0 - 0.3).abs() < 0.05, "{n}");
+    assert_eq!(s.sound_takes("tone", "stone").len(), 1);
+    s.sound_delete("tone").unwrap();
+    assert!(!s.sound_exists("tone"));
 }
 
 fn pack_req(path: &str) -> PackImport {

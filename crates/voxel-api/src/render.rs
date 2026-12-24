@@ -267,6 +267,11 @@ pub trait WorldRenderer: Send + Sync {
     fn render(&self, world: &WorldRef, views: &[ViewRequest], cancel: &Cancel) -> ApiResult<Vec<Image>>;
     /// The session's events, in order: invalidate what changed.
     fn on_event(&self, event: &Event);
+    /// What the last picture left out, in words (figures that did not fit
+    /// the model pool...). Empty when nothing was.
+    fn last_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// A channel the session can send its events to directly. A renderer
     /// that offers one sees every event sent before a render request when

@@ -325,6 +325,14 @@ impl ClientCore {
         });
     }
 
+    /// Send what was typed into an input of the game screen.
+    pub fn ui_input(&mut self, element: &str, text: &str) {
+        self.out.push(ClientMsg::UiInput {
+            element: element.into(),
+            text: text.into(),
+        });
+    }
+
     /// Pick an answer (counted from 0) in the conversation being shown.
     pub fn dialogue_choose(&mut self, index: u32) {
         if let Some(d) = &self.dialogue {
@@ -678,7 +686,7 @@ impl ClientCore {
             let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
             let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
             let want = cam.wanted(eye, fwd);
-            let clear = match self.world.as_mut() {
+            let clear = match self.world.as_mut().filter(|_| !cam.through_walls) {
                 Some(w) => camera_clear(w, eye, want),
                 None => want,
             };
@@ -770,7 +778,9 @@ impl ClientCore {
         let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
         let fwd = DVec3::new(yaw.cos() * pitch.cos(), pitch.sin(), yaw.sin() * pitch.cos());
         let want = cam.wanted(eye, fwd);
-        let Some(w) = self.world.as_mut() else { return want };
+        let Some(w) = self.world.as_mut().filter(|_| !cam.through_walls) else {
+            return want;
+        };
         camera_clear(w, eye, want)
     }
 

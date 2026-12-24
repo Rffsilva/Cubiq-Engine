@@ -1052,6 +1052,22 @@ impl ScriptRules {
                         );
                     }
                 }
+                SimEvent::UiInput {
+                    entity,
+                    screen,
+                    element,
+                    text,
+                } => {
+                    for (s, f) in self.handlers("ui_input") {
+                        self.call(
+                            ac,
+                            &s,
+                            &f,
+                            (entity.0, element.as_str(), text.as_str(), screen.as_str()),
+                            &format!("'ui_input' on '{element}' of screen '{screen}'"),
+                        );
+                    }
+                }
                 SimEvent::DialogueChoice {
                     entity,
                     dialogue,
@@ -2135,6 +2151,35 @@ fn bind<'s, 'a: 's, 'b, 'c>(
                 Some(v) => lua.to_value(v),
                 None => Ok(Value::Nil),
             }
+        })?,
+    )?;
+    set(
+        "clips",
+        scope.create_function(move |lua, who: Value| {
+            let a = ac.borrow();
+            let rig = match &who {
+                Value::Integer(_) | Value::Number(_) => {
+                    let id = lua.from_value::<u32>(who.clone())?;
+                    let e = a
+                        .sim
+                        .entities
+                        .get(&EntityId(id))
+                        .ok_or_else(|| rt_err(format!("game.clips: there is no entity {id}")))?;
+                    e.rig.clone()
+                }
+                Value::String(s) => Some(s.to_str()?.to_string()),
+                _ => return Err(rt_err("game.clips: give an entity id or a rig's name")),
+            };
+            let t = lua.create_table()?;
+            if let Some(r) = rig {
+                let rig = this
+                    .untimed(|| a.session.rig_shared(&r))
+                    .map_err(|e| rt_err(format!("game.clips: {}", e.message)))?;
+                for (name, k) in &rig.clips {
+                    t.set(name.as_str(), k.length)?;
+                }
+            }
+            Ok(t)
         })?,
     )?;
     set(

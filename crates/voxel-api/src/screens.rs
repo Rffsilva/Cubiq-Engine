@@ -20,6 +20,10 @@ pub struct ScreenInfo {
     pub buttons: Vec<String>,
     /// Value names its text, bars and show_if use.
     pub values: Vec<String>,
+    /// Letters the game's fonts do not have (they show as empty boxes),
+    /// in its texts, hints and preview values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl ScreenInfo {
@@ -30,11 +34,48 @@ impl ScreenInfo {
             elements: c.elements.len(),
             buttons: c.elements.iter().filter(|e| e.clickable()).map(|e| e.id.clone()).collect(),
             values: c.value_names(),
+            warnings: Vec::new(),
         }
     }
 }
 
+/// The warning for letters no font has, if any.
+pub fn letters_warning(missing: &[String]) -> Option<String> {
+    (!missing.is_empty()).then(|| {
+        format!(
+            "letters the game's fonts do not have show as empty boxes: {}; use others (arrows ⬅ ➡ ⬆ ⬇ ← → ↑ ↓, marks ✔ ✓ ★ ● ◆ ▲ ▼ are there) or add a font with them to assets/fonts",
+            missing.join("; ")
+        )
+    })
+}
+
 impl Session {
+    /// The project's own fonts (`assets/fonts/*.ttf` or `.otf`, by name),
+    /// which game screens use before the engine's. Files that are not
+    /// fonts are left out.
+    pub fn project_fonts(&self) -> Vec<Vec<u8>> {
+        let Ok(root) = self.project_root() else { return Vec::new() };
+        let Ok(rd) = std::fs::read_dir(root.join("assets").join("fonts")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<std::path::PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+            })
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .take(8)
+            .filter_map(|p| std::fs::read(p).ok())
+            .filter(|b| b.len() <= 32 << 20 && voxel_ui::fonts::readable(b))
+            .collect()
+    }
+
     fn screens_dir(&self) -> ApiResult<std::path::PathBuf> {
         Ok(self.project_root()?.join("assets").join("ui"))
     }
@@ -83,7 +124,10 @@ impl Session {
         let text = voxel_ui::to_text(c).map_err(ApiError::internal)?;
         voxel_project::fsutil::create_dir_all(&dir).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
         voxel_project::fsutil::atomic_write(&p, text.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
-        Ok(ScreenInfo::of(name, c))
+        let mut info = ScreenInfo::of(name, c);
+        info.warnings
+            .extend(letters_warning(&c.missing_letters(&c.preview, &self.project_fonts())));
+        Ok(info)
     }
 
     pub fn ui_delete(&self, name: &str) -> ApiResult<()> {

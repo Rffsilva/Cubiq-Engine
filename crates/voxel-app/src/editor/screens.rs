@@ -170,6 +170,7 @@ pub fn ui(ui: &mut egui::Ui, st: &mut EditorState) {
                     ("Add panel", Kind::Panel),
                     ("Add button", Kind::Button),
                     ("Add item slot", Kind::Slot),
+                    ("Add input field", Kind::Input),
                 ] {
                     if ui.button(label).clicked() {
                         c.add(kind);
@@ -352,7 +353,7 @@ fn draw_item(painter: &egui::Painter, r: egui::Rect, p: &Placed, item: &voxel_ui
                     r.center(),
                     egui::Align2::CENTER_CENTER,
                     &item.icon,
-                    egui::FontId::proportional((r.height() * 0.2).max(1.0)),
+                    game_font(painter, (r.height() * 0.2).max(1.0)),
                     Color32::WHITE,
                 );
             }
@@ -360,7 +361,7 @@ fn draw_item(painter: &egui::Painter, r: egui::Rect, p: &Placed, item: &voxel_ui
     }
     let n = item.count_text();
     if !n.is_empty() {
-        let font = egui::FontId::proportional((p.font as f32).clamp(1.0, r.height() * 0.5));
+        let font = game_font(painter, (p.font as f32).clamp(1.0, r.height() * 0.5));
         let at = r.right_bottom() - egui::vec2(r.width() * 0.07, r.height() * 0.01);
         let d = (font.size * 0.08).max(1.0);
         painter.text(
@@ -375,7 +376,7 @@ fn draw_item(painter: &egui::Painter, r: egui::Rect, p: &Placed, item: &voxel_ui
     if let Some((share, secs)) = item.cooling(icons.time) {
         draw_sweep(painter, r, share as f32);
         if let Some(s) = secs.filter(|s| *s >= 1.0) {
-            let font = egui::FontId::proportional((r.height() * 0.34).max(1.0));
+            let font = game_font(painter, (r.height() * 0.34).max(1.0));
             let t = format!("{}", s.ceil() as i64);
             painter.text(
                 r.center() + egui::vec2(1.0, 1.0),
@@ -431,11 +432,7 @@ fn draw_tip(painter: &egui::Painter, at: egui::Pos2, tip: &str, scale: f32) {
         .enumerate()
         .map(|(i, l)| {
             let c = if i == 0 { Color32::WHITE } else { Color32::from_rgb(170, 176, 200) };
-            painter.layout_no_wrap(
-                l.to_string(),
-                egui::FontId::proportional(if i == 0 { size } else { size * 0.82 }),
-                c,
-            )
+            painter.layout_no_wrap(l.to_string(), game_font(painter, if i == 0 { size } else { size * 0.82 }), c)
         })
         .collect();
     let w = lines.iter().map(|g| g.size().x).fold(0.0, f32::max);
@@ -516,9 +513,34 @@ pub fn draw(
                     egui::StrokeKind::Inside,
                 );
             }
+            Kind::Input => {
+                let bg = p.background.map_or(Color32::from_black_alpha(170), col);
+                painter.rect_filled(r, round(0.15), bg);
+                painter.rect_stroke(
+                    r,
+                    round(0.15),
+                    Stroke::new(1.0, Color32::from_white_alpha(120)),
+                    egui::StrokeKind::Inside,
+                );
+                // While playing, the field itself draws the letters
+                // (play_input); in the editor the hint shows while empty.
+                if edit.is_some() && p.text.is_empty() && !p.hint.is_empty() {
+                    painter.text(
+                        egui::pos2(r.left() + 8.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &p.hint,
+                        game_font(&painter, (p.font as f32).max(1.0)),
+                        Color32::from_white_alpha(110),
+                    );
+                }
+            }
             Kind::Slot => {
                 let item = p.item.clone().unwrap_or_default();
-                if let Some(bg) = p.background.filter(|_| !p.follow) {
+                if !p.frame
+                    && let Some(bg) = p.background.filter(|_| !p.follow)
+                {
+                    painter.rect_filled(r, 0.0, col(bg));
+                } else if let Some(bg) = p.background.filter(|_| !p.follow) {
                     // Sunk into the panel: dark top left, light bottom right.
                     painter.rect_filled(r, 0.0, col(bg));
                     let w = (r.height() * 0.045).max(1.0);
@@ -564,11 +586,11 @@ pub fn draw(
         let words = match p.kind {
             Kind::Panel => false,
             Kind::Slot => empty_slot,
-            Kind::Icon => edit.is_some(),
+            Kind::Icon | Kind::Input => edit.is_some(),
             _ => true,
         };
         if !p.text.is_empty() && words {
-            let font = egui::FontId::proportional((p.font as f32).max(1.0));
+            let font = game_font(&painter, (p.font as f32).max(1.0));
             let shadow = (p.font as f32 * 0.06).max(1.0);
             // Lines break at "\n" (also written as the two characters \ n)
             // and wrap to the element's width.
@@ -729,4 +751,102 @@ mod tests {
         assert!(!frame(&ctx, &mut c, vec![button(empty, true), button(empty, false)]));
         assert_eq!(c.selected, None);
     }
+}
+
+/// What players type into the inputs of the game screen.
+#[derive(Clone, Debug, Default)]
+pub struct Typing {
+    /// Input id -> (the starting text it was given, what it holds now,
+    /// what was last sent).
+    fields: std::collections::HashMap<String, (String, String, String)>,
+}
+
+/// Draw the inputs of the game screen as fields players type into.
+/// Returns (id, text) of the fields finished this frame: Enter pressed,
+/// or the field left after a change.
+pub fn play_inputs(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    layout: &Layout,
+    values: &BTreeMap<String, serde_json::Value>,
+    typing: &mut Typing,
+) -> Vec<(String, String)> {
+    let placed: Vec<Placed> = layout
+        .place(rect.width() as f64, rect.height() as f64, values)
+        .into_iter()
+        .filter(|p| p.kind == Kind::Input)
+        .collect();
+    typing.fields.retain(|id, _| placed.iter().any(|p| &p.id == id));
+    let mut done = Vec::new();
+    for p in &placed {
+        let r = screen_rect(rect, p).shrink2(egui::vec2(6.0, 2.0));
+        let field = typing
+            .fields
+            .entry(p.id.clone())
+            .or_insert_with(|| (p.text.clone(), p.text.clone(), p.text.clone()));
+        // A script gave it a new starting text.
+        if field.0 != p.text {
+            *field = (p.text.clone(), p.text.clone(), p.text.clone());
+        }
+        let font = game_font(ui.painter(), (p.font as f32).max(1.0));
+        let align = match p.align {
+            voxel_ui::Align::Left => egui::Align2::LEFT_CENTER,
+            voxel_ui::Align::Center => egui::Align2::CENTER_CENTER,
+            voxel_ui::Align::Right => egui::Align2::RIGHT_CENTER,
+        };
+        let resp = ui.put(
+            r,
+            egui::TextEdit::singleline(&mut field.1)
+                .id_salt(("game_input", &p.id))
+                .font(font)
+                .text_color(col(p.color))
+                .hint_text(egui::RichText::new(&p.hint).color(Color32::from_white_alpha(110)))
+                .char_limit(p.letters.max(1))
+                .align(align)
+                .frame(egui::Frame::NONE)
+                .desired_width(r.width()),
+        );
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if enter || (resp.lost_focus() && field.1 != field.2) {
+            done.push((p.id.clone(), field.1.clone()));
+            field.2 = field.1.clone();
+        }
+    }
+    done
+}
+
+/// The font family game screens draw with: the game's own fonts
+/// (`assets/fonts`), then the engine's (Ubuntu Light, icons, symbols).
+pub const GAME_FONTS: &str = "game";
+
+/// Install the fonts: the engine's symbols after egui's own for the
+/// editor, and the [`GAME_FONTS`] family for game screens with the
+/// project's fonts first.
+pub fn install_fonts(ctx: &egui::Context, own: Vec<Vec<u8>>) {
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "cubiq-symbols".into(),
+        std::sync::Arc::new(egui::FontData::from_static(voxel_ui::fonts::SYMBOLS)),
+    );
+    for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        defs.families.entry(fam).or_default().push("cubiq-symbols".into());
+    }
+    let mut game: Vec<String> = Vec::new();
+    for (i, b) in own.into_iter().enumerate() {
+        let name = format!("game-font-{i}");
+        defs.font_data
+            .insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(b)));
+        game.push(name);
+    }
+    game.extend(defs.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default());
+    defs.families.insert(egui::FontFamily::Name(GAME_FONTS.into()), game);
+    ctx.set_fonts(defs);
+}
+
+/// A game screen's font of `size` points (egui's own where the game
+/// family is not installed, as in tests).
+fn game_font(painter: &egui::Painter, size: f32) -> egui::FontId {
+    let fam = egui::FontFamily::Name(GAME_FONTS.into());
+    let has = painter.ctx().fonts(|f| f.families().contains(&fam));
+    egui::FontId::new(size, if has { fam } else { egui::FontFamily::Proportional })
 }

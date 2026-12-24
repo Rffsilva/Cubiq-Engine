@@ -79,6 +79,10 @@ pub struct PlayUi {
     )>,
     /// A button of the game screen was clicked (its id).
     pub ui_click: Option<UiClick>,
+    /// What is typed into the game screen's inputs.
+    pub typing: super::screens::Typing,
+    /// Inputs finished this frame: (id, text).
+    pub ui_inputs: Vec<(String, String)>,
     /// Pictures of the items screens show.
     pub icons: super::screens::Icons,
     /// The arm, held thing and block outline scripts gave the player.
@@ -246,6 +250,9 @@ impl Play {
         c.core.hold_controls(&ui.held_controls);
         if let Some(k) = ui.ui_click.take() {
             c.core.ui_click(&k.id, k.right, k.shift);
+        }
+        for (id, text) in ui.ui_inputs.drain(..) {
+            c.core.ui_input(&id, &text);
         }
         if let Some(i) = ui.dialogue_choose.take() {
             c.core.dialogue_choose(i);

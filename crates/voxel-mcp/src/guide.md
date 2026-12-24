@@ -440,7 +440,12 @@ the person confirms another licence.
   grouped objects; hidden objects and layers left out), uses MagicaVoxel's
   default palette when a file has none, and keeps metal, glass and glow
   settings. `separate: true` makes one prefab per object.
-- `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files.
+- `sound_import` and packs read WAV and Ogg Vorbis (.ogg) files. An Ogg
+  file stays Ogg in `assets/sounds/` (several times smaller than WAV, good
+  for long music); a `.wav` of the same name wins. The window reads big
+  sounds (256 KB and up) on a thread of its own: a long piece starts a
+  moment later instead of stopping the picture, and a loop starts as soon
+  as it is read.
 
 ## Sound you can hear: Hum, the sound language
 
@@ -552,7 +557,8 @@ a dog's gaits, a bird, a snake, an insect...).
   only.
 - Say what it is for with `meant kick`: it is then checked against real
   kicks (how fast, how high, how it stands).
-- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`. To
+- Play it: `game.rig(id, "human")` then `game.play(id, "my-kick")`
+  (`game.clips(id)` lists a rig's clips with their seconds). To
   strike, cast or drink on the run, play it on part of the body only:
   `game.play(id, "slash", {over = "torso", once = true})`; the legs go on
   walking, running or jumping by themselves, and it fades out at its end.
@@ -1368,6 +1374,23 @@ points when the hand's own turn is not enough. A second skirt with an
   button, screen) ... end)` hears button clicks. Up to 1024 values per
   player (`game.set_limits{screen_values = n}` raises it; saved values:
   4096, `saved_values = n`).
+- Inputs: an element of kind `input` is a field players type into (a
+  name, an amount, an address, a search): `text` is its starting text
+  (`"{name}"` works), `hint` shows while it is empty, `max` is how many
+  letters it takes (default 100). Scripts hear `game.on("ui_input",
+  function(p, id, text, screen) ... end)` on Enter or when the field is
+  left after a change; the game's keys rest while it has the focus, and
+  a screen with an input frees the mouse. Bots: `play_state` lists each
+  bot's `inputs`, and `play_step` `{"bot": "ana", "type_in": {"name":
+  "Ana"}}` types and presses Enter.
+- Slots draw a sunk edge; `"frame": false` draws them flat.
+- Fonts: screens draw with Ubuntu Light, then a symbol font (arrows
+  ← → ↑ ↓ ⬅ ➡, marks ✓ ✔ ★ ● ◆ ▲ ▼ ◀ ▶, box drawing, maths). A game's own
+  fonts (`assets/fonts/*.ttf` or `.otf`, tried by file name) come first,
+  so a game can have its own lettering; they travel to every player.
+  `screen_save` and `screen_preview` warn about letters no font has
+  (they show as empty boxes in the window), checking texts, hints and
+  preview values. `screen_preview` itself draws a simple block font.
 - Icons: an element of kind `icon` draws an item's picture (a prefab or
   library prop by name) in its box: `"text": "pickaxe"`, or
   `"text": "{slot1}"` for a hotbar slot a script fills with
@@ -1827,7 +1850,9 @@ after every larger change.
   and models carried with `game.attach` are drawn as players see them,
   the bot's own first-person arm and held model (`game.hold`) are drawn
   as in the game window, and what it holds is also written in the lower
-  right)
+  right; `screens: true` draws the bot's game screen, HUD or menu, over
+  the picture; its notes say when figures did not fit the renderer's
+  model pool and were left out)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,
@@ -1961,7 +1986,10 @@ Games where players dig, build and shape the world need three things:
    players their own figure (left out while a wall pulls the camera
    into its head, `hide_within`); `fov` and `tilt` change the view; `pitch`,
    `yaw`, `at` and `look_at` fix the camera (a strategy view from
-   above); `ease` (seconds) moves it there smoothly. `game.shake(player,
+   above); `ease` (seconds) moves it there smoothly. `walls = "ignore"`
+   keeps the camera at its distance when a roof or wall stands between it
+   and the player (a view from above over houses); the default `"pull"`
+   brings it in front of the wall. `game.shake(player,
    strength, seconds)` shakes the view for a hard hit (drawn by the
    window; play_view stays still, `game.camera(player).shake` tells). `game.set_pointer{free = true, events = true, world_clicks =
    true}` keeps the mouse free, sends the `"pointer"` event (moves,

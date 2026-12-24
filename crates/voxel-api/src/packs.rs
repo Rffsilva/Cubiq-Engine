@@ -713,7 +713,7 @@ impl Session {
                 name: name.clone(),
             };
             let exists = if group == 1 {
-                root.join("assets").join("sounds").join(format!("{name}.wav")).is_file()
+                crate::session::sounds::sound_file(&root.join("assets").join("sounds"), &name).is_some()
             } else {
                 root.join("assets").join("prefabs").join(format!("{name}.toml")).is_file()
             };

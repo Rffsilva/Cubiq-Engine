@@ -541,6 +541,9 @@ struct EditorApp {
     started: std::time::Instant,
     /// Play mode: a game client (and maybe the server) inside the editor.
     game: Option<play::Play>,
+    /// Whose fonts are installed: the running game's project folder
+    /// (its own fonts, `assets/fonts`), or none (the engine's).
+    fonts_game: Option<PathBuf>,
     /// How the game was started: where `game.leave` goes back to.
     home: Option<play::Start>,
     /// On the way to a friend's game, and how many trips so far.
@@ -694,6 +697,7 @@ impl EditorApp {
             sound: sound::GameSound::for_test(args.test.mute, args.test.record.is_some()),
             started: std::time::Instant::now(),
             game: None,
+            fonts_game: None,
             home: None,
             trip: None,
             trips: 0,
@@ -863,6 +867,7 @@ impl EditorApp {
         eng.camera.pos = WorldPos::from_metres(DVec3::from_array(sp) + DVec3::new(0.0, 4.0, 0.0));
         let egui_ctx = egui::Context::default();
         egui_ctx.set_visuals(egui::Visuals::dark());
+        screens::install_fonts(&egui_ctx, Vec::new());
         let egui_state = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -2706,6 +2711,17 @@ impl EditorApp {
             self.st.replay_pointer = at;
         }
         let ctx = g.egui_ctx.clone();
+        // A game's screens use its own fonts (assets/fonts) while it runs.
+        let fonts_for = self.game.as_ref().and_then(|gm| gm.client.core.session.project_root().ok());
+        if fonts_for != self.fonts_game {
+            self.fonts_game = fonts_for;
+            let own = self
+                .game
+                .as_ref()
+                .map(|gm| gm.client.core.session.project_fonts())
+                .unwrap_or_default();
+            screens::install_fonts(&ctx, own);
+        }
         let size = (g.config.width, g.config.height);
         let ppp = ctx.pixels_per_point();
         let full = {

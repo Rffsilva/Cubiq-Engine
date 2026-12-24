@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use glam::DVec3;
 use voxel_api::query::Sampler;
@@ -17,7 +18,14 @@ const STRIDE_WALK: f64 = 0.8;
 const STRIDE_RUN: f64 = 1.3;
 
 /// Whose turn it is, and the recordings.
-type Takes = (usize, Vec<Arc<[f32]>>);
+type Takes = (usize, Recordings);
+
+/// A sound's recordings, as read from its files.
+type Recordings = Vec<Arc<[f32]>>;
+
+/// Sound files at least this big (long music, ambience) are read and
+/// decoded on a thread of their own, so the picture never stops for them.
+const READ_ASIDE: u64 = 256 * 1024;
 
 pub struct GameSound {
     out: Option<voxel_audio::Output>,
@@ -25,6 +33,8 @@ pub struct GameSound {
     bank: HashMap<(String, Surface, u32), Arc<[f32]>>,
     /// The project's takes of a sound on a surface, and whose turn it is.
     project: HashMap<(String, Surface), Takes>,
+    /// Big sounds being read on their own thread.
+    reading: HashMap<(String, Surface), Receiver<Recordings>>,
     variant: u32,
     probe_at: f64,
     occlusion_at: f64,
@@ -52,6 +62,7 @@ impl Default for GameSound {
             tried: false,
             bank: HashMap::new(),
             project: HashMap::new(),
+            reading: HashMap::new(),
             variant: 0,
             probe_at: 0.0,
             occlusion_at: 0.0,
@@ -129,10 +140,32 @@ impl GameSound {
     /// What to play and how fast: the project's own recording, or else the
     /// built-in sound (a recording, or made from numbers).
     fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<(Arc<[f32]>, f32)> {
-        let (turn, takes) = self
-            .project
-            .entry((name.to_string(), surface))
-            .or_insert_with(|| (0, game.client.core.session.sound_takes(name, surface.name())));
+        let key = (name.to_string(), surface);
+        if !self.project.contains_key(&key) {
+            if let Some(rx) = self.reading.get(&key) {
+                // Still being read: silent until it is (a loop starts then).
+                let takes = rx.try_recv().ok()?;
+                self.reading.remove(&key);
+                self.project.insert(key.clone(), (0, takes));
+            } else {
+                let dir = game.client.core.session.sounds_folder().ok();
+                let big = dir
+                    .as_deref()
+                    .is_some_and(|d| voxel_api::session::sounds::sound_size(d, name, surface.name()) >= READ_ASIDE);
+                if let (true, Some(dir)) = (big, dir) {
+                    let (tx, rx) = channel();
+                    let (n, s) = (name.to_string(), surface.name().to_string());
+                    std::thread::spawn(move || {
+                        let _ = tx.send(voxel_api::session::sounds::takes_in(&dir, &n, &s));
+                    });
+                    self.reading.insert(key, rx);
+                    return None;
+                }
+                let takes = game.client.core.session.sound_takes(name, surface.name());
+                self.project.insert(key.clone(), (0, takes));
+            }
+        }
+        let (turn, takes) = self.project.get_mut(&key)?;
         self.variant = self.variant.wrapping_add(1);
         if !takes.is_empty() {
             let s = takes[*turn % takes.len()].clone();
