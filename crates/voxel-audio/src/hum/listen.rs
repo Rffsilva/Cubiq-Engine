@@ -166,6 +166,10 @@ pub struct Listening {
     pub facts: Facts,
     /// Time slices: loudness, notes, chord, brightness, hits.
     pub timeline: Vec<String>,
+    /// Effects whose kind is known (`meant`): how it compares with real
+    /// recordings of that kind (see `real`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<super::real::Realism>,
 }
 
 fn db(x: f32) -> f32 {
@@ -1021,6 +1025,7 @@ pub fn listen(x: &[f32], hints: &Hints) -> Listening {
         problems,
         facts,
         timeline,
+        real: None,
     }
 }
 
@@ -1050,6 +1055,21 @@ pub fn merge_exact(l: &mut Listening, exact: Vec<Problem>) {
         l.facts.tension = l.facts.tension.min(0.15);
     }
     l.problems.extend(exact);
+    let rank = |s: &str| match s {
+        "bad" => 0,
+        "warn" => 1,
+        _ => 2,
+    };
+    l.problems.sort_by_key(|x| rank(&x.severity));
+    l.scores = score(&l.facts, &l.problems);
+    l.verdict = verdict_of(&l.facts, &l.scores, &l.problems, &l.sounds_like, &l.mood);
+}
+
+/// Add one problem found by another check (the realism judge) and
+/// update scores and verdict.
+pub fn add_problem(l: &mut Listening, p: Problem) {
+    l.problems.retain(|x| x.kind != p.kind);
+    l.problems.push(p);
     let rank = |s: &str| match s {
         "bad" => 0,
         "warn" => 1,
@@ -1167,6 +1187,23 @@ fn problem(sev: &str, kind: &str, what: String, fix: &str) -> Problem {
     }
 }
 
+/// The problem the clicks at these times make, if any.
+pub fn click_problem(clicks_s: &[f32]) -> Option<Problem> {
+    if clicks_s.is_empty() {
+        return None;
+    }
+    let list = clicks_s.iter().take(5).map(|t| format!("{t:.2}s")).collect::<Vec<_>>().join(", ");
+    Some(problem(
+        if clicks_s.len() > 2 { "bad" } else { "warn" },
+        "click",
+        format!(
+            "{} click(s) at {list}: a sudden jump in the wave, heard as a tick or pop",
+            clicks_s.len()
+        ),
+        "give notes a few ms of attack and release (amp 0.003 ... 0.02), avoid hard cuts; for imports, fade in and out",
+    ))
+}
+
 fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
     let mut p = Vec::new();
     let music = f.kind == Kind::Music;
@@ -1187,17 +1224,8 @@ fn judge(f: &Facts, h: &Hints, peak: f32) -> Vec<Problem> {
             "lower gain or the loudest voice's level; Hum's limiter prevents this on rendered sounds",
         ));
     }
-    if !f.clicks_s.is_empty() {
-        let list = f.clicks_s.iter().take(5).map(|t| format!("{t:.2}s")).collect::<Vec<_>>().join(", ");
-        p.push(problem(
-            if f.clicks_s.len() > 2 { "bad" } else { "warn" },
-            "click",
-            format!(
-                "{} click(s) at {list}: a sudden jump in the wave, heard as a tick or pop",
-                f.clicks_s.len()
-            ),
-            "give notes a few ms of attack and release (amp 0.003 ... 0.02), avoid hard cuts; for imports, fade in and out",
-        ));
+    if let Some(c) = click_problem(&f.clicks_s) {
+        p.push(c);
     }
     if let Some(j) = f.seam_jump
         && j > 1.5

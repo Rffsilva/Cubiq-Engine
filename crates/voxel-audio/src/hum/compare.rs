@@ -38,6 +38,11 @@ pub struct Comparison {
     /// words, largest first: where and in which band it is too loud or too
     /// quiet, hits it misses or adds, too noisy or too tonal.
     pub fixes: Vec<String>,
+    /// Match % on the realism measures (ringing, decay, body, attack),
+    /// and the second sound judged as a kind of real sound when one is
+    /// given. Filled by sound_compare, not by the matcher's refining.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<super::real::RealMatch>,
 }
 
 struct Feat {
@@ -555,6 +560,7 @@ fn compare_to(r: &Reference, b: &[f32]) -> Comparison {
         summary: format!("weakest: {summary}"),
         measures: ms,
         fixes,
+        real: None,
     }
 }
 

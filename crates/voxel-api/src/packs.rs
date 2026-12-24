@@ -515,6 +515,23 @@ impl Session {
         self.credits_store(&c)
     }
 
+    /// Add a credit, or only its new items when the pack is credited
+    /// already (its licence, date and confirmation stay as they were).
+    pub(crate) fn credits_merge(&self, k: Credit) -> ApiResult<()> {
+        let mut c = self.credits_load()?;
+        match c.credits.iter_mut().find(|x| x.pack == k.pack) {
+            Some(old) => {
+                let new: Vec<String> = k.items.into_iter().filter(|i| !old.items.contains(i)).collect();
+                if new.is_empty() {
+                    return Ok(());
+                }
+                old.items.extend(new);
+            }
+            None => c.credits.push(k),
+        }
+        self.credits_store(&c)
+    }
+
     /// The game's credits and the CREDITS.md text.
     pub fn credits_list(&self) -> ApiResult<CreditsList> {
         let c = self.credits_load()?;

@@ -174,3 +174,69 @@ async fn match_a_recording_and_compare() {
     let bad = c.call("sound_match", json!({"file": "../../etc/passwd"})).await.unwrap();
     assert!(!bad.ok);
 }
+
+/// A hand-written hit with long ringing modes above 1 kHz: the realism
+/// judge calls it glassy, as a sword clash and through `meant`.
+const GLASS_HIT: &str = "meant hit
+length 2
+voice bite
+  noise 1 hp=2600 lp=12000
+  amp 0.001 0.04 0 0.03
+at 0 bite x 0.2
+ring: 0:929:-14:1500:90 0:2153:-16:1087:90 0:2954:-18:852:90 0:4092:-20:701:90
+";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn realism_judge_catches_glassy_hits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+
+    // From the source's `meant hit`: judged as a punch, and glassy.
+    let h = ok(&mut c, "sound_listen", json!({"source": GLASS_HIT})).await;
+    let real = &h["listening"]["real"];
+    assert_eq!(real["kind"], "punch", "{h}");
+    assert_eq!(real["glassy"], true, "{real}");
+    // ... and says whether it sounds synthesized (a "synthetic" problem if so).
+    assert!(real["p_synth"].is_number() && real["synthetic"].is_boolean(), "{real}");
+    if real["synthetic"] == true {
+        assert!(
+            h["listening"]["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["kind"] == "synthetic")
+        );
+    }
+    assert!(h["listening"]["problems"].as_array().unwrap().iter().any(|p| p["kind"] == "glassy"));
+
+    // `meant` picks the kind.
+    let h = ok(&mut c, "sound_listen", json!({"source": GLASS_HIT, "meant": "sword clash"})).await;
+    assert_eq!(h["listening"]["real"]["kind"], "blade_clash");
+    assert_eq!(h["listening"]["real"]["real_like"], false);
+    let bad = c
+        .call("sound_listen", json!({"source": GLASS_HIT, "meant": "menu music"}))
+        .await
+        .unwrap();
+    assert!(!bad.ok);
+
+    // Compare: the glassy hit against a plain noise hit, judged as punch.
+    let noise = "length 0.6\nvoice n\n  noise 1 lp=3000\n  amp 0.001 0.15 0 0.05\nat 0 n x 0.3\n";
+    let cmp = ok(
+        &mut c,
+        "sound_compare",
+        json!({"a": {"source": noise}, "b": {"source": GLASS_HIT}, "meant": "punch"}),
+    )
+    .await;
+    assert!(cmp["real"]["match_percent"].as_f64().unwrap() < 30.0, "{cmp}");
+    assert_eq!(cmp["real"]["b_realism"]["glassy"], true, "{cmp}");
+    let same = ok(&mut c, "sound_compare", json!({"a": {"source": noise}, "b": {"source": noise}})).await;
+    assert!(same["real"]["match_percent"].as_f64().unwrap() > 99.0, "{same}");
+    // Kind or not, each side's synthetic verdict.
+    assert!(same["real"]["b_synth"]["p_synth"].is_number(), "{same}");
+}
