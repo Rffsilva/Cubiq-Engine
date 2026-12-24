@@ -95,7 +95,8 @@ pub fn decode(b: &[u8]) -> Result<VoxelModel, String> {
     decode_plain(&unpack(b)?)
 }
 
-fn decode_plain(b: &[u8]) -> Result<VoxelModel, String> {
+/// The size in a `VXM1` file whose runs fill it exactly.
+fn checked_size(b: &[u8]) -> Result<IVec3, String> {
     let u32_at = |i: usize| -> Result<u32, String> {
         b.get(i..i + 4)
             .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
@@ -116,17 +117,33 @@ fn decode_plain(b: &[u8]) -> Result<VoxelModel, String> {
     if b.len() != 20 + runs * 6 {
         return Err("length does not match the run count".into());
     }
-    let mut voxels = Vec::with_capacity(total);
+    let mut sum = 0;
     for r in 0..runs {
-        let i = 20 + r * 6;
-        let n = u32_at(i)? as usize;
-        let mat = u16::from_le_bytes([b[i + 4], b[i + 5]]);
-        if n == 0 || voxels.len() + n > total {
+        let n = u32_at(20 + r * 6)? as usize;
+        sum += n;
+        if n == 0 || sum > total {
             return Err("runs do not add up to the size".into());
         }
-        voxels.resize(voxels.len() + n, mat);
+    }
+    if sum != total {
+        return Err("runs do not add up to the size".into());
+    }
+    Ok(size)
+}
+
+fn decode_plain(b: &[u8]) -> Result<VoxelModel, String> {
+    let size = checked_size(b)?;
+    let mut voxels = Vec::with_capacity(size.x as usize * size.y as usize * size.z as usize);
+    for r in b[20..].as_chunks::<6>().0 {
+        let n = u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize;
+        voxels.resize(voxels.len() + n, u16::from_le_bytes([r[4], r[5]]));
     }
     VoxelModel::new(size, voxels).ok_or_else(|| "runs do not add up to the size".into())
+}
+
+/// The model in a file, for one that was checked before.
+fn read_model(p: &Path) -> Result<VoxelModel, String> {
+    decode(&std::fs::read(p).map_err(|e| e.to_string())?)
 }
 
 /// Content hash of a model, as stored in journals.
@@ -195,10 +212,12 @@ fn shared(hash: &str) -> Option<Arc<VoxelModel>> {
     SHARED.lock().unwrap().get(hash)?.upgrade()
 }
 
-/// The one copy of this model: `m`, unless the program has it already.
-fn share(hash: &str, m: VoxelModel) -> Arc<VoxelModel> {
+/// The one copy of this model, which is in `file`: `m`, unless the program
+/// has it already.
+fn share(hash: &str, file: &Path, m: VoxelModel) -> Arc<VoxelModel> {
     let mut all = SHARED.lock().unwrap();
     if let Some(have) = all.get(hash).and_then(Weak::upgrade) {
+        have.add_file(file);
         return have;
     }
     if all.len() >= 1024 && all.len().is_power_of_two() {
@@ -209,7 +228,8 @@ fn share(hash: &str, m: VoxelModel) -> Arc<VoxelModel> {
     m
 }
 
-/// A project's models: loads blobs on demand and keeps them in memory.
+/// A project's models. Those asked for are kept at hand; their voxels are
+/// in memory only while they are used (see [`VoxelModel::in_file`]).
 #[derive(Default)]
 pub struct ModelStore {
     root: Option<PathBuf>,
@@ -254,6 +274,7 @@ impl ModelStore {
         if p.exists()
             && let Some(m) = shared(hash)
         {
+            m.add_file(&p);
             self.cache.lock().unwrap().insert(hash.to_string(), m.clone());
             return Ok(m);
         }
@@ -261,22 +282,22 @@ impl ModelStore {
             std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("model {hash} is missing: {}: {e}", p.display())))?;
         let bad = |e: String| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", p.display()));
         let plain = unpack(&bytes).map_err(bad)?;
-        let m = decode_plain(&plain).map_err(bad)?;
+        let size = checked_size(&plain).map_err(bad)?;
         // The hash is that of the file's plain bytes; one written with
         // other runs than ours is told by packing the model again.
-        if hash_bytes(&plain) != hash && self::hash(&m) != hash {
+        if hash_bytes(&plain) != hash && self::hash(&decode_plain(&plain).map_err(bad)?) != hash {
             return Err(ApiError::new(
                 ErrorCode::Corrupt,
                 format!("{} does not match its hash", p.display()),
             ));
         }
-        let m = share(hash, m);
+        let m = share(hash, &p, VoxelModel::in_file(size, p.clone(), read_model));
         self.cache.lock().unwrap().insert(hash.to_string(), m.clone());
         Ok(m)
     }
 
-    /// Load these models into memory on several threads, so that using
-    /// them next is quick. Missing ones are reported when they are used.
+    /// Look these models up and check their files, on several threads, so
+    /// that `get` is quick. Missing ones are reported when they are used.
     pub fn load(&self, hashes: &[&str]) {
         crate::par::map(hashes.len(), |i| {
             let _ = self.get(hashes[i]);
@@ -297,7 +318,7 @@ impl ModelStore {
             fsutil::create_dir_all(p.parent().unwrap())?;
             fsutil::atomic_write(&p, &bytes)?;
         }
-        let m = share(&h, m);
+        let m = share(&h, &p, m.with_file(p.clone(), read_model));
         self.cache.lock().unwrap().insert(h.clone(), m.clone());
         Ok((h, m))
     }
@@ -474,7 +495,7 @@ impl Prefab {
 
 /// The smallest box holding every solid voxel, or None if all air.
 pub fn solid_bounds(m: &VoxelModel) -> Option<(IVec3, IVec3)> {
-    let s = m.size();
+    let (s, m) = (m.size(), m.open());
     let mut lo = s;
     let mut hi = IVec3::splat(-1);
     for z in 0..s.z {
@@ -493,7 +514,7 @@ pub fn solid_bounds(m: &VoxelModel) -> Option<(IVec3, IVec3)> {
 
 /// A sub-box of a model.
 pub fn crop(m: &VoxelModel, lo: IVec3, hi: IVec3) -> VoxelModel {
-    let size = hi - lo;
+    let (size, m) = (hi - lo, m.open());
     let mut v = Vec::with_capacity((size.x * size.y * size.z) as usize);
     for z in lo.z..hi.z {
         for y in lo.y..hi.y {

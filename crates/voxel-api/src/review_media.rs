@@ -122,7 +122,7 @@ fn hex(albedo: [f32; 3]) -> String {
 /// face (0..6: -x +x -y +y -z +z), corner x y z in voxels, size along the
 /// next two axes, material.
 pub fn surface(m: &VoxelModel) -> Vec<i32> {
-    let s = m.size();
+    let (s, m) = (m.size(), m.open());
     let at = |p: IVec3| -> u16 {
         if p.min_element() < 0 || p.x >= s.x || p.y >= s.y || p.z >= s.z {
             return 0;

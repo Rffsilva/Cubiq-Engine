@@ -12,6 +12,8 @@
 //! order: a later edit wins over an earlier one where they overlap.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
+use std::path::{Path, PathBuf};
 
 use glam::{DVec2, DVec3, IVec3};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,20 +24,40 @@ use voxel_core::format::cell512;
 use voxel_core::hash::IntMap;
 
 use crate::VoxelBox;
+use crate::asleep::Resting;
 
 /// A block of level-0 voxels: a prefab, a copied region, an imported
 /// model. Materials in x-fastest, then z, then y order is not assumed by
 /// users: use `get`.
-#[derive(Debug, PartialEq, Eq)]
 pub struct VoxelModel {
     size: IVec3,
-    voxels: Store,
+    voxels: Kept,
+}
+
+/// Where a model's voxels are.
+enum Kept {
+    Here(Store),
+    /// In a file, and in memory while they are used (asleep.rs).
+    File(Arc<Resting>),
+}
+
+/// A model's voxels, held in memory to read many of them.
+pub struct OpenModel<'a> {
+    size: IVec3,
+    voxels: Held<'a>,
+}
+
+enum Held<'a> {
+    Here(&'a Store),
+    File(Arc<Store>),
+    /// The file is gone: nothing to put into the world.
+    Lost,
 }
 
 /// A model's materials: small models as one list; large ones (pieces of
 /// land) in bricks, so a world made of thousands of them fits in memory.
 #[derive(Debug, PartialEq, Eq)]
-enum Store {
+pub(crate) enum Store {
     Dense(Vec<u16>),
     Bricks(Vec<Brick>),
 }
@@ -50,7 +72,7 @@ const DENSE_VOXELS: usize = 1 << 17;
 /// 16 x 16 x 16 voxels: one material, or numbers into a short list of
 /// materials (two voxels a byte, or one), or the materials themselves.
 #[derive(Debug, PartialEq, Eq)]
-enum Brick {
+pub(crate) enum Brick {
     One(u16),
     Four(Box<[u16]>, Box<[u8]>),
     Eight(Box<[u16]>, Box<[u8]>),
@@ -59,6 +81,9 @@ enum Brick {
 
 impl Brick {
     fn new(v: &[u16; BRICK_VOXELS]) -> Self {
+        if *v == [v[0]; BRICK_VOXELS] {
+            return Self::One(v[0]);
+        }
         let mut list: Vec<u16> = Vec::new();
         let mut ix = [0u8; BRICK_VOXELS];
         let mut last = (v[0], 0u8);
@@ -93,6 +118,56 @@ impl Brick {
     }
 }
 
+impl Store {
+    /// Memory it takes.
+    pub(crate) fn bytes(&self) -> usize {
+        match self {
+            Self::Dense(v) => v.capacity() * 2,
+            Self::Bricks(b) => {
+                let own = |b: &Brick| match b {
+                    Brick::One(_) => 0,
+                    Brick::Four(list, ix) | Brick::Eight(list, ix) => list.len() * 2 + ix.len(),
+                    Brick::Full(v) => v.len() * 2,
+                };
+                b.len() * size_of::<Brick>() + b.iter().map(own).sum::<usize>()
+            }
+        }
+    }
+
+    fn at(&self, size: IVec3, v: IVec3) -> u16 {
+        match self {
+            Store::Dense(d) => d[(v.x + size.x * (v.y + size.y * v.z)) as usize],
+            Store::Bricks(b) => {
+                let (g, c) = (brick_grid(size), v / BRICK);
+                let i = v - c * BRICK;
+                b[(c.x + g.x * (c.y + g.y * c.z)) as usize].get((i.x + BRICK * (i.y + BRICK * i.z)) as usize)
+            }
+        }
+    }
+
+    /// Bricks unpacked: x fastest, then y, then z.
+    fn unpack(size: IVec3, bricks: &[Brick]) -> Vec<u16> {
+        let (s, g) = (size, brick_grid(size));
+        let mut out = Vec::with_capacity((s.x * s.y * s.z) as usize);
+        for z in 0..s.z {
+            for y in 0..s.y {
+                let from = (BRICK * (y % BRICK + BRICK * (z % BRICK))) as usize;
+                let first = (g.x * (y / BRICK + g.y * (z / BRICK))) as usize;
+                for (c, b) in bricks[first..first + g.x as usize].iter().enumerate() {
+                    let n = (s.x - c as i32 * BRICK).min(BRICK) as usize;
+                    match b {
+                        Brick::One(m) => out.resize(out.len() + n, *m),
+                        Brick::Full(v) => out.extend_from_slice(&v[from..from + n]),
+                        Brick::Eight(list, ix) => out.extend(ix[from..from + n].iter().map(|i| list[*i as usize])),
+                        Brick::Four(..) => out.extend((from..from + n).map(|i| b.get(i))),
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Bricks along each axis of a model.
 fn brick_grid(size: IVec3) -> IVec3 {
     (size + BRICK - 1) / BRICK
@@ -105,6 +180,11 @@ pub const MAX_MODEL_VOXELS: usize = 1 << 24;
 /// A model voxel that a stamp leaves as it is (not air, not a material),
 /// so a baked change can store only the voxels it changed.
 pub const MODEL_KEEP: u16 = u16::MAX;
+/// Models that take no more bytes than this stay in memory.
+const SMALL: usize = 1 << 10;
+
+/// Reads a model from its file.
+pub type ReadModel = fn(&Path) -> Result<VoxelModel, String>;
 
 impl VoxelModel {
     /// `voxels` in x-fastest, then y, then z order. None if the size is
@@ -120,7 +200,7 @@ impl VoxelModel {
         if voxels.len() <= DENSE_VOXELS {
             return Some(Self {
                 size,
-                voxels: Store::Dense(voxels),
+                voxels: Kept::Here(Store::Dense(voxels)),
             });
         }
         let g = brick_grid(size);
@@ -145,7 +225,7 @@ impl VoxelModel {
         }
         Some(Self {
             size,
-            voxels: Store::Bricks(bricks),
+            voxels: Kept::Here(Store::Bricks(bricks)),
         })
     }
 
@@ -153,49 +233,105 @@ impl VoxelModel {
         self.size
     }
 
-    /// Materials, x fastest, then y, then z. A large model is unpacked
-    /// for this: call it once, not per voxel.
-    pub fn voxels(&self) -> Cow<'_, [u16]> {
-        match &self.voxels {
-            Store::Dense(v) => Cow::Borrowed(v),
-            Store::Bricks(bricks) => {
-                let (s, g) = (self.size, brick_grid(self.size));
-                let mut out = Vec::with_capacity((s.x * s.y * s.z) as usize);
-                for z in 0..s.z {
-                    for y in 0..s.y {
-                        let from = (BRICK * (y % BRICK + BRICK * (z % BRICK))) as usize;
-                        let first = (g.x * (y / BRICK + g.y * (z / BRICK))) as usize;
-                        for (c, b) in bricks[first..first + g.x as usize].iter().enumerate() {
-                            let n = (s.x - c as i32 * BRICK).min(BRICK) as usize;
-                            match b {
-                                Brick::One(m) => out.resize(out.len() + n, *m),
-                                Brick::Full(v) => out.extend_from_slice(&v[from..from + n]),
-                                Brick::Eight(list, ix) => out.extend(ix[from..from + n].iter().map(|i| list[*i as usize])),
-                                Brick::Four(..) => out.extend((from..from + n).map(|i| b.get(i))),
-                            }
-                        }
-                    }
-                }
-                Cow::Owned(out)
+    /// A model of this size whose voxels stay in `file` until they are
+    /// asked for. `read` makes the model from the file; its size must be
+    /// this one.
+    pub fn in_file(size: IVec3, file: PathBuf, read: ReadModel) -> Self {
+        Self {
+            size,
+            voxels: Kept::File(Resting::new(file, size, read, None)),
+        }
+    }
+
+    /// This model, now that `file` has it too: its voxels may leave memory.
+    pub fn with_file(self, file: PathBuf, read: ReadModel) -> Self {
+        match self.voxels {
+            // Not worth a trip to the file.
+            Kept::Here(ref s) if s.bytes() <= SMALL => self,
+            Kept::Here(s) => Self {
+                size: self.size,
+                voxels: Kept::File(Resting::new(file, self.size, read, Some(s))),
+            },
+            Kept::File(ref r) => {
+                r.add_file(&file);
+                self
             }
         }
     }
 
-    /// The material at a voxel inside the model.
-    fn at(&self, v: IVec3) -> u16 {
-        match &self.voxels {
-            Store::Dense(d) => d[(v.x + self.size.x * (v.y + self.size.y * v.z)) as usize],
-            Store::Bricks(b) => {
-                let (g, c) = (brick_grid(self.size), v / BRICK);
-                let i = v - c * BRICK;
-                b[(c.x + g.x * (c.y + g.y * c.z)) as usize].get((i.x + BRICK * (i.y + BRICK * i.z)) as usize)
-            }
+    /// Another file with this model, for when the first one goes away.
+    pub fn add_file(&self, file: &Path) {
+        if let Kept::File(r) = &self.voxels {
+            r.add_file(file);
         }
+    }
+
+    /// The voxels if they need no file (see [`Self::with_file`]).
+    pub(crate) fn into_store(self) -> Option<Store> {
+        match self.voxels {
+            Kept::Here(s) => Some(s),
+            Kept::File(_) => None,
+        }
+    }
+
+    /// Hold the voxels in memory, to read many of them one by one.
+    pub fn open(&self) -> OpenModel<'_> {
+        OpenModel {
+            size: self.size,
+            voxels: match &self.voxels {
+                Kept::Here(s) => Held::Here(s),
+                Kept::File(r) => r.open().map_or(Held::Lost, Held::File),
+            },
+        }
+    }
+
+    /// Materials, x fastest, then y, then z. A large model is unpacked
+    /// for this: call it once, not per voxel.
+    pub fn voxels(&self) -> Cow<'_, [u16]> {
+        match self.open().voxels {
+            Held::Here(Store::Dense(v)) => Cow::Borrowed(v),
+            Held::Here(Store::Bricks(b)) => Cow::Owned(Store::unpack(self.size, b)),
+            Held::File(s) => Cow::Owned(match &*s {
+                Store::Dense(v) => v.clone(),
+                Store::Bricks(b) => Store::unpack(self.size, b),
+            }),
+            Held::Lost => Cow::Owned(vec![MODEL_KEEP; (self.size.x * self.size.y * self.size.z) as usize]),
+        }
+    }
+
+    /// Material at a model voxel; None outside the model. For many voxels
+    /// [`Self::open`] the model first.
+    pub fn get(&self, v: IVec3) -> Option<u16> {
+        self.open().get(v)
+    }
+}
+
+impl OpenModel<'_> {
+    pub fn size(&self) -> IVec3 {
+        self.size
     }
 
     /// Material at a model voxel; None outside the model.
     pub fn get(&self, v: IVec3) -> Option<u16> {
-        (v.cmpge(IVec3::ZERO).all() && v.cmplt(self.size).all()).then(|| self.at(v))
+        (v.cmpge(IVec3::ZERO).all() && v.cmplt(self.size).all()).then(|| match &self.voxels {
+            Held::Here(s) => s.at(self.size, v),
+            Held::File(s) => s.at(self.size, v),
+            Held::Lost => MODEL_KEEP,
+        })
+    }
+}
+
+impl PartialEq for VoxelModel {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other) || (self.size == other.size && self.voxels() == other.voxels())
+    }
+}
+
+impl Eq for VoxelModel {}
+
+impl std::fmt::Debug for VoxelModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoxelModel").field("size", &self.size).finish_non_exhaustive()
     }
 }
 
@@ -679,6 +815,7 @@ impl EditList {
 fn stamp(model: &VoxelModel, at: Placement, carve_air: bool, min: IVec3, vs: f64, mats: &mut [u16; 512]) {
     let vs0 = voxel_size(0);
     let size = model.size();
+    let model = LazyCell::new(|| model.open());
     let mut put = |x: i32, y: i32, z: i32, w: IVec3| match model.get(at.to_model(size, w)) {
         Some(MODEL_KEEP) => {}
         Some(0) if carve_air => mats[cell512(x as u32, y as u32, z as u32) as usize] = 0,

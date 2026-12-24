@@ -52,6 +52,27 @@ Release build, 4-core Linux box. "Before" is commit 4f8e7b0.
   platforms and bodies that are nowhere near.
 - Scripts: the time budget looks at the clock once in 256 interrupts.
 
+## Memory of worlds with many models
+
+A placed model stays in its file (`assets/models/`) until something asks
+for its voxels: building the land near a player, a picture, a collision.
+Up to 128 MB of unpacked models stay in memory for the whole program; past
+that, the ones used longest ago are let go and read again when needed.
+`CUBIQ_MODEL_MB` sets another amount: more helps where many large models
+are in view at once, less helps many programs side by side.
+
+A flat world with 2,000 different models of 128 voxels a side over 4 km
+(87 MB of files), `cubiq mcp` at pool scale 0.25 on Linux, resident:
+
+| | before | after |
+|---|---:|---:|
+| world opened | 757 MB | 143 MB |
+| playing with one bot | 961 MB | 295 MB |
+| after two `play_view` | 1 341 MB | 841 MB |
+
+`cargo test --release -p voxel-api --test memory -- --ignored --nocapture`
+makes such a world and measures it (`MODELS`, `EDGE`, `GAP`, `KEEP`).
+
 ## Same results
 
 None of this changes what an op writes. The tests named `same_results_*`

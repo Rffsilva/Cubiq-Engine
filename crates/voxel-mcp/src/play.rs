@@ -821,7 +821,11 @@ pub struct PlaySession {
     /// ground walked, its own notes, how its intents went (intent.rs).
     minds: BTreeMap<String, intent::Mind>,
     /// How this game started, to play it again from the start.
+    /// Without the models: see `start_models`.
     start: StartInfo,
+    /// Model files the game started with. They can be large and never
+    /// change, so they stay in the game's folder instead of in memory.
+    start_models: Vec<String>,
     /// Every step run so far (with the ticks it really ran and no
     /// `until`), so the game can be replayed tick for tick.
     history: Vec<StepSpec>,
@@ -831,6 +835,10 @@ pub struct PlaySession {
     telemetry: Option<voxel_net::telemetry::Recorder>,
     /// Keep the game folder when the session ends (it is being reopened).
     keep_dir: bool,
+}
+
+fn is_model(file: &str) -> bool {
+    file.starts_with("assets/models/")
 }
 
 /// What a game was started from.
@@ -883,8 +891,13 @@ impl PlaySession {
     /// `save_world` on, the world's changes are kept; everything else
     /// starts over.
     pub fn reopen(mut self) -> ApiResult<Self> {
-        let start = self.start.clone();
+        let mut start = self.start.clone();
         let dir = self.dir.clone();
+        for f in &self.start_models {
+            let p = dir.join("server").join(f);
+            let b = std::fs::read(&p).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display())))?;
+            start.files.push((f.clone(), b));
+        }
         self.keep_dir = true;
         drop(self);
         Self::open(&dir, &start.world, start.files, &start.bots, start.project_root.as_deref(), false)
@@ -913,10 +926,11 @@ impl PlaySession {
         std::fs::create_dir_all(dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
         let start = StartInfo {
             world: world.into(),
-            files: files.clone(),
+            files: files.iter().filter(|f| !is_model(&f.0)).cloned().collect(),
             bots: bots.to_vec(),
             project_root: project_root.map(Path::to_path_buf),
         };
+        let start_models = files.iter().filter(|f| is_model(&f.0)).map(|f| f.0.clone()).collect();
         let mut core = ServerCore::new(&dir.join("server"), world, files, "play").map_err(|e| {
             if fresh {
                 let _ = std::fs::remove_dir_all(dir);
@@ -955,6 +969,7 @@ impl PlaySession {
             observed: BTreeMap::new(),
             minds: BTreeMap::new(),
             start,
+            start_models,
             history: Vec::new(),
             log_total: 0,
             telemetry: None,

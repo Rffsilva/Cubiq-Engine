@@ -12,6 +12,7 @@
 //! version of "solid when at least a quarter of its volume would be solid",
 //! which also keeps thin walls and trunks from vanishing.
 
+mod asleep;
 pub mod blocks;
 pub mod builder;
 pub mod city;
@@ -32,6 +33,7 @@ use voxel_core::format::ChunkData;
 use voxel_core::hash::IntMap;
 use voxel_core::{ChunkCoord, LevelIndex};
 
+pub use asleep::{models_awake, set_model_room};
 pub use builder::generate_chunk;
 pub use edits::{Edit, EditList, EditMode, MAX_MODEL_EDGE, MAX_MODEL_VOXELS, MODEL_KEEP, Placement, Shape, VoxelModel, union_bounds};
 

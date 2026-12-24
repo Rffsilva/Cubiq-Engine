@@ -171,6 +171,7 @@ pub fn workshop_world(prefab: &str) -> ApiResult<String> {
 /// vanish entirely keep the model from going empty: if nothing survives,
 /// any solid voxel counts.
 pub fn downsample(m: &VoxelModel, d: i32) -> VoxelModel {
+    let m = m.open();
     let shrink = |half: bool| {
         let s = m.size();
         let out = (s + IVec3::splat(d - 1)) / d;
