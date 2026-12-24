@@ -114,6 +114,8 @@ struct Set {
     /// Where held things point, in the world.
     ways: Vec<Option<DVec3>>,
     up: f64,
+    /// Hands and feet that end short of where they are put, metres.
+    short: Vec<(usize, f64)>,
 }
 
 /// A forearm's roll as a turn: on both sides + brings the palm down.
@@ -158,12 +160,15 @@ fn set(body: &Body, b: &Beat) -> Set {
             let Some((u, m)) = limb(body, end) else { continue };
             turns[m] = turn(&body.bones[m].name, num[m]);
             turns[u] = turn(&body.bones[u].name, num[u]);
-            let (to, rot) = goal(end, at);
+            let (mut to, rot) = goal(end, at);
+            if at.hips {
+                to.y += root.y;
+            }
             reach(body, root, turns, end, to);
             if let Some(r) = rot {
                 face(body, root, turns, end, r);
                 // The toes stay flat under a lifted heel.
-                if let Some((_, toe)) = ball(body, end).filter(|x| at.at.y < 0.03 && !b.pose.turns.contains_key(&x.1)) {
+                if let Some((_, toe)) = ball(body, end).filter(|x| at.at.y < 0.03 && !at.hips && !b.pose.turns.contains_key(&x.1)) {
                     face(body, root, turns, toe, facing);
                     free[toe] = true;
                 }
@@ -189,7 +194,7 @@ fn set(body: &Body, b: &Beat) -> Set {
             let mut up: f64 = 0.0;
             for (&end, at) in &b.pose.reach {
                 let Some((u, m)) = limb(body, end) else { continue };
-                if stem(&body.bones[end].name) != "foot" {
+                if stem(&body.bones[end].name) != "foot" || at.hips {
                     continue;
                 }
                 let root = DVec3::new(0.0, stand.y, 0.0);
@@ -205,13 +210,13 @@ fn set(body: &Body, b: &Beat) -> Set {
                 .pose
                 .reach
                 .iter()
-                .any(|(&e, p)| stem(&body.bones[e].name) == "foot" && p.at.y < 0.1);
+                .any(|(&e, p)| stem(&body.bones[e].name) == "foot" && p.at.y < 0.1 && !p.hips);
             let still = place(body, DVec3::new(0.0, stand.y, 0.0), &turns);
             let on_hands: Vec<f64> = b
                 .pose
                 .reach
                 .iter()
-                .filter(|(e, p)| stem(&body.bones[**e].name) == "hand" && p.at.y < 0.12)
+                .filter(|(e, p)| stem(&body.bones[**e].name) == "hand" && p.at.y < 0.12 && !p.hips)
                 .filter_map(|(&end, p)| {
                     let (u, m) = limb(body, end)?;
                     let (from, to) = (still.at[u], goal(end, p).0);
@@ -229,7 +234,7 @@ fn set(body: &Body, b: &Beat) -> Set {
                 put(&mut turns, &mut free, up);
                 let root = DVec3::new(0.0, stand.y + up, 0.0);
                 let low = lowest(body, &place(body, root, &turns));
-                let placed = !on_hands.is_empty() || b.pose.reach.keys().any(|&e| stem(&body.bones[e].name) == "foot");
+                let placed = !on_hands.is_empty() || b.pose.reach.iter().any(|(&e, p)| stem(&body.bones[e].name) == "foot" && !p.hips);
                 if placed && low >= -0.02 * stand.y {
                     break;
                 }
@@ -241,6 +246,14 @@ fn set(body: &Body, b: &Beat) -> Set {
     };
     let mut rolled: Vec<f64> = (0..n).map(|i| b.pose.rolls.get(&i).copied().unwrap_or(0.0)).collect();
     let root = DVec3::new(0.0, stand.y + up, 0.0);
+    let stands = place(body, root, &turns);
+    let short = (b.pose.reach.iter())
+        .filter(|(end, _)| limb(body, **end).is_some())
+        .map(|(&end, at)| {
+            let to = goal(end, at).0 + DVec3::Y * if at.hips { root.y } else { 0.0 };
+            (end, stands.at[end].distance(to))
+        })
+        .collect();
     let mut ways = vec![None; body.held.len()];
     for (&k, point) in &b.pose.points {
         let Some(h) = body.held.get(k) else { continue };
@@ -292,6 +305,7 @@ fn set(body: &Body, b: &Beat) -> Set {
         rolls: rolled,
         ways,
         up,
+        short,
     }
 }
 
@@ -341,6 +355,16 @@ impl Kata {
         })
     }
 
+    /// Hands and feet put further away than the limb is long: the played
+    /// second, the bone and how much is missing, metres.
+    pub(crate) fn short(&self) -> Vec<(f64, usize, f64)> {
+        let of = |b: &Beat| {
+            let t = self.played(b.t);
+            set(&self.body, b).short.into_iter().map(move |(i, d)| (t, i, d))
+        };
+        self.beats.iter().flat_map(of).filter(|x| x.2 > 0.12).collect()
+    }
+
     /// The movement at `fps` frames a second.
     pub fn motion(&self, fps: f64) -> Motion {
         if self.freezes.is_empty() && self.tempo.is_empty() {
@@ -363,6 +387,10 @@ impl Kata {
             turns: Vec::with_capacity(count * m.body.bones.len()),
             looped: self.looped,
         };
+        // What is held when goes by the time it plays.
+        for o in out.body.held.iter_mut().flat_map(|h| &mut h.also) {
+            o.span = o.span.map(|(a, b)| (self.played(a), self.played(b)));
+        }
         for f in 0..count {
             let (root, turns) = m.at(self.written(f as f64 / fps));
             out.root.push(root);
@@ -658,7 +686,7 @@ impl Kata {
         let spot = |b: &Beat, end: usize| -> Option<DVec3> {
             let p = b.pose.reach.get(&end)?;
             let foot = stem(&self.body.bones[end].name) == "foot";
-            if foot && p.at.y > 0.01 || !foot && !p.world {
+            if p.hips || foot && p.at.y > 0.01 || !foot && !p.world {
                 return None;
             }
             let under = DVec3::new(b.pose.fwd.unwrap_or(0.0), 0.0, b.pose.right.unwrap_or(0.0));

@@ -611,3 +611,127 @@ fn moments_of_a_base_come_along() {
     assert!((a - b / 2.0).abs() < 0.02, "{a} {b}");
     assert_eq!(on, was_on);
 }
+
+fn pair(a: &str, b: &str) -> Result<voxel_kata::together::Together, String> {
+    use voxel_kata::together::{Fighter, together};
+    let one = |name: &str, source: &str, x: f64, face: f64| Fighter {
+        name: name.into(),
+        source: source.into(),
+        at: [x, 0.0],
+        face,
+        scale: 1.0,
+    };
+    together(&[one("a", a, 0.0, 0.0), one("b", b, 1.5, 180.0)], &|t| {
+        parse(t).map_err(|e| format!("{e:?}"))
+    })
+}
+
+const STANDS: &str = "body human\nstyle anime\nat 0: hips bend=0\nat 1.0: hips bend=0\n";
+
+#[test]
+fn a_hand_meets_the_middle_of_a_blade() {
+    let guard = "body human\nstyle anime\nhold sword hand_r length=0.9 butt=0.2\nat 0: hand_r at=0.4,1.1,0.1; sword to=0,1,0\nat 1: hand_r at=0.4,1.1,0.1; sword to=0,1,0\n";
+    let hand =
+        |on: &str| format!("body human\nstyle anime\nat 0: hips fwd=0.5\nat 0.5: hips fwd=0.5; hand_r on={on}\nat 1: hips fwd=0.5\n");
+    let y = |on: &str| {
+        let t = pair(&hand(on), guard).unwrap();
+        let line = t.fighters[0].source.lines().find(|l| l.contains("on=")).unwrap().to_string();
+        line.rsplit("on=")
+            .next()
+            .unwrap()
+            .split(',')
+            .nth(1)
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    let (mid, tip) = (y("b.sword*0.5+0,0,0"), y("b.sword+0,0,0"));
+    assert!((tip - mid - 0.45).abs() < 0.02, "{mid} {tip}");
+}
+
+#[test]
+fn a_place_too_far_away_is_said() {
+    let far = |x: f64| {
+        eyes::look_kata(
+            &parse(&format!(
+                "body human\nat 0: foot_l on=0,0,-0.1\nat 1: hips fwd=0.1; foot_l on={x},0,-0.1\n"
+            ))
+            .unwrap(),
+        )
+    };
+    let said = |x: f64| {
+        far(x)
+            .problems
+            .iter()
+            .any(|p| p.kind == "out_of_reach" && p.what.contains("left foot"))
+    };
+    assert!(said(3.0));
+    assert!(!said(0.3));
+}
+
+#[test]
+fn a_fist_finds_the_other_fighter() {
+    let blow = |place: &str| {
+        format!(
+            "body human\nstyle anime\nat 0: arm_r swing=-50; elbow_r bend=110\nat 0.3: arm_r swing=-50; elbow_r bend=110\n\
+             at 0.36 snap: hips fwd=0.7 bend=8; hand_r {place}\nat 0.6: hips fwd=0.7 bend=8; hand_r {place}\nat 1.0: hips fwd=0.7\nevent 0.36 hit hand_r\n"
+        )
+    };
+    let t = pair(&blow("on=b.head@0.36"), STANDS).unwrap();
+    assert_eq!(t.blows.len(), 1);
+    assert!(t.blows[0].lands, "{}", t.verdict);
+    assert_eq!(t.blows[0].nearest, "b.head", "{t:?}");
+    assert!(t.blows[0].gap > -0.08, "{}", t.blows[0].gap);
+    // The text it gives back stands alone.
+    let alone = &t.fighters[0].source;
+    assert!(!alone.contains("b.head") && parse(alone).is_ok(), "{alone}");
+    // Nobody there: it says by how much.
+    let t = pair(&blow("at=0.6,2.2,0.3"), STANDS).unwrap();
+    assert!(!t.blows[0].lands && t.verdict.contains("miss"), "{}", t.verdict);
+    for (wrong, says) in [("on=c.head@0.3", "no other fighter 'c'"), ("on=b.wing@0.3", "no part 'wing'")] {
+        let e = pair(&blow(wrong), STANDS).unwrap_err();
+        assert!(e.contains(says) && e.contains("a: line"), "{e}");
+    }
+    let e = pair(&format!("pose x: hand_r on=b.head\n{STANDS}"), STANDS).unwrap_err();
+    assert!(e.contains("say when"), "{e}");
+}
+
+#[test]
+fn bodies_in_each_other_and_lonely_freezes_are_named() {
+    let walks = "body human\nstyle anime\nat 0: hips bend=0\nat 0.5: hips fwd=1.5\nat 1.0: hips fwd=1.5\nfreeze 0.5 0.2\n";
+    let t = pair(walks, STANDS).unwrap();
+    assert!(!t.through.is_empty() && t.verdict.contains("inside"), "{}", t.verdict);
+    assert!(t.notes.iter().any(|n| n.contains("freeze")), "{:?}", t.notes);
+    let t = pair(STANDS, STANDS).unwrap();
+    assert!(t.through.is_empty() && t.notes.is_empty(), "{t:?}");
+}
+
+#[test]
+fn a_hand_can_be_put_by_the_hips() {
+    let at = |up: f64| {
+        let m = made(&format!(
+            "body human\nat 0: hips up={up}; hand_r by=0.3,0.4,0.2\nat 1: hips up={up}; hand_r by=0.3,0.4,0.2\n"
+        ));
+        let p = m.placed(10);
+        p.at[m.body.index("hand_r").unwrap()] - p.at[0]
+    };
+    assert!(at(0.0).distance(at(2.0)) < 0.01, "{} {}", at(0.0), at(2.0));
+    assert!((at(2.0).y - 0.4).abs() < 0.08);
+}
+
+#[test]
+fn a_grip_goes_by_the_time_it_plays() {
+    let text = |stop: &str| format!("{}\nfreeze 0.05 {stop}\n", moves::source("sword_overhead").unwrap());
+    for stop in ["0.05", "0.5"] {
+        let seen = eyes::look_kata(&parse(&text(stop)).unwrap());
+        assert!(seen.problems.iter().all(|p| p.kind != "lost_grip"), "{stop}: {:?}", seen.problems);
+    }
+}
+
+#[test]
+fn a_dash_is_not_scored_as_sliding() {
+    for name in ["dash_in", "side_step", "sword_thrust_dash"] {
+        let k = parse(moves::source(name).unwrap()).unwrap();
+        assert!(!eyes::look_kata(&k).verdict.contains("slid"), "{name}");
+    }
+}

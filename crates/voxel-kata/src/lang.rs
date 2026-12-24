@@ -70,6 +70,8 @@ pub struct Place {
     /// Counted from where the movement starts (`on=`), not from the point
     /// under the hips (`at=`).
     pub world: bool,
+    /// The height counts from the hips (`by=`), not from the floor.
+    pub hips: bool,
 }
 
 /// One hand (or foot) that keeps hold of what another holds: a sword, a
@@ -803,7 +805,7 @@ impl Reader<'_> {
                 Some(("to_on", v)) if heading_to(v, &hand).is_some() => way = heading_to(v, &hand).map(Way::On),
                 Some(("edge", v)) if heading_to(v, &hand).is_some() => edge = heading_to(v, &hand),
                 Some((k @ ("aim" | "aim_on"), v)) if triple(v).is_some() => {
-                    way = triple(v).map(|at| Way::At(Place { at, world: k == "aim_on" }));
+                    way = triple(v).map(|at| Way::At(Place { at, world: k == "aim_on", hips: false }));
                 }
                 _ => self.bad(format!(
                     "{name}: '{a}' is not a setting (to=front+up or to=forward,up,right the way the hips face, to_on= the same the way the body faced at the start; edge=down; aim=1.2,1.5,0 at a place counted like at=, aim_on= like on=; to=free lets it go with the hand)"
@@ -872,9 +874,9 @@ impl Reader<'_> {
                     "{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up), or forward,up,right (1,0.4,0)"
                 )),
             },
-            "at" | "on" => match triple(v) {
+            "at" | "on" | "by" => match triple(v) {
                 Some(at) if play::limb(&self.k.body, b).is_some() => {
-                    p.reach.insert(b, Place { at, world: k == "on" });
+                    p.reach.insert(b, Place { at, world: k == "on", hips: k == "by" });
                 }
                 Some(_) => self.bad(format!("only hands and feet can be put at a place, not {name}")),
                 None => self.bad(format!(

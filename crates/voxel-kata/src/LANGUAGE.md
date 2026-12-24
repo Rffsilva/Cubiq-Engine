@@ -71,6 +71,8 @@ Instead of angles, say where:
   started instead of from the hips: a foot on the floor, a hand on a rung
   or on the ground in a cartwheel keeps one number while the body moves
   over it.
+- `hand_r by=0.5,0.35,0.1`: like `at`, but the height counts from the
+  hips: for bodies in the air or lying, where the floor is far.
 - With `at` or `on`, `foot_l point=30` lifts the heel 30 degrees off the
   ball of the foot, and a `twist` on the arm or leg steers the elbow or
   knee.
@@ -297,7 +299,7 @@ nothing, 38 were nearer to a real take of that move than to any of the
 - `scores`: body (joints people have), weight (feet, balance, falling),
   flow (moves that lead into each other), job (`meant`).
 - `looks_like`: the nearest real movements by name, with how sure.
-- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `edge_off`, `too_fast`, `in_the_floor`,
+- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `out_of_reach`, `edge_off`, `too_fast`, `in_the_floor`,
   `jolt` (the whole body changes speed at once), `floating` (does not fall at the speed of gravity), `hovering`,
   `sliding_feet`, `off_balance`, `shaking`, `pop`, `dead_parts` (parts
   that never move), `robotic` (everything peaks at once), `loop_seam`,
@@ -396,7 +398,33 @@ poses, held long, with almost nothing between them:
   top of a leap.
 - Start and end attacks in one shared stance so that they chain. The
   ready anime moves all use the stance above (`fight_stance`).
+- `edge_off` and `sliding_feet` stay quiet when nothing cuts and when a
+  `dash` or `skid` says the feet slide. Call a blade that passes through
+  without a stop `cut`: it is not judged as a blow.
 - `step 12` gives the look of drawings held for two pictures each. Leave
   it out for smooth movement between the held poses.
 - Loops: make the last beat lead back into the first; do not repeat the
   first pose at the end unless you want it held.
+
+## Two fighters
+
+`motion_together` plays two to six movements on one clock, each from its
+own place (`at`, metres; `face`, degrees to the right: 180 looks back), and
+says which blows land and who goes through whom. A hand or foot may be put
+on another's body by name:
+
+    at 0.40 blow snap: hand_r on=b.head              // the fist reaches the skin
+    at 0.40 blow snap: hand_r on=b.chest+0,0.1,0     // exactly there: + forward,up,right in the scene
+    pose lock: sword aim_on=b.neck@1.2               // in a pose, say when (seconds of this text)
+
+- `b.sword` is the tip of what b holds, `b.sword*0.5` halfway from its fist
+  (a parry). The answer has each text with the
+  numbers worked out, so a fighter can be played alone.
+- A reaction starts on the second of the blow, and the body moves away
+  from it. Give the freezes to both (`shared: "freeze 0.42 0.1"`) a
+  hair after the hit, 0.02-0.03 s, so that the one who is hit is already
+  bent in the still picture.
+- Times are written as if nothing froze: "0.42" is the same moment in every text with
+  the same `shared` lines.
+- In a turned pose (`face` 180) `fwd` still goes the way that fighter
+  looks: b's `fwd=-1` moves it away from a.
