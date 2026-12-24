@@ -8,13 +8,15 @@ use glam::{DQuat, DVec3};
 use crate::body::{Body, Side, numbers, side, signs, stem, turn};
 use crate::change::onto;
 use crate::curve::{Ease, Key, Track};
-use crate::held::{Aim, Before, other_hands, rolls, wield};
+use crate::held::{Aim, Before, other_hands, rolls, unroll, wield};
 use crate::lang::{Beat, Event, Kata, Place, Way, arc};
 use crate::motion::{Motion, Weights, heading, lowest, place};
 
 pub const GRAVITY: f64 = 9.81;
 /// Seconds a planted foot takes to let go.
 pub(crate) const LET_GO: f64 = 0.12;
+/// A thing the arm points this many degrees off its line is thrown about.
+const WILD: f64 = 140.0;
 
 /// The upper and middle bone of a hand or foot (arm and elbow, leg and
 /// knee): what bends to put it somewhere.
@@ -113,6 +115,8 @@ struct Set {
     rolls: Vec<f64>,
     /// Where held things point, in the world.
     ways: Vec<Option<DVec3>>,
+    /// How the hands that hold them are turned then, in the world.
+    held: Vec<DQuat>,
     up: f64,
     /// Hands and feet that end short of where they are put, metres.
     short: Vec<(usize, f64)>,
@@ -255,6 +259,7 @@ fn set(body: &Body, b: &Beat) -> Set {
         })
         .collect();
     let mut ways = vec![None; body.held.len()];
+    let mut held = vec![DQuat::IDENTITY; body.held.len()];
     for (&k, point) in &b.pose.points {
         let Some(h) = body.held.get(k) else { continue };
         let mid = limb(body, h.hand);
@@ -284,6 +289,7 @@ fn set(body: &Body, b: &Beat) -> Set {
             roll = wield(body, root, &mut turns, &aim, None).0;
             ways[k] = Some(way.normalize_or(DVec3::X));
         }
+        held[k] = place(body, root, &turns).rot[h.hand];
         free[h.hand] = true;
         if let Some((u, m)) = mid {
             free[u] |= swivel;
@@ -304,6 +310,7 @@ fn set(body: &Body, b: &Beat) -> Set {
         free,
         rolls: rolled,
         ways,
+        held,
         up,
         short,
     }
@@ -823,37 +830,102 @@ impl Kata {
                 continue;
             }
             let track = Track::new(keys, None);
+            // How far along the beats: 2.5 is halfway from the third to the fourth.
+            let far = (0..count).filter(|&i| sets[i].ways[k].is_some());
+            let far = far.map(|i| keyed(self.beats[i].t, DVec3::X * i as f64, self.beats[i].ease));
+            let far = Track::new(far.collect(), None);
+            // The frames between two such beats, and where the thing goes in each.
+            let mut spans: Vec<Vec<(usize, f64, DVec3)>> = vec![Vec::new(); count];
             for f in 0..m.frames() {
                 let t = f as f64 / m.fps * self.speed - late;
                 let i = self.beats.partition_point(|b| b.t <= t);
-                if i == 0 || i >= count {
-                    continue;
+                if (1..count).contains(&i)
+                    && sets[i - 1].ways[k].is_some()
+                    && sets[i].ways[k].is_some()
+                    && let (Some(to), Some(u)) = (track.at(t), far.at(t))
+                {
+                    spans[i].push((f, (u.x - (i - 1) as f64).clamp(0.0, 1.0), to));
                 }
-                let (Some(a), Some(b), Some(to)) = (sets[i - 1].ways[k], sets[i].ways[k], track.at(t)) else {
-                    continue;
-                };
-                let w = ((80.0 - a.angle_between(b).to_degrees()) / 40.0).clamp(0.0, 1.0);
+            }
+            // How the hand was turned by the arm, and which frames are done.
+            let plain: Vec<DQuat> = (0..m.frames()).map(|f| m.placed(f).rot[h.hand]).collect();
+            let mut held = vec![false; m.frames()];
+            for (i, span) in spans.iter().enumerate().filter(|x| !x.1.is_empty()) {
+                let (a, b) = (&sets[i - 1], &sets[i]);
+                let apart = a.ways[k].zip(b.ways[k]).map_or(180.0, |(a, b)| a.angle_between(b).to_degrees());
+                let w = ((80.0 - apart) / 40.0).clamp(0.0, 1.0);
                 if w <= 0.0 {
                     continue;
                 }
-                let p = m.placed(f);
-                let fix = DQuat::IDENTITY.slerp(arc(h.way(&p), to, h.edge(&p)), w * w * (3.0 - 2.0 * w));
-                let root = m.root[f];
-                let turns = &mut m.turns[f * n..(f + 1) * n];
-                let was = turns.to_vec();
-                let aim = Aim {
-                    hand: h.hand,
-                    grasp: &h.grasp,
-                    way: fix * h.way(&p),
-                    edge: None,
-                    fist: None,
-                    swivel: false,
+                // Turned from the one beat to the next by itself, not by the arm.
+                let alone = |u: f64, to: DVec3| {
+                    let r = a.held[k].slerp(b.held[k], u);
+                    arc(r * h.grasp.along, to, r * h.grasp.edge) * r
                 };
-                // Near how the hand is turned already, shared out between
-                // forearm and wrist.
-                wield(&m.body, root, turns, &aim, Some(Before::new(fix * p.rot[h.hand])));
-                for (now, was) in turns.iter_mut().zip(was) {
-                    *now = was.slerp(*now, w);
+                let mut thrown = false;
+                let mut before: Option<Vec<DQuat>> = None;
+                let mut done = Vec::with_capacity(span.len());
+                for &(f, _, to) in span {
+                    let p = m.placed(f);
+                    let mut turns = m.turns[f * n..(f + 1) * n].to_vec();
+                    let was = turns.clone();
+                    thrown |= h.way(&p).angle_between(to).to_degrees() > WILD;
+                    let fix = DQuat::IDENTITY.slerp(arc(h.way(&p), to, h.edge(&p)), w * w * (3.0 - 2.0 * w));
+                    let aim = Aim {
+                        hand: h.hand,
+                        grasp: &h.grasp,
+                        way: fix * h.way(&p),
+                        edge: None,
+                        fist: None,
+                        swivel: false,
+                    };
+                    // Near how the hand is turned already, shared out between
+                    // forearm and wrist.
+                    wield(&m.body, m.root[f], &mut turns, &aim, Some(Before::new(fix * p.rot[h.hand])));
+                    let full = turns.clone();
+                    let off = |o: &[DQuat], most: f64| o.iter().zip(&full).any(|(a, b)| a.angle_between(*b).to_degrees() > most);
+                    thrown |= (w < 1.0 && off(&was, 100.0)) || before.as_ref().is_some_and(|b| off(b, 90.0));
+                    for (now, was) in turns.iter_mut().zip(was) {
+                        *now = was.slerp(*now, w);
+                    }
+                    before = Some(full);
+                    done.push(turns);
+                }
+                for (&(f, u, to), now) in span.iter().zip(done) {
+                    let turns = &mut m.turns[f * n..(f + 1) * n];
+                    if !thrown {
+                        turns.copy_from_slice(&now);
+                        continue;
+                    }
+                    // Joints that go the long way round throw it about: the
+                    // hand turns by itself and the arm only carries it.
+                    if let Some((_, mid)) = limb(&m.body, h.hand).filter(|x| rolls(&m.body, x.1)) {
+                        let roll = a.rolls[mid] + (b.rolls[mid] - a.rolls[mid]) * u;
+                        turns[mid] = (unroll(turns[mid]).0 * rolled(&m.body, mid, roll)).normalize();
+                    }
+                    face(&m.body, m.root[f], turns, h.hand, alone(u, to));
+                }
+                for &(f, ..) in span {
+                    held[f] = true;
+                }
+            }
+            // Where the arm takes over it does so bit by bit: joints that
+            // come late (`lag`) are not yet where the beat puts them.
+            let over = ((0.1 * m.fps) as usize).max(1);
+            let edges: Vec<(usize, isize)> = (1..held.len())
+                .filter(|&f| self.lag > 0.0 && held[f] != held[f - 1])
+                .map(|f| if held[f] { (f, -1) } else { (f - 1, 1) })
+                .collect();
+            for (from, way) in edges {
+                let off = m.placed(from).rot[h.hand] * plain[from].inverse();
+                for step in 1..over {
+                    let Some(f) = from.checked_add_signed(way * step as isize).filter(|&f| f < held.len() && !held[f]) else {
+                        break;
+                    };
+                    let left = 1.0 - step as f64 / over as f64;
+                    let now = m.placed(f).rot[h.hand];
+                    let world = DQuat::IDENTITY.slerp(off, left * left * (3.0 - 2.0 * left)) * now;
+                    face(&m.body, m.root[f], &mut m.turns[f * n..(f + 1) * n], h.hand, world);
                 }
             }
         }

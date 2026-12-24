@@ -1,0 +1,14 @@
+// Folded by a blow in the air, sword in hand.
+body human height=1.75
+style anime
+hold sword hand_r length=0.95 butt=0.25 blade
+pose float: hips turn=20 bend=-40; spine bend=-12; chest bend=-14; neck bend=-16; head bend=-26; arm_l swing=-20 spread=60; arm_r swing=-20 spread=74; elbows bend=20; leg_l swing=16 spread=6; leg_r swing=-6 spread=10; knee_l bend=30; knee_r bend=60; feet point=40; sword to=-0.7,0.5,0.7
+pose fold: hips turn=20 bend=20; spine bend=30; chest bend=20; neck bend=6; head bend=4; arm_l swing=30 spread=50; arm_r swing=-10 spread=70; elbow_l bend=14; elbow_r bend=14; leg_l swing=34 spread=8; leg_r swing=6 spread=12; knee_l bend=16; knee_r bend=40; feet point=45; sword to=-0.8,-0.3,0.7
+pose jaw: hips turn=46 bend=-30 lean=-6; spine bend=-20 twist=12; chest bend=-20 twist=16; neck bend=-22 twist=20; head bend=-26 twist=36; arm_l swing=20 spread=70; arm_r swing=-40 spread=70; elbows bend=16; leg_l swing=20 spread=6; leg_r swing=-14 spread=12; knee_l bend=40; knee_r bend=60; feet point=40; sword to=-0.8,0.2,0.7
+at 0 float: hips up=3.02 fwd=6.8
+at 0.09 float: hips up=3.05 fwd=6.8
+at 0.15 fold linear: hips up=3.12 fwd=6.66
+at 0.26 fold: hips up=3.15 fwd=6.62
+at 0.39 float: hips up=3.18 fwd=6.72 bend=-10
+at 0.45 jaw linear: hips up=3.26 fwd=6.68
+freeze 0.11 0.04
