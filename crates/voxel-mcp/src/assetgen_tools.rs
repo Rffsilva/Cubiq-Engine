@@ -50,16 +50,45 @@ pub struct SoundDesignArgs {
     pub seed: u32,
     #[serde(default)]
     pub overwrite: bool,
+    /// Make it by synthesis even when a sound library is there (by
+    /// default, words are made from real recordings when the game has a
+    /// library: sound_library).
+    #[serde(default)]
+    pub synth: bool,
+    /// Also write <name>_1 ... (2-10 in all), each another seed: other
+    /// recordings and small variations, played in turn.
+    #[serde(default)]
+    pub variants: Option<u32>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SoundDesigned {
     pub sound: SoundInfo,
+    /// "recordings" (layered real takes from the sound library) or
+    /// "synthesis".
+    pub made_from: String,
+    /// Every name written (the sound and its variants).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<String>,
+    /// The recordings it plays, with licence and author.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<voxel_audio::hum::takes::UsedTake>,
+    /// Its layers: what each looked for and the recordings it may play.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<voxel_audio::foley::DesignedLayer>,
     /// The sound in Hum, the engine's sound language: change a line and
     /// save it with sound_write to adjust it exactly.
     pub source: String,
     /// How it sounds, as the engine hears it.
     pub verdict: String,
+    /// The realism judge's verdict when the sound has a real kind (the
+    /// recipe's, or one the words name: blade_clash, punch, explosion,
+    /// whoosh, bodyfall, footstep, electricity, fire...): `real_like`,
+    /// `glassy`, the failing measures and where each falls among real
+    /// recordings of the kind, and `synthetic` / `p_synth` /
+    /// `synth_cues`: whether it sounds synthesized rather than recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real: Option<voxel_audio::hum::real::Realism>,
     /// The exact settings used: pass them back as `params` to tweak.
     pub params: SfxParams,
     /// What the words changed.
@@ -170,13 +199,47 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
+        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\", \"sword clash\", \"heavy punch\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). When the game has a sound library (sound_library), words are made from real recordings the way a foley artist does (a sword clash: a short steel impact, a slower one under it, a punch's body and a low boom), written as Hum takes you can change; made_from says which, takes lists the recordings and licences, real says whether the result measures like real recordings of its kind; synth: true makes it by synthesis. Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<SoundDesigned>()
     )]
     async fn sound_design(&self, ct: CancellationToken, Parameters(a): Parameters<SoundDesignArgs>) -> Result<CallToolResult, ToolError> {
         let Json((img, data)) = self
             .run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+                // Words, with a sound library at hand: layered real recordings.
+                if let (Some(w), None, None, false) = (&a.words, &a.params, &a.preset, a.synth) {
+                    let shelf = s.sound_shelf();
+                    if shelf.has_library()
+                        && let Some(d) = voxel_audio::foley::design(w, &shelf, a.seed)
+                    {
+                        let (sound, _, r, hum, names) =
+                            s.sound_write_hum_variants(&a.name, &d.source, a.overwrite, a.variants.unwrap_or(1))?;
+                        let stereo: Vec<f32> = r.samples.iter().flat_map(|x| [*x, *x]).collect();
+                        let (img, heard) = keep(s, &format!("sfx-{}", a.name), &stereo, d.used.clone())?;
+                        let (params, _) = sfx::from_words(w, a.seed);
+                        let real = d.real_kind.and_then(|k| voxel_audio::hum::real::judge(&r.samples, k));
+                        let mut verdict = hum.listening.verdict;
+                        if let Some(j) = &real {
+                            verdict = format!("{verdict} Realism ({}): {}", j.kind, j.summary);
+                        }
+                        return Ok((
+                            img,
+                            SoundDesigned {
+                                sound,
+                                made_from: "recordings".into(),
+                                variants: if names.len() > 1 { names } else { Vec::new() },
+                                takes: r.takes,
+                                layers: d.layers,
+                                source: d.source,
+                                verdict,
+                                real,
+                                params,
+                                used: d.used,
+                                heard,
+                            },
+                        ));
+                    }
+                }
                 let (params, used) = match (&a.params, &a.preset, &a.words) {
                     (Some(p), _, _) => (p.clone(), vec!["exact settings".to_string()]),
                     (None, Some(k), _) => {
@@ -199,16 +262,32 @@ impl VoxelServer {
                 };
                 params.validate().map_err(|(f, m)| bad(&format!("params.{f}"), m))?;
                 let source = params.to_hum(&used.join(", "));
-                let (sound, _, r, hum) = s.sound_write_hum(&a.name, &source, a.overwrite)?;
+                let (sound, _, r, hum, names) = s.sound_write_hum_variants(&a.name, &source, a.overwrite, a.variants.unwrap_or(1))?;
                 let mono = r.samples;
                 let stereo: Vec<f32> = mono.iter().flat_map(|x| [*x, *x]).collect();
                 let (img, heard) = keep(s, &format!("sfx-{}", a.name), &stereo, used.clone())?;
+                // Words that name a real kind (a punch, a sword clash): say
+                // whether the synthesized result passes as recorded.
+                let real = a
+                    .words
+                    .as_deref()
+                    .and_then(voxel_audio::hum::real::kind_for)
+                    .and_then(|k| voxel_audio::hum::real::judge(&mono, k));
+                let mut verdict = hum.listening.verdict;
+                if let Some(j) = &real {
+                    verdict = format!("{verdict} Realism ({}): {}", j.kind, j.summary);
+                }
                 Ok((
                     img,
                     SoundDesigned {
                         sound,
+                        made_from: "synthesis".into(),
+                        variants: if names.len() > 1 { names } else { Vec::new() },
+                        takes: Vec::new(),
+                        layers: Vec::new(),
                         source,
-                        verdict: hum.listening.verdict,
+                        verdict,
+                        real,
                         params,
                         used,
                         heard,

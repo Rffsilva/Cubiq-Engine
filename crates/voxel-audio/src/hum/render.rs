@@ -47,11 +47,28 @@ pub struct Rendered {
     pub squashed: f32,
     /// Loudness before the limiter (peak), for reports.
     pub peak_before: f32,
+    /// The real recordings its takes played (for credits).
+    pub takes: Vec<super::takes::UsedTake>,
 }
 
 /// Render a song. Errors: a part or event names a voice that does not
-/// exist, or the song is too long.
+/// exist, or the song is too long. Takes (real recordings) need
+/// [`render_with`] and a loader.
 pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
+    render_with(song, &super::takes::NoTakes)
+}
+
+/// Render a song whose takes are found by `loader`.
+pub fn render_with(song: &Song, loader: &dyn super::takes::TakeLoader) -> Result<Rendered, Vec<HumError>> {
+    if !song.voices.iter().any(|v| v.take.is_some()) {
+        return render_resolved(song, &super::takes::Prepared::default());
+    }
+    let (song, prepared) = super::takes::resolve(song, loader)?;
+    render_resolved(&song, &prepared)
+}
+
+/// Render a song whose takes are loaded and cut ([`super::takes::resolve`]).
+pub fn render_resolved(song: &Song, prepared: &super::takes::Prepared) -> Result<Rendered, Vec<HumError>> {
     let mut errors = Vec::new();
     for s in &song.sections {
         for p in &s.parts {
@@ -67,10 +84,29 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         }
     }
     for e in &song.events {
-        if song.voice(&e.voice).is_none() {
-            errors.push(HumError {
+        match song.voice(&e.voice) {
+            None => errors.push(HumError {
                 line: e.line,
                 message: format!("no voice '{}'", e.voice),
+            }),
+            Some(v) if e.length <= 0.0 && v.take.is_none() => errors.push(HumError {
+                line: e.line,
+                message: format!(
+                    "'{}' is a voice, not a take: give the length, 'at {} {} x 0.3'",
+                    e.voice, e.seconds, e.voice
+                ),
+            }),
+            _ => {}
+        }
+    }
+    for v in &song.voices {
+        if v.take.is_some() && !prepared.cuts.contains_key(&v.name) {
+            errors.push(HumError {
+                line: v.line,
+                message: format!(
+                    "take '{}' plays a recording, and this render has no sound library: write the sound with sound_write",
+                    v.name
+                ),
             });
         }
     }
@@ -203,7 +239,32 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
     for (bi, bus) in buses.iter().enumerate() {
         let mut buf = vec![0.0f32; total];
         let mut prev_midi: Option<(f32, f64)> = None;
+        if let (Some(tk), Some(cuts)) = (&bus.voice.take, prepared.cuts.get(&bus.voice.name)) {
+            let mut hit = 0usize;
+            for (t, dur, notes, vel, _hit) in &bus.notes {
+                for n in notes {
+                    if !cuts.is_empty() {
+                        let (which, cents, db_off) = super::takes::pick(tk, cuts.len(), song.seed, &bus.name, hit);
+                        take_note(
+                            bus.voice,
+                            tk,
+                            &cuts[which],
+                            *n + cents / 100.0,
+                            *vel,
+                            *dur as f32,
+                            db(db_off),
+                            &mut buf,
+                            (*t * SR as f64) as usize,
+                        );
+                    }
+                    hit += 1;
+                }
+            }
+        }
         for (ni, (t, dur, notes, vel, _hit)) in bus.notes.iter().enumerate() {
+            if bus.voice.take.is_some() {
+                break;
+            }
             let glide_from = match prev_midi {
                 Some((m, end)) if bus.voice.pitch.glide > 0.0 && *t - end < 0.06 => Some(m),
                 _ => None,
@@ -360,6 +421,7 @@ pub fn render(song: &Song) -> Result<Rendered, Vec<HumError>> {
         limited_db,
         squashed,
         peak_before,
+        takes: prepared.used.clone(),
     })
 }
 
@@ -710,9 +772,19 @@ fn note(v: &Voice, midi: f32, vel: f32, dur: f32, glide_from: Option<f32>, seed:
             s += x * o.level;
         }
         s /= total_level;
-        // Filters (coefficients every 16 samples).
+        s = voice_filters(v, &mut filters, &mut fcoef, i, t, midi, vel, s);
+        out[idx] += s * adsr(&v.amp, t, dur) * amp;
+    }
+}
+
+/// A voice's filters on one sample of a note (coefficients every 16
+/// samples).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn voice_filters(v: &Voice, filters: &mut [Svf], fcoef: &mut [(f32, f32)], i: usize, t: f32, midi: f32, vel: f32, mut s: f32) -> f32 {
+    {
         for (fi, f) in v.filters.iter().enumerate() {
-            if i % 16 == 0 {
+            if i.is_multiple_of(16) {
                 let fenv = if f.env != 0.0 {
                     let a = f.a.max(0.0005);
                     let e = if t < a { t / a } else { (-(t - a) * 4.6 / f.d.max(0.001)).exp() };
@@ -735,7 +807,56 @@ fn note(v: &Voice, midi: f32, vel: f32, dur: f32, glide_from: Option<f32>, seed:
                 FilterKind::Notch => lo + hi,
             };
         }
+    }
+    s
+}
+
+/// One hit of a take: its cut read at the note's speed (the voice's
+/// `note` plays it as recorded; pitch moves change the speed), through
+/// the voice's filters and envelope.
+#[allow(clippy::too_many_arguments)]
+fn take_note(v: &Voice, tk: &Take, cut: &[f32], midi: f32, vel: f32, dur: f32, gain: f32, out: &mut [f32], start: usize) {
+    let base = tk.speed as f64 * ((tk.semi as f64) / 12.0).exp2();
+    let mut filters: Vec<Svf> = vec![Svf::default(); v.filters.len()];
+    let mut fcoef: Vec<(f32, f32)> = vec![(0.0, 0.0); v.filters.len()];
+    // At the default velocity (0.8) a take plays at its `norm` level: the
+    // half every voice is mixed at is given back.
+    let amp = (vel / 0.8).powf(1.4) * 2.0 * gain;
+    let p = &v.pitch;
+    let end = dur + v.amp.r.max(0.003);
+    let mut pos = 0.0f64;
+    let mut i = 0usize;
+    while pos < cut.len() as f64 {
+        let idx = start + i;
+        if idx >= out.len() {
+            break;
+        }
+        let t = i as f32 / SR;
+        if t >= end {
+            break;
+        }
+        let mut m = midi;
+        if p.from != 0.0 && t < p.time {
+            let x = 1.0 - t / p.time;
+            m += p.from * x * x;
+        }
+        if p.slide != 0.0 {
+            m += p.slide * (t / dur.max(0.01)).min(2.0);
+        }
+        if p.jump != 0.0 && t >= p.jump_at {
+            m += p.jump;
+        }
+        if p.vib_depth != 0.0 && p.vib_rate > 0.0 {
+            m += p.vib_depth * (std::f32::consts::TAU * p.vib_rate * t).sin() * (t / 0.15).min(1.0);
+        }
+        if !p.arp.is_empty() && p.arp_rate > 0.0 {
+            m += p.arp[(t / p.arp_rate) as usize % p.arp.len()];
+        }
+        let s = super::takes::read(cut, pos);
+        let s = voice_filters(v, &mut filters, &mut fcoef, i, t, midi, vel, s);
         out[idx] += s * adsr(&v.amp, t, dur) * amp;
+        pos += base * (((m - v.note) as f64) / 12.0).exp2();
+        i += 1;
     }
 }
 
