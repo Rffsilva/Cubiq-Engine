@@ -183,6 +183,14 @@ enum Command {
     /// Draw a film (a JSON file with models, actors, camera and sound) to
     /// pictures and a video.
     Film(film_cli::FilmArgs),
+    /// Draw, check, compare and export 3D models written in Clay, without
+    /// an agent or a window (`cubiq clay help`). People come dressed.
+    Clay {
+        /// What to do, and its files: draw IN.clay OUT.png, look IN.clay,
+        /// glb IN.clay OUT.glb ...
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Render one frame headless and save it as PNG.
     Screenshot {
         path: PathBuf,
@@ -432,6 +440,16 @@ impl BenchArgs {
     }
 }
 
+fn clay_cli(args: &[String]) -> i32 {
+    match voxel_api::session::clay::command(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("cubiq clay: {e}");
+            2
+        }
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     // A packaged game (`cubiq package`) starts straight into the game.
@@ -465,6 +483,7 @@ fn main() {
         Command::Cpuframes(a) => cpuframes::run(&cli.common, &a),
         Command::Selftest { image } => headless::selftest(&cli.common, image.as_deref()),
         Command::Film(a) => film_cli::run(&cli.common, &a),
+        Command::Clay { args } => clay_cli(&args),
         Command::Screenshot {
             path,
             width,

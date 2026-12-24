@@ -268,6 +268,11 @@ pub fn parse(source: &str, style: Option<&str>) -> ApiResult<Model> {
     Ok(m)
 }
 
+/// The `clay` command line with the engine's hair and clothes.
+pub fn command(args: &[String]) -> Result<(), String> {
+    voxel_clay::cli::run(args, |text, style| parse(text, style).map_err(|e| e.message))
+}
+
 /// The report on a model as it stands when posed.
 pub fn look(model: &Model) -> (Model, Mesh, Report) {
     let m = model.posed();
