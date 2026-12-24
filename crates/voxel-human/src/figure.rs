@@ -76,7 +76,8 @@ impl Figure {
             .flat_map(|t| t.map(|p| raw[b.corner[p as usize] as usize].y))
             .fold(f32::MAX, f32::min);
         // It looks along z; we look along x.
-        let corners: Vec<Vec3> = raw.iter().map(|c| Vec3::new(c.z, c.y - floor, -c.x) * 1e-4).collect();
+        let mut corners: Vec<Vec3> = raw.iter().map(|c| Vec3::new(c.z, c.y - floor, -c.x) * 1e-4).collect();
+        define(b, &mut corners, p);
         let smooth = normals(b, &corners);
         let at: Vec<Vec3> = b
             .corner
@@ -96,13 +97,14 @@ impl Figure {
             .collect();
         let tangent = tangents(&at, &normal, &uv, &parts);
         let joints = joints(b, &corners);
+        let weight = weights(b, &corners);
         Figure {
             at,
             normal,
             tangent,
             uv,
             joint: b.corner.iter().map(|c| b.joint[*c as usize]).collect(),
-            weight: b.corner.iter().map(|c| b.weight[*c as usize]).collect(),
+            weight: b.corner.iter().map(|c| weight[*c as usize]).collect(),
             parts,
             joints,
         }
@@ -147,6 +149,102 @@ impl Figure {
             })
             .unzip()
     }
+}
+
+/// Joints whose muscles show, and how much of it.
+fn shows(joint: &str, female: f32) -> f32 {
+    let name = joint.trim_end_matches("_l").trim_end_matches("_r");
+    match name {
+        "arm" | "arm_twist" | "elbow" | "elbow_twist" | "leg" | "knee" => 1.0,
+        "collar" | "hips" | "spine" => 0.7,
+        n if n.starts_with("chest") || n.starts_with("spine") => 0.8 - 0.4 * female,
+        _ => 0.0,
+    }
+}
+
+/// Brings out the muscles of strong people: the shape's own swells and
+/// hollows, a few centimetres across, made deeper.
+fn define(b: &Base, at: &mut [Vec3], p: &Person) {
+    let much = (p.muscle - 0.5).max(0.0) * 4.5 * (1.0 - 0.35 * p.female) * (1.0 - 1.2 * (p.weight - 0.5).max(0.0));
+    if much < 0.05 {
+        return;
+    }
+    let shown: Vec<f32> = b.joints.iter().map(|j| shows(&j.name, p.female)).collect();
+    let normal = normals(b, at);
+    for part in b.parts.iter().filter(|p| matches!(p.name.as_str(), "skin" | "tights")) {
+        let mut next: Vec<Vec<u32>> = vec![Vec::new(); at.len()];
+        for t in &part.levels[0] {
+            let c = t.map(|p| b.corner[p as usize] as u32);
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                next[c[i] as usize].push(c[j]);
+                next[c[j] as usize].push(c[i]);
+            }
+        }
+        for n in &mut next {
+            n.sort_unstable();
+            n.dedup();
+        }
+        let used: Vec<usize> = (0..at.len()).filter(|i| !next[*i].is_empty()).collect();
+        // The mean of what is around, again and again.
+        let blur = |v: &mut Vec<Vec3>, times: usize| {
+            for _ in 0..times {
+                let old = v.clone();
+                for &i in &used {
+                    let sum: Vec3 = next[i].iter().map(|j| old[*j as usize]).sum();
+                    v[i] = (old[i] + sum / next[i].len() as f32) * 0.5;
+                }
+            }
+        };
+        let mut soft = at.to_vec();
+        blur(&mut soft, 14);
+        let mut high = vec![Vec3::ZERO; at.len()];
+        for &i in &used {
+            high[i].x = (at[i] - soft[i]).dot(normal[i]);
+        }
+        // Not the finest bumps, nor the roundness of the limb itself.
+        blur(&mut high, 1);
+        let mut round = high.clone();
+        blur(&mut round, 40);
+        for &i in &used {
+            let k: f32 = (0..4).map(|a| b.weight[i][a] * shown[b.joint[i][a] as usize]).sum();
+            at[i] += normal[i] * ((high[i].x - round[i].x) * much * k).clamp(-0.005, 0.005);
+        }
+    }
+}
+
+/// Elbows and knees bend over the bone: on the outer side the skin goes
+/// with one half of the limb or the other, not softly with both.
+fn weights(b: &Base, at: &[Vec3]) -> Vec<[f32; 4]> {
+    let mut out = b.weight.clone();
+    let of = |n: &str| b.joints.iter().position(|j| j.name == n);
+    for side in ["_l", "_r"] {
+        for (bend, low, way) in [
+            ("elbow", ["elbow", "elbow_twist"], Vec3::NEG_X),
+            ("knee", ["knee", "knee"], Vec3::X),
+        ] {
+            let Some(j) = of(&format!("{bend}{side}")) else { continue };
+            let c = Base::middle(at, &b.joints[j].cube);
+            let low = low.map(|n| of(&format!("{n}{side}")).unwrap_or(j) as u8);
+            for (i, w) in out.iter_mut().enumerate() {
+                let v = at[i] - c;
+                if v.length_squared() > 0.15 * 0.15 {
+                    continue;
+                }
+                let is = b.joint[i].map(|j| low.contains(&j));
+                let k: f32 = (0..4).filter(|a| is[*a]).map(|a| w[a]).sum();
+                let outer = (v.normalize_or_zero().dot(way) * 1.6).clamp(0.0, 1.0);
+                if outer <= 0.0 || k <= 0.001 || k >= 0.999 {
+                    continue;
+                }
+                let t = ((k - 0.22) / 0.56).clamp(0.0, 1.0);
+                let to = k + (t * t * (3.0 - 2.0 * t) - k) * outer * 0.8;
+                for a in 0..4 {
+                    w[a] *= if is[a] { to / k } else { (1.0 - to) / (1.0 - k) };
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Smooth over every part by itself, across the seams of its texture.

@@ -167,7 +167,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let mirror = mix(sky(bounce), around(p, bounce, who) * 1.4, smoothstep(0.15, 0.6, rough)) * clamp(1.0 + dot(bounce, ng) * 1.5, 0.0, 1.0) * open;
     var col = vec3<f32>(0.0);
     if (surface == 1u) {
-        let albedo = pow(seen.rgb, vec3<f32>(1.0, 1.10, 1.16)) * 0.84;
+        let albedo = pow(seen.rgb, vec3<f32>(1.04, 1.12, 1.10)) * vec3<f32>(0.70, 0.66, 0.70);
         // Skin: light goes in and comes out a little farther on, red the
         // farthest, so the edge of a shadow is soft and warm.
         let soft = vec3<f32>(0.32, 0.13, 0.08);

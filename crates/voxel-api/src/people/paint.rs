@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec4};
 use voxel_human::Figure;
 
 /// RGBA, 8 bits, rows from the top.
@@ -86,8 +86,31 @@ pub struct Tone {
     /// 0 to 1: shadow of a shaved beard.
     pub stubble: f32,
     pub freckles: f32,
+    /// 0 to 1: how full the brows are.
+    pub brows: f32,
     /// Where hair grows: 1 on the scalp.
     pub scalp: Box<dyn Fn(Vec3) -> f32 + Sync>,
+}
+
+/// Places along the middle of both brows, and how far they reach.
+fn brow_line(f: &Figure) -> Vec<(Vec3, f32)> {
+    const N: usize = 9;
+    let Some(part) = f.part("brows") else { return Vec::new() };
+    let used: std::collections::BTreeSet<u32> = part.levels[0].iter().flatten().copied().collect();
+    let mut sum = [(Vec3::ZERO, 0.0f32); 2 * N];
+    let (lo, hi) = used.iter().fold((f32::MAX, 0.0f32), |(l, h), i| {
+        let z = f.at[*i as usize].z.abs();
+        (l.min(z), h.max(z))
+    });
+    for i in &used {
+        let p = f.at[*i as usize];
+        let k = ((p.z.abs() - lo) / (hi - lo).max(1e-4) * N as f32) as usize;
+        let s = &mut sum[k.min(N - 1) + if p.z > 0.0 { N } else { 0 }];
+        *s = (s.0 + p, s.1 + 1.0);
+    }
+    let thin = |i: usize| 0.0052 - 0.0026 * (i % N) as f32 / N as f32;
+    let list = sum.iter().enumerate().filter(|(_, s)| s.1 > 0.0);
+    list.map(|(i, s)| (s.0 / s.1, thin(i))).collect()
 }
 
 pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
@@ -102,6 +125,12 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
         .map(|i| f.at[*i as usize])
         .filter(|p| p.y < eye.y && p.y > jaw.y && (p.z - eye.z).abs() < 0.015)
         .fold(eye, |a, b| if b.x > a.x { b } else { a });
+    // The edges of the lids lie on the eyeballs.
+    let ball = f.part("eye").map_or(0.012, |e| {
+        let far = |i: &u32| (f.at[*i as usize] - el).length();
+        e.levels[0].iter().flatten().map(far).filter(|d| *d < 0.02).fold(0.0, f32::max)
+    });
+    let brows = brow_line(f);
     let mut joints: Vec<(Vec3, f32, f32)> = Vec::new();
     for j in &f.joints {
         let stem = j.name.trim_end_matches("_l").trim_end_matches("_r");
@@ -120,30 +149,54 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
             joints.push((e, 0.011, 0.35));
         }
     }
-    let mut colour = vec![Vec3::ZERO; (side * side) as usize];
+    let mut colour = vec![Vec4::ZERO; (side * side) as usize];
     let mut there = vec![false; colour.len()];
     let deep = 1.0 - tone.skin.dot(Vec3::splat(0.333)).sqrt();
-    let blood = Vec3::new(1.12, 0.80, 0.78);
-    let paint = |p: Vec3, n: Vec3, uv: Vec2| -> Vec3 {
-        // Paler colours lose more of their hue in strong light.
-        let mut c = tone.skin;
+    // Blood shows less through dark skin.
+    let pale = 0.45 + 0.55 * (tone.skin.dot(Vec3::new(0.3, 0.6, 0.1)) / 0.4).min(1.0);
+    let blood = Vec3::ONE.lerp(Vec3::new(1.06, 0.72, 0.74), pale);
+    // Colour, and how rough the place is beside the rest of the skin.
+    let paint = |p: Vec3, uv: Vec2| -> Vec4 {
+        // Skin sends back less green than a flat colour of its kind
+        // (measured on a scanned head: 0.55 to 0.60 of its red).
+        let mut c = tone.skin * Vec3::new(1.0, 0.94, 1.0);
+        let mut dull = 0.86f32;
         let m = mask(uv);
         // Uneven: broad patches, then fine mottling.
         let broad = rough(p * 14.0, 3) - 0.5;
         let fine = rough(p * 95.0, 11) - 0.5;
         let dots = rough(p * 420.0, 23) - 0.5;
         c *= 1.0 + broad * 0.16 + fine * 0.13 + dots * 0.10;
-        let mut red = 0.18 + broad * 0.5 + fine * 0.35;
+        // Yellower here, pinker there.
+        let hue = rough(p * 38.0, 61) - 0.5;
+        c *= Vec3::new(1.0 + hue * 0.05, 1.0, 1.0 - hue * 0.16);
+        dull += dots * 0.35 + fine * 0.25;
+        let mut red = 0.16 + broad * 0.7 + fine * 0.5;
         for s in [-1.0, 1.0] {
             let e = if s < 0.0 { el } else { er };
-            red += 0.55 * near(p, Vec3::new(nose.x - 0.028, nose.y + 0.004, eye.z + s * 0.043), 0.024);
+            red += 0.75 * near(p, Vec3::new(nose.x - 0.028, nose.y + 0.004, eye.z + s * 0.043), 0.026);
+            // The wings of the nose.
+            red += 0.55 * near(p, Vec3::new(nose.x - 0.017, nose.y - 0.003, eye.z + s * 0.017), 0.009);
             // Under and over the eyes.
             let under = near(p, e + Vec3::new(0.012, -0.0155, 0.0), 0.011);
             c *= Vec3::ONE - under * Vec3::new(0.10, 0.14, 0.09);
             let lid = near(p, e + Vec3::new(0.010, 0.010, 0.0), 0.011);
             c *= Vec3::ONE - lid * Vec3::new(0.07, 0.13, 0.13);
+            // The wet edge of the lid; above it the roots of the lashes.
+            let edge = (1.0 - ((p - e).length() - ball) / 0.0016).clamp(0.0, 1.0) * ((p.x - e.x) / 0.004).clamp(0.0, 1.0);
+            let up = ((p.y - e.y) / 0.002).clamp(0.0, 1.0);
+            c *= Vec3::ONE.lerp(Vec3::new(0.86, 0.66, 0.64), edge * (1.0 - up));
+            c = c.lerp(tone.hair * 0.5 + tone.skin * Vec3::new(0.16, 0.09, 0.08), edge * up * 0.75);
+            dull -= edge * 0.4;
         }
-        red += 0.65 * near(p, nose, 0.014) + 0.5 * m.z;
+        red += 0.65 * near(p, nose, 0.014) + 0.8 * m.z;
+        // The middle of the brow, the nose and the chin shine.
+        let above = Vec3::new(nose.x - 0.02, eye.y + 0.045, eye.z);
+        dull -= 0.20 * near(p, above, 0.030) + 0.30 * near(p, nose, 0.016) + 0.16 * near(p, nose + Vec3::new(-0.012, 0.022, 0.0), 0.014);
+        dull -= 0.10 * near(p, Vec3::new(nose.x - 0.015, nose.y - 0.062, eye.z), 0.014);
+        // Skin seen between the hairs of the brows.
+        let brow = brows.iter().map(|(q, r)| near(p, *q, *r)).fold(0.0, f32::max);
+        c = c.lerp(tone.hair * 0.6 + tone.skin * Vec3::new(0.30, 0.22, 0.19), brow * 0.34 * tone.brows);
         for (q, r, k) in &joints {
             red += k * near(p, *q, *r) * 1.6;
         }
@@ -178,20 +231,22 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
         // Lips, darker where they meet.
         let l = ((m.x - 0.12) * 1.35).clamp(0.0, 1.0);
         let lines = noise(Vec3::new(p.z * 1500.0, p.y * 180.0, 1.0), 9);
-        c = c.lerp(tone.lips * (0.86 + 0.22 * lines + fine * 0.2), l * 0.85);
+        c = c.lerp(tone.lips * (0.80 + 0.34 * lines + fine * 0.3), l * 0.85);
+        dull -= l * (0.38 + 0.12 * lines);
         // Nails.
         c = c.lerp(tone.skin * Vec3::new(1.10, 0.92, 0.88) + 0.02, m.y * 0.75);
         // Hair roots under the hair.
         let s = (tone.scalp)(p).clamp(0.0, 1.0);
-        c = c.lerp(tone.hair * 0.5 + tone.skin * 0.02, s * (0.86 + 0.14 * noise(p * 900.0, 14)));
-        let _ = n;
-        c
+        // Single roots at the line, close together behind it.
+        let root = ((noise(p * 1300.0, 14) - 0.62 + s * 0.75) * 4.0).clamp(0.0, 1.0);
+        c = c.lerp(tone.hair * 0.45, (s * 1.6).min(1.0) * (root * 0.6 + s * 0.4).min(1.0) * 0.98);
+        c.extend(dull.clamp(0.2, 1.0))
     };
     // Every triangle's dots, a little over its edges.
     let tri = &part.levels[0];
     let k = side as f32;
     let jobs = std::thread::available_parallelism().map_or(4, |n| n.get()).max(1);
-    let lists: Vec<Vec<(usize, Vec3)>> = std::thread::scope(|s| {
+    let lists: Vec<Vec<(usize, Vec4)>> = std::thread::scope(|s| {
         let runs: Vec<_> = tri
             .chunks(tri.len().div_ceil(jobs))
             .map(|some| {
@@ -217,7 +272,7 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
                                     continue;
                                 }
                                 let mix = |v: &[Vec3]| v[i[0]] * w0 + v[i[1]] * w1 + v[i[2]] * w2;
-                                out.push(((y * side + x) as usize, paint(mix(&f.at), mix(&f.normal), c / k)));
+                                out.push(((y * side + x) as usize, paint(mix(&f.at), c / k)));
                             }
                         }
                     }
@@ -241,7 +296,7 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
                 if old[i] {
                     continue;
                 }
-                let (mut sum, mut many) = (Vec3::ZERO, 0.0);
+                let (mut sum, mut many) = (Vec4::ZERO, 0.0);
                 for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     let (a, b) = (x + dx, y + dy);
                     if a >= 0 && b >= 0 && a < n && b < n && old[(b * n + a) as usize] {
@@ -260,8 +315,9 @@ pub fn skin(f: &Figure, side: u32, tone: &Tone) -> Picture {
         .iter()
         .zip(&there)
         .flat_map(|(c, t)| {
-            let [r, g, b] = bytes(if *t { *c } else { tone.skin });
-            [r, g, b, 255]
+            let c = if *t { *c } else { tone.skin.extend(0.86) };
+            let [r, g, b] = bytes(c.truncate());
+            [r, g, b, (c.w * 255.0).round() as u8]
         })
         .collect();
     Picture {
@@ -286,7 +342,7 @@ pub fn eye(iris: Vec3) -> Picture {
             let white = {
                 let v = rough(Vec3::new(p.x * 9.0, p.y * 9.0, 2.0), 31);
                 let vein = (1.0 - ((v - 0.5).abs() * 26.0).min(1.0)) * ((r - 0.55) / 0.4).clamp(0.0, 1.0) * 0.35;
-                Vec3::new(0.72, 0.67, 0.63).lerp(Vec3::new(0.62, 0.30, 0.26), vein) * (1.0 - 0.25 * ((r - 0.6) / 0.4).clamp(0.0, 1.0))
+                Vec3::new(0.62, 0.575, 0.545).lerp(Vec3::new(0.62, 0.30, 0.26), vein) * (1.0 - 0.25 * ((r - 0.6) / 0.4).clamp(0.0, 1.0))
             };
             let q = r / ring;
             let hair = |k: f32, s: u32| {
@@ -297,17 +353,20 @@ pub fn eye(iris: Vec3) -> Picture {
                 f(w) * (1.0 - t) + f(w + k * 0.5) * t
             };
             let fibre = hair(90.0, 5) * 0.55 + hair(34.0, 6) * 0.45;
-            let mut c = iris * (0.45 + 1.25 * fibre);
+            let mut c = iris * (0.10 + 1.5 * fibre * fibre);
             // Lighter and warmer round the pupil, dark at the rim.
             c = c.lerp(
-                iris * Vec3::new(1.75, 1.4, 0.95) * (0.7 + 0.6 * fibre),
-                ((0.68 - q) / 0.3).clamp(0.0, 1.0) * 0.6,
+                iris * Vec3::new(1.5, 1.35, 1.1) * (0.35 + 1.0 * fibre),
+                ((0.66 - q + 0.12 * (fibre - 0.5)) / 0.18).clamp(0.0, 1.0) * 0.55,
             );
             c *= 1.0 - 0.82 * ((q - 0.80) / 0.2).clamp(0.0, 1.0).powf(1.5);
             let pupil = ((0.40 - q) / 0.035 + 0.5).clamp(0.0, 1.0);
             c = c.lerp(Vec3::splat(0.004), pupil);
             let out = ((q - 0.97) / 0.09).clamp(0.0, 1.0);
-            let [r8, g8, b8] = bytes(c.lerp(white, out * out * (3.0 - 2.0 * out)));
+            // The upper lid and its lashes keep light off what is under them.
+            let lid = ((-0.10 - p.y) / 0.36).clamp(0.0, 1.0);
+            let lid = 1.0 - 0.62 * lid * lid * (3.0 - 2.0 * lid);
+            let [r8, g8, b8] = bytes(c.lerp(white, out * out * (3.0 - 2.0 * out)) * lid);
             rgba.extend([r8, g8, b8, 255]);
         }
     }
@@ -362,10 +421,10 @@ fn strokes(size: (u32, u32), colour: Vec3, list: &[(Vec2, Vec2, Vec2, f32, f32)]
 pub fn brow(colour: Vec3, thick: f32) -> Picture {
     let (w, h) = (512.0f32, 256.0f32);
     let mut list = Vec::new();
-    let n = (380.0 + 420.0 * thick) as i32;
+    let n = (520.0 + 620.0 * thick) as i32;
     for i in 0..n {
         let r = |k| hash(i, k, 0, 91);
-        let u = r(0).powf(0.85);
+        let u = r(0).powf(1.1);
         // The body of the brow: full at the nose, thin at the end, arched.
         let mid = 0.40 + 0.17 * (u * 2.6).min(1.6).sin();
         let half = (0.12 + 0.16 * thick) * (1.0 - (u - 0.18).max(0.0) * 0.95) * (0.55 + 0.45 * (u / 0.12).min(1.0));
@@ -374,7 +433,13 @@ pub fn brow(colour: Vec3, thick: f32) -> Picture {
         let long = 0.075 + 0.045 * r(3);
         let p = Vec2::new((0.05 + u * 0.88) * w, (1.0 - v) * h);
         let q = p + Vec2::new(lean.cos(), -lean.sin()) * long * w;
-        list.push((p, q, Vec2::new(0.0, -2.0 + 4.0 * r(4)), 1.3 + 0.8 * r(5), 0.40 + 0.30 * r(6)));
+        list.push((
+            p,
+            q,
+            Vec2::new(0.0, -2.0 + 4.0 * r(4)),
+            0.95 + 0.6 * r(5),
+            (0.45 + 0.35 * r(6)) * (1.0 - 0.35 * u) * (0.35 + 0.65 * (u / 0.2).min(1.0)),
+        ));
     }
     strokes((w as u32, h as u32), colour * 0.8, &list)
 }
@@ -382,10 +447,10 @@ pub fn brow(colour: Vec3, thick: f32) -> Picture {
 /// Lashes: u along the lid, v from the root (0) to the tips.
 pub fn lash(colour: Vec3) -> Picture {
     let (w, h) = (512.0f32, 128.0f32);
-    let list: Vec<_> = (0..64)
+    let list: Vec<_> = (0..92)
         .map(|i| {
             let r = |k| hash(i, k, 3, 44);
-            let u = (i as f32 + r(0)) / 64.0;
+            let u = (i as f32 + r(0)) / 92.0;
             let from = Vec2::new(u * w, -2.0);
             let to = Vec2::new((u + (u - 0.4) * 0.09 + (r(1) - 0.5) * 0.03) * w, h * (0.45 + 0.5 * r(2)));
             (from, to, Vec2::new((r(3) - 0.5) * 8.0, 0.0), 1.7, 0.9)
@@ -408,7 +473,7 @@ pub fn strands(colour: Vec3) -> Picture {
             let end = if r(1) < 0.6 { 0.97 + 0.03 * r(2) } else { 0.62 + 0.35 * r(2) };
             let gather = (from + 64.0 - x) * (0.25 * r(3));
             list.push((
-                Vec2::new(x, -3.0),
+                Vec2::new(x, if kind == 0 { -3.0 } else { h * (0.16 * r(8) * r(8)) - 3.0 }),
                 Vec2::new((x + gather + (r(4) - 0.5) * 16.0).clamp(from + 3.0, from + 125.0), h * end),
                 Vec2::new((r(5) - 0.5) * 10.0, 0.0),
                 1.8 + 1.6 * r(6),
@@ -429,14 +494,14 @@ pub fn strands(colour: Vec3) -> Picture {
             let streak = |k: f32, s: u32| noise(Vec3::new((x as f32 + bend) / k, v * 2.5, kind as f32), s);
             let light = 0.35 + 0.75 * streak(2.2, 21) + 0.55 * (streak(9.0, 22) - 0.5);
             let end = streak(3.0, 23);
-            let from = ((v - 0.12 * end) / 0.05).clamp(0.0, 1.0);
+            let from = ((v - 0.34 * end * end) / 0.05).clamp(0.0, 1.0);
             let to = ((1.0 - 0.30 * streak(3.0, 24) - v) / 0.10).clamp(0.0, 1.0);
             let full = [1.0, 0.75, 0.0, 0.0][kind as usize] * from * to * ((0.96 - e - 0.25 * end) / 0.12).clamp(0.0, 1.0);
             let i = ((y * w as u32 + x) * 4) as usize;
             let a = p.rgba[i + 3] as f32 / 255.0;
             let [r, g, b] = bytes(colour * light.max(0.25));
             p.rgba[i..i + 3].copy_from_slice(&[r, g, b]);
-            p.rgba[i + 3] = ((a * from).max(full) * 255.0) as u8;
+            p.rgba[i + 3] = (a.max(full) * 255.0) as u8;
         }
     }
     p
