@@ -8,10 +8,7 @@ fn main() {
     for p in std::env::args().skip(1) {
         let bytes = std::fs::read(&p).expect("read");
         let m = if p.ends_with(".f32") {
-            let x: Vec<f32> = bytes
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                .collect();
+            let x: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
             voxel_audio::hum::real::measure_32k(&x)
         } else {
             voxel_audio::hum::real::measure(&voxel_audio::decode_audio(&bytes).expect("decode"))
