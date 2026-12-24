@@ -1,0 +1,11 @@
+// A dodge too fast to see: 1.2 m to the right in 0.06 s, leaning away low, held, then back in the stance.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose dodge: hips turn=20 bend=14 lean=16; spine bend=14 lean=22; chest bend=8 lean=16; neck lean=-10; head bend=-20 lean=-20 twist=-18; arm_l swing=40 spread=70; elbow_l bend=20; arm_r swing=30 spread=30; elbow_r bend=100; foot_r at=0.10,0,0.36; foot_l at=0.10,0,-0.72
+at 0 ready: hips up=-0.20 right=0
+at 0.06 ready: hips up=-0.27 right=-0.04; hand_l at=0.46,1.19,-0.26; hand_r at=0.18,0.96,0.17
+at 0.12 dodge linear: hips up=-0.38 right=1.2
+at 0.34 dodge: hips up=-0.40 right=1.24
+at 0.56 ready stop: hips up=-0.20 right=1.2
+event 0.06-0.13 dash chest

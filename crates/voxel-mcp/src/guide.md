@@ -575,7 +575,20 @@ a dog's gaits, a bird, a snake, an insect...).
   the walk's speed. Set `speed` on a clip you make by hand to get the
   same (`motion_look` then judges its feet as in the game: going ahead at
   that speed). Feet that creep a little while they stand are held still in
-  the clip. `event 0.5 hit` in the source is an event of the clip.
+  the clip.
+- Moments in a movement: `event 0.5 hit hand_r` in the source (a part of
+  the body or a held thing after the name is optional), or a stretch
+  `event 0.3-0.48 trail sword`. Scripts hear of them on the tick they
+  happen: `game.on("clip_event", function(id, name, part, clip) ... end)`.
+  Deal the damage there, so that it always lands with the picture.
+- Anime fights: write `style anime` and read "Drawn fights" in
+  `motion_language`. Poses held long and snapped between, `freeze` for the
+  stop on a hit, `tempo` for slow motion; the eyes then check that every
+  blow is announced, fast, held and big instead of comparing it with real
+  people. Ready ones (all start and end in `fight_stance`, so they chain):
+  strikes, dashes, launchers, air moves, sword cuts, beams, power-ups,
+  blocks, and what the one who is hit does (`hit_head`, `knockback`,
+  `skid_stop`, `launched`, `air_hit_down`, `wall_hit`, `get_up_flip`).
 - Every built-in person ("player", "person_blue"..., the library's
   knight, villagers, wizard) has the same joints: elbows, wrists, knees,
   ankles and a back that bends. A rig file a project copied earlier

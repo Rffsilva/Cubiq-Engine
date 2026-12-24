@@ -1,0 +1,10 @@
+// Worn out: down on one knee, one fist on the floor, shoulders heaving with heavy breath; a loop.
+body human height=1.75
+style anime
+loop
+pose down: hips turn=25 bend=26; spine bend=24; chest bend=16; neck bend=8; head bend=6 twist=-10; hand_r at=0.46,0.06,0.24; hand_l at=0.50,0.45,-0.24; foot_l at=0.42,0,-0.20; foot_r at=-0.52,0.05,0.14; foot_r point=60
+pose heave = down: hips bend=22; spine bend=14; chest bend=4; neck bend=0; head bend=-14 twist=-10; collars spread=14
+at 0 down: hips up=-0.50
+at 0.42 heave: hips up=-0.46
+at 1.1 down: hips up=-0.50
+length 1.1

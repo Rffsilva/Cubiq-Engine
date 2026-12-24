@@ -466,7 +466,7 @@ impl Play {
                 let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
                 let (local, events) = self.animators.pose(e.id, &rig, feet, t, scripted);
                 for ev in events {
-                    self.clip_events.push((feet, ev));
+                    self.clip_events.push((feet, ev.name));
                 }
                 let scale = e.scale.unwrap_or(1.0);
                 if let Some(p) = self.person(&rig) {

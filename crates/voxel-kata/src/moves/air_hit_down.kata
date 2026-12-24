@@ -1,0 +1,18 @@
+// Struck down out of the air: folds around the blow, is driven straight into the floor on the back, bounces once, lies.
+body human height=1.75
+style anime
+pose limp: hips turn=20 bend=-90; spine bend=-16; chest bend=-14; neck bend=-20; head bend=-30; arm_l swing=-60 spread=45; arm_r swing=-75 spread=35; elbows bend=20; leg_l swing=-22 spread=8; leg_r swing=-5 spread=8; knee_l bend=35; knee_r bend=60; feet point=35
+pose fold: hips turn=20 bend=-78; spine bend=24; chest bend=20; neck bend=12; head bend=14; arm_l swing=95 spread=20; arm_r swing=80 spread=28; elbow_l bend=12; elbow_r bend=20; leg_l swing=80 spread=10; leg_r swing=60 spread=12; knee_l bend=8; knee_r bend=28; feet point=35
+pose slam: hips turn=20 bend=-90; spine bend=2; head bend=-6; arm_l swing=70 spread=60; arm_r swing=55 spread=60; elbows bend=20; leg_l swing=62 spread=16; leg_r swing=44 spread=20; knee_l bend=20; knee_r bend=40; feet point=20
+pose lie: hips turn=20 bend=-90; head twist=20 bend=4; arm_l swing=2 spread=118; elbow_l bend=8; arm_r swing=2 spread=48; elbow_r bend=6; leg_l swing=38 spread=8; knee_l bend=75; leg_r swing=2 spread=16; knee_r bend=6; feet point=30
+at 0 limp: hips up=2.0
+at 0.05 fold out: hips up=1.95
+at 0.15 fold: hips up=1.85
+at 0.27 slam linear: hips up=-0.86 fwd=-0.25
+at 0.33 slam: hips up=-0.86 fwd=-0.27
+at 0.48 limp: hips up=-0.42 fwd=-0.55
+at 0.62 lie linear: hips fwd=-0.80
+at 1.30 lie stop: hips fwd=-0.82
+event 0.15-0.27 trail chest
+event 0.27 land chest
+event 0.62 land chest

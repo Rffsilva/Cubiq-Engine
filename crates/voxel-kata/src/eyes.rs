@@ -1715,13 +1715,168 @@ fn problems(s: &Sight, g: &Gauges, f: &Facts, meant: Option<&str>) -> Vec<Troubl
     out
 }
 
+/// What a drawn fight may do and a person may not.
+const DRAWN_MAY: [&str; 8] = [
+    "too_fast",
+    "floating",
+    "hovering",
+    "jolt",
+    "off_balance",
+    "robotic",
+    "pop",
+    // Hard stops between held poses look like it to that check.
+    "shaking",
+];
+/// Events that are blows, and so are judged as drawn blows.
+pub const BLOWS: [&str; 3] = ["hit", "heavy_hit", "launch"];
+
+/// What makes a drawn blow read: drawn back first, across in a few
+/// pictures, big, and held still when it lands.
+fn blows(s: &Sight, hits: &[Blow], out: &mut Vec<Trouble>) {
+    let n = s.frames();
+    let at = |t: f64| ((t * FPS).round() as usize).min(n - 1);
+    let ends: Vec<usize> = (0..s.m.body.bones.len())
+        .filter(|&i| matches!(stem(&s.m.body.bones[i].name), "hand" | "foot" | "head"))
+        .collect();
+    let mut add = |kind, what: String, fix: &str| {
+        out.push(Trouble {
+            level: "warn",
+            kind,
+            what,
+            fix: fix.into(),
+        })
+    };
+    for (i, h) in hits.iter().enumerate() {
+        let f = at(h.t);
+        let near = f.saturating_sub(9)..(f + 4).min(n - 1);
+        // A blade strikes with its tip, not the fist.
+        let thing = h.with.map(|i| &s.m.body.held[i]);
+        let place = |b: usize, k: usize| thing.map_or(s.placed[k].at[b], |x| x.tip(&s.placed[k]));
+        let speed = |b: usize, k: usize| place(b, k + 1).distance(place(b, k)) * FPS;
+        let top = |b: usize| near.clone().map(|k| speed(b, k)).fold(0.0, f64::max);
+        let Some(b) = h.on.or_else(|| ends.iter().copied().max_by(|&a, &b| top(a).total_cmp(&top(b)))) else {
+            continue;
+        };
+        let name = thing.map_or_else(|| said(&s.m.body.bones[b].name), |x| x.name.clone());
+        let t = h.t;
+        let v = top(b);
+        if v < 8.0 {
+            add(
+                "soft_hit",
+                format!("the {name} comes in at {v:.0} m/s for the hit at {t:.2} s; drawn blows pass 10"),
+                "bring the beat before the hit closer (0.05-0.08 s), or draw the limb further back in it",
+            );
+        }
+        let before = i.checked_sub(1).map_or(f64::MAX, |k| t - hits[k].t);
+        let after = hits.get(i + 1).map_or(f64::MAX, |k| k.t - t);
+        // A blow in a row starts from the one before.
+        if before > 0.4 && t > 0.1 {
+            let from = at(t - 0.6);
+            let here = place(b, f) - s.placed[f].at[0];
+            let back = (from..f)
+                .map(|k| (place(b, k) - s.placed[k].at[0]).distance(here))
+                .fold(0.0, f64::max);
+            let waits = (from..f).filter(|&k| speed(b, k) < 2.0).count() as f64 / FPS;
+            if back < 0.3 * s.height || waits < 0.05 {
+                add(
+                    "no_windup",
+                    format!("nothing announces the hit at {t:.2} s: the {name} is drawn back {back:.2} m and waits there {waits:.2} s"),
+                    "add a beat 0.1-0.3 s before it with the limb and chest turned the other way, and keep it with `at +0.08 same`",
+                );
+            }
+        }
+        if after > 0.3 {
+            let need = if h.heavy { 0.12 } else { 0.06 };
+            let still = |k: usize| {
+                ends.iter().all(|&e| {
+                    ((s.placed[k + 1].at[e] - s.placed[k + 1].at[0]) - (s.placed[k].at[e] - s.placed[k].at[0])).length() * FPS < 1.5
+                })
+            };
+            let mut long = 0;
+            for a in f.saturating_sub(2)..(f + 5).min(n - 1) {
+                long = long.max((a..n - 1).take_while(|&k| still(k)).count());
+            }
+            let held = long as f64 / FPS;
+            if held + 0.01 < need && f + 8 < n {
+                add(
+                    "no_hold",
+                    format!("the pose of the hit at {t:.2} s is held {held:.2} s; it needs {need:.2} to be seen"),
+                    "stop it there: `freeze T 0.1` at the hit, or a beat `at +0.1 same`",
+                );
+            }
+        }
+        let p = &s.placed[f];
+        let far = ends.iter().map(|&e| p.at[e].distance(place(b, f))).fold(0.0, f64::max);
+        // Knees and elbows strike with the limb folded.
+        let folded = matches!(stem(&s.m.body.bones[b].name), "knee" | "elbow" | "head" | "chest");
+        if far < if folded { 0.6 } else { 0.8 } * s.height {
+            add(
+                "small_pose",
+                format!("the hit at {t:.2} s is a small shape: the {name} is {far:.2} m from the furthest hand or foot"),
+                "stretch it: the striking limb straight out, the chest turned with it, the other leg far behind",
+            );
+        }
+    }
+}
+
+/// A blow in a drawn fight.
+pub struct Blow {
+    pub t: f64,
+    /// What strikes, if the movement says so.
+    pub on: Option<usize>,
+    /// The held thing it strikes with (its place in `Body::held`).
+    pub with: Option<usize>,
+    pub heavy: bool,
+}
+
+/// Look at a movement written in Kata, by what it says it is for and the
+/// style it is in.
+pub fn look_kata(k: &crate::Kata) -> Seen {
+    let m = k.motion(FPS);
+    let meant = k.meant.as_ref().map(|x| x.what.to_lowercase());
+    let meant = meant.as_deref();
+    if !k.anime {
+        return look(&m, meant);
+    }
+    let mut hits: Vec<Blow> = k
+        .events
+        .iter()
+        .filter(|e| BLOWS.contains(&e.name.as_str()))
+        .map(|e| {
+            let on = k.side_of(e);
+            let with = on.as_ref().and_then(|o| m.body.held.iter().position(|h| h.name == *o));
+            Blow {
+                t: k.played(e.t),
+                on: with.map(|i| m.body.held[i].hand).or_else(|| on.and_then(|o| m.body.index(&o))),
+                with,
+                heavy: e.name != "hit",
+            }
+        })
+        .collect();
+    hits.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let mut l = seen(&m, meant, Some(&hits));
+    // It says itself that the feet slide.
+    if k.events.iter().any(|e| matches!(e.name.as_str(), "dash" | "skid")) {
+        l.problems.retain(|p| p.kind != "sliding_feet");
+    }
+    l
+}
+
 /// Look at a movement. `meant` is what it is for ("kick"), to check it
 /// does that job.
 pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
+    seen(m, meant, None)
+}
+
+fn seen(m: &Motion, meant: Option<&str>, drawn: Option<&[Blow]>) -> Seen {
     let s = Sight::new(m);
     let f = facts(&s);
     let g = gauges(&s);
-    let problems = problems(&s, &g, &f, meant);
+    let mut problems = problems(&s, &g, &f, meant);
+    if let Some(hits) = drawn {
+        problems.retain(|p| !DRAWN_MAY.contains(&p.kind));
+        blows(&s, hits, &mut problems);
+    }
     let n = s.frames();
     let main = ["spine", "chest", "neck", "head", "arm", "elbow", "leg", "knee", "foot", "hand"];
     let mut total = vec![0.0; n];
@@ -1821,7 +1976,8 @@ pub fn look(m: &Motion, meant: Option<&str>) -> Seen {
     let body = score(&["beyond_joint", "through_body", "too_fast", "in_the_floor"]);
     let weight = score(&["floating", "hovering", "sliding_feet", "off_balance", "jolt"]);
     let flow = score(&["shaking", "pop", "dead_parts", "robotic", "loop_seam"]);
-    let job = meant.filter(|m| norms::job(m, &f, &g).is_some()).map(|_| score(&["doesnt_fit"]));
+    let job = (meant.is_some_and(|m| norms::job(m, &f, &g).is_some()) || drawn.is_some_and(|h| !h.is_empty()))
+        .then(|| score(&["doesnt_fit", "soft_hit", "no_windup", "no_hold", "small_pose"]));
     let parts: Vec<f64> = [Some(body), Some(weight), Some(flow), job].into_iter().flatten().collect();
     let low = parts.iter().copied().fold(10.0, f64::min);
     let mut overall = tenth(0.5 * mean(&parts) + 0.5 * low);

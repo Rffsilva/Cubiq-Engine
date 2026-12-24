@@ -365,6 +365,226 @@ pub const MOVES: &[(&str, &str, &str)] = &[
         "A six-legged giant ant in a tripod walk: front and back legs of one side step with the middle leg of the other; a loop",
         include_str!("moves/insect_walk.kata"),
     ),
+    (
+        "fight_stance",
+        "A drawn fighter's low stance, bobbing on the balls of the feet; a loop",
+        include_str!("moves/fight_stance.kata"),
+    ),
+    (
+        "heavy_punch",
+        "Anime: coils far back, lunges and drives one straight punch to full stretch",
+        include_str!("moves/heavy_punch.kata"),
+    ),
+    (
+        "punch_barrage",
+        "Anime: eight alternating punches in 0.8 s from a planted stance; a loop",
+        include_str!("moves/punch_barrage.kata"),
+    ),
+    (
+        "light_combo",
+        "Anime: jab, cross and a spinning backfist",
+        include_str!("moves/light_combo.kata"),
+    ),
+    (
+        "rising_kick",
+        "Anime launcher: drops low, then kicks straight up past the head",
+        include_str!("moves/rising_kick.kata"),
+    ),
+    (
+        "spin_heel_kick",
+        "Anime: a full turn into a heel kick at head height",
+        include_str!("moves/spin_heel_kick.kata"),
+    ),
+    (
+        "elbow_dash",
+        "Anime: crosses 2.5 m in a blink and drives the elbow in",
+        include_str!("moves/elbow_dash.kata"),
+    ),
+    (
+        "dash_in",
+        "Anime: a burst 4 m forward, level with the ground, then a braking skid",
+        include_str!("moves/dash_in.kata"),
+    ),
+    (
+        "side_step",
+        "Anime: a vanishing dodge 1.2 m to the right",
+        include_str!("moves/side_step.kata"),
+    ),
+    (
+        "back_flip_away",
+        "Anime: springs 3 m back over the hands into the stance",
+        include_str!("moves/back_flip_away.kata"),
+    ),
+    (
+        "speed_run",
+        "Anime: runs at 8.8 m/s far forward with the arms stretched back; a loop",
+        include_str!("moves/speed_run.kata"),
+    ),
+    (
+        "guard_block",
+        "Anime: forearms crossed before the face, driven back by the blow",
+        include_str!("moves/guard_block.kata"),
+    ),
+    (
+        "air_slam",
+        "Anime, from 3 m up: arches back, hammers both fists down, lands crouched",
+        include_str!("moves/air_slam.kata"),
+    ),
+    (
+        "air_combo",
+        "Anime, floating at 3 m: punch, rising knee, spinning kick",
+        include_str!("moves/air_combo.kata"),
+    ),
+    (
+        "dive_kick",
+        "Anime: leaps, hangs, then drops forward behind one stretched leg",
+        include_str!("moves/dive_kick.kata"),
+    ),
+    (
+        "hero_landing",
+        "Anime: falls from 4 m onto one knee and one fist, holds, rises",
+        include_str!("moves/hero_landing.kata"),
+    ),
+    (
+        "fly_idle",
+        "Anime: hovers 1 m up with one knee raised; a loop",
+        include_str!("moves/fly_idle.kata"),
+    ),
+    (
+        "fly_forward",
+        "Anime: flies flat with one fist ahead, 12 m/s; a loop",
+        include_str!("moves/fly_forward.kata"),
+    ),
+    (
+        "beam_charge",
+        "Anime: sinks into a side stance, both hands cupped at the hip around a growing light",
+        include_str!("moves/beam_charge.kata"),
+    ),
+    (
+        "beam_charge_loop",
+        "Anime: the held end of beam_charge, trembling; a loop",
+        include_str!("moves/beam_charge_loop.kata"),
+    ),
+    (
+        "beam_fire",
+        "Anime, from beam_charge: both palms thrust forward, braced against the recoil",
+        include_str!("moves/beam_fire.kata"),
+    ),
+    (
+        "ball_throw",
+        "Anime: gathers a ball of energy over the head and hurls it",
+        include_str!("moves/ball_throw.kata"),
+    ),
+    (
+        "palm_blast",
+        "Anime: a short push with one palm at close range",
+        include_str!("moves/palm_blast.kata"),
+    ),
+    (
+        "hand_signs",
+        "Anime: feet together, five crisp shapes with both hands, the last one held",
+        include_str!("moves/hand_signs.kata"),
+    ),
+    (
+        "power_up",
+        "Anime: fists at the sides, heaving and trembling as the power rises; a loop",
+        include_str!("moves/power_up.kata"),
+    ),
+    (
+        "power_burst",
+        "Anime: gathers small with crossed arms, then bursts open",
+        include_str!("moves/power_burst.kata"),
+    ),
+    (
+        "hit_head",
+        "Anime, being hit: the head snaps back, half a step back",
+        include_str!("moves/hit_head.kata"),
+    ),
+    (
+        "hit_belly",
+        "Anime, being hit: folds over the blow, feet off the floor, then recovers",
+        include_str!("moves/hit_belly.kata"),
+    ),
+    (
+        "knockback",
+        "Anime, being hit: blown 4.8 m back in a flat flight, lands on hands and feet",
+        include_str!("moves/knockback.kata"),
+    ),
+    (
+        "skid_stop",
+        "Anime, after knockback: slides 3 m back low with one hand dragging, looks up, rises",
+        include_str!("moves/skid_stop.kata"),
+    ),
+    (
+        "launched",
+        "Anime, being hit: flung 3 m up, turning, ends falling limp in the air",
+        include_str!("moves/launched.kata"),
+    ),
+    (
+        "air_hit_down",
+        "Anime, after launched: driven down onto the back, bounces, lies",
+        include_str!("moves/air_hit_down.kata"),
+    ),
+    (
+        "wall_hit",
+        "Anime, being hit: thrown into a wall, flat against it, slides down to sit",
+        include_str!("moves/wall_hit.kata"),
+    ),
+    (
+        "get_up_flip",
+        "Anime, after air_hit_down: springs from the back to the feet",
+        include_str!("moves/get_up_flip.kata"),
+    ),
+    (
+        "kneel_worn",
+        "Anime: on one knee, a fist on the floor, breathing hard; a loop",
+        include_str!("moves/kneel_worn.kata"),
+    ),
+    (
+        "sword_stance",
+        "Anime: low, the sword in both hands beside the hip; a loop",
+        include_str!("moves/sword_stance.kata"),
+    ),
+    (
+        "quick_draw",
+        "Anime, from sheathe: dead still, then one drawn cut while flying 3 m past the enemy",
+        include_str!("moves/quick_draw.kata"),
+    ),
+    (
+        "sword_cross",
+        "Anime: two crossing diagonal cuts on two steps",
+        include_str!("moves/sword_cross.kata"),
+    ),
+    (
+        "sword_spin",
+        "Anime: a full low turn with the blade level",
+        include_str!("moves/sword_spin.kata"),
+    ),
+    (
+        "sword_overhead",
+        "Anime: leaps, hangs with the sword far behind, splits straight down",
+        include_str!("moves/sword_overhead.kata"),
+    ),
+    (
+        "sword_thrust_dash",
+        "Anime: coils, then shoots 2.5 m forward behind the point",
+        include_str!("moves/sword_thrust_dash.kata"),
+    ),
+    (
+        "sword_block",
+        "Anime: the blade flat across the brow stops a blow, the knees give",
+        include_str!("moves/sword_block.kata"),
+    ),
+    (
+        "sword_clash",
+        "Anime: pushing blade against blade, straining; a loop",
+        include_str!("moves/sword_clash.kata"),
+    ),
+    (
+        "sheathe",
+        "Anime: turns the sword and slides it home at the hip, the last bit with a snap",
+        include_str!("moves/sheathe.kata"),
+    ),
 ];
 
 pub fn source(name: &str) -> Option<&'static str> {

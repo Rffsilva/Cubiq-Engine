@@ -1,0 +1,29 @@
+// Jab, cross, spinning backfist: three quick hits, each locked for a moment before the next.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose load: hips turn=52 bend=-4; spine bend=-2 twist=4; chest bend=-2 twist=-6; neck twist=-12; head twist=-38 bend=2; hand_l on=0.18,1.18,-0.16; hand_r on=-0.34,1.00,0.28; foot_l on=0.36,0,0.03; foot_r on=-0.50,0,-0.08
+pose jab: hips turn=52 bend=10 lean=-6; spine bend=6 twist=12; chest bend=2 twist=14; neck twist=-26; head twist=-52 bend=-12; hand_l on=1.10,1.38,0.00; arm_r swing=-25 spread=45; elbow_r bend=125; foot_l on=0.74,0,0.02; foot_r on=-0.46,0,-0.06; foot_r point=25
+pose cross: hips turn=-34 bend=18; spine bend=10 twist=-14; chest bend=5 twist=-20; neck twist=16; head twist=52 bend=-24; hand_r on=1.30,1.26,0.03; arm_l swing=-45 spread=45; elbow_l bend=115; foot_l on=0.86,0,-0.10; foot_r on=-0.38,0,0.06; foot_r point=40
+pose tuck: hips turn=-185 bend=8; spine bend=8 twist=-10; chest bend=8 twist=-14; neck twist=-14; head twist=-50; arms swing=35 spread=0; elbows bend=125; foot_l on=0.80,0.03,0.06; foot_l point=20; foot_r on=0.30,0.03,-0.16; foot_r point=20
+pose back: hips turn=-262 bend=4 lean=-16; spine lean=-6 twist=-14; chest bend=-2 lean=-4 twist=-18; neck twist=-12; head twist=-56 lean=10; hand_l on=1.68,1.40,0.02; arm_r spread=72 swing=-10; elbow_r bend=25; foot_l on=1.18,0,0.04; foot_r on=0.16,0,0.00; foot_l twist=-55; foot_r twist=10
+at 0 ready: hips up=-0.20
+at 0.1 load out: hips up=-0.27 fwd=-0.08
+at 0.2 load: hips up=-0.285 fwd=-0.10; hand_l on=0.155,1.16,-0.16; foot_r point=2; foot_l point=2
+at 0.25 jab linear: hips up=-0.25 fwd=0.16
+at 0.35 jab: hips up=-0.26 fwd=0.18; hand_l on=1.13,1.37,0.00; foot_l point=2; foot_r point=27
+at 0.4 cross linear: hips up=-0.28 fwd=0.38
+at 0.53333 cross: hips up=-0.29 fwd=0.405; hand_r on=1.33,1.25,0.03; foot_l point=2; foot_r point=42
+at 0.63333 tuck: hips up=-0.22 fwd=0.54
+at 0.7 back linear: hips up=-0.28 fwd=0.74
+at 0.88333 back: hips up=-0.295 fwd=0.765; hand_l on=1.72,1.39,0.02; foot_l point=2; foot_r point=2
+at 1.18333 ready stop: hips up=-0.20 fwd=0.70 turn=-325
+freeze 0.25 0.03333
+freeze 0.4 0.03333
+freeze 0.7 0.06667
+event 0.2-0.25 trail hand_l
+event 0.25 hit hand_l
+event 0.35-0.4 trail hand_r
+event 0.4 hit hand_r
+event 0.6-0.71 trail hand_l
+event 0.7 heavy_hit hand_l

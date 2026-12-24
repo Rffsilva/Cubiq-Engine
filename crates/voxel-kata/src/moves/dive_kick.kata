@@ -1,0 +1,26 @@
+// Leaps up and hangs tucked at the top, then drops 3 m forward in a straight line behind one stretched leg; lands low.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose dip: hips turn=25 bend=36; spine bend=20; chest bend=10; head bend=-36 twist=-14; arms swing=-45 spread=24; elbows bend=20; foot_l at=0.34,0,-0.2; foot_r at=-0.38,0,0.2
+pose up1: hips turn=10 bend=2; spine bend=-6; chest bend=-6; head bend=10; arms swing=150 spread=24; elbows bend=20; leg_l swing=60; knee_l bend=95; leg_r swing=-14; knee_r bend=10; feet point=50
+pose hang: hips turn=20 bend=20; spine bend=22; chest bend=14; neck bend=-6; head bend=-16 twist=-14; arm_l swing=60 spread=40; elbow_l bend=60; arm_r swing=-20 spread=60; elbow_r bend=60; leg_l swing=95; knee_l bend=130; leg_r swing=112; knee_r bend=125; feet point=20
+pose spear: hips turn=-14 bend=-44; spine bend=0 twist=8; chest bend=4; neck bend=14; head bend=22 twist=6; leg_r swing=10; knee_r bend=0; foot_r point=26; leg_l swing=92; knee_l bend=138; foot_l point=30; arm_r swing=158 spread=28; elbow_r bend=8; arm_l swing=24 spread=44; elbow_l bend=80
+pose low: hips turn=10 bend=30; spine bend=24; chest bend=12; neck bend=-8; head bend=-42 twist=-8; arm_l swing=20 spread=35; elbow_l bend=50; arm_r swing=-50 spread=45; elbow_r bend=15; foot_r at=0.50,0,0.12; foot_l at=-0.34,0.03,-0.14; foot_l point=40
+at 0 ready: hips up=-0.20
+at 0.08 dip snap: hips up=-0.45 fwd=-0.04
+at 0.20 dip: hips up=-0.48 fwd=-0.05
+at 0.24 up1 linear: hips up=0.10 fwd=0.06
+at 0.28 up1 linear: hips up=1.30 fwd=0.20
+at 0.38 hang out: hips up=2.00 fwd=0.40
+at 0.64 hang: hips up=2.04 fwd=0.44
+at 0.68 spear snap: hips up=1.90 fwd=0.60
+at 0.78 spear linear: hips up=0.45 fwd=2.90
+at 0.86 low out: hips up=-0.48 fwd=3.30
+at 1.12 low: hips up=-0.52 fwd=3.40
+at 1.38 ready stop: hips up=-0.20 fwd=3.40
+freeze 0.78 0.15
+event 0.20 jump foot_r
+event 0.66-0.79 trail foot_r
+event 0.78 heavy_hit foot_r
+event 0.86 land foot_r

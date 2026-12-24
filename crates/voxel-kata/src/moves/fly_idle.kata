@@ -1,0 +1,11 @@
+// Hovers upright 1 m up, one knee a little raised, arms loose and open, bobbing slowly; a loop.
+body human height=1.75
+style anime
+loop
+length 2.4
+pose hover: hips turn=24 bend=8; spine bend=-4 twist=-6; chest bend=-6 twist=-6; neck bend=2; head bend=4 twist=-8; arms swing=-8 spread=44; elbows bend=24; leg_l swing=52; knee_l bend=84; foot_l point=40; leg_r swing=-10; knee_r bend=12; foot_r point=48
+at 0 hover: hips up=0.97
+at 0.6 hover: hips up=1.04 bend=11; spine bend=-7; head bend=6 twist=-10; arms spread=51 swing=-12; elbows bend=29; leg_l swing=56; knee_l bend=91; leg_r swing=-13; knee_r bend=18
+at 1.2 hover: hips up=1.11 bend=9; head bend=2; arms spread=46 swing=-4; elbows bend=32; leg_l swing=54; knee_l bend=89; leg_r swing=-9; knee_r bend=20
+at 1.8 hover: hips up=1.04 bend=5; spine bend=-2; head bend=2 twist=-5; arms spread=38 swing=-2; elbows bend=22; leg_l swing=47; knee_l bend=78; leg_r swing=-7; knee_r bend=10
+wave chest bend=2 every=2.4 phase=0.25

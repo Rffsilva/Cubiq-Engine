@@ -1,0 +1,21 @@
+// Stands with the feet together and snaps both hands through five crisp shapes in front of the chest; the last is held.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose s1: hips turn=45; head twist=-40; hand_l at=0.28,1.32,-0.05; arm_l spread=60; hand_l swing=50; hand_r at=0.28,1.32,0.05; arm_r spread=60; hand_r swing=50; foot_l on=0.06,0,-0.08; foot_r on=-0.06,0,0.08
+pose s2 = s1: hand_l at=0.34,1.34,-0.24; arm_l spread=0; hand_l swing=20; hand_r at=0.34,1.34,0.24; arm_r spread=0; hand_r swing=20
+pose s3 = s1: hand_l at=0.34,1.54,0.16; hand_l swing=0; hand_r at=0.28,1.54,-0.16; hand_r swing=0
+pose s4 = s1: hand_l at=0.44,0.98,-0.03; hand_r at=0.44,0.98,0.03
+pose s5 = s1: hand_l at=0.34,1.16,0.02; hand_l swing=0; hand_r at=0.34,1.42,0.12; hand_r swing=0; arm_r twist=-60
+at 0 ready: hips up=-0.20
+at 0.16 s1 snap: hips up=-0.02
+at 0.24 s1
+at 0.28 s2 snap
+at 0.36 s2
+at 0.40 s3 snap
+at 0.48 s3
+at 0.52 s4 snap
+at 0.60 s4
+at 0.64 s5 snap
+at 1.16 s5
+at 1.42 ready stop: hips up=-0.20

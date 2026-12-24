@@ -1,0 +1,9 @@
+// Light hit to the head: the head snaps back, the arms trail behind it, half a step back, straight into the stance again.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose struck: hips turn=22 bend=-12; spine bend=-14 twist=6; chest bend=-20 twist=10; neck bend=-22; head bend=-38 twist=18; arm_l swing=62 spread=22; elbow_l bend=28; arm_r swing=22 spread=62; elbow_r bend=30; foot_l at=0.52,0,-0.20; foot_l point=-18; foot_r at=-0.36,0,0.18
+at 0 ready: hips up=-0.20
+at 0.05 struck out: hips up=-0.17 fwd=-0.12
+at 0.19 struck: hips up=-0.18 fwd=-0.16
+at 0.42 ready stop: hips up=-0.20 fwd=-0.30

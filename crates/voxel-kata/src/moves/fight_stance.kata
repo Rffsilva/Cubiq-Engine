@@ -1,0 +1,10 @@
+// A drawn fighter's stance: low and wide, bouncing on the balls of the feet, fists circling, never still; a loop.
+body human height=1.75
+style anime
+loop
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+at 0 ready: hips up=-0.20
+at 0.22 ready: hips up=-0.285 fwd=0.04 bend=9; spine bend=14 twist=-3; chest bend=9 twist=-2; head twist=-26 bend=-19; hand_l at=0.52,1.13,-0.22; hand_r at=0.12,0.94,0.20; foot_l on=0.4653,0,0.0328; foot_r on=-0.4588,0,-0.0771
+at 0.45 ready: hips up=-0.185 fwd=0.02 bend=5; spine bend=8 twist=-12; chest bend=4 twist=-14; head twist=-6 bend=-5; hand_l at=0.45,1.31,-0.30; hand_r at=0.24,1.12,0.12; foot_l on=0.4653,0,0.0328; foot_r on=-0.4588,0,-0.0771
+at 0.68 ready: hips up=-0.27 fwd=-0.03 bend=8; spine bend=13 twist=-6; chest bend=8 twist=-4; head twist=-22 bend=-17; hand_l at=0.44,1.12,-0.30; hand_r at=0.18,0.92,0.22; foot_l on=0.4653,0,0.0328; foot_r on=-0.4588,0,-0.0771
+length 0.9

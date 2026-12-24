@@ -1,0 +1,24 @@
+// Coils back with the point on the enemy, then drives it two and a half metres forward, the whole body one line behind the blade.
+body human height=1.75
+style anime
+hold sword hand_r length=0.95 butt=0.25 blade
+pose swready: hips turn=40 bend=12; spine bend=10 twist=8; chest bend=6 twist=8; neck bend=-4 twist=-20; head twist=-36 bend=-14; arm_l swing=47 spread=5 twist=8; elbow_l bend=60; hand_l at=0.08,0.90,0.17; arm_r swing=-20 twist=56; elbow_r bend=60; hand_r at=-0.10,0.96,0.24; sword to=-1,-0.25,0.11 edge=down; foot_l at=0.34,0,-0.37; foot_r at=-0.44,0,0.50
+pose carry: hips turn=32 bend=8; spine bend=8 twist=4; chest bend=4 twist=4; neck bend=0 twist=-14; head twist=-26 bend=-10; arm_l swing=-60 spread=0.00 twist=-45; elbow_l bend=31; arm_r swing=30 spread=40 twist=0.00; elbow_r bend=70; hand_r at=0.22,1.09,0.44; sword to=0.20,0.80,0.70; foot_l at=0.13,0.03,-0.17; foot_r at=-0.19,0.03,0.26
+pose fly: hips turn=10 bend=30; spine bend=10; chest bend=6; neck bend=-14; head twist=-4 bend=-20; arm_r swing=60 twist=-0.00; elbow_r bend=60; hand_r at=0.49,0.89,0.16; sword to=0.98,0.06,-0.17 edge=down; hand_l at=0.25,1.10,-0.29; foot_l at=-0.56,0.24,0.02; foot_l point=40; foot_r at=0.31,0.26,0.05
+pose coil: hips turn=70 bend=6; spine bend=8 twist=14; chest bend=6 twist=14; neck twist=-40; head twist=-56 bend=-8; arm_r swing=-20 spread=40 twist=-0.01; elbow_r bend=110; hand_r at=0.08,1.12,0.41; sword to=0.34,0.04,-0.94 edge=down; hand_l at=0.19,1.18,-0.52; foot_l at=0.10,0,-0.52; foot_r at=-0.11,0,0.60
+pose pierce: hips turn=-30 bend=36; spine bend=12 twist=-18; chest bend=6 twist=-18; neck bend=-14 twist=26; head twist=38 bend=-24; arm_r swing=90 twist=-0.02; elbow_r bend=5; hand_r at=0.57,0.76,0.71; sword to=0.87,0.06,0.50 edge=down; arm_l swing=-58 spread=24; elbow_l bend=8; foot_l at=-0.65,0.04,-0.47; foot_l point=40; foot_r at=0.38,0,0.31
+at 0 swready: hips up=-0.27
+at 0.16 coil snap: hips up=-0.32 fwd=-0.22
+at 0.44 coil stop: hips up=-0.335 fwd=-0.26
+at 0.49 fly linear: hips up=-0.18 fwd=1.20
+at 0.53 pierce linear: hips up=-0.30 fwd=2.36
+at 1.05 pierce stop: hips up=-0.315 fwd=2.44
+at 1.29 carry: hips up=-0.23 fwd=2.46
+at 1.40 carry: hips up=-0.23 fwd=2.46; hand_r at=0.04,1.04,0.42; sword to=-0.22,0.10,0.96
+at 1.52 swready out: hips up=-0.29 fwd=2.46
+at 1.74 swready stop: hips up=-0.27 fwd=2.46
+grip hand_l sword at=-0.16 0-0.06
+grip hand_l sword at=-0.16 1.50-1.74
+event 0.44-0.54 trail sword
+event 0.44-0.58 dash hips
+event 0.53 heavy_hit sword

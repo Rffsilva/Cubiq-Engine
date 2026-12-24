@@ -1,0 +1,12 @@
+// Holds the cupped-hands charge in the deep side stance, trembling; a loop that goes on from beam_charge.
+body human height=1.75
+style anime
+loop
+pose hold: hips turn=66 bend=10 lean=6; spine bend=14 twist=14; chest bend=14 twist=18; neck twist=-34 bend=-6; head twist=-62 bend=-10; hand_r at=0.24,0.66,0.32; arm_r twist=-10; hand_l at=0.42,0.80,0.22; foot_l on=0.60,0,0.0; foot_r on=-0.56,0,0.0
+at 0 hold: hips up=-0.36 fwd=-0.15
+at 0.4 hold: hips up=-0.375 fwd=-0.16; spine bend=16 twist=15; chest bend=17 twist=19; head twist=-65 bend=-13
+at 0.8 hold: hips up=-0.36 fwd=-0.15
+length 0.8
+wave chest twist=0.8 every=0.1
+wave hips lean=0.5 every=0.1
+event 0-0.8 charge hand_r

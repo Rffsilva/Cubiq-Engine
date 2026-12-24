@@ -281,10 +281,7 @@ fn a_clip_is_held_and_goes_on() {
     let mut c = rig.clips["run"].clone();
     c.looping = false;
     let hit = 0.6 * c.length;
-    c.events = vec![voxel_anim::ClipEvent {
-        t: hit,
-        name: "hit".into(),
-    }];
+    c.events = vec![voxel_anim::ClipEvent::new(hit, "hit")];
     rig.clips.insert("blow".into(), c);
     let still = Motion {
         speed: 0.0,
@@ -326,7 +323,7 @@ fn a_clip_is_held_and_goes_on() {
                 Some(p) => a.play_whole(&p, t),
                 None => a.go(&rig, still, t),
             }
-            heard += a.events(&rig, last, t).iter().filter(|e| **e == "hit").count();
+            heard += a.events(&rig, last, t).iter().filter(|e| e.name == "hit").count();
             last = t;
             let pose = a.local_pose(&rig, t);
             if pace.speed == 0.0 {

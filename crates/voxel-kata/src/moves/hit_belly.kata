@@ -1,0 +1,13 @@
+// Hit in the belly: folds in the middle over the blow, feet off the floor for a moment, held, then recovers.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose folded: hips turn=20 bend=20; spine bend=46; chest bend=34; neck bend=14; head bend=12; arm_l swing=105 spread=8; arm_r swing=84 spread=16; elbow_l bend=10; elbow_r bend=22; leg_l swing=68 spread=4; leg_r swing=34 spread=8; knee_l bend=14; knee_r bend=30; feet point=35
+pose sag: hips turn=32 bend=30; spine bend=28; chest bend=16; neck bend=4; head bend=-4; arm_l swing=52 spread=12; elbow_l bend=32; arm_r swing=12 spread=14 twist=50; elbow_r bend=108; foot_l at=0.40,0,-0.26; foot_r at=-0.46,0,0.22
+at 0 ready: hips up=-0.20
+at 0.06 folded out: hips up=0.16 fwd=-0.22
+at 0.24 folded: hips up=0.19 fwd=-0.30
+at 0.33 sag: hips up=-0.32 fwd=-0.38
+at 0.50 sag: hips up=-0.33 fwd=-0.39
+at 0.75 ready stop: hips up=-0.20 fwd=-0.40
+event 0.34 land foot_l

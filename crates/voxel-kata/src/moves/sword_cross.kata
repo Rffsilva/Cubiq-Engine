@@ -1,0 +1,33 @@
+// Two crossing diagonal cuts: down to the left with a step, round, and down to the right.
+body human height=1.75
+style anime
+hold sword hand_r length=0.95 butt=0.25 blade
+pose swready: hips turn=40 bend=12; spine bend=10 twist=8; chest bend=6 twist=8; neck bend=-4 twist=-20; head twist=-36 bend=-14; arm_l swing=47 spread=5 twist=8; elbow_l bend=60; hand_l at=0.08,0.90,0.17; arm_r swing=-20 twist=56; elbow_r bend=60; hand_r at=-0.10,0.96,0.24; sword to=-1,-0.25,0.11 edge=down; foot_l at=0.34,0,-0.37; foot_r at=-0.44,0,0.50
+pose carry: hips turn=32 bend=8; spine bend=8 twist=4; chest bend=4 twist=4; neck bend=0 twist=-14; head twist=-26 bend=-10; arm_l swing=-12 spread=-7 twist=13; elbow_l bend=87; arm_r swing=30 spread=40 twist=0.00; elbow_r bend=70; hand_r at=0.32,0.97,0.22; sword to=0.20,0.65,0.70; foot_l at=0.39,0,-0.32; foot_r at=-0.47,0,0.41
+pose high_r: hips turn=60 bend=-4; spine bend=-6 twist=14; chest bend=-6 twist=14; neck twist=-34; head twist=-50 bend=-4; arm_l swing=80 spread=20 twist=65; elbow_l bend=60; arm_r swing=90 spread=30 twist=0.07; elbow_r bend=90; hand_r at=0.23,1.28,0.14; sword to=-0.14,0.70,0.84; foot_l on=0.50,0.011,-0.06; foot_r on=-0.66,0.011,0.10
+pose mid_l: hips turn=10 bend=12; spine bend=10; chest bend=6; neck bend=-6; head bend=-10; arm_l swing=70 twist=-27; elbow_l bend=40; arm_r swing=70 twist=0.03; elbow_r bend=30; hand_r at=0.70,1.19,-0.03; sword to=1.02,0.50,0.02 edge=down+left; foot_l on=0.50,0.011,-0.06; foot_r on=0.45,0.10,0.14
+pose low_l: hips turn=-25 bend=18; spine bend=14 twist=-14; chest bend=8 twist=-14; neck bend=-8 twist=22; head twist=30 bend=-14; arm_l swing=30 twist=-0.00; elbow_l bend=40; arm_r swing=50 twist=-0.00; elbow_r bend=20; hand_r at=0.52,0.86,0.07; sword to=1.09,-0.28,-0.49 edge=down+left; foot_l on=0.50,0.011,-0.06; foot_r on=1.60,0.011,0.10
+pose high_l: hips turn=-40 bend=-2; spine bend=0 twist=-16; chest bend=-2 twist=-18; neck twist=30; head twist=42 bend=-4; arm_l swing=90 twist=7; elbow_l bend=80; arm_r swing=100 twist=16; elbow_r bend=60; hand_r at=0.32,1.30,-0.11; sword to=-0.28,0.80,-0.76; foot_l on=0.80,0.03,-0.10; foot_r on=1.60,0.011,0.10
+pose mid_r: hips turn=0 bend=14; spine bend=10; chest bend=6; neck bend=-6; head bend=-10; arm_l swing=70 twist=14; elbow_l bend=40; arm_r swing=70 twist=0.00; elbow_r bend=30; hand_r at=0.45,1.07,0.12; sword to=1.00,0.40,-0.20 edge=down+right; foot_l on=1.80,0.10,-0.12; foot_r on=1.60,0.011,0.10
+pose low_r: hips turn=35 bend=20; spine bend=14 twist=3.00; chest bend=6 twist=-45; neck bend=-8 twist=-28; head twist=-34 bend=-14; arm_l swing=50 twist=53; elbow_l bend=40; arm_r swing=37 spread=7 twist=-0.00; elbow_r bend=20; hand_r at=0.63,0.84,-0.05; sword to=1.16,0.08,0.21 edge=down+right; foot_l on=2.80,0.011,-0.08; foot_r on=1.60,0.011,0.10
+at 0 swready: hips up=-0.27
+at 0.14 high_r snap: hips up=-0.16 fwd=-0.05
+at 0.34 high_r stop: hips up=-0.15 fwd=-0.07
+at 0.38 mid_l linear: hips up=-0.20 fwd=0.45
+at 0.42 low_l linear: hips up=-0.27 fwd=1.16
+at 0.56 low_l stop: hips up=-0.28 fwd=1.19
+at 0.66 high_l: hips up=-0.17 fwd=1.24
+at 0.74 high_l stop: hips up=-0.16 fwd=1.26
+at 0.78 mid_r linear: hips up=-0.22 fwd=1.65
+at 0.82 low_r linear: hips up=-0.31 fwd=2.24
+at 1.48 low_r stop: hips up=-0.325 fwd=2.27
+at 1.63 carry: hips up=-0.23 fwd=2.28
+at 1.86 swready out: hips up=-0.29 fwd=2.28
+at 2.08 swready stop: hips up=-0.27 fwd=2.28
+grip hand_l sword at=-0.16 0-0.02
+grip hand_l sword at=-0.16 0.14-1.50
+grip hand_l sword at=-0.16 1.82-2.08
+event 0.34-0.43 trail sword
+event 0.41 hit sword
+event 0.74-0.83 trail sword
+event 0.82 hit sword

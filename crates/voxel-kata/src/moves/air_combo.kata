@@ -1,0 +1,30 @@
+// Floating at 3 m: a straight punch, a rising knee and a spinning back kick, each held for a moment; stays up.
+body human height=1.75
+style anime
+pose hover: hips turn=30 bend=8; spine bend=8 twist=-8; chest bend=4 twist=-8; head twist=-14 bend=-8; arm_l swing=62 spread=14; elbow_l bend=70; arm_r swing=20 spread=24; elbow_r bend=100; leg_l swing=52; knee_l bend=85; leg_r swing=-6; knee_r bend=50; feet point=30
+pose coil1: hips turn=38 bend=-6 lean=20; spine bend=-6 twist=12 lean=6; chest bend=-4 twist=16; head twist=-60 lean=-16; hand_r at=-0.16,4.46,0.46; arm_l swing=62 spread=62; elbow_l bend=6; leg_l swing=74 spread=30; knee_l bend=70; leg_r swing=-18; knee_r bend=62; feet point=30
+pose punch: hips turn=-40 bend=22; spine bend=10 twist=-16; chest bend=6 twist=-18; head twist=58 bend=-20; arm_r to=front+up; arm_l swing=-55 spread=30; elbow_l bend=100; leg_l swing=70; knee_l bend=110; leg_r swing=-18; knee_r bend=6; feet point=45
+pose coil2: hips turn=10 bend=-6; spine bend=-14; chest bend=-8; head bend=14; arms swing=125 spread=26; elbows bend=30; leg_l swing=-34; knee_l bend=95; leg_r swing=10; knee_r bend=40; feet point=40
+pose knee: hips turn=-20 bend=18; spine bend=-10 twist=8; chest bend=-8 twist=10; head bend=-2; arm_l swing=-60 spread=34; elbow_l bend=8; arm_r swing=-44 spread=46; elbow_r bend=50; leg_l swing=130; knee_l bend=118; leg_r swing=-28; knee_r bend=4; feet point=50
+pose coil3: hips turn=-210 bend=16; spine bend=20 twist=-16; chest bend=12 twist=-14; head twist=-40; arms swing=50 spread=6; elbows bend=120; leg_r swing=95; knee_r bend=125; leg_l swing=40; knee_l bend=70; feet point=30
+pose kick: hips turn=-450 lean=-34; spine lean=-10; chest lean=-6; head twist=80 lean=20; leg_r spread=78; knee_r bend=0; foot_r point=20; leg_l swing=20 spread=-10; knee_l bend=110; arm_r swing=-30 spread=50; elbow_r bend=20; arm_l swing=50 spread=60; elbow_l bend=40
+at 0 hover: hips up=3.0
+at 0.08 coil1 snap: hips up=3.02 fwd=-0.10
+at 0.24 coil1: hips up=3.03 fwd=-0.12
+at 0.30 punch snap: hips up=2.98 fwd=0.35
+at 0.50 punch: hips up=2.97 fwd=0.38
+at 0.58 coil2 snap: hips up=2.86 fwd=0.36
+at 0.74 coil2: hips up=2.84 fwd=0.35
+at 0.80 knee snap: hips up=3.20 fwd=0.68
+at 1.00 knee: hips up=3.23 fwd=0.70
+at 1.09 coil3 snap: hips up=3.12 fwd=0.66
+at 1.24 coil3: hips up=3.12 fwd=0.66 turn=-218
+at 1.31 kick snap: hips up=3.10 fwd=0.95
+at 1.56 kick: hips up=3.10 fwd=0.98
+at 1.80 hover stop: hips turn=-330 up=3.0 fwd=0.90
+event 0.24-0.32 trail hand_r
+event 0.30 hit hand_r
+event 0.74-0.82 trail knee_l
+event 0.80 hit knee_l
+event 1.24-1.33 trail foot_r
+event 1.31 heavy_hit foot_r

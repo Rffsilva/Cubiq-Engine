@@ -387,9 +387,8 @@ fn play_it(c: &MotionClip) -> String {
 fn written(s: &Session, a: &MotionWriteArgs) -> ApiResult<MotionWritten> {
     let (clip, mut kata) = s.motion_write(&a.name, &a.source, a.rig.as_deref(), a.travel, a.overwrite)?;
     kata.in_place = false;
-    let meant = kata.meant.as_ref().map(|m| m.what.clone());
     Ok(MotionWritten {
-        seen: looked(&kata.motion(FPS), meant.as_deref()),
+        seen: eyes::look_kata(&kata),
         play_it: play_it(&clip),
         clip,
     })
@@ -537,6 +536,25 @@ impl VoxelServer {
     )]
     async fn motion_look(&self, ct: CancellationToken, Parameters(a): Parameters<MotionLookArgs>) -> Result<Json<Seen>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| {
+            let p = &a.pick;
+            if (p.name.is_some() ^ p.source.is_some())
+                && p.file.is_none()
+                && p.rig.is_none()
+                && p.clip.is_none()
+                && p.from.is_none()
+                && p.to.is_none()
+            {
+                let source = match (&p.source, &p.name) {
+                    (Some(x), _) => x.clone(),
+                    (None, n) => s.motion_source(n.as_deref().unwrap_or_default(), None)?,
+                };
+                let mut k = s.motion_read(&source, None)?;
+                k.in_place = false;
+                // A drawn fight is judged as one.
+                if k.anime && a.meant.is_none() {
+                    return Ok(eyes::look_kata(&k));
+                }
+            }
             let (m, meant) = load(s, &a.pick)?;
             Ok(looked(&m, a.meant.as_deref().or(meant.as_deref())))
         })

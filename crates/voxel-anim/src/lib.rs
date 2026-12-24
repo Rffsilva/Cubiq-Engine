@@ -125,6 +125,55 @@ pub enum Ease {
 pub struct ClipEvent {
     pub t: f64,
     pub name: String,
+    /// It lasts until this second of the clip (a trail, an aura).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+    /// The part it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// Two points on that part, metres from its pivot in the part's own
+    /// turn: fist and tip of a sword, ankle and toes of a foot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<[[f64; 3]; 2]>,
+}
+
+impl ClipEvent {
+    pub fn new(t: f64, name: impl Into<String>) -> Self {
+        Self {
+            t,
+            name: name.into(),
+            until: None,
+            part: None,
+            line: None,
+        }
+    }
+}
+
+impl Clip {
+    /// The events after second `a` of the clip and up to `b`; a looping
+    /// clip's seconds count on.
+    pub fn passed(&self, a: f64, b: f64) -> Vec<&ClipEvent> {
+        let on = |e: &&ClipEvent| {
+            // Any repeat of the event time inside (a, b].
+            let t = if self.looping && self.length > 0.0 {
+                e.t + ((b - e.t) / self.length).floor() * self.length
+            } else {
+                e.t
+            };
+            t > a && t <= b
+        };
+        self.events.iter().filter(on).collect()
+    }
+
+    /// The events that last over second `t` of the clip.
+    pub fn active(&self, t: f64) -> Vec<&ClipEvent> {
+        let t = if self.looping && self.length > 0.0 {
+            t.rem_euclid(self.length)
+        } else {
+            t
+        };
+        self.events.iter().filter(|e| e.until.is_some_and(|u| e.t <= t && t < u)).collect()
+    }
 }
 
 /// One part placed: the centre of its model's box and its turn, in the
@@ -500,7 +549,7 @@ impl Run {
 
     /// The events passed between `from` and `to`; automatic clips are
     /// moved on by hand at `rate`.
-    fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64, rate: f64, out: &mut Vec<&'r str>) {
+    fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64, rate: f64, out: &mut Vec<&'r ClipEvent>) {
         let Some(clip) = rig.clips.get(&self.clip) else { return };
         let b = self.pace.at(to);
         let step = match &self.was {
@@ -589,6 +638,14 @@ impl Rig {
         Some(on)
     }
 
+    /// The events that last over game time `t` in what a script plays.
+    pub fn active(&self, playing: Option<Playing>, t: f64) -> Vec<&ClipEvent> {
+        let Some(p) = playing.filter(|p| p.start <= t && p.end.is_none_or(|e| p.pace.at(t) < e)) else {
+            return Vec::new();
+        };
+        self.clips.get(p.clip).map_or_else(Vec::new, |c| c.active(p.pace.at(t)))
+    }
+
     /// The pose at game time `t` with no history: what a script `playing`
     /// shows, over or instead of the clip `auto` it plays by itself.
     pub fn pose_with(&self, auto: Option<&str>, playing: Option<Playing>, t: f64) -> LocalPose {
@@ -673,7 +730,7 @@ impl Animator {
 
     /// Clip events passed between `from` and `to` (seconds of game time)
     /// in the clip playing now: "step" for footsteps.
-    pub fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64) -> Vec<&'r str> {
+    pub fn events<'r>(&self, rig: &'r Rig, from: f64, to: f64) -> Vec<&'r ClipEvent> {
         let mut out = Vec::new();
         if let Some(c) = &self.current {
             let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
@@ -683,6 +740,15 @@ impl Animator {
             l.run.events(rig, from, to, 1.0, &mut out);
         }
         out
+    }
+
+    /// The events that last over `now`, of what plays now, on the body and
+    /// over a part of it.
+    pub fn active<'r>(&self, rig: &'r Rig, now: f64) -> Vec<&'r ClipEvent> {
+        let runs = self.current.iter().chain(self.over.iter().map(|l| &l.run));
+        runs.filter_map(|r| Some(rig.clips.get(&r.clip)?.active(r.pace.at(now))))
+            .flatten()
+            .collect()
     }
 
     /// Put a clip over part of the body, or take it off (None).
@@ -816,23 +882,11 @@ impl Animator {
 }
 
 /// The events of `clip` in the last `step` seconds of its time before `b`.
-fn passed<'r>(clip: &'r Clip, b: f64, step: f64, real: f64, out: &mut Vec<&'r str>) {
+fn passed<'r>(clip: &'r Clip, b: f64, step: f64, real: f64, out: &mut Vec<&'r ClipEvent>) {
     if clip.events.is_empty() || real <= 0.0 || real > clip.length {
         return;
     }
-    let a = b - step;
-    for e in &clip.events {
-        let hit = if clip.looping {
-            // Any repeat of the event time inside (a, b].
-            let t = e.t + ((b - e.t) / clip.length).floor() * clip.length;
-            t > a && t <= b
-        } else {
-            e.t > a && e.t <= b
-        };
-        if hit {
-            out.push(e.name.as_str());
-        }
-    }
+    out.extend(clip.passed(b - step, b));
 }
 
 /// The turn as a key's three numbers (the inverse of [`euler`]).

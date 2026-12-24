@@ -1,0 +1,23 @@
+// Springs 3 m backwards over the hands and slides to a stop in the stance.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose sit: hips turn=10 bend=34; spine bend=16; chest bend=8; head bend=-34; arms swing=-40 spread=16; elbows bend=10; foot_l at=0.36,0,-0.18; foot_r at=0.0,0,0.18
+pose arch: hips turn=0 bend=-80; legs swing=-22; knees bend=30; feet point=45; arms swing=172 spread=8; elbows bend=6; spine bend=-20; chest bend=-20; neck bend=-24; head bend=-15
+pose hand: hips turn=0 bend=-165; legs swing=-10; knees bend=10; leg_l swing=30; feet point=45; arms swing=174 spread=8; hands swing=80; spine bend=-10; chest bend=-10; neck bend=-25
+pose snap1: hips turn=0 bend=-262; legs swing=50; knees bend=10; feet point=20; arms swing=165 spread=14; spine bend=16; chest bend=10; neck bend=-10
+pose land: hips turn=30 bend=-318; spine bend=16; chest bend=8; neck bend=-14; head bend=-26 twist=-20; arm_l swing=70 spread=30; arm_r swing=-10 spread=60; elbows bend=30; foot_l at=0.42,0,-0.22; foot_r at=-0.40,0,0.20
+at 0 ready: hips up=-0.20
+at 0.07 sit snap: hips up=-0.38 fwd=-0.16
+at 0.18 sit: hips up=-0.42 fwd=-0.20
+at 0.28 arch out: hips up=0.05 fwd=-0.80
+at 0.38 hand linear: hips up=0.22 fwd=-1.30; hand_l on=-1.46,0.05,-0.18; hand_r on=-1.46,0.05,0.18
+at 0.48 hand linear: hips up=0.22 fwd=-1.65 bend=-205; hand_l on=-1.46,0.05,-0.18; hand_r on=-1.46,0.05,0.18
+at 0.58 snap1 linear: hips up=0.25 fwd=-2.25
+at 0.68 land linear: hips up=-0.38 fwd=-2.75
+at 0.84 land out: hips up=-0.42 fwd=-2.98
+at 0.94 land: hips up=-0.43 fwd=-3.0
+at 1.14 ready stop: hips up=-0.20 fwd=-3.0 bend=-354
+event 0.20 jump foot_l
+event 0.68 land foot_l
+event 0.68-0.84 skid foot_l
