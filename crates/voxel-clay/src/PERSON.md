@@ -25,7 +25,8 @@ that is off; the word `unreal` lets it through when it is meant.
 
 The colours `skin`, `suit` (it always wears one, to the neck and wrists)
 and `eyes` are yours to set. `raise`, `dent` and `paint` after `to chest`
-work the body itself: a scar, war paint. `cut`, `keep` and `blend` do not:
+work the body itself: a scar, war paint. `paint` colours only the piece of
+the body it stands under: after `to elbow_r` the right forearm. `cut`, `keep` and `blend` do not:
 put those shapes in parts of their own. `bare hand_l` takes a piece off and
 keeps its joint, `drop leg` takes off all below too (then add a hook, a
 horse's body, a tail).

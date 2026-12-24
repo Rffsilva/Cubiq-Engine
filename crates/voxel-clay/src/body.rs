@@ -303,7 +303,23 @@ pub fn put_on(m: &mut Model, outfit: Outfit, bare: bool) {
     }
 }
 
+/// Joints that a text paints on: smaller ones, as fingers and the jaw, go
+/// with the one they hang on.
+const PAINTED: &[&str] = &[
+    "hips", "spine", "chest", "neck", "head", "collar", "arm", "elbow", "hand", "leg", "knee", "foot", "toe",
+];
+
 impl Body {
+    /// The part whose paint a joint of the figure takes.
+    fn limb_of(&self, m: &Model, j: usize) -> usize {
+        let mut p = self.part_of(j);
+        while !PAINTED.contains(&m.parts[p].stem.as_str()) {
+            let Some(up) = m.parts[p].parent else { break };
+            p = up;
+        }
+        p
+    }
+
     /// The part that moves a joint of the figure.
     fn part_of(&self, mut j: usize) -> usize {
         while self.part[j].is_none() {
@@ -403,6 +419,7 @@ impl Body {
                     rough: of.rough,
                     metal: of.metal,
                     glow: of.glow,
+                    clear: 0.0,
                     surface: of.surface,
                 };
             }
@@ -422,7 +439,7 @@ impl Body {
             let new = spread(todo.chunks(200).collect(), |t| {
                 t.iter()
                     .map(|&i| {
-                        let (up, c) = field.worked(at[i], paint[i]);
+                        let (up, c) = field.worked(at[i], paint[i], self.limb_of(m, main_joint(f, i)));
                         (i, at[i] + normal[i] * up.clamp(-0.03, 0.03), c)
                     })
                     .collect::<Vec<_>>()
@@ -578,6 +595,30 @@ impl Body {
         }
         o
     }
+}
+
+/// Paint on a hand goes on its fingers' own pieces too, as on the skin.
+pub fn paint_small(m: &mut Model) {
+    let Some(body) = m.body.clone() else { return };
+    let mut goes: Vec<(usize, usize)> = Vec::new();
+    for (j, p) in body.part.iter().enumerate() {
+        if let Some(p) = p {
+            let on = body.limb_of(m, j);
+            if on != *p {
+                goes.push((on, *p));
+            }
+        }
+    }
+    let body_there = |m: &Model, p: usize| m.items.iter().any(|i| i.part == p && i.word == WORD);
+    goes.retain(|g| body_there(m, g.0) && body_there(m, g.1));
+    let mut out = Vec::with_capacity(m.items.len());
+    for i in std::mem::take(&mut m.items) {
+        if i.op == Op::Paint {
+            out.extend(goes.iter().filter(|g| g.0 == i.part).map(|g| Item { part: g.1, ..i.clone() }));
+        }
+        out.push(i);
+    }
+    m.items = out;
 }
 
 /// The model without the solid pieces of its body.

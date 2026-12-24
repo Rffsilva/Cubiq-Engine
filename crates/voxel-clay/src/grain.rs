@@ -1,0 +1,241 @@
+//! Surfaces that follow the piece they are on: boards, the grain of wood,
+//! rows of stitches; and veined stone. Drawn larger where faces or voxels
+//! are too coarse to show them.
+
+use std::f32::consts::TAU;
+
+use glam::Vec3;
+
+use crate::model::{Colour, Item, Surface};
+use crate::noise::{hash1, hash3, rough, smooth};
+use crate::shape::Shape;
+
+/// 0 below `a`, 1 above `b`, soft between.
+fn ramp(a: f32, b: f32, v: f32) -> f32 {
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Which way a shape is long, and how big it is there.
+#[derive(Clone, Copy, Debug)]
+pub struct Lie {
+    /// Axes: along, across, and the last one.
+    axes: [usize; 3],
+    mid: Vec3,
+    /// Half sizes in the order of `axes`, in metres.
+    half: Vec3,
+    /// Turned round the axis along: staves and stitches go around it.
+    round: bool,
+}
+
+/// A place on a piece, in metres.
+struct Spot {
+    along: f32,
+    a: f32,
+    b: f32,
+}
+
+impl Lie {
+    pub fn new(i: &Item, c: &Colour) -> Lie {
+        let knit = c.surface == Surface::Knit;
+        let (lo, hi) = i.shape.bounds();
+        let e = hi - lo;
+        let mut axes = [0usize, 1, 2];
+        axes.sort_by(|x, y| e[*y].total_cmp(&(e[*x] * 1.0001)));
+        if let Shape::Loft { plane, .. } = &i.shape {
+            let k = plane.across();
+            axes.sort_by_key(|x| *x != k);
+        }
+        // Stitches run up a hat, a sleeve or a jumper, however wide it is.
+        let run = c.run.or(knit.then_some(1));
+        if let Some(k) = run {
+            axes.sort_by_key(|x| *x != k);
+        }
+        let half = Vec3::new(e[axes[0]], e[axes[1]], e[axes[2]]) * 0.5 * i.stretch;
+        let (half, round) = match &i.shape {
+            Shape::Tube { stops, .. } => {
+                let long = stops.windows(2).map(|w| w[0].at.distance(w[1].at)).sum::<f32>();
+                let r = stops.iter().map(|s| s.wide.max(s.thin)).fold(0.0, f32::max);
+                (Vec3::new(long * 0.5, r, r) * i.stretch, true)
+            }
+            Shape::Ring { big, wide, tall, .. } => (Vec3::new(big * TAU * 0.5, *wide, *tall) * i.stretch, true),
+            Shape::Cyl { .. } | Shape::Lathe { .. } | Shape::Ball { .. } => (half, axes[0] == 1),
+            _ => (half, false),
+        };
+        Lie {
+            axes,
+            mid: (lo + hi) * 0.5,
+            half: half.max(Vec3::splat(1e-6)),
+            round,
+        }
+    }
+
+    fn spot(&self, i: &Item, p: Vec3) -> Spot {
+        let k = i.stretch;
+        match &i.shape {
+            Shape::Tube { .. } => {
+                let (along, a, b) = i.shape.beside(p);
+                Spot {
+                    along: along * k - self.half.x,
+                    a: a * k,
+                    b: b * k,
+                }
+            }
+            Shape::Ring { big, .. } => Spot {
+                along: p.z.atan2(p.x) * big * k,
+                a: (p.x.hypot(p.z) - big) * k,
+                b: p.y * k,
+            },
+            _ => {
+                let q = (p - self.mid) * k;
+                Spot {
+                    along: q[self.axes[0]],
+                    a: q[self.axes[1]],
+                    b: q[self.axes[2]],
+                }
+            }
+        }
+    }
+
+    /// Boards without a size of their own are at most a quarter as wide as
+    /// the piece.
+    fn board(&self, c: &Colour) -> f32 {
+        if c.sized || c.surface != Surface::Planks {
+            c.size
+        } else {
+            c.size.min(self.half.y * 0.5)
+        }
+    }
+
+    /// Smaller boards have finer gaps.
+    pub fn share(&self, c: &Colour) -> f32 {
+        self.board(c) / c.size
+    }
+
+    /// Height (-1 to 1), tint, and how much of the colour of lines there is.
+    /// `least`: size of the faces or voxels that show it.
+    pub fn feel(&self, i: &Item, c: &Colour, nth: usize, p: Vec3, least: f32) -> (f32, f32, f32) {
+        let own = |k: i32| hash3(nth as i32, k, 7, 905);
+        match c.surface {
+            Surface::Planks => {
+                let (h, t) = self.planks(&self.spot(i, p), self.board(c).max(least * 3.0), least);
+                (h, t, 0.0)
+            }
+            Surface::Wood => {
+                let (t, l) = wood(&self.spot(i, p), c.size.max(least * 2.5), own(1), own(2));
+                (0.0, t, l)
+            }
+            Surface::Marble => {
+                let q = p * i.stretch / c.size + Vec3::new(own(1), own(2), own(3)) * 40.0;
+                let (t, l) = marble(q, least / c.size);
+                (0.0, t, l)
+            }
+            _ => self.knit(&self.spot(i, p), c.size.max(least * 2.5)),
+        }
+    }
+
+    /// The side a place is on, as the place across it and half its width.
+    fn side(&self, s: &Spot) -> (f32, f32) {
+        let (l, a, b) = (s.along.abs() / self.half.x, s.a.abs() / self.half.y, s.b.abs() / self.half.z);
+        // Ends show the same boards as the wide sides.
+        if b >= a || l > a { (s.a, self.half.y) } else { (s.b, self.half.z) }
+    }
+
+    fn planks(&self, s: &Spot, size: f32, least: f32) -> (f32, f32) {
+        // Whole boards on every side, or whole staves round a barrel.
+        let end = s.along.abs() / self.half.x > s.a.hypot(s.b) / self.half.y;
+        let (v, n, closed) = if self.round && !end {
+            let n = (TAU * self.half.y / size).round().max(5.0);
+            ((s.b.atan2(s.a) / TAU + 0.5) * n, n, true)
+        } else {
+            let (q, half) = self.side(s);
+            let n = (2.0 * half / size).round().max(1.0);
+            ((q / half * 0.5 + 0.5) * n, n, false)
+        };
+        let row = v.floor().clamp(0.0, n - 1.0);
+        let f = v - row;
+        let wide = (1.0f32 / 14.0).max(0.6 * least / size).min(0.3);
+        let mut gap = 9.0f32;
+        if closed || row > 0.0 {
+            gap = gap.min(f / wide);
+        }
+        if closed || row < n - 1.0 {
+            gap = gap.min((1.0 - f) / wide);
+        }
+        // Boards are long: only a floor has ends in the middle of it.
+        let mut nth = 0.0;
+        if self.half.x * 2.0 > size * 14.0 {
+            let long = size * 9.0;
+            let q = s.along / long + hash1(row) * 7.0;
+            nth = q.floor();
+            let f = q - nth;
+            gap = gap.min(f.min(1.0 - f) * long / (size * wide));
+        }
+        let h = -(1.0 - gap.clamp(0.0, 1.0));
+        let grain = Vec3::new(s.along / size * 0.35, v * 5.0, row * 3.1);
+        let shade = hash1(row * 3.7 + nth * 1.3 + if self.round { 0.0 } else { self.side(s).1 }) - 0.5;
+        (h, h * 0.55 + shade * 0.3 + smooth(grain, 41) * 0.12)
+    }
+
+    fn knit(&self, s: &Spot, size: f32) -> (f32, f32, f32) {
+        let u = if self.round {
+            let n = (TAU * self.half.y.max(self.half.z) / size).round().max(4.0);
+            s.b.atan2(s.a) / TAU * n
+        } else {
+            self.side(s).0 / size
+        };
+        // Each stitch is a V: two legs that go up and out.
+        let f = u - u.floor() - 0.5;
+        let w = s.along / size * 1.25 - f.abs() * 1.5;
+        let w = w - w.floor();
+        let leg = 1.0 - ((f.abs() - 0.25) * 4.0).powi(2);
+        let bow = (1.0 - (w * 2.0 - 1.0).powi(2)).max(0.0).sqrt();
+        let h = (leg * bow).clamp(0.0, 1.0);
+        (h * 2.0 - 1.0, (h - 0.6) * 0.12, (1.0 - h).powi(2) * 0.8)
+    }
+}
+
+/// Rings of growth round a heart that lies beside the piece, drawn out
+/// along it.
+fn wood(s: &Spot, size: f32, x: f32, y: f32) -> (f32, f32) {
+    let p = Vec3::new(s.along, s.a, s.b) / size;
+    let o = Vec3::new(x * 50.0, y * 50.0, 0.0);
+    let bend = smooth(p * Vec3::new(0.05, 0.22, 0.22) + o, 921) * 1.1 + smooth(p * Vec3::new(0.018, 0.08, 0.08) + o, 922) * 2.4;
+    let r = (p.y + 1.5 + 4.0 * x).hypot(p.z + 1.0 + 3.0 * y) + bend;
+    let ring = r.floor();
+    let t = r - ring;
+    // Slowly darker, then a sharp edge.
+    let late = t.powf(2.2) * (1.0 - ramp(0.86, 1.0, t));
+    let streak = smooth(p * Vec3::new(0.12, 3.1, 3.1) + o, 925);
+    let broad = rough(p * Vec3::new(0.03, 0.15, 0.15) + o, 927);
+    let line = late * (0.65 + 0.5 * hash1(ring * 0.37 + x)) + (streak - 0.25).max(0.0) * 0.35;
+    (broad * 0.13 + (hash1(ring * 0.71) - 0.5) * 0.08, line.clamp(0.0, 1.0))
+}
+
+/// Veins: a few strong ones that wander, thin ones between, and clouds.
+fn marble(p: Vec3, least: f32) -> (f32, f32) {
+    let w = Vec3::new(smooth(p * 0.9, 941), smooth(p * 0.9, 942), smooth(p * 0.9, 943)) * 0.8
+        + Vec3::new(smooth(p * 3.1, 944), smooth(p * 3.1, 945), smooth(p * 3.1, 946)) * 0.16;
+    // Leaning, as layers in a block do.
+    let q = p + w;
+    let q = Vec3::new(q.x * 0.55 + q.y * 0.45, q.y * 0.6 - q.x * 0.35, q.z * 0.6 + q.y * 0.25);
+    let vein = |v: Vec3, seed: u32, wide: f32| {
+        let d = smooth(v, seed).abs();
+        (1.0 - ramp(0.0, wide, d)).max((1.0 - ramp(0.0, wide * 5.0, d)) * 0.28)
+    };
+    let big = vein(q, 951, 0.05f32.max(least * 3.0)) * ramp(-0.45, 0.25, smooth(p * 0.5, 953));
+    let small =
+        vein(q * 2.3, 955, 0.05f32.max(least * 7.0)) * ramp(-0.1, 0.5, smooth(p * 0.8, 957)) * 0.55 * (0.09 / (least * 7.0).max(0.09));
+    (rough(p * 0.6, 959) * 0.06, (big * 0.85).max(small))
+}
+
+/// The colour of veins, grain and gaps when the text gives none.
+pub fn usual_lines(s: Surface, rgb: Vec3) -> Vec3 {
+    let light = rgb.dot(Vec3::new(0.3, 0.59, 0.11));
+    match s {
+        Surface::Marble if light < 0.35 => rgb.lerp(Vec3::splat(0.92), 0.7),
+        Surface::Marble => rgb * Vec3::new(0.52, 0.54, 0.58),
+        Surface::Wood => rgb * Vec3::new(0.56, 0.5, 0.45),
+        _ => rgb * 0.55,
+    }
+}

@@ -25,13 +25,76 @@ pub struct Model {
     pub body: Option<Body>,
     /// Skin, hair and clothes of that person, when the text names any.
     pub dress: Option<Dress>,
+    /// People who stand still in it, each a model of their own.
+    pub figures: Vec<Figure>,
     /// Meant to be shown smooth, as one bending skin, not as voxels.
     pub smooth: bool,
     /// The text says itself how to show it; otherwise the game does.
     pub told: bool,
 }
 
+/// A person in a model of something else, or beside another person.
+#[derive(Clone, Debug)]
+pub struct Figure {
+    /// The part they stand on: its frame is where they are.
+    pub part: usize,
+    pub model: Model,
+}
+
+impl Figure {
+    /// The person in their own pose, where they stand in the model `m`.
+    pub fn stand(&self, m: &Model) -> Model {
+        let to = m.parts[self.part].frame;
+        let mut f = self.model.posed();
+        for i in &mut f.items {
+            i.place(to * i.frame);
+        }
+        for p in &mut f.parts {
+            p.frame = to * p.frame;
+        }
+        f
+    }
+}
+
 impl Model {
+    pub fn empty() -> Model {
+        Model {
+            name: "model".into(),
+            about: String::new(),
+            parts: vec![],
+            items: vec![],
+            colours: vec![],
+            style: Style::default(),
+            meant: vec![],
+            poses: vec![],
+            notes: vec![],
+            body: None,
+            dress: None,
+            figures: vec![],
+            smooth: false,
+            told: false,
+        }
+    }
+
+    /// The model with the shapes of its figures as its own, for measures.
+    pub fn flat(&self) -> Model {
+        let mut m = self.clone();
+        for (k, f) in self.figures.iter().enumerate() {
+            let s = f.stand(self);
+            let n = m.colours.len();
+            m.colours.extend(s.colours);
+            m.items.extend(s.items.into_iter().map(|i| Item {
+                part: f.part,
+                colour: i.colour + n,
+                // Pieces cut and paint only what is their own.
+                within: std::iter::once(u32::MAX - k as u32).chain(i.within).collect(),
+                ..i
+            }));
+        }
+        m.figures.clear();
+        m
+    }
+
     /// A person or a creature, not a thing: it has a head and joints.
     pub fn alive(&self) -> bool {
         self.body.is_some() || self.parts.len() > 1 && self.parts.iter().any(|p| p.stem == "head")
@@ -213,6 +276,12 @@ pub enum Surface {
     Worn,
     /// A person's skin: smooth, with pores.
     Pores,
+    /// Grain that runs along the piece.
+    Wood,
+    /// Stone with veins.
+    Marble,
+    /// Rows of stitches.
+    Knit,
 }
 
 impl Surface {
@@ -224,6 +293,16 @@ impl Surface {
         )
     }
 
+    /// Drawn as large as faces and voxels can show it, see `crate::grain`.
+    pub fn is_grain(self) -> bool {
+        matches!(self, Surface::Wood | Surface::Marble | Surface::Knit | Surface::Planks)
+    }
+
+    /// Only colour, no relief.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Surface::Wood | Surface::Marble)
+    }
+
     /// The size of its pattern in metres, when none is given.
     pub fn usual(self) -> f32 {
         match self {
@@ -231,6 +310,9 @@ impl Surface {
             Surface::Skin | Surface::Leather | Surface::Worn => 0.006,
             Surface::Horn => 0.012,
             Surface::Hair => 0.003,
+            Surface::Wood => 0.018,
+            Surface::Marble => 0.15,
+            Surface::Knit => 0.012,
             _ => 0.08,
         }
     }
@@ -253,6 +335,9 @@ pub const SURFACES: &[(&str, Surface)] = &[
     ("hair", Surface::Hair),
     ("worn", Surface::Worn),
     ("pores", Surface::Pores),
+    ("wood", Surface::Wood),
+    ("marble", Surface::Marble),
+    ("knit", Surface::Knit),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,9 +356,17 @@ pub struct Colour {
     pub rough: f32,
     pub metal: f32,
     pub glow: f32,
+    /// How much light goes through: 0 solid, 1 not there.
+    pub clear: f32,
     pub surface: Surface,
     pub depth: f32,
     pub size: f32,
+    /// The text gives the size; otherwise boards fit the piece they are on.
+    pub sized: bool,
+    /// Colour of veins, grain lines and the gaps between stitches.
+    pub lines: Option<Vec3>,
+    /// The axis of a shape that boards and grain follow, else its longest.
+    pub run: Option<usize>,
     pub marks: Option<(Marks, Vec3, f32, f32)>,
 }
 
@@ -286,9 +379,13 @@ impl Colour {
             rough: 0.75,
             metal: 0.0,
             glow: 0.0,
+            clear: 0.0,
             surface: Surface::Smooth,
             depth: 0.0,
             size: 0.1,
+            sized: false,
+            lines: None,
+            run: None,
             marks: None,
         }
     }

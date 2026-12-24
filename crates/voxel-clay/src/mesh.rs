@@ -331,6 +331,11 @@ impl Default for Fine {
     }
 }
 
+/// The smallest faces a group of shapes may get.
+pub fn finest(f: &Field, g: &Group) -> f32 {
+    ((g.hi - g.lo).max_element() / (Fine::default().most * g.detail)).max(f.size / 1400.0)
+}
+
 fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     let m = f.model;
     let st = &m.style;
@@ -347,8 +352,15 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     }
     let share = (ext / f.size).clamp(0.0, 1.0);
     // Small things get fewer cells: they are small in the picture too.
-    let cells = fine.cells * share.powf(0.35) * g.detail;
+    let grainy = st.get("detail") > 0.0 && g.items.iter().any(|&i| m.colours[m.items[i].colour].surface.is_grain());
+    let cells = fine.cells * share.powf(0.35) * g.detail * if grainy { 1.5 } else { 1.0 };
     let mut cell = ext / cells;
+    // Letters need faces as fine as their strokes.
+    for i in &g.items {
+        if let Shape::Text(t) = &m.items[*i].shape {
+            cell = cell.min(t.half * m.items[*i].stretch * 0.45);
+        }
+    }
     cell = cell.min(g.thin / 1.7).max(ext / (fine.most * g.detail)).max(f.size / 1400.0);
     let facets = st.get("facets") * f.size;
     // The grid lies along the first shape, so its flat sides stay flat.
@@ -374,6 +386,18 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
         let wide = (ext / cells).max(cell);
         cells3 = plane.back(glam::Vec2::splat(wide), cell);
     }
+    // Wood, veins and stitches as fine as these faces can show.
+    let own;
+    let g = if grainy {
+        own = {
+            let mut own = g.clone();
+            own.least = cell;
+            own
+        };
+        &own
+    } else {
+        g
+    };
     let mut mesh = contour(f, g, cells3, turn);
     if mesh.faces.is_empty() {
         return mesh;
@@ -435,10 +459,13 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
             normal[i as usize] += n;
         }
     }
-    let raw: Vec<(Paint, usize)> = spread(mesh.at.chunks(2000).collect(), |c| {
+    let mut raw: Vec<(Paint, usize)> = spread(mesh.at.chunks(2000).collect(), |c| {
         c.iter().map(|p| f.paint(g, *p)).collect::<Vec<_>>()
     })
     .concat();
+    if g.items.len() > 1 {
+        apart(f, g, &mut mesh, &mut raw, &mut normal);
+    }
     let done = |p: Paint, at: Vec3, n: Vec3| if fine.finish { f.finish(p, at, n.normalize_or(Vec3::Y)) } else { p };
     let each: Vec<usize> = (0..raw.len()).collect();
     mesh.paint = spread(each.chunks(2000).collect(), |c| {
@@ -504,6 +531,52 @@ fn one(f: &Field, g: &Group, fine: Fine) -> Mesh {
     mesh
 }
 
+/// A corner right on the line between two colours gets each face's own.
+fn apart(f: &Field, g: &Group, mesh: &mut Mesh, raw: &mut Vec<(Paint, usize)>, normal: &mut Vec<Vec3>) {
+    let tint = tints(f, g, mesh);
+    let mut first = vec![usize::MAX; mesh.at.len()];
+    let mut edge = vec![false; mesh.at.len()];
+    for (t, c) in mesh.faces.iter().enumerate() {
+        for i in c.map(|i| i as usize) {
+            if first[i] == usize::MAX {
+                first[i] = t;
+            }
+            edge[i] |= line(tint[first[i]], tint[t]) > 0.0;
+        }
+    }
+    let mut kinds: HashMap<u32, Vec<u32>> = HashMap::new();
+    for t in 0..mesh.faces.len() {
+        let c = mesh.corners(t);
+        let mid = (c[0] + c[1] + c[2]) / 3.0;
+        for k in 0..3 {
+            let i = mesh.faces[t][k];
+            if !edge[i as usize] {
+                continue;
+            }
+            // Felt a little inside the face.
+            let own = f.paint(g, c[k].lerp(mid, 0.2));
+            let kinds = kinds.entry(i).or_default();
+            let known = kinds.iter().find(|j| line(raw[**j as usize].0.rgb, own.0.rgb) == 0.0);
+            mesh.faces[t][k] = match known {
+                Some(j) => *j,
+                None if kinds.is_empty() => {
+                    raw[i as usize] = own;
+                    kinds.push(i);
+                    i
+                }
+                None => {
+                    let j = mesh.at.len() as u32;
+                    mesh.at.push(c[k]);
+                    normal.push(normal[i as usize]);
+                    raw.push(own);
+                    kinds.push(j);
+                    j
+                }
+            };
+        }
+    }
+}
+
 /// How much two colours must be kept apart.
 fn line(a: Vec3, b: Vec3) -> f32 {
     let d = (a - b).abs().max_element();
@@ -539,6 +612,7 @@ fn skin(f: &Field, i: usize, s: &crate::skin::Skin, fine: Fine) -> Mesh {
                     rough: c.rough,
                     metal: c.metal,
                     glow: c.glow,
+                    clear: c.clear,
                     surface: c.surface,
                 });
                 o.at.len() as u32 - 1
@@ -613,7 +687,11 @@ fn twins(f: &Field) -> Vec<usize> {
     for (i, g) in f.groups.iter().enumerate() {
         let [k] = g.items[..] else { continue };
         let it = &f.model.items[k];
-        if it.hollow > 0.0 || f.model.colours[it.colour].marks.is_some() || matches!(it.shape, Shape::Skin(_) | Shape::Many(_)) {
+        if it.hollow > 0.0
+            || f.model.colours[it.colour].marks.is_some()
+            || f.model.colours[it.colour].surface.is_grain()
+            || matches!(it.shape, Shape::Skin(_) | Shape::Many(_))
+        {
             continue;
         }
         // Larger ones may need more faces.
@@ -658,9 +736,30 @@ fn moved(f: &Field, m: &Mesh, from: usize, to: usize, fine: Fine) -> Mesh {
 pub fn mesh(model: &Model, fine: Fine) -> Mesh {
     let block = model.style.get("block");
     if block > 0.0 {
-        let f = Field::new(model);
-        return crate::voxels::cubes(model, block * f.size, fine.finish);
+        let size = Field::new(&model.flat()).size;
+        return crate::voxels::cubes(model, block * size, fine.finish);
     }
+    let mut out = if is_empty(model) && !model.figures.is_empty() {
+        Mesh::default()
+    } else {
+        without_figures(model, fine)
+    };
+    out.add(&figures(model, fine));
+    out
+}
+
+/// Only the people who stand in the model.
+pub fn figures(model: &Model, fine: Fine) -> Mesh {
+    let mut out = Mesh::default();
+    for f in &model.figures {
+        let mut m = mesh(&f.stand(model), fine);
+        m.part.fill(f.part as u32);
+        out.add(&m);
+    }
+    out
+}
+
+fn without_figures(model: &Model, fine: Fine) -> Mesh {
     if let Some(b) = &model.body {
         // The body bends as one skin; everything else as ever.
         let mut out = b.mesh(model, fine.finish);

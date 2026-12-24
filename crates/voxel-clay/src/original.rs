@@ -126,7 +126,7 @@ pub fn load(path: &Path) -> Result<Original, String> {
     let mut mesh = Mesh::default();
     for t in &tris {
         let (_, a) = look(t, Vec3::splat(1.0 / 3.0));
-        if a < 0.3 {
+        if a < 0.3 * t.a.min(1.0) || t.a < 0.04 {
             continue;
         }
         let n = mesh.at.len() as u32;
@@ -136,6 +136,8 @@ pub fn load(path: &Path) -> Result<Original, String> {
             mesh.at.push(*p);
             mesh.paint.push(Paint {
                 rgb: look(t, w).0,
+                // Glass, as far as it is told for whole faces.
+                clear: if t.a < 0.98 { 1.0 - t.a } else { 0.0 },
                 ..Default::default()
             });
         }

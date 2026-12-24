@@ -24,12 +24,18 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let (mut views, mut slots, mut meshes, mut nodes) = (String::new(), String::new(), String::new(), String::new());
     let (mut n_views, mut n_meshes) = (0, 0);
-    // Matt, metal and glowing faces need a material each.
+    // Matt, metal, glowing and clear faces need a material each.
     let kind = |f: usize| -> usize {
         let p = mesh.paint[mesh.faces[f][0] as usize];
-        if p.glow > 0.25 { 2 } else { (p.metal > 0.5) as usize }
+        if p.clear > 0.0 {
+            3
+        } else if p.glow > 0.25 {
+            2
+        } else {
+            (p.metal > 0.5) as usize
+        }
     };
-    let mut by = vec![[Vec::new(), Vec::new(), Vec::new()]; m.parts.len()];
+    let mut by = vec![[const { Vec::new() }; 4]; m.parts.len()];
     for f in 0..mesh.faces.len() {
         if let Some(b) = by.get_mut(mesh.part[f] as usize) {
             b[kind(f)].push(f);
@@ -53,9 +59,14 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
             for v in faces.iter().flat_map(|f| normals[*f]) {
                 bin.extend(turn(v.normalize_or(Vec3::Y)).iter().flat_map(|v| v.to_le_bytes()));
             }
-            for c in faces.iter().flat_map(|f| mesh.faces[*f]).map(|v| mesh.paint[v as usize].rgb) {
-                bin.extend(c.to_array().iter().flat_map(|v| ((lin(*v) * 65535.0).round() as u16).to_le_bytes()));
-                bin.extend(65535u16.to_le_bytes());
+            for c in faces.iter().flat_map(|f| mesh.faces[*f]).map(|v| mesh.paint[v as usize]) {
+                bin.extend(
+                    c.rgb
+                        .to_array()
+                        .iter()
+                        .flat_map(|v| ((lin(*v) * 65535.0).round() as u16).to_le_bytes()),
+                );
+                bin.extend((((1.0 - c.clear) * 65535.0).round() as u16).to_le_bytes());
             }
             let sep = if n_views > 0 { "," } else { "" };
             let _ = write!(
@@ -102,7 +113,8 @@ pub fn glb(mesh: &Mesh, m: &Model) -> Vec<u8> {
             r#"{{"asset":{{"version":"2.0","generator":"Clay"}},"scene":0,"scenes":[{{"nodes":{:?}}}],"nodes":[{}],"meshes":[{}],"#,
             r#""materials":[{{"name":"matt","pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.75}}}},"#,
             r#"{{"name":"metal","pbrMetallicRoughness":{{"metallicFactor":0.85,"roughnessFactor":0.4}}}},"#,
-            r#"{{"name":"glow","emissiveFactor":[0.4,0.4,0.4],"pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.9}}}}],"#,
+            r#"{{"name":"glow","emissiveFactor":[0.4,0.4,0.4],"pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.9}}}},"#,
+            r#"{{"name":"clear","alphaMode":"BLEND","pbrMetallicRoughness":{{"metallicFactor":0,"roughnessFactor":0.1}}}}],"#,
             r#""buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#
         ),
         roots,

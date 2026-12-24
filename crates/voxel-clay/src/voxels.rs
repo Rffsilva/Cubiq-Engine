@@ -1,7 +1,7 @@
 //! The model as voxels.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use glam::{IVec3, Vec3};
 
@@ -33,7 +33,52 @@ pub fn voxels(model: &Model, cell: f32, finish: bool) -> Voxels {
 /// `within` (none: everywhere), and with `under` also those that another
 /// part hides.
 pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
-    let f = Field::new(model);
+    let mut out = own_voxels(model, cell, finish, within, under);
+    if model.figures.is_empty() {
+        return out;
+    }
+    // Who stands in it fills cells of the same grid; what is there stays.
+    let mut from = (out.origin / cell).round().as_ivec3();
+    let mut all: Vec<(IVec3, Paint, u32)> = std::mem::take(&mut out.cells).into_iter().map(|c| (c.0 + from, c.1, c.2)).collect();
+    let mut full: HashSet<IVec3> = all.iter().map(|c| c.0).collect();
+    for f in &model.figures {
+        let v = own_voxels(&f.stand(model), cell, finish, within, false);
+        let at = (v.origin / cell).round().as_ivec3();
+        all.extend(
+            v.cells
+                .into_iter()
+                .map(|c| (c.0 + at, c.1, f.part as u32))
+                .filter(|c| full.insert(c.0)),
+        );
+    }
+    let was = from;
+    let (lo, hi) = all.iter().fold((IVec3::MAX, IVec3::MIN), |(a, b), c| (a.min(c.0), b.max(c.0)));
+    if lo.x <= hi.x {
+        from = lo - IVec3::ONE;
+        out.size = hi - from + IVec3::splat(2);
+    }
+    out.origin = from.as_vec3() * cell;
+    out.cells = all.into_iter().map(|c| (c.0 - from, c.1, c.2)).collect();
+    for c in &mut out.under {
+        c.0 += was - from;
+    }
+    out
+}
+
+fn own_voxels(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)], under: bool) -> Voxels {
+    if model.items.is_empty() {
+        return Voxels {
+            cell,
+            origin: Vec3::ZERO,
+            size: IVec3::ZERO,
+            cells: vec![],
+            under: vec![],
+        };
+    }
+    let mut f = Field::new(model);
+    for g in &mut f.groups {
+        g.least = cell;
+    }
     let worn = model.body.as_ref().and_then(|b| b.worn(model, finish)).unwrap_or_default();
     let (lo, hi) = worn.bounds();
     let lo = (f.lo.min(lo) / cell).floor().as_ivec3() - IVec3::ONE;
@@ -62,20 +107,21 @@ pub fn voxels_in(model: &Model, cell: f32, finish: bool, within: &[(Vec3, Vec3)]
             for (k, g) in level.iter().enumerate().filter(|(_, g)| near(g.lo.z, g.hi.z, zz)) {
                 march(&f, g, k, cell, &at, size.x, &stretches, &mut row);
             }
-            row.sort_by_key(|c| (c.x, c.group));
-            let mut last: Option<Paint> = None;
+            // Where glass and what is in it share a cell, the solid one shows.
+            row.sort_by_key(|c| (c.x, level[c.group].clear, c.group));
+            let mut last: Option<(usize, Paint)> = None;
             for here in row.chunk_by(|a, b| a.x == b.x) {
                 let (top, p) = (&here[0], at(here[0].x));
                 let g = level[top.group];
                 // Deep inside nobody sees the colour: the last one does.
                 let paint = match last {
-                    Some(c) if top.d < -1.5 * cell => c,
+                    Some((was, c)) if top.d < -1.5 * cell && (was == top.group || !g.clear && c.clear <= 0.0) => c,
                     _ => {
                         let c = f.block(g, p, cell).0;
                         if finish { f.finish(c, p, slope(&f, g, p, cell)) } else { c }
                     }
                 };
-                last = Some(paint);
+                last = Some((top.group, paint));
                 let part = |c: &Filled| model.items[c.item].part;
                 out.push((IVec3::new(top.x, y, z), paint, part(top) as u32));
                 if !under || here.len() == 1 {
@@ -243,14 +289,19 @@ fn march(
 /// The model as visible cubes.
 pub fn cubes(model: &Model, cell: f32, finish: bool) -> Mesh {
     let v = voxels(model, cell, finish);
-    let full: HashMap<IVec3, usize> = v.cells.iter().enumerate().map(|(i, c)| (c.0, i)).collect();
+    let full: HashMap<IVec3, (bool, u32)> = v.cells.iter().map(|c| (c.0, (c.1.clear > 0.0, c.2))).collect();
     let mut m = Mesh::default();
     for (at, paint, part) in &v.cells {
         for k in 0..6 {
             let (ax, s) = (k / 2, if k % 2 == 0 { 1 } else { -1 });
             let mut n = IVec3::ZERO;
             n[ax] = s;
-            if full.contains_key(&(*at + n)) {
+            // A solid cube shows through a clear one beside it, and water
+            // through its glass.
+            if full
+                .get(&(*at + n))
+                .is_some_and(|(clear, of)| !clear || paint.clear > 0.0 && of == part)
+            {
                 continue;
             }
             let (mut u, mut w) = (Vec3::ZERO, Vec3::ZERO);
