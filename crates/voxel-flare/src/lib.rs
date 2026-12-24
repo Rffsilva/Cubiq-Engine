@@ -6,6 +6,14 @@
 //! where things are, so every viewer sees the same and any moment can be
 //! looked at. The output is a list of flat shapes with crisp edges.
 
+mod builtin;
 pub mod draw;
+mod lang;
+mod play;
+mod report;
 
+pub use builtin::{BUILTIN, SETS};
 pub use draw::*;
+pub use lang::{Fault, Flare, LANGUAGE, Set, parse, parse_set};
+pub use play::{Play, play};
+pub use report::{Report, report};
