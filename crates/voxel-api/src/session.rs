@@ -22,6 +22,8 @@ use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::generators;
 use crate::history::History;
 
+#[path = "act.rs"]
+pub mod act;
 #[path = "breaking.rs"]
 pub mod breaking;
 #[path = "clay.rs"]

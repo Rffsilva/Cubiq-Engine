@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use voxel_anim::{Animator, ClipEvent, LocalPose, Motion, Passed, Playing, Rig};
+use voxel_api::session::act::{Actor, Cast, act};
 use voxel_render::ObjectInstance;
 
 /// A drawable model: (renderer id, voxel size, height in metres).
@@ -112,10 +113,15 @@ struct Track {
     rise: f64,
     /// The script's clip it was last told of: name and start.
     told: Option<(String, f64)>,
+    /// How far each foot is raised to the ground under it, and when that was.
+    lifts: Option<(f64, Vec<f64>)>,
 }
 
 /// How far back a clip that was heard of late still counts, seconds.
 const LATE: f64 = 0.5;
+
+/// How quickly a foot follows the ground, per second.
+const FOOT_RATE: f64 = 18.0;
 
 /// Animators for the entities in view.
 #[derive(Default)]
@@ -172,6 +178,30 @@ impl Animators {
             None => Vec::new(),
         };
         (tr.animator.local_pose(rig, t), events)
+    }
+
+    /// Is it standing or going, not in the air?
+    pub fn on_ground(&self, id: u32) -> bool {
+        self.tracks.get(&id).is_none_or(|t| t.rise.abs() < 1.0)
+    }
+
+    /// What it does about the place it is in, on top of its clip. Feet come
+    /// up and down a step in a moment, not at once.
+    pub fn act(&mut self, cast: &dyn Cast, a: &mut Actor, t: f64) {
+        let before = self.tracks.get_mut(&a.id).and_then(|tr| tr.lifts.take());
+        let mut kept = None;
+        act(cast, a, t, |now| {
+            if let Some((t0, was)) = before.filter(|b| b.1.len() == now.len() && (0.0..0.5).contains(&(t - b.0))) {
+                let k = 1.0 - (-(t - t0) * FOOT_RATE).exp();
+                for (n, w) in now.iter_mut().zip(was) {
+                    *n = w + (*n - w) * k;
+                }
+            }
+            kept = Some((t, now.clone()));
+        });
+        if let Some(tr) = self.tracks.get_mut(&a.id) {
+            tr.lifts = kept;
+        }
     }
 
     /// The pose a little before the last call of [`Animators::pose`]: fast
