@@ -390,3 +390,52 @@ fn full_servers_and_other_versions_say_so() {
     core.limits.players = 100;
     core.connect(2, voxel_net::VERSION, "ben", true).unwrap();
 }
+
+/// Dev team issue #163: on the project's own computer neither the server's
+/// copy nor the player's holds the project's models and prefabs; both read
+/// them in place, and someone who joins from elsewhere still gets them.
+#[test]
+fn a_game_at_home_copies_no_models() {
+    let d = tempfile::tempdir().unwrap();
+    let _ = project(d.path());
+    let root = d.path().join("g");
+    let mut s = Session::new(SessionConfig {
+        projects_root: Some(d.path().to_path_buf()),
+    });
+    s.project_open("g").unwrap();
+    s.world_open("lvl").unwrap();
+    s.prefab_from_region(
+        "tile",
+        [0.0, -0.5, 0.0],
+        [1.0, 0.0, 1.0],
+        "",
+        true,
+        false,
+        &voxel_api::Cancel::default(),
+    )
+    .unwrap();
+    let (world, files) = s.snapshot_files_here().unwrap();
+    let is_model = |p: &str| p.starts_with("assets/models/") || p.starts_with("assets/prefabs/");
+    assert!(!files.iter().any(|f| is_model(&f.0)));
+
+    let server = d.path().join("server");
+    let mut core = ServerCore::with_library(&server, &world, files, "test", Some(&root)).unwrap();
+    core.at_home = Some("ana".into());
+    let mut a = ClientCore::new(&d.path().join("ca"), "ana");
+    a.session.set_library(Some(root.clone()));
+    let mut b = ClientCore::new(&d.path().join("cb"), "ben");
+    a.hello("");
+    b.hello("");
+    pump(&mut core, &mut [(1, &mut a), (2, &mut b)], 0.0);
+    assert!(a.ready && b.ready);
+
+    let (hash, model, _) = s.prefab_object("tile").unwrap();
+    for (who, session) in [("server", &core.session), ("ana", &a.session), ("ben", &b.session)] {
+        let (h, m, _) = session.prefab_object("tile").unwrap();
+        assert_eq!((&h, m.size()), (&hash, model.size()), "{who}");
+        assert!(session.model_hashes().unwrap().contains(&hash), "{who}");
+    }
+    let file = |copy: &str| d.path().join(copy).join("assets/prefabs/tile.toml").exists();
+    assert!(!file("server") && !file("ca"), "read in place");
+    assert!(file("cb"), "sent to who joins from elsewhere");
+}

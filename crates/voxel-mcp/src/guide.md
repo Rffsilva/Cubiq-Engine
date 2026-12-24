@@ -2309,8 +2309,10 @@ companion, or to let another AI play it.
 - Games keep their copy of the project in `.voxel/play/` (the editor's
   `server`, MCP plays in `game-0`, `game-1`...): a later start writes
   only the files that changed, so a project of thousands of models
-  starts quickly from its second start. The folder can be deleted at
-  any time no game runs.
+  starts quickly from its second start. `cubiq play` and Play in the
+  editor do not copy models and prefabs at all: they read the
+  project's own, so change those between games, not during one. The
+  folder can be deleted at any time no game runs.
 - Setting up on a new machine (`scripts/install-from-source.sh`, `cubiq doctor`,
   `cubiq mcp-config`, `cubiq new`) is described in the repository's
   README.md and AGENTS.md.

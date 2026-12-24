@@ -95,6 +95,17 @@ fn joiner_mirrors_the_host() {
     assert!(sync(&host, &mut j));
     assert_eq!(probe(&j), probe(&host));
 
+    // New edits are added to the list, not a reason to build it again.
+    let edits = j.world_source().unwrap().2;
+    let mark = edits.mark();
+    for i in 0..3 {
+        let fill = json!([{"op": "fill", "shape": {"kind": "box", "min": [i, 0, 0], "max": [i + 1, 2, 1]}, "material": "sand"}]);
+        host.edit("h", &ops(fill), None).unwrap();
+    }
+    assert!(sync(&host, &mut j));
+    assert_eq!(edits.since(mark).map(|v| v.len()), Some(3));
+    assert_eq!(probe(&j), probe(&host));
+
     // The replica refuses local changes and never touches its journal.
     let e = j
         .edit(
