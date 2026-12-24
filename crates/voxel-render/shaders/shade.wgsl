@@ -342,11 +342,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 // GI }
                 round_about += lamp_light(d * t, mid);
                 let ndl = dot(n, frame.sun);
-                let tone = smoothstep(0.08, 0.14, dot(n, key));
                 let sunny = smoothstep(0.1, 0.16, ndl) * smoothstep(0.4, 0.6, lit);
-                let shade = mix(light.toon_shadow, vec3<f32>(1.0), max(tone, sunny));
+                let level = toon_level(dot(n, key), sunny, light.toon_tones);
+                let shade = mix(light.toon_shadow, vec3<f32>(1.0), level);
                 col = albedo * shade * (round_about + light.sun_colour * (sunny * 0.45));
-                let wide = light.outline_width * f32(frame.height) / 1080.0;
+                if (light.ink > 0.5) {
+                    col *= toon_hatch(c, 1.0 - level, f32(frame.height));
+                }
+                let wide = light.outline_width * f32(frame.height) / 1080.0 * (1.0 + light.line_swell * (1.0 - level));
                 if (wide >= 0.5) {
                     let r = max(wide, 1.0);
                     let fn_ = face_normal(face);

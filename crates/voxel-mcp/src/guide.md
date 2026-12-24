@@ -337,7 +337,23 @@ go back to if they do not like the result.
   look: two tones, the same tint, no gloss and a line of the same width
   where they stand in front of what is behind them (grass blades and water
   are not drawn this way). Check with `play_view` against `model_look`,
-  which draws Clay's `style anime` the same way.
+  which draws Clay's `style anime` the same way. More for fights:
+  `toon_tones` (2 to 5 flat tones), `line_swell` (0 to 3: the line swells
+  on the shaded side), `rim_colour` (a thin rim round figures), `ink`
+  (`"ink"`: a black-and-white drawing with hatching in the shade;
+  `"inverted"`: white on black) and `ink_keep` (the one colour ink keeps,
+  such as a cat's orange).
+- Named looks switch the whole picture in one tick. `look_save {"name":
+  "ember", "look": {"figure_light": "toon", "toon_tones": 3, "line_swell":
+  1.5, "rim_colour": "#ffb040", "sky_colour": "#401010", "fog_m": 120}}`
+  saves `assets/looks/ember.json`: any lighting settings but `time`.
+  Scripts switch with `game.set_look("ember")` (everybody) or
+  `game.set_look("ink", {player = p})` (one player), `fade = 0.5` to
+  blend over half a second (default 0: a hard cut on that tick), and
+  `game.set_look(nil)` for the world's own light again. A look goes over
+  the world's own lighting, so nothing of the last look is left; the time
+  of day goes on. `game.look(p)` says which look is on. `look_list` shows
+  them all.
 - Light bounces on its own: the engine traces bounced light (a light
   cache on every preset), so walls take colour from the sunlit ground
   and each other, rooms and caves are dim unless light gets in, and

@@ -1921,6 +1921,9 @@ impl PlaySession {
                     lighting: l,
                     tick,
                     day_secs,
+                    fade: 0.0,
+                    from: None,
+                    look: None,
                 });
             }
         });
@@ -2090,7 +2093,7 @@ impl PlaySession {
         // player only, or for everyone).
         let own = skip.and_then(|id| self.core.clients.values().find(|c| c.entity.0 == id)?.own_light.as_ref());
         if let Some(c) = own.or(self.core.light.cue.as_ref()) {
-            w.light = c.at(time).params()?;
+            w.light = c.params_at(time)?;
         }
         // Its lights (`game.light`).
         let sim = &self.core.sim;

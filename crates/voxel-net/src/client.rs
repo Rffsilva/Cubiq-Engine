@@ -180,6 +180,13 @@ impl ClientCore {
         Some(c.at(now + self.clock.unwrap_or(c.tick as f64 * DT)))
     }
 
+    /// What the renderer draws for [`Self::light_at`], part of the way
+    /// there while a look fades in.
+    pub fn light_params_at(&self, now: f64) -> Option<voxel_api::ApiResult<voxel_api::lighting::LightParams>> {
+        let c = self.light.as_ref()?;
+        Some(c.params_at(now + self.clock.unwrap_or(c.tick as f64 * DT)))
+    }
+
     pub fn new(dir: &Path, name: &str) -> Self {
         let mut session = Session::new(SessionConfig {
             projects_root: dir.parent().map(Path::to_path_buf),

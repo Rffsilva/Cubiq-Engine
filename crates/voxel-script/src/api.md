@@ -1215,6 +1215,12 @@ have to keep them itself.
   Settings left out stay as they are (a running day-night cycle goes
   on). `game.set_lighting(nil)` goes back to the world's own lighting.
   The world's lighting file is not changed.
+- `game.set_look(name, opts?)`: switch to a named look (`look_save`, saved
+  in `assets/looks/`) in one tick: its lighting settings over the world's
+  own, so nothing of the last look is left. `opts`: `player` (that player
+  only), `fade` (seconds to blend, default 0: a hard cut).
+  `game.set_look(nil)` goes back to the world's own lighting.
+  `game.look(player?)` is the look's name, or nil.
 - One player only: give a player id last, `game.set_lighting(settings,
   player)`, `game.set_time_of_day(hour, day_minutes, player)` and
   `game.time_of_day(player)`. That player sees their own lighting over
