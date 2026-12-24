@@ -3,6 +3,7 @@
 
 pub mod bloom;
 pub mod calibration;
+pub mod flare;
 pub mod font_data;
 pub mod frame;
 pub mod gpu;

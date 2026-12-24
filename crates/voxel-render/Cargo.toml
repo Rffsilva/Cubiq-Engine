@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 voxel-core.workspace = true
+voxel-flare.workspace = true
 voxel-grain.workspace = true
 voxel-stream.workspace = true
 wgpu.workspace = true
@@ -17,6 +18,7 @@ serde.workspace = true
 
 [dev-dependencies]
 naga.workspace = true
+png.workspace = true
 
 # Direct3D 12 compiles shaders with DXC linked into the engine. The default
 # FXC compiler is too old for the ray-marching shaders ("array reference

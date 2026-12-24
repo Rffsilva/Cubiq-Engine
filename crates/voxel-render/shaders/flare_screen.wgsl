@@ -1,0 +1,145 @@
+// The finished picture with drawn effects over it, and what an effect does
+// to the whole picture: bending, smear, colour split, dimming, the impact
+// frame, the flash and manga focus lines (src/flare.rs).
+
+// `ScreenGpu` in src/flare.rs.
+struct Screen {
+    flash: vec4<f32>,
+    ink: vec4<f32>,
+    // a: where paper begins, brightness as seen.
+    paper: vec4<f32>,
+    lines: vec4<f32>,
+    size: vec2<f32>,
+    centre: vec2<f32>,
+    // What the ink's alpha would hold is `impact`.
+    impact: f32,
+    dim: f32,
+    blur: f32,
+    split: f32,
+    hole: f32,
+    lines_seed: f32,
+    bends: f32,
+    _a: f32,
+}
+
+@group(0) @binding(0) var<uniform> screen: Screen;
+@group(0) @binding(1) var picture: texture_2d<f32>;
+@group(0) @binding(2) var fx: texture_2d<f32>;
+@group(0) @binding(3) var warp: texture_2d<f32>;
+@group(0) @binding(4) var smooth_edge: sampler;
+
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+const TAU: f32 = 6.2831853;
+
+fn hash1(n: f32) -> f32 {
+    var p = fract(n * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
+}
+
+fn dimmed(c: vec3<f32>) -> vec3<f32> {
+    // Drained first, then dark, with a breath of blue: night in a drawing.
+    let grey = dot(c, LUMA) * vec3<f32>(0.92, 0.97, 1.12);
+    return mix(c, grey, min(screen.dim * 1.15, 1.0)) * (1.0 - 0.82 * screen.dim);
+}
+
+// The world behind the effects at a place in the picture.
+fn behind(uv: vec2<f32>) -> vec3<f32> {
+    var c = vec3<f32>(0.0);
+    if (screen.blur > 0.0) {
+        let tall = vec2<f32>(screen.size.x / screen.size.y, 1.0);
+        let off = (uv - screen.centre) * tall;
+        let r = length(off);
+        let reach = off / max(r, 1.0e-4) * screen.blur * smoothstep(0.02, 0.6, r) / tall;
+        var sum = 0.0;
+        for (var i = 0; i < 14; i++) {
+            let k = f32(i) / 13.0;
+            let w = 1.0 - 0.7 * k;
+            c += textureSampleLevel(picture, smooth_edge, uv - reach * k, 0.0).rgb * w;
+            sum += w;
+        }
+        c /= sum;
+    } else {
+        c = textureSampleLevel(picture, smooth_edge, uv, 0.0).rgb;
+    }
+    return dimmed(c);
+}
+
+fn seen_bright(c: vec3<f32>) -> f32 {
+    return pow(max(dot(min(c, vec3<f32>(1.0)), LUMA), 0.0), 1.0 / 2.2);
+}
+
+// Wedges from the rim towards the middle, each with its own length, place
+// and weight; `px` is pixels per unit (the picture's height).
+fn wedges(at: vec2<f32>, count: f32, seed: f32, fat: f32, px: f32) -> f32 {
+    let r = length(at);
+    let turns = (atan2(at.y, at.x) / TAU + 0.5) * count;
+    let i = floor(turns);
+    var best = 0.0;
+    for (var k = -1; k <= 1; k++) {
+        let id = i + f32(k);
+        let n = id - floor(id / count) * count;
+        let h = vec3<f32>(hash1(n + seed), hash1(n * 1.7 + seed + 31.0), hash1(n * 2.3 + seed + 77.0));
+        // Bundles: some stretches of the ring stay nearly empty.
+        let crowd = hash1(floor(n / 5.0) + seed + 151.0);
+        let mid = id + 0.5 + (h.x - 0.5) * 0.9;
+        let off = abs(turns - mid) / count * TAU * r;
+        let start = screen.hole * (0.85 + 0.9 * h.y * h.y + 0.35 * crowd);
+        let grow = (0.12 + 0.88 * h.z * h.z) * fat * (0.45 + 0.8 * crowd);
+        let hw = (r - start) * grow * TAU / count;
+        best = max(best, clamp((hw - off) * px + 0.5, 0.0, 1.0) * step(0.0, hw));
+    }
+    return best;
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(pos.xy);
+    var uv = pos.xy / screen.size;
+    if (screen.bends > 0.0) {
+        uv = clamp(uv + textureLoad(warp, at, 0).xy, vec2<f32>(0.0), vec2<f32>(1.0));
+    }
+    let drawn = textureLoad(fx, at, 0);
+    var c = behind(uv) * (1.0 - drawn.a) + drawn.rgb;
+    if (screen.split > 0.0) {
+        // Red to one side and blue to the other, effects too.
+        let o = vec2<f32>(screen.split * screen.size.y / screen.size.x, screen.split * 0.25);
+        let here = pos.xy / screen.size;
+        let a = textureSampleLevel(fx, smooth_edge, here + o, 0.0);
+        let b = textureSampleLevel(fx, smooth_edge, here - o, 0.0);
+        c.r = behind(uv + o).r * (1.0 - a.a) + a.r;
+        c.b = behind(uv - o).b * (1.0 - b.a) + b.b;
+    }
+    c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+
+    if (screen.impact > 0.0) {
+        // The world's fine grain is smoothed away first, so that it falls
+        // into flat shapes; drawn effects keep their own sharp edges.
+        var wide = vec3<f32>(0.0);
+        let o = 0.0035 * vec2<f32>(screen.size.y / screen.size.x, 1.0);
+        for (var i = 0; i < 9; i++) {
+            let k = vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+            wide += behind(uv + k * o);
+        }
+        let flat_c = wide / 9.0 * (1.0 - drawn.a) + drawn.rgb;
+        let l = seen_bright(flat_c) - screen.paper.a;
+        let g = clamp(length(vec2<f32>(dpdx(l), dpdy(l))), 1.0e-4, 0.25);
+        let tone = mix(screen.ink.rgb, screen.paper.rgb, clamp(l / g + 0.5, 0.0, 1.0));
+        c = mix(c, tone, min(screen.impact, 1.0));
+    }
+    c = mix(c, screen.flash.rgb, clamp(screen.flash.a, 0.0, 1.0));
+    if (screen.lines.a > 0.0) {
+        let v = (pos.xy - screen.centre * screen.size) / screen.size.y;
+        let seed = fract(screen.lines_seed * 0.618034) * 613.0;
+        let w = max(wedges(v, 150.0, seed, 0.55, screen.size.y), wedges(v, 64.0, seed + 311.0, 0.32, screen.size.y));
+        c = mix(c, screen.lines.rgb, w * clamp(screen.lines.a, 0.0, 1.0));
+    }
+    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
