@@ -188,6 +188,9 @@ pub struct Voice {
     /// from the start of the sound, dB), joined in dB, held past the ends.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub curve: Vec<(f32, f32)>,
+    /// A real recording this voice plays instead of oscillators (a `take`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take: Option<Take>,
     /// Source line.
     #[serde(skip)]
     pub line: usize,
@@ -197,6 +200,7 @@ impl Voice {
     pub fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
+            take: None,
             preset: None,
             oscs: Vec::new(),
             filters: Vec::new(),
@@ -213,6 +217,164 @@ impl Voice {
     pub fn unpitched(&self) -> bool {
         !self.oscs.is_empty() && self.oscs.iter().all(|o| o.fixed.is_some() || o.wave.is_noise())
     }
+}
+
+/// One recording a take may play: a library id (`blade-hit-03`,
+/// `builtin:impact_metal_heavy_000`) or a WAV/OGG/FLAC file in the game's
+/// sounds folder (`sfx/clang.wav`), with its own cut (`@FROM+LEN`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TakeSource {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub len: Option<f32>,
+}
+
+impl TakeSource {
+    /// A file in the game's sounds folder (it has an audio extension),
+    /// not a library id.
+    pub fn is_file(&self) -> bool {
+        let l = self.name.to_ascii_lowercase();
+        [".wav", ".ogg", ".flac"].iter().any(|e| l.ends_with(e))
+    }
+    /// As written in Hum: `id`, `id@2.05`, `id@2.05+0.45`, quoted when it
+    /// has spaces.
+    pub fn text(&self) -> String {
+        let mut s = if self.name.contains(char::is_whitespace) || self.name.contains(';') || self.name.contains("//") {
+            format!("\"{}\"", self.name)
+        } else {
+            self.name.clone()
+        };
+        if let Some(f) = self.from {
+            s.push_str(&format!("@{}", fmt_num(f)));
+        }
+        if let Some(l) = self.len {
+            if self.from.is_none() {
+                s.push_str("@0");
+            }
+            s.push_str(&format!("+{}", fmt_num(l)));
+        }
+        s
+    }
+}
+
+/// How a take picks among its recordings on each play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pick {
+    /// The next one each hit (round robin), starting at the song's seed.
+    #[default]
+    Cycle,
+    /// One at random each hit (from the seed: still deterministic).
+    Random,
+}
+
+/// A voice that plays a real recording: which ones (several = a pool, one
+/// per hit), how it is cut and shaped before the voice's own filters,
+/// envelope and effects.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Take {
+    pub sources: Vec<TakeSource>,
+    /// Default cut for sources without their own: start (s) and length (s,
+    /// None = to the end).
+    pub from: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub len: Option<f32>,
+    /// Tape speed (0.5 = an octave lower and twice as long).
+    pub speed: f32,
+    /// Semitones up (+) or down (-), on top of the speed.
+    pub semi: f32,
+    pub reverse: bool,
+    /// Fade in and out of each cut, seconds.
+    pub fade_in: f32,
+    pub fade_out: f32,
+    /// Loudest 50 ms brought to this RMS level (dBFS); None keeps the
+    /// file's own level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub norm: Option<f32>,
+    /// Start right on the hit (silence before it cut), so layers line up.
+    pub onset: bool,
+    /// Per hit: up to this many cents up or down, this many dB.
+    pub vary_cents: f32,
+    pub vary_db: f32,
+    pub pick: Pick,
+}
+
+impl Default for Take {
+    fn default() -> Self {
+        Self {
+            sources: Vec::new(),
+            from: 0.0,
+            len: None,
+            speed: 1.0,
+            semi: 0.0,
+            reverse: false,
+            fade_in: 0.002,
+            fade_out: 0.01,
+            norm: Some(-12.0),
+            onset: false,
+            vary_cents: 0.0,
+            vary_db: 0.0,
+            pick: Pick::Cycle,
+        }
+    }
+}
+
+impl Take {
+    /// The take's own lines in Hum (the declaration and its take
+    /// modules, without the voice modules), for writing sources.
+    pub fn text(&self, name: &str) -> String {
+        let d = Take::default();
+        let mut mods = Vec::new();
+        if self.from != d.from || self.len.is_some() {
+            match self.len {
+                Some(l) => mods.push(format!("trim {} {}", fmt_num(self.from), fmt_num(l))),
+                None => mods.push(format!("trim {}", fmt_num(self.from))),
+            }
+        }
+        if self.speed != d.speed {
+            mods.push(format!("speed {}", fmt_num(self.speed)));
+        }
+        if self.semi != d.semi {
+            mods.push(format!("semi {}", fmt_num(self.semi)));
+        }
+        if self.reverse {
+            mods.push("reverse".into());
+        }
+        if self.fade_in != d.fade_in || self.fade_out != d.fade_out {
+            mods.push(format!("fade {} {}", fmt_num(self.fade_in), fmt_num(self.fade_out)));
+        }
+        if self.norm != d.norm {
+            match self.norm {
+                Some(n) => mods.push(format!("norm {}", fmt_num(n))),
+                None => mods.push("norm off".into()),
+            }
+        }
+        if self.onset {
+            mods.push("onset".into());
+        }
+        if self.vary_cents != 0.0 || self.vary_db != 0.0 {
+            mods.push(format!("vary {} {}", fmt_num(self.vary_cents), fmt_num(self.vary_db)));
+        }
+        if self.pick != d.pick {
+            mods.push("pick random".into());
+        }
+        let srcs: Vec<String> = self.sources.iter().map(TakeSource::text).collect();
+        let mut s = format!("take {name} = {}", srcs.join(" "));
+        if !mods.is_empty() {
+            s.push_str(": ");
+            s.push_str(&mods.join("; "));
+        }
+        s
+    }
+}
+
+/// A number as short as it reads exactly (0.45, 2, -12).
+pub fn fmt_num(x: f32) -> String {
+    let s = format!("{x:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_string() }
 }
 
 /// One sounding thing in a part: a note, a chord or a hit.
@@ -424,6 +586,9 @@ pub struct Song {
     /// `~` rows of dB): sharpens hits that the noise shapes blur.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub envelope: Option<Envelope>,
+    /// Picks and variations of takes start from this (`seed 3`): another
+    /// seed, another take of the same sound.
+    pub seed: u32,
 }
 
 /// A gain curve: one dB value every `hop` seconds, joined smoothly.
@@ -461,6 +626,7 @@ impl Default for Song {
             curve: Vec::new(),
             bright: Vec::new(),
             eq: None,
+            seed: 0,
         }
     }
 }

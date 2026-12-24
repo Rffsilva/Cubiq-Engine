@@ -570,6 +570,12 @@ fn stage_game(o: &Options, game: &Path, notes: &mut Vec<String>) -> Result<(), S
             notes.push(note);
         }
     }
+    if std::fs::read_to_string(game.join("CREDITS.md")).is_ok_and(|t| t.contains("CC-BY")) {
+        let note = "the game uses CC-BY assets or recordings: CREDITS.md ships with it; show its text on a credits screen".to_string();
+        if !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
     let hash = hash_tree(game, &|rel| rel == Path::new(STAMP_FILE)).map_err(|e| io_err(game, e))?;
     let stamp = Stamp {
         name: o.name.clone(),
@@ -993,6 +999,11 @@ mod tests {
             let src = "tempo 120\nvoice lead = flute\nlead: | E5 D5 C5 . |\n";
             s.sound_write_hum("tune", src, false).unwrap();
             s.sound_save_samples("plain", &[0.1, -0.2, 0.3, 0.0], false).unwrap();
+            // A sound made from a recording (a take) keeps its WAV: the
+            // recording may come from a library players do not have.
+            let rec: Vec<f32> = (0..4800).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+            s.sound_save_samples("clang", &rec, false).unwrap();
+            s.sound_write_hum("hit", "take t = clang.wav\nat 0 t x\n", false).unwrap();
             s.close();
         }
         let sounds = project.join("assets/sounds");
@@ -1006,6 +1017,7 @@ mod tests {
         assert!(staged.join("tune.hum").is_file());
         assert!(!staged.join("tune.wav").exists());
         assert!(staged.join("plain.wav").is_file());
+        assert!(staged.join("hit.wav").is_file() && staged.join("hit.hum").is_file());
         // A changed WAV (no longer what the source makes) is kept.
         std::fs::write(sounds.join("tune.wav"), &original[..original.len() - 2]).unwrap();
         let game2 = d.path().join("staged2");

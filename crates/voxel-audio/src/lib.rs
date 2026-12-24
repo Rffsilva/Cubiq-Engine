@@ -14,7 +14,9 @@
 pub mod acoustics;
 pub mod analysis;
 pub mod check;
+pub mod foley;
 pub mod hum;
+pub mod library;
 pub mod mixer;
 pub mod music;
 pub mod recorded;
@@ -45,6 +47,11 @@ pub const MAX_SOUND_S: f32 = 300.0;
 
 /// A WAV file as mono samples at [`RATE`] (channels mixed, resampled).
 pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let (mono, rate) = wav_native(bytes)?;
+    Ok(resample(&mono, rate, RATE))
+}
+
+fn wav_native(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     let mut r = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a WAV file: {e}"))?;
     let spec = r.spec();
     let ch = spec.channels.max(1) as usize;
@@ -66,12 +73,17 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
         }
     };
     let mono: Vec<f32> = raw.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
-    Ok(resample(&mono, spec.sample_rate, RATE))
+    Ok((mono, spec.sample_rate))
 }
 
 /// An Ogg Vorbis file (the format most free sound packs use) as mono
 /// samples at [`RATE`].
 pub fn decode_ogg(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let (mono, rate) = ogg_native(bytes)?;
+    Ok(resample(&mono, rate, RATE))
+}
+
+fn ogg_native(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     let mut r =
         lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not an Ogg Vorbis file: {e}"))?;
     let rate = r.ident_hdr.audio_sample_rate;
@@ -92,18 +104,58 @@ pub fn decode_ogg(bytes: &[u8]) -> Result<Vec<f32>, String> {
     if mono.is_empty() {
         return Err("the Ogg file holds no sound".into());
     }
+    Ok((mono, rate))
+}
+
+/// A FLAC file (lossless; many free sound libraries ship it) as mono
+/// samples at [`RATE`].
+pub fn decode_flac(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let (mono, rate) = flac_native(bytes)?;
     Ok(resample(&mono, rate, RATE))
 }
 
-/// A WAV or Ogg Vorbis file (told apart by its first bytes) as mono
-/// samples at [`RATE`].
+fn flac_native(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    let mut r = claxon::FlacReader::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a FLAC file: {e}"))?;
+    let info = r.streaminfo();
+    let rate = info.sample_rate;
+    let ch = info.channels.max(1) as usize;
+    if !(4000..=192_000).contains(&rate) {
+        return Err(format!("sample rate {rate} is not supported"));
+    }
+    let k = 1.0 / (1i64 << (info.bits_per_sample.clamp(1, 32) - 1)) as f32;
+    let limit = (MAX_SOUND_S * rate as f32) as usize * ch;
+    let mut raw: Vec<f32> = Vec::new();
+    for s in r.samples() {
+        raw.push(s.map_err(|e| format!("damaged FLAC file: {e}"))? as f32 * k);
+        if raw.len() > limit {
+            return Err(format!("sounds are at most {MAX_SOUND_S} seconds (this one is longer)"));
+        }
+    }
+    if raw.is_empty() {
+        return Err("the FLAC file holds no sound".into());
+    }
+    let mono: Vec<f32> = raw.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
+    Ok((mono, rate))
+}
+
+/// A WAV, Ogg Vorbis or FLAC file (told apart by its first bytes) as
+/// mono samples at [`RATE`].
 pub fn decode_audio(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let (mono, rate) = decode_native(bytes)?;
+    Ok(resample(&mono, rate, RATE))
+}
+
+/// A WAV, Ogg Vorbis or FLAC file as mono samples at its own rate
+/// (samples, rate): for measuring, where resampling would only cost time.
+pub fn decode_native(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     if bytes.starts_with(b"OggS") {
-        decode_ogg(bytes)
+        ogg_native(bytes)
     } else if bytes.starts_with(b"RIFF") || bytes.starts_with(b"RIFX") {
-        decode_wav(bytes)
+        wav_native(bytes)
+    } else if bytes.starts_with(b"fLaC") {
+        flac_native(bytes)
     } else {
-        Err("not a WAV or Ogg Vorbis file (MP3 and other formats are not supported: convert to WAV or OGG)".into())
+        Err("not a WAV, Ogg Vorbis or FLAC file (MP3 and other formats are not supported: convert to WAV or OGG)".into())
     }
 }
 

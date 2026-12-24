@@ -501,6 +501,34 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
 - `sound_listen {"name": "coin"}` hears any sound the same way: Hum,
   designed, imported (WAV/OGG) or built-in; `{"source": "..."}` hears a
   draft without saving it.
+  With `"meant": "sword clash"` (or a kind: blade_clash, metal_clang,
+  punch, bodyfall, footstep, explosion, whoosh, fire, electricity,
+  wind) it is also judged against real recordings of that kind (Hum
+  sources use their `meant` line): `listening.real` says `real_like`,
+  `glassy` (it rings like glass: the classic fault of hand-written hits,
+  long clean sine modes from `ring:` lines over a short noise burst),
+  the failing measures and, per measure, its value, its percentile among
+  the real recordings and their 5th/50th/95th percentiles. A failure
+  also shows as a `glassy` (bad) or `unreal` (warn) problem. Trust it
+  over your own reading of the numbers: it was calibrated on 1,244 real
+  recordings and fails all 7 ringing battle hits the owner rejected.
+  It also says whether the sound sounds synthesized rather than
+  recorded: `real.synthetic`, `real.p_synth` (0..1; synthetic at
+  `synth_threshold`, 0.74, which 92% of real recordings stay under) and
+  `real.synth_cues`, the measures that give it away, each with its value
+  and the real recordings' 5th..95th range (`spec_line` low: a smooth,
+  straight filtered-noise spectrum; `noise_still` low: noise that never
+  changes; `env_resid` low: an exactly exponential decay; `sub_pure` /
+  `sub_glide` high: one pure gliding sine under the hit; `periodic`
+  high: a waveform that repeats exactly; `early_kurt` / `early_rough`
+  low: no grit in the first 50 ms...). Then `real_like` is false and a
+  `synthetic` problem (warn) says so. Its fix is to build the sound
+  from real recordings (`sound_find`, Hum takes, `sound_design` words
+  with a sound library), not to tweak synthesis: held out, it flags 85%
+  of synthesized sounds and all 19 old synthesized battle hits, while
+  Hum copies of real recordings (`sound_match`) mostly pass. A sound
+  meant to sound synthetic (retro, sci-fi) needs no `meant` kind. Judge
+  sounds dry and alone; in a mix the measures mean nothing.
 - `sound_source {"name": "theme"}` gives a sound's Hum source to edit.
 - `sound_match {"file": "refs/anvil.ogg", "save_as": "anvil"}` writes a
   real recording (WAV/OGG in the project, or a project sound by `name`)
@@ -529,7 +557,14 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   40 9000` (only that band is heard), `curve 0:-30 2:0 5:-6` in a voice
   (its level over the sound's time: swells and fades); for the whole
   mix `curve 0:-12 4:0`, `bright 0:-12 8:0` (brightness over time) and
-  `eq low=+2 high=-3`; `voice b = a:
+  `eq low=+2 high=-3`; `real.match_percent` is the match % on the
+  realism measures (100 = identical, about 96 = a 64 kbps Ogg copy,
+  50 = as alike as two typical real recordings of one kind, under 10 =
+  another kind or a glassy copy) with `real.differences` in words; pass
+  `"meant": "punch"` to also judge b against real punches
+  (`real.b_realism`); `real.a_synth` / `real.b_synth` say whether each
+  sounds synthesized (`p_synth`, `synthetic`, `cues`), kind or not.
+  `voice b = a:
   ...` (start from a voice defined above and change it), and `meant
   ambience` / `meant film tension`.
   If the answer has "squashed", the limiter is holding a too-loud mix
@@ -537,6 +572,66 @@ animals and monsters, `meant creature` (or monster, roar, growl...).
   `sound_design` and `music_compose` also write Hum: their answer has
   the `source` and a `verdict`, so you can start from words and refine
   the text.
+
+### Real recordings in Hum: takes and sound libraries
+
+For realistic effects (fights, footsteps, impacts, explosions, doors),
+build from real recordings, not only synthesis. A `take` in Hum is a
+voice that plays a real recording, cut and shaped: `take steel =
+sword-clash-03 sword-clash-07: trim 0 0.35; onset; vary 30 1` then
+`at 0 steel x`. Several recordings in one take are a pool (each hit
+plays the next), `vary` moves each hit a little in pitch and level,
+`speed 0.8` / `semi -3` re-pitch it like tape, `reverse` turns it into a
+swell, and every voice module works on it (`filter hp cut=300`, `amp`,
+`pitch`, `drive`, `eq`, `reverb`, `level`, `curve`). Takes layer with
+each other and with synthesized voices; see "Real recordings: takes" in
+`sound_language`.
+
+- `sound_library {}` shows the libraries the game reaches: folders of
+  recordings with an index (id, licence, author, length, tags and
+  measures of every WAV/OGG/FLAC). `{"add": "/path/to/recordings"}`
+  indexes a folder (an `index.tsv` there with columns path, licence,
+  author, source, tags gives each file its licence) and lists it in the
+  game's `sound_library.toml`; `{"index": "...", "index_file": "..."}`
+  refreshes an index (only new or changed files are measured) and can
+  keep it outside a shared folder. A machine-wide library is set with
+  the `CUBIQ_SOUND_LIBRARY` environment variable (folders, like PATH);
+  `cubiq sound-index FOLDER` indexes from the command line. The game's
+  own files in `assets/sounds` are takes too, by path (`take d =
+  sfx/door.ogg`), and `builtin/...` are the engine's own recordings.
+- `sound_find {"words": "sword clash"}` lists the best recordings: id
+  (write it in a take), licence and author, length, tags and a short
+  description from measures ("0.80 s, sharp attack (5 ms), rings
+  0.22 s, bright (7.4 kHz), noisy, little low end"). `max_seconds`
+  leaves out long ones. You cannot hear them: pick by the words and the
+  measures, write the take, then read the verdict.
+- `sound_write` renders takes like any Hum and answers with `takes`:
+  each recording used, its cut, licence and author. CC-BY recordings are
+  credited in `CREDITS.md` automatically (it ships with the packaged
+  game: put it on a credits screen); recordings with any other or no
+  known licence are refused until a person confirms them (`credits_add`
+  with `confirmed_by_person`). `variants: 4` also writes `NAME_1`...
+  with other `seed`s (other recordings of each pool, other small
+  variations): the game plays them in turn, so a sound heard often never
+  repeats exactly.
+- `sound_design {"name": "clash", "words": "sword clash"}` builds from
+  real recordings when the game has a library (`made_from:
+  "recordings"`), the way foley is made: a sword clash is a short steel
+  impact, a slower steel under it, a punch's body and a low boom; a punch
+  is a body, a crack, a flesh slap and a low thump; also explosions,
+  whooshes, landings, footsteps (the surface from your words), runs,
+  breaks, zaps and fire. The answer has the Hum `source` (takes and
+  their `at` lines: change any of it with `sound_write`), the `layers`
+  (what each looked for and found) and the `takes` with licences, and
+  `real`: the realism judge's verdict on the result for the recipe's
+  kind (a clash as `blade_clash`, a landing as `bodyfall`, a zap as
+  `electricity`; also punch, explosion, whoosh, footstep, fire), with
+  `real_like`, `glassy`, `synthetic` / `p_synth` and the failing
+  measures (also added to `verdict`). With no library, or `synth: true`,
+  it synthesizes as before; words that name a real kind then also get
+  `real`, which usually says `synthetic`.
+- A packaged game ships the rendered WAV of sounds made from takes (the
+  library stays on your machine).
 
 A tiny example (a coin): `tempo 300` / `voice c = chip` /
 `c: | (B5 E6) - - . |`. A loop: `tempo 96`, `key A minor`, `loop`,
@@ -1065,8 +1160,9 @@ its own copy.
   snow, wood, metal, glass, water). More takes, `step_grass_1` to
   `step_grass_9`, play in turn; any project sound can have them. A
   silent WAV switches a sound off.
-  `sound_design` sounds are synthetic: for a natural world, prefer
-  recordings (CC0).
+  `sound_design` sounds are synthetic unless the game has a sound
+  library: for a natural world, add one (`sound_library`) and build from
+  real recordings with takes.
 
 ## Game kit: ready-made behaviours and templates
 

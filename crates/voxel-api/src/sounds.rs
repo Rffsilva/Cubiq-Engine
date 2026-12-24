@@ -204,7 +204,7 @@ impl Session {
         if source.len() > 4 * 1024 * 1024 {
             return Err(ApiError::new(ErrorCode::LimitExceeded, "a Hum source is at most 4 MB").with_field("source"));
         }
-        voxel_audio::hum::hear(source).map_err(|errs| {
+        voxel_audio::hum::hear_with(source, &self.sound_shelf()).map_err(|errs| {
             let list: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
             ApiError::invalid("source", list.join("\n"))
                 .with_hint("sound_language shows the language; fix every line listed and send it again")
@@ -225,10 +225,45 @@ impl Session {
         voxel_audio::hum::Heard,
     )> {
         let (song, r, heard) = self.sound_hum_render(source)?;
+        self.takes_licences_ok(&r.takes)?;
         let info = self.sound_save_samples(name, &r.samples, overwrite)?;
         let p = self.sounds_dir()?.join(format!("{name}.hum"));
         voxel_project::fsutil::atomic_write(&p, source.as_bytes()).map_err(|e| ApiError::new(ErrorCode::Io, e.to_string()))?;
+        self.takes_credit(name, &r.takes)?;
         Ok((info, song, r, heard))
+    }
+
+    /// [`Session::sound_write_hum`] plus more takes of the same sound for
+    /// variety: `<name>_1` to `<name>_{n-1}`, each the source with
+    /// another `seed` (other recordings of each take's pool, other small
+    /// variations), played in turn by the game. Returns the first's
+    /// results and the names written.
+    #[allow(clippy::type_complexity)]
+    pub fn sound_write_hum_variants(
+        &self,
+        name: &str,
+        source: &str,
+        overwrite: bool,
+        variants: u32,
+    ) -> ApiResult<(
+        SoundInfo,
+        voxel_audio::hum::Song,
+        voxel_audio::hum::Rendered,
+        voxel_audio::hum::Heard,
+        Vec<String>,
+    )> {
+        if !(1..=MAX_TAKES as u32 + 1).contains(&variants) {
+            return Err(ApiError::invalid("variants", format!("1 to {}", MAX_TAKES + 1)));
+        }
+        let (info, song, r, heard) = self.sound_write_hum(name, source, overwrite)?;
+        let mut names = vec![name.to_string()];
+        for k in 1..variants {
+            let n = format!("{name}_{k}");
+            let src = with_seed(source, song.seed + k);
+            self.sound_write_hum(&n, &src, overwrite)?;
+            names.push(n);
+        }
+        Ok((info, song, r, heard, names))
     }
 
     /// The Hum source a project sound was made from, if it has one.
@@ -281,10 +316,39 @@ fn to_i16(s: f32) -> i16 {
     (s.clamp(-1.0, 1.0) * 32767.0) as i16
 }
 
+/// The source with its `seed` line set to `seed` (added at the top when
+/// it has none).
+pub fn with_seed(source: &str, seed: u32) -> String {
+    let mut done = false;
+    let mut out: Vec<String> = source
+        .lines()
+        .map(|l| {
+            if !done && l.trim_start().starts_with("seed ") && !l.starts_with(char::is_whitespace) {
+                done = true;
+                format!("seed {seed}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !done {
+        out.insert(0, format!("seed {seed}"));
+    }
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
+}
+
 /// Render a Hum source to samples (mono, 48 kHz), without judging it.
+/// Takes are not found here (no library): such a source fails.
 pub fn render_hum(source: &str) -> Result<Vec<f32>, String> {
+    render_hum_with(source, &voxel_audio::hum::takes::NoTakes)
+}
+
+/// [`render_hum`] with takes found by `loader`.
+pub fn render_hum_with(source: &str, loader: &dyn voxel_audio::hum::takes::TakeLoader) -> Result<Vec<f32>, String> {
     let song = voxel_audio::hum::parse(source).map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
-    let r = voxel_audio::hum::render(&song).map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
+    let r = voxel_audio::hum::render_with(&song, loader).map_err(|e| e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))?;
     Ok(r.samples)
 }
 
@@ -326,10 +390,12 @@ pub fn render_missing_hum_sounds(root: &std::path::Path) -> (usize, Vec<String>)
         .collect();
     todo.sort();
     let (mut made, mut problems) = (0, Vec::new());
+    // Takes from the game's own sounds and libraries are found.
+    let shelf = super::sound_takes::shelf_for(Some(root));
     for p in todo {
         let r = std::fs::read_to_string(&p)
             .map_err(|e| e.to_string())
-            .and_then(|src| render_hum(&src))
+            .and_then(|src| render_hum_with(&src, &shelf))
             .and_then(|mono| wav_bytes(&mono))
             .and_then(|bytes| voxel_project::fsutil::atomic_write(&p.with_extension("wav"), &bytes).map_err(|e| e.to_string()));
         match r {
