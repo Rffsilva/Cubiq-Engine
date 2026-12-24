@@ -1,9 +1,9 @@
 //! From an effect and a moment to shapes.
 
-use glam::{DVec3, Quat, Vec3};
+use glam::{DVec3, Quat, Vec2, Vec3};
 
-use crate::lang::{Curve, Face, HEIGHT, Ink, Keep, Kind, Line, Way, Within};
-use crate::{Flare, Frame, Lamp, ON_TOP, Quad, Shape, Spot, Stage, Stick, View};
+use crate::lang::{Curve, Face, HEIGHT, Ink, Keep, Kind, Line, Paint, Way, Within};
+use crate::{Flare, Frame, Lamp, ON_TOP, Painting, Quad, Shape, Spot, Stage, Stick, View};
 
 /// Seconds in which lasting shapes of a stopped loop vanish.
 const LET_GO: f64 = 0.2;
@@ -487,6 +487,7 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
             .map_or(spot.dir, |s| s.dir),
         Way::Forward => spot.dir,
         Way::Back => -spot.dir,
+        Way::Front => spot.front,
         Way::Target => target(&l.to, t).map_or(spot.dir, |s| (s.pos - mid).as_vec3().normalize_or(spot.dir)),
         Way::Any => any,
         Way::Fixed(v) => (f * v[0] + u * v[1] + r * v[2]).normalize_or(f),
@@ -890,7 +891,11 @@ fn smooth(p: &[Vec3]) -> Vec<Vec3> {
 
 fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
     let l = it.l;
-    let k = c.notice(spot.pos, l.near) * it.vis;
+    let mut k = c.notice(spot.pos, l.near) * it.vis;
+    if l.kind == Kind::Backdrop && k > 0.0 {
+        // Near enough to see it at all is near enough to see it whole.
+        k = 1.0;
+    }
     let amount = it.val(&l.amount, 46) * k;
     if amount <= 0.0 {
         return;
@@ -905,7 +910,11 @@ fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
     }
     let s = &mut out.screen;
     let col = c.mix(&l.color, it.x);
-    let boil = if l.boil > 0.0 { (c.age * l.boil).floor() } else { 0.0 };
+    let rate = match l.paint {
+        Paint::Burst if l.boil < 0.0 => 12.0,
+        _ => l.boil,
+    };
+    let boil = if rate > 0.0 { (c.age * rate).floor() } else { 0.0 };
     match l.kind {
         Kind::Flash => {
             let a = (amount * col[3]).min(1.0);
@@ -929,6 +938,67 @@ fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
                 [b[0], b[1], b[2], 1.0]
             });
             s.keep = (l.keep == Keep::Effects) as u8 as f32;
+        }
+        Kind::Backdrop => {
+            let ahead = match l.dir {
+                // Sparks rise unless told otherwise.
+                Way::Ahead if l.paint == Paint::Embers => Vec3::Y,
+                Way::Ahead => c
+                    .stage
+                    .spot("ahead", c.now)
+                    .or_else(|| c.stage.spot("body", c.now))
+                    .map_or(spot.dir, |s| s.dir),
+                Way::Up => Vec3::Y,
+                Way::Down => Vec3::NEG_Y,
+                Way::Back => -spot.dir,
+                Way::Front => spot.front,
+                Way::Target => c.stage.spot("target", c.now).map_or(spot.dir, |s| (s.pos - spot.pos).as_vec3()),
+                Way::Fixed(v) => {
+                    let [f, u, r] = basis(spot);
+                    f * v[0] + u * v[1] + r * v[2]
+                }
+                _ => spot.dir,
+            };
+            // Straight into the picture there is no way in it: to the right.
+            let way = Vec2::new(ahead.dot(c.view.right), ahead.dot(c.view.up));
+            let way = if way.length() > 0.2 * ahead.length() {
+                way.normalize()
+            } else {
+                Vec2::X
+            };
+            let turn = l.turn.map_or(0.0, |t| it.num(&t, 48)).to_radians();
+            let way = Vec2::from_angle(turn).rotate(way);
+            let p = c.paints(l, it.x, 1.0);
+            let rgb = |c: [f32; 4]| [c[0], c[1], c[2]];
+            let mut new = Painting {
+                kind: l.paint as u32,
+                full: false,
+                core: rgb(p.core),
+                body: rgb(p.body),
+                edge: rgb(p.edge),
+                reach: it.val(&l.reach, 52),
+                eaten: it.val(&l.eaten, 21),
+                fade: (it.val(&l.fade, 20) * p.body[3]).min(1.0),
+                centre,
+                way: way.into(),
+                time: c.drawn * l.flow,
+                seed: it.dice.roll(28) * 97.0 + (boil * 7.31) % 89.0,
+                points: it.num(&l.points, 25).round(),
+                rough: it.val(&l.rough, 22),
+                hole: l.hole,
+            };
+            new.full = new.reach >= 1.0 && new.eaten <= 0.0 && new.fade >= 1.0;
+            if new.reach <= 0.0 || new.eaten >= 1.0 || new.fade <= 0.0 {
+                return;
+            }
+            // The one that covers more wins; the later of two alike.
+            if s.backdrop.is_none_or(|old| new.full || !old.full) {
+                s.backdrop = Some(new);
+            }
+            if !new.full {
+                let more = Stick::all(&c.stage.stay(c.now), c.view.eye);
+                out.stay.extend(more);
+            }
         }
         Kind::Dim => {
             if amount >= s.dim {

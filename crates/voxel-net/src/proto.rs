@@ -181,6 +181,12 @@ pub struct EntityView {
     /// Clip a script started on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim: Option<voxel_sim::entity::Anim>,
+    /// Where its limbs reach, what it looks at, how its feet stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acting: Option<Box<voxel_sim::acting::Acting>>,
+    /// How its figure is drawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<Box<voxel_sim::drawn::Drawn>>,
     /// Projectiles: how it was launched. `pos` is then where it started
     /// and never changes; clients work out where it is now (see
     /// [`Flight::at`]), so nothing more is sent until it is gone.
@@ -615,6 +621,15 @@ pub struct LightCue {
     /// stands still.
     #[serde(default)]
     pub day_secs: f64,
+    /// Seconds the change takes from `from` (0: at once, on its tick).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade: f64,
+    /// The lighting it fades from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Box<voxel_api::lighting::Lighting>>,
+    /// The named look it is (`game.set_look`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
 }
 
 impl LightCue {
@@ -634,6 +649,21 @@ impl LightCue {
         let mut l = self.lighting.clone();
         l.time = self.hour_at(time);
         l
+    }
+
+    /// What the renderer draws at server time `time`: the lighting, part
+    /// of the way from `from` while it fades.
+    pub fn params_at(&self, time: f64) -> voxel_api::ApiResult<voxel_api::lighting::LightParams> {
+        let to = self.at(time).params()?;
+        let since = time - self.tick as f64 * voxel_sim::DT;
+        match &self.from {
+            Some(from) if self.fade > 0.0 && since < self.fade => {
+                let mut f = (**from).clone();
+                f.time = self.hour_at(time);
+                Ok(f.params()?.mix(&to, (since.max(0.0) / self.fade) as f32))
+            }
+            _ => Ok(to),
+        }
     }
 }
 
@@ -739,7 +769,7 @@ impl EntityView {
     /// The parts that rarely change, to know when to send them again.
     pub fn signature(&self) -> String {
         format!(
-            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.kind,
             self.name,
             self.model,
@@ -750,6 +780,8 @@ impl EntityView {
             self.player,
             self.rig,
             self.anim,
+            self.acting,
+            self.drawn,
             self.flight,
             self.attached
         )
@@ -810,6 +842,8 @@ impl EntityView {
             rot: e.rot,
             rig: e.rig.clone(),
             anim: e.anim.clone(),
+            acting: e.acting.clone(),
+            drawn: e.drawn.clone(),
             flight,
         }
     }

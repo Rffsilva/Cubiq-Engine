@@ -60,6 +60,7 @@ const FLAG_GI: u32 = 256u;
 const FLAG_TEXTURES: u32 = 512u;
 const FLAG_ROUND: u32 = 1024u;
 const FLAG_PEOPLE: u32 = 4096u;
+const FLAG_ALONE: u32 = 8192u;
 
 const CHUNK_VOXELS: i32 = 256;
 const CHUNK_WORDS: u32 = 66u;
