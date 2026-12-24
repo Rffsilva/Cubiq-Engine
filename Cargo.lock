@@ -4990,6 +4990,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-flare"
+version = "0.10.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "voxel-fx"
 version = "0.10.0"
 dependencies = [
