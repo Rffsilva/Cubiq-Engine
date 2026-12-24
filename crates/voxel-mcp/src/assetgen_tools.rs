@@ -94,6 +94,12 @@ pub struct SoundDesigned {
     /// What the words changed.
     pub used: Vec<String>,
     pub heard: Heard,
+    /// Made from recordings: the versions tried (which recordings play
+    /// first, how many layers) with how each was judged (realism for the
+    /// kind, p_synth, how well its main recording was heard as what the
+    /// words name); the chosen one is marked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<voxel_audio::foley::Candidate>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -199,7 +205,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\", \"sword clash\", \"heavy punch\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). When the game has a sound library (sound_library), words are made from real recordings the way a foley artist does (a sword clash: a short steel impact, a slower one under it, a punch's body and a low boom), written as Hum takes you can change; made_from says which, takes lists the recordings and licences, real says whether the result measures like real recordings of its kind; synth: true makes it by synthesis. Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
+        description = "Make a game sound effect from words (\"short high retro coin\", \"big low explosion\", \"laser with echo\", \"sword clash\", \"heavy punch\") or exact settings, and save it as a project sound that scripts play with game.sound(name, pos). When the game has a sound library (sound_library), words are made from real recordings the way a foley artist does (a sword clash: a short steel impact, a slower one under it, a punch's body and a low boom), written as Hum takes you can change (the recipe is picked by stemmed, weighted words; generic recipes cover doors, glass, bells, water, weather, wood, metal, guns, animals, vehicles, voices, machines, cloth and scrapes; several versions are rendered and judged, and candidates lists their scores); when nothing in the library fits, it says so and what was searched (it does not fall back to a synthesized blip unless the words are abstract, like a UI beep, a power-up or magic); made_from says which, takes lists the recordings and licences, real says whether the result measures like real recordings of its kind; synth: true makes it by synthesis. Returns the exact settings (tweak one and call again with params), numbers (length, loudness, brightness), a waveform + spectrogram picture and a WAV a person can play. Same words and seed, same sound; another seed, a variation.",
         annotations(destructive_hint = true, idempotent_hint = true),
         output_schema = schema_for_output::<SoundDesigned>()
     )]
@@ -209,9 +215,22 @@ impl VoxelServer {
                 // Words, with a sound library at hand: layered real recordings.
                 if let (Some(w), None, None, false) = (&a.words, &a.params, &a.preset, a.synth) {
                     let shelf = s.sound_shelf();
-                    if shelf.has_library()
-                        && let Some(d) = voxel_audio::foley::design(w, &shelf, a.seed)
+                    let designed = if shelf.has_library() {
+                        Some(voxel_audio::foley::design_or_explain(w, &shelf, a.seed))
+                    } else {
+                        None
+                    };
+                    // Nothing in the library fits: say so, rather than a
+                    // synthesized blip, unless the words are abstract (an
+                    // interface beep, a power-up, magic).
+                    if let Some(Err(nf)) = &designed
+                        && !voxel_audio::foley::is_abstract(w)
                     {
+                        return Err(bad("words", nf.message.clone()).with_hint(
+                            "sound_find {\"words\": ...} shows what the library has; sound_library adds a library; synth: true makes it by synthesis",
+                        ));
+                    }
+                    if let Some(Ok(d)) = designed {
                         let (sound, _, r, hum, names) =
                             s.sound_write_hum_variants(&a.name, &d.source, a.overwrite, a.variants.unwrap_or(1))?;
                         let stereo: Vec<f32> = r.samples.iter().flat_map(|x| [*x, *x]).collect();
@@ -236,6 +255,7 @@ impl VoxelServer {
                                 params,
                                 used: d.used,
                                 heard,
+                                candidates: d.candidates,
                             },
                         ));
                     }
@@ -291,6 +311,7 @@ impl VoxelServer {
                         params,
                         used,
                         heard,
+                        candidates: Vec::new(),
                     },
                 ))
             })
