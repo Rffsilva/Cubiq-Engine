@@ -2208,6 +2208,7 @@ impl PlaySession {
                 Figure {
                     id: e.id.0,
                     acting: e.acting.as_deref(),
+                    drawn: e.drawn.as_deref(),
                     scale: e.scale.unwrap_or(1.0),
                     pos,
                     yaw,

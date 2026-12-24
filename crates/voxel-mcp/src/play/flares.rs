@@ -261,8 +261,8 @@ impl PlaySession {
         match rig {
             Some(rig) => {
                 let auto = voxel_anim::pick_clip(rig, self.motion_of(e));
-                let mut local = rig.pose_with(auto, e.anim.as_ref().map(playing), t);
-                if e.acting.is_some() {
+                let mut local = rig.pose_with(auto, e.anim.as_ref().map(playing), e.drawn.as_ref().map_or(t, |d| d.moment(t)));
+                if e.acting.is_some() || e.drawn.is_some() {
                     use voxel_api::session::act::{Cast, SimCast, act};
                     // Effects do not look for the ground under each foot.
                     let cast = SimCast {

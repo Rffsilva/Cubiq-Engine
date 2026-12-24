@@ -79,6 +79,7 @@ fn effects_hide_behind_walls_and_cost_nothing_when_absent() {
         position: DVec3::new(5.0, 50.0, -4.0),
         rotation: DQuat::IDENTITY,
         voxel_size: 0.125,
+        warp: glam::DMat3::IDENTITY,
     }]);
     let mut draw = |flare: Frame| {
         r.frame_index = 0;

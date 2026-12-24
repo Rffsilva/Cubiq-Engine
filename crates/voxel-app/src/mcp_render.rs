@@ -416,6 +416,7 @@ impl State {
                 position: o.position,
                 rotation: o.rotation,
                 voxel_size: o.voxel_size,
+                warp: o.warp,
             });
         }
         let mut notes = Vec::new();

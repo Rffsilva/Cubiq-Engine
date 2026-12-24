@@ -123,6 +123,8 @@ pub struct Play {
     /// Smooth people and models by the name in their rig, smooth things by
     /// the name of their model, and all of them to draw now.
     persons: std::collections::HashMap<String, Option<voxel_api::people::Source>>,
+    /// The smooth body each entity was last drawn with.
+    bodies: std::collections::HashMap<u32, voxel_api::people::Moved>,
     things: std::collections::HashMap<String, Option<voxel_api::people::mould::Saved>>,
     pub people: Vec<voxel_api::people::ScenePerson>,
     animators: Animators,
@@ -196,6 +198,11 @@ fn play_dir(project_root: &Path, name: &str) -> PathBuf {
 /// Where games played from the editor keep their players' saved data.
 pub fn saves_dir(project_root: &Path) -> PathBuf {
     play_dir(project_root, "server").join("saves")
+}
+
+/// The moment of the drawing an entity holds, if it is drawn that way.
+fn held(e: &voxel_net::proto::EntityView, t: f64) -> Option<f64> {
+    e.drawn.as_ref().filter(|d| d.rate.is_some()).map(|d| d.moment(t))
 }
 
 impl Play {
@@ -280,6 +287,7 @@ impl Play {
             scripts,
             rigs: RigCache::default(),
             persons: Default::default(),
+            bodies: Default::default(),
             things: Default::default(),
             people: Vec::new(),
             animators: Animators::default(),
@@ -410,15 +418,41 @@ impl Play {
         log
     }
 
-    fn rig(&mut self, name: &str) -> Option<std::sync::Arc<voxel_anim::Rig>> {
+    /// The rig of an entity, with the body and the face it is drawn with.
+    fn rig(&mut self, e: &voxel_net::proto::EntityView) -> Option<std::sync::Arc<voxel_anim::Rig>> {
+        let name = e.rig.as_deref()?;
         let session = &self.client.core.session;
-        self.rigs.get(name, |n| session.rig_get(n).ok())
+        let look = e.drawn.as_deref().filter(|d| d.model.is_some() || !d.parts.is_empty());
+        let key = look.map_or_else(|| name.to_string(), |d| format!("{name}|{:?}|{:?}", d.model, d.parts));
+        let made = self.rigs.get(&key, |_| {
+            let r = session.rig_drawn(name, look);
+            if let Err(e) = &r {
+                log::warn!("{}", e.message);
+            }
+            r.ok()
+        });
+        // Better its own body than none.
+        made.or_else(|| self.rigs.get(name, |n| session.rig_shared(n).ok()))
     }
 
     /// The smooth figure drawn for a rig: none while it is being made, or
     /// when it has none.
     fn person(&mut self, rig: &voxel_anim::Rig) -> Option<voxel_api::people::Moved> {
-        let name = rig.smooth.as_ref()?;
+        let mut body = self.smooth(rig.smooth.as_ref()?, rig)?;
+        if !rig.layers.is_empty() {
+            let mut faces = Vec::new();
+            for l in &rig.layers {
+                faces.push((self.smooth(&l.smooth, rig)?, l.parts.as_slice()));
+            }
+            match body.wearing(&faces, rig) {
+                Ok(b) => body = b,
+                Err(e) => log::warn!("{e}"),
+            }
+        }
+        Some(body)
+    }
+
+    fn smooth(&mut self, name: &String, rig: &voxel_anim::Rig) -> Option<voxel_api::people::Moved> {
         let session = &self.client.core.session;
         let source = self
             .persons
@@ -501,10 +535,10 @@ impl Play {
         let mut out = Vec::new();
         for e in self.drawn(now) {
             out.extend(e.attached.iter().map(|a| a.model.clone()));
-            match e.rig.as_deref().and_then(|r| self.rig(r)) {
+            match self.rig(&e) {
                 // A smooth person is drawn instead of these.
                 Some(rig) if rig.smooth.is_some() => {}
-                Some(rig) => out.extend(rig.parts.iter().map(|p| p.model.clone())),
+                Some(rig) => out.extend(rig.parts.iter().filter(|p| !p.model.is_empty()).map(|p| p.model.clone())),
                 None => out.extend(e.model),
             }
         }
@@ -533,7 +567,7 @@ impl Play {
             }
             let rot = glam::DQuat::from_rotation_y(-e.yaw.to_radians());
             let feet = DVec3::from_array(e.pos);
-            if let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) {
+            if let Some(rig) = self.rig(&e) {
                 seen.insert(e.id);
                 let local = self.pose_of(&e, &rig, t);
                 let events = moments.remove(&e.id).unwrap_or_default();
@@ -542,7 +576,14 @@ impl Play {
                     self.clip_events.push((feet, p.event.name));
                 }
                 let scale = e.scale.unwrap_or(1.0);
-                if let Some(p) = self.person(&rig) {
+                let ready = self.person(&rig);
+                match &ready {
+                    Some(p) => drop(self.bodies.insert(e.id, p.clone())),
+                    None if rig.smooth.is_none() => drop(self.bodies.remove(&e.id)),
+                    None => {}
+                }
+                // A new body that is still being read: the one before it.
+                if let Some(p) = ready.or_else(|| self.bodies.get(&e.id).cloned()) {
                     let place = glam::DAffine3::from_scale_rotation_translation(DVec3::splat(scale), rot, feet);
                     self.people
                         .push(p.posed(&rig, &local, place, e.attached.iter().map(|a| a.part.as_str())));
@@ -575,6 +616,7 @@ impl Play {
                     position: feet + DVec3::Y * (PLAYER_SIZE.y as f64 * PLAYER_VOXEL * 0.5 * scale),
                     rotation: rot,
                     voxel_size: PLAYER_VOXEL * scale,
+                    warp: glam::DMat3::IDENTITY,
                 });
             } else if let Some(name) = &e.model
                 && let Some((id, vs, h)) = model(name)
@@ -601,11 +643,13 @@ impl Play {
                     position,
                     rotation,
                     voxel_size: vs * scale,
+                    warp: glam::DMat3::IDENTITY,
                 });
             }
         }
         self.own_flares(now, t, &mut seen);
         self.animators.keep(&seen);
+        self.bodies.retain(|id, _| seen.contains(id));
         out
     }
 
@@ -615,9 +659,10 @@ impl Play {
         let mut out = std::collections::HashMap::new();
         for e in drawn.iter().filter(|e| !e.hidden) {
             let pos = DVec3::from_array(e.pos);
-            let figure = e.rig.as_deref().and_then(|r| self.rig(r)).map(|rig| {
+            let figure = self.rig(e).map(|rig| {
                 let scripted = e.anim.as_ref().map(voxel_api::session::figures::playing);
                 let (local, events) = self.animators.pose(e.id, &rig, pos, t, scripted);
+                let local = self.animators.hold(e.id, 0, held(e, t), local);
                 out.insert(e.id, events);
                 (rig, local)
             });
@@ -631,6 +676,7 @@ impl Play {
                     scale: e.scale.unwrap_or(1.0),
                     figure,
                     acting: e.acting.clone(),
+                    drawn: e.drawn.clone(),
                     on_ground: self.animators.on_ground(e.id),
                 },
             );
@@ -643,14 +689,15 @@ impl Play {
         let Some(mut a) = self.stage.get(&e.id).cloned() else {
             return rig.rest();
         };
-        if a.acting.is_some() {
+        if a.acts() {
             let on = OnStage {
                 actors: &self.stage,
                 core: Some(std::cell::RefCell::new(&mut self.client.core)),
             };
             self.animators.act(&on, &mut a, t);
         }
-        a.figure.map_or_else(|| rig.rest(), |f| f.1)
+        let pose = a.figure.map_or_else(|| rig.rest(), |f| f.1);
+        self.animators.hold(e.id, 1, held(e, t), pose)
     }
 
     /// Effects the server told of since the last frame.
@@ -710,7 +757,7 @@ impl Play {
                         let Some(mut pose) = self.animators.before(e.id, rig, at) else {
                             break;
                         };
-                        if let Some(mut a) = self.stage.get(&e.id).filter(|a| a.acting.is_some()).cloned() {
+                        if let Some(mut a) = self.stage.get(&e.id).filter(|a| a.acts()).cloned() {
                             let on = OnStage {
                                 actors: &self.stage,
                                 core: None,
@@ -753,7 +800,7 @@ impl Play {
         let Some(e) = core.own_view(now).filter(|e| !e.hidden) else {
             return;
         };
-        let Some(rig) = e.rig.as_deref().and_then(|r| self.rig(r)) else {
+        let Some(rig) = self.rig(&e) else {
             return self.follow(&e, None, &[], t);
         };
         seen.insert(e.id);

@@ -1,5 +1,6 @@
 //! `game.reach`, `game.look_at` and `game.feet` on a real game server
-//! (dev team issue #184, item 4).
+//! (dev team issue #184, item 4), and one figure in several bodies, with
+//! faces and held drawings (items 6 and 8).
 
 use std::path::Path;
 
@@ -63,6 +64,15 @@ fn server(dir: &Path, main: &str, out: &str) -> ServerCore {
         s.clay_save(name, &b, 16, true).unwrap();
     };
     make("cat", CAT);
+    make(
+        "cat_fight",
+        &CAT.replace("model cat", "model cat_fight")
+            .replace("0.13,0,0 r=0.06", "0.13,0,0 r=0.08"),
+    );
+    make(
+        "cat_angry",
+        "model cat_angry\noutput OUT\ncolor e #201010\npart head at=0.17,0.31,0\n  ball size=0.12 color=e\npart eyes on head at=0.05,0.02,0\n  ball size=0.03 at=0,0,0.03 color=e\n  ball size=0.03 at=0,0,-0.03 color=e",
+    );
     make("mug", &format!("model mug\noutput OUT\ncyl r={} height={}", MUG.0, MUG.1));
     let mut rig = s.rig_get("cat").unwrap();
     let key = |t: f64, z: f64| Key {
@@ -331,4 +341,165 @@ end)
     for p in ["paw_br", "paw_bl"] {
         assert!((at("cat1", p).y - at("cat2", p).y).abs() < 0.005, "{p} stays down");
     }
+}
+
+/// What pictures show of an entity, `back` seconds ago.
+fn pictured(core: &ServerCore, name: &str, back: f64) -> (Vec<voxel_api::render::SceneObject>, Vec<voxel_api::people::ScenePerson>) {
+    use voxel_api::session::figures::{Figure, STILL, playing};
+    let e = core.sim.entities.values().find(|e| e.name == name).unwrap();
+    let f = Figure {
+        id: e.id.0,
+        pos: e.pos(),
+        yaw: e.yaw,
+        rot: None,
+        scale: 1.0,
+        model: None,
+        rig: e.rig.as_deref(),
+        clip: e.anim.as_ref().map(playing),
+        motion: STILL,
+        attached: &e.attached,
+        acting: e.acting.as_deref(),
+        drawn: e.drawn.as_deref(),
+    };
+    core.session.scene(&[f], core.sim.tick as f64 * DT - back)
+}
+
+/// The studio's check: another body in the middle of a leap. The pose, the
+/// clip's time and what it carries are the same before and after.
+#[test]
+fn a_leaping_cat_changes_its_body_and_its_face() {
+    let main = r#"
+game.on("join", function(p)
+    local cat = game.spawn{kind = "cat", name = "cat", pos = {x = 3, y = 1, z = 0}, rig = "cat"}
+    game.play(cat, "swat", {once = true})
+    game.attach(cat, "paw_fr", "mug")
+    game.after(0.3, function() game.set_model(cat, "cat_fight") end)
+    game.after(0.4, function() game.set_model(cat, "cat_angry", {parts = {"head", "eyes"}}) end)
+    game.after(0.5, function() game.bend(cat, "eyes", {size = {1, 0.1, 1}, fade = 0}) end)
+    game.after(0.6, function() game.set_model(cat, nil) end)
+    for _, f in {
+        function() game.set_model(cat, "nobody") end,
+        function() game.set_model(cat, "human") end,
+        function() game.set_model(cat, "cat_angry", {parts = {"tail"}}) end,
+        function() game.bend(cat, "wing", {}) end,
+        function() game.bend(cat, "head", {size = -1}) end,
+        function() game.drawn(cat, 0) end,
+        function() game.smear(cat, {by = 2}) end,
+    } do
+        game.log("bad", select(2, pcall(f)))
+    end
+end)
+"#;
+    for out in ["voxels", "smooth"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = server(dir.path(), main, out);
+        core.tick();
+        let mut seen = Vec::new();
+        for _ in 0..24 {
+            core.tick();
+            // The same moment, without and with what the scripts changed.
+            let own = core.sim.entities.values_mut().find(|e| e.name == "cat").unwrap();
+            let drawn = own.drawn.take();
+            let id = own.id;
+            let plain = seen_joints(&core);
+            let carried = mug_in(&core);
+            core.sim.entities.get_mut(&id).unwrap().drawn = drawn;
+            let dressed = seen_joints(&core);
+            assert_eq!(plain[..], dressed[..plain.len()], "{out}: every joint stays where it is");
+            let (objects, people) = pictured(&core, "cat", 0.0);
+            let moved = carried.unwrap().distance(mug_in(&core).unwrap());
+            assert!(moved < 1e-6, "{out}: the mug moved {moved} m");
+            let anim = core.sim.entities[&id].anim.clone().unwrap();
+            assert_eq!((anim.clip.as_str(), anim.at.unwrap_or(0.0)), ("swat", 0.0));
+            let look = if out == "voxels" {
+                objects.iter().map(|o| o.key.clone()).collect::<Vec<_>>()
+            } else {
+                people.iter().flat_map(|p| &p.meshes).map(|m| m.key.to_string()).collect()
+            };
+            if seen.last() != Some(&look) {
+                seen.push(look);
+            }
+            if out == "smooth" {
+                let p = people.iter().max_by_key(|p| p.joints.len()).unwrap();
+                assert!(p.joints.iter().all(|j| j.is_finite()) && p.ball.1 < 1.0);
+            }
+        }
+        // Own body, fight, with a face, and back.
+        assert_eq!(seen.len(), 4, "{out}");
+        assert_eq!(seen[0], seen[3]);
+        assert!(seen[2].len() > seen[1].len(), "{out}: eyes that were not there");
+        let bad: Vec<_> = logs(&mut core).into_iter().filter(|l| l.contains("[main] bad")).collect();
+        let want = [
+            "nobody",
+            "share 1 of its 14 parts",
+            "no part 'tail'",
+            "no part 'wing'",
+            "size goes from 0",
+            "from 1 to 60",
+            "say which way",
+        ];
+        assert_eq!(bad.len(), want.len());
+        for (b, w) in bad.iter().zip(want) {
+            assert!(b.contains(w), "{b}: {w}");
+        }
+    }
+}
+
+/// Where the mug it carries is drawn.
+fn mug_in(core: &ServerCore) -> Option<DVec3> {
+    let (objects, people) = pictured(core, "cat", 0.0);
+    let key = core.session.prefab_object("mug").unwrap().0;
+    let smooth = people.iter().find(|p| p.joints.len() == 1).map(|p| p.place.translation);
+    objects.iter().find(|o| o.key == key).map(|o| o.position).or(smooth)
+}
+
+fn seen_joints(core: &ServerCore) -> Vec<DVec3> {
+    let a = seen(core, "cat");
+    (0..a.figure.as_ref().unwrap().0.parts.len()).map(|i| a.joint(i)).collect()
+}
+
+/// The studio's check: at 12 drawings a second, five pictures in a row at
+/// 60 show the same pose, while its place goes on.
+#[test]
+fn drawings_are_held_and_a_leap_is_stretched() {
+    let main = r#"
+game.on("join", function(p)
+    local cat = game.spawn{kind = "cat", name = "cat", pos = {x = 3, y = 0, z = 0}, rig = "cat"}
+    game.play(cat, "swat", {speed = 0.5})
+    game.drawn(cat, 12)
+    game.after(1, function() game.smear(cat, {by = 2, along = {1, 0, 0}, seconds = 0.01}) end)
+end)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = server(dir.path(), main, "voxels");
+    for _ in 0..20 {
+        core.tick();
+    }
+    // 1/12 s is two and a half ticks: tick 20 begins a drawing.
+    assert_eq!(core.sim.tick % 5, 0, "{}", core.sim.tick);
+    let at = |core: &ServerCore, back: f64| -> Vec<DVec3> { pictured(core, "cat", back).0.iter().map(|o| o.position).collect() };
+    let pictures: Vec<_> = (0..10).map(|k| at(&core, (9 - k) as f64 / 60.0)).collect();
+    let changes = pictures.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!((1..=2).contains(&changes), "{changes}");
+    let longest = pictures.chunk_by(|a, b| a == b).map(<[_]>::len).max().unwrap();
+    assert_eq!(longest, 5);
+    // The place is not held.
+    let before = at(&core, 0.0);
+    let e = core.sim.entities.values_mut().find(|e| e.name == "cat").unwrap();
+    e.pos[0] += 0.5;
+    let after = at(&core, 0.0);
+    assert!(before.iter().zip(&after).all(|(a, b)| (*b - *a - DVec3::X * 0.5).length() < 1e-9));
+
+    // However short, a stretch is in a drawing, and only for that one.
+    let mut long = 0;
+    for _ in 0..30 {
+        core.tick();
+        let o = pictured(&core, "cat", 0.0).0;
+        let warp = o[0].warp;
+        if warp != glam::DMat3::IDENTITY {
+            long += 1;
+            assert!((warp.determinant() - 1.0).abs() < 1e-9 && (warp.x_axis.x - 2.0).abs() < 1e-9);
+        }
+    }
+    assert!((2..=3).contains(&long), "{long}");
 }

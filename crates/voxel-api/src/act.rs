@@ -6,10 +6,11 @@
 
 use std::sync::Arc;
 
-use glam::{DAffine3, DQuat, DVec3, Vec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3, Vec3};
 use voxel_anim::aim;
-use voxel_anim::{LocalPose, Rig};
+use voxel_anim::{LocalPose, Rig, Warp, euler};
 use voxel_sim::acting::{Acting, Goal};
+use voxel_sim::drawn::Drawn;
 use voxel_sim::{EntityId, Sim, VoxelWorld};
 
 use super::figures::{STILL, playing};
@@ -31,11 +32,17 @@ pub struct Actor {
     /// None: a thing in one piece.
     pub figure: Option<(Arc<Rig>, LocalPose)>,
     pub acting: Option<Box<Acting>>,
+    pub drawn: Option<Box<Drawn>>,
     /// In the air its feet hang as the clip has them.
     pub on_ground: bool,
 }
 
 impl Actor {
+    /// There is more to its pose than its clip.
+    pub fn acts(&self) -> bool {
+        self.acting.is_some() || self.drawn.is_some()
+    }
+
     fn turn(&self) -> DQuat {
         match self.rot {
             Some(q) => DQuat::from_array(q).normalize(),
@@ -101,16 +108,72 @@ pub fn act(cast: &dyn Cast, a: &mut Actor, t: f64, lifts: impl FnOnce(&mut Vec<f
 }
 
 fn act_in(cast: &dyn Cast, a: &mut Actor, t: f64, asked: &mut Vec<u32>, lifts: &mut Option<impl FnOnce(&mut Vec<f64>)>) {
-    let Some(acting) = a.acting.clone().filter(|_| a.figure.is_some()) else {
+    if a.figure.is_none() {
         return;
-    };
+    }
+    let drawn = a.drawn.take();
+    // It holds a drawing with all that is in it.
+    let t = drawn.as_ref().map_or(t, |d| d.moment(t));
+    if let (Some(d), Some((rig, local))) = (&drawn, a.figure.as_mut()) {
+        bend(rig, local, d, t);
+    }
+    if let Some(acting) = a.acting.clone() {
+        aim_in(cast, a, &acting, t, asked, lifts);
+    }
+    if let (Some(d), Some((rig, local))) = (&drawn, a.figure.as_mut()) {
+        warp(rig, local, d, t, a.on_ground);
+    }
+    a.drawn = drawn;
+}
+
+fn bend(rig: &Rig, local: &mut LocalPose, d: &Drawn, t: f64) {
+    for b in &d.bends {
+        if let Some(l) = rig.part_index(&b.part).and_then(|i| local.0.get_mut(i)) {
+            let s = b.at(t);
+            *l = ((l.0 * euler(s.turn)).normalize(), l.1 + DVec3::from_array(s.shift));
+        }
+    }
+}
+
+fn warp(rig: &Rig, local: &mut LocalPose, d: &Drawn, t: f64, ground: bool) {
+    let mut w = Warp::default();
+    for b in &d.bends {
+        let size = DVec3::from_array(b.at(t).size);
+        if size != DVec3::ONE
+            && let Some(i) = rig.part_index(&b.part)
+        {
+            w.sizes.push((i, size));
+        }
+    }
+    for s in d.smears.iter().filter(|s| s.shows(t, d.rate)) {
+        let what = match &s.part {
+            Some(p) => rig.part_index(p).map(Ok),
+            // On the ground its feet stay there.
+            None => rig
+                .pose(local)
+                .first()
+                .map(|root| Err(if ground { root.centre.with_y(0.0) } else { root.centre })),
+        };
+        if let Some(what) = what {
+            // As big as before: thinner across when it gets longer.
+            let (n, across) = (DVec3::from_array(s.along), s.by.max(1e-3).sqrt().recip());
+            let along = DMat3::from_cols(n * n.x, n * n.y, n * n.z);
+            w.maps.push((what, DMat3::IDENTITY * across + along * (s.by - across)));
+        }
+    }
+    if w != Warp::default() {
+        local.1 = Some(Box::new(w));
+    }
+}
+
+fn aim_in(cast: &dyn Cast, a: &mut Actor, acting: &Acting, t: f64, asked: &mut Vec<u32>, lifts: &mut Option<impl FnOnce(&mut Vec<f64>)>) {
     let mut find = |g: &Goal| -> Option<DVec3> {
         let offset = DVec3::from_array(g.offset);
         let Some(id) = g.entity else { return Some(offset) };
         let mut other = cast.actor(id)?;
         // A paw on a hand that reaches for something itself. Two that reach
         // for each other go by their clips.
-        if g.part.is_some() && other.acting.is_some() && !asked.contains(&id) {
+        if g.part.is_some() && other.acts() && !asked.contains(&id) {
             asked.push(id);
             act_in(cast, &mut other, t, asked, &mut None::<fn(&mut Vec<f64>)>);
             asked.pop();
@@ -229,8 +292,9 @@ impl Cast for SimCast<'_> {
         });
         let name = e.rig.as_deref().or(e.character.map(|_| voxel_sim::entity::PLAYER_RIG));
         let figure = name.and_then(|r| {
-            let rig = self.session.rig_shared(r).ok()?;
-            let local = rig.pose_with(voxel_anim::pick_clip(&rig, motion), e.anim.as_ref().map(playing), self.t);
+            let rig = self.session.rig_drawn(r, e.drawn.as_deref()).ok()?;
+            let t = e.drawn.as_ref().map_or(self.t, |d| d.moment(self.t));
+            let local = rig.pose_with(voxel_anim::pick_clip(&rig, motion), e.anim.as_ref().map(playing), t);
             Some((rig, local))
         });
         Some(Actor {
@@ -241,6 +305,7 @@ impl Cast for SimCast<'_> {
             scale: e.scale.unwrap_or(1.0),
             figure,
             acting: e.acting.clone(),
+            drawn: e.drawn.clone(),
             on_ground: motion.on_ground,
         })
     }

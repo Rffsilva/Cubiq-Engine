@@ -584,6 +584,13 @@ a dog's gaits, a bird, a snake, an insect...).
   it falls short), `game.look_at(id, "head", who)` turns the head and
   follows, `game.feet(id, true)` puts the feet on stairs and slopes. All
   three show in play_view and are named by play_observe.
+  Looks while it moves: `game.set_model(id, "cat_fight")` draws it in
+  another body with the same part names (a second `model_write`) without
+  the pose jumping, `{parts = {"eyes", "mouth"}}` takes only a face from
+  a model, `game.bend(id, "jaw", {turn = {0, 0, -20}})` blends one part,
+  `game.smear(id, {by = 1.6})` stretches for a picture or two and
+  `game.drawn(id, 12)` holds each drawing, as in hand-drawn films. All in
+  the scripting reference (script_api) and shown by play_view.
   A move made from a loop (`base run`) that should play one time only
   says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for

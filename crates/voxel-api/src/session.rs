@@ -204,6 +204,8 @@ pub struct Session {
     pub(crate) people: person_files::PersonCache,
     /// Project rigs already read, so a game can look one up every tick.
     pub(crate) rigs: rigs::RigCache,
+    /// Rigs with the bodies and faces of others.
+    pub(crate) dressed: rigs::DressedCache,
     /// Effects written in Flare already read, so a game can start one at once.
     pub(crate) flares: flares::FlareCache,
     materials: crate::materials::Materials,
@@ -459,6 +461,7 @@ impl Session {
             models: ModelStore::default(),
             people: Default::default(),
             rigs: Default::default(),
+            dressed: Default::default(),
             flares: Default::default(),
             materials: Default::default(),
             palette: Arc::new(voxel_core::materials::Palette::new(voxel_core::materials::table())),

@@ -787,6 +787,40 @@ player's first active quest and its step) for a line on the HUD.
   with a knee; off by default. Movement, collisions and `pos` stay as they
   are: this and the two above change only the pose, the same on every
   player's screen.
+- `game.set_model(id, name)`: draw it in another body, on the next tick,
+  also in the middle of a leap: its clips, the clip's time, what it
+  carries, reaches for and is hit on stay as they are. A body is a rig
+  whose parts have the same names: write the calm cat and the fighting cat
+  with `model_write` as two models (`cat`, `cat_fight`) with the same
+  `part` lines. Parts the body has besides hang along; parts it lacks are
+  not drawn. `game.set_model(id, nil)`: its own body and face again. For
+  an entity without a rig it changes its prefab.
+- `game.set_model(id, name, {parts = {"eyes", "mouth"}})`: only these
+  parts from that model, over whatever body it has: a face. Give eyes,
+  brows and mouth a part each, and write each look as a small model with
+  the same names (`part head at=...`, `part eyes on head at=...`). With
+  `nil` for the name these parts are its own again. A body and its faces
+  are all voxels or all smooth. Not for a dressed `person`, whose body
+  changes only as a whole.
+- `game.bend(id, part, {turn = {0, 0, 20}, shift = {0, 0.01, 0}, size =
+  {1, 0.1, 1}, fade = 0.1})`: turn (degrees, as a clip's keys), shift
+  (metres) and size one part, with all that hangs from it, on top of its
+  clip, and blend to that in `fade` seconds: a brow that sinks, a jaw that
+  opens, eyes that close (`size` y near 0), an ear that shrinks to nothing
+  (`size = 0`). It stays until the next call; `game.bend(id, part)` goes
+  back to normal. A dressed `person` shows `turn` and `shift` only on
+  joints of its body, and no `size`.
+- `game.smear(id, {by = 1.6, part = "paw_fr", along = {x, y, z}, seconds =
+  0.07})`: squash or stretch for a picture or two. `by` times as long
+  along the way it goes (a part: the way it swings; or say `along`, a
+  direction in the world) and thinner across, so it stays as big. Below 1
+  it is squashed: `game.smear(id, {by = 0.7, along = {0, 1, 0}})` on
+  landing. Without `part` the whole figure.
+- `game.drawn(id, 12)`: held drawings: the figure changes its pose 12
+  times a second (or 8, or 24) whatever clips play, with all of the above,
+  while the camera and its place in the world go on smoothly.
+  `game.drawn(id, nil)`: a new pose for every picture. Clip events and
+  hits keep their own time.
 - `game.rig(id, name)`: give an entity a rig (`nil` removes it). Players
   start with the built-in rig "player". "human" is a person with elbows,
   knees, wrists and ankles, made for movements written with
