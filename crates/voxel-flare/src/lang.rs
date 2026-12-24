@@ -50,11 +50,7 @@ pub struct Num {
 
 impl Num {
     pub const fn new(v: f32) -> Self {
-        Self {
-            lo: v,
-            hi: v,
-            body: false,
-        }
+        Self { lo: v, hi: v, body: false }
     }
 
     pub fn pick(&self, roll: f32, height: f32) -> f32 {
@@ -153,7 +149,10 @@ impl Curve<Num> {
     }
 
     pub fn most(&self) -> f32 {
-        self.stops.iter().map(|s| s.1.most() * if s.1.body { 1.75 } else { 1.0 }).fold(0.0, f32::max)
+        self.stops
+            .iter()
+            .map(|s| s.1.most() * if s.1.body { 1.75 } else { 1.0 })
+            .fold(0.0, f32::max)
     }
 }
 
@@ -410,7 +409,11 @@ pub fn hex(s: &str) -> Option<[f32; 4]> {
         6 | 8 => s.into(),
         _ => return None,
     };
-    let b = |i: usize| long.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).map(|v| v as f32 / 255.0);
+    let b = |i: usize| {
+        long.get(i..i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .map(|v| v as f32 / 255.0)
+    };
     let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     Some([l(b(0)?), l(b(2)?), l(b(4)?), if long.len() == 8 { b(6)? } else { 1.0 }])
 }
@@ -517,7 +520,11 @@ impl Ctx<'_> {
             let j = (i + 1..=last).find(|j| at[*j].is_some()).unwrap_or(last);
             let (a, b) = (at[i].unwrap_or(0.0), at[j].unwrap_or(1.0));
             if b < a {
-                return fault(self.n, format!("{key}: the shares after @ go backwards"), "0@0>3@0.2>0@1: they only grow");
+                return fault(
+                    self.n,
+                    format!("{key}: the shares after @ go backwards"),
+                    "0@0>3@0.2>0@1: they only grow",
+                );
             }
             for k in i + 1..j {
                 at[k] = Some(a + (b - a) * (k - i) as f32 / (j - i) as f32);
@@ -538,7 +545,11 @@ impl Ctx<'_> {
         if s.starts_with('#') {
             return match hex(s) {
                 Some(c) => Ok(Ink::Fixed(c)),
-                None => fault(self.n, format!("{key}: '{s}' is not a colour"), "#rrggbb, or #rrggbbaa with opacity"),
+                None => fault(
+                    self.n,
+                    format!("{key}: '{s}' is not a colour"),
+                    "#rrggbb, or #rrggbbaa with opacity",
+                ),
             };
         }
         if let Some(i) = self.colors.iter().position(|c| c.0 == s) {
@@ -701,7 +712,12 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
             l.face = Face::Dir;
             l.life = Num::new(1.0);
             l.size = Curve {
-                stops: vec![(0.0, Num::new(0.4)), (0.08, Num::new(1.2)), (0.8, Num::new(1.0)), (1.0, Num::new(0.0))],
+                stops: vec![
+                    (0.0, Num::new(0.4)),
+                    (0.08, Num::new(1.2)),
+                    (0.8, Num::new(1.0)),
+                    (1.0, Num::new(0.0)),
+                ],
                 ease: Ease::Out,
             };
             l.reach = Curve {
@@ -961,10 +977,10 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                 }
             }
             other => {
-                let hint = nearest(other, ["flare", "color", "seconds", "loop", "drawn", "at"].into_iter()).map_or(
-                    "a line starts with flare, color, seconds, loop, drawn or at".to_string(),
-                    |k| format!("did you mean '{k}'?"),
-                );
+                let hint = nearest(other, ["flare", "color", "seconds", "loop", "drawn", "at"].into_iter())
+                    .map_or("a line starts with flare, color, seconds, loop, drawn or at".to_string(), |k| {
+                        format!("did you mean '{k}'?")
+                    });
                 let hint = if KINDS.iter().any(|k| k.0 == other) {
                     format!("say when: `at 0 {other} ...`")
                 } else {
@@ -974,11 +990,19 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
             }
         }
         if f.lines.len() > MAX_LINES {
-            return fault(n, format!("more than {MAX_LINES} lines"), "raise count= instead of repeating a line");
+            return fault(
+                n,
+                format!("more than {MAX_LINES} lines"),
+                "raise count= instead of repeating a line",
+            );
         }
     }
     if f.lines.is_empty() {
-        return fault(0, "the effect shows nothing", "add a line such as `at 0 star size=1>2 color=#ffcc33`");
+        return fault(
+            0,
+            "the effect shows nothing",
+            "add a line such as `at 0 star size=1>2 color=#ffcc33`",
+        );
     }
     let end = f.lines.iter().map(|l| (l.t1 + l.life.hi) as f64).fold(0.0, f64::max);
     if f.loops {
@@ -1013,7 +1037,11 @@ enum Read {
 fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
     let n = c.n;
     let (Some(when), Some(kind)) = (w.get(1), w.get(2)) else {
-        return fault(n, "at needs a time and what to draw", "at 0.1 star size=1>2, or at 0-0.6 spark rate=40");
+        return fault(
+            n,
+            "at needs a time and what to draw",
+            "at 0.1 star size=1>2, or at 0-0.6 spark rate=40",
+        );
     };
     let (a, b) = when.split_once('-').map_or((when.as_str(), None), |(a, b)| (a, Some(b)));
     let t0 = c.real("at", a, 0.0, 60.0)?;
@@ -1032,7 +1060,13 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         for o in &w[4..] {
             match o.split_once('=') {
                 Some(("scale", v)) => scale = c.real("scale", v, 0.02, 100.0)?,
-                _ => return fault(n, format!("use does not take '{o}'"), "only scale=; colours of the same name are taken from this effect"),
+                _ => {
+                    return fault(
+                        n,
+                        format!("use does not take '{o}'"),
+                        "only scale=; colours of the same name are taken from this effect",
+                    );
+                }
             }
         }
         return Ok(Read::Use {
@@ -1050,7 +1084,9 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         );
     };
     let named = |name: &str| c.colors.iter().position(|x| x.0 == name).map(Ink::Named);
-    let main = named("main").or((!c.colors.is_empty()).then_some(Ink::Named(0))).unwrap_or(Ink::Fixed([1.0, 0.62, 0.12, 1.0]));
+    let main = named("main")
+        .or((!c.colors.is_empty()).then_some(Ink::Named(0)))
+        .unwrap_or(Ink::Fixed([1.0, 0.62, 0.12, 1.0]));
     let mut l = usual(kind, n, main);
     (l.t0, l.t1) = (t0, t1);
     let one = |i: Ink| Curve {
@@ -1068,7 +1104,13 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                 "top" => l.on_top = true,
                 "lands" => l.lands = true,
                 "follow" => l.follow = Some(true),
-                _ => return fault(n, format!("'{o}' is not a setting"), "settings are written key=value; follow, lands and top stand alone"),
+                _ => {
+                    return fault(
+                        n,
+                        format!("'{o}' is not a setting"),
+                        "settings are written key=value; follow, lands and top stand alone",
+                    );
+                }
             }
             continue;
         };
@@ -1126,7 +1168,11 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                         let p: Vec<f32> = v.split(',').filter_map(|s| s.parse().ok()).collect();
                         match p[..] {
                             [a, b, c] if a * a + b * b + c * c > 1e-6 => Way::Fixed([a, b, c]),
-                            _ => return Err(word("out, in, up, down, forward, back, target, any, or forward,up,right: dir=1,0.5,0")),
+                            _ => {
+                                return Err(word(
+                                    "out, in, up, down, forward, back, target, any, or forward,up,right: dir=1,0.5,0",
+                                ));
+                            }
                         }
                     }
                 }
@@ -1145,7 +1191,11 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                     "ground" => Face::Ground,
                     "dir" => Face::Dir,
                     "stand" => Face::Stand,
-                    _ => return Err(word("eye, ground, dir (a hoop across the direction) or stand (along the direction)")),
+                    _ => {
+                        return Err(word(
+                            "eye, ground, dir (a hoop across the direction) or stand (along the direction)",
+                        ));
+                    }
                 }
             }
             "turn" => l.turn = if v == "any" { None } else { Some(c.num(k, v, -3600.0, 3600.0)?) },
@@ -1217,7 +1267,11 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
     // A stretch of one long thing lives as long as the stretch.
     if l.t1 > l.t0 && l.rate == 0.0 && l.every == 0.0 && !ribbon {
         if own_life {
-            return fault(n, "a stretch and a life together say two things", "give rate= or every= with the stretch, or `at 0 ... life=0.6`");
+            return fault(
+                n,
+                "a stretch and a life together say two things",
+                "give rate= or every= with the stretch, or `at 0 ... life=0.6`",
+            );
         }
         l.life = Num::new(l.t1 - l.t0);
         l.t1 = l.t0;

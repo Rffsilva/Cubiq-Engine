@@ -523,7 +523,11 @@ impl FlarePass {
                 pixels.copy_from_slice(rgba);
             }
             Backdrop::Scene(rgba, far) => {
-                assert_eq!((rgba.len(), far.len()), (pixels.len(), count), "one colour and distance for each pixel");
+                assert_eq!(
+                    (rgba.len(), far.len()),
+                    (pixels.len(), count),
+                    "one colour and distance for each pixel"
+                );
                 pixels.copy_from_slice(rgba);
                 depth.copy_from_slice(far);
             }

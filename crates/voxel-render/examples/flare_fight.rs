@@ -105,7 +105,11 @@ impl Fighter {
         Some(whole(Spot {
             dir: (ends[1] - ends[0]).normalize_or(DVec3::Y).as_vec3(),
             line: Some(ends),
-            ..Spot::at(if name.starts_with("hand") || name.starts_with("foot") { ends[1] } else { (ends[0] + ends[1]) * 0.5 })
+            ..Spot::at(if name.starts_with("hand") || name.starts_with("foot") {
+                ends[1]
+            } else {
+                (ends[0] + ends[1]) * 0.5
+            })
         }))
     }
 }
@@ -190,7 +194,9 @@ impl Stage for On<'_> {
         } else {
             self.0.on.as_deref()
         };
-        id.and_then(|o| self.1.who.get(o.split('.').next()?)).map(|f| f.limbs(t)).unwrap_or_default()
+        id.and_then(|o| self.1.who.get(o.split('.').next()?))
+            .map(|f| f.limbs(t))
+            .unwrap_or_default()
     }
 }
 
@@ -224,7 +230,12 @@ fn cap_hit(o: Vec3, d: Vec3, a: Vec3, b: Vec3, r: f32) -> Option<(f32, Vec3)> {
 fn srgb(c: Vec3) -> [u8; 4] {
     let f = |c: f32| {
         let c = c.clamp(0.0, 1.0);
-        ((if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0 + 0.5) as u8
+        ((if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }) * 255.0
+            + 0.5) as u8
     };
     [f(c.x), f(c.y), f(c.z), 255]
 }
@@ -347,26 +358,38 @@ fn main() {
         serde_json::from_str(&t).unwrap_or_else(|e| panic!("{p}: {e}"))
     };
     let scene = read("scene.json");
-    let plan = if dir.join("flares.json").exists() { read("flares.json") } else { Value::Null };
+    let plan = if dir.join("flares.json").exists() {
+        read("flares.json")
+    } else {
+        Value::Null
+    };
     let colors = [0x5a96ff, 0xff9646, 0xaa6eff, 0x6edc8c, 0xf0dc5a, 0xe66ea0];
     let mut w = World { who: BTreeMap::new() };
     let mut last = 0.0f64;
     for (i, k) in ["a", "b", "c", "d", "e", "f"].into_iter().enumerate() {
         let s = &scene[k];
         let file = s["kata"].as_str().map_or(format!("{k}.kata"), Into::into);
-        let text = std::fs::read_to_string(dir.join(&file)).ok().or_else(|| voxel_kata::moves::source(&file).map(Into::into));
+        let text = std::fs::read_to_string(dir.join(&file))
+            .ok()
+            .or_else(|| voxel_kata::moves::source(&file).map(Into::into));
         let (true, Some(text)) = (s.is_object(), text) else { continue };
         let kata = voxel_kata::lang::parse(&text).unwrap_or_else(|e| panic!("{file}: {e:?}"));
         let motion = kata.motion(120.0);
         last = last.max(motion.length());
         let c = colors[i];
         let lin = |s: u32| (((c >> s) & 255) as f32 / 255.0).powf(2.2);
-        let show = s["show"].as_array().map_or([0.0, 1e9], |a| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(1e9)]);
+        let show = s["show"]
+            .as_array()
+            .map_or([0.0, 1e9], |a| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(1e9)]);
         w.who.insert(
             k.into(),
             Fighter {
                 motion,
-                at: DVec3::new(s["at"][0].as_f64().unwrap_or(0.0), s["at"][2].as_f64().unwrap_or(0.0), s["at"][1].as_f64().unwrap_or(0.0)),
+                at: DVec3::new(
+                    s["at"][0].as_f64().unwrap_or(0.0),
+                    s["at"][2].as_f64().unwrap_or(0.0),
+                    s["at"][1].as_f64().unwrap_or(0.0),
+                ),
                 turn: DQuat::from_rotation_y(-s["face"].as_f64().unwrap_or(0.0).to_radians()),
                 scale: s["scale"].as_f64().unwrap_or(1.0),
                 color: Vec3::new(lin(16), lin(8), lin(0)),
@@ -436,10 +459,12 @@ fn main() {
         let mid = list.iter().copied().sum::<DVec3>() / n;
         (mid, list.iter().map(|p| p.distance(mid)).fold(0.0, f64::max))
     };
-    let look = |v: &Value, t: f64| vec3(v).unwrap_or_else(|| {
-        let s = v.as_str().unwrap_or("");
-        w.place(s, t).filter(|_| s.contains('.')).map_or_else(|| middle(s, t).0, |p| p.pos)
-    });
+    let look = |v: &Value, t: f64| {
+        vec3(v).unwrap_or_else(|| {
+            let s = v.as_str().unwrap_or("");
+            w.place(s, t).filter(|_| s.contains('.')).map_or_else(|| middle(s, t).0, |p| p.pos)
+        })
+    };
     let camera = |t: f64| -> View {
         let (eye, at, fov) = if keys.is_empty() {
             let soft: Vec<_> = (-6..=6).map(|i| middle("", (t + i as f64 * 0.06).max(0.0))).collect();
@@ -454,7 +479,11 @@ fn main() {
                 Some(b) => {
                     let x = ((t - a.t) / (b.t - a.t).max(1e-6)).clamp(0.0, 1.0);
                     let x = x * x * (3.0 - 2.0 * x);
-                    (a.pos.lerp(b.pos, x), look(&a.look, t).lerp(look(&b.look, t), x), a.fov + (b.fov - a.fov) * x)
+                    (
+                        a.pos.lerp(b.pos, x),
+                        look(&a.look, t).lerp(look(&b.look, t), x),
+                        a.fov + (b.fov - a.fov) * x,
+                    )
                 }
                 None => (a.pos, look(&a.look, t), a.fov),
             }
@@ -506,7 +535,21 @@ fn main() {
     let out = &a[1];
     if out.ends_with(".mp4") {
         let mut ff = Command::new("ffmpeg")
-            .args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{}x{}", size.0, size.1), "-r", &fps.to_string(), "-i", "-"])
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &format!("{}x{}", size.0, size.1),
+                "-r",
+                &fps.to_string(),
+                "-i",
+                "-",
+            ])
             .args(["-pix_fmt", "yuv420p", "-crf", "17", out])
             .stdin(Stdio::piped())
             .spawn()

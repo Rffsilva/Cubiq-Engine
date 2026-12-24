@@ -133,7 +133,11 @@ fn tell(f: &Flare, l: &Line) -> String {
         .iter()
         .map(|v| {
             let unit = if v.1.body { "h" } else { "" };
-            if v.1.lo == v.1.hi { format!("{}{unit}", num(v.1.hi)) } else { format!("{}..{}{unit}", num(v.1.lo), num(v.1.hi)) }
+            if v.1.lo == v.1.hi {
+                format!("{}{unit}", num(v.1.hi))
+            } else {
+                format!("{}..{}{unit}", num(v.1.lo), num(v.1.hi))
+            }
         })
         .collect();
     s += &format!(", {} m", sizes.join(" to "));
@@ -211,18 +215,28 @@ pub fn report(flare: &Flare) -> Report {
         ));
     }
     if !seen.iter().any(|s| *s) {
-        r.problems.push("nothing shows at any moment: check size, fade and the times".into());
+        r.problems
+            .push("nothing shows at any moment: check size, fade and the times".into());
     }
     for l in &flare.lines {
         let at = format!("line {}, {}", l.at_line, l.kind.word());
         if l.life.hi < 1.0 / 30.0 && flare.drawn > 0.0 {
-            r.problems.push(format!("{at}: a life of {} s may fall between two drawings: at least 0.042", num(l.life.hi)));
+            r.problems.push(format!(
+                "{at}: a life of {} s may fall between two drawings: at least 0.042",
+                num(l.life.hi)
+            ));
         }
         if l.kind == Kind::Star && l.life.hi > 0.35 {
-            r.problems.push(format!("{at}: a star that stays {} s looks like a sticker: 0.08 to 0.2", num(l.life.hi)));
+            r.problems.push(format!(
+                "{at}: a star that stays {} s looks like a sticker: 0.08 to 0.2",
+                num(l.life.hi)
+            ));
         }
         if l.kind == Kind::Impact && l.life.hi > 0.25 {
-            r.problems.push(format!("{at}: an impact frame of {} s is a pause, not a blow: 0.042 to 0.13", num(l.life.hi)));
+            r.problems.push(format!(
+                "{at}: an impact frame of {} s is a pause, not a blow: 0.042 to 0.13",
+                num(l.life.hi)
+            ));
         }
         if !l.kind.is_screen() && l.kind != Kind::Light && l.size.most() < 0.02 {
             r.problems.push(format!("{at}: {} m is too small to see", num(l.size.most())));

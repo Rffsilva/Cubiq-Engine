@@ -14,7 +14,7 @@ mod report;
 
 pub use builtin::{BUILTIN, SETS};
 pub use draw::*;
-pub use lang::{Fault, Flare, LANGUAGE, Line, KINDS, Kind, Set, hex, parse, parse_set, parse_with};
+pub use lang::{Fault, Flare, KINDS, Kind, LANGUAGE, Line, Set, hex, parse, parse_set, parse_with};
 pub use play::{Play, play};
 pub use report::{Dummy, Report, report};
 
@@ -41,8 +41,10 @@ mod tests {
     #[test]
     fn every_kind_shows_with_no_settings() {
         for (name, kind) in KINDS {
-            let text = format!("at 0 {name}");
-            let shown = (0..12).any(|i| {
+            // A trail needs something that moves.
+            let on = if *kind == Kind::Trail { "on=hand_r" } else { "" };
+            let text = format!("at 0 {name} {on}\nat 0.6 light");
+            let shown = (1..12).any(|i| {
                 let f = frame(&text, i as f64 / 24.0 + 0.001);
                 !f.is_plain() || !f.lamps.is_empty() || f.screen.shake != [0.0; 3]
             });

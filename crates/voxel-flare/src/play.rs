@@ -242,10 +242,7 @@ fn births(l: &Line, mut f: impl FnMut(u32, (f32, f32))) {
     };
     let most = l.count.hi.round() as u32;
     for b in 0..bursts {
-        let n = l
-            .count
-            .pick(Dice::new(&[b, l.seed, l.at_line as u32]).roll(1), HEIGHT)
-            .round() as u32;
+        let n = l.count.pick(Dice::new(&[b, l.seed, l.at_line as u32]).roll(1), HEIGHT).round() as u32;
         for i in 0..n.min(most) {
             f(b * most + i, (l.t0 + b as f32 * l.every, 0.0));
         }
@@ -288,7 +285,9 @@ impl Ctx<'_> {
 
     fn spot(&self, name: &str, t: f64) -> Option<Spot> {
         let name = if name.is_empty() { "here" } else { name };
-        self.stage.spot(name, t).or_else(|| (name != "here").then(|| self.stage.spot("here", t)).flatten())
+        self.stage
+            .spot(name, t)
+            .or_else(|| (name != "here").then(|| self.stage.spot("here", t)).flatten())
     }
 
     fn rel(&self, p: DVec3) -> Vec3 {
