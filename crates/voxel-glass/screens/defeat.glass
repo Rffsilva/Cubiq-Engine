@@ -1,0 +1,12 @@
+glass defeat "The player died: say so, say why, and offer the quickest way back."
+look dread
+menu
+preview cause="Something in the water" lost=420 place="The tide gate"
+
+veil enter=fade,1.2
+col at=center gap=16 across=middle
+  title "You drowned" enter=fade,1.6
+  text "{cause}" .faint enter=fade,1.2 delay=0.8
+  space h=40
+  button again "Wake at {place}" .primary first w=560 enter=fade,0.6 delay=1.2
+  button leave "Give up" w=560 enter=fade,0.6 delay=1.4

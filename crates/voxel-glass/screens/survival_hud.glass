@@ -1,0 +1,24 @@
+glass survival_hud "Building and surviving: a hotbar, hearts, food, breath and the time of day."
+look blocks
+hud
+preview health=70 food=85 breath=40 day=12 time="Dusk" xp=62 level=8 held="Iron pickaxe"
+preview bar=[{"icon":"hammer","left":0.7,"on":true},{"icon":"sword"},{"icon":"cube","count":64},{"icon":"tree","count":31},{"icon":"campfire","count":2},{"icon":"carrot","count":11},{"icon":"lamp","count":16},null,{"icon":"key"}]
+
+col at=bottom gap=10 across=middle y=-28
+  text "{held}" size=26
+  row gap=40 w=810 along=apart
+    bar health value=health .health w=380 react=health,shake
+    bar food value=food w=380 full=#e09a3a back=yes
+  row gap=6 across=middle
+    slot hot each=bar value=it key="{i}" w=84 h=84
+  row gap=14 w=810
+    number "{level}" size=32 color=xp
+    bar value=xp .xp h=16 grow=1 pieces=20
+
+col at=left y=0 gap=8 if=breath<100
+  icon drop-half icon_color=shield icon_size=40
+  text "{breath}%"
+
+plate at=top_right gap=12
+  icon sun-horizon
+  text "Day {day}, {time}"

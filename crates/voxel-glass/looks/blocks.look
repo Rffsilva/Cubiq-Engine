@@ -1,0 +1,43 @@
+look blocks "Voxel world: square, two-tone edges like cut stone, pixel letters, no blur anywhere."
+color ink=#ffffff faint=#b9bfca deep=#15171d pane=#3b404c edge=#ffffff
+color accent=#ffc53d accent2=#d98b12 gold=#ffc53d good=#6fe05a bad=#ff5548
+color health=#ff4b43 health2=#ff4b43 mana=#3fa2ff mana2=#3fa2ff stamina=#7bd844 stamina2=#7bd844 shield=#8fe6ff shield2=#8fe6ff xp=#9dff4a xp2=#9dff4a
+style veil fill=#0e1016/72 pattern=checks,64,white/2
+style panel fill=pane/97 corner=square line=4,#0b0c10 double=4,4,white/16>black/35 shadow=8,8,0,black/45 pad=32 gap=18
+style card fill=black/24 corner=square line=4,black/35 double=none pad=18 shadow=none
+style plate fill=deep/84 corner=square line=4,#0b0c10 pad=16,8
+style text font=pixelify size=28 lead=1.2 drop=3,3,0,black/55
+style title font=silkscreen size=92 lead=1.0 color=#fff3c4>accent@0.5>accent2 outline=6,#1a1206 drop=0,10,0,#1a1206
+style heading font=pixelify size=42 drop=4,4,0,black/55
+style label font=pixelify size=23 upper=no track=0.02 color=accent drop=3,3,0,black/55
+style number font=pixelify size=40 drop=4,4,0,black/60
+style small font=pixelify size=24 drop=2,2,0,black/55
+style quote font=pixelify size=32 drop=3,3,0,black/55
+style bar h=28 corner=square fill=#101216 line=4,#0b0c10 pad=4 pieces=10 piece_gap=4 ghost=white font=pixelify size=20
+style ring thick=12 fill=#101216 full=accent font=pixelify size=40
+style button font=pixelify size=32 corner=square fill=#727a8a>#596070 line=4,#0b0c10 double=4,4,white/28>black/30 pad=30,14 min_h=68 ease=0
+style button:focus fill=#ffd25a>#e29a1c color=#241603 icon_color=#241603 line=4,white double=4,4,white/60>#8a5408/70
+style button:press shift=0,4 scale=1
+style tab font=pixelify size=28 fill=#2a2e37 double=none min_h=56
+style tab:on fill=pane color=accent double=4,4,white/16>black/35
+style tab:focus fill=#ffd25a color=#241603 icon_color=#241603 line=4,white
+style toggle font=pixelify size=28 full=good
+style toggle:focus full=#2f8a1f
+style slider font=pixelify size=28 full=accent
+style slider:focus full=#7a4a08
+style choice font=pixelify size=28
+style input font=pixelify size=28 corner=square fill=#0b0c10 line=4,#0b0c10
+style slot w=80 h=80 corner=square fill=#23262e line=4,#0b0c10 double=4,4,black/45>white/12
+style slot:on line=5,white fill=#3f4553
+style slot:focus line=5,accent fill=#4a4a3a
+style icon icon_color=accent
+style key font=pixelify size=24 corner=square fill=white color=#15171d line=4,#0b0c10
+style rule h=4 fill=black/40
+style .primary fill=#7bd844>#4fa526 double=4,4,white/40>black/30
+style .primary:focus fill=#a8f56a>#5fbf2c color=#0f2406 icon_color=#0f2406 line=4,white
+style .quiet fill=clear line=none double=none
+style .danger:focus fill=#ff6a5c>#c42b20 color=white icon_color=white
+style .tip shadow=none fill=deep/97
+style title.open drop=0,10,0,#1a1206
+style text.open drop=3,3,0,black/80
+style button.open drop=none

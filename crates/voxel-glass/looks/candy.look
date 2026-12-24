@@ -1,0 +1,58 @@
+look candy "Bright and cosy: round, bouncy, thick white edges, chunky buttons you want to press."
+color ink=#4a2f5e faint=#7f6590 deep=#6b4bb8 pane=#fff8ec edge=#ffffff
+color accentdark=#8f4a14
+color accent=#ff8a1f accent2=#ff6a3d gold=#ffb300 good=#2fae57 bad=#e8385a
+color health=#ff5f7e health2=#f0305c mana=#4fc3ff mana2=#1f93f0 stamina=#86dc4a stamina2=#4fb52a shield=#7fe0ff shield2=#36aef0 xp=#ffc93a xp2=#ff9f1c
+style veil fill=#8a5be0/70>#3a2a86/88 pattern=dots,46,white/5
+style panel fill=#fffdf6>#ffeecb corner=round,36 line=7,white shadow=0,12,0,#7a4a2a/45 pad=36 gap=18 inner=16,#e7b873/35
+style card fill=white/75 corner=round,22 line=3,#f0d9ac pad=20 shadow=none inner=none
+style plate fill=#3c2459/82 corner=pill pad=20,8 line=4,white/90
+style text font=fredoka size=27 lead=1.25 drop=none
+style title font=lilita size=104 color=#fff6c9>#ffd23f@0.5>#ff9a1f outline=10,#5a2a86 drop=0,10,0,#3a1a66 lead=1.0
+style heading font=lilita size=44
+style label font=fredoka size=22 track=0.02 upper=no color=#8f4a14
+style number font=lilita size=42
+style small font=fredoka size=22
+style quote font=fredoka size=30
+style bar h=30 corner=pill fill=#3c2459/75 line=4,white pad=5 ghost=white/85 font=lilita size=20 inner=none
+style ring thick=14 fill=#3c2459/60 full=accent2>accent font=lilita size=38 line=3,white
+style button font=lilita size=34 color=white outline=5,#2a1a4a/75 corner=round,24 fill=#5fd0ff>#2196ee line=5,white shadow=0,8,0,#14427a/70 pad=34,16 min_h=76
+style button:on fill=#7fdcff>#3aa8f5 line=6,#ffd84a
+style button:focus fill=#ffd84a>#ff9b1f color=white icon_color=white line=6,white shadow=0,10,0,#9a4a0c/80 scale=1.05
+style button:press shift=0,6 shadow=0,2,0,#9a4a0c/80
+style tab font=lilita size=28 color=#7f6590 outline=none corner=round,20,top fill=#e9d6f7 line=4,white shadow=none min_h=60
+style tab:on fill=#fffdf6 color=#4a2f5e
+style tab:focus fill=#ffd84a color=#4a2f5e scale=1.03 shadow=none icon_color=#4a2f5e
+style toggle font=fredoka size=28 color=#4a2f5e outline=none fill=white/70 line=3,#f0d9ac shadow=none corner=round,20 full=#57c84d
+style toggle:focus fill=#fff1b8 color=#4a2f5e line=4,#ffb01f shadow=none scale=1.01 full=#57c84d
+style slider font=fredoka size=28 color=#4a2f5e outline=none fill=white/70 line=3,#f0d9ac shadow=none corner=round,20 full=#ff8a1f
+style slider:focus fill=#fff1b8 color=#4a2f5e line=4,#ffb01f shadow=none scale=1.01 full=#ff8a1f
+style choice font=fredoka size=28 color=#4a2f5e outline=none fill=white/70 line=3,#f0d9ac shadow=none corner=round,20
+style choice:focus fill=#fff1b8 color=#4a2f5e line=4,#ffb01f shadow=none scale=1.01
+style input font=fredoka size=28 corner=round,20 fill=white line=4,#d9b98a
+style slot w=88 h=88 corner=round,20 fill=#f3dfbd>#e6c999 line=4,white inner=10,#a87b45/35
+style slot:on fill=#fff3b0>#ffd34d line=5,#ff9b1f
+style slot:focus line=5,#ff9b1f scale=1.06 fill=#fffbe8>#ffe7a8
+style icon icon_color=#ff8a1f icon_size=36
+style key font=lilita size=22 color=#4a2f5e fill=white corner=round,8 line=2,#c9a5e0
+style rule h=4 fill=#e7c48d/70 corner=pill
+style .primary fill=#8be04e>#3fae2a color=white icon_color=white shadow=0,8,0,#1f6a16/70 line=5,white
+style .primary:focus fill=#b6f56a>#4fc22f color=white line=6,white shadow=0,10,0,#1f6a16/80
+style .quiet fill=white/25 line=none shadow=none
+style .danger fill=#ff8096>#e8385a color=white shadow=0,8,0,#8a1430/70
+style .danger:focus fill=#ffa0b0>#e8385a color=white
+style .tip fill=#fffdf6 corner=round,18 line=4,white shadow=0,6,0,#7a4a2a/40 inner=none
+style .quiet fill=#d9c6f0>#c3a9e6 color=white line=4,white
+style plate fill=#fffdf6>#ffeecb line=4,white shadow=0,6,0,#7a4a2a/40
+style slot icon_color=#7a4a2a
+style text.open color=white drop=0,3,0,#3a1a66/80
+style title.open color=#fff6c9>#ffd23f@0.5>#ff9a1f drop=0,10,0,#3a1a66
+style heading.open color=white outline=7,#5a2a86
+style label.open color=#ffe08a
+style number.open color=white outline=6,#5a2a86
+style small.open color=#efe3ff
+style icon.open icon_color=#ffd23f
+style text.open.faint color=#efe3ff
+style text.open.accent color=#ffd23f
+style button.open drop=none
+style label.accent color=accentdark

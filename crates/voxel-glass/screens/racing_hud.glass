@@ -1,0 +1,28 @@
+glass racing_hud "Racing: place, lap, times, speed and turbo."
+look neon
+hud
+preview place=2 of=12 lap=2 laps=3 time="1:42.318" best="0:51.077" gap="+0.412" speed=247 top=320 gear=5 turbo=65
+preview board=[{"n":1,"who":"Vesna","gap":"leader"},{"n":2,"who":"You","gap":"+0.412","me":true},{"n":3,"who":"Dax","gap":"+1.930"},{"n":4,"who":"Imri","gap":"+2.208"}]
+
+col at=top_left gap=0
+  row gap=8 across=end
+    number "{place}" size=150 react=place,punch
+    number "/{of}" size=48 color=faint
+  col gap=4 w=300 across=fill
+    plate each=board on=it.me pad=14,5
+      number "{it.n}" size=24 w=28
+      text "{it.who}" size=25 grow=1
+      small "{it.gap}"
+
+col at=top_right gap=6 across=end
+  label "Lap {lap} of {laps}"
+  number "{time}" size=60
+  small "Best {best}"
+
+stack at=bottom_right w=340 h=340 x=-60 y=-50
+  ring value=speed max=top start=225 sweep=270 w=340 h=340 thick=20 pieces=40
+  col gap=0 across=middle along=middle
+    number "{speed}" size=110
+    label "km/h"
+  ring value=turbo start=225 sweep=270 w=280 h=280 thick=7 full=bad pieces=0
+  number "{gear}" at=bottom size=54 .accent

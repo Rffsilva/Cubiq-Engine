@@ -1,0 +1,53 @@
+look parchment "Storybook: ink on old paper, torn edges, red wax, hand-cut letters."
+color ink=#3a2414 faint=#664a2e deep=#1c110a pane=#e8d3a4 edge=#5a3a1e
+color accent=#9a2a1c accent2=#6d1810 gold=#a8741a good=#4f6f24 bad=#a3231a
+color health=#c03a2a health2=#7f1a14 mana=#3f6a9a mana2=#223f66 stamina=#7d8f35 stamina2=#4d5c1a shield=#8b98a0 shield2=#56646e xp=#c08a2a xp2=#7f5412
+style veil fill=#2a1a0e/55>#120a05/88
+style panel fill=#f2e2bb>#d9bd85:round corner=round,6 rough=7 line=2.5,#5a3a1e/80 inner=46,#8a5a26/45 pattern=paper,5,#7a4f22/16 shadow=0,14,34,black/65 pad=44,38
+style card fill=#5a3a1e/9 rough=0 corner=round,4 line=1.5,edge/35 inner=none pattern=none shadow=none pad=18
+style plate fill=#ecd9ad>#dcc28d rough=4 corner=round,4 line=2,edge/70 pad=20,8 shadow=0,4,10,black/45 color=ink
+style text font=garamond size=29 lead=1.25 drop=none
+style title font=uncial size=88 color=#4a1a10 lead=1.05
+style heading font=almendra size=46 color=#6d1810 lead=1.0
+style label font=almendra size=25 track=0.04 upper=no color=#8a4a1a
+style number font=almendra size=44
+style small font=garamond size=25
+style quote font=garamond size=33
+style bar corner=round,4 rough=2 fill=#3a2414/82 line=2,#2a180c pad=4 ghost=#f2e2bb/80 font=almendra size=20
+style ring thick=9 fill=#3a2414/70 full=accent font=almendra size=38 line=1.5,#2a180c
+style button font=almendra size=34 color=ink fill=clear line=none corner=round,3 pad=26,8 min_h=56
+style button:on fill=accent/14 line=1.5,accent/60
+style button:focus color=#fbeecb icon_color=#fbeecb fill=#a83222>#7a1c12 rough=5 line=2,#4a0f08 shadow=0,4,8,black/40
+style tab font=almendra size=29 color=faint
+style tab:on color=accent fill=clear stripe=bottom,3,accent
+style tab:focus color=accent fill=accent/14 line=none rough=0 shadow=none icon_color=accent
+style toggle font=garamond size=29
+style toggle:focus fill=accent/14 color=ink line=1.5,accent rough=0 shadow=none full=accent
+style slider font=garamond size=29
+style slider:focus fill=accent/14 color=ink line=1.5,accent rough=0 shadow=none full=accent
+style choice font=garamond size=29
+style choice:focus fill=accent/14 color=ink line=1.5,accent rough=0 shadow=none icon_color=ink
+style input font=garamond size=29 corner=round,3 fill=white/35 line=1.5,edge/60
+style slot corner=round,5 rough=2 fill=#5a3a1e/24>#5a3a1e/12 line=2,edge/65 inner=10,#3a2414/35
+style slot:on line=3,accent fill=accent/22
+style slot:focus line=3,#fbeecb fill=accent/30 glow=10,accent/40
+style icon icon_color=accent
+style key font=almendra size=22 color=#fbeecb fill=#5a3a1e corner=round,4 line=none
+style rule h=2 fill=clear>edge/70>clear studs=8,accent
+style .primary color=#fbeecb icon_color=#fbeecb fill=#a83222>#7a1c12 rough=4 line=2,#4a0f08
+style .primary:focus fill=#c8462f>#8f2216 color=white glow=14,#ffb36a/60
+style .danger:focus fill=#5a1008 color=#fbeecb
+style .tip rough=3 pattern=none inner=none pad=20,14
+style .tip fill=#f2e2bb>#e3cb97
+style slot icon_color=#3a2414
+style text.open color=#f5e6c2 drop=0,2,6,black/70
+style title.open color=#ffdf9a>#d98a3a drop=0,4,12,black/80
+style heading.open color=#ffdf9a
+style label.open color=#f0b46a
+style small.open color=#d9c59a
+style button.open color=#f5e6c2 icon_color=#f5e6c2
+style icon.open icon_color=#f0b46a
+style text.open.faint color=#cdb58a
+style text.open.accent color=#f0a04a
+style slot.open fill=#f2e2bb>#dcc28d
+style slot.open:on fill=#ffe9b8>#e0a860

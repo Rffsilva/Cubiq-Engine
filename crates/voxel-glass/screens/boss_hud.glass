@@ -1,0 +1,20 @@
+glass boss_hud "A boss: its name, its long life bar with phases, and your own small signs."
+look ember
+hud
+preview boss="Orvath, the Hollow King" hp=6120 max=9000 health=58 stamina=34 flasks=4 souls=18420 warn=true
+
+col at=bottom y=-70 w=1080 gap=10 across=fill
+  row along=apart across=end
+    heading "{boss}"
+    small "{hp:,}"
+  bar boss value=hp max=max h=22 .health react=hp,flash
+col at=top_left w=460 gap=7 across=start
+  bar value=health .health h=20 w=460 react=health,shake
+  bar value=stamina .stamina h=14 w=340
+row at=bottom_left gap=12
+  slot "" icon=flask value=flasks if=false
+  icon flask icon_size=46 .bad
+  number "{flasks}" size=44
+row at=bottom_right gap=12
+  icon flame icon_size=34
+  number "{souls:,}" size=40 count

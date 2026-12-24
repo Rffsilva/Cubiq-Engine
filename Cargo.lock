@@ -5033,6 +5033,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-glass"
+version = "0.12.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "schemars",
+ "serde",
+ "serde_json",
+ "ttf-parser",
+]
+
+[[package]]
 name = "voxel-grain"
 version = "0.12.0"
 dependencies = [

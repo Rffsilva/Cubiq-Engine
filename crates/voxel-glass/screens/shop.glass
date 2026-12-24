@@ -1,0 +1,32 @@
+glass shop "A shop: goods with prices, what you can afford, and one clear way to buy."
+look parchment
+menu
+preview keeper="Barnaby's odds and ends" gold=340 count=1 picked="Storm lantern" about="Burns in rain and under water. Goes out in the presence of liars." price=120 left=2
+preview goods=[{"icon":"lamp","name":"Storm lantern","price":120,"on":true},{"icon":"flask","name":"Healing draught","price":45},{"icon":"map-trifold","name":"Map of the fens","price":80},{"icon":"key","name":"Rusty key","price":15},{"icon":"sword","name":"Tide blade","price":900,"dear":true}]
+
+veil
+row at=center gap=22 across=fill
+  panel w=820
+    row along=apart
+      heading "{keeper}"
+      row gap=8
+        icon coins .gold
+        number "{gold:,}" count react=gold,punch
+    rule
+    col gap=8 stagger=0.04
+      button good each=goods on=it.on enter=rise,0.2 pad=14,8
+        icon "{it.icon}" icon_size=38
+        text "{it.name}" grow=1 color=ink
+        text "{it.price}" .bad if=it.dear
+        text "{it.price}" color=ink if=!it.dear
+        icon coins .gold icon_size=24
+  panel w=460
+    stack h=190
+      shape w=full h=full fill=accent/16>accent/3
+      icon lamp icon_size=130
+    heading "{picked}"
+    text "{about}"
+    space grow=1
+    small "{left} left"
+    button buy "Buy for {price}" .primary first off=gold<price key="E"
+    button close "Leave" .quiet key="Esc"

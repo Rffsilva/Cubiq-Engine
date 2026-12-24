@@ -27,6 +27,7 @@ members = [
     "crates/voxel-grain",
     "crates/voxel-human",
     "crates/voxel-flare",
+    "crates/voxel-glass",
 ]
 
 [workspace.package]
@@ -79,6 +80,7 @@ voxel-project = { path = "crates/voxel-project" }
 voxel-api = { path = "crates/voxel-api" }
 voxel-mcp = { path = "crates/voxel-mcp" }
 voxel-egui = { path = "crates/voxel-egui" }
+voxel-glass = { path = "crates/voxel-glass" }
 voxel-mesh = { path = "crates/voxel-mesh" }
 voxel-sim = { path = "crates/voxel-sim" }
 voxel-net = { path = "crates/voxel-net" }
@@ -105,6 +107,9 @@ opt-level = 2
 
 # Builds and draws models: far too slow without.
 [profile.dev.package.voxel-human]
+opt-level = 2
+
+[profile.dev.package.voxel-glass]
 opt-level = 2
 
 [profile.dev.package.voxel-clay]

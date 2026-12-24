@@ -1,0 +1,42 @@
+look dread "Horror: almost nothing on the screen, worn type, dried red, things that are not quite straight."
+color ink=#cfcac0 faint=#a8a297 deep=#060505 pane=#0d0b0b edge=#8a8478
+color accent=#a3241c accent2=#5c0f0c gold=#b09a5a good=#7f9468 bad=#d8503f
+color health=#8f1c16 health2=#4a0b09 mana=#4a6470 mana2=#263840 stamina=#8a8478 stamina2=#4d483f shield=#8f9aa0 shield2=#565f64 xp=#a3241c xp2=#5c0f0c
+style veil fill=#140a08/55>black/96:round pattern=noise,2,white/3
+style panel fill=pane/92>black/94 corner=square rough=6 line=1.5,edge/28 pattern=noise,2,white/3 inner=60,black/80 pad=40 shadow=none
+style card fill=white/3 corner=square rough=0 line=none pattern=none inner=none
+style plate fill=black/60 corner=square rough=3 line=none pad=18,8
+style text font=vt323 size=32 lead=1.15
+style title font=oswald size=110 upper=yes track=0.22 color=#e2dccf/90>#7f1a14 lead=1.0
+style heading font=oswald size=40 track=0.12 upper=yes
+style label font=vt323 size=26 track=0.08 color=bad
+style number font=oswald size=40
+style small font=vt323 size=27
+style quote font=garamond size=33
+style bar h=10 corner=square rough=1.5 fill=black/70 line=none pad=0 ghost=#cfcac0/50 font=vt323
+style ring thick=4 fill=black/60 full=accent font=oswald size=30
+style button font=oswald size=32 track=0.12 upper=yes corner=square fill=clear line=none text=left pad=20,10 color=faint ease=0.35
+style button:focus color=#efe9dc fill=accent2/75>accent2/0:right line=none rough=4 icon_color=#efe9dc shift=12,0
+style tab font=oswald size=26 text=center corner=square
+style tab:on color=ink fill=clear stripe=bottom,2,bad
+style tab:focus color=ink fill=accent2/45 line=none shift=0,0 rough=0 icon_color=ink
+style toggle font=vt323 size=32 upper=no track=0
+style toggle:focus shift=0,0 full=accent
+style slider font=vt323 size=32 upper=no track=0
+style slider:focus shift=0,0 full=accent
+style choice font=vt323 size=32 upper=no track=0
+style choice:focus shift=0,0
+style input font=vt323 size=32 corner=square line=none stripe=bottom,2,edge/60
+style slot corner=square rough=3 fill=black/65 line=1.5,edge/25
+style slot:on line=1.5,bad fill=accent2/50
+style slot:focus line=2,#efe9dc fill=accent2/35
+style icon icon_color=#9a9488
+style key font=vt323 size=26 corner=square fill=clear line=1.5,edge/70
+style rule h=1.5 fill=edge/50>edge/0:right rough=1
+style .primary fill=clear color=ink
+style .primary:focus fill=accent2>accent2/0:right color=white line=none
+style .tip rough=3 inner=none
+style title.open drop=0,0,20,black/85
+style small.open color=#bdb7ab
+style button.open drop=0,2,8,black/85
+style label.accent color=bad

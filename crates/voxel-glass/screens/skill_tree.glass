@@ -1,0 +1,46 @@
+glass skill_tree "Skills in three paths, points to spend, and what the picked one does."
+look orbit
+menu
+preview points=3 picked="Chain lightning" rank=2 ranks=5 about="Lightning jumps to 2 more enemies. Each jump keeps 70% of the damage." next="3 more enemies at rank 3" cost=1
+preview storm=[{"icon":"lightning","on":true},{"icon":"cloud-lightning","on":true},{"icon":"waves"},{"icon":"tornado","dim":true}]
+preview fire=[{"icon":"fire","on":true},{"icon":"flame"},{"icon":"meteor","dim":true},{"icon":"sun","dim":true}]
+preview frost=[{"icon":"snowflake"},{"icon":"wind"},{"icon":"mountains","dim":true},{"icon":"diamond","dim":true}]
+
+veil
+row at=center gap=24 across=fill
+  panel w=900
+    row along=apart
+      heading "Skills"
+      row gap=10
+        label "Points"
+        number "{points}" .accent
+    row gap=20 along=apart
+      col gap=0 across=middle grow=1
+        label "Storm"
+        space h=14
+        col each=storm gap=0 across=middle
+          shape w=3 h=34 fill=accent/50 if=i>1
+          slot storm value=it w=96 h=96 click corner=ellipse
+      col gap=0 across=middle grow=1
+        label "Fire"
+        space h=14
+        col each=fire gap=0 across=middle
+          shape w=3 h=34 fill=accent/50 if=i>1
+          slot fire value=it w=96 h=96 click corner=ellipse
+      col gap=0 across=middle grow=1
+        label "Frost"
+        space h=14
+        col each=frost gap=0 across=middle
+          shape w=3 h=34 fill=accent/50 if=i>1
+          slot frost value=it w=96 h=96 click corner=ellipse
+  panel w=520
+    label "Rank {rank} of {ranks}"
+    heading "{picked}"
+    rule
+    text "{about}"
+    row gap=10
+      icon arrow-fat-up .good icon_size=26
+      text "{next}" .good grow=1
+    space grow=1
+    button learn "Learn for {cost} point" .primary first off=points<1 text=center
+    button close "Back" .quiet key="Esc" text=center
