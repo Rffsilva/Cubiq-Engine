@@ -954,6 +954,12 @@ impl ClientCore {
         Some(now + self.clock? - self.delay)
     }
 
+    /// How far the ground is above `p` (below: less than 0), looked for
+    /// `most` metres up and down: for the feet of figures.
+    pub fn ground(&mut self, p: DVec3, most: f64) -> Option<f64> {
+        voxel_api::session::act::ground(self.world.as_mut()?, p, most)
+    }
+
     /// The last direction the player looked (degrees).
     pub fn look(&self) -> (f64, f64) {
         self.look

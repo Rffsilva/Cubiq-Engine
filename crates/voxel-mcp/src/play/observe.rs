@@ -445,6 +445,36 @@ pub(super) fn body_notes(sim: &voxel_sim::Sim, e: &voxel_sim::Entity) -> Vec<Str
         let list: Vec<String> = e.attached.iter().map(|a| format!("{} on {}", a.model, a.part)).collect();
         out.push(format!("carries {}", list.join(", ")));
     }
+    if let Some(a) = &e.acting {
+        out.extend(aims(sim, a));
+    }
+    out
+}
+
+/// What it reaches for and looks at now, in words.
+fn aims(sim: &voxel_sim::Sim, a: &voxel_sim::acting::Acting) -> Vec<String> {
+    let now = sim.tick as f64 * voxel_sim::DT;
+    let goal = |g: &voxel_sim::acting::Goal| match g.entity {
+        Some(id) => {
+            let name = sim.entities.get(&voxel_sim::EntityId(id)).map_or("", |e| match e.name.as_str() {
+                "" => e.kind.as_str(),
+                n => n,
+            });
+            let part = g.part.as_ref().map(|p| format!(" ({p})")).unwrap_or_default();
+            format!("{name} #{id}{part}")
+        }
+        None => format!("({}, {}, {})", r1(g.offset[0]), r1(g.offset[1]), r1(g.offset[2])),
+    };
+    let mut out = Vec::new();
+    for r in a.reach.iter().filter(|r| r.shows(now) > 0.0) {
+        let how = if r.shows(now) >= r.weight { "is on" } else { "reaches for" };
+        out.push(format!("{} {how} {}", r.part, goal(&r.to)));
+    }
+    let on = |l: &&voxel_sim::acting::Look| l.until.is_none();
+    out.extend(a.look.iter().filter(on).map(|l| format!("{} looks at {}", l.part, goal(&l.to))));
+    if a.feet.is_some() {
+        out.push("feet follow the ground".into());
+    }
     out
 }
 

@@ -673,6 +673,12 @@ a dog's gaits, a bird, a snake, an insect...).
   `game.play_speed(id, 0)` holds what a script plays (hit-stop, a wind-up
   as long as the spell) until `game.play_speed(id, 1)`; play_observe says
   "held at 0.3 s" and play_view shows that pose.
+  A clip knows nothing of where the bowl or the foe really is:
+  `game.reach(id, "paw_fr", mug)` after `game.play` bends the limb so that
+  it lands on the mug on the clip's event `hit` (or says how many metres
+  it falls short), `game.look_at(id, "head", who)` turns the head and
+  follows, `game.feet(id, true)` puts the feet on stairs and slopes. All
+  three show in play_view and are named by play_observe.
   A move made from a loop (`base run`) that should play one time only
   says `once`. A
   clip named idle, walk, run, sprint, jump or fall is played for
