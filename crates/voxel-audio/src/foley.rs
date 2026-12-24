@@ -1498,7 +1498,7 @@ pub fn design_or_explain(words: &str, shelf: &Shelf, seed: u32) -> Result<Design
             continue;
         }
         taken.extend(found.iter().map(|f| f.id.clone()));
-        let leads = found.iter().filter(|f| rank(f) >= 0.75 * top).count().max(1);
+        let leads = found.iter().filter(|f| rank(f) >= 0.5 * top).count().max(1);
         let mut t = Take {
             onset: ly.onset,
             pick: Pick::Cycle,
