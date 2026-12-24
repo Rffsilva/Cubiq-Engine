@@ -1182,73 +1182,6 @@ impl VoxelServer {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn orbit_closes_and_looks_at_target() {
-        let o = OrbitSpec {
-            target: [1.0, 2.0, 3.0],
-            distance: 10.0,
-            elevation: Some(0.0),
-            turns: 1.0,
-            start_deg: 90.0,
-            fov: None,
-        };
-        let a = o.pose(0.0);
-        let b = o.pose(1.0);
-        for k in 0..3 {
-            assert!((a.position[k] - b.position[k]).abs() < 1e-9);
-        }
-        // Start on the +z side, looking back along -z.
-        assert!((a.position[2] - 13.0).abs() < 1e-9);
-        assert!((a.yaw_deg + 90.0).abs() < 1e-3, "{}", a.yaw_deg);
-        assert!(o.validate("orbit").is_ok());
-        let bad = OrbitSpec { distance: 0.0, ..o };
-        assert!(bad.validate("orbit").is_err());
-    }
-
-    #[test]
-    fn args_parse_like_play_step() {
-        let a: PlayRecordArgs = serde_json::from_value(serde_json::json!({
-            "ticks": 90,
-            "inputs": [{"bot": "ana", "toward": [4, 0, 0]}],
-            "until": {"arrived": true},
-            "camera": {"mode": "orbit", "target": [0, 0, 0], "distance": 12},
-            "tile_width": 160,
-            "gif": false
-        }))
-        .unwrap();
-        assert_eq!(a.ticks, 90);
-        assert!(matches!(a.camera, Some(RecordCamera::Orbit(_))));
-        assert_eq!((a.out.tile_width, a.out.tile_height, a.out.gif), (160, 200, false));
-        let f: RecordCamera = serde_json::from_value(serde_json::json!({"mode": "follow", "bot": "ana"})).unwrap();
-        assert!(matches!(f, RecordCamera::Follow { distance, .. } if distance == 6.0));
-    }
-
-    #[test]
-    fn pad_and_trails() {
-        let img = im::blank(100, 50, [200, 0, 0]);
-        let p = pad_to(&img, 80, 80);
-        assert_eq!((p.width, p.height), (80, 80));
-        assert_eq!(&p.rgba[..3], &[0, 0, 0]);
-        let mid = ((40 * 80 + 40) * 4) as usize;
-        assert_eq!(&p.rgba[mid..mid + 3], &[200, 0, 0]);
-
-        let cam = look_from(DVec3::new(0.0, 10.0, 0.01), DVec3::ZERO, 60.0);
-        let trails: Trails = (0..5)
-            .map(|t| (t, vec![("ana".to_string(), DVec3::new(t as f64 - 2.0, 0.0, 0.0))]))
-            .collect();
-        let mut a = im::blank(64, 64, [0, 0, 0]);
-        draw_trails(&mut a, &cam, &trails, 4, &["ana".into()]);
-        let mut b = im::blank(64, 64, [0, 0, 0]);
-        draw_trails(&mut b, &cam, &trails, 1, &["ana".into()]);
-        let lit = |i: &Image| i.rgba.as_chunks::<4>().0.iter().filter(|p| p[0] > 100).count();
-        assert!(lit(&a) > lit(&b) && lit(&b) > 0, "{} {}", lit(&a), lit(&b));
-    }
-}
-
 /// Most seconds one `play_film` call films.
 const FILM_MAX_S: f64 = 120.0;
 
@@ -1535,5 +1468,72 @@ impl VoxelServer {
                 notes,
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orbit_closes_and_looks_at_target() {
+        let o = OrbitSpec {
+            target: [1.0, 2.0, 3.0],
+            distance: 10.0,
+            elevation: Some(0.0),
+            turns: 1.0,
+            start_deg: 90.0,
+            fov: None,
+        };
+        let a = o.pose(0.0);
+        let b = o.pose(1.0);
+        for k in 0..3 {
+            assert!((a.position[k] - b.position[k]).abs() < 1e-9);
+        }
+        // Start on the +z side, looking back along -z.
+        assert!((a.position[2] - 13.0).abs() < 1e-9);
+        assert!((a.yaw_deg + 90.0).abs() < 1e-3, "{}", a.yaw_deg);
+        assert!(o.validate("orbit").is_ok());
+        let bad = OrbitSpec { distance: 0.0, ..o };
+        assert!(bad.validate("orbit").is_err());
+    }
+
+    #[test]
+    fn args_parse_like_play_step() {
+        let a: PlayRecordArgs = serde_json::from_value(serde_json::json!({
+            "ticks": 90,
+            "inputs": [{"bot": "ana", "toward": [4, 0, 0]}],
+            "until": {"arrived": true},
+            "camera": {"mode": "orbit", "target": [0, 0, 0], "distance": 12},
+            "tile_width": 160,
+            "gif": false
+        }))
+        .unwrap();
+        assert_eq!(a.ticks, 90);
+        assert!(matches!(a.camera, Some(RecordCamera::Orbit(_))));
+        assert_eq!((a.out.tile_width, a.out.tile_height, a.out.gif), (160, 200, false));
+        let f: RecordCamera = serde_json::from_value(serde_json::json!({"mode": "follow", "bot": "ana"})).unwrap();
+        assert!(matches!(f, RecordCamera::Follow { distance, .. } if distance == 6.0));
+    }
+
+    #[test]
+    fn pad_and_trails() {
+        let img = im::blank(100, 50, [200, 0, 0]);
+        let p = pad_to(&img, 80, 80);
+        assert_eq!((p.width, p.height), (80, 80));
+        assert_eq!(&p.rgba[..3], &[0, 0, 0]);
+        let mid = ((40 * 80 + 40) * 4) as usize;
+        assert_eq!(&p.rgba[mid..mid + 3], &[200, 0, 0]);
+
+        let cam = look_from(DVec3::new(0.0, 10.0, 0.01), DVec3::ZERO, 60.0);
+        let trails: Trails = (0..5)
+            .map(|t| (t, vec![("ana".to_string(), DVec3::new(t as f64 - 2.0, 0.0, 0.0))]))
+            .collect();
+        let mut a = im::blank(64, 64, [0, 0, 0]);
+        draw_trails(&mut a, &cam, &trails, 4, &["ana".into()]);
+        let mut b = im::blank(64, 64, [0, 0, 0]);
+        draw_trails(&mut b, &cam, &trails, 1, &["ana".into()]);
+        let lit = |i: &Image| i.rgba.as_chunks::<4>().0.iter().filter(|p| p[0] > 100).count();
+        assert!(lit(&a) > lit(&b) && lit(&b) > 0, "{} {}", lit(&a), lit(&b));
     }
 }
