@@ -79,6 +79,9 @@ pub struct PlayEvents {
     pub messages: Vec<MessageLine>,
     pub sounds: Vec<SoundLine>,
     pub effects: Vec<EffectLine>,
+    /// Drawn effects (`game.flare`) that started and stopped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flares: Vec<crate::play::flares::FlareLine>,
     pub cutscenes: Vec<CutsceneLine>,
     pub log: Vec<String>,
 }
@@ -117,6 +120,13 @@ pub struct PlayViewArgs {
     /// over the picture, as in the game window (a simple block font).
     #[serde(default)]
     pub screens: bool,
+    /// From a camera: the moment this share of a tick earlier (0 to 1; 0.5
+    /// lies half way back to the last tick). The game has 30 ticks a
+    /// second: a film with 60 pictures a second takes two at every tick,
+    /// `back` 0.5 and then 0. Figures, movement and effects are drawn at
+    /// that moment, the voxels as they are now.
+    #[serde(default)]
+    pub back: f64,
 }
 
 fn w640() -> u32 {
@@ -448,6 +458,7 @@ impl VoxelServer {
                 messages: p.messages_since(a.since_tick),
                 sounds: p.sounds_since(a.since_tick),
                 effects: p.effects_since(a.since_tick),
+                flares: p.flares_since(a.since_tick),
                 cutscenes: p.cutscenes_since(a.since_tick),
                 log: p.log_tail(a.log_lines),
             })
@@ -494,6 +505,16 @@ impl VoxelServer {
             if a.screens && a.bot.is_none() {
                 return Err(ApiError::invalid("screens", "a game screen belongs to a bot: give bot"));
             }
+            if !(0.0..=1.0).contains(&a.back) {
+                return Err(ApiError::invalid("back", "a share of a tick, 0 to 1"));
+            }
+            if a.back > 0.0 && a.camera.is_none() {
+                return Err(ApiError::invalid(
+                    "back",
+                    "pictures between two ticks need a camera of their own: give camera",
+                ));
+            }
+            let back = a.back;
             let bot = a.bot.clone();
             let want_screen = a.screens;
             let (world, camera, markers, tick) = self
@@ -515,7 +536,7 @@ impl VoxelServer {
                     };
                     let markers = entity_markers(&st, me);
                     let overlay = p.overlay(me);
-                    let mut world = p.world_ref(me)?;
+                    let mut world = p.world_ref(me, back)?;
                     // Through a bot's eyes: its own arm and what it holds.
                     if fixed.is_none()
                         && let Some(bot) = &bot
@@ -524,6 +545,8 @@ impl VoxelServer {
                         let hand = p.hand_objects(bot, eye, camera.yaw_deg as f64, camera.pitch_deg as f64);
                         std::sync::Arc::make_mut(&mut world.objects).extend(hand);
                     }
+                    let own_eyes = me.is_some() && !p.camera_outside(me);
+                    p.put_flares(&mut world, &camera, (w, h), me, own_eyes, back);
                     let screen = match (&bot, want_screen) {
                         (Some(b), true) => p.bot_screen(b)?,
                         _ => None,

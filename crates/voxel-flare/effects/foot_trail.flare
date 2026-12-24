@@ -1,0 +1,8 @@
+flare foot_trail "The broad sweep behind a kicking foot, loops: start it on the foot while the kick flies"
+loop 0.5
+color main #ffb52e
+color core #fffbe6
+color edge #ea4d18
+at 0 trail on=here long=0.2 size=0.36 life=0.18 rough=0.4 behind=0.05
+at 0 trail on=here long=0.14 size=0.12 life=0.14 color=core edge=main
+at 0-0.5 spark rate=30 on=here dir=any speed=1..4 life=0.12..0.24 size=0.05>0.02 stretch=6

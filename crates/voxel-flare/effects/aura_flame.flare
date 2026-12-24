@@ -1,0 +1,10 @@
+flare aura_flame "flames of power round the whole body, licking upward; a loop on the fighter while powered up"
+loop 0.9
+color main #ffae1a
+color core #fff3b0
+color edge #f2520c
+at 0 flame on=body behind=0.8 pos=-0.04h,-0.08h,0 size=1.15h stretch=1.75 rough=0.7 eaten=0.05 fade=0.9 flow=1.6 life=0.9
+at 0-0.9 flame rate=26 on=body within=body follow behind=0.45 size=0.26h..0.42h stretch=1.6>2.5 rough=0.5 life=0.25..0.42 eaten=0>0.1>1 flow=1.5
+at 0-0.9 flame rate=12 on=body within=rim area=0.22h follow behind=0.4 size=0.22h..0.36h stretch=1.4>2.4 life=0.25..0.4 eaten=0>0.1>1
+at 0-0.9 spark rate=16 on=body within=body area=0.12h dir=up spread=12 speed=2..4.5 life=0.3..0.55 size=0.05 stretch=5>2 color=core>main
+at 0 light on=body pos=0,0.6h,0 size=5 amount=1.6 life=0.9

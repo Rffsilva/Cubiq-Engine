@@ -29,6 +29,7 @@ voxel-mcp.workspace = true
 voxel-api.workspace = true
 voxel-sim.workspace = true
 voxel-anim.workspace = true
+voxel-flare.workspace = true
 voxel-audio.workspace = true
 voxel-fx.workspace = true
 voxel-cutscene.workspace = true
@@ -53,4 +54,5 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
+base64.workspace = true
 tempfile.workspace = true

@@ -1,0 +1,14 @@
+flare charge_inward "everything near is drawn in to one point, light, dust and wind: a great blow is coming; a loop on the chest or a fist"
+loop 0.9
+color main #ff9a2e
+color core #fff4d2
+color edge #e0341a
+color dust #b8a78c
+at 0-0.9 spark rate=90 area=1.6..3 within=shell dir=in life=0.25..0.45 size=0.09>0.04 stretch=15>8 follow color=main>core
+at 0-0.9 ring every=0.45 size=2.6>0.2:in width=0.02>0.16 life=0.4 follow behind=0.3 eaten=0.3>0
+at 0-0.9 smoke rate=14 on=body within=rim area=1.6..2.4 dir=in life=0.4..0.6 size=0.6>0.12 stretch=0.7 color=dust follow eaten=0.5>0>0.2
+at 0-0.9 slash rate=9 arc=80..150 size=0.9..1.6>0.2 width=0.14 tilt=0..360 dir=any life=0.25 follow behind=0.2 eaten=0
+at 0 orb size=0.45 behind=-0.3 rough=0.6 flow=3 life=0.9
+at 0-0.9 star every=0.225 behind=-0.1 size=0.5>1.1 width=0.14 points=8 life=0.1 follow
+at 0 light size=6 amount=1.5 life=0.9
+at 0 focus amount=0.18 hole=0.75 life=0.9

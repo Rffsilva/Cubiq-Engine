@@ -6,7 +6,6 @@ use std::process::Command;
 use std::time::Instant;
 
 use voxel_api::film::Set;
-use voxel_api::render::{Image, ViewRequest, WorldRenderer};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode};
 
 use crate::Common;
@@ -52,20 +51,6 @@ fn io(p: &Path, e: impl std::fmt::Display) -> ApiError {
     ApiError::new(ErrorCode::Io, format!("{}: {e}", p.display()))
 }
 
-/// Several pictures laid over each other in linear light: motion blur.
-fn mean(list: &[Image]) -> Image {
-    let n = list.len() as f32;
-    let mut out = list[0].clone();
-    if list.len() > 1 {
-        let up: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(2.2)).collect();
-        for i in 0..out.rgba.len() {
-            let s: f32 = list.iter().map(|m| up[m.rgba[i] as usize]).sum::<f32>() / n;
-            out.rgba[i] = (s.powf(1.0 / 2.2) * 255.0).round() as u8;
-        }
-    }
-    out
-}
-
 fn film(common: &Common, a: &FilmArgs) -> ApiResult<()> {
     std::fs::create_dir_all(&a.out).map_err(|e| io(&a.out, e))?;
     let began = Instant::now();
@@ -87,18 +72,7 @@ fn film(common: &Common, a: &FilmArgs) -> ApiResult<()> {
     let end = a.to.unwrap_or(usize::MAX).min(set.frames());
     for i in (a.from..end).step_by(a.step.max(1)) {
         let t0 = Instant::now();
-        let mut shots = Vec::new();
-        for t in set.moments(i) {
-            let world = set.scene(t)?;
-            let view = ViewRequest {
-                camera: set.camera(t),
-                width: w,
-                height: h,
-                view: Default::default(),
-            };
-            shots.extend(gpu.render(&world, &[view], &Cancel::default())?);
-        }
-        let img = mean(&shots);
+        let img = set.picture(gpu.as_ref(), i as f64 / set.film.fps, (w, h), &Cancel::default())?;
         let p = a.out.join(format!("{i:04}.png"));
         crate::headless::save_png(&p, (w, h), &img.rgba).map_err(|e| io(&p, e))?;
         println!("{i} of {}: {:.1} s", set.frames(), t0.elapsed().as_secs_f64());

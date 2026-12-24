@@ -23,6 +23,8 @@ fn world() -> Known {
         scripts: Some(vec!["main".into(), "util".into()]),
         cutscenes: Some(vec!["intro".into()]),
         effects: Some(vec!["sparks".into(), "smoke".into()]),
+        flares: Some(vec!["boom".into()]),
+        flare_sets: Some(vec!["ninja".into()]),
         sounds: Some(vec!["coin".into(), "beep".into()]),
         rigs: Some(vec!["player".into()]),
         prefabs: Some(vec!["tree".into()]),

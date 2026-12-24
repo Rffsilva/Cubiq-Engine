@@ -1,0 +1,21 @@
+set fighter_steel "no magic: clean arcs, sparks and dust, for a grounded sword or fist fight"
+color main #dfeaf2
+color core #ffffff
+color edge #6f8fae
+on hit: impact_slash
+on heavy_hit: impact_heavy
+on block: block_sparks
+on trail: slash_trail
+on dash: skid_dust
+on land: dust_puff
+on jump: dust_puff
+on skid: skid_dust
+on charge: aura_calm
+on aura: aura_calm
+on power_up: dust_ring
+on fire: slash_arc
+on wall_hit: wall_break
+on launch: impact_blunt_dust
+on draw: parry_gleam
+on sheathe: parry_gleam
+on cut: cut_line

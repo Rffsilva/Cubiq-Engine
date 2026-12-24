@@ -1,0 +1,11 @@
+flare dash_lines "speed itself: long lines and ribbons stream off a body in a dash or a flight; a loop on the fighter"
+loop 0.4
+color main #bfe6ff
+color core #ffffff
+color edge #4a8ad8
+at 0 trail on=head size=0.13h long=0.16 fade=0.8
+at 0 trail on=chest size=0.18h long=0.22 fade=0.8
+at 0 trail on=foot_l size=0.08h long=0.16 fade=0.7
+at 0 trail on=foot_r size=0.08h long=0.14 fade=0.7
+at 0-0.4 spark rate=60 on=body pos=0.3h,0.5h,0 area=0.5h dir=back speed=9..16 drag=0 size=0.06 stretch=26>14 life=0.14..0.24 behind=0.1
+at 0-0.4 smoke rate=14 on=body dir=back spread=40 speed=1..3 size=0.08h>0.25h:out life=0.3..0.5 color=#b8a78c

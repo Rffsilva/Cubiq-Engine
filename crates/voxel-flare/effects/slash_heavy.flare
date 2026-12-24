@@ -1,0 +1,14 @@
+flare slash_heavy "A huge cut from above that splits the air in front of the fighter: a standing crescent, torn echoes behind it, wind and dust where it ends"
+color main #59c8ff
+color core #ffffff
+color edge #1a3fd6
+color dust #a8977c
+color shade #5f5048
+at 0 slash on=body pos=0.15h,0.55h,0 dir=1,0.2,0 arc=-215 size=0.92h>1.05h:out tilt=80 width=0.42 rough=0.3 life=0.34 reach=0.2>1@0.18 from=0>0@0.35>0.35 eaten=0>0@0.4>1
+at 0.03 slash on=body pos=0.15h,0.55h,0 dir=1,0.2,0 arc=-190 size=1.12h>1.25h:out tilt=74 width=0.06 life=0.28 reach=0.05>1@0.3 from=0>0.1@0.4>0.6 behind=0.2
+at 0.05 slash on=body pos=0.15h,0.55h,0 dir=1,0.2,0 arc=-170 size=0.6h>0.66h:out tilt=86 width=0.1 life=0.24 reach=0.05>1@0.3 from=0>0.2@0.4>0.7 color=core
+at 0.06 star on=body pos=0.95h,0.05,0 size=1.4>2:out life=0.12 points=13 width=0.17
+at 0.06 smoke count=9 on=body pos=0.95h,0.1,0 dir=1,0.3,0 spread=40 speed=5..13 drag=5 life=0.35..0.8 size=0.15..0.35>0.45..1:out stretch=0.75 outline=0.018 color=dust edge=shade behind=0.2
+at 0.06 spark count=16 on=body pos=0.95h,0.1,0 dir=1,0.5,0 spread=35 speed=10..22 life=0.14..0.32 size=0.09>0.02 stretch=14
+at 0.06 shake amount=0.025>0 life=0.3
+at 0.04 light on=body pos=0.8h,0.5h,0 size=7 amount=2.5>0 life=0.25

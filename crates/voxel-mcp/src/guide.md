@@ -1289,6 +1289,85 @@ its own copy.
 - Scripts fire one with `game.effect(name, pos, dir?, material?)`; every
   player near it sees it. Digging, building and breaking fire dust and
   debris on their own.
+- These are small cubes. Impact stars, auras, sword trails, beams and
+  flashes of the whole picture are drawn in Flare, next.
+
+## Drawn effects: Flare, the effects language
+
+Flare draws the effects of anime and fighting games as crisp shapes: an
+impact star with its shockwave, a burning aura, the trail of a blade, a
+beam between two fighters, speed lines, a flash or a shake of the whole
+picture. An effect is a short text; every player's window works it out by
+itself, so it is sharp at any size and costs the server one message.
+
+- **When**: a hit must be felt, power must be seen, a blade must leave a
+  trail. For dust, sparks and rubble that fall like things use
+  `effect_save` above; for a lamp `game.light`.
+- `flare_language` has the whole language and the ready effects and sets.
+  Read it before writing one; `flare_source` shows how a ready one is
+  written, and is the best start for your own.
+- `flare_write {name, source, picture: true}` checks and saves it as
+  `assets/flares/<name>.flare`, says in words what happens when and what to
+  fix, and draws it at six moments on a grey person 1.75 m tall. A mistake
+  comes back with its line and what to write instead; nothing is saved.
+  `use dust_ring` puts another effect of the project inside it.
+- `flare_look` shows any effect in about a second, without a game:
+  `times` you choose, `night`, `from` the front, `target` for a beam,
+  `colors`, `scale`. The grey person swings a blade, so a trail shows on
+  its right hand; `rig` and `clip: "punch"` with `part: "hand_r"` show it
+  on your own character. With `set: true` it draws every event of a set, a
+  row each (`event: "heavy_hit"` for one alone). `flare_list` and
+  `flare_delete` do what they say.
+- **Where it stays**: on a `part` it goes along with it; a loop on an
+  entity goes along with its feet; a short effect stays where it began.
+  `on=ground` lies on the floor below.
+- In a script `game.flare(name, where, opts)` starts one at a place or on an
+  entity and returns its id; `game.flare_stop(id)` ends a loop. See "Drawn
+  effects: flares" in `voxel://scripting`.
+- A **set** says which effects the named moments of a character's movements
+  start (`flare_write {set: true}`, saved as `<name>.set`). The moments are
+  the `event`s of Kata texts and the `events` of clips. With
+  `game.flare_set(id, "fighter")` every punch of that character shows its
+  hit at the right moment, with no code at the moment itself. Say the part
+  in the movement (`event 0.68 hit hand_r`, `event 0.5-0.72 trail sword`):
+  then it sits on the fist or along the blade. A hit without one lands
+  before the chest. An effect of a stretch ends with it, also when the
+  movement breaks off.
+
+A whole example, a fighter with an aura and a beam. First see what is
+there and what the engine's own look like:
+
+1. `flare_list {}`, then `flare_look {"name": "<one of them>", "night": true}`.
+2. `flare_source {"name": "<one of them>"}`, change it, and
+   `flare_write {"name": "power_up", "source": "...", "picture": true}`; the
+   same for `beam` and a set `fighter`.
+3. The script (`script_write`):
+
+```lua
+game.on("join", function(p)
+    game.flare_set(p, "fighter", {color = "#40a0ff"})
+end)
+game.on("action", function(p, which)
+    if which ~= "secondary" then return end
+    local foe = game.find("goblin")
+    local aura = game.flare("power_up", p, {color = "#40a0ff"})
+    game.after(1.2, function()
+        game.flare_stop(aura)
+        if foe then game.flare("beam", p, {part = "hand_r", target = foe}) end
+    end)
+end)
+```
+
+4. `play_start`, then `play_step {"ticks": 60, "inputs": [{"bot": "ana",
+   "act": "secondary"}]}`: `flares` in the answer says what started and
+   stopped, when, where and which bots saw it; `play_observe` says it in
+   words; `play_view` and `play_record` draw it as a player's window does.
+   Keep it true with `play_expect {"expect": [{"expect": "effect", "effect":
+   "beam", "by_tick": 60}]}`, which knows both kinds of effects.
+
+Good practice: one clear shape per moment, large for two frames and gone
+within half a second; loops (auras) quiet, hits loud; one colour family per
+fighter through `colors`, not a copy of the effect for each.
 
 ## AI characters and navigation
 
@@ -1371,6 +1450,22 @@ and `with_camera` (a moon that keeps its place in the picture). `blur`
 blur. `held` puts a model in a hand; `aim` [{t, up, front}] says where it
 points when the hand's own turn is not enough. A second skirt with an
 `arc` ([30, 330]: open in front) lies over the first.
+
+`flares` draws effects written in Flare, `assets/flares` of the project or
+`<name>.flare` beside the film:
+
+```json
+"flares": [{"name": "power_up", "actor": 0, "at": 0.2, "until": 1.6},
+           {"name": "beam", "actor": 0, "part": "hand_r", "target": 1, "at": 1.6},
+           {"name": "impact", "pos": [2, 1.2, 0], "at": 1.9, "scale": 1.5, "colors": {"main": "#40a0ff"}},
+           {"set": "fighter", "actor": 0}]
+```
+
+`actor` and an actor as `target` count from 0; `target` may be a place too.
+`until` ends a loop. A `set` starts its effects at the `event`s of the
+actor's Kata text. Their lamps light the scene and their shake moves the
+camera; in pictures with motion blur they stay sharp (`film_look` with
+`blur: true` shows such a picture, slower).
 
 ## Game screens (HUD and menus)
 
@@ -1878,7 +1973,8 @@ after every larger change.
   as in the game window, and what it holds is also written in the lower
   right; `screens: true` draws the bot's game screen, HUD or menu, over
   the picture; its notes say when figures did not fit the renderer's
-  model pool and were left out)
+  model pool and were left out; from a `camera`, `back: 0.5` draws the
+  moment half a tick earlier, for films with 60 pictures a second)
   show what happened, including sounds bots heard, effects and
   cutscenes they saw, and
   where script characters are walking; `play_expect` checks it (events,

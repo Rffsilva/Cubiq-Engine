@@ -1,0 +1,10 @@
+flare wind_slash "a crescent of cutting wind flies ahead and scores the ground; from a blade or a kick, dir= the way it goes"
+color main #9fe8d2
+color core #ffffff
+color edge #2a9c8c
+color dust #b8a78c
+at 0 slash arc=140 tilt=80 dir=forward speed=15 follow=no size=1>1.9:out width=0.4 life=0.55 eaten=0>0>1 warp=0.08
+at 0.04 slash arc=110 tilt=68 dir=forward speed=14 follow=no size=0.8>1.5:out width=0.16 life=0.45 color=edge fade=0.8
+at 0-0.4 spark rate=36 area=0.7 dir=forward speed=13..19 size=0.05 stretch=18>8 life=0.15..0.3
+at 0 ring face=dir dir=forward size=0.4>2:out width=0.25>0.03 life=0.2
+at 0 light size=4 amount=1>0 life=0.3

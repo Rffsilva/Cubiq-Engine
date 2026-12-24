@@ -1,0 +1,14 @@
+flare fire_burst "a burst of fire: tongues every way, then black smoke with embers; a fire blow or spell landing"
+color main #ff8a14
+color core #fff2a0
+color edge #d8260a
+color dust #4a3f3c
+at 0 star behind=0.4 size=1.5>3:out width=0.3 life=0.1
+at 0 disc behind=0.6 size=0.9>2:out rough=0.9 cells=5 life=0.28 eaten=0>0.1>1
+at 0 flame behind=0.5 count=16 dir=out face=stand area=0.25 within=shell size=0.5..0.9>0.4 stretch=1.6>2.6 rough=0.7 life=0.22..0.45 eaten=0>0.15>1 flow=2.5
+at 0.05 flame behind=0.5 count=8 area=0.7 dir=up spread=25 speed=2..4 follow=no size=0.6..1.1 stretch=1.4>2.2 rough=0.7 life=0.3..0.55 eaten=0>0.2>1 flow=2
+at 0 ring size=0.5>4:out width=0.4>0.04 life=0.28
+at 0.12 smoke count=6 area=0.5 dir=up spread=60 speed=2..4 size=0.6>1.4:out life=0.5..0.9 behind=0.6 color=dust core=#86604a edge=#1c1614
+at 0 spark count=26 speed=5..14 rise=-6 size=0.09>0.03 life=0.3..0.7 color=core>main>edge
+at 0 shake amount=0.02>0 life=0.3
+at 0 light size=10 amount=3.5>0 life=0.5

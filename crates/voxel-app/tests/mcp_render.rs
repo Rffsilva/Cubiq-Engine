@@ -6,6 +6,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 struct Client {
@@ -492,6 +493,25 @@ fn figures_and_digging_in_pictures() {
         frames[1]["changed"].as_f64().unwrap() > 0.01,
         "the second hole must show in the last frame: {rec}"
     );
+
+    // Between two ticks: a whole tick back is the picture of the last tick.
+    let walk = json!({"ticks": 9, "inputs": [{"bot": "ana", "move": [0, 1]}]});
+    c.ok("play_step", walk.clone());
+    let last = picture(&root, &c.ok("play_view", side.clone()).0);
+    let mut one = walk;
+    one["ticks"] = json!(1);
+    c.ok("play_step", one);
+    let mut view = |back: f64| {
+        let mut v = side.clone();
+        v["back"] = json!(back);
+        picture(&root, &c.ok("play_view", v).0)
+    };
+    let (now, half, whole) = (view(0.0), view(0.5), view(1.0));
+    let middle = (20, 10, 76, 56);
+    let off = |a, b| changed_in(a, b, middle);
+    assert!(off(&now, &last) > 0.0, "she walks");
+    assert!(off(&whole, &last) < off(&now, &last), "a tick back is where she was");
+    assert!(half.rgba != now.rgba && half.rgba != whole.rgba, "half way lies between");
     c.ok("play_stop", json!({}));
     println!("total: {:?}", t0.elapsed());
 }
@@ -597,4 +617,36 @@ fn dark_rooms_have_no_bright_edges() {
     assert!(lit > 40.0 && dark < 8.0, "room {lit}, dark room {dark}");
     let (a, b) = (mean(&day), mean(&day2));
     assert!((a - b).abs() < a * 0.05, "outside {a}, with dark rooms {b}");
+}
+
+/// A drawn effect looked at alone: its sheet shows it, by day and night,
+/// and each event of a set has its row.
+#[test]
+#[ignore = "needs a GPU; run with --ignored"]
+fn a_drawn_effect_shows_in_its_sheet() {
+    let d = tempfile::tempdir().unwrap();
+    let mut c = Client::start(d.path());
+    c.ok("project_create", json!({"path": "g"}));
+    let boom = "flare boom\ncolor main #ff2020\nat 0 star size=2>3 life=0.4\n";
+    c.ok("flare_write", json!({"name": "boom", "source": boom}));
+    let set = "set fighter\non hit: boom\non block: boom\n";
+    c.ok("flare_write", json!({"name": "fighter", "source": set, "set": true}));
+    let mut reds = |args: Value| {
+        let r = c.request("tools/call", json!({"name": "flare_look", "arguments": args}));
+        assert_ne!(r["isError"], true, "{r}");
+        let picture = r["content"].as_array().unwrap().iter().find(|c| c["type"] == "image").unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(picture["data"].as_str().unwrap())
+            .unwrap();
+        let img = voxel_mcp::image::decode_png(&bytes).unwrap();
+        let red = |p: &&[u8]| p[0] > 150 && p[1] < 90 && p[2] < 90;
+        (img.rgba.chunks(4).filter(red).count(), img.height)
+    };
+    let (shown, _) = reds(json!({"name": "boom", "times": [0.1]}));
+    assert!(shown > 300, "{shown}");
+    assert_eq!(reds(json!({"name": "boom", "times": [0.6]})).0, 0, "it is over");
+    assert!(reds(json!({"name": "boom", "times": [0.1], "night": true})).0 > 300);
+    let (all, tall) = reds(json!({"name": "fighter", "set": true}));
+    let (one, low) = reds(json!({"name": "fighter", "set": true, "event": "hit"}));
+    assert!(all > one && one > 300 && tall > low, "{all} {one}, {tall} {low}");
 }

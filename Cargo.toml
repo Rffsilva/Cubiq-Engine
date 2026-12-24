@@ -26,6 +26,7 @@ members = [
     "crates/voxel-clay",
     "crates/voxel-grain",
     "crates/voxel-human",
+    "crates/voxel-flare",
 ]
 
 [workspace.package]
@@ -88,6 +89,7 @@ voxel-fx = { path = "crates/voxel-fx" }
 voxel-library = { path = "crates/voxel-library" }
 voxel-grain = { path = "crates/voxel-grain" }
 voxel-clay = { path = "crates/voxel-clay" }
+voxel-flare = { path = "crates/voxel-flare" }
 voxel-human = { path = "crates/voxel-human" }
 voxel-brain = { path = "crates/voxel-brain" }
 voxel-cutscene = { path = "crates/voxel-cutscene" }

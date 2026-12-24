@@ -1,0 +1,9 @@
+flare slash_ink_trail "A blade that paints with a wet brush, loops: start it on the blade while the cut lasts. Black strokes with a pale rim, blots flung off the end"
+loop 0.5
+color main #15121c
+color core #2c2636
+color edge #f3ecdc
+at 0 slash on=here long=0.24 pos=0.17,0,0 size=0.03 width=0.05 life=0.26 color=edge core=edge edge=edge
+at 0 slash on=here long=0.26 size=0.16 width=0.95 life=0.34 rough=0.9 color=main core=core edge=edge
+at 0-0.5 disc rate=60 on=here pos=-0.3..0.15,0,0 dir=any speed=1..6 drag=6 life=0.25..0.5 size=0.04..0.18 rough=0.9 color=main core=main edge=main
+at 0-0.5 spark rate=50 on=here dir=any speed=4..10 drag=5 life=0.2..0.4 size=0.09>0.04 stretch=5 color=main core=main edge=main

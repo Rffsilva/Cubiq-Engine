@@ -9,9 +9,13 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use glam::DVec3;
-use voxel_api::render::{Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer};
+use voxel_api::render::{
+    FlareShot, Image, PassTime, Profile, ProfileRequest, RendererInfo, SceneObject, ViewRequest, WorldRef, WorldRenderer,
+};
 use voxel_api::{ApiError, ApiResult, Cancel, ErrorCode, Event};
 use voxel_core::{Settings, WorldPos};
+use voxel_render::flare::{Backdrop, FlarePass};
+use voxel_render::flare_stage::{Stick, shaken, stage};
 use voxel_render::{GpuContext, ObjectInstance};
 
 use crate::engine::{Engine, streamer_for};
@@ -27,6 +31,18 @@ enum Msg {
     Render {
         world: WorldRef,
         views: Vec<ViewRequest>,
+        cancel: Cancel,
+        reply: Sender<ApiResult<Vec<Image>>>,
+    },
+    Over {
+        world: WorldRef,
+        view: ViewRequest,
+        under: Image,
+        cancel: Cancel,
+        reply: Sender<ApiResult<Vec<Image>>>,
+    },
+    Flares {
+        shots: Vec<FlareShot>,
         cancel: Cancel,
         reply: Sender<ApiResult<Vec<Image>>>,
     },
@@ -53,6 +69,8 @@ pub struct GpuRenderer {
 struct State {
     ctx: Option<GpuContext>,
     engine: Option<Engine>,
+    /// Draws effects without a world; made when first asked for.
+    flares: Option<FlarePass>,
     /// World the engine is streaming, by name and source identity.
     current: Option<(String, usize)>,
     /// Material table last uploaded. Held so its address can't be reused
@@ -120,6 +138,7 @@ impl GpuRenderer {
                 let mut st = State {
                     ctx: ctx.ok(),
                     engine: None,
+                    flares: None,
                     current: None,
                     palette: None,
                     settings,
@@ -137,6 +156,13 @@ impl GpuRenderer {
                 };
                 for msg in rx {
                     drain(&mut st, &events_rx);
+                    let mut safe = |draw: &mut dyn FnMut(&mut State) -> ApiResult<Vec<Image>>| {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(&mut st))).unwrap_or_else(|_| {
+                            // Drop the engine: the next request starts clean.
+                            st.forget();
+                            Err(ApiError::internal("the renderer hit a bug; it will restart on the next request"))
+                        })
+                    };
                     match msg {
                         Msg::Render {
                             world,
@@ -144,13 +170,27 @@ impl GpuRenderer {
                             cancel,
                             reply,
                         } => {
-                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.render(&world, &views, &cancel)))
-                                .unwrap_or_else(|_| {
-                                    // Drop the engine: the next request starts clean.
-                                    st.forget();
-                                    Err(ApiError::internal("the renderer hit a bug; it will restart on the next request"))
-                                });
+                            let _ = reply.send(safe(&mut |st| st.render(&world, &views, &cancel)));
+                        }
+                        Msg::Over {
+                            world,
+                            view,
+                            under,
+                            cancel,
+                            reply,
+                        } => {
+                            let mut under = Some(under.rgba);
+                            let r = safe(&mut |st| {
+                                st.ready(&world, (view.width, view.height))?.renderer.under = under.take();
+                                st.render(&world, std::slice::from_ref(&view), &cancel)
+                            });
+                            if let Some(e) = &mut st.engine {
+                                e.renderer.under = None;
+                            }
                             let _ = reply.send(r);
+                        }
+                        Msg::Flares { shots, cancel, reply } => {
+                            let _ = reply.send(safe(&mut |st| st.flares(&shots, &cancel)));
                         }
                         Msg::Profile { world, req, cancel, reply } => {
                             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.profile(&world, &req, &cancel)))
@@ -193,6 +233,36 @@ impl WorldRenderer for GpuRenderer {
             .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
     }
 
+    fn render_over(&self, world: &WorldRef, view: &ViewRequest, under: Image, cancel: &Cancel) -> ApiResult<Image> {
+        let (reply, rx) = bounded(1);
+        self.tx
+            .send(Msg::Over {
+                world: world.clone(),
+                view: view.clone(),
+                under,
+                cancel: cancel.clone(),
+                reply,
+            })
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread has stopped"))?;
+        let mut all = rx
+            .recv()
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))??;
+        Ok(all.remove(0))
+    }
+
+    fn flares(&self, shots: Vec<FlareShot>, cancel: &Cancel) -> ApiResult<Vec<Image>> {
+        let (reply, rx) = bounded(1);
+        self.tx
+            .send(Msg::Flares {
+                shots,
+                cancel: cancel.clone(),
+                reply,
+            })
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread has stopped"))?;
+        rx.recv()
+            .map_err(|_| ApiError::new(ErrorCode::GpuUnavailable, "the render thread stopped"))?
+    }
+
     fn profile(&self, world: &WorldRef, req: &ProfileRequest, cancel: &Cancel) -> ApiResult<Profile> {
         let (reply, rx) = bounded(1);
         self.tx
@@ -221,9 +291,43 @@ impl WorldRenderer for GpuRenderer {
 }
 
 impl State {
+    /// Effects over sticks on a floor, without the engine.
+    fn flares(&mut self, shots: &[FlareShot], cancel: &Cancel) -> ApiResult<Vec<Image>> {
+        let ctx = match (&self.engine, &self.ctx) {
+            (Some(e), _) => &e.renderer.ctx,
+            (None, Some(c)) => c,
+            _ => {
+                return Err(ApiError::new(ErrorCode::GpuUnavailable, "no GPU is available to this server")
+                    .with_hint("the report in words still works without one"));
+            }
+        };
+        let pass = self.flares.get_or_insert_with(|| FlarePass::new(ctx, FORMAT));
+        let draw = |s: &FlareShot| {
+            cancel.check()?;
+            let size = (s.width, s.height);
+            let view = shaken(&s.view, s.frame.screen.shake);
+            let sticks: Vec<Stick> = s
+                .sticks
+                .iter()
+                .map(|(limb, c)| Stick {
+                    limb: *limb,
+                    color: (*c).into(),
+                })
+                .collect();
+            let (px, far) = stage(&view, size, &sticks, &s.frame.lamps, s.light);
+            Ok(Image {
+                width: s.width,
+                height: s.height,
+                rgba: pass.picture(ctx, &s.frame, &view, size, Backdrop::Scene(&px, &far)),
+            })
+        };
+        shots.iter().map(draw).collect()
+    }
+
     /// Drop the engine (after a bug): the next request starts clean.
     fn forget(&mut self) {
         self.engine = None;
+        self.flares = None;
         self.current = None;
         self.object_models.clear();
         self.people_meshes.clear();
@@ -398,6 +502,7 @@ impl State {
             eng.camera.yaw = c.yaw_deg.to_radians();
             eng.camera.pitch = c.pitch_deg.to_radians();
             eng.camera.hfov = c.fov_deg.to_radians();
+            eng.set_flares(&world.flares, size.0 as f32 / size.1.max(1) as f32);
             eng.debug_view = v.view.index();
             // dt 0: the camera jumped; don't read it as a velocity.
             eng.update(0.0);
@@ -432,6 +537,7 @@ impl State {
         eng.camera.yaw = c.yaw_deg.to_radians();
         eng.camera.pitch = c.pitch_deg.to_radians();
         eng.camera.hfov = c.fov_deg.to_radians();
+        eng.set_flares(&world.flares, size.0 as f32 / size.1.max(1) as f32);
         eng.debug_view = 0;
         eng.update(0.0);
         let t0 = Instant::now();

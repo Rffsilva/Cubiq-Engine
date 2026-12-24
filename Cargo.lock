@@ -4862,6 +4862,7 @@ dependencies = [
  "voxel-clay",
  "voxel-core",
  "voxel-cutscene",
+ "voxel-flare",
  "voxel-fx",
  "voxel-gen",
  "voxel-grain",
@@ -4879,6 +4880,7 @@ dependencies = [
 name = "voxel-app"
 version = "0.11.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
  "clap",
  "crossbeam-channel",
@@ -4903,6 +4905,7 @@ dependencies = [
  "voxel-core",
  "voxel-cutscene",
  "voxel-egui",
+ "voxel-flare",
  "voxel-fx",
  "voxel-gen",
  "voxel-mcp",
@@ -4991,6 +4994,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxel-flare"
+version = "0.11.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "voxel-fx"
 version = "0.11.0"
 dependencies = [
@@ -5056,6 +5069,7 @@ version = "0.11.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "bytemuck",
  "crossbeam-channel",
  "glam",
  "image",
@@ -5076,6 +5090,7 @@ dependencies = [
  "voxel-clay",
  "voxel-core",
  "voxel-cutscene",
+ "voxel-flare",
  "voxel-fx",
  "voxel-gen",
  "voxel-grain",
@@ -5143,9 +5158,13 @@ dependencies = [
  "glam",
  "log",
  "naga",
+ "png",
  "serde",
+ "serde_json",
  "voxel-core",
+ "voxel-flare",
  "voxel-grain",
+ "voxel-kata",
  "voxel-stream",
  "wgpu",
 ]
@@ -5166,6 +5185,7 @@ dependencies = [
  "voxel-anim",
  "voxel-api",
  "voxel-cutscene",
+ "voxel-flare",
  "voxel-kata",
  "voxel-net",
  "voxel-sim",

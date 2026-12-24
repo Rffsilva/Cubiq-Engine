@@ -14,6 +14,7 @@ voxel-grain.workspace = true
 voxel-human.workspace = true
 image.workspace = true
 voxel-kata.workspace = true
+voxel-flare.workspace = true
 voxel-fx.workspace = true
 voxel-library.workspace = true
 voxel-cutscene.workspace = true

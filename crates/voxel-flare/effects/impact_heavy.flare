@@ -1,0 +1,18 @@
+flare impact_heavy "A heavy blow lands: one impact frame, a big star, a blast that goes on through the body, tilted shock rings and dust"
+color main #ffa51f
+color core #fffbe6
+color edge #e0361a
+color dust #a8977c
+color shade #5f5048
+at 0 impact life=0.042 bodies=ink
+at 0 star size=2.3>3.2:out life=0.13 points=15 width=0.18 behind=0.6
+at 0 star size=0.8>1:out life=0.1 points=8 width=0.34 color=core edge=main
+at 0 flame face=stand dir=forward size=0.6>0.95:out stretch=2.6>3.4 life=0.2 rough=0.8 pos=-0.1,0,0 behind=0.5
+at 0.04 ring size=0.5>3.2:out life=0.28 width=0.4>0.04 rough=0.2 eaten=0>0.25>1 face=dir dir=1,0.12,0.75 behind=0.2
+at 0.1 ring size=0.7>2.1:out life=0.26 width=0.22>0.03 eaten=0>0.25>1 face=dir dir=1,0.12,0.75 pos=0.8,0,0 behind=0.2 color=core edge=main
+at 0 spark count=16 dir=forward spread=26 speed=14..30 life=0.14..0.32 size=0.12>0.03 stretch=14
+at 0 spark count=12 dir=back spread=85 speed=5..12 life=0.14..0.34 size=0.08>0.02 stretch=9
+at 0.06 smoke count=7 dir=forward spread=32 speed=5..11 drag=6 life=0.3..0.6 size=0.12..0.28>0.4..0.85:out stretch=0.75 outline=0.018 color=dust edge=shade behind=0.4
+at 0 blur amount=0.05>0 life=0.16
+at 0 shake amount=0.03>0 life=0.35
+at 0 light size=8 amount=3>0 life=0.25

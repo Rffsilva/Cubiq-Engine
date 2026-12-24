@@ -1,0 +1,24 @@
+flare explosion_huge "The end of a building: one glint in silence, a dome of fire swells, a shock wall races over the ground, then a tower of smoke"
+color main #ff8f1c
+color core #fff4c8
+color edge #cc2410
+color smoke #54434a
+color shade #1f171d
+color rock #43362f
+color dust #98866c
+at 0 gleam size=3>10>0 stretch=0.8 life=0.14 width=0.08 turn=0
+at 0.1 impact life=0.084 bodies=ink
+at 0.18 flash amount=0.55>0 life=0.14 color=core
+at 0.1 disc size=3>9.5@0.4>10.5:out life=0.6 rough=0.3 color=core>main@0.4>edge core=white>core edge=main>edge eaten=0>0@0.4>1
+at 0.1 star size=11>16:out life=0.17 points=21 width=0.15 behind=1.5
+at 0.14 ring pos=0,0.1,0 size=3>32:out life=0.75 width=0.2>0.02 eaten=0>0.25>1 face=ground
+at 0.18 ring size=4>19:out life=0.5 width=0.12>0.015 eaten=0>0.3>1 behind=2 color=core edge=main
+at 0.22 smoke count=20 area=2 within=shell dir=out speed=6..14 drag=3 life=1.1..2.1 size=1.2..2.2>2.6..5.5:out outline=0.018 color=core>main@0.12>edge@0.32>smoke@0.55>smoke core=white>core@0.2>main@0.4>smoke@0.8>smoke edge=main>edge@0.15>shade@0.45>shade
+at 0.35 smoke count=18 pos=0,1.5,0 area=1.4 dir=up spread=11 speed=6..18 drag=1.6 life=1.4..2.4 size=1..2>2.6..5:out outline=0.018 color=main>edge@0.2>smoke@0.45>smoke core=core>main@0.28>smoke@0.55>smoke edge=edge>shade@0.35>shade
+at 0.25 smoke count=34 pos=0,0.5,0 within=rim area=3 dir=out speed=11..22 drag=2.4 rise=0.6 life=0.8..1.8 size=0.6..1.2>1.4..3.4:out stretch=0.65 outline=0.018 color=dust edge=smoke
+at 0.12 spark count=60 dir=up spread=85 speed=20..50 drag=2 life=0.35..0.8 size=0.32>0.05 stretch=15
+at 0.14 shard count=36 dir=up spread=65 speed=10..24 rise=-14 lands life=1.4..2.6 size=0.2..0.9 color=rock edge=shade
+at 0.1 blur amount=0.12>0 life=0.3
+at 0.1 split amount=0.01>0 life=0.25
+at 0.1 shake amount=0.08>0.03>0 life=1.2 near=120
+at 0.1 light size=40 amount=7>0 life=1.1

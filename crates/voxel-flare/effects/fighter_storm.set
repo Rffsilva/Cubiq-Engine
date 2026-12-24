@@ -1,0 +1,21 @@
+set fighter_storm "lightning on the skin, copies left behind: too fast to follow"
+color main #58b4ff
+color core #ffffff
+color edge #3a3cf0
+on hit: impact_light
+on heavy_hit: impact_heavy
+on block: block_sparks
+on trail: slash_trail
+on dash: afterimage dash_lines
+on land: dust_ring
+on jump: jump_ring
+on skid: skid_dust
+on charge: charge_ball
+on aura: aura_storm power_up
+on power_up: power_burst lightning_strike
+on fire: beam_palms
+on wall_hit: wall_break
+on launch: impact_heavy
+on draw: gleam_eye
+on sheathe: parry_gleam
+on cut: cut_line

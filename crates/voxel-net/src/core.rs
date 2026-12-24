@@ -60,6 +60,12 @@ pub struct ClientSlot {
     sounds: Vec<SoundCue>,
     /// Effects for the next state.
     effects: Vec<EffectCue>,
+    /// Flare effects that started and stopped, for the next state.
+    flares: crate::flares::News,
+    /// This client was told of the Flare effects that ran when it came.
+    flares_told: bool,
+    /// The change of their sets (see [`ServerCore::flares`]) it has.
+    flare_sets_seen: u64,
     /// The cutscene this player is watching.
     pub cutscene: Option<CutsceneCue>,
     /// The game screen this player is shown.
@@ -264,6 +270,23 @@ fn queue_effect(clients: &mut BTreeMap<ClientId, ClientSlot>, sim: &Sim, cue: &E
     }
 }
 
+/// Queue Flare effects that started or stopped for a player: short ones
+/// near them, loops wherever they are.
+fn queue_flares(c: &mut ClientSlot, sim: &Sim, news: &crate::flares::News) {
+    // Who was told of nothing yet gets everything at once.
+    if !c.flares_told {
+        return;
+    }
+    let me = sim.entities.get(&c.entity).map(|e| e.pos()).unwrap_or_default();
+    for (cue, loops) in &news.starts {
+        let near = DVec3::from_array(cue.pos).distance(me) <= EFFECT_RADIUS && c.flares.starts.len() < crate::flares::MAX_PER_STATE;
+        if cue.player.is_none_or(|p| p == c.entity.0) && (*loops || near) {
+            c.flares.starts.push((cue.clone(), *loops));
+        }
+    }
+    c.flares.stops.extend(&news.stops);
+}
+
 #[derive(Clone, Copy)]
 struct Known {
     id: u32,
@@ -368,6 +391,8 @@ pub struct CoreAccess<'a> {
     pub busy: &'a mut Busy,
     /// Looping sounds in named slots (see [`ServerCore::loops`]).
     pub loops: &'a mut crate::loops::Loops,
+    /// Running Flare effects and their sets (see [`ServerCore::flares`]).
+    pub flares: &'a mut crate::flares::Flares,
     /// How much each player may hold (see [`ServerCore::limits`]).
     pub limits: &'a mut Limits,
     /// What can break (see [`ServerCore::breaking`]).
@@ -701,6 +726,9 @@ pub struct ServerCore {
     /// Looping sounds scripts keep playing (`game.loop`): rain, birds,
     /// music, each in a named slot.
     pub loops: crate::loops::Loops,
+    /// Effects written in Flare that scripts started (`game.flare`) and the
+    /// sets characters' movements start them from (`game.flare_set`).
+    pub flares: crate::flares::Flares,
     /// A script paused the game (`game.pause`, a game's own menu): no
     /// simulation, physics, timers or clock, but players' clicks, chat and
     /// actions still reach the scripts so the menu can end it.
@@ -837,6 +865,7 @@ impl ServerCore {
             marks: Default::default(),
             busy: Busy::default(),
             loops: Default::default(),
+            flares: Default::default(),
             paused: false,
             host: None,
             fall_limit: voxel_api::session::destruction::DEFAULT_MAX_PIECE,
@@ -984,6 +1013,9 @@ impl ServerCore {
                 marks_seen: 0,
                 busy_seen: 0,
                 loops_seen: 0,
+                flares: Default::default(),
+                flares_told: false,
+                flare_sets_seen: 0,
                 digging_sent: None,
                 first_person: Default::default(),
                 first_person_dirty: false,
@@ -1513,6 +1545,7 @@ impl ServerCore {
             marks: &mut self.marks,
             busy: &mut self.busy,
             loops: &mut self.loops,
+            flares: &mut self.flares,
             limits: &mut self.limits,
             breaking: &mut self.breaking,
             paused: &mut self.paused,
@@ -1587,6 +1620,10 @@ impl ServerCore {
         }
         for (cue, only) in self.marks.step(&self.sim) {
             queue_effect(&mut self.clients, &self.sim, &cue, only);
+        }
+        let news = self.flares.step(&self.sim);
+        for c in self.clients.values_mut() {
+            queue_flares(c, &self.sim, &news);
         }
         self.tell_paused();
         let ids: Vec<ClientId> = self.clients.keys().copied().collect();
@@ -1825,6 +1862,12 @@ impl ServerCore {
         let slot = self.clients.get_mut(&id).ok_or("gone")?;
         let sounds = std::mem::take(&mut slot.sounds);
         let effects = std::mem::take(&mut slot.effects);
+        let mut news = std::mem::take(&mut slot.flares);
+        let flares = if std::mem::replace(&mut slot.flares_told, true) {
+            news.starts.drain(..).map(|(c, _)| c).collect()
+        } else {
+            self.flares.for_new(slot.entity)
+        };
         // A cutscene ends by itself after its length.
         if slot
             .cutscene
@@ -1860,6 +1903,9 @@ impl ServerCore {
             platforms,
             sounds,
             effects,
+            flares,
+            flare_stops: news.stops,
+            flare_sets: (slot.flare_sets_seen != self.flares.set_changes).then(|| self.flares.sets.clone()),
             hud: slot.hud.clone(),
             cutscene: slot.cutscene.clone(),
             ui: slot.ui_dirty.then(|| slot.ui.clone()),
@@ -1887,6 +1933,7 @@ impl ServerCore {
             s.marks_seen = self.marks.changes;
             s.busy_seen = self.busy.changes;
             s.loops_seen = self.loops.changes;
+            s.flare_sets_seen = self.flares.set_changes;
             s.digging_sent = Some(self.digging);
             s.first_person_dirty = false;
             s.params_sent = Some(params);

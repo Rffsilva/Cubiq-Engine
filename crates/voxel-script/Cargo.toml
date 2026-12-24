@@ -26,3 +26,4 @@ libc = "0.2"
 voxel-kata.workspace = true
 tempfile.workspace = true
 voxel-cutscene.workspace = true
+voxel-flare.workspace = true

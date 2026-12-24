@@ -1,0 +1,19 @@
+flare clash "Two equal forces meet: a blade of light stands between them, bolts crawl over it, rings are pushed out both ways, sparks fly up and down"
+color main #ffcf40
+color core #ffffff
+color edge #ff5a1c
+at 0 impact life=0.042 bodies=ink
+at 0 star size=2.8>3.7:out life=0.14 points=19 width=0.14 behind=0.6
+at 0 gleam size=0.5>0.75@0.15>0.5>0 stretch=6.5 turn=0 life=0.4 width=0.22
+at 0 star size=0.8>1.1:out life=0.12 points=8 width=0.34 color=core edge=main
+at 0.06 ring size=0.5>2.7:out life=0.3 width=0.25>0.03 eaten=0>0.25>1 face=dir dir=1,0,0.6 pos=0.3,0,0
+at 0.06 ring size=0.5>2.7:out life=0.3 width=0.25>0.03 eaten=0>0.25>1 face=dir dir=-1,0,0.6 pos=-0.3,0,0
+at 0.12 ring size=0.8>3.8:out life=0.3 width=0.14>0.02 eaten=0>0.3>1 face=dir dir=1,0,0.6 pos=0.7,0,0 color=core edge=main
+at 0.12 ring size=0.8>3.8:out life=0.3 width=0.14>0.02 eaten=0>0.3>1 face=dir dir=-1,0,0.6 pos=-0.7,0,0 color=core edge=main
+at 0 spark count=18 dir=0,1,0 spread=36 speed=10..24 life=0.16..0.4 size=0.1>0.02 stretch=15
+at 0 spark count=14 dir=0,-1,0 spread=45 speed=6..14 life=0.14..0.32 size=0.08>0.02 stretch=12
+at 0.1-0.3 spark rate=50 dir=0,1,0 spread=70 speed=4..9 rise=-14 drag=1 lands life=0.3..0.5 size=0.055>0.02 stretch=5 color=main>edge
+at 0.04-0.34 bolt rate=30 dir=any long=0.7..1.7 size=0.3 life=0.07..0.11 width=0.07 points=3 rough=0.8
+at 0 shake amount=0.035>0.01>0 life=0.45
+at 0 blur amount=0.05>0 life=0.16
+at 0 light size=10 amount=4>1.5>0 life=0.42

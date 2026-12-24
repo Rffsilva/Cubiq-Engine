@@ -1,0 +1,11 @@
+flare teleport_out "someone vanishes: the body tears into upright lines of light round a last bright outline; hide them at 0.1 s"
+color main #6ad0ff
+color core #ffffff
+color edge #2a50e8
+at 0 figure of=beam on=body follow=no behind=-0.2 rough=0.4 size=1 fade=1 eaten=0>0.3>1 color=core>main life=0.25
+at 0 spark count=30 on=body within=body dir=up speed=3..12 size=0.07>0.03 stretch=16>8 life=0.18..0.4 color=core>main
+at 0.04-0.3 shard rate=60 on=body within=body dir=up spread=20 speed=1..4 rise=1 size=0.05..0.12 life=0.2..0.4 color=main spin=0
+at 0 ring on=body pos=0,0.5h,0 follow=no face=ground size=1h>0.1h:in width=0.1>0.5 life=0.2
+at 0.18 gleam on=body pos=0,0.55h,0 follow=no size=0>1.1h>0 stretch=1.6 turn=0 life=0.18 color=core
+at 0 ring on=body follow=no face=ground size=0.3h>1.3h:out width=0.3>0.03 life=0.35
+at 0 light on=body pos=0,0.5h,0 follow=no size=6 amount=2>0 life=0.35
