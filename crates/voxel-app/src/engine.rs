@@ -372,6 +372,11 @@ impl Engine {
         l.toon_shadow = p.toon_shadow;
         l.outline_own = if p.outline_colour.is_some() { 0.0 } else { 1.0 };
         l.outline_colour = p.outline_colour.unwrap_or_default();
+        l.rim_on = if p.rim_colour.is_some() { 1.0 } else { 0.0 };
+        l.rim_colour = p.rim_colour.unwrap_or_default();
+        l.toon_tones = p.toon_tones;
+        l.line_swell = p.line_swell;
+        l.ink = p.ink;
         self.renderer.wind = voxel_render::strands::Wind {
             strength: p.wind,
             heading: p.wind_heading,
@@ -382,6 +387,8 @@ impl Engine {
             contrast: p.contrast,
             warmth: p.warmth,
             vignette: p.vignette,
+            ink: p.ink,
+            keep: p.ink_keep,
         };
     }
 }

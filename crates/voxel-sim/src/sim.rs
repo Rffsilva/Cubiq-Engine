@@ -472,6 +472,8 @@ impl Sim {
             rot: None,
             rig: Some(PLAYER_RIG.into()),
             anim: None,
+            acting: None,
+            drawn: None,
             body: None,
             walk: None,
             projectile: None,
@@ -614,7 +616,19 @@ impl Sim {
                 e.untouchable = false;
             }
             if e.anim.as_ref().and_then(|a| a.until).is_some_and(|u| tick >= u) {
-                e.anim = None;
+                e.set_anim(None, tick);
+            }
+            if let Some(a) = &mut e.acting {
+                a.tidy(tick);
+                if a.is_empty() {
+                    e.acting = None;
+                }
+            }
+            if let Some(d) = &mut e.drawn {
+                d.tidy(tick);
+                if d.is_empty() {
+                    e.drawn = None;
+                }
             }
             if !e.effects.is_empty() {
                 e.effects.retain(|m| m.until.is_none_or(|u| tick < u));

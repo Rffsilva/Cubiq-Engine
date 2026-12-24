@@ -1,0 +1,7 @@
+flare backdrop_burst "the room is gone: painted rays burst from the blow, only the fighters stay"
+color main #d42a1c
+color core #ffe9a0
+color edge #3a0508
+at 0 flash color=core amount=0.7>0 life=0.07
+at 0 backdrop of=burst on=here life=0.6
+at 0 shake amount=0.02>0 life=0.3

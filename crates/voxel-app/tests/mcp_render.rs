@@ -651,8 +651,8 @@ fn a_drawn_effect_shows_in_its_sheet() {
     assert!(all > one && one > 300 && tall > low, "{all} {one}, {tall} {low}");
 }
 
-/// Issue #179: `figure_light = "toon"` draws smooth figures in two flat
-/// tones with a line round them; the world around is lit as before.
+/// Issues #179 and #184: `figure_light = "toon"` draws smooth figures, and
+/// the voxel world beside them, in two flat tones with a line round them.
 #[test]
 #[ignore = "needs a GPU; run with --ignored"]
 fn toon_figures_have_a_drawn_line() {
@@ -666,6 +666,10 @@ fn toon_figures_have_a_drawn_line() {
     assert!(w["report"].as_str().is_some_and(|r| !r.contains("WRONG")), "{w}");
     c.ok("entity_place", json!({"kind": "spawn", "pos": [0, 0, -6]}));
     c.ok("entity_place", json!({"kind": "npc", "pos": [0, 0, 0], "rig": "hero", "yaw": 90}));
+    // A voxel block on the left, in front of the sky.
+    c.ok("material_define", json!({"name": "oak", "color": "#a0703a", "roughness": 0.8}));
+    let block = json!({"kind": "box", "min": [-1.0, 0, -1.5], "max": [-0.5, 2.6, -1.0]});
+    c.ok("edit", json!({"ops": [{"op": "fill", "shape": block, "material": "oak"}]}));
     let view = json!({"camera": {"position": [0, 1.15, 1.5], "look_at": [0, 1.0, 0]}, "width": 120, "height": 160, "mark_entities": false});
     let shot = |c: &mut Client, light: Value| {
         c.ok("lighting_set", light);
@@ -683,7 +687,16 @@ fn toon_figures_have_a_drawn_line() {
     let blue = |p: &voxel_api::render::Image| p.rgba.chunks(4).filter(|q| q[2] > 120 && q[0] < 40 && q[1] < 40).count();
     assert!(blue(&real) < 5, "no line in real light: {}", blue(&real));
     assert!(blue(&toon) > 150, "a blue line round the figure: {}", blue(&toon));
-    // The world beside the figure is the same.
-    let edge = changed_in(&real, &toon, (0, 0, 20, 160));
-    assert!(edge < 0.02, "only the figure changes: {edge}");
+    // The block has its line too, where it stands against the sky.
+    let left = |p: &voxel_api::render::Image| {
+        (0..80u32)
+            .flat_map(|y| (0..50u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let i = ((y * p.width + x) * 4) as usize;
+                p.rgba[i + 2] > 120 && p.rgba[i] < 40 && p.rgba[i + 1] < 40
+            })
+            .count()
+    };
+    assert!(left(&toon) > 10, "a blue line round the block: {}", left(&toon));
+    assert!(left(&real) == 0);
 }

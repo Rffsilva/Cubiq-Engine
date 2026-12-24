@@ -135,6 +135,8 @@ pub fn bare() -> Rig {
     Rig {
         description: "A person with elbows, knees, wrists, ankles and a bending back, 1.75 m, facing +x: for movements written in Kata. Built into the engine.".into(),
         smooth: None,
+layers: Vec::new(),
+grips: Vec::new(),
         parts,
         clips: Default::default(),
     }
