@@ -114,6 +114,8 @@ struct Set {
     /// Where held things point, in the world.
     ways: Vec<Option<DVec3>>,
     up: f64,
+    /// Hands and feet that end short of where they are put, metres.
+    short: Vec<(usize, f64)>,
 }
 
 /// A forearm's roll as a turn: on both sides + brings the palm down.
@@ -244,6 +246,14 @@ fn set(body: &Body, b: &Beat) -> Set {
     };
     let mut rolled: Vec<f64> = (0..n).map(|i| b.pose.rolls.get(&i).copied().unwrap_or(0.0)).collect();
     let root = DVec3::new(0.0, stand.y + up, 0.0);
+    let stands = place(body, root, &turns);
+    let short = (b.pose.reach.iter())
+        .filter(|(end, _)| limb(body, **end).is_some())
+        .map(|(&end, at)| {
+            let to = goal(end, at).0 + DVec3::Y * if at.hips { root.y } else { 0.0 };
+            (end, stands.at[end].distance(to))
+        })
+        .collect();
     let mut ways = vec![None; body.held.len()];
     for (&k, point) in &b.pose.points {
         let Some(h) = body.held.get(k) else { continue };
@@ -295,6 +305,7 @@ fn set(body: &Body, b: &Beat) -> Set {
         rolls: rolled,
         ways,
         up,
+        short,
     }
 }
 
@@ -342,6 +353,16 @@ impl Kata {
             (_, Some(b)) => format!("{b}_l"),
             _ => on,
         })
+    }
+
+    /// Hands and feet put further away than the limb is long: the played
+    /// second, the bone and how much is missing, metres.
+    pub(crate) fn short(&self) -> Vec<(f64, usize, f64)> {
+        let of = |b: &Beat| {
+            let t = self.played(b.t);
+            set(&self.body, b).short.into_iter().map(move |(i, d)| (t, i, d))
+        };
+        self.beats.iter().flat_map(of).filter(|x| x.2 > 0.12).collect()
     }
 
     /// The movement at `fps` frames a second.

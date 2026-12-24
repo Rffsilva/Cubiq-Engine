@@ -126,11 +126,13 @@ fn line(body: &Body, p: &Placed, i: usize) -> (DVec3, DVec3) {
 struct Aimed<'a> {
     who: &'a str,
     part: &'a str,
+    /// How far along a held thing, 1 is its tip.
+    along: f64,
     off: Option<DVec3>,
     when: Option<f64>,
 }
 
-/// `b.head`, `b.chest+0,0.1,0`, `b.head@2.4`.
+/// `b.head`, `b.chest+0,0.1,0`, `b.head@2.4`, `b.sword*0.5`.
 fn aimed(v: &str) -> Option<Aimed<'_>> {
     let (who, rest) = v.split_once('.')?;
     if !who.starts_with(|c: char| c.is_alphabetic()) {
@@ -151,7 +153,17 @@ fn aimed(v: &str) -> Option<Aimed<'_>> {
         }
         None => (rest, None),
     };
-    Some(Aimed { who, part, off, when })
+    let (part, along) = match part.split_once('*') {
+        Some((p, x)) => (p, x.parse().ok()?),
+        None => (part, 1.0),
+    };
+    Some(Aimed {
+        who,
+        part,
+        along,
+        off,
+        when,
+    })
 }
 
 /// Write the places on others as numbers. `sofar`: how everyone moved the
@@ -202,7 +214,7 @@ fn aim(me: &Fighter, all: &[Fighter], sofar: &BTreeMap<String, Played>) -> Resul
                 let p = &p[f];
                 let mut skin = 0.0;
                 if let Some(h) = m.body.held.iter().find(|h| h.name == a.part) {
-                    to = other.out(h.tip(p));
+                    to = other.out(h.fist(p).lerp(h.tip(p), a.along));
                 } else if let Some(i) = m.body.index(a.part) {
                     let (x, y) = line(&m.body, p, i);
                     to = other.out((x + y) / 2.0);

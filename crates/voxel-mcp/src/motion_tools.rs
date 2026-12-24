@@ -707,7 +707,7 @@ impl VoxelServer {
     }
 
     #[tool(
-        description = "Two to six fighters on one clock: says for every hit, heavy_hit and launch event whether it lands (metres to the nearest part of another), who goes through whom, and if they freeze at different moments, with each one's own verdict. In a source, a hand or foot may be put on another's body: `hand_r on=b.head`, `foot_r on=b.chest+0,0.1,0`, `on=b.sword@1.2`; the answer has the text with the numbers worked out. `shared` lines (freeze, tempo) go to all; `save_as` saves each as a clip. Example: {\"fighters\": [{\"name\": \"a\", \"motion\": \"heavy_punch\"}, {\"name\": \"b\", \"motion\": \"hit_head\", \"at\": [1.5, 0], \"face\": 180}]}."
+        description = "Two to six fighters on one clock: says for every hit, heavy_hit and launch event whether it lands (metres to the nearest part of another), who goes through whom, and if they freeze at different moments, with each one's own verdict. In a source, a hand or foot may be put on another's body: `hand_r on=b.head`, `foot_r on=b.chest+0,0.1,0`, `on=b.sword@1.2`, `on=b.sword*0.5` (halfway along the blade); the answer has the text with the numbers worked out. `shared` lines (freeze, tempo) go to all; `save_as` saves each as a clip. Example: {\"fighters\": [{\"name\": \"a\", \"motion\": \"heavy_punch\"}, {\"name\": \"b\", \"motion\": \"hit_head\", \"at\": [1.5, 0], \"face\": 180}]}."
     )]
     async fn motion_together(
         &self,

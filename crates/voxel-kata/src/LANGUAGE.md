@@ -299,7 +299,7 @@ nothing, 38 were nearer to a real take of that move than to any of the
 - `scores`: body (joints people have), weight (feet, balance, falling),
   flow (moves that lead into each other), job (`meant`).
 - `looks_like`: the nearest real movements by name, with how sure.
-- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `edge_off`, `too_fast`, `in_the_floor`,
+- `problems`: `beyond_joint`, `through_body`, `lost_grip`, `out_of_reach`, `edge_off`, `too_fast`, `in_the_floor`,
   `jolt` (the whole body changes speed at once), `floating` (does not fall at the speed of gravity), `hovering`,
   `sliding_feet`, `off_balance`, `shaking`, `pop`, `dead_parts` (parts
   that never move), `robotic` (everything peaks at once), `loop_seam`,
@@ -417,7 +417,8 @@ on another's body by name:
     at 0.40 blow snap: hand_r on=b.chest+0,0.1,0     // exactly there: + forward,up,right in the scene
     pose lock: sword aim_on=b.neck@1.2               // in a pose, say when (seconds of this text)
 
-- `b.sword` is the tip of what b holds. The answer has each text with the
+- `b.sword` is the tip of what b holds, `b.sword*0.5` halfway from its fist
+  (a parry). The answer has each text with the
   numbers worked out, so a fighter can be played alone.
 - A reaction starts on the second of the blow, and the body moves away
   from it. Give the freezes to both (`shared: "freeze 0.42 0.1"`) a

@@ -1832,6 +1832,33 @@ pub struct Blow {
 /// Look at a movement written in Kata, by what it says it is for and the
 /// style it is in.
 pub fn look_kata(k: &crate::Kata) -> Seen {
+    let mut seen = look_played(k);
+    // The worst of each hand and foot.
+    let mut short = k.short();
+    short.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut told = std::collections::BTreeSet::new();
+    for (t, i, d) in short {
+        if !told.insert(i) {
+            continue;
+        }
+        let name = &k.body.bones[i].name;
+        let what = format!("the {} ends {d:.2} m short of where it is put at {t:.2} s", said(name));
+        let fix = if stem(name) == "foot" {
+            "bring the place nearer to the hips (`on=` counts from the start, `at=` from under the hips), or lift that foot in between; a foot that is too far away also pulls the hips down"
+        } else {
+            "bring the place nearer to that shoulder, or lean and turn the chest toward it"
+        };
+        seen.problems.push(Trouble {
+            level: "warn",
+            kind: "out_of_reach",
+            what,
+            fix: fix.into(),
+        });
+    }
+    seen
+}
+
+fn look_played(k: &crate::Kata) -> Seen {
     let m = k.motion(FPS);
     let meant = k.meant.as_ref().map(|x| x.what.to_lowercase());
     let meant = meant.as_deref();

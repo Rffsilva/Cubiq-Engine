@@ -629,6 +629,47 @@ fn pair(a: &str, b: &str) -> Result<voxel_kata::together::Together, String> {
 const STANDS: &str = "body human\nstyle anime\nat 0: hips bend=0\nat 1.0: hips bend=0\n";
 
 #[test]
+fn a_hand_meets_the_middle_of_a_blade() {
+    let guard = "body human\nstyle anime\nhold sword hand_r length=0.9 butt=0.2\nat 0: hand_r at=0.4,1.1,0.1; sword to=0,1,0\nat 1: hand_r at=0.4,1.1,0.1; sword to=0,1,0\n";
+    let hand =
+        |on: &str| format!("body human\nstyle anime\nat 0: hips fwd=0.5\nat 0.5: hips fwd=0.5; hand_r on={on}\nat 1: hips fwd=0.5\n");
+    let y = |on: &str| {
+        let t = pair(&hand(on), guard).unwrap();
+        let line = t.fighters[0].source.lines().find(|l| l.contains("on=")).unwrap().to_string();
+        line.rsplit("on=")
+            .next()
+            .unwrap()
+            .split(',')
+            .nth(1)
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
+    let (mid, tip) = (y("b.sword*0.5+0,0,0"), y("b.sword+0,0,0"));
+    assert!((tip - mid - 0.45).abs() < 0.02, "{mid} {tip}");
+}
+
+#[test]
+fn a_place_too_far_away_is_said() {
+    let far = |x: f64| {
+        eyes::look_kata(
+            &parse(&format!(
+                "body human\nat 0: foot_l on=0,0,-0.1\nat 1: hips fwd=0.1; foot_l on={x},0,-0.1\n"
+            ))
+            .unwrap(),
+        )
+    };
+    let said = |x: f64| {
+        far(x)
+            .problems
+            .iter()
+            .any(|p| p.kind == "out_of_reach" && p.what.contains("left foot"))
+    };
+    assert!(said(3.0));
+    assert!(!said(0.3));
+}
+
+#[test]
 fn a_fist_finds_the_other_fighter() {
     let blow = |place: &str| {
         format!(
