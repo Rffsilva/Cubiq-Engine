@@ -1,0 +1,15 @@
+// A heavy straight: the whole body coils back and waits, then is through the target in two pictures, locked at full stretch.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose coil: hips turn=66 bend=-14 lean=-8; spine bend=-4 twist=14; chest twist=14 bend=-4; neck twist=-32; head twist=-55 bend=12; hand_l on=0.36,1.46,0.04; hand_r on=-0.82,0.84,0.10; foot_l on=0.50,0,0.03; foot_r on=-0.55,0,-0.06
+pose blow: hips turn=-35 bend=20; spine bend=12 twist=-14; chest bend=6 twist=-18; neck twist=14; head twist=50 bend=-26; hand_r on=1.40,1.24,0.04; arm_l swing=-50 spread=40; elbow_l bend=100; foot_l on=1.00,0,-0.06; foot_r on=-0.27,0,0.10; foot_r point=40
+at 0 ready: hips up=-0.20
+at 0.15 coil out: hips up=-0.27 fwd=-0.20
+at 0.35 coil: hips up=-0.31 fwd=-0.25; hand_l on=0.33,1.44,0.04; hand_r on=-0.86,0.80,0.10; foot_l point=2; foot_r point=2
+at 0.4 blow linear: hips up=-0.27 fwd=0.45
+at 0.55 blow: hips up=-0.285 fwd=0.485; hand_r on=1.43,1.23,0.04
+at 0.85 ready stop: hips up=-0.20 fwd=0.45
+event 0.35-0.41 trail hand_r
+event 0.4 heavy_hit hand_r
+freeze 0.4 0.07

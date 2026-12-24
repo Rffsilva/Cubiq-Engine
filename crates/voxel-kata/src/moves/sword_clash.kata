@@ -1,0 +1,15 @@
+// Blade against blade: the whole body drives into it from the back foot, gives a little, drives again, trembling; a loop.
+body human height=1.75
+style anime
+loop
+hold sword hand_r length=0.95 butt=0.25 blade
+grip hand_l sword at=-0.16
+pose lock: hips turn=15 bend=24; spine bend=14; chest bend=6; neck bend=-8; head twist=-14 bend=-18; hand_r at=0.61,1.14,-0.10; sword to=0.15,1.00,-0.40 edge=front; foot_l at=0.37,0,-0.24; foot_r at=-0.74,0,0.32
+at 0 lock: hips up=-0.30
+at 0.5 lock: hips up=-0.32 fwd=0.05; hand_r at=0.61,1.12,-0.11; sword to=0.25,1.00,-0.43 edge=front
+at 1.0 lock: hips up=-0.31 fwd=-0.03; hand_r at=0.56,1.13,-0.09; sword to=0.01,1.00,-0.33 edge=front
+at 1.4 lock: hips up=-0.30 fwd=0
+wave chest twist=1 bend=0.8 every=0.14
+wave spine bend=0.8 every=0.35
+wave head bend=1.2 every=0.1
+wave hips lean=0.7 every=0.12

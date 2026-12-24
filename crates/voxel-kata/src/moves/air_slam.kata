@@ -1,0 +1,19 @@
+// In the air at 3 m: both fists clasped high behind the head, the body arched like a bow and held, then hammered down as the body jackknifes; falls into a crouch.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose float: hips bend=8; spine bend=6; chest bend=4; head bend=-6; arms swing=60 spread=30; elbows bend=60; leg_l swing=50; knee_l bend=80; leg_r swing=5; knee_r bend=50; feet point=30
+pose bow: hips bend=-26; spine bend=-18; chest bend=-18; neck bend=6; head bend=34; arms swing=196 spread=-4 twist=20; elbows bend=62; leg_l swing=-8; knee_l bend=95; leg_r swing=-28; knee_r bend=70; feet point=40
+pose slam: hips bend=46; spine bend=26; chest bend=22; neck bend=-10; head bend=-22; arms swing=128 spread=-16; elbows bend=2; leg_l swing=104; knee_l bend=100; leg_r swing=12; knee_r bend=10; feet point=40
+pose crouch: hips turn=20 bend=40; spine bend=20; chest bend=10; neck bend=-10; head bend=-42 twist=-14; arm_l swing=10 spread=50; arm_r swing=-20 spread=55; elbows bend=30; foot_l at=0.32,0,-0.24; foot_r at=-0.34,0,0.26
+at 0 float: hips up=3.0
+at 0.10 bow snap: hips up=3.16 fwd=-0.08
+at 0.36 bow: hips up=3.20 fwd=-0.12 bend=-30
+at 0.42 slam snap: hips up=3.05 fwd=0.15
+at 0.66 slam: hips up=2.94 fwd=0.18
+at 0.86 crouch linear: hips up=-0.50 fwd=0.30
+at 1.10 crouch: hips up=-0.54 fwd=0.32
+at 1.36 ready stop: hips up=-0.20 fwd=0.32
+event 0.36-0.44 trail hand_r
+event 0.42 heavy_hit hand_r
+event 0.86 land foot_l

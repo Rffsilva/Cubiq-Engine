@@ -670,6 +670,62 @@ fn scripts_for_other_worlds_do_not_start_in_this_one() {
     assert!(note.ends_with(": elsewhere, unused"), "{note}");
 }
 
+/// Scripts hear of the moments of a clip on the tick they are reached: a
+/// held clip holds them, and one at the very end of a clip still counts.
+#[test]
+fn scripts_hear_the_moments_of_a_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"
+game.on("clip_event", function(id, name, part, clip)
+    game.log(game.entity(id).name, name, tostring(part), clip, game.tick() - start)
+end)
+game.on("join", function(p)
+    start = game.tick()
+    local function npc(name)
+        return game.spawn{kind = "npc", name = name, pos = {x = 3, y = 0, z = 0}, rig = "one"}
+    end
+    game.play(npc("plain"), "blow", {once = true})
+    game.play(npc("fast"), "blow", {once = true, speed = 2})
+    game.play(npc("late"), "blow", {once = true, from = 0.6})
+    game.play(npc("still"), "blow", {once = true, from = 0.3, speed = 0})
+end)
+"#;
+    let mut core = server(dir.path(), &[("main", main), ("goal", "return {}")]);
+    let mut rig = (*core.session.rig_shared("player").unwrap()).clone();
+    let kata =
+        voxel_kata::parse("body human\nat 0: arm_r swing=0\nat 1: arm_r swing=90\nevent 0 begin\nevent 0.5 hit hand_r\nevent 1.0 done\n")
+            .unwrap();
+    let (blow, _) = voxel_anim::kata::clip(&rig, &kata, false);
+    rig.clips.insert("blow".into(), blow);
+    core.session.rig_save("one", &rig).unwrap();
+    core.connect(1, VERSION, "ann", true).unwrap();
+    for _ in 0..70 {
+        core.tick();
+    }
+    let (info, err) = logs(&mut core);
+    assert!(err.is_empty(), "{err:?}");
+    let of = |who: &str| -> Vec<(String, i64)> {
+        info.iter()
+            .filter_map(|l| l.strip_prefix(&format!("[main] {who} ")))
+            .map(|l| {
+                let (what, tick) = l.rsplit_once(' ').unwrap();
+                (what.to_string(), tick.parse::<f64>().unwrap() as i64)
+            })
+            .collect()
+    };
+    let near = |who: &str, want: &[(&str, i64)]| {
+        let got = of(who);
+        assert_eq!(got.len(), want.len(), "{who}: {info:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(g.0 == w.0 && (g.1 - w.1).abs() <= 1, "{who}: {got:?}");
+        }
+    };
+    near("plain", &[("begin nil blow", 0), ("hit hand_r blow", 15), ("done nil blow", 30)]);
+    near("fast", &[("begin nil blow", 0), ("hit hand_r blow", 8), ("done nil blow", 15)]);
+    near("late", &[("done nil blow", 12)]);
+    near("still", &[]);
+}
+
 /// Dev team issue #152: a clip of one second held at 0.3 s for ten ticks
 /// ends ten ticks later and shows the same pose meanwhile; `speed` and
 /// `from` change how long it takes.

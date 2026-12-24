@@ -300,7 +300,7 @@ fn clip(length: f64, looping: bool, tracks: Vec<(&str, Vec<Key>)>, events: Vec<(
         length,
         looping,
         tracks: tracks.into_iter().map(|(n, k)| (n.to_string(), k)).collect(),
-        events: events.into_iter().map(|(t, n)| ClipEvent { t, name: n.into() }).collect(),
+        events: events.into_iter().map(|(t, n)| ClipEvent::new(t, n)).collect(),
         speed: None,
     }
 }

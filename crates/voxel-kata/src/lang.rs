@@ -107,6 +107,16 @@ pub struct Wave {
     pub span: Option<(f64, f64)>,
 }
 
+/// A moment, or a stretch of time, that effects, sounds and scripts use.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub t: f64,
+    pub until: Option<f64>,
+    pub name: String,
+    /// The bone or held thing it happens on.
+    pub on: Option<String>,
+}
+
 /// What the movement is for, and the checks that go with it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Meant {
@@ -134,7 +144,16 @@ pub struct Kata {
     pub airs: Vec<(f64, f64)>,
     pub plants: Vec<(usize, f64, f64)>,
     pub grips: Vec<Grip>,
-    pub events: Vec<(f64, String)>,
+    pub events: Vec<Event>,
+    /// Stops of the whole movement: at, for how long.
+    pub freezes: Vec<(f64, f64)>,
+    /// Stretches that go faster or slower: from, to, how fast.
+    pub tempo: Vec<(f64, f64, f64)>,
+    /// Drawn anew this many times a second and still in between, as drawn
+    /// films are; none: smooth.
+    pub step: Option<f64>,
+    /// Judged as a drawn fight, not as a person.
+    pub anime: bool,
     pub base: Option<Base>,
 }
 
@@ -159,6 +178,8 @@ struct Reader<'a> {
     once: bool,
     /// The text says whose body it is.
     body_said: bool,
+    /// Events of its base.
+    inherited: Vec<Event>,
 }
 
 pub fn parse(src: &str) -> Result<Kata, Vec<Problem>> {
@@ -195,6 +216,10 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
             plants: Vec::new(),
             grips: Vec::new(),
             events: Vec::new(),
+            freezes: Vec::new(),
+            tempo: Vec::new(),
+            step: None,
+            anime: false,
             base: None,
         },
         poses: BTreeMap::new(),
@@ -203,6 +228,7 @@ fn parse_deep(src: &str, lookup: Lookup, depth: usize) -> Result<Kata, Vec<Probl
         lookup,
         depth,
         body_said: false,
+        inherited: Vec::new(),
         once: false,
     };
     r.poses.insert("stand".into(), Pose::default());
@@ -276,8 +302,7 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-const STATEMENTS: &str =
-    "body, bone, length, loop, once, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event";
+const STATEMENTS: &str = "body, bone, length, loop, once, in_place, mirror, speed, lag, meant, base, pose, at, track, path, wave, air, plant, hold, grip, event, freeze, tempo, step, style";
 
 /// Directions for `point=`, in the parent's frame.
 fn direction(s: &str, name: &str) -> Option<DVec3> {
@@ -424,12 +449,59 @@ impl Reader<'_> {
                 }
             }
             "event" => {
-                let mut w = rest.split_whitespace();
-                match (w.next().and_then(num), w.next()) {
-                    (Some(t), Some(n)) => self.k.events.push((t, n.to_string())),
-                    _ => self.bad("event needs a time and a name: event 0.42 hit"),
+                let w: Vec<&str> = rest.split_whitespace().collect();
+                let when = w
+                    .first()
+                    .and_then(|t| num(t).map(|t| (t, None)).or_else(|| span(t).map(|(a, b)| (a, Some(b)))));
+                match (when, w.get(1)) {
+                    (Some((t, until)), Some(n)) if w.len() <= 3 && t >= 0.0 => {
+                        let on = w.get(2).map(|o| o.to_string());
+                        if let Some(o) = &on
+                            && self.thing(o).is_none()
+                            && self.bones(o).len() > 1
+                        {
+                            self.bad(format!("event: '{o}' is two bones, name one ({o}_l) or write a line for each"));
+                        }
+                        self.k.events.push(Event {
+                            t,
+                            until,
+                            name: n.to_string(),
+                            on,
+                        })
+                    }
+                    _ => self.bad(
+                        "event needs a time or a span, a name, and maybe the bone or held thing it is on: event 0.42 hit hand_r, event 0.3-0.5 trail sword",
+                    ),
                 }
             }
+            "freeze" => {
+                let w: Vec<Option<f64>> = rest.split_whitespace().map(num).collect();
+                match w[..] {
+                    [Some(t), Some(d)] if t >= 0.0 && (0.0..=10.0).contains(&d) => self.k.freezes.push((t, d)),
+                    _ => self.bad("freeze needs a time and how long, seconds: freeze 0.42 0.08"),
+                }
+            }
+            "tempo" => {
+                let w: Vec<&str> = rest.split_whitespace().collect();
+                match (w.first().and_then(|s| span(s)), w.get(1).and_then(|s| num(s)), w.len()) {
+                    (Some((a, b)), Some(f), 2) if (0.05..=20.0).contains(&f) => {
+                        if self.k.tempo.iter().any(|x| a < x.1 - 1e-9 && x.0 < b - 1e-9) {
+                            self.bad("two tempo spans overlap");
+                        }
+                        self.k.tempo.push((a, b, f));
+                    }
+                    _ => self.bad("tempo needs a span and a factor from 0.05 to 20: tempo 0.3-0.5 0.25 is a quarter as fast"),
+                }
+            }
+            "step" => match num(rest) {
+                Some(s) if (4.0..=30.0).contains(&s) => self.k.step = Some(s),
+                _ => self.bad("step is poses a second, 4 to 30: step 12 is drawn on twos"),
+            },
+            "style" => match rest {
+                "anime" => self.k.anime = true,
+                "real" => self.k.anime = false,
+                _ => self.bad("style is anime or real"),
+            },
             _ => {
                 let hint = nearest(first, STATEMENTS.split(", ")).map_or(String::new(), |n| format!(", did you mean '{n}'?"));
                 self.bad(format!("'{first}' is not a statement{hint} (statements: {STATEMENTS})"));
@@ -614,10 +686,23 @@ impl Reader<'_> {
                     let mine = std::mem::replace(&mut self.k.body, body).held;
                     // Its hands hold on at its own times.
                     for o in self.k.body.held.iter_mut().flat_map(|h| &mut h.also) {
-                        o.span = o.span.map(|(a, b)| (a / k.speed - from, b / k.speed - from));
+                        o.span = o.span.map(|(a, b)| (k.played(a) - from, k.played(b) - from));
                     }
                     self.k.body.held.extend(mine);
                     self.k.looped |= k.looped && to.is_none() && from == 0.0;
+                    self.k.anime |= k.anime;
+                    self.k.step = self.k.step.or(k.step);
+                    // Its moments come along, at the times they play.
+                    let upto = to.unwrap_or(f64::MAX) + 1e-6;
+                    self.inherited.extend(k.events.iter().filter_map(|e| {
+                        let t = k.played(e.t);
+                        (t >= from - 1e-6 && t <= upto).then(|| Event {
+                            t: (t - from).max(0.0),
+                            until: e.until.map(|u| k.played(u).min(upto) - from),
+                            name: e.name.clone(),
+                            on: k.side_of(e),
+                        })
+                    }));
                     self.k.base = Some(Base {
                         kata: Box::new(k),
                         from,
@@ -775,7 +860,7 @@ impl Reader<'_> {
                     _ => &mut p.right,
                 } = Some(x);
             }
-            "to" => match direction(v, &name) {
+            "to" => match heading_to(v, &name) {
                 Some(d) => {
                     // Shortest turn from where the bone points at rest.
                     let rest = self.rest_direction(b);
@@ -784,7 +869,7 @@ impl Reader<'_> {
                     self.free_limb(p, b);
                 }
                 None => self.bad(format!(
-                    "{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up)"
+                    "{name} to={v}: directions are front, back, up, down, out, in, left, right, joined with + (front+up), or forward,up,right (1,0.4,0)"
                 )),
             },
             "at" | "on" => match triple(v) {
@@ -980,6 +1065,10 @@ impl Reader<'_> {
     fn finish(mut self) -> Result<Kata, Vec<Problem>> {
         self.line = 1;
         self.k.looped &= !self.once;
+        // Naming a moment of the base again puts it elsewhere.
+        let mut more = std::mem::take(&mut self.inherited);
+        more.retain(|e| self.k.events.iter().all(|x| x.name != e.name));
+        self.k.events.append(&mut more);
         for p in self.k.body.check() {
             self.bad(p);
         }

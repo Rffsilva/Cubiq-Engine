@@ -1,0 +1,14 @@
+// A short push with one palm at close range that lets a burst of energy go.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose coil: hips turn=62 bend=8; spine bend=8 twist=12; chest bend=4 twist=16; neck twist=-30; head twist=-56 bend=-4; hand_r at=0.10,1.06,0.40; elbow_r roll=50; hand_r spread=60; hand_l at=0.30,1.20,-0.40; foot_l on=0.44,0,0.02; foot_r on=-0.50,0,-0.02
+pose push: hips turn=-20 bend=16; spine bend=8 twist=-12; chest bend=6 twist=-16; neck twist=16 bend=-6; head twist=30 bend=-20; arm_r to=front+front+front+front+front+front+front+front+front+front+up+up+up+up+up+up+right+right+right; elbow_r bend=0 roll=90; hand_r spread=75; hand_l at=0.0,0.98,-0.34; foot_l on=0.88,0,-0.06; foot_r on=-0.44,0,0.04; foot_r point=35
+at 0 ready: hips up=-0.20
+at 0.10 coil out: hips up=-0.28 fwd=-0.08
+at 0.24 coil: hips up=-0.30 fwd=-0.10
+at 0.29 push linear: hips up=-0.30 fwd=0.26
+at 0.50 push: hips up=-0.31 fwd=0.29
+at 0.76 ready stop: hips up=-0.20 fwd=0.25
+event 0.24-0.30 trail hand_r
+event 0.29 fire hand_r

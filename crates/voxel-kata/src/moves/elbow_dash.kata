@@ -1,0 +1,19 @@
+// Sinks low, crosses two and a half metres in an instant and drives the front elbow in.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose coil: hips turn=8 bend=30; spine bend=16 twist=16; chest bend=10 twist=22; neck twist=-14 bend=-10; head twist=-30 bend=-34; hand_l on=0.40,0.94,0.10; arm_r swing=-55 spread=40; elbow_r bend=60; foot_l on=0.42,0,-0.05; foot_r on=-0.66,0,0.08; foot_r point=40
+pose fly: hips turn=30 bend=44; spine bend=12 twist=4; chest bend=6 twist=6; neck bend=-14 twist=-10; head twist=-30 bend=-34; arm_l swing=30 spread=20; elbow_l bend=130; arm_r swing=-60 spread=25; elbow_r bend=15; foot_l at=0.42,0.16,-0.12; foot_r at=-0.72,0.22,0.06; foot_r point=50
+pose drive: hips turn=72 bend=4 lean=-20; spine lean=-8 twist=6; chest lean=-6 twist=6; neck twist=-26 lean=10; head twist=-58 lean=12; arm_l spread=126 swing=40; elbow_l bend=138; arm_r spread=62 swing=-10; elbow_r bend=10; foot_l on=2.92,0,0.02; foot_r on=1.72,0,0.00; foot_r point=20
+at 0 ready: hips up=-0.20
+at 0.13333 coil out: hips up=-0.36 fwd=-0.10
+at 0.33333 coil: hips up=-0.385 fwd=-0.14; hand_l on=0.38,0.92,0.12; foot_l point=2; foot_r point=42
+at 0.36667 fly linear: hips up=-0.33 fwd=0.60
+at 0.41667 fly linear: hips up=-0.31 fwd=1.85
+at 0.45 drive linear: hips up=-0.31 fwd=2.48
+at 0.63333 drive: hips up=-0.325 fwd=2.51; foot_l point=2; foot_r point=22
+at 0.95 ready stop: hips up=-0.20 fwd=2.50
+freeze 0.45 0.06667
+event 0.33333-0.45 dash hips
+event 0.41667-0.46 trail elbow_l
+event 0.45 heavy_hit elbow_l

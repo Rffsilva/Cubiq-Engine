@@ -23,7 +23,10 @@ fn every_ready_movement_is_a_true_clip_of_the_human() {
         let there = compare(&kata.motion(60.0), &motion_of(&rig, &clip));
         // The rig has no toes or fingers, so joints are compared, not tips;
         // some moves are written for other heights, so paths differ a bit.
-        for (what, most) in [("position", 60.0), ("pose", 15.0), ("turns", 3.0)] {
+        // Drawn moves cross in two or three pictures, so a hair of timing
+        // is more millimetres.
+        let pose = if kata.anime { 25.0 } else { 15.0 };
+        for (what, most) in [("position", 60.0), ("pose", pose), ("turns", 3.0)] {
             let m = there.measures.iter().find(|m| m.name == what).unwrap();
             assert!(
                 m.error < most,
@@ -155,4 +158,46 @@ fn baked_clips_are_up_to_date() {
             }
         }
     }
+}
+
+#[test]
+fn moments_sit_on_the_parts_of_a_rig() {
+    let kata = voxel_kata::parse(
+        "body human\nhold sword hand_r length=0.9 blade\nat 0: arm_r swing=20\nat 1: arm_r swing=80\n\
+         event 0.2-0.6 trail sword\nevent 0.5 hit hand_l\nevent 0.7 step\n",
+    )
+    .unwrap();
+    for who in ["human", "player"] {
+        let rig = builtin_rig(who).unwrap();
+        let (clip, _) = clip(&rig, &kata, false);
+        let find = |n: &str| clip.events.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("{who} {n}"));
+        let trail = find("trail");
+        assert_eq!(trail.part.as_deref(), Some("hand_r"), "{who}");
+        assert!((trail.t - 0.2).abs() < 1e-6 && (trail.until.unwrap() - 0.6).abs() < 1e-6);
+        let [a, b] = trail.line.expect("a line").map(glam::DVec3::from_array);
+        assert!((0.6..1.0).contains(&a.distance(b)), "{who}: {}", a.distance(b));
+        let hit = find("hit");
+        assert_eq!((hit.part.as_deref(), hit.until), (Some("hand_l"), None));
+        assert!(hit.line.is_some());
+        let step = find("step");
+        assert!(step.part.is_none() && step.line.is_none());
+        // A stretch is on from its start to its end.
+        for (t, on) in [(0.1, false), (0.2, true), (0.5, true), (0.61, false)] {
+            assert_eq!(clip.active(t).iter().any(|e| e.name == "trail"), on, "{who} {t}");
+        }
+        // It lives through a rig file.
+        let back: voxel_anim::Clip = serde_json::from_str(&serde_json::to_string(&clip).unwrap()).unwrap();
+        assert_eq!(back.events, clip.events);
+    }
+}
+
+#[test]
+fn stepped_movement_holds_each_drawing() {
+    let rig = builtin_rig("human").unwrap();
+    let kata = voxel_kata::parse("body human\nstep 10\nat 0: arm_r swing=0\nat 1: arm_r swing=90\n").unwrap();
+    let (clip, _) = clip(&rig, &kata, false);
+    let i = rig.part_index("hand_r").unwrap();
+    let hand = |t: f64| rig.pose(&rig.sample(&clip, t))[i].centre;
+    assert!(hand(0.51).distance(hand(0.59)) < 1e-6);
+    assert!(hand(0.55).distance(hand(0.65)) > 0.02);
 }

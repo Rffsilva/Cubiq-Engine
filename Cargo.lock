@@ -4834,6 +4834,7 @@ dependencies = [
  "glam",
  "schemars",
  "serde",
+ "serde_json",
  "toml",
  "voxel-kata",
 ]
@@ -5162,8 +5163,10 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "voxel-anim",
  "voxel-api",
  "voxel-cutscene",
+ "voxel-kata",
  "voxel-net",
  "voxel-sim",
  "voxel-ui",

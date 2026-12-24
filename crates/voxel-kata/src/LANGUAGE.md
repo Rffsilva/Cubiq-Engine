@@ -75,7 +75,10 @@ Instead of angles, say where:
   ball of the foot, and a `twist` on the arm or leg steers the elbow or
   knee.
 - `arm_r to=front+up`: point a bone (front, back, up, down, out, in,
-  left, right, joined with `+`).
+  left, right, joined with `+`, or `to=1,0.4,0`: forward,up,right). It
+  counts from the bone it hangs on, so an arm `to=front` on a chest that
+  bends forward points down to the floor: write `front+up` there, or put
+  the hand `at=` a place.
 - `elbow_r roll=60`: roll the forearm about its own length, + palm down,
   - palm up (a bent elbow at 0 has the thumb up). It comes after `bend`
   and does not disturb it; `twist` turns both into one slanted turn.
@@ -144,6 +147,9 @@ them. The word at the end says how the body arrives:
 - `linear`: even speed. `overshoot`: goes past and comes back.
 - `cut`: jumps there.
 
+A held pose ends with `stop`: with `flow` it already drifts toward the
+next beat.
+
 ## What makes it look alive
 
     lag 0.03                 // each joint a little later than the one before
@@ -152,7 +158,13 @@ them. The word at the end says how the body arrives:
     grip hand_l hand_r 0.2-1.1   // the left hand keeps its hold on what the right one swings
     wave chest bend=2 every=3          // breathing, on top of everything
     wave head twist=3 every=4 phase=0.25 on=0-2
-    event 0.50 hit           // a moment scripts and sounds can use
+    event 0.50 hit           // a moment scripts, sounds and effects can use
+    event 0.50 hit hand_r    // on a part of the body, or on a held thing
+    event 0.30-0.48 trail sword  // a stretch of time: a trail, a charge
+    freeze 0.52 0.08         // the whole body stands still for 0.08 s there
+    tempo 0.9-1.3 0.4        // that stretch plays at 0.4 of its speed
+    step 12                  // 12 drawn poses a second, held in between
+    style anime              // a drawn fight: judged as one (below)
 
 A foot that two beats in a row put on the same spot stays there in
 between by itself, and so does a hand put `on` one place; `plant` is for
@@ -171,6 +183,16 @@ straight legs with the toes down, and a crouch before and after.
 A jump's height comes from its time: 0.3 s is 0.11 m, 0.4 s 0.20 m,
 0.5 s 0.31 m, 0.6 s 0.44 m, 0.8 s 0.78 m.
 
+Several `grip` lines for one hand with different spans let it take hold,
+let go and take hold again.
+
+`freeze` and `tempo` change when things play, not the times you write:
+beats, waves and events after them keep their numbers. An event on a part
+also gives the game the part's place, and two points along it (the fist
+and the tip of a sword) for a ribbon to follow. Event names are free;
+the ready moves use hit, heavy_hit, launch, block, trail, dash, land, jump,
+skid, charge, aura, power_up, fire, wall_hit, draw and sheathe.
+
 ## The whole movement
 
     loop            // walks, idles: closes itself from the last beat to the first
@@ -183,7 +205,8 @@ A jump's height comes from its time: 0.3 s is 0.11 m, 0.4 s 0.20 m,
 
 `base NAME [from=S to=S]` starts from another movement (a built-in one or
 one of the project's, `base wolf/walk` for that of rig wolf): beats and tracks then change only the bones they
-name. `base walk` + `at 0: arm_r to=up` walks with an arm raised. With a
+name. Its events come along; an `event` of your own with the same name
+takes their place. `base walk` + `at 0: arm_r to=up` walks with an arm raised. With a
 `body` line before it, the movement is put on that body: `body dog
 height=0.24` then `base dog_walk` walks with a cat's short steps, and
 metres in your own lines are the cat's.
@@ -278,7 +301,8 @@ nothing, 38 were nearer to a real take of that move than to any of the
   `jolt` (the whole body changes speed at once), `floating` (does not fall at the speed of gravity), `hovering`,
   `sliding_feet`, `off_balance`, `shaking`, `pop`, `dead_parts` (parts
   that never move), `robotic` (everything peaks at once), `loop_seam`,
-  `doesnt_fit`. The limits come from recordings of real people.
+  `doesnt_fit`. The limits come from recordings of real people. Under
+  `style anime` also `soft_hit`, `no_windup`, `no_hold`, `small_pose`.
 - `facts`: length, travel, top speeds, turns, somersaults, airtime, jump
   height, steps, share of time on one foot, repeats a second.
 - `heights`: hips, hands and feet over the floor at the end of every
@@ -335,5 +359,44 @@ MOVES_LIST
   with it.
 - A thing held in two hands: `hold` it, put that hand at a place, `grip`
   it with the other.
+
+## Drawn fights: `style anime`
+
+Drawn fights are not fast copies of real ones. They are a few strong
+poses, held long, with almost nothing between them:
+
+    // A drawn straight: coiled far back, held, across in a blink, frozen.
+    body human height=1.75
+    style anime
+    pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; head twist=-16 bend=-10; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+    pose coil: hips turn=60 bend=4; spine bend=4 twist=18; chest twist=24; head twist=-70; arm_r swing=-50 spread=40; elbow_r bend=115; arm_l swing=70; elbow_l bend=40; foot_l at=0.34,0,-0.10; foot_r at=-0.46,0,0.14
+    pose blow: hips turn=-38 bend=16; spine bend=10 twist=-16; chest twist=-20; head twist=58 bend=-14; hand_r at=0.85,1.3,0.1; arm_l swing=-50 spread=30; elbow_l bend=110; foot_l at=0.55,0,0.10; foot_r at=-0.75,0.04,-0.10
+    at 0 ready: hips up=-0.20
+    at 0.16 coil snap: hips up=-0.26 fwd=-0.10
+    at 0.34 coil stop: hips up=-0.28 fwd=-0.12
+    at 0.40 blow snap: hips up=-0.30 fwd=0.45
+    at 0.60 blow stop: hips up=-0.31 fwd=0.48
+    at 0.85 ready stop: hips up=-0.20 fwd=0.40
+    event 0.34-0.42 trail hand_r
+    event 0.40 heavy_hit hand_r
+
+- `style anime` drops what only holds for real people (gravity, top
+  speed, balance, hard stops) and checks each `hit`, `heavy_hit` and
+  `launch` event as a drawn blow: is it announced (`no_windup`), does it
+  cross fast enough (`soft_hit`), is the pose held when it lands
+  (`no_hold`), is the shape big enough to read (`small_pose`)? A `dash` or
+  `skid` event says that the feet are meant to slide.
+- Wind up big and hold it for 0.1-0.25 s; cross in 0.04-0.08 s; hold the
+  hit for 0.1-0.2 s with the hips creeping 2-4 cm; then come back softly.
+- One line through the whole body: a C when coiled, straight or the
+  opposite C when it lands. The back leg in line with the trunk, limbs
+  away from the body, the head on the enemy.
+- `freeze` at the hit gives both fighters the same stop; a game can do it
+  from the `clip_event` with `game.play_speed` instead. `tempo` slows the
+  top of a leap.
+- Start and end attacks in one shared stance so that they chain. The
+  ready anime moves all use the stance above (`fight_stance`).
+- `step 12` gives the look of drawings held for two pictures each. Leave
+  it out for smooth movement between the held poses.
 - Loops: make the last beat lead back into the first; do not repeat the
   first pose at the end unless you want it held.

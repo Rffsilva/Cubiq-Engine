@@ -1,0 +1,12 @@
+// Flies flat and fast, one fist ahead, the other arm along the body, legs streaming behind, at 12 m/s; a loop.
+body human height=1.75
+style anime
+loop
+length 1.2
+pose fly: hips bend=85; spine bend=-3; chest bend=-8 twist=-10; neck bend=-20; head bend=-46 twist=8; arm_r swing=172 spread=4; elbow_r bend=2; arm_l swing=-10 spread=12; elbow_l bend=6; leg_r swing=-6; knee_r bend=4; leg_l swing=14; knee_l bend=42; feet point=50
+at 0 fly: hips up=1.0
+at 0.3 fly: hips up=1.03 fwd=3.6 lean=6; spine bend=-6; head bend=-43 lean=-4; arm_r swing=169; elbow_r bend=5; arm_l spread=15; elbow_l bend=9; knee_l bend=50; leg_l swing=17; leg_r swing=-2; knee_r bend=8
+at 0.6 fly: hips up=1.06 fwd=7.2; spine bend=-2; elbow_r bend=6; arm_l swing=-15 spread=17; elbow_l bend=12; knee_l bend=54; knee_r bend=11
+at 0.9 fly: hips up=1.03 fwd=10.8 lean=-6; spine bend=0; head bend=-49 lean=4; arm_r swing=175; arm_l swing=-13; knee_l bend=47; leg_l swing=11; leg_r swing=-9
+at 1.2 fly: hips up=1.0 fwd=14.4
+event 0-1.2 dash chest

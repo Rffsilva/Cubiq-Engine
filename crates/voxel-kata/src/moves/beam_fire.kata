@@ -1,0 +1,14 @@
+// From the cupped-hands charge both palms shoot forward together in a deep lunge; the beam pushes the body back while it braces and shakes; then back to stance.
+body human height=1.75
+style anime
+pose ready: hips turn=35 bend=6; spine bend=10 twist=-8; chest bend=6 twist=-8; neck bend=2; head twist=-16 bend=-10; arms spread=14; hand_l at=0.48,1.26,-0.26; hand_r at=0.16,1.05,0.16; foot_l at=0.40,0,-0.24; foot_r at=-0.42,0,0.20
+pose hold: hips turn=66 bend=10 lean=6; spine bend=14 twist=14; chest bend=14 twist=18; neck twist=-34 bend=-6; head twist=-62 bend=-10; hand_r at=0.24,0.66,0.32; arm_r twist=-10; hand_l at=0.42,0.80,0.22; foot_l on=0.60,0,0.0; foot_r on=-0.56,0,0.0
+pose fire: hips turn=0 bend=20; spine bend=8; chest bend=6; neck bend=-6; head bend=-24; arm_r to=front+front+front+front+front+front+front+front+front+front+up+up+up+up+up+up+up+left+left+left+left; elbow_r bend=0 roll=90; hand_r spread=75; arm_l to=front+front+front+front+front+front+front+front+front+front+up+up+up+up+up+up+up+right+right+right+right; elbow_l bend=0 roll=90; hand_l spread=75; foot_l on=0.82,0,-0.10; foot_r on=-0.42,0,0.12; foot_r point=35
+at 0 hold: hips up=-0.36 fwd=-0.15
+at 0.12 hold: hips up=-0.39 fwd=-0.19
+at 0.18 fire snap: hips up=-0.36 fwd=0.38
+at 1.38 fire: hips up=-0.37 fwd=0.08; foot_l on=0.52,0,-0.10; foot_r on=-0.72,0,0.12
+at 1.68 ready stop: hips up=-0.20 fwd=0.04
+wave chest bend=1.2 every=0.08 on=0.24-1.36
+event 0.18-1.38 fire hand_r
+event 0.24-1.38 skid foot_l

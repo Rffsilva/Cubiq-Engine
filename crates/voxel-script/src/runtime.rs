@@ -283,6 +283,9 @@ struct Rt {
     hud_game: HashMap<u32, String>,
     hud_kit: HashMap<u32, String>,
     asks: Asks,
+    /// Clips scripts play, and the second of them that was reached (for
+    /// "clip_event").
+    clips: HashMap<u32, (voxel_sim::entity::Anim, f64)>,
     /// Script time per (script, what it handled): calls, total and
     /// slowest call, nanoseconds.
     profile: HashMap<(String, String), (u64, u64, u64)>,
@@ -1141,6 +1144,62 @@ impl ScriptRules {
         }
     }
 
+    /// "clip_event": the moments (`event 0.4 hit hand_r` in Kata) that the
+    /// clips scripts play went past since the last tick.
+    fn clip_moments(&self, ac: &RefCell<&mut CoreAccess<'_>>) {
+        let handlers = self.handlers("clip_event");
+        let mut before = std::mem::take(&mut self.rt.borrow_mut().clips);
+        if handlers.is_empty() {
+            return;
+        }
+        let mut now = HashMap::new();
+        let mut news: Vec<(u32, String, voxel_anim::ClipEvent)> = Vec::new();
+        {
+            let a = ac.borrow();
+            let tick = a.sim.tick;
+            let mut look = |id: u32, rig: &str, clip: &str, from: f64, to: f64| {
+                if let Some(c) = a.session.rig_shared(rig).ok().as_ref().and_then(|r| r.clips.get(clip)) {
+                    news.extend(c.passed(from, to).into_iter().map(|e| (id, clip.to_string(), e.clone())));
+                }
+            };
+            for (id, e) in &a.sim.entities {
+                let Some(rig) = &e.rig else { continue };
+                let was = before.remove(&id.0);
+                let same = was
+                    .as_ref()
+                    .filter(|w| e.anim.as_ref().is_some_and(|n| n.start == w.0.start && n.clip == w.0.clip));
+                // One that ended by itself in this tick went to its end.
+                if let (None, Some((w, t))) = (same, &was)
+                    && let (Some(end), Some(until)) = (w.end, w.until)
+                    && until <= tick
+                {
+                    look(id.0, rig, &w.clip, *t, end);
+                }
+                if let Some(n) = &e.anim {
+                    let to = n.time(tick);
+                    // Its first moment counts, also at 0 s.
+                    let from = same.map_or_else(|| n.at.filter(|_| n.since() == n.start).unwrap_or(0.0) - 1e-9, |w| w.1);
+                    look(id.0, rig, &n.clip, from, to);
+                    now.insert(id.0, (n.clone(), to));
+                }
+            }
+        }
+        self.rt.borrow_mut().clips = now;
+        news.sort_by(|a, b| (a.0, a.2.t).partial_cmp(&(b.0, b.2.t)).unwrap_or(std::cmp::Ordering::Equal));
+        for (id, clip, e) in news {
+            for (s, f) in &handlers {
+                self.call(
+                    ac,
+                    s,
+                    f,
+                    (id, e.name.as_str(), e.part.as_deref(), clip.as_str()),
+                    &format!("'clip_event' {} of clip '{clip}'", e.name),
+                );
+                self.settle(ac);
+            }
+        }
+    }
+
     fn run_tick(&self, ac: &RefCell<&mut CoreAccess<'_>>, events: &[SimEvent]) {
         let mut events = events.to_vec();
         if !std::mem::replace(&mut self.rt.borrow_mut().started, true) {
@@ -1217,6 +1276,7 @@ impl ScriptRules {
             self.deliver_asks(ac);
             return;
         }
+        self.clip_moments(ac);
         // Per-tick methods and handlers.
         let tickers: Vec<(String, Function, Table)> = {
             let rt = self.rt.borrow();

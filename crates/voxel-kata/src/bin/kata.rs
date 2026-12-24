@@ -235,8 +235,10 @@ fn main() -> Res<()> {
         }
         "look" => {
             let text = std::fs::read_to_string(s(1)?)?;
-            let meant = parse(&text).ok().and_then(|k| k.meant).map(|m| m.what);
-            let l = eyes::look(&load(s(1)?, &a)?, meant.as_deref());
+            let l = match parse(&text) {
+                Ok(k) if s(1)?.ends_with(".kata") => eyes::look_kata(&k),
+                _ => eyes::look(&load(s(1)?, &a)?, None),
+            };
             println!("{}\n{:?}\n{:?}\n{:?}", l.verdict, l.scores, l.facts, l.looks_like);
             for p in &l.problems {
                 println!("  {} {}: {} -> {}", p.level, p.kind, p.what, p.fix);

@@ -1,0 +1,26 @@
+// Calm: the blade turns over in front, finds the scabbard at the left hip, slides home slowly, and the last bit goes in with a snap.
+body human height=1.75
+style anime
+hold sword hand_r length=0.95 butt=0.25 blade
+pose swready: hips turn=40 bend=12; spine bend=10 twist=8; chest bend=6 twist=8; neck bend=-4 twist=-20; head twist=-36 bend=-14; arm_l swing=47 spread=5 twist=8; elbow_l bend=60; hand_l at=0.08,0.90,0.17; arm_r swing=-20 twist=56; elbow_r bend=60; hand_r at=-0.10,0.96,0.24; sword to=-1,-0.25,0.11 edge=down; foot_l at=0.34,0,-0.37; foot_r at=-0.44,0,0.50
+pose lift: hips turn=30 bend=4; spine bend=4 twist=4; chest bend=2 twist=4; neck bend=4 twist=-14; head twist=-24 bend=2; arm_r swing=30 spread=20 twist=0.01; elbow_r bend=60; hand_r at=0.45,1.34,0.28; sword to=0.24,1.00,0.21 edge=front; hand_l at=0.22,0.94,-0.26; foot_l at=0.26,0,-0.27; foot_r at=-0.32,0,0.32
+pose low: hips turn=36 bend=8; spine bend=8 twist=6; chest bend=4 twist=6; neck bend=0 twist=-18; head twist=-30 bend=-6; arm_r swing=10 spread=30 twist=-0.01; elbow_r bend=30; hand_r at=-0.00,1.03,0.46; sword to=0.60,-0.75,0.31 edge=front; hand_l at=0.22,0.94,-0.26; foot_l at=0.29,0,-0.31; foot_r at=-0.37,0,0.41
+pose show: hips turn=15 bend=2; spine bend=2; chest bend=0; neck bend=4; head twist=-10 bend=4; arm_r swing=50 twist=0.00; elbow_r bend=30; hand_r at=0.50,1.09,0.17; sword to=0.87,0.50,-0.23 edge=down; hand_l at=0.12,0.94,-0.26; foot_l at=0.22,0,-0.18; foot_r at=-0.29,0,0.22
+pose across: hips turn=10 bend=2; spine bend=4 twist=-4; chest bend=2 twist=-6; neck bend=8; head twist=-6 bend=12; arm_r swing=60 twist=25; elbow_r bend=50; hand_r at=0.45,1.12,-0.09; sword to=0.1,0.12,-1 edge=front; hand_l at=0.12,0.92,-0.26; foot_l at=0,0,-0.14; foot_r at=-0.21,0,0.18
+pose mouth: hips turn=20 bend=6; spine bend=6 twist=-14; chest bend=4 twist=-16; neck bend=6 twist=4; head twist=0 bend=12; arm_r swing=60 spread=20 twist=42; elbow_r bend=60; hand_r at=0.51,1.08,-0.23; sword to=-1,-0.26,-0.34 edge=0.10,1,-0.27; hand_l at=0.12,0.86,-0.26; foot_l at=-0.33,0,-0.03; foot_r at=0.29,0,0.02
+pose sheathed: hips turn=30 bend=16; spine bend=14 twist=-16; chest bend=8 twist=-18; neck bend=-6 twist=4; head twist=0 bend=-18; arm_r swing=30 twist=30; elbow_r bend=70; hand_r at=0.30,0.86,-0.20; sword to=-1,-0.30,-0.40 edge=0.10,1,-0.20; hand_l at=0.12,0.80,-0.28; foot_l at=-0.58,0,0.20; foot_r at=0.47,0,-0.15
+pose nearly = sheathed: hand_r at=0.41,0.89,-0.23
+at 0 swready: hips up=-0.27
+at 0.32 low: hips up=-0.20
+at 0.62 lift: hips up=-0.10
+at 0.90 show stop: hips up=-0.05
+at 1.15 show stop: hips up=-0.05
+at 1.45 across: hips up=-0.05
+at 1.80 mouth stop: hips up=-0.07
+at 2.00 mouth stop: hips up=-0.075
+at 2.90 nearly stop: hips up=-0.21
+at 3.25 nearly stop: hips up=-0.215
+at 3.30 sheathed snap: hips up=-0.24
+at 3.80 sheathed stop: hips up=-0.24
+grip hand_l sword at=-0.16 0-0.06
+event 3.30 sheathe sword
