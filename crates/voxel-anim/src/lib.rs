@@ -11,10 +11,11 @@
 
 use std::collections::BTreeMap;
 
-use glam::{DQuat, DVec3, EulerRot};
+use glam::{DMat3, DQuat, DVec3, EulerRot};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod aim;
 pub mod builtin;
 pub mod human;
 pub mod kata;
@@ -32,10 +33,26 @@ pub struct Rig {
     /// carry things and move it, joint by joint, by name ("arm_l", "knee_r").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<String>,
+    /// Parts drawn from other smooth models ([`Rig::drawn_as`]).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub layers: Vec<Overlay>,
+    /// Where its own parts had their centres: what they carry stays there
+    /// when they are drawn as others.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub grips: Vec<[f64; 3]>,
     /// Parents come before their children.
     pub parts: Vec<Part>,
     #[serde(default)]
     pub clips: BTreeMap<String, Clip>,
+}
+
+/// Some parts of a smooth model (named as in [`Rig::smooth`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    pub smooth: String,
+    pub parts: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -192,11 +209,32 @@ impl Clip {
 pub struct PartPose {
     pub centre: DVec3,
     pub rot: DQuat,
+    /// What stretches the turned part (identity: nothing).
+    pub warp: DMat3,
 }
 
-/// Local turn and shift of each part (before the hierarchy is applied).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LocalPose(pub Vec<(DQuat, DVec3)>);
+impl PartPose {
+    /// Where the joint of a part is that has its centre `offset` from it.
+    pub fn joint(&self, offset: [f64; 3]) -> DVec3 {
+        self.centre - self.warp * (self.rot * DVec3::from_array(offset))
+    }
+}
+
+/// Local turn and shift of each part (before the hierarchy is applied),
+/// and how the figure is out of shape, if it is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LocalPose(pub Vec<(DQuat, DVec3)>, pub Option<Box<Warp>>);
+
+/// Squash and stretch, on top of a pose.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Warp {
+    /// Size of a part along its own axes, with all that hangs from it.
+    pub sizes: Vec<(usize, DVec3)>,
+    /// Maps of the figure's space, one after the other: of a part (from
+    /// its joint on) with all that hangs from it, or of the whole figure
+    /// about a point.
+    pub maps: Vec<(Result<usize, DVec3>, DMat3)>,
+}
 
 pub fn euler(rot: [f64; 3]) -> DQuat {
     DQuat::from_euler(EulerRot::ZYX, rot[2].to_radians(), rot[1].to_radians(), rot[0].to_radians())
@@ -272,7 +310,7 @@ impl Rig {
 
     /// The rest pose (no clip).
     pub fn rest(&self) -> LocalPose {
-        LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); self.parts.len()])
+        LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); self.parts.len()], None)
     }
 
     /// Local pose of `clip` at `t` seconds (looping clips wrap).
@@ -307,9 +345,135 @@ impl Rig {
             out.push(PartPose {
                 centre: joint + rot * DVec3::from_array(p.offset),
                 rot,
+                warp: DMat3::IDENTITY,
             });
         }
+        if let Some(w) = &local.1 {
+            self.warp(local, w, &mut out);
+        }
         out
+    }
+
+    /// The part `i` or something above it is `top`.
+    fn within(&self, mut i: usize, top: usize) -> bool {
+        while i != top {
+            match self.parts[i].parent.as_ref().and_then(|n| self.part_index(n)).filter(|j| *j < i) {
+                Some(j) => i = j,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    fn warp(&self, local: &LocalPose, w: &Warp, out: &mut [PartPose]) {
+        // From each part's own space to the figure's.
+        let mut whole: Vec<(DMat3, DVec3)> = Vec::with_capacity(self.parts.len());
+        for (i, p) in self.parts.iter().enumerate() {
+            let (turn, shift) = local.0.get(i).copied().unwrap_or((DQuat::IDENTITY, DVec3::ZERO));
+            let up = p.parent.as_ref().and_then(|n| self.part_index(n)).filter(|j| *j < i);
+            let (l, at) = up.map_or((DMat3::IDENTITY, DVec3::ZERO), |j| whole[j]);
+            let size = w.sizes.iter().filter(|s| s.0 == i).fold(DVec3::ONE, |a, s| a * s.1);
+            whole.push((
+                l * DMat3::from_quat(turn) * DMat3::from_diagonal(size),
+                at + l * (DVec3::from_array(p.pivot) + shift),
+            ));
+        }
+        for (what, m) in &w.maps {
+            let about = match what {
+                Ok(i) => whole.get(*i).map_or(DVec3::ZERO, |j| j.1),
+                Err(p) => *p,
+            };
+            for (i, (l, at)) in whole.iter_mut().enumerate() {
+                if what.is_err() || what.is_ok_and(|top| self.within(i, top)) {
+                    *l = *m * *l;
+                    *at = about + *m * (*at - about);
+                }
+            }
+        }
+        for ((o, (l, at)), p) in out.iter_mut().zip(whole).zip(&self.parts) {
+            o.centre = at + l * DVec3::from_array(p.offset);
+            o.warp = l * DMat3::from_quat(o.rot).transpose();
+        }
+    }
+
+    /// How each part of [`Rig::place`] is stretched, in the world; empty
+    /// when nothing is.
+    pub fn warps(&self, local: &LocalPose, yaw_deg: f64) -> Vec<DMat3> {
+        if local.1.is_none() {
+            return Vec::new();
+        }
+        let turn = DMat3::from_rotation_y(-yaw_deg.to_radians());
+        let pose = self.pose(local);
+        pose.iter().map(|p| turn * p.warp * turn.transpose()).collect()
+    }
+
+    /// This rig, its joints and clips, drawn as others are, part by part by
+    /// name: all as `body`, and some parts as those of further rigs. What a
+    /// body has besides hangs along with it; what it lacks is not drawn.
+    /// Says what is wrong when they do not go together: a body has at least
+    /// half of the parts.
+    pub fn drawn_as(&self, body: Option<&Rig>, parts: &[(String, &Rig)]) -> Result<Rig, String> {
+        let mut out = self.clone();
+        out.grips = self.parts.iter().map(|p| p.offset).collect();
+        let swap = |out: &mut Rig, from: &Rig, name: &str| {
+            let Some(p) = from.parts.iter().find(|p| p.name == name) else {
+                return false;
+            };
+            match out.part_index(name) {
+                Some(i) => {
+                    out.parts[i].model = p.model.clone();
+                    out.parts[i].offset = p.offset;
+                }
+                None if p.parent.as_ref().is_none_or(|u| out.part_index(u).is_some()) && out.parts.len() < MAX_PARTS => {
+                    out.parts.push(p.clone());
+                }
+                None => return false,
+            }
+            true
+        };
+        if let Some(b) = body {
+            for p in &mut out.parts {
+                p.model.clear();
+            }
+            for p in &b.parts {
+                swap(&mut out, b, &p.name);
+            }
+            let same = b.parts.iter().filter(|p| self.part_index(&p.name).is_some()).count();
+            if same * 2 < self.parts.len() {
+                return Err(format!(
+                    "they share {same} of its {} parts by name (this one has {}; that one {})",
+                    self.parts.len(),
+                    self.names(),
+                    b.names()
+                ));
+            }
+            out.smooth = b.smooth.clone();
+        }
+        for (name, from) in parts {
+            if !swap(&mut out, from, name) {
+                return Err(format!("it has no part '{name}' (it has {})", from.names()));
+            }
+            match (&out.smooth, &from.smooth) {
+                (None, None) => {}
+                (Some(_), Some(s)) => match out.layers.iter_mut().find(|l| l.smooth == *s) {
+                    Some(l) => l.parts.push(name.clone()),
+                    None => out.layers.push(Overlay {
+                        smooth: s.clone(),
+                        parts: vec![name.clone()],
+                    }),
+                },
+                (a, _) => {
+                    let (this, that) = if a.is_some() { ("smooth", "voxels") } else { ("voxels", "smooth") };
+                    return Err(format!("one is {this} and the other {that}: write both with the same output"));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn names(&self) -> String {
+        let names: Vec<&str> = self.parts.iter().map(|p| p.name.as_str()).collect();
+        names.join(", ")
     }
 }
 
@@ -346,7 +510,11 @@ impl Rig {
     pub fn hold(&self, placed: &[(usize, DVec3, DQuat)], i: usize, offset: DVec3) -> (DVec3, DQuat) {
         let (_, centre, rot) = placed[i];
         let Some(carry) = self.parts[i].carry else {
-            return (centre, rot);
+            let shift = self
+                .grips
+                .get(i)
+                .map_or(DVec3::ZERO, |g| DVec3::from_array(*g) - DVec3::from_array(self.parts[i].offset));
+            return (centre + rot * shift, rot);
         };
         // Down the limb while the point is past the next joint; `from` is
         // the carry point seen from the joint of the piece `at`.
@@ -459,6 +627,7 @@ pub fn blend(a: &LocalPose, b: &LocalPose, w: f64) -> LocalPose {
             .zip(&b.0)
             .map(|((ra, pa), (rb, pb))| (ra.slerp(*rb, w), pa.lerp(*pb, w)))
             .collect(),
+        None,
     )
 }
 

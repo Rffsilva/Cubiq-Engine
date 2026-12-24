@@ -60,6 +60,9 @@ fn a_rig_moves_the_smooth_model_and_things_stand_where_voxels_would() {
     // Pictures of a level show it instead of its voxels, turned and sized
     // as the entity is.
     let hero = voxel_api::session::figures::Figure {
+        id: 0,
+        acting: None,
+        drawn: None,
         pos: DVec3::new(3.0, 0.0, 0.0),
         yaw: 90.0,
         rot: None,

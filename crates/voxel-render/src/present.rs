@@ -27,6 +27,13 @@ pub struct PresentUniform {
     pub contrast: f32,
     pub warmth: f32,
     pub vignette: f32,
+    /// 0: colour; 1: black ink on white; 2: white on black.
+    pub ink: f32,
+    /// 1: what is near `keep`'s hue stays in colour under ink.
+    pub keep_on: f32,
+    pub _pad0: [f32; 2],
+    pub keep: [f32; 3],
+    pub _pad1: f32,
 }
 
 /// Colour grading and bloom strength (the world's lighting settings).
@@ -38,6 +45,10 @@ pub struct Grade {
     pub contrast: f32,
     pub warmth: f32,
     pub vignette: f32,
+    /// 0: colour; 1: black ink on white; 2: white on black.
+    pub ink: f32,
+    /// Linear colour whose hue stays in colour under ink.
+    pub keep: Option<[f32; 3]>,
 }
 
 impl Default for Grade {
@@ -48,6 +59,8 @@ impl Default for Grade {
             contrast: 1.0,
             warmth: 0.0,
             vignette: 0.0,
+            ink: 0.0,
+            keep: None,
         }
     }
 }
@@ -244,6 +257,7 @@ pub const GLYPH: (u32, u32) = (GLYPH_W, GLYPH_H);
 mod tests {
     #[test]
     fn uniform_layout_matches_wgsl() {
-        assert_eq!(std::mem::size_of::<super::PresentUniform>(), 64);
+        assert_eq!(std::mem::size_of::<super::PresentUniform>(), 96);
+        assert_eq!(std::mem::offset_of!(super::PresentUniform, keep), 80);
     }
 }

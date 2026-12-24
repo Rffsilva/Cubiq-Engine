@@ -552,7 +552,7 @@ mod tests {
     fn a_person_takes_the_rigs_limbs_and_holds_its_sword() {
         let rig = rig();
         let r = Rigged::new(&person(), None, &rig).unwrap();
-        let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()]);
+        let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()], None);
         let s = r.posed(&rig, &local, DAffine3::IDENTITY);
         let far = |a: &str, b: &str| (at(&r, &s, a) - at(&r, &s, b)).length();
         for (a, b, l) in [
@@ -598,7 +598,7 @@ mod tests {
         .unwrap();
         let r = Rigged::new(&person, None, &rig).unwrap();
         assert!(r.held[0].shaft.x > 0.99 && (r.held[0].ends[0] - 0.6).abs() < 0.03);
-        let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()]);
+        let mut local = LocalPose(vec![(DQuat::IDENTITY, DVec3::ZERO); rig.parts.len()], None);
         for (bend, slide) in [(40.0f64, 0.0f64), (70.0, 0.25), (90.0, -0.3)] {
             local.0[rig.part_index("elbow_r").unwrap()].0 = DQuat::from_rotation_z(bend.to_radians());
             // Into the hand, and on along itself.

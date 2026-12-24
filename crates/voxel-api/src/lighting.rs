@@ -122,7 +122,8 @@ pub struct Lighting {
     /// or "toon", a drawn anime look: two flat tones with a clear edge,
     /// shadow as a tint, no gloss, sunlight with a hard edge and a dark
     /// line round each figure and where one part passes in front of
-    /// another. The world itself is lit as before.
+    /// another. The voxel world (props, trees, voxel characters) gets the
+    /// same look.
     #[serde(default, skip_serializing_if = "FigureLight::is_real")]
     pub figure_light: FigureLight,
     /// "toon": the colour of the shadow side, "#rrggbb" (multiplies the
@@ -137,6 +138,46 @@ pub struct Lighting {
     /// pictures get a wider line); 0 = no line.
     #[serde(default = "outline_width_default")]
     pub outline_width: f64,
+    /// "toon": how many flat tones, 2 to 5 (2: lit and shade).
+    #[serde(default = "two")]
+    pub toon_tones: u32,
+    /// "toon": how much the line swells on the shaded side, 0 (even) to 3
+    /// (four times as wide in full shade).
+    #[serde(default)]
+    pub line_swell: f64,
+    /// "toon": a thin rim of this colour round smooth figures, "#rrggbb"
+    /// (none when left out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rim_colour: Option<String>,
+    /// A black-and-white drawn picture: "ink" (white paper, black ink,
+    /// hatching in the shade of toon figures and world) or "inverted"
+    /// (white on black); "none" (default) keeps the colours.
+    #[serde(default, skip_serializing_if = "Ink::is_none")]
+    pub ink: Ink,
+    /// With `ink`: the one colour kept, "#rrggbb" (what is near this hue
+    /// stays in colour, like a cat's orange); none when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink_keep: Option<String>,
+}
+
+/// A black-and-white drawn picture (see [`Lighting::ink`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Ink {
+    #[default]
+    None,
+    Ink,
+    Inverted,
+}
+
+impl Ink {
+    fn is_none(&self) -> bool {
+        *self == Ink::None
+    }
+}
+
+fn two() -> u32 {
+    2
 }
 
 /// How smooth figures are lit (see [`Lighting::figure_light`]).
@@ -208,6 +249,11 @@ impl Default for Lighting {
             toon_shadow: None,
             outline_colour: None,
             outline_width: outline_width_default(),
+            toon_tones: 2,
+            line_swell: 0.0,
+            rim_colour: None,
+            ink: Ink::None,
+            ink_keep: None,
         }
     }
 }
@@ -273,6 +319,16 @@ pub struct LightParams {
     pub outline_colour: Option<[f32; 3]>,
     /// Width of the toon line, pixels of a picture 1080 high.
     pub outline_width: f32,
+    /// Flat tones of the toon look, 2 to 5.
+    pub toon_tones: f32,
+    /// How much the toon line swells in the shade (0 = even).
+    pub line_swell: f32,
+    /// Linear colour of the rim round smooth figures; None: no rim.
+    pub rim_colour: Option<[f32; 3]>,
+    /// 0: colour; 1: black ink on white; 2: white on black.
+    pub ink: f32,
+    /// Linear colour whose hue stays in colour under ink; None: none.
+    pub ink_keep: Option<[f32; 3]>,
 }
 
 impl LightParams {
@@ -305,6 +361,11 @@ impl LightParams {
         toon_shadow: [0.665, 0.540, 0.665],
         outline_colour: None,
         outline_width: 2.5,
+        toon_tones: 2.0,
+        line_swell: 0.0,
+        rim_colour: None,
+        ink: 0.0,
+        ink_keep: None,
     };
 
     /// The classic fixed afternoon light (previews, worlds without
@@ -386,6 +447,10 @@ impl Lighting {
         range("wind", self.wind, 0.0, 5.0)?;
         range("wind_heading", self.wind_heading, -360.0, 360.0)?;
         range("outline_width", self.outline_width, 0.0, 12.0)?;
+        range("line_swell", self.line_swell, 0.0, 3.0)?;
+        if !(2..=5).contains(&self.toon_tones) {
+            return Err(ApiError::invalid("toon_tones", "2 to 5"));
+        }
         for (f, c) in [
             ("sun_colour", &self.sun_colour),
             ("sky_colour", &self.sky_colour),
@@ -394,6 +459,8 @@ impl Lighting {
             ("ambient_colour", &self.ambient_colour),
             ("toon_shadow", &self.toon_shadow),
             ("outline_colour", &self.outline_colour),
+            ("rim_colour", &self.rim_colour),
+            ("ink_keep", &self.ink_keep),
         ] {
             if let Some(c) = c {
                 parse_color(f, c)?;
@@ -501,6 +568,15 @@ impl Lighting {
             None => None,
         };
         p.outline_width = self.outline_width as f32;
+        p.toon_tones = self.toon_tones as f32;
+        p.line_swell = self.line_swell as f32;
+        p.rim_colour = self.rim_colour.as_deref().map(|c| linear("rim_colour", c)).transpose()?;
+        p.ink = match self.ink {
+            Ink::None => 0.0,
+            Ink::Ink => 1.0,
+            Ink::Inverted => 2.0,
+        };
+        p.ink_keep = self.ink_keep.as_deref().map(|c| linear("ink_keep", c)).transpose()?;
         Ok(p)
     }
 
@@ -545,7 +621,141 @@ impl Lighting {
     }
 }
 
+impl LightParams {
+    /// Part of the way (`t`, 0 to 1) from this light to `to`, for a look
+    /// that fades in. Switches (toon, ink) and colours only one side has
+    /// change half way.
+    pub fn mix(&self, to: &Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let f = |a: f32, b: f32| a + (b - a) * t;
+        let c = |a: C3, b: C3| [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])];
+        fn pick<T>(t: f32, a: T, b: T) -> T {
+            if t < 0.5 { a } else { b }
+        }
+        let both = |a: Option<C3>, b: Option<C3>| match (a, b) {
+            (Some(a), Some(b)) => Some(c(a, b)),
+            (a, b) => pick(t, a, b),
+        };
+        let dir = c(self.sun_dir, to.sun_dir);
+        let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-6);
+        Self {
+            sun_dir: [dir[0] / len, dir[1] / len, dir[2] / len],
+            sun_colour: c(self.sun_colour, to.sun_colour),
+            sun_disc: c(self.sun_disc, to.sun_disc),
+            zenith: c(self.zenith, to.zenith),
+            horizon: c(self.horizon, to.horizon),
+            ambient_sky: c(self.ambient_sky, to.ambient_sky),
+            ambient_ground: c(self.ambient_ground, to.ambient_ground),
+            fog_m: f(self.fog_m, to.fog_m),
+            exposure: f(self.exposure, to.exposure),
+            glow: f(self.glow, to.glow),
+            sun_elevation: f(self.sun_elevation, to.sun_elevation),
+            fog_height: f(self.fog_height, to.fog_height),
+            fog_base: f(self.fog_base, to.fog_base),
+            fog_sun: f(self.fog_sun, to.fog_sun),
+            bloom: f(self.bloom, to.bloom),
+            saturation: f(self.saturation, to.saturation),
+            contrast: f(self.contrast, to.contrast),
+            warmth: f(self.warmth, to.warmth),
+            vignette: f(self.vignette, to.vignette),
+            water_waves: f(self.water_waves, to.water_waves),
+            room_light: f(self.room_light, to.room_light),
+            wind: f(self.wind, to.wind),
+            wind_heading: f(self.wind_heading, to.wind_heading),
+            toon: pick(t, self.toon, to.toon),
+            toon_shadow: c(self.toon_shadow, to.toon_shadow),
+            outline_colour: both(self.outline_colour, to.outline_colour),
+            outline_width: f(self.outline_width, to.outline_width),
+            toon_tones: pick(t, self.toon_tones, to.toon_tones),
+            line_swell: f(self.line_swell, to.line_swell),
+            rim_colour: both(self.rim_colour, to.rim_colour),
+            ink: pick(t, self.ink, to.ink),
+            ink_keep: both(self.ink_keep, to.ink_keep),
+        }
+    }
+}
+
+/// Where a project keeps its named looks: `assets/looks/<name>.json`, each
+/// the lighting settings it changes (any of [`Lighting`]'s fields).
+pub const LOOKS_DIR: &str = "assets/looks";
+
+/// Largest file of a look.
+const MAX_LOOK_BYTES: u64 = 64 * 1024;
+
+/// `base` with a look's settings over it.
+pub fn with_look(base: &Lighting, look: &serde_json::Map<String, serde_json::Value>) -> ApiResult<Lighting> {
+    let mut all = serde_json::to_value(base).map_err(|e| ApiError::internal(e.to_string()))?;
+    if let serde_json::Value::Object(m) = &mut all {
+        for (k, v) in look {
+            m.insert(k.clone(), v.clone());
+        }
+    }
+    let l: Lighting = serde_json::from_value(all).map_err(|e| ApiError::invalid("look", e.to_string()))?;
+    l.params()?;
+    Ok(l)
+}
+
 impl Session {
+    fn look_path(&self, name: &str) -> ApiResult<std::path::PathBuf> {
+        voxel_project::validate_name("look", name)?;
+        Ok(self.project_root()?.join(LOOKS_DIR).join(format!("{name}.json")))
+    }
+
+    /// Save a named look (`None` removes it). Its settings are checked over
+    /// the default lighting.
+    pub fn look_save(&mut self, name: &str, look: Option<&serde_json::Map<String, serde_json::Value>>) -> ApiResult<()> {
+        self.writable_project()?;
+        let path = self.look_path(name)?;
+        let Some(look) = look else {
+            return match std::fs::remove_file(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Err(ApiError::new(ErrorCode::NotFound, format!("there is no look '{name}'")))
+                }
+                r => r.map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display()))),
+            };
+        };
+        if look.contains_key("time") {
+            return Err(ApiError::invalid(
+                "look.time",
+                "a look keeps the time of day as it is; leave time out",
+            ));
+        }
+        with_look(&Lighting::default(), look)?;
+        let text = serde_json::to_string_pretty(look).map_err(|e| ApiError::internal(e.to_string()))?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", dir.display())))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, text)
+            .and_then(|_| std::fs::rename(&tmp, &path))
+            .map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display())))
+    }
+
+    /// A named look's settings.
+    pub fn look_get(&self, name: &str) -> ApiResult<serde_json::Map<String, serde_json::Value>> {
+        let path = self.look_path(name)?;
+        let meta = std::fs::metadata(&path)
+            .map_err(|_| ApiError::new(ErrorCode::NotFound, format!("there is no look '{name}'")).with_hint("save one with look_save"))?;
+        if meta.len() > MAX_LOOK_BYTES {
+            return Err(ApiError::new(ErrorCode::Corrupt, format!("{}: too big", path.display())));
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| ApiError::new(ErrorCode::Io, format!("{}: {e}", path.display())))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::new(ErrorCode::Corrupt, format!("{}: {e}", path.display())))
+    }
+
+    /// The project's looks, by name, sorted.
+    pub fn look_list(&self) -> ApiResult<Vec<(String, serde_json::Map<String, serde_json::Value>)>> {
+        let mut names: Vec<String> = std::fs::read_dir(self.project_root()?.join(LOOKS_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".json")?.to_string()))
+            .filter(|n| voxel_project::validate_name("look", n).is_ok())
+            .collect();
+        names.sort();
+        names.into_iter().map(|n| Ok((n.clone(), self.look_get(&n)?))).collect()
+    }
+
     fn lighting_path(&self) -> ApiResult<std::path::PathBuf> {
         let w = self.world_name()?;
         Ok(self.project()?.world_dir(&w).join(LIGHTING_FILE))

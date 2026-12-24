@@ -180,6 +180,13 @@ impl ClientCore {
         Some(c.at(now + self.clock.unwrap_or(c.tick as f64 * DT)))
     }
 
+    /// What the renderer draws for [`Self::light_at`], part of the way
+    /// there while a look fades in.
+    pub fn light_params_at(&self, now: f64) -> Option<voxel_api::ApiResult<voxel_api::lighting::LightParams>> {
+        let c = self.light.as_ref()?;
+        Some(c.params_at(now + self.clock.unwrap_or(c.tick as f64 * DT)))
+    }
+
     pub fn new(dir: &Path, name: &str) -> Self {
         let mut session = Session::new(SessionConfig {
             projects_root: dir.parent().map(Path::to_path_buf),
@@ -952,6 +959,12 @@ impl ClientCore {
     /// Server game time (seconds) that `view(now)` shows.
     pub fn view_time(&self, now: f64) -> Option<f64> {
         Some(now + self.clock? - self.delay)
+    }
+
+    /// How far the ground is above `p` (below: less than 0), looked for
+    /// `most` metres up and down: for the feet of figures.
+    pub fn ground(&mut self, p: DVec3, most: f64) -> Option<f64> {
+        voxel_api::session::act::ground(self.world.as_mut()?, p, most)
     }
 
     /// The last direction the player looked (degrees).
