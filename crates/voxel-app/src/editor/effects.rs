@@ -142,6 +142,7 @@ pub fn instances(particles: &[Particle], mut model: impl FnMut(&str) -> Option<u
                 position: p.pos,
                 rotation: p.rotation,
                 voxel_size: p.size,
+                warp: glam::DMat3::IDENTITY,
             });
         }
     }

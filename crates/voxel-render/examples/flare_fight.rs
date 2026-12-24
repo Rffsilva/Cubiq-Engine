@@ -94,6 +94,7 @@ impl Fighter {
         let whole = |s: Spot| Spot {
             height,
             breadth: height * 0.3,
+            front: s.dir,
             ..s
         };
         if name == "body" {
@@ -429,7 +430,7 @@ fn main() {
                 }
             }
         }
-        let (px, far) = stage(&v, size, &sticks, &f.lamps, night);
+        let (px, far) = stage(&v, size, &sticks, &f.lamps, night, f.screen.backdrop.is_some_and(|b| b.full));
         pass.picture(&ctx, &f, &v, size, Backdrop::Scene(&px, &far))
     };
     let out = &a[1];

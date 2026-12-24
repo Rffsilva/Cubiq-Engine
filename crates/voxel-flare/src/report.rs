@@ -32,6 +32,7 @@ impl Stage for Dummy {
     fn spot(&self, name: &str, t: f64) -> Option<Spot> {
         let body = |x: f64| Spot {
             dir: Vec3::X,
+            front: Vec3::X,
             height: 1.75,
             breadth: 0.5,
             ..Spot::at(DVec3::new(x, 0.0, 0.0))
@@ -41,6 +42,7 @@ impl Stage for Dummy {
             "target" => body(6.0),
             "here" => Spot {
                 dir: Vec3::X,
+                front: Vec3::X,
                 ..Spot::at(DVec3::new(0.4, 1.2, 0.0))
             },
             _ => {
@@ -50,6 +52,7 @@ impl Stage for Dummy {
                 Spot {
                     line: Some([hand, hand + way * 0.9]),
                     dir: way.as_vec3(),
+                    front: way.as_vec3(),
                     ..body(0.0)
                 }
             }
@@ -87,6 +90,7 @@ fn way(l: &Line) -> &'static str {
         Way::Ahead => " ahead",
         Way::Forward => " forward",
         Way::Back => " backward",
+        Way::Front => " where it looks",
         Way::Target => " to the target",
         Way::Any => " every way",
         Way::Fixed(_) => " one way",
@@ -105,6 +109,10 @@ fn tell(f: &Flare, l: &Line) -> String {
         format!("{} to {}", num(l.life.lo), num(l.life.hi))
     };
     let mut s = format!("{when}: ");
+    if l.kind == Kind::Backdrop {
+        let what = format!("{:?}", l.paint).to_lowercase();
+        return s + &format!("the world gives way to a painted backdrop ({what}) for {life} s");
+    }
     if l.kind.is_screen() {
         let what = match l.kind {
             Kind::Flash => "the picture flashes",
