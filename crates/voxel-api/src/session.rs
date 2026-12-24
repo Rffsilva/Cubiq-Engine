@@ -28,6 +28,8 @@ pub mod act;
 pub mod breaking;
 #[path = "clay.rs"]
 pub mod clay;
+#[path = "clipping.rs"]
+pub mod clipping;
 #[path = "cutscenes.rs"]
 pub mod cutscenes;
 #[path = "describe.rs"]
