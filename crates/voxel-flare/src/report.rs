@@ -37,7 +37,7 @@ impl Stage for Dummy {
             ..Spot::at(DVec3::new(x, 0.0, 0.0))
         };
         Some(match name {
-            "body" | "ground" => body(0.0),
+            "body" | "ground" | "ahead" => body(0.0),
             "target" => body(6.0),
             "here" => Spot {
                 dir: Vec3::X,
@@ -84,6 +84,7 @@ fn way(l: &Line) -> &'static str {
         Way::In => " rushing in",
         Way::Up => " upward",
         Way::Down => " downward",
+        Way::Ahead => " ahead",
         Way::Forward => " forward",
         Way::Back => " backward",
         Way::Target => " to the target",

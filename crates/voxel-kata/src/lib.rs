@@ -5,6 +5,7 @@
 //! - [`matcher`] writes a recorded movement ([`bvh`]) as Kata, and
 //!   [`compare`] measures how alike two movements are.
 //! - [`eyes`] tells what a movement looks like and what is wrong with it.
+//! - [`together`] puts two or more on one clock.
 //! - [`moves`] are ready movements to use, change or learn from.
 //!
 //! The crate stands alone: nothing in it knows about the engine.
@@ -29,6 +30,7 @@ pub mod motion;
 pub mod moves;
 pub mod norms;
 pub mod play;
+pub mod together;
 
 /// The language, written for the agents that use it (Markdown).
 pub fn language() -> String {

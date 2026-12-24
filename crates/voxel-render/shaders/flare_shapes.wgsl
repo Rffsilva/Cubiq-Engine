@@ -185,7 +185,10 @@ fn draw_smoke(q: Quad, p0: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
     var go = vec2<f32>(1.0, 0.0);
     // Round lobes, back ones first; each hides what is behind it and has
     // its own light and shade, as a cel painter does it.
-    for (var i = 0; i < 11; i++) {
+    // `points`: how many lobes; few for a puff at a foot.
+    let lobes = i32(clamp(or_usual(q.points, 11.0), 3.0, 11.0));
+    let fat = sqrt(11.0 / f32(lobes));
+    for (var i = 0; i < lobes; i++) {
         let f = f32(i);
         let h = vec3<f32>(hash1(f * 7.7 + s), hash1(f * 3.9 + s + 23.0), hash1(f * 5.1 + s + 61.0));
         // The crown first, on the lit side, then down both flanks to the
@@ -196,15 +199,15 @@ fn draw_smoke(q: Quad, p0: vec2<f32>, s: f32, light: vec2<f32>) -> Ink {
         let way = normalize(go + sway * vec2<f32>(-go.y, go.x));
         go = vec2<f32>(go.x * 0.9638 - go.y * 0.2667, go.x * 0.2667 + go.y * 0.9638);
         var at = vec2<f32>(light.x * way.x - light.y * way.y * side, light.x * way.y * side + light.y * way.x) * (0.4 + 0.17 * h.y);
-        var r = 0.25 + 0.15 * h.z;
+        var r = (0.25 + 0.15 * h.z) * min(fat, 1.35);
         if (i == 4 || i == 8) {
             // The bulk behind the front lobes.
             at = (h.xy - 0.5) * 0.24 - light * 0.05;
             r = 0.42 + 0.06 * h.z;
         }
-        // Lobes go one after the other, thinning into lit crescents.
+        // Lobes go one after the other: bitten, then shrinking to nothing.
         let e = clamp(q.eaten * 1.75 - 0.72 * h.x, 0.0, 1.0);
-        r *= 1.0 - 0.3 * e;
+        r *= (1.0 - 0.3 * e) * (1.0 - smoothstep(0.35, 0.95, e));
         at *= 1.0 + 0.18 * e;
         let to = p - at;
         let far = length(to);

@@ -103,7 +103,10 @@ impl Skull {
         let mut far = vec![0.09 * size; ROUND * (UP + 1)];
         for u in 0..=UP {
             for t in 0..ROUND {
-                let d = dir(t as f32 * 360.0 / ROUND as f32, -90.0 + 180.0 * u as f32 / UP as f32);
+                // A little off: a ray right along the seam down the middle
+                // of the head slips through between two triangles.
+                let turn = t as f32 * 360.0 / ROUND as f32 + 0.13;
+                let d = dir(turn, -89.9 + 179.8 * u as f32 / UP as f32 + 0.03);
                 if let Some(k) = rays.first(mid, d, 0.3) {
                     far[u * ROUND + t] = k;
                 }
@@ -169,9 +172,11 @@ impl Maker<'_> {
     fn clear(&self, p: Vec3, off: f32) -> Vec3 {
         let mut p = p;
         let v = p - self.skull.mid;
-        if v.y > -0.085 * self.skull.size {
+        // Lets go bit by bit below the skull, or the hair there kinks.
+        let hold = ((v.y / self.skull.size + 0.115) / 0.05).clamp(0.0, 1.0);
+        if hold > 0.0 {
             let d = v.normalize_or(Vec3::Y);
-            let r = self.skull.far(d) + off;
+            let r = (self.skull.far(d) + off) * (0.7 + 0.3 * hold);
             if v.length() < r {
                 p = self.skull.mid + d * r;
             }
@@ -191,22 +196,42 @@ impl Maker<'_> {
     /// Falls from a root: first the way it is combed, then down.
     fn fall(&self, root: Vec3, comb: Vec3, long: f32, off: f32, lift: f32, weight: f32) -> Vec<Vec3> {
         // About a bend every 3 cm.
-        let n = ((long / 0.032) as usize).clamp(4, 14);
-        let step = long / n as f32;
+        let n = ((long / if weight > 20.0 { 0.024 } else { 0.032 }) as usize).clamp(4, 16);
+        // Heavy hair is long: it hangs, and must not fly off to the side.
+        let hangs = weight > 20.0;
         let up = (root - self.skull.mid).normalize_or(Vec3::Y);
         let mut d = (up * lift + comb).normalize_or(up);
-        let mut p = root - up * 0.002;
+        // The parting shows where hair begins, so it begins on the skin.
+        let mut p = root + up * if hangs { 0.001 } else { -0.002 };
         let mut out = vec![p];
         for i in 0..n {
             let t = i as f32 / n as f32;
-            d = (d + Vec3::NEG_Y * (weight * step * (0.35 + t)) + comb * (0.25 * (1.0 - t))).normalize_or(d);
+            // Short steps over the skull, where long ones would cut through it.
+            let step = long / n as f32 * if hangs { 0.35 + 1.3 * (i as f32 + 0.5) / n as f32 } else { 1.0 };
             let near = (p - self.skull.mid).normalize_or(Vec3::Y);
+            let keep = if hangs { 0.10 * near.y.max(0.0) } else { 0.25 * (1.0 - t) };
+            d = (d + Vec3::NEG_Y * (weight * step * (0.35 + t)) + comb * keep).normalize_or(d);
+            if hangs {
+                // Along the head while on it, then straight down.
+                let out = Vec3::new(near.x, 0.0, near.z).normalize_or(near);
+                d = (d - out * (d.dot(out).max(0.0) * (1.0 - near.y.max(0.0)) * 0.8)).normalize_or(d);
+            }
             // Lies down on what is under it.
+            let free = p + d * step - near * step * if hangs { 0.25 * near.y.max(0.0) } else { 0.1 };
             let q = self.clear(
-                p + d * step - near * step * 0.1,
-                off * (0.3 + 0.7 * ((i + 1) as f32 / 4.0).min(1.0)),
+                free,
+                off * (0.3 + 0.7 * ((i + 1) as f32 / 4.0).min(1.0)) + if hangs { 0.0015 } else { 0.0 },
             );
-            d = (q - p).normalize_or(d);
+            // Moves over for the neck and the shoulders little by little.
+            let aside = (q - free).length();
+            let q = if hangs && near.y < -0.3 && aside > step * 0.35 {
+                free + (q - free) * (step * 0.35 / aside)
+            } else {
+                q
+            };
+            let went = (q - p).normalize_or(d);
+            // Pushed aside, hanging hair still goes down.
+            d = if hangs && near.y < 0.2 { (went + d).normalize_or(d) } else { went };
             p = q;
             out.push(p);
         }
@@ -238,6 +263,8 @@ impl Maker<'_> {
         kind: u32,
         light: f32,
         open: (f32, f32),
+        // How dark it is where it starts, under the hair before it.
+        root: f32,
         round: impl Fn(Vec3) -> Vec3,
         flip: bool,
     ) {
@@ -262,7 +289,7 @@ impl Maker<'_> {
                     uv: Vec2::new((kind as f32 + 0.5 + u * 0.45) * 0.25, t * 0.98 + 0.01),
                     joint,
                     weight,
-                    tint: Vec3::splat(light),
+                    tint: Vec3::splat(light * (root + (1.0 - root) * (t * 3.5).min(1.0))),
                     open: open.0 + (open.1 - open.0) * (t * 2.0).min(1.0),
                 });
             }
@@ -358,13 +385,15 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         };
         let to = dir(turn, up);
         let knot = mid + to * (s.far(to) + 0.010 * k);
-        let list = roots(f, s, count(620.0), &mut dice);
+        let list = roots(f, s, count(if level == 0 { 1050.0 } else { 620.0 }), &mut dice);
         for (i, r) in list.iter().enumerate() {
             let a = round(*r);
             let layer = i as f32 / list.len() as f32;
             let edge = (s.grows(*r) / 14.0).clamp(0.0, 1.0);
-            let off = (0.0015 + 0.0075 * layer * edge) * k;
-            let puff = (0.002 + 0.007 * layer) * k * edge;
+            // The first ones lie on the skin and close every gap.
+            let under = layer < 0.25;
+            let off = (0.0015 + 0.0055 * layer * edge) * k;
+            let puff = if under { 0.0 } else { (0.002 + 0.0045 * layer) * k * edge };
             let n = 14;
             let side = dice.both() * 0.05;
             let path: Vec<Vec3> = (0..=n)
@@ -373,38 +402,42 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                     // Along the head, bowing down a little before the knot.
                     let d = a.lerp(to, t * t * (3.0 - 2.0 * t) * 0.5 + t * 0.5).normalize_or(to);
                     let d = (d + Vec3::new(0.0, -0.10, side) * (4.0 * t * (1.0 - t)) * (1.0 - up / 90.0)).normalize_or(to);
-                    let lift = off * (t * 7.0).min(1.0) + puff * (std::f32::consts::PI * t).sin() + 0.011 * k * t.powi(4);
-                    mid + d * (s.far(d) + lift)
+                    let lift = off * (t * 3.5).min(1.0) + puff * (std::f32::consts::PI * t).sin() + 0.011 * k * t.powi(4);
+                    mid + d * (s.far(d) + 0.0016 + lift)
                 })
                 .collect();
-            let light = 0.88 + 0.24 * dice.roll();
+            let light = 0.72 + 0.56 * dice.roll();
             // Whole ribbons would start as a row of blocks at the line.
             let kind = if edge < 0.2 {
-                2
+                1 + (dice.roll() * 2.0) as u32
             } else if layer < 0.55 {
                 0
             } else {
                 1 + (dice.roll() * 1.6) as u32
             };
-            let wide = (0.013 + 0.007 * dice.roll()) * wider * k;
+            // Close up many narrow ones: wide ones show as flat strips.
+            let fine = if level == 0 && !under { 0.62 } else { 1.0 };
+            let fine = fine * if edge < 0.2 { 0.7 } else { 1.0 };
+            let wide = (0.013 + 0.007 * dice.roll()) * fine * wider * k;
             m.ribbon(
                 &path,
                 |t| wide * (1.0 - 0.62 * t * t),
                 kind,
                 light,
                 (0.9, 0.9),
+                0.3 + 0.5 * (1.0 - edge),
                 round,
                 dice.roll() < 0.5,
             );
         }
         // Short soft hairs along the line.
-        let list = roots(f, s, count(1500.0), &mut dice);
+        let list = roots(f, s, count(if level == 0 { 3600.0 } else { 1500.0 }), &mut dice);
         for r in list.iter().filter(|r| s.grows(**r) < 3.5) {
             let a = round(*r);
             let comb = (to - a * a.dot(to)).normalize_or(Vec3::Y) + Vec3::new(0.0, dice.both() * 0.5, dice.both() * 0.5);
             let long = (0.02 + 0.025 * dice.roll()) * k;
             let path = m.fall(*r, comb, long, 0.0015, 0.25, 0.5);
-            m.ribbon(&path, |_| 0.006 * wider * k, 3, 0.9, (0.9, 0.9), round, dice.roll() < 0.5);
+            m.ribbon(&path, |_| 0.006 * wider * k, 3, 0.9, (0.9, 0.9), 1.0, round, dice.roll() < 0.5);
         }
         if style == Hair::Ponytail {
             m.mane = f.find("mane").map(|j| j as u8);
@@ -437,6 +470,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                     1 + (layer * 2.2) as u32,
                     0.7 + 0.5 * dice.roll(),
                     (0.5, 0.55 + 0.45 * layer),
+                    1.0,
                     move |p| (Vec3::new(p.x - c.x - 0.02, 0.0, p.z * 1.4)).normalize_or(Vec3::NEG_X),
                     dice.roll() < 0.5,
                 );
@@ -469,6 +503,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                     kind,
                     0.7 + 0.5 * dice.roll(),
                     (0.55 + 0.4 * layer, 0.55 + 0.4 * layer),
+                    1.0,
                     move |p| (p - c).normalize_or(Vec3::Y),
                     dice.roll() < 0.5,
                 );
@@ -500,6 +535,7 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
                         1 + (i % 2) as u32,
                         0.8 + 0.4 * dice.roll(),
                         (0.85, 1.0),
+                        0.8,
                         round,
                         i % 4 < 2,
                     );
@@ -511,15 +547,16 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
     let many = match style {
         Hair::Crop => 2600.0,
         Hair::Swept => 1000.0,
+        _ if level == 0 => 1500.0,
         _ => 900.0,
     };
     let list = roots(f, s, count(many), &mut dice);
-    let part = 0.012 * k;
+    let part = 0.006 * k;
     for (i, r) in list.iter().enumerate() {
         let a = round(*r);
         let layer = i as f32 / list.len() as f32;
         let edge = (s.grows(*r) / 16.0).clamp(0.0, 1.0);
-        let side = if r.z > part { 1.0 } else { -1.0 };
+        let side = if r.z + 0.003 * dice.both() * k > part { 1.0 } else { -1.0 };
         let top = ((a.y - 0.35) / 0.5).clamp(0.0, 1.0);
         let wild = Vec3::new(dice.both(), dice.both(), dice.both());
         let (comb, long, off, lift, weight, wide) = match style {
@@ -549,14 +586,17 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             }
             _ => {
                 // From a parting, to both sides and back, then down.
+                // Behind the crown it falls straight down the back.
+                let back = ((0.15 - a.x) / 0.5).clamp(0.0, 1.0);
                 let c = Vec3::new(-0.35 - 0.35 * a.x.max(0.0), -0.15, side * (0.4 + top));
+                let c = c.lerp(Vec3::new(-0.9 * top, -1.0, a.z * 0.9), back);
                 (
                     c + wild * 0.07,
                     long * (0.86 + 0.2 * dice.roll()),
-                    0.003 + 0.017 * layer,
+                    0.002 + 0.011 * layer,
                     0.25 * top,
-                    22.0,
-                    0.017,
+                    34.0,
+                    if level == 0 { 0.012 } else { 0.017 },
                 )
             }
         };
@@ -565,17 +605,15 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
         let wide = wide * (0.8 + 0.5 * dice.roll()) * wider * k;
         let kind = match style {
             Hair::Crop => 2 + (dice.roll() * 1.5) as u32,
-            _ if layer < 0.5 => 0,
+            _ if layer < 0.35 => 0,
             _ => 1 + (dice.roll() * 2.0) as u32,
         };
         let c = Vec3::new(mid.x, 0.0, 0.0);
         let low = mid.y - 0.03;
         let about = move |p: Vec3| {
-            if p.y > low {
-                round(p)
-            } else {
-                Vec3::new(p.x - c.x, 0.15, p.z).normalize_or(Vec3::NEG_X)
-            }
+            let hangs = ((low - p.y) / 0.07 + 0.5).clamp(0.0, 1.0);
+            let aside = Vec3::new(p.x - c.x, 0.15, p.z).normalize_or(Vec3::NEG_X);
+            round(p).lerp(aside, hangs).normalize_or(aside)
         };
         let near = 0.55 + 0.45 * layer;
         m.ribbon(
@@ -584,9 +622,52 @@ pub fn grow(f: &Figure, s: &Skull, style: Hair, long: f32, level: usize) -> Shel
             kind,
             0.8 + 0.35 * dice.roll(),
             (near * 0.85, 0.3 + 0.7 * near),
+            0.75,
             about,
             dice.roll() < 0.5,
         );
     }
     m.out
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn woman() -> (Figure, Skull) {
+        let f = Figure::new(&voxel_human::parse("woman").unwrap());
+        let s = Skull::new(&f);
+        (f, s)
+    }
+
+    /// Once a stripe down the middle stayed bald.
+    #[test]
+    fn hair_grows_in_the_middle_too() {
+        let (f, s) = woman();
+        let all = roots(&f, &s, 1500, &mut Dice(7));
+        let top = |lo: f32, hi: f32| {
+            let on = |p: &&Vec3| p.x > s.mid.x && p.z >= lo && p.z < hi;
+            all.iter().filter(on).count()
+        };
+        let (left, mid, right) = (top(-0.03, -0.01), top(-0.01, 0.01), top(0.01, 0.03));
+        assert!(mid * 10 > (left + right) * 3, "{left} {mid} {right}");
+    }
+
+    /// Hair that starts under the skin leaves its parting bare.
+    #[test]
+    fn loose_hair_starts_on_the_skin_and_hangs() {
+        let (f, s) = woman();
+        let hair = grow(&f, &s, Hair::Long, 0.4, 0);
+        let start = |c: &&[Corner]| c[0].uv.y < 0.02 && c[0].at.y > s.mid.y + 0.05;
+        let mut many = 0;
+        for c in hair.corners.chunks(2).filter(start) {
+            let v = (c[0].at + c[1].at) * 0.5 - s.mid;
+            let above = v.length() - s.far(v.normalize());
+            assert!(above > -0.002, "{above}");
+            many += 1;
+        }
+        assert!(many > 300, "{many}");
+        // It does not fly off to the sides.
+        let wide = hair.corners.iter().map(|c| c.at.z.abs()).fold(0.0, f32::max);
+        assert!(wide < 0.24, "{wide}");
+    }
 }

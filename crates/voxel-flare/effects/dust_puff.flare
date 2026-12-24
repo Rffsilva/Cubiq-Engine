@@ -1,6 +1,6 @@
 flare dust_puff "A small puff of dust at the feet: a step, a hop, a turn on the heel"
 color dust #a8977a
 color shade #6b5a47
-at 0 smoke count=6 pos=0,0.07,0 within=rim area=0.12 dir=out speed=1.5..3.5 drag=5 rise=0.6 life=0.3..0.6 size=0.08..0.18>0.24..0.5:out stretch=0.7 outline=0.018 color=dust edge=shade
-at 0.02 smoke count=2 pos=0,0.1,0 dir=up spread=30 speed=0.6..1.2 drag=3 life=0.35..0.55 size=0.12>0.36:out outline=0.018 color=dust edge=shade
-at 0 spark count=5 pos=0,0.05,0 within=rim area=0.1 dir=out speed=3..5 drag=5 life=0.12..0.22 size=0.04>0.02 stretch=8 color=dust
+at 0 smoke on=ground count=6 pos=0,0.07,0 within=rim area=0.12 dir=out speed=1.5..3.5 drag=5 rise=0.6 life=0.3..0.6 size=0.08..0.18>0.24..0.5:out stretch=0.7 outline=0.018 color=dust edge=shade
+at 0.02 smoke on=ground count=2 pos=0,0.1,0 dir=up spread=30 speed=0.6..1.2 drag=3 life=0.35..0.55 size=0.12>0.36:out outline=0.018 color=dust edge=shade
+at 0 spark on=ground count=5 pos=0,0.05,0 within=rim area=0.1 dir=out speed=3..5 drag=5 life=0.12..0.22 size=0.04>0.02 stretch=8 color=dust

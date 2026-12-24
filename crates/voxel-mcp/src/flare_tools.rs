@@ -278,7 +278,7 @@ impl Stage for Post {
         match (name, self.target, self.hand) {
             ("here", _, Some(goes)) => Self::hand(if goes { t } else { 0.0 }),
             ("target", Some(p), _) => Some(Spot::at(p)),
-            ("body" | "ground" | "here" | "target", ..) => Dummy.spot(name, t),
+            ("body" | "ground" | "ahead" | "here" | "target", ..) => Dummy.spot(name, t),
             _ => Self::hand(t),
         }
     }

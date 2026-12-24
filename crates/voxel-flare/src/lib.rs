@@ -88,6 +88,42 @@ mod tests {
     }
 
     #[test]
+    fn bodies_stand_apart_in_an_impact_frame() {
+        let f = frame("at 0 impact ink=#101010 bodies=ink life=0.2", 0.05);
+        assert!(f.screen.bodies[3] == 1.0 && f.screen.cut < 0.0);
+        // Two bodies of six limbs, down to the floor they stand on.
+        assert_eq!(f.bodies.len(), 12);
+        assert!((f.bodies[0].to[3] + 1.2).abs() < 0.05, "{:?}", f.bodies[0]);
+        assert_eq!(frame("at 0 dim keep=body amount=0.5 life=1", 0.1).screen.spare, 1.0);
+        assert!(frame("at 0 impact life=0.2", 0.05).bodies.is_empty());
+    }
+
+    #[test]
+    fn places_travel() {
+        let x = |t: &str, at: f64| {
+            let f = frame(t, at);
+            f.quads.iter().map(|q| q.corner[0][0]).fold(f32::MIN, f32::max)
+        };
+        // Births along the way, and one thing that moves itself.
+        let row = "at 0-1 disc every=0.25 pos=0>8,0,0 life=0.1 follow=no size=0.2";
+        assert!(x(row, 0.01) < 1.0 && x(row, 0.76) > 5.5, "{} {}", x(row, 0.01), x(row, 0.76));
+        let one = "at 0 disc life=1 pos=0>8,0,0 size=0.2 eaten=0";
+        assert!(x(one, 0.9) > x(one, 0.1) + 5.0);
+        let find = |n: &str| (n == "in").then(|| "at 0 disc life=1 size=0.1 eaten=0".to_string());
+        let f = parse_with("at 0 use in scale=2 pos=3,0,0 on=body", &find).unwrap();
+        assert_eq!((f.lines[0].pos[0].lo * f.lines[0].scale, f.lines[0].on.as_str()), (3.0, "body"));
+    }
+
+    #[test]
+    fn a_ribbon_sorts_as_one() {
+        let f = frame("at 0 beam dir=1,0,0 long=10 life=1 reach=1", 0.5);
+        assert!(f.quads.len() > 6 && f.quads.iter().all(|q| q.depth == f.quads[0].depth));
+        let f = frame("at 0 slash arc=120 face=ground size=1 life=1 eaten=0", 0.2);
+        let y = |q: &Quad| q.corner.map(|c| c[1]);
+        assert!(f.quads.iter().all(|q| y(q).iter().all(|v| (v - y(q)[0]).abs() < 1e-3)), "level");
+    }
+
+    #[test]
     fn flicker_is_reported() {
         let r = report(&parse("at 0-1 flash every=0.125 life=0.05 amount=1").unwrap());
         assert!(r.flashes_per_second > 3 && r.problems[0].contains("epilepsy"), "{r:?}");

@@ -147,8 +147,15 @@ struct ScreenGpu {
     hole: f32,
     lines_seed: f32,
     bends: f32,
-    _a: f32,
+    count: f32,
+    bodies: [f32; 4],
+    keep: f32,
+    spare: f32,
+    _b: [f32; 2],
 }
+
+/// Most sticks of bodies the screen looks at.
+const STICKS: usize = 160;
 
 struct Targets {
     size: (u32, u32),
@@ -166,6 +173,7 @@ pub struct FlarePass {
     look: wgpu::Buffer,
     screen_params: wgpu::Buffer,
     quads: wgpu::Buffer,
+    sticks: wgpu::Buffer,
     sampler: wgpu::Sampler,
     format: wgpu::TextureFormat,
     /// Made when the first effect shows.
@@ -277,11 +285,14 @@ impl FlarePass {
         let screen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("flare screen"),
             entries: &[
-                entry(0, fragment, buffer(wgpu::BufferBindingType::Uniform)),
-                entry(1, fragment, texture(true)),
+                entry(0, both, buffer(wgpu::BufferBindingType::Uniform)),
+                entry(1, both, texture(true)),
                 entry(2, fragment, texture(true)),
                 entry(3, fragment, texture(true)),
-                entry(4, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                entry(4, both, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                entry(5, fragment, texture(false)),
+                entry(6, fragment, buffer(wgpu::BufferBindingType::Uniform)),
+                entry(7, fragment, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
             ],
         });
         let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
@@ -346,6 +357,12 @@ impl FlarePass {
             look: uniform(device, "flare look", std::mem::size_of::<Look>()),
             screen_params: uniform(device, "flare screen", std::mem::size_of::<ScreenGpu>()),
             quads: quad_buffer(device, 256),
+            sticks: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("flare sticks"),
+                size: (STICKS * std::mem::size_of::<voxel_flare::Stick>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("flare picture"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -383,6 +400,13 @@ impl FlarePass {
         ctx.queue.write_buffer(&self.quads, 0, bytes);
         ctx.queue.write_buffer(&self.look, 0, bytemuck::bytes_of(&look));
         let s = &frame.screen;
+        let wanted = (s.impact > 0.0 && s.bodies[3] > 0.0) || (s.dim > 0.0 && s.spare > 0.0);
+        let sticks = if wanted {
+            &frame.bodies[..frame.bodies.len().min(STICKS)]
+        } else {
+            &[]
+        };
+        ctx.queue.write_buffer(&self.sticks, 0, bytemuck::cast_slice(sticks));
         let four = |c: [f32; 3], a| [c[0], c[1], c[2], a];
         let screen = ScreenGpu {
             flash: s.flash,
@@ -398,7 +422,11 @@ impl FlarePass {
             hole: s.hole,
             lines_seed: s.lines_seed,
             bends: bends as u32 as f32,
-            _a: 0.0,
+            count: sticks.len() as f32,
+            bodies: s.bodies,
+            keep: s.keep.clamp(0.0, 1.0),
+            spare: s.spare.clamp(0.0, 1.0),
+            _b: [0.0; 2],
         };
         ctx.queue.write_buffer(&self.screen_params, 0, bytemuck::bytes_of(&screen));
         let this = &*self;
@@ -434,6 +462,9 @@ impl FlarePass {
                     view(&targets.layer),
                     view(&targets.push),
                     wgpu::BindingResource::Sampler(&this.sampler),
+                    view(depth),
+                    this.look.as_entire_binding(),
+                    this.sticks.as_entire_binding(),
                 ],
             ),
             pass: this,
@@ -622,7 +653,7 @@ mod tests {
     #[test]
     fn layouts_match_wgsl() {
         assert_eq!(std::mem::size_of::<Look>(), 64);
-        assert_eq!(std::mem::size_of::<ScreenGpu>(), 112);
+        assert_eq!(std::mem::size_of::<ScreenGpu>(), 144);
         assert_eq!(std::mem::size_of::<Quad>(), 208);
     }
 

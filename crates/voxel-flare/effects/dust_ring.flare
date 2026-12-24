@@ -2,6 +2,6 @@ flare dust_ring "Dust driven out along the ground in a ring by a heavy step, a l
 color dust #a8977a
 color shade #665541
 color core #fff8e6
-at 0 ring pos=0,0.02,0 size=0.8>5:out life=0.32 width=0.25>0.03 eaten=0>0.25>1 face=ground color=dust edge=shade
-at 0 smoke count=22 pos=0,0.1,0 within=rim area=0.4 dir=out speed=5..10 drag=5 rise=0.5 life=0.35..0.85 size=0.15..0.3>0.4..0.95:out stretch=0.62 outline=0.018 color=dust edge=shade
-at 0 spark count=16 pos=0,0.08,0 within=rim area=0.3 dir=out speed=10..18 drag=5 life=0.15..0.3 size=0.06>0.02 stretch=14 color=dust
+at 0 ring on=ground pos=0,0.02,0 size=0.8>5:out life=0.32 width=0.25>0.03 eaten=0>0.25>1 face=ground color=dust edge=shade
+at 0 smoke on=ground count=22 pos=0,0.1,0 within=rim area=0.4 dir=out speed=5..10 drag=5 rise=0.5 life=0.35..0.85 size=0.15..0.3>0.4..0.95:out stretch=0.62 outline=0.018 color=dust edge=shade
+at 0 spark on=ground count=16 pos=0,0.08,0 within=rim area=0.3 dir=out speed=10..18 drag=5 life=0.15..0.3 size=0.06>0.02 stretch=14 color=dust

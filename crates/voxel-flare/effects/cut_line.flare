@@ -5,7 +5,7 @@ color edge #2a62ff
 at 0 beam pos=-2.6,0,0 dir=forward long=5.2 size=0.05>0.025@0.2>0.025 reach=0>1@0.08 life=0.5 rough=0
 at 0.04 gleam pos=2.4,0,0 size=0>0.9>0 stretch=1 life=0.22 width=0.08 turn=15
 at 0 dim amount=0>0.55@0.1>0.55@0.9>0 life=0.5
-at 0.5 impact life=0.042 cut=0.62
+at 0.5 impact life=0.042 bodies=ink
 at 0.5 beam pos=-2.6,0,0 dir=forward long=5.2 size=0.42>0.3@0.2>0:out reach=1 life=0.22 rough=0.7
 at 0.5 star size=2.4>3.2:out life=0.13 points=15 width=0.15 behind=0.3
 at 0.5 spark count=34 pos=-2.3..2.3,0,0 dir=0.5,1,0 spread=20 speed=10..30 life=0.14..0.4 size=0.08>0.02 stretch=16

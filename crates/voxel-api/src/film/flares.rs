@@ -454,12 +454,12 @@ impl super::Set {
         // Lamps belong to the world and are blurred with it; so does the
         // shake, or the parts would not fit together.
         let bare = Frame {
-            quads: Vec::new(),
             lamps: shown.lamps.clone(),
             screen: Screen {
                 shake: shown.screen.shake,
                 ..Default::default()
             },
+            ..Default::default()
         };
         let sharp = moments.len() == 1;
         let mut shots = Vec::with_capacity(moments.len());

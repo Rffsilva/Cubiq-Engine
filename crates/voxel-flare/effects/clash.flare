@@ -2,7 +2,7 @@ flare clash "Two equal forces meet: a blade of light stands between them, bolts 
 color main #ffcf40
 color core #ffffff
 color edge #ff5a1c
-at 0 impact life=0.042 cut=0.62
+at 0 impact life=0.042 bodies=ink
 at 0 star size=2.8>3.7:out life=0.14 points=19 width=0.14 behind=0.6
 at 0 gleam size=0.5>0.75@0.15>0.5>0 stretch=6.5 turn=0 life=0.4 width=0.22
 at 0 star size=0.8>1.1:out life=0.12 points=8 width=0.34 color=core edge=main

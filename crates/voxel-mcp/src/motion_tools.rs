@@ -11,6 +11,7 @@
 //! - `motion_from_video`: the movement of someone seen in a flat video, from
 //!   where their joints are in the picture.
 //! - `motion_compare`: how alike two movements are, on twelve measures.
+//! - `motion_together`: two or more fighters on one clock: do the blows land?
 //! - `motion_delete`: remove a movement's source.
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
@@ -24,6 +25,7 @@ use voxel_kata::Motion;
 use voxel_kata::compare::{Comparison, compare};
 use voxel_kata::eyes::{self, Seen};
 use voxel_kata::motion::heading;
+use voxel_kata::together::{Fighter, Together, together};
 
 use crate::tools::{DEFAULT_TIMEOUT, ToolError, VoxelServer};
 
@@ -361,6 +363,110 @@ fn looked(m: &Motion, meant: Option<&str>) -> Seen {
     eyes::look(m, meant.map(str::to_lowercase).as_deref())
 }
 
+/// One of those who move together.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FighterArgs {
+    /// Short name others aim at: "a", "b", "boss".
+    pub name: String,
+    /// A movement of the project or a built-in one. Give this or source.
+    #[serde(default)]
+    pub motion: Option<String>,
+    /// Kata; places may be on another fighter: "hand_r on=b.head".
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Where it starts: metres forward and right of the scene's middle.
+    #[serde(default)]
+    pub at: [f64; 2],
+    /// Which way it looks, degrees to the right; 180 looks back at one
+    /// who stands at [0, 0] with 0.
+    #[serde(default)]
+    pub face: f64,
+    /// Size, 1 = as the text says.
+    #[serde(default)]
+    pub scale: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MotionTogetherArgs {
+    /// Two to six.
+    pub fighters: Vec<FighterArgs>,
+    /// Lines added to every fighter's text, so that they stop and slow
+    /// down together: "freeze 0.42 0.1".
+    #[serde(default)]
+    pub shared: Option<String>,
+    /// Save each as the movement and clip "<save_as>-<name>".
+    #[serde(default)]
+    pub save_as: Option<String>,
+    /// The rig to save on; default "human".
+    #[serde(default)]
+    pub rig: Option<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MotionTogether {
+    #[serde(flatten)]
+    pub seen: Together,
+    /// Clips that were saved. Play them on the same tick, each body where
+    /// its fighter starts.
+    pub saved: Vec<MotionClip>,
+}
+
+fn fight(s: &Session, a: &MotionTogetherArgs) -> ApiResult<MotionTogether> {
+    if !(2..=6).contains(&a.fighters.len()) {
+        return Err(ApiError::invalid("fighters", "give two to six fighters"));
+    }
+    let mut all: Vec<Fighter> = Vec::new();
+    for f in &a.fighters {
+        let bad = |m: String| ApiError::invalid("fighters", format!("{}: {m}", f.name));
+        if !f.name.starts_with(|c: char| c.is_ascii_lowercase())
+            || !f.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            return Err(bad("a name is a letter, then a-z, 0-9 or _".into()));
+        }
+        if all.iter().any(|o| o.name == f.name) {
+            return Err(bad("two have this name".into()));
+        }
+        let scale = f.scale.unwrap_or(1.0);
+        if !(0.05..=50.0).contains(&scale) || !f.face.is_finite() || f.at.iter().any(|x| x.is_nan() || x.abs() > 1000.0) {
+            return Err(bad("scale is 0.05 to 50, face a number of degrees, at within 1000 m".into()));
+        }
+        let mut source = match (&f.source, &f.motion) {
+            (Some(x), None) => x.clone(),
+            (None, Some(n)) => s.motion_source(n, a.rig.as_deref())?,
+            _ => return Err(bad("give either motion or source".into())),
+        };
+        if let Some(x) = &a.shared {
+            source = format!("{}\n{x}\n", source.trim_end());
+        }
+        all.push(Fighter {
+            name: f.name.clone(),
+            source,
+            at: f.at,
+            face: f.face,
+            scale,
+        });
+    }
+    let read = |t: &str| {
+        s.motion_read(t, a.rig.as_deref()).map_err(|e| e.message).map(|mut k| {
+            // Each goes where it goes.
+            k.in_place = false;
+            k
+        })
+    };
+    let seen = together(&all, &read)
+        .map_err(|e| ApiError::invalid("fighters", e).with_hint("motion_language, \"Two fighters\", shows how they aim at each other"))?;
+    let mut saved = Vec::new();
+    if let Some(n) = &a.save_as {
+        for f in &seen.fighters {
+            let name = format!("{n}-{}", f.name);
+            saved.push(s.motion_write(&name, &f.source, a.rig.as_deref(), Some(true), a.overwrite)?.0);
+        }
+    }
+    Ok(MotionTogether { seen, saved })
+}
+
 fn play_it(c: &MotionClip) -> String {
     let rig = if c.rig == "human" { "game.rig(id, \"human\")\n" } else { "" };
     let mut out = format!("{rig}game.play(id, \"{}\")", c.clip);
@@ -598,6 +704,17 @@ impl VoxelServer {
         Parameters(a): Parameters<MotionFromVideoArgs>,
     ) -> Result<Json<MotionFromVideo>, ToolError> {
         self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| from_video(s, a)).await
+    }
+
+    #[tool(
+        description = "Two to six fighters on one clock: says for every hit, heavy_hit and launch event whether it lands (metres to the nearest part of another), who goes through whom, and if they freeze at different moments, with each one's own verdict. In a source, a hand or foot may be put on another's body: `hand_r on=b.head`, `foot_r on=b.chest+0,0.1,0`, `on=b.sword@1.2`, `on=b.sword*0.5` (halfway along the blade); the answer has the text with the numbers worked out. `shared` lines (freeze, tempo) go to all; `save_as` saves each as a clip. Example: {\"fighters\": [{\"name\": \"a\", \"motion\": \"heavy_punch\"}, {\"name\": \"b\", \"motion\": \"hit_head\", \"at\": [1.5, 0], \"face\": 180}]}."
+    )]
+    async fn motion_together(
+        &self,
+        ct: CancellationToken,
+        Parameters(a): Parameters<MotionTogetherArgs>,
+    ) -> Result<Json<MotionTogether>, ToolError> {
+        self.run(ct, DEFAULT_TIMEOUT, move |s, _, _| fight(s, &a)).await
     }
 
     #[tool(

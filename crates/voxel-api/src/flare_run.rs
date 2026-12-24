@@ -536,6 +536,24 @@ impl Past {
         })
     }
 
+    /// Everything it carries as sticks.
+    fn carried(&self, t: f64) -> impl Iterator<Item = Limb> {
+        let held = self.around(t).into_iter().flat_map(|(a, _)| &a.parts).filter(|p| p.on.is_some());
+        held.filter_map(move |p| {
+            Some(Limb {
+                ends: self.spot(&p.name, None, t)?.line?,
+                radius: 0.03,
+            })
+        })
+    }
+
+    /// The way a part flies as it strikes at `t` (none: it hardly moves).
+    fn swing(&self, name: &str, line: Option<[[f64; 3]; 2]>, t: f64) -> Option<Vec3> {
+        const BEFORE: f64 = 0.05;
+        let way = self.spot(name, line, t)?.pos - self.spot(name, line, t - BEFORE)?.pos;
+        (way.length() > 1.5 * BEFORE).then(|| way.normalize().as_vec3())
+    }
+
     fn limbs(&self, t: f64) -> Vec<Limb> {
         let Some((a, next)) = self.around(t) else { return Vec::new() };
         let next = next.filter(|(b, _)| b.parts.len() == a.parts.len());
@@ -581,6 +599,9 @@ struct Running {
     /// A blow that does not say with what: it lands before the chest, not
     /// at the feet.
     blow: bool,
+    /// A moment of one part: it faces the way that part flies, not the way
+    /// its bone points.
+    strike: bool,
 }
 
 /// A set on an entity, with its colours worked out.
@@ -712,6 +733,7 @@ impl Flares {
             line: by.and_then(|m| m.line),
             floor,
             blow: by.is_some_and(|m| m.part.is_none() && ["hit", "clash", "block"].iter().any(|w| m.name.contains(w))),
+            strike: by.is_some_and(|m| m.part.is_some() && m.until.is_none()),
             held: by.filter(|m| m.until.is_some()).map(|m| (m.name.clone(), m.part.clone())),
         });
     }
@@ -909,6 +931,15 @@ impl Flares {
                     let h = here.height as f64;
                     here.pos += DVec3::Y * h * 0.68 + here.dir.as_dvec3() * h * 0.4;
                 }
+                if r.strike
+                    && let Some(p) = r.cue.entity.and_then(|e| self.past.get(&e))
+                {
+                    let t = r.play.start;
+                    let part = r.cue.part.as_deref().unwrap_or("body");
+                    let way = p.swing(part, r.line, t).or_else(|| Some(p.spot("body", None, t)?.dir));
+                    here.dir = way.unwrap_or(here.dir);
+                    upright(&mut here);
+                }
                 r.here = Some(here);
             }
         }
@@ -994,9 +1025,13 @@ fn began(cue: &Cue, past: &HashMap<u32, Past>, line: Option<[[f64; 3]; 2]>, t: f
 fn turned(s: &mut Spot, cue: &Cue) {
     if let Some(d) = cue.dir.and_then(|d| DVec3::from_array(d).try_normalize()) {
         s.dir = d.as_vec3();
-        if s.dir.dot(s.up).abs() > 0.95 {
-            s.up = s.dir.any_orthonormal_vector();
-        }
+        upright(s);
+    }
+}
+
+fn upright(s: &mut Spot) {
+    if s.dir.dot(s.up).abs() > 0.95 {
+        s.up = s.dir.any_orthonormal_vector();
     }
 }
 
@@ -1043,6 +1078,11 @@ impl Stage for On<'_> {
                     None => feet(),
                 }
             }
+            "ahead" => {
+                let mut s = past.and_then(|p| p.spot("body", None, t)).or(self.r.here)?;
+                turned(&mut s, cue);
+                Some(s)
+            }
             // The part the movement named may have its own cutting line.
             n => past?.spot(n, self.r.line.filter(|_| cue.part.as_deref() == Some(n)), t),
         }
@@ -1055,6 +1095,13 @@ impl Stage for On<'_> {
             _ => self.r.cue.entity,
         };
         who.and_then(|e| self.past.get(&e)).map(|p| p.limbs(t)).unwrap_or_default()
+    }
+
+    fn bodies(&self, t: f64) -> Vec<Limb> {
+        self.past
+            .values()
+            .flat_map(|p| p.limbs(t).into_iter().chain(p.carried(t)))
+            .collect()
     }
 }
 

@@ -128,8 +128,10 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
     if (behind && view.through == 0.0) {
         discard;
     }
-    // Nearly whole or nearly nothing: a wide faint edge breaks up into dots.
-    if (look.cut != 0u && !keep(smoothstep(0.15, 0.6, c.a), v.clip.xy, view.frame)) {
+    // Hair is nearly whole or nearly nothing: a wide faint edge breaks up
+    // into dots. Brows are too fine for that.
+    let whole = select(min(c.a * 1.5, 1.0), smoothstep(0.15, 0.6, c.a), look.surface == 2u);
+    if (look.cut != 0u && !keep(whole, v.clip.xy, view.frame)) {
         discard;
     }
     var n = normalize(v.normal);
@@ -146,7 +148,7 @@ fn fs(v: Out, @builtin(front_facing) front: bool) -> Seen {
         dent = mix(1.0, fine.z, min(look.relief_depth, 1.0));
     }
     var o: Seen;
-    o.colour = vec4<f32>(c.rgb * look.colour * v.tint.rgb, look.rough);
+    o.colour = vec4<f32>(c.rgb * look.colour * v.tint.rgb, look.rough * select(1.0, 0.3 + 0.7 * c.a, look.surface == 1u));
     o.normal = vec4<f32>(oct(m), oct(select(n, t, look.surface == 2u)));
     o.extra = vec4<f32>(f32(look.surface) + 1.0, look.metal + 2.0 * floor(look.glow * 8.0 + 0.5), v.tint.a, dent);
     o.far = select(far, -far, behind);

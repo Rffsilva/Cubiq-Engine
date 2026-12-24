@@ -6,17 +6,17 @@ color dust #a08f74
 color shade #55463a
 color rock #6d6055
 color crack #17110e
-at 0 impact life=0.042 cut=0.62
-at 0 crack size=2>5.4@0.03>5.8:out life=3 points=13 width=0.03 cells=3 color=crack core=core>main@0.05>crack@0.16>crack edge=crack
-at 0.02 crack size=1>2.8@0.03>3:out life=3 points=8 width=0.055 cells=3 color=main>edge@0.08>crack@0.2>crack core=core>main@0.08>crack@0.2>crack edge=crack
-at 0 star pos=0,0.2,0 size=3.4>4.8:out life=0.13 points=19 width=0.15 behind=0.9
-at 0 ring pos=0,0.04,0 size=1>10:out life=0.42 width=0.25>0.03 eaten=0>0.25>1 face=ground
-at 0 spark count=30 pos=0,0.1,0 dir=up spread=70 speed=12..28 drag=3 life=0.2..0.5 size=0.12>0.03 stretch=14
-at 0.02 shard count=20 pos=0,0.1,0 within=floor area=1 dir=up spread=38 speed=5..12 rise=-16 lands life=2..2.8 size=0.12..0.42 stretch=1.3 color=rock edge=shade
-at 0.02 shard count=28 pos=0,0.1,0 within=floor area=1.3 dir=up spread=60 speed=3..9 rise=-16 lands life=1.5..2.6 size=0.05..0.14 color=rock edge=shade
-at 0.03 smoke count=26 pos=0,0.15,0 within=rim area=0.9 dir=out speed=7..16 drag=4.5 rise=0.6 life=0.5..1.3 size=0.3..0.6>0.8..2:out stretch=0.65 outline=0.016 color=dust edge=shade
-at 0.03 smoke count=12 pos=0,0.2,0 within=floor area=1.1 dir=up spread=16 speed=3..12 drag=4.5 life=0.6..1.2 size=0.3..0.6>0.9..1.9:out outline=0.016 color=dust edge=shade behind=1
-at 0.4 smoke count=8 pos=0,0.2,0 within=floor area=1.8 dir=up speed=0.3..0.8 life=0.9..1.7 size=0.3..0.5>0.8..1.3:out stretch=0.6 outline=0.016 color=dust edge=shade behind=0.8
+at 0 impact life=0.042 bodies=ink
+at 0 crack on=ground size=2>5.4@0.03>5.8:out life=3 points=13 width=0.03 cells=3 color=crack core=core>main@0.05>crack@0.16>crack edge=crack
+at 0.02 crack on=ground size=1>2.8@0.03>3:out life=3 points=8 width=0.055 cells=3 color=main>edge@0.08>crack@0.2>crack core=core>main@0.08>crack@0.2>crack edge=crack
+at 0 star on=ground pos=0,0.2,0 size=3.4>4.8:out life=0.13 points=19 width=0.15 behind=0.9
+at 0 ring on=ground pos=0,0.04,0 size=1>10:out life=0.42 width=0.25>0.03 eaten=0>0.25>1 face=ground
+at 0 spark on=ground count=30 pos=0,0.1,0 dir=up spread=70 speed=12..28 drag=3 life=0.2..0.5 size=0.12>0.03 stretch=14
+at 0.02 shard on=ground count=20 pos=0,0.1,0 within=floor area=1 dir=up spread=38 speed=5..12 rise=-16 lands life=2..2.8 size=0.12..0.42 stretch=1.3 color=rock edge=shade
+at 0.02 shard on=ground count=28 pos=0,0.1,0 within=floor area=1.3 dir=up spread=60 speed=3..9 rise=-16 lands life=1.5..2.6 size=0.05..0.14 color=rock edge=shade
+at 0.03 smoke on=ground count=26 pos=0,0.15,0 within=rim area=0.9 dir=out speed=7..16 drag=4.5 rise=0.6 life=0.5..1.3 size=0.3..0.6>0.8..2:out stretch=0.65 outline=0.016 color=dust edge=shade
+at 0.03 smoke on=ground count=12 pos=0,0.2,0 within=floor area=1.1 dir=up spread=16 speed=3..12 drag=4.5 life=0.6..1.2 size=0.3..0.6>0.9..1.9:out outline=0.016 color=dust edge=shade behind=1
+at 0.4 smoke on=ground count=8 pos=0,0.2,0 within=floor area=1.8 dir=up speed=0.3..0.8 life=0.9..1.7 size=0.3..0.5>0.8..1.3:out stretch=0.6 outline=0.016 color=dust edge=shade behind=0.8
 at 0 blur amount=0.07>0 life=0.18
 at 0 shake amount=0.06>0 life=0.6
 at 0 light size=12 amount=3.5>0 life=0.3

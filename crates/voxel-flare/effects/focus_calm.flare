@@ -1,8 +1,8 @@
-flare focus_calm "the world goes quiet and dim and lines draw the eye to one fighter, thinly outlined: the breath before the move"
+flare focus_calm "the world goes quiet and dim keep=body and lines draw the eye to one fighter, thinly outlined: the breath before the move"
 seconds 1.6
 color main #ffffff
 color edge #9fc4ff
-at 0 dim on=body amount=0>0.7@0.12>0.7@0.85>0 life=1.6
+at 0 dim keep=body on=body amount=0>0.7@0.12>0.7@0.85>0 life=1.6
 at 0 focus on=body amount=0>0.5@0.15>0.5@0.8>0 hole=0.62 life=1.5
 at 0 figure of=beam on=body pos=0.02h,0.015h,0 behind=0.25 rough=0.5 core=main fade=0>1@0.12>1@0.85>0 life=1.5
 at 0 figure of=beam on=body pos=-0.02h,0.015h,0 behind=0.26 rough=0.5 core=main fade=0>1@0.12>1@0.85>0 life=1.5

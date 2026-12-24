@@ -2,11 +2,9 @@
 
 use glam::{DVec3, Quat, Vec3};
 
-use crate::lang::{Curve, Face, Ink, Kind, Line, Way, Within};
-use crate::{Flare, Frame, Lamp, ON_TOP, Quad, Shape, Spot, Stage, View};
+use crate::lang::{Curve, Face, HEIGHT, Ink, Keep, Kind, Line, Way, Within};
+use crate::{Flare, Frame, Lamp, ON_TOP, Quad, Shape, Spot, Stage, Stick, View};
 
-/// Height of a body that does not say its own.
-const HEIGHT: f32 = 1.75;
 /// Seconds in which lasting shapes of a stopped loop vanish.
 const LET_GO: f64 = 0.2;
 
@@ -131,6 +129,8 @@ struct Item<'a> {
     /// Fades of a stopped loop.
     vis: f32,
     born: f64,
+    /// How far through its line's stretch it began.
+    share: f32,
 }
 
 impl Item<'_> {
@@ -192,6 +192,7 @@ pub fn play(flare: &Flare, play: &Play, now: f64, view: &View, stage: &dyn Stage
                 let lasting = l.rate == 0.0 && l.every == 0.0;
                 let round = if lasting { 0 } else { k as u32 };
                 let dice = Dice::new(&[play.seed, li as u32 + 1, l.seed, round, i]);
+                let share = (at.0 - l.t0) / (l.t1 - l.t0).max(1e-3);
                 let at = base + (at.0 + at.1 * dice.roll(90)) as f64;
                 let life = l.life.pick(dice.roll(91), HEIGHT) as f64;
                 let gone = play.stop.is_some_and(|s| play.start + at > s);
@@ -213,6 +214,7 @@ pub fn play(flare: &Flare, play: &Play, now: f64, view: &View, stage: &dyn Stage
                     s: play.scale * l.scale,
                     vis,
                     born: play.start + at,
+                    share: share.clamp(0.0, 1.0),
                 };
                 show(&c, it, out);
             });
@@ -297,7 +299,7 @@ impl Ctx<'_> {
     /// The settings every shape shares.
     fn quad(&self, it: &Item, shape: Shape) -> Quad {
         let l = it.l;
-        let p = self.paints(l, it.x, it.val(&l.fade, 20) * it.vis);
+        let p = self.paints(l, it.x, it.val(&l.fade, 20));
         let boil = if l.boil > 0.0 { (self.age * l.boil).floor() } else { 0.0 };
         Quad {
             core: p.core,
@@ -332,7 +334,9 @@ impl Ctx<'_> {
             q.corner[i] = [corner[i].x, corner[i].y, corner[i].z, fade[i]];
         }
         q.uv = uv;
-        q.depth = ((corner[0] + corner[1] + corner[2] + corner[3]) * 0.25).length();
+        if q.depth <= 0.0 {
+            q.depth = ((corner[0] + corner[1] + corner[2] + corner[3]) * 0.25).length();
+        }
         out.quads.push(q);
     }
 
@@ -343,8 +347,11 @@ impl Ctx<'_> {
     }
 
     /// A chain of quads. Each point: its two edges (v 0 and v 1), u, and how visible.
-    fn ribbon(&self, q: Quad, pts: &[([Vec3; 2], f32, f32)], out: &mut Frame) {
-        // One depth for all, so that nothing sorts between its pieces.
+    fn ribbon(&self, mut q: Quad, pts: &[([Vec3; 2], f32, f32)], out: &mut Frame) {
+        let Some((first, last)) = pts.first().zip(pts.last()) else { return };
+        // One depth for all, so that nothing sorts between its pieces: the
+        // same for all that run between the same two places.
+        q.depth = ((first.0[0] + first.0[1] + last.0[0] + last.0[1]) * 0.25).length().max(1e-3);
         for w in pts.windows(2) {
             let (a, b) = (&w[0], &w[1]);
             self.push(
@@ -424,7 +431,13 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
         return screen(c, &it, &spot, out);
     }
     let [f, u, r] = basis(&spot);
-    let pos = [0, 1, 2].map(|i| it.num(&l.pos[i], 30 + i as u32) * it.s);
+    // A place that travels: with the stretch, or with the life of one thing.
+    let gone = if l.rate > 0.0 || l.every > 0.0 { it.share } else { it.x };
+    let pos = [0, 1, 2].map(|i| {
+        let p = it.num(&l.pos[i], 30 + i as u32);
+        let to = l.pos_to.map_or(p, |t| it.num(&t[i], 30 + i as u32));
+        (p + (to - p) * gone) * it.s
+    });
     let mid = spot.pos + (f * pos[0] + u * pos[1] + r * pos[2]).as_dvec3();
     if l.kind == Kind::Figure {
         return figure(c, &it, &spot, t, pos, out);
@@ -440,6 +453,13 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
         Within::Shell => (any * reach, any),
         Within::Floor => (level * reach * it.dice.roll(37).sqrt(), level),
         Within::Rim => (level * reach, level),
+        Within::Blade => match spot.line {
+            Some([a, b]) => (
+                (a.lerp(b, it.dice.roll(38) as f64) - spot.pos).as_vec3() + any * reach * it.dice.roll(37),
+                any,
+            ),
+            None => (any * reach * it.dice.roll(37).cbrt(), any),
+        },
         Within::Body => {
             let limbs = c.stage.limbs(body_of(&l.on), t);
             if limbs.is_empty() {
@@ -460,6 +480,11 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
         Way::In => -out_dir,
         Way::Up => Vec3::Y,
         Way::Down => Vec3::NEG_Y,
+        Way::Ahead => c
+            .stage
+            .spot("ahead", t)
+            .or_else(|| c.stage.spot("body", t))
+            .map_or(spot.dir, |s| s.dir),
         Way::Forward => spot.dir,
         Way::Back => -spot.dir,
         Way::Target => target(&l.to, t).map_or(spot.dir, |s| (s.pos - mid).as_vec3().normalize_or(spot.dir)),
@@ -512,7 +537,8 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
         p *= ((d + l.behind * it.s) / d).max(0.05);
     }
 
-    let size = it.val(&l.size, 45) * it.s;
+    // A lasting thing that is stopped shrinks away.
+    let size = it.val(&l.size, 45) * it.s * if l.kind == Kind::Light { 1.0 } else { it.vis };
     if l.kind == Kind::Light {
         let col = c.mix(&l.color, it.x);
         let strength = it.val(&l.amount, 46) * it.vis * it.val(&l.fade, 20);
@@ -554,7 +580,24 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
             if l.kind == Kind::Beam {
                 let n = 12;
                 let pts: Vec<Vec3> = (0..=n).map(|i| p0.lerp(p1, i as f32 / n as f32)).collect();
-                c.band(q, &pts, |_| size, out);
+                let wide = |u: f32| size * (1.0 + (l.open - 1.0) * (a + (b - a) * u));
+                if l.face == Face::Ground {
+                    // Lies on the floor.
+                    q.aspect = p0.distance(p1) / size.max(1e-3);
+                    let side = (p1 - p0).cross(Vec3::Y).normalize_or(Vec3::Z) * 0.5;
+                    let chain: Vec<_> = pts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let u = i as f32 / n as f32;
+                            let (p, w) = (*p + Vec3::Y * 0.04, side * wide(u));
+                            ([p + w, p - w], u, 1.0)
+                        })
+                        .collect();
+                    c.ribbon(q, &chain, out);
+                } else {
+                    c.band(q, &pts, wide, out);
+                }
             } else {
                 let len = p0.distance(p1);
                 let x = aside((p1 - p0).normalize_or(Vec3::Y));
@@ -588,9 +631,17 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
             q.width = 0.0;
             // Level: swings from the left to the right in front; tilt lifts the right side.
             let side = r * tilt.cos() + u * tilt.sin();
-            let ahead = Quat::from_axis_angle(side, 0.0) * dir;
-            let side = (side - ahead * side.dot(ahead)).normalize_or(aside(ahead));
-            let n = ((arc.abs() * (reach - from) / 5.0).ceil() as usize).clamp(6, 72);
+            // A place without a facing: forward is level.
+            let ahead = if l.dir == Way::Forward && dir.y.abs() > 0.99 { f } else { dir };
+            let (ahead, side) = if l.face == Face::Ground {
+                let ahead = Vec3::new(ahead.x, 0.0, ahead.z).normalize_or(Vec3::X);
+                (ahead, ahead.cross(Vec3::Y) * tilt.cos() + Vec3::Y * tilt.sin())
+            } else {
+                (ahead, (side - ahead * side.dot(ahead)).normalize_or(aside(ahead)))
+            };
+            // Turns in its own plane.
+            let (ahead, side) = (ahead * rc + side * rs, side * rc - ahead * rs);
+            let n = ((arc.abs() * (reach - from) / 3.0).ceil() as usize).clamp(8, 120);
             let radius = size;
             q.aspect = radius * (arc.abs() * (reach - from)).to_radians() / (radius * share).max(1e-3);
             let pts: Vec<_> = (0..=n)
@@ -616,6 +667,14 @@ fn show(c: &Ctx, mut it: Item, out: &mut Frame) {
                 Face::Eye => (c.view.right, c.view.up),
                 Face::Ground => (Vec3::X, Vec3::Z),
                 Face::Dir => {
+                    // Seen edge-on a hoop is a line: it leans to the eye a little.
+                    let k = dir.dot(eye);
+                    let lean = if k.abs() < 0.24 {
+                        eye * (0.24f32.copysign(k) - k)
+                    } else {
+                        Vec3::ZERO
+                    };
+                    let dir = (dir + lean).normalize_or(dir);
                     let x = aside(dir);
                     (x, x.cross(dir))
                 }
@@ -652,6 +711,7 @@ fn figure(c: &Ctx, it: &Item, spot: &Spot, t: f64, pos: [f32; 3], out: &mut Fram
     let Some(feet) = c.stage.spot(name, t - ago) else { return };
     let [f, u, r] = basis(spot);
     let grow = it.val(&l.size, 45) * it.s;
+    let away = 1.0 - it.vis;
     let shift = f * pos[0] + u * pos[1] + r * pos[2];
     let move_to = |p: DVec3| {
         let v = c.rel(feet.pos + (p - feet.pos) * grow as f64) + shift;
@@ -661,6 +721,7 @@ fn figure(c: &Ctx, it: &Item, spot: &Spot, t: f64, pos: [f32; 3], out: &mut Fram
     let shape = shape_of(l.of);
     for (i, b) in limbs.iter().enumerate() {
         let mut q = c.quad(it, shape);
+        q.eaten = q.eaten.max(away);
         q.seed += i as f32 * 5.3;
         let (p0, p1) = (move_to(b.ends[0]), move_to(b.ends[1]));
         let breadth = b.radius * 2.0 * grow * (1.0 + 0.6 * q.rough);
@@ -729,8 +790,9 @@ fn trail(c: &Ctx, l: &Line, li: usize, out: &mut Frame) {
         s: c.play.scale * l.scale,
         vis: 1.0,
         born,
+        share: 0.0,
     };
-    let n = (((head - tail) * 90.0).ceil() as usize).clamp(4, 40);
+    let n = (((head - tail) * 120.0).ceil() as usize).clamp(4, 60);
     let mut spots = Vec::with_capacity(n + 1);
     for i in 0..=n {
         let t = tail + (head - tail) * i as f64 / n as f64;
@@ -743,6 +805,10 @@ fn trail(c: &Ctx, l: &Line, li: usize, out: &mut Frame) {
         it.h = last.height;
     }
     let q = c.quad(&it, shape_of(l.kind));
+    let back = |p: Vec3| {
+        let d = p.length().max(1e-3);
+        p * ((d + l.behind * it.s) / d).max(0.05)
+    };
     let offset = |s: &Spot| {
         let [f, u, r] = basis(s);
         let p = [0, 1, 2].map(|i| it.num(&l.pos[i], 30 + i as u32) * it.s);
@@ -751,7 +817,10 @@ fn trail(c: &Ctx, l: &Line, li: usize, out: &mut Frame) {
     let edged = l.kind == Kind::Slash && spots.iter().all(|s| s.line.is_some());
     if !edged {
         let size = it.val(&l.size, 45) * it.s;
-        let mut pts: Vec<Vec3> = spots.iter().map(|s| c.rel(s.line.map_or(s.pos, |e| e[1]) + offset(s))).collect();
+        let mut pts: Vec<Vec3> = spots
+            .iter()
+            .map(|s| back(c.rel(s.line.map_or(s.pos, |e| e[1]) + offset(s))))
+            .collect();
         pts.dedup_by(|a, b| a.distance(*b) < 0.004);
         c.band(q, &smooth(&pts), |u| size * (0.25 + 0.75 * u), out);
         return;
@@ -767,7 +836,7 @@ fn trail(c: &Ctx, l: &Line, li: usize, out: &mut Frame) {
             let [a, b] = s.line?;
             let o = offset(s);
             let tip = b + (b - a).normalize_or(DVec3::Y) * past as f64;
-            Some([c.rel(b.lerp(a, share as f64) + o), c.rel(tip + o)])
+            Some([back(c.rel(b.lerp(a, share as f64) + o)), back(c.rel(tip + o))])
         })
         .collect();
     let tips = smooth(&ends.iter().map(|e| e[1]).collect::<Vec<_>>());
@@ -789,6 +858,9 @@ fn trail(c: &Ctx, l: &Line, li: usize, out: &mut Frame) {
     c.ribbon(q, &chain, out);
 }
 
+/// Pieces between two samples of a ribbon.
+const FINE: usize = 3;
+
 /// Rounds the corners a frame rate leaves in a fast swing.
 fn smooth(p: &[Vec3]) -> Vec<Vec3> {
     if p.len() < 3 {
@@ -796,13 +868,24 @@ fn smooth(p: &[Vec3]) -> Vec<Vec3> {
     }
     let n = p.len();
     let mut q = p.to_vec();
-    for _ in 0..2 {
-        let old = q.clone();
-        for i in 1..n - 1 {
-            q[i] = old[i] * 0.5 + (old[i - 1] + old[i + 1]) * 0.25;
+    for i in 1..n - 1 {
+        q[i] = p[i] * 0.5 + (p[i - 1] + p[i + 1]) * 0.25;
+    }
+    // A curve through them, finer where it turns.
+    let mut out = vec![q[0]];
+    for i in 0..n - 1 {
+        let (a, b) = (q[i], q[i + 1]);
+        let (before, after) = (q[i.saturating_sub(1)], q[(i + 2).min(n - 1)]);
+        for k in 1..=FINE {
+            let t = k as f32 / FINE as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            out.push(
+                (a * 2.0 + (b - before) * t + (before * 2.0 - a * 5.0 + b * 4.0 - after) * t2 + (a * 3.0 - before - b * 3.0 + after) * t3)
+                    * 0.5,
+            );
         }
     }
-    q
+    out
 }
 
 fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
@@ -817,6 +900,9 @@ fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
         mid.y += spot.height as f64 * 0.55;
     }
     let centre = c.view.project(mid).unwrap_or([0.5; 2]).map(|v| v.clamp(-0.5, 1.5));
+    if out.bodies.is_empty() && (l.bodies.is_some() || (l.kind == Kind::Dim && l.keep == Keep::Body)) {
+        out.bodies = Stick::all(&c.stage.bodies(c.now), c.view.eye);
+    }
     let s = &mut out.screen;
     let col = c.mix(&l.color, it.x);
     let boil = if l.boil > 0.0 { (c.age * l.boil).floor() } else { 0.0 };
@@ -826,8 +912,8 @@ fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
             let keep = s.flash[3] * (1.0 - a);
             let total = a + keep;
             if total > 0.0 {
-                for i in 0..3 {
-                    s.flash[i] = (col[i] * a + s.flash[i] * keep) / total;
+                for (f, c) in s.flash.iter_mut().zip(&col[..3]) {
+                    *f = (c * a + *f * keep) / total;
                 }
                 s.flash[3] = total;
             }
@@ -838,8 +924,18 @@ fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
             s.ink = [i[0], i[1], i[2]];
             s.paper = [p[0], p[1], p[2]];
             s.cut = l.cut;
+            s.bodies = l.bodies.map_or([0.0; 4], |b| {
+                let b = c.ink(b);
+                [b[0], b[1], b[2], 1.0]
+            });
+            s.keep = (l.keep == Keep::Effects) as u8 as f32;
         }
-        Kind::Dim => s.dim = s.dim.max(amount.min(1.0)),
+        Kind::Dim => {
+            if amount >= s.dim {
+                s.spare = (l.keep == Keep::Body) as u8 as f32;
+            }
+            s.dim = s.dim.max(amount.min(1.0));
+        }
         Kind::Blur => {
             if amount > s.blur {
                 s.centre = centre;
@@ -858,7 +954,7 @@ fn screen(c: &Ctx, it: &Item, spot: &Spot, out: &mut Frame) {
             let t = (c.now - it.born) as f32;
             let life = l.life.hi.max(1e-3);
             let raw = l.amount.at((t / life).min(1.0), it.dice.roll(46), it.h) * k;
-            let w = |f: f32, p: u32| (t * f * std::f32::consts::TAU + it.dice.roll(p) * 6.28).sin();
+            let w = |f: f32, p: u32| (t * f * std::f32::consts::TAU + it.dice.roll(p) * std::f32::consts::TAU).sin();
             s.shake[0] += raw * (w(13.0, 61) * 0.65 + w(21.0, 62) * 0.35);
             s.shake[1] += raw * (w(15.0, 63) * 0.65 + w(23.0, 64) * 0.35);
             s.shake[2] += raw * 0.6 * w(9.0, 65);

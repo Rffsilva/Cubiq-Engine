@@ -19,7 +19,33 @@ struct Screen {
     hole: f32,
     lines_seed: f32,
     bends: f32,
+    // Sticks of `sticks` in use.
+    count: f32,
+    // The tone of bodies in the impact frame; a: whether they have one.
+    bodies: vec4<f32>,
+    // Effects keep their colours in it; bodies keep theirs while the rest dims.
+    keep: f32,
+    spare: f32,
+    _b: vec2<f32>,
+}
+
+// `Look` in src/flare.rs.
+struct Look {
+    forward: vec3<f32>,
+    depth_w: f32,
+    right: vec3<f32>,
+    depth_h: f32,
+    up: vec3<f32>,
     _a: f32,
+    jitter: vec2<f32>,
+    size: vec2<f32>,
+}
+
+// A stick of a body: its ends, metres from the eye, and how far around it
+// surfaces belong to the body.
+struct Stick {
+    a: vec4<f32>,
+    b: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> screen: Screen;
@@ -27,11 +53,62 @@ struct Screen {
 @group(0) @binding(2) var fx: texture_2d<f32>;
 @group(0) @binding(3) var warp: texture_2d<f32>;
 @group(0) @binding(4) var smooth_edge: sampler;
+@group(0) @binding(5) var scene_depth: texture_2d<f32>;
+@group(0) @binding(6) var<uniform> look: Look;
+@group(0) @binding(7) var<storage, read> sticks: array<Stick>;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    // Where paper begins.
+    @location(0) @interpolate(flat) cut: f32,
+}
 
 @vertex
-fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    var o: VsOut;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.cut = screen.paper.a;
+    if (o.cut < 0.0 && screen.impact > 0.0) {
+        // The picture's own middle brightness, from 144 places in it.
+        var sum = 0.0;
+        for (var k = 0; k < 144; k++) {
+            let uv = (vec2<f32>(f32(k % 16), f32(k / 16)) + 0.5) / vec2<f32>(16.0, 9.0);
+            sum += seen_bright(dimmed(textureSampleLevel(picture, smooth_edge, uv, 0.0).rgb, 1.0));
+        }
+        o.cut = sum / 144.0;
+    }
+    return o;
+}
+
+// How much of this pixel shows a body: the surface seen here lies close to
+// one of the sticks. Four texels of the depth picture blended, as shapes are
+// hidden (flare_draw.wgsl).
+fn body_at(uv: vec2<f32>) -> f32 {
+    let size = vec2<f32>(look.depth_w, look.depth_h);
+    let px = uv * size - 0.5 - look.jitter;
+    let base = floor(px);
+    let f = px - base;
+    var sum = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let o = vec2<f32>(f32(i & 1), f32(i >> 1u));
+        let c = clamp(base + o, vec2<f32>(0.0), size - 1.0);
+        let t = textureLoad(scene_depth, vec2<i32>(c), 0).x;
+        let at = (c + 0.5 + look.jitter) / size;
+        let ray = normalize(look.forward + look.right * (at.x * 2.0 - 1.0) + look.up * (1.0 - at.y * 2.0));
+        let p = ray * t;
+        for (var k = 0; k < i32(screen.count); k++) {
+            let s = sticks[k];
+            let ab = s.b.xyz - s.a.xyz;
+            let g = clamp(dot(p - s.a.xyz, ab) / max(dot(ab, ab), 1.0e-6), 0.0, 1.0);
+            // The floor they stand on (b.a: its height) is not theirs.
+            if (distance(p, s.a.xyz + ab * g) < s.a.a && p.y > s.b.a) {
+                sum += mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
+                break;
+            }
+        }
+    }
+    return smoothstep(0.2, 0.8, sum);
 }
 
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
@@ -44,14 +121,16 @@ fn hash1(n: f32) -> f32 {
     return fract(p);
 }
 
-fn dimmed(c: vec3<f32>) -> vec3<f32> {
+// `k`: how much of the dimming reaches it.
+fn dimmed(c: vec3<f32>, k: f32) -> vec3<f32> {
+    let dim = screen.dim * k;
     // Drained first, then dark, with a breath of blue: night in a drawing.
     let grey = dot(c, LUMA) * vec3<f32>(0.92, 0.97, 1.12);
-    return mix(c, grey, min(screen.dim * 1.15, 1.0)) * (1.0 - 0.82 * screen.dim);
+    return mix(c, grey, min(dim * 1.15, 1.0)) * (1.0 - 0.82 * dim);
 }
 
 // The world behind the effects at a place in the picture.
-fn behind(uv: vec2<f32>) -> vec3<f32> {
+fn behind(uv: vec2<f32>, k: f32) -> vec3<f32> {
     var c = vec3<f32>(0.0);
     if (screen.blur > 0.0) {
         let tall = vec2<f32>(screen.size.x / screen.size.y, 1.0);
@@ -60,16 +139,16 @@ fn behind(uv: vec2<f32>) -> vec3<f32> {
         let reach = off / max(r, 1.0e-4) * screen.blur * smoothstep(0.02, 0.6, r) / tall;
         var sum = 0.0;
         for (var i = 0; i < 14; i++) {
-            let k = f32(i) / 13.0;
-            let w = 1.0 - 0.7 * k;
-            c += textureSampleLevel(picture, smooth_edge, uv - reach * k, 0.0).rgb * w;
+            let far = f32(i) / 13.0;
+            let w = 1.0 - 0.7 * far;
+            c += textureSampleLevel(picture, smooth_edge, uv - reach * far, 0.0).rgb * w;
             sum += w;
         }
         c /= sum;
     } else {
         c = textureSampleLevel(picture, smooth_edge, uv, 0.0).rgb;
     }
-    return dimmed(c);
+    return dimmed(c, k);
 }
 
 fn seen_bright(c: vec3<f32>) -> f32 {
@@ -100,22 +179,28 @@ fn wedges(at: vec2<f32>, count: f32, seed: f32, fat: f32, px: f32) -> f32 {
 }
 
 @fragment
-fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let pos = in.pos;
     let at = vec2<i32>(pos.xy);
     var uv = pos.xy / screen.size;
     if (screen.bends > 0.0) {
         uv = clamp(uv + textureLoad(warp, at, 0).xy, vec2<f32>(0.0), vec2<f32>(1.0));
     }
     let drawn = textureLoad(fx, at, 0);
-    var c = behind(uv) * (1.0 - drawn.a) + drawn.rgb;
+    var body = 0.0;
+    if (screen.count > 0.0) {
+        body = body_at(uv);
+    }
+    let reach = 1.0 - screen.spare * body;
+    var c = behind(uv, reach) * (1.0 - drawn.a) + drawn.rgb;
     if (screen.split > 0.0) {
         // Red to one side and blue to the other, effects too.
         let o = vec2<f32>(screen.split * screen.size.y / screen.size.x, screen.split * 0.25);
         let here = pos.xy / screen.size;
         let a = textureSampleLevel(fx, smooth_edge, here + o, 0.0);
         let b = textureSampleLevel(fx, smooth_edge, here - o, 0.0);
-        c.r = behind(uv + o).r * (1.0 - a.a) + a.r;
-        c.b = behind(uv - o).b * (1.0 - b.a) + b.b;
+        c.r = behind(uv + o, reach).r * (1.0 - a.a) + a.r;
+        c.b = behind(uv - o, reach).b * (1.0 - b.a) + b.b;
     }
     c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 
@@ -124,19 +209,28 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         // into flat shapes; drawn effects keep their own sharp edges.
         var wide = vec3<f32>(0.0);
         let o = 0.0035 * vec2<f32>(screen.size.y / screen.size.x, 1.0);
-        if (screen.blur > 0.0) {
-            // Smooth already.
-            wide = behind(uv);
-        } else {
-            for (var i = 0; i < 9; i++) {
-                let k = vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
-                wide += behind(uv + k * o) / 9.0;
-            }
+        for (var i = 0; i < 9; i++) {
+            let k = vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+            wide += dimmed(textureSampleLevel(picture, smooth_edge, uv + k * o, 0.0).rgb, 1.0) / 9.0;
         }
         let flat_c = wide * (1.0 - drawn.a) + drawn.rgb;
-        let l = seen_bright(flat_c) - screen.paper.a;
+        let l = seen_bright(flat_c) - in.cut;
         let g = clamp(length(vec2<f32>(dpdx(l), dpdy(l))), 1.0e-4, 0.25);
-        let tone = mix(screen.ink.rgb, screen.paper.rgb, clamp(l / g + 0.5, 0.0, 1.0));
+        var tone = mix(screen.ink.rgb, screen.paper.rgb, clamp(l / g + 0.5, 0.0, 1.0));
+        if (screen.bodies.a > 0.0) {
+            // A line of the other tone round them, or ink on ink would vanish.
+            let off = vec2<f32>(screen.size.y / screen.size.x, 1.0) * 0.004;
+            let near = max(
+                max(body_at(uv + vec2<f32>(off.x, off.y)), body_at(uv + vec2<f32>(-off.x, off.y))),
+                max(body_at(uv + vec2<f32>(off.x, -off.y)), body_at(uv - off)),
+            );
+            let own = seen_bright(screen.bodies.rgb);
+            let ink_off = abs(seen_bright(screen.ink.rgb) - own);
+            let paper_off = abs(seen_bright(screen.paper.rgb) - own);
+            let other = select(screen.ink.rgb, screen.paper.rgb, paper_off > ink_off);
+            tone = mix(tone, other, near * (1.0 - drawn.a));
+            tone = mix(tone, screen.bodies.rgb, body * (1.0 - drawn.a));
+        }
         // An ink line round solid effects, or white on white would vanish.
         let w = max(screen.size.y * 0.0022, 0.75);
         let e = vec4<f32>(
@@ -147,7 +241,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         );
         let step_in = max(max(e.x, e.y), max(e.z, e.w)) - min(min(e.x, e.y), min(e.z, e.w));
         let inked = mix(tone, screen.ink.rgb, smoothstep(0.4, 0.75, step_in));
-        c = mix(c, inked, min(screen.impact, 1.0));
+        let own = tone * (1.0 - drawn.a) + drawn.rgb;
+        c = mix(c, mix(inked, own, screen.keep), min(screen.impact, 1.0));
     }
     c = mix(c, screen.flash.rgb, clamp(screen.flash.a, 0.0, 1.0));
     if (screen.lines.a > 0.0) {

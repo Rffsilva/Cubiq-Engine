@@ -75,6 +75,15 @@ impl Fighter {
             })
             .collect()
     }
+    fn blades(&self, t: f64) -> impl Iterator<Item = Limb> {
+        let held = self.motion.body.held.iter();
+        held.filter_map(move |h| {
+            Some(Limb {
+                ends: self.spot(&h.name, t)?.line?,
+                radius: 0.02 * self.scale as f32,
+            })
+        })
+    }
     fn spot(&self, name: &str, t: f64) -> Option<Spot> {
         let body = &self.motion.body;
         let p = self.placed(t);
@@ -181,7 +190,20 @@ impl Stage for On<'_> {
                 Some(s)
             }
             "target" => w.point(c.target.as_ref()?, t),
-            "ground" => Some(Spot::at(DVec3::ZERO)),
+            "ground" => {
+                let s = self.spot("here", t)?;
+                Some(Spot {
+                    pos: s.pos.with_y(0.0),
+                    ..s
+                })
+            }
+            "ahead" => match c.dir {
+                Some(d) => Some(Spot {
+                    dir: d.normalize_or(Vec3::Y),
+                    ..Spot::at(DVec3::ZERO)
+                }),
+                None => w.who.get(owner?)?.spot("body", t),
+            },
             part => match part.split_once('.') {
                 // A film may also name another fighter's part.
                 Some(_) => w.place(part, t),
@@ -198,6 +220,10 @@ impl Stage for On<'_> {
         id.and_then(|o| self.1.who.get(o.split('.').next()?))
             .map(|f| f.limbs(t))
             .unwrap_or_default()
+    }
+    fn bodies(&self, t: f64) -> Vec<Limb> {
+        let shown = self.1.who.values().filter(|f| !f.ghost && t >= f.show[0] && t <= f.show[1]);
+        shown.flat_map(|f| f.limbs(t).into_iter().chain(f.blades(t))).collect()
     }
 }
 

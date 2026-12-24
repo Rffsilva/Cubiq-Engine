@@ -296,3 +296,35 @@ async fn each_rig_keeps_its_own_movements() {
     assert!(tmp.path().join("game/assets/motions/human/walk.kata").exists());
     assert!(!tmp.path().join("game/assets/motions/player/walk.kata").exists());
 }
+
+/// Two built-in moves on one clock, saved as two clips.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_fighters_meet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = InProcess::start(ServerOptions {
+        projects_root: Some(tmp.path().to_path_buf()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    ok(&mut c, "project_create", json!({"path": "game"})).await;
+    let t = ok(
+        &mut c,
+        "motion_together",
+        json!({"fighters": [
+            {"name": "a", "motion": "heavy_punch"},
+            {"name": "b", "source": "base guard_block", "at": [1.6, 0], "face": 180}
+        ], "shared": "freeze 0.42 0.1", "save_as": "clash"}),
+    )
+    .await;
+    assert_eq!(t["blows"][0]["who"], json!("a"), "{t}");
+    assert!(t["blows"][0]["nearest"].as_str().unwrap().starts_with("b."), "{t}");
+    assert_eq!(t["saved"].as_array().unwrap().len(), 2, "{t}");
+    let rig = ok(&mut c, "rig_get", json!({"name": "human"})).await;
+    assert!(rig["rig"]["clips"]["clash-b"].is_object());
+    let a = c
+        .call("motion_together", json!({"fighters": [{"name": "a", "motion": "heavy_punch"}]}))
+        .await
+        .unwrap();
+    assert!(!a.ok && a.text.contains("two to six"), "{}", a.text);
+}

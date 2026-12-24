@@ -347,6 +347,7 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         hair,
         stubble: p.stubble,
         freckles: p.freckles,
+        brows: p.brows,
         scalp: Box::new({
             let s = Skull::new(&f);
             let on = p.hair != Hair::None;
@@ -433,11 +434,12 @@ pub fn make_with(p: &Person, mut f: Figure, extras: &[Extra]) -> Result<Made, St
         SmoothLook {
             surface: Surface::Skin,
             colour: [1.0; 3],
-            rough: 0.46,
+            // Times what the picture says of each place.
+            rough: 0.58,
             picture: of("skin"),
             relief: Some(key("pores")),
             relief_repeat: 26.0,
-            relief_depth: 0.55,
+            relief_depth: 0.8,
             ..Default::default()
         },
     );

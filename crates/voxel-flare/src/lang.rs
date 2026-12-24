@@ -8,6 +8,8 @@ pub const LANGUAGE: &str = include_str!("LANGUAGE.md");
 
 /// Most lines one effect may hold, those of effects it uses included.
 pub const MAX_LINES: usize = 96;
+/// Height of a body that does not say its own.
+pub(crate) const HEIGHT: f32 = 1.75;
 /// Most things one line may start.
 pub const MAX_COUNT: f32 = 400.0;
 
@@ -257,6 +259,8 @@ pub enum Way {
     In,
     Up,
     Down,
+    /// The way the game said, else the way the body faces.
+    Ahead,
     /// The way the place faces or travels.
     Forward,
     Back,
@@ -279,6 +283,18 @@ pub enum Within {
     Rim,
     /// All over the body it is on.
     Body,
+    /// Along the blade, hand or foot it is on.
+    Blade,
+}
+
+/// What a change of the whole picture spares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    Nothing,
+    /// Bodies keep their colours while the rest dims.
+    Body,
+    /// Effects keep their colours in an impact frame.
+    Effects,
 }
 
 /// One line of an effect.
@@ -302,6 +318,9 @@ pub struct Line {
     pub follow: Option<bool>,
     /// Forward, up, right of it.
     pub pos: [Num; 3],
+    /// Where that place has got to when the stretch (or the life of one
+    /// lasting thing) ends.
+    pub pos_to: Option<[Num; 3]>,
     pub area: Num,
     pub within: Within,
     /// Pushes it away from the eye, metres.
@@ -346,6 +365,8 @@ pub struct Line {
     pub to: String,
     /// Length of a beam or bolt without `to` (metres), or of a trail (seconds).
     pub long: Num,
+    /// Beams: their far end is this many times as broad.
+    pub open: f32,
     /// Beams, bolts, arcs: from which share to which share is drawn.
     pub from: Value,
     pub reach: Value,
@@ -364,7 +385,11 @@ pub struct Line {
     pub near: f32,
     pub ink: Ink,
     pub paper: Ink,
+    /// Brightness where paper begins; below 0: the middle of the picture's own.
     pub cut: f32,
+    /// Impact frames: the tone all bodies get (none: by their brightness).
+    pub bodies: Option<Ink>,
+    pub keep: Keep,
     pub hole: f32,
     pub seed: u32,
     /// Sizes and distances of an effect used by another one.
@@ -418,11 +443,21 @@ pub fn hex(s: &str) -> Option<[f32; 4]> {
     Some([l(b(0)?), l(b(2)?), l(b(4)?), if long.len() == 8 { b(6)? } else { 1.0 }])
 }
 
+/// A colour that needs no naming.
+fn plain(s: &str) -> Option<[f32; 4]> {
+    match s {
+        "white" => Some([1.0; 4]),
+        "black" => Some([0.0, 0.0, 0.0, 1.0]),
+        "clear" => Some([0.0; 4]),
+        _ => hex(s),
+    }
+}
+
 const KEYS: &[&str] = &[
     "count", "rate", "every", "life", "on", "follow", "pos", "area", "within", "behind", "dir", "spread", "speed", "drag", "rise", "orbit",
     "lands", "size", "stretch", "face", "turn", "spin", "core", "color", "edge", "fade", "eaten", "rough", "width", "cells", "points",
     "twist", "outline", "soft", "add", "warp", "boil", "flow", "top", "to", "long", "from", "reach", "arc", "tilt", "jag", "ago", "of",
-    "amount", "near", "ink", "paper", "cut", "hole", "seed",
+    "amount", "near", "ink", "paper", "cut", "hole", "seed", "open", "bodies", "keep",
 ];
 
 /// The word of `list` most like `w`.
@@ -526,8 +561,8 @@ impl Ctx<'_> {
                     "0@0>3@0.2>0@1: they only grow",
                 );
             }
-            for k in i + 1..j {
-                at[k] = Some(a + (b - a) * (k - i) as f32 / (j - i) as f32);
+            for (k, t) in at.iter_mut().enumerate().take(j).skip(i + 1) {
+                *t = Some(a + (b - a) * (k - i) as f32 / (j - i) as f32);
             }
             i = j;
         }
@@ -555,16 +590,16 @@ impl Ctx<'_> {
         if let Some(i) = self.colors.iter().position(|c| c.0 == s) {
             return Ok(Ink::Named(i));
         }
-        match s {
-            "white" => Ok(Ink::Fixed([1.0; 4])),
-            "black" => Ok(Ink::Fixed([0.0, 0.0, 0.0, 1.0])),
-            "clear" => Ok(Ink::Fixed([0.0; 4])),
-            _ => fault(
-                self.n,
-                format!("{key}: there is no colour '{s}'"),
-                format!("name it first with `color {s} #rrggbb`, or write #rrggbb here"),
-            ),
-        }
+        plain(s).map(Ink::Fixed).map_or_else(
+            || {
+                fault(
+                    self.n,
+                    format!("{key}: there is no colour '{s}'"),
+                    format!("name it first with `color {s} #rrggbb`, or write #rrggbb here"),
+                )
+            },
+            Ok,
+        )
     }
 
     fn inks(&self, key: &str, s: &str) -> Res<Curve<Ink>> {
@@ -587,6 +622,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         on: String::new(),
         follow: None,
         pos: [Num::new(0.0); 3],
+        pos_to: None,
         area: Num::new(0.0),
         within: Within::Ball,
         behind: 0.0,
@@ -624,6 +660,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         on_top: false,
         to: String::new(),
         long: Num::new(8.0),
+        open: 1.0,
         from: v(0.0),
         reach: v(1.0),
         arc: Num::new(0.0),
@@ -635,7 +672,9 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
         near: 40.0,
         ink: Ink::Fixed([0.0, 0.0, 0.0, 1.0]),
         paper: Ink::Fixed([1.0; 4]),
-        cut: 0.45,
+        cut: -1.0,
+        bodies: None,
+        keep: Keep::Nothing,
         hole: 0.35,
         seed: 0,
         scale: 1.0,
@@ -734,8 +773,7 @@ fn usual(kind: Kind, n: usize, main: Ink) -> Line {
             l.dir = Way::Any;
             l.rough = v(0.6);
             l.points = Num::new(2.0);
-            l.eaten = v(0.0);
-            l.fade = Curve::line(&[1.0, 1.0, 0.0]);
+            l.eaten = Curve::line(&[0.0, 0.1, 0.6]);
         }
         Kind::Shard => {
             l.count = Num::new(10.0);
@@ -895,7 +933,7 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
         if w.first().map(String::as_str) != Some("color") {
             continue;
         }
-        match (w.get(1), w.get(2).and_then(|c| hex(c)), w.len()) {
+        match (w.get(1), w.get(2).and_then(|c| plain(c)), w.len()) {
             (Some(name), Some(c), 3) => {
                 if f.colors.iter().any(|x| &x.0 == name) {
                     return fault(i + 1, format!("the colour '{name}' is named twice"), "keep one of them");
@@ -942,7 +980,7 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                 let line = read_line(&ctx, &w)?;
                 match line {
                     Read::Line(l) => f.lines.push(*l),
-                    Read::Use { name, t0, scale } => {
+                    Read::Use { name, t0, scale, on, pos } => {
                         if depth >= 4 {
                             return fault(n, "effects use each other too deeply", "at most 4 inside each other");
                         }
@@ -968,6 +1006,21 @@ fn parse_deep(text: &str, find: &dyn Fn(&str) -> Option<String>, depth: usize) -
                         for mut l in inner.lines {
                             l.t0 += t0;
                             l.t1 += t0;
+                            // Its places are measured in its own size.
+                            let moved = |p: &mut [Num; 3]| {
+                                for (p, by) in p.iter_mut().zip(pos) {
+                                    let by = by / (scale * l.scale);
+                                    let by = if p.body { by / HEIGHT } else { by };
+                                    (p.lo, p.hi) = (p.lo + by, p.hi + by);
+                                }
+                            };
+                            if pos != [0.0; 3] {
+                                moved(&mut l.pos);
+                                l.pos_to.as_mut().map(moved);
+                            }
+                            if l.on.is_empty() || l.on == "here" {
+                                l.on.clone_from(&on);
+                            }
                             l.scale *= scale;
                             l.at_line = n;
                             recolor(&mut l, &map);
@@ -1027,11 +1080,20 @@ fn recolor(l: &mut Line, map: &[usize]) {
     }
     fix(&mut l.ink);
     fix(&mut l.paper);
+    if let Some(b) = &mut l.bodies {
+        fix(b);
+    }
 }
 
 enum Read {
     Line(Box<Line>),
-    Use { name: String, t0: f32, scale: f32 },
+    Use {
+        name: String,
+        t0: f32,
+        scale: f32,
+        on: String,
+        pos: [f32; 3],
+    },
 }
 
 fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
@@ -1056,15 +1118,27 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
         let Some(name) = w.get(3) else {
             return fault(n, "use needs the name of an effect", "at 0.2 use dust_ring scale=1.5");
         };
-        let mut scale = 1.0;
+        let (mut scale, mut on, mut pos) = (1.0, String::new(), [0.0; 3]);
         for o in &w[4..] {
             match o.split_once('=') {
                 Some(("scale", v)) => scale = c.real("scale", v, 0.02, 100.0)?,
+                Some(("on", v)) => on = v.into(),
+                Some(("pos", v)) => {
+                    let p: Vec<f32> = v
+                        .split(',')
+                        .filter_map(|s| s.parse().ok())
+                        .filter(|v: &f32| v.is_finite())
+                        .collect();
+                    pos = match p[..] {
+                        [a, b, c] => [a, b, c],
+                        _ => return fault(n, "pos needs three numbers", "pos=forward,up,right in metres: pos=1.5,0,0"),
+                    };
+                }
                 _ => {
                     return fault(
                         n,
                         format!("use does not take '{o}'"),
-                        "only scale=; colours of the same name are taken from this effect",
+                        "only scale=, on= and pos=; colours of the same name are taken from this effect",
                     );
                 }
             }
@@ -1073,6 +1147,8 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             name: name.clone(),
             t0,
             scale,
+            on,
+            pos,
         });
     }
     let Some(kind) = KINDS.iter().find(|k| k.0 == kind).map(|k| k.1) else {
@@ -1095,9 +1171,11 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
     };
     if !matches!(kind, Kind::Smoke | Kind::Shard) {
         l.core = named("core").map(one);
+        // Dust and stones shade their own colour.
+        l.edge = named("edge").map(one);
     }
-    l.edge = named("edge").map(one);
     let mut own_life = false;
+    let mut tone = None;
     for o in &w[3..] {
         let Some((k, v)) = o.split_once('=') else {
             match o.as_str() {
@@ -1138,9 +1216,16 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                 if p.len() != 3 {
                     return fault(n, "pos needs three numbers", "pos=forward,up,right in metres: pos=0.3,1.2,0");
                 }
-                for (d, s) in l.pos.iter_mut().zip(p) {
-                    *d = c.num(k, s, -500.0, 500.0)?;
+                let mut to = l.pos;
+                for (i, s) in p.into_iter().enumerate() {
+                    let (a, b) = s.split_once('>').map_or((s, None), |(a, b)| (a, Some(b)));
+                    l.pos[i] = c.num(k, a, -500.0, 500.0)?;
+                    to[i] = match b {
+                        Some(b) => c.num(k, b, -500.0, 500.0)?,
+                        None => l.pos[i],
+                    };
                 }
+                l.pos_to = v.contains('>').then_some(to);
             }
             "area" => l.area = c.num(k, v, 0.0, 200.0)?,
             "within" => {
@@ -1150,7 +1235,8 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                     "floor" => Within::Floor,
                     "rim" => Within::Rim,
                     "body" => Within::Body,
-                    _ => return Err(word("ball, shell, floor, rim or body")),
+                    "blade" => Within::Blade,
+                    _ => return Err(word("ball, shell, floor, rim, body or blade")),
                 }
             }
             "behind" => l.behind = c.real(k, v, -20.0, 20.0)?,
@@ -1160,6 +1246,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                     "in" => Way::In,
                     "up" => Way::Up,
                     "down" => Way::Down,
+                    "ahead" => Way::Ahead,
                     "forward" => Way::Forward,
                     "back" => Way::Back,
                     "target" => Way::Target,
@@ -1170,7 +1257,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                             [a, b, c] if a * a + b * b + c * c > 1e-6 => Way::Fixed([a, b, c]),
                             _ => {
                                 return Err(word(
-                                    "out, in, up, down, forward, back, target, any, or forward,up,right: dir=1,0.5,0",
+                                    "out, in, up, down, ahead, forward, back, target, any, or three numbers forward,up,right: dir=-1,0.5,0",
                                 ));
                             }
                         }
@@ -1219,6 +1306,7 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             "top" => l.on_top = v != "no",
             "to" => l.to = v.into(),
             "long" => l.long = c.num(k, v, 0.01, 1000.0)?,
+            "open" => l.open = c.real(k, v, 0.0, 50.0)?,
             "from" => l.from = c.value(k, v, 0.0, 1.0)?,
             "reach" => l.reach = c.value(k, v, 0.0, 1.0)?,
             "arc" => l.arc = c.num(k, v, -720.0, 720.0)?,
@@ -1239,7 +1327,23 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
             "near" => l.near = c.real(k, v, 0.5, 5000.0)?,
             "ink" => l.ink = c.ink(k, v)?,
             "paper" => l.paper = c.ink(k, v)?,
-            "cut" => l.cut = c.real(k, v, 0.0, 1.0)?,
+            "cut" => l.cut = if v == "auto" { -1.0 } else { c.real(k, v, 0.0, 1.0)? },
+            "bodies" => {
+                l.bodies = Some(match v {
+                    "ink" => l.ink,
+                    "paper" => l.paper,
+                    _ => c.ink(k, v)?,
+                });
+                tone = matches!(v, "ink" | "paper").then(|| v.to_string());
+            }
+            "keep" => {
+                l.keep = match v {
+                    "body" | "bodies" => Keep::Body,
+                    "effects" => Keep::Effects,
+                    "nothing" => Keep::Nothing,
+                    _ => return Err(word("body (dim) or effects (impact)")),
+                }
+            }
             "hole" => l.hole = c.real(k, v, 0.0, 2.0)?,
             "seed" => l.seed = c.real(k, v, 0.0, 1e6)? as u32,
             _ => {
@@ -1250,6 +1354,12 @@ fn read_line(c: &Ctx, w: &[String]) -> Res<Read> {
                 );
             }
         }
+    }
+    // Whichever order they were written in.
+    match tone.as_deref() {
+        Some("ink") => l.bodies = Some(l.ink),
+        Some("paper") => l.bodies = Some(l.paper),
+        _ => {}
     }
     let given = |k: &str| w[3..].iter().any(|o| o.split_once('=').is_some_and(|x| x.0 == k));
     if kind == Kind::Slash && !given("arc") && !given("on") {
@@ -1317,7 +1427,7 @@ pub fn parse_set(text: &str) -> Res<Set> {
                 s.name = name.clone();
                 s.about = w[2..].join(" ");
             }
-            Some("color") => match (w.get(1), w.get(2).and_then(|c| hex(c))) {
+            Some("color") => match (w.get(1), w.get(2).and_then(|c| plain(c))) {
                 (Some(name), Some(c)) => {
                     s.colors.insert(name.clone(), [c[0], c[1], c[2]]);
                 }

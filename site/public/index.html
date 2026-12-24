@@ -121,14 +121,14 @@ at 0.5  a: chest lean=-3; elbow_r bend=10
 at 0.75 a: chest lean=-2; elbow_r bend=62</pre>
     </article>
     <article>
-      <div class="made sound"><div id="wave" aria-hidden="true"></div><button class="btn" id="hear" type="button">Hear the lamp light up</button><audio id="lamp" src="media/lamp-light.mp3" preload="none"></audio></div>
+      <div class="made sound"><div id="wave" aria-hidden="true"></div><button class="btn" id="hear" type="button">Hear a car start</button><audio id="start" src="media/engine-start.mp3" preload="none"></audio></div>
       <h3>Hum makes sound and music</h3>
-      <pre tabindex="0">meant lamp catching light
-voice flint
-  noise 1 color=white hp=2500 lp=9000
-voice box
-  osc sine
-  reverb 0.25 0.8</pre>
+      <pre tabindex="0">length 2.448
+tone: 0.325:513.0:-37.8 0.330:511.0:-33.5
+wave rate=1000 at=0
+~ 0.0015 -0.00246 -0.0053 0.00171 0.00752
+shape hop=5ms lo=300 hi=2500 bands=32 at=0
+~ -88 -88 -92 -92 -90 -90 -33 -32 -32 -45</pre>
     </article>
     <article>
       <div class="made brick" role="img" aria-label="A wall of weathered red brick"></div>
@@ -140,7 +140,7 @@ bricks cell=0.24x0.08 gap=0.011 height=0.008
 noise cell=0.05 octaves=5 height=0.0035</pre>
     </article>
   </div>
-  <p class="fine">The code is shortened. The lamp, the wave and the sound are from Emberwick; the brick is the example in the Grain guide.</p>
+  <p class="fine">The code is shortened. The lamp and the wave are from Emberwick; the brick is the example in the Grain guide. The car is played from Hum text, which Cubiq wrote after a <a href="https://freesound.org/people/Frederik_Sunne/sounds/324138/">recording by Frederik_Sunne</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a>) and scores 93 out of 100 for likeness.</p>
 </section>
 
 <section class="games" id="games">

@@ -159,10 +159,18 @@ pub struct Screen {
     /// Its dark and its light, linear.
     pub ink: [f32; 3],
     pub paper: [f32; 3],
-    /// Brightness (as seen, 0 to 1) where paper begins.
+    /// Brightness (as seen, 0 to 1) where paper begins; below 0: the middle
+    /// brightness of the picture itself.
     pub cut: f32,
+    /// The tone all of [`Frame::bodies`] get in it, linear, and whether
+    /// they do (1).
+    pub bodies: [f32; 4],
+    /// Effects keep their colours in it, 0 or 1.
+    pub keep: f32,
     /// Everything but effects loses its colour and darkens, 0 to 1.
     pub dim: f32,
+    /// Bodies stay as they are while it does, 0 or 1.
+    pub spare: f32,
     /// Smear away from `centre`, share of the picture's height.
     pub blur: f32,
     /// Red and blue pulled apart, share of the picture's height; effects
@@ -189,7 +197,10 @@ impl Default for Screen {
             ink: [0.0; 3],
             paper: [1.0; 3],
             cut: 0.45,
+            bodies: [0.0; 4],
+            keep: 0.0,
             dim: 0.0,
+            spare: 0.0,
             blur: 0.0,
             split: 0.0,
             lines: [0.0; 4],
@@ -209,12 +220,45 @@ impl Screen {
     }
 }
 
+/// A stick of a body: surfaces near it belong to the body.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Stick {
+    /// Metres from the eye, and how far around the stick counts.
+    pub from: [f32; 4],
+    /// Metres from the eye, and the height (from the eye) under which is
+    /// the ground it stands on.
+    pub to: [f32; 4],
+}
+
+impl Stick {
+    /// `limbs` seen from `eye`.
+    pub fn all(limbs: &[Limb], eye: DVec3) -> Vec<Self> {
+        let low = |l: &Limb| l.ends[0].y.min(l.ends[1].y) - l.radius as f64;
+        limbs
+            .iter()
+            .map(|l| {
+                let body = limbs.iter().filter(|o| (o.ends[0] - l.ends[0]).with_y(0.0).length() < 1.5);
+                let floor = body.map(low).fold(f64::MAX, f64::min) - eye.y;
+                let [a, b] = l.ends.map(|e| (e - eye).as_vec3());
+                Self {
+                    // Clothes and hair stand off the limbs.
+                    from: a.extend(l.radius * 1.5 + 0.06).into(),
+                    to: b.extend(floor as f32 + 0.05).into(),
+                }
+            })
+            .collect()
+    }
+}
+
 /// Everything running effects show at one moment.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     pub quads: Vec<Quad>,
     pub lamps: Vec<Lamp>,
     pub screen: Screen,
+    /// Bodies the screen treats apart ([`Screen::bodies`], [`Screen::spare`]).
+    pub bodies: Vec<Stick>,
 }
 
 impl Frame {
@@ -292,7 +336,9 @@ impl Spot {
 /// `body` (the entity it follows: its feet), `target`, a body part or held
 /// thing (`hand_r`, `sword`).
 ///
-/// `ground` is the height things land on, where a stage knows it.
+/// `ground` is the height things land on, where a stage knows it. `ahead`:
+/// a place whose `dir` is the way the game said the effect goes, else the
+/// way the body faces.
 pub trait Stage {
     fn spot(&self, name: &str, t: f64) -> Option<Spot>;
 
@@ -300,6 +346,14 @@ pub trait Stage {
     /// figures drawn from energy and flames that hug it.
     fn limbs(&self, _name: &str, _t: f64) -> Vec<Limb> {
         Vec::new()
+    }
+
+    /// Every body near, with what it holds, for impact frames that keep
+    /// their shapes apart.
+    fn bodies(&self, t: f64) -> Vec<Limb> {
+        let mut out = self.limbs("body", t);
+        out.extend(self.limbs("target", t));
+        out
     }
 }
 

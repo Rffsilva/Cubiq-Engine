@@ -2,14 +2,12 @@ flare finisher_freeze "the last blow: two impact frames, one light one dark, the
 color main #ffffff
 color ink #0a0610
 color paper #fff6e8
-at 0 impact ink=ink paper=paper cut=0.5 life=0.084
-at 0.084 impact ink=paper paper=ink cut=0.5 life=0.084
+at 0 impact ink=ink paper=paper bodies=ink life=0.084
+at 0.084 impact ink=paper paper=ink bodies=ink life=0.084
 at 0 star behind=1 size=2.4>4:out width=0.26 points=17 life=0.168 eaten=0 core=paper color=ink edge=ink
 at 0.168 star behind=0.5 size=2>3:out width=0.18 points=13 life=0.125
 at 0.16 focus amount=0.9>0.6>0 hole=0.5 life=0.8 color=main
-at 0.16 dim amount=0.7>0.6>0 life=0.9
+at 0.16 dim keep=body amount=0.7>0.6>0 life=0.9
 at 0.16 split amount=0.014>0 life=0.3
 at 0.16 blur amount=0.06>0 life=0.2
 at 0 shake amount=0.05>0 life=0.6
-at 0 figure of=beam on=body behind=-0.3 color=paper core=paper edge=paper fade=1 life=0.168
-at 0 figure of=beam on=target behind=-0.3 color=paper core=paper edge=paper fade=1 life=0.168

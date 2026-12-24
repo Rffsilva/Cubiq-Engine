@@ -1,6 +1,82 @@
 //! Ready effects and sets (`effects/*.flare`, `effects/*.set`).
 
+macro_rules! ready {
+    ($kind:literal: $($name:literal)*) => {
+        &[$(($name, include_str!(concat!("../effects/", $name, ".", $kind)))),*]
+    };
+}
+
 /// (name, text) of every ready effect.
-pub const BUILTIN: &[(&str, &str)] = &[];
+pub const BUILTIN: &[(&str, &str)] = ready!("flare":
+    "afterimage"
+    "aura_calm"
+    "aura_dark"
+    "aura_flame"
+    "aura_steam"
+    "aura_storm"
+    "beam_fire"
+    "beam_hit"
+    "beam_hold"
+    "beam_palms"
+    "beam_to"
+    "block_sparks"
+    "charge_ball"
+    "charge_inward"
+    "clash"
+    "crater"
+    "cut_line"
+    "dash_burst"
+    "dash_lines"
+    "debris_fall"
+    "dust_puff"
+    "dust_ring"
+    "energy_ball"
+    "energy_ball_burst"
+    "explosion"
+    "explosion_huge"
+    "finisher_freeze"
+    "fire_burst"
+    "fist_trail"
+    "focus_calm"
+    "foot_trail"
+    "giant_spirit"
+    "gleam_eye"
+    "heal"
+    "ice_burst"
+    "impact_blunt_dust"
+    "impact_critical"
+    "impact_heavy"
+    "impact_light"
+    "impact_slash"
+    "jump_ring"
+    "landing_heavy"
+    "lightning_chain"
+    "lightning_strike"
+    "parry_gleam"
+    "power_burst"
+    "power_up"
+    "shield_dome"
+    "skid_dust"
+    "slash_arc"
+    "slash_flame_trail"
+    "slash_heavy"
+    "slash_ink_trail"
+    "slash_trail"
+    "slash_water_trail"
+    "smoke_burst"
+    "teleport_in"
+    "teleport_out"
+    "wall_break"
+    "water_burst"
+    "wind_slash"
+);
+
 /// (name, text) of every ready set.
-pub const SETS: &[(&str, &str)] = &[];
+pub const SETS: &[(&str, &str)] = ready!("set":
+    "fighter_dark"
+    "fighter_flame"
+    "fighter_steel"
+    "fighter_storm"
+    "fighter_water"
+    "fighter_wild"
+);

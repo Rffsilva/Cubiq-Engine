@@ -36,7 +36,7 @@ like a drawn film, at any size and distance.
 things a second and `every=0.12` starts `count` things each 0.12 s;
 without either, one thing lasts as long as the stretch.
 `at 0.1 use dust_ring scale=1.5` puts another effect inside this one; its
-colours of the same name become yours.
+colours of the same name become yours. `on=` and `pos=1.5,0,0` put it elsewhere.
 
 ### Things drawn in the world
 
@@ -47,11 +47,11 @@ colours of the same name become yours.
 | `ring` | brushed ring | shockwaves: `face=ground`, `face=dir`, or to the eye |
 | `star` | uneven spikes | the moment of a hit: 2 or 3 drawings long. `points`, `width` |
 | `flame` | licking tongue | stands on its root, `stretch` its height. `rate` with `within=body` makes an aura |
-| `smoke` | drawn lobes with shade | dust, explosions. Few and big, not many and small |
+| `smoke` | drawn lobes with shade | dust, explosions. Few and big, not many and small; `points=4` lobes for a puff at a foot |
 | `spark` | tapering line | flies head first; `stretch` its length |
-| `slash` | sword crescent | `arc=150 size=1.6 tilt=30`, or follows a blade's past with `on=sword` (`on=here` when it is started on the blade; `long` seconds of it) |
+| `slash` | sword crescent | `arc=150 size=1.6 tilt=30` (`size` is its radius; `face=ground` lies level, `spin` turns it), or follows a blade's past with `on=sword` (`on=here` when it is started on the blade; `long` seconds of it) |
 | `trail` | smooth ribbon | follows `on=hand_r`; `long` seconds of it |
-| `beam` | core, body, rim | `to=target` or `dir=` with `long=` metres; `reach=0>1` shoots out |
+| `beam` | core, body, rim | `to=target` or `dir=` with `long=` metres; `reach=0>1` shoots out. `open=4`: four times as broad at its far end (a whirlwind, a blast); `face=ground` lies on the floor (a trench) |
 | `bolt` | forked lightning | same; bends anew 12 times a second. `jag`, `points` forks |
 | `shard` | splinter with a lit side | debris; falls, `lands` makes it stop on the ground |
 | `orb` | ball of energy with swirls | `flow` how fast it turns, `twist` |
@@ -68,8 +68,12 @@ it can still be noticed.
 
 - `flash`: a colour over everything. `amount=0.8>0 life=0.1`.
 - `impact`: an impact frame, two flat tones for one to three drawings.
-  `ink=#000000 paper=#ffffff cut=0.45`; swap them for a second one.
-- `dim`: the world loses colour and darkens, effects do not.
+  `ink=#000000 paper=#ffffff`; swap them for a second one. What is brighter
+  than the picture's middle becomes paper (`cut=0.45` sets it yourself:
+  `cut=0` all paper, `cut=1` all ink). `bodies=ink` or `bodies=paper` (or a colour) gives every
+  fighter that one tone, so the silhouettes always read; `keep=effects` leaves effects in colour:
+  `impact bodies=ink cut=0 paper=#e02818 keep=effects`.
+- `dim`: the world loses colour and darkens, effects do not; `keep=body` spares the fighters.
 - `focus`: manga lines rushing to the place; `hole` the empty middle.
 - `blur`: smears away from the place. `amount=0.12>0`.
 - `split`: red and blue come apart. `amount=0.012>0`.
@@ -84,6 +88,8 @@ it can still be noticed.
   hits), `:in`, `:both`, `:snap` nearly at once, `:pop` overshoots, `:hold` jumps.
 - `size=1.2h` counts in heights of the body it is on, so that it fits a
   child and a giant. Everything else is metres, seconds and degrees.
+- `pos=0>10,0,0`: the place moves during the stretch (things start along the way: a ground that splits, a wall of fire), or during
+  the life of one lasting thing.
 - Colours: `#rrggbb`, `#rrggbbaa` with opacity, a name, `white`, `black`,
   `clear`; they change over a life as numbers do: `color=white>main>edge`.
 
@@ -91,19 +97,21 @@ it can still be noticed.
 
 - `on=`: the place it is on. Nothing: `here`, where the effect was started
   (a hit stays there; on a part it goes along). `on=body` the feet of the
-  one it is on, `on=hand_r` any part or held thing, `on=target`.
+  one it is on, `on=ground` the floor under it, `on=hand_r` any part or held thing, `on=target`.
 - `pos=forward,up,right` from there: `pos=0,0.55h,0` is the belly.
 - `follow` / `follow=no`: goes along with that place or stays behind. A
   single still thing goes along, things that fly or come in numbers do not.
 - `area=1.5` starts them anywhere in a ball that big, `within=shell` on
-  its skin, `floor` on a level disc, `rim` on its edge, `body` all over the limbs.
+  its skin, `floor` on a level disc, `rim` on its edge, `body` all over the limbs,
+  `blade` along the sword, hand or foot it is on.
 - `behind=0.4`: further from the eye, so an aura stands behind the body; negative in front.
 - `top`: over everything, even walls.
 
 ## How it moves
 
 - `dir=`: `out` from the middle, `in` to it (arrives when its life ends),
-  `up`, `down`, `forward`, `back`, `target`, `any`, or `forward,up,right`.
+  `up`, `down`, `ahead` (where the game aims it, else the way the body faces), `forward`
+  (the way the place points or strikes), `back`, `target`, `any`, or three numbers `forward,up,right`.
   `spread=30` degrees off it.
 - `speed=6..14` m/s, `drag=4` how soon it slows, `rise=-14` pull (negative
   falls), `orbit=300` degrees a second round the place, `lands`.
@@ -137,7 +145,9 @@ A Kata movement says when things happen (`event 0.5 hit hand_r`,
     on aura: aura_flame
 
 A moment starts its effects at that part; a stretch keeps them going
-until it ends, so give it looping ones.
+until it ends, so give it looping ones. A blow faces the way the fist or
+blade flies. In a loop, give lasting lines a stretch (`at 0-0.8 light ..`):
+without one they live their usual moment each round.
 
 ## What makes it look like anime
 

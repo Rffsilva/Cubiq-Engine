@@ -7,7 +7,7 @@ color shade #1f171d
 color rock #43362f
 color dust #98866c
 at 0 gleam size=3>10>0 stretch=0.8 life=0.14 width=0.08 turn=0
-at 0.1 impact life=0.084 cut=0.62
+at 0.1 impact life=0.084 bodies=ink
 at 0.18 flash amount=0.55>0 life=0.14 color=core
 at 0.1 disc size=3>9.5@0.4>10.5:out life=0.6 rough=0.3 color=core>main@0.4>edge core=white>core edge=main>edge eaten=0>0@0.4>1
 at 0.1 star size=11>16:out life=0.17 points=21 width=0.15 behind=1.5
