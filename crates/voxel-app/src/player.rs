@@ -112,10 +112,27 @@ pub struct TestRun {
     /// Frames per second of --record.
     #[arg(long, default_value_t = 15.0)]
     pub record_fps: f64,
+    /// Size of the window, and so of --record's pictures, in pixels, e.g.
+    /// `--record-size 1280x720` (a window, not the full screen).
+    #[arg(long, value_parser = parse_size)]
+    pub record_size: Option<(u32, u32)>,
     /// Open the window without taking the focus, so it can run behind
     /// other work.
     #[arg(long)]
     pub background: bool,
+}
+
+/// "1280x720" as (1280, 720).
+fn parse_size(s: &str) -> Result<(u32, u32), String> {
+    let (w, h) = s.split_once(['x', 'X']).ok_or("WIDTHxHEIGHT, e.g. 1280x720")?;
+    let (w, h): (u32, u32) = (
+        w.trim().parse().map_err(|_| "WIDTHxHEIGHT, e.g. 1280x720")?,
+        h.trim().parse().map_err(|_| "WIDTHxHEIGHT, e.g. 1280x720")?,
+    );
+    if !(64..=7680).contains(&w) || !(64..=4320).contains(&h) {
+        return Err("width 64 to 7680, height 64 to 4320".into());
+    }
+    Ok((w, h))
 }
 
 /// The game inside a packaged app, if this binary is one.
@@ -403,6 +420,8 @@ mod tests {
         let c = GameCli::try_parse_from(["g", "--join", "1.2.3.4", "--key", "k", "--name", "Ana", "--windowed"]).unwrap();
         assert_eq!(c.together.join.as_deref(), Some("1.2.3.4"));
         assert!(c.common.windowed && c.command.is_none());
+        assert_eq!(parse_size("1280x720"), Ok((1280, 720)));
+        assert!(parse_size("1280").is_err() && parse_size("10x10").is_err());
         let c = GameCli::try_parse_from(["g", "serve", "--port", "7801", "--max-players", "8"]).unwrap();
         let Some(GameCommand::Serve(o)) = c.command else { panic!() };
         assert_eq!((o.port, o.max_players), (7801, Some(8)));

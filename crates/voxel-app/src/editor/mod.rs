@@ -131,6 +131,11 @@ pub fn run(common: Common, mut args: EditArgs) -> i32 {
         eprintln!("--replay {}: {e}", p.display());
         return 2;
     }
+    if args.test.record.is_some()
+        && let Some(line) = record::Recorder::ffmpeg_missing()
+    {
+        eprintln!("{line}");
+    }
     // Joining: fetch the host's world into the project folder first, then
     // open that copy like any project.
     let joining = match &args.join {
@@ -500,6 +505,14 @@ struct ObjModel {
     height: f64,
 }
 
+/// Time a frame may spend reading and uploading object models it has not
+/// drawn before (the first is always read).
+const MODELS_PER_FRAME: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// The most a single frame counts in a test run's time (see
+/// `EditorApp::test_time`).
+const LONGEST_TEST_FRAME: f64 = 0.25;
+
 struct EditorApp {
     common: Common,
     settings: Settings,
@@ -519,6 +532,15 @@ struct EditorApp {
     /// Pictures, muting, recording and a background window.
     test: crate::player::TestRun,
     shots_taken: usize,
+    /// Seconds of the test run since the game was ready (replays,
+    /// `--shots`, `--record`), counting a frame of more than
+    /// [`LONGEST_TEST_FRAME`] as that much: a window that stood still
+    /// loses no part of the replay or the recording.
+    test_time: f64,
+    /// Seconds the last frame took beyond what counts in `test_time`: the
+    /// sound heard meanwhile is left out of the recording, so it stays
+    /// with the pictures.
+    frame_excess: f64,
     recorder: Option<record::Recorder>,
     share_host: Option<share::Host>,
     joined: Option<share::Joined>,
@@ -532,6 +554,10 @@ struct EditorApp {
     fx_models: std::collections::HashSet<u64>,
     /// Prefabs that could not be loaded (until the list reloads).
     object_missing: std::collections::HashSet<String>,
+    /// Until when this frame may read and upload new object models: a
+    /// game with thousands of models brings them in over several frames
+    /// instead of standing still (None: no limit).
+    models_due: Option<std::time::Instant>,
     /// The prefab list was reloaded: models may have changed.
     objects_stale: bool,
     /// Rigs of the editor's project (level entities, the Animation tab).
@@ -692,6 +718,7 @@ impl EditorApp {
             fx_models: Default::default(),
             objects_stale: false,
             object_missing: Default::default(),
+            models_due: None,
             rigs: Default::default(),
             edit_animators: Default::default(),
             sound: sound::GameSound::for_test(args.test.mute, args.test.record.is_some()),
@@ -733,6 +760,8 @@ impl EditorApp {
                 t
             },
             shots_taken: 0,
+            test_time: 0.0,
+            frame_excess: 0.0,
             recorder: args.test.record.as_ref().and_then(|dir| {
                 record::Recorder::start(dir, args.test.record_fps)
                     .map_err(|e| eprintln!("--record {}: {e}", dir.display()))
@@ -808,13 +837,17 @@ impl EditorApp {
             .with_title(format!("Cubiq editor: {} / {}", self.st.project.name, self.st.world.name))
             .with_window_icon(crate::icon::window_icon())
             .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 1000.0));
+        if let Some((w, h)) = self.test.record_size {
+            // Pictures of exactly this size: in pixels, and not resized.
+            attrs = attrs.with_inner_size(winit::dpi::PhysicalSize::new(w, h)).with_resizable(false);
+        }
         if self.test.background {
             // Behind other work: no focus taken, never fullscreen.
             attrs = attrs.with_active(false);
         }
         if self.st.player.is_some() {
             attrs = attrs.with_title(self.st.project.name.clone());
-            if !self.common.windowed && !self.test.background {
+            if !self.common.windowed && !self.test.background && self.test.record_size.is_none() {
                 attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
             }
         }
@@ -1727,6 +1760,9 @@ impl EditorApp {
         if self.object_missing.contains(name) {
             return None;
         }
+        if self.models_due.is_some_and(|due| std::time::Instant::now() > due) {
+            return None;
+        }
         let g = self.gfx.as_mut()?;
         let n = name.to_string();
         // '#<hash>' models are made while a game runs (debris): they live in
@@ -1772,6 +1808,7 @@ impl EditorApp {
         if self.gfx.is_none() {
             return;
         }
+        self.models_due = None;
         if self.objects_stale {
             // Prefabs may have changed: forget models no longer current.
             self.objects_stale = false;
@@ -1794,6 +1831,8 @@ impl EditorApp {
                 }
             }
         }
+        // New models get a share of each frame; the rest come next frame.
+        self.models_due = Some(std::time::Instant::now() + MODELS_PER_FRAME);
         if let Some(game) = &mut self.game {
             let names = game.model_names();
             let mut found = std::collections::HashMap::new();
@@ -2054,13 +2093,18 @@ impl EditorApp {
     fn update_play(&mut self, dt: f64) {
         let Some(game) = &mut self.game else { return };
         let mut ui = self.st.play.take().unwrap_or_default();
+        let test_dt = dt.min(LONGEST_TEST_FRAME);
+        self.frame_excess = dt - test_dt;
+        if self.st.player.as_ref().is_some_and(|p| p.ready_at.is_some()) {
+            self.test_time += test_dt;
+        }
         if ui.ready
             && let (Some(r), Some(g)) = (&mut self.replay, &mut self.gfx)
         {
             let cam = &mut g.eng.camera;
             // The game quits when the list ends, once every picture asked
             // for is taken.
-            if r.drive(dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch)) && self.shots_taken >= self.test.shots.len() {
+            if r.drive(test_dt, game, &mut ui, (&mut cam.yaw, &mut cam.pitch)) && self.shots_taken >= self.test.shots.len() {
                 self.quit = true;
             }
         }
@@ -2793,11 +2837,10 @@ impl EditorApp {
             }
         }
         // Test runs: pictures at the chosen moments, and the recording.
-        let now_s = self.st.started.elapsed().as_secs_f64();
         let ready = self.st.player.as_ref().and_then(|p| p.ready_at);
-        if let Some(r) = ready
+        if ready.is_some()
             && let Some(at) = self.test.shots.get(self.shots_taken)
-            && now_s - r >= *at
+            && self.test_time >= *at
         {
             self.shots_taken += 1;
             let path = record::shot_path(self.capture.as_ref().map(|c| c.0.as_path()), self.shots_taken);
@@ -2815,9 +2858,21 @@ impl EditorApp {
         }
         if let Some(rec) = &mut self.recorder
             && ready.is_some()
-            && let Some(copies) = rec.due(now_s)
+            && let Some(copies) = rec.due(self.test_time)
         {
             rec.frame(live::read_rgba(device, queue, &frame.texture), copies);
+        }
+        // The sound goes into sound.wav as it is heard, from the moment
+        // the game is ready (the pictures start then too).
+        if let Some(rec) = &mut self.recorder
+            && let Some((mut s, rate)) = self.sound.drain_recording()
+            && ready.is_some()
+        {
+            let excess = ((self.frame_excess * rate as f64) as usize * 2).min(s.len());
+            s.drain(..excess);
+            if let Err(e) = rec.sound(&s, rate) {
+                eprintln!("--record: {e}");
+            }
         }
         if let Some((path, after)) = &self.capture
             && self.test.shots.is_empty()

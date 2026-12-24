@@ -20,6 +20,11 @@ pub struct Recorder {
     drawn: u64,
     to_writer: Option<SyncSender<(Image, u32)>>,
     writer: Option<JoinHandle<Result<u64, String>>>,
+    /// sound.wav, written as the recording goes (a recording stopped with
+    /// Ctrl+C, a time limit or a crash keeps its sound), and its rate.
+    wav: Option<(std::fs::File, u32)>,
+    /// Stereo frames of sound in it.
+    wav_frames: u64,
 }
 
 /// The name of the `n`th `--shots` picture: `shot-1.png` beside `base`.
@@ -95,7 +100,73 @@ impl Recorder {
             drawn: 0,
             to_writer: Some(tx),
             writer: Some(writer),
+            wav: None,
+            wav_frames: 0,
         })
+    }
+
+    /// Whether ffmpeg can make the video at the end; if not, a line to
+    /// say so before the recording starts.
+    pub fn ffmpeg_missing() -> Option<String> {
+        let ok = std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        (!ok).then(|| {
+            "--record: ffmpeg is not installed, so there will be no video.mp4; the frames and sound.wav are kept \
+             (install ffmpeg, then: ffmpeg -framerate FPS -i frame_%05d.png -i sound.wav -c:v libx264 -pix_fmt yuv420p -shortest video.mp4)"
+                .to_string()
+        })
+    }
+
+    /// Add sound (stereo, interleaved) to sound.wav. The file is a whole
+    /// WAV after every call.
+    pub fn sound(&mut self, samples: &[f32], rate: u32) -> Result<(), String> {
+        use std::io::{Seek, SeekFrom, Write};
+        if samples.len() < 2 {
+            return Ok(());
+        }
+        let p = self.dir.join("sound.wav");
+        if self.wav.is_none() {
+            let f = std::fs::File::create(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            self.wav = Some((f, rate));
+            self.wav_frames = 0;
+            self.write_wav_header()?;
+        }
+        let Some((f, _)) = &mut self.wav else { return Ok(()) };
+        let n = samples.len() / 2 * 2;
+        let mut bytes = Vec::with_capacity(n * 2);
+        for s in &samples[..n] {
+            bytes.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+        }
+        f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+        f.write_all(&bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+        self.wav_frames += (n / 2) as u64;
+        self.write_wav_header()
+    }
+
+    /// The 44 bytes at the start of sound.wav, for the sound written so far.
+    fn write_wav_header(&mut self) -> Result<(), String> {
+        use std::io::{Seek, SeekFrom, Write};
+        let Some((f, rate)) = &mut self.wav else { return Ok(()) };
+        let data = (self.wav_frames * 4).min(u32::MAX as u64 - 36) as u32;
+        let mut h = Vec::with_capacity(44);
+        h.extend_from_slice(b"RIFF");
+        h.extend_from_slice(&(36 + data).to_le_bytes());
+        h.extend_from_slice(b"WAVEfmt ");
+        h.extend_from_slice(&16u32.to_le_bytes());
+        h.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        h.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        h.extend_from_slice(&rate.to_le_bytes());
+        h.extend_from_slice(&(*rate * 4).to_le_bytes());
+        h.extend_from_slice(&4u16.to_le_bytes());
+        h.extend_from_slice(&16u16.to_le_bytes());
+        h.extend_from_slice(b"data");
+        h.extend_from_slice(&data.to_le_bytes());
+        f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        f.write_all(&h).map_err(|e| e.to_string())
     }
 
     /// Is a frame due at `now`? How many copies of it to write, so the
@@ -142,12 +213,14 @@ impl Recorder {
             ));
         }
         let wav = self.dir.join("sound.wav");
-        let has_sound = match sound {
-            Some((s, rate)) if !s.is_empty() => {
-                voxel_audio::write_wav(&wav, &s, rate)?;
+        if let Some((s, rate)) = sound {
+            self.sound(&s, rate)?;
+        }
+        let has_sound = match &self.wav {
+            Some((_, rate)) if self.wav_frames > 0 => {
                 lines.push(format!(
                     "recorded {:.1} s of sound in {}",
-                    s.len() as f64 / 2.0 / rate as f64,
+                    self.wav_frames as f64 / *rate as f64,
                     wav.display()
                 ));
                 true
@@ -157,6 +230,7 @@ impl Recorder {
                 false
             }
         };
+        drop(self.wav.take());
         if frames == 0 {
             return Ok(lines);
         }
@@ -196,6 +270,10 @@ mod tests {
             rgba: vec![255; 16],
         };
         r.frame(img, 2);
+        // Dev team issue #155: sound.wav is whole while the recording goes.
+        r.sound(&vec![0.2f32; 9600], 48000).unwrap();
+        let so_far = voxel_audio::decode_wav(&std::fs::read(dir.path().join("sound.wav")).unwrap()).unwrap();
+        assert!((so_far.len() as i64 - 4800).abs() <= 1, "{}", so_far.len());
         let sound = vec![0.1f32; 4800];
         let lines = r.finish(Some((sound, 48000))).unwrap();
         assert!(lines[0].starts_with("recorded 2 frames"), "{lines:?}");

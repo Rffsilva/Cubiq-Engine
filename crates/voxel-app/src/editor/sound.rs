@@ -137,6 +137,12 @@ impl GameSound {
         self.out.as_ref().map(|o| (o.stop_recording(), o.rate))
     }
 
+    /// The sound heard since the last call, the recording going on, and
+    /// its rate.
+    pub fn drain_recording(&self) -> Option<(Vec<f32>, u32)> {
+        self.out.as_ref().map(|o| (o.drain_recording(), o.rate))
+    }
+
     /// What to play and how fast: the project's own recording, or else the
     /// built-in sound (a recording, or made from numbers).
     fn samples(&mut self, game: &Play, name: &str, surface: Surface) -> Option<(Arc<[f32]>, f32)> {

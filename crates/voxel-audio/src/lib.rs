@@ -290,6 +290,16 @@ impl Output {
         }
     }
 
+    /// What was heard since [`Output::record`] or the last call, while the
+    /// recording goes on: stereo, interleaved, at [`Output::rate`].
+    pub fn drain_recording(&self) -> Vec<f32> {
+        self.tap
+            .lock()
+            .ok()
+            .and_then(|mut t| t.as_mut().map(std::mem::take))
+            .unwrap_or_default()
+    }
+
     /// What was heard since [`Output::record`]: stereo, interleaved, at
     /// [`Output::rate`].
     pub fn stop_recording(&self) -> Vec<f32> {
