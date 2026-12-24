@@ -190,6 +190,7 @@ fn a_backdrop_hides_the_sky_but_not_who_stays() {
         position: DVec3::new(5.0, 50.0, 0.0),
         rotation: DQuat::IDENTITY,
         voxel_size: 0.125,
+        warp: glam::DMat3::IDENTITY,
     }]);
     let mut draw = |backdrop: Option<Painting>| {
         r.frame_index = 0;
