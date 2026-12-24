@@ -119,6 +119,9 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           for s in 1 0.8; do ./after bench-collapse --scale $s | tee -a collapse.txt; done
+          for a in --steps --passes "--passes --dust 0" "--passes --dust 0 --pieces 6"; do
+            ./after bench-collapse $a | tee -a collapse.txt
+          done
           { echo '```'; cat collapse.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()

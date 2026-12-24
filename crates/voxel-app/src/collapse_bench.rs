@@ -32,6 +32,18 @@ pub struct CollapseBenchArgs {
     pub width: u32,
     #[arg(long, default_value_t = 1600)]
     pub height: u32,
+    /// Pieces each house breaks into.
+    #[arg(long, default_value_t = voxel_api::collapse::USUAL_PIECES)]
+    pub pieces: u16,
+    /// How much dust.
+    #[arg(long, default_value_t = 1.0)]
+    pub dust: f64,
+    /// Also say how it went, half a second at a time.
+    #[arg(long)]
+    pub steps: bool,
+    /// Time each pass on its own instead, standing and at the height of it.
+    #[arg(long)]
+    pub passes: bool,
     /// Traced resolution, relative to the preset's.
     #[arg(long, default_value_t = 1.0)]
     pub scale: f32,
@@ -151,6 +163,8 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
         eng.renderer.render(&view, size, &input);
     }
     eng.renderer.wait();
+    let mut steps = Vec::new();
+    let mut passes = std::collections::BTreeMap::<&'static str, [Vec<f64>; 2]>::new();
     let t0 = Instant::now();
     let mut last = t0;
     loop {
@@ -181,12 +195,12 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
                 let how = Collapse {
                     start: (start(i) / voxel_sim::DT) as u64,
                     seed: id,
-                    pieces: voxel_api::collapse::USUAL_PIECES,
+                    pieces: args.pieces.clamp(1, voxel_api::collapse::MAX_PIECES),
                     up: 0.0,
                     whole: HOUSE.to_array(),
                     rubble: 0.0,
                     toward: None,
-                    dust: 1.0,
+                    dust: args.dust,
                     dust_material: "concrete".into(),
                 };
                 let t = s.collapse_tell(plan.map_err(say)?).map_err(say)?;
@@ -219,15 +233,30 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
         ruins.keep(&mut r.objects, |id| t < start(id as usize - 1) + over_after(HOUSE.y));
         let queue = &r.ctx.queue;
         let list = ruins.show(&mut r.objects, queue, t, |o, _| cube(o, queue, concrete));
-        most = most.max(list.len());
+        let shown = list.len();
+        most = most.max(shown);
         r.objects.set_instances(list);
         eng.update((begin - last).as_secs_f64());
         let input = eng.frame_input(t as f32, false);
         cpu.push(begin.elapsed().as_secs_f64() * 1e3);
+        eng.renderer.split_passes = args.passes;
+        let drawing = Instant::now();
         eng.renderer.render(&view, size, &input);
+        let ordered = drawing.elapsed().as_secs_f64() * 1e3;
         eng.renderer.wait();
+        let peak = t > 1.0 + args.seconds * 0.5 && t < 1.5 + args.seconds;
+        if args.passes && (t < 0.9 || peak) {
+            let times = eng.renderer.split_times();
+            let submit = times.iter().find(|p| p.name == "submit").map_or(0.0, |p| p.ms);
+            let mut note = |name: &'static str, ms: f64| passes.entry(name).or_default()[usize::from(peak)].push(ms);
+            note("(orders)", ordered);
+            for p in times.iter().filter(|p| p.name != "submit") {
+                note(p.name, (p.ms - submit).max(0.0));
+            }
+        }
         let ms = begin.elapsed().as_secs_f64() * 1e3;
         if t < 0.9 { &mut still } else { &mut falling }.push(ms);
+        steps.push((t, ms, shown));
         last = begin;
     }
     if still.is_empty() || falling.is_empty() {
@@ -255,6 +284,27 @@ fn town(common: &Common, args: &CollapseBenchArgs, dir: &std::path::Path) -> Res
         at(&cpu, 0.95),
         at(&cpu, 1.0)
     );
+    for (name, times) in &mut passes {
+        let [a, b] = times;
+        a.sort_by(f64::total_cmp);
+        b.sort_by(f64::total_cmp);
+        if let (false, false) = (a.is_empty(), b.is_empty()) {
+            println!("{name:>16}: standing {:.2} ms, falling {:.2} ms", at(a, 0.5), at(b, 0.5));
+        }
+    }
+    if args.steps {
+        for part in steps.chunk_by(|a, b| (a.0 * 2.0) as u32 == (b.0 * 2.0) as u32) {
+            let mut ms: Vec<f64> = part.iter().map(|s| s.1).collect();
+            ms.sort_by(f64::total_cmp);
+            println!(
+                "{:5.1} s: {:.1} ms, slowest {:.1} ms, {} pieces and puffs",
+                part[0].0,
+                at(&ms, 0.5),
+                at(&ms, 1.0),
+                part.iter().map(|s| s.2).max().unwrap_or(0)
+            );
+        }
+    }
     let (used, all) = eng.renderer.objects.pool_bytes();
     println!("model pool at the end: {} of {} MB", used >> 20, all >> 20);
     Ok(())
